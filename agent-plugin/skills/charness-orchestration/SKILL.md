@@ -80,7 +80,7 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited"; exit 1; }; [ -n "$(fi
 ## Accounts and usage limits
 
 - Before EVERY Claude worker launch or resume — and before launching any NEW worker by its `role`, whose answer may name OpenCode —
-  call `claude_profiles`: a new worker with its `role` when nothing you follow names its model, else with the model; a resume always
+  call `claude_profiles` (with `model` OR `role`, never both: the tool refuses the pair): a new worker with its `role` when nothing you follow names its model, else with the model; a resume always
   with the model it ran on, plus `currentProfile` (the
   profile name recorded at launch) and `lastRunEndedAt` (the last write of its log, an ISO instant) — and start the worker with
   `CLAUDE_CONFIG_DIR=<configDir>` of `recommended`, on a resume of `resume.profile` (nothing when the `configDir` is null; without
