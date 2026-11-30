@@ -208,7 +208,7 @@ describe('how the agent is told to write an answer', () => {
   it('a Telegram topic\'s instructions steer anything that must happen later to schedule_*, not the session-only CronCreate / ScheduleWakeup', async () => {
     const client = await connectAgent({ kind: 'thread', threadKey: keyToString(topicKey) });
     const instructions = client.getInstructions() ?? '';
-    assert.match(instructions, /Not CronCreate \/ ScheduleWakeup for anything that must happen: they die with your process, which the bot stops after a long idle stretch/);
+    assert.match(instructions, /Not CronCreate \/ ScheduleWakeup for anything that must happen: they die with your process, which the bot stops when idle/);
   });
 
   it('a Telegram topic\'s instructions let a scheduled run\'s header that asks for an answer only with a result go unanswered — a woken agent with nothing to report stays silent', async () => {
