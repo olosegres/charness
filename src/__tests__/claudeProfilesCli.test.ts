@@ -179,3 +179,232 @@ describe('runClaudeProfilesCli', () => {
     }
   });
 });
+
+// What `charness claude-profiles` reports for a bot cache, run in-process: the built binary spawned once per check made `cli.test.ts`
+// some 45 process starts long, enough to run past its per-file cap on a loaded host. The binary's own wiring (argv, exit code, the two
+// streams) stays in `cli.test.ts`.
+describe('runClaudeProfilesCli — the report of a bot cache', () => {
+  let dataDir = '';
+  const savedEnv: Record<'DATA_DIR' | 'ENV_FILE', string | undefined> = { DATA_DIR: undefined, ENV_FILE: undefined };
+
+  beforeEach(() => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-profiles-report-'));
+    savedEnv.DATA_DIR = process.env.DATA_DIR;
+    savedEnv.ENV_FILE = process.env.ENV_FILE;
+    process.env.DATA_DIR = dataDir;
+    // An empty env file of its own, as the spawned CLI had with its own HOME: no operator's .env is loaded into the run.
+    const envFile = path.join(dataDir, '.env');
+    fs.writeFileSync(envFile, '');
+    process.env.ENV_FILE = envFile;
+    resetInstanceSettingsCache();
+  });
+
+  afterEach(() => {
+    for (const name of ['DATA_DIR', 'ENV_FILE'] as const) {
+      if (savedEnv[name] === undefined) delete process.env[name];
+      else process.env[name] = savedEnv[name];
+    }
+    resetInstanceSettingsCache();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  /** One run of the subcommand: its exit code and what it wrote to each stream. */
+  async function runProfiles(argv: string[]): Promise<{ status: number; stdout: string; stderr: string }> {
+    const out: string[] = [];
+    const err: string[] = [];
+    const status = await runClaudeProfilesCli(argv, { stdout: (text) => out.push(text), stderr: (text) => err.push(text) });
+    return { status, stdout: out.join(''), stderr: err.join('') };
+  }
+
+  /** An ISO instant `hours` from now — whole seconds, so it survives the ISO round trip of the report unchanged. */
+  const inHours = (hours: number): string => new Date(Math.floor((Date.now() + hours * hourMs) / 1000) * 1000).toISOString();
+  const usageBucket = (kind: string, percent: number, resetsAt: string, scopeModel: string | null = null) => ({ kind, percent, resetsAt, scopeModel });
+
+  /** A `state.json` with the two profiles' usage snapshots (and the fallback chain, when given). */
+  function writeProfilesState(profiles: { default: unknown[]; work: unknown[] }, fallbackChain: unknown[] = [], extraRecords: Record<string, unknown> = {}): void {
+    const record = (createdAt: string, email: string, subscriptionType: string, buckets: unknown[]) => ({
+      createdAt, loggedIn: true, email, subscriptionType, usage: { fetchedAt: new Date().toISOString(), source: 'api', buckets },
+    });
+    fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({
+      claudeProfiles: {
+        default: record('2026-10-01T00:00:00.000Z', 'me@example.com', 'max', profiles.default),
+        work: record('2026-10-02T00:00:00.000Z', 'w@example.com', 'pro', profiles.work),
+        ...extraRecords,
+      },
+      fallbackChain,
+    }));
+  }
+
+  it('claude-profiles reads the bot cache off DATA_DIR/state.json: --best prints the dir of the account whose weekly limit resets soonest (empty for default), --json the report, a bad flag exits 2', async () => {
+    writeProfilesState({
+      // «default» resets first but has less room; Fable's own window is exhausted there.
+      default: [usageBucket('session', 20, inHours(1)), usageBucket('weekly_all', 70, inHours(48)), usageBucket('weekly_scoped', 100, inHours(48), 'Fable')],
+      work: [usageBucket('session', 30, inHours(1)), usageBucket('weekly_all', 40, inHours(120)), usageBucket('weekly_scoped', 10, inHours(120), 'Fable')],
+    });
+    const fable = await runProfiles(['--best', '--model', 'fable']);
+    assert.equal(fable.status, 0, fable.stderr);
+    assert.equal(fable.stdout, `${path.join(dataDir, 'claude-profiles', 'work')}\n`, 'Fable: default\'s Fable window is at 100 %');
+    const opus = await runProfiles(['--best', '--model=opus']);
+    assert.equal(opus.status, 0, opus.stderr);
+    assert.equal(opus.stdout, '\n', 'opus: «default» resets in 2 d, «work» in 5 d — the default profile is an empty line: set no CLAUDE_CONFIG_DIR');
+    const json = await runProfiles(['--json', '--model', 'fable']);
+    assert.equal(json.status, 0, json.stderr);
+    const report = JSON.parse(json.stdout) as { recommended: string; pickReason: string; nextAvailable: unknown; launchOrder: string[]; profiles: Array<{ name: string; configDir: string | null; headroomPercent: number | null }> };
+    assert.equal(report.recommended, 'work');
+    assert.equal(report.pickReason, 'soonestWeeklyReset');
+    assert.equal(report.nextAvailable, null);
+    assert.deepEqual(report.launchOrder, ['work'], 'the order a launch of fable goes by: default\'s Fable window is full, so only work');
+    assert.deepEqual(report.profiles.map((profile) => [profile.name, profile.configDir === null, profile.headroomPercent]), [['default', true, 0], ['work', false, 60]], 'Fable: default is at 100 % on Fable\'s own window, work at 40 % on the shared weekly one');
+    const human = await runProfiles([]);
+    assert.equal(human.status, 0, human.stderr);
+    assert.match(human.stdout, /✓ default .*5h 20% 🔄 /);
+    assert.match(human.stdout, /• work .*Fable 10% 🔄 /);
+    assert.match(human.stdout, /recommended for any model: default \(soonest weekly reset\)/);
+    const bad = await runProfiles(['--frob']);
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /unknown option: --frob/);
+  });
+
+  it('claude-profiles --current keeps a resumed session on its account; --stopped-by-limit moves it, naming why; the flags are checked', async () => {
+    writeProfilesState({
+      default: [usageBucket('session', 20, inHours(1)), usageBucket('weekly_all', 70, inHours(48))],
+      work: [usageBucket('session', 95, inHours(1)), usageBucket('weekly_all', 40, inHours(120))],
+    });
+    const workDir = path.join(dataDir, 'claude-profiles', 'work');
+    const justNow = new Date(Date.now() - 5 * 60_000).toISOString();
+    const warm = await runProfiles(['--best', '--current', 'work', '--last-run-ended-at', justNow]);
+    assert.equal(warm.status, 0, warm.stderr);
+    assert.equal(warm.stdout, `${workDir}\n`, 'warm: the five-hour ceiling does not apply to the session already on «work»');
+    assert.equal(warm.stderr, '', 'a resume says nothing more');
+    // The same worker with no last-run time is cold: the soonest-reset rule names «default» for a NEW worker, so its work is handed over —
+    // and `--best` says so with an exit code of its own, which `$(…)` under `set -e` cannot miss.
+    const cold = await runProfiles(['--best', '--current', 'work']);
+    assert.equal(cold.status, 3, 'a hand-over: not 0 (a script would resume the old session), not 1 (nothing usable), not 2 (a refused flag)');
+    assert.equal(cold.stdout, '\n', 'cold: --best prints the NEW worker\'s account (the default profile: set nothing)');
+    assert.match(cold.stderr, /^hand over: work is cold \(its last run ended 55 min ago or more, or at an unknown time\) and default is the pick now \(soonest weekly reset\) → start a NEW worker on default \(default profile, set no CLAUDE_CONFIG_DIR\); a reviewer already on default may apply its own findings, then a fresh reviewer checks\.\n$/);
+    const coldHuman = await runProfiles(['--current', 'work', '--last-run-ended-at', new Date(Date.now() - 3 * 3_600_000).toISOString()]);
+    assert.equal(coldHuman.status, 0, 'the human output is advice, not a script\'s verdict');
+    assert.doesNotMatch(coldHuman.stdout, /recommended for/, 'the hand-over IS the verdict: no line naming the old worker\'s own account as recommended');
+    assert.match(coldHuman.stdout, /^✓ default /m, 'the mark is where the next process goes');
+    assert.match(coldHuman.stdout, /^• work /m);
+    assert.match(coldHuman.stdout, /\nhand over: work is cold/, 'the human output ends with the hand-over line');
+    // Cold on the account a NEW worker would get too: nothing better is open, so it resumes there — and the line does not call it «warm».
+    const coldStays = await runProfiles(['--current', 'default', '--last-run-ended-at', new Date(Date.now() - 3 * 3_600_000).toISOString()]);
+    assert.match(coldStays.stdout, /recommended for any model: default \(stays on its own account — cold, but nothing better is open\)/);
+    assert.doesNotMatch(coldStays.stdout, /warm account|hand over/);
+    assert.equal((await runProfiles(['--best', '--current', 'default', '--last-run-ended-at', new Date(Date.now() - 3 * 3_600_000).toISOString()])).status, 0, 'a resume exits 0');
+    const jsonCold = await runProfiles(['--json', '--best', '--current', 'work']);
+    assert.equal(jsonCold.status, 3, '--json --best exits with the hand-over code too');
+    assert.equal(JSON.parse(jsonCold.stdout).resume.verdict, 'handOver');
+    assert.equal((await runProfiles(['--json', '--current', 'work'])).status, 0, 'without --best the JSON is just the report');
+    assert.equal(JSON.parse((await runProfiles(['--json', '--current', 'work', '--last-run-ended-at', justNow])).stdout).resume.verdict, 'resume');
+    assert.equal(JSON.parse((await runProfiles(['--json', '--current', 'work'])).stdout).resume.verdict, 'handOver');
+    assert.equal('resume' in JSON.parse((await runProfiles(['--json'])).stdout), false, 'a new worker has no `resume`');
+    const newAgent = await runProfiles(['--best']);
+    assert.equal(newAgent.stdout, '\n', 'a new agent skips «work» (five-hour window at 95 %)');
+    const moved = await runProfiles(['--best', '--current=work', '--stopped-by-limit']);
+    assert.equal(moved.status, 0, moved.stderr);
+    assert.equal(moved.stdout, '\n', 'stopped by a limit: «work» is left out whatever its figures say');
+    const human = await runProfiles(['--current', 'work', '--stopped-by-limit']);
+    assert.match(human.stdout, /recommended for any model: default \(moved: work stopped on a limit\)/);
+    assert.match((await runProfiles(['--current', 'work', '--last-run-ended-at', justNow])).stdout, /recommended for any model: work \(stays on the warm account\)/, 'a warm worker, said so');
+    assert.match((await runProfiles(['--current', 'work'])).stdout, /\nhand over: work is cold/);
+    // A resumed worker whose account can no longer run (its weekly window is full) moves, and the line says so.
+    writeProfilesState({
+      default: [usageBucket('session', 20, inHours(1)), usageBucket('weekly_all', 70, inHours(48))],
+      work: [usageBucket('session', 10, inHours(1)), usageBucket('weekly_all', 100, inHours(120))],
+    });
+    const full = await runProfiles(['--current', 'work', '--last-run-ended-at', justNow]);
+    assert.match(full.stdout, /\nhand over: work can no longer run this worker → start a NEW worker on default \(default profile, set no CLAUDE_CONFIG_DIR\)/, 'warm or not: its account cannot run it');
+    const fullBest = await runProfiles(['--best', '--current', 'work', '--last-run-ended-at', justNow]);
+    assert.equal(fullBest.stdout, '\n');
+    assert.equal(fullBest.status, 3);
+    const withoutCurrent = await runProfiles(['--stopped-by-limit']);
+    assert.equal(withoutCurrent.status, 2);
+    assert.match(withoutCurrent.stderr, /--stopped-by-limit needs --current <name>/);
+    const lastRunWithoutCurrent = await runProfiles(['--last-run-ended-at', justNow]);
+    assert.equal(lastRunWithoutCurrent.status, 2);
+    assert.match(lastRunWithoutCurrent.stderr, /--last-run-ended-at needs --current <name>/);
+    const badInstant = await runProfiles(['--current', 'work', '--last-run-ended-at', 'yesterday-ish']);
+    assert.equal(badInstant.status, 2);
+    assert.match(badInstant.stderr, /--last-run-ended-at needs an ISO 8601 instant/);
+    const noValue = await runProfiles(['--current']);
+    assert.equal(noValue.status, 2);
+    assert.match(noValue.stderr, /--current needs a profile name/);
+  });
+
+  it('claude-profiles with nothing usable: --best exits 1 and names the account that frees up first; an account switched off in the list is never picked', async () => {
+    const sessionResetsAt = inHours(0.5);
+    writeProfilesState({
+      default: [usageBucket('session', 95, inHours(1)), usageBucket('weekly_all', 10, inHours(48))],
+      work: [usageBucket('session', 100, sessionResetsAt), usageBucket('weekly_all', 10, inHours(120))],
+    });
+    const best = await runProfiles(['--best']);
+    assert.equal(best.status, 1);
+    assert.equal(best.stdout, '');
+    assert.ok(best.stderr.includes(`no usable Claude profile: none usable — next: work at ${sessionResetsAt}`), best.stderr);
+    const json = await runProfiles(['--json']);
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual((JSON.parse(json.stdout) as { recommended: null; pickReason: string; nextAvailable: unknown }).nextAvailable, { profile: 'work', at: sessionResetsAt });
+    assert.ok((await runProfiles([])).stdout.includes(`recommended for any model: none (none usable — next: work at ${sessionResetsAt})`));
+
+    writeProfilesState(
+      {
+        default: [usageBucket('session', 10, inHours(1)), usageBucket('weekly_all', 10, inHours(24))],
+        work: [usageBucket('session', 10, inHours(1)), usageBucket('weekly_all', 10, inHours(120))],
+      },
+      [{ backend: 'claude', profile: 'default', model: null, disabled: true }, { backend: 'claude', profile: 'work', model: null }],
+    );
+    const switchedOff = await runProfiles(['--best']);
+    assert.equal(switchedOff.stdout, `${path.join(dataDir, 'claude-profiles', 'work')}\n`, '«default» resets first, but the operator switched it off');
+    assert.equal(
+      (await runProfiles(['--best', '--current', 'default'])).stdout,
+      `${path.join(dataDir, 'claude-profiles', 'work')}\n`,
+      'a session already on it moves: an account switched off in the list is not one an agent may be pointed at',
+    );
+  });
+
+  it('claude-profiles follows the /limits list: an API account it holds goes first, an account it leaves out is never offered and says so', async () => {
+    const apiRecord = { createdAt: '2026-10-03T00:00:00.000Z', loggedIn: true, email: 'api@example.com', billing: 'api' };
+    const buckets = {
+      default: [usageBucket('session', 10, inHours(1)), usageBucket('weekly_all', 10, inHours(24))],
+      work: [usageBucket('session', 10, inHours(1)), usageBucket('weekly_all', 10, inHours(120))],
+    };
+    const workDir = path.join(dataDir, 'claude-profiles', 'work');
+    const consoleDir = path.join(dataDir, 'claude-profiles', 'console');
+    // No list: the API account is never offered, the subscriptions rank by the soonest weekly reset.
+    writeProfilesState(buckets, [], { console: apiRecord });
+    assert.equal((await runProfiles(['--best'])).stdout, '\n', 'no list: «default» resets first');
+    assert.match((await runProfiles([])).stdout, /recommended for any model: default \(soonest weekly reset\)/);
+
+    // The list holds the API account and «work» but not «default».
+    writeProfilesState(buckets, [{ backend: 'claude', profile: 'work', model: null }, { backend: 'claude', profile: 'console', model: null }], { console: apiRecord });
+    const first = await runProfiles(['--best']);
+    assert.equal(first.stdout, `${consoleDir}\n`, 'the API account the list holds goes first');
+    const json = JSON.parse((await runProfiles(['--json'])).stdout) as { recommended: string; pickReason: string; launchOrder: string[]; profiles: Array<{ name: string; chainExclusion: string | null; isEligible: boolean }> };
+    assert.equal(json.pickReason, 'apiCreditFirst');
+    assert.deepEqual(json.launchOrder, ['console', 'work'], 'the API account the list holds first, then the subscription; «default» is not in the list');
+    assert.deepEqual(json.profiles.map((profile) => [profile.name, profile.chainExclusion, profile.isEligible]), [['default', 'notListed', false], ['work', null, true], ['console', null, true]]);
+    const human = (await runProfiles([])).stdout;
+    assert.match(human, /✗ default .* NOT OFFERED: not in the \/limits list\n/);
+    assert.match(human, /recommended for any model: console \(API credit first, as the \/limits list allows\)/);
+    assert.equal((await runProfiles(['--best', '--current', 'default'])).stdout, `${consoleDir}\n`, 'a session on an account the list leaves out moves');
+
+    // The API balance is used up: the next eligible account in the list.
+    writeProfilesState(buckets, [{ backend: 'claude', profile: 'work', model: null }, { backend: 'claude', profile: 'console', model: null }], { console: { ...apiRecord, creditExhaustedAt: inHours(-1) } });
+    assert.equal((await runProfiles(['--best'])).stdout, `${workDir}\n`);
+    // Nothing is offered: the list names «console» only and its balance is out.
+    writeProfilesState(buckets, [{ backend: 'claude', profile: 'console', model: null }], { console: { ...apiRecord, creditExhaustedAt: inHours(-1) } });
+    const none = await runProfiles(['--best']);
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /no usable Claude profile: none usable — no account names a time it frees up \(not offered — not in the \/limits list: default, work\)/);
+  });
+
+  it('claude-profiles with no state file: default is the only profile, with unknown usage, and is recommended', async () => {
+    const best = await runProfiles(['--best']);
+    assert.equal(best.status, 0, best.stderr);
+    assert.equal(best.stdout, '\n');
+    const human = await runProfiles([]);
+    assert.match(human.stdout, /✓ default .*usage not read yet/, 'unknown usage alone is still a usable account, hence recommended');
+  });
+});
