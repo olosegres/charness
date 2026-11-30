@@ -8,7 +8,8 @@
  * OpenCode — the watched message is posted with the bot's own id, and a step answers only when its `parentID` is that id or a later
  * one: the arm (a message posted while busy, with an id after the newest the session showed; not one posted while idle, one that
  * replaces a provider retry, nor a bot prompt), a post never announced (the lost event the id makes harmless), a fresh session where a
- * step that read an earlier message writes text, two posts while the agent starts, a step with a LATER parent, the in-flight step's
+ * step that read an earlier message writes text, two posts back to back while the agent starts (every post, a note too, is named by
+ * the bot, so they sort in the order it posted them), a step with a LATER parent, the in-flight step's
  * delivered send, a send part that ended in `error`, a compaction summary, a turn that fails, a wedged idle (its recovery replays the
  * person's prompt — no reminder may replace it), a post that fails (also after a later arm, and a watch put back judged against what
  * was already said meanwhile). The id's own format: `openCodeMessageId.test.ts`.
@@ -257,13 +258,15 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     assert.deepEqual(harness.reminders, [openCodeKey]);
   });
 
-  it('two posts while the agent starts: the first (idle) is posted without an id of the bot\'s, the second (busy) with one — the first one\'s answer is no answer to it; text of a step that read it answers', () => {
+  it('two posts back to back while the agent starts: both named by the bot, in the order it posted them; the first (idle, unwatched) one\'s answer is no answer to the second (watched); text of a step that read the second answers', () => {
     const run = (isSecondAnsweredInText: boolean): SessionKey[] => {
       const harness = createOpenCodeAdapter({ isBusy: false });
       harness.adapter.sendInput(openCodeKey, 'first', { isMidTurnAnswerWatched: true });
-      assert.equal(harness.posts[0]?.messageId, null, 'an unwatched post leaves the id to the server');
-      const firstId = createOpenCodeMessageId(null);
       const watchedId = postWatched(harness, 'second');
+      // The first post's id is the bot's too: the server receiving it after the second post can no longer give it a LATER id.
+      const firstId = harness.posts[0]?.messageId;
+      assert.ok(firstId, 'the unwatched post is named by the bot as well');
+      assert.ok(firstId < watchedId, 'the first post sorts before the second');
       announceStep(harness, 'msg_step_a', firstId);
       streamText(harness, 'msg_step_a', 'Answering the first message.');
       announceStep(harness, 'msg_step_b', watchedId);
@@ -328,7 +331,16 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     const botPrompt = createOpenCodeAdapter();
     botPrompt.adapter.sendInput(openCodeKey, 'a bot prompt');
     assert.equal(botPrompt.session.midTurnAnswerWatch.isArmed, false);
-    assert.equal(botPrompt.posts[0]?.messageId, null);
+    assert.ok(botPrompt.posts[0]?.messageId, 'every post is named by the bot, a watched one or not');
+  });
+
+  it('a note into the running turn (the todo board) is named by the bot too: one posted just before a watched message sorts before it', async () => {
+    const harness = createOpenCodeAdapter();
+    assert.equal(await harness.adapter.queueNoteIntoRunningTurn(openCodeKey, 'the board changed'), true);
+    const watchedId = postWatched(harness);
+    const noteId = harness.posts[0]?.messageId;
+    assert.ok(noteId, 'the note carries the bot\'s id');
+    assert.ok(noteId < watchedId);
   });
 
   it('a compaction summary streamed into the topic is the server\'s text, no answer → the reminder at the idle', () => {

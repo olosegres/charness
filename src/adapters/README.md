@@ -729,8 +729,10 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
 - **Armed** once such a message is in the RUNNING turn: json-stream — its echo arrives after the turn already streamed something of
   its own (`hasAgentOutputInTurn`; the echo of a turn's opening prompt comes first); OpenCode — it is posted while the session is busy
   (not as the replacement of a provider retry). OpenCode reads a post only at a later step, and every step is an assistant message
-  whose `parentID` names the user message it read. So the watched message is posted with an id the bot makes (`prompt_async`'s
-  `messageID`, OpenCode's ascending format — `utils/openCodeMessageId.ts` — never before the newest id the session showed), and only
+  whose `parentID` names the user message it read. So every prompt the bot posts (a note into the running turn too) carries an id
+  the bot makes (`prompt_async`'s `messageID`, OpenCode's ascending format — `utils/openCodeMessageId.ts` — ascending among the bot's
+  own ids and never before the newest id the session showed): the bot's posts sort in the order it made them, whatever order the
+  server receives them in. The watched message's id is known at the arm, and only
   a step whose `parentID` is that id or a later one (`assistantMessageParentIds`; ids ascend) can answer it. No counter and no user-
   message event is needed: a lost event costs at most one reminder too many in its turn. A post that fails puts the watch back —
   only if it is still the watch that post set (the failure can take 30 s) — judged against what was said meanwhile

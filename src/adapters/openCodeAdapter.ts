@@ -219,7 +219,6 @@ interface OpenCodeSessionStatus {
   next?: number;
 }
 
-/** How many recent user message ids a session remembers to de-duplicate `message.updated`. */
 /** How many recent message ids a session remembers: the user messages it counted, and the `parentID` of each own step. */
 const recentMessageIdsMax = 100;
 
@@ -1321,8 +1320,8 @@ export interface OpenCodeProviderModel {
  * ride the same body, parallel to each other.
  *
  * @returns Body with `parts` always present; `model` only when a model override
- * is set; `variant` only when an effort level is set; `messageID` only when the bot names the user message itself (a watched
- * mid-turn message, `utils/openCodeMessageId.ts`).
+ * is set; `variant` only when an effort level is set; `messageID` when the bot names the user message itself (every prompt it
+ * posts, `utils/openCodeMessageId.ts`).
  */
 export function buildPromptBody(
   input: string,
@@ -2602,7 +2601,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     if (session.providerRetrySignature !== null || session.providerRetryAbortPromise !== null) return false;
     session.unconsumedInputCount += 1;
     try {
-      await this.apiRequest('POST', `/session/${session.sessionId}/prompt_async`, buildPromptBody(text, session.modelOverride, session.effortLevel));
+      // Named from the one generator like every post of the bot: a note sent just before a watched message sorts before it.
+      await this.apiRequest('POST', `/session/${session.sessionId}/prompt_async`, buildPromptBody(text, session.modelOverride, session.effortLevel, createOpenCodeMessageId(session.newestMessageId)));
       return true;
     } catch (e) {
       session.unconsumedInputCount = Math.max(0, session.unconsumedInputCount - 1);
@@ -2644,13 +2644,14 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     console.log(`[OpenCode] sendPromptAsync: "${input}"`);
     session.unconsumedInputCount += 1;
     const isReplacingProviderRetry = session.providerRetrySignature !== null || session.providerRetryAbortPromise !== null;
-    // A watched message into a running turn (not one that replaces a provider retry, which aborts that turn) is posted with an id the bot
-    // makes: only a step that READ it — whose `parentID` is that id or a later one — can answer it, and no event is needed to learn which
-    // message that is. A post that fails puts the watch back.
+    // Every prompt the bot posts is named by the bot (`postedMessageId`), so its posts sort in the order it made them whatever order the
+    // server receives them in — an unnamed post sent just before a watched one would get a LATER id from the server. A watched message into
+    // a running turn (not one that replaces a provider retry, which aborts that turn): only a step that READ it — whose `parentID` is its
+    // id or a later one — can answer it, and no event is needed to learn which message that is. A post that fails puts the watch back.
+    const postedMessageId = createOpenCodeMessageId(session.newestMessageId);
     const watchBeforePost = session.midTurnAnswerWatch;
     const watchedMessageIdBeforePost = session.midTurnWatchedMessageId;
     const isWatchedPost = isMidTurnAnswerWatched && session.isBusy && !isReplacingProviderRetry;
-    const postedMessageId = isWatchedPost ? createOpenCodeMessageId(session.newestMessageId) : null;
     const armedWatch = isWatchedPost ? getWatchAfterMidTurnMessage() : null;
     if (armedWatch !== null) {
       session.midTurnAnswerWatch = armedWatch;

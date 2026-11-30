@@ -22,7 +22,7 @@ describe('createOpenCodeMessageId', () => {
     assert.match(first, openCodeIdRe);
     assert.ok(second > first, 'the counter orders ids of the same millisecond');
     const timePart = BigInt(`0x${first.slice(4, 16)}`);
-    assert.equal(timePart, (BigInt(fixedNowMs) * 4096n + 1n) % (1n << 48n), 'the first id of the millisecond: counter 1, 48 bits');
+    assert.equal(timePart, (BigInt(fixedNowMs) * 4096n) % (1n << 48n), 'the first id made: the millisecond, counter 0, 48 bits');
     assert.ok(createOpenCodeMessageId(null, fixedNowMs + 1) > second, 'a later millisecond sorts later');
   });
 
@@ -32,6 +32,15 @@ describe('createOpenCodeMessageId', () => {
     assert.match(id, openCodeIdRe);
     assert.ok(id > serverId);
     assert.match(createOpenCodeMessageId('msg_OC-2_b', fixedNowMs), openCodeIdRe);
+  });
+
+  it('ids made one after another always ascend — also while one future id bumps them all (they never fall back to the random suffix)', () => {
+    const futureServerId = createOpenCodeMessageId(null, fixedNowMs + 3_600_000);
+    const ids = Array.from({ length: 20 }, () => createOpenCodeMessageId(futureServerId, fixedNowMs + 1));
+    for (let index = 1; index < ids.length; index += 1) {
+      assert.ok(ids[index].slice(4, 16) > ids[index - 1].slice(4, 16), `time part ${index} after ${index - 1}`);
+    }
+    assert.ok(ids[0] > futureServerId);
   });
 
   it('checkIsOpenCodeMessageId tells its own shape from other ids', () => {
