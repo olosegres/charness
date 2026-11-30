@@ -100,7 +100,7 @@ describe('OpenCode output dedup (B4)', () => {
   });
 
   it('deltas then idle within the debounce window → ONE emit with the full text', () => {
-    const { adapter, outputs } = createAdapterWithSession();
+    const { adapter, outputs, metas } = createAdapterWithSession();
 
     feedTextDelta(adapter, 'Hello ');
     feedTextDelta(adapter, 'world');
@@ -110,6 +110,7 @@ describe('OpenCode output dedup (B4)', () => {
     mock.timers.tick(sseOutputBatchMs + 50);
 
     assert.deepEqual(outputs, ['Hello world']);
+    assert.equal(metas[0]?.isFinal, true, 'the idle flush is the turn\'s last frame: the bot sends it without the debounce');
   });
 
   it('debounce fires (emit #1), MORE deltas, idle → emit #2 is ONLY the new tail with isContinuation; raw concat == full text once', () => {
@@ -120,6 +121,7 @@ describe('OpenCode output dedup (B4)', () => {
     mock.timers.tick(sseOutputBatchMs + 1);
     assert.deepEqual(outputs, ['First paragraph. ']);
     assert.equal(metas[0]?.isContinuation, false, 'first tail of a response is NOT a continuation');
+    assert.equal(metas[0]?.isFinal, false, 'a debounce emit is not the turn\'s last frame');
 
     feedTextDelta(adapter, 'Second paragraph.');
     feedSessionIdle(adapter);
@@ -132,6 +134,7 @@ describe('OpenCode output dedup (B4)', () => {
 
     // emit #2 is a continuation → the bot appends it RAW (no separator).
     assert.equal(metas[1]?.isContinuation, true, 'a later tail of the same response IS a continuation');
+    assert.equal(metas[1]?.isFinal, true, 'the idle flush is the turn\'s last frame');
 
     // Raw concat (bot's append semantics) reconstructs the full response —
     // each paragraph exactly once, with no inserted separator.

@@ -2525,11 +2525,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   flushPendingOutput(key: SessionKey): void {
     const session = this.sessions.get(keyToString(key));
     if (!session) return;
-    // The batch window ending early: the same emit its timer makes, with the timer cleared so it cannot emit the tail twice.
-    if (session.outputTimer) {
-      clearTimeout(session.outputTimer);
-      session.outputTimer = null;
-    }
+    // The batch window ending early: the same emit its timer makes (the emit clears the timer, so the tail is not sent twice).
     this.emitResponseTail(key, session);
   }
 
@@ -2540,19 +2536,12 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
   /**
    * @description End the batch windows early: send the sub-agent's text that is waiting in its window first (it streamed earlier than
-   * the parent's closing text), then the agent's, with both timers cleared so neither tail is sent twice. Nothing is reset here: a post
-   * goes on in the same buffers, and {@link flushOutput} resets them after it. `isFinal` rides the turn's last flush.
+   * the parent's closing text), then the agent's; each emit clears its own timer, so neither tail is sent twice. Nothing is reset here;
+   * the caller decides: a post into the running turn keeps the buffers, while a post that starts a turn and {@link flushOutput} reset
+   * them after it. `isFinal` rides the turn's last flush.
    */
   private emitPendingResponseTails(key: SessionKey, session: OpenCodeSession, isFinal = false): void {
-    if (session.childOutputTimer) {
-      clearTimeout(session.childOutputTimer);
-      session.childOutputTimer = null;
-    }
     this.emitChildResponseTail(key, session);
-    if (session.outputTimer) {
-      clearTimeout(session.outputTimer);
-      session.outputTimer = null;
-    }
     this.emitResponseTail(key, session, isFinal);
   }
 
@@ -2630,9 +2619,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * @description A note into the RUNNING turn (`AgentAdapter.queueNoteIntoRunningTurn`): `prompt_async` queues it and
    * OpenCode reads it between steps. Unlike {@link sendPromptAsync} nothing of the turn is reset — the tool-result
    * and error dedup and the wedged-turn detector stay as they are (a prompt resets them; like a prompt into a running
-   * turn, a note keeps the response accumulators, so the text being streamed goes on as one message). Refused while the turn waits out a provider retry (posting would not be read
-   * before the retry, and {@link sendPromptAsync}'s path would abort it), during a server restart, or when the session
-   * is not busy. The prompt counts as unconsumed until OpenCode shows it as a user message, like any prompt.
+   * turn, a note keeps the response accumulators, so the text being streamed goes on as one message). Refused while
+   * the turn waits out a provider retry (posting would not be read before the retry, and {@link sendPromptAsync}'s path
+   * would abort it), during a server restart, or when the session is not busy. The prompt counts as unconsumed until
+   * OpenCode shows it as a user message, like any prompt.
    */
   async queueNoteIntoRunningTurn(key: SessionKey, text: string): Promise<boolean> {
     const session = this.sessions.get(keyToString(key));
@@ -2690,7 +2680,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // Model + reasoning-effort overrides ride the prompt body (see buildPromptBody).
     const { body, messageId: postedMessageId } = this.createSessionPromptBody(session, input);
     // What the batch windows still hold is sent first, on EVERY post: the agent's text of a step in flight, and a sub-agent's, which
-    // goes on streaming after the parent went idle (a backgrounded sub-agent). It reaches the topic ahead of the message, before the
+    // goes on streaming after the parent went idle (a backgrounded sub-agent). It is sent before the prompt goes out, before the
     // arm. On an idle session with nothing pending this sends nothing.
     this.emitPendingResponseTails(key, session);
     // A post into the RUNNING turn (not one that replaces a provider retry, which aborts it): the step in flight goes on, so the buffers
@@ -5275,10 +5265,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       clearTimeout(session.outputTimer);
     }
 
-    session.outputTimer = setTimeout(() => {
-      session.outputTimer = null;
-      this.emitResponseTail(key, session);
-    }, sseOutputBatchMs);
+    session.outputTimer = setTimeout(() => this.emitResponseTail(key, session), sseOutputBatchMs);
   }
 
   /**
@@ -5293,10 +5280,6 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const isSummaryMessage = messageId === session.compactionSummaryMessageId;
     const isNewMessage = session.responseMessageId !== null && messageId !== session.responseMessageId;
     if (isNewMessage && (isSummaryMessage || session.isResponseCompactionSummary)) {
-      if (session.outputTimer) {
-        clearTimeout(session.outputTimer);
-        session.outputTimer = null;
-      }
       this.emitResponseTail(key, session);
       session.currentResponseText = '';
       session.lastEmittedLength = 0;
@@ -5319,8 +5302,15 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * response (nothing emitted yet), so it is NOT a continuation. `flushOutput`
    * resets `lastEmittedLength` to 0 after the final tail, so the next response
    * again starts with a non-continuation first tail.
+   *
+   * It clears the batch-window timer first: an early emit (a flush, a post, a summary's edge) must not leave the timer to send the
+   * same tail again, and the timer's own call finds it already fired.
    */
   private emitResponseTail(key: SessionKey, session: OpenCodeSession, isFinal = false): void {
+    if (session.outputTimer) {
+      clearTimeout(session.outputTimer);
+      session.outputTimer = null;
+    }
     const tail = session.currentResponseText.slice(session.lastEmittedLength);
     if (!tail.trim()) return;
     const isContinuation = session.lastEmittedLength > 0;
@@ -5372,10 +5362,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     if (session.childOutputTimer) {
       clearTimeout(session.childOutputTimer);
     }
-    session.childOutputTimer = setTimeout(() => {
-      session.childOutputTimer = null;
-      this.emitChildResponseTail(key, session);
-    }, sseOutputBatchMs);
+    session.childOutputTimer = setTimeout(() => this.emitChildResponseTail(key, session), sseOutputBatchMs);
   }
 
   /**
@@ -5386,9 +5373,13 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * `isContinuation`: the bot renders every sub-agent chunk as its own marked
    * message outside the parent's edit-in-place chain (acceptable v1 — `full`
    * is opt-in). The empty-string guard doubles as runtime tolerance for test
-   * fixtures that inject minimal session shapes.
+   * fixtures that inject minimal session shapes. Like {@link emitResponseTail} it clears its own batch-window timer first.
    */
   private emitChildResponseTail(key: SessionKey, session: OpenCodeSession): void {
+    if (session.childOutputTimer) {
+      clearTimeout(session.childOutputTimer);
+      session.childOutputTimer = null;
+    }
     if (!session.childResponseText) return;
     const tail = session.childResponseText.slice(session.childLastEmittedLength);
     if (!tail.trim()) return;
