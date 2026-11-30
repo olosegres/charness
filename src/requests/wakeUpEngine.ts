@@ -148,6 +148,11 @@ function checkIsPromptConsumedByLiveProcess(turn: WatchedTurn, probe: SessionTur
   return turn.isRequestPrompt && probe.isActive && !isAnotherProcess && checkIsTurnInputConsumed(turn, probe);
 }
 
+/** Whether the request prompt was written to the process the probe names as live (taken in yet or not). */
+function checkIsPromptWrittenToLiveProcess(turn: WatchedTurn, probe: SessionTurnProbe): boolean {
+  return turn.isRequestPrompt && probe.isActive && turn.writtenToProcess !== undefined && turn.writtenToProcess === probe.processGeneration;
+}
+
 /**
  * Whether a request prompt is in the conversation the agent had at this moment — what an ending command reads to tell a person whose
  * words nobody will read ({@link RequestWakeUpEngine.readPromptsReachedOrHeld}): taken in by the live process it was written to (R21, on
@@ -157,7 +162,7 @@ function checkIsPromptConsumedByLiveProcess(turn: WatchedTurn, probe: SessionTur
  */
 function checkIsPromptTakenInNow(turn: WatchedTurn, probe: SessionTurnProbe): boolean {
   if (probe.hasUnconsumedInput !== null) return checkIsPromptConsumedByLiveProcess(turn, probe);
-  return turn.isRequestPrompt && probe.isActive && turn.writtenToProcess !== undefined && turn.writtenToProcess === probe.processGeneration;
+  return checkIsPromptWrittenToLiveProcess(turn, probe);
 }
 
 /** Whether a request prompt waits in a start's or a stop's window (no process named yet): that window's end delivers or drops it. */
@@ -990,9 +995,7 @@ export class RequestWakeUpEngine {
    */
   private checkIsOwnPromptInLiveProcess(key: SessionKey, requestId: string): boolean {
     const turn = this.watched.get(requestId);
-    if (turn?.isRequestPrompt !== true || turn.writtenToProcess === undefined) return false;
-    const probe = this.deps.probeTurn(key);
-    return probe.isActive && turn.writtenToProcess === probe.processGeneration;
+    return turn !== undefined && checkIsPromptWrittenToLiveProcess(turn, this.deps.probeTurn(key));
   }
 
   private async raiseAlert(key: SessionKey, request: OpenRequestState, reason: RequestAlertReason): Promise<void> {
