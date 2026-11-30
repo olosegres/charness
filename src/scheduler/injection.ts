@@ -36,12 +36,22 @@ import {
 export const schedulerMcpServerName = 'charness';
 
 /**
- * @description Whether a tool name, as the agent reports it, is one of the bot's own MCP tools: Claude Code's `mcp__<server>__<tool>`
- * or OpenCode's `<server>_<tool>`, under the bot's server name or the one it had before the rename (an agent started then keeps
- * calling the old tool names until it restarts).
+ * @description The bot tool a tool name names, as the agent reports it — Claude Code's `mcp__<server>__<tool>` or OpenCode's
+ * `<server>_<tool>`, under the bot's server name or the one it had before the rename (an agent started then keeps calling the old tool
+ * names until it restarts): `<tool>`, or `null` for any other tool.
  */
+export function getBotMcpToolBaseName(toolName: string): string | null {
+  for (const serverName of [schedulerMcpServerName, legacySchedulerMcpServerName]) {
+    for (const prefix of [`mcp__${serverName}__`, `${serverName}_`]) {
+      if (toolName.startsWith(prefix)) return toolName.slice(prefix.length);
+    }
+  }
+  return null;
+}
+
+/** @description Whether a tool name, as the agent reports it, is one of the bot's own MCP tools ({@link getBotMcpToolBaseName}). */
 export function checkIsBotMcpToolName(toolName: string): boolean {
-  return [schedulerMcpServerName, legacySchedulerMcpServerName].some((serverName) => toolName.startsWith(`mcp__${serverName}__`) || toolName.startsWith(`${serverName}_`));
+  return getBotMcpToolBaseName(toolName) !== null;
 }
 
 /**

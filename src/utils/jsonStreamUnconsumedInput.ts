@@ -30,8 +30,8 @@ export interface UnconsumedInput {
    * interrupt or the busy watchdog forgets the marks (see {@link getInputsWithoutEchoMarks}).
    */
   hasUnmatchedEcho: boolean;
-  /** A person typed, spoke or sent it (`SendInputOptions.isPersonInput`): taken in mid-turn, its answer is watched (`utils/midTurnAnswerWatch.ts`). */
-  isPersonInput?: boolean;
+  /** Its mid-turn answer is watched (`SendInputOptions.isMidTurnAnswerWatched`, `utils/midTurnAnswerWatch.ts`) once it is taken in mid-turn. */
+  isMidTurnAnswerWatched?: boolean;
 }
 
 /** What the CLI joins the texts of messages it takes in together with (measured). */

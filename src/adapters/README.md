@@ -722,17 +722,25 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
 
 `utils/midTurnAnswerWatch.ts` keeps one watch per session (in memory; a restart mid-turn forgets it):
 
-- **Armed** by a person's message that opened no request (`SendInputOptions.isPersonInput`, set by `forwardPromptToAgent` through
-  `checkIsMidTurnAnswerWatched`; a request's silent turn has the wake-ups' own reminder) once it is in the RUNNING turn: json-stream —
-  its echo arrives after the turn already streamed something of its own (`hasAgentOutputInTurn`; the echo of a turn's opening prompt
-  comes first); OpenCode — it is posted while the session is busy (not as the replacement of a provider retry).
+- **Which messages.** `checkIsMidTurnAnswerWatched`: a person's own message that opened no request (a request's silent turn has the
+  wake-ups' own reminder), in a view that shows the stream (in «Answers only» the agent's text is hidden). Decided ONCE, in
+  `deliverPersonPromptAtWrite` where the request is known, and carried as `isMidTurnAnswerWatched` (`PromptDeliveryOptions` → the
+  startup buffer → `forwardPromptToAgent` → `SendInputOptions`): a buffered or replayed prompt is never re-judged without its request.
+- **Armed** once such a message is in the RUNNING turn: json-stream — its echo arrives after the turn already streamed something of
+  its own (`hasAgentOutputInTurn`; the echo of a turn's opening prompt comes first); OpenCode — it is posted while the session is busy
+  (not as the replacement of a provider retry), remembering the assistant message streaming then (`newestAssistantMessageId`: each
+  step is a message of its own, and OpenCode reads the post only at its NEXT step, so the rest of that step is never the answer). A
+  post that fails puts the watch back: the agent never got the message.
 - **Answered** by visible output after it: a text delta of the agent's own (json-stream counts it on arrival, not at the batched
-  flush; OpenCode at the emitted tail) or the agent's own call of `send_messages_to_user`, `send_file_to_user` or `answer_request`
-  (`checkIsVisibleAnswerTool`: `mcp__charness__<tool>` / `charness_<tool>`). A native question is no answer; a sub-agent's call is none.
-- **Decided** at the turn's end (json-stream `result`, OpenCode's own `session.idle`): armed and unanswered after a normal end → the
-  adapter emits `midTurnAnswerMissing` and the bot writes `midTurnAnswerReminderPrompt` through `deliverPromptOrBuffer`. An error
-  result, an own-turn failure, an interrupt (`/esc`) or a compaction turn clears the watch. The reminder is the bot's prompt, never a
-  person's, so its turn arms nothing: at most one reminder per such turn.
+  flush; OpenCode at the emitted tail, never a compaction summary's) or a DELIVERED call of the agent's own of `send_messages_to_user`
+  or `send_file_to_user` (json-stream: its `tool_result` is no error; OpenCode: its part is `completed`). `checkIsVisibleAnswerTool`
+  reads the name through `getBotMcpToolBaseName` (`scheduler/injection.ts`): either CLI's form, the current or the pre-rename server
+  name. Not `answer_request` (a watched message opened no request), not a native question, not a sub-agent's call.
+- **Decided** at the turn's end (json-stream `result`, OpenCode's own `session.idle`, after its wedge check): armed and unanswered
+  after a normal end → the adapter emits `midTurnAnswerMissing` and the bot writes `midTurnAnswerReminderPrompt` through
+  `deliverPromptOrBuffer`. No reminder after an error result or an own-turn failure, an interrupt (`/esc`), a json-stream compaction
+  turn, or an OpenCode wedged idle (its recovery replays the person's prompt; a reminder written first would replace it). The
+  reminder is the bot's prompt, never a watched one, so it arms nothing — also when it is taken in mid-turn: at most one per turn.
 
 Flows: `midTurnAnswerReminderE2e.test.ts` (json-stream, the fake `claude`'s `[midturn-hold]` turn), `midTurnAnswerReminderOpenCodeE2e.test.ts`.
 

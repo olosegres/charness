@@ -7,7 +7,7 @@
  *   → in a text block: the topic shows it, no reminder
  *   → through `send_messages_to_user` (no text): the topic shows it, no reminder
  *   → only in a thinking block and a tool call (the live incident): the bot continues the conversation with ONE reminder line; the
- *     agent answers that reminder hidden again, and no second reminder follows (the reminder is the bot's prompt, never a person's)
+ *     agent answers that reminder hidden again, and no second reminder follows after that silent reminder turn
  *
  * The reminder is read where the agent reads it: the fake's log of the prompts it was written. Nothing leaves the machine.
  * The branches the flow cannot reach — an interrupted or failed turn, a message that opened the turn instead of joining it, the OpenCode
@@ -183,7 +183,9 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     // The reminder's turn answers hidden again and ends; a next message then proves nothing more was written in between.
     await getCharness().waitFor('the reminder turn to end', replyTimeoutMs, () => countEndedTurns() >= endedTurnsBefore + 2);
     await sendPlainMessageAfterTurn('PLAIN-3');
-    assert.equal(countReminderPrompts(), 1, 'one reminder per mid-turn message: the reminder turn arms no watch');
+    // The reminder is written into an idle session (it opens its own turn), so this proves no second reminder after a silent reminder
+    // turn; a reminder taken in MID-turn arming nothing is `midTurnAnswerWatch.test.ts` › «the reminder itself, taken in mid-turn».
+    assert.equal(countReminderPrompts(), 1, 'no second reminder after a silent reminder turn');
     assert.equal(countAnswerMessages(), answersBefore, 'no answer reached the topic: the agent hid it twice');
   });
 });

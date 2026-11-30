@@ -82,7 +82,7 @@ export type ClaudeStreamAction =
   /** A settled assistant `tool_use` block → drives the transient tool status. */
   | { kind: 'toolUse'; tool: string; toolUseId: string; isSubagent: boolean }
   /** A `tool_result` fed back in a `user` message → the `toolResult` event. */
-  | { kind: 'toolResult'; toolUseId: string; output: string; isSubagent: boolean }
+  | { kind: 'toolResult'; toolUseId: string; output: string; isSubagent: boolean; isError: boolean }
   /** The turn ended (`result`); `resultText` is the final answer text; `usage`
    *  is the turn's token accounting (`null` when the frame carries none);
    *  `totalCostUsd` is the CLI's `total_cost_usd` — the CONVERSATION's running
@@ -450,7 +450,8 @@ export function classifyClaudeStreamMessage(msg: Record<string, unknown>): Claud
       const actions: ClaudeStreamAction[] = [];
       for (const block of content) {
         if (checkIsRecord(block) && block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
-          actions.push({ kind: 'toolResult', toolUseId: block.tool_use_id, output: extractToolResultOutput(block.content), isSubagent });
+          // `is_error`: the tool failed (an MCP tool's `isError` result too) — a send that failed put nothing in front of the user.
+          actions.push({ kind: 'toolResult', toolUseId: block.tool_use_id, output: extractToolResultOutput(block.content), isSubagent, isError: block.is_error === true });
         }
       }
       if (actions.length > 0) return actions;

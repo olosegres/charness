@@ -38,6 +38,11 @@ export interface PromptDeliveryDeps {
  */
 export interface PromptDeliveryOptions {
   isPersonInput?: boolean;
+  /**
+   * A person's prompt whose mid-turn answer is watched (`checkIsMidTurnAnswerWatched`), decided where its request is known — at the
+   * person's write — and kept through a startup buffer, so a replayed prompt is never re-judged without its request.
+   */
+  isMidTurnAnswerWatched?: boolean;
   isAccountsNoteCarrier?: boolean;
   lostWorkTelling?: LostWorkTelling;
   /**

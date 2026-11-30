@@ -361,6 +361,11 @@ export interface OpenCodeSession {
    */
   midTurnAnswerWatch: MidTurnAnswerWatch;
   /**
+   * The newest assistant message of the own session OpenCode announced (`message.updated`): every step of a turn is a message of its
+   * own, so it is the one streaming while a prompt is posted — the step before OpenCode reads that prompt. `null` before any.
+   */
+  newestAssistantMessageId: string | null;
+  /**
    * The failures of the current turn already handled, by their surfaced text. OpenCode reports most failures twice —
    * `session.error` AND the failed assistant message's `info.error`, in either order — and may update that message
    * more than once: each is posted (or handed to the auto-retry) once. Cleared by each prompt sent and at the session's
@@ -2365,6 +2370,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           awaitingTurnResponse: false,
           sawTurnActivity: false,
           midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
+          newestAssistantMessageId: null,
           handledTurnErrorTexts: new Set(),
           unconsumedInputCount: 0,
           seenUserMessageIds: new Set(),
@@ -2528,7 +2534,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   }
 
   sendInput(key: SessionKey, input: string, options: SendInputOptions = {}): void {
-    this.sendPromptAsync(key, input, options.isPersonInput === true);
+    this.sendPromptAsync(key, input, options.isMidTurnAnswerWatched === true);
   }
 
   /**
@@ -2568,13 +2574,13 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * — the same per-prompt override the prompt endpoint already uses for the
    * model selector. No separate request, no env configuration.
    */
-  private sendPromptAsync(key: SessionKey, input: string, isPersonInput = false): void {
+  private sendPromptAsync(key: SessionKey, input: string, isMidTurnAnswerWatched = false): void {
     if (this.serverRestart) {
       // Posted now, the prompt would hit the server that is down and be lost with
       // a raw `fetch failed`; it goes out once the restart has restored the session.
       // A restart that failed has stopped the session: the topic was told to send again.
       console.log(`[OpenCode] holding a prompt for ${keyToString(key)} until the server restart ends`);
-      void this.serverRestart.then(() => this.sendPromptAsync(key, input, isPersonInput));
+      void this.serverRestart.then(() => this.sendPromptAsync(key, input, isMidTurnAnswerWatched));
       return;
     }
     const session = this.sessions.get(keyToString(key));
@@ -2587,9 +2593,11 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     console.log(`[OpenCode] sendPromptAsync: "${input}"`);
     session.unconsumedInputCount += 1;
     const isReplacingProviderRetry = session.providerRetrySignature !== null || session.providerRetryAbortPromise !== null;
-    // A person's message into a running turn (not one that replaces a provider retry, which aborts that turn): OpenCode reads it between
-    // the turn's steps, and its answer is watched from here — the text reset below drops what the turn streamed before it.
-    if (isPersonInput && session.isBusy && !isReplacingProviderRetry) session.midTurnAnswerWatch = getWatchAfterMidTurnMessage();
+    // A watched message into a running turn (not one that replaces a provider retry, which aborts that turn): OpenCode reads it at the
+    // turn's NEXT step, so the step streaming now (its message) is never its answer. A post that fails puts the watch back.
+    const watchBeforePost = session.midTurnAnswerWatch;
+    const isArmedByThisPost = isMidTurnAnswerWatched && session.isBusy && !isReplacingProviderRetry;
+    if (isArmedByThisPost) session.midTurnAnswerWatch = getWatchAfterMidTurnMessage(session.newestAssistantMessageId);
 
     // Bot-side fallback naming (R1 safety net): on the first MEANINGFUL prompt
     // of an untitled session, schedule a rename that only fires if opencode's
@@ -2653,6 +2661,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         // idle to clear it if the POST failed — clear it so the next prompt
         // doesn't eat a spurious abort + wait.
         const current = this.sessions.get(keyToString(key));
+        // The agent never got the message: no reminder may ever name it.
+        if (isArmedByThisPost && current === session) session.midTurnAnswerWatch = watchBeforePost;
         if (current && !current.providerRetrySignature) {
           current.isBusy = false;
           current.awaitingTurnResponse = false;
@@ -3718,6 +3728,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         awaitingTurnResponse: false,
         sawTurnActivity: false,
         midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
+        newestAssistantMessageId: null,
         handledTurnErrorTexts: new Set(),
         unconsumedInputCount: 0,
         seenUserMessageIds: new Set(),
@@ -5206,7 +5217,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     this.emit('output', key, tail, meta);
     session.lastEmittedLength = session.currentResponseText.length;
     // A compaction summary is the server's text, never the agent's answer (and the topic may not show it).
-    if (!session.isResponseCompactionSummary) session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch);
+    if (!session.isResponseCompactionSummary) session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch, session.responseMessageId);
   }
 
   /**
@@ -5330,7 +5341,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const toolName = part.tool || 'tool';
     const state = part.state;
     if (!state) return;
-    if (!isSubagent && checkIsVisibleAnswerTool(toolName)) session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch);
+    // A send tool counts as the answer once it delivered (`completed`, never `error`); the agent's own call only.
+    if (!isSubagent && state.status === 'completed' && checkIsVisibleAnswerTool(toolName)) {
+      session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch, part.messageID ?? null);
+    }
 
     // Whether THIS part is the PARENT's own in-flight delegation whose
     // "working" indicator is owned by the dedicated `subagentStatus` message
@@ -5569,6 +5583,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // and counting those (the old unconditional set in handlePartUpdate) marked
     // every wedge as "active" and masked it (live miss 2026-08-16).
     if (info.role === 'assistant') session.sawTurnActivity = true;
+    if (isParentAssistantMessage && info.id) session.newestAssistantMessageId = info.id;
     // The summary message is stored (and announced here) before its text streams.
     if (isParentAssistantMessage && info.summary === true && info.id) {
       session.compactionSummaryMessageId = info.id;
@@ -5771,13 +5786,6 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // frame promptly instead of letting it sit out a stretched 429 debounce.
     this.flushOutput(key, true);
 
-    // Decided after the final flush, whose text counts: a failure or an abort already cleared the watch.
-    if (isOwnIdle) {
-      const isMidTurnAnswerReminderDue = checkIsMidTurnAnswerReminderDue(session.midTurnAnswerWatch, { isFailedOrInterrupted: false });
-      session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
-      if (isMidTurnAnswerReminderDue) this.emit('midTurnAnswerMissing', key);
-    }
-
     // Advance the seen-watermark only on the PARENT's own idle — a sub-agent
     // child idle (routed here via lineage) leaves the parent turn in flight.
     // Anchored on the last completed parent assistant message id (captured in
@@ -5795,8 +5803,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // bot can auto-recover (fresh session + replay); the session is
     // unrecoverable in place, so a notice alone leaves the topic dead. Resolved
     // once per prompt: the pending flag is cleared on this own idle regardless.
+    let isWedged = false;
     if (isOwnIdle && session.awaitingTurnResponse) {
-      const isWedged = checkIsWedgedTurn({
+      isWedged = checkIsWedgedTurn({
         awaitingResponse: true,
         sawActivity: session.sawTurnActivity,
         wasCompacting,
@@ -5804,6 +5813,14 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       });
       session.awaitingTurnResponse = false;
       if (isWedged) this.reportNoTurnResponse(key, session, 'wedgedIdle');
+    }
+
+    // Decided after the final flush, whose text counts, and after the wedge check: a wedged idle is a failed turn (its recovery replays
+    // the person's prompt, which a reminder written first would replace). A failure or an abort already cleared the watch.
+    if (isOwnIdle) {
+      const isMidTurnAnswerReminderDue = checkIsMidTurnAnswerReminderDue(session.midTurnAnswerWatch, { isFailedOrInterrupted: isWedged });
+      session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
+      if (isMidTurnAnswerReminderDue) this.emit('midTurnAnswerMissing', key);
     }
   }
 

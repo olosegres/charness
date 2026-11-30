@@ -152,7 +152,16 @@ describe('classifyClaudeStreamMessage — real captured events', () => {
       message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_bash1', content: 'hi' }] },
       parent_tool_use_id: null,
     };
-    assert.deepEqual(classify(msg), [{ kind: 'toolResult', toolUseId: 'toolu_bash1', output: 'hi', isSubagent: false }]);
+    assert.deepEqual(classify(msg), [{ kind: 'toolResult', toolUseId: 'toolu_bash1', output: 'hi', isSubagent: false, isError: false }]);
+  });
+
+  it('a tool_result with `is_error: true` (a failed tool, an MCP tool\'s error result) → toolResult flagged isError', () => {
+    const msg = {
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_send1', content: 'Nothing was sent.', is_error: true }] },
+      parent_tool_use_id: null,
+    };
+    assert.deepEqual(classify(msg), [{ kind: 'toolResult', toolUseId: 'toolu_send1', output: 'Nothing was sent.', isSubagent: false, isError: true }]);
   });
 
   it('user message with array-block tool_result → concatenated text output', () => {
@@ -162,7 +171,7 @@ describe('classifyClaudeStreamMessage — real captured events', () => {
       // A sub-agent's own tool result (`parent_tool_use_id` set) is flagged like its tool_use is.
       parent_tool_use_id: 'toolu_task1',
     };
-    assert.deepEqual(classify(msg), [{ kind: 'toolResult', toolUseId: 't1', output: 'line1\nline2', isSubagent: true }]);
+    assert.deepEqual(classify(msg), [{ kind: 'toolResult', toolUseId: 't1', output: 'line1\nline2', isSubagent: true, isError: false }]);
   });
 
   it('user message with no tool_result → userEcho (replay-user-messages ack)', () => {

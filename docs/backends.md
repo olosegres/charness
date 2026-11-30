@@ -284,6 +284,21 @@ Third-party OpenCode MCP servers, including a separate `telegram-mcp`, belong to
 the OpenCode configuration of the Linux user that runs the bot. They are not
 injected by Charness; run `opencode mcp list` as that user to verify them.
 
+## Messages you send while the agent works
+
+A message you send while the agent is in the middle of a turn is not held back: Claude Code (the stream-json backends) and OpenCode
+take it into the running turn, and the agent answers it as it goes. The bot makes sure that answer reaches you:
+
+- every agent is told to answer such a message through the bot's send tool, not in passing text (a model sometimes writes such an
+  answer into its hidden reasoning, and the topic shows nothing);
+- when a turn that took your message in still ends with nothing you can see after it — no text, no message the agent sent — the bot
+  at once asks the agent, in one line, to post its answer. It asks once; never after you stopped the turn (`/interrupt`), nor when
+  the turn failed.
+
+This applies to the `/verbosity` view «Stream only». In a view with answers («Stream + answers», «Answers only») your message is a
+request, and a request the agent leaves unanswered gets the bot's own reminder already. The deprecated tmux backend stops the turn before it types your message, so nothing is taken in
+mid-turn there.
+
 ## Two surfaces: group topics, bot DM, or both
 
 The bot serves two Telegram surfaces:

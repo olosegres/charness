@@ -68,7 +68,9 @@ test('the live forward awaits nothing between its start and the write to the age
 test('the live forward awaits the write\'s outcome — except for a person\'s own message, whose write never holds the topic\'s queue and whose failure is told in the topic', () => {
   // A json-stream stdin write that failed was only logged once, and a hand-over prompt counted as delivered was never read.
   const body = getFunctionBody('forwardPromptToLiveAgent');
-  assert.match(body, /const written = adapter\.sendInputAndWait \? adapter\.sendInputAndWait\(key, promptText\) : \(adapter\.sendInput\(key, promptText\), Promise\.resolve\(\)\);/);
+  assert.match(body, /const written = adapter\.sendInputAndWait \? adapter\.sendInputAndWait\(key, promptText, sendInputOptions\) : \(adapter\.sendInput\(key, promptText, sendInputOptions\), Promise\.resolve\(\)\);/);
+  // The write carries the mid-turn answer watch decided at the person's write (`utils/midTurnAnswerWatch.ts`), never re-derived here.
+  assert.ok(body.includes('const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true };'));
   const personBranch = body.indexOf('if (options.isPersonInput === true) {');
   const awaitWritten = body.indexOf('await written;');
   assert.ok(personBranch > body.indexOf('const written ='), 'the write is handed over first');
@@ -84,8 +86,8 @@ test('only a person\'s own prompts are marked as such: the text, voice and label
   // The state-routed write every person's prompt ends in (`deliverPromptByState`: text, voice, a file, an album, /schedule, a label, a
   // late answer), and the question-cancelling free text.
   const atWrite = getFunctionBody('deliverPersonPromptAtWrite');
-  assert.match(atWrite, /forward: \(\) => forwardPromptToAgent\(key, getThreadAdapter\(key\), text, sentAtMs, \{ messageContext, requestHeader, requestId, isPersonInput: true, isAccountsNoteCarrier \}\),/);
-  assert.match(atWrite, /, createPersonBufferedSettle\(key, requestId\), \{ isPersonInput: true, isAccountsNoteCarrier \}\);/, 'and its buffered twin');
+  assert.match(atWrite, /forward: \(\) => forwardPromptToAgent\(key, getThreadAdapter\(key\), text, sentAtMs, \{ messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier \}\),/);
+  assert.match(atWrite, /, createPersonBufferedSettle\(key, requestId\), \{ isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier \}\);/, 'and its buffered twin');
   assert.match(getFunctionBody('deliverPromptByState'), /\(opening\) => deliverPersonPromptAtWrite\(key, text, /, 'inside its request, marked in delivery (review 27 #1)');
   assert.match(getFunctionBody('deliverActivePrompt'), /return deliverPromptByState\(key, text, intake, sentAtMs, messageContext\);/, 'a person\'s prompt ends in it');
   assert.match(getFunctionBody('deliverPromptDuringStartup'), /await deliverPromptByState\(key, text, intake, undefined, messageContext\);/, 'one that arrived in a window too');
@@ -165,7 +167,7 @@ test('an API error that arms nothing holds the turn end until its stop, move or 
 
 test('a prompt that waits for an adopted replay keeps its lost-work wording when it lands in a start window (review 16 nit 7)', () => {
   const body = getFunctionBody('forwardPromptToAgent');
-  assert.ok(body.includes('const bufferedOptions: PromptDeliveryOptions = { isPersonInput: options.isPersonInput, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute };'));
+  assert.ok(body.includes('const bufferedOptions: PromptDeliveryOptions = { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute };'));
   assert.equal(body.match(/, bufferedOptions\);/g)?.length, 2, 'a person\'s prompt and a bot-made one alike');
 });
 

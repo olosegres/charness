@@ -1722,7 +1722,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // The turn in flight is persisted at once (same offset, flipped flag): a restart
     // during a long, silent tool call finds no frame after the offset to rebuild it.
     this.jsonStreamTailWriter?.(key, buildTailRecord(session, session.lastPersistedTailOffset));
-    return this.writeUserMessage(session, input, wasBusy, options.isPersonInput === true).catch((error: unknown) => {
+    return this.writeUserMessage(session, input, wasBusy, options.isMidTurnAnswerWatched === true).catch((error: unknown) => {
       // Nothing of this turn reached the CLI: it is not owed an echo (the write took its message back off the list), and — unless
       // the CLI showed life since — it is as busy as it was.
       if (session.lastStdoutActivityAt === turnStartedAt) session.isBusy = wasBusy;
@@ -1779,8 +1779,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * does, and a write that failed takes its message back off the list — no echo is owed for it. What went stale before this
    * write is dropped first: it must not come back to life beside the new message.
    */
-  private writeUserMessage(session: StreamSession, content: string, wasBusy: boolean, isPersonInput: boolean): Promise<void> {
-    const pending: UnconsumedInput = { text: content, since: Date.now(), hasUnmatchedEcho: false, isPersonInput };
+  private writeUserMessage(session: StreamSession, content: string, wasBusy: boolean, isMidTurnAnswerWatched: boolean): Promise<void> {
+    const pending: UnconsumedInput = { text: content, since: Date.now(), hasUnmatchedEcho: false, isMidTurnAnswerWatched };
     session.unconsumedInputs = [...getInputsOnTheirWay({ inputs: session.unconsumedInputs, isBusy: wasBusy, now: pending.since }), pending];
     return this.writeStdin(session, { type: 'user', message: { role: 'user', content } }, { userText: content }).catch((error: unknown) => {
       session.unconsumedInputs = session.unconsumedInputs.filter((unconsumed) => unconsumed !== pending);
@@ -2108,9 +2108,9 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
         // oldest entry not yet marked, which the turn's end drops. With nothing listed it marks nothing — a user line of the CLI's
         // own takes no message written after it with it.
         session.unconsumedInputs = inputsAfterEcho.length === inputsBeforeEcho.length ? getInputsWithOldestEchoMarked(inputsAfterEcho) : inputsAfterEcho;
-        // A person's message taken in after the turn already streamed something of its own is one the turn read mid-turn: its answer
+        // A watched message taken in after the turn already streamed something of its own is one the turn read mid-turn: its answer
         // is watched (a marked entry is a new object, so it counts as taken in here too).
-        if (session.hasAgentOutputInTurn && inputsBeforeEcho.some((input) => input.isPersonInput === true && !session.unconsumedInputs.includes(input))) {
+        if (session.hasAgentOutputInTurn && inputsBeforeEcho.some((input) => input.isMidTurnAnswerWatched === true && !session.unconsumedInputs.includes(input))) {
           session.midTurnAnswerWatch = getWatchAfterMidTurnMessage();
         }
         session.isBusy = true;
@@ -2261,7 +2261,6 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // channel); guard defensively.
     if (action.tool === 'AskUserQuestion') return;
     if (action.isSubagent) { this.markSubagentActive(session); return; }
-    if (checkIsVisibleAnswerTool(action.tool)) session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch);
     session.toolNamesById.set(action.toolUseId, action.tool);
     // Track it as in flight until its tool_result returns — a busy session with
     // an outstanding tool (e.g. a long silent Bash) must NOT trip the idle
@@ -2278,6 +2277,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // Skip AskUserQuestion's internal "questions have been answered" tool_result.
     if (session.questionToolUseIds.has(action.toolUseId)) return;
     const tool = session.toolNamesById.get(action.toolUseId) ?? 'tool';
+    // A send tool counts as the answer once it delivered (its result is no error); the agent's own call only.
+    if (!action.isSubagent && !action.isError && checkIsVisibleAnswerTool(tool)) {
+      session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch);
+    }
     this.trackScheduledJob(session, tool, action.output);
     if (!action.output.trim()) return;
     // Mode-agnostic emit — the bot applies the per-thread `/tool_results` pref.

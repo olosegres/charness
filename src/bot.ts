@@ -6583,7 +6583,7 @@ async function forwardPromptToAgent(
     buffer: async () => {
       const bufferedText = `${options.requestHeader ?? ''}${getPromptWithThreadMessageContext(key, text, options.messageContext)}`;
       // A post's wait is for this delivery's own routing; the startup buffer keeps none for the replay (`deliverPromptOrBuffer`).
-      const bufferedOptions: PromptDeliveryOptions = { isPersonInput: options.isPersonInput, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute };
+      const bufferedOptions: PromptDeliveryOptions = { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute };
       // A person's prompt that is dropped there is told about and closes its request, as at the person's own buffer.
       if (isPersonInput) {
         await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, options.requestId ?? null), bufferedOptions);
@@ -6615,6 +6615,8 @@ interface PromptForwardOptions {
    * agent, and a write that fails is told in the topic. Every other prompt waits for it.
    */
   isPersonInput?: boolean;
+  /** Its mid-turn answer is watched (`PromptDeliveryOptions.isMidTurnAnswerWatched`, decided at the person's write). */
+  isMidTurnAnswerWatched?: boolean;
   isRecoveryReplay?: boolean;
   isRequestReminder?: boolean;
   /** How the lost-work note this prompt carries asks to tell about the loss (`LostWorkTelling`; absent: `plain`). */
@@ -6774,8 +6776,8 @@ async function forwardPromptToLiveAgent(
   // reminder, as its start carried none. Read after the interrupt above, so a person's prompt that ended a bookkeeping turn is judged
   // on its own.
   getLimitNotes().noteTurnStart(key, { isBookkeeping: options.isAccountsNoteCarrier !== true && !isSlashCommand, isSessionIdle: adapter.checkIsBusy?.(key) === false });
-  // A person's message that opened no request is marked as theirs: one the backend takes into a running turn has its answer watched.
-  const sendInputOptions: SendInputOptions = { isPersonInput: checkIsMidTurnAnswerWatched(options) };
+  // A watched message (decided at the person's write) that the backend takes into a running turn has its answer watched.
+  const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true };
   const written = adapter.sendInputAndWait ? adapter.sendInputAndWait(key, promptText, sendInputOptions) : (adapter.sendInput(key, promptText, sendInputOptions), Promise.resolve());
   // S2 busy-onset arm: start the Claude liveness loop the moment the prompt is
   // forwarded — driven by `checkIsBusy`, not by waiting for an opportunistic
@@ -12084,7 +12086,7 @@ async function downloadIncomingFile(
  */
 const promptDeliveryDeps: PromptDeliveryDeps = {
   startupBuffer: startupPromptBuffer,
-  forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute }),
+  forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute }),
   checkIsSessionActive: (key) => checkIsAcceptingInput(key),
   // A tracker conversation has no topic to say a resume's notice in: it is logged.
   wakeSession: (key) => (checkIsTelegramKey(key)
@@ -13268,6 +13270,8 @@ function deliverPersonPromptAtWrite(
 ): Promise<LatePromptOutcome> {
   const { opening, sentAtMs, messageContext, isAccountsNoteCarrier } = options;
   const { header: requestHeader, requestId } = opening;
+  // Decided once, here, where the request is known; the buffered and the forwarded paths carry it.
+  const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId }, checkIsStreamShown(state.getDisplayPrefs(key).view));
   return deliverLatePrompt({
     checkIsWindowOpen: () => startupPromptBuffer.checkIsStarting(keyToString(key)),
     checkIsSessionActive: () => checkIsAcceptingInput(key),
@@ -13279,10 +13283,10 @@ function deliverPersonPromptAtWrite(
     reportRefused: () => reportDroppedPersonPrompt(key, requestId, true),
     buffer: async () => {
       const bufferedText = `${requestHeader}${getPromptWithThreadMessageContext(key, text, messageContext)}`;
-      await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId), { isPersonInput: true, isAccountsNoteCarrier });
+      await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier });
     },
     wake: () => wakeSleepingSessionForPrompt(key),
-    forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isAccountsNoteCarrier }),
+    forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier }),
     reportNoSession: async (isAlreadyTold) => {
       if (!isAlreadyTold) await replyToThread(key, t('agent.no_session'));
     },

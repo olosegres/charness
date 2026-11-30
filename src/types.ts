@@ -709,12 +709,11 @@ export interface SendInputOptions {
    */
   appendEnter?: boolean;
   /**
-   * A person typed, spoke or sent the input (not the bot's own prompt: a reminder, a scheduled run, a nudge), and it opened no request
-   * (a request's silent turn has the wake-ups' own reminder). A backend that takes
-   * input into a RUNNING turn watches such a message's answer and reports `midTurnAnswerMissing` when the turn ends with nothing
-   * visible after it (`utils/midTurnAnswerWatch.ts`).
+   * The input is a message whose mid-turn answer is watched (`checkIsMidTurnAnswerWatched`: a person's own, no request, a view that
+   * shows the stream — never the bot's own prompt). A backend that takes input into a RUNNING turn watches its answer and reports
+   * `midTurnAnswerMissing` when the turn ends with nothing visible after it (`utils/midTurnAnswerWatch.ts`).
    */
-  isPersonInput?: boolean;
+  isMidTurnAnswerWatched?: boolean;
 }
 
 /**
