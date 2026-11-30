@@ -1596,7 +1596,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       const tool = (await client.listTools()).tools.find((candidate) => candidate.name === 'send_messages_to_user');
       assert.match(tool?.title ?? '', /or the answer to a mid-turn message/);
       const description = tool?.description ?? '';
-      assert.match(description, /EXCEPT the answer to a user message that arrived while you were working \(mid-turn\) and carries no \[Request\] header \(one with it is answered through answer_request\): send that answer through this tool/);
+      assert.match(description, /EXCEPT the answer to a user message that arrived while you were working \(mid-turn\) and carries no \[Request\] header \(one with it is answered through answer_request\): send that answer through this tool \(a message that needs no reply too: acknowledge it briefly\)/);
       assert.match(description, /if the same step asks a native question, repeat the answer briefly in the question's text/);
       assert.match(description, /or to answer a mid-turn user message \(see the Note\)\./, 'the opening sentence names the one-message use too');
       assert.doesNotMatch(description, /only reach for it when multiple discrete messages are wanted/, 'the old «only for several messages» note no longer contradicts the rule');

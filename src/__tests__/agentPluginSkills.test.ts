@@ -193,7 +193,7 @@ describe('agent-plugin', () => {
 
   test('charness-orchestration: a mid-turn user message with no [Request] header is answered through send_messages_to_user, and a native question of the same step repeats it; the request bullet comes first', () => {
     const flat = readSkill('charness-orchestration').replace(/\s+/g, ' ');
-    assert.match(flat, /A user message with no `\[Request …\]` header that arrives while you are working \(mid-turn\) → answer it through `send_messages_to_user`; if the same step asks a native question, repeat the answer briefly in its text\./);
+    assert.match(flat, /A user message with no `\[Request …\]` header that arrives while you are working \(mid-turn\) → answer it through `send_messages_to_user` \(a message that needs no reply too: acknowledge it briefly\); if the same step asks a native question, repeat the answer briefly in its text\./);
     const requestRuleIndex = flat.indexOf('is answered through `answer_request`');
     const midTurnRuleIndex = flat.indexOf('arrives while you are working (mid-turn)');
     assert.ok(requestRuleIndex >= 0, 'the request rule is there');

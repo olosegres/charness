@@ -118,8 +118,9 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited"; exit 1; }; [ -n "$(fi
   `final`); do not repeat its text as plain text afterwards. A header that says to answer only when you have a result
   (a scheduled run) may be left unanswered: with nothing to report, end the turn silently.
 - A user message with no `[Request …]` header that arrives while you are working (mid-turn) → answer it through
-  `send_messages_to_user`; if the same step asks a native question, repeat the answer briefly in its text. A plain-text
-  answer mid-turn can be lost: the model may write it into a hidden reasoning block.
+  `send_messages_to_user` (a message that needs no reply too: acknowledge it briefly); if the same step asks a native
+  question, repeat the answer briefly in its text. A plain-text answer mid-turn can be lost: the model may write it into a
+  hidden reasoning block.
 - The passing-run video of a new e2e test → `send_file_to_user` (H.264 `.mp4`, sent as a video). Several
   separate items, e.g. one per finished scope → `send_messages_to_user`.
 - Work the user wants later → `schedule_create` with `onceAt` and a prompt that stands on its own.

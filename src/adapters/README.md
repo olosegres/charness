@@ -723,11 +723,11 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
 `utils/midTurnAnswerWatch.ts` keeps one watch per session (in memory; a restart mid-turn forgets it):
 
 - **Which messages.** `checkIsMidTurnAnswerWatched`: a person's own message that opened no request, in the view without requests
-  («Stream only»: it takes the topic's view). In a view with requests every typed message opens one (a request's silent turn
-  has the wake-ups' own reminder), and what opens none there — a late answer to the agent's question, a re-asked question's label —
-  belongs to a request the agent answers through `answer_request`. Decided ONCE, in
-  `deliverPersonPromptAtWrite` where the request is known, and carried as `isMidTurnAnswerWatched` (`PromptDeliveryOptions` → the
-  startup buffer → `forwardPromptToAgent` → `SendInputOptions`): a buffered or replayed prompt is never re-judged without its request.
+  («Stream only»: it takes the topic's view). In a view with requests every typed message opens one (a request's silent turn has the
+  wake-ups' own reminder), and what opens none there — a late answer to the agent's question, a re-asked question's label — belongs to
+  a request the agent answers through `answer_request`. Decided ONCE, in `deliverPersonPromptAtWrite` where the request is known, and
+  carried as `isMidTurnAnswerWatched` (`PromptDeliveryOptions` → the startup buffer → `forwardPromptToAgent` → `SendInputOptions`): a
+  buffered or replayed prompt is never re-judged without its request.
 - **Armed** once such a message is in the RUNNING turn: json-stream — its echo arrives after the turn already streamed something of
   its own (`hasAgentOutputInTurn`; the echo of a turn's opening prompt comes first); OpenCode — it is posted while the session is busy
   (not as the replacement of a provider retry, nor after a bot-issued abort whose idle has not come yet — `isAbortIdlePending`: the
@@ -750,11 +750,12 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   never counts in «Stream only». `checkIsAnswerTool`
   reads the name through `getBotMcpToolBaseName` (`scheduler/injection.ts`): either CLI's form, the current or the pre-rename server
   name. Not a native question, not a sub-agent's call.
-- **The step in flight keeps its text.** OpenCode batches a step's text for 500 ms, and each token restarts the window, so a
-  streaming sentence waits in the buffer. EVERY prompt (`sendPromptAsync`) first sends what waits there — the agent's text and a
-  sub-agent's, which goes on streaming after the parent went idle (a backgrounded sub-agent) — through the same helper as the turn
-  flush (`emitPendingResponseTails`); a note into the running turn resets nothing, so it sends nothing early. A post into the running turn then never empties the buffers: the step goes on in the same message,
-  and its own finish flush starts the next step afresh. Only a prompt that starts a turn resets them.
+- **The step in flight keeps its text.** OpenCode batches a step's text for 500 ms, and each token restarts the window, so a streaming
+  sentence waits in the buffer. EVERY prompt (`sendPromptAsync`) first sends what waits there — the agent's text and a sub-agent's,
+  which goes on streaming after the parent went idle (a backgrounded sub-agent) — through the same helper as the turn flush
+  (`emitPendingResponseTails`). A post into the running turn then never empties the buffers: the step goes on in the same message, and
+  its own finish flush starts the next step afresh. Only a prompt that starts a turn resets them. A note into the running turn resets
+  nothing, so it sends nothing early.
 - **Decided** at the turn's end (json-stream `result`, OpenCode's own `session.idle`, after its wedge check): armed and unanswered
   after a normal end → the adapter emits `midTurnAnswerMissing` and the bot writes `midTurnAnswerReminderPrompt` through
   `deliverPromptOrBuffer`. No reminder after an error result or an own-turn failure, an interrupt (`/esc`), a json-stream compaction

@@ -2525,7 +2525,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   flushPendingOutput(key: SessionKey): void {
     const session = this.sessions.get(keyToString(key));
     if (!session) return;
-    // The batch window ending early: the same emit its timer makes (the emit clears the timer, so the tail is not sent twice).
+    // The batch window ending early: the same emit its timer makes (the emit clears the timer).
     this.emitResponseTail(key, session);
   }
 
@@ -2536,9 +2536,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
   /**
    * @description End the batch windows early: send the sub-agent's text that is waiting in its window first (it streamed earlier than
-   * the parent's closing text), then the agent's; each emit clears its own timer, so neither tail is sent twice. Nothing is reset here;
-   * the caller decides: a post into the running turn keeps the buffers, while a post that starts a turn and {@link flushOutput} reset
-   * them after it. `isFinal` rides the turn's last flush.
+   * the parent's closing text), then the agent's; each emit clears its own timer. Nothing is reset here; the caller decides: a post
+   * into the running turn keeps the buffers, while a post that starts a turn and {@link flushOutput} reset them after it. `isFinal`
+   * rides the turn's last flush.
    */
   private emitPendingResponseTails(key: SessionKey, session: OpenCodeSession, isFinal = false): void {
     this.emitChildResponseTail(key, session);
@@ -5303,8 +5303,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * resets `lastEmittedLength` to 0 after the final tail, so the next response
    * again starts with a non-continuation first tail.
    *
-   * It clears the batch-window timer first: an early emit (a flush, a post, a summary's edge) must not leave the timer to send the
-   * same tail again, and the timer's own call finds it already fired.
+   * It clears the batch-window timer first, so no window stays armed after an early emit (a flush, a post, a summary's edge); the
+   * timer's own call finds it already fired.
    */
   private emitResponseTail(key: SessionKey, session: OpenCodeSession, isFinal = false): void {
     if (session.outputTimer) {

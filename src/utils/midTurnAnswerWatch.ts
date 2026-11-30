@@ -31,7 +31,7 @@ const answerToolNames: readonly string[] = ['send_messages_to_user', 'send_file_
  * Agent-facing: English.
  */
 export const midTurnAnswerReminderPrompt =
-  '[charness] Your answer to the user\'s message(s) that arrived mid-turn was not sent through send_messages_to_user (plain text may not reach the user). Send each such answer now through send_messages_to_user.';
+  '[charness] Your answer to the user\'s message(s) that arrived mid-turn was not sent through send_messages_to_user (plain text may not reach the user). Send each such answer (a short acknowledgement for a message that needs no reply) now through send_messages_to_user.';
 
 /** One session's watch: whether a watched message taken in mid-turn still waits for a delivered answer after it. */
 export interface MidTurnAnswerWatch {

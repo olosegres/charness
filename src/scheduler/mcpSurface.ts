@@ -1370,7 +1370,7 @@ function registerMessageSendTool(
         'items; an over-long text item is split automatically. Note: this does NOT replace your normal reply at ' +
         'the end of a turn, EXCEPT the answer to a user message that arrived while you were working (mid-turn) and ' +
         'carries no [Request] header (one with it is answered through answer_request): send that answer through this ' +
-        'tool — plain text mid-turn can be lost into hidden reasoning — and if the same step asks a native question, ' +
+        'tool (a message that needs no reply too: acknowledge it briefly) — plain text mid-turn can be lost into hidden reasoning — and if the same step asks a native question, ' +
         'repeat the answer briefly in the question\'s text. Never also print the same content as your reply text ' +
         '(that would post it twice).',
       inputSchema: sendMessageInput,
