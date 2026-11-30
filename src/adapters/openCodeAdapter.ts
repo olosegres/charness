@@ -2588,6 +2588,15 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   }
 
   /**
+   * @description The body of a prompt the bot posts into `session`, named by the bot: EVERY post goes through here, so the bot's posts
+   * sort in the order it made them and never before the newest message the session has shown (`utils/openCodeMessageId.ts`).
+   */
+  private createSessionPromptBody(session: OpenCodeSession, text: string): { body: Record<string, unknown>; messageId: string } {
+    const messageId = createOpenCodeMessageId(session.newestMessageId);
+    return { body: buildPromptBody(text, session.modelOverride, session.effortLevel, messageId), messageId };
+  }
+
+  /**
    * @description A note into the RUNNING turn (`AgentAdapter.queueNoteIntoRunningTurn`): `prompt_async` queues it and
    * OpenCode reads it between steps. Unlike {@link sendPromptAsync} nothing of the turn is reset — the response
    * accumulators, the tool-result and error dedup, the wedged-turn detector stay as they are, so the text being
@@ -2601,8 +2610,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     if (session.providerRetrySignature !== null || session.providerRetryAbortPromise !== null) return false;
     session.unconsumedInputCount += 1;
     try {
-      // Named from the one generator like every post of the bot: a note sent just before a watched message sorts before it.
-      await this.apiRequest('POST', `/session/${session.sessionId}/prompt_async`, buildPromptBody(text, session.modelOverride, session.effortLevel, createOpenCodeMessageId(session.newestMessageId)));
+      // Named like every post of the bot: a note sent just before a watched message sorts before it.
+      await this.apiRequest('POST', `/session/${session.sessionId}/prompt_async`, this.createSessionPromptBody(session, text).body);
       return true;
     } catch (e) {
       session.unconsumedInputCount = Math.max(0, session.unconsumedInputCount - 1);
@@ -2648,7 +2657,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // server receives them in — an unnamed post sent just before a watched one would get a LATER id from the server. A watched message into
     // a running turn (not one that replaces a provider retry, which aborts that turn): only a step that READ it — whose `parentID` is its
     // id or a later one — can answer it, and no event is needed to learn which message that is. A post that fails puts the watch back.
-    const postedMessageId = createOpenCodeMessageId(session.newestMessageId);
+    // Model + reasoning-effort overrides ride the prompt body (see buildPromptBody).
+    const { body, messageId: postedMessageId } = this.createSessionPromptBody(session, input);
     const watchBeforePost = session.midTurnAnswerWatch;
     const watchedMessageIdBeforePost = session.midTurnWatchedMessageId;
     const isWatchedPost = isMidTurnAnswerWatched && session.isBusy && !isReplacingProviderRetry;
@@ -2695,9 +2705,6 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       session.awaitingTurnResponse = false;
       session.sawTurnActivity = false;
     }
-
-    // Model + reasoning-effort overrides ride the prompt body (see buildPromptBody).
-    const body = buildPromptBody(input, session.modelOverride, session.effortLevel, postedMessageId);
 
     void (async () => {
       try {

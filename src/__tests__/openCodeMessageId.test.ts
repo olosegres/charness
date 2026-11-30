@@ -1,5 +1,5 @@
 /**
- * @description `createOpenCodeMessageId`: the id the bot posts a watched mid-turn message with must have OpenCode's ascending shape
+ * @description `createOpenCodeMessageId`: the id the bot posts every prompt with (a note too) must have OpenCode's ascending shape
  * (`msg_` + 12 hex digits of `ms · 4096 + counter` + 14 base62 characters), sort after every id made before it, and never sort before
  * the newest id the session has shown — a server clock ahead of the bot's would otherwise put the prompt before messages it follows.
  * How the watch uses the id is `midTurnAnswerWatch.test.ts` (OpenCode adapter) and `midTurnAnswerReminderOpenCodeE2e.test.ts`.
@@ -11,6 +11,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { checkIsOpenCodeMessageId, createOpenCodeMessageId } from '../utils/openCodeMessageId';
+import { createServerOpenCodeMessageId } from './openCodeServerMessageId';
 
 const openCodeIdRe = /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/;
 const fixedNowMs = 1_800_000_000_000;
@@ -27,7 +28,7 @@ describe('createOpenCodeMessageId', () => {
   });
 
   it('never sorts before the newest id the session showed (a server clock ahead of the bot\'s); an id of another shape is no bound', () => {
-    const serverId = createOpenCodeMessageId(null, fixedNowMs + 60_000);
+    const serverId = createServerOpenCodeMessageId(fixedNowMs + 60_000);
     const id = createOpenCodeMessageId(serverId, fixedNowMs);
     assert.match(id, openCodeIdRe);
     assert.ok(id > serverId);
@@ -35,7 +36,7 @@ describe('createOpenCodeMessageId', () => {
   });
 
   it('ids made one after another always ascend — also while one future id bumps them all (they never fall back to the random suffix)', () => {
-    const futureServerId = createOpenCodeMessageId(null, fixedNowMs + 3_600_000);
+    const futureServerId = createServerOpenCodeMessageId(fixedNowMs + 3_600_000);
     const ids = Array.from({ length: 20 }, () => createOpenCodeMessageId(futureServerId, fixedNowMs + 1));
     for (let index = 1; index < ids.length; index += 1) {
       assert.ok(ids[index].slice(4, 16) > ids[index - 1].slice(4, 16), `time part ${index} after ${index - 1}`);

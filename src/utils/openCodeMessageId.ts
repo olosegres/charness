@@ -5,7 +5,9 @@
  * OpenCode's message lists and the bot's own comparisons rely on. The ids the bot makes always ascend among themselves (the time part
  * issued last is kept here), and an id is never made earlier than `notBeforeId` (the newest id the session has shown): each id carries
  * its time, and a server clock that runs ahead of this one would otherwise sort the new prompt before messages it follows.
- * The 48-bit time part rolls over on 2028-10-17 20:04 UTC (OpenCode's own ids share the limit): ids made after it sort before older ones.
+ * The 48-bit time part rolls over on 2028-10-17 20:04 UTC (OpenCode's own ids share the limit). A running worker does not wrap: its
+ * ids stay just above the last one it made, one unit per id, until it restarts — it is OpenCode's own new ids that then sort before the
+ * bot's (for the mid-turn watch the worst case is one reminder too many).
  */
 
 import { randomInt } from 'node:crypto';

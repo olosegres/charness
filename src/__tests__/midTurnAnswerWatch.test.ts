@@ -33,6 +33,7 @@ import { checkIsMidTurnAnswerWatched, checkIsVisibleAnswerTool, getWatchAfterMid
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
 import { createOpenCodeMessageId } from '../utils/openCodeMessageId';
+import { createServerOpenCodeMessageId } from './openCodeServerMessageId';
 
 const key: SessionKey = makeTelegramKey(-100999666, 83);
 const sessionId = 'sess-mid-turn';
@@ -310,7 +311,7 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
 
   it('the arm: a watched message posted while busy arms (and is posted with an id after the newest the session showed); one posted while idle, one that replaces a provider retry, and a bot prompt do not', () => {
     const busy = createOpenCodeAdapter();
-    const serverId = createOpenCodeMessageId(null, Date.now() + 60_000);
+    const serverId = createServerOpenCodeMessageId(Date.now() + 60_000);
     busy.adapter['handleMessageUpdate'](openCodeKey, { info: { role: 'user', id: serverId, sessionID: openCodeSessionId } });
     const watchedId = postWatched(busy);
     assert.equal(busy.session.midTurnAnswerWatch.isArmed, true);
