@@ -747,10 +747,16 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   never counts in «Stream only». `checkIsVisibleAnswerTool`
   reads the name through `getBotMcpToolBaseName` (`scheduler/injection.ts`): either CLI's form, the current or the pre-rename server
   name. Not a native question, not a sub-agent's call.
+- **The step in flight keeps its text.** OpenCode batches a step's text for 500 ms, and each token restarts the window, so a
+  streaming sentence waits in the buffer. A post into the running turn first sends what waits there (the agent's and a sub-agent's,
+  before the arm), and never empties the buffers: the step goes on in the same message, and its own finish flush starts the next
+  step afresh. Only a prompt that starts a turn resets them.
 - **Decided** at the turn's end (json-stream `result`, OpenCode's own `session.idle`, after its wedge check): armed and unanswered
   after a normal end → the adapter emits `midTurnAnswerMissing` and the bot writes `midTurnAnswerReminderPrompt` through
   `deliverPromptOrBuffer`. No reminder after an error result or an own-turn failure, an interrupt (`/esc`), a json-stream compaction
-  turn, or an OpenCode wedged idle (its recovery replays the person's prompt; a reminder written first would replace it). The
+  turn, or an OpenCode wedged idle (its recovery replays the person's prompt; a reminder written first would replace it). On OpenCode
+  only a message a step of the turn READ is owed one: a message posted just as the server ended the turn, its idle still on the way,
+  opens a turn of its own (`checkIsWatchedMessageRead`). The
   reminder is the bot's prompt, never a watched one, so it arms nothing — also when it is taken in mid-turn: at most one per turn.
   Each watched message re-arms the watch, so one reminder covers every message taken in since the last visible output and asks for
   each answer.

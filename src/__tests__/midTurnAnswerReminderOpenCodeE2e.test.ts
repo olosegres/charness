@@ -14,6 +14,8 @@
  *   → the agent asks a question with buttons and the person types a reply instead: the bot aborts the turn and posts the reply after
  *     the abort, so the reply is no mid-turn message — the aborted turn's idle (its step's message carries «Aborted», as the real
  *     server's does) owes no reminder
+ *   → the person's message is posted while the agent is still streaming a sentence (tokens faster than the bot's batch window, nothing
+ *     sent yet): the words streamed before the post still reach the topic
  *
  * Every "no reminder" is read after the next plain message reached the server: a reminder is posted at the turn's idle, ahead of it.
  * The json-stream twin is `midTurnAnswerReminderE2e.test.ts`; the branches no flow reaches (a lost event, a later parent, two posts while
@@ -66,6 +68,8 @@ const sendMessagesAgentToolName = `${schedulerMcpServerName}_send_messages_to_us
 /** What the bot logs for each idle it handles, and for the «Aborted» error of an abort it issued. */
 const sessionIdleLogLine = '[OpenCode] Session idle';
 const abortSwallowedLogLine = '[OpenCode] Swallowed bot-issued abort';
+/** Faster than the bot's 500 ms batch window: each token restarts it, so nothing streamed is sent while the tokens keep coming. */
+const tokenIntervalMs = 100;
 const question = { requestId: 'que_mid_turn_1', header: 'Parser', question: 'Which parser should I write?', labels: ['recursive descent', 'table-driven'] } as const;
 
 let layout: IsolatedInstanceLayout | null = null;
@@ -271,6 +275,27 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     await topic.waitForMessage('the answer to the reply', (message) => message.text.includes('Using a parser generator.'));
     await idleAndWait(sessionId);
     await runPlainTurn('OC-18');
+    assert.equal(countReminderPrompts(), 2, 'still only the reminders of the steps before');
+  });
+
+  it('the person\'s message is posted while the agent is still streaming (nothing sent yet): the words streamed before it still reach the topic', async () => {
+    const sessionId = getTopicSessionId();
+    await sendPrompt('OC-19 a long task');
+    fakeOpenCode.emitSessionBusy(sessionId);
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-19_a', 'Words streamed before the message.');
+    const tokenTimer = setInterval(() => fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-19_a', ' More.'), tokenIntervalMs);
+    try {
+      // Posted at once, without waiting for the topic: the sentence is still in the bot's batch window.
+      await sendPrompt('OC-20 what about this?');
+    } finally {
+      clearInterval(tokenTimer);
+    }
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-19_a', ' Words after the message.');
+    await topic.waitForMessage('the words streamed before the post', (message) => message.text.includes('Words streamed before the message.'));
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-20_a', 'Answer to OC-20.');
+    await topic.waitForMessage('the answer to the mid-turn message', (message) => message.text.includes('Answer to OC-20.'));
+    await idleAndWait(sessionId);
+    await runPlainTurn('OC-21');
     assert.equal(countReminderPrompts(), 2, 'still only the reminders of the steps before');
   });
 });

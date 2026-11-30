@@ -2533,6 +2533,24 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     this.emitResponseTail(key, session);
   }
 
+  /** @description Whether a step announced in this session read the watched mid-turn message (its `parentID` is that id or a later one). */
+  private checkIsWatchedMessageRead(session: OpenCodeSession): boolean {
+    return [...session.assistantMessageParentIds.values()].some((parentId) => checkIsParentAtOrAfterWatchedMessage(parentId, session.midTurnWatchedMessageId));
+  }
+
+  /**
+   * @description End the batch windows early: send the sub-agent's and the agent's text that is waiting in them, with their timers
+   * cleared so neither tail is sent twice. Nothing is reset: the step goes on in the same buffers.
+   */
+  private emitPendingResponseTails(key: SessionKey, session: OpenCodeSession): void {
+    if (session.childOutputTimer) {
+      clearTimeout(session.childOutputTimer);
+      session.childOutputTimer = null;
+    }
+    this.emitChildResponseTail(key, session);
+    this.flushPendingOutput(key);
+  }
+
   checkHasUnconsumedInput(key: SessionKey): boolean {
     return (this.sessions.get(keyToString(key))?.unconsumedInputCount ?? 0) > 0;
   }
@@ -2666,6 +2684,11 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // id or a later one — can answer it, and no event is needed to learn which message that is. A post that fails puts the watch back.
     // Model + reasoning-effort overrides ride the prompt body (see buildPromptBody).
     const { body, messageId: postedMessageId } = this.createSessionPromptBody(session, input);
+    // A post into the RUNNING turn (not one that replaces a provider retry, which aborts it): the step in flight goes on, so its text
+    // stays in the buffers. What it streamed and the batch window still holds is sent first — before the arm, so a tail of a step that
+    // read an EARLIER watched message answers that one, never the message posted now.
+    const isPostIntoRunningTurn = session.isBusy && !isReplacingProviderRetry;
+    if (isPostIntoRunningTurn) this.emitPendingResponseTails(key, session);
     const watchBeforePost = session.midTurnAnswerWatch;
     const watchedMessageIdBeforePost = session.midTurnWatchedMessageId;
     const isWatchedPost = isMidTurnAnswerWatched && session.isBusy && !isReplacingProviderRetry && !session.isAbortIdlePending;
@@ -2682,15 +2705,17 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // must not gate prompt delivery, and a failure leaves the placeholder.
     this.maybeScheduleFallbackRename(session, input);
 
-    // Reset accumulated response text for new message
-    session.currentResponseText = '';
-    session.lastEmittedLength = 0;
-    session.responseMessageId = null;
-    session.isResponseCompactionSummary = false;
-    // The child (sub-agent) accumulator resets with the parent's — a new turn
-    // starts clean (a stale debounce firing later emits nothing: empty tail).
-    session.childResponseText = '';
-    session.childLastEmittedLength = 0;
+    if (!isPostIntoRunningTurn) {
+      // A prompt that starts a turn starts its response afresh. The child (sub-agent) accumulator resets with the parent's (a stale
+      // debounce firing later emits nothing: empty tail). Never for a post into the running turn: emptied there, the words the step
+      // streamed before the post and had not sent yet were lost — and its own finish flush already starts the next step afresh.
+      session.currentResponseText = '';
+      session.lastEmittedLength = 0;
+      session.responseMessageId = null;
+      session.isResponseCompactionSummary = false;
+      session.childResponseText = '';
+      session.childLastEmittedLength = 0;
+    }
     // New turn → previous turn's tool-result dedup ids can no longer matter
     // (see the field's JSDoc for why the turn flush is too early to clear).
     session.emittedToolResultPartIds.clear();
@@ -5901,9 +5926,12 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     }
 
     // Decided after the final flush, whose text counts, and after the wedge check: a wedged idle is a failed turn (its recovery replays
-    // the person's prompt, which a reminder written first would replace). A failure or an abort already cleared the watch.
+    // the person's prompt, which a reminder written first would replace). A failure or an abort already cleared the watch. Only a
+    // message a step of this turn READ is owed an answer: one posted just as the server ended the turn (its idle still on its way)
+    // opens a turn of its own instead — a lost step event then costs a missed reminder, never a false one.
     if (isOwnIdle) {
-      const isMidTurnAnswerReminderDue = checkIsMidTurnAnswerReminderDue(session.midTurnAnswerWatch, { isFailedOrInterrupted: isWedged });
+      const isMidTurnAnswerReminderDue = checkIsMidTurnAnswerReminderDue(session.midTurnAnswerWatch, { isFailedOrInterrupted: isWedged })
+        && this.checkIsWatchedMessageRead(session);
       session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
       session.newestVisibleOutputParentId = null;
       if (isMidTurnAnswerReminderDue) this.emit('midTurnAnswerMissing', key);

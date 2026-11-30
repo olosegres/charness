@@ -69,7 +69,7 @@ export function getWatchAfterVisibleOutput(watch: MidTurnAnswerWatch): MidTurnAn
   return watch.isArmed ? { isArmed: true, isAnswered: true } : watch;
 }
 
-/** @description Whether `agentToolName` is one of the bot's send tools, as the agent's CLI names it (`getBotMcpToolBaseName`). */
+/** @description Whether `agentToolName` is one of the bot's send tools or `answer_request`, as the agent's CLI names it (`getBotMcpToolBaseName`). */
 export function checkIsVisibleAnswerTool(agentToolName: string): boolean {
   const baseName = getBotMcpToolBaseName(agentToolName);
   return baseName !== null && visibleAnswerToolNames.includes(baseName);

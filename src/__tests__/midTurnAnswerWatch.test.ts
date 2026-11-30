@@ -11,7 +11,8 @@
  * replaces a provider retry, nor a bot prompt), a post never announced (the lost event the id makes harmless), a fresh session where a
  * step that read an earlier message writes text, two posts back to back while the agent starts (every post, a note too, is named by
  * the bot, so they sort in the order it posted them), a step with a LATER parent, the in-flight step's
- * delivered send, a send part that ended in `error`, an answer_request part `completed` or in `error`, `/esc` on an idle session
+ * delivered send, a send part that ended in `error`, a post into the running turn that keeps the step's unsent text, an idle with no
+ * step that read the watched message (posted as the server ended the turn), an answer_request part `completed` or in `error`, `/esc` on an idle session
  * followed by a turn the bot did not start (its busy lets the abort guard go), a compaction summary, a turn that fails, a wedged idle (its recovery replays the
  * person's prompt — no reminder may replace it), a post that fails (also after a later arm, and a watch put back judged against what
  * was already said meanwhile), a free-text reply to a pending question (the bot aborts the turn before posting it: no mid-turn message).
@@ -205,6 +206,8 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     session: OpenCodeSession;
     reminders: SessionKey[];
     noResponses: SessionKey[];
+    /** Every `output` event: the text and whether it continues the message before it. */
+    outputs: Array<{ text: string; isContinuation: boolean }>;
     posts: PostedPrompt[];
     /** Settle the held `prompt_async` posts in order: each call takes the oldest one still pending. */
     settleNextPost: (outcome: 'accepted' | 'refused') => Promise<void>;
@@ -227,7 +230,8 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     const noResponses: SessionKey[] = [];
     adapter.on('midTurnAnswerMissing', (reminderKey: SessionKey) => reminders.push(reminderKey));
     adapter.on('noResponse', (noResponseKey: SessionKey) => noResponses.push(noResponseKey));
-    adapter.on('output', () => {});
+    const outputs: OpenCodeHarness['outputs'] = [];
+    adapter.on('output', (_key: SessionKey, text: string, hints?: { isContinuation?: boolean }) => outputs.push({ text, isContinuation: hints?.isContinuation === true }));
     adapter.on('status', () => {});
     adapter.on('error', () => {});
     const settleNextPost = async (outcome: 'accepted' | 'refused'): Promise<void> => {
@@ -237,7 +241,7 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
       else post.reject(new Error('fetch failed'));
       await new Promise<void>((resolve) => setImmediate(resolve));
     };
-    return { adapter, session, reminders, noResponses, posts, settleNextPost };
+    return { adapter, session, reminders, noResponses, outputs, posts, settleNextPost };
   }
 
   function announceStep(harness: OpenCodeHarness, messageId: string, parentId: string): void {
@@ -387,6 +391,29 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     harness.adapter['handleSessionStatus'](openCodeKey, openCodeSessionId, { sessionID: openCodeSessionId, status: { type: 'busy' } });
     postWatched(harness);
     assert.equal(harness.session.midTurnAnswerWatch.isArmed, true, 'the turn\'s busy let the abort guard go');
+  });
+
+  it('a post into the running turn keeps what the step streamed and had not sent yet: it is sent before the post, and the step\'s next words continue the same message', () => {
+    const harness = createOpenCodeAdapter();
+    announceStep(harness, 'msg_step_a', createOpenCodeMessageId(null));
+    // Tokens arrive faster than the batch window: nothing is sent yet when the person's message is posted.
+    harness.adapter['handlePartUpdate'](openCodeKey, { sessionID: openCodeSessionId, messageID: 'msg_step_a', partID: 'msg_step_a_text', field: 'text', delta: 'Checking the lexer' }, false);
+    assert.deepEqual(harness.outputs, [], 'still in the batch window');
+    postWatched(harness);
+    assert.deepEqual(harness.outputs, [{ text: 'Checking the lexer', isContinuation: false }], 'sent before the post, not wiped by it');
+    streamText(harness, 'msg_step_a', ' and the parser.');
+    assert.deepEqual(harness.outputs.slice(1), [{ text: ' and the parser.', isContinuation: true }], 'the step in flight goes on in the same message');
+  });
+
+  it('a message posted just as the server ended the turn (busy still set, its idle on the way): the idle comes with no step that read it → no reminder; the message opens a turn of its own', () => {
+    const harness = createOpenCodeAdapter();
+    const earlierUserId = createOpenCodeMessageId(null);
+    postWatched(harness);
+    // The old turn's last step (it read an earlier message) reports after the post: activity, so no wedge either.
+    announceStep(harness, 'msg_step_old', earlierUserId);
+    idle(harness);
+    assert.deepEqual(harness.reminders, []);
+    assert.deepEqual(harness.noResponses, []);
   });
 
   it('a compaction summary streamed into the topic is the server\'s text, no answer → the reminder at the idle', () => {

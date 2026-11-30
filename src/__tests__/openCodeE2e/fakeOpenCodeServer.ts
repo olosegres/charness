@@ -820,7 +820,7 @@ export class FakeOpenCodeServer {
     const text = (body?.parts ?? []).filter((part) => part.type === 'text').map((part) => part.text ?? '').join('\n');
     const model = body?.model?.providerID && body.model.modelID ? `${body.model.providerID}/${body.model.modelID}` : null;
     this.prompts.push({ sessionId: session.id, directory: session.directory, text, model });
-    // The client's own id when it names one (the bot does for a watched mid-turn message), else one in OpenCode's ascending format: the
+    // The client's own id when it names one (the bot names every prompt it posts), else one in OpenCode's ascending format: the
     // bot compares a step's `parentID` with the message it watches, as strings.
     const userMessageId = body?.messageID ?? createOpenCodeMessageId(null);
     this.newestUserMessageIds.set(session.id, userMessageId);
