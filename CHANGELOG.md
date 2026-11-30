@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**An agent's answer to a message you send while it is working no longer gets lost: agents are now told to answer such a message through the bot's send tool.**
+Before, an agent sometimes wrote its reply to a mid-turn message into a hidden reasoning block, so the topic showed nothing although the agent believed it had answered. The bot's instructions and its orchestration skill now tell every agent to answer a mid-turn message through `send_messages_to_user` (and to repeat the answer in a question it asks in the same step).
+
 **A bot restart no longer leaves an agent stuck on its call to the bot's tools: before, a call under way at the restart (an answer still being pinned, say) waited about 2 minutes in Claude Code and a minute in OpenCode, and the agent's next answer in that topic came that late.**
 Now the bot lets the calls already running finish before it restarts, so the agent gets its result — an answer being posted and pinned is reported as delivered, not as an error the agent might answer by sending it again. A call still running after a few seconds is cut, and the agent is told at once instead of waiting.
 

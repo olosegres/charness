@@ -1600,6 +1600,9 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.match(instructions, /send_file_to_user/);
       assert.match(instructions, /send_messages_to_user/);
       assert.match(instructions, /fresh session/);
+      // A mid-turn answer in plain text can vanish into a hidden reasoning block, so it goes through the send tool.
+      assert.match(instructions, /answer a user message sent mid-turn \(plain text may get lost\) → send_messages_to_user/);
+      assert.match(instructions, /Review \/ remove jobs → schedule_list \/ schedule_cancel/);
       // Watchdogs go through a check, never a hand-made watcher.
       assert.match(instructions, /checkCommand/);
       assert.match(instructions, /NEVER build your own watcher/);

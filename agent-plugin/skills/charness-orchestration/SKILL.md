@@ -114,6 +114,9 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited"; exit 1; }; [ -n "$(fi
   a blocker, a fork, "ready to push" — ask as a native question (Claude Code: `AskUserQuestion`; OpenCode: its
   question tool); the bot pins it, and the pin notifies. In autonomous mode stop and report instead.
 - A question never stops your work: when the bot sets it aside, go on; the answer comes later as a message.
+- A user message that arrives while you are working (mid-turn) → answer it through `send_messages_to_user`; if the
+  same step asks a native question, repeat the answer briefly in its text. A plain-text answer mid-turn can be lost:
+  the model may write it into a hidden reasoning block.
 - A message headed `[Request <id> · from: …]` is answered through `answer_request` (`progress`, `question`,
   `final`); do not repeat its text as plain text afterwards. A header that says to answer only when you have a result
   (a scheduled run) may be left unanswered: with nothing to report, end the turn silently.
