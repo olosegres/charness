@@ -164,7 +164,7 @@ describe('OpenCode new session seeds effort from the saved pref (S7 lock)', () =
       const session = await waitForSession(adapter, keyToString(key));
 
       assert.equal((session as { effortLevel: string | null }).effortLevel, null);
-      assert.equal('variant' in buildPromptBody('hi', null, (session as { effortLevel: string | null }).effortLevel), false, 'no body.variant');
+      assert.equal('variant' in buildPromptBody('hi', null, (session as { effortLevel: string | null }).effortLevel, 'msg_0000000000001EffortSeedId1'), false, 'no body.variant');
     });
 
     it('clearing a pick on a live session drops it and takes the clamped instance default for the next prompt', async () => {

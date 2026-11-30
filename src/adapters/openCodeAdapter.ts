@@ -1325,18 +1325,19 @@ export interface OpenCodeProviderModel {
  * `variant` — can be unit-tested without a live session. Both are optional and
  * ride the same body, parallel to each other.
  *
- * @returns Body with `parts` always present; `model` only when a model override
- * is set; `variant` only when an effort level is set; `messageID` when the bot names the user message itself (every prompt it
- * posts, `utils/openCodeMessageId.ts`).
+ * @returns Body with `parts` and `messageID` always present — the bot names every user message it posts
+ * (`utils/openCodeMessageId.ts`), so a body cannot be built without one; `model` only when a model override is set; `variant`
+ * only when an effort level is set.
  */
 export function buildPromptBody(
   input: string,
   modelOverride: { providerID: string; modelID: string } | null,
   effortLevel: string | null,
-  messageId: string | null = null,
+  messageId: string,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
     parts: [{ type: 'text', text: input }],
+    messageID: messageId,
   };
   if (modelOverride) {
     const modelParam: Record<string, string> = { modelID: modelOverride.modelID };
@@ -1348,7 +1349,6 @@ export function buildPromptBody(
   if (effortLevel) {
     body.variant = effortLevel;
   }
-  if (messageId !== null) body.messageID = messageId;
   return body;
 }
 
