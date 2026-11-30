@@ -2,20 +2,20 @@
  * @description The mid-turn answer watch (`utils/midTurnAnswerWatch.ts`) at adapter level, in the branches the process-level flows do
  * not reach.
  *
- * json-stream: a turn the person interrupts, a turn that ends in an error, a turn the bot's own compaction ends, a watched message that OPENS a turn instead of joining one, a
+ * json-stream: a watched message answered in plain text only (no answer), a turn the person interrupts, a turn that ends in an error, a turn the bot's own compaction ends, a watched message that OPENS a turn instead of joining one, a
  * message the bot itself writes into a running turn (a reminder taken in mid-turn arms nothing: no loop), a sub-agent's send, a send
  * that FAILED (its `tool_result` is an error), an answer_request that succeeded or failed, a send under the bot's server name from before
  * the rename.
  * OpenCode — the watched message is posted with the bot's own id, and a step answers only when its `parentID` is that id or a later
  * one: the arm (a message posted while busy, with an id after the newest the session showed; not one posted while idle, one that
  * replaces a provider retry, nor a bot prompt), a post never announced (the lost event the id makes harmless), a fresh session where a
- * step that read an earlier message writes text, two posts back to back while the agent starts (every post, a note too, is named by
+ * step that read an earlier message sends, a step that read the message answering in plain text only (no answer), two posts back to back while the agent starts (every post, a note too, is named by
  * the bot, so they sort in the order it posted them), a step with a LATER parent, the in-flight step's
  * delivered send, a send part that ended in `error`, a post into the running turn that keeps the step's unsent text, an idle with no
  * step that read the watched message (posted as the server ended the turn), an answer_request part `completed` or in `error`, `/esc` on an idle session
  * followed by a turn the bot did not start (its busy lets the abort guard go), a compaction summary, a turn that fails, a wedged idle (its recovery replays the
  * person's prompt — no reminder may replace it), a post that fails (also after a later arm, and a watch put back judged against what
- * was already said meanwhile), a free-text reply to a pending question (the bot aborts the turn before posting it: no mid-turn message).
+ * was already answered meanwhile), a free-text reply to a pending question (the bot aborts the turn before posting it: no mid-turn message).
  * The id's own format: `openCodeMessageId.test.ts`.
  * And which forwarded prompts are watched at all, and the agent's names of the bot's send tools.
  *
@@ -33,7 +33,7 @@ import { ClaudeJsonStreamAdapter, type StreamSession } from '../adapters/claudeJ
 import { OpenCodeAdapter, type OpenCodeSession } from '../adapters/openCodeAdapter';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
-import { checkIsMidTurnAnswerWatched, checkIsVisibleAnswerTool, getWatchAfterMidTurnMessage } from '../utils/midTurnAnswerWatch';
+import { checkIsMidTurnAnswerWatched, checkIsAnswerTool, getWatchAfterMidTurnMessage } from '../utils/midTurnAnswerWatch';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
 import { createOpenCodeMessageId } from '../utils/openCodeMessageId';
@@ -46,6 +46,7 @@ const answerRequestToolName = 'mcp__charness__answer_request';
 
 const initFrame = JSON.stringify({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model' }) + '\n';
 const echoFrame = (text: string): string => JSON.stringify({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, isReplay: true }) + '\n';
+const textDeltaFrame = (text: string): string => JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } } }) + '\n';
 const thinkingFrame = JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Thinking.' } } }) + '\n';
 const toolUseFrame = (tool: string, toolUseId: string = `toolu_${tool}`, parentToolUseId: string | null = null): string =>
   JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: tool, input: {} }] }, parent_tool_use_id: parentToolUseId, session_id: sessionId }) + '\n';
@@ -84,6 +85,13 @@ describe('json-stream adapter — the mid-turn answer watch', () => {
     const { adapter, session, reminders } = createAdapter();
     await startTurnWithMidTurnMessage(adapter, session, { text: 'second', isWatched: true });
     adapter['onStdout'](session, resultFrame(false));
+    assert.deepEqual(reminders, [key]);
+  });
+
+  it('a watched message answered in plain text only (a text block after it, no send) → one reminder: only a delivered send or answer_request counts', async () => {
+    const { adapter, session, reminders } = createAdapter();
+    await startTurnWithMidTurnMessage(adapter, session, { text: 'second', isWatched: true });
+    adapter['onStdout'](session, textDeltaFrame('Here is the answer to your message.') + resultFrame(false));
     assert.deepEqual(reminders, [key]);
   });
 
@@ -164,16 +172,16 @@ describe('json-stream adapter — the mid-turn answer watch', () => {
 /** The bot's reminder line, as the adapter sees it: input like any other, not watched. */
 const midTurnReminderLine = '[charness] the reminder line';
 
-describe('checkIsVisibleAnswerTool — the bot\'s send tools as each CLI names them', () => {
+describe('checkIsAnswerTool — the bot\'s send tools as each CLI names them', () => {
   it('both send tools and answer_request under Claude Code\'s and OpenCode\'s names, the current and the pre-rename server name, count; a native question, another tool or a bare name do not', () => {
     for (const tool of ['send_messages_to_user', 'send_file_to_user', 'answer_request']) {
       for (const name of [`mcp__charness__${tool}`, `charness_${tool}`, `mcp__telegramBot__${tool}`, `telegramBot_${tool}`]) {
-        assert.equal(checkIsVisibleAnswerTool(name), true, name);
+        assert.equal(checkIsAnswerTool(name), true, name);
       }
-      assert.equal(checkIsVisibleAnswerTool(tool), false, `bare ${tool}`);
+      assert.equal(checkIsAnswerTool(tool), false, `bare ${tool}`);
     }
     for (const tool of ['AskUserQuestion', 'question', 'mcp__telegram__send_message', 'mcp__charness__schedule_create', 'charness_todo_update']) {
-      assert.equal(checkIsVisibleAnswerTool(tool), false, tool);
+      assert.equal(checkIsAnswerTool(tool), false, tool);
     }
   });
 });
@@ -191,8 +199,8 @@ describe('checkIsMidTurnAnswerWatched — which forwarded prompts have their mid
 });
 
 describe('OpenCode adapter — the arm, which step can answer (by `parentID` against the id the message was posted with), the turns that owe nothing', () => {
-  // Text of a step that read the message, and a delivered send of one, answering are the OpenCode flow's steps 2 and 3, the rest of the
-  // in-flight step's sentence being no answer its step 5 (`midTurnAnswerReminderOpenCodeE2e.test.ts`); what no flow reaches is here.
+  // Text of a step that read the message NOT answering, and a delivered send of one answering, are the OpenCode flow's steps 2 and 3, a
+  // send of the in-flight step being no answer its step 5 (`midTurnAnswerReminderOpenCodeE2e.test.ts`); what no flow reaches is here.
   const openCodeKey = makeTelegramKey(-100999666, 84);
   const openCodeSessionId = 'ses_mid_turn';
 
@@ -269,28 +277,28 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     return messageId;
   }
 
-  it('the review\'s lost event: a post never announced is still counted, then a watched post; a step that read the watched message writes text → no reminder', () => {
+  it('the review\'s lost event: a post never announced is still counted, then a watched post; a step that read the watched message sends the answer → no reminder', () => {
     const harness = createOpenCodeAdapter({ unconsumedInputCount: 1 });
     const watchedId = postWatched(harness);
     announceStep(harness, 'msg_step_b', watchedId);
-    streamText(harness, 'msg_step_b', 'Here is the answer.');
+    emitSendPart(harness, 'msg_step_b', 'completed');
     idle(harness);
     assert.deepEqual(harness.reminders, []);
   });
 
-  it('a fresh session (no step announced yet) and a post: a step that read an EARLIER message writes text, then the step that read the posted one only reasons → one reminder', () => {
+  it('a fresh session (no step announced yet) and a post: a step that read an EARLIER message sends, then the step that read the posted one only reasons → one reminder', () => {
     const harness = createOpenCodeAdapter();
     const earlierId = createOpenCodeMessageId(null);
     const watchedId = postWatched(harness);
     announceStep(harness, 'msg_step_a', earlierId);
-    streamText(harness, 'msg_step_a', 'Answering the first message.');
+    emitSendPart(harness, 'msg_step_a', 'completed');
     announceStep(harness, 'msg_step_b', watchedId);
     idle(harness);
     assert.deepEqual(harness.reminders, [openCodeKey]);
   });
 
-  it('two posts back to back while the agent starts: both named by the bot, in the order it posted them; the first (idle, unwatched) one\'s answer is no answer to the second (watched); text of a step that read the second answers', () => {
-    const run = (isSecondAnsweredInText: boolean): SessionKey[] => {
+  it('two posts back to back while the agent starts: both named by the bot, in the order it posted them; the first (idle, unwatched) one\'s answer is no answer to the second (watched); a send of a step that read the second answers', () => {
+    const run = (isSecondAnswered: boolean): SessionKey[] => {
       const harness = createOpenCodeAdapter({ isBusy: false });
       harness.adapter.sendInput(openCodeKey, 'first', { isMidTurnAnswerWatched: true });
       const watchedId = postWatched(harness, 'second');
@@ -299,9 +307,9 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
       assert.ok(firstId, 'the unwatched post is named by the bot as well');
       assert.ok(firstId < watchedId, 'the first post sorts before the second');
       announceStep(harness, 'msg_step_a', firstId);
-      streamText(harness, 'msg_step_a', 'Answering the first message.');
+      emitSendPart(harness, 'msg_step_a', 'completed');
       announceStep(harness, 'msg_step_b', watchedId);
-      if (isSecondAnsweredInText) streamText(harness, 'msg_step_b', 'Answering the second message.');
+      if (isSecondAnswered) emitSendPart(harness, 'msg_step_b', 'completed');
       idle(harness);
       return harness.reminders;
     };
@@ -309,14 +317,24 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     assert.deepEqual(run(true), [], 'a step that read the second one answered it');
   });
 
-  it('a step whose parent is LATER than the watched message (a note or OpenCode\'s own «Continue…» stored before it) read it too: its text answers → no reminder', () => {
+  it('a step whose parent is LATER than the watched message (a note or OpenCode\'s own «Continue…» stored before it) read it too: its send answers → no reminder', () => {
     const harness = createOpenCodeAdapter();
     postWatched(harness);
     const laterId = createOpenCodeMessageId(harness.session.midTurnWatchedMessageId);
     announceStep(harness, 'msg_step_c', laterId);
-    streamText(harness, 'msg_step_c', 'Here is the answer.');
+    emitSendPart(harness, 'msg_step_c', 'completed');
     idle(harness);
     assert.deepEqual(harness.reminders, []);
+  });
+
+  it('a step that read the message answers in plain text only (the text reaches the topic) → one reminder: only a delivered send or answer_request counts', () => {
+    const harness = createOpenCodeAdapter();
+    const watchedId = postWatched(harness);
+    announceStep(harness, 'msg_step_b', watchedId);
+    streamText(harness, 'msg_step_b', 'Here is the answer.');
+    assert.deepEqual(harness.outputs, [{ text: 'Here is the answer.', isContinuation: false }], 'the text did reach the topic');
+    idle(harness);
+    assert.deepEqual(harness.reminders, [openCodeKey]);
   });
 
   it('a delivered send of the step that was streaming when the message was posted (it read an earlier message) is no answer → one reminder', () => {
@@ -489,13 +507,13 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     assert.deepEqual(harness.reminders, [openCodeKey], 'the second message\'s silent answer is still reminded');
   });
 
-  it('a watch put back after a later post failed is judged against what was said meanwhile: the earlier message answered while the later post was in flight → no reminder', async () => {
+  it('a watch put back after a later post failed is judged against what was answered meanwhile: the earlier message answered while the later post was in flight → no reminder', async () => {
     const harness = createOpenCodeAdapter({}, 'held');
     const firstId = postWatched(harness, 'first');
     await harness.settleNextPost('accepted');
     postWatched(harness, 'second, its post will fail');
     announceStep(harness, 'msg_step_a', firstId);
-    streamText(harness, 'msg_step_a', 'Answering the first message.');
+    emitSendPart(harness, 'msg_step_a', 'completed');
     await harness.settleNextPost('refused');
     assert.equal(harness.session.midTurnWatchedMessageId, firstId, 'the first message\'s watch is back');
     idle(harness);

@@ -127,10 +127,10 @@ import { checkIsNotificationTurnPending, getPendingWorkHoldRemainingMs, getPendi
 import { getInputsAfterEcho, getInputsAfterTurnEnd, getInputsOnTheirWay, getInputsWithOldestEchoMarked, getInputsWithoutEchoMarks, type UnconsumedInput } from '../utils/jsonStreamUnconsumedInput';
 import {
   checkIsMidTurnAnswerReminderDue,
-  checkIsVisibleAnswerTool,
+  checkIsAnswerTool,
   createIdleMidTurnAnswerWatch,
   getWatchAfterMidTurnMessage,
-  getWatchAfterVisibleOutput,
+  getWatchAfterDeliveredAnswer,
   type MidTurnAnswerWatch,
 } from '../utils/midTurnAnswerWatch';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
@@ -363,7 +363,7 @@ export interface StreamSession {
    * comes after that is a message taken into the running turn (mid-turn), not the prompt that opens it. Cleared when a turn opens or ends.
    */
   hasAgentOutputInTurn: boolean;
-  /** Whether a person's message taken in mid-turn still waits for visible output in this turn (`utils/midTurnAnswerWatch.ts`). In memory only. */
+  /** Whether a person's message taken in mid-turn still waits for a delivered answer (a send tool's or `answer_request`'s successful call) in this turn (`utils/midTurnAnswerWatch.ts`). In memory only. */
   midTurnAnswerWatch: MidTurnAnswerWatch;
   outputTimer: NodeJS.Timeout | null;
   // — reasoning —
@@ -2208,8 +2208,6 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // Reasoning is over the moment the answer starts (Claude closes the thinking
     // block before the text block).
     this.finishReasoning(session);
-    // Counted as it arrives, not as it is flushed: text streamed before a mid-turn message may still sit in the batch when it is taken in.
-    if (text.trim()) session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch);
     session.currentResponseText += text;
     if (session.outputTimer) return; // a flush is already scheduled
     session.outputTimer = setTimeout(() => {
@@ -2278,8 +2276,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     if (session.questionToolUseIds.has(action.toolUseId)) return;
     const tool = session.toolNamesById.get(action.toolUseId) ?? 'tool';
     // A send tool counts as the answer once it delivered (its result is no error); the agent's own call only.
-    if (!action.isSubagent && !action.isError && checkIsVisibleAnswerTool(tool)) {
-      session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch);
+    if (!action.isSubagent && !action.isError && checkIsAnswerTool(tool)) {
+      session.midTurnAnswerWatch = getWatchAfterDeliveredAnswer(session.midTurnAnswerWatch);
     }
     this.trackScheduledJob(session, tool, action.output);
     if (!action.output.trim()) return;

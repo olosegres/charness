@@ -738,18 +738,21 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   server receives them in. The watched message's id is known at the arm, and only
   a step whose `parentID` is that id or a later one (`assistantMessageParentIds`; ids ascend) can answer it. No counter and no user-
   message event is needed: a lost event costs at most one reminder too many in its turn. A post that fails puts the watch back —
-  only if it is still the watch that post set (the failure can take 30 s) — judged against what was said meanwhile
-  (`newestVisibleOutputParentId`).
-- **Answered** by visible output after it: a text delta of the agent's own (json-stream counts it on arrival, not at the batched
-  flush; OpenCode at the emitted tail of a step that read the message, never a compaction summary's) or a DELIVERED call of the agent's own of `send_messages_to_user`,
-  `send_file_to_user` or `answer_request` (json-stream: its `tool_result` is no error; OpenCode: its part is `completed`). A
+  only if it is still the watch that post set (the failure can take 30 s) — judged against what was answered meanwhile
+  (`newestAnswerParentId`).
+- **Answered** only by a DELIVERED call of the agent's own of `send_messages_to_user`,
+  `send_file_to_user` or `answer_request` after it (json-stream: its `tool_result` is no error; OpenCode: its part is `completed`,
+  in a step that read the message) — the channel every agent is told to answer such a message through. The agent's plain text does
+  not count (the owner's choice): it cannot tell an answer from the narration of the work, which an orchestrating agent writes in
+  nearly every turn (in the live incident a narration line made two unanswered messages read as answered). An agent that answered in
+  plain text anyway gets the reminder and may repeat the answer. A
   successful `answer_request` is posted, and the agent is told to write no recap of it; with no open request the call fails, so it
-  never counts in «Stream only». `checkIsVisibleAnswerTool`
+  never counts in «Stream only». `checkIsAnswerTool`
   reads the name through `getBotMcpToolBaseName` (`scheduler/injection.ts`): either CLI's form, the current or the pre-rename server
   name. Not a native question, not a sub-agent's call.
 - **The step in flight keeps its text.** OpenCode batches a step's text for 500 ms, and each token restarts the window, so a
-  streaming sentence waits in the buffer. A post into the running turn first sends what waits there (the agent's and a sub-agent's,
-  before the arm), and never empties the buffers: the step goes on in the same message, and its own finish flush starts the next
+  streaming sentence waits in the buffer. A post into the running turn first sends what waits there (the agent's and a sub-agent's),
+  and never empties the buffers: the step goes on in the same message, and its own finish flush starts the next
   step afresh. Only a prompt that starts a turn resets them.
 - **Decided** at the turn's end (json-stream `result`, OpenCode's own `session.idle`, after its wedge check): armed and unanswered
   after a normal end → the adapter emits `midTurnAnswerMissing` and the bot writes `midTurnAnswerReminderPrompt` through
@@ -758,7 +761,7 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   only a message a step of the turn READ is owed one: a message posted just as the server ended the turn, its idle still on the way,
   opens a turn of its own (`checkIsWatchedMessageRead`). The
   reminder is the bot's prompt, never a watched one, so it arms nothing — also when it is taken in mid-turn: at most one per turn.
-  Each watched message re-arms the watch, so one reminder covers every message taken in since the last visible output and asks for
+  Each watched message re-arms the watch, so one reminder covers every message taken in since the last delivered answer and asks for
   each answer.
 
 Flows: `midTurnAnswerReminderE2e.test.ts` (json-stream, the fake `claude`'s `[midturn-hold]` turn), `midTurnAnswerReminderOpenCodeE2e.test.ts`.

@@ -4,18 +4,20 @@
  * (`openCodeE2e/fakeOpenCodeServer.ts`), in a topic whose view has no requests. OpenCode takes a prompt posted while a turn runs into
  * that turn (it reads it between steps); the flow plays what the "model" does next:
  *
- *   → it answers the message in text: no reminder
+ *   → it answers the message in text only: the topic shows it, yet ONE reminder (only a delivered send or answer_request counts: plain
+ *     text cannot be told from the narration of the work); the reminder's own turn brings no second
  *   → it calls `send_messages_to_user` (no text): no reminder
  *   → it only reasons and calls another tool (the live incident): when the turn idles, the bot posts ONE reminder line into the session;
  *     the reminder's own turn, silent too, brings no second
- *   → the step that was streaming when the message was posted goes on (more of its sentence), then the next step only reasons: the
- *     rest of that sentence is no answer (OpenCode reads the message only at its next step) → one more reminder
+ *   → the step that was streaming when the message was posted goes on and calls `send_messages_to_user`, then the next step only
+ *     reasons: that send is no answer (the step read an earlier message; OpenCode reads the new one only at its next step) → one more
+ *     reminder
  *   → the person interrupts the turn (`/esc`) after a message it took in: no reminder
  *   → the agent asks a question with buttons and the person types a reply instead: the bot aborts the turn and posts the reply after
  *     the abort, so the reply is no mid-turn message — the aborted turn's idle (its step's message carries «Aborted», as the real
  *     server's does) owes no reminder
  *   → the person's message is posted while the agent is still streaming a sentence (tokens faster than the bot's batch window, nothing
- *     sent yet): the words streamed before the post still reach the topic
+ *     sent yet): the words streamed before the post still reach the topic; the next step sends the answer: no reminder
  *
  * Every "no reminder" is read after the next plain message reached the server: a reminder is posted at the turn's idle, ahead of it.
  * The json-stream twin is `midTurnAnswerReminderE2e.test.ts`; the branches no flow reaches (a lost event, a later parent, two posts while
@@ -193,31 +195,39 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     await topic.sendAndAwaitReply('/opencode', 'ready in');
   });
 
-  it('a message taken in mid-turn and answered in text: no reminder', async () => {
+  it('a message taken in mid-turn and answered in text only: the topic shows it, yet ONE reminder at the idle (plain text does not count); its own turn brings no second', async () => {
+    const remindersBefore = countReminderPrompts();
     const sessionId = await startTurnAndSendMidTurn('OC-1', 'OC-2');
     fakeOpenCode.emitReasoningText(sessionId, 'msg_OC-2_a', 'The person asked something.');
     fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-2_b', 'Answer to OC-2.');
     await topic.waitForMessage('the answer in text', (message) => message.text.includes('Answer to OC-2.'));
     await idleAndWait(sessionId);
+    await getCharness().waitFor('the reminder to reach the session', replyTimeoutMs, () => countReminderPrompts() === remindersBefore + 1);
+    // The reminder's own turn sends the answer the way it was asked to.
+    fakeOpenCode.emitSessionBusy(sessionId);
+    fakeOpenCode.emitToolPart(sessionId, 'msg_reminder_oc2', sendMessagesAgentToolName, { status: 'completed', title: 'send' });
+    await idleAndWait(sessionId);
     await runPlainTurn('OC-3');
-    assert.equal(countReminderPrompts(), 0);
+    assert.equal(countReminderPrompts(), remindersBefore + 1);
   });
 
   it('a message taken in mid-turn and answered through send_messages_to_user (no text): no reminder', async () => {
+    const remindersBefore = countReminderPrompts();
     const sessionId = await startTurnAndSendMidTurn('OC-4', 'OC-5');
     fakeOpenCode.emitReasoningText(sessionId, 'msg_OC-5_a', 'I will send the answer.');
     fakeOpenCode.emitToolPart(sessionId, 'msg_OC-5_a', sendMessagesAgentToolName, { status: 'completed', title: 'send' });
     await idleAndWait(sessionId);
     await runPlainTurn('OC-6');
-    assert.equal(countReminderPrompts(), 0);
+    assert.equal(countReminderPrompts(), remindersBefore);
   });
 
   it('a message taken in mid-turn and answered only in reasoning: ONE reminder at the idle; its own silent turn brings no second', async () => {
+    const remindersBefore = countReminderPrompts();
     const sessionId = await startTurnAndSendMidTurn('OC-7', 'OC-8');
     fakeOpenCode.emitReasoningText(sessionId, 'msg_OC-8_a', 'Answering the person in my head.');
     fakeOpenCode.emitToolPart(sessionId, 'msg_OC-8_a', 'read', { status: 'completed', title: 'README.md' });
     await idleAndWait(sessionId);
-    await getCharness().waitFor('the reminder to reach the session', replyTimeoutMs, () => countReminderPrompts() === 1);
+    await getCharness().waitFor('the reminder to reach the session', replyTimeoutMs, () => countReminderPrompts() === remindersBefore + 1);
     // The reminder's own turn: reasoning only, again.
     fakeOpenCode.emitSessionBusy(sessionId);
     fakeOpenCode.emitReasoningText(sessionId, 'msg_reminder_a', 'Still answering in my head.');
@@ -225,26 +235,26 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     await runPlainTurn('OC-9');
     // The reminder is posted into an idle session (it opens its own turn), so this proves no second reminder after a silent reminder
     // turn; a reminder taken in MID-turn arming nothing is `midTurnAnswerWatch.test.ts` › «the reminder itself, taken in mid-turn».
-    assert.equal(countReminderPrompts(), 1, 'no second reminder after a silent reminder turn');
+    assert.equal(countReminderPrompts(), remindersBefore + 1, 'no second reminder after a silent reminder turn');
   });
 
-  it('the step that was streaming when the message was posted finishes its sentence, then the next step only reasons: that sentence is no answer → one reminder', async () => {
+  it('the step that was streaming when the message was posted calls send_messages_to_user, then the next step only reasons: that send is no answer → one reminder', async () => {
     const remindersBefore = countReminderPrompts();
     const sessionId = await startTurnAndSendMidTurn('OC-13', 'OC-14');
-    // More of the sentence the step `msg_OC-13_a` was writing when the message was posted: still that step, before OpenCode read it.
-    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-13_a', ' Checking the parser next.');
-    await topic.waitForMessage('the rest of the in-flight sentence', (message) => message.text.includes('Checking the parser next.'));
+    // A send of the step `msg_OC-13_a`, which was working when the message was posted: still that step, before OpenCode read it.
+    fakeOpenCode.emitToolPart(sessionId, 'msg_OC-13_a', sendMessagesAgentToolName, { status: 'completed', title: 'progress' });
     fakeOpenCode.emitReasoningText(sessionId, 'msg_OC-14_a', 'Answering the person in my head.');
     await idleAndWait(sessionId);
     await getCharness().waitFor('the reminder to reach the session', replyTimeoutMs, () => countReminderPrompts() === remindersBefore + 1);
     fakeOpenCode.emitSessionBusy(sessionId);
-    fakeOpenCode.emitAssistantText(sessionId, 'msg_reminder_b', 'Sorry, here is the answer.');
+    fakeOpenCode.emitToolPart(sessionId, 'msg_reminder_b', sendMessagesAgentToolName, { status: 'completed', title: 'send' });
     await idleAndWait(sessionId);
     await runPlainTurn('OC-15');
     assert.equal(countReminderPrompts(), remindersBefore + 1);
   });
 
   it('the person interrupts the turn after a message it took in: no reminder', async () => {
+    const remindersBefore = countReminderPrompts();
     const sessionId = await startTurnAndSendMidTurn('OC-10', 'OC-11');
     fakeOpenCode.emitReasoningText(sessionId, 'msg_OC-11_a', 'Thinking about the person\'s message.');
     const abortsHandledBefore = countLogLines(abortSwallowedLogLine);
@@ -252,10 +262,11 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     fakeTelegram.pushOperatorMessage(threadId, '/esc');
     await getCharness().waitFor('the bot to handle the aborted turn', replyTimeoutMs, () => countLogLines(abortSwallowedLogLine) > abortsHandledBefore && countLogLines(sessionIdleLogLine) > idlesBefore);
     await runPlainTurn('OC-12');
-    assert.equal(countReminderPrompts(), 2, 'still only the reminders of the steps before');
+    assert.equal(countReminderPrompts(), remindersBefore);
   });
 
   it('the agent asks a question and the person types a reply instead of tapping: the reply follows the bot\'s abort, no reminder', async () => {
+    const remindersBefore = countReminderPrompts();
     const sessionId = getTopicSessionId();
     await sendPrompt('OC-16 write the compiler');
     fakeOpenCode.emitSessionBusy(sessionId);
@@ -275,10 +286,11 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     await topic.waitForMessage('the answer to the reply', (message) => message.text.includes('Using a parser generator.'));
     await idleAndWait(sessionId);
     await runPlainTurn('OC-18');
-    assert.equal(countReminderPrompts(), 2, 'still only the reminders of the steps before');
+    assert.equal(countReminderPrompts(), remindersBefore);
   });
 
   it('the person\'s message is posted while the agent is still streaming (nothing sent yet): the words streamed before it still reach the topic', async () => {
+    const remindersBefore = countReminderPrompts();
     const sessionId = getTopicSessionId();
     await sendPrompt('OC-19 a long task');
     fakeOpenCode.emitSessionBusy(sessionId);
@@ -292,10 +304,10 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     }
     fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-19_a', ' Words after the message.');
     await topic.waitForMessage('the words streamed before the post', (message) => message.text.includes('Words streamed before the message.'));
-    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-20_a', 'Answer to OC-20.');
-    await topic.waitForMessage('the answer to the mid-turn message', (message) => message.text.includes('Answer to OC-20.'));
+    // The step that read the message sends the answer.
+    fakeOpenCode.emitToolPart(sessionId, 'msg_OC-20_a', sendMessagesAgentToolName, { status: 'completed', title: 'send' });
     await idleAndWait(sessionId);
     await runPlainTurn('OC-21');
-    assert.equal(countReminderPrompts(), 2, 'still only the reminders of the steps before');
+    assert.equal(countReminderPrompts(), remindersBefore);
   });
 });

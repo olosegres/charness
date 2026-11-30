@@ -3,11 +3,14 @@
  * that answer into a hidden reasoning block (a live incident: three such answers held only thinking blocks and a tool call, no text),
  * so the topic shows nothing although the agent believes it answered. Each backend that takes a message into a running turn (the
  * json-stream Claude host, OpenCode) keeps one {@link MidTurnAnswerWatch} per session: it is armed when a watched message (one the bot
- * marked: {@link checkIsMidTurnAnswerWatched}) is taken in mid-turn, marked answered by visible output after it — the agent's own text,
- * or a SUCCESSFUL call of one of the bot's send tools or of `answer_request` — and decided at the turn's end. A turn that ended normally with the watch still
+ * marked: {@link checkIsMidTurnAnswerWatched}) is taken in mid-turn, marked answered by a DELIVERED answer after it — a SUCCESSFUL call
+ * of one of the bot's send tools or of `answer_request`, the channel every agent is told to answer such a message through — and decided
+ * at the turn's end. The agent's plain text does not count (the owner's choice): it cannot tell an answer from the narration of the
+ * work, which an orchestrating agent writes in nearly every turn — in the live incident a narration line made two unanswered messages
+ * read as answered. An agent that answered in plain text anyway gets the reminder and may repeat the answer. A turn that ended normally with the watch still
  * unanswered gets ONE reminder (`midTurnAnswerReminderPrompt`), which the bot writes as its own prompt: it is never a watched message,
  * so it arms no watch of its own — no loop. A turn that failed or was interrupted gets none. A native question alone is no answer: it
- * is not one of {@link visibleAnswerToolNames}. Pure.
+ * is not one of {@link answerToolNames}. Pure.
  */
 
 import { getBotMcpToolBaseName } from '../scheduler/injection';
@@ -20,16 +23,17 @@ import { checkAreRequestsEnabled } from './topicView';
  * question joins it) — its successful answer is posted, and the agent is told to write no recap of it. With no open request the call
  * fails, so it never counts in the view without requests.
  */
-const visibleAnswerToolNames: readonly string[] = ['send_messages_to_user', 'send_file_to_user', 'answer_request'];
+const answerToolNames: readonly string[] = ['send_messages_to_user', 'send_file_to_user', 'answer_request'];
 
 /**
- * What the bot writes into the conversation when a mid-turn message's turn ended with nothing visible after it. Each watched message re-arms
- * the watch, so one reminder stands for every message taken in since the last visible output: it names them all. Agent-facing: English.
+ * What the bot writes into the conversation when a mid-turn message's turn ended with no delivered answer after it. Each watched message
+ * re-arms the watch, so one reminder stands for every message taken in since the last delivered answer: it names them all.
+ * Agent-facing: English.
  */
 export const midTurnAnswerReminderPrompt =
-  '[charness] Your answer to the user\'s message(s) that arrived mid-turn was not posted (no visible text reached the topic). Repeat each such answer now through send_messages_to_user.';
+  '[charness] Your answer to the user\'s message(s) that arrived mid-turn was not sent through send_messages_to_user (plain text may not reach the user). Send each such answer now through send_messages_to_user.';
 
-/** One session's watch: whether a watched message taken in mid-turn still waits for visible output after it. */
+/** One session's watch: whether a watched message taken in mid-turn still waits for a delivered answer after it. */
 export interface MidTurnAnswerWatch {
   isArmed: boolean;
   isAnswered: boolean;
@@ -61,18 +65,18 @@ export function getWatchAfterMidTurnMessage(): MidTurnAnswerWatch {
 }
 
 /**
- * @description The watch after visible output of a step that READ the watched message (the backend decides which output that is:
- * json-stream counts what follows the take-in, OpenCode what a step whose `parentID` is that message or a later one wrote): an armed
+ * @description The watch after a delivered answer of a step that READ the watched message (the backend decides which call that is:
+ * json-stream counts what follows the take-in, OpenCode a call of a step whose `parentID` is that message or a later one): an armed
  * watch is answered.
  */
-export function getWatchAfterVisibleOutput(watch: MidTurnAnswerWatch): MidTurnAnswerWatch {
+export function getWatchAfterDeliveredAnswer(watch: MidTurnAnswerWatch): MidTurnAnswerWatch {
   return watch.isArmed ? { isArmed: true, isAnswered: true } : watch;
 }
 
 /** @description Whether `agentToolName` is one of the bot's send tools or `answer_request`, as the agent's CLI names it (`getBotMcpToolBaseName`). */
-export function checkIsVisibleAnswerTool(agentToolName: string): boolean {
+export function checkIsAnswerTool(agentToolName: string): boolean {
   const baseName = getBotMcpToolBaseName(agentToolName);
-  return baseName !== null && visibleAnswerToolNames.includes(baseName);
+  return baseName !== null && answerToolNames.includes(baseName);
 }
 
 /**

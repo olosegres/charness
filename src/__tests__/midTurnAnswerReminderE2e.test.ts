@@ -4,7 +4,8 @@
  * (json-stream backend) in a topic whose view has no requests. In each step a `[midturn-hold]` turn works, the person sends a second
  * message, the fake takes it into the RUNNING turn (an echo of it, as the real CLI does at a tool boundary) and answers it:
  *
- *   → in a text block: the topic shows it, no reminder
+ *   → in a text block only: the topic shows it, yet the bot writes ONE reminder line (only a delivered send or answer_request counts:
+ *     plain text cannot be told from the narration of the work); the reminder's own turn brings no second
  *   → through `send_messages_to_user` (no text): the topic shows it, no reminder
  *   → only in a thinking block and a tool call (the live incident): the bot continues the conversation with ONE reminder line; the
  *     agent answers that reminder hidden again, and no second reminder follows after that silent reminder turn
@@ -158,26 +159,32 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     await topic.sendAndAwaitReply('/claude', 'ready in');
   });
 
-  it('a message taken in mid-turn and answered in text: the topic shows the answer, the agent gets no reminder', async () => {
-    await runMidTurnExchange('MID-1', 'MID-2', 'text');
+  it('a message taken in mid-turn and answered in text only: the topic shows the answer, yet the agent gets ONE reminder (plain text does not count); its own turn brings no second', async () => {
+    const remindersBefore = countReminderPrompts();
+    const endedTurnsBefore = await runMidTurnExchange('MID-1', 'MID-2', 'text');
     await topic.waitForMessage('the answer in text', (message) => message.text.includes(fakeMidTurnAnswerText));
+    await getCharness().waitFor('the reminder to reach the agent', replyTimeoutMs, () => countReminderPrompts() === remindersBefore + 1);
+    // The reminder's turn answers in text again and ends; a next message then proves nothing more was written in between.
+    await getCharness().waitFor('the reminder turn to end', replyTimeoutMs, () => countEndedTurns() >= endedTurnsBefore + 2);
     await sendPlainMessageAfterTurn('PLAIN-1');
-    assert.equal(countReminderPrompts(), 0);
+    assert.equal(countReminderPrompts(), remindersBefore + 1, 'one reminder: the reminder\'s own turn is watched by nobody');
   });
 
   it('a message taken in mid-turn and answered through send_messages_to_user: the topic shows it, the agent gets no reminder', async () => {
+    const remindersBefore = countReminderPrompts();
     const answersBefore = countAnswerMessages();
     await runMidTurnExchange('MID-3', 'MID-4', 'send');
     await getCharness().waitFor('the sent answer to reach the topic', replyTimeoutMs, () => countAnswerMessages() > answersBefore);
     await sendPlainMessageAfterTurn('PLAIN-2');
-    assert.equal(countReminderPrompts(), 0);
+    assert.equal(countReminderPrompts(), remindersBefore);
   });
 
   it('a message taken in mid-turn and answered only in hidden reasoning: ONE reminder line continues the conversation; its own silent turn brings no second', async () => {
+    const remindersBefore = countReminderPrompts();
     const answersBefore = countAnswerMessages();
     const endedTurnsBefore = await runMidTurnExchange('MID-5', 'MID-6', 'hidden');
-    await getCharness().waitFor('the reminder to reach the agent', replyTimeoutMs, () => countReminderPrompts() === 1);
-    const reminder = readJsonLines<PromptRecord>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).find((prompt) => prompt.text.includes(midTurnAnswerReminderPrompt));
+    await getCharness().waitFor('the reminder to reach the agent', replyTimeoutMs, () => countReminderPrompts() === remindersBefore + 1);
+    const reminder = readJsonLines<PromptRecord>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).filter((prompt) => prompt.text.includes(midTurnAnswerReminderPrompt)).at(-1);
     assert.ok(reminder, 'the reminder is a prompt of its own');
     assert.doesNotMatch(reminder.text, /MID-6/, 'the reminder is the bot\'s line, never a copy of the person\'s message');
     // The reminder's turn answers hidden again and ends; a next message then proves nothing more was written in between.
@@ -185,7 +192,7 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     await sendPlainMessageAfterTurn('PLAIN-3');
     // The reminder is written into an idle session (it opens its own turn), so this proves no second reminder after a silent reminder
     // turn; a reminder taken in MID-turn arming nothing is `midTurnAnswerWatch.test.ts` › «the reminder itself, taken in mid-turn».
-    assert.equal(countReminderPrompts(), 1, 'no second reminder after a silent reminder turn');
+    assert.equal(countReminderPrompts(), remindersBefore + 1, 'no second reminder after a silent reminder turn');
     assert.equal(countAnswerMessages(), answersBefore, 'no answer reached the topic: the agent hid it twice');
   });
 });

@@ -6411,12 +6411,13 @@ function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
 }
 
 /**
- * @description A turn took a person's message in mid-turn and ended with nothing visible after it (the answer likely went into a hidden
- * reasoning block): the conversation is continued at once with one line asking for the answer through the send tool. The line is the
+ * @description A turn took a person's message in mid-turn and ended with no delivered answer after it — no successful call of the
+ * send tools or `answer_request` (an answer in plain text may have gone into a hidden reasoning block, or read like narration): the
+ * conversation is continued at once with one line asking for the answer through the send tool. The line is the
  * bot's own prompt, never a person's, so its turn arms no watch: one reminder per such turn, never a loop.
  */
 function remindMidTurnAnswerMissing(key: SessionKey): void {
-  console.log(`[mid-turn] ${keyToString(key)}: a message taken in mid-turn got no visible answer — reminding the agent`);
+  console.log(`[mid-turn] ${keyToString(key)}: a message taken in mid-turn got no answer through the send tools — reminding the agent`);
   void deliverPromptOrBuffer(key, midTurnAnswerReminderPrompt).catch((e) =>
     console.warn(`[mid-turn] ${keyToString(key)}: the reminder was not delivered:`, e instanceof Error ? e.message : e));
 }

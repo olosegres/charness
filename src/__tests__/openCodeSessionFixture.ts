@@ -53,7 +53,7 @@ export function createOpenCodeSessionFixture(overrides: Partial<OpenCodeSession>
     isAbortIdlePending: false,
     midTurnWatchedMessageId: null,
     newestMessageId: null,
-    newestVisibleOutputParentId: null,
+    newestAnswerParentId: null,
     assistantMessageParentIds: new Map(),
     handledTurnErrorTexts: new Set(),
     unconsumedInputCount: 0,
