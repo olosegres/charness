@@ -967,6 +967,45 @@ describe('a request whose prompt never reached the agent is re-posted, not remin
     assert.match(wakeUpMessages[1].text, new RegExp(`^\\[Reminder · request ${request.id} is still open\\]`));
   });
 
+  it('a backstop decided while the request\'s own post waits for the busy turn is handed to that post; once the post wrote the prompt into the live process the wake is moot — the prompt goes out once', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger);
+    const request = await ledger.createRequest(topicKey, { kind: 'trackerEvent', attributes: {} }, { createPrompt: () => prompt });
+    // The request's post waits for the running turn to end (`postToSession`'s wait for idle). The turn ends, and the sweep runs before
+    // the post's next busy poll: nothing was ever written for the request, so its backstop counts from its creation.
+    const releasePost = engine.notePostInFlight(topicKey);
+    probe = { isActive: true, isBusy: false, hasUnconsumedInput: false, isTurnEndBlocked: false, processGeneration: 1 };
+    nowMs += backstopMs;
+    await engine.sweepUnwatchedRequests();
+    assert.deepEqual(wakeUpMessages, [], 'handed to the post in flight');
+    // The post settles, writes the request's prompt into the live process and watches its turn, then delivers what it was handed.
+    const deliverAfterWrite = await engine.settleEndedTurnsForPost(topicKey);
+    probe = { ...probe, hasUnconsumedInput: true };
+    await engine.trackForwardedTurn(topicKey, request.id, { isRequestPrompt: true });
+    await deliverAfterWrite();
+    await releasePost();
+    assert.deepEqual(wakeUpMessages, [], 'the prompt is in the process already: posted again, the agent would read the request twice');
+    assert.deepEqual(engine.getWatchedRequestIdsOf(topicKey), [request.id], 'the turn its own prompt starts decides');
+  });
+
+  it('a wake handed to a post still re-posts the prompt when the process the post wrote it to was replaced before the delivery (R21: a queued message dies with its process)', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger);
+    const request = await ledger.createRequest(topicKey, { kind: 'trackerEvent', attributes: {} }, { createPrompt: () => prompt });
+    const releasePost = engine.notePostInFlight(topicKey);
+    probe = { isActive: true, isBusy: false, hasUnconsumedInput: false, isTurnEndBlocked: false, processGeneration: 1 };
+    nowMs += backstopMs;
+    await engine.sweepUnwatchedRequests();
+    const deliverAfterWrite = await engine.settleEndedTurnsForPost(topicKey);
+    probe = { ...probe, hasUnconsumedInput: true };
+    await engine.trackForwardedTurn(topicKey, request.id, { isRequestPrompt: true });
+    // A re-spawn (an account move, a model change) replaced the process before the delivery: the queued prompt went with it.
+    probe = { ...probe, hasUnconsumedInput: false, processGeneration: 2 };
+    await deliverAfterWrite();
+    await releasePost();
+    assert.deepEqual(wakeUpMessages, [{ reason: 'backstop', text: prompt, isRequestPrompt: true }]);
+  });
+
   it('the posted prompt\'s turn taken in marks it at once; a session that died before reading it does not', async () => {
     const ledger = await createLedger();
     const engine = createEngine(ledger);

@@ -162,6 +162,12 @@ after its caller watched the turn that prompt started (`afterForward`: a tracker
 post). So the prompt that waited for a turn starts the next one on both json-stream lifecycles, and the reminded request joins it: a
 job the agent arms there is the waited request's (the arming pick's oldest own forward). Written first, the reminder would start that
 turn, and a post that waited for the idle would wait for the reminder's whole turn or, per turn, join it as the second forward.
+A handed wake that would post a request's prompt again (R21) is dropped when the post wrote that very prompt into the live process
+(`checkIsOwnPromptInLiveProcess`: the request is watched with its prompt written to the process the probe names). The sweep may decide
+such a request's backstop while its own post still waits for the busy turn — nothing was written for it, so its backstop counts from its
+creation (a test instance's backstop of seconds; never the 90-minute one against the 10-minute wait) — and at the delivery the prompt is in
+the process but not taken in yet: re-posted, the agent would read the request twice. A process replaced since the write lost the
+prompt: it is posted again.
 The settle never decides a watch whose session is gone (`sessionGone`: left to the poll), but a write rarely meets one: every path brings
 a dead process back before it writes (a post's ensure, an immediate forward's wake), so the dead turn's watch then reads the new idle
 process as an ended turn and is decided at the settle, unless the poll dropped it first.

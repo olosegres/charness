@@ -113,7 +113,8 @@ export interface RequestWakeUpEngineDeps {
   now?: () => number;
 }
 
-type WakeUpDeliveryOutcome = 'delivered' | 'failed' | 'requestGone';
+/** `moot` — the wake would post the request's prompt again, and that prompt reached the live process since the wake was decided. */
+type WakeUpDeliveryOutcome = 'delivered' | 'failed' | 'requestGone' | 'moot';
 
 interface WatchedRequestTurn extends WatchedTurn {
   key: SessionKey;
@@ -945,7 +946,7 @@ export class RequestWakeUpEngine {
       await this.trackForwardedTurn(key, updated.id, { isRequestPrompt: message.isRequestPrompt });
       return;
     }
-    if (outcome === 'requestGone') return;
+    if (outcome === 'requestGone' || outcome === 'moot') return;
     if (reason === 'postRetry') {
       // R28: a retry that failed again tries later; once spent, the backstop decides — no alert yet.
       const retry = getPostRetryUpdate(updated, this.now(), this.deps.firstPostRetryDelayMs);
@@ -971,12 +972,27 @@ export class RequestWakeUpEngine {
       // or stopped being woken meanwhile is stale.
       const current = this.getOpenRequestOf(key, request.id);
       if (!current || checkIsWakingStopped(current)) return 'requestGone';
+      if (message.isRequestPrompt && this.checkIsOwnPromptInLiveProcess(key, request.id)) return 'moot';
       await this.deps.forwardWakeUp(key, request, message);
       return 'delivered';
     } catch (e) {
       logWakeUpFailure(`delivering the reminder for ${request.id}`, e);
       return 'failed';
     }
+  }
+
+  /**
+   * Whether the request's own prompt sits in the live process now: a forward that carried it was watched and written to the process the
+   * probe names. A wake is decided with the request unwatched (the sweep skips a watched one, a turn end drops its watch), so such a watch
+   * came after the decision — the post a wake was handed to while it waited for the busy turn ({@link notePostInFlight}) wrote the prompt.
+   * Not taken in yet, so R21 would post it again and the agent would read the request twice. A prompt written to a process that was
+   * replaced since is not in the live one: it is posted again.
+   */
+  private checkIsOwnPromptInLiveProcess(key: SessionKey, requestId: string): boolean {
+    const turn = this.watched.get(requestId);
+    if (turn?.isRequestPrompt !== true || turn.writtenToProcess === undefined) return false;
+    const probe = this.deps.probeTurn(key);
+    return probe.isActive && turn.writtenToProcess === probe.processGeneration;
   }
 
   private async raiseAlert(key: SessionKey, request: OpenRequestState, reason: RequestAlertReason): Promise<void> {
