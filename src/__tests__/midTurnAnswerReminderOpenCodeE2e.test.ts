@@ -145,7 +145,8 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     fakeTelegram = new FakeTelegram({ botUser, operator, group });
     topic = new TopicDriver(fakeTelegram, getCharness, threadId, replyTimeoutMs);
     const apiRoot = await fakeTelegram.start();
-    fakeOpenCode = new FakeOpenCodeServer({ version: fakeOpenCodeVersion, models: openCodeModels, defaultModel: model });
+    // The real server announces each stored prompt as a user message; which step read which message is its `parentID`.
+    fakeOpenCode = new FakeOpenCodeServer({ version: fakeOpenCodeVersion, models: openCodeModels, defaultModel: model, isUserMessageAnnounced: true });
     const openCodeUrl = await fakeOpenCode.start(await getFreePort());
     writeFakeOpenCodeBinary(layout.binDir, { version: fakeOpenCodeVersion, models: openCodeModels });
     writeInstanceEnvFile(layout, {

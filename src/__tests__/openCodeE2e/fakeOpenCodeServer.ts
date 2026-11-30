@@ -74,6 +74,8 @@ export function loadBuiltOpenCodeCompactPlugin(): typeof openCodeCompactPluginMo
 
 /** How often the event stream sends a heartbeat (the bot's stall watchdog allows four missed 10 s beats). */
 const heartbeatIntervalMs = 5_000;
+/** The digits of a stored user message's counter: ids compare as strings, as OpenCode's ascending ids do. */
+const userMessageIdDigits = 6;
 const okStatus = 200;
 const noContentStatus = 204;
 const notFoundStatus = 404;
@@ -176,6 +178,11 @@ export interface FakeOpenCodeOptions {
    * header). Off by default: the plugin's own lookups would add requests the other flows do not expect.
    */
   isModelRequestSimulated?: boolean;
+  /**
+   * Every prompt is announced as the user message the server stores (`message.updated`, role `user`, an ascending id), as the real
+   * server does — and the bot counts it as taken in. Off by default: the other flows were written against a server that announced none.
+   */
+  isUserMessageAnnounced?: boolean;
 }
 
 /** What the plugin's `experimental.session.compacting` hook takes and fills, as OpenCode calls it. */
@@ -242,6 +249,13 @@ export class FakeOpenCodeServer {
   private sessionCounter = 0;
   /** The compaction summaries each session's server stored, oldest first: what `GET /session/:id/message` adds after the prompts. */
   private readonly storedSummaries = new Map<string, Array<{ messageId: string; text: string }>>();
+  /** Per session, the newest user message a prompt stored: what a step that begins now reads. */
+  private readonly newestUserMessageIds = new Map<string, string>();
+  /**
+   * Each assistant message's `parentID`, fixed when the message is first announced (the newest user message then), as the real server
+   * sets it when its step begins: a message streaming on after a later prompt keeps the parent its step read.
+   */
+  private readonly assistantMessageParentIds = new Map<string, string>();
   /** The summary the NEXT `POST /session/:id/summarize` plays out before it answers; none: it answers at once. */
   private nextSummarize: FakeCompactionSummary | null = null;
   /** The open questions `GET /question` lists: the server's own registry, which a flow fills to make a question still open there. */
@@ -573,7 +587,10 @@ export class FakeOpenCodeServer {
 
   /** The assistant message the parts below belong to (`message.updated`: what tells the bot the turn genuinely started). */
   private broadcastAssistantMessage(sessionId: string, messageId: string, directory: string | null): void {
-    this.broadcast({ type: 'message.updated', properties: { info: { id: messageId, sessionID: sessionId, role: 'assistant', time: { created: Date.now() } } } }, directory);
+    const newestUserMessageId = this.newestUserMessageIds.get(sessionId);
+    if (!this.assistantMessageParentIds.has(messageId) && newestUserMessageId !== undefined) this.assistantMessageParentIds.set(messageId, newestUserMessageId);
+    const parentId = this.assistantMessageParentIds.get(messageId);
+    this.broadcast({ type: 'message.updated', properties: { info: { id: messageId, sessionID: sessionId, role: 'assistant', time: { created: Date.now() }, ...(parentId === undefined ? {} : { parentID: parentId }) } } }, directory);
   }
 
   /**
@@ -788,7 +805,13 @@ export class FakeOpenCodeServer {
     const text = (body?.parts ?? []).filter((part) => part.type === 'text').map((part) => part.text ?? '').join('\n');
     const model = body?.model?.providerID && body.model.modelID ? `${body.model.providerID}/${body.model.modelID}` : null;
     this.prompts.push({ sessionId: session.id, directory: session.directory, text, model });
-    this.pushStoredMessage(session.id, { info: { id: `msg_${session.id}_prompt_${this.prompts.length}`, sessionID: session.id, role: 'user' }, parts: [{ type: 'text', text }] });
+    // Zero-padded: OpenCode's message ids ascend, and the bot compares a step's `parentID` with the user message it watches.
+    const userMessageId = `msg_${session.id}_prompt_${this.prompts.length.toString().padStart(userMessageIdDigits, '0')}`;
+    this.newestUserMessageIds.set(session.id, userMessageId);
+    this.pushStoredMessage(session.id, { info: { id: userMessageId, sessionID: session.id, role: 'user' }, parts: [{ type: 'text', text }] });
+    if (this.options.isUserMessageAnnounced === true) {
+      this.broadcast({ type: 'message.updated', properties: { info: { id: userMessageId, sessionID: session.id, role: 'user', time: { created: Date.now() } } } }, session.directory);
+    }
     // A prompt starts a new turn: the fork's loop begins with nothing converted.
     this.convertedSnapshots.delete(session.id);
     // The model request that answers the prompt; a flow waits for it in `modelRequests`.
