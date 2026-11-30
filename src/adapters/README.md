@@ -722,8 +722,10 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
 
 `utils/midTurnAnswerWatch.ts` keeps one watch per session (in memory; a restart mid-turn forgets it):
 
-- **Which messages.** `checkIsMidTurnAnswerWatched`: a person's own message that opened no request (a request's silent turn has the
-  wake-ups' own reminder), in a view that shows the stream (in «Answers only» the agent's text is hidden). Decided ONCE, in
+- **Which messages.** `checkIsMidTurnAnswerWatched`: a person's own message that opened no request, in the view without requests
+  («Stream only»: it takes the topic's view). In a view with requests every typed message opens one (a request's silent turn
+  has the wake-ups' own reminder), and what opens none there — a late answer to the agent's question, a re-asked question's label —
+  belongs to a request the agent answers through `answer_request`; in «Answers only» the agent's text is hidden. Decided ONCE, in
   `deliverPersonPromptAtWrite` where the request is known, and carried as `isMidTurnAnswerWatched` (`PromptDeliveryOptions` → the
   startup buffer → `forwardPromptToAgent` → `SendInputOptions`): a buffered or replayed prompt is never re-judged without its request.
 - **Armed** once such a message is in the RUNNING turn: json-stream — its echo arrives after the turn already streamed something of
@@ -739,10 +741,12 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   only if it is still the watch that post set (the failure can take 30 s) — judged against what was said meanwhile
   (`newestVisibleOutputParentId`).
 - **Answered** by visible output after it: a text delta of the agent's own (json-stream counts it on arrival, not at the batched
-  flush; OpenCode at the emitted tail of a step that read the message, never a compaction summary's) or a DELIVERED call of the agent's own of `send_messages_to_user`
-  or `send_file_to_user` (json-stream: its `tool_result` is no error; OpenCode: its part is `completed`). `checkIsVisibleAnswerTool`
+  flush; OpenCode at the emitted tail of a step that read the message, never a compaction summary's) or a DELIVERED call of the agent's own of `send_messages_to_user`,
+  `send_file_to_user` or `answer_request` (json-stream: its `tool_result` is no error; OpenCode: its part is `completed`). A
+  successful `answer_request` is posted, and the agent is told to write no recap of it; with no open request the call fails, so it
+  never counts in «Stream only». `checkIsVisibleAnswerTool`
   reads the name through `getBotMcpToolBaseName` (`scheduler/injection.ts`): either CLI's form, the current or the pre-rename server
-  name. Not `answer_request` (a watched message opened no request), not a native question, not a sub-agent's call.
+  name. Not a native question, not a sub-agent's call.
 - **Decided** at the turn's end (json-stream `result`, OpenCode's own `session.idle`, after its wedge check): armed and unanswered
   after a normal end → the adapter emits `midTurnAnswerMissing` and the bot writes `midTurnAnswerReminderPrompt` through
   `deliverPromptOrBuffer`. No reminder after an error result or an own-turn failure, an interrupt (`/esc`), a json-stream compaction

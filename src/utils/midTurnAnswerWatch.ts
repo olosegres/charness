@@ -4,20 +4,23 @@
  * so the topic shows nothing although the agent believes it answered. Each backend that takes a message into a running turn (the
  * json-stream Claude host, OpenCode) keeps one {@link MidTurnAnswerWatch} per session: it is armed when a watched message (one the bot
  * marked: {@link checkIsMidTurnAnswerWatched}) is taken in mid-turn, marked answered by visible output after it — the agent's own text,
- * or a SUCCESSFUL call of one of the bot's send tools — and decided at the turn's end. A turn that ended normally with the watch still
+ * or a SUCCESSFUL call of one of the bot's send tools or of `answer_request` — and decided at the turn's end. A turn that ended normally with the watch still
  * unanswered gets ONE reminder (`midTurnAnswerReminderPrompt`), which the bot writes as its own prompt: it is never a watched message,
  * so it arms no watch of its own — no loop. A turn that failed or was interrupted gets none. A native question alone is no answer: it
  * is not one of {@link visibleAnswerToolNames}. Pure.
  */
 
 import { getBotMcpToolBaseName } from '../scheduler/injection';
+import type { TopicView } from '../types';
+import { checkAreRequestsEnabled } from './topicView';
 
 /**
  * The bot's tools whose successful call puts something in front of the person: such a call after the message counts as its answer.
- * Not `answer_request`: a watched message opened no request (a request's silent turn has the wake-ups' own reminder), so answering
- * it there fails.
+ * `answer_request` too: a watched message opened no request, but the turn may be answering an earlier one (a late answer to the agent's
+ * question joins it) — its successful answer is posted, and the agent is told to write no recap of it. With no open request the call
+ * fails, so it never counts in the view without requests.
  */
-const visibleAnswerToolNames: readonly string[] = ['send_messages_to_user', 'send_file_to_user'];
+const visibleAnswerToolNames: readonly string[] = ['send_messages_to_user', 'send_file_to_user', 'answer_request'];
 
 /**
  * What the bot writes into the conversation when a mid-turn message's turn ended with nothing visible after it. Each watched message re-arms
@@ -74,12 +77,14 @@ export function checkIsVisibleAnswerTool(agentToolName: string): boolean {
 
 /**
  * @description Whether a prompt the bot forwards is a message whose mid-turn answer is watched: a person's own that opened no request,
- * in a view that shows the agent's stream (`isStreamShown`; in «Answers only» the agent's text is hidden, so text could never count
- * as the answer there). A request's silent turn already gets the wake-ups' reminder (`requests/README.md`): a second one from here
- * would double it. Decided ONCE where the prompt's request is known, then carried with it (a buffered prompt keeps the decision).
+ * in the topic's `view` only when it is the view without requests («Stream only»). In a view with requests every message a person types opens one,
+ * and a request's silent turn already gets the wake-ups' reminder (`requests/README.md`); what opens none there — a late answer to the
+ * agent's question, a re-asked question's label — belongs to a request the agent answers through `answer_request`, and in «Answers
+ * only» the agent's text is hidden, so text could never count as the answer. Decided ONCE where the prompt's request is known, then
+ * carried with it (a buffered prompt keeps the decision).
  */
-export function checkIsMidTurnAnswerWatched(prompt: ForwardedPromptOrigin, isStreamShown: boolean): boolean {
-  return prompt.isPersonInput === true && (prompt.requestId ?? null) === null && isStreamShown;
+export function checkIsMidTurnAnswerWatched(prompt: ForwardedPromptOrigin, view: TopicView): boolean {
+  return prompt.isPersonInput === true && (prompt.requestId ?? null) === null && !checkAreRequestsEnabled(view);
 }
 
 /** @description Whether the turn that just ended owes the reminder: a watch armed and never answered, in a turn that ended normally. */

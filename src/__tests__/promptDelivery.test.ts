@@ -375,7 +375,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     assert.ok(atWrite.includes('await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier });'), 'a dropped one is told about and closes its request');
     assert.ok(atWrite.includes('forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier }),'), 'the forward\'s own outcome is the answer');
     // The mid-turn answer watch is decided here, where the request is known, and both paths carry the one decision.
-    assert.ok(atWrite.includes('const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId }, checkIsStreamShown(state.getDisplayPrefs(key).view));'));
+    assert.ok(atWrite.includes('const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId }, state.getDisplayPrefs(key).view);'));
     assert.match(atWrite, /reportNoSession: async \(isAlreadyTold\) => \{\n\s*if \(!isAlreadyTold\) await replyToThread\(key, t\('agent\.no_session'\)\);\n\s*\},/, 'the topic is told once; the request is settled by the caller, for the wake and the forward alike');
     assert.ok(atWrite.includes('wake: () => wakeSleepingSessionForPrompt(key),'), 'the wake says whether its start already posted why it failed');
     assert.doesNotMatch(atWrite, /closeRequest|trackTopicRequestTurn|settleTopicRequestAfterDelivery/, 'the request is closed or tracked in one place');

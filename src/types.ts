@@ -709,8 +709,8 @@ export interface SendInputOptions {
    */
   appendEnter?: boolean;
   /**
-   * The input is a message whose mid-turn answer is watched (`checkIsMidTurnAnswerWatched`: a person's own, no request, a view that
-   * shows the stream — never the bot's own prompt). A backend that takes input into a RUNNING turn watches its answer and reports
+   * The input is a message whose mid-turn answer is watched (`checkIsMidTurnAnswerWatched`: a person's own, no request, the view
+   * without requests — never the bot's own prompt). A backend that takes input into a RUNNING turn watches its answer and reports
    * `midTurnAnswerMissing` when the turn ends with nothing visible after it (`utils/midTurnAnswerWatch.ts`).
    */
   isMidTurnAnswerWatched?: boolean;

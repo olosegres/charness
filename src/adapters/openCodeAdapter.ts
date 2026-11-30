@@ -359,7 +359,7 @@ export interface OpenCodeSession {
   sawTurnActivity: boolean;
   /**
    * Whether a person's message posted into the running turn (OpenCode reads it between steps) still waits for visible output — the
-   * parent's text, or a call of the bot's send tools — before the turn's own idle (`utils/midTurnAnswerWatch.ts`). In memory only.
+   * parent's text, or a successful call of the bot's send tools or `answer_request` — before the turn's own idle (`utils/midTurnAnswerWatch.ts`). In memory only.
    */
   midTurnAnswerWatch: MidTurnAnswerWatch;
   /**

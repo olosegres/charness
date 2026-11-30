@@ -13271,7 +13271,7 @@ function deliverPersonPromptAtWrite(
   const { opening, sentAtMs, messageContext, isAccountsNoteCarrier } = options;
   const { header: requestHeader, requestId } = opening;
   // Decided once, here, where the request is known; the buffered and the forwarded paths carry it.
-  const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId }, checkIsStreamShown(state.getDisplayPrefs(key).view));
+  const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId }, state.getDisplayPrefs(key).view);
   return deliverLatePrompt({
     checkIsWindowOpen: () => startupPromptBuffer.checkIsStarting(keyToString(key)),
     checkIsSessionActive: () => checkIsAcceptingInput(key),

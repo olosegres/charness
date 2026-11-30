@@ -4,13 +4,15 @@
  *
  * json-stream: a turn the person interrupts, a turn that ends in an error, a turn the bot's own compaction ends, a watched message that OPENS a turn instead of joining one, a
  * message the bot itself writes into a running turn (a reminder taken in mid-turn arms nothing: no loop), a sub-agent's send, a send
- * that FAILED (its `tool_result` is an error), a send under the bot's server name from before the rename.
+ * that FAILED (its `tool_result` is an error), an answer_request that succeeded or failed, a send under the bot's server name from before
+ * the rename.
  * OpenCode — the watched message is posted with the bot's own id, and a step answers only when its `parentID` is that id or a later
  * one: the arm (a message posted while busy, with an id after the newest the session showed; not one posted while idle, one that
  * replaces a provider retry, nor a bot prompt), a post never announced (the lost event the id makes harmless), a fresh session where a
  * step that read an earlier message writes text, two posts back to back while the agent starts (every post, a note too, is named by
  * the bot, so they sort in the order it posted them), a step with a LATER parent, the in-flight step's
- * delivered send, a send part that ended in `error`, a compaction summary, a turn that fails, a wedged idle (its recovery replays the
+ * delivered send, a send part that ended in `error`, an answer_request part `completed` or in `error`, `/esc` on an idle session
+ * followed by a turn the bot did not start (its busy lets the abort guard go), a compaction summary, a turn that fails, a wedged idle (its recovery replays the
  * person's prompt — no reminder may replace it), a post that fails (also after a later arm, and a watch put back judged against what
  * was already said meanwhile), a free-text reply to a pending question (the bot aborts the turn before posting it: no mid-turn message).
  * The id's own format: `openCodeMessageId.test.ts`.
@@ -39,6 +41,7 @@ import { createServerOpenCodeMessageId } from './openCodeServerMessageId';
 const key: SessionKey = makeTelegramKey(-100999666, 83);
 const sessionId = 'sess-mid-turn';
 const sendToolName = 'mcp__charness__send_messages_to_user';
+const answerRequestToolName = 'mcp__charness__answer_request';
 
 const initFrame = JSON.stringify({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model' }) + '\n';
 const echoFrame = (text: string): string => JSON.stringify({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, isReplay: true }) + '\n';
@@ -135,6 +138,20 @@ describe('json-stream adapter — the mid-turn answer watch', () => {
     assert.deepEqual(reminders, [key]);
   });
 
+  it('a turn that also answers an earlier request: its successful answer_request is posted (and the agent writes no recap of it) → no reminder', async () => {
+    const { adapter, session, reminders } = createAdapter();
+    await startTurnWithMidTurnMessage(adapter, session, { text: 'second', isWatched: true });
+    adapter['onStdout'](session, toolUseFrame(answerRequestToolName, 'toolu_answer') + toolResultFrame('toolu_answer', false) + resultFrame(false));
+    assert.deepEqual(reminders, []);
+  });
+
+  it('an answer_request that FAILED (no such open request — the case in «Stream only») answers nothing → one reminder', async () => {
+    const { adapter, session, reminders } = createAdapter();
+    await startTurnWithMidTurnMessage(adapter, session, { text: 'second', isWatched: true });
+    adapter['onStdout'](session, toolUseFrame(answerRequestToolName, 'toolu_answer') + toolResultFrame('toolu_answer', true) + resultFrame(false));
+    assert.deepEqual(reminders, [key]);
+  });
+
   it('an agent started before the rename sends under the old server name: that delivered send answers too → no reminder', async () => {
     const { adapter, session, reminders } = createAdapter();
     await startTurnWithMidTurnMessage(adapter, session, { text: 'second', isWatched: true });
@@ -147,27 +164,28 @@ describe('json-stream adapter — the mid-turn answer watch', () => {
 const midTurnReminderLine = '[charness] the reminder line';
 
 describe('checkIsVisibleAnswerTool — the bot\'s send tools as each CLI names them', () => {
-  it('both send tools under Claude Code\'s and OpenCode\'s names, the current and the pre-rename server name, count; answer_request, a native question, another tool or a bare name do not', () => {
-    for (const tool of ['send_messages_to_user', 'send_file_to_user']) {
+  it('both send tools and answer_request under Claude Code\'s and OpenCode\'s names, the current and the pre-rename server name, count; a native question, another tool or a bare name do not', () => {
+    for (const tool of ['send_messages_to_user', 'send_file_to_user', 'answer_request']) {
       for (const name of [`mcp__charness__${tool}`, `charness_${tool}`, `mcp__telegramBot__${tool}`, `telegramBot_${tool}`]) {
         assert.equal(checkIsVisibleAnswerTool(name), true, name);
       }
       assert.equal(checkIsVisibleAnswerTool(tool), false, `bare ${tool}`);
     }
-    for (const tool of ['mcp__charness__answer_request', 'charness_answer_request', 'AskUserQuestion', 'question', 'mcp__telegram__send_message', 'mcp__charness__schedule_create', 'charness_todo_update']) {
+    for (const tool of ['AskUserQuestion', 'question', 'mcp__telegram__send_message', 'mcp__charness__schedule_create', 'charness_todo_update']) {
       assert.equal(checkIsVisibleAnswerTool(tool), false, tool);
     }
   });
 });
 
 describe('checkIsMidTurnAnswerWatched — which forwarded prompts have their mid-turn answer watched', () => {
-  it('a person\'s message that opened no request, in a view that shows the stream, is watched; one that opened a request, one in «Answers only», and a bot-made prompt are not', () => {
-    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true }, true), true);
-    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId: null }, true), true);
-    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId: 'req_1' }, true), false);
-    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId: null }, false), false);
-    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: false }, true), false);
-    assert.equal(checkIsMidTurnAnswerWatched({}, true), false);
+  it('a person\'s message that opened no request, in «Stream only», is watched; one that opened a request, one in a view with requests («Stream + answers» — a late answer to the agent\'s question there belongs to a request answered through answer_request — or «Answers only»), and a bot-made prompt are not', () => {
+    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true }, 'stream'), true);
+    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId: null }, 'stream'), true);
+    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId: 'req_1' }, 'stream'), false);
+    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId: null }, 'streamAnswers'), false, '«Stream + answers» shows the stream, yet has requests');
+    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId: null }, 'answers'), false);
+    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: false }, 'stream'), false);
+    assert.equal(checkIsMidTurnAnswerWatched({}, 'stream'), false);
   });
 });
 
@@ -231,8 +249,7 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     harness.adapter['flushOutput'](openCodeKey);
   }
 
-  function emitSendPart(harness: OpenCodeHarness, messageId: string, status: 'completed' | 'error'): void {
-    const tool = 'charness_send_messages_to_user';
+  function emitSendPart(harness: OpenCodeHarness, messageId: string, status: 'completed' | 'error', tool: string = 'charness_send_messages_to_user'): void {
     harness.adapter['handlePartUpdate'](openCodeKey, { part: { id: `${messageId}_${tool}`, messageID: messageId, sessionID: openCodeSessionId, type: 'tool', tool, state: { status } } }, false);
   }
 
@@ -351,6 +368,25 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     const noteId = harness.posts[0]?.messageId;
     assert.ok(noteId, 'the note carries the bot\'s id');
     assert.ok(noteId < watchedId);
+  });
+
+  it('a step that read the message answers an earlier request through answer_request: a `completed` call answers → no reminder; an `error` one does not → one reminder', () => {
+    for (const { status, expected } of [{ status: 'completed' as const, expected: [] }, { status: 'error' as const, expected: [openCodeKey] }]) {
+      const harness = createOpenCodeAdapter();
+      const watchedId = postWatched(harness);
+      announceStep(harness, 'msg_step_answer', watchedId);
+      emitSendPart(harness, 'msg_step_answer', status, 'charness_answer_request');
+      idle(harness);
+      assert.deepEqual(harness.reminders, expected, status);
+    }
+  });
+
+  it('`/esc` on an IDLE session (no own idle follows the abort), then a turn the bot did not start (its own busy): a message posted into that turn is mid-turn → armed', () => {
+    const harness = createOpenCodeAdapter({ isBusy: false });
+    harness.adapter.sendSignal(openCodeKey, 'SIGINT');
+    harness.adapter['handleSessionStatus'](openCodeKey, openCodeSessionId, { sessionID: openCodeSessionId, status: { type: 'busy' } });
+    postWatched(harness);
+    assert.equal(harness.session.midTurnAnswerWatch.isArmed, true, 'the turn\'s busy let the abort guard go');
   });
 
   it('a compaction summary streamed into the topic is the server\'s text, no answer → the reminder at the idle', () => {
