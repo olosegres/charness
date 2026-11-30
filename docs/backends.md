@@ -251,7 +251,9 @@ keys, instead of being dropped unseen. It exposes:
   in ONE comment — see `src/connectors/jira/README.md`, «Files the agent shows on an issue»;
 - `send_messages_to_user` — delivers a batch of DISCRETE messages into the topic,
   each item posted as its OWN Telegram message in order (never merged) — for a
-  per-item digest and similar. Each item is either a plain text string OR an
+  per-item digest and similar, and for the answer to a user message (with no
+  `[Request]` header) that arrived mid-turn: plain text written mid-turn can be
+  lost into the model's hidden reasoning. Each item is either a plain text string OR an
   object `{text?, path?, as_file?}` that may carry ONE attachment: a `path` item
   reuses the SAME secure `send_file_to_user` pipeline (path relative to the bound
   folder, photos up to 2560 px inline (a bigger image as a document), `.gif` as animation, `.mp4` as video, everything else a document,

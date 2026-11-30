@@ -191,6 +191,12 @@ describe('agent-plugin', () => {
     }
   });
 
+  test('charness-orchestration: a mid-turn user message with no [Request] header is answered through send_messages_to_user, and a native question of the same step repeats it; the request bullet comes first', () => {
+    const flat = readSkill('charness-orchestration').replace(/\s+/g, ' ');
+    assert.match(flat, /A user message with no `\[Request …\]` header that arrives while you are working \(mid-turn\) → answer it through `send_messages_to_user`; if the same step asks a native question, repeat the answer briefly in its text\./);
+    assert.ok(flat.indexOf('is answered through `answer_request`') < flat.indexOf('arrives while you are working (mid-turn)'), 'the request rule is read first');
+  });
+
   test('charness-orchestration is the ONE home of the account rules: ask before EVERY launch or resume, take the answer without asking, hand an old worker\'s work to a NEW worker instead of dragging it onto another account, the mid-run limit exception, the `[Accounts …]` note', () => {
     const flat = readSkill('charness-orchestration').replace(/\s+/g, ' ');
     assert.match(flat, /Before EVERY Claude worker launch or resume — and before launching any NEW worker by its `role`, whose answer may name OpenCode — call `claude_profiles` \(with `model` OR `role`, never both: the tool refuses the pair\): a new worker with its `role` when nothing you follow names its model, else with the model; a resume always with the model it ran on, plus `currentProfile` \(the profile name recorded at launch\) and `lastRunEndedAt` \(the last write of its log, an ISO instant\)/);

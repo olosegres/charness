@@ -1589,6 +1589,21 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     }
   });
 
+  it('send_messages_to_user carries the whole mid-turn rule, which the instructions have no room for: answer through it, repeat it in a native question of the same step, never a [Request] message', async () => {
+    const token = buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey });
+    const client = await buildClient(fixture.handle.port, token);
+    try {
+      const tool = (await client.listTools()).tools.find((candidate) => candidate.name === 'send_messages_to_user');
+      assert.match(tool?.title ?? '', /or the answer to a mid-turn message/);
+      const description = tool?.description ?? '';
+      assert.match(description, /EXCEPT the answer to a user message that arrived while you were working \(mid-turn\) and carries no \[Request\] header \(one with it is answered through answer_request\): send that answer through this tool/);
+      assert.match(description, /if the same step asks a native question, repeat the answer briefly in the question's text/);
+      assert.doesNotMatch(description, /only reach for it when multiple discrete messages are wanted/, 'the old «only for several messages» note no longer contradicts the rule');
+    } finally {
+      await client.close();
+    }
+  });
+
   it('reports connect-time server instructions on initialize', async () => {
     const token = buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey });
     const client = await buildClient(fixture.handle.port, token);
@@ -1601,7 +1616,8 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.match(instructions, /send_messages_to_user/);
       assert.match(instructions, /fresh session/);
       // A mid-turn answer in plain text can vanish into a hidden reasoning block, so it goes through the send tool.
-      assert.match(instructions, /answer a user message sent mid-turn \(plain text may get lost\) → send_messages_to_user/);
+      // A message with a [Request] header is answered through answer_request, never here.
+      assert.match(instructions, /answer a mid-turn message with no \[Request\] header \(plain text may get lost; see the tool\) → send_messages_to_user/);
       assert.match(instructions, /Review \/ remove jobs → schedule_list \/ schedule_cancel/);
       // Watchdogs go through a check, never a hand-made watcher.
       assert.match(instructions, /checkCommand/);

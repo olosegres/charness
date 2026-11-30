@@ -284,8 +284,8 @@ function buildTelegramInstructions(isTodoToolOffered: boolean, remoteRunInstruct
 
 When to use it:
 • The user asks to run/finish a plan or task LATER ("in 2h", "tomorrow 9am", "every weekday") → schedule_create. Put the work in \`prompt\`; the future run is a fresh session with no memory of this chat. Not CronCreate / ScheduleWakeup for anything that must happen: they die with your process, which the bot stops after a long idle stretch. Review / remove jobs → schedule_list / schedule_cancel.
-• You produced a file/chart/screenshot/video to deliver → send_file_to_user (images over ${telegramPhotoMaxSidePx} px go as a file). Videos MUST be H.264 .mp4, never as_file/document/.webm/.mov (they render as GIFs or don't play); transcode if needed.
-• You want to deliver SEVERAL discrete messages (e.g. a per-item news digest), or answer a user message sent mid-turn (plain text may get lost) → send_messages_to_user; an item may attach ONE file (the text becomes its caption).
+• You produced a file/chart/screenshot/video to deliver → send_file_to_user (images over ${telegramPhotoMaxSidePx} px go as a file). Videos MUST be H.264 .mp4, never as_file/document/.webm/.mov (they render as GIFs or don't play).
+• You want to deliver SEVERAL discrete messages (e.g. a per-item digest), or answer a mid-turn message with no [Request] header (plain text may get lost; see the tool) → send_messages_to_user; an item may attach ONE file (the text becomes its caption).
 ${compactConversationInstruction}
 ${isTodoToolOffered ? `${todoInstruction}\n` : ''}• You need a watchdog — keep an eye on a service, build, deploy, disk, URL… → schedule_create with \`checkCommand\` (cron): the bot runs it in this folder, stays silent while it exits 0, and on the first failure posts a notice and wakes you with \`prompt\` + the exit code and output tail. NEVER build your own watcher (background loop, nohup, sleep loop, tmux pane, shell crontab): it dies with your session or a restart, silently.
 ${buildTelegramOrchestrationInstruction(isBotSkillsEnabled)}
@@ -1354,7 +1354,7 @@ function registerMessageSendTool(
   server.registerTool(
     'send_messages_to_user',
     {
-      title: 'Send several separate messages to this topic',
+      title: 'Send messages to this topic (several separate ones, or the answer to a mid-turn message)',
       description:
         'Deliver a batch of DISCRETE messages into THIS topic — each item of `messages` is posted as its own ' +
         'separate Telegram message, in order (never merged). Use it when you deliberately want several messages ' +
@@ -1366,9 +1366,12 @@ function registerMessageSendTool(
         'else is a document, and `text` ' +
         'becomes the media caption (trimmed to 1024 chars — send long prose as its OWN text-only item). ' +
         '`as_file:true` forces the document override for that attachment. Markdown (links, bold) works on text ' +
-        'items; an over-long text item is split automatically. Note: this does NOT replace your normal single ' +
-        'reply — only reach for it when multiple discrete messages are wanted, and do not also print the same ' +
-        'content as your reply text (that would post it twice).',
+        'items; an over-long text item is split automatically. Note: this does NOT replace your normal reply at ' +
+        'the end of a turn, EXCEPT the answer to a user message that arrived while you were working (mid-turn) and ' +
+        'carries no [Request] header (one with it is answered through answer_request): send that answer through this ' +
+        'tool — plain text mid-turn can be lost into hidden reasoning — and if the same step asks a native question, ' +
+        'repeat the answer briefly in the question\'s text. Never also print the same content as your reply text ' +
+        '(that would post it twice).',
       inputSchema: sendMessageInput,
     },
     async (args, extra) => {
