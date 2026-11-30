@@ -11,7 +11,8 @@
  * replaces a provider retry, nor a bot prompt), a post never announced (the lost event the id makes harmless), a fresh session where a
  * step that read an earlier message sends, a step that read the message answering in plain text only (no answer), two posts back to back while the agent starts (every post, a note too, is named by
  * the bot, so they sort in the order it posted them), a step with a LATER parent, the in-flight step's
- * delivered send, a send part that ended in `error`, a post into the running turn that keeps the step's unsent text, an idle with no
+ * delivered send, a send part that ended in `error`, a post into the running turn that keeps the step's unsent text, a post while a
+ * backgrounded sub-agent streams after the parent went idle (its unsent words are sent), an idle with no
  * step that read the watched message (posted as the server ended the turn), an answer_request part `completed` or in `error`, `/esc` on an idle session
  * followed by a turn the bot did not start (its busy lets the abort guard go), a compaction summary, a turn that fails, a wedged idle (its recovery replays the
  * person's prompt — no reminder may replace it), a post that fails (also after a later arm, and a watch put back judged against what
@@ -38,6 +39,7 @@ import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
 import { createOpenCodeMessageId } from '../utils/openCodeMessageId';
 import { createServerOpenCodeMessageId } from './openCodeServerMessageId';
+import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
 
 const key: SessionKey = makeTelegramKey(-100999666, 83);
 const sessionId = 'sess-mid-turn';
@@ -214,8 +216,8 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     session: OpenCodeSession;
     reminders: SessionKey[];
     noResponses: SessionKey[];
-    /** Every `output` event: the text and whether it continues the message before it. */
-    outputs: Array<{ text: string; isContinuation: boolean }>;
+    /** Every `output` event: the text, whether it continues the message before it, and whether it is a sub-agent's. */
+    outputs: Array<{ text: string; isContinuation: boolean; isSubagent?: boolean }>;
     posts: PostedPrompt[];
     /** Settle the held `prompt_async` posts in order: each call takes the oldest one still pending. */
     settleNextPost: (outcome: 'accepted' | 'refused') => Promise<void>;
@@ -239,7 +241,8 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     adapter.on('midTurnAnswerMissing', (reminderKey: SessionKey) => reminders.push(reminderKey));
     adapter.on('noResponse', (noResponseKey: SessionKey) => noResponses.push(noResponseKey));
     const outputs: OpenCodeHarness['outputs'] = [];
-    adapter.on('output', (_key: SessionKey, text: string, hints?: { isContinuation?: boolean }) => outputs.push({ text, isContinuation: hints?.isContinuation === true }));
+    adapter.on('output', (_key: SessionKey, text: string, hints?: { isContinuation?: boolean; isSubagent?: boolean }) =>
+      outputs.push({ text, isContinuation: hints?.isContinuation === true, ...(hints?.isSubagent === true ? { isSubagent: true } : {}) }));
     adapter.on('status', () => {});
     adapter.on('error', () => {});
     const settleNextPost = async (outcome: 'accepted' | 'refused'): Promise<void> => {
@@ -421,6 +424,15 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     assert.deepEqual(harness.outputs, [{ text: 'Checking the lexer', isContinuation: false }], 'sent before the post, not wiped by it');
     streamText(harness, 'msg_step_a', ' and the parser.');
     assert.deepEqual(harness.outputs.slice(1), [{ text: ' and the parser.', isContinuation: true }], 'the step in flight goes on in the same message');
+  });
+
+  it('a backgrounded sub-agent still streaming after the parent went idle (`/subagent full`): a post sends the sub-agent\'s words waiting in its window instead of wiping them', () => {
+    const harness = createOpenCodeAdapter({ isBusy: false, busyChildSessionIds: new Set(['ses_child']) });
+    harness.adapter.setDisplayPrefsReader(() => ({ ...getDefaultDisplayPrefs(), subagent: 'full' }));
+    harness.adapter['handlePartUpdate'](openCodeKey, { sessionID: 'ses_child', messageID: 'msg_child_a', partID: 'msg_child_a_text', field: 'text', delta: 'The sub-agent found the bug' }, true);
+    assert.deepEqual(harness.outputs, [], 'still in the sub-agent\'s batch window');
+    harness.adapter.sendInput(openCodeKey, 'and the tests?');
+    assert.deepEqual(harness.outputs, [{ text: 'The sub-agent found the bug', isContinuation: false, isSubagent: true }]);
   });
 
   it('a message posted just as the server ended the turn (busy still set, its idle on the way): the idle comes with no step that read it → no reminder; the message opens a turn of its own', () => {

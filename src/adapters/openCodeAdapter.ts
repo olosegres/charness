@@ -2539,16 +2539,21 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   }
 
   /**
-   * @description End the batch windows early: send the sub-agent's and the agent's text that is waiting in them, with their timers
-   * cleared so neither tail is sent twice. Nothing is reset: the step goes on in the same buffers.
+   * @description End the batch windows early: send the sub-agent's text that is waiting in its window first (it streamed earlier than
+   * the parent's closing text), then the agent's, with both timers cleared so neither tail is sent twice. Nothing is reset here: a post
+   * goes on in the same buffers, and {@link flushOutput} resets them after it. `isFinal` rides the turn's last flush.
    */
-  private emitPendingResponseTails(key: SessionKey, session: OpenCodeSession): void {
+  private emitPendingResponseTails(key: SessionKey, session: OpenCodeSession, isFinal = false): void {
     if (session.childOutputTimer) {
       clearTimeout(session.childOutputTimer);
       session.childOutputTimer = null;
     }
     this.emitChildResponseTail(key, session);
-    this.flushPendingOutput(key);
+    if (session.outputTimer) {
+      clearTimeout(session.outputTimer);
+      session.outputTimer = null;
+    }
+    this.emitResponseTail(key, session, isFinal);
   }
 
   checkHasUnconsumedInput(key: SessionKey): boolean {
@@ -2623,9 +2628,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
   /**
    * @description A note into the RUNNING turn (`AgentAdapter.queueNoteIntoRunningTurn`): `prompt_async` queues it and
-   * OpenCode reads it between steps. Unlike {@link sendPromptAsync} nothing of the turn is reset — the response
-   * accumulators, the tool-result and error dedup, the wedged-turn detector stay as they are, so the text being
-   * streamed goes on as one message. Refused while the turn waits out a provider retry (posting would not be read
+   * OpenCode reads it between steps. Unlike {@link sendPromptAsync} nothing of the turn is reset — the tool-result
+   * and error dedup and the wedged-turn detector stay as they are (a prompt resets them; like a prompt into a running
+   * turn, a note keeps the response accumulators, so the text being streamed goes on as one message). Refused while the turn waits out a provider retry (posting would not be read
    * before the retry, and {@link sendPromptAsync}'s path would abort it), during a server restart, or when the session
    * is not busy. The prompt counts as unconsumed until OpenCode shows it as a user message, like any prompt.
    */
@@ -2684,13 +2689,17 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // id or a later one — can answer it, and no event is needed to learn which message that is. A post that fails puts the watch back.
     // Model + reasoning-effort overrides ride the prompt body (see buildPromptBody).
     const { body, messageId: postedMessageId } = this.createSessionPromptBody(session, input);
-    // A post into the RUNNING turn (not one that replaces a provider retry, which aborts it): the step in flight goes on, so its text
-    // stays in the buffers. What it streamed and the batch window still holds is sent first: it reaches the topic ahead of the message.
+    // What the batch windows still hold is sent first, on EVERY post: the agent's text of a step in flight, and a sub-agent's, which
+    // goes on streaming after the parent went idle (a backgrounded sub-agent). It reaches the topic ahead of the message, before the
+    // arm. On an idle session with nothing pending this sends nothing.
+    this.emitPendingResponseTails(key, session);
+    // A post into the RUNNING turn (not one that replaces a provider retry, which aborts it): the step in flight goes on, so the buffers
+    // are kept. A post right after a bot-issued abort reads so too — it joins no running turn (`isAbortIdlePending`), but the abort's
+    // idle flushes and resets the buffers anyway.
     const isPostIntoRunningTurn = session.isBusy && !isReplacingProviderRetry;
-    if (isPostIntoRunningTurn) this.emitPendingResponseTails(key, session);
     const watchBeforePost = session.midTurnAnswerWatch;
     const watchedMessageIdBeforePost = session.midTurnWatchedMessageId;
-    const isWatchedPost = isMidTurnAnswerWatched && session.isBusy && !isReplacingProviderRetry && !session.isAbortIdlePending;
+    const isWatchedPost = isMidTurnAnswerWatched && isPostIntoRunningTurn && !session.isAbortIdlePending;
     const armedWatch = isWatchedPost ? getWatchAfterMidTurnMessage() : null;
     if (armedWatch !== null) {
       session.midTurnAnswerWatch = armedWatch;
@@ -2705,9 +2714,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     this.maybeScheduleFallbackRename(session, input);
 
     if (!isPostIntoRunningTurn) {
-      // A prompt that starts a turn starts its response afresh. The child (sub-agent) accumulator resets with the parent's (a stale
-      // debounce firing later emits nothing: empty tail). Never for a post into the running turn: emptied there, the words the step
-      // streamed before the post and had not sent yet were lost — and its own finish flush already starts the next step afresh.
+      // A prompt that starts a turn starts its response afresh (what was pending was sent above). The child (sub-agent) accumulator
+      // resets with the parent's. Never for a post into the running turn: the step in flight goes on in the same message, and its own
+      // finish flush already starts the next step afresh.
       session.currentResponseText = '';
       session.lastEmittedLength = 0;
       session.responseMessageId = null;
@@ -5925,7 +5934,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // Decided after the final flush, whose text counts, and after the wedge check: a wedged idle is a failed turn (its recovery replays
     // the person's prompt, which a reminder written first would replace). A failure or an abort already cleared the watch. Only a
     // message a step of this turn READ is owed an answer: one posted just as the server ended the turn (its idle still on its way)
-    // opens a turn of its own instead — a lost step event then costs a missed reminder, never a false one.
+    // opens a turn of its own instead — a lost event of the only step that read it costs a missed reminder instead of a false one.
     if (isOwnIdle) {
       const isMidTurnAnswerReminderDue = checkIsMidTurnAnswerReminderDue(session.midTurnAnswerWatch, { isFailedOrInterrupted: isWedged })
         && this.checkIsWatchedMessageRead(session);
@@ -6400,11 +6409,6 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const session = this.sessions.get(keyToString(key));
     if (!session) return;
 
-    if (session.outputTimer) {
-      clearTimeout(session.outputTimer);
-      session.outputTimer = null;
-    }
-
     // Flush any pending status before flushing text output
     if (session.statusDebounceTimer) {
       clearTimeout(session.statusDebounceTimer);
@@ -6420,17 +6424,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // non-reasoning part already ended reasoning (signal #1).
     this.endReasoning(key, session);
 
-    // Flush the CHILD (sub-agent) accumulator first (it streamed earlier than
-    // the parent's closing text): clear its debounce and emit any unsent
-    // marked tail before the reset below would drop it. The child idle event
-    // routes here too (lineage), so a finished sub-agent flushes promptly.
-    if (session.childOutputTimer) {
-      clearTimeout(session.childOutputTimer);
-      session.childOutputTimer = null;
-    }
-    this.emitChildResponseTail(key, session);
-
-    this.emitResponseTail(key, session, isFinal);
+    // Both unsent tails before the reset below would drop them. The child idle event routes here too (lineage), so a finished
+    // sub-agent flushes promptly.
+    this.emitPendingResponseTails(key, session, isFinal);
 
     session.currentResponseText = '';
     session.lastEmittedLength = 0;

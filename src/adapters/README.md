@@ -751,9 +751,10 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   reads the name through `getBotMcpToolBaseName` (`scheduler/injection.ts`): either CLI's form, the current or the pre-rename server
   name. Not a native question, not a sub-agent's call.
 - **The step in flight keeps its text.** OpenCode batches a step's text for 500 ms, and each token restarts the window, so a
-  streaming sentence waits in the buffer. A post into the running turn first sends what waits there (the agent's and a sub-agent's),
-  and never empties the buffers: the step goes on in the same message, and its own finish flush starts the next
-  step afresh. Only a prompt that starts a turn resets them.
+  streaming sentence waits in the buffer. EVERY post first sends what waits there — the agent's text and a sub-agent's, which goes on
+  streaming after the parent went idle (a backgrounded sub-agent) — through the same helper as the turn flush
+  (`emitPendingResponseTails`). A post into the running turn then never empties the buffers: the step goes on in the same message,
+  and its own finish flush starts the next step afresh. Only a prompt that starts a turn resets them.
 - **Decided** at the turn's end (json-stream `result`, OpenCode's own `session.idle`, after its wedge check): armed and unanswered
   after a normal end → the adapter emits `midTurnAnswerMissing` and the bot writes `midTurnAnswerReminderPrompt` through
   `deliverPromptOrBuffer`. No reminder after an error result or an own-turn failure, an interrupt (`/esc`), a json-stream compaction
