@@ -13,7 +13,9 @@
  *   → the person interrupts the turn (`/esc`) after a message it took in: no reminder
  *
  * Every "no reminder" is read after the next plain message reached the server: a reminder is posted at the turn's idle, ahead of it.
- * The json-stream twin is `midTurnAnswerReminderE2e.test.ts`. Nothing leaves the machine.
+ * The json-stream twin is `midTurnAnswerReminderE2e.test.ts`; the branches no flow reaches (a lost event, a later parent, two posts while
+ * the agent starts, failed posts, the wedge, failed sends) are `midTurnAnswerWatch.test.ts` › «OpenCode adapter». Nothing leaves the
+ * machine.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */

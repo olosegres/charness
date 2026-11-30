@@ -5,9 +5,13 @@
  * json-stream: a turn the person interrupts, a turn that ends in an error, a watched message that OPENS a turn instead of joining one, a
  * message the bot itself writes into a running turn (a reminder taken in mid-turn arms nothing: no loop), a sub-agent's send, a send
  * that FAILED (its `tool_result` is an error), a send under the bot's server name from before the rename.
- * OpenCode: the arm (a message posted while busy; not one posted while idle, nor one that replaces a provider retry), output of the step
- * that was streaming when the message was posted (never its answer), a send part that ended in `error`, a compaction summary, a turn
- * that fails, a wedged idle (its recovery replays the person's prompt — no reminder may replace it), a post that fails.
+ * OpenCode — the watched message is posted with the bot's own id, and a step answers only when its `parentID` is that id or a later
+ * one: the arm (a message posted while busy, with an id after the newest the session showed; not one posted while idle, one that
+ * replaces a provider retry, nor a bot prompt), a post never announced (the lost event the id makes harmless), a fresh session where a
+ * step that read an earlier message writes text, two posts while the agent starts, a step with a LATER parent, the in-flight step's
+ * delivered send, a send part that ended in `error`, a compaction summary, a turn that fails, a wedged idle (its recovery replays the
+ * person's prompt — no reminder may replace it), a post that fails (also after a later arm, and a watch put back judged against what
+ * was already said meanwhile). The id's own format: `openCodeMessageId.test.ts`.
  * And which forwarded prompts are watched at all, and the agent's names of the bot's send tools.
  *
  * The answered / unanswered / reminder-turn / interrupt cases run end to end in `midTurnAnswerReminderE2e.test.ts` (json-stream) and
@@ -27,6 +31,7 @@ import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { checkIsMidTurnAnswerWatched, checkIsVisibleAnswerTool, getWatchAfterMidTurnMessage } from '../utils/midTurnAnswerWatch';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
+import { createOpenCodeMessageId } from '../utils/openCodeMessageId';
 
 const key: SessionKey = makeTelegramKey(-100999666, 83);
 const sessionId = 'sess-mid-turn';
@@ -155,18 +160,24 @@ describe('checkIsMidTurnAnswerWatched — which forwarded prompts have their mid
   });
 });
 
-describe('OpenCode adapter — the arm, which step can answer (by `parentID`), and the turns that owe nothing', () => {
+describe('OpenCode adapter — the arm, which step can answer (by `parentID` against the id the message was posted with), the turns that owe nothing', () => {
   // Text of a step that read the message, and a delivered send of one, answering are the OpenCode flow's steps 2 and 3, the rest of the
   // in-flight step's sentence being no answer its step 5 (`midTurnAnswerReminderOpenCodeE2e.test.ts`); what no flow reaches is here.
   const openCodeKey = makeTelegramKey(-100999666, 84);
   const openCodeSessionId = 'ses_mid_turn';
+
+  interface PostedPrompt {
+    text: string;
+    messageId: string | null;
+  }
 
   interface OpenCodeHarness {
     adapter: OpenCodeAdapter;
     session: OpenCodeSession;
     reminders: SessionKey[];
     noResponses: SessionKey[];
-    /** Settle the `prompt_async` posts in order: each call takes the oldest one still pending. */
+    posts: PostedPrompt[];
+    /** Settle the held `prompt_async` posts in order: each call takes the oldest one still pending. */
     settleNextPost: (outcome: 'accepted' | 'refused') => Promise<void>;
   }
 
@@ -174,10 +185,12 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID`), a
     const adapter = new OpenCodeAdapter();
     const session = createOpenCodeSessionFixture({ key: openCodeKey, sessionId: openCodeSessionId, workDir: '/tmp/work', isBusy: true, ...overrides });
     adapter['sessions'].set(keyToString(openCodeKey), session);
+    const posts: PostedPrompt[] = [];
     const heldPosts: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
-    adapter['apiRequest'] = (async (method: string, requestPath: string) => {
-      if (postMode === 'held' && method === 'POST' && requestPath.endsWith('/prompt_async')) {
-        await new Promise<void>((resolve, reject) => { heldPosts.push({ resolve, reject }); });
+    adapter['apiRequest'] = (async (method: string, requestPath: string, body?: { parts?: Array<{ text?: string }>; messageID?: string }) => {
+      if (method === 'POST' && requestPath.endsWith('/prompt_async')) {
+        posts.push({ text: body?.parts?.[0]?.text ?? '', messageId: body?.messageID ?? null });
+        if (postMode === 'held') await new Promise<void>((resolve, reject) => { heldPosts.push({ resolve, reject }); });
       }
       return {};
     }) as OpenCodeAdapter['apiRequest'];
@@ -195,11 +208,7 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID`), a
       else post.reject(new Error('fetch failed'));
       await new Promise<void>((resolve) => setImmediate(resolve));
     };
-    return { adapter, session, reminders, noResponses, settleNextPost };
-  }
-
-  function announceUserMessage(harness: OpenCodeHarness, messageId: string): void {
-    harness.adapter['handleMessageUpdate'](openCodeKey, { info: { role: 'user', id: messageId, sessionID: openCodeSessionId } });
+    return { adapter, session, reminders, noResponses, posts, settleNextPost };
   }
 
   function announceStep(harness: OpenCodeHarness, messageId: string, parentId: string): void {
@@ -208,6 +217,7 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID`), a
 
   function streamText(harness: OpenCodeHarness, messageId: string, text: string): void {
     harness.adapter['handlePartUpdate'](openCodeKey, { sessionID: openCodeSessionId, messageID: messageId, partID: `${messageId}_text`, field: 'text', delta: text }, false);
+    harness.adapter['flushOutput'](openCodeKey);
   }
 
   function emitSendPart(harness: OpenCodeHarness, messageId: string, status: 'completed' | 'error'): void {
@@ -219,34 +229,45 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID`), a
     harness.adapter['handleSessionIdle'](openCodeKey, { sessionID: openCodeSessionId });
   }
 
-  function postWatched(harness: OpenCodeHarness, text: string = 'what about this?'): void {
+  /** Post a watched message; resolves the id it was posted with. */
+  function postWatched(harness: OpenCodeHarness, text: string = 'what about this?'): string {
     harness.adapter.sendInput(openCodeKey, text, { isMidTurnAnswerWatched: true });
+    const messageId = harness.posts[harness.posts.length - 1]?.messageId;
+    assert.ok(messageId, 'a watched message is posted with the bot\'s own id');
+    return messageId;
   }
 
-  it('the review\'s repro: a fresh session (no step announced yet) and a post; a step that read an EARLIER message writes text, then the step that read the posted one only reasons → one reminder', () => {
+  it('the review\'s lost event: a post never announced is still counted, then a watched post; a step that read the watched message writes text → no reminder', () => {
+    const harness = createOpenCodeAdapter({ unconsumedInputCount: 1 });
+    const watchedId = postWatched(harness);
+    announceStep(harness, 'msg_step_b', watchedId);
+    streamText(harness, 'msg_step_b', 'Here is the answer.');
+    idle(harness);
+    assert.deepEqual(harness.reminders, []);
+  });
+
+  it('a fresh session (no step announced yet) and a post: a step that read an EARLIER message writes text, then the step that read the posted one only reasons → one reminder', () => {
     const harness = createOpenCodeAdapter();
-    postWatched(harness);
-    announceStep(harness, 'msg_a', 'msg_u001');
-    streamText(harness, 'msg_a', 'Answering the first message.');
-    harness.adapter['flushOutput'](openCodeKey);
-    announceUserMessage(harness, 'msg_u002');
-    announceStep(harness, 'msg_b', 'msg_u002');
+    const earlierId = createOpenCodeMessageId(null);
+    const watchedId = postWatched(harness);
+    announceStep(harness, 'msg_step_a', earlierId);
+    streamText(harness, 'msg_step_a', 'Answering the first message.');
+    announceStep(harness, 'msg_step_b', watchedId);
     idle(harness);
     assert.deepEqual(harness.reminders, [openCodeKey]);
   });
 
-  it('two posts while the agent starts: the first (idle) is let pass, the second (busy) is watched — the first one\'s answer is no answer to it; text of a step that read it answers', () => {
+  it('two posts while the agent starts: the first (idle) is posted without an id of the bot\'s, the second (busy) with one — the first one\'s answer is no answer to it; text of a step that read it answers', () => {
     const run = (isSecondAnsweredInText: boolean): SessionKey[] => {
       const harness = createOpenCodeAdapter({ isBusy: false });
       harness.adapter.sendInput(openCodeKey, 'first', { isMidTurnAnswerWatched: true });
-      postWatched(harness, 'second');
-      announceUserMessage(harness, 'msg_u001');
-      announceUserMessage(harness, 'msg_u002');
-      announceStep(harness, 'msg_a', 'msg_u001');
-      streamText(harness, 'msg_a', 'Answering the first message.');
-      harness.adapter['flushOutput'](openCodeKey);
-      announceStep(harness, 'msg_b', 'msg_u002');
-      if (isSecondAnsweredInText) streamText(harness, 'msg_b', 'Answering the second message.');
+      assert.equal(harness.posts[0]?.messageId, null, 'an unwatched post leaves the id to the server');
+      const firstId = createOpenCodeMessageId(null);
+      const watchedId = postWatched(harness, 'second');
+      announceStep(harness, 'msg_step_a', firstId);
+      streamText(harness, 'msg_step_a', 'Answering the first message.');
+      announceStep(harness, 'msg_step_b', watchedId);
+      if (isSecondAnsweredInText) streamText(harness, 'msg_step_b', 'Answering the second message.');
       idle(harness);
       return harness.reminders;
     };
@@ -254,56 +275,66 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID`), a
     assert.deepEqual(run(true), [], 'a step that read the second one answered it');
   });
 
+  it('a step whose parent is LATER than the watched message (a note or OpenCode\'s own «Continue…» stored before it) read it too: its text answers → no reminder', () => {
+    const harness = createOpenCodeAdapter();
+    postWatched(harness);
+    const laterId = createOpenCodeMessageId(harness.session.midTurnWatchedMessageId);
+    announceStep(harness, 'msg_step_c', laterId);
+    streamText(harness, 'msg_step_c', 'Here is the answer.');
+    idle(harness);
+    assert.deepEqual(harness.reminders, []);
+  });
+
   it('a delivered send of the step that was streaming when the message was posted (it read an earlier message) is no answer → one reminder', () => {
     const harness = createOpenCodeAdapter();
-    announceUserMessage(harness, 'msg_u001');
-    announceStep(harness, 'msg_a', 'msg_u001');
-    postWatched(harness);
-    announceUserMessage(harness, 'msg_u002');
-    emitSendPart(harness, 'msg_a', 'completed');
-    announceStep(harness, 'msg_b', 'msg_u002');
+    const earlierId = createOpenCodeMessageId(null);
+    announceStep(harness, 'msg_step_a', earlierId);
+    const watchedId = postWatched(harness);
+    emitSendPart(harness, 'msg_step_a', 'completed');
+    announceStep(harness, 'msg_step_b', watchedId);
     idle(harness);
     assert.deepEqual(harness.reminders, [openCodeKey]);
   });
 
   it('a send part of a step that read the message, ended in `error`, answers nothing → one reminder', () => {
     const harness = createOpenCodeAdapter();
-    postWatched(harness);
-    announceUserMessage(harness, 'msg_u002');
-    announceStep(harness, 'msg_b', 'msg_u002');
-    emitSendPart(harness, 'msg_b', 'error');
+    const watchedId = postWatched(harness);
+    announceStep(harness, 'msg_step_b', watchedId);
+    emitSendPart(harness, 'msg_step_b', 'error');
     idle(harness);
     assert.deepEqual(harness.reminders, [openCodeKey]);
   });
 
-  it('the arm: a watched message posted while busy arms; one posted while idle, one that replaces a provider retry, and a bot prompt do not', () => {
+  it('the arm: a watched message posted while busy arms (and is posted with an id after the newest the session showed); one posted while idle, one that replaces a provider retry, and a bot prompt do not', () => {
     const busy = createOpenCodeAdapter();
-    postWatched(busy);
+    const serverId = createOpenCodeMessageId(null, Date.now() + 60_000);
+    busy.adapter['handleMessageUpdate'](openCodeKey, { info: { role: 'user', id: serverId, sessionID: openCodeSessionId } });
+    const watchedId = postWatched(busy);
     assert.equal(busy.session.midTurnAnswerWatch.isArmed, true);
+    assert.ok(watchedId > serverId, 'never before a message the server already stored');
 
     const idleSession = createOpenCodeAdapter({ isBusy: false });
-    postWatched(idleSession, 'opens a turn');
+    idleSession.adapter.sendInput(openCodeKey, 'opens a turn', { isMidTurnAnswerWatched: true });
     assert.equal(idleSession.session.midTurnAnswerWatch.isArmed, false);
     // Its turn then only reasons: no reminder at its idle.
-    announceUserMessage(idleSession, 'msg_u001');
-    announceStep(idleSession, 'msg_only', 'msg_u001');
+    announceStep(idleSession, 'msg_only', createOpenCodeMessageId(null));
     idle(idleSession);
     assert.deepEqual(idleSession.reminders, []);
 
     const retry = createOpenCodeAdapter({ providerRetrySignature: 'retry-1' });
-    postWatched(retry, 'replaces the retry');
+    retry.adapter.sendInput(openCodeKey, 'replaces the retry', { isMidTurnAnswerWatched: true });
     assert.equal(retry.session.midTurnAnswerWatch.isArmed, false);
 
     const botPrompt = createOpenCodeAdapter();
     botPrompt.adapter.sendInput(openCodeKey, 'a bot prompt');
     assert.equal(botPrompt.session.midTurnAnswerWatch.isArmed, false);
+    assert.equal(botPrompt.posts[0]?.messageId, null);
   });
 
   it('a compaction summary streamed into the topic is the server\'s text, no answer → the reminder at the idle', () => {
     const harness = createOpenCodeAdapter();
-    postWatched(harness);
-    announceUserMessage(harness, 'msg_u002');
-    announceStep(harness, 'msg_summary', 'msg_u002');
+    const watchedId = postWatched(harness);
+    announceStep(harness, 'msg_summary', watchedId);
     harness.session.isResponseCompactionSummary = true;
     harness.session.responseMessageId = 'msg_summary';
     harness.session.currentResponseText = 'The conversation so far.';
@@ -334,7 +365,7 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID`), a
     await harness.settleNextPost('refused');
     assert.equal(harness.session.midTurnAnswerWatch.isArmed, false, 'put back once the post failed');
     harness.session.isBusy = true;
-    announceStep(harness, 'msg_b', 'msg_u001');
+    announceStep(harness, 'msg_step_b', createOpenCodeMessageId(null));
     idle(harness);
     assert.deepEqual(harness.reminders, []);
   });
@@ -342,15 +373,27 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID`), a
   it('a post that fails only after a LATER watched post armed: the later arm survives (only the watch this post set is put back)', async () => {
     const harness = createOpenCodeAdapter({}, 'held');
     postWatched(harness, 'first, its post will fail');
-    postWatched(harness, 'second');
+    const secondId = postWatched(harness, 'second');
     await harness.settleNextPost('refused');
     assert.equal(harness.session.midTurnAnswerWatch.isArmed, true, 'the second post\'s arm is kept');
+    assert.equal(harness.session.midTurnWatchedMessageId, secondId);
     await harness.settleNextPost('accepted');
     harness.session.isBusy = true;
-    announceUserMessage(harness, 'msg_u002');
-    assert.equal(harness.session.midTurnWatchedMessage.userMessageId, 'msg_u002', 'the failed first post is not waited for: the second post\'s own message is the watched one');
-    announceStep(harness, 'msg_b', 'msg_u002');
+    announceStep(harness, 'msg_step_b', secondId);
     idle(harness);
     assert.deepEqual(harness.reminders, [openCodeKey], 'the second message\'s silent answer is still reminded');
+  });
+
+  it('a watch put back after a later post failed is judged against what was said meanwhile: the earlier message answered while the later post was in flight → no reminder', async () => {
+    const harness = createOpenCodeAdapter({}, 'held');
+    const firstId = postWatched(harness, 'first');
+    await harness.settleNextPost('accepted');
+    postWatched(harness, 'second, its post will fail');
+    announceStep(harness, 'msg_step_a', firstId);
+    streamText(harness, 'msg_step_a', 'Answering the first message.');
+    await harness.settleNextPost('refused');
+    assert.equal(harness.session.midTurnWatchedMessageId, firstId, 'the first message\'s watch is back');
+    idle(harness);
+    assert.deepEqual(harness.reminders, []);
   });
 });

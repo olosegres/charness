@@ -33,14 +33,11 @@ import {
   checkIsParentAtOrAfterWatchedMessage,
   checkIsVisibleAnswerTool,
   createIdleMidTurnAnswerWatch,
-  createNoMidTurnWatchedMessage,
-  getMidTurnWatchedMessageAfterFailedPost,
-  getMidTurnWatchedMessageAfterUserMessage,
   getWatchAfterMidTurnMessage,
   getWatchAfterVisibleOutput,
   type MidTurnAnswerWatch,
-  type OpenCodeMidTurnWatchedMessage,
 } from '../utils/midTurnAnswerWatch';
+import { checkIsOpenCodeMessageId, createOpenCodeMessageId } from '../utils/openCodeMessageId';
 import { legacySchedulerMcpServerName } from '../legacyNames';
 import { checkIsRecord } from '../utils/checkIsRecord';
 import {
@@ -223,7 +220,8 @@ interface OpenCodeSessionStatus {
 }
 
 /** How many recent user message ids a session remembers to de-duplicate `message.updated`. */
-const seenUserMessageIdsMax = 100;
+/** How many recent message ids a session remembers: the user messages it counted, and the `parentID` of each own step. */
+const recentMessageIdsMax = 100;
 
 export interface OpenCodeSession {
   key: SessionKey;
@@ -366,16 +364,20 @@ export interface OpenCodeSession {
    */
   midTurnAnswerWatch: MidTurnAnswerWatch;
   /**
-   * Which user message the armed mid-turn watch is for (`userMessageId`, `null` until OpenCode announces it), and how many user messages
-   * of earlier posts it lets pass first (posted, not yet announced). OpenCode stores a posted prompt as a user message before any step
-   * can read it, and announces messages in that order.
+   * The id the watched mid-turn message was posted with (the bot names it: `prompt_async`'s `messageID`), so the watch needs no event to
+   * learn it. Only a step whose `parentID` is that message or a later one can answer it. Meaningful while the watch is armed.
    */
-  midTurnWatchedMessage: OpenCodeMidTurnWatchedMessage;
-  /** How many prompts were posted to the session (every `prompt_async`): numbers each post for {@link midTurnWatchedMessage}. */
-  promptPostSerial: number;
+  midTurnWatchedMessageId: string | null;
+  /** The newest own-session message id the session has shown (any role): a message id the bot makes never sorts before it. */
+  newestMessageId: string | null;
   /**
-   * Each own-session assistant message's `parentID` (`message.updated`): the user message that step read. Only a step whose parent is
-   * the watched user message or a later one (ids ascend) can answer it. Bounded like {@link OpenCodeSession.seenUserMessageIds}.
+   * The newest `parentID` of a step whose visible output counted in the running turn (reset at its end): a watch put back after a
+   * failed post is judged against what was already said meanwhile.
+   */
+  newestVisibleOutputParentId: string | null;
+  /**
+   * Each own-session assistant message's `parentID` (`message.updated`): the user message that step read. Bounded like
+   * {@link OpenCodeSession.seenUserMessageIds}.
    */
   assistantMessageParentIds: Map<string, string>;
   /**
@@ -1319,12 +1321,14 @@ export interface OpenCodeProviderModel {
  * ride the same body, parallel to each other.
  *
  * @returns Body with `parts` always present; `model` only when a model override
- * is set; `variant` only when an effort level is set.
+ * is set; `variant` only when an effort level is set; `messageID` only when the bot names the user message itself (a watched
+ * mid-turn message, `utils/openCodeMessageId.ts`).
  */
 export function buildPromptBody(
   input: string,
   modelOverride: { providerID: string; modelID: string } | null,
   effortLevel: string | null,
+  messageId: string | null = null,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
     parts: [{ type: 'text', text: input }],
@@ -1339,6 +1343,7 @@ export function buildPromptBody(
   if (effortLevel) {
     body.variant = effortLevel;
   }
+  if (messageId !== null) body.messageID = messageId;
   return body;
 }
 
@@ -2385,8 +2390,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           awaitingTurnResponse: false,
           sawTurnActivity: false,
           midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
-          midTurnWatchedMessage: createNoMidTurnWatchedMessage(),
-          promptPostSerial: 0,
+          midTurnWatchedMessageId: null,
+          newestMessageId: null,
+          newestVisibleOutputParentId: null,
           assistantMessageParentIds: new Map(),
           handledTurnErrorTexts: new Set(),
           unconsumedInputCount: 0,
@@ -2533,38 +2539,39 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   private noteUserMessageSeen(session: OpenCodeSession, messageId: string | undefined): void {
     if (messageId === undefined || session.seenUserMessageIds.has(messageId)) return;
     session.seenUserMessageIds.add(messageId);
-    session.midTurnWatchedMessage = getMidTurnWatchedMessageAfterUserMessage(session.midTurnAnswerWatch.isArmed, session.midTurnWatchedMessage, messageId);
-    if (session.seenUserMessageIds.size > seenUserMessageIdsMax) {
+    if (session.seenUserMessageIds.size > recentMessageIdsMax) {
       const oldestId = session.seenUserMessageIds.values().next().value;
       if (oldestId !== undefined) session.seenUserMessageIds.delete(oldestId);
     }
     session.unconsumedInputCount = Math.max(0, session.unconsumedInputCount - 1);
   }
 
-  /** Number a prompt posted to the session (`promptPostSerial`). */
-  private notePromptPosted(session: OpenCodeSession): number {
-    session.promptPostSerial += 1;
-    return session.promptPostSerial;
-  }
-
-  /** A post that failed is never stored as a user message: a later watch still waiting for its own lets one fewer pass. */
-  private notePromptPostFailed(session: OpenCodeSession, postSerial: number): void {
-    session.midTurnWatchedMessage = getMidTurnWatchedMessageAfterFailedPost(session.midTurnAnswerWatch.isArmed, session.midTurnWatchedMessage, postSerial);
-  }
-
   /** Remember which user message the own-session step `messageId` read (bounded: the oldest entry goes). */
   private noteAssistantMessageParent(session: OpenCodeSession, messageId: string, parentId: string): void {
     session.assistantMessageParentIds.set(messageId, parentId);
-    if (session.assistantMessageParentIds.size > seenUserMessageIdsMax) {
+    if (session.assistantMessageParentIds.size > recentMessageIdsMax) {
       const oldestId = session.assistantMessageParentIds.keys().next().value;
       if (oldestId !== undefined) session.assistantMessageParentIds.delete(oldestId);
     }
   }
 
-  /** Whether output of the own-session step `messageId` answers the watched message: that step read it, or a later user message. */
-  private checkIsStepAfterWatchedMessage(session: OpenCodeSession, messageId: string | null | undefined): boolean {
-    const parentId = messageId ? session.assistantMessageParentIds.get(messageId) : undefined;
-    return checkIsParentAtOrAfterWatchedMessage(parentId, session.midTurnWatchedMessage.userMessageId);
+  /**
+   * Visible output of the own-session step `stepMessageId`: remembered as said in this turn (by the step's `parentID`), and the answer
+   * of the watched message when that step read it or a later user message.
+   */
+  private noteVisibleStepOutput(session: OpenCodeSession, stepMessageId: string | null | undefined): void {
+    const parentId = stepMessageId ? session.assistantMessageParentIds.get(stepMessageId) : undefined;
+    if (parentId === undefined) return;
+    if (session.newestVisibleOutputParentId === null || parentId > session.newestVisibleOutputParentId) session.newestVisibleOutputParentId = parentId;
+    if (checkIsParentAtOrAfterWatchedMessage(parentId, session.midTurnWatchedMessageId)) {
+      session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch);
+    }
+  }
+
+  /** The newest own-session message id shown so far (ids ascend; an id of another shape says nothing about the order). */
+  private noteSessionMessageId(session: OpenCodeSession, messageId: string): void {
+    if (!checkIsOpenCodeMessageId(messageId)) return;
+    if (session.newestMessageId === null || messageId > session.newestMessageId) session.newestMessageId = messageId;
   }
 
   checkIsBusy(key: SessionKey): boolean {
@@ -2594,13 +2601,11 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     if (this.serverRestart || !session?.isActive || !this.checkIsBusy(key)) return false;
     if (session.providerRetrySignature !== null || session.providerRetryAbortPromise !== null) return false;
     session.unconsumedInputCount += 1;
-    const postSerial = this.notePromptPosted(session);
     try {
       await this.apiRequest('POST', `/session/${session.sessionId}/prompt_async`, buildPromptBody(text, session.modelOverride, session.effortLevel));
       return true;
     } catch (e) {
       session.unconsumedInputCount = Math.max(0, session.unconsumedInputCount - 1);
-      this.notePromptPostFailed(session, postSerial);
       console.warn(`[OpenCode] a note into the running turn of ${keyToString(key)} was not accepted:`, e instanceof Error ? e.message : e);
       return false;
     }
@@ -2638,17 +2643,18 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
     console.log(`[OpenCode] sendPromptAsync: "${input}"`);
     session.unconsumedInputCount += 1;
-    const postSerial = this.notePromptPosted(session);
     const isReplacingProviderRetry = session.providerRetrySignature !== null || session.providerRetryAbortPromise !== null;
-    // A watched message into a running turn (not one that replaces a provider retry, which aborts that turn): only a step that READ it
-    // can answer it — one whose `parentID` is its user message or a later one —, so the watch waits for that user message: the one
-    // OpenCode announces after the earlier posts not yet announced. A post that fails puts the watch back.
+    // A watched message into a running turn (not one that replaces a provider retry, which aborts that turn) is posted with an id the bot
+    // makes: only a step that READ it — whose `parentID` is that id or a later one — can answer it, and no event is needed to learn which
+    // message that is. A post that fails puts the watch back.
     const watchBeforePost = session.midTurnAnswerWatch;
-    const watchedMessageBeforePost = session.midTurnWatchedMessage;
-    const armedWatch = isMidTurnAnswerWatched && session.isBusy && !isReplacingProviderRetry ? getWatchAfterMidTurnMessage() : null;
+    const watchedMessageIdBeforePost = session.midTurnWatchedMessageId;
+    const isWatchedPost = isMidTurnAnswerWatched && session.isBusy && !isReplacingProviderRetry;
+    const postedMessageId = isWatchedPost ? createOpenCodeMessageId(session.newestMessageId) : null;
+    const armedWatch = isWatchedPost ? getWatchAfterMidTurnMessage() : null;
     if (armedWatch !== null) {
       session.midTurnAnswerWatch = armedWatch;
-      session.midTurnWatchedMessage = { userMessageId: null, userMessagesToPass: session.unconsumedInputCount - 1, armedAtPostSerial: postSerial };
+      session.midTurnWatchedMessageId = postedMessageId;
     }
 
     // Bot-side fallback naming (R1 safety net): on the first MEANINGFUL prompt
@@ -2690,7 +2696,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     }
 
     // Model + reasoning-effort overrides ride the prompt body (see buildPromptBody).
-    const body = buildPromptBody(input, session.modelOverride, session.effortLevel);
+    const body = buildPromptBody(input, session.modelOverride, session.effortLevel, postedMessageId);
 
     void (async () => {
       try {
@@ -2709,16 +2715,17 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         // so it must stop counting as unconsumed — left counted, every later turn
         // of this session would read as "not taken in yet" and never end.
         session.unconsumedInputCount = Math.max(0, session.unconsumedInputCount - 1);
-        this.notePromptPostFailed(session, postSerial);
         // The optimistic `isBusy = true` above never gets a `session.status`
         // idle to clear it if the POST failed — clear it so the next prompt
         // doesn't eat a spurious abort + wait.
         const current = this.sessions.get(keyToString(key));
         // The agent never got the message: no reminder may ever name it. Only the watch this post set is put back — a later watched post,
         // an answer or a turn end may have moved it on during the (up to 30 s) wait for this failure.
+        // The watch put back is judged against what the agent already said meanwhile (a step that read its message wrote it).
         if (armedWatch !== null && session.midTurnAnswerWatch === armedWatch) {
-          session.midTurnAnswerWatch = watchBeforePost;
-          session.midTurnWatchedMessage = watchedMessageBeforePost;
+          session.midTurnWatchedMessageId = watchedMessageIdBeforePost;
+          const isAnsweredMeanwhile = checkIsParentAtOrAfterWatchedMessage(session.newestVisibleOutputParentId ?? undefined, watchedMessageIdBeforePost);
+          session.midTurnAnswerWatch = isAnsweredMeanwhile ? getWatchAfterVisibleOutput(watchBeforePost) : watchBeforePost;
         }
         if (current && !current.providerRetrySignature) {
           current.isBusy = false;
@@ -3785,8 +3792,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         awaitingTurnResponse: false,
         sawTurnActivity: false,
         midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
-        midTurnWatchedMessage: createNoMidTurnWatchedMessage(),
-        promptPostSerial: 0,
+        midTurnWatchedMessageId: null,
+        newestMessageId: null,
+        newestVisibleOutputParentId: null,
         assistantMessageParentIds: new Map(),
         handledTurnErrorTexts: new Set(),
         unconsumedInputCount: 0,
@@ -5276,9 +5284,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     this.emit('output', key, tail, meta);
     session.lastEmittedLength = session.currentResponseText.length;
     // A compaction summary is the server's text, never the agent's answer (and the topic may not show it).
-    if (!session.isResponseCompactionSummary && this.checkIsStepAfterWatchedMessage(session, session.responseMessageId)) {
-      session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch);
-    }
+    if (!session.isResponseCompactionSummary) this.noteVisibleStepOutput(session, session.responseMessageId);
   }
 
   /**
@@ -5403,9 +5409,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const state = part.state;
     if (!state) return;
     // A send tool counts as the answer once it delivered (`completed`, never `error`); the agent's own call only.
-    if (!isSubagent && state.status === 'completed' && checkIsVisibleAnswerTool(toolName) && this.checkIsStepAfterWatchedMessage(session, part.messageID)) {
-      session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch);
-    }
+    if (!isSubagent && state.status === 'completed' && checkIsVisibleAnswerTool(toolName)) this.noteVisibleStepOutput(session, part.messageID);
 
     // Whether THIS part is the PARENT's own in-flight delegation whose
     // "working" indicator is owned by the dedicated `subagentStatus` message
@@ -5645,6 +5649,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // every wedge as "active" and masked it (live miss 2026-08-16).
     if (info.role === 'assistant') session.sawTurnActivity = true;
     if (isParentAssistantMessage && info.id && info.parentID) this.noteAssistantMessageParent(session, info.id, info.parentID);
+    if (info.id && (!info.sessionID || info.sessionID === session.sessionId)) this.noteSessionMessageId(session, info.id);
     // The summary message is stored (and announced here) before its text streams.
     if (isParentAssistantMessage && info.summary === true && info.id) {
       session.compactionSummaryMessageId = info.id;
@@ -5881,6 +5886,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     if (isOwnIdle) {
       const isMidTurnAnswerReminderDue = checkIsMidTurnAnswerReminderDue(session.midTurnAnswerWatch, { isFailedOrInterrupted: isWedged });
       session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
+      session.newestVisibleOutputParentId = null;
       if (isMidTurnAnswerReminderDue) this.emit('midTurnAnswerMissing', key);
     }
   }

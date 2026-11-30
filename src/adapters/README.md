@@ -729,10 +729,12 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
 - **Armed** once such a message is in the RUNNING turn: json-stream — its echo arrives after the turn already streamed something of
   its own (`hasAgentOutputInTurn`; the echo of a turn's opening prompt comes first); OpenCode — it is posted while the session is busy
   (not as the replacement of a provider retry). OpenCode reads a post only at a later step, and every step is an assistant message
-  whose `parentID` names the user message it read. So the watch waits for its own user message (`midTurnWatchedMessage`: the one
-  announced after the earlier posts not yet announced at the arm; an earlier post that fails lets one fewer pass), and only a step
-  whose `parentID` is that message or a later one (`assistantMessageParentIds`; ids ascend) can answer it. A post that fails puts the
-  watch back — only if it is still the watch that post set (the failure can take 30 s).
+  whose `parentID` names the user message it read. So the watched message is posted with an id the bot makes (`prompt_async`'s
+  `messageID`, OpenCode's ascending format — `utils/openCodeMessageId.ts` — never before the newest id the session showed), and only
+  a step whose `parentID` is that id or a later one (`assistantMessageParentIds`; ids ascend) can answer it. No counter and no user-
+  message event is needed: a lost event costs at most one reminder too many in its turn. A post that fails puts the watch back —
+  only if it is still the watch that post set (the failure can take 30 s) — judged against what was said meanwhile
+  (`newestVisibleOutputParentId`).
 - **Answered** by visible output after it: a text delta of the agent's own (json-stream counts it on arrival, not at the batched
   flush; OpenCode at the emitted tail of a step that read the message, never a compaction summary's) or a DELIVERED call of the agent's own of `send_messages_to_user`
   or `send_file_to_user` (json-stream: its `tool_result` is no error; OpenCode: its part is `completed`). `checkIsVisibleAnswerTool`

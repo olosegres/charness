@@ -57,6 +57,7 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import type * as openCodeCompactPluginModule from '../../utils/openCodeCompactPlugin';
 import { skillsRestoreHeader } from '../../utils/skillsRestore';
+import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
 
 /** The repository root, where the built bot lives (`dist/`). */
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
@@ -74,8 +75,6 @@ export function loadBuiltOpenCodeCompactPlugin(): typeof openCodeCompactPluginMo
 
 /** How often the event stream sends a heartbeat (the bot's stall watchdog allows four missed 10 s beats). */
 const heartbeatIntervalMs = 5_000;
-/** The digits of a stored user message's counter: ids compare as strings, as OpenCode's ascending ids do. */
-const userMessageIdDigits = 6;
 const okStatus = 200;
 const noContentStatus = 204;
 const notFoundStatus = 404;
@@ -202,6 +201,8 @@ const compactionPluginFileNamePattern = /^charness-compaction-[0-9a-f]{8}\.js$/;
 interface PromptBody {
   parts?: Array<{ type?: string; text?: string }>;
   model?: { providerID?: string; modelID?: string };
+  /** The id the client names the user message with (the real server stores the message under it). */
+  messageID?: string;
 }
 
 /** One entry of the registry `GET /question` lists: the question's id, the session that asked it and what it asks. */
@@ -805,8 +806,9 @@ export class FakeOpenCodeServer {
     const text = (body?.parts ?? []).filter((part) => part.type === 'text').map((part) => part.text ?? '').join('\n');
     const model = body?.model?.providerID && body.model.modelID ? `${body.model.providerID}/${body.model.modelID}` : null;
     this.prompts.push({ sessionId: session.id, directory: session.directory, text, model });
-    // Zero-padded: OpenCode's message ids ascend, and the bot compares a step's `parentID` with the user message it watches.
-    const userMessageId = `msg_${session.id}_prompt_${this.prompts.length.toString().padStart(userMessageIdDigits, '0')}`;
+    // The client's own id when it names one (the bot does for a watched mid-turn message), else one in OpenCode's ascending format: the
+    // bot compares a step's `parentID` with the message it watches, as strings.
+    const userMessageId = body?.messageID ?? createOpenCodeMessageId(null);
     this.newestUserMessageIds.set(session.id, userMessageId);
     this.pushStoredMessage(session.id, { info: { id: userMessageId, sessionID: session.id, role: 'user' }, parts: [{ type: 'text', text }] });
     if (this.options.isUserMessageAnnounced === true) {

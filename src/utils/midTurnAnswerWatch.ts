@@ -85,53 +85,10 @@ export function checkIsMidTurnAnswerReminderDue(watch: MidTurnAnswerWatch, turnE
 }
 
 /**
- * @name OpenCodeMidTurnWatchedMessage
- * @description OpenCode reads a posted message only at a later step, and every step is an assistant message whose `parentID` names the
- * user message it read. So the watch names its user message: `userMessageId` once OpenCode announced it (`null` before), after letting
- * pass the `userMessagesToPass` user messages of earlier posts still unannounced at the arm (OpenCode stores and announces posts in order).
- */
-export interface OpenCodeMidTurnWatchedMessage {
-  userMessageId: string | null;
-  userMessagesToPass: number;
-  /** The session's post counter at the arm: an earlier post that fails later never shows its user message, so one fewer is let pass. */
-  armedAtPostSerial: number;
-}
-
-/** @description No watched user message (no arm yet). */
-export function createNoMidTurnWatchedMessage(): OpenCodeMidTurnWatchedMessage {
-  return { userMessageId: null, userMessagesToPass: 0, armedAtPostSerial: 0 };
-}
-
-/**
- * @description The watched message after OpenCode announced the user message `userMessageId` (a new one): while an armed watch still
- * waits for its message, an earlier post's message is let pass, then the next one is the watched one. Otherwise unchanged.
- */
-export function getMidTurnWatchedMessageAfterUserMessage(
-  isWatchArmed: boolean,
-  watched: OpenCodeMidTurnWatchedMessage,
-  userMessageId: string,
-): OpenCodeMidTurnWatchedMessage {
-  if (!isWatchArmed || watched.userMessageId !== null) return watched;
-  if (watched.userMessagesToPass > 0) return { ...watched, userMessagesToPass: watched.userMessagesToPass - 1 };
-  return { ...watched, userMessageId, userMessagesToPass: 0 };
-}
-
-/**
- * @description The watched message after the post numbered `failedPostSerial` failed: OpenCode never stores it, so a watch armed by a
- * LATER post that still waits lets one user message fewer pass. Otherwise unchanged.
- */
-export function getMidTurnWatchedMessageAfterFailedPost(
-  isWatchArmed: boolean,
-  watched: OpenCodeMidTurnWatchedMessage,
-  failedPostSerial: number,
-): OpenCodeMidTurnWatchedMessage {
-  const isLaterWatchWaiting = isWatchArmed && watched.userMessageId === null && watched.armedAtPostSerial > failedPostSerial;
-  return isLaterWatchWaiting && watched.userMessagesToPass > 0 ? { ...watched, userMessagesToPass: watched.userMessagesToPass - 1 } : watched;
-}
-
-/**
- * @description Whether a step whose `parentID` is `parentId` read the watched user message (or a later one: OpenCode's message ids
- * ascend). Unknown either side — the step's parent never announced, the watched message not announced yet — is no.
+ * @description OpenCode: whether a step whose `parentID` is `parentId` read the watched user message `watchedUserMessageId` — the id
+ * the bot posted it with — or a later one (OpenCode's message ids ascend: a note, another post or OpenCode's own «Continue…» stored
+ * before the step). A step whose parent is unknown (its `message.updated` never reached the bot) counts as none: at worst that turn
+ * gets a reminder too many, and nothing carries over to the next turn.
  */
 export function checkIsParentAtOrAfterWatchedMessage(parentId: string | undefined, watchedUserMessageId: string | null): boolean {
   return parentId !== undefined && watchedUserMessageId !== null && parentId >= watchedUserMessageId;
