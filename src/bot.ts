@@ -40,7 +40,8 @@ import {
 import { ClaudeJsonStreamAdapter } from './adapters/claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, checkIsJsonStreamBackend, openCodeAdapterName, terminalAdapterName } from './adapters/adapterNames';
 import { checkShouldPostReattachRecap, formatReattachRecap } from './resumeContext';
-import type { AgentAdapter, AgentRuntimeInfo, AgentSession, DisplayVerbosityMode, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent } from './types';
+import type { AgentAdapter, AgentRuntimeInfo, AgentSession, DisplayVerbosityMode, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent } from './types';
+import { checkIsMidTurnAnswerWatched, midTurnAnswerReminderPrompt } from './utils/midTurnAnswerWatch';
 import type { PlatformId, SessionKey } from './sessionKey';
 import { createOutputTransport } from './connectors/telegram/output/createOutputTransport';
 import { keyToString, keyFromString, tryKeyFromString } from './sessionKey';
@@ -6410,6 +6411,17 @@ function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
 }
 
 /**
+ * @description A turn took a person's message in mid-turn and ended with nothing visible after it (the answer likely went into a hidden
+ * reasoning block): the conversation is continued at once with one line asking for the answer through the send tool. The line is the
+ * bot's own prompt, never a person's, so its turn arms no watch: one reminder per such turn, never a loop.
+ */
+function remindMidTurnAnswerMissing(key: SessionKey): void {
+  console.log(`[mid-turn] ${keyToString(key)}: a message taken in mid-turn got no visible answer — reminding the agent`);
+  void deliverPromptOrBuffer(key, midTurnAnswerReminderPrompt).catch((e) =>
+    console.warn(`[mid-turn] ${keyToString(key)}: the reminder was not delivered:`, e instanceof Error ? e.message : e));
+}
+
+/**
  * @description Settle `key`'s watches whose turn already ended (`RequestWakeUpEngine.settleEndedTurnsOf`, synchronous up to the
  * decisions) and hand the reminders they decided, once persisted, to a post on its way to its write (`deliverOrHandOverWake`), else
  * deliver them at once — at the adapter's turn end ({@link handleAgentTurnEnded}) and at the write choke point, whose write runs in
@@ -6762,7 +6774,9 @@ async function forwardPromptToLiveAgent(
   // reminder, as its start carried none. Read after the interrupt above, so a person's prompt that ended a bookkeeping turn is judged
   // on its own.
   getLimitNotes().noteTurnStart(key, { isBookkeeping: options.isAccountsNoteCarrier !== true && !isSlashCommand, isSessionIdle: adapter.checkIsBusy?.(key) === false });
-  const written = adapter.sendInputAndWait ? adapter.sendInputAndWait(key, promptText) : (adapter.sendInput(key, promptText), Promise.resolve());
+  // A person's message that opened no request is marked as theirs: one the backend takes into a running turn has its answer watched.
+  const sendInputOptions: SendInputOptions = { isPersonInput: checkIsMidTurnAnswerWatched(options) };
+  const written = adapter.sendInputAndWait ? adapter.sendInputAndWait(key, promptText, sendInputOptions) : (adapter.sendInput(key, promptText, sendInputOptions), Promise.resolve());
   // S2 busy-onset arm: start the Claude liveness loop the moment the prompt is
   // forwarded — driven by `checkIsBusy`, not by waiting for an opportunistic
   // scrape emit that may never come during a long quiet think. The arming grace
@@ -17334,6 +17348,7 @@ export async function startBot(): Promise<void> {
       void todoReminderEngine?.noteAdapterTurnEnd(key).catch((e) => console.warn(`[todos] the turn end of ${keyToString(key)} was not noted:`, e instanceof Error ? e.message : e));
       handleAgentTurnEnded(key, turnEnd);
     }),
+    onMidTurnAnswerMissing: (key) => dispatchAdapterEvent(key, 'midTurnAnswerMissing', () => remindMidTurnAnswerMissing(key)),
     onContextCompacted: (key, trigger) => dispatchAdapterEvent(key, 'contextCompacted', () => {
       noteConversationContextReset(key, `compaction (${trigger ?? 'bot'})`);
       // The CLI's own overflow compaction: nobody else posts its self-review section (a bot-issued one is its caller's).

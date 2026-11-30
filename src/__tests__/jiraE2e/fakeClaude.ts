@@ -10,6 +10,9 @@ import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import {
   argvViolationExitCode,
   checkHasFlag,
+  fakeMidTurnAnswerText,
+  fakeMidTurnHoldToken,
+  type FakeMidTurnAnswer,
   fakeClaudeLogFileNames,
   fakeSendFileCaption,
   fakeClaudeCodeVersion,
@@ -104,6 +107,7 @@ import { runHookCommand } from './fakeHookRunner';
 import { workerWatchArmedFileName, workerWatchCheckCommand, workerWatchStatusArguments } from '../../scheduler/workerWatch';
 import { readClaudeTranscriptContent } from '../../utils/claudeTranscriptContent';
 import { claudeSessionStateEventsVariableName } from '../../utils/jsonStreamHost';
+import { midTurnAnswerReminderPrompt } from '../../utils/midTurnAnswerWatch';
 
 /**
  * @description A stand-in for the `claude` CLI in the process-level tests (Jira
@@ -383,6 +387,7 @@ const skillTokenRe = /\[skill:([A-Za-z0-9:_-]+)\]/g;
 const toolNameRe = /\[tool-name:([^\]]+)\]/;
 const defaultTurnToolName = 'Read';
 const bgCountRe = /\[bg-count:(\d+)\]/;
+const midTurnAnswerRe = /\[midturn-answer:(hidden|text|send)\]/;
 const todoUpdateToolName = 'todo_update';
 /** The request header's line that the requester sees neither the agent's plain text nor its thinking (`requests/requestHeader.ts`). */
 const requesterDoesNotSeePlainTextPhrase = 'does not see your plain text output or your thinking';
@@ -1073,6 +1078,49 @@ function startNotifyingBackgroundTask(argv: readonly string[], sessionId: string
   }, backgroundReleasePollMs);
 }
 
+/** The running `[midturn-hold]` turn's wait for the message the person sends into it; `null` while no such turn waits. */
+let midTurnMessageWaiter: ((content: string) => void) | null = null;
+/** How the last message taken in mid-turn was answered: a reminder after a `hidden` answer is answered the same way. */
+let lastMidTurnAnswer: FakeMidTurnAnswer | null = null;
+
+/** Reasoning and a tool call with no text: what the live incident's answer to a mid-turn message held. */
+function emitHiddenAnswer(sessionId: string): void {
+  writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 2, delta: { type: 'thinking_delta', thinking: 'Answering the message in my head.' } } });
+  const toolUseId = `toolu_${randomUUID()}`;
+  writeStdout({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: defaultTurnToolName, input: { file_path: 'README.md' } }] }, parent_tool_use_id: null, session_id: sessionId });
+  writeStdout({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'no such file' }] }, parent_tool_use_id: null, session_id: sessionId });
+}
+
+/**
+ * A `[midturn-hold]` turn ({@link fakeMidTurnHoldToken}): its usual activity, then the next user message taken in mid-turn and answered
+ * as its `[midturn-answer:…]` token says; or the bot's reminder, answered hidden again after a hidden answer, else in text.
+ */
+async function runMidTurnTurn(argv: readonly string[], sessionId: string, content: string): Promise<void> {
+  const issueKey = getPromptIssueKey(content) ?? 'unknown';
+  if (content.includes(midTurnAnswerReminderPrompt)) {
+    if (lastMidTurnAnswer === 'hidden') emitHiddenAnswer(sessionId);
+    else writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: fakeMidTurnAnswerText } } });
+    endTurn(sessionId, lastMidTurnAnswer === 'hidden' ? '' : fakeMidTurnAnswerText);
+    return;
+  }
+  emitTurnActivity(sessionId, issueKey, content);
+  const midTurnContent = await new Promise<string>((resolve) => { midTurnMessageWaiter = resolve; });
+  recordTranscriptMessage(sessionId, midTurnContent);
+  writeStdout({ type: 'user', message: { role: 'user', content: midTurnContent }, session_id: sessionId });
+  const answer = (midTurnAnswerRe.exec(midTurnContent)?.[1] ?? 'text') as FakeMidTurnAnswer;
+  lastMidTurnAnswer = answer;
+  emitHiddenAnswer(sessionId);
+  if (answer === 'text') writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 3, delta: { type: 'text_delta', text: fakeMidTurnAnswerText } } });
+  const server = getBotMcpServer(argv);
+  if (answer === 'send' && server) {
+    const args = { messages: [fakeMidTurnAnswerText] };
+    const outcome = await callBotToolAsAgent(server, sessionId, sendMessagesToolName, args);
+    appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: sendMessagesToolName, args: { messages: fakeMidTurnAnswerText }, outcome });
+  }
+  // The real CLI's `result` repeats the turn's last text block: here the one streamed before the message was taken in, or the answer.
+  endTurn(sessionId, answer === 'text' ? fakeMidTurnAnswerText : buildStreamText(issueKey, content));
+}
+
 /** A `hold-once` turn keeps working until the test writes the release file. */
 async function waitForHoldRelease(): Promise<void> {
   const releasePath = path.join(getStateDir(), fakeClaudeHoldReleaseFileName);
@@ -1514,6 +1562,11 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     endTurn(sessionId, `Watch ${watchMode} done.`);
     return;
   }
+  if (!requestId && (content.includes(fakeMidTurnHoldToken) || content.includes(midTurnAnswerReminderPrompt))) {
+    appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: null, issueKey: getPromptIssueKey(content) ?? 'unknown', isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });
+    await runMidTurnTurn(argv, sessionId, content);
+    return;
+  }
   if (!requestId) {
     // A turn without a request (a topic whose view has requests off): logged, so a test can prove none was opened.
     appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: null, issueKey: getPromptIssueKey(content) ?? 'unknown', isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });
@@ -1858,6 +1911,13 @@ async function main(): Promise<void> {
     if (fs.existsSync(path.join(getStateDir(), fakeClaudeCrashOnPromptFileName))) {
       // The message was read and neither echoed nor answered: the prompt never gets taken in.
       process.exit(1);
+    }
+    if (midTurnMessageWaiter !== null) {
+      // A `[midturn-hold]` turn takes this message in mid-turn: it is no turn of its own.
+      const takeMidTurnMessage = midTurnMessageWaiter;
+      midTurnMessageWaiter = null;
+      takeMidTurnMessage(content);
+      return;
     }
     notifyUserMessageQueued();
     if (isPromptTurnRunning && fs.existsSync(path.join(getStateDir(), fakeClaudeMergeQueuedPromptsFileName))) {

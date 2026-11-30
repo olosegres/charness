@@ -27,6 +27,7 @@ export const adapterEventNames = [
   'stopped',
   'suspended',
   'turnEnded',
+  'midTurnAnswerMissing',
   'contextCompacted',
   'conversationLost',
   'error',
@@ -64,6 +65,8 @@ export const foreignKeyEventRoutes = {
   suspended: 'requestSide',
   // The per-turn stop (L5) applies to an issue's conversation as to a topic's; the handler posts nothing.
   turnEnded: 'all',
+  // A tracker's requester sees only `answer_request`, whose silent turns the wake-ups already re-prod: the reminder is a topic's.
+  midTurnAnswerMissing: 'none',
   // A completed compaction resets what the conversation was told: its connector sends the whole issue next (C6).
   contextCompacted: 'all',
   // A live re-spawn began a new conversation where one was lost: a connector that tracks what it told starts over (C6); only a topic gets the notice.

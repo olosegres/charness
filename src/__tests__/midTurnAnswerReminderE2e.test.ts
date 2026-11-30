@@ -1,0 +1,189 @@
+/**
+ * @description The mid-turn answer safety net at PROCESS level: the BUILT charness started the way an isolated instance is
+ * (`scripts/run-isolated.sh`) against the fake Bot API of `telegramE2e/fakeTelegram.ts`, with the fake `claude` as the agent
+ * (json-stream backend) in a topic whose view has no requests. In each step a `[midturn-hold]` turn works, the person sends a second
+ * message, the fake takes it into the RUNNING turn (an echo of it, as the real CLI does at a tool boundary) and answers it:
+ *
+ *   → in a text block: the topic shows it, no reminder
+ *   → through `send_messages_to_user` (no text): the topic shows it, no reminder
+ *   → only in a thinking block and a tool call (the live incident): the bot continues the conversation with ONE reminder line; the
+ *     agent answers that reminder hidden again, and no second reminder follows (the reminder is the bot's prompt, never a person's)
+ *
+ * The reminder is read where the agent reads it: the fake's log of the prompts it was written. Nothing leaves the machine.
+ * The branches the flow cannot reach — an interrupted or failed turn, a message that opened the turn instead of joining it, the OpenCode
+ * adapter — are `midTurnAnswerWatch.test.ts`.
+ */
+
+/** Test case: N/A — Charness has no Jira tracker. */
+
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as path from 'path';
+import { FakeTelegram } from './telegramE2e/fakeTelegram';
+import { TopicDriver } from './telegramE2e/topicDriver';
+import { fakeClaudeLogFileNames, fakeMidTurnAnswerText, fakeMidTurnHoldToken, getFakeMidTurnAnswerToken, type FakeMidTurnAnswer } from './jiraE2e/fakeClaudeContract';
+import {
+  builtCliPath,
+  createIsolatedInstanceLayout,
+  exitOnSignal,
+  getFlowDeadlineMs,
+  getFreeFixedPort,
+  getUnservedPort,
+  IsolatedCharness,
+  listTmuxSessions,
+  readJsonLines,
+  removeIsolatedInstanceSync,
+  writeFakeClaudeLauncher,
+  writeInstanceEnvFile,
+  type IsolatedInstanceLayout,
+} from './e2e/isolatedCharness';
+import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
+import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
+import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
+
+const group = { id: -1001111111111, title: 'ExampleGroup' };
+const threadId = 121;
+const topicKey = `${group.id}:${threadId}`;
+const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
+const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username: 'fake_charness_bot' };
+/** Not a Telegram token: the fake Bot API accepts any `/bot<token>/` path, and the real host is never contacted. */
+const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
+const folder = 'mid-turn';
+const replyTimeoutMs = 30 * 1000;
+
+let layout: IsolatedInstanceLayout | null = null;
+let charness: IsolatedCharness | null = null;
+let fakeTelegram: FakeTelegram;
+let topic: TopicDriver;
+let defaultTmuxSessionsBefore: string[] = [];
+
+function getLayout(): IsolatedInstanceLayout {
+  if (!layout) throw new Error('the instance layout is not created yet');
+  return layout;
+}
+
+function getCharness(): IsolatedCharness {
+  if (!charness) throw new Error('charness is not started yet');
+  return charness;
+}
+
+function removeInstanceSync(): void {
+  removeIsolatedInstanceSync(layout, charness);
+}
+
+interface PromptRecord { text: string }
+
+/** How many times the agent was written the reminder line. */
+function countReminderPrompts(): number {
+  return readJsonLines<PromptRecord>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).filter((prompt) => prompt.text.includes(midTurnAnswerReminderPrompt)).length;
+}
+
+/** How many of the topic's turns ended: the json-stream adapter logs one usage line per `result` it read. */
+function countEndedTurns(): number {
+  return getCharness().output.split('\n').filter((line) => line.includes(`${claudeJsonStreamUsageLogPrefix}${topicKey}:`)).length;
+}
+
+/** How many of the topic's messages show the answer to a message sent mid-turn. */
+function countAnswerMessages(): number {
+  return topic.listMessages().filter((message) => message.text.includes(fakeMidTurnAnswerText)).length;
+}
+
+/**
+ * Start a `[midturn-hold]` turn labelled `holdLabel`, send `messageLabel` into it once it works, and wait until that turn has ended.
+ * Resolves how many turns of the topic had ended before it.
+ */
+async function runMidTurnExchange(holdLabel: string, messageLabel: string, answer: FakeMidTurnAnswer): Promise<number> {
+  const endedTurnsBefore = countEndedTurns();
+  fakeTelegram.pushOperatorMessage(threadId, `${holdLabel} ${fakeMidTurnHoldToken} a long task`);
+  await topic.waitForMessage(`the ${holdLabel} turn to work`, (message) => message.text.includes(`Working on ${holdLabel}.`));
+  fakeTelegram.pushOperatorMessage(threadId, `${messageLabel} ${getFakeMidTurnAnswerToken(answer)} what about this?`);
+  await getCharness().waitFor(`the ${holdLabel} turn to end`, replyTimeoutMs, () => countEndedTurns() > endedTurnsBefore);
+  return endedTurnsBefore;
+}
+
+/**
+ * A plain message's turn, after the turn before it ended: a reminder that turn owed is written at its end, ahead of this message, so the
+ * count read once this message is answered holds every reminder of the turn before.
+ */
+async function sendPlainMessageAfterTurn(label: string): Promise<void> {
+  await topic.sendAndAwaitReply(`${label} a plain message`, `Working on ${label}.`);
+}
+
+describe('An answer to a message sent mid-turn is never lost, end to end: built charness, fake Bot API, fake agent', () => {
+  before(async () => {
+    if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
+    layout = createIsolatedInstanceLayout('charness-midturn-', [folder], getFlowDeadlineMs());
+    defaultTmuxSessionsBefore = listTmuxSessions([]);
+
+    process.on('exit', removeInstanceSync);
+    process.once('SIGINT', exitOnSignal);
+    process.once('SIGTERM', exitOnSignal);
+
+    fs.mkdirSync(layout.fakeStateDir, { recursive: true });
+    fakeTelegram = new FakeTelegram({ botUser, operator, group });
+    topic = new TopicDriver(fakeTelegram, getCharness, threadId, replyTimeoutMs);
+    const apiRoot = await fakeTelegram.start();
+    writeInstanceEnvFile(layout, {
+      TELEGRAM_BOT_TOKEN: fakeBotToken,
+      TELEGRAM_API_ROOT: apiRoot,
+      ALLOWED_GROUP_ID: group.id.toString(),
+      CHAT_MODE: 'group',
+      DATA_DIR: layout.dataDir,
+      WORK_ROOT: layout.workRoot,
+      TMUX_TMPDIR: layout.tmuxTmpDir,
+      CLAUDE_BIN: writeFakeClaudeLauncher(layout, null),
+      // A free port nothing listens on: the boot's OpenCode pre-start finds no server and no binary, and gives up.
+      OPENCODE_URL: `http://127.0.0.1:${await getUnservedPort()}`,
+      SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
+      ...getTelegramFlowTestTimingsEnv(),
+    });
+  });
+
+  after(async () => {
+    await charness?.stop();
+    removeInstanceSync();
+    await fakeTelegram?.stop();
+    process.off('exit', removeInstanceSync);
+    process.off('SIGINT', exitOnSignal);
+    process.off('SIGTERM', exitOnSignal);
+    assert.deepEqual(listTmuxSessions([]), defaultTmuxSessionsBefore, 'the default tmux server was not touched');
+  });
+
+  it('boots, binds a topic in the stream view (no requests) and starts Claude', async () => {
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
+    await topic.sendAndAwaitReply('/verbosity stream', 'This topic shows: Stream only');
+    await topic.sendAndAwaitReply('/claude', 'ready in');
+  });
+
+  it('a message taken in mid-turn and answered in text: the topic shows the answer, the agent gets no reminder', async () => {
+    await runMidTurnExchange('MID-1', 'MID-2', 'text');
+    await topic.waitForMessage('the answer in text', (message) => message.text.includes(fakeMidTurnAnswerText));
+    await sendPlainMessageAfterTurn('PLAIN-1');
+    assert.equal(countReminderPrompts(), 0);
+  });
+
+  it('a message taken in mid-turn and answered through send_messages_to_user: the topic shows it, the agent gets no reminder', async () => {
+    const answersBefore = countAnswerMessages();
+    await runMidTurnExchange('MID-3', 'MID-4', 'send');
+    await getCharness().waitFor('the sent answer to reach the topic', replyTimeoutMs, () => countAnswerMessages() > answersBefore);
+    await sendPlainMessageAfterTurn('PLAIN-2');
+    assert.equal(countReminderPrompts(), 0);
+  });
+
+  it('a message taken in mid-turn and answered only in hidden reasoning: ONE reminder line continues the conversation; its own silent turn brings no second', async () => {
+    const answersBefore = countAnswerMessages();
+    const endedTurnsBefore = await runMidTurnExchange('MID-5', 'MID-6', 'hidden');
+    await getCharness().waitFor('the reminder to reach the agent', replyTimeoutMs, () => countReminderPrompts() === 1);
+    const reminder = readJsonLines<PromptRecord>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).find((prompt) => prompt.text.includes(midTurnAnswerReminderPrompt));
+    assert.ok(reminder, 'the reminder is a prompt of its own');
+    assert.doesNotMatch(reminder.text, /MID-6/, 'the reminder is the bot\'s line, never a copy of the person\'s message');
+    // The reminder's turn answers hidden again and ends; a next message then proves nothing more was written in between.
+    await getCharness().waitFor('the reminder turn to end', replyTimeoutMs, () => countEndedTurns() >= endedTurnsBefore + 2);
+    await sendPlainMessageAfterTurn('PLAIN-3');
+    assert.equal(countReminderPrompts(), 1, 'one reminder per mid-turn message: the reminder turn arms no watch');
+    assert.equal(countAnswerMessages(), answersBefore, 'no answer reached the topic: the agent hid it twice');
+  });
+});

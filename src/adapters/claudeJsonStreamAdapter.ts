@@ -19,6 +19,7 @@ import type {
   ResumeSessionOptions,
   SeenWatermark,
   SeenWatermarkWriter,
+  SendInputOptions,
   TurnEndedEvent,
 } from '../types';
 import { unnumberedProcessGeneration } from '../types';
@@ -124,6 +125,14 @@ import { checkIsClaudeAutoStopSupported } from '../utils/claudeCodeVersion';
 import { getSessionLaunchOptions, type SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
 import { checkIsNotificationTurnPending, getPendingWorkHoldRemainingMs, getPendingWorkSignals, pendingWorkHoldDefaultMs, type PendingWorkInput } from '../utils/jsonStreamPendingWork';
 import { getInputsAfterEcho, getInputsAfterTurnEnd, getInputsOnTheirWay, getInputsWithOldestEchoMarked, getInputsWithoutEchoMarks, type UnconsumedInput } from '../utils/jsonStreamUnconsumedInput';
+import {
+  checkIsMidTurnAnswerReminderDue,
+  checkIsVisibleAnswerTool,
+  createIdleMidTurnAnswerWatch,
+  getWatchAfterMidTurnMessage,
+  getWatchAfterVisibleOutput,
+  type MidTurnAnswerWatch,
+} from '../utils/midTurnAnswerWatch';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { checkHasLostWork, getLostWorkFromTailRecord, type LostWork } from '../utils/lostWork';
 import {
@@ -349,6 +358,13 @@ export interface StreamSession {
   isAnswerCursorUnknown: boolean;
   /** Answer text of the turn in progress has been emitted (so far); persisted with the tail offset for an adopt, cleared with the cursor. */
   isAnswerEmittedInTurn: boolean;
+  /**
+   * The running turn has streamed something of the agent's own (text, reasoning, a tool call) since it opened: an echo of ours that
+   * comes after that is a message taken into the running turn (mid-turn), not the prompt that opens it. Cleared when a turn opens or ends.
+   */
+  hasAgentOutputInTurn: boolean;
+  /** Whether a person's message taken in mid-turn still waits for visible output in this turn (`utils/midTurnAnswerWatch.ts`). In memory only. */
+  midTurnAnswerWatch: MidTurnAnswerWatch;
   outputTimer: NodeJS.Timeout | null;
   // — reasoning —
   reasoningText: string;
@@ -812,6 +828,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       model: opts.model, reportedModel: null, effort: opts.effort,
       configDir: opts.configDir, isConfigDirSwitchPending: false, isConfigDirSwitchReleased: false, startCostUsd,
       currentResponseText: '', emittedLength: 0, isAnswerCursorUnknown: false, isAnswerEmittedInTurn: false, outputTimer: null,
+      hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
       reasoningText: '', reasoningStartedAt: null, reasoningTimer: null, reasoningActive: false,
       toolNamesById: new Map(), questionToolUseIds: new Set(),
       subagentActive: false, childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
@@ -1156,6 +1173,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       // A switch the user picked while the process worked survives the reload: it still applies at the turn's end.
       configDir: readWrapperScriptConfigDir(paths.wrapperFile), isConfigDirSwitchPending: adoptedTail.isConfigDirSwitchPending, isConfigDirSwitchReleased: false, startCostUsd: null,
       currentResponseText: '', emittedLength: 0, isAnswerCursorUnknown: adoptedTail.isAnswerEmittedInTurn, isAnswerEmittedInTurn: adoptedTail.isAnswerEmittedInTurn, outputTimer: null,
+      // A turn adopted in flight: its earlier output and any message it took in are the old process's — nothing is watched.
+      hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
       reasoningText: '', reasoningStartedAt: null, reasoningTimer: null, reasoningActive: false,
       toolNamesById: new Map(), questionToolUseIds: new Set(),
       subagentActive: false, childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
@@ -1667,9 +1686,9 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   //  Input (S3)
   // ─────────────────────────────────────────────────────────────────────────
 
-  sendInput(key: SessionKey, input: string): void {
+  sendInput(key: SessionKey, input: string, options: SendInputOptions = {}): void {
     // A failed write is logged by the write itself; a caller that must know awaits `sendInputAndWait`.
-    void this.sendInputAndWait(key, input).catch(() => {});
+    void this.sendInputAndWait(key, input, options).catch(() => {});
   }
 
   /**
@@ -1679,7 +1698,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * first await, as `sendInput` always did; a write that failed takes its message back off the unconsumed-input list, and the busy flag
    * when nothing of the CLI was seen since. A session that is not active drops the input, as before (logged).
    */
-  sendInputAndWait(key: SessionKey, input: string): Promise<void> {
+  sendInputAndWait(key: SessionKey, input: string, options: SendInputOptions = {}): Promise<void> {
     const session = this.sessions.get(keyToString(key));
     if (!session?.isActive) {
       console.warn(`[ClaudeJson] sendInput to inactive session ${keyToString(key)} dropped`);
@@ -1703,7 +1722,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // The turn in flight is persisted at once (same offset, flipped flag): a restart
     // during a long, silent tool call finds no frame after the offset to rebuild it.
     this.jsonStreamTailWriter?.(key, buildTailRecord(session, session.lastPersistedTailOffset));
-    return this.writeUserMessage(session, input, wasBusy).catch((error: unknown) => {
+    return this.writeUserMessage(session, input, wasBusy, options.isPersonInput === true).catch((error: unknown) => {
       // Nothing of this turn reached the CLI: it is not owed an echo (the write took its message back off the list), and — unless
       // the CLI showed life since — it is as busy as it was.
       if (session.lastStdoutActivityAt === turnStartedAt) session.isBusy = wasBusy;
@@ -1744,6 +1763,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // The aborted turn's marks are void. (The marker the CLI writes AFTER the interrupt request is no echo of anything queued either, but
     // it arrives after this and may still mark an entry: the next turn's `init` forgets that mark.)
     session.unconsumedInputs = getInputsWithoutEchoMarks(session.unconsumedInputs);
+    // The person stopped the turn: no reminder for a message it took in.
+    session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
     session.outstandingToolUseIds.clear();
     // When the CLI DOES emit a terminal `result{is_error}` for this abort, it
     // carries no text → `claudeStreamJson` labels it the literal `'API error'`.
@@ -1758,8 +1779,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * does, and a write that failed takes its message back off the list — no echo is owed for it. What went stale before this
    * write is dropped first: it must not come back to life beside the new message.
    */
-  private writeUserMessage(session: StreamSession, content: string, wasBusy: boolean): Promise<void> {
-    const pending: UnconsumedInput = { text: content, since: Date.now(), hasUnmatchedEcho: false };
+  private writeUserMessage(session: StreamSession, content: string, wasBusy: boolean, isPersonInput: boolean): Promise<void> {
+    const pending: UnconsumedInput = { text: content, since: Date.now(), hasUnmatchedEcho: false, isPersonInput };
     session.unconsumedInputs = [...getInputsOnTheirWay({ inputs: session.unconsumedInputs, isBusy: wasBusy, now: pending.since }), pending];
     return this.writeStdin(session, { type: 'user', message: { role: 'user', content } }, { userText: content }).catch((error: unknown) => {
       session.unconsumedInputs = session.unconsumedInputs.filter((unconsumed) => unconsumed !== pending);
@@ -2031,16 +2052,19 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
         // but an ADOPTED session (bot restart mid-turn) reconstructs the busy
         // state purely from the replayed/live events; `turnEnd` clears it.
         session.isBusy = true;
+        session.hasAgentOutputInTurn = true;
         if (action.isSubagent) this.handleSubagentText(session, action.text);
         else this.appendAnswerDelta(session, action.text);
         return;
       case 'thinkingDelta':
         session.isBusy = true;
+        session.hasAgentOutputInTurn = true;
         if (action.isSubagent) return; // child reasoning never rendered (parity)
         this.appendThinkingDelta(session, action.text);
         return;
       case 'toolUse':
         session.isBusy = true;
+        session.hasAgentOutputInTurn = true;
         this.handleToolUse(session, action);
         return;
       case 'toolResult':
@@ -2078,11 +2102,17 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
         // earlier `result` already cleared it.
         // With anything of ours listed, the echo is one of ours (matched, or tied to the oldest entry below): the turn is the bot's.
         if (session.unconsumedInputs.length > 0) session.isCliOwnTurn = false;
-        const inputsAfterEcho = getInputsAfterEcho(session.unconsumedInputs, action.text);
+        const inputsBeforeEcho = session.unconsumedInputs;
+        const inputsAfterEcho = getInputsAfterEcho(inputsBeforeEcho, action.text);
         // An echo that took nothing off the list is a message the turn took in in a shape nothing here matches: it is tied to the
         // oldest entry not yet marked, which the turn's end drops. With nothing listed it marks nothing — a user line of the CLI's
         // own takes no message written after it with it.
-        session.unconsumedInputs = inputsAfterEcho.length === session.unconsumedInputs.length ? getInputsWithOldestEchoMarked(inputsAfterEcho) : inputsAfterEcho;
+        session.unconsumedInputs = inputsAfterEcho.length === inputsBeforeEcho.length ? getInputsWithOldestEchoMarked(inputsAfterEcho) : inputsAfterEcho;
+        // A person's message taken in after the turn already streamed something of its own is one the turn read mid-turn: its answer
+        // is watched (a marked entry is a new object, so it counts as taken in here too).
+        if (session.hasAgentOutputInTurn && inputsBeforeEcho.some((input) => input.isPersonInput === true && !session.unconsumedInputs.includes(input))) {
+          session.midTurnAnswerWatch = getWatchAfterMidTurnMessage();
+        }
         session.isBusy = true;
         return;
     }
@@ -2116,6 +2146,9 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     if (!session.isBusy) this.getUnconsumedInputsOnTheirWay(session);
     if (options.isNewTurn) {
       session.unconsumedInputs = getInputsWithoutEchoMarks(session.unconsumedInputs);
+      // A turn that never reported its `result` (an aborted one) leaves no watch to the turn that opens here.
+      session.hasAgentOutputInTurn = false;
+      session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
       // Whose turn opens: the CLI's own when a finished task or a job starts it, or when nothing of ours waits to be taken in; an
       // echo of ours later in the turn makes it ours (`userEcho`). A bot-issued `/compact` is the bot's.
       const isStartedByCli = options.isJobFiring === true || session.notificationTurnPendingSince !== null || session.unconsumedInputs.length === 0;
@@ -2175,6 +2208,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // Reasoning is over the moment the answer starts (Claude closes the thinking
     // block before the text block).
     this.finishReasoning(session);
+    // Counted as it arrives, not as it is flushed: text streamed before a mid-turn message may still sit in the batch when it is taken in.
+    if (text.trim()) session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch);
     session.currentResponseText += text;
     if (session.outputTimer) return; // a flush is already scheduled
     session.outputTimer = setTimeout(() => {
@@ -2226,6 +2261,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // channel); guard defensively.
     if (action.tool === 'AskUserQuestion') return;
     if (action.isSubagent) { this.markSubagentActive(session); return; }
+    if (checkIsVisibleAnswerTool(action.tool)) session.midTurnAnswerWatch = getWatchAfterVisibleOutput(session.midTurnAnswerWatch);
     session.toolNamesById.set(action.toolUseId, action.tool);
     // Track it as in flight until its tool_result returns — a busy session with
     // an outstanding tool (e.g. a long silent Bash) must NOT trip the idle
@@ -2311,11 +2347,19 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // What was queued behind the turn is the next turn's, an error `result`'s included (`applyTurnEnd` keeps that queue): read as the
     // turn end leaves it — the entries this turn took in, in a shape nothing matches, dropped.
     const hasInputOnItsWay = getInputsAfterTurnEnd(session.unconsumedInputs, Date.now()).length > 0;
+    // Read before `applyTurnEnd` consumes the interrupt's flag: an interrupted, failed or compaction turn owes no reminder.
+    const isMidTurnAnswerReminderDue = checkIsMidTurnAnswerReminderDue(session.midTurnAnswerWatch, {
+      isFailedOrInterrupted: action.isError || session.swallowNextAbortError || session.compactionInProgress,
+    });
+    session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
+    session.hasAgentOutputInTurn = false;
     this.applyTurnEnd(session, action);
     // The turn's text has been emitted (or dropped) by now: the next turn starts from an empty cursor, whenever its prompt was written.
     this.resetAnswerCursor(session);
     // Released before the bot hears of this end, applied after its handlers: its turn probe reads the re-spawn as coming from here.
     this.releasePendingConfigDirSwitch(session);
+    // Ahead of `turnEnded`: the bot writes the reminder before the per-turn stop is decided there.
+    if (isMidTurnAnswerReminderDue) this.emit('midTurnAnswerMissing', session.key);
     // After the handlers above: the bot's per-turn stop (L5) reads the session's state as settled here.
     this.emit('turnEnded', session.key, { hasInputOnItsWay } satisfies TurnEndedEvent);
     this.applyPendingConfigDirSwitch(session);

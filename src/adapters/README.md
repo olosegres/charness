@@ -713,6 +713,29 @@ text the CLI injects goes into that one module; what makes a poor TITLE (a bare 
   runs without a level, the screens show none), while a model the snapshot does not know yet keeps the default. Provider auth is NOT
   thread-scoped: `/connect` and `/disconnect` resolve the OpenCode adapter through `getProviderAuthAdapter`.
 
+## A message taken in mid-turn — the answer watch
+
+Neither the json-stream host nor OpenCode interrupts a running turn for a new message: json-stream writes it to the CLI's stdin
+and the CLI takes it in at a tool boundary; OpenCode's `prompt_async` reads it between the turn's steps. (The deprecated tmux
+backend interrupts first, so it has no mid-turn message.) A model sometimes writes its answer to such a message into a hidden
+reasoning block — live: three answers held only thinking blocks and a tool call, no `text` block — and the topic shows nothing.
+
+`utils/midTurnAnswerWatch.ts` keeps one watch per session (in memory; a restart mid-turn forgets it):
+
+- **Armed** by a person's message that opened no request (`SendInputOptions.isPersonInput`, set by `forwardPromptToAgent` through
+  `checkIsMidTurnAnswerWatched`; a request's silent turn has the wake-ups' own reminder) once it is in the RUNNING turn: json-stream —
+  its echo arrives after the turn already streamed something of its own (`hasAgentOutputInTurn`; the echo of a turn's opening prompt
+  comes first); OpenCode — it is posted while the session is busy (not as the replacement of a provider retry).
+- **Answered** by visible output after it: a text delta of the agent's own (json-stream counts it on arrival, not at the batched
+  flush; OpenCode at the emitted tail) or the agent's own call of `send_messages_to_user`, `send_file_to_user` or `answer_request`
+  (`checkIsVisibleAnswerTool`: `mcp__charness__<tool>` / `charness_<tool>`). A native question is no answer; a sub-agent's call is none.
+- **Decided** at the turn's end (json-stream `result`, OpenCode's own `session.idle`): armed and unanswered after a normal end → the
+  adapter emits `midTurnAnswerMissing` and the bot writes `midTurnAnswerReminderPrompt` through `deliverPromptOrBuffer`. An error
+  result, an own-turn failure, an interrupt (`/esc`) or a compaction turn clears the watch. The reminder is the bot's prompt, never a
+  person's, so its turn arms nothing: at most one reminder per such turn.
+
+Flows: `midTurnAnswerReminderE2e.test.ts` (json-stream, the fake `claude`'s `[midturn-hold]` turn), `midTurnAnswerReminderOpenCodeE2e.test.ts`.
+
 ## Claude, every backend
 
 - **The bot's skills.** Every agent launch — the json-stream spawn (start and resume), the tmux start and resume —

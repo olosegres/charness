@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 
 import { type OpenCodeAdapter, type OpenCodeSession } from '../adapters/openCodeAdapter';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { createIdleMidTurnAnswerWatch } from '../utils/midTurnAnswerWatch';
 
 /** @description Build an `OpenCodeSession`; `overrides` win over the idle defaults. */
 export function createOpenCodeSessionFixture(overrides: Partial<OpenCodeSession> = {}): OpenCodeSession {
@@ -48,6 +49,7 @@ export function createOpenCodeSessionFixture(overrides: Partial<OpenCodeSession>
     isBusy: false,
     awaitingTurnResponse: false,
     sawTurnActivity: false,
+    midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
     handledTurnErrorTexts: new Set(),
     unconsumedInputCount: 0,
     seenUserMessageIds: new Set(),

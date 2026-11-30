@@ -18,6 +18,7 @@ import { type StreamSession } from '../adapters/claudeJsonStreamAdapter';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { ClaudeStreamLineReader } from '../utils/claudeStreamJson';
 import { createStdoutTailState, getJsonStreamSessionPaths } from '../utils/jsonStreamHost';
+import { createIdleMidTurnAnswerWatch } from '../utils/midTurnAnswerWatch';
 
 /** A pid that is certainly dead: a reaped short-lived child of ours. */
 export function getDeadPid(): number {
@@ -63,6 +64,8 @@ export function createStreamSessionFixture(overrides: Partial<StreamSession> = {
     emittedLength: 0,
     isAnswerCursorUnknown: false,
     isAnswerEmittedInTurn: false,
+    hasAgentOutputInTurn: false,
+    midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
     outputTimer: null,
     reasoningText: '',
     reasoningStartedAt: null,

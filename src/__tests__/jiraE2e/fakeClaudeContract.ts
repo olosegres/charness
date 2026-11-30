@@ -632,3 +632,26 @@ export interface FakeClaudeHookContext {
   sessionId: string;
   additionalContext: string;
 }
+
+/**
+ * A `[midturn-hold]` token: the turn (one without a request) streams its usual activity, then waits for the NEXT user message and
+ * takes it into the running turn — echoes it at once, as the real CLI does at a tool boundary — instead of queueing it behind the
+ * turn; it answers that message the way its {@link getFakeMidTurnAnswerToken} says and ends. The bot's reminder that follows a
+ * `hidden` answer is answered `hidden` again: an agent that keeps writing its answer into its reasoning.
+ */
+export const fakeMidTurnHoldToken = '[midturn-hold]';
+
+/**
+ * How the fake answers a message taken in mid-turn: `hidden` — a thinking block and a tool call, no text (the live incident: the answer
+ * went into a hidden reasoning block); `text` — a text block; `send` — a call of `send_messages_to_user` with
+ * {@link fakeMidTurnAnswerText}, no text.
+ */
+export type FakeMidTurnAnswer = 'hidden' | 'text' | 'send';
+
+/** The token of a message sent into a `[midturn-hold]` turn that says how the fake answers it. */
+export function getFakeMidTurnAnswerToken(answer: FakeMidTurnAnswer): string {
+  return `[midturn-answer:${answer}]`;
+}
+
+/** What a `text` or `send` answer to a message taken in mid-turn says. */
+export const fakeMidTurnAnswerText = 'Answer to the message sent mid-turn.';

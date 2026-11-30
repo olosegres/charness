@@ -99,6 +99,7 @@ let onStarted: SessionKeyHandler | null = null;
 let onStopped: SessionKeyHandler | null = null;
 let onSuspended: SessionKeyHandler | null = null;
 let onTurnEnded: TurnEndedHandler | null = null;
+let onMidTurnAnswerMissing: SessionKeyHandler | null = null;
 let onContextCompacted: ContextCompactedHandler | null = null;
 let onConversationLost: SessionKeyHandler | null = null;
 let onError: ErrorHandler | null = null;
@@ -281,6 +282,7 @@ function wireAdapterEvents(adapter: AgentAdapter): void {
   if (onStopped) adapter.on('stopped', onStopped);
   if (onSuspended) adapter.on('suspended', onSuspended);
   if (onTurnEnded) adapter.on('turnEnded', onTurnEnded);
+  if (onMidTurnAnswerMissing) adapter.on('midTurnAnswerMissing', onMidTurnAnswerMissing);
   if (onContextCompacted) adapter.on('contextCompacted', onContextCompacted);
   if (onConversationLost) adapter.on('conversationLost', onConversationLost);
   // Always register error handler to prevent ERR_UNHANDLED_ERROR crash.
@@ -312,6 +314,7 @@ export function registerAdapterEventHandlers(handlers: {
   onStopped?: SessionKeyHandler;
   onSuspended?: SessionKeyHandler;
   onTurnEnded?: TurnEndedHandler;
+  onMidTurnAnswerMissing?: SessionKeyHandler;
   onContextCompacted?: ContextCompactedHandler;
   onConversationLost?: SessionKeyHandler;
   onError?: ErrorHandler;
@@ -330,6 +333,7 @@ export function registerAdapterEventHandlers(handlers: {
   onStopped = handlers.onStopped ?? null;
   onSuspended = handlers.onSuspended ?? null;
   onTurnEnded = handlers.onTurnEnded ?? null;
+  onMidTurnAnswerMissing = handlers.onMidTurnAnswerMissing ?? null;
   onContextCompacted = handlers.onContextCompacted ?? null;
   onConversationLost = handlers.onConversationLost ?? null;
   onError = handlers.onError ?? null;
