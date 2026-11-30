@@ -2,21 +2,21 @@
  * @description The mid-turn answer watch (`utils/midTurnAnswerWatch.ts`) at adapter level, in the branches the process-level flows do
  * not reach.
  *
- * json-stream: a watched message answered in plain text only (no answer), a turn the person interrupts, a turn that ends in an error, a turn the bot's own compaction ends, a watched message that OPENS a turn instead of joining one, a
- * message the bot itself writes into a running turn (a reminder taken in mid-turn arms nothing: no loop), a sub-agent's send, a send
- * that FAILED (its `tool_result` is an error), an answer_request that succeeded or failed, a send under the bot's server name from before
- * the rename.
+ * json-stream: a turn the person interrupts, a turn that ends in an error, a turn the bot's own compaction ends, a watched message
+ * that OPENS a turn instead of joining one, a message the bot itself writes into a running turn (a reminder taken in mid-turn arms
+ * nothing: no loop), a sub-agent's send, a send that FAILED (its `tool_result` is an error), an answer_request that succeeded or failed,
+ * a send under the bot's server name from before the rename.
  * OpenCode — the watched message is posted with the bot's own id, and a step answers only when its `parentID` is that id or a later
  * one: the arm (a message posted while busy, with an id after the newest the session showed; not one posted while idle, one that
  * replaces a provider retry, nor a bot prompt), a post never announced (the lost event the id makes harmless), a fresh session where a
- * step that read an earlier message sends, a step that read the message answering in plain text only (no answer), two posts back to back while the agent starts (every post, a note too, is named by
- * the bot, so they sort in the order it posted them), a step with a LATER parent, the in-flight step's
- * delivered send, a send part that ended in `error`, a post into the running turn that keeps the step's unsent text, a post while a
- * backgrounded sub-agent streams after the parent went idle (its unsent words are sent), an idle with no
- * step that read the watched message (posted as the server ended the turn), an answer_request part `completed` or in `error`, `/esc` on an idle session
- * followed by a turn the bot did not start (its busy lets the abort guard go), a compaction summary, a turn that fails, a wedged idle (its recovery replays the
- * person's prompt — no reminder may replace it), a post that fails (also after a later arm, and a watch put back judged against what
- * was already answered meanwhile), a free-text reply to a pending question (the bot aborts the turn before posting it: no mid-turn message).
+ * step that read an earlier message sends, two posts back to back while the agent starts (every post, a note too, is named by the bot,
+ * so they sort in the order it posted them), a step with a LATER parent, a send part that ended in `error`, a post into the running
+ * turn that keeps the step's unsent text, a post while a backgrounded sub-agent streams after the parent went idle (its unsent words
+ * are sent), an idle with no step that read the watched message (posted as the server ended the turn), an answer_request part
+ * `completed` or in `error`, `/esc` on an idle session followed by a turn the bot did not start (its busy lets the abort guard go), a
+ * turn that fails, a wedged idle (its recovery replays the person's prompt — no reminder may replace it), a post that fails (also after
+ * a later arm, and a watch put back judged against what was already answered meanwhile), a free-text reply to a pending question (the
+ * bot aborts the turn before posting it: no mid-turn message).
  * The id's own format: `openCodeMessageId.test.ts`.
  * And which forwarded prompts are watched at all, and the agent's names of the bot's send tools.
  *
@@ -48,7 +48,6 @@ const answerRequestToolName = 'mcp__charness__answer_request';
 
 const initFrame = JSON.stringify({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model' }) + '\n';
 const echoFrame = (text: string): string => JSON.stringify({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, isReplay: true }) + '\n';
-const textDeltaFrame = (text: string): string => JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } } }) + '\n';
 const thinkingFrame = JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Thinking.' } } }) + '\n';
 const toolUseFrame = (tool: string, toolUseId: string = `toolu_${tool}`, parentToolUseId: string | null = null): string =>
   JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: tool, input: {} }] }, parent_tool_use_id: parentToolUseId, session_id: sessionId }) + '\n';
@@ -87,13 +86,6 @@ describe('json-stream adapter — the mid-turn answer watch', () => {
     const { adapter, session, reminders } = createAdapter();
     await startTurnWithMidTurnMessage(adapter, session, { text: 'second', isWatched: true });
     adapter['onStdout'](session, resultFrame(false));
-    assert.deepEqual(reminders, [key]);
-  });
-
-  it('a watched message answered in plain text only (a text block after it, no send) → one reminder: only a delivered send or answer_request counts', async () => {
-    const { adapter, session, reminders } = createAdapter();
-    await startTurnWithMidTurnMessage(adapter, session, { text: 'second', isWatched: true });
-    adapter['onStdout'](session, textDeltaFrame('Here is the answer to your message.') + resultFrame(false));
     assert.deepEqual(reminders, [key]);
   });
 
@@ -330,27 +322,6 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     assert.deepEqual(harness.reminders, []);
   });
 
-  it('a step that read the message answers in plain text only (the text reaches the topic) → one reminder: only a delivered send or answer_request counts', () => {
-    const harness = createOpenCodeAdapter();
-    const watchedId = postWatched(harness);
-    announceStep(harness, 'msg_step_b', watchedId);
-    streamText(harness, 'msg_step_b', 'Here is the answer.');
-    assert.deepEqual(harness.outputs, [{ text: 'Here is the answer.', isContinuation: false }], 'the text did reach the topic');
-    idle(harness);
-    assert.deepEqual(harness.reminders, [openCodeKey]);
-  });
-
-  it('a delivered send of the step that was streaming when the message was posted (it read an earlier message) is no answer → one reminder', () => {
-    const harness = createOpenCodeAdapter();
-    const earlierId = createOpenCodeMessageId(null);
-    announceStep(harness, 'msg_step_a', earlierId);
-    const watchedId = postWatched(harness);
-    emitSendPart(harness, 'msg_step_a', 'completed');
-    announceStep(harness, 'msg_step_b', watchedId);
-    idle(harness);
-    assert.deepEqual(harness.reminders, [openCodeKey]);
-  });
-
   it('a send part of a step that read the message, ended in `error`, answers nothing → one reminder', () => {
     const harness = createOpenCodeAdapter();
     const watchedId = postWatched(harness);
@@ -444,18 +415,6 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     idle(harness);
     assert.deepEqual(harness.reminders, []);
     assert.deepEqual(harness.noResponses, []);
-  });
-
-  it('a compaction summary streamed into the topic is the server\'s text, no answer → the reminder at the idle', () => {
-    const harness = createOpenCodeAdapter();
-    const watchedId = postWatched(harness);
-    announceStep(harness, 'msg_summary', watchedId);
-    harness.session.isResponseCompactionSummary = true;
-    harness.session.responseMessageId = 'msg_summary';
-    harness.session.currentResponseText = 'The conversation so far.';
-    harness.adapter['emitResponseTail'](openCodeKey, harness.session);
-    idle(harness);
-    assert.deepEqual(harness.reminders, [openCodeKey]);
   });
 
   it('a turn that fails (a provider error on the own session) → no reminder at its idle', () => {

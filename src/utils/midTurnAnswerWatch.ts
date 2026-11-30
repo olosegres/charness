@@ -83,9 +83,8 @@ export function checkIsAnswerTool(agentToolName: string): boolean {
  * @description Whether a prompt the bot forwards is a message whose mid-turn answer is watched: a person's own that opened no request,
  * in the topic's `view` only when it is the view without requests («Stream only»). In a view with requests every message a person types opens one,
  * and a request's silent turn already gets the wake-ups' reminder (`requests/README.md`); what opens none there — a late answer to the
- * agent's question, a re-asked question's label — belongs to a request the agent answers through `answer_request`, and in «Answers
- * only» the agent's text is hidden, so text could never count as the answer. Decided ONCE where the prompt's request is known, then
- * carried with it (a buffered prompt keeps the decision).
+ * agent's question, a re-asked question's label — belongs to a request the agent answers through `answer_request`. Decided ONCE where
+ * the prompt's request is known, then carried with it (a buffered prompt keeps the decision).
  */
 export function checkIsMidTurnAnswerWatched(prompt: ForwardedPromptOrigin, view: TopicView): boolean {
   return prompt.isPersonInput === true && (prompt.requestId ?? null) === null && !checkAreRequestsEnabled(view);

@@ -725,7 +725,7 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
 - **Which messages.** `checkIsMidTurnAnswerWatched`: a person's own message that opened no request, in the view without requests
   («Stream only»: it takes the topic's view). In a view with requests every typed message opens one (a request's silent turn
   has the wake-ups' own reminder), and what opens none there — a late answer to the agent's question, a re-asked question's label —
-  belongs to a request the agent answers through `answer_request`; in «Answers only» the agent's text is hidden. Decided ONCE, in
+  belongs to a request the agent answers through `answer_request`. Decided ONCE, in
   `deliverPersonPromptAtWrite` where the request is known, and carried as `isMidTurnAnswerWatched` (`PromptDeliveryOptions` → the
   startup buffer → `forwardPromptToAgent` → `SendInputOptions`): a buffered or replayed prompt is never re-judged without its request.
 - **Armed** once such a message is in the RUNNING turn: json-stream — its echo arrives after the turn already streamed something of

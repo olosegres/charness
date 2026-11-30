@@ -2769,7 +2769,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         const current = this.sessions.get(keyToString(key));
         // The agent never got the message: no reminder may ever name it. Only the watch this post set is put back — a later watched post,
         // an answer or a turn end may have moved it on during the (up to 30 s) wait for this failure.
-        // The watch put back is judged against what the agent already said meanwhile (a step that read its message wrote it).
+        // The watch put back is judged against what was already answered meanwhile (a step that read its message sent the answer).
         if (armedWatch !== null && session.midTurnAnswerWatch === armedWatch) {
           session.midTurnWatchedMessageId = watchedMessageIdBeforePost;
           const isAnsweredMeanwhile = checkIsParentAtOrAfterWatchedMessage(session.newestAnswerParentId ?? undefined, watchedMessageIdBeforePost);
@@ -5931,10 +5931,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       if (isWedged) this.reportNoTurnResponse(key, session, 'wedgedIdle');
     }
 
-    // Decided after the final flush, whose text counts, and after the wedge check: a wedged idle is a failed turn (its recovery replays
-    // the person's prompt, which a reminder written first would replace). A failure or an abort already cleared the watch. Only a
-    // message a step of this turn READ is owed an answer: one posted just as the server ended the turn (its idle still on its way)
-    // opens a turn of its own instead — a lost event of the only step that read it costs a missed reminder instead of a false one.
+    // Decided after the wedge check: a wedged idle is a failed turn (its recovery replays the person's prompt, which a reminder written
+    // first would replace). A failure or an abort already cleared the watch. Only a message a step of this turn READ is owed an answer:
+    // one posted just as the server ended the turn (its idle still on its way) opens a turn of its own instead — a lost event of the only
+    // step that read it costs a missed reminder instead of a false one.
     if (isOwnIdle) {
       const isMidTurnAnswerReminderDue = checkIsMidTurnAnswerReminderDue(session.midTurnAnswerWatch, { isFailedOrInterrupted: isWedged })
         && this.checkIsWatchedMessageRead(session);
