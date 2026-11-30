@@ -1589,7 +1589,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     }
   });
 
-  it('send_messages_to_user carries the whole mid-turn rule, which the instructions have no room for: answer through it, repeat it in a native question of the same step, never a [Request] message', async () => {
+  it('send_messages_to_user carries the whole mid-turn rule in full (the instructions carry it in short): answer through it, repeat it in a native question of the same step, never a [Request] message', async () => {
     const token = buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey });
     const client = await buildClient(fixture.handle.port, token);
     try {
@@ -1616,9 +1616,11 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.match(instructions, /send_file_to_user/);
       assert.match(instructions, /send_messages_to_user/);
       assert.match(instructions, /fresh session/);
-      // A mid-turn answer in plain text can vanish into a hidden reasoning block, so it goes through the send tool.
-      // A message with a [Request] header is answered through answer_request, never here.
-      assert.match(instructions, /answer a mid-turn user message with no \[Request\] header \(plain text may get lost; see the tool\) → send_messages_to_user/);
+      // A mid-turn answer in plain text can vanish into a hidden reasoning block, so it goes through the send tool; a question with
+      // buttons asked in the same step repeats it (the owner's whole rule, in the always-read text). A message with a [Request] header
+      // is answered through answer_request, never here.
+      assert.match(instructions, /answer a mid-turn user message with no \[Request\] header \(plain text may get lost\) → send_messages_to_user/);
+      assert.match(instructions, /asking a question with buttons in that step → repeat the answer briefly in its text/);
       assert.match(instructions, /Review \/ remove jobs → schedule_list \/ schedule_cancel/);
       // Watchdogs go through a check, never a hand-made watcher.
       assert.match(instructions, /checkCommand/);

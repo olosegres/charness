@@ -175,12 +175,13 @@ describe('the instructions built for a platform', () => {
     const text = buildMcpServerInstructions('telegram', { ...offeredWithout, remoteRunRunnerLines: typicalLines }, true);
     assert.deepEqual(text.split('\n').filter((line) => line.startsWith('  – ')), typicalLines.map((line) => `  – ${line}`), 'none of them is reduced to a count');
     // The sentence on jobs side by side (126 characters, the rule that keeps one job from stopping another's simulator) took the room of two runner lines: four used to fit whole, two do. The runner lines are a snapshot -
-    // `charness remote-run runners` has them all, live - and the rule is not; a third runner makes it one shown and "… and 2 more".
+    // `charness remote-run runners` has them all, live - and the rule is not. The mid-turn rule's question half came in with tighter
+    // wording of the other Telegram bullets, which left a little more room: a third runner makes it two shown and "… and 1 more".
     assert.ok(text.length <= claudeCodeInstructionsMaxLength, `${text.length} of ${claudeCodeInstructionsMaxLength}`);
     const withThird = buildMcpServerInstructions('telegram', { ...offeredWithout, remoteRunRunnerLines: [...typicalLines, 'ci2 — Ubuntu 24.04, android, docker'] }, true);
     assert.ok(withThird.length <= claudeCodeInstructionsMaxLength, `${withThird.length}`);
-    assert.match(withThird, /– … and 2 more/, 'the room that is left holds the count line and one runner');
-    assert.equal(withThird.split('\n').filter((line) => line.startsWith('  – ') && !line.includes('… and ')).length, 1);
+    assert.match(withThird, /– … and 1 more/, 'the room that is left holds the count line and two runners');
+    assert.equal(withThird.split('\n').filter((line) => line.startsWith('  – ') && !line.includes('… and ')).length, 2);
   });
 
   it('a short list is shown whole on a Telegram topic with the bot\'s skills on — the default, and the longest text', () => {

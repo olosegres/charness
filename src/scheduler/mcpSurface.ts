@@ -283,13 +283,13 @@ function buildTelegramInstructions(isTodoToolOffered: boolean, remoteRunInstruct
   return `This MCP lets the agent act on its own Telegram topic.
 
 When to use it:
-• The user asks to run/finish a plan or task LATER ("in 2h", "tomorrow 9am", "every weekday") → schedule_create. Put the work in \`prompt\`; the future run is a fresh session with no memory of this chat. Not CronCreate / ScheduleWakeup for anything that must happen: they die with your process, which the bot stops after a long idle stretch. Review / remove jobs → schedule_list / schedule_cancel.
-• You produced a file/chart/screenshot/video to deliver → send_file_to_user (images over ${telegramPhotoMaxSidePx} px go as a file). Videos MUST be H.264 .mp4, never as_file/document/.webm/.mov (they render as GIFs or don't play).
-• You want to deliver SEVERAL discrete messages (e.g. one per item), or answer a mid-turn user message with no [Request] header (plain text may get lost; see the tool) → send_messages_to_user; an item may attach ONE file (the text becomes its caption).
+• The user asks to run/finish a plan or task LATER ("in 2h", "tomorrow 9am", "every weekday") → schedule_create. Put the work in \`prompt\`; the future run is a fresh session with no memory of this chat. Not CronCreate / ScheduleWakeup for anything that must happen: they die with your process, which the bot stops when idle. Review / remove jobs → schedule_list / schedule_cancel.
+• You produced a file/chart/screenshot/video to deliver → send_file_to_user (images over ${telegramPhotoMaxSidePx} px go as a file). Videos MUST be H.264 .mp4, never as_file/document/.webm/.mov (else a GIF or no playback).
+• You deliver SEVERAL discrete messages (e.g. one per item), or answer a mid-turn user message with no [Request] header (plain text may get lost) → send_messages_to_user (an item may attach ONE file, its text the caption); asking a question with buttons in that step → repeat the answer briefly in its text.
 ${compactConversationInstruction}
-${isTodoToolOffered ? `${todoInstruction}\n` : ''}• You need a watchdog — keep an eye on a service, build, deploy, disk, URL… → schedule_create with \`checkCommand\` (cron): the bot runs it in this folder, stays silent while it exits 0, and on the first failure posts a notice and wakes you with \`prompt\` + the exit code and output tail. NEVER build your own watcher (background loop, nohup, sleep loop, tmux pane, shell crontab): it dies with your session or a restart, silently.
+${isTodoToolOffered ? `${todoInstruction}\n` : ''}• You need a watchdog (a service, build, deploy, disk, URL…) → schedule_create with \`checkCommand\` (cron): the bot runs it in this folder, stays silent while it exits 0, and on the first failure posts a notice and wakes you with \`prompt\` + exit code and output tail. NEVER build your own watcher (background loop, nohup, sleep loop, tmux pane, crontab): it dies with your session or a restart, silently.
 ${buildTelegramOrchestrationInstruction(isBotSkillsEnabled)}
-${answerRequestInstruction} An "only when you have a result" header may go unanswered. The requester may not see your plain text: anything they must read goes through answer_request — yet your plain text reaches the topic too, so end the turn WITHOUT a recap of your answer (it would show twice).
+${answerRequestInstruction} An "only when you have a result" header may go unanswered. The requester may not see your plain text: anything they must read goes through answer_request — yet plain text reaches the topic too, so end the turn WITHOUT a recap (it would show twice).
 ${claudeProfilesInstruction}${remoteRunInstructionText === null ? '' : `\n${remoteRunInstructionText}`}
 
 Tool descriptions hold the argument recipes.`;
