@@ -11,6 +11,9 @@
  *   → the step that was streaming when the message was posted goes on (more of its sentence), then the next step only reasons: the
  *     rest of that sentence is no answer (OpenCode reads the message only at its next step) → one more reminder
  *   → the person interrupts the turn (`/esc`) after a message it took in: no reminder
+ *   → the agent asks a question with buttons and the person types a reply instead: the bot aborts the turn and posts the reply after
+ *     the abort, so the reply is no mid-turn message — the aborted turn's idle (its step's message carries «Aborted», as the real
+ *     server's does) owes no reminder
  *
  * Every "no reminder" is read after the next plain message reached the server: a reminder is posted at the turn's idle, ahead of it.
  * The json-stream twin is `midTurnAnswerReminderE2e.test.ts`; the branches no flow reaches (a lost event, a later parent, two posts while
@@ -63,6 +66,7 @@ const sendMessagesAgentToolName = `${schedulerMcpServerName}_send_messages_to_us
 /** What the bot logs for each idle it handles, and for the «Aborted» error of an abort it issued. */
 const sessionIdleLogLine = '[OpenCode] Session idle';
 const abortSwallowedLogLine = '[OpenCode] Swallowed bot-issued abort';
+const question = { requestId: 'que_mid_turn_1', header: 'Parser', question: 'Which parser should I write?', labels: ['recursive descent', 'table-driven'] } as const;
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -148,7 +152,7 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     topic = new TopicDriver(fakeTelegram, getCharness, threadId, replyTimeoutMs);
     const apiRoot = await fakeTelegram.start();
     // The real server announces each stored prompt as a user message; which step read which message is its `parentID`.
-    fakeOpenCode = new FakeOpenCodeServer({ version: fakeOpenCodeVersion, models: openCodeModels, defaultModel: model, isUserMessageAnnounced: true });
+    fakeOpenCode = new FakeOpenCodeServer({ version: fakeOpenCodeVersion, models: openCodeModels, defaultModel: model, isUserMessageAnnounced: true, isAbortedStepAnnounced: true });
     const openCodeUrl = await fakeOpenCode.start(await getFreePort());
     writeFakeOpenCodeBinary(layout.binDir, { version: fakeOpenCodeVersion, models: openCodeModels });
     writeInstanceEnvFile(layout, {
@@ -244,6 +248,29 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     fakeTelegram.pushOperatorMessage(threadId, '/esc');
     await getCharness().waitFor('the bot to handle the aborted turn', replyTimeoutMs, () => countLogLines(abortSwallowedLogLine) > abortsHandledBefore && countLogLines(sessionIdleLogLine) > idlesBefore);
     await runPlainTurn('OC-12');
+    assert.equal(countReminderPrompts(), 2, 'still only the reminders of the steps before');
+  });
+
+  it('the agent asks a question and the person types a reply instead of tapping: the reply follows the bot\'s abort, no reminder', async () => {
+    const sessionId = getTopicSessionId();
+    await sendPrompt('OC-16 write the compiler');
+    fakeOpenCode.emitSessionBusy(sessionId);
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-16_a', 'Working on OC-16.');
+    fakeOpenCode.emitQuestionAsked(sessionId, question.requestId, [{ question: question.question, header: question.header, options: question.labels.map((label) => ({ label })) }]);
+    await topic.waitForMessage('the question with its buttons', (message) =>
+      message.text.includes(question.question) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')));
+    const abortsHandledBefore = countLogLines(abortSwallowedLogLine);
+    const idlesBefore = countLogLines(sessionIdleLogLine);
+    const replyText = 'OC-17 neither, use a parser generator';
+    await sendPrompt(replyText);
+    await getCharness().waitFor('the bot to handle the aborted turn', replyTimeoutMs, () => countLogLines(abortSwallowedLogLine) > abortsHandledBefore && countLogLines(sessionIdleLogLine) > idlesBefore);
+    assert.equal(fakeOpenCode.listRequests('POST', `/question/${question.requestId}/reject`).length, 1, 'the question was set aside on the server');
+    // The reply's own turn.
+    fakeOpenCode.emitSessionBusy(sessionId);
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-17_a', 'Using a parser generator.');
+    await topic.waitForMessage('the answer to the reply', (message) => message.text.includes('Using a parser generator.'));
+    await idleAndWait(sessionId);
+    await runPlainTurn('OC-18');
     assert.equal(countReminderPrompts(), 2, 'still only the reminders of the steps before');
   });
 });

@@ -2,7 +2,7 @@
  * @description The mid-turn answer watch (`utils/midTurnAnswerWatch.ts`) at adapter level, in the branches the process-level flows do
  * not reach.
  *
- * json-stream: a turn the person interrupts, a turn that ends in an error, a watched message that OPENS a turn instead of joining one, a
+ * json-stream: a turn the person interrupts, a turn that ends in an error, a turn the bot's own compaction ends, a watched message that OPENS a turn instead of joining one, a
  * message the bot itself writes into a running turn (a reminder taken in mid-turn arms nothing: no loop), a sub-agent's send, a send
  * that FAILED (its `tool_result` is an error), a send under the bot's server name from before the rename.
  * OpenCode — the watched message is posted with the bot's own id, and a step answers only when its `parentID` is that id or a later
@@ -12,7 +12,8 @@
  * the bot, so they sort in the order it posted them), a step with a LATER parent, the in-flight step's
  * delivered send, a send part that ended in `error`, a compaction summary, a turn that fails, a wedged idle (its recovery replays the
  * person's prompt — no reminder may replace it), a post that fails (also after a later arm, and a watch put back judged against what
- * was already said meanwhile). The id's own format: `openCodeMessageId.test.ts`.
+ * was already said meanwhile), a free-text reply to a pending question (the bot aborts the turn before posting it: no mid-turn message).
+ * The id's own format: `openCodeMessageId.test.ts`.
  * And which forwarded prompts are watched at all, and the agent's names of the bot's send tools.
  *
  * The answered / unanswered / reminder-turn / interrupt cases run end to end in `midTurnAnswerReminderE2e.test.ts` (json-stream) and
@@ -94,6 +95,14 @@ describe('json-stream adapter — the mid-turn answer watch', () => {
     const { adapter, session, reminders } = createAdapter();
     await startTurnWithMidTurnMessage(adapter, session, { text: 'second', isWatched: true });
     adapter['onStdout'](session, resultFrame(true));
+    assert.deepEqual(reminders, []);
+  });
+
+  it('a watched message taken in mid-turn, then the bot\'s own compaction ends the turn with a successful result → no reminder', async () => {
+    const { adapter, session, reminders } = createAdapter();
+    await startTurnWithMidTurnMessage(adapter, session, { text: 'second', isWatched: true });
+    session.compactionInProgress = true;
+    adapter['onStdout'](session, resultFrame(false));
     assert.deepEqual(reminders, []);
   });
 
@@ -369,6 +378,26 @@ describe('OpenCode adapter — the arm, which step can answer (by `parentID` aga
     idle(harness);
     assert.deepEqual(harness.noResponses, [openCodeKey], 'the wedge is reported');
     assert.deepEqual(harness.reminders, [], 'no reminder replaces the prompt its recovery replays');
+  });
+
+  it('a free-text reply to the agent\'s pending question: the bot aborts the turn, then posts the reply before the abort\'s events → no mid-turn message, no reminder at the aborted turn\'s idle; the next turn arms again', () => {
+    const harness = createOpenCodeAdapter();
+    const abortedError = { name: 'MessageAbortedError', data: { message: 'Aborted' } };
+    announceStep(harness, 'msg_step_asking', createOpenCodeMessageId(null));
+    harness.adapter.sendSignal(openCodeKey, 'SIGINT');
+    const replyId = postWatched(harness, 'neither, use a parser generator');
+    assert.equal(harness.session.midTurnAnswerWatch.isArmed, false, 'a reply posted after the bot\'s abort joins no running turn');
+    // What the server then reports for the abort: the aborted step's message carrying «Aborted», the «Aborted» error, the idle.
+    harness.adapter['handleMessageUpdate'](openCodeKey, { info: { role: 'assistant', id: 'msg_step_asking', sessionID: openCodeSessionId, error: abortedError } });
+    harness.adapter['handleSessionError'](openCodeKey, openCodeSessionId, { sessionID: openCodeSessionId, error: abortedError });
+    idle(harness);
+    assert.deepEqual(harness.reminders, []);
+    assert.deepEqual(harness.noResponses, [], 'the aborted step\'s message is activity: no wedge either');
+    // The reply's own turn: a message posted into it is mid-turn again.
+    harness.adapter['handleSessionStatus'](openCodeKey, openCodeSessionId, { sessionID: openCodeSessionId, status: { type: 'busy' } });
+    announceStep(harness, 'msg_step_reply', replyId);
+    postWatched(harness, 'and keep it small');
+    assert.equal(harness.session.midTurnAnswerWatch.isArmed, true, 'the abort\'s idle let the guard go');
   });
 
   it('a post that fails: the agent never got the message, so the watch is put back and the running turn\'s idle owes no reminder', async () => {

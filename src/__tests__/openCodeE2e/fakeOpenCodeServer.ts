@@ -182,6 +182,12 @@ export interface FakeOpenCodeOptions {
    * server does — and the bot counts it as taken in. Off by default: the other flows were written against a server that announced none.
    */
   isUserMessageAnnounced?: boolean;
+  /**
+   * An aborted turn also stores its step's assistant message with the «Aborted» error (`message.updated`, `info.error`) ahead of the
+   * `session.error` and the idle, as the real server does: the turn's newest assistant message, or a new one if it announced none. Off
+   * by default: the other flows were written against an abort that reported only the error and the idle.
+   */
+  isAbortedStepAnnounced?: boolean;
 }
 
 /** What the plugin's `experimental.session.compacting` hook takes and fills, as OpenCode calls it. */
@@ -257,6 +263,8 @@ export class FakeOpenCodeServer {
    * sets it when its step begins: a message streaming on after a later prompt keeps the parent its step read.
    */
   private readonly assistantMessageParentIds = new Map<string, string>();
+  /** Per session, the newest assistant message announced: the step an abort ends ({@link FakeOpenCodeOptions.isAbortedStepAnnounced}). */
+  private readonly newestAssistantMessageIds = new Map<string, string>();
   /** The summary the NEXT `POST /session/:id/summarize` plays out before it answers; none: it answers at once. */
   private nextSummarize: FakeCompactionSummary | null = null;
   /** The open questions `GET /question` lists: the server's own registry, which a flow fills to make a question still open there. */
@@ -591,6 +599,7 @@ export class FakeOpenCodeServer {
     const newestUserMessageId = this.newestUserMessageIds.get(sessionId);
     if (!this.assistantMessageParentIds.has(messageId) && newestUserMessageId !== undefined) this.assistantMessageParentIds.set(messageId, newestUserMessageId);
     const parentId = this.assistantMessageParentIds.get(messageId);
+    this.newestAssistantMessageIds.set(sessionId, messageId);
     this.broadcast({ type: 'message.updated', properties: { info: { id: messageId, sessionID: sessionId, role: 'assistant', time: { created: Date.now() }, ...(parentId === undefined ? {} : { parentID: parentId }) } } }, directory);
   }
 
@@ -606,10 +615,15 @@ export class FakeOpenCodeServer {
 
   /**
    * @description A turn ended by `POST /session/:id/abort` the way the real server ends it: the `session.error` whose
-   * message is the bare "Aborted", then the idle.
+   * message is the bare "Aborted", then the idle — with {@link FakeOpenCodeOptions.isAbortedStepAnnounced}, first the aborted step's
+   * assistant message carrying the same error.
    */
   emitAbortedTurn(sessionId: string): void {
-    this.emitSessionError(sessionId, { name: 'MessageAbortedError', data: { message: 'Aborted' } });
+    const abortedError = { name: 'MessageAbortedError', data: { message: 'Aborted' } };
+    if (this.options.isAbortedStepAnnounced === true) {
+      this.emitFailedAssistantMessage(sessionId, this.newestAssistantMessageIds.get(sessionId) ?? `msg_aborted_${sessionId}_${Date.now()}`, abortedError);
+    }
+    this.emitSessionError(sessionId, abortedError);
     this.emitSessionIdle(sessionId);
   }
 

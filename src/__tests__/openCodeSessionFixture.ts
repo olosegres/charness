@@ -50,6 +50,7 @@ export function createOpenCodeSessionFixture(overrides: Partial<OpenCodeSession>
     awaitingTurnResponse: false,
     sawTurnActivity: false,
     midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
+    isAbortIdlePending: false,
     midTurnWatchedMessageId: null,
     newestMessageId: null,
     newestVisibleOutputParentId: null,

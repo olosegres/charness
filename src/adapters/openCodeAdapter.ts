@@ -363,6 +363,12 @@ export interface OpenCodeSession {
    */
   midTurnAnswerWatch: MidTurnAnswerWatch;
   /**
+   * Whether the bot aborted the running turn and its own idle has not come yet. A person's message posted meanwhile (the free-text
+   * reply that cancels a pending question) is no mid-turn message: the bot ended that turn before posting it, so it arms no watch.
+   * Cleared by the own idle (the abort's, or — were that one lost — the next turn's), and by an own `busy` that starts a turn from idle.
+   */
+  isAbortIdlePending: boolean;
+  /**
    * The id the watched mid-turn message was posted with (the bot names it: `prompt_async`'s `messageID`), so the watch needs no event to
    * learn it. Only a step whose `parentID` is that message or a later one can answer it. Meaningful while the watch is armed.
    */
@@ -2389,6 +2395,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           awaitingTurnResponse: false,
           sawTurnActivity: false,
           midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
+          isAbortIdlePending: false,
           midTurnWatchedMessageId: null,
           newestMessageId: null,
           newestVisibleOutputParentId: null,
@@ -2661,7 +2668,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const { body, messageId: postedMessageId } = this.createSessionPromptBody(session, input);
     const watchBeforePost = session.midTurnAnswerWatch;
     const watchedMessageIdBeforePost = session.midTurnWatchedMessageId;
-    const isWatchedPost = isMidTurnAnswerWatched && session.isBusy && !isReplacingProviderRetry;
+    const isWatchedPost = isMidTurnAnswerWatched && session.isBusy && !isReplacingProviderRetry && !session.isAbortIdlePending;
     const armedWatch = isWatchedPost ? getWatchAfterMidTurnMessage() : null;
     if (armedWatch !== null) {
       session.midTurnAnswerWatch = armedWatch;
@@ -2928,6 +2935,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     session.awaitingTurnResponse = false;
     // An interrupted turn owes no reminder for a message it took in.
     session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
+    // A message posted before the abort's idle joins no running turn.
+    session.isAbortIdlePending = true;
     this.apiRequest('POST', `/session/${session.sessionId}/abort`).catch((e) => {
       console.error(`[OpenCode] abort error:`, e);
     });
@@ -3800,6 +3809,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         awaitingTurnResponse: false,
         sawTurnActivity: false,
         midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
+        isAbortIdlePending: false,
         midTurnWatchedMessageId: null,
         newestMessageId: null,
         newestVisibleOutputParentId: null,
@@ -5801,6 +5811,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     if (sessionId && !checkIsEventForSession(sessionId, session.sessionId, this.sessionLineage)) return;
 
     const isOwnIdle = !sessionId || sessionId === session.sessionId;
+    if (isOwnIdle) session.isAbortIdlePending = false;
     if (
       isOwnIdle &&
       // A turn we are actively waiting on owns its idle: the abort guard may
@@ -5951,8 +5962,11 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     }
     if (!isOwnSession) return;
     // A turn the bot did not start with a prompt (`/compact`'s summarize, one started outside the bot) begins here:
-    // the previous turn's handled failures must not silence its own.
-    if (status?.type === 'busy' && !wasBusy) session.handledTurnErrorTexts.clear();
+    // the previous turn's handled failures must not silence its own, and no abort is waiting for its idle any more.
+    if (status?.type === 'busy' && !wasBusy) {
+      session.handledTurnErrorTexts.clear();
+      session.isAbortIdlePending = false;
+    }
     if (status?.type === 'busy' && session.isAwaitingProviderRetryReplacementStart) {
       // `busy` is the observable boundary for the replacement request. Older
       // retry termination events can no longer consume this new turn's idle, and

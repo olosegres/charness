@@ -19,9 +19,12 @@ import { getBotMcpToolBaseName } from '../scheduler/injection';
  */
 const visibleAnswerToolNames: readonly string[] = ['send_messages_to_user', 'send_file_to_user'];
 
-/** What the bot writes into the conversation when a mid-turn message's turn ended with nothing visible after it. Agent-facing: English. */
+/**
+ * What the bot writes into the conversation when a mid-turn message's turn ended with nothing visible after it. Each watched message re-arms
+ * the watch, so one reminder stands for every message taken in since the last visible output: it names them all. Agent-facing: English.
+ */
 export const midTurnAnswerReminderPrompt =
-  '[charness] Your answer to the user\'s message that arrived mid-turn was not posted (no visible text reached the topic). Repeat it now through send_messages_to_user.';
+  '[charness] Your answer to the user\'s message(s) that arrived mid-turn was not posted (no visible text reached the topic). Repeat each such answer now through send_messages_to_user.';
 
 /** One session's watch: whether a watched message taken in mid-turn still waits for visible output after it. */
 export interface MidTurnAnswerWatch {

@@ -728,7 +728,8 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   startup buffer → `forwardPromptToAgent` → `SendInputOptions`): a buffered or replayed prompt is never re-judged without its request.
 - **Armed** once such a message is in the RUNNING turn: json-stream — its echo arrives after the turn already streamed something of
   its own (`hasAgentOutputInTurn`; the echo of a turn's opening prompt comes first); OpenCode — it is posted while the session is busy
-  (not as the replacement of a provider retry). OpenCode reads a post only at a later step, and every step is an assistant message
+  (not as the replacement of a provider retry, nor after a bot-issued abort whose idle has not come yet — `isAbortIdlePending`: the
+  free-text reply to a pending question is posted right after the abort, so it joins no running turn). OpenCode reads a post only at a later step, and every step is an assistant message
   whose `parentID` names the user message it read. So every prompt the bot posts (a note into the running turn too) carries an id
   the bot makes (`prompt_async`'s `messageID`, OpenCode's ascending format — `utils/openCodeMessageId.ts` — ascending among the bot's
   own ids and never before the newest id the session showed): the bot's posts sort in the order it made them, whatever order the
@@ -747,6 +748,8 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   `deliverPromptOrBuffer`. No reminder after an error result or an own-turn failure, an interrupt (`/esc`), a json-stream compaction
   turn, or an OpenCode wedged idle (its recovery replays the person's prompt; a reminder written first would replace it). The
   reminder is the bot's prompt, never a watched one, so it arms nothing — also when it is taken in mid-turn: at most one per turn.
+  Each watched message re-arms the watch, so one reminder covers every message taken in since the last visible output and asks for
+  each answer.
 
 Flows: `midTurnAnswerReminderE2e.test.ts` (json-stream, the fake `claude`'s `[midturn-hold]` turn), `midTurnAnswerReminderOpenCodeE2e.test.ts`.
 
