@@ -19,6 +19,7 @@ import {
 import { ClaudeCliAdapter } from '../adapters/claudeCliAdapter';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { createOpenCodeSessionFixture, getOpenCodeSession } from './openCodeSessionFixture';
+import { checkIsOpenCodeMessageId } from '../utils/openCodeMessageId';
 
 const own = 'ses_own';
 const child = 'ses_child';
@@ -202,10 +203,14 @@ test('a prompt during provider retry aborts the old turn before using the curren
     ],
     'a new prompt must not queue behind a provider retry',
   );
+  // Named by the bot like every post (`utils/openCodeMessageId.ts`).
+  const messageId = requests[1].body?.messageID;
+  assert.ok(typeof messageId === 'string' && checkIsOpenCodeMessageId(messageId));
   assert.deepEqual(requests[1].body, {
     parts: [{ type: 'text', text: 'continue on the selected model' }],
     model: { providerID: 'openai', modelID: 'gpt-test' },
     variant: 'xhigh',
+    messageID: messageId,
   });
 });
 

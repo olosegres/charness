@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { createOpenCodeSessionFixture, getOpenCodeSession } from './openCodeSessionFixture';
+import { checkIsOpenCodeMessageId } from '../utils/openCodeMessageId';
 
 const key = makeTelegramKey(-1001111111111, 42);
 const keyString = '-1001111111111:42';
@@ -46,10 +47,13 @@ describe('a note into the running OpenCode turn', () => {
   it('posts prompt_async with the session\'s model and variant and resets nothing of the turn', async () => {
     const { adapter, requests } = createAdapter({ currentResponseText: 'Alpha part one. ', lastEmittedLength: 16 });
     assert.equal(await adapter.queueNoteIntoRunningTurn(key, 'board changed'), true);
+    // Named by the bot like every post (`utils/openCodeMessageId.ts`): its posts sort in the order it made them.
+    const messageId = requests[0]?.body?.messageID;
+    assert.ok(typeof messageId === 'string' && checkIsOpenCodeMessageId(messageId), 'the note carries an OpenCode id the bot made');
     assert.deepEqual(requests, [{
       method: 'POST',
       path: `/session/${sessionId}/prompt_async`,
-      body: { parts: [{ type: 'text', text: 'board changed' }], model: { modelID: 'model-one', providerID: 'example' }, variant: 'high' },
+      body: { parts: [{ type: 'text', text: 'board changed' }], model: { modelID: 'model-one', providerID: 'example' }, variant: 'high', messageID: messageId },
     }]);
     const session = getOpenCodeSession(adapter, keyString);
     assert.equal(session.currentResponseText, 'Alpha part one. ', 'the streamed response goes on');
