@@ -285,7 +285,7 @@ function buildTelegramInstructions(isTodoToolOffered: boolean, remoteRunInstruct
 When to use it:
 • The user asks to run/finish a plan or task LATER ("in 2h", "tomorrow 9am", "every weekday") → schedule_create. Put the work in \`prompt\`; the future run is a fresh session with no memory of this chat. Not CronCreate / ScheduleWakeup for anything that must happen: they die with your process, which the bot stops after a long idle stretch. Review / remove jobs → schedule_list / schedule_cancel.
 • You produced a file/chart/screenshot/video to deliver → send_file_to_user (images over ${telegramPhotoMaxSidePx} px go as a file). Videos MUST be H.264 .mp4, never as_file/document/.webm/.mov (they render as GIFs or don't play).
-• You want to deliver SEVERAL discrete messages (e.g. a per-item digest), or answer a mid-turn message with no [Request] header (plain text may get lost; see the tool) → send_messages_to_user; an item may attach ONE file (the text becomes its caption).
+• You want to deliver SEVERAL discrete messages (e.g. a digest), or answer a mid-turn user message with no [Request] header (plain text may get lost; see the tool) → send_messages_to_user; an item may attach ONE file (the text becomes its caption).
 ${compactConversationInstruction}
 ${isTodoToolOffered ? `${todoInstruction}\n` : ''}• You need a watchdog — keep an eye on a service, build, deploy, disk, URL… → schedule_create with \`checkCommand\` (cron): the bot runs it in this folder, stays silent while it exits 0, and on the first failure posts a notice and wakes you with \`prompt\` + the exit code and output tail. NEVER build your own watcher (background loop, nohup, sleep loop, tmux pane, shell crontab): it dies with your session or a restart, silently.
 ${buildTelegramOrchestrationInstruction(isBotSkillsEnabled)}
@@ -1341,7 +1341,7 @@ function registerFileSendTool(
  * @description Register the agent→Telegram `send_messages_to_user` tool onto a
  * fresh {@link McpServer}. The discrete-message sibling of `send_file_to_user`:
  * each array element is delivered as its OWN Telegram message (never merged),
- * for a per-item digest and similar. Like every tool here it resolves the target
+ * for a per-item digest and similar, and the answer to a mid-turn user message. Like every tool here it resolves the target
  * thread from `scope` first (scope isolation); the paced send lives in
  * `deps.sendMessagesToThread`.
  */
@@ -1358,7 +1358,8 @@ function registerMessageSendTool(
       description:
         'Deliver a batch of DISCRETE messages into THIS topic — each item of `messages` is posted as its own ' +
         'separate Telegram message, in order (never merged). Use it when you deliberately want several messages ' +
-        'instead of one, e.g. a per-item news digest (header, a date separator, then one message per headline). ' +
+        'instead of one, e.g. a per-item news digest (header, a date separator, then one message per headline), ' +
+        'or to answer a mid-turn user message (see the Note). ' +
         'An item is EITHER a plain string (text message) OR an object {text?, path?, as_file?} — set `path` to ' +
         `attach ONE file (RELATIVE to this topic's bound folder): photos up to ${telegramPhotoMaxSidePx} px on the longest side ` +
         'render inline (a bigger image goes as a file at full resolution, Telegram would shrink it), .gif uses ' +

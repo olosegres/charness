@@ -1598,6 +1598,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       const description = tool?.description ?? '';
       assert.match(description, /EXCEPT the answer to a user message that arrived while you were working \(mid-turn\) and carries no \[Request\] header \(one with it is answered through answer_request\): send that answer through this tool/);
       assert.match(description, /if the same step asks a native question, repeat the answer briefly in the question's text/);
+      assert.match(description, /or to answer a mid-turn user message \(see the Note\)\./, 'the opening sentence names the one-message use too');
       assert.doesNotMatch(description, /only reach for it when multiple discrete messages are wanted/, 'the old «only for several messages» note no longer contradicts the rule');
     } finally {
       await client.close();
@@ -1617,7 +1618,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.match(instructions, /fresh session/);
       // A mid-turn answer in plain text can vanish into a hidden reasoning block, so it goes through the send tool.
       // A message with a [Request] header is answered through answer_request, never here.
-      assert.match(instructions, /answer a mid-turn message with no \[Request\] header \(plain text may get lost; see the tool\) → send_messages_to_user/);
+      assert.match(instructions, /answer a mid-turn user message with no \[Request\] header \(plain text may get lost; see the tool\) → send_messages_to_user/);
       assert.match(instructions, /Review \/ remove jobs → schedule_list \/ schedule_cancel/);
       // Watchdogs go through a check, never a hand-made watcher.
       assert.match(instructions, /checkCommand/);

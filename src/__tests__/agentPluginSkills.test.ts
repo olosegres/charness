@@ -194,7 +194,10 @@ describe('agent-plugin', () => {
   test('charness-orchestration: a mid-turn user message with no [Request] header is answered through send_messages_to_user, and a native question of the same step repeats it; the request bullet comes first', () => {
     const flat = readSkill('charness-orchestration').replace(/\s+/g, ' ');
     assert.match(flat, /A user message with no `\[Request …\]` header that arrives while you are working \(mid-turn\) → answer it through `send_messages_to_user`; if the same step asks a native question, repeat the answer briefly in its text\./);
-    assert.ok(flat.indexOf('is answered through `answer_request`') < flat.indexOf('arrives while you are working (mid-turn)'), 'the request rule is read first');
+    const requestRuleIndex = flat.indexOf('is answered through `answer_request`');
+    const midTurnRuleIndex = flat.indexOf('arrives while you are working (mid-turn)');
+    assert.ok(requestRuleIndex >= 0, 'the request rule is there');
+    assert.ok(requestRuleIndex < midTurnRuleIndex, 'the request rule is read first');
   });
 
   test('charness-orchestration is the ONE home of the account rules: ask before EVERY launch or resume, take the answer without asking, hand an old worker\'s work to a NEW worker instead of dragging it onto another account, the mid-run limit exception, the `[Accounts …]` note', () => {
