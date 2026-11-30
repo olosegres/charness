@@ -31,7 +31,14 @@ import { claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChar
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-restore-hook-'));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-const hookEntryPath = path.join(__dirname, '..', 'hooks', 'claudeSkillsRestoreHook.ts');
+/** The built hook, the file Claude Code runs (`claudeSkillsRestoreHookPath`): plain `node`, no TypeScript compile per run. */
+const hookEntryPath = path.join(__dirname, '..', '..', 'dist', 'hooks', 'claudeSkillsRestoreHook.js');
+
+/**
+ * One spawned run's deadline: five runs stay well inside the file's 2-minute cap, so a run that hangs fails its own assertion with
+ * its output instead of the runner killing the whole file and dropping every result.
+ */
+const hookRunTimeoutMs = 15_000;
 
 /** Slot `slot` of 24 with no unavailable folder and no chain. */
 function getSlotArguments(slot: number, overrides: Partial<SkillsRestoreHookArguments> = {}): SkillsRestoreHookArguments {
@@ -115,7 +122,7 @@ test('NOTHING on any doubt: not a compaction, a sub-agent, no transcript, not JS
 test('the hook process: prints its part as hook JSON, and nothing with exit 0 on a bad command line or bad input', () => {
   const { transcriptPath } = createSession({ big: bigBody });
   const run = (args: readonly string[], input: string): { status: number | null; stdout: string } => {
-    const result = spawnSync(process.execPath, ['--import', 'tsx', hookEntryPath, ...args], { input, encoding: 'utf8', timeout: 60_000 });
+    const result = spawnSync(process.execPath, [hookEntryPath, ...args], { input, encoding: 'utf8', timeout: hookRunTimeoutMs });
     return { status: result.status, stdout: result.stdout };
   };
   const printed = run(['1', '24'], buildInput(transcriptPath));
@@ -133,7 +140,7 @@ const testTimings: SlotChainTimings = { slotWaitMs: 400, chainCapMs: 5_000, sett
 
 /** The pid of a process that has ended and been collected: "gone". */
 function getGonePid(): number {
-  const result = spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8', timeout: hookRunTimeoutMs });
   assert.equal(result.status, 0);
   assert.ok(result.pid > 0);
   return result.pid;
