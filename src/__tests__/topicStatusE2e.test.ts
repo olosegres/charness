@@ -136,6 +136,11 @@ const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
 /** A name that must wait out the settle time and the gap, with room for a loaded box. */
 const renameTimeoutMs = gapMs + settleMs + 15 * 1000;
+/**
+ * A name that follows a turn of a STOPPED agent (the per-turn backend, or a session a refused turn put to sleep): the process start — its
+ * handshake alone may take its own 15 s on a loaded box — then the settle time and the gap.
+ */
+const agentTurnRenameTimeoutMs = agentStartTimeoutMs + renameTimeoutMs;
 /** The wait of the usage-limit step: the reset, the bot's own buffer after it (production's, not timed), the resume and the mark's change after it, on a loaded box. */
 const usageLimitTimeoutMs = usageLimitResetAheadMs + resetBufferMs + 2 * renameTimeoutMs;
 /** How long a step that proves a rename did NOT happen watches: the gap and the settle time over, then some. */
@@ -552,11 +557,12 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
 
   it('a logged-out agent is ❗️ until it works again', async () => {
     fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeApiErrorOnceFileName), 'Invalid API key · Please run /login');
+    // Each turn here starts a process: the topic runs the per-turn backend since the step before, and the refused turn puts the session to sleep.
     fakeTelegram.pushOperatorMessage(topicThreadId, 'AUTH-1 this turn is refused');
-    await waitForTopicName(topicThreadId, `${deployBase} ❗️`);
+    await waitForTopicName(topicThreadId, `${deployBase} ❗️`, agentTurnRenameTimeoutMs);
     // It is logged in again: the next turn produces output, the notice is retired, the topic is finished again.
     fakeTelegram.pushOperatorMessage(topicThreadId, 'AUTH-2 hello again');
-    await waitForTopicName(topicThreadId, `${deployBase} 🟢`);
+    await waitForTopicName(topicThreadId, `${deployBase} 🟢`, agentTurnRenameTimeoutMs);
   });
 
   it('a usage-limit wait with no account to switch to is ❗️, and the mark leaves it when the wait ends by itself and the agent goes on', async () => {
