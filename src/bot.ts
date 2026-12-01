@@ -357,6 +357,7 @@ import { createBotSkillsSettingsReader, createInstanceDefaultEffortReader, creat
 import { readTaskAgentLimit, type TaskAgentLimitSources } from './trackers/taskAgentLimit';
 import { TaskAgentSlots } from './trackers/taskAgentSlots';
 import { checkIsBotSkillsEnabled, createBotSkillsReader, readBotSkillsInstanceValue, setBotSkillsReader, type BotSkillsSources } from './utils/botSkills';
+import { escapeClaudeProfileLabelForMarkdown, getClaudeProfileCommandName, getClaudeProfileLabel, setClaudeProfileLabelReader } from './utils/claudeProfileLabels';
 import { quietPeriodMs } from './selfUpdate/constants';
 import { getLaunchEnvironment } from './selfUpdate/launchEnvironment';
 import { createDefaultReexecDeps, reexecProcess } from './selfUpdate/restart';
@@ -540,7 +541,7 @@ import {
 import { createOpenCodeUsagePoller, readOpenCodeCredentials } from './utils/openCodeUsage';
 import { refreshUsageWithinBudget } from './utils/usageRefreshBudget';
 import { resolveClaudeLimitedUntil } from './utils/claudeLimitSwitch';
-import { checkIsLimitSwitchPossible, decideLimitSwitch } from './utils/limitSwitchPlan';
+import { checkIsLimitSwitchPossible, decideAimedWaitEnd, decideLimitSwitch, type LimitWaitTarget } from './utils/limitSwitchPlan';
 import { verifyAnthropicApiKey } from './utils/anthropicApiKeyCheck';
 import { buildClaudeAuthProbeSettingsArgs } from './utils/claudeApiKeyHelper';
 import { buildFallbackDeferredNotice, buildFallbackSwitchedNotice, type FallbackSwitchReason } from './utils/fallbackSwitchNotice';
@@ -555,7 +556,6 @@ import {
   getFallbackSwitchTapDecision,
   parseOpenCodeModelLabel,
   listOpenCodeProviders,
-  pickEarliestResetRung,
   checkIsSameFallbackAccount,
   resolveOpenCodeLimitedUntil,
   type FallbackChainEntry,
@@ -2700,9 +2700,21 @@ const apiRetryKickDeps: ApiRetryKickDeps = {
   },
   resumeOnRung: async (key, rung) => {
     const from = getTopicFallbackPosition(key);
-    if (from !== null && checkIsSameFallbackAccount(from, rung)) return false; // already there
+    const ownLimitedUntil = from?.backend === 'claude' ? state.getClaudeProfileInfo(from.profile)?.limitedUntil : undefined;
+    const end = decideAimedWaitEnd({
+      isTelegram: checkIsTelegramKey(key),
+      isAutoSwitchEnabled: state.checkIsClaudeAutoSwitchOnLimitEnabled(key),
+      ownLimitedUntilMs: ownLimitedUntil === undefined ? null : Date.parse(ownLimitedUntil),
+      nowMs: Date.now(),
+    });
+    if (end.action === 'waitOwnReset') {
+      await rearmLimitWaitForOwnReset(key, end.untilMs);
+      return 'waitingAgain';
+    }
+    if (end.action === 'resumeHere') return 'notMoved';
+    if (from !== null && checkIsSameFallbackAccount(from, rung)) return 'notMoved'; // already there
     const outcome = await switchTopicToFallbackEntry(key, from, rung, { isAnnounced: true, isAutomatic: true });
-    return outcome.isSwitched;
+    return outcome.isSwitched ? 'moved' : 'notMoved';
   },
   clearSavedRetry: clearSavedApiRetry,
   saveFiredLimitProbe: (key, firedAt) => {
@@ -2762,7 +2774,7 @@ async function announceUsageLimitOrSwitch(
   if (plan.action === 'auto') {
     const to = plan.to;
     const outcome = await switchTopicToFallbackEntry(key, plan.from, to, { isAnnounced: true, isAutomatic: true }).catch((e) => {
-      console.warn(`[fallback] ${keyToString(key)}: the auto-switch to ${formatFallbackEntry(to)} failed:`, e instanceof Error ? e.message : e);
+      console.warn(`[fallback] ${keyToString(key)}: the auto-switch to ${formatFallbackEntryById(to)} failed:`, e instanceof Error ? e.message : e);
       return { isSwitched: false };
     });
     if (outcome.isSwitched) return;
@@ -2790,10 +2802,10 @@ function buildFallbackSwitchKeyboard(episodeId: number, candidates: readonly Fal
   ]));
 }
 
-/** Whose API credits a balance notice names: a Claude account `«console»`, an OpenCode `provider/model`. */
+/** Whose API credits a balance notice names: a Claude account by its display name `«Console»`, an OpenCode `provider/model`. */
 function formatBalanceOwner(from: FallbackChainEntry | null): string {
   if (from === null) return t('fallback.backendClaude');
-  return from.backend === 'claude' ? `«${from.profile}»` : buildOpenCodeModelLabel(from);
+  return from.backend === 'claude' ? `«${getClaudeProfileLabel(from.profile)}»` : buildOpenCodeModelLabel(from);
 }
 
 /**
@@ -2840,7 +2852,7 @@ async function handleBalanceExhausted(key: SessionKey, cls: AgentApiErrorClass):
     try {
       if (checkIsTelegramKey(key)) await replyToThread(key, notice);
       outcome = await switchTopicToFallbackEntry(key, plan.from, to, { isAnnounced: true, isAutomatic: true, ending }).catch((e) => {
-        console.warn(`[fallback] ${k}: the auto-switch to ${formatFallbackEntry(to)} failed:`, e instanceof Error ? e.message : e);
+        console.warn(`[fallback] ${k}: the auto-switch to ${formatFallbackEntryById(to)} failed:`, e instanceof Error ? e.message : e);
         return { isSwitched: false };
       });
     } finally {
@@ -2874,7 +2886,7 @@ async function handleBalanceExhausted(key: SessionKey, cls: AgentApiErrorClass):
  * resume — also after a restart — moves the topic there before the continue nudge. `null` (nothing changed)
  * when the wait the episode armed is gone or was replaced meanwhile.
  */
-function retargetLimitWait(key: SessionKey, episodeId: number, earliest: { entry: FallbackChainEntry; untilMs: number }): UsageLimitWait | null {
+function retargetLimitWait(key: SessionKey, episodeId: number, earliest: LimitWaitTarget): UsageLimitWait | null {
   const k = keyToString(key);
   const entry = apiRetryTimers.get(k);
   if (!entry || entry.timer === null || entry.fireAt !== episodeId || entry.kind !== 'usageLimit') return null;
@@ -2890,6 +2902,22 @@ function retargetLimitWait(key: SessionKey, episodeId: number, earliest: { entry
     .setApiRetry(key, { kind: 'usageLimit', attempt: entry.attempt, fireAt, resumeOn: earliest.entry })
     .catch((e) => console.error('[apiRetry] persist failed:', e));
   return wait;
+}
+
+/**
+ * @description The end of a wait aimed at another account, for a tracker conversation whose automatic switch was turned OFF
+ * meanwhile (`decideAimedWaitEnd`): it stays where it is, and a new wait is armed for its own account's reset (`untilMs` + the
+ * usual buffer), its record replacing the one that fired, and told to the open request like any limit wait.
+ */
+async function rearmLimitWaitForOwnReset(key: SessionKey, untilMs: number): Promise<void> {
+  const k = keyToString(key);
+  const fired = apiRetryTimers.get(k);
+  const attempt = fired?.attempt ?? 1;
+  const fireAt = untilMs + resetBufferMs;
+  const wait: UsageLimitWait = { kind: 'afterReset', resetAt: untilMs, fireAt };
+  armApiRetryTimer(key, { kind: 'usageLimit', attempt, fireAt, delayMs: Math.max(fireAt - Date.now(), 0), attemptsByKind: fired?.attemptsByKind, limitWait: wait });
+  console.log(`[fallback] ${k}: auto switch is off now — the wait aimed at another account goes on until its own account is back (${new Date(untilMs).toISOString()})`);
+  await announceLimitWait(key, wait, getLimitWaitTexts(key, wait, attempt), false);
 }
 
 /**
@@ -2922,7 +2950,8 @@ interface LimitWaitTexts {
  * @description Both texts of a limit wait, from ONE branch on how it ends, in the
  * thread's locale. A wait ending on another day names the date. The
  * `/limits` + `/limits_autoswitch` pointer names Telegram commands — elsewhere it would
- * be noise; the "auto-resume is off" text carries its own.
+ * be noise; the "auto-resume is off" text carries its own. A wait aimed at another
+ * rung names it in a topic only (`resumeOn`).
  */
 function getLimitWaitTexts(key: SessionKey, wait: UsageLimitWait, attempt: number, resumeOn?: FallbackChainEntry): LimitWaitTexts {
   if (wait.kind === 'autoResumeOff') {
@@ -2935,7 +2964,8 @@ function getLimitWaitTexts(key: SessionKey, wait: UsageLimitWait, attempt: numbe
   const zoneSuffix = checkIsTelegramKey(key) ? '' : ` ${getCurrentTimezone()}`;
   const time = `${formatLocalClockWithDateIfNotToday(wait.kind === 'afterReset' ? wait.resetAt : wait.fireAt, nowMs)}${zoneSuffix}`;
   const model = resumeOn ? formatFallbackEntry(resumeOn) : '';
-  const [noticeText, answerText] = wait.kind === 'afterReset' && resumeOn
+  // A tracker's requester learns when the answer comes, not on which of the operator's accounts.
+  const [noticeText, answerText] = wait.kind === 'afterReset' && resumeOn && checkIsTelegramKey(key)
     ? [t('apiRetry.usageLimitResetOnRungNotice', { time, model }), t('requests.limit.answerAfterResetOnRungNotice', { time, model })]
     : wait.kind === 'afterReset'
     ? [t('apiRetry.usageLimitResetNotice', { time }), t('requests.limit.answerAfterResetNotice', { time })]
@@ -3166,7 +3196,7 @@ const {
   clearAuthNotice,
   execFileAsync,
   onClaudeProfileAuthStatus: (key, profile, status) => claudeProfileAuthStatusSink?.(key, profile, status) ?? Promise.resolve(),
-  onClaudeProfileApiKey: (key, profile, apiKey) => claudeProfileApiKeySink?.(key, profile, apiKey) ?? Promise.resolve(t('account.apiKeyNoDirectory', { name: profile.name })),
+  onClaudeProfileApiKey: (key, profile, apiKey) => claudeProfileApiKeySink?.(key, profile, apiKey) ?? Promise.resolve(t('account.apiKeyNoDirectory', { name: getClaudeProfileLabel(profile.name) })),
   checkIsProfileMissingFromLimitsList: (name) => checkIsClaudeProfileMissingFromChain(state.getFallbackChain(), name),
 });
 
@@ -9275,7 +9305,8 @@ async function deliverClaudeAccountAlert(alert: ClaudeAccountAlert): Promise<voi
   if (ENV.isTelegramServed) posts.push(postClaudeAccountAlertToTelegram(alert));
   const isActionRequired = alert.lost.length > 0;
   for (const channel of operatorAlertChannels) {
-    const text = runWithLocale('en', () => renderClaudeAccountAlert(alert, getHostClaudeSignInHow));
+    // The connectors' channels render Markdown (a Jira comment): the operator's free-text names are escaped there.
+    const text = runWithLocale('en', () => renderClaudeAccountAlert(alert, getHostClaudeSignInHow, { formatLabel: escapeClaudeProfileLabelForMarkdown }));
     posts.push(channel.post(text, { isActionRequired }).then((result) => {
       if (!result.ok) console.warn(`[accounts] the operator alert did not reach ${channel.label}: ${result.error}`);
     }));
@@ -9285,7 +9316,7 @@ async function deliverClaudeAccountAlert(alert: ClaudeAccountAlert): Promise<voi
 
 /**
  * @description The account alert in General, like the updater's: worded in that chat's language, the sign-in named as
- * `/accounts login <name>`; an alert that asks to act is pinned (the pin is what reaches a muted operator) in place of the previous
+ * `/accounts login <display name>` (its id when that name would find another account); an alert that asks to act is pinned (the pin is what reaches a muted operator) in place of the previous
  * one, and once no told account is left unusable the pin goes. `isPrivateChatClosed`: Telegram refused the private message about a
  * signed-out account (403) — the alert then also asks the operator to open a private chat with the bot.
  */
@@ -9296,7 +9327,7 @@ async function postClaudeAccountAlertToGeneral(alert: ClaudeAccountAlert, option
     return;
   }
   const renderOptions = options.isPrivateChatClosed ? { closedPrivateChatBot: getBotLabel() } : {};
-  const text = withThreadLocale(generalKey, () => renderClaudeAccountAlert(alert, (name) => `/accounts login ${name}`, renderOptions));
+  const text = withThreadLocale(generalKey, () => renderClaudeAccountAlert(alert, (name) => `/accounts login ${getClaudeProfileCommandName(name)}`, renderOptions));
   const messageId = await replyToThread(generalKey, text);
   if (alert.lost.length === 0 || messageId === null) {
     await releaseClaudeAccountAlertPin();
@@ -9371,7 +9402,7 @@ async function settleClaudeAccountSignOutDms(alert: ClaudeAccountAlert): Promise
  */
 async function markClaudeAccountSignOutDmSignedIn(privateKey: SessionKey, name: string, messageId: number): Promise<void> {
   await state.setClaudeAccountAlertSignOutMessageId(name, null);
-  const text = withThreadLocale(privateKey, () => t('accounts.alert.back', { name }));
+  const text = withThreadLocale(privateKey, () => t('accounts.alert.back', { name: getClaudeProfileLabel(name) }));
   if (await editThreadMessage(privateKey, messageId, text)) console.log(`[accounts] the private message about ${name} now says it is signed in again`);
   else console.warn(`[accounts] the private message about ${name} could not be turned into «signed in again»`);
 }
@@ -9463,7 +9494,8 @@ async function handleClaudeAuthRefusal(key: SessionKey, cls: AgentApiErrorClass)
   if (!checkIsTelegramKey(key) && requestLimitWaitAnswerDeps) {
     await answerOpenRequestsWithBotNotice(requestLimitWaitAnswerDeps, key, {
       identity: `claudeAccountMove:${instead}`,
-      body: t('requests.account.movedAnswer', { from: from.profile, reason: formatClaudeAccountRefusal(reason), to: instead }),
+      // A tracker's comment renders Markdown: the operator's free-text names are escaped.
+      body: t('requests.account.movedAnswer', { from: escapeClaudeProfileLabelForMarkdown(getClaudeProfileLabel(from.profile)), reason: formatClaudeAccountRefusal(reason), to: escapeClaudeProfileLabelForMarkdown(getClaudeProfileLabel(instead)) }),
       isWakeStopped: false,
     }).catch((e) => console.warn(`[accounts] ${k}: telling the requests about the move failed:`, e instanceof Error ? e.message : e));
   }
@@ -9491,7 +9523,7 @@ async function waitForClaudeAccount(key: SessionKey): Promise<void> {
   }
   const reasons = getClaudeProfileUsageViews()
     .map((view) => ({ name: view.name, usability: getClaudeProfileUsability(state.getClaudeProfileInfo(view.name)) }))
-    .flatMap(({ name, usability }) => (usability === 'usable' ? [] : [`«${name}» ${formatClaudeAccountRefusal(usability)}`]))
+    .flatMap(({ name, usability }) => (usability === 'usable' ? [] : [`«${escapeClaudeProfileLabelForMarkdown(getClaudeProfileLabel(name))}» ${formatClaudeAccountRefusal(usability)}`]))
     .join('; ');
   await answerOpenRequestsWithBotNotice(requestLimitWaitAnswerDeps, key, {
     // One wait, one answer per request: a later refused turn of the same wait (a new request's prompt) answers only the new request.
@@ -9743,7 +9775,7 @@ function getClaudeProfileUsageViews(): ClaudeProfileUsageView[] {
 
 /** One profile's usage view — the very one `/limits` renders, for the rows of `/accounts`. */
 function getClaudeProfileUsageView(name: string): ClaudeProfileUsageView {
-  return buildClaudeProfileUsageView({ dataDir: resolveDataDir(), name, record: state.getClaudeProfileInfo(name), creditAnchor: syncClaudeApiCreditAnchors()[name] });
+  return buildClaudeProfileUsageView({ dataDir: resolveDataDir(), name, record: state.getClaudeProfileInfo(name), creditAnchor: syncClaudeApiCreditAnchors()[name], records: state.getAllClaudeProfileInfos() });
 }
 
 /** The model a topic's Claude session runs (or last ran), for the usage ranking's choice of windows. */
@@ -9756,7 +9788,7 @@ function readStatusAccountSource(name: string): ThreadStatusAccountSource {
   syncClaudeApiCreditAnchors();
   const info = state.getClaudeProfileInfo(name);
   return {
-    name, email: info?.email ?? null, loggedIn: getClaudeProfileSignedIn(info), limitedUntil: info?.limitedUntil ?? null,
+    name, label: getClaudeProfileLabel(name), email: info?.email ?? null, loggedIn: getClaudeProfileSignedIn(info), limitedUntil: info?.limitedUntil ?? null,
     billing: info?.billing ?? null, creditExhaustedAt: info?.creditExhaustedAt ?? null, ...(info?.apiSpend ? { apiSpend: info.apiSpend } : {}),
   };
 }
@@ -9769,8 +9801,16 @@ function checkIsClaudeProfileBackend(key: SessionKey): boolean {
 
 // ── the fallback chain (`/fallback`): `utils/fallbackChain.ts`, `utils/fallbackBridge.ts`, `commands/fallbackChain.ts` ──
 
-/** A chain rung for the topic's own language (the picker and the notices name it the same way). */
+/** A chain rung for the topic's own language (the picker and the notices name it the same way: an account by its display name). */
 function formatFallbackEntry(entry: FallbackChainEntry): string {
+  return formatFallbackEntryLabel(entry, { claude: t('fallback.backendClaude'), openCode: t('fallback.backendOpenCode'), topicModel: t('fallback.topicModel'), profileLabel: getClaudeProfileLabel });
+}
+
+/**
+ * A chain rung for the log and for the agent's context bridge: the same words, an account by its fixed id — what agents record and pass
+ * to `claude_profiles` (a display name may change, and may hold an email).
+ */
+function formatFallbackEntryById(entry: FallbackChainEntry): string {
   return formatFallbackEntryLabel(entry, { claude: t('fallback.backendClaude'), openCode: t('fallback.backendOpenCode'), topicModel: t('fallback.topicModel') });
 }
 
@@ -9885,12 +9925,12 @@ function notePersonActivity(key: SessionKey): void {
  * offer is remembered per thread under its episode so only ITS buttons can act on it. `none` for a topic with no account to
  * switch from, or when no rung can take over.
  *
- * A conversation of another platform (a Jira issue) takes the AUTOMATIC move only, and only between Claude accounts: the chain's
- * Claude rungs when it has any (else the ranking), never an OpenCode rung (a cross-backend hand-over has no surface there). The
- * offer's buttons and the wait aimed at the rung that resets first (the retry kick moves a topic there only for Telegram) are
- * Telegram's: with auto-switch OFF, with no account free, or on OpenCode such a conversation waits for the reset as it always did.
+ * A conversation of another platform (a Jira issue) takes the AUTOMATIC moves only, and only between Claude accounts: the chain's
+ * Claude rungs when it has any (else the ranking), never an OpenCode rung (a cross-backend hand-over has no surface there). With no
+ * account free its wait, like a topic's, ends at the EARLIEST reset of those accounts (`earliest`) and the retry kick moves it there;
+ * the offer's buttons are Telegram's. With auto-switch OFF, or on OpenCode, such a conversation waits for its own reset.
  */
-async function planFallbackSwitch(key: SessionKey, cls: AgentApiErrorClass, episodeId: number): Promise<FallbackSwitchPlan & { from: FallbackChainEntry | null; earliest: { entry: FallbackChainEntry; untilMs: number } | null }> {
+async function planFallbackSwitch(key: SessionKey, cls: AgentApiErrorClass, episodeId: number): Promise<FallbackSwitchPlan & { from: FallbackChainEntry | null; earliest: LimitWaitTarget | null }> {
   const from = getTopicFallbackPosition(key);
   const isTelegram = checkIsTelegramKey(key);
   if (from === null || !checkIsLimitSwitchPossible(isTelegram, from)) return { action: 'none', from, earliest: null };
@@ -9919,7 +9959,7 @@ async function planFallbackSwitch(key: SessionKey, cls: AgentApiErrorClass, epis
   // a stuck usage endpoint must never hold the switch or the wait notice of a topic that just hit its limit.
   await refreshUsageWithinBudget((options) => claudeUsageRefresher.refreshAll(options));
   const detection = await detectFallbackOptions();
-  const { plan, waitRungs } = decideLimitSwitch({
+  const { plan, waitTarget } = decideLimitSwitch({
     isTelegram,
     from,
     chain: state.getFallbackChain(),
@@ -9929,15 +9969,10 @@ async function planFallbackSwitch(key: SessionKey, cls: AgentApiErrorClass, epis
   });
   if (plan.action === 'offer') fallbackSwitchOffers.set(k, { episodeId, from, candidates: plan.candidates });
   else fallbackSwitchOffers.delete(k);
-  const detail = plan.action === 'auto' ? ` → ${formatFallbackEntry(plan.to)}` : plan.action === 'offer' ? ` [${plan.candidates.map(formatFallbackEntry).join(', ')}]` : '';
-  // Nothing has room: the wait should end on the rung whose limit resets EARLIEST, not necessarily this one (a topic's wait only).
-  let earliest: { entry: FallbackChainEntry; untilMs: number } | null = null;
-  if (waitRungs.length > 0) {
-    const found = pickEarliestResetRung({ chain: waitRungs, current: from, detection, nowMs: Date.now() });
-    if (found && !found.isCurrent) earliest = { entry: found.entry, untilMs: found.untilMs };
-  }
-  console.log(`[fallback] ${k}: usage limit on ${formatFallbackEntry(from)}; switch plan: ${plan.action}${detail}${earliest ? `; earliest reset: ${formatFallbackEntry(earliest.entry)} at ${new Date(earliest.untilMs).toISOString()}` : ''}`);
-  return { ...plan, from, earliest };
+  const detail = plan.action === 'auto' ? ` → ${formatFallbackEntryById(plan.to)}` : plan.action === 'offer' ? ` [${plan.candidates.map(formatFallbackEntryById).join(', ')}]` : '';
+  // Nothing has room: the wait should end on the rung whose limit resets EARLIEST, not necessarily this one.
+  console.log(`[fallback] ${k}: usage limit on ${formatFallbackEntryById(from)}; switch plan: ${plan.action}${detail}${waitTarget ? `; earliest reset: ${formatFallbackEntryById(waitTarget.entry)} at ${new Date(waitTarget.untilMs).toISOString()}` : ''}`);
+  return { ...plan, from, earliest: waitTarget };
 }
 
 /** When the rung that hit the limit comes back, as a clock in the topic's zone; `null` when unknown or past. */
@@ -9959,7 +9994,7 @@ function getFallbackSwitchedNotice(from: FallbackChainEntry | null, to: Fallback
   const notice = buildFallbackSwitchedNotice({ from, to, resetTime: getFallbackResetTime(from), runningModel, reason });
   const info = to.backend === 'claude' ? state.getClaudeProfileInfo(to.profile) : undefined;
   if (to.backend !== 'claude' || info?.billing !== 'api') return notice;
-  return `${notice}\n${t('fallback.switchedToApi', { name: to.profile, spent: formatUsd(info.apiSpend?.totalUsd ?? 0) })}`;
+  return `${notice}\n${t('fallback.switchedToApi', { name: getClaudeProfileLabel(to.profile), spent: formatUsd(info.apiSpend?.totalUsd ?? 0) })}`;
 }
 
 /** The spend line a «credits used up» notice ends with (what the account spent through the bot); `''` before any spend. */
@@ -10083,7 +10118,6 @@ async function switchTopicToFallbackEntryNow(
 ): Promise<{ isSwitched: boolean; notice: string; isFailed?: boolean }> {
   const reason = options.reason ?? 'limit';
   const k = keyToString(key);
-  const fromLabel = from ? formatFallbackEntry(from) : '?';
   const toLabel = formatFallbackEntry(to);
   const runningModel = readRunningModelBeforeMove(key, from, to);
   // The notice is a topic message: a conversation of another platform (a Jira issue) hears nothing — the log line below says it — and
@@ -10132,8 +10166,8 @@ async function switchTopicToFallbackEntryNow(
     let bridge: string;
     try {
       bridge = await buildFallbackBridge(key, {
-        fromLabel: from ? formatFallbackEntry(from) : formatThreadBackend(key),
-        toLabel: toLabel,
+        fromLabel: from ? formatFallbackEntryById(from) : formatThreadBackend(key),
+        toLabel: formatFallbackEntryById(to),
         reason: 'limit',
         resetsAtText: getFallbackResetTime(from),
       });
@@ -10156,7 +10190,7 @@ async function switchTopicToFallbackEntryNow(
   try {
     cancelApiRetry(key); // retires the offer too: the switch consumed it
     const notice = `${getFallbackSwitchedNotice(from, to, runningModel, reason)}${isStoppingBackground ? `\n${t('fallback.backgroundStopped')}` : ''}`;
-    console.log(`[fallback] ${k}: switched from ${fromLabel} to ${toLabel} after ${reason === 'signIn' ? 'its account was refused' : 'a usage limit'}${firstPrompt ? ' (cross-backend, bridged)' : ''}; resuming`);
+    console.log(`[fallback] ${k}: switched from ${from ? formatFallbackEntryById(from) : '?'} to ${formatFallbackEntryById(to)} after ${reason === 'signIn' ? 'its account was refused' : 'a usage limit'}${firstPrompt ? ' (cross-backend, bridged)' : ''}; resuming`);
     await say(notice);
     await resumeTopicOnNewSession(key, {
       modelToPin: getFallbackModelToPin(to, runningModel),
@@ -10393,7 +10427,7 @@ async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): P
       const moved = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true });
       if (moved.isFailed) return { kind: 'refused', text: moved.notice };
       if (to.backend === 'opencode') return { kind: 'switched', text: t('backendSwitch.switched', { to: label }), label };
-      return { kind: 'switched', text: t('account.setThisTopic', { name: to.profile, apply: t(`account.applied.${moved.isSwitched ? 'respawned' : 'deferred'}`) }), label };
+      return { kind: 'switched', text: t('account.setThisTopic', { name: getClaudeProfileLabel(to.profile), apply: t(`account.applied.${moved.isSwitched ? 'respawned' : 'deferred'}`) }), label };
     }
     case 'sameFamily': {
       if (to.backend === 'opencode') {
@@ -10408,7 +10442,7 @@ async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): P
       if (!isModelChangeOnly) {
         await state.setClaudeProfileOverride(key, to.profile);
         const outcome = await applyClaudeProfileToThread(key);
-        switchedText = t('account.setThisTopic', { name: to.profile, apply: t(`account.applied.${outcome}`) });
+        switchedText = t('account.setThisTopic', { name: getClaudeProfileLabel(to.profile), apply: t(`account.applied.${outcome}`) });
       }
       const modelToPin = getFallbackModelToPin(to, runningModel);
       if (modelToPin === null) return { kind: 'switched', text: switchedText === '' && to.model !== null ? t('cb.model_set', { model: to.model }) : switchedText, label };
@@ -11015,10 +11049,11 @@ command(escapeCommandNames, async (ctx, key) => {
   // A talker's /esc only interrupts the running turn: the prompts below are an admin's (a sign-in, a name for an account or a
   // topic), and ending one is the admin's own word.
   if ((await authoriseTopicSpeaker(ctx))?.role !== 'talker') {
-    // A pending «Add account» name prompt, a pending sign-in (`/login`, `/connect` OAuth) and a `/topic` wizard take
-    // priority: the first /esc only cancels it, so the topic stops waiting for typed input.
-    if (cancelProfileNameCapture(key)) {
-      await replyToThread(key, t('account.askNameCancelled'));
+    // A pending «Add account» name prompt (or ✏️'s new name), a pending sign-in (`/login`, `/connect` OAuth) and a `/topic` wizard
+    // take priority: the first /esc only cancels it, so the topic stops waiting for typed input.
+    const cancelledCapture = cancelProfileNameCapture(key);
+    if (cancelledCapture !== null) {
+      await replyToThread(key, t(cancelledCapture === 'rename' ? 'account.renameCancelled' : 'account.askNameCancelled'));
       return;
     }
     if (cancelPendingLogin(key)) {
@@ -17115,6 +17150,8 @@ export async function startBot(): Promise<void> {
   registerClaudeConfigDirReader(resolveThreadClaudeConfigDir);
   // The «Bot skills» switch (`/bot_skills`): every agent start, the OpenCode server's start and the bot MCP's instructions read it.
   setBotSkillsReader(botSkillsReader);
+  // Every screen that names a Claude account shows its display name (`/accounts` ✏️), read live off the registry.
+  setClaudeProfileLabelReader(() => state.getAllClaudeProfileInfos());
   // The flags the CLI's and OpenCode's own compactions read for `/compact_self_review` follow the saved settings from the start.
   syncAllCompactSelfReviewFlags();
   registerClaudeRateLimitSink(onClaudeRateLimitEvent);
@@ -17195,6 +17232,8 @@ export async function startBot(): Promise<void> {
     progressFollowUpMs: ENV.testTimings.progressFollowUpMs,
     // A request waits for its schedule while a job armed under it counts (`requests/scheduleWait.ts`): read when a decision is made.
     getScheduleWait: (key, request) => getRequestScheduleWait(state.getThreadSchedules(key), request),
+    // A tracker issue is never reminded on a clock: a progress note with nothing armed under it gets one nudge, the next stall the give-up.
+    getWakeUpRules: (key) => (checkIsTelegramKey(key) ? 'topic' : 'tracker'),
     // Only a Telegram topic in the answers-only view hides the stream from someone who expects to see the work.
     checkIsAnswerTailWatched: (key) => checkIsTelegramKey(key) && !checkIsStreamShown(state.getDisplayPrefs(key).view),
     remindAnswerTail,

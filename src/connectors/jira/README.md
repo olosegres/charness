@@ -301,10 +301,18 @@ When a Jira conversation's agent hits a usage limit the bot moves it to the next
 resumed (`--resume`) under that account's `CLAUDE_CONFIG_DIR`, answered as before — by the rules a Telegram topic follows: the fallback
 list's Claude entries when it has any (an OpenCode entry is skipped: a hand-over to another backend has no surface here; a list with no
 Claude entry restricts nothing), else the ranking by the soonest weekly reset (`pickClaudeLimitSwitchCandidates`). The requester hears
-nothing — the work simply goes on; the bot's log has the `[fallback]` line. Everything that is a topic's stays out: the «Switch to …»
-offer (with auto switch OFF the conversation waits), the notice, the wait aimed at the account that resets first (the retry kick moves only a
-topic there) — and with no account free, or on OpenCode, the conversation waits for the reset exactly as before, announced to the open
-request. The account-switch settings are ONE set for the whole bot, whatever the connector, and a Jira conversation has no setting of its
+nothing — the work simply goes on; the bot's log has the `[fallback]` line. With NO account free the conversation waits — announced to the
+open request — for the Claude account that comes back FIRST among the same accounts (the list's Claude entries, else the signed-in
+subscriptions; `pickEarliestResetRung`), not only for its own: the notice names that time, the target rides in the persisted retry record,
+and when the wait ends the retry kick moves the conversation there by itself, as above (`resumeOn`). If that account refuses after all
+(its reset was wrong), the refusal is a new limit, planned afresh: an account with room takes over, else the wait ends at the next reset.
+An account billed to API credits whose credit runs out (`handleBalanceExhausted`) is left the same way: with no account free and «Wait for
+reset» ON the conversation waits for the subscription that comes back first and continues there, instead of stopping with the «stopped»
+answer (which it still gets with auto switch OFF, or with nothing coming back at a known time).
+Everything that is a topic's stays out: the «Switch to …» offer (with auto switch OFF the conversation waits for its OWN account's reset;
+switched OFF while a wait is already aimed at another account, it stays when that wait ends and waits on for its own — `decideAimedWaitEnd`),
+the notices in a topic, a wait aimed at an OpenCode entry — and on OpenCode the conversation waits for the reset exactly as before. The
+account-switch settings are ONE set for the whole bot, whatever the connector, and a Jira conversation has no setting of its
 own (an automatic move pins it to the account it moved to, as it does a topic): it starts on the instance's default account (`claudeProfileDefault`, General's `/accounts` pick) and follows the instance's fallback
 list and General's «Auto switch» (`claudeAutoSwitchOnLimitEnabled`, ON unless turned OFF) and «Wait for reset»
 (`autoContinueOnLimitEnabled`, ON unless turned OFF) of `/limits_autoswitch`. Telegram's General topic is where they are set (an instance that serves
@@ -364,7 +372,7 @@ update into the resumed session; while a turn runs it waits up to 10 minutes for
   and link (`JiraConnector.describeConversation`) are in the header, so a session that started fresh knows where it is. The turn the
   fire starts is watched as that request's scheduled run. No job is cancelled when its request closes (as in a topic): «check the
   deploy tomorrow» must survive the final answer.
-- **The request waits for its watch.** An open request with an armed watch that owes nobody an answer is not reminded every 15 minutes,
+- **The request waits for its watch.** An open request with an armed watch that owes nobody an answer is not prodded between turns,
   not woken at a bot restart (a process that died with the agent's OWN work pending is woken once, with the lost-work note) and not
   given up on after ten wake-ups; a requester's comment left unanswered still is — also after a restart,
   and also when it was held over a usage-limit wait or an alarm fires meanwhile. The task-agent slot stays held, because the issue IS being
@@ -372,6 +380,20 @@ update into the resumed session; while a turn runs it waits up to 10 minutes for
   guidance, not code — an agent that arms a watchdog meant to outlive the work (a health check, a daily job) answers `final` afterwards;
   the job keeps running and its fires say «no request is open», or ride the request open at the time (a later hand-over, a mention: the
   header names it, and the agent answers it only with what its requester must know). The tool description and the orchestration skill say so.
+- **Nothing reminds an issue's agent on a clock** (a tracker's rules, `../../requests/README.md` § Wake-ups). The agent's OWN pending
+  work — a background command or sub-agent, a `ScheduleWakeup` / `CronCreate` — holds its turn open (`checkIsHeldByOwnWork`, the
+  probe's `hasOwnPendingWork` from the json-stream adapter's background signals): no nudge and no give-up while it runs, a bot restart
+  included (the sweep watches the request again), and the turn that work's end starts is decided when it ends. Never while the
+  requester is owed an answer — a first turn that said nothing, a comment left unanswered — which is prodded as with a bot watch; and at
+  most 6 h past the request's last prompt or reminder (the agent's own turns and its notes do not extend it), so a loop of its own is
+  woken then with its own line (`ownWorkHoldLapsed`: arm a watch for a run still awaited) and given up at the next lapse. A turn that ends with the request open, a progress note sent and NOTHING set to wake
+  the agent — no watch or job under the request (or only a watch that fired and was not re-armed) and none of its own work running — gets
+  ONE nudge at once instead of the topic's follow-up 15 minutes later («nothing reminds you on a clock»: finish, ask, or arm a watch for
+  what you wait on, `requestHeader.ts` `nothingArmed`); the next such turn end in a row — another note, or silence — is the give-up:
+  the alert comment («The AI stopped working on this without a final answer, even after it was reminded.») and the hand-back. A note
+  that arms what wakes the agent starts the count again, and so does a requester's comment: its turn is a new chance, and a nudge
+  decided for the turn the comment waited behind is not sent after it. So the progress comment's «Last updated» line moves only when the agent
+  itself writes a note, which names what runs and when it should end (the orchestration skill's rule, and the nudge's ask).
 - **Fires and the task-agent cap.** A scheduled fire resumes the issue's agent whether or not the issue holds a slot (after the hand-over's
   final answer, during a mention-only request) and is never held by `taskAgents.maxConcurrent`: the cap bounds hand-overs, as a Telegram
   topic's fires have no concurrency cap either (`../../trackers/README.md`). The slot of an issue whose request waits for its watch stays held.
@@ -806,7 +828,9 @@ app starts the agent, an unlisted one — a group member — is refused and its 
 (with a group, `mentionMode: "act"` and the backstop an hour away: a comment mid-turn reaches the same request, a comment
 after the final answer opens one, an acting mention, a kill-and-restart mid-turn answered within a minute) and
 `jiraFallbackSwitchE2e.test.ts` (an account signed in by hand is adopted with no Telegram; a conversation at its usage limit continues
-on it, and waits when auto switch is OFF), sharing
+on it, and waits when auto switch is OFF) and `jiraRequestWakeE2e.test.ts` (the follow-up shortened to 15 s: a progress note with nothing
+armed nudged once, then the alert and the hand-back; a nudge answered by arming a job left alone; a note with a background command of
+the agent's own running left alone across a bot restart, then one nudge as soon as the turn its end starts ends with nothing pending), sharing
 `__tests__/jiraE2e/jiraFlowKit.ts`;
 `live/jiraLive.test.ts` runs the loop against a real site and is skipped unless its env variables are set; its
 prompt-context steps (media through the attachment tool, a delta, a requested compaction, the default model and

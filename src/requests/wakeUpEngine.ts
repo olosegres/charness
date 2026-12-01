@@ -14,6 +14,7 @@ import {
 import {
   checkIsPromptNeverWritten,
   checkIsTurnInputConsumed,
+  checkIsHeldByOwnWork,
   checkIsWakingStopped,
   checkIsWatchedTurnStale,
   decideRestartWake,
@@ -23,6 +24,7 @@ import {
   getWatchedTurnState,
   type SessionTurnProbe,
   type WakeUpDecision,
+  type WakeUpRuleSet,
   type WatchedTurn,
 } from './wakeUpRules';
 
@@ -110,6 +112,8 @@ export interface RequestWakeUpEngineDeps {
    * request never waits for a schedule.
    */
   getScheduleWait?: (key: SessionKey, request: OpenRequestState) => RequestScheduleWait;
+  /** The rule set a conversation's turns end under (`WakeUpRuleSet`: a tracker's has no follow-up on a clock). Absent: a topic's for every conversation. */
+  getWakeUpRules?: (key: SessionKey) => WakeUpRuleSet;
   now?: () => number;
 }
 
@@ -132,6 +136,13 @@ interface WatchedRequestTurn extends WatchedTurn {
    * the agent works on, whoever's words or fire joined it later.
    */
   ownForwardStartedAt?: number;
+  /**
+   * A tracker's watch that saw the agent's own work outlive its turn ({@link noteOwnWorkSeen}): still running at a poll or a settle
+   * while no turn runs — a turn end the work held open. Its end, with nothing of its own
+   * pending, is the end of work that ended by itself (`TurnEndContext.ownWork` `ended`), and the CLI's own turns inside it are not the
+   * request's activity — however soon the work ended after the turn that started it, before or between the polls. A merge keeps it.
+   */
+  hasSeenOwnWork?: boolean;
 }
 
 interface WatchedAnswerTail {
@@ -168,6 +179,18 @@ function checkIsPromptTakenInNow(turn: WatchedTurn, probe: SessionTurnProbe): bo
 /** Whether a request prompt waits in a start's or a stop's window (no process named yet): that window's end delivers or drops it. */
 function checkIsPromptWaitingInWindow(turn: WatchedTurn, probe: SessionTurnProbe): boolean {
   return turn.isRequestPrompt && turn.writtenToProcess === undefined && probe.isWindowOpen === true;
+}
+
+/**
+ * Marks a tracker's watch that sees the agent's own work outlive its turn (`WatchedRequestTurn.hasSeenOwnWork`): still RUNNING while no
+ * turn runs (`hasOwnLastingWork`). Read at every poll AND every settle (the adapter's turn end): a short command that outlives the turn
+ * is seen at the turn end it held open, however soon after it ends. Work the agent starts and finishes inside a turn the bot started
+ * is not — nor the notice of its end, which reads as pending for up to 30 s after it, nor the turn the CLI starts for that notice: that
+ * work woke nothing, and counted, a nudged agent that ran such a check in every turn would restart the stall count for ever and never
+ * be given up. Never under a topic's rules.
+ */
+function noteOwnWorkSeen(turn: WatchedRequestTurn, probe: SessionTurnProbe, rules: WakeUpRuleSet): void {
+  if (rules === 'tracker' && probe.hasOwnLastingWork === true && !probe.isBusy) turn.hasSeenOwnWork = true;
 }
 
 export class RequestWakeUpEngine {
@@ -443,15 +466,19 @@ export class RequestWakeUpEngine {
       isRequestJob,
       isOwnForward,
       ...(ownForwardStartedAt === undefined ? {} : { ownForwardStartedAt }),
+      ...(previous?.hasSeenOwnWork === true ? { hasSeenOwnWork: true } : {}),
       ...(writtenToProcess === undefined ? {} : { writtenToProcess }),
     });
     // A fire RIDING the request carries none of its prompt; the fire that opened the scheduler's request carries its own.
     const isMoot = request.nextPostRetryAt !== undefined && (!isFireForward || options.isRequestPrompt);
     const isPersonWordsOwed = isPersonWordsForward && request.isPersonInputUnanswered !== true;
-    if (isMoot || isPersonWordsOwed) {
+    // A person's words start a tracker request's stall count again: the turn they start is a new chance, nudged on its own if it stalls.
+    const isStallCountReset = isPersonWordsForward && (request.stalledTurnCount ?? 0) > 0;
+    if (isMoot || isPersonWordsOwed || isStallCountReset) {
       await this.deps.ledger.updateOpenRequest(request.id, {
         ...(isMoot ? { nextPostRetryAt: undefined } : {}),
         ...(isPersonWordsOwed ? { isPersonInputUnanswered: true } : {}),
+        ...(isStallCountReset ? { stalledTurnCount: undefined } : {}),
       });
     }
     // Keyed on the watch just stored, so a fire of another job AND a «continue» of its turn alike write nothing on the request.
@@ -598,6 +625,7 @@ export class RequestWakeUpEngine {
         await this.deps.ledger.updateOpenRequest(request.id, {
           silentTurnCount: 0,
           wakeCount: 0,
+          stalledTurnCount: undefined,
           nextWakeAt: undefined,
           isLimitStopped: undefined,
           limitWaitAnsweredFor: undefined,
@@ -667,7 +695,10 @@ export class RequestWakeUpEngine {
         continue;
       }
       if (probe.isBusy) turn.hasSeenBusy = true;
-      if (getWatchedTurnState(turn, probe) !== 'ended') {
+      const rules = this.getRules(key);
+      noteOwnWorkSeen(turn, probe, rules);
+      const isHeldByOwnWork = checkIsHeldByOwnWork(request, probe, rules, this.now());
+      if (getWatchedTurnState(turn, probe, isHeldByOwnWork) !== 'ended') {
         // A turn still running, or held, may have taken its prompt in already: marked now (R21), as the poll would. The process that took
         // it may be gone before the poll's next tick — a deferred account switch re-spawns it one timer tick after the turn's end, the
         // per-turn stop ends it — and a prompt is read as taken in only off the process it was written to.
@@ -678,7 +709,7 @@ export class RequestWakeUpEngine {
         continue;
       }
       this.watched.delete(turn.requestId);
-      const decision = this.decideWatchedTurnEnd(turn, request);
+      const decision = this.decideWatchedTurnEnd(turn, request, probe);
       persisting.push(this.persistEndedTurn(turn, request, probe, decision).catch((e) => {
         logWakeUpFailure(`settling the turn of ${turn.requestId}`, e);
         return null;
@@ -775,12 +806,15 @@ export class RequestWakeUpEngine {
   }
 
   /** The decision at the end of `turn`, read against `request` and its jobs as they are now. */
-  private decideWatchedTurnEnd(turn: WatchedRequestTurn, request: OpenRequestState): WakeUpDecision {
+  private decideWatchedTurnEnd(turn: WatchedRequestTurn, request: OpenRequestState, probe: SessionTurnProbe): WakeUpDecision {
     return decideTurnEnd(request, turn.progressCountAtTurnStart, this.now(), {
       isScheduledRun: turn.isScheduledRun === true,
       isRequestJob: turn.isRequestJob !== false,
       scheduleWait: this.getScheduleWait(turn.key, request),
       progressFollowUpMs: this.deps.progressFollowUpMs,
+      rules: this.getRules(turn.key),
+      // Still running: the hold no longer applies (an owed answer, or it lapsed). Gone after a hold: it ended by itself.
+      ...(probe.hasOwnLastingWork === true ? { ownWork: 'pending' as const } : turn.hasSeenOwnWork === true ? { ownWork: 'ended' as const } : {}),
     });
   }
 
@@ -820,13 +854,19 @@ export class RequestWakeUpEngine {
     await this.markPromptTakenIn(turn, request, probe);
     // Settled by a forward, or replaced by a new watch, during that write: the watch present now decides, not this one.
     if (this.watched.get(turn.requestId) !== turn) return;
-    const turnState = getWatchedTurnState(turn, probe);
+    const rules = this.getRules(turn.key);
+    noteOwnWorkSeen(turn, probe, rules);
+    const isHeldByOwnWork = checkIsHeldByOwnWork(request, probe, rules, this.now());
+    const turnState = getWatchedTurnState(turn, probe, isHeldByOwnWork);
     if (turnState === 'running') {
       if (probe.isBusy) {
         // Another job's fire that only rides the request keeps the session busy for its own work, not for this request's — and so does
         // any turn while this request's prompt has reached no process (`checkIsPromptNeverWritten`): that busy time is another turn's.
-        if (turn.isRequestJob !== false && !checkIsPromptNeverWritten(turn, probe)) await this.recordTurnActivity(request, false);
-      } else if (checkIsWatchedTurnStale(request, probe, this.now(), this.deps.backstopMs)) {
+        // Once a tracker's watch saw the agent's own work outlive its turn, a turn the CLI starts by itself (that work's, a loop's fire)
+        // is no activity either: counted, a self-renewing job would renew the hold it bounds (`ownWorkHoldMaxMs`).
+        const isOwnWorkTurn = turn.hasSeenOwnWork === true && probe.isCliOwnTurn === true;
+        if (turn.isRequestJob !== false && !checkIsPromptNeverWritten(turn, probe) && !isOwnWorkTurn) await this.recordTurnActivity(request, false);
+      } else if (checkIsWatchedTurnStale(request, probe, this.now(), this.deps.backstopMs, rules)) {
         // Its end can no longer be seen: the sweep's backstop takes the request over.
         this.watched.delete(turn.requestId);
       }
@@ -835,7 +875,7 @@ export class RequestWakeUpEngine {
     this.watched.delete(turn.requestId);
     // A dead session is not a turn end: the backstop resumes it later.
     if (turnState === 'sessionGone') return;
-    await this.applyDecision(turn.key, request, this.decideWatchedTurnEnd(turn, request));
+    await this.applyDecision(turn.key, request, this.decideWatchedTurnEnd(turn, request, probe));
   }
 
   /** @description One sweep over the open requests nobody watches; exported for tests. */
@@ -874,7 +914,35 @@ export class RequestWakeUpEngine {
       if (this.getWatchedTurnsOf(key).length === 0 && probe.isCliOwnTurn !== true) await this.recordTurnActivity(request, false);
       return;
     }
+    if (checkIsHeldByOwnWork(request, probe, this.getRules(key), this.now()) && this.watchTurnOfOwnWork(key, request, probe)) return;
     await this.applyDecision(key, request, decideUnwatchedRequest(request, probe, this.now(), this.deps.backstopMs, this.getScheduleWait(key, request)));
+  }
+
+  /**
+   * ANY tracker request of the conversation nobody watches while the agent's own pending work holds it (`checkIsHeldByOwnWork`) — a
+   * restart dropped the watch that held it, or the work is another request's (one request's work holds every open request of the
+   * conversation that owes nobody an answer; the work's end nudges each one left open with nothing armed): watch it, so the turn that
+   * work starts by itself is decided when it ends, not left to the backstop. Not while its prompt waits for a post retry (that forward
+   * is watched: the sweep's decision runs it), nor once nothing may wake it. `true` — it is watched now.
+   */
+  private watchTurnOfOwnWork(key: SessionKey, request: OpenRequestState, probe: SessionTurnProbe): boolean {
+    if (!probe.isActive || request.nextPostRetryAt !== undefined || checkIsWakingStopped(request)) return false;
+    this.watched.set(request.id, {
+      key,
+      requestId: request.id,
+      progressCountAtTurnStart: request.progressAnswerCount,
+      hasSeenBusy: false,
+      hasSeenOutput: false,
+      isRequestPrompt: false,
+      isOwnForward: false,
+      ...(probe.hasOwnLastingWork === true ? { hasSeenOwnWork: true } : {}),
+    });
+    return true;
+  }
+
+  /** The rule set `key`'s conversation is woken under; a topic's when the port is not wired. */
+  private getRules(key: SessionKey): WakeUpRuleSet {
+    return this.deps.getWakeUpRules?.(key) ?? 'topic';
   }
 
   /** The request's reading of its armed jobs now; `none` when the port is not wired. */
@@ -978,6 +1046,9 @@ export class RequestWakeUpEngine {
       const current = this.getOpenRequestOf(key, request.id);
       if (!current || checkIsWakingStopped(current)) return 'requestGone';
       if (message.isRequestPrompt && this.checkIsOwnPromptInLiveProcess(key, request.id)) return 'moot';
+      // A tracker's nudge is moot once a person's words for the request reached the agent after it was decided (a comment that waited
+      // for the stalled turn and was written right before the nudge's delivery): their turn is the request's next, decided on its own.
+      if (message.reason === 'nothingArmed' && current.isPersonInputUnanswered === true) return 'requestGone';
       await this.deps.forwardWakeUp(key, request, message);
       return 'delivered';
     } catch (e) {

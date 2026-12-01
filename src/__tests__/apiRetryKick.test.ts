@@ -39,6 +39,7 @@ import {
   type ApiRetryKickDeps,
   type ApiRetryTimerEntry,
   type ApiRetryTopicNotice,
+  type ResumeOnRungOutcome,
 } from '../apiRetryKick';
 import type { ApiRetryState } from '../types';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
@@ -51,6 +52,8 @@ const continueNudge = 'continue';
 /** The request whose prompt a usage-limit resume carries, when the world has one untaken. */
 const untakenRequestId = 'req_1';
 const fireAtInThePast = 1_000;
+/** When a wait the kick's move re-armed for the conversation's own account fires. */
+const rearmedFireAt = 9_000_000;
 const clockMs = 1_000_000;
 
 /** The bot's side of the story: what is saved, what is armed, what was done. */
@@ -78,7 +81,7 @@ interface World {
   kicks: Array<Promise<void>>;
   /** The rungs the kick moved a topic onto (`resumeOnRung`), and whether that switch took (it ends the retry itself). */
   resumes: Array<{ key: string; rung: FallbackChainEntry }>;
-  resumeResult: boolean;
+  resumeResult: ResumeOnRungOutcome;
   /** The saved fire times of limit probes (`state.json` `limitProbesFired`) — survive a "restart". */
   firedProbes: Record<string, number>;
 }
@@ -127,11 +130,17 @@ function createKickDeps(): ApiRetryKickDeps {
     trackContinuation: async (key, options) => { world.continuations.push({ key: keyToString(key), ...options }); },
     resumeOnRung: async (key, rung) => {
       world.resumes.push({ key: keyToString(key), rung });
-      if (world.resumeResult) {
+      if (world.resumeResult === 'moved') {
         // `switchTopicToFallbackEntry` ends the retry (cancelApiRetry) and delivers its own continue prompt.
         world.entries.delete(keyToString(key));
         delete world.saved[keyToString(key)];
         world.nudges.push({ key: keyToString(key), text: 'bridge-or-continue-on-the-new-rung' });
+      }
+      if (world.resumeResult === 'waitingAgain') {
+        // `rearmLimitWaitForOwnReset` arms a new wait: a new entry and its own saved record replace the fired one.
+        const rearmed = { kind: 'usageLimit' as const, attempt: 1, fireAt: rearmedFireAt };
+        world.entries.set(keyToString(key), { timer: null, attempt: 1, attemptsByKind: { usageLimit: 1 }, kind: 'usageLimit', firedAt: null, fireAt: rearmedFireAt });
+        world.saved[keyToString(key)] = rearmed;
       }
       return world.resumeResult;
     },
@@ -193,7 +202,7 @@ beforeEach(() => {
     untakenRequestPrompt: undefined,
     kicks: [],
     resumes: [],
-    resumeResult: true,
+    resumeResult: 'moved',
     firedProbes: {},
   };
 });
@@ -768,7 +777,7 @@ describe('a limit wait aimed at another rung (the one that resets first)', () =>
   });
 
   it('a switch that did not take (already on that account, deferred, failed) falls back to the plain resume on the current rung', async () => {
-    world.resumeResult = false;
+    world.resumeResult = 'notMoved';
     saveRetry(topicKey, { resumeOn: target });
     boot();
     await runDueTimers();
@@ -779,11 +788,54 @@ describe('a limit wait aimed at another rung (the one that resets first)', () =>
 
   it('a record without a target never asks for a switch, and a transient retry ignores one', async () => {
     saveRetry(topicKey);
-    saveRetry(issueKey, { resumeOn: target });
     saveRetry(otherTopicKey, { kind: 'transient', resumeOn: target });
     boot();
     await runDueTimers();
-    assert.deepEqual(world.resumes, [], 'no target, a tracker issue has no topic to move, and a transient retry never switches');
+    assert.deepEqual(world.resumes, [], 'no target, and a transient retry never switches');
     assert.ok(world.nudges.some((nudge) => nudge.key === keyToString(otherTopicKey)), 'the transient retry still resumed in place');
+  });
+
+  it('a tracker issue is moved onto the Claude account it waited for, silently: the answer is what its requester waits for', async () => {
+    saveRetry(issueKey, { resumeOn: target });
+    boot();
+    await runDueTimers();
+    assert.deepEqual(world.resumes, [{ key: keyToString(issueKey), rung: target }]);
+    assert.deepEqual(world.sessionSteps, [], 'the switch brings its own session up');
+    assert.deepEqual(world.nudges.map((nudge) => nudge.text), ['bridge-or-continue-on-the-new-rung'], 'one prompt only');
+    assert.deepEqual(world.notices, [], 'no topic notice for an issue (R6)');
+    assert.deepEqual(world.saved, {});
+  });
+
+  it('a tracker issue is never moved onto an OpenCode rung (a record of one is resumed in place), and a move that did not take resumes in place', async () => {
+    const openCodeTarget: FallbackChainEntry = { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' };
+    saveRetry(issueKey, { resumeOn: openCodeTarget });
+    boot();
+    assert.deepEqual(world.entries.get(keyToString(issueKey))?.resumeOn, openCodeTarget, 'the record holds the OpenCode target');
+    await runDueTimers();
+    assert.deepEqual(world.resumes, [], 'a hand-over to another backend has no surface outside Telegram');
+    assert.deepEqual(world.nudges, [{ key: keyToString(issueKey), text: continueNudge }]);
+
+    world.nudges = [];
+    world.resumeResult = 'notMoved';
+    saveRetry(issueKey, { resumeOn: target });
+    boot();
+    await runDueTimers();
+    assert.equal(world.resumes.length, 1);
+    assert.deepEqual(world.nudges, [{ key: keyToString(issueKey), text: continueNudge }], 'the plain resume on the account it is on');
+    assert.deepEqual(world.notices, [], 'still no topic notice');
+    assert.deepEqual(world.saved, {});
+  });
+
+  it('a tracker issue whose automatic switch was turned OFF meanwhile stays and waits again: no resume, and the new wait\'s record is kept', async () => {
+    world.resumeResult = 'waitingAgain';
+    saveRetry(issueKey, { resumeOn: target });
+    boot();
+    await runDueTimers();
+    assert.equal(world.resumes.length, 1);
+    assert.deepEqual(world.sessionSteps, [], 'no session is brought up for a resume into a limit');
+    assert.deepEqual(world.nudges, [], 'no nudge');
+    assert.deepEqual(world.notices, []);
+    assert.deepEqual(world.saved, { [keyToString(issueKey)]: { kind: 'usageLimit', attempt: 1, fireAt: rearmedFireAt } }, 'the kick that ran its course does not clear the newer record');
+    assert.equal(world.kicksInFlight.size, 0);
   });
 });

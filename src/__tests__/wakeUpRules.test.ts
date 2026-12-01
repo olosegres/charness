@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import type { OpenRequestState } from '../requests/types';
 import {
   checkIsTurnInputConsumed,
+  checkIsHeldByOwnWork,
   checkIsWatchedTurnStale,
   decideRestartWake,
   decideTurnEnd,
@@ -21,6 +22,7 @@ import {
   getRequestBackstopMs,
   getWatchedTurnState,
   maxWakeUpsPerRequest,
+  ownWorkHoldMaxMs,
   progressFollowUpDelayMs,
   progressFollowUpMaxAgeMs,
   type SessionTurnProbe,
@@ -539,3 +541,103 @@ describe('a request that waits for its schedule (scheduleWait) and a scheduled r
   });
 });
 
+
+describe('a tracker\'s rules: no reminder on a clock — a progress note with nothing armed gets ONE nudge, the next stall the give-up', () => {
+  // The engine's journeys over a real ledger: src/__tests__/wakeUpEngine.test.ts › "a tracker's rules"; at process level, with the real
+  // bot and the fake agent: src/__tests__/jiraRequestWakeE2e.test.ts. The topic's row — the 15-minute follow-up — is the first
+  // describe above and the scheduleWait one.
+  const tracker = { rules: 'tracker' } as const;
+
+  it('a progress note with nothing armed — `none`, or a watch that fired and was not re-armed — is a stall: the nudge at once, no follow-up', () => {
+    const request = createRequest({ progressAnswerCount: 1, wakeCount: 4 });
+    const nudge = { kind: 'wake', reason: 'nothingArmed', update: { silentTurnCount: 0, stalledTurnCount: 1, lastTurnActivityAt: nowMs, wakeCount: 1, nextWakeAt: undefined } };
+    assert.deepEqual(decideTurnEnd(request, 0, nowMs, { ...tracker, scheduleWait: 'none' }), nudge, 'the note answered the wake-ups before it; the nudge is the first in a row');
+    assert.deepEqual(decideTurnEnd(request, 0, nowMs, { ...tracker, scheduleWait: 'armed', isScheduledRun: true }), nudge, 'the watch\'s own fire, nothing re-armed');
+    assert.equal(decideTurnEnd(request, 0, nowMs, { scheduleWait: 'none' }).kind, 'followUpLater', 'a topic\'s note is followed up as ever');
+  });
+
+  it('the next stall in a row gives the request up — another note, or a silent turn; no answer resets the count', () => {
+    const nudged = createRequest({ progressAnswerCount: 2, stalledTurnCount: 1, wakeCount: 1 });
+    assert.deepEqual(decideTurnEnd(nudged, 1, nowMs, tracker), {
+      kind: 'alert',
+      reason: 'silentTurns',
+      update: { silentTurnCount: 0, stalledTurnCount: 2, isWakeStopped: true, nextWakeAt: undefined },
+    });
+    const silentAfterNudge = decideTurnEnd(nudged, 2, nowMs, tracker);
+    assert.equal(silentAfterNudge.kind === 'alert' ? silentAfterNudge.reason : null, 'silentTurns', 'silent again after the nudge');
+  });
+
+  it('a silent turn is the ordinary silent-turn wake — and a stall, so a note with nothing armed after it gives up', () => {
+    const answered = createRequest({ progressAnswerCount: 1 });
+    assert.deepEqual(decideTurnEnd(answered, 1, nowMs, tracker), {
+      kind: 'wake',
+      reason: 'silentTurn',
+      update: { silentTurnCount: 1, stalledTurnCount: 1, lastTurnActivityAt: nowMs, wakeCount: 1, nextWakeAt: undefined },
+    });
+    const noteAfterSilence = decideTurnEnd(createRequest({ progressAnswerCount: 2, stalledTurnCount: 1 }), 1, nowMs, tracker);
+    assert.equal(noteAfterSilence.kind === 'alert' ? noteAfterSilence.reason : null, 'silentTurns');
+  });
+
+  it('a turn end the request\'s schedule holds starts the stall count again: the agent armed what wakes it', () => {
+    const nudged = createRequest({ progressAnswerCount: 2, stalledTurnCount: 1 });
+    assert.deepEqual(decideTurnEnd(nudged, 1, nowMs, { ...tracker, scheduleWait: 'watching' }), {
+      kind: 'quiet',
+      update: { lastTurnActivityAt: nowMs, silentTurnCount: 0, wakeCount: 0, nextWakeAt: undefined, stalledTurnCount: undefined },
+    });
+    const fireHandled = decideTurnEnd(createRequest({ progressAnswerCount: 1, stalledTurnCount: 1 }), 1, nowMs, { ...tracker, scheduleWait: 'armed', isScheduledRun: true });
+    assert.equal(fireHandled.kind === 'quiet' ? fireHandled.update.stalledTurnCount : 'not quiet', undefined, 'the watch\'s fire handled with nothing to report');
+    const neverStalled = decideTurnEnd(createRequest({ progressAnswerCount: 2 }), 1, nowMs, { ...tracker, scheduleWait: 'watching' });
+    assert.ok(neverStalled.kind === 'quiet' && !('stalledTurnCount' in neverStalled.update), 'a request that never stalled has nothing to reset');
+  });
+
+  it('the agent\'s own pending work holds the turn open while nothing is owed and for at most 6 hours — and keeps the watch from going stale meanwhile; a topic\'s turn ends as ever', () => {
+    const waitingOnOwnWork: SessionTurnProbe = { ...idleProbe, hasOwnPendingWork: true };
+    const answered = createRequest({ progressAnswerCount: 1, lastTurnActivityAt: nowMs });
+    assert.equal(checkIsHeldByOwnWork(answered, waitingOnOwnWork, 'tracker', nowMs), true);
+    assert.equal(checkIsHeldByOwnWork(answered, waitingOnOwnWork, 'topic', nowMs), false, 'a topic ignores it');
+    assert.equal(checkIsHeldByOwnWork(answered, idleProbe, 'tracker', nowMs), false, 'nothing of its own pending');
+    // An answer owed outranks the agent's own work, as it outranks a bot watch.
+    assert.equal(checkIsHeldByOwnWork(createRequest({ lastTurnActivityAt: nowMs }), waitingOnOwnWork, 'tracker', nowMs), false, 'its first turn said nothing');
+    assert.equal(checkIsHeldByOwnWork({ ...answered, isPersonInputUnanswered: true }, waitingOnOwnWork, 'tracker', nowMs), false, 'a requester\'s comment unanswered');
+    assert.equal(checkIsHeldByOwnWork({ ...answered, silentTurnCount: 1 }, waitingOnOwnWork, 'tracker', nowMs), false, 'a silent turn pending');
+    // The bound: the adapter's own pending-work hold, counted from the request's last activity.
+    assert.equal(ownWorkHoldMaxMs, 6 * 60 * 60 * 1000);
+    assert.equal(checkIsHeldByOwnWork(answered, waitingOnOwnWork, 'tracker', nowMs + ownWorkHoldMaxMs - 1), true);
+    assert.equal(checkIsHeldByOwnWork(answered, waitingOnOwnWork, 'tracker', nowMs + ownWorkHoldMaxMs), false, 'lapsed');
+
+    assert.equal(getWatchedTurnState(createTurn(), idleProbe, true), 'running');
+    assert.equal(getWatchedTurnState(createTurn(), waitingOnOwnWork, false), 'ended', 'not held: the end is decided');
+    const longAgo = createRequest({ progressAnswerCount: 1, lastTurnActivityAt: nowMs - 2 * backstopMs });
+    assert.equal(checkIsWatchedTurnStale(longAgo, waitingOnOwnWork, nowMs, backstopMs, 'tracker'), false, 'held: never stale');
+    assert.equal(checkIsWatchedTurnStale(longAgo, waitingOnOwnWork, nowMs, backstopMs, 'topic'), true);
+  });
+
+  it('the turn end after a hold by the agent\'s own work: work that ended by itself starts the stall count again; a hold that lapsed with it still running is a stall, woken with the lapse\'s own reason; an owed answer is the silent-turn wake', () => {
+    const nudged = createRequest({ progressAnswerCount: 2, stalledTurnCount: 1 });
+    const fresh = decideTurnEnd(nudged, 1, nowMs, { ...tracker, ownWork: 'ended' });
+    assert.equal(fresh.kind === 'wake' ? fresh.reason : null, 'nothingArmed', 'its work ended by itself: nudged again, not given up');
+    assert.equal(fresh.kind === 'wake' ? fresh.update.stalledTurnCount : null, 1);
+    const lapsed = decideTurnEnd(createRequest({ progressAnswerCount: 2 }), 1, nowMs, { ...tracker, ownWork: 'pending' });
+    assert.equal(lapsed.kind === 'wake' ? lapsed.reason : null, 'ownWorkHoldLapsed', 'its work still runs: the hold lapsed, not «nothing running»');
+    assert.equal(lapsed.kind === 'wake' ? lapsed.update.stalledTurnCount : null, 1);
+    const lapsedAgain = decideTurnEnd(createRequest({ progressAnswerCount: 2, stalledTurnCount: 1 }), 2, nowMs, { ...tracker, ownWork: 'pending' });
+    assert.equal(lapsedAgain.kind === 'alert' ? lapsedAgain.reason : null, 'silentTurns', 'a loop that keeps running is given up at the next lapse');
+    const silentAfterOwnWork = decideTurnEnd(createRequest({ progressAnswerCount: 1 }), 1, nowMs, { ...tracker, ownWork: 'ended' });
+    assert.deepEqual(silentAfterOwnWork, {
+      kind: 'wake',
+      reason: 'nothingArmed',
+      update: { silentTurnCount: 0, stalledTurnCount: 1, lastTurnActivityAt: nowMs, wakeCount: 1, nextWakeAt: undefined },
+    }, 'the turn its work started said nothing new: the requester was answered before — the nudge, not a silent turn');
+    const owedSilent = decideTurnEnd(createRequest({ progressAnswerCount: 1, isPersonInputUnanswered: true }), 1, nowMs, { ...tracker, ownWork: 'pending' });
+    assert.equal(owedSilent.kind === 'wake' ? owedSilent.reason : null, 'silentTurn', 'a requester\'s comment left unanswered is prodded as ever');
+  });
+
+  it('what a tracker\'s rules leave as in a topic: a fire with nothing to report stays quiet, a request given up or limit-stopped is left alone', () => {
+    assert.deepEqual(decideTurnEnd(createRequest({ progressAnswerCount: 1 }), 1, nowMs, { ...tracker, isScheduledRun: true }), {
+      kind: 'quiet',
+      update: { silentTurnCount: 0, lastTurnActivityAt: nowMs },
+    });
+    assert.deepEqual(decideTurnEnd(createRequest({ isWakeStopped: true, progressAnswerCount: 1 }), 0, nowMs, tracker), { kind: 'none' });
+    assert.deepEqual(decideTurnEnd(createRequest({ isLimitStopped: true, progressAnswerCount: 1 }), 0, nowMs, tracker), { kind: 'none' });
+  });
+});

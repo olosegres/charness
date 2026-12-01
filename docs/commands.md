@@ -110,7 +110,7 @@ Switch model through a two-level picker: providers, then that provider's models 
 
 ### `/accounts`
 
-Every account the bot works with, on one screen. **Claude accounts** (when you keep several subscriptions signed in): each profile with its email, plan (personal Pro/Max or corporate Team/Enterprise), how many topics use it and its usage windows, ✓ on the active one; tap a profile to switch this topic (a running session is restarted under it, same conversation — at the end of its turn if it is working; on a topic that runs OpenCode the tap switches the topic to Claude on that account, after a confirmation when there is a conversation to hand over); in **General** the pick becomes the default for all topics. The title says where the topic really runs (`Claude «work»`, `OpenCode openai/gpt-5`) and the ✓ sits on that row — on no account while OpenCode runs. Per profile: 🔑 signs it in again, 🗑 removes it (after a confirmation; for `default`, which IS `~/.claude`, «remove» signs it out — see below). The usage lines give each window's percentage USED and when it resets as a time from now (`5h 5% 🔄 in 4h · week 20% 🔄 in 5d 8h · Fable 4% 🔄 in 5d 8h`; «🔄 in 2h», «🔄 in 2d 1h», «🔄 in 30m»; Fable only on a plan that has its own weekly window); when the 5h window's reset is unknown the weekly one is shown in its place, and with no reset at all only the percentage. The hint paragraph under the account list says the percentages are used. «➕ Claude account» asks for a name and runs the sign-in; «➕ Claude API account (Console credits)» adds an account billed to a Claude Console organization's API credits (`💳`, see [An account billed to API credits](#an-account-billed-to-api-credits-claude-console)). **OpenCode providers**: the connected ones are listed with how each is signed in (`ChatGPT subscription` with its ~5 h / ~7 d usage windows like an account's, `API key`). In a topic a provider row is `[provider] [🔑] [🔌]`: a tap switches the topic to the provider through its model page (✓ on the model it runs, ⛔ on a limited one; a provider with one model is picked at once), 🔑 connects it again, 🔌 disconnects it (it asks, then removes the stored credentials; a provider OpenCode enables from an environment variable, e.g. `OPENROUTER_API_KEY`, stays active — the reply says so and points at hiding it in `/model`); in **General** a provider row is «🔌 Disconnect &lt;provider&gt;» and 🔑 only; «➕ OpenCode provider» asks for the provider id and continues with the connect flow (OAuth methods when available, otherwise an API key whose message is deleted from Telegram). What happens when an account hits a usage limit is set in `/limits_autoswitch`. Text forms: `/accounts add <name>`, `/accounts add <name> api`, `/accounts use <name>`, `/accounts use <provider>/<model>` (an OpenCode model, in a topic), `/accounts login <name>`, `/accounts remove <name>`, `/accounts autoswitch on|off`. `/account`, `/connect [provider [key]]` and `/disconnect [provider]` still work as hidden aliases (the menu lists only `/accounts`).
+Every account the bot works with, on one screen. **Claude accounts** (when you keep several subscriptions signed in): each profile with its email, plan (personal Pro/Max or corporate Team/Enterprise), how many topics use it and its usage windows, ✓ on the active one; tap a profile to switch this topic (a running session is restarted under it, same conversation — at the end of its turn if it is working; on a topic that runs OpenCode the tap switches the topic to Claude on that account, after a confirmation when there is a conversation to hand over); in **General** the pick becomes the account for all topics. Every account is shown by its **display name** (see *Names* below; `~/.claude` is «Main» until you rename it). The title says where the topic really runs (`Claude «Work»`, `OpenCode openai/gpt-5`) and the ✓ sits on that row — on no account while OpenCode runs. Per profile: 🔑 signs it in again, 🗑 removes it (after a confirmation; for «Main», which IS `~/.claude`, «remove» signs it out — see below); «✏️ Rename an account» under the list asks which account, then its new display name (the name only). The usage lines give each window's percentage USED and when it resets as a time from now (`5h 5% 🔄 in 4h · week 20% 🔄 in 5d 8h · Fable 4% 🔄 in 5d 8h`; «🔄 in 2h», «🔄 in 2d 1h», «🔄 in 30m»; Fable only on a plan that has its own weekly window); when the 5h window's reset is unknown the weekly one is shown in its place, and with no reset at all only the percentage. The hint paragraph under the account list says the percentages are used. «➕ Claude account» asks for a name (any text up to 40 characters) and runs the sign-in; «➕ Claude API account (Console credits)» adds an account billed to a Claude Console organization's API credits (`💳`, see [An account billed to API credits](#an-account-billed-to-api-credits-claude-console)). **OpenCode providers**: the connected ones are listed with how each is signed in (`ChatGPT subscription` with its ~5 h / ~7 d usage windows like an account's, `API key`). In a topic a provider row is `[provider] [🔑] [🔌]`: a tap switches the topic to the provider through its model page (✓ on the model it runs, ⛔ on a limited one; a provider with one model is picked at once), 🔑 connects it again, 🔌 disconnects it (it asks, then removes the stored credentials; a provider OpenCode enables from an environment variable, e.g. `OPENROUTER_API_KEY`, stays active — the reply says so and points at hiding it in `/model`); in **General** a provider row is «🔌 Disconnect &lt;provider&gt;» and 🔑 only; «➕ OpenCode provider» asks for the provider id and continues with the connect flow (OAuth methods when available, otherwise an API key whose message is deleted from Telegram). What happens when an account hits a usage limit is set in `/limits_autoswitch`. Text forms: `/accounts add <name>`, `/accounts add <name> api`, `/accounts add <name> id:<id>` (choose the internal id yourself), `/accounts use <name>`, `/accounts use <provider>/<model>` (an OpenCode model, in a topic), `/accounts login <name>`, `/accounts remove <name>`, `/accounts autoswitch on|off` — `<name>` is the display name or the id, case ignored. `/account`, `/connect [provider [key]]` and `/disconnect [provider]` still work as hidden aliases (the menu lists only `/accounts`).
 
 #### Several accounts
 
@@ -119,21 +119,51 @@ corporate Team/Enterprise seat, say), the bot keeps each signed in as its own
 **profile** and lets you choose, per topic, which one a Claude session runs on —
 so one account's usage limit does not stop every topic.
 
-- The profile `default` is your existing `~/.claude` login; nothing is migrated.
+- The account in `~/.claude` is your existing login (its fixed id is `default`; it is shown as
+  «Main» — in the chat's language — until you rename it); nothing is migrated.
   An added profile is a Claude config directory of its own under
-  `DATA_DIR/claude-profiles/<name>/` (the CLI gets it through
+  `DATA_DIR/claude-profiles/<id>/` (the CLI gets it through
   `CLAUDE_CONFIG_DIR`): it holds that account's login, while the transcripts,
   settings, skills, plugins and your user memory are symlinks back into
   `~/.claude` — every account sees the same hooks and skills, and a conversation
   started under one account resumes under another.
-- **Adding an account:** `/accounts` → «➕ Claude account» (or `/accounts add work`) — give it
-  a short name, then open the sign-in link the bot posts **in a browser that is
+- **Names:** an account has a **display name** you choose and a fixed internal **id**. The
+  display name is free text up to 40 characters — capitals, dots, spaces, `@`, any language,
+  emoji (`Sergei.Solo@work`, `Работа`) — and is what every screen and notice shows (`/accounts`,
+  the `/limits` board, the `/limits_autoswitch` list, the switch and limit notices, the account
+  alerts and private sign-out messages, the sign-in messages, `/status`, a Jira issue's comment —
+  where it reads as written: its Markdown characters are escaped); the bot log and an agent's
+  context keep the id. ✏️ in `/accounts` changes it at any time. The id names the account's folder, its buttons, every
+  topic's pick, the `/limits` list and what agents record, so it never changes: the bot
+  derives it from the first name (`Sergei.Solo@work` → `sergei-solo-work`, `Работа` →
+  `rabota`, a number added on a clash) and does not show it on the screens (`charness
+  claude-profiles` prints both). `/accounts add <name> id:<id>` picks the id by hand
+  (lowercase Latin letters, digits, `-` and `_`, a letter or digit first, at most 32
+  characters; capitals become lowercase — a refused id names the character it cannot
+  hold; an id that is already an account's, or names a folder already in
+  `DATA_DIR/claude-profiles/`, is refused, and so are `default` and `menu`, words the bot's
+  own buttons use — a name like «Menu» gets the id `menu-2`). No two accounts share a display name (case ignored), and a display name may not
+  be another account's id; while `~/.claude` has no name of its own, «Main» in every one of
+  the bot's languages (`Основной`, `Principal`, …) counts as its name, whatever the topic's
+  language. A typed `/accounts use|login|remove <name>` finds one account: an id first, then
+  a display name. An account added before display names existed, or adopted from a
+  folder, shows its id until you rename it; renaming an account back to its id gives it no
+  display name of its own («Main» again for `~/.claude`). Where an older account already
+  answers to a «Main» (an id `main` or `principal` from before display names), `~/.claude`
+  reads «Main (~/.claude)» until `~/.claude` is renamed or that account is removed (renaming
+  the older account does not end it: its id still answers to «main»), and each answers to
+  its own name.
+  A message that asks you to type a command (`/accounts login …`) names the account so that
+  the command reaches it: its display name, or its id where that name would find another
+  account first (a folder `work` adopted next to an account called «Work»).
+- **Adding an account:** `/accounts` → «➕ Claude account» (or `/accounts add Work`) — give it
+  a name, then open the sign-in link the bot posts **in a browser that is
   signed in as that other account** (an incognito window or another browser
   profile keeps your current login out of the way), finish the sign-in and paste
   the code back into the topic. The code message is deleted; the bot confirms
   with the account's email and plan.
 - **An account signed in by hand is picked up on its own — no Telegram needed.**
-  A folder under `DATA_DIR/claude-profiles/` whose name is a valid profile name
+  A folder under `DATA_DIR/claude-profiles/` whose name is a valid account id
   (lowercase letters, digits, `-` and `_`, at most 32 characters, not `default`) and
   that the bot holds no record of is adopted at the bot's start and at every usage
   poll (every 10 minutes): make the folder (`/accounts add <name>` makes it; by
@@ -149,15 +179,16 @@ so one account's usage limit does not stop every topic.
   up — at most every five minutes, and a poll that finds nothing due spawns no
   process; `/accounts` re-reads every account whenever it opens. A profile you
   removed is gone with its folder and is not brought back; `default` signed out
-  through `/accounts` stays out until it is signed in again.
+  through `/accounts` stays out until it is signed in again. An adopted account is shown by its
+  folder name until you rename it.
 - **Switching:** tap a profile in `/accounts` or an account on the `/limits`
   board (or `/accounts use <name>`). A
   running session on the default (stream) backend is restarted under the new
   account with the same conversation — right away when idle, at the end of its
   turn when it is working; a sleeping topic simply resumes under it. The
   tmux-scrape backend is reopened the same way when idle and waits for the next
-  start when busy. In the **General** topic the pick is the default for all
-  topics; a topic with its own pick keeps it («↩ Follow the default» drops it).
+  start when busy. In the **General** topic the pick is the account for all
+  topics; a topic with its own pick keeps it («↩ Use the account for all topics» drops it).
   A profile that is not signed in cannot be picked. On a topic that runs OpenCode the
   pick is a switch to Claude on that account (see [*A manual switch between Claude and
   OpenCode asks first*](#limits_autoswitch) under the fallback models). While a usage-limit wait is armed a
@@ -172,9 +203,9 @@ so one account's usage limit does not stop every topic.
   soonest — and keeps that account as its own pick, as after a usage limit; a sleeping
   conversation resumes there, same conversation. A turn the CLI refuses moves the
   conversation the same way and continues the turn there (a topic gets one line, `🔁
-  Account «default» is signed out or its sign-in was refused — this topic continues on
+  Account «Main» is signed out or its sign-in was refused — this topic continues on
   «work». Switch: /limits`; a Jira issue gets a comment in plain words — «The AI's Claude
-  account «default» is signed out: its sign-in expired or was revoked. I moved this issue to
+  account «Main» is signed out: its sign-in expired or was revoked. I moved this issue to
   «second» and will continue.»). With no other usable account the conversation WAITS: a
   topic gets the pinned logged-out notice as before, a Jira issue the comment «No Claude
   account of the AI can work right now (…). The operator has been told; the work continues
@@ -197,9 +228,9 @@ so one account's usage limit does not stop every topic.
 - **You are told once when an account needs you.** When an account stops working because
   of its sign-in — its status check finds it signed out, or the CLI refuses it on a turn —
   the bot posts one message in **General**, pinned (the pin is what reaches you in a muted
-  chat): what broke (`⚠️ Action needed: Claude account «default» is signed out: its sign-in
+  chat): what broke (`⚠️ Action needed: Claude account «Main» is signed out: its sign-in
   expired or was revoked.`, then `The CLI said: …` with the CLI's own words), what to do
-  (`To fix it, sign it in again: /accounts login default`; for an organization that turned
+  (`To fix it, sign it in again: /accounts login Main`; for an organization that turned
   Claude subscription use off: ask its admin, or sign the account in with another login) and
   what the bot did (`Its conversations continue on «second», and new ones start there.`, or
   `No other Claude account can work right now: the conversations wait and go on once one is
@@ -223,16 +254,17 @@ so one account's usage limit does not stop every topic.
   goes. An instance without Telegram posts the same, in English, on its Jira **operator
   issue** (`jira.json` `operatorIssue`, see SETUP.md § Jira setup), mentioning the
   operator's accounts; without one it goes only to the log.
-- **Removing:** «🗑 Remove» deletes the profile's login directory. The profile
-  that is currently the instance default cannot be removed (pick another one in
-  General first); topics that had picked the removed profile return to the
-  default and the confirmation says how many. For `default` (`~/.claude`
+- **Removing:** «🗑 Remove» deletes the profile's login directory. The account
+  for all topics cannot be removed (pick another one in General first); topics
+  that had picked the removed profile go back to the account for all topics and
+  the confirmation says how many. For «Main» (`~/.claude`
   itself) «remove» means **sign out**: after a confirmation that says running
   sessions on it will stop working, only the stored subscription login
   (`claudeAiOauth` in `~/.claude/.credentials.json`; MCP tokens beside it stay)
   is deleted — `projects/`, settings, skills, plugins and memory are never
   touched — and the account is hidden from the list, the recommendation and the
-  fallback ranking until it is signed in again (`/accounts login default`).
+  fallback ranking until it is signed in again (`/accounts login Main` — its
+  display name or `default`).
 - A child `claude` the agent starts inherits the same `CLAUDE_CONFIG_DIR`, so
   it runs on the topic's account too.
 - **A profile folder is put back in line before every launch under it.** The
@@ -341,10 +373,20 @@ so one account's usage limit does not stop every topic.
   the next signed-in Claude account by the same rules (the chain's Claude entries
   when there are any, else the soonest weekly reset), the same conversation resumed
   under that account, and the requester hears nothing — the work simply goes on
-  (the bot's log has the line). It has no topic to carry the buttons or the notice,
-  so with switching OFF, with no account free or on OpenCode it waits for the reset
-  as before and says so to the open request; an OpenCode entry of the chain is
-  skipped (a list with no Claude entry restricts no account). Such a conversation
+  (the bot's log has the line). With no account free it waits — and says so to the
+  open request — for the Claude account that comes back FIRST of those same accounts,
+  not only for its own: the comment names that time, and then the conversation moves
+  there by itself; if that account refuses after all, the limit is planned again
+  (another account with room, else the next reset). An account billed to API credits
+  whose credit runs out («Credit balance is too low») is left the same way: with no
+  account free the issue waits for the subscription that comes back first and
+  continues there, rather than stopping (see *When the credits run out* in
+  [`/accounts`](#accounts)). It has no topic to carry the
+  buttons or the switch notices, so with switching OFF it waits for its OWN account's
+  reset (switched OFF while a wait is already aimed at another account, it stays when
+  that wait ends and waits on for its own), and on OpenCode for the reset as before; an OpenCode entry of the chain is
+  skipped, also when it comes back first (a list with no Claude entry restricts no
+  account). Such a conversation
   has no settings of its own: the account it starts on (General's `/accounts`
   default), the `/limits_autoswitch` list, «Auto switch» and «Wait for reset» are
   ONE set for the whole bot, whatever the connector, and are set in Telegram's
@@ -405,7 +447,11 @@ so one account's usage limit does not stop every topic.
   it stays on the warm account, moved (the account stopped on a limit or can no
   longer run), API credit first, soonest weekly reset, or none usable. The agent then
   starts the child with `CLAUDE_CONFIG_DIR=<configDir>` (`null` = the default
-  profile: set nothing). The bot refreshes the usage figures before it answers, and
+  profile: set nothing). Each profile carries its fixed id as `name` (what an agent
+  records and passes back as `currentProfile`) and, as `label`, what you call it in
+  `/accounts` (its display name; «Main» for `~/.claude` until renamed, the id for an
+  account with no display name) — the word an agent uses when it tells you about the
+  account; `charness claude-profiles` prints it as `«label»` after the id. The bot refreshes the usage figures before it answers, and
   the tool answers within 10 seconds from the last figures instead of hanging: a
   slower refresh goes on in the background, each profile says when its figures
   were read, and a profile whose usage poll was given up on (it ran past 30
@@ -486,7 +532,11 @@ balance), so the bot never uses it without you choosing it.
   list decides as for a limit: switching on moves the topic at once, otherwise
   the notice carries «🔁 Switch to …» buttons. If nothing can take over now but
   another entry comes back at a known time (a subscription's weekly reset), the
-  topic waits for that and continues there; otherwise the notice is all. The
+  topic waits for that and continues there; otherwise the notice is all. A Jira
+  issue does the same with «Auto switch» ON, among Claude accounts only: it waits
+  for the subscription that comes back first (its requester told when) and
+  continues there; with the switch OFF, or nothing coming back, its requester is
+  told the work stopped. The
   mark lasts until you act: pick the account again (after topping the balance
   up), or sign it in again — or until a request on it goes through again. Your
   pick, sign-in or pasted key ends the mark and lets the account work, but the
@@ -666,7 +716,11 @@ with the thread's last-used backend.
 - **In a Jira issue** the agent has the same `schedule_*` tools, but the bot posts NOTHING there — no announcement, no check alert,
   no status line: a Jira comment always notifies the requester and the issue's watchers. A fire wakes the issue's agent, which
   answers in comments (`answer_request`) only when it has a result the requester needs. An agent that launched a worker and armed
-  its watch is not reminded or given up on while the watch passes; it is woken in the issue when the worker is done.
+  its watch is not reminded or given up on while the watch passes; it is woken in the issue when the worker is done. Nothing reminds
+  an issue's agent on a clock: while its own background command, sub-agent or scheduled wake-up runs it is left alone too (for up to
+  6 hours after its last prompt or reminder — its own notes do not extend that — and never while a requester's comment waits for its
+  answer), and that work's end wakes it. An agent that ends its turn with a progress note and nothing set to wake it gets one nudge at once; if its next
+  turn ends the same way, the issue gets a comment that the AI stopped without a final answer and goes back to the requester.
 - Leaving a folder pauses the topic's scheduled prompts; `/bind` resumes
   them (an expired one-shot is dropped). Reminders keep running — see
   [`/reminders`](#reminders). Run history: `DATA_DIR/scheduler-runs.jsonl`.
@@ -929,7 +983,7 @@ The cap on tracker task agents — how many conversations of a connected tracker
 
 ### `/limits`
 
-The **switch board**: every Claude account and every connected OpenCode provider on one screen. The **message** carries the figures — `Usage (% used)` and a line per account in the same wording `/accounts` uses (`default — ⏱ 5h 14% 🔄 in 3h · week 3% 🔄 in 6d`; `⛔ at its limit until …` while the account is limited; `(stale)` when the last poll could not refresh), a provider signed in through a ChatGPT subscription after them (`openai (ChatGPT) — ⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d`); an account that **cannot work** is not dropped — its line says why, whatever it was last polled at: `work — 🔑 not signed in`, `work — 🔑 sign-in expired` (the CLI refused its login), `work — 🔑 refused by the API (401/403)`, or `work — 🚫 its organization turned it off` —, the two automatic-switching settings' state with a link to `/limits_autoswitch`, and the caption «Choose the active model:». The **buttons** are one full-width name each — `✓ Claude · work`, `Claude · default`, `OpenCode · openai`, `Claude · console 💳` for an account billed to API credits — with no figure on them (the figures do not fit a phone's button); ✓ marks where the topic runs; an account that cannot work stays as a **`🔑 Claude · work`** row wherever a sign-in mends it (not signed in, expired, refused by the API) — a tap on it signs the account in again exactly like the 🔑 of [`/accounts`](#accounts) (the link, then the pasted code; the board message stays as it is), it never switches a topic or the default and the account stays out of the automatic-switching picks — and has no row where a sign-in does not mend it (its organization turned Claude subscription use off: the line says so); one row under them, `🔔 Reminders: every 1 h`, opens the [`/limits_reminders`](#limits_reminders) picker as a message of its own. **A tap on an account switches this topic**: another Claude account (the running session restarts under it, same conversation — at the end of its turn when it is working), an OpenCode provider (opens its model page, 10 models per page with ⛔ on a limited one; a provider with one model switches at once), the ✓ row (the model page of where the topic runs: change the model). Across backends with a conversation to hand over the bot asks first (✅ Continue / ✖️ Cancel); while a usage-limit wait is armed the tap is the limit move — the wait ends and the work continues, no question — and «⏭ Skip once» is offered. An unbound topic is told to bind a folder first. In **General** a Claude row sets the default account for all topics (the caption reads «Choose the default Claude account:»), and an OpenCode row only says that a model is picked inside a topic. The limit notice names this command. The old text forms `/limits rebuild`, `/limits clear`, `/limits switch …`, `/limits wait …` still work (they are `/limits_autoswitch`'s verbs). The setup of the automatic switching is [`/limits_autoswitch`](#limits_autoswitch).
+The **switch board**: every Claude account and every connected OpenCode provider on one screen. The **message** carries the figures — `Usage (% used)` and a line per account in the same wording `/accounts` uses, each account by its display name (`Main — ⏱ 5h 14% 🔄 in 3h · week 3% 🔄 in 6d`; `⛔ at its limit until …` while the account is limited; `(stale)` when the last poll could not refresh), a provider signed in through a ChatGPT subscription after them (`openai (ChatGPT) — ⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d`); an account that **cannot work** is not dropped — its line says why, whatever it was last polled at: `work — 🔑 not signed in`, `work — 🔑 sign-in expired` (the CLI refused its login), `work — 🔑 refused by the API (401/403)`, or `work — 🚫 its organization turned it off` —, the two automatic-switching settings' state with a link to `/limits_autoswitch`, and the caption «Choose the active model:». The **buttons** are one full-width name each — `✓ Claude · work`, `Claude · Main`, `OpenCode · openai`, `Claude · console 💳` for an account billed to API credits; a display name longer than 24 characters is cut there with `…` (the message shows it whole) — with no figure on them (the figures do not fit a phone's button); ✓ marks where the topic runs; an account that cannot work stays as a **`🔑 Claude · work`** row wherever a sign-in mends it (not signed in, expired, refused by the API) — a tap on it signs the account in again exactly like the 🔑 of [`/accounts`](#accounts) (the link, then the pasted code; the board message stays as it is), it never switches a topic or the default and the account stays out of the automatic-switching picks — and has no row where a sign-in does not mend it (its organization turned Claude subscription use off: the line says so); one row under them, `🔔 Reminders: every 1 h`, opens the [`/limits_reminders`](#limits_reminders) picker as a message of its own. **A tap on an account switches this topic**: another Claude account (the running session restarts under it, same conversation — at the end of its turn when it is working), an OpenCode provider (opens its model page, 10 models per page with ⛔ on a limited one; a provider with one model switches at once), the ✓ row (the model page of where the topic runs: change the model). Across backends with a conversation to hand over the bot asks first (✅ Continue / ✖️ Cancel); while a usage-limit wait is armed the tap is the limit move — the wait ends and the work continues, no question — and «⏭ Skip once» is offered. An unbound topic is told to bind a folder first. In **General** a Claude row sets the account for all topics (the caption reads «Choose the Claude account for all topics:»), and an OpenCode row only says that a model is picked inside a topic. The limit notice names this command. The old text forms `/limits rebuild`, `/limits clear`, `/limits switch …`, `/limits wait …` still work (they are `/limits_autoswitch`'s verbs). The setup of the automatic switching is [`/limits_autoswitch`](#limits_autoswitch).
 
 #### Usage limits and the fallback models
 
@@ -967,7 +1021,7 @@ and the two settings (auto switch, wait for the reset):
 
 ### `/limits_autoswitch`
 
-The setup of automatic switching on a usage limit, with a short text: a title, what the topic runs on and where its two settings come from. **Fallback models** — an ordered list of Claude accounts (with an optional model) and OpenCode providers with a model, top = preferred, where a topic continues when its agent hits a limit. One full-width button per entry (`✓ 1. Claude · work · opus`, `2. Claude · default ⛔ 14:00`, `3. OpenCode · openai · gpt-5 🚫` — ✓ where the topic runs, ⛔ limited until, 🔒 not signed in, ❓ no longer offered, 💸 API credits used up, 🚫 left out of automatic switching); a tap opens that entry in the same message with ⬆️ Up / ⬇️ Down, 🚫 Don't use / ✅ Use (a left-out entry stays usable by hand through `/model` and `/accounts`), 🗑 Remove and ⬅️ Back. Below the list: «➕ Add» (account or provider, then the model; an entry of a backend the list does not use yet — an OpenCode model next to Claude accounts, or the reverse — asks first, because a limit then hands a conversation over in compacted form; including a 🚫 entry that does that asks the same way), «🔄 Fill from connected» (a draft from what is connected; entries you left out stay left out; an account billed to API credits comes last and left out unless you had included it; asks first when a list exists), «🗑 Clear». The list is ONE instance-wide list and is editable from every topic. **Two settings** decide what a limit does: «🔁 Auto switch» — auto switch to a fallback model (ON by default, also with one account; the topic moves to the first entry of the list with room — an OpenCode entry included, which hands the conversation over in compacted form; turned OFF, the limit notice carries «🔁 Switch to …» buttons instead) and «⏳ Wait for reset» — wait for the reset and continue (ON by default; while a wait is armed the topic screen also offers «⏭ Skip once»). In General they are the defaults for all topics and each is one button that flips the value. In a regular topic each is one short full-width button showing the effective value (`🔁 Auto switch: ON`; one line of text above the list says where each value comes from — `🔁 as in General · ⏳ set for this topic`); a tap opens the setting in the same message with ON / OFF / «As in General (<the General value>)» — the topic's own choice marked ✓ — and ⬅️ Back, and a choice applies and returns to the screen. Switch ON: the topic moves to the first available entry at once. OFF: buttons on the notice, and if none is pressed the bot waits for the reset (waiting ON); both OFF: it only reports the limit. When every enabled entry, the current one included, is limited, the wait ends at the EARLIEST reset and the topic continues on that entry (the notice names it and the time). Text forms: `/limits_autoswitch rebuild`, `/limits_autoswitch clear`, `/limits_autoswitch switch on|off|same`, `/limits_autoswitch wait on|off|same` (the same verbs work after `/limits`). `/fallback` and `/auto_continue_limits [on|off]` still work as hidden aliases. A conversation that is not a Telegram topic (a Jira issue) follows the list and General's two values — it has no choice of its own. A Claude account that is signed out or whose sign-in the CLI refuses is not a limit: the conversation leaves it at once whatever the two settings say, for the account the list (else the soonest weekly reset) names — see [*An account that is signed out or refused*](#accounts). The board that switches a topic by hand is [`/limits`](#limits).
+The setup of automatic switching on a usage limit, with a short text: a title, what the topic runs on and where its two settings come from. **Fallback models** — an ordered list of Claude accounts (with an optional model) and OpenCode providers with a model, top = preferred, where a topic continues when its agent hits a limit. One full-width button per entry (`✓ 1. Claude · work · opus`, `2. Claude · Main ⛔ 14:00`, `3. OpenCode · openai · gpt-5 🚫` — ✓ where the topic runs, ⛔ limited until, 🔒 not signed in, ❓ no longer offered, 💸 API credits used up, 🚫 left out of automatic switching); a tap opens that entry in the same message with ⬆️ Up / ⬇️ Down, 🚫 Don't use / ✅ Use (a left-out entry stays usable by hand through `/model` and `/accounts`), 🗑 Remove and ⬅️ Back. Below the list: «➕ Add» (account or provider, then the model; an entry of a backend the list does not use yet — an OpenCode model next to Claude accounts, or the reverse — asks first, because a limit then hands a conversation over in compacted form; including a 🚫 entry that does that asks the same way), «🔄 Fill from connected» (a draft from what is connected; entries you left out stay left out; an account billed to API credits comes last and left out unless you had included it; asks first when a list exists), «🗑 Clear». The list is ONE instance-wide list and is editable from every topic. **Two settings** decide what a limit does: «🔁 Auto switch» — auto switch to a fallback model (ON by default, also with one account; the topic moves to the first entry of the list with room — an OpenCode entry included, which hands the conversation over in compacted form; turned OFF, the limit notice carries «🔁 Switch to …» buttons instead) and «⏳ Wait for reset» — wait for the reset and continue (ON by default; while a wait is armed the topic screen also offers «⏭ Skip once»). In General they are the defaults for all topics and each is one button that flips the value. In a regular topic each is one short full-width button showing the effective value (`🔁 Auto switch: ON`; one line of text above the list says where each value comes from — `🔁 as in General · ⏳ set for this topic`); a tap opens the setting in the same message with ON / OFF / «As in General (<the General value>)» — the topic's own choice marked ✓ — and ⬅️ Back, and a choice applies and returns to the screen. Switch ON: the topic moves to the first available entry at once. OFF: buttons on the notice, and if none is pressed the bot waits for the reset (waiting ON); both OFF: it only reports the limit. When every enabled entry, the current one included, is limited, the wait ends at the EARLIEST reset and the topic continues on that entry (the notice names it and the time). Text forms: `/limits_autoswitch rebuild`, `/limits_autoswitch clear`, `/limits_autoswitch switch on|off|same`, `/limits_autoswitch wait on|off|same` (the same verbs work after `/limits`). `/fallback` and `/auto_continue_limits [on|off]` still work as hidden aliases. A conversation that is not a Telegram topic (a Jira issue) follows the list and General's two values — it has no choice of its own. A Claude account that is signed out or whose sign-in the CLI refuses is not a limit: the conversation leaves it at once whatever the two settings say, for the account the list (else the soonest weekly reset) names — see [*An account that is signed out or refused*](#accounts). The board that switches a topic by hand is [`/limits`](#limits).
 
 #### Fallback models and automatic switching
 

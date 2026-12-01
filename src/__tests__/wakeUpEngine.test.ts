@@ -20,7 +20,7 @@ import { answerRequest } from '../requests/answerRequest';
 import type { AnswerSink } from '../platform/answerSink';
 import { RequestWakeUpEngine, restartWakeStaggerMs, unwatchedSweepMs } from '../requests/wakeUpEngine';
 import { createSessionTurnProbe } from '../requests/sessionTurnProbe';
-import { maxWakeUpsPerRequest, progressFollowUpDelayMs, progressFollowUpMaxAgeMs, type SessionTurnProbe } from '../requests/wakeUpRules';
+import { maxWakeUpsPerRequest, progressFollowUpDelayMs, progressFollowUpMaxAgeMs, type SessionTurnProbe, type WakeUpRuleSet } from '../requests/wakeUpRules';
 import type { OpenRequestState, RequestAlertReason, RequestWakeUpReason } from '../requests/types';
 import type { RequestScheduleWait } from '../requests/scheduleWait';
 import { RotatingJsonlFile } from '../utils/rotatingJsonlFile';
@@ -81,6 +81,7 @@ interface EngineOverrides {
   noteRestartWakeDelivered?: (key: SessionKey) => void;
   progressFollowUpMs?: number;
   getScheduleWait?: (key: SessionKey, request: OpenRequestState) => RequestScheduleWait;
+  getWakeUpRules?: (key: SessionKey) => WakeUpRuleSet;
 }
 
 function createEngine(ledger: RequestLedger, overrides: EngineOverrides = {}): RequestWakeUpEngine {
@@ -3144,5 +3145,355 @@ describe('turn boundaries: a forward settles the watches whose turn already ende
     await (await engine.settleEndedTurnsOf(topicKey))();
     assert.deepEqual(getWakeUpReasons(), ['silentTurn'], 'one silent turn, one reminder');
     assert.deepEqual(alerts, [], 'not the give-up');
+  });
+});
+
+describe('a tracker\'s rules: no reminder on a clock — a progress note with nothing armed gets ONE nudge, the next stall the give-up', () => {
+  // The rule\'s branches: src/__tests__/wakeUpRules.test.ts › "a tracker\'s rules"; at process level src/__tests__/jiraRequestWakeE2e.test.ts.
+  const issueKey = makeJiraKey('PROJ-30');
+  const handOver = { kind: 'trackerEvent' as const, attributes: { issueKey: 'PROJ-30', triggerId: '300', requester: 'ann' } };
+  const trackerRules = { getWakeUpRules: (): WakeUpRuleSet => 'tracker' };
+  /** What `answerRequest` writes for a delivered progress note: counted, and no silent turn or person\'s words left owed. */
+  const deliverProgress = (ledger: RequestLedger, requestId: string) =>
+    ledger.updateOpenRequest(requestId, (current) => ({ progressAnswerCount: current.progressAnswerCount + 1, silentTurnCount: 0, isPersonInputUnanswered: undefined }));
+  /** A turn runs, the agent does `duringTurn` in it, and the turn ends idle. */
+  async function runTurn(engine: RequestWakeUpEngine, duringTurn: () => Promise<unknown>): Promise<void> {
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.pollWatchedTurns();
+    await duringTurn();
+    probe = { ...probe, isBusy: false };
+    await engine.pollWatchedTurns();
+  }
+
+  it('a progress note with nothing armed: ONE nudge at once, no follow-up on a clock; the nudge\'s turn ends the same way — another note — and the request is given up', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, trackerRules);
+    const request = await ledger.createRequest(issueKey, handOver);
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: true });
+
+    await runTurn(engine, () => deliverProgress(ledger, request.id));
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed'], 'the nudge, at once');
+    assert.ok(wakeUpMessages[0].text.includes('Nothing reminds you on a clock.'), wakeUpMessages[0].text);
+    const nudged = ledger.getOpenRequestById(request.id)?.request;
+    assert.equal(nudged?.nextWakeAt, undefined, 'no follow-up armed');
+    assert.equal(nudged?.stalledTurnCount, 1);
+
+    // The nudge\'s turn: another note — which resets the silent-turn count on delivery, never the stall count — and nothing armed.
+    await runTurn(engine, () => deliverProgress(ledger, request.id));
+    assert.deepEqual(alerts, [{ requestId: request.id, reason: 'silentTurns' }]);
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed'], 'no second nudge');
+    assert.equal(ledger.getOpenRequestById(request.id)?.request.isWakeStopped, true);
+
+    nowMs += progressFollowUpDelayMs + 2 * backstopMs;
+    await engine.sweepUnwatchedRequests();
+    assert.equal(wakeUps.length, 1, 'given up: nothing wakes it again');
+  });
+
+  it('a nudge answered by a watch: the note under it is quiet, the stall count starts again, and nothing wakes the request between turns while the watch passes', async () => {
+    let wait: RequestScheduleWait = 'none';
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, { ...trackerRules, getScheduleWait: () => wait });
+    const request = await ledger.createRequest(issueKey, handOver);
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: true });
+    await runTurn(engine, () => deliverProgress(ledger, request.id));
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed']);
+
+    await runTurn(engine, async () => {
+      wait = 'watching';
+      await deliverProgress(ledger, request.id);
+    });
+    assert.deepEqual(alerts, [], 'the agent armed what wakes it');
+    assert.equal(ledger.getOpenRequestById(request.id)?.request.stalledTurnCount, undefined, 'the stall count starts again');
+    nowMs += 3 * backstopMs;
+    await engine.sweepUnwatchedRequests();
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed'], 'held by its watch: no follow-up, no backstop');
+  });
+
+  it('a requester\'s comment that waited for the stalled turn goes first: the nudge decided at its post is not sent, and the comment\'s turn starts the stall count again', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, trackerRules);
+    const request = await ledger.createRequest(issueKey, handOver);
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: true });
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.pollWatchedTurns();
+    await deliverProgress(ledger, request.id);
+    // The comment's post waited for the turn; it ends with the note and nothing armed, and the post settles it before its write.
+    const releasePost = engine.notePostInFlight(issueKey);
+    probe = { ...probe, isBusy: false };
+    const deliverAfterWrite = await engine.settleEndedTurnsForPost(issueKey);
+    assert.equal(ledger.getOpenRequestById(request.id)?.request.stalledTurnCount, 1, 'the stall is decided at the settle');
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: false, isPersonInput: true });
+    await deliverAfterWrite();
+    await releasePost();
+    assert.deepEqual(wakeUps, [], 'the comment is the request\'s next turn: no nudge behind it');
+    assert.equal(ledger.getOpenRequestById(request.id)?.request.stalledTurnCount, undefined, 'a person\'s words start the count again');
+
+    // The comment's turn ends with a note and nothing armed: a stall of its own, nudged — not the give-up.
+    await runTurn(engine, () => deliverProgress(ledger, request.id));
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed']);
+    assert.deepEqual(alerts, []);
+  });
+
+  it('the agent\'s own pending work holds off the nudge and the give-up however long it runs; once it ended, the turn it started ends with a note and nothing pending: the nudge, then the give-up', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, trackerRules);
+    const request = await ledger.createRequest(issueKey, handOver);
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: true });
+    // The agent starts a background poll on the pipeline, sends a note and ends its turn: its own work runs on.
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.pollWatchedTurns();
+    await deliverProgress(ledger, request.id);
+    probe = { ...probe, isBusy: false, hasOwnPendingWork: true, hasOwnLastingWork: true };
+    await engine.pollWatchedTurns();
+    nowMs += 3 * backstopMs;
+    await engine.pollWatchedTurns();
+    await engine.sweepUnwatchedRequests();
+    assert.deepEqual(wakeUps, [], 'no nudge, no backstop: its own work will wake it');
+    assert.deepEqual(alerts, []);
+
+    // The poll ends: the CLI starts the agent's own turn, which sends a note and ends with nothing pending.
+    await runTurn(engine, () => deliverProgress(ledger, request.id));
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed'], 'the normal nudge');
+    await runTurn(engine, () => deliverProgress(ledger, request.id));
+    assert.deepEqual(alerts, [{ requestId: request.id, reason: 'silentTurns' }], 'then the normal give-up');
+  });
+
+  it('a nudge answered by the agent\'s own background work: the stall count starts again, so the next stall after that work is nudged, not given up', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, trackerRules);
+    const request = await ledger.createRequest(issueKey, handOver);
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: true });
+    await runTurn(engine, () => deliverProgress(ledger, request.id));
+    assert.equal(ledger.getOpenRequestById(request.id)?.request.stalledTurnCount, 1);
+
+    // The nudge's turn starts a background poll and ends with a note.
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.pollWatchedTurns();
+    await deliverProgress(ledger, request.id);
+    probe = { ...probe, isBusy: false, hasOwnPendingWork: true, hasOwnLastingWork: true };
+    await engine.pollWatchedTurns();
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed'], 'held while its work runs');
+
+    // That work ends by itself; the turn it starts ends with a note and nothing pending: a stall that is the first in a row again.
+    await runTurn(engine, () => deliverProgress(ledger, request.id));
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed', 'nothingArmed']);
+    assert.deepEqual(alerts, []);
+  });
+
+  it('a nudge answered by a short background command that ends inside one poll interval: the turn-end settle sees it held, so the stall after it is nudged, not given up (review 3 #3)', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, trackerRules);
+    const request = await ledger.createRequest(issueKey, handOver);
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: true });
+    await runTurn(engine, () => deliverProgress(ledger, request.id));
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed']);
+
+    // The nudge's turn sends a note, starts a short command and ends: only the adapter's turn-end settle sees the hold.
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.pollWatchedTurns();
+    await deliverProgress(ledger, request.id);
+    probe = { ...probe, isBusy: false, hasOwnPendingWork: true, hasOwnLastingWork: true };
+    await engine.deliverOrHandOverWake(issueKey, await engine.settleEndedTurnsOf(issueKey));
+    // The command ends and the turn it starts ends with nothing pending, before the next poll: settled at its end too.
+    probe = { ...probe, hasOwnPendingWork: false, hasOwnLastingWork: false };
+    await engine.deliverOrHandOverWake(issueKey, await engine.settleEndedTurnsOf(issueKey));
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed', 'nothingArmed'], 'its work ended by itself: the count starts again');
+    assert.deepEqual(alerts, []);
+  });
+
+  it('a nudge answered by a short background command that outlives the turn, whose own turn is the next thing a poll sees: that turn is the agent\'s own work — no activity, and the stall after it is nudged, not given up (review 3 #3)', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, trackerRules);
+    const request = await ledger.createRequest(issueKey, handOver);
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: true });
+    await runTurn(engine, () => deliverProgress(ledger, request.id));
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed']);
+
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.pollWatchedTurns();
+    await deliverProgress(ledger, request.id);
+    const activityAtNudgeTurn = ledger.getOpenRequestById(request.id)?.request.lastTurnActivityAt;
+    // The turn ends with its command still running: the adapter's turn-end settle sees it (no poll in between).
+    probe = { ...probe, isBusy: false, hasOwnPendingWork: true, hasOwnLastingWork: true };
+    await engine.deliverOrHandOverWake(issueKey, await engine.settleEndedTurnsOf(issueKey));
+    // The command ended inside the poll interval: the next poll sees the turn the CLI started by itself for it.
+    nowMs += 5 * 60 * 1000;
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false, isCliOwnTurn: true };
+    await engine.pollWatchedTurns();
+    assert.equal(ledger.getOpenRequestById(request.id)?.request.lastTurnActivityAt, activityAtNudgeTurn, 'the CLI\'s own turn is no activity');
+    probe = { isActive: true, isBusy: false, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.pollWatchedTurns();
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed', 'nothingArmed'], 'its work woke it: the count starts again');
+    assert.deepEqual(alerts, []);
+  });
+
+  it('background work the nudged agent starts and finishes inside its own turn woke nothing: that turn ending with a note and nothing pending is the give-up, not another nudge (review 3 recheck R1)', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, trackerRules);
+    const request = await ledger.createRequest(issueKey, handOver);
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: true });
+    await runTurn(engine, () => deliverProgress(ledger, request.id));
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed']);
+
+    // The nudge's turn runs a short background check, reads it, sends «still running» and ends with nothing pending.
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false, hasOwnPendingWork: true, hasOwnLastingWork: true };
+    await engine.pollWatchedTurns();
+    await engine.deliverOrHandOverWake(issueKey, await engine.settleEndedTurnsOf(issueKey));
+    await deliverProgress(ledger, request.id);
+    probe = { isActive: true, isBusy: false, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.deliverOrHandOverWake(issueKey, await engine.settleEndedTurnsOf(issueKey));
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed'], 'no second nudge');
+    assert.deepEqual(alerts, [{ requestId: request.id, reason: 'silentTurns' }], 'the second stall in a row: given up');
+  });
+
+  /** The request's first stall is nudged; the nudge's turn runs a short background check and reads its result before it ends. */
+  async function nudgeThenRunCheckInTurn(engine: RequestWakeUpEngine, ledger: RequestLedger, requestId: string): Promise<void> {
+    await engine.trackForwardedTurn(issueKey, requestId, { isRequestPrompt: true });
+    await runTurn(engine, () => deliverProgress(ledger, requestId));
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed']);
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false, hasOwnPendingWork: true, hasOwnLastingWork: true };
+    await engine.pollWatchedTurns();
+    await deliverProgress(ledger, requestId);
+  }
+
+  it('the end notice of a task the nudged agent ran inside its turn is no work of its own: the turn ends inside the notice\'s 30-s window, and the end that follows is the give-up (review 3 recheck 2 R2)', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, trackerRules);
+    const request = await ledger.createRequest(issueKey, handOver);
+    await nudgeThenRunCheckInTurn(engine, ledger, request.id);
+    // The task ended mid-turn; its notice was folded into the turn and still reads as pending when the turn ends.
+    probe = { isActive: true, isBusy: false, hasUnconsumedInput: false, isTurnEndBlocked: false, hasOwnPendingWork: true };
+    await engine.deliverOrHandOverWake(issueKey, await engine.settleEndedTurnsOf(issueKey));
+    nowMs += 30 * 1000;
+    probe = { isActive: true, isBusy: false, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.pollWatchedTurns();
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed'], 'no second nudge');
+    assert.deepEqual(alerts, [{ requestId: request.id, reason: 'silentTurns' }], 'the second stall in a row: given up');
+  });
+
+  it('nor is the turn that notice starts by itself: a CLI turn for a task the nudged agent ran inside its own turn, ending with nothing pending, is the give-up (review 3 recheck 2 R2)', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, trackerRules);
+    const request = await ledger.createRequest(issueKey, handOver);
+    await nudgeThenRunCheckInTurn(engine, ledger, request.id);
+    // The bot's turn ends with the notice's own turn on its way — busy, the CLI's own — as the json-stream adapter reports it.
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false, hasOwnPendingWork: true, isCliOwnTurn: true };
+    await engine.deliverOrHandOverWake(issueKey, await engine.settleEndedTurnsOf(issueKey));
+    await engine.pollWatchedTurns();
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false, isCliOwnTurn: true };
+    await engine.pollWatchedTurns();
+    probe = { isActive: true, isBusy: false, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.deliverOrHandOverWake(issueKey, await engine.settleEndedTurnsOf(issueKey));
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed'], 'no second nudge');
+    assert.deepEqual(alerts, [{ requestId: request.id, reason: 'silentTurns' }], 'the second stall in a row: given up');
+  });
+
+  it('a topic\'s watch is never marked by the agent\'s own work: its CLI turn is activity, as before', async () => {
+    const ledger = await createLedger();
+    const topicEngine = createEngine(ledger, { getWakeUpRules: (): WakeUpRuleSet => 'topic' });
+    const request = await ledger.createRequest(topicKey, { kind: 'message', attributes: {} });
+    await topicEngine.trackForwardedTurn(topicKey, request.id, { isRequestPrompt: true });
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false, hasOwnPendingWork: true };
+    await topicEngine.pollWatchedTurns();
+    nowMs += 5 * 60 * 1000;
+    probe = { ...probe, isCliOwnTurn: true };
+    await topicEngine.pollWatchedTurns();
+    assert.equal(ledger.getOpenRequestById(request.id)?.request.lastTurnActivityAt, nowMs, 'a topic counts every busy poll of its watched turn');
+  });
+
+  it('an answer owed outranks the agent\'s own work: a first turn that ends without a word while its background poll runs is prodded at once', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, trackerRules);
+    const request = await ledger.createRequest(issueKey, handOver);
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: true });
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.pollWatchedTurns();
+    probe = { ...probe, isBusy: false, hasOwnPendingWork: true, hasOwnLastingWork: true };
+    await engine.pollWatchedTurns();
+    assert.deepEqual(getWakeUpReasons(), ['silentTurn'], 'the requester never heard a word: as a bot watch would, the poll does not hide that');
+  });
+
+  it('an answer owed outranks the agent\'s own work: a requester\'s comment that its turn left unanswered while the poll runs is prodded at once', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, trackerRules);
+    const request = await ledger.createRequest(issueKey, handOver);
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: true });
+    // A note and a background poll: held.
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.pollWatchedTurns();
+    await deliverProgress(ledger, request.id);
+    probe = { ...probe, isBusy: false, hasOwnPendingWork: true, hasOwnLastingWork: true };
+    await engine.pollWatchedTurns();
+    assert.deepEqual(wakeUps, []);
+    // The requester comments «also check X»; the agent's turn reads it and ends without an answer, its poll still running.
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: false, isPersonInput: true });
+    probe = { ...probe, isBusy: true };
+    await engine.pollWatchedTurns();
+    probe = { ...probe, isBusy: false };
+    await engine.pollWatchedTurns();
+    assert.deepEqual(getWakeUpReasons(), ['silentTurn']);
+  });
+
+  it('a loop of the agent\'s own (a recurring job) holds the request at most 6 h past its last activity — its own turns are none — then the lapse\'s wake, and the give-up at the next lapse', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, trackerRules);
+    const request = await ledger.createRequest(issueKey, handOver);
+    await engine.trackForwardedTurn(issueKey, request.id, { isRequestPrompt: true });
+    const loopingIdle: SessionTurnProbe = { isActive: true, isBusy: false, hasUnconsumedInput: false, isTurnEndBlocked: false, hasOwnPendingWork: true, hasOwnLastingWork: true };
+    const loopFire: SessionTurnProbe = { ...loopingIdle, isBusy: true, isCliOwnTurn: true };
+    probe = { ...loopingIdle, isBusy: true, hasOwnPendingWork: false, hasOwnLastingWork: false };
+    await engine.pollWatchedTurns();
+    await deliverProgress(ledger, request.id);
+    /** Its job fires every half hour for `hours`: each fire a turn the CLI starts by itself, its job still armed after it. */
+    const loopFor = async (hours: number): Promise<void> => {
+      for (let step = 0; step < hours * 2; step += 1) {
+        nowMs += 30 * 60 * 1000;
+        probe = loopFire;
+        await engine.pollWatchedTurns();
+        probe = loopingIdle;
+        await engine.pollWatchedTurns();
+        await engine.sweepUnwatchedRequests();
+      }
+    };
+    probe = loopingIdle;
+    await engine.pollWatchedTurns();
+    await loopFor(5.5);
+    assert.deepEqual(wakeUps, [], 'held: its own work runs');
+    await loopFor(0.5);
+    assert.deepEqual(getWakeUpReasons(), ['ownWorkHoldLapsed'], '6 h since its last prompt: a stall, woken with the lapse\'s own line');
+    // The lapse's turn: the agent says nothing new and its loop goes on — held again, from that turn.
+    probe = { ...loopingIdle, isBusy: true, hasOwnPendingWork: false, hasOwnLastingWork: false };
+    await engine.pollWatchedTurns();
+    probe = loopingIdle;
+    await engine.pollWatchedTurns();
+    await loopFor(6);
+    assert.deepEqual(alerts, [{ requestId: request.id, reason: 'silentTurns' }], 'still looping at the next lapse: given up');
+    assert.equal(ledger.getOpenRequestById(request.id)?.request.isWakeStopped, true);
+  });
+
+  it('after a restart nothing watches the request: the sweep watches it again while the agent waits on its own work, so the turn that work starts is decided at its end, not at the backstop', async () => {
+    const ledger = await createLedger();
+    const request = await ledger.createRequest(issueKey, handOver);
+    await deliverProgress(ledger, request.id);
+    await ledger.updateOpenRequest(request.id, { isPromptTakenIn: true });
+    const engineAfterRestart = createEngine(ledger, trackerRules);
+    probe = { isActive: true, isBusy: false, hasUnconsumedInput: false, isTurnEndBlocked: false, hasOwnPendingWork: true, hasOwnLastingWork: true };
+    nowMs += 2 * backstopMs;
+    await engineAfterRestart.sweepUnwatchedRequests();
+    assert.deepEqual(wakeUps, [], 'its own work runs: no backstop');
+
+    // The work ends; the turn it starts reads the result and ends with nothing new said and nothing pending.
+    await runTurn(engineAfterRestart, async () => {});
+    assert.deepEqual(getWakeUpReasons(), ['nothingArmed'], 'the nudge, as without the restart — not a silent turn');
+  });
+
+  it('a topic keeps its clock: the same progress note is followed up 15 minutes later', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, { getWakeUpRules: (key) => (key.platform === 'jira' ? 'tracker' : 'topic') });
+    const request = await ledger.createRequest(topicKey, { kind: 'message', attributes: {} });
+    await engine.trackForwardedTurn(topicKey, request.id, { isRequestPrompt: true });
+    await runTurn(engine, () => deliverProgress(ledger, request.id));
+    assert.deepEqual(wakeUps, []);
+    assert.equal(ledger.getOpenRequestById(request.id)?.request.nextWakeAt, nowMs + progressFollowUpDelayMs);
   });
 });

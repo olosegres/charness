@@ -450,21 +450,35 @@ the «Switching…» edit and hands the hold to the switch, so a stop under way 
 `/accounts` (hidden alias `/account`; `/connect` and `/disconnect` are hidden aliases of its OpenCode half, still
 registered by `modelProviders.ts`) and the buttons `acct_use_<name>`, `acct_follow`, `acct_add`, `acct_ocadd`,
 `acct_dc_<i>`, `acct_dcok_<i>`, `acct_dcre_<i>`, `acct_login_menu`, `acct_rm_menu`, `acct_back`, `acct_login_<name>`,
-`acct_rm_<name>`, `acct_rmok_<name>`: which Claude account profile (`utils/claudeProfiles.ts`) a topic's Claude
+`acct_renmenu`, `acct_ren_<name>`, `acct_rm_<name>`, `acct_rmok_<name>`: which Claude account profile (`utils/claudeProfiles.ts`) a topic's Claude
 sessions run on, and the OpenCode providers the server is authenticated for. One screen: a row per Claude account
-(pick, 🔑 re-login, 🗑 remove — for `default` a sign-out), a 🔌 row per connected provider, «➕ Claude account» and
-«➕ OpenCode provider». The provider rows carry an INDEX into the list snapshotted per screen MESSAGE
+(pick, 🔑 re-login, 🗑 remove — for `default` a sign-out; three buttons, so the pick keeps a third of a phone's width), «✏️ Rename an account» under them
+(`acct_renmenu`: the account choice in the screen's message, one `acct_ren_<name>` each), a 🔌 row per connected provider, «➕ Claude account» and
+«➕ OpenCode provider». **Names** (`utils/claudeProfileLabels.ts`): every text and button names an account by its DISPLAY NAME (`formatLabel`:
+the record's `label`, `default`'s localised «Main», else the id — a button cuts it to `claudeProfileButtonLabelMaxLength` with `…`); the id
+(`<name>` above) stays the record's key and the button data. «➕» captures a display name (free text, `checkClaudeProfileLabel`: ≤ 40 characters,
+no other account's name or id, case ignored) and derives the id (`pickNewProfileId` → `deriveClaudeProfileId`; a number on a clash with an id,
+`default`, another account's display name or a folder already on disk) unless `/accounts add <name> id:<id>` (`parseAccountAddWords`) types it
+— a refused id names its bad character (`describeClaudeProfileIdProblem`, `account.invalidName`). An account of the ✏️ choice turns it back into the screen and arms the same per-topic capture with the
+`rename` kind and the screen's message id: the next plain message is the new display name (same rules, its own name and id allowed — its id
+drops the label), stored by `setClaudeProfileLabel`, and the screen is re-rendered in place; `cancelProfileNameCapture` returns the kind it
+disarmed so `/esc` words the cancel (`account.renameCancelled`). Typed `use|login|remove <name>` resolve a display name or an id
+(`findClaudeProfileByTypedName`; an account wins over an OpenCode `provider/model` reading of a `/`). Names are read off the whole
+registry (`getAllClaudeProfileInfos`): `default` unrenamed reads «Main (~/.claude)» while another account answers to a «Main» of any locale,
+and every command a message asks the operator to type (`{login}` in `account.notLoggedIn`, `account.login_failed`, `account.apiKeyRejected`,
+`accounts.defaultRemovedNote`, `account.removedDefault`, General's alert) is `resolveClaudeProfileCommandName`: the name only where it finds
+that very account, else the id. The provider rows carry an INDEX into the list snapshotted per screen MESSAGE
 (`providerSnapshots`, the newest 50): a tap asks for confirmation, the confirmation disconnects through the
 `disconnectOpenCodeProvider` port (`applyProviderDisconnect` of `modelProviders.ts`, flow unchanged), and an
 older screen resolves to «out of date» and a re-render. The providers come from the `detectOpenCodeProviders`
 port (the live OpenCode catalog; `[]` when unreadable). «➕ OpenCode provider» arms the same per-topic capture as
 «➕ Claude account», with the provider kind: the next plain message is the provider id, validated and handed to
 `startOpenCodeConnect` (`showConnectMethodPicker` — the `/connect <provider>` method picker, flow unchanged); a bad id
-keeps the capture armed. The old login / remove sub-pickers and their buttons keep answering. A button BAKES the profile name into its
-data (names are slugs of at most 32 characters, so the data stays under 64 bytes) — an old keyboard can never act
-on another profile. `acct_signin_<name>` is the picker's 🔑 for a message that is NOT the picker — the operator's private sign-out message
+keeps the capture armed. The old login / remove sub-pickers and their buttons keep answering. A button BAKES the profile id into its
+data (ids are slugs of at most 32 characters, so the data stays under 64 bytes) — an old keyboard can never act
+on another profile, and a rename changes no button. `acct_signin_<name>` is the picker's 🔑 for a message that is NOT the picker — the operator's private sign-out message
 (`bot.ts` `sendClaudeAccountSignOutDms`, `utils/claudeAccountAlert.ts`) and a signed-out `/limits` row: it starts the same sign-in (`loginProfile`) in the
-chat it was tapped in and leaves its message as it is, where `acct_login_<name>` re-renders its message as the picker. A regular topic sets its own pick, General the instance default; the picker is meant for
+chat it was tapped in and leaves its message as it is, where `acct_login_<name>` re-renders its message as the picker. A regular topic sets its own pick, General the account for all topics (`claudeProfileDefault`); the picker is meant for
 repeated use and re-renders in place. The module owns no process: it asks the bot through ports to probe
 `claude auth status --json` under a profile's directory (`readClaudeAuthStatus`; every render runs the shared scan
 `syncClaudeProfiles` — `utils/claudeProfileSync.ts`, FORCED: every profile is probed and a profile folder signed in by hand that has
@@ -515,7 +529,7 @@ which a phone would cut again): in General a tap flips the value, in a topic it 
 message — the setting's name (`limits.switchMenuTitle` / `limits.waitMenuTitle`), then ON / OFF / «As in General (<General value>)» as
 full-width buttons (the topic's own choice marked ✓) and Back. The three options are the setting's own `fbk_asw_*` / `fbk_wait_*` callbacks, which
 apply the choice and re-render the main screen; three buttons on one row would split the width evenly and cut every label.
-The main screen is one full-width button per rung (`formatRowButtonLabel`, the one place the label is built: `[✓ ]<n>. <program> · <account or provider>[ · <model>]` + the state suffix, the ✓ at the start); its message
+The main screen is one full-width button per rung (`formatRowButtonLabel`, the one place the label is built: `[✓ ]<n>. <program> · <account or provider>[ · <model>]` + the state suffix — an account by its display name, `getClaudeProfileLabel`, cut with `…` to fit a phone; the rung view, the «add» steps and every notice that names a rung (`formatFallbackEntryLabel` with the `profileLabel` word) name it the same way, the log and the agent's context bridge by its id — the ✓ at the start); its message
 text is deliberately SHORT — a title (`limits.autoswitchTitle`), what the topic runs on + where its settings come from (General: a one-line
 note that they are the defaults), and the list's heading — no usage block (the `/limits` board shows usage), no numbered list, no legend, no how-it-works prose (the rung view
 and this README carry those). The usage snapshots are still refreshed through the `refreshClaudeUsage` port when the screen OPENS (`refreshUsageWithinBudget`: a minute's cache, waited
@@ -552,7 +566,7 @@ button). Text, joined by blank lines: the usage block (`formatLimitsUsageBlock` 
 `⛔ at its limit until …`, `(stale)` — is never a second copy; an account that CANNOT WORK has a line by why (`<name> — 🔑 not signed in` = `account.row.loggedOut`, `🔑 sign-in expired`, `🔑 refused by the API (401/403)`, `🚫 its organization turned it off`; `limits.signedOutMark` / `rejectedMark` / `orgDisabledMark`, by `getClaudeProfileUsability`) so it never vanishes from the board; no line at all ⇒ no block and no heading), the two automatic-switching settings (read through
 `utils/limitSettings.ts`, with a link to `/limits_autoswitch`; General prefixes «Defaults for all topics:») and the caption `limits.boardCaption`
 («Choose the active model:»; General `limits.boardCaptionGeneral`, «Choose the default Claude account:»). Every Claude account (in `/accounts` order)
-and every connected OpenCode provider (catalog order) is one full-width button labelled by `buildLimitsBoardRows` as `[✓ ]<program> · <account or provider>` — the ✓ on
+and every connected OpenCode provider (catalog order) is one full-width button labelled by `buildLimitsBoardRows` as `[✓ ]<program> · <account or provider>` (an account by its view's display name, cut with `…` past 24 characters; the usage block names it whole; a Claude row's model page names it too, `providerName`) — the ✓ on
 the active row only, no model, no usage, no ⛔; an account that cannot work and that a sign-in mends (`checkIsClaudeUsabilityMendedBySignIn`: not an organization's switch) is the row `🔑 <program> · <account>` (kind `claudeSignIn`) whose button is NOT an indexed `lim_c_` one but
 `/accounts`' sign-in callback `acct_signin_<name>` (name baked in, handled by `claudeAccounts.ts`: it starts the same sign-in as 🔑 and leaves the message as it is) — never a switch target. «⏭ Skip once» (the shared `buildSkipArmedRetryCallbackData`) ends the board while a limit wait is armed.
 The usage is refreshed through the `refreshUsage` port when the board OPENS (bounded, `refreshUsageWithinBudget`); a tap re-renders off the cache.

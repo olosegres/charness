@@ -45,6 +45,7 @@ import { getPollJqlProjectKeys } from './charnessLog';
 import {
   checkHasFlag,
   fakeClaudeHoldReleaseFileName,
+  fakeClaudeBackgroundReleaseFileName,
   fakeClaudeLogFileNames,
   getFlagValues,
   getForeignAgentEnvNames,
@@ -201,6 +202,11 @@ export function getPrompts(issueKey: string): FakeClaudePrompt[] {
   return readFakeLog<FakeClaudePrompt>(fakeClaudeLogFileNames.prompts).filter((prompt) => prompt.issueKey === issueKey);
 }
 
+/** Every user message the fake agent read that names the request: its prompt, the bot's reminders of it (which name no issue), its updates. */
+export function getPromptsOfRequest(requestId: string): FakeClaudePrompt[] {
+  return readFakeLog<FakeClaudePrompt>(fakeClaudeLogFileNames.prompts).filter((prompt) => prompt.requestId === requestId);
+}
+
 export function getToolCalls(issueKey: string): FakeClaudeToolCall[] {
   return readFakeLog<FakeClaudeToolCall>(fakeClaudeLogFileNames.toolCalls).filter((call) => call.issueKey === issueKey);
 }
@@ -248,6 +254,11 @@ export function countClosedRequestsOf(issueKey: string): number {
 /** Let the first turn of a `hold-once` conversation end: the fake answers it. */
 export function releaseHeldTurn(): void {
   fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeHoldReleaseFileName), '');
+}
+
+/** End the background command a `progress-wait` (or `background-notify`) agent left running: its end starts the agent's own turn. */
+export function releaseBackgroundTask(): void {
+  fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeBackgroundReleaseFileName), '');
 }
 
 /** How many blocks of the issue the conversation's agent has taken in (the Jira context ledger's sent-set, read from disk): 0 until a prompt is taken in. */
