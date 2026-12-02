@@ -1,4 +1,3 @@
-
 import { getHourBucketPath } from './rotatingLogFile';
 import { dataDirFs } from '../dataDirFs';
 
