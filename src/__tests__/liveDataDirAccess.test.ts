@@ -18,6 +18,7 @@ import * as path from 'node:path';
 import { clearHeldDataDirCache, dataDirFs, DataDirHeldError, checkMayWriteAt } from '../dataDirFs';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
 import { getDataDirReads, getDirectFsWrites, readOnlyOpenMarker } from './fsWriteScanKit';
+import { getModuleImports } from './importGraphKit';
 
 const sourceRoot = path.resolve(__dirname, '..');
 
@@ -35,6 +36,30 @@ const exemptFiles: Record<string, string> = {
   'runnerUtility/adminService.ts': 'the runner machine\'s root step (`rootServiceCli.ts`, as root, from a root-owned copy) imports it: that graph is held to Node built-ins and its own files, never the bot\'s lock code (`runnerUtilityRootStep.test.ts`); writes the LaunchDaemons',
   'runnerUtility/serviceCommon.ts': 'in the root step\'s graph too (see adminService.ts): writes service files on the runner machine',
 };
+
+/**
+ * The raw writers two exempt modules export: they write with `node:fs` on the RUNNER machine (its service files, as root in the root
+ * step), so only the runner machine's own program — the files under `runnerUtility/` — may import them. Imported anywhere else they
+ * would write unguarded beside the bot. `all`: every value the module exports.
+ */
+const runnerOnlyWriterExports: Record<string, ReadonlySet<string> | 'all'> = {
+  'runnerUtility/serviceCommon.ts': new Set(['writeDefinition', 'restorePreviousDefinitions', 'installLaunchdJobs']),
+  'runnerUtility/adminService.ts': 'all',
+};
+const runnerProgramDirectory = 'runnerUtility/';
+
+/** @description The runner-only writers the source file `relativePath` (relative to the source root) imports, as `<module>: <names>`. */
+function getRunnerWriterImports(relativePath: string, sourceText: string): string[] {
+  if (relativePath.startsWith(runnerProgramDirectory)) return [];
+  return getModuleImports(sourceText, relativePath).flatMap(({ specifier, names }) => {
+    if (!specifier.startsWith('.')) return [];
+    const importedPath = path.posix.normalize(path.posix.join(path.posix.dirname(relativePath), `${specifier.replace(/\.js$/, '')}.ts`));
+    const writers = runnerOnlyWriterExports[importedPath];
+    if (writers === undefined) return [];
+    const takenWriters = names === null ? ['*'] : names.filter((name) => writers === 'all' || writers.has(name));
+    return takenWriters.length === 0 ? [] : [`${importedPath}: ${takenWriters.join(', ')}`];
+  });
+}
 
 /** @description Every `.ts` source file under `directory`, relative to the source root, tests left out. */
 function listSourceFiles(directory: string): string[] {
@@ -302,4 +327,32 @@ test('dataDirFs refuses every kind of write inside a data dir another running in
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('only the runner machine\'s program imports the raw writers of the exempt runner modules; the check finds every way of taking them', () => {
+  const offenders = listSourceFiles(sourceRoot).flatMap((relativePath) => {
+    const normalized = relativePath.split(path.sep).join('/');
+    return getRunnerWriterImports(normalized, fs.readFileSync(path.join(sourceRoot, relativePath), 'utf8')).map((found) => `${normalized} → ${found}`);
+  });
+  assert.deepEqual(offenders, [], 'a raw writer of the runner machine imported outside runnerUtility/');
+
+  const takes: Array<[string, string]> = [
+    ["import { writeDefinition } from '../runnerUtility/serviceCommon';", 'a named writer'],
+    ["import { getLaunchdFiles, restorePreviousDefinitions as restore } from '../runnerUtility/serviceCommon';", 'a renamed writer beside a reader'],
+    ["import * as serviceCommon from '../runnerUtility/serviceCommon';", 'the namespace'],
+    ["import { pairAccountFromPackage } from '../runnerUtility/adminService';", 'any value of adminService'],
+    ["export { installLaunchdJobs } from '../runnerUtility/serviceCommon';", 'a re-export'],
+    ["export * from '../runnerUtility/adminService';", 'a re-export of everything'],
+    ["const admin = require('../runnerUtility/adminService');", 'a require'],
+    ["const common = await import('../runnerUtility/serviceCommon.js');", 'a dynamic import with the .js name'],
+  ];
+  for (const [source, shape] of takes) assert.equal(getRunnerWriterImports('runners/someModule.ts', source).length, 1, shape);
+  const passes: Array<[string, string]> = [
+    ["import { getLaunchdFiles } from '../runnerUtility/serviceCommon';", 'a reader'],
+    ["import type { PairRequest } from '../runnerUtility/adminService';", 'a type-only import'],
+    ["import { type AdminServiceDeps } from '../runnerUtility/adminService';", 'a type-only specifier'],
+    ["import { writeDefinition } from './elsewhere';", 'another module'],
+  ];
+  for (const [source, shape] of passes) assert.deepEqual(getRunnerWriterImports('runners/someModule.ts', source), [], shape);
+  assert.deepEqual(getRunnerWriterImports('runnerUtility/guiAgentHeal.ts', "import { writeDefinition } from './serviceCommon';"), [], 'the runner program itself');
 });

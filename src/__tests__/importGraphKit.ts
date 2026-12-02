@@ -53,3 +53,45 @@ export function getPackageName(specifier: string): string {
   const parts = specifier.split('/');
   return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
 }
+
+/** What a source file takes from one module: the value names it imports, or `null` for everything (a namespace, a default, a re-export of all, a require). */
+export interface ModuleImport {
+  specifier: string;
+  names: string[] | null;
+}
+
+/**
+ * @description The modules `sourceText` imports VALUES from, with the names it takes: `import { a, b as c }` → `['a', 'b']`; a namespace or
+ * default import, `export * from`, `require()` and `import()` take everything (`null`). Type-only imports and specifiers are left out —
+ * they never run.
+ */
+export function getModuleImports(sourceText: string, fileName = 'scanned.ts'): ModuleImport[] {
+  const sourceFile = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const imports: ModuleImport[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      const clause = node.importClause;
+      if (!clause) imports.push({ specifier: node.moduleSpecifier.text, names: [] });
+      else if (!clause.isTypeOnly) {
+        const bindings = clause.namedBindings;
+        if (clause.name || (bindings && ts.isNamespaceImport(bindings))) imports.push({ specifier: node.moduleSpecifier.text, names: null });
+        else if (bindings) {
+          const names = bindings.elements.filter((element) => !element.isTypeOnly).map((element) => (element.propertyName ?? element.name).text);
+          imports.push({ specifier: node.moduleSpecifier.text, names });
+        }
+      }
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && !node.isTypeOnly) {
+      const clause = node.exportClause;
+      const names = clause && ts.isNamedExports(clause)
+        ? clause.elements.filter((element) => !element.isTypeOnly).map((element) => (element.propertyName ?? element.name).text)
+        : null;
+      imports.push({ specifier: node.moduleSpecifier.text, names });
+    } else if (ts.isCallExpression(node) && node.arguments.length > 0 && ts.isStringLiteralLike(node.arguments[0])
+      && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
+      imports.push({ specifier: node.arguments[0].text, names: null });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return imports;
+}
