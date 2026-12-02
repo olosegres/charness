@@ -1054,7 +1054,7 @@ describe('deliverPromptToSession: a bot-made prompt counts once it reached the s
     // Buffered: the wait for the replay and a drop are the block's tests above (`deliverPromptToSession` only wraps this); here, the answer.
     startupBuffer.markStarting(keyToString(topicKey));
     const replayed = waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(deps, topicKey, 'replayed later', onBufferedSettled));
-    await replayTexts(startupBuffer, topicKey);
+    assert.deepEqual(await replayTexts(startupBuffer, topicKey), ['replayed later'], 'it waited in the buffer');
     assert.equal(await readWithinWindow(replayed), 'forwarded', 'a buffered prompt reads as forwarded once replayed');
   });
 });

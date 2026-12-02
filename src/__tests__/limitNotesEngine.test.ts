@@ -556,11 +556,14 @@ describe('on the real json-stream adapter, a real StateStore and the real hook',
 
 describe('L12: a restart', () => {
   let dataDir: string;
+  /** Both processes' stores: flushed before the folder is removed. */
+  const stores: StateStore[] = [];
   beforeEach(() => { dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-limit-restart-')); });
-  afterEach(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  afterEach(() => removeStoreFolder(dataDir, stores.splice(0)));
 
   it('clears every inbox file at boot, and the note record survives it: no reminder before the interval, the first one when it has passed', async () => {
     const first = new StateStore(dataDir, { saveDebounceMs: 10 });
+    stores.push(first);
     await first.init();
     first.setLimitNoteRecord(key, orchestrating({ lastNoteAt: nowMs - 10 * minuteMs }));
     const inboxDir = getMidTurnInboxDir(dataDir);
@@ -571,28 +574,25 @@ describe('L12: a restart', () => {
 
     // The new process: its inbox knows nothing, the dir still holds the old files, the state is read from disk.
     const second = new StateStore(dataDir, { saveDebounceMs: 10 });
+    stores.push(second);
     await second.init();
-    try {
-      createMidTurnInbox({ inboxDir }).clearAll();
-      assert.equal(fs.existsSync(inboxDir), false, 'no inbox file is left for a session that is gone');
-      let clockMs = nowMs;
-      const notes = createLimitNotes({
-        getRecord: (target) => second.getLimitNoteRecord(target),
-        setRecord: (target, record) => second.setLimitNoteRecord(target, record),
-        getIntervalMs: () => hourMs,
-        getWindows: () => defaultLimitNoteWindows,
-        getReport: () => buildReport(),
-        getOpenCodeUsage: () => ({}),
-        getTimezone: () => 'UTC',
-        getBackendName: () => claudeJsonStreamAdapterName,
-        getNowMs: () => clockMs,
-        log: () => {},
-      });
-      assert.equal(notes.takeMidTurnNote(key), null, 'the last note was 10 min ago: a restart is no reason to remind');
-      clockMs = nowMs + 51 * minuteMs;
-      assert.ok(notes.takeMidTurnNote(key) !== null, 'the interval counts from the note on record');
-    } finally {
-      await second.flush();
-    }
+    createMidTurnInbox({ inboxDir }).clearAll();
+    assert.equal(fs.existsSync(inboxDir), false, 'no inbox file is left for a session that is gone');
+    let clockMs = nowMs;
+    const notes = createLimitNotes({
+      getRecord: (target) => second.getLimitNoteRecord(target),
+      setRecord: (target, record) => second.setLimitNoteRecord(target, record),
+      getIntervalMs: () => hourMs,
+      getWindows: () => defaultLimitNoteWindows,
+      getReport: () => buildReport(),
+      getOpenCodeUsage: () => ({}),
+      getTimezone: () => 'UTC',
+      getBackendName: () => claudeJsonStreamAdapterName,
+      getNowMs: () => clockMs,
+      log: () => {},
+    });
+    assert.equal(notes.takeMidTurnNote(key), null, 'the last note was 10 min ago: a restart is no reason to remind');
+    clockMs = nowMs + 51 * minuteMs;
+    assert.ok(notes.takeMidTurnNote(key) !== null, 'the interval counts from the note on record');
   });
 });

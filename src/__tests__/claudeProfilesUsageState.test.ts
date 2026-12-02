@@ -189,8 +189,8 @@ describe('StateStore: the used-up credit evidence of an account', () => {
 describe('StateStore: OpenCode provider usage', () => {
   it('a provider\'s auth kind and usage are stored per provider id and survive a reload; an unseen provider reads as nothing', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-usage-state-'));
+    const opened = new StateStore(dir, { saveDebounceMs: 5 });
     try {
-      const opened = new StateStore(dir, { saveDebounceMs: 5 });
       await opened.init();
       assert.deepEqual(opened.getOpenCodeProviderUsages(), {});
       assert.equal(opened.getOpenCodeProviderUsage('openai'), undefined);
@@ -202,7 +202,7 @@ describe('StateStore: OpenCode provider usage', () => {
       assert.deepEqual(reloaded.getOpenCodeProviderUsage('openai'), { authKind: 'subscription', usage: snapshot });
       assert.deepEqual(Object.keys(reloaded.getOpenCodeProviderUsages()).sort(), ['openai', 'openrouter']);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      await removeStoreFolder(dir, [opened]);
     }
   });
 });
