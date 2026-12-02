@@ -141,6 +141,8 @@ export interface InstanceLockHolder {
   pid: number;
   /** false: the lock was written on another host (a shared disk) — its pid names no process here. */
   isOnThisHost: boolean;
+  /** Which bot token the holder runs with ({@link hashToken}): the same one is this instance's own predecessor. */
+  tokenHash: string;
 }
 
 /**
@@ -152,7 +154,55 @@ export function readInstanceLockHolder(directory: string): InstanceLockHolder | 
   if (!holder) return null;
   const holderState = getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
   if (holderState === 'stale') return null;
-  return { pid: holder.pid, isOnThisHost: holderState === 'live' };
+  return { pid: holder.pid, isOnThisHost: holderState === 'live', tokenHash: holder.tokenHash };
+}
+
+/** @description The running instance that holds `directory` when it is not this process, else null. */
+export function getOtherInstanceLockHolder(directory: string): InstanceLockHolder | null {
+  const holder = readInstanceLockHolder(directory);
+  return holder && !(holder.isOnThisHost && holder.pid === process.pid) ? holder : null;
+}
+
+/** How long {@link checkIsDataDirHeldByOtherInstance} trusts an answer when asked with a cache: a log line must not read a file. */
+export const dataDirHolderCacheMs = 1000;
+const dataDirHolderCache = new Map<string, { isHeld: boolean; readAtMs: number }>();
+
+/**
+ * @description Does a running instance other than this process hold the data dir `directory`? Such a process — a test or a
+ * script started from an agent's shell, which carries the bot's `DATA_DIR` — writes nothing there: the files belong to that
+ * instance. `isCached`: answer from a read at most {@link dataDirHolderCacheMs} old (for writers called per log line).
+ */
+export function checkIsDataDirHeldByOtherInstance(directory: string, options: { isCached?: boolean } = {}): boolean {
+  const resolvedDirectory = path.resolve(directory);
+  const nowMs = Date.now();
+  const cached = dataDirHolderCache.get(resolvedDirectory);
+  if (options.isCached && cached && nowMs - cached.readAtMs < dataDirHolderCacheMs) return cached.isHeld;
+  const isHeld = getOtherInstanceLockHolder(resolvedDirectory) !== null;
+  dataDirHolderCache.set(resolvedDirectory, { isHeld, readAtMs: nowMs });
+  return isHeld;
+}
+
+/**
+ * @description Wait until no other running instance holds `directory`, the way {@link tryAcquireLockWithRetry} waits: only
+ * for a holder with this process's own bot token (its predecessor still shutting down — the worker a supervisor re-exec just
+ * stopped), up to `maxWaitMs`. Returns the holder that is still there (another bot, or one that outlived the wait), or null.
+ */
+export async function waitForOtherInstanceToLeave(directory: string, opts: {
+  maxWaitMs?: number;
+  intervalMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+} = {}): Promise<InstanceLockHolder | null> {
+  const maxWaitMs = opts.maxWaitMs ?? lockHandoffMaxWaitMs;
+  const intervalMs = opts.intervalMs ?? lockRetryIntervalMs;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const ownTokenHash = hashToken(process.env.TELEGRAM_BOT_TOKEN);
+  const deadline = Date.now() + maxWaitMs;
+  let holder = getOtherInstanceLockHolder(directory);
+  while (holder && holder.tokenHash === ownTokenHash && Date.now() < deadline) {
+    await sleep(intervalMs);
+    holder = getOtherInstanceLockHolder(directory);
+  }
+  return holder;
 }
 
 /**
@@ -268,6 +318,9 @@ export function tryAcquireLock(): AcquireResult {
  */
 export const lockHandoffMaxWaitMs = DEFAULT_WATCHDOG_MS + 2000;
 
+/** How often a wait for a holder to release reads the lock again. */
+const lockRetryIntervalMs = 100;
+
 /**
  * @description Same as {@link tryAcquireLock} but waits up to `maxWaitMs`
  * for a same-token holder to release before giving up.
@@ -293,7 +346,7 @@ export async function tryAcquireLockWithRetry(opts: {
   sleep?: (ms: number) => Promise<void>;
 } = {}): Promise<AcquireResult> {
   const maxWaitMs = opts.maxWaitMs ?? lockHandoffMaxWaitMs;
-  const intervalMs = opts.intervalMs ?? 100;
+  const intervalMs = opts.intervalMs ?? lockRetryIntervalMs;
   const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const ourTokenHash = hashToken(process.env.TELEGRAM_BOT_TOKEN);
 

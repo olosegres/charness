@@ -21,7 +21,11 @@ import {
   releaseLock,
   lockPath,
   readInstanceLockHolder,
+  getOtherInstanceLockHolder,
+  checkIsDataDirHeldByOtherInstance,
+  waitForOtherInstanceToLeave,
 } from '../instanceLock';
+import * as crypto from 'crypto';
 import { resetLegacyNameState } from '../legacyNames';
 
 let tmpRoot: string;
@@ -248,9 +252,9 @@ test('a lock without the new fields keeps today\'s logic', () => {
 test('readInstanceLockHolder: a live holder here, one on another host, none for a dead, foreign-namespace, corrupt or missing lock — and it never clears a lock', () => {
   assert.equal(readInstanceLockHolder(tmpRoot), null, 'no lock');
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
-  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: livePid, isOnThisHost: true });
+  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: livePid, isOnThisHost: true, tokenHash: 'dddddddddddd' });
   writeLock({ pid: deadPid, hostname: 'other-host', pidNamespace: readOwnPidNamespace() });
-  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: deadPid, isOnThisHost: false }, 'another host: held, never probed');
+  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: deadPid, isOnThisHost: false, tokenHash: 'dddddddddddd' }, 'another host: held, never probed');
   writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
   assert.equal(readInstanceLockHolder(tmpRoot), null, 'a dead holder');
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: 'pid:[1]' });
@@ -258,6 +262,54 @@ test('readInstanceLockHolder: a live holder here, one on another host, none for 
   fs.writeFileSync(lockPath(), '{not json');
   assert.equal(readInstanceLockHolder(tmpRoot), null, 'a corrupt lock');
   assert.equal(fs.readFileSync(lockPath(), 'utf8'), '{not json', 'read-only: the lock is left as it was');
+});
+
+test('getOtherInstanceLockHolder / checkIsDataDirHeldByOtherInstance: held by another live process, not by this one or by nobody', () => {
+  assert.equal(getOtherInstanceLockHolder(tmpRoot), null, 'no lock');
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false);
+  writeLock({ pid: process.pid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
+  assert.equal(getOtherInstanceLockHolder(tmpRoot), null, 'this process is the instance');
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false);
+  writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
+  assert.equal(getOtherInstanceLockHolder(tmpRoot)?.pid, livePid);
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true);
+  writeLock({ pid: process.pid, hostname: 'other-host', pidNamespace: readOwnPidNamespace() });
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'the same pid on another host is another instance');
+});
+
+test('checkIsDataDirHeldByOtherInstance: a cached answer is at most a second old, an uncached one reads the lock again', () => {
+  writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true);
+  fs.rmSync(lockPath());
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot, { isCached: true }), true, 'within the cache window');
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'read again');
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot, { isCached: true }), false, 'the fresh read is what the cache holds now');
+});
+
+test('waitForOtherInstanceToLeave: waits out its own predecessor (same bot token), never another bot, and gives up after its bound', async () => {
+  const ownTokenHash = crypto.createHash('sha256').update('unit-test-token-do-not-use').digest('hex').slice(0, 12);
+  const sleeps: number[] = [];
+  // The predecessor leaves after two polls.
+  writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), tokenHash: ownTokenHash });
+  const leaving = await waitForOtherInstanceToLeave(tmpRoot, {
+    intervalMs: 5,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      if (sleeps.length === 2) fs.rmSync(lockPath());
+    },
+  });
+  assert.equal(leaving, null);
+  assert.deepEqual(sleeps, [5, 5]);
+
+  writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), tokenHash: 'dddddddddddd' });
+  let otherBotSleeps = 0;
+  const otherBot = await waitForOtherInstanceToLeave(tmpRoot, { sleep: async () => { otherBotSleeps += 1; } });
+  assert.equal(otherBot?.pid, livePid);
+  assert.equal(otherBotSleeps, 0, 'another bot\'s instance is refused at once');
+
+  writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), tokenHash: ownTokenHash });
+  const stuck = await waitForOtherInstanceToLeave(tmpRoot, { maxWaitMs: 30, intervalMs: 10 });
+  assert.equal(stuck?.pid, livePid, 'a predecessor that outlives the bound is returned');
 });
 
 test('lockPath: without DATA_DIR the lock lives in ~/.charness, or in a pre-rename ~/.telegramCode that exists', () => {

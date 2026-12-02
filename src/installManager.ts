@@ -5,12 +5,12 @@ import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
-import { readInstanceLockHolder } from './instanceLock';
+import { checkIsDataDirHeldByOtherInstance, getOtherInstanceLockHolder } from './instanceLock';
 import { sleep } from './utils';
 import { getChildProcessEnvironment } from './utils/agentEnvironment';
 import { installOpenCodeCompactPlugin } from './utils/openCodeCompactPlugin';
 import { checkIsBotSkillsEnabled } from './utils/botSkills';
-import { checkIsOpenCodeServeCommand, getOpenCodeAgentConfigEnv, openCodeAgentConfigDirName, getPidlessServerLaunchReading, parseOpenCodeServerLaunch, type OpenCodeServerLaunchReading } from './utils/agentPlugin';
+import { checkIsOpenCodeServeCommand, getOpenCodeAgentConfigEnv, getPidlessServerLaunchReading, parseOpenCodeServerLaunch, type OpenCodeServerLaunchReading } from './utils/agentPlugin';
 import {
   hotReloadEnvName,
   openCodeProcessFileEnvName,
@@ -423,7 +423,7 @@ function readOpenCodeServerCredential(): OpenCodeServerCredential | null {
 /** @description Save the credential of a server generation about to start, atomically, readable by the bot's user only. */
 function saveOpenCodeServerCredential(credential: OpenCodeServerCredential): void {
   const filePath = getOpenCodeServerCredentialFilePath();
-  assertMayWriteOpenCodeServerFile(path.dirname(filePath), path.basename(filePath));
+  assertMayManageOpenCodeServer();
   const temporaryPath = `${filePath}.tmp-${process.pid}`;
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
   fs.writeFileSync(temporaryPath, `${JSON.stringify(credential)}\n`, { mode: 0o600 });
@@ -652,7 +652,7 @@ export function getDefaultOpenCodeOwnershipFilePath(baseDirectory = process.cwd(
 function saveOpenCodeServerProcessOwnership(processOwnership: OpenCodeProcessOwnership): void {
   const ownershipFilePath = readOpenCodeOwnershipFilePath();
   if (!ownershipFilePath) return;
-  assertMayWriteOpenCodeServerFile(path.dirname(ownershipFilePath), path.basename(ownershipFilePath));
+  assertMayManageOpenCodeServer();
   const ownershipDirectory = path.dirname(ownershipFilePath);
   const temporaryPath = `${ownershipFilePath}.tmp-${process.pid}`;
   fs.mkdirSync(ownershipDirectory, { recursive: true, mode: 0o700 });
@@ -697,6 +697,8 @@ function getPersistedOpenCodeProcessOwnership(
 ): OpenCodeProcessOwnership | null {
   const ownershipFilePath = readOpenCodeOwnershipFilePath();
   if (!ownershipFilePath || !fs.existsSync(ownershipFilePath)) return null;
+  // Another running instance's record names ITS server: never adopted (nor stopped, nor cleared) from here.
+  if (checkIsDataDirHeldByOtherInstance(path.dirname(ownershipFilePath))) return null;
   try {
     const [pidText, startToken, endpoint, signalScope, persistedState = 'ready'] = fs
       .readFileSync(ownershipFilePath, 'utf8')
@@ -711,7 +713,7 @@ function getPersistedOpenCodeProcessOwnership(
       (signalScope !== 'group' && signalScope !== 'process') ||
       (persistedState !== 'starting' && persistedState !== 'ready')
     ) {
-      removeOpenCodeOwnershipFile(ownershipFilePath);
+      fs.rmSync(ownershipFilePath, { force: true });
       return null;
     }
     if (expectedEndpoint && endpoint !== expectedEndpoint) return null;
@@ -728,7 +730,7 @@ function getPersistedOpenCodeProcessOwnership(
     ) {
       return processOwnership;
     }
-    removeOpenCodeOwnershipFile(ownershipFilePath);
+    fs.rmSync(ownershipFilePath, { force: true });
     return null;
   } catch (error) {
     console.warn(
@@ -749,7 +751,7 @@ function clearPersistedOpenCodeProcessOwnership(processOwnership: OpenCodeProces
       persistedOwnership.startToken === processOwnership.startToken &&
       persistedOwnership.endpoint === processOwnership.endpoint
     ) {
-      removeOpenCodeOwnershipFile(ownershipFilePath);
+      fs.rmSync(ownershipFilePath, { force: true });
     }
   } catch (error) {
     console.warn(
@@ -806,63 +808,33 @@ function getProcessStartToken(pid: number): string | null {
   }
 }
 
-/** @description The parent of process `pid`, or null when it cannot be read (gone, or no `/proc` / `ps` here). */
-function getParentPid(pid: number): number | null {
-  try {
-    if (process.platform === 'linux') {
-      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-      // Fields after the command start at #3 (state); the parent pid is #4.
-      const parentPidText = stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/)[1];
-      return parentPidText ? Number.parseInt(parentPidText, 10) : null;
-    }
-    if (process.platform === 'win32') return null;
-    const output = execFileSync('ps', ['-o', 'ppid=', '-p', pid.toString()], { encoding: 'utf8', timeout: processProbeTimeoutMs });
-    return Number.parseInt(output.trim(), 10) || null;
-  } catch {
-    return null;
-  }
-}
-
-/** How many parents up {@link checkIsProcessDescendant} looks: far deeper than supervisor → nodemon → shell → worker. */
-const maxProcessAncestryDepth = 64;
-
-/** @description Is `pid` a descendant of `ancestorPid` (the hot supervisor of the worker that holds the instance lock)? */
-function checkIsProcessDescendant(pid: number, ancestorPid: number): boolean {
-  let currentPid: number | null = pid;
-  for (let depth = 0; currentPid !== null && currentPid > 1 && depth < maxProcessAncestryDepth; depth += 1) {
-    currentPid = getParentPid(currentPid);
-    if (currentPid === ancestorPid) return true;
-  }
-  return false;
+/**
+ * @description The directories an OpenCode server's owner writes into: the credential's (beside the hot supervisor's ownership
+ * file, else `DATA_DIR`) and `DATA_DIR` (the bot's OpenCode config folder).
+ */
+function getOpenCodeServerFileDirectories(): string[] {
+  const directories = [path.dirname(getOpenCodeServerCredentialFilePath()), path.resolve(process.env.DATA_DIR || resolveDefaultDataDir())];
+  return [...new Set(directories)];
 }
 
 /**
- * @description May this process write (or remove) OpenCode server files — the credential, the ownership record, the bot's
- * OpenCode config folder — in `directory`? Not when a RUNNING instance holds that data dir (`instance.lock`) and this process
- * is neither that instance nor its hot supervisor. A shell an agent runs in inherits the bot's `DATA_DIR` (and, from a tmux
- * server an older bot started, its hot-mode handshake); a test or a script started there that brings an OpenCode server up
- * would otherwise overwrite the live bot's credential and lock the bot out of its own server.
+ * @description Refuse, before anything is probed, adopted, stopped, started or written, to manage the OpenCode server of a
+ * data dir that another running instance holds (`instance.lock`). A shell an agent runs in inherits the bot's `DATA_DIR` (and,
+ * from a tmux server an older bot started, its hot-mode handshake); a test or a script started there that brings an OpenCode
+ * server up would otherwise adopt the live bot's server, overwrite its credential — locking the bot out of its own server — or
+ * stop it.
  */
-function checkMayWriteOpenCodeServerFiles(directory: string): boolean {
-  const holder = readInstanceLockHolder(directory);
-  if (!holder) return true;
-  return holder.isOnThisHost && (holder.pid === process.pid || checkIsProcessDescendant(holder.pid, process.pid));
-}
-
-/** @description {@link checkMayWriteOpenCodeServerFiles}, failing with what to do instead: before a write that must happen. */
-function assertMayWriteOpenCodeServerFile(directory: string, fileName: string): void {
-  if (checkMayWriteOpenCodeServerFiles(directory)) return;
-  const holder = readInstanceLockHolder(directory);
-  throw new Error(
-    `[OpenCode] ${directory} belongs to the running instance ${holder?.isOnThisHost ? `pid ${holder.pid}` : 'on another host'} ` +
-      `(its instance.lock); this process (pid ${process.pid}) is not that instance and does not write ${fileName} there. ` +
-      'Run it with a DATA_DIR of its own and without CHARNESS_OPENCODE_PROCESS_FILE / TELEGRAMCODE_OPENCODE_PROCESS_FILE.',
-  );
-}
-
-/** @description Remove a stale or broken ownership record — only one this process may write ({@link checkMayWriteOpenCodeServerFiles}). */
-function removeOpenCodeOwnershipFile(ownershipFilePath: string): void {
-  if (checkMayWriteOpenCodeServerFiles(path.dirname(ownershipFilePath))) fs.rmSync(ownershipFilePath, { force: true });
+function assertMayManageOpenCodeServer(): void {
+  for (const directory of getOpenCodeServerFileDirectories()) {
+    const holder = getOtherInstanceLockHolder(directory);
+    if (!holder) continue;
+    throw new Error(
+      `[OpenCode] ${directory} belongs to the running instance ${holder.isOnThisHost ? `pid ${holder.pid}` : 'on another host'} ` +
+        `(its instance.lock); this process (pid ${process.pid}) is not that instance and does not start, adopt or stop its ` +
+        'OpenCode server or write its files. Run it with a DATA_DIR and an XDG_CONFIG_HOME of its own, without ' +
+        'CHARNESS_OPENCODE_PROCESS_FILE / TELEGRAMCODE_OPENCODE_PROCESS_FILE.',
+    );
+  }
 }
 
 export function checkIsProcessIdentityCurrent(processIdentity: ExternalProcessIdentity): boolean {
@@ -1337,6 +1309,8 @@ async function stopOpenCodeProcessOwnership(
  * Waits for the exact process to exit, escalating SIGTERM → SIGKILL.
  */
 async function stopAdoptedOpenCodeServer(serverUrl: URL): Promise<void> {
+  // The listener on the port may be another running instance's server: only an owner of these files stops one.
+  assertMayManageOpenCodeServer();
   const endpoint = serverUrl.origin;
   const port = getOpenCodePort(serverUrl);
   const ownedProcessOwnership = getOwnedOpenCodeProcessOwnership(endpoint);
@@ -1381,6 +1355,7 @@ async function stopAdoptedOpenCodeServer(serverUrl: URL): Promise<void> {
  * keeps failing prompts after an opencode update.
  */
 async function ensureOpenCodeServerUnlocked(): Promise<void> {
+  assertMayManageOpenCodeServer();
   const serverUrl = new URL(process.env.OPENCODE_URL || defaultOpenCodeUrl);
   const port = getOpenCodePort(serverUrl);
   const endpoint = serverUrl.origin;
@@ -1419,8 +1394,6 @@ async function ensureOpenCodeServerUnlocked(): Promise<void> {
   const serverLaunch = getToolLaunch(opencodeCmd, ['serve', '--hostname', '127.0.0.1', '--port', port]);
   // The raw DATA_DIR on purpose, not `resolveDataDir()` (`state.ts`, which the hot supervisor must not import): `getOpenCodeAgentConfigDir` makes it absolute.
   const dataDirectory = process.env.DATA_DIR || resolveDefaultDataDir();
-  // Before anything is written: the bot's OpenCode config folder lives in DATA_DIR, which may be a running instance's.
-  assertMayWriteOpenCodeServerFile(path.resolve(dataDirectory), openCodeAgentConfigDirName);
   const serverCredential = prepareOpenCodeServerCredential(endpoint);
   const serverEnv: NodeJS.ProcessEnv = {
     ...getOpenCodeChildEnv(),
