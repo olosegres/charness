@@ -27,6 +27,7 @@ import { RotatingJsonlFile } from '../utils/rotatingJsonlFile';
 import type { WakeUpMessage } from '../requests/requestHeader';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const topicKey: SessionKey = makeTelegramKey(-1001234567890, 42);
 const backstopMs = 90 * 60 * 1000;
@@ -134,11 +135,10 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await Promise.all(createdStores.map((store) => store.flush()));
-  createdStores = [];
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
-  fs.rmSync(fakeHome, { recursive: true, force: true });
+  await removeStoreFolder(fakeHome, createdStores);
+  createdStores = [];
 });
 
 describe('two requesters in one conversation', () => {

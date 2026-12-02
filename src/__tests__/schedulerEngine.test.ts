@@ -28,6 +28,7 @@ import { catchUpToleranceMs } from '../scheduler/recurrence';
 import type { DeliveryOutcome, FireContext, ScheduleRecord, ScheduleSpec } from '../scheduler/types';
 import type { ScheduleRunRecord } from '../scheduler/runLedger';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const threadA: SessionKey = makeTelegramKey(-1001234567890, 11);
 const threadB: SessionKey = makeTelegramKey(-1001234567890, 12);
@@ -195,11 +196,10 @@ describe('schedulerEngine', () => {
   });
 
   afterEach(async () => {
-    for (const store of stores) await store.flush();
-    stores = [];
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
-    fs.rmSync(fakeHome, { recursive: true, force: true });
+    await removeStoreFolder(fakeHome, stores);
+    stores = [];
   });
 
   async function newStore(): Promise<StateStore> {

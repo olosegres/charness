@@ -30,6 +30,7 @@ import {
 import { RateLimitedError } from '../rateLimiter';
 import type { CallApiHost } from '../outputTrace';
 import { firstPollHoldMs, installFirstUpdateBatchNote } from '../connectors/telegram/firstUpdateBatchNote';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const chatId = -1001234567890;
 const topic: SessionKey = makeTelegramKey(chatId, 11);
@@ -106,10 +107,7 @@ describe('the status mark of topic names', () => {
   });
 
   afterEach(async () => {
-    // A store's debounced save still pending would write into the folder while it is removed (ENOTEMPTY on a loaded box):
-    // flush cancels it and waits for any write in flight.
-    for (const store of stores) await store.flush();
-    fs.rmSync(fakeHome, { recursive: true, force: true });
+    await removeStoreFolder(fakeHome, stores);
   });
 
   async function createHarness(

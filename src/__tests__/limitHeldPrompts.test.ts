@@ -26,6 +26,7 @@ import {
 } from '../utils/limitHeldPrompts';
 import { LimitHeldPromptQueue } from '../utils/limitHeldPromptQueue';
 import { getPromptWithMessageContext } from '../utils/messageContext';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const topicKey = makeTelegramKey(-1001234567890, 42);
 const otherTopicKey = makeTelegramKey(-1001234567890, 43);
@@ -131,10 +132,9 @@ describe('LimitHeldPromptQueue — a held prompt is never dropped', () => {
   });
 
   afterEach(async () => {
-    await Promise.all(createdStores.map((store) => store.flush()));
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
-    fs.rmSync(fakeHome, { recursive: true, force: true });
+    await removeStoreFolder(fakeHome, createdStores);
   });
 
   it('no wait armed: nothing is held, the post goes on', async () => {

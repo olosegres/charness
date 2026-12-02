@@ -35,6 +35,7 @@ import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
 import { TodoStore } from '../todos/store';
 import { createTodoRegistry, type TodoRegistry } from '../todos/registry';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const secret = 'd'.repeat(64);
 const topicKey = makeTelegramKey(-1001111111111, 42);
@@ -101,8 +102,7 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const client of clients) await client.close().catch(() => {});
   await handle.stop();
-  await stateStore.flush();
-  fs.rmSync(fakeHome, { recursive: true, force: true });
+  await removeStoreFolder(fakeHome, [stateStore]);
 });
 
 async function connectAgent(scope: SchedulerScope): Promise<Client> {

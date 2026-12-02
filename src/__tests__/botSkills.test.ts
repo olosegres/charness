@@ -24,6 +24,7 @@ import {
   type BotSkillsSetting,
 } from '../utils/botSkills';
 import { resetInstanceSettingsCache } from '../instanceSettings';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const topic = makeTelegramKey(-1001111111111, 42);
 const otherTopic = makeTelegramKey(-1001111111111, 43);
@@ -188,8 +189,7 @@ describe('the state pair', () => {
   });
 
   afterEach(async () => {
-    await store.flush();
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    await removeStoreFolder(dataDir, [store]);
   });
 
   it('General has no value until it chooses — «never chose» is not ON, so settings.json can still decide', async () => {

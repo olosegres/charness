@@ -31,6 +31,7 @@ import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
 import { pickRequestToArmUnder } from '../requests/scheduleWait';
 import { workerWatchCheckCommand, workerWatchCheckCron, workerWatchStatusArguments } from '../scheduler/workerWatch';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const secret = 'd'.repeat(64);
 const topicKey = makeTelegramKey(-1001234567890, 42);
@@ -97,10 +98,9 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const client of clients) await client.close().catch(() => {});
   await handle.stop();
-  await store.flush();
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
-  fs.rmSync(fakeHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await removeStoreFolder(fakeHome, [store]);
 });
 
 /** The conversation key of a serialized `threadKey`, from the two keys this file uses. */

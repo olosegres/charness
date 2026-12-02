@@ -18,13 +18,17 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { StateStore } from '../state';
+import { removeStoreFolder } from './stateStoreTestKit';
 import { recentModelsLimit } from '../utils/modelRecentPlan';
 
 let dataDir: string;
 let fakeHome: string;
 let originalHome: string | undefined;
+/** Every store a test opened: flushed before its folder is removed. */
+let openStores: StateStore[] = [];
 
 beforeEach(() => {
+  openStores = [];
   fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-recent-models-'));
   dataDir = path.join(fakeHome, '.charness');
   fs.mkdirSync(dataDir, { recursive: true });
@@ -32,10 +36,10 @@ beforeEach(() => {
   process.env.HOME = fakeHome;
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
-  fs.rmSync(fakeHome, { recursive: true, force: true });
+  await removeStoreFolder(fakeHome, openStores);
 });
 
 function readRawState(): Record<string, unknown> {
@@ -44,6 +48,7 @@ function readRawState(): Record<string, unknown> {
 
 async function createStore(): Promise<StateStore> {
   const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  openStores.push(store);
   await store.init();
   return store;
 }

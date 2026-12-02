@@ -32,6 +32,7 @@ import { createSendFilesToThread } from '../utils/fileSendService';
 import { createSendMessagesToThread } from '../utils/messageSendService';
 import { createFileSendTestRecorderGateway, type RecordedFileSendGatewayCall } from './fileSendTestRecorder';
 import { createPngBytes } from './imageFixtures';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const secret = 'c'.repeat(64);
 const telegramThreadKey = keyToString(makeTelegramKey(-1001111111111, 11));
@@ -214,8 +215,7 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const client of clients) await client.close();
   await fixture.handle.stop();
-  await store.flush();
-  fs.rmSync(fakeHome, { recursive: true, force: true });
+  await removeStoreFolder(fakeHome, [store]);
 });
 
 describe('every bot tool advertises a closed input', () => {

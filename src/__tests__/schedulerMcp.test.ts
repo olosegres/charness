@@ -94,6 +94,7 @@ import {
   workerWatchStatusArguments,
   workerWatchUnreportedMinutes,
 } from '../scheduler/workerWatch';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 /** The plan's budget for the always-loaded orchestration bullet of the Telegram instructions. */
 const maxOrchestrationBulletLength = 450;
@@ -1257,10 +1258,9 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
 
   afterEach(async () => {
     await fixture.handle.stop();
-    await fixture.store.flush();
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
-    fs.rmSync(fakeHome, { recursive: true, force: true });
+    await removeStoreFolder(fakeHome, [fixture.store]);
   });
 
   it('binds an ephemeral port', () => {

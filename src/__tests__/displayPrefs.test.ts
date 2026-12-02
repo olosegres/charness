@@ -23,14 +23,18 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { StateStore } from '../state';
+import { removeStoreFolder } from './stateStoreTestKit';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
 let dataDir: string;
 let fakeHome: string;
 let originalHome: string | undefined;
+/** Every store a test opened: flushed before its folder is removed. */
+let openStores: StateStore[] = [];
 
 beforeEach(() => {
+  openStores = [];
   fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-prefs-'));
   dataDir = path.join(fakeHome, '.charness');
   fs.mkdirSync(dataDir, { recursive: true });
@@ -38,14 +42,20 @@ beforeEach(() => {
   process.env.HOME = fakeHome;
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
-  fs.rmSync(fakeHome, { recursive: true, force: true });
+  await removeStoreFolder(fakeHome, openStores);
 });
 
 const key1: SessionKey = makeTelegramKey(-1001234567890, 42);
 const key2: SessionKey = makeTelegramKey(-1001234567890, 99);
+
+function createStore(): StateStore {
+  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  openStores.push(store);
+  return store;
+}
 
 function readRawState(): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
@@ -56,7 +66,7 @@ function writeRawState(raw: Record<string, unknown>): void {
 }
 
 test('displayPrefs: absent record resolves to the locked default (minimal everywhere)', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore();
   await store.init();
   assert.deepEqual(store.getDisplayPrefs(key1), {
     thinking: 'minimal',
@@ -67,7 +77,7 @@ test('displayPrefs: absent record resolves to the locked default (minimal everyw
 });
 
 test('displayPrefs: a set override is stored and resolved back', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore();
   await store.init();
   await store.setDisplayPref(key1, 'thinking', 'full');
   await store.setDisplayPref(key1, 'toolResults', 'short');
@@ -81,7 +91,7 @@ test('displayPrefs: a set override is stored and resolved back', async () => {
 });
 
 test('displayPrefs: only the set field changes — the rest keep their defaults', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore();
   await store.init();
   await store.setDisplayPref(key1, 'toolResults', 'full');
   // Load-bearing: prove ONLY toolResults moved off its default; thinking and
@@ -95,7 +105,7 @@ test('displayPrefs: only the set field changes — the rest keep their defaults'
 });
 
 test('displayPrefs: prefs are isolated per thread', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore();
   await store.init();
   await store.setDisplayPref(key1, 'thinking', 'full');
   assert.equal(store.getDisplayPrefs(key1).thinking, 'full');
@@ -106,13 +116,13 @@ test('displayPrefs: a non-default override survives a reload from disk', async (
   // THE restart-survival case: a persisted override must re-resolve to the same
   // value after a fresh store loads state.json (the whole reason prefs live in
   // state.json and not just memory).
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore();
   await first.init();
   await first.setDisplayPref(key1, 'thinking', 'short');
   await first.setDisplayPref(key1, 'toolResults', 'full');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore();
   await second.init();
   assert.deepEqual(second.getDisplayPrefs(key1), {
     thinking: 'short',
@@ -126,7 +136,7 @@ test('displayPrefs: legacy persisted names normalize at read time, unknown falls
   // A state.json written BEFORE the vocabulary was unified still holds the old
   // names. They must keep meaning what they meant — no migration pass, no
   // surprise default. An unrecognized value (corrupt / future) → default.
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore();
   await first.init();
   // Seed a real record so the raw file carries the correct schema around it.
   await first.setDisplayPref(key1, 'thinking', 'full');
@@ -146,7 +156,7 @@ test('displayPrefs: legacy persisted names normalize at read time, unknown falls
   };
   writeRawState(raw);
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore();
   await second.init();
   assert.deepEqual(second.getDisplayPrefs(key1), {
     thinking: 'full',
@@ -163,7 +173,7 @@ test('displayPrefs: legacy persisted names normalize at read time, unknown falls
 });
 
 test('displayPrefs: setting a field back to its default clears the override on disk', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore();
   await store.init();
   await store.setDisplayPref(key1, 'thinking', 'full');
   await store.setDisplayPref(key1, 'toolResults', 'full');
@@ -192,7 +202,7 @@ test('displayPrefs: setting a field back to its default clears the override on d
 });
 
 test('displayPrefs: resetting the last override drops the record and the map', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore();
   await store.init();
   await store.setDisplayPref(key1, 'subagent', 'full');
   await store.setDisplayPref(key1, 'subagent', 'minimal'); // back to default
@@ -208,7 +218,7 @@ test('displayPrefs: resetting the last override drops the record and the map', a
 });
 
 test('displayPrefs: setting the default on an absent record is a clean no-op', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore();
   await store.init();
   await store.setDisplayPref(key1, 'thinking', 'minimal'); // default, nothing stored yet
   await store.flush();
@@ -219,12 +229,12 @@ test('displayPrefs: setting the default on an absent record is a clean no-op', a
 // ── the topic view (request/answer plan S6) rides the same record ──
 
 test('displayPrefs: the view survives a reload and leaves the detail prefs alone', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore();
   await first.init();
   await first.setDisplayPref(key1, 'view', 'answers');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore();
   await second.init();
   // Load-bearing: the view is the ONLY field that moved; a sibling topic keeps the default.
   assert.deepEqual(second.getDisplayPrefs(key1), {
@@ -237,7 +247,7 @@ test('displayPrefs: the view survives a reload and leaves the detail prefs alone
 });
 
 test('displayPrefs: setting the view back to the full stream clears it on disk, and an unknown value reads as the default', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore();
   await store.init();
   await store.setDisplayPref(key1, 'view', 'streamAnswers');
   await store.setDisplayPref(key1, 'view', 'stream');
@@ -249,7 +259,7 @@ test('displayPrefs: setting the view back to the full stream clears it on disk, 
   const raw = readRawState();
   (raw.displayPrefs as Record<string, Record<string, string>>)[keyToString(key1)].view = 'everything';
   writeRawState(raw);
-  const reloaded = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const reloaded = createStore();
   await reloaded.init();
   assert.equal(reloaded.getDisplayPrefs(key1).view, 'stream', 'a corrupt or future view falls back to the default');
   assert.equal(reloaded.getDisplayPrefs(key1).thinking, 'full', 'the detail prefs beside it still resolve');

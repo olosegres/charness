@@ -37,6 +37,7 @@ import type { DeliveryOutcome, FireContext, ScheduleRecord, ScheduleSpec } from 
 import type { ScheduleRunRecord } from '../scheduler/runLedger';
 import { applyProcessTimezone } from '../utils/timezone';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const thread: SessionKey = makeTelegramKey(-1001111111111, 11);
 const everyMorningAtNine: ScheduleSpec = { kind: 'cron', cronExpr: '0 9 * * *' };
@@ -95,12 +96,11 @@ describe('recomputeSchedulesForTimezoneChange', () => {
   });
 
   afterEach(async () => {
-    for (const store of stores) await store.flush();
-    stores = [];
     applyProcessTimezone(null);
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
-    fs.rmSync(fakeHome, { recursive: true, force: true });
+    await removeStoreFolder(fakeHome, stores);
+    stores = [];
   });
 
   async function newStore(): Promise<StateStore> {

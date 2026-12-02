@@ -27,6 +27,7 @@ import type { OpenRequestState, RequestAlertReason, RequestWakeUpReason } from '
 import type { PostToSessionResult, SessionPromptText } from '../postToSession';
 import { RotatingJsonlFile } from '../utils/rotatingJsonlFile';
 import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const issueKey: SessionKey = makeJiraKey('PROJ-1');
 const handOver = { kind: 'trackerEvent' as const, attributes: { issueKey: 'PROJ-1', triggerId: '100', requester: 'ann' } };
@@ -128,11 +129,10 @@ beforeEach(() => {
 afterEach(async () => {
   for (const engine of engines) engine.stop();
   engines = [];
-  await Promise.all(createdStores.map((store) => store.flush()));
-  createdStores = [];
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
-  fs.rmSync(fakeHome, { recursive: true, force: true });
+  await removeStoreFolder(fakeHome, createdStores);
+  createdStores = [];
 });
 
 describe('postRequest', () => {
