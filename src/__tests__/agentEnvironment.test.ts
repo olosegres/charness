@@ -226,11 +226,13 @@ function createBotEnvironment(base: NodeJS.ProcessEnv = process.env): NodeJS.Pro
 }
 
 describe('the bot\'s own secrets never reach a child it starts for an agent', () => {
-  it('names the Telegram bot token, the operator\'s OpenCode password and the hot-mode handshake — and drops only them', () => {
+  it('names the Telegram bot token, the operator\'s OpenCode password and the hot-mode handshake (the speech sidecar\'s owner too) — and drops only them', () => {
     assert.deepEqual([...botSecretEnvironmentNames].sort(), ['OPENCODE_PASSWORD', 'TELEGRAM_BOT_TOKEN']);
     assert.deepEqual([...botHandshakeEnvironmentNames].sort(), [
       'CHARNESS_HOT_RELOAD',
       'CHARNESS_OPENCODE_PROCESS_FILE',
+      'CHARNESS_STT_OWNER_PID',
+      'CHARNESS_STT_OWNER_START_TOKEN',
       'TELEGRAMCODE_HOT_RELOAD',
       'TELEGRAMCODE_OPENCODE_PROCESS_FILE',
     ]);

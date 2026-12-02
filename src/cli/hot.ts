@@ -13,12 +13,10 @@ import {
   setOpenCodeOwnershipFileEnv,
   stopOpenCodeServer,
 } from '../installManager';
-import { hotReloadEnvName, resolveDefaultDataDir, warnLegacyNamesAtBoot } from '../legacyNames';
+import { hotReloadEnvName, resolveDefaultDataDir, sttOwnerPidEnvName, sttOwnerStartTokenEnvName, warnLegacyNamesAtBoot } from '../legacyNames';
 import {
   createDefaultSttSidecarOwnerDeps,
   stopRecordedSttSidecar,
-  sttOwnerPidEnvName,
-  sttOwnerStartTokenEnvName,
   type SttOwnerContext,
 } from '../stt/sttSidecarOwner';
 import { migrateLegacyNamesUnderLock } from '../legacyMigration';

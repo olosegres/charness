@@ -28,14 +28,13 @@ import {
   getSttSidecarConfigHash,
   getSttSidecarTranscriptionEndpoint,
   resolveSttOwnerContext,
-  sttOwnerPidEnvName,
-  sttOwnerStartTokenEnvName,
   sttSidecarTokenEnvName,
   type SttOwnerContext,
   type SttSidecarEndpoint,
   type SttSidecarOwnerDeps,
 } from '../stt/sttSidecarOwner';
 import { transcribeWithEngines, warmUpFirstEngine } from '../stt/transcribeChain';
+import { sttOwnerPidEnvName, sttOwnerStartTokenEnvName } from '../legacyNames';
 
 const fixturesDir = path.join(__dirname, 'fixtures');
 const fakeSidecarPath = path.join(fixturesDir, 'fakeSttSidecar.cjs');

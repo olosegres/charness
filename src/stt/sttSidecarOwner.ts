@@ -10,6 +10,7 @@ import {
   startExternallyParentedProcess,
   type ExternalProcessIdentity,
 } from '../installManager';
+import { sttOwnerPidEnvName, sttOwnerStartTokenEnvName } from '../legacyNames';
 import { formatLocalClock } from '../utils/localClock';
 import { getSidecarScriptPath, getSttPaths, gigaamScriptVersion, type SttPaths } from './sttInstall';
 import { getSttChildEnv } from './sttChildEnv';
@@ -41,9 +42,6 @@ import type { TranscriptionEndpoint } from '../utils/transcribeAudio';
  * - Every signal is guarded by the recorded process start token.
  */
 
-/** Exported by the hot supervisor to its worker: the supervisor's pid and `/proc` start token. */
-export const sttOwnerPidEnvName = 'CHARNESS_STT_OWNER_PID';
-export const sttOwnerStartTokenEnvName = 'CHARNESS_STT_OWNER_START_TOKEN';
 /** The env variable the sidecar reads its bearer token from (never an argument: `ps` shows arguments). */
 export const sttSidecarTokenEnvName = 'CHARNESS_STT_SIDECAR_TOKEN';
 

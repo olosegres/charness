@@ -329,7 +329,8 @@ a sidecar is held in memory only after someone used voice (60 minutes by default
 or when a voice note arrives.
 
 **The owner** is the long-lived process the sidecar dies with: in hot mode the `charness hot` supervisor, which exports
-`CHARNESS_STT_OWNER_PID` + `CHARNESS_STT_OWNER_START_TOKEN` to its worker; in plain mode the bot process. A worker
+`CHARNESS_STT_OWNER_PID` + `CHARNESS_STT_OWNER_START_TOKEN` to its worker (names in `legacyNames.ts`; no process the bot
+starts for an agent gets them — `botHandshakeEnvironmentNames`); in plain mode the bot process. A worker
 without the variables (an older supervisor) has no owner context, the engine is skipped and `/stt` says to restart the
 supervisor.
 

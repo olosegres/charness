@@ -62,6 +62,12 @@ export const openCodeProcessFileEnvName: RenamedEnvName = {
   legacy: 'TELEGRAMCODE_OPENCODE_PROCESS_FILE',
 };
 const supervisorEnvNames: readonly RenamedEnvName[] = [hotReloadEnvName, openCodeProcessFileEnvName];
+/**
+ * The rest of the hot supervisor → worker handshake: the supervisor's pid and `/proc` start token, the owner the local speech
+ * engine's sidecar dies with (`stt/sttSidecarOwner.ts`). Introduced after the rename, so it has no legacy name.
+ */
+export const sttOwnerPidEnvName = 'CHARNESS_STT_OWNER_PID';
+export const sttOwnerStartTokenEnvName = 'CHARNESS_STT_OWNER_START_TOKEN';
 
 /**
  * @description The value of a renamed variable: the current name wins, the legacy
