@@ -230,6 +230,47 @@ export function claimDataDirForHotWorker(directory: string | null): void {
   dataDirClaim = directory === null ? null : { directory: path.resolve(directory), tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN) };
 }
 
+/**
+ * The file in an instance's config folder (beside its real `.env`) that names the data dir of the instance using that folder:
+ * `{ dataDirectory }`. A process with a data dir of its own reaches the bot's config folder through the bot's `.env` all the same;
+ * this record lets the config-folder guard (`assertMayWriteConfigDirFile`) find the instance there. It is judged by that data dir's
+ * live holder, never by itself: one left behind (the instance is gone) holds nothing, so it is only ever rewritten, never removed —
+ * a worker's release must not open a gap while its supervisor still holds the data dir.
+ */
+export const configDirHolderFileName = 'instance-holder.json';
+
+/**
+ * @description Record in this process's config folder that the instance of `dataDirectory` uses it. Best effort: a config folder
+ * that cannot be written (a read-only mount) keeps the lock's own record (`configDirectory`), which guards a process that carries
+ * the instance's `DATA_DIR`.
+ */
+function recordInstanceInConfigDirectory(dataDirectory: string): void {
+  const configDirectory = getConfigDirectory();
+  const recordPath = path.join(configDirectory, configDirHolderFileName);
+  const tempPath = `${recordPath}.${process.pid}.tmp`;
+  try {
+    fs.mkdirSync(configDirectory, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(tempPath, JSON.stringify({ dataDirectory: path.resolve(dataDirectory) }));
+    fs.renameSync(tempPath, recordPath);
+  } catch {
+    try {
+      fs.unlinkSync(tempPath);
+    } catch {
+      // nothing was written
+    }
+  }
+}
+
+/** @description The data dir the instance record in `configDirectory` names ({@link configDirHolderFileName}), or null. */
+export function readConfigDirHolderDataDirectory(configDirectory: string): string | null {
+  try {
+    const record: { dataDirectory?: string } = JSON.parse(fs.readFileSync(path.join(configDirectory, configDirHolderFileName), 'utf8'));
+    return typeof record.dataDirectory === 'string' && path.isAbsolute(record.dataDirectory) ? record.dataDirectory : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The data dir whose hold record this process wrote ({@link holdDataDirForInstance}), until it releases it. */
 let ownHoldDirectory: string | null = null;
 
@@ -258,6 +299,7 @@ export function holdDataDirForInstance(directory: string): void {
   fs.writeFileSync(tempPath, JSON.stringify(record, null, 2));
   fs.renameSync(tempPath, holdPath);
   ownHoldDirectory = resolvedDirectory;
+  recordInstanceInConfigDirectory(resolvedDirectory);
 }
 
 /** @description Remove the hold record this process wrote ({@link holdDataDirForInstance}); one another process rewrote is left. */
@@ -499,12 +541,14 @@ export function tryAcquireLock(): AcquireResult {
       // Replaced in one step: the folder is never without a lock between the old image and this one.
       fs.renameSync(tmpPath, lp);
       ownLockStartedAt = payload.startedAt;
+      recordInstanceInConfigDirectory(path.dirname(lp));
       return { ok: true };
     }
     for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt++) {
       try {
         fs.linkSync(tmpPath, lp);
         ownLockStartedAt = payload.startedAt;
+        recordInstanceInConfigDirectory(path.dirname(lp));
         return { ok: true };
       } catch (e: unknown) {
         const code = (e as NodeJS.ErrnoException)?.code;

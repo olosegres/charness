@@ -21,7 +21,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { appendDiagLog } from '../diagLog';
-import { checkIsDataDirHeldByOtherInstance } from '../instanceLock';
+import { checkIsDataDirHeldByOtherInstance, configDirHolderFileName, instanceHoldFileName } from '../instanceLock';
 import { flushTraceBufferSyncOnExit, pruneTraceBuckets, setTraceConfig, traceRecvUpdate } from '../outputTrace';
 import { StateStore } from '../state';
 import { getHourBucketPath, retentionMs } from '../utils/rotatingLogFile';
@@ -333,5 +333,57 @@ test('the config folder the running instance holding this data dir names in its 
     fs.rmSync(path.join(dataDir, 'instance.lock'), { force: true });
     clearHeldDataDirCache();
     fs.rmSync(configRoot, { recursive: true, force: true });
+  }
+});
+
+test('the config folder is compared as a real path on both sides: a lock that records a symlink to the folder refuses a save into it', { skip: process.platform === 'win32' }, () => {
+  const dataDir = getOwnTestDataDir();
+  const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'live-config-link-'));
+  try {
+    const liveConfigDir = path.join(fs.realpathSync(configRoot), 'live');
+    fs.mkdirSync(liveConfigDir);
+    const linkToLiveConfigDir = path.join(configRoot, 'link');
+    fs.symlinkSync(liveConfigDir, linkToLiveConfigDir);
+    writeLiveInstanceLock(dataDir, process.ppid, undefined, linkToLiveConfigDir);
+    clearHeldDataDirCache();
+    assert.equal(saveInstanceSettingsChange(path.join(liveConfigDir, 'settings.json'), { defaultEffort: 'low' }), 'EDATADIRHELD');
+    assert.deepEqual(fs.readdirSync(liveConfigDir), [], 'nothing written');
+  } finally {
+    fs.rmSync(path.join(dataDir, 'instance.lock'), { force: true });
+    clearHeldDataDirCache();
+    fs.rmSync(configRoot, { recursive: true, force: true });
+  }
+});
+
+test('a process with a data dir of its own saves nothing into a config folder whose instance record names a data dir another live instance holds; a record left behind or this process\'s own refuses nothing', { skip: process.platform === 'win32' }, () => {
+  const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'live-config-record-'));
+  const liveDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-data-dir-'));
+  try {
+    const liveConfigDir = path.join(fs.realpathSync(configRoot), 'live');
+    fs.mkdirSync(liveConfigDir);
+    const settingsFile = path.join(liveConfigDir, 'settings.json');
+    fs.writeFileSync(path.join(liveConfigDir, configDirHolderFileName), JSON.stringify({ dataDirectory: liveDataDir }));
+    // The live instance holds its own data dir — not this process's — and records this config folder in its lock.
+    writeLiveInstanceLock(liveDataDir, process.ppid, undefined, liveConfigDir);
+    const before = readFolderSnapshot(liveConfigDir);
+    assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), 'EDATADIRHELD');
+    assert.throws(() => saveSttConfig(path.join(liveConfigDir, 'stt.json'), createEmptySttConfig()), DataDirHeldError);
+    assert.deepEqual(readFolderSnapshot(liveConfigDir), before, 'the live config folder is as it was');
+
+    // Between two workers the hot supervisor's hold record holds the data dir.
+    writeLiveInstanceLock(liveDataDir, process.ppid, undefined, liveConfigDir);
+    fs.renameSync(path.join(liveDataDir, 'instance.lock'), path.join(liveDataDir, instanceHoldFileName));
+    assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), 'EDATADIRHELD', 'held by the hold record');
+    fs.rmSync(path.join(liveDataDir, instanceHoldFileName));
+
+    writeLiveInstanceLock(liveDataDir, process.ppid, undefined, path.join(configRoot, 'moved'));
+    assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), null, 'the instance uses another config folder now');
+    writeLiveInstanceLock(liveDataDir, process.pid, undefined, liveConfigDir);
+    assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'high' }), null, 'this process is that instance');
+    fs.rmSync(path.join(liveDataDir, 'instance.lock'));
+    assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), null, 'a record whose data dir nobody holds');
+  } finally {
+    fs.rmSync(configRoot, { recursive: true, force: true });
+    fs.rmSync(liveDataDir, { recursive: true, force: true });
   }
 });

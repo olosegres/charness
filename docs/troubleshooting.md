@@ -75,7 +75,8 @@ written in another pid namespace of the same host (a restarted container) counts
 containers of one host that share a `DATA_DIR` are not told apart — give each its own. The process neither adopted, stopped nor
 started the bot's OpenCode server nor wrote its server files, and nothing of the bot's code it runs writes into that
 `DATA_DIR`: a log line or a trace record is skipped, any other write — a delete or move of a folder that contains it included, and a save of `settings.json` or `stt.json` into the
-config folder the running instance records in its lock — fails with "refusing to write <file>: <dir> belongs to the
+config folder the running instance records in its lock, or into one whose `instance-holder.json` names a data dir a running instance
+holds (a process with a data folder of its own reaches the bot's config folder through the bot's `.env` all the same) — fails with "refusing to write <file>: <dir> belongs to the
 running instance pid N (its instance.lock), not to this process (pid M)". Only what agents record there on purpose passes
 (`charness claude-profiles`, the bot's hooks in its agents), and the jobs the bot starts itself: the speech-engine install
 is handed the bot's lock on its command line and installs into its data dir, also after the bot reloaded or restarted in

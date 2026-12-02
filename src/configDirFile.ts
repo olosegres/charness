@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { getConfigDirectory } from './configDirectory';
 import { dataDirFs, DataDirHeldError } from './dataDirFs';
-import { getOtherInstanceLockHolder, resolveOwnDataDirectory } from './instanceLock';
+import { getOtherInstanceLockHolder, readConfigDirHolderDataDirectory, resolveOwnDataDirectory } from './instanceLock';
 
 /**
  * @description The mechanics every JSON file in the charness config directory shares (`stt.json`, `settings.json`):
@@ -35,25 +35,39 @@ export function getConfigDirFilePath(fileName: string, env: NodeJS.ProcessEnv = 
   return path.join(getConfigDirectory(env, homeDir), fileName);
 }
 
+/** @description `directory` with its symlinks resolved; as given when it is not there yet (a save would create it under that name). */
+function getRealDirectory(directory: string): string {
+  try {
+    return fs.realpathSync(directory);
+  } catch {
+    return directory;
+  }
+}
+
 /**
- * @description Throw {@link DataDirHeldError} when `filePath` is a file of the config directory of the running instance that holds
- * this process's data dir — the folder its `instance.lock` names. A test or a script started from an agent's shell carries the
- * bot's `DATA_DIR` and reaches the bot's config directory through its `.env`; a save there would change the live bot's settings.
+ * @description Throw {@link DataDirHeldError} when `filePath` is a file of the config directory of another running instance. A
+ * test or a script started from an agent's shell reaches the bot's config directory through its `.env`; a save there would change
+ * the live bot's settings. Two ways it is found, both compared as real paths (a symlinked folder is the same folder):
+ *   - the folder the lock of this process's data dir records — a process that carries the bot's `DATA_DIR`;
+ *   - the instance record in the target folder (`instance-holder.json`): the data dir of the instance using it, held by another
+ *     live instance (its lock, or its hot supervisor's hold) whose lock records this folder — a process with a data dir of its own.
+ * A record whose data dir nobody holds (left behind), this process's own or its claim's, refuses nothing.
  * The writers of the config directory's own files (`settings.json`, `stt.json`, the migration marker) ask this first.
  */
 export function assertMayWriteConfigDirFile(filePath: string): void {
-  const holder = getOtherInstanceLockHolder(resolveOwnDataDirectory());
-  if (holder === null || holder.configDirectory === null) return;
-  const targetDirectory = path.dirname(path.resolve(filePath));
-  let realTargetDirectory = targetDirectory;
-  try {
-    realTargetDirectory = fs.realpathSync(targetDirectory);
-  } catch {
-    // Not there yet: the save would create it, under the name it was given.
+  const resolvedPath = path.resolve(filePath);
+  const realTargetDirectory = getRealDirectory(path.dirname(resolvedPath));
+  const ownDataDirHolder = getOtherInstanceLockHolder(resolveOwnDataDirectory());
+  if (ownDataDirHolder?.configDirectory && getRealDirectory(ownDataDirHolder.configDirectory) === realTargetDirectory) {
+    throw new DataDirHeldError(resolvedPath, { dataDirectory: realTargetDirectory, holder: ownDataDirHolder });
   }
-  if (realTargetDirectory === holder.configDirectory) {
-    throw new DataDirHeldError(path.resolve(filePath), { dataDirectory: holder.configDirectory, holder });
-  }
+  const recordedDataDirectory = readConfigDirHolderDataDirectory(realTargetDirectory);
+  if (recordedDataDirectory === null) return;
+  const recordedHolder = getOtherInstanceLockHolder(recordedDataDirectory);
+  if (recordedHolder === null) return;
+  // The instance moved to another config folder since it wrote the record here: this folder is not its any more.
+  if (recordedHolder.configDirectory !== null && getRealDirectory(recordedHolder.configDirectory) !== realTargetDirectory) return;
+  throw new DataDirHeldError(resolvedPath, { dataDirectory: realTargetDirectory, holder: recordedHolder });
 }
 
 /** @name ConfigValidation @description What a file's validator says about a parsed JSON object. */
