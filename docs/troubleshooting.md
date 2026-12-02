@@ -85,9 +85,10 @@ is handed the bot's lock on its command line and installs into its data dir, als
 place meanwhile, before its first line included (one handed a lock that is not the bot's any more exits 4 and writes nothing) (a lock there with the same bot token held by a live process still counts as the bot's). The folder stays the
 bot's also while no `instance.lock` is in it for a moment: `charness hot` keeps `instance.hold` there from its start to its exit
 (its first compile, every worker reload, its own restart) and only its own worker takes the lock under it (another `charness`
-with the bot's own `.env` included); a plain `charness` keeps its lock across a restart in place (an update, a rollback); and a process refused in a data dir once stays refused there until it holds that lock itself. The bot knows its own
-lock and hold by its pid and the time its process started, so a host renamed while it runs (macOS renames with the network) never
-makes it refuse itself. An `instance.hold`
+with the bot's own `.env` included); a plain `charness` keeps its lock across the restart after an update (a boot rollback
+releases it first: the version it restores may not know a kept lock); and a process refused in a data dir once stays refused
+there until it holds that lock itself. The bot knows its own lock and hold by its pid and the time its process started, so a
+host renamed while it runs (macOS renames with the network) never makes it refuse itself. An `instance.hold`
 left behind by a killed supervisor names a pid that is gone and holds nothing. Give it a `DATA_DIR`, an
 `XDG_CONFIG_HOME` (OpenCode's plugin folder is under it) and an `ENV_FILE` (`settings.json` and `stt.json` live beside it) of its
 own; a test file run by hand takes all three from `--import ./src/__tests__/globalTestSetup.ts`.

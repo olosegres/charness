@@ -56,6 +56,16 @@ export function reexecProcess(target: ReexecTarget, env: NodeJS.ProcessEnv, deps
   }
 }
 
+/**
+ * @description A boot rollback's restart onto the restored install: release the instance lock first, then {@link reexecProcess}.
+ * The restored install is an OLDER version, which may not know that a lock with its own pid is its own to replace (4.4.0 waits for
+ * itself and exits "already running"), so it must find the data dir free. The forward update restart keeps the lock.
+ */
+export function reexecOntoRestoredInstall(target: ReexecTarget, env: NodeJS.ProcessEnv, deps: ReexecDeps & { releaseLock: () => void }): void {
+  deps.releaseLock();
+  reexecProcess(target, env, deps);
+}
+
 /** @description The real dependencies of {@link reexecProcess}. */
 export function createDefaultReexecDeps(): ReexecDeps {
   const nativeExecve = process.execve;

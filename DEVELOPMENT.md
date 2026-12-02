@@ -98,8 +98,9 @@ keep when touching the restart path:
 
 - **A restart in place is `process.execve`** (the same pid) of `node <packageRoot>/dist/cli.js <original arguments>` with
   the environment as it was at launch — `cli.ts`'s FIRST import snapshots it, so an edited `.env` is read afresh. Nothing
-  may be imported before `launchEnvironment`. A plain process keeps its `instance.lock` across it (the new image replaces its own
-  lock); a hot supervisor keeps `DATA_DIR/instance.hold` from its start to its exit, re-execs included.
+  may be imported before `launchEnvironment`. A plain process keeps its `instance.lock` across an update's restart (the new image — the same pid and
+  process start — replaces its own lock, also after a host rename); a boot rollback releases it first, for older code. A hot
+  supervisor keeps `DATA_DIR/instance.hold` from its start to its exit, re-execs included; only its worker (`CHARNESS_HOT_SUPERVISOR_PID`) takes the lock under it.
 - **The hot supervisor re-executes itself** when a file it loaded changed: at start it writes `DATA_DIR/hot-supervisor.json`
   (pid, start token, hash of every loaded `dist/` module); a new worker compares it with `dist/` and, at its idle point,
   sends `SIGUSR2` — only when pid and start token match. The supervisor stops `tsc -w` and nodemon, leaves the OpenCode

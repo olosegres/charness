@@ -1,14 +1,14 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { loadEnvWithConnectorGuards } from './connectorGuards';
-import { acquireLock, installLockCleanupHandlers } from '../instanceLock';
+import { acquireLock, installLockCleanupHandlers, releaseLock } from '../instanceLock';
 import { resolveDataDir } from '../state';
 import { installConsoleFileTap, startConsoleFileWrites } from '../utils/consoleFileTap';
 import { warnLegacyNamesAtBoot } from '../legacyNames';
 import { migrateLegacyNames } from '../legacyMigration';
 import { createBootRollback } from '../selfUpdate/bootRollback';
 import { getLaunchEnvironment } from '../selfUpdate/launchEnvironment';
-import { createDefaultReexecDeps, getReexecTarget, reexecProcess } from '../selfUpdate/restart';
+import { createDefaultReexecDeps, getReexecTarget, reexecOntoRestoredInstall } from '../selfUpdate/restart';
 import { runBootUpdateCheck } from '../selfUpdate/updatePending';
 
 /**
@@ -96,10 +96,10 @@ export async function runBot(options: { isHotWorker?: boolean } = {}): Promise<v
 
 /**
  * @description The boot-time half of a safe update: a version that cannot start is put back by the process that failed to
- * start it, holding the instance lock. A plain process then restarts onto the restored install KEEPING the lock (`process.execve`
- * keeps the pid, and the new image replaces its own lock, so the data dir is never without a holder; a failed `execve` exits,
- * and the exit handler releases it); a hot worker exits cleanly instead (the exit
- * handler releases the lock), and its watcher rebuilds the reset checkout and starts a new worker.
+ * start it, holding the instance lock. A plain process then releases the lock and restarts onto the restored install
+ * (`process.execve` keeps the pid; the restored, older code takes the lock afresh and may not know a kept one —
+ * `reexecOntoRestoredInstall`); a hot worker exits cleanly instead (the exit handler releases the lock), and its watcher rebuilds
+ * the reset checkout and starts a new worker.
  */
 async function handleUpdateRollbackAtBoot(isHotWorker: boolean): Promise<void> {
   const packageRoot = path.resolve(__dirname, '..', '..');
@@ -113,5 +113,6 @@ async function handleUpdateRollbackAtBoot(isHotWorker: boolean): Promise<void> {
     process.exit(0);
     return;
   }
-  reexecProcess(getReexecTarget({ execPath: process.execPath, packageRoot, argv: process.argv }), getLaunchEnvironment(), createDefaultReexecDeps());
+  const target = getReexecTarget({ execPath: process.execPath, packageRoot, argv: process.argv });
+  reexecOntoRestoredInstall(target, getLaunchEnvironment(), { ...createDefaultReexecDeps(), releaseLock });
 }

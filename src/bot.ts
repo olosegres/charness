@@ -17743,7 +17743,8 @@ export async function startBot(): Promise<void> {
   // The ordered sequence is the same for a signal and for an update's restart; only what happens AFTER it differs
   // (`exit` ends the process, the restart replaces it with a fresh image of the same install). A restart in place keeps the
   // instance lock (`isLockKept`): the new image, the same pid, replaces it, so the data dir is never without a holder; if
-  // `execve` fails the process exits and the exit handler releases it.
+  // `execve` fails the process exits and the exit handler releases it. Only the forward update keeps it: its new image is this
+  // release or a later one, which knows a kept lock; a boot rollback restarts onto older code and releases it first.
   const keepLockAcrossRestart = (): void => {};
   const runShutdown = (signal: string, exit: (code: number) => void, isLockKept = false): Promise<void> =>
     gracefulShutdown({

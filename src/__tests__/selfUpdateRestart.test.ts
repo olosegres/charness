@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getLaunchEnvironment } from '../selfUpdate/launchEnvironment';
-import { getReexecProblems, getReexecTarget, reexecProcess, restartFailedExitCode, type ReexecDeps } from '../selfUpdate/restart';
+import { getReexecProblems, getReexecTarget, reexecOntoRestoredInstall, reexecProcess, restartFailedExitCode, type ReexecDeps } from '../selfUpdate/restart';
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 const probePath = path.join(__dirname, 'fixtures', 'reexecProbe.ts');
@@ -73,6 +73,18 @@ describe('reexecProcess with a fake execve', () => {
     reexecProcess(target, {}, deps);
     assert.deepEqual(exits, [restartFailedExitCode]);
     assert.match(logs[0], /no process\.execve/);
+  });
+
+  test('a boot rollback releases the instance lock BEFORE the restart onto the restored install: the older code must find the data dir free', () => {
+    const events: string[] = [];
+    const { deps } = createDeps({
+      execve: (file) => {
+        events.push(`execve ${file}`);
+        throw new Error('stands in for the process being gone');
+      },
+    });
+    reexecOntoRestoredInstall(target, {}, { ...deps, releaseLock: () => events.push('releaseLock') });
+    assert.deepEqual(events, ['releaseLock', `execve ${target.file}`]);
   });
 });
 
