@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { StateStore } from '../state';
+import { removeStoreFolder } from './stateStoreTestKit';
 import { getServedPlatforms } from '../platform/connectorSet';
 import { getPersistedConversations, getUnservedStateError } from '../platform/unservedStateGuard';
 import { createScheduleRecord } from '../scheduler/store';
@@ -46,8 +47,8 @@ describe('the unserved-state guard (R13)', () => {
     store = new StateStore(dataDir, { saveDebounceMs: 5 });
     await store.init();
   });
-  afterEach(() => {
-    fs.rmSync(dataDir, { recursive: true, force: true });
+  afterEach(async () => {
+    await removeStoreFolder(dataDir, [store]);
   });
 
   async function addConversationsOfEveryKind(): Promise<void> {

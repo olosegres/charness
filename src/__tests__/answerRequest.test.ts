@@ -13,6 +13,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { StateStore } from '../state';
+import { removeStoreFolder } from './stateStoreTestKit';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { RequestLedger, requestHistoryMaxBytes } from '../requests/requestLedger';
 import { answerRequest, type AnswerRequestArgs } from '../requests/answerRequest';
@@ -37,6 +38,8 @@ let originalHome: string | undefined;
 let ledger: RequestLedger;
 let sink: RecordingSink;
 let sinks: AnswerSinks;
+/** Every store a test opened: the teardown flushes them before it removes the folder. */
+let openStores: StateStore[];
 
 function createRecordingSink(): RecordingSink {
   const recording: RecordingSink = {
@@ -66,10 +69,12 @@ function createArgs(requestId: string, overrides: Partial<AnswerRequestArgs> = {
 
 beforeEach(async () => {
   originalHome = process.env.HOME;
+  openStores = [];
   fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-answers-'));
   process.env.HOME = fakeHome;
   const dataDir = path.join(fakeHome, 'data');
   const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  openStores.push(store);
   await store.init();
   ledger = new RequestLedger({
     store,
@@ -79,10 +84,10 @@ beforeEach(async () => {
   sinks = new Map([['telegram', sink]]);
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
-  fs.rmSync(fakeHome, { recursive: true, force: true });
+  await removeStoreFolder(fakeHome, openStores);
 });
 
 describe('answerRequest close rules', () => {
@@ -332,6 +337,7 @@ describe('answerRequest during boot', () => {
     await ledger.load();
     const request = await ledger.createRequest(topicKey, origin);
     const storeAfterRestart = new StateStore(path.join(fakeHome, 'data'), { saveDebounceMs: 5 });
+    openStores.push(storeAfterRestart);
     await storeAfterRestart.init();
     const ledgerAfterRestart = new RequestLedger({
       store: storeAfterRestart,

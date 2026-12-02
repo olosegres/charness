@@ -17,6 +17,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { StateStore } from '../state';
+import { removeStoreFolder } from './stateStoreTestKit';
 import { keyToString } from '../sessionKey';
 import { RequestLedger, requestHistoryMaxBytes } from '../requests/requestLedger';
 import { answerRequest } from '../requests/answerRequest';
@@ -130,12 +131,9 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const client of clients) await client.close().catch(() => {});
   await handle.stop();
-  // The debounced save of the answer that just closed a request would land in the folder while it is being removed (ENOTEMPTY on a
-  // loaded box): it is written first, and a write that is still on its way is retried against, never raced.
-  await store.flush();
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
-  fs.rmSync(fakeHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await removeStoreFolder(fakeHome, [store]);
 });
 
 async function connectAgent(scope: SchedulerScope): Promise<Client> {

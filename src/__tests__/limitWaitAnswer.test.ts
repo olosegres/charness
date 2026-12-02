@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { StateStore } from '../state';
+import { removeStoreFolder } from './stateStoreTestKit';
 import type { SessionKey } from '../sessionKey';
 import { RequestLedger, requestHistoryMaxBytes } from '../requests/requestLedger';
 import { RequestWakeUpEngine } from '../requests/wakeUpEngine';
@@ -37,10 +38,13 @@ let fakeHome: string;
 let originalHome: string | undefined;
 let deliveries: RequestAnswerDelivery[];
 let deliveryResult: AnswerDeliveryResult;
+/** Every store a test opened: the teardown flushes them before it removes the folder. */
+let openStores: StateStore[];
 
 async function createDeps(): Promise<LimitWaitAnswerDeps & { ledger: RequestLedger }> {
   const dataDir = path.join(fakeHome, 'data');
   const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  openStores.push(store);
   await store.init();
   const ledger = new RequestLedger({
     store,
@@ -68,16 +72,17 @@ async function createDeps(): Promise<LimitWaitAnswerDeps & { ledger: RequestLedg
 
 beforeEach(() => {
   originalHome = process.env.HOME;
+  openStores = [];
   fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-limitwait-'));
   process.env.HOME = fakeHome;
   deliveries = [];
   deliveryResult = { ok: true };
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
-  fs.rmSync(fakeHome, { recursive: true, force: true });
+  await removeStoreFolder(fakeHome, openStores);
 });
 
 describe('answerOpenRequestForLimitWait', () => {
