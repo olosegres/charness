@@ -3,7 +3,9 @@ import * as os from 'os';
 import * as path from 'path';
 import { getConfigDirectory } from './configDirectory';
 import { dataDirFs, DataDirHeldError } from './dataDirFs';
-import { getOtherInstanceLockHolder, readConfigDirHolderDataDirectory, resolveOwnDataDirectory } from './instanceLock';
+import { checkHoldsDataDir, getOtherInstanceLockHolder, resolveOwnDataDirectory } from './instanceLock';
+import { resolveDefaultDataDir, resolveGlobalConfigEnvPath } from './legacyNames';
+import { parseEnvFile } from './utils/parseEnvFile';
 
 /**
  * @description The mechanics every JSON file in the charness config directory shares (`stt.json`, `settings.json`):
@@ -45,29 +47,43 @@ function getRealDirectory(directory: string): string {
 }
 
 /**
- * @description Throw {@link DataDirHeldError} when `filePath` is a file of the config directory of another running instance. A
- * test or a script started from an agent's shell reaches the bot's config directory through its `.env`; a save there would change
- * the live bot's settings. Two ways it is found, both compared as real paths (a symlinked folder is the same folder):
- *   - the folder the lock of this process's data dir records — a process that carries the bot's `DATA_DIR`;
- *   - the instance record in the target folder (`instance-holder.json`): the data dir of the instance using it, held by another
- *     live instance (its lock, or its hot supervisor's hold) whose lock records this folder — a process with a data dir of its own.
- * A record whose data dir nobody holds (left behind), this process's own or its claim's, refuses nothing.
- * The writers of the config directory's own files (`settings.json`, `stt.json`, the migration marker) ask this first.
+ * @description The data dirs whose live instance may use this process's config folder: this process's own data dir, the one the
+ * env file it reads names (`ENV_FILE`, else the config dir's `.env` — the live bot's, for a test or a script that set a `DATA_DIR`
+ * of its own), and the default one.
+ */
+function getConfigFolderInstanceDataDirectories(ownDataDirectory: string): string[] {
+  const dataDirectories = new Set([ownDataDirectory, path.resolve(resolveDefaultDataDir())]);
+  try {
+    const envFileDataDirectory = parseEnvFile(fs.readFileSync(process.env.ENV_FILE || resolveGlobalConfigEnvPath(), 'utf8')).values.DATA_DIR;
+    if (envFileDataDirectory) dataDirectories.add(path.resolve(envFileDataDirectory));
+  } catch {
+    // no env file to read: the other two remain
+  }
+  return [...dataDirectories];
+}
+
+/**
+ * @description Throw {@link DataDirHeldError} when `filePath` is a file of another running instance's config folder. A test or a
+ * script started from an agent's shell reaches the bot's config folder through its `.env`; a save there would change the live bot's
+ * settings. The rule, with folders compared as real paths (a symlinked folder is the same folder):
+ *   - a process that holds its own data dir (its lock, a hot supervisor's hold, a claim) saves into its own config folder, whoever
+ *     else shares that folder (two instances may: the base `.env` plus a local override);
+ *   - any other process is refused when a live instance holding one of {@link getConfigFolderInstanceDataDirectories} records the
+ *     target folder in its lock.
+ * Nothing is written to find this out. The writers of the config directory's own files (`settings.json`, `stt.json`, the
+ * migration marker) ask this first.
  */
 export function assertMayWriteConfigDirFile(filePath: string): void {
   const resolvedPath = path.resolve(filePath);
   const realTargetDirectory = getRealDirectory(path.dirname(resolvedPath));
-  const ownDataDirHolder = getOtherInstanceLockHolder(resolveOwnDataDirectory());
-  if (ownDataDirHolder?.configDirectory && getRealDirectory(ownDataDirHolder.configDirectory) === realTargetDirectory) {
-    throw new DataDirHeldError(resolvedPath, { dataDirectory: realTargetDirectory, holder: ownDataDirHolder });
+  const ownDataDirectory = resolveOwnDataDirectory();
+  if (getRealDirectory(getConfigDirectory()) === realTargetDirectory && checkHoldsDataDir(ownDataDirectory)) return;
+  for (const dataDirectory of getConfigFolderInstanceDataDirectories(ownDataDirectory)) {
+    const holder = getOtherInstanceLockHolder(dataDirectory);
+    if (holder?.configDirectory && getRealDirectory(holder.configDirectory) === realTargetDirectory) {
+      throw new DataDirHeldError(resolvedPath, { dataDirectory: realTargetDirectory, holder });
+    }
   }
-  const recordedDataDirectory = readConfigDirHolderDataDirectory(realTargetDirectory);
-  if (recordedDataDirectory === null) return;
-  const recordedHolder = getOtherInstanceLockHolder(recordedDataDirectory);
-  if (recordedHolder === null) return;
-  // The instance moved to another config folder since it wrote the record here: this folder is not its any more.
-  if (recordedHolder.configDirectory !== null && getRealDirectory(recordedHolder.configDirectory) !== realTargetDirectory) return;
-  throw new DataDirHeldError(resolvedPath, { dataDirectory: realTargetDirectory, holder: recordedHolder });
 }
 
 /** @name ConfigValidation @description What a file's validator says about a parsed JSON object. */

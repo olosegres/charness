@@ -35,8 +35,6 @@ import {
   holdDataDirForInstance,
   releaseDataDirHold,
   instanceHoldFileName,
-  configDirHolderFileName,
-  readConfigDirHolderDataDirectory,
 } from '../instanceLock';
 import { hotSupervisorPidEnvName } from '../legacyNames';
 import { assertMayWriteAt, checkMayWriteAt, clearHeldDataDirCache, DataDirHeldError } from '../dataDirFs';
@@ -290,9 +288,8 @@ test('a live or foreign holder is refused before anything is written beside its 
     writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
     writtenPaths.length = 0;
     assert.equal(tryAcquireLock().ok, true);
-    assert.deepEqual(writtenPaths.filter((writtenPath) => writtenPath.startsWith(tmpRoot)), [`${getTestLockPath()}.${process.pid}.tmp`]);
+    assert.deepEqual(writtenPaths, [`${getTestLockPath()}.${process.pid}.tmp`], 'nothing outside the data dir (no config-folder record)');
     assert.deepEqual(fs.readdirSync(tmpRoot), ['instance.lock']);
-    assert.ok(writtenPaths.some((writtenPath) => path.basename(writtenPath).startsWith(configDirHolderFileName)), 'the instance record in its config folder');
   } finally {
     mock.restoreAll();
   }
@@ -655,23 +652,19 @@ for (const isHostRenamed of [false, true]) {
   });
 }
 
-test('taking the lock or the hold records the data dir in the instance\'s config folder (beside its real env file)', () => {
-  const configDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-lock-config-record-')));
+test('taking the lock or the hold creates nothing in the config folder: a missing one stays missing for the legacy-name migration', () => {
+  const parentDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-lock-config-'));
+  const configDirectory = path.join(parentDirectory, 'charness');
   const savedEnvFile = process.env.ENV_FILE;
   process.env.ENV_FILE = path.join(configDirectory, '.env');
-  fs.writeFileSync(process.env.ENV_FILE, '');
   try {
     assert.equal(tryAcquireLock().ok, true);
-    assert.equal(readConfigDirHolderDataDirectory(configDirectory), path.resolve(tmpRoot));
-    releaseLock();
-    assert.equal(readConfigDirHolderDataDirectory(configDirectory), path.resolve(tmpRoot), 'kept at release: judged by the data dir\'s holder');
-    fs.rmSync(path.join(configDirectory, configDirHolderFileName));
     holdDataDirForInstance(tmpRoot);
-    assert.equal(readConfigDirHolderDataDirectory(configDirectory), path.resolve(tmpRoot));
     releaseDataDirHold();
+    assert.equal(fs.existsSync(configDirectory), false);
   } finally {
     if (savedEnvFile === undefined) delete process.env.ENV_FILE;
     else process.env.ENV_FILE = savedEnvFile;
-    fs.rmSync(configDirectory, { recursive: true, force: true });
+    fs.rmSync(parentDirectory, { recursive: true, force: true });
   }
 });

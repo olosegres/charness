@@ -21,7 +21,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { appendDiagLog } from '../diagLog';
-import { checkIsDataDirHeldByOtherInstance, configDirHolderFileName, instanceHoldFileName } from '../instanceLock';
+import { checkIsDataDirHeldByOtherInstance, instanceHoldFileName } from '../instanceLock';
 import { flushTraceBufferSyncOnExit, pruneTraceBuckets, setTraceConfig, traceRecvUpdate } from '../outputTrace';
 import { StateStore } from '../state';
 import { getHourBucketPath, retentionMs } from '../utils/rotatingLogFile';
@@ -355,34 +355,47 @@ test('the config folder is compared as a real path on both sides: a lock that re
   }
 });
 
-test('a process with a data dir of its own saves nothing into a config folder whose instance record names a data dir another live instance holds; a record left behind or this process\'s own refuses nothing', { skip: process.platform === 'win32' }, () => {
-  const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'live-config-record-'));
+test('a process that holds no data dir saves nothing into the config folder of the live instance its env file names; the live bot saves there while another instance shares the folder', { skip: process.platform === 'win32' }, () => {
+  const ownDataDir = getOwnTestDataDir();
+  const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'live-config-shared-'));
   const liveDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-data-dir-'));
+  const savedEnvFile = process.env.ENV_FILE;
   try {
     const liveConfigDir = path.join(fs.realpathSync(configRoot), 'live');
     fs.mkdirSync(liveConfigDir);
+    // A test or a script started from an agent's shell: it reads the live bot's .env, but set a DATA_DIR of its own.
+    process.env.ENV_FILE = path.join(liveConfigDir, '.env');
+    fs.writeFileSync(process.env.ENV_FILE, `DATA_DIR=${liveDataDir}\n`);
     const settingsFile = path.join(liveConfigDir, 'settings.json');
-    fs.writeFileSync(path.join(liveConfigDir, configDirHolderFileName), JSON.stringify({ dataDirectory: liveDataDir }));
-    // The live instance holds its own data dir — not this process's — and records this config folder in its lock.
     writeLiveInstanceLock(liveDataDir, process.ppid, undefined, liveConfigDir);
+    clearHeldDataDirCache();
     const before = readFolderSnapshot(liveConfigDir);
     assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), 'EDATADIRHELD');
     assert.throws(() => saveSttConfig(path.join(liveConfigDir, 'stt.json'), createEmptySttConfig()), DataDirHeldError);
     assert.deepEqual(readFolderSnapshot(liveConfigDir), before, 'the live config folder is as it was');
 
     // Between two workers the hot supervisor's hold record holds the data dir.
-    writeLiveInstanceLock(liveDataDir, process.ppid, undefined, liveConfigDir);
     fs.renameSync(path.join(liveDataDir, 'instance.lock'), path.join(liveDataDir, instanceHoldFileName));
-    assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), 'EDATADIRHELD', 'held by the hold record');
+    assert.throws(() => saveSttConfig(path.join(liveConfigDir, 'stt.json'), createEmptySttConfig()), /\(its instance\.hold\)/, 'held by the hold record, named');
     fs.rmSync(path.join(liveDataDir, instanceHoldFileName));
 
     writeLiveInstanceLock(liveDataDir, process.ppid, undefined, path.join(configRoot, 'moved'));
     assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), null, 'the instance uses another config folder now');
-    writeLiveInstanceLock(liveDataDir, process.pid, undefined, liveConfigDir);
-    assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'high' }), null, 'this process is that instance');
     fs.rmSync(path.join(liveDataDir, 'instance.lock'));
-    assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), null, 'a record whose data dir nobody holds');
+    assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'high' }), null, 'no live instance uses the folder');
+
+    // Two instances share the folder (the base .env plus a local override): this process is one of them, holding its own data dir.
+    writeLiveInstanceLock(liveDataDir, process.ppid, undefined, liveConfigDir);
+    writeLiveInstanceLock(ownDataDir, process.pid, undefined, liveConfigDir);
+    clearHeldDataDirCache();
+    assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), null, 'the live bot is not refused its own config folder');
+    saveSttConfig(path.join(liveConfigDir, 'stt.json'), createEmptySttConfig());
+    assert.equal(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).defaultEffort, 'low');
   } finally {
+    if (savedEnvFile === undefined) delete process.env.ENV_FILE;
+    else process.env.ENV_FILE = savedEnvFile;
+    fs.rmSync(path.join(ownDataDir, 'instance.lock'), { force: true });
+    clearHeldDataDirCache();
     fs.rmSync(configRoot, { recursive: true, force: true });
     fs.rmSync(liveDataDir, { recursive: true, force: true });
   }

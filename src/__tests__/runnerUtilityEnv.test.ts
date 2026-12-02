@@ -12,7 +12,8 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { buildExecEnv, findAndroidSdk, parseEnvFile } from '../runnerUtility/execEnv';
+import { buildExecEnv, findAndroidSdk } from '../runnerUtility/execEnv';
+import { parseEnvFile } from '../utils/parseEnvFile';
 import { getRunnerHomePaths } from '../runnerUtility/runnerHome';
 
 const paths = getRunnerHomePaths('/home/runner');
