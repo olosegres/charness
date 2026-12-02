@@ -27,6 +27,7 @@ import {
   type SlotChainTimings,
 } from '../hooks/claudeSkillsRestoreHook';
 import { claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars } from '../utils/skillsRestore';
+import { writeLiveInstanceLock } from './testOwnedDirectory';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-restore-hook-'));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -131,6 +132,17 @@ test('the hook process: prints its part as hook JSON, and nothing with exit 0 on
   for (const [args, input] of [[['1', '24'], 'garbage'], [['0', '24'], buildInput(transcriptPath)], [['25', '24'], buildInput(transcriptPath)], [[], buildInput(transcriptPath)]] as const) {
     assert.deepEqual(run(args, input), { status: 0, stdout: '' }, `args ${JSON.stringify(args)}`);
   }
+});
+
+test('the hook process the bot\'s agents run writes its slot marker into the running bot\'s data dir: the data-dir guard never refuses it', () => {
+  const { transcriptPath } = createSession({ big: bigBody });
+  const dataDir = fs.mkdtempSync(path.join(root, 'held-data-'));
+  writeLiveInstanceLock(dataDir, process.ppid);
+  const orderDir = path.join(dataDir, 'skills-restore-order');
+  const result = spawnSync(process.execPath, [hookEntryPath, '1', '24', '', orderDir], { input: buildInput(transcriptPath), encoding: 'utf8', timeout: hookRunTimeoutMs });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(readContext(result.stdout).startsWith(skillsRestoreHeader));
+  assert.deepEqual(fs.readdirSync(orderDir).map((name) => name.replace(/^[0-9a-f]+-/, '<event>-')), ['<event>-1'], 'slot 1 left its marker');
 });
 
 // ── The chain: the parts land by number ──
