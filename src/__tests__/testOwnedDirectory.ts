@@ -49,12 +49,15 @@ export function getTestDataDir(): string {
 
 /**
  * @description Lock `directory` the way a running instance with pid `holderPid` on this host writes its lock: a test's stand-in for
- * the live bot (another live pid) or for this process being the instance (`process.pid`).
+ * the live bot (another live pid) or for this process being the instance (`process.pid`). `configDirectory` is the config folder
+ * the lock names (left out: a lock written before it was recorded).
  */
-export function writeLiveInstanceLock(directory: string, holderPid: number, tokenHash = 'dddddddddddd'): void {
+export function writeLiveInstanceLock(directory: string, holderPid: number, tokenHash = 'dddddddddddd', configDirectory?: string): void {
   const pidNamespace = fs.existsSync('/proc/self/ns/pid') ? fs.readlinkSync('/proc/self/ns/pid') : undefined;
   fs.writeFileSync(
     path.join(directory, instanceLockFileName),
-    JSON.stringify({ pid: holderPid, cwd: directory, startedAt: new Date().toISOString(), tokenHash, hostname: os.hostname(), pidNamespace }),
+    JSON.stringify({
+      pid: holderPid, cwd: directory, startedAt: new Date().toISOString(), tokenHash, hostname: os.hostname(), pidNamespace, configDirectory,
+    }),
   );
 }

@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { z } from 'zod';
 import {
+  assertMayWriteConfigDirFile,
   createConfigFileLoader,
   getConfigDirFilePath,
   getCaughtErrnoCode,
@@ -281,6 +282,7 @@ function getMigratedMarkerPath(filePath: string): string {
 function writeMigratedMarker(filePath: string): void {
   const markerPath = getMigratedMarkerPath(filePath);
   if (fs.existsSync(markerPath)) return;
+  assertMayWriteConfigDirFile(markerPath);
   dataDirFs.mkdirSync(path.dirname(markerPath), { recursive: true });
   dataDirFs.writeFileSync(markerPath, sttDefaultsMigratedMarkerText, { mode: configFileMode });
 }
@@ -301,6 +303,7 @@ function createValidatedStoredConfig(config: SttConfigFile): RawSttConfig {
  */
 export function saveSttConfig(filePath: string, config: SttConfigFile): void {
   const storedConfig = createValidatedStoredConfig(config);
+  assertMayWriteConfigDirFile(filePath);
   writeMigratedMarker(filePath);
   writeJsonFileAtomically(filePath, storedConfig, configFileMode);
 }
@@ -358,6 +361,7 @@ export function migrateSttStoredDefaults(filePath: string): SttStoredDefaultsMig
   // ever drop it).
   try {
     const migratedConfig = { ...validation.config, gigaam: { ...validation.config.gigaam, idleMinutes: defaultGigaamIdleMinutes } };
+    assertMayWriteConfigDirFile(filePath);
     writeJsonFileAtomically(filePath, createValidatedStoredConfig(migratedConfig), configFileMode);
   } catch (e) {
     return { status: 'writeFailed', error: getCaughtErrnoCode(e) };

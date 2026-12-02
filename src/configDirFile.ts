@@ -1,8 +1,9 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { resolveGlobalConfigEnvPath } from './legacyNames';
-import { dataDirFs } from './dataDirFs';
+import { getConfigDirectory } from './configDirectory';
+import { dataDirFs, DataDirHeldError } from './dataDirFs';
+import { getOtherInstanceLockHolder, resolveOwnDataDirectory } from './instanceLock';
 
 /**
  * @description The mechanics every JSON file in the charness config directory shares (`stt.json`, `settings.json`):
@@ -27,26 +28,32 @@ export function getCaughtErrnoCode(caught: unknown): string {
 }
 
 /**
- * @description The directory `envFile` really lives in: a symlinked `.env` (the keys kept on an encrypted
- * volume, the config dir holding only a link) resolves to its TARGET's directory. A plain file, or a link that
- * cannot be resolved (dangling), keeps the directory it was named in.
+ * @description Where the config-directory file `fileName` lives: in the instance's config directory, beside its REAL env file
+ * ({@link getConfigDirectory}). With no env file at all, the canonical `~/.config/charness/`.
  */
-function getRealEnvFileDir(envFile: string): string {
-  try {
-    return path.dirname(fs.realpathSync(envFile));
-  } catch {
-    return path.dirname(envFile);
-  }
+export function getConfigDirFilePath(fileName: string, env: NodeJS.ProcessEnv = process.env, homeDir: string = os.homedir()): string {
+  return path.join(getConfigDirectory(env, homeDir), fileName);
 }
 
 /**
- * @description Where the config-directory file `fileName` lives: beside the instance's REAL env file (`ENV_FILE`
- * for an isolated instance, else the charness config dir's `.env` — a pre-rename config dir included), after
- * resolving the env file's symlink. With no env file at all, the canonical `~/.config/charness/`.
+ * @description Throw {@link DataDirHeldError} when `filePath` is a file of the config directory of the running instance that holds
+ * this process's data dir — the folder its `instance.lock` names. A test or a script started from an agent's shell carries the
+ * bot's `DATA_DIR` and reaches the bot's config directory through its `.env`; a save there would change the live bot's settings.
+ * The writers of the config directory's own files (`settings.json`, `stt.json`, the migration marker) ask this first.
  */
-export function getConfigDirFilePath(fileName: string, env: NodeJS.ProcessEnv = process.env, homeDir: string = os.homedir()): string {
-  const envFile = env.ENV_FILE || resolveGlobalConfigEnvPath(homeDir);
-  return path.join(getRealEnvFileDir(envFile), fileName);
+export function assertMayWriteConfigDirFile(filePath: string): void {
+  const holder = getOtherInstanceLockHolder(resolveOwnDataDirectory());
+  if (holder === null || holder.configDirectory === null) return;
+  const targetDirectory = path.dirname(path.resolve(filePath));
+  let realTargetDirectory = targetDirectory;
+  try {
+    realTargetDirectory = fs.realpathSync(targetDirectory);
+  } catch {
+    // Not there yet: the save would create it, under the name it was given.
+  }
+  if (realTargetDirectory === holder.configDirectory) {
+    throw new DataDirHeldError(path.resolve(filePath), { dataDirectory: holder.configDirectory, holder });
+  }
 }
 
 /** @name ConfigValidation @description What a file's validator says about a parsed JSON object. */

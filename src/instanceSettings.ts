@@ -1,6 +1,7 @@
 import * as os from 'os';
 import { z } from 'zod';
 import {
+  assertMayWriteConfigDirFile,
   createConfigFileLoader,
   getCaughtErrnoCode,
   getConfigDirFilePath,
@@ -205,7 +206,10 @@ export const loadInstanceSettings = instanceSettingsLoader.load;
 /** @description Forget every cached load — for tests, which swap files under one path. */
 export const resetInstanceSettingsCache = instanceSettingsLoader.resetCache;
 
-/** @description Write `settings` to `filePath`: validated first, then through a temp file and a rename. */
+/**
+ * @description Write `settings` to `filePath`: validated first, then through a temp file and a rename. Refused in the config
+ * directory of another running instance that holds this process's data dir (`assertMayWriteConfigDirFile`).
+ */
 export function saveInstanceSettings(filePath: string, settings: InstanceSettings): void {
   // A field that is not set is left out of the file, so the file says only what the operator chose.
   const body = {
@@ -235,6 +239,7 @@ export function saveInstanceSettings(filePath: string, settings: InstanceSetting
   };
   const validation = validateInstanceSettings(body);
   if (!validation.ok) throw new Error(`refusing to write an invalid ${instanceSettingsFileName}: ${validation.errors.join('; ')}`);
+  assertMayWriteConfigDirFile(filePath);
   writeJsonFileAtomically(filePath, body, settingsFileMode);
 }
 

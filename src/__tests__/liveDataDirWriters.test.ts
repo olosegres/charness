@@ -8,6 +8,7 @@
  * The test's own `DATA_DIR` (from the global setup) stands in for the live one: an `instance.lock` naming this process's parent
  * makes it "held". Once the lock names this process — the instance itself — the same calls write again: the control that the
  * check, not something else, held them, and that an instance is never kept out of its own data dir.
+ * The same holds for the config folder the holder's lock names (`settings.json`, `stt.json`, the migration marker beside it).
  * The test writes and removes that lock itself, so it first refuses a data dir it cannot own: one outside the temp folder, or one
  * that already has a lock (a real instance's, when the file is run without the global setup from a shell that names the bot's).
  *
@@ -17,6 +18,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { appendDiagLog } from '../diagLog';
 import { checkIsDataDirHeldByOtherInstance } from '../instanceLock';
@@ -28,7 +30,9 @@ import { clearEffortPref, loadEffortPrefs, saveEffortPref } from '../adapters/cl
 import { stateFileName } from '../stateFile';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { getTestDataDir, writeLiveInstanceLock } from './testOwnedDirectory';
-import { clearHeldDataDirCache } from '../dataDirFs';
+import { clearHeldDataDirCache, DataDirHeldError } from '../dataDirFs';
+import { saveInstanceSettingsChange } from '../instanceSettings';
+import { createEmptySttConfig, migrateSttStoredDefaults, saveSttConfig, sttDefaultsMigratedMarkerName } from '../stt/sttSettings';
 import { RunLedger, type ScheduleRunRecord } from '../scheduler/runLedger';
 import { RotatingJsonlFile } from '../utils/rotatingJsonlFile';
 import { createEmptyTodoTopicFile, TodoStore } from '../todos/store';
@@ -248,5 +252,49 @@ test('a data dir another running instance holds gets no request or run history l
     fs.rmSync(path.join(dataDir, 'instance.lock'), { force: true });
     clearHeldDataDirCache();
     for (const name of ownEntries) fs.rmSync(path.join(dataDir, name), { recursive: true, force: true });
+  }
+});
+
+/** @description Every file in `directory` with its content. */
+function readFolderSnapshot(directory: string): Record<string, string> {
+  return Object.fromEntries(fs.readdirSync(directory).sort().map((name) => [name, fs.readFileSync(path.join(directory, name), 'utf8')]));
+}
+
+test('the config folder the running instance holding this data dir names in its lock gets no settings, voice settings or migration marker; another folder, an older lock and the instance itself do', { skip: process.platform === 'win32' }, () => {
+  const dataDir = getOwnTestDataDir();
+  const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'live-config-dir-'));
+  try {
+    // The lock names the folder as the instance resolved it: its real path.
+    const liveConfigDir = path.join(fs.realpathSync(configRoot), 'live');
+    fs.mkdirSync(liveConfigDir);
+    const otherConfigDir = path.join(configRoot, 'other');
+    const settingsFile = path.join(liveConfigDir, 'settings.json');
+    const sttFile = path.join(liveConfigDir, 'stt.json');
+    fs.writeFileSync(settingsFile, '{"defaultEffort":"high"}\n');
+    // An earlier build's file: the migration would drop its 15 and write the marker.
+    fs.writeFileSync(sttFile, JSON.stringify({ engines: [{ id: 'g', kind: 'gigaam' }], language: null, gigaam: { idleMinutes: 15, workers: 4 } }));
+    const liveFolderBefore = readFolderSnapshot(liveConfigDir);
+
+    writeLiveInstanceLock(dataDir, process.ppid, undefined, liveConfigDir);
+    clearHeldDataDirCache();
+    assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), 'EDATADIRHELD');
+    assert.throws(() => saveSttConfig(sttFile, createEmptySttConfig()), DataDirHeldError);
+    assert.deepEqual(migrateSttStoredDefaults(sttFile), { status: 'writeFailed', error: 'EDATADIRHELD' });
+    assert.deepEqual(readFolderSnapshot(liveConfigDir), liveFolderBefore, 'the live config folder is as it was');
+
+    assert.equal(saveInstanceSettingsChange(path.join(otherConfigDir, 'settings.json'), { defaultEffort: 'low' }), null, 'another folder');
+    saveSttConfig(path.join(otherConfigDir, 'stt.json'), createEmptySttConfig());
+    assert.deepEqual(fs.readdirSync(otherConfigDir).sort(), ['settings.json', sttDefaultsMigratedMarkerName, 'stt.json']);
+
+    writeLiveInstanceLock(dataDir, process.ppid);
+    assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), null, 'a lock that names no config folder');
+
+    writeLiveInstanceLock(dataDir, process.pid, undefined, liveConfigDir);
+    assert.deepEqual(migrateSttStoredDefaults(sttFile), { status: 'migrated', isIdleMinutesDropped: true }, 'the instance itself');
+    assert.ok(fs.existsSync(path.join(liveConfigDir, sttDefaultsMigratedMarkerName)));
+  } finally {
+    fs.rmSync(path.join(dataDir, 'instance.lock'), { force: true });
+    clearHeldDataDirCache();
+    fs.rmSync(configRoot, { recursive: true, force: true });
   }
 });

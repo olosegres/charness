@@ -210,11 +210,22 @@ function writeLock(fields: Record<string, string | number>): void {
   fs.writeFileSync(getTestLockPath(), JSON.stringify({ cwd: '/elsewhere', startedAt: '2026-01-01T00:00:00.000Z', tokenHash: 'dddddddddddd', ...fields }));
 }
 
-test('the lock records the hostname and the pid namespace', () => {
-  assert.equal(tryAcquireLock().ok, true);
-  const data = JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8'));
-  assert.equal(data.hostname, os.hostname());
-  assert.equal(data.pidNamespace, readOwnPidNamespace());
+test('the lock records the hostname, the pid namespace and the config folder (beside the real env file)', () => {
+  const configDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-lock-config-')));
+  const savedEnvFile = process.env.ENV_FILE;
+  process.env.ENV_FILE = path.join(configDirectory, '.env');
+  fs.writeFileSync(process.env.ENV_FILE, '');
+  try {
+    assert.equal(tryAcquireLock().ok, true);
+    const data = JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8'));
+    assert.equal(data.hostname, os.hostname());
+    assert.equal(data.pidNamespace, readOwnPidNamespace());
+    assert.equal(data.configDirectory, configDirectory);
+  } finally {
+    if (savedEnvFile === undefined) delete process.env.ENV_FILE;
+    else process.env.ENV_FILE = savedEnvFile;
+    fs.rmSync(configDirectory, { recursive: true, force: true });
+  }
 });
 
 test('same hostname, other pid namespace: the lock is stale even when its pid is alive here (a restarted container)', () => {
@@ -291,9 +302,11 @@ test('a lock without the new fields keeps today\'s logic', () => {
 test('readInstanceLockHolder: a live holder here, one on another host, none for a dead, foreign-namespace, corrupt or missing lock — and it never clears a lock', () => {
   assert.equal(readInstanceLockHolder(tmpRoot), null, 'no lock');
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
-  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: livePid, isOnThisHost: true, tokenHash: 'dddddddddddd' });
+  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: livePid, isOnThisHost: true, tokenHash: 'dddddddddddd', configDirectory: null }, 'a lock that names no config folder');
+  writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), configDirectory: '/srv/bot-config' });
+  assert.equal(readInstanceLockHolder(tmpRoot)?.configDirectory, '/srv/bot-config');
   writeLock({ pid: deadPid, hostname: 'other-host', pidNamespace: readOwnPidNamespace() });
-  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: deadPid, isOnThisHost: false, tokenHash: 'dddddddddddd' }, 'another host: held, never probed');
+  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: deadPid, isOnThisHost: false, tokenHash: 'dddddddddddd', configDirectory: null }, 'another host: held, never probed');
   writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
   assert.equal(readInstanceLockHolder(tmpRoot), null, 'a dead holder');
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: 'pid:[1]' });

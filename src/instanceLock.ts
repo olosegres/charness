@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as crypto from 'crypto';
 import { DEFAULT_WATCHDOG_MS } from './shutdown';
 import { resolveDefaultDataDir } from './legacyNames';
+import { getConfigDirectory } from './configDirectory';
 
 /**
  * @description Number of acquisition attempts before giving up.
@@ -32,6 +33,8 @@ interface LockData {
   hostname?: string;
   /** The holder's pid namespace (`pid:[<inode>]`); absent before it was recorded or where `/proc` has none. */
   pidNamespace?: string;
+  /** The holder's config directory ({@link getConfigDirectory}); absent in a lock written before it was recorded. */
+  configDirectory?: string;
 }
 
 /** Where Linux names the pid namespace of the calling process. */
@@ -159,6 +162,8 @@ export interface InstanceLockHolder {
   isOnThisHost: boolean;
   /** Which bot token the holder runs with ({@link hashToken}): the same one is this instance's own predecessor. */
   tokenHash: string;
+  /** The holder's config directory, or null when its lock does not name one (written before it was recorded). */
+  configDirectory: string | null;
 }
 
 /**
@@ -170,7 +175,12 @@ export function readInstanceLockHolder(directory: string): InstanceLockHolder | 
   if (!holder) return null;
   const holderState = getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
   if (holderState === 'stale') return null;
-  return { pid: holder.pid, isOnThisHost: holderState === 'live', tokenHash: holder.tokenHash };
+  return {
+    pid: holder.pid,
+    isOnThisHost: holderState === 'live',
+    tokenHash: holder.tokenHash,
+    configDirectory: typeof holder.configDirectory === 'string' ? holder.configDirectory : null,
+  };
 }
 
 /**
@@ -376,6 +386,7 @@ export function tryAcquireLock(): AcquireResult {
     cwd: process.cwd(),
     startedAt: new Date().toISOString(),
     tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN),
+    configDirectory: getConfigDirectory(),
     ...own,
   };
   // A live or foreign holder is refused before anything is written beside its lock: a refused start leaves its data dir as it was.
