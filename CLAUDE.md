@@ -378,7 +378,7 @@ History was scrubbed of real operator identifiers — keep it that way:
   `JIRA_LIVE_REQUESTER_STORAGE_STATE` are set — don't set them unless asked; run it directly
   (`node --import tsx --import ./src/__tests__/globalTestSetup.ts --test src/__tests__/live/jiraLive.test.ts`) with `TMUX` / `TMUX_PANE` unset.
 - **One test file by hand: always with the global setup** — `node --import tsx --import ./src/__tests__/globalTestSetup.ts --test <file>`.
-  It gives the run a temp `DATA_DIR`, `XDG_CONFIG_HOME` and tmux dir and drops the hot-mode handshake; a bare `node --test` from an
+  It gives the run a temp `DATA_DIR`, `XDG_CONFIG_HOME`, `ENV_FILE` (an empty `.env`: the config folder) and tmux dir and drops the hot-mode handshake; a bare `node --test` from an
   agent's shell keeps the live bot's `DATA_DIR` (and, from an older tmux server, its handshake). A data dir another instance's
   `instance.lock` holds is then refused by the OpenCode server code, `charness hot` and every file write: the code writes only
   through `dataDirFs` (`src/dataDirFs.ts`; `liveDataDirAccess.test.ts` fails on a direct `node:fs` write outside its reasoned

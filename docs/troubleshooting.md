@@ -79,6 +79,6 @@ config folder the running instance records in its lock — fails with "refusing 
 running instance pid N (its instance.lock), not to this process (pid M)". Only what agents record there on purpose passes
 (`charness claude-profiles`, the bot's hooks in its agents), and the jobs the bot starts itself: the speech-engine install
 is handed the bot's lock on its command line and installs into its data dir, also after the bot reloaded or restarted in
-place meanwhile (a lock there with the same bot token held by a live process still counts as the bot's). Give it a `DATA_DIR` and
-an `XDG_CONFIG_HOME` of its own (OpenCode's plugin folder is under the latter); a test file run by hand takes both from
-`--import ./src/__tests__/globalTestSetup.ts`.
+place meanwhile (a lock there with the same bot token held by a live process still counts as the bot's). Give it a `DATA_DIR`, an
+`XDG_CONFIG_HOME` (OpenCode's plugin folder is under it) and an `ENV_FILE` (`settings.json` and `stt.json` live beside it) of its
+own; a test file run by hand takes all three from `--import ./src/__tests__/globalTestSetup.ts`.
