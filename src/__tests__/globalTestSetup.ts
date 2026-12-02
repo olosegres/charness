@@ -39,7 +39,7 @@ import path from 'node:path';
 // codec module reads no environment and imports nothing that does.
 import '../connectors/telegram/sessionKeyCodec';
 import '../connectors/jira/sessionKeyCodec';
-import { hotReloadEnvName, openCodeProcessFileEnvName } from '../legacyNames';
+import { botHandshakeEnvironmentNames } from '../utils/agentEnvironment';
 
 // A FRESH dir, never a pid-named one: a pid-named path may already exist, left behind by another
 // account's run before a pid wrap, and `mkdirSync({ recursive: true })` would silently adopt that
@@ -60,13 +60,10 @@ mkdirSync(path.dirname(testEnvFile));
 writeFileSync(testEnvFile, '');
 process.env.ENV_FILE = testEnvFile;
 
-// A suite run from an agent session of a live hot-mode bot inherits that supervisor's handshake: with
-// it, `installManager` would treat the test process as the live worker and persist OpenCode ownership
-// into the LIVE instance's file. The tests that exercise the handshake set it themselves.
-for (const handshakeName of [hotReloadEnvName, openCodeProcessFileEnvName]) {
-  delete process.env[handshakeName.current];
-  delete process.env[handshakeName.legacy];
-}
+// A suite run from an agent session of a live hot-mode bot (an older one, which did not strip them) inherits that supervisor's
+// handshake: with it, `installManager` would treat the test process as the live worker and persist OpenCode ownership into the
+// LIVE instance's file. The tests that exercise the handshake set it themselves.
+for (const handshakeName of botHandshakeEnvironmentNames) delete process.env[handshakeName];
 
 // The tmux server this process and everything it spawns reaches without a socket of its own: a private one, never the
 // host's default server — a live bot may run its agents there, and a suite started from that host's shell would see

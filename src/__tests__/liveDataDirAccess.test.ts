@@ -21,6 +21,7 @@ import * as path from 'node:path';
 import { clearHeldDataDirCache, dataDirFs, DataDirHeldError, checkMayWriteAt } from '../dataDirFs';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
 import { getDataDirReads, getDirectFsWrites, readOnlyOpenMarker } from './fsWriteScanKit';
+import ts from 'typescript';
 import { getModuleImports } from './importGraphKit';
 
 const sourceRoot = path.resolve(__dirname, '..');
@@ -51,20 +52,67 @@ const runnerOnlyWriterExports: Record<string, ReadonlySet<string> | 'all'> = {
 };
 const runnerProgramDirectory = 'runnerUtility/';
 
+/** @description The exempt runner module `specifier` names from `relativePath`, with its writers; null for any other module. */
+function getRunnerWriterModule(relativePath: string, specifier: string): { importedPath: string; writers: ReadonlySet<string> | 'all' } | null {
+  if (!specifier.startsWith('.')) return null;
+  const importedPath = path.posix.normalize(path.posix.join(path.posix.dirname(relativePath), `${specifier.replace(/\.js$/, '')}.ts`));
+  const writers = runnerOnlyWriterExports[importedPath];
+  return writers === undefined ? null : { importedPath, writers };
+}
+
+/**
+ * @description The writers a runner-program file hands on through a local export of the name it imported them under (`export { x }`,
+ * `export default x`, `export const y = x` or `= namespace.x`), as `<module>: <local name>`.
+ */
+function getRunnerWriterLocalExports(relativePath: string, sourceText: string): string[] {
+  const sourceFile = ts.createSourceFile(relativePath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const writerModuleOfLocalName = new Map<string, string>();
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) || !statement.importClause) continue;
+    const writerModule = getRunnerWriterModule(relativePath, statement.moduleSpecifier.text);
+    const clause = statement.importClause;
+    if (writerModule === null || clause.isTypeOnly) continue;
+    if (clause.name) writerModuleOfLocalName.set(clause.name.text, writerModule.importedPath);
+    const bindings = clause.namedBindings;
+    if (bindings && ts.isNamespaceImport(bindings)) writerModuleOfLocalName.set(bindings.name.text, writerModule.importedPath);
+    else if (bindings) {
+      for (const element of bindings.elements) {
+        const importedName = (element.propertyName ?? element.name).text;
+        if (!element.isTypeOnly && (writerModule.writers === 'all' || writerModule.writers.has(importedName))) writerModuleOfLocalName.set(element.name.text, writerModule.importedPath);
+      }
+    }
+  }
+  const getHandedOn = (expression: ts.Expression | undefined): string[] => {
+    const root = expression !== undefined && ts.isPropertyAccessExpression(expression) ? expression.expression : expression;
+    const writerModule = root !== undefined && ts.isIdentifier(root) ? writerModuleOfLocalName.get(root.text) : undefined;
+    return writerModule === undefined || root === undefined ? [] : [`${writerModule}: ${root.getText(sourceFile)}`];
+  };
+  return sourceFile.statements.flatMap((statement) => {
+    if (ts.isExportDeclaration(statement) && !statement.moduleSpecifier && statement.exportClause && ts.isNamedExports(statement.exportClause) && !statement.isTypeOnly) {
+      return statement.exportClause.elements.flatMap((element) => (element.isTypeOnly ? [] : getHandedOn(element.propertyName ?? element.name)));
+    }
+    if (ts.isExportAssignment(statement)) return getHandedOn(statement.expression);
+    const isExported = ts.isVariableStatement(statement) && statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
+    return isExported && ts.isVariableStatement(statement) ? statement.declarationList.declarations.flatMap((declaration) => getHandedOn(declaration.initializer)) : [];
+  });
+}
+
 /**
  * @description The runner-only writers the source file `relativePath` (relative to the source root) takes, as `<module>: <names>`. A file of
- * the runner program may import them, but not re-export them: a re-export would hand them on to a file outside it.
+ * the runner program may import them, but not hand them on — by a re-export or a local export of what it imported — to a file outside it.
  */
 function getRunnerWriterImports(relativePath: string, sourceText: string): string[] {
   const isRunnerProgramFile = relativePath.startsWith(runnerProgramDirectory);
-  return getModuleImports(sourceText, relativePath).flatMap(({ specifier, names, isReExport }) => {
-    if (!specifier.startsWith('.') || (isRunnerProgramFile && !isReExport)) return [];
-    const importedPath = path.posix.normalize(path.posix.join(path.posix.dirname(relativePath), `${specifier.replace(/\.js$/, '')}.ts`));
-    const writers = runnerOnlyWriterExports[importedPath];
+  const takenWriters = getModuleImports(sourceText, relativePath).flatMap(({ specifier, names, isReExport }) => {
+    if (isRunnerProgramFile && !isReExport) return [];
+    const writerModule = getRunnerWriterModule(relativePath, specifier);
+    if (writerModule === null) return [];
+    const { importedPath, writers } = writerModule;
     if (writers === undefined) return [];
-    const takenWriters = names === null ? ['*'] : names.filter((name) => writers === 'all' || writers.has(name));
-    return takenWriters.length === 0 ? [] : [`${importedPath}: ${takenWriters.join(', ')}`];
+    const takenNames = names === null ? ['*'] : names.filter((name) => writers === 'all' || writers.has(name));
+    return takenNames.length === 0 ? [] : [`${importedPath}: ${takenNames.join(', ')}`];
   });
+  return isRunnerProgramFile ? [...takenWriters, ...getRunnerWriterLocalExports(relativePath, sourceText)] : takenWriters;
 }
 
 /** @description Every `.ts` source file under `directory`, relative to the source root, tests left out. */
@@ -361,10 +409,20 @@ test('only the runner machine\'s program imports the raw writers of the exempt r
   ];
   for (const [source, shape] of passes) assert.deepEqual(getRunnerWriterImports('runners/someModule.ts', source), [], shape);
   assert.deepEqual(getRunnerWriterImports('runnerUtility/guiAgentHeal.ts', "import { writeDefinition } from './serviceCommon';"), [], 'the runner program itself');
+  assert.deepEqual(
+    getRunnerWriterImports('runnerUtility/someModule.ts', "import { writeDefinition, getLaunchdFiles } from './serviceCommon';\nexport function heal(): void { writeDefinition(); }\nexport { getLaunchdFiles };"),
+    [],
+    'the runner program uses a writer in its own function and hands on a reader',
+  );
   for (const [source, shape] of [
     ["export { writeDefinition } from './serviceCommon';", 'a named re-export'],
     ["export { writeDefinition as write } from './serviceCommon';", 'a renamed re-export'],
     ["export * from './adminService';", 'a re-export of everything'],
+    ["import { writeDefinition } from './serviceCommon';\nexport { writeDefinition };", 'an import, then a local export'],
+    ["import { writeDefinition as write } from './serviceCommon';\nexport { write as installed };", 'a renamed import, then a renamed local export'],
+    ["import { writeDefinition } from './serviceCommon';\nexport const write = writeDefinition;", 'an exported alias'],
+    ["import * as serviceCommon from './serviceCommon';\nexport const write = serviceCommon.writeDefinition;", 'an exported namespace member'],
+    ["import * as serviceCommon from './serviceCommon';\nexport default serviceCommon;", 'the namespace as the default export'],
   ]) {
     assert.equal(getRunnerWriterImports('runnerUtility/someModule.ts', source).length, 1, `${shape} inside the runner program hands the writers on`);
   }
