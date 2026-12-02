@@ -175,8 +175,11 @@ test('a bot-made prompt that waits for an adopt replay behind a start counts onl
   const body = getFunctionBody('forwardPromptToAgent');
   const buffer = body.slice(body.indexOf('buffer: async () => {'));
   // Through the one helper that waits for the replay only when the delivery came out `buffered`: routed again after its wait, a window
-  // that closed meanwhile forwards it and never settles (`promptDelivery.test.ts` › "deliverPromptToSession").
-  assert.match(buffer, /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPromptOrBuffer\(key, bufferedText, onBufferedSettled, bufferedOptions\)\);/);
+  // that closed meanwhile forwards it and never settles (`promptDelivery.test.ts` › "waitForPromptInSession").
+  assert.match(buffer, /reroute\.delivery = await waitForPromptInSession\(\(onBufferedSettled\) => deliverPromptOrBuffer\(key, bufferedText, onBufferedSettled, bufferedOptions\)\);/);
+  // A re-route that found no session is the forward's answer: the caller closes what it opened for the prompt — the scheduler's request
+  // a topic fire opened (review 2 of t80, #1).
+  assert.match(body, /if \(outcome === 'buffered' && reroute\.delivery === 'noSession'\) return 'noSession';\n\s*return outcome;\n\}/);
   // A person's prompt there has the person's own settle (review 19 #1): told and its request closed when it is dropped.
   assert.match(buffer, /if \(isPersonInput\) \{\n\s*await deliverPromptOrBuffer\(key, bufferedText, createPersonBufferedSettle\(key, options\.requestId \?\? null\), bufferedOptions\);\n\s*return;\n\s*\}/);
 });

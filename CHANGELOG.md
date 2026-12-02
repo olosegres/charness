@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**A prompt the bot posts into a conversation itself — a tracker request, an issue update, a scheduled run in the «Stream only» view, the note about work lost with a stopped process — no longer gets stuck when it arrives just as the bot restarts while that conversation's process is stopping.**
+**A prompt the bot posts into a conversation itself — a tracker request, an issue update, a scheduled run, the note about work lost with a stopped process — no longer gets stuck when it arrives just as the bot restarts while that conversation's process is stopping.**
 Before, such a post could wait forever when the process finished stopping during its wait: the prompt reached the agent (or found no session), but the bot never saw it as done, so it never tracked the agent's answer to it, and a post that found no session was not retried. Now the post completes as soon as the prompt reached the agent, and one that found no session fails and is handled like any other undelivered post.
 
 **An agent's answer to a message you send while it is working no longer gets lost: agents answer it through the bot's send tool, and the bot asks the agent once to send an answer it did not send that way.**

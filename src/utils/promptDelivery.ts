@@ -286,7 +286,7 @@ export interface BufferedOutcome {
  * `settle` is the buffer's callback; `getOutcome` resolves with that outcome (`replayed` or `dropped`) for a caller that acts on
  * either (the scheduler's request a fire opened closes on `dropped`); `assertReplayed` resolves once it was replayed into the session
  * and rejects when it was dropped — the start failed, or its write did not reach the agent. Only a delivery that came out `buffered`
- * ever settles: wait on it for that one alone ({@link deliverPromptToSession}).
+ * ever settles: wait on it for that one alone ({@link waitForPromptInSession}).
  */
 export function createBufferedOutcome(): BufferedOutcome {
   let settle: BufferedPromptSettled = () => {};
@@ -304,14 +304,25 @@ export function createBufferedOutcome(): BufferedOutcome {
 
 /**
  * @description Deliver a bot-made prompt through `deliver` (handed the buffer's settle callback) and resolve once it reached the
- * session: `forwarded` at once, `buffered` once its window replayed it. Rejects when the window dropped it
- * ({@link bufferedPromptDroppedError}) or no session was left to take it ({@link noSessionForPostError}). A delivery that is not
- * `buffered` never settles the callback (one that routed again after a `waitBeforeRoute` and found the window closed forwards it, or
+ * session — `forwarded` at once, `buffered` once its window replayed it (answered `forwarded`) — or with `noSession` when no session
+ * was left to take it (the person was told). Rejects when the window dropped it ({@link bufferedPromptDroppedError}). A delivery that is
+ * not `buffered` never settles the callback (one that routed again after a `waitBeforeRoute` and found the window closed forwards it, or
  * finds no session), so the replay is waited for only on `buffered`.
  */
-export async function deliverPromptToSession(deliver: (onBufferedSettled: BufferedPromptSettled) => Promise<PromptDelivery>): Promise<void> {
+export async function waitForPromptInSession(
+  deliver: (onBufferedSettled: BufferedPromptSettled) => Promise<PromptDelivery>,
+): Promise<'forwarded' | 'noSession'> {
   const buffered = createBufferedOutcome();
   const delivery = await deliver(buffered.settle);
-  if (delivery === 'buffered') await buffered.assertReplayed();
-  if (delivery === 'noSession') throw new Error(noSessionForPostError);
+  if (delivery !== 'buffered') return delivery;
+  await buffered.assertReplayed();
+  return 'forwarded';
+}
+
+/**
+ * @description {@link waitForPromptInSession} for a post that fails when its prompt found no session: rejects with
+ * {@link noSessionForPostError} then, as on a drop.
+ */
+export async function deliverPromptToSession(deliver: (onBufferedSettled: BufferedPromptSettled) => Promise<PromptDelivery>): Promise<void> {
+  if ((await waitForPromptInSession(deliver)) === 'noSession') throw new Error(noSessionForPostError);
 }

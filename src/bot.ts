@@ -230,7 +230,7 @@ import { getLimitResumeMessage, type LimitResumeMessage } from './utils/limitHel
 import { waitForAdoptedReplay } from './utils/adoptReplayGate';
 import { createTopicRequestSettler } from './requests/topicRequestSettle';
 import { createTrackerTurnPoster } from './requests/trackerTurnPoster';
-import { bufferedPromptDroppedError, createBufferedOutcome, deliverLatePrompt, deliverPromptOrBuffer as deliverPromptWithDeps, deliverPromptToSession, noSessionForPostError, type LatePromptOutcome, type LateWakeResult, type PromptDelivery, type PromptDeliveryDeps, type PromptDeliveryOptions } from './utils/promptDelivery';
+import { bufferedPromptDroppedError, createBufferedOutcome, deliverLatePrompt, deliverPromptOrBuffer as deliverPromptWithDeps, deliverPromptToSession, noSessionForPostError, waitForPromptInSession, type LatePromptOutcome, type LateWakeResult, type PromptDelivery, type PromptDeliveryDeps, type PromptDeliveryOptions } from './utils/promptDelivery';
 import { restoreApiRetryTimers, restoreFiredLimitProbes, runApiRetryKick, type ApiRetryKickDeps, type ApiRetryTimerEntry } from './apiRetryKick';
 import { LimitHeldPromptQueue } from './utils/limitHeldPromptQueue';
 import type { JiraConnector } from './connectors/jira/connector';
@@ -6599,6 +6599,8 @@ async function forwardPromptToAgent(
   // dropped without a word: never buffered, never a resume, never a "no session" line to the person.
   const isTechnicalPrompt = options.isTechnicalPrompt === true;
   const isPersonInput = options.isPersonInput === true;
+  // Where the buffer port's own routing put a bot-made prompt: one that found no session there answers `noSession` below.
+  const reroute: { delivery: 'forwarded' | 'noSession' } = { delivery: 'forwarded' };
   const outcome = await deliverLatePrompt({
     isTechnical: isTechnicalPrompt,
     // A post waits again here, after the replay wait: a move may have begun during it (review 28 nit 2).
@@ -6622,9 +6624,9 @@ async function forwardPromptToAgent(
         return;
       }
       // A bot-made prompt (a wake-up) that waits here counts only once its replay reached the agent, as at any other buffer. The
-      // delivery routes again after its own `waitBeforeRoute`: a window that closed meanwhile forwards it (or finds no session) and
-      // never settles the buffer's callback, so only a `buffered` delivery waits for the replay.
-      await deliverPromptToSession((onBufferedSettled) => deliverPromptOrBuffer(key, bufferedText, onBufferedSettled, bufferedOptions));
+      // delivery routes again after its own `waitBeforeRoute`: a window that closed meanwhile forwards it, or finds no session — kept,
+      // so the caller closes what it opened for the prompt.
+      reroute.delivery = await waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, bufferedText, onBufferedSettled, bufferedOptions));
     },
     wake: () => wakeSleepingSessionForPrompt(key),
     forward: async () => {
@@ -6637,6 +6639,7 @@ async function forwardPromptToAgent(
     },
   });
   if (outcome === 'dropped') console.log(`[adopt] ${keyToString(key)}: the technical prompt found no live, idle session after the replay wait; it is dropped`);
+  if (outcome === 'buffered' && reroute.delivery === 'noSession') return 'noSession';
   return outcome;
 }
 
@@ -16559,14 +16562,12 @@ async function forwardScheduledRun(conversationKey: string, text: string, ridden
   const key = keyFromString(conversationKey);
   // Read in the tick of the pick (the caller picked `ridden` and called here with no await between).
   const headerRequest = getScheduledRunHeaderRequest(key, ridden?.requestId ?? null);
-  const buffered = createBufferedOutcome();
   // A tracker fire whose ridden request owes nothing, or with none open: its header says when to answer, so a lost-work note riding it
   // defers to it and claims no watch (a comment notifies the requester and the issue's watchers). A topic keeps its own resume and wording.
   const lostWorkTelling: LostWorkTelling = !checkIsTelegramKey(key) && ridden?.isAnswerOwed !== true ? 'runHeader' : 'plain';
-  const delivery = await deliverPostPrompt(key, text, buffered.settle, { isAccountsNoteCarrier: true, lostWorkTelling }, headerRequest);
-  // A prompt that waited for the session's start counts only once it reached it: a replay whose write failed is a failed post.
-  if (delivery === 'buffered') await buffered.assertReplayed();
-  if (delivery === 'noSession') throw new Error(noSessionForPostError);
+  // A prompt that waited for the session's start counts only once it reached it: a replay whose write failed is a failed post, and so
+  // is one that found no session. It fails before any watch is made.
+  await deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(key, text, onBufferedSettled, { isAccountsNoteCarrier: true, lostWorkTelling }, headerRequest));
   if (ridden !== null) {
     await requestWakeUpEngine?.trackForwardedTurn(key, ridden.requestId, { isRequestPrompt: false, isScheduledRun: true, isRequestJob: ridden.isRequestJob });
   }
@@ -16575,8 +16576,9 @@ async function forwardScheduledRun(conversationKey: string, text: string, ridden
 /**
  * @description A topic's scheduled run with no request to ride (`pickTopicRunTarget` → `ownRequest`): open the scheduler's request
  * (S7, the scheduler's requester — it replaces only one the bot gave up on), forward the prompt behind its header and settle it as
- * the request's own scheduled run — the turn is tracked as one. A prompt that never reached the agent (its window dropped it, or it
- * found no session) closes the request nobody was told about and fails the post, as {@link forwardScheduledRun} does (review 21 #2).
+ * the request's own scheduled run — the turn is tracked as one. A prompt that never reached the agent (its window dropped it — an adopt
+ * replay's re-route's too —, it found no session, or its write failed) closes the request nobody was told about and fails the post, as
+ * {@link forwardScheduledRun} does (review 21 #2).
  */
 async function forwardTopicSchedulerRequestRun(conversationKey: string, text: string): Promise<void> {
   const key = keyFromString(conversationKey);
@@ -16585,7 +16587,16 @@ async function forwardTopicSchedulerRequestRun(conversationKey: string, text: st
   const opening = await openTopicRequest(key, text, { source: 'scheduledRun', requesterId: scheduledRunRequester });
   const buffered = createBufferedOutcome();
   const headerRequest = getScheduledRunHeaderRequest(key, opening.requestId, refusalSerialAtPick);
-  const delivery = await deliverPostPrompt(key, `${opening.header}${text}`, buffered.settle, { isAccountsNoteCarrier: true }, headerRequest);
+  let delivery: PromptDelivery;
+  try {
+    delivery = await deliverPostPrompt(key, `${opening.header}${text}`, buffered.settle, { isAccountsNoteCarrier: true }, headerRequest);
+  } catch (error) {
+    // The post failed before it could say where the prompt went: a write that failed, or a prompt an adopt replay's re-route buffered and
+    // its window dropped. The scheduler's request nobody was told about closes as one that found no session. A request a command closed
+    // (the header's own, refused before the routing) is closed already.
+    if (!(error instanceof ScheduledRunTargetClosedError)) await settleTopicRequestAfterDelivery(key, opening, 'noSession');
+    throw error;
+  }
   // A prompt that waited for the session's start counts only once it reached it, and only then is its turn watched (a watch made in
   // the window would wait for good if the window dropped it). Dropped, the scheduler's request nobody was told about closes like one
   // that found no session, and the post fails.
