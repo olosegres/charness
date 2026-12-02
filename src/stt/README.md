@@ -333,7 +333,7 @@ or when a voice note arrives.
 starts for an agent gets them — `botHandshakeEnvironmentNames`); in plain mode the bot process. A worker
 without the variables (an older supervisor) has no owner context, the engine is skipped and `/stt` says to restart the
 supervisor. The supervisor stops the sidecar and removes its record at exit while its worker may still hold the data dir's
-lock: the lock of its worker (same bot token, this host, in the data dir it claimed at start — `claimDataDirForHotWorker`)
+lock: the lock of its worker (same bot token, a live pid here whatever host name it records, in the data dir it claimed at start — `claimDataDirForHotWorker`)
 counts as its own, so the file-write guard (`dataDirFs`) lets it. The install job (`sttInstallEntry`) is a process of its own
 too: the bot hands it its lock on the command line (`--instance-lock <pid>:<startedAt>`, from `getOwnInstanceLock`), and the
 job claims the data dir with exactly that lock (`claimDataDirForInstanceJob`) before it writes. Any other process with that

@@ -189,7 +189,8 @@ let hotWorkerDataDir: { directory: string; tokenHash: string } | null = null;
 
 /**
  * @description Called by the hot supervisor once it made sure no other instance holds `directory` (its predecessor left, no
- * other bot runs there): from then on a lock in `directory` taken with the same bot token on this host is its own worker's.
+ * other bot runs there): from then on a lock in `directory` taken with the same bot token by a live process here is its own
+ * worker's, whatever host name it records (the host may be renamed while they run).
  * `null` drops the claim.
  */
 export function claimDataDirForHotWorker(directory: string | null): void {
@@ -247,17 +248,18 @@ export function claimDataDirForInstanceJob(claim: InstanceJobClaim | null): void
 
 /**
  * @description Is the lock `holder`, read in `directory`, this process's own — the one it took, its hot worker's, or the instance's
- * that started this job? The job's claimed holder needs only a live pid here: the host name it records can be an old one (a renamed
- * host).
+ * that started this job? A claimed holder (the job's instance, the supervisor's worker) needs only a live pid here: the host name
+ * it records can be an old one (a renamed host).
  */
 function checkIsOwnLock(directory: string, holder: LockData): boolean {
   if (holder.pid === process.pid && ownLockStartedAt !== null && holder.startedAt === ownLockStartedAt) return true;
   const resolvedDirectory = path.resolve(directory);
   if (instanceJobClaim !== null && instanceJobClaim.directory === resolvedDirectory
     && holder.pid === instanceJobClaim.lock.pid && holder.startedAt === instanceJobClaim.lock.startedAt) return isAlive(holder.pid);
-  if (getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() }) !== 'live') return false;
-  if (holder.pid === process.pid) return true;
-  return hotWorkerDataDir !== null && hotWorkerDataDir.directory === resolvedDirectory && holder.tokenHash === hotWorkerDataDir.tokenHash;
+  if (hotWorkerDataDir !== null && hotWorkerDataDir.directory === resolvedDirectory && holder.tokenHash === hotWorkerDataDir.tokenHash) {
+    return isAlive(holder.pid);
+  }
+  return holder.pid === process.pid && getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() }) === 'live';
 }
 
 /** @description Does this process (or, for a hot supervisor, its worker) hold the instance lock of `directory`? */

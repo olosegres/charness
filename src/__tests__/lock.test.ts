@@ -300,7 +300,7 @@ test('the lock this process took stays its own when the host is renamed under it
   assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'released: the old start no longer names this process');
 });
 
-test('a hot supervisor reads its worker\'s lock (same bot token, this host) in the claimed data dir as its own, never another bot\'s', () => {
+test('a hot supervisor reads its worker\'s lock (same bot token, a live pid here, any host name) in the claimed data dir as its own, never another bot\'s', () => {
   const ownTokenHash = crypto.createHash('sha256').update('unit-test-token-do-not-use').digest('hex').slice(0, 12);
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), tokenHash: ownTokenHash });
   assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'before the claim');
@@ -313,8 +313,10 @@ test('a hot supervisor reads its worker\'s lock (same bot token, this host) in t
     assert.equal(checkIsDataDirHeldByOtherInstance(otherDataDir), true, 'the same token in another data dir');
     writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), tokenHash: 'eeeeeeeeeeee' });
     assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'another bot in the claimed data dir');
-    writeLock({ pid: livePid, hostname: 'other-host', pidNamespace: readOwnPidNamespace(), tokenHash: ownTokenHash });
-    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'the same token on another host');
+    writeLock({ pid: livePid, hostname: 'renamed-host', pidNamespace: readOwnPidNamespace(), tokenHash: ownTokenHash });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'its worker\'s lock still, after the host was renamed');
+    writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), tokenHash: ownTokenHash });
+    assert.equal(checkHoldsDataDir(tmpRoot), false, 'its worker is gone');
   } finally {
     claimDataDirForHotWorker(null);
     fs.rmSync(otherDataDir, { recursive: true, force: true });

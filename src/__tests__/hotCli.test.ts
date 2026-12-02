@@ -273,12 +273,24 @@ async function prepareHotSttFixture(
       "process.on('SIGTERM', () => process.exit(0));",
     ].join('\n'),
   );
+  // The worker stand-in takes the data dir's lock the way the bot does (its own pid, the supervisor's bot token — none here), under
+  // a host name that is not this one's (the host was renamed while they ran), and keeps it after its SIGINT until the supervisor
+  // removed the sidecar record (bounded): the supervisor tidies up while its worker still holds the lock.
+  const workerLock = { cwd: projectRoot, startedAt: new Date().toISOString(), tokenHash: 'no-token', hostname: 'renamed-host', pidNamespace: fs.existsSync('/proc/self/ns/pid') ? fs.readlinkSync('/proc/self/ns/pid') : undefined };
   fs.writeFileSync(
     path.join(localBinDirectory, 'nodemon'),
     [
+      "const fs = require('fs');",
+      `const lockPath = ${JSON.stringify(path.join(dataDir, 'instance.lock'))};`,
+      `const recordPath = ${JSON.stringify(recordPath)};`,
+      `fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ...${JSON.stringify(workerLock)} }));`,
       "process.stdout.write('FAKE_NODEMON_STARTED OWNER_PID=' + process.env.CHARNESS_STT_OWNER_PID + ' OWNER_TOKEN=' + process.env.CHARNESS_STT_OWNER_START_TOKEN + '\\n');",
       'setInterval(() => {}, 1000);',
-      "process.on('SIGINT', () => process.exit(0));",
+      "process.on('SIGINT', () => {",
+      '  const releaseAtMs = Date.now() + 5000;',
+      "  const release = () => { if (fs.existsSync(recordPath) && Date.now() < releaseAtMs) { setTimeout(release, 25); return; } fs.rmSync(lockPath, { force: true }); process.exit(0); };",
+      '  release();',
+      '});',
     ].join('\n'),
   );
 
@@ -324,7 +336,7 @@ function stopHotSupervisorGroup(supervisor: ChildProcess): void {
   }
 }
 
-test('hot supervisor hands its worker the speech-engine owner env, and stops the recorded sidecar when it shuts down', async () => {
+test('hot supervisor hands its worker the speech-engine owner env, and stops the recorded sidecar when it shuts down — while its worker, recorded under another host name, still holds the lock', async () => {
   const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-hot-stt-'));
   const startedSidecars: ExternalProcessIdentity[] = [];
 
@@ -345,6 +357,7 @@ test('hot supervisor hands its worker the speech-engine owner env, and stops the
     assert.equal(await exited, 0, getOutput());
     assert.equal(checkIsProcessIdentityCurrent(sidecarIdentity), false, 'the supervisor\'s shutdown stopped the recorded sidecar');
     assert.equal(fs.existsSync(fixture.recordPath), false, 'and removed its record');
+    assert.equal(fs.existsSync(path.join(fixture.dataDir, 'instance.lock')), false, 'the worker held the lock until then');
   } finally {
     for (const sidecar of startedSidecars) if (checkIsProcessIdentityCurrent(sidecar)) process.kill(sidecar.pid, 'SIGKILL');
     fs.rmSync(temporaryRoot, { recursive: true, force: true });
