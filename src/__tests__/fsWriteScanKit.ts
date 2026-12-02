@@ -56,7 +56,7 @@ function checkIsReadModuleSpecifier(node: ts.StringLiteralLike): boolean {
   if ((ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) && parent.moduleSpecifier === node) return true;
   if (ts.isExternalModuleReference(parent) || (ts.isModuleDeclaration(parent) && parent.name === node)) return true;
   return ts.isCallExpression(parent) && parent.arguments[0] === node
-    && (checkIsFsRequire(parent) || parent.expression.kind === ts.SyntaxKind.ImportKeyword);
+    && (parent.expression.kind === ts.SyntaxKind.ImportKeyword || checkIsFsRequire(parent));
 }
 
 /** @description Is `node` inside a type (`typeof fs`, `Pick<typeof fs, …>`) — no value use? */
