@@ -40,6 +40,7 @@ import {
   type ClaudeAccountAlert,
   type ClaudeAccountAlertState,
 } from '../utils/claudeAccountAlert';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const states = (entries: Array<[string, ClaudeProfileUsability]>): Map<string, ClaudeProfileUsability> => new Map(entries);
 const notLoggedIn = 'Not logged in · Please run /login';
@@ -345,18 +346,22 @@ describe('getClaudeAccountAlertDetail', () => {
 describe('the record of what was told (state.json)', () => {
   let home = '';
   let originalHome: string | undefined;
+  /** Every store a test opened: flushed before its folder is removed. */
+  let openStores: StateStore[] = [];
   beforeEach(() => {
+    openStores = [];
     originalHome = process.env.HOME;
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-account-alert-'));
     process.env.HOME = home;
   });
-  afterEach(() => {
+  afterEach(async () => {
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
-    fs.rmSync(home, { recursive: true, force: true });
+    await removeStoreFolder(home, openStores);
   });
   const createStore = async (): Promise<StateStore> => {
     const store = new StateStore(path.join(home, 'data'), { saveDebounceMs: 5 });
+    openStores.push(store);
     await store.init();
     return store;
   };

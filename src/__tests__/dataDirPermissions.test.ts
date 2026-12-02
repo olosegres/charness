@@ -15,14 +15,18 @@ import * as os from 'os';
 import { StateStore } from '../state';
 import { appendConsoleBucketChunk, consoleFileBase } from '../utils/consoleFileTap';
 import { RunLedger } from '../scheduler/runLedger';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const isWindows = process.platform === 'win32';
 
 let fakeHome: string;
 let dataDir: string;
 let originalHome: string | undefined;
+/** Every store a test opened: flushed before its folder is removed. */
+let openStores: StateStore[] = [];
 
 beforeEach(() => {
+  openStores = [];
   fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-perm-'));
   dataDir = path.join(fakeHome, '.charness');
   originalHome = process.env.HOME;
@@ -30,18 +34,25 @@ beforeEach(() => {
   process.env.HOME = fakeHome;
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
-  fs.rmSync(fakeHome, { recursive: true, force: true });
+  await removeStoreFolder(fakeHome, openStores);
 });
+
+/** Open a store over the test's `dataDir`, recorded so the teardown flushes it. */
+function createStore(): StateStore {
+  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  openStores.push(store);
+  return store;
+}
 
 function getModeBits(targetPath: string): number {
   return fs.statSync(targetPath).mode & 0o777;
 }
 
 test('state-store init creates a fresh DATA_DIR owner-only (0700)', { skip: isWindows }, async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore();
   await store.init();
   assert.equal(getModeBits(dataDir), 0o700);
 });
@@ -49,7 +60,7 @@ test('state-store init creates a fresh DATA_DIR owner-only (0700)', { skip: isWi
 test('state-store init chmod-heals an existing loose DATA_DIR to 0700', { skip: isWindows }, async () => {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o755 });
   assert.equal(getModeBits(dataDir), 0o755, 'precondition: dir starts world-readable');
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore();
   await store.init();
   assert.equal(getModeBits(dataDir), 0o700);
 });

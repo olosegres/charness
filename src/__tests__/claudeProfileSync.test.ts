@@ -30,6 +30,7 @@ import {
   listClaudeProfileFolders,
   recordClaudeProfileStatus,
 } from '../utils/claudeProfileSync';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const signedIn = (email: string, overrides: Partial<ClaudeAuthStatus> = {}): ClaudeAuthStatus => ({
   loggedIn: true, email, subscriptionType: 'max', orgName: null, authMethod: 'claude.ai', apiKeySource: null, billing: 'subscription', ...overrides,
@@ -76,7 +77,7 @@ describe('claudeProfileSync: the scan', () => {
     logLines = [];
   });
 
-  afterEach(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  afterEach(() => removeStoreFolder(dataDir, [store]));
 
   it('adopts a folder signed in by hand: a record, the probe\'s answer on it, the account offered', async () => {
     const dir = makeFolder('second');
@@ -342,21 +343,21 @@ describe('claudeProfileSync: the scan', () => {
 describe('recordClaudeProfileStatus', () => {
   it('records nothing for a failed probe and nothing for an added profile removed meanwhile', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-profile-record-'));
+    const localStore = new StateStore(dir);
     try {
-      const localStore = new StateStore(dir);
       await localStore.init();
       await recordClaudeProfileStatus(localStore, 'default', null);
       await recordClaudeProfileStatus(localStore, 'ghost', signedIn('ghost@example.com'));
       assert.deepEqual(localStore.getAllClaudeProfileInfos(), {});
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      await removeStoreFolder(dir, [localStore]);
     }
   });
 
   it('takes the CLI\'s word on billing and the console key, and lifts the removed mark of a default that is signed in', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-profile-record-'));
+    const localStore = new StateStore(dir);
     try {
-      const localStore = new StateStore(dir);
       await localStore.init();
       await localStore.upsertClaudeProfileRecord('default', { isRemoved: true, loggedIn: false });
       await recordClaudeProfileStatus(localStore, 'default', signedIn('', { email: null, authMethod: 'api_key', apiKeySource: '/login managed key', billing: 'api' }), 1_800_000_000_000);
@@ -366,7 +367,7 @@ describe('recordClaudeProfileStatus', () => {
       assert.equal(record?.isConsoleLoginKey, true);
       assert.equal(record?.statusCheckedAt, new Date(1_800_000_000_000).toISOString());
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      await removeStoreFolder(dir, [localStore]);
     }
   });
 });
