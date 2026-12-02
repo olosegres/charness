@@ -11,9 +11,10 @@
  * touching the developer's real `~/.charness/instance.lock`.
  */
 
-import { test, beforeEach, afterEach } from 'node:test';
+import { test, beforeEach, afterEach, mock } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
+import fsModule from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import {
@@ -242,6 +243,34 @@ test('another hostname: refused without a probe, naming the holder\'s host — e
   assert.equal(r.holder.hostname, 'other-host');
   assert.equal(r.lockPath, lockPath());
   assert.equal(fs.existsSync(lockPath()), true, 'the foreign lock is left in place');
+});
+
+test('a live or foreign holder is refused before anything is written beside its lock; a stale lock is replaced through the temp file', () => {
+  const writeFileSync = fsModule.writeFileSync;
+  const writtenPaths: string[] = [];
+  // The module object itself: the namespace import above is a copy the code under test does not read.
+  mock.method(fsModule, 'writeFileSync', (...args: Parameters<typeof fs.writeFileSync>) => {
+    writtenPaths.push(args[0].toString());
+    return writeFileSync(...args);
+  });
+  try {
+    for (const holder of [{ pid: livePid, hostname: os.hostname() }, { pid: deadPid, hostname: 'other-host' }]) {
+      writeLock({ ...holder, pidNamespace: readOwnPidNamespace() });
+      const holderLock = fs.readFileSync(lockPath(), 'utf8');
+      writtenPaths.length = 0;
+      assert.equal(tryAcquireLock().ok, false);
+      assert.deepEqual(writtenPaths, [], `${holder.hostname}: nothing written`);
+      assert.deepEqual(fs.readdirSync(tmpRoot), ['instance.lock']);
+      assert.equal(fs.readFileSync(lockPath(), 'utf8'), holderLock);
+    }
+    writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
+    writtenPaths.length = 0;
+    assert.equal(tryAcquireLock().ok, true);
+    assert.deepEqual(writtenPaths, [`${lockPath()}.${process.pid}.tmp`]);
+    assert.deepEqual(fs.readdirSync(tmpRoot), ['instance.lock']);
+  } finally {
+    mock.restoreAll();
+  }
 });
 
 test('a lock without the new fields keeps today\'s logic', () => {

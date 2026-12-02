@@ -330,6 +330,17 @@ export type AcquireResult =
   | { ok: false; reason: 'lost-race'; lockPath: string };
 
 /**
+ * @description Why a lock `existing` in `lp` refuses this process (a live holder here, a holder on another host), or null when it
+ * is free or left behind (missing, unreadable, stale) and may be replaced.
+ */
+function getLockRefusal(existing: LockData | null, own: { hostname: string; pidNamespace: string | undefined }, lp: string): AcquireResult | null {
+  if (!existing) return null;
+  const holderState = getLockHolderState(existing, own);
+  if (holderState === 'stale') return null;
+  return { ok: false, reason: holderState === 'foreign-host' ? 'foreign-host' : 'live-holder', holder: existing, lockPath: lp };
+}
+
+/**
  * @description Core acquisition logic — no side effects beyond the
  * filesystem. Returns a structured result for the caller to decide whether
  * to print + exit or to handle programmatically.
@@ -367,6 +378,9 @@ export function tryAcquireLock(): AcquireResult {
     tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN),
     ...own,
   };
+  // A live or foreign holder is refused before anything is written beside its lock: a refused start leaves its data dir as it was.
+  const refusalBeforeWrite = getLockRefusal(readLock(lp), own, lp);
+  if (refusalBeforeWrite) return refusalBeforeWrite;
   const tmpPath = `${lp}.${process.pid}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2));
 
@@ -381,26 +395,14 @@ export function tryAcquireLock(): AcquireResult {
         if (code !== 'EEXIST') throw e;
 
         const existing = readLock(lp);
-        const holderState = existing ? getLockHolderState(existing, own) : 'stale';
-        if (existing && holderState === 'foreign-host') {
-          return { ok: false, reason: 'foreign-host', holder: existing, lockPath: lp };
+        const refusal = getLockRefusal(existing, own, lp);
+        if (refusal) return refusal;
+        try {
+          fs.unlinkSync(lp);
+        } catch {
+          // Lost the race against another cleaner; the next iteration's
+          // linkSync will see whatever they left.
         }
-        if (!existing || holderState === 'stale') {
-          try {
-            fs.unlinkSync(lp);
-          } catch {
-            // Lost the race against another cleaner; the next iteration's
-            // linkSync will see whatever they left.
-          }
-          continue;
-        }
-
-        return {
-          ok: false,
-          reason: 'live-holder',
-          holder: existing,
-          lockPath: lp,
-        };
       }
     }
 
