@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import { hostLockStaleMs } from './constants';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * A host-wide lock for an npm install that several instances may share: one of them installs, the others find the
  * new version on disk and restart onto it. The file holds the owner's pid and start time; it is taken over when that
@@ -66,17 +67,17 @@ export function acquireHostLock(lockPath: string, deps: HostLockDeps = createDef
   const maxAttempts = 2;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
-      fs.writeFileSync(lockPath, JSON.stringify(record), { flag: 'wx' });
+      dataDirFs.writeFileSync(lockPath, JSON.stringify(record), { flag: 'wx' });
       return {
         release: () => {
           // Only the owner's own file: a lock taken over meanwhile is not ours to remove.
-          if (readLockRecord(lockPath)?.pid === deps.pid) fs.rmSync(lockPath, { force: true });
+          if (readLockRecord(lockPath)?.pid === deps.pid) dataDirFs.rmSync(lockPath, { force: true });
         },
       };
     } catch (error) {
       if (getErrorCode(error) !== 'EEXIST') throw error;
       if (!checkIsLockStale(readLockRecord(lockPath), deps)) return null;
-      fs.rmSync(lockPath, { force: true });
+      dataDirFs.rmSync(lockPath, { force: true });
     }
   }
   return null;

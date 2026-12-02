@@ -5,6 +5,7 @@ import { hubHostKeySchema, hubHostSchema, hubIdSchema, hubPortSchema, hubSshUser
 import { checkIsEd25519PublicKey } from '../runners/sshKeys';
 import type { RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The runner's two files: `config.json` (who it serves — written once at pairing, changed only by an update's package id) and
  * `status.json` (what the link is doing — written by `run`, read by `status`). Strict, and an invalid file names the problem without
@@ -126,5 +127,5 @@ export function writePairingInProgress(paths: RunnerHomePaths, pairing: PairingI
 }
 
 export function removePairingInProgress(paths: RunnerHomePaths): void {
-  fs.rmSync(paths.pairing, { force: true });
+  dataDirFs.rmSync(paths.pairing, { force: true });
 }

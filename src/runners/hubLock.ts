@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { z } from 'zod';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The ONE lock of the runner registry: the gate processes sshd starts (a redeem, an unpair), the bot and the CLI all change
  * `paired.json`, `pending.json`, `known_hosts` and the managed `authorized_keys` block, and a change reads what the others wrote first.
@@ -55,7 +56,7 @@ interface HeldLock {
 
 /** @description Make the registry folder (0700) if it is missing. */
 export function ensureHubDir(dir: string): void {
-  fs.mkdirSync(dir, { recursive: true, mode: registryDirMode });
+  dataDirFs.mkdirSync(dir, { recursive: true, mode: registryDirMode });
 }
 
 function sleep(ms: number): Promise<void> {
@@ -115,7 +116,7 @@ function checkIsHeld(record: LockRecord | null): boolean {
 
 function writeTempRecord(dir: string, record: LockRecord): string {
   const temporaryPath = path.join(dir, `${lockTempPrefix}${process.pid}.${randomBytes(tokenBytes).toString('hex')}`);
-  fs.writeFileSync(temporaryPath, JSON.stringify(record));
+  dataDirFs.writeFileSync(temporaryPath, JSON.stringify(record));
   return temporaryPath;
 }
 
@@ -123,19 +124,19 @@ function writeTempRecord(dir: string, record: LockRecord): string {
 function createGenerationFile(dir: string, generation: number, record: LockRecord): boolean {
   const temporaryPath = writeTempRecord(dir, record);
   try {
-    fs.linkSync(temporaryPath, getLockFilePath(dir, generation));
+    dataDirFs.linkSync(temporaryPath, getLockFilePath(dir, generation));
     return true;
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'EEXIST') return false;
     throw error;
   } finally {
-    fs.rmSync(temporaryPath, { force: true });
+    dataDirFs.rmSync(temporaryPath, { force: true });
   }
 }
 
 function removeGenerationFileIfOwned(dir: string, generation: number, token: string): void {
   const filePath = getLockFilePath(dir, generation);
-  if (readRecord(filePath)?.token === token) fs.rmSync(filePath, { force: true });
+  if (readRecord(filePath)?.token === token) dataDirFs.rmSync(filePath, { force: true });
 }
 
 function createRelease(dir: string, generation: number, record: LockRecord): () => void {
@@ -143,7 +144,7 @@ function createRelease(dir: string, generation: number, record: LockRecord): () 
     const filePath = getLockFilePath(dir, generation);
     if (readRecord(filePath)?.token !== record.token) return;
     const temporaryPath = writeTempRecord(dir, { ...record, releasedAtMs: Date.now() });
-    fs.renameSync(temporaryPath, filePath);
+    dataDirFs.renameSync(temporaryPath, filePath);
   };
 }
 
@@ -153,7 +154,7 @@ function removeAbandonedTempFiles(dir: string, nowMs: number): void {
     if (!name.startsWith(lockTempPrefix)) continue;
     const filePath = path.join(dir, name);
     try {
-      if (nowMs - fs.statSync(filePath).mtimeMs > abandonedTempAgeMs) fs.rmSync(filePath, { force: true });
+      if (nowMs - fs.statSync(filePath).mtimeMs > abandonedTempAgeMs) dataDirFs.rmSync(filePath, { force: true });
     } catch {
       // Gone already: another contender swept it.
     }
@@ -173,7 +174,7 @@ function tryAcquire(dir: string, nowMs: number): HeldLock | null {
     removeGenerationFileIfOwned(dir, generation, record.token);
     return null;
   }
-  for (const lower of after.filter((other) => other < generation)) fs.rmSync(getLockFilePath(dir, lower), { force: true });
+  for (const lower of after.filter((other) => other < generation)) dataDirFs.rmSync(getLockFilePath(dir, lower), { force: true });
   removeAbandonedTempFiles(dir, nowMs);
   return { release: createRelease(dir, generation, record) };
 }

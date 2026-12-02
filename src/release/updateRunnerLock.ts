@@ -19,6 +19,7 @@ import {
   type NpmLockfile,
 } from '../runners/runnerLock';
 
+import { dataDirFs } from '../dataDirFs';
 const registryTimeoutMs = 30_000;
 const integrityPrefix = 'sha512-';
 const registryMetadataSchema = z.object({ dist: z.object({ integrity: z.string() }) });
@@ -48,7 +49,7 @@ async function main(): Promise<void> {
   }
   const text = renderRunnerLock(buildRunnerLock({ yarnLockText, rootPackageJson, integrities }));
   const isChanged = !fs.existsSync(lockPath) || fs.readFileSync(lockPath, 'utf8') !== text;
-  if (isChanged) fs.writeFileSync(lockPath, text);
+  if (isChanged) dataDirFs.writeFileSync(lockPath, text);
   process.stdout.write(isChanged ? `wrote ${runnerLockRelativePath}\n` : `${runnerLockRelativePath} is up to date\n`);
 }
 

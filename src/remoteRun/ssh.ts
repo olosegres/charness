@@ -1,11 +1,11 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
-import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { shellSingleQuote } from '../utils/tmuxExec';
 import { waitForChildEnd } from './interrupts';
 import type { RunnerConfig } from './runnersConfig';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description Everything that touches ssh: the argument lists (pure, unit-tested), the quoting for the remote shell, and the process
  * helpers. Always non-interactive (`BatchMode`: a password or an unknown host key is an error, never a prompt), host keys checked as the
@@ -40,9 +40,9 @@ export function getRemoteRunCacheDir(env: NodeJS.ProcessEnv = process.env, homeD
 
 /** @description Create the cache dir (mode 0700) and its ssh folder. */
 export function ensureRemoteRunCacheDir(cacheDir: string): void {
-  fs.mkdirSync(path.join(cacheDir, 'ssh'), { recursive: true, mode: cacheDirectoryMode });
-  fs.chmodSync(cacheDir, cacheDirectoryMode);
-  fs.chmodSync(path.join(cacheDir, 'ssh'), cacheDirectoryMode);
+  dataDirFs.mkdirSync(path.join(cacheDir, 'ssh'), { recursive: true, mode: cacheDirectoryMode });
+  dataDirFs.chmodSync(cacheDir, cacheDirectoryMode);
+  dataDirFs.chmodSync(path.join(cacheDir, 'ssh'), cacheDirectoryMode);
 }
 
 /** A path that holds one of these cannot reach ssh's option parser AND rsync's `-e` parser as the same single word. */

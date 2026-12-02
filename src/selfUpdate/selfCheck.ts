@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * `charness self-check [--expect <version>]` — what the updater runs on a NEW install before it switches to it: does this
  * install start at all? It reads the package version, loads `node-pty`'s native binding, imports the whole built module graph
@@ -72,7 +73,7 @@ export async function runSelfCheck(
     problems.push(`${botModule} does not pass node --check: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  const throwawayDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-selfcheck-'));
+  const throwawayDataDir = dataDirFs.mkdtempSync(path.join(os.tmpdir(), 'charness-selfcheck-'));
   const previousDataDir = process.env.DATA_DIR;
   process.env.DATA_DIR = throwawayDataDir;
   try {
@@ -86,7 +87,7 @@ export async function runSelfCheck(
   } finally {
     if (previousDataDir === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = previousDataDir;
-    fs.rmSync(throwawayDataDir, { recursive: true, force: true });
+    dataDirFs.rmSync(throwawayDataDir, { recursive: true, force: true });
   }
   return { version, problems };
 }

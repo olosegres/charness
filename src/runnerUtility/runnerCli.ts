@@ -27,6 +27,7 @@ import { serviceFollowsFlag, splitServiceFollowsFlag } from './pairArgs';
 import { checkIsTerminal, createStepRunner, stepLabels, stepLinePrefix, type RunStep } from './progress';
 import { getRunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 const usageExitCode = 2;
 const usage = `Usage:
   charness-runner                    what this account is attached to and what the link is doing
@@ -90,7 +91,7 @@ async function runBootstrap(args: BootstrapArgs, runStep: RunStep): Promise<numb
   const installedCli = path.join(appDir, 'dist', 'runnerUtility', 'runnerCli.js');
   const result = spawnSync(process.execPath, [installedCli, 'pair', code, '--package-id', packageId, ...(isServiceFollowing ? [serviceFollowsFlag] : [])], { stdio: 'inherit' });
   const isCurrent = fs.existsSync(paths.currentApp) && fs.realpathSync(paths.currentApp) === fs.realpathSync(appDir);
-  if (!isCurrent) fs.rmSync(appDir, { recursive: true, force: true });
+  if (!isCurrent) dataDirFs.rmSync(appDir, { recursive: true, force: true });
   return result.status ?? 1;
 }
 

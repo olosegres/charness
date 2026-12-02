@@ -40,6 +40,7 @@ import { createShimDeps, ensurePackageManagerShims, formatShimLine, type ShimOut
 import { createGuardDeps, ensureXcrunGuard, formatGuardLine, type GuardDeps } from './simctlGuard';
 import { createToolDeps, ensurePueue, ensureRsync, findPueue, findRsync, type ToolDeps, type ToolInstallOutcome } from './toolInstall';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The commands of `charness-runner` that need the installed package (and so its dependencies): `pair`, `run`, `status`,
  * `check`. `runnerCli.ts` starts them only after the app is installed.
@@ -188,8 +189,8 @@ async function finishPairing(paths: RunnerHomePaths, inputs: PairingOutcomeInput
     packageId: inputs.packageId,
     pairedAtMs: Date.now(),
   };
-  for (const directory of [paths.workDir, paths.logsDir]) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  if (!fs.existsSync(paths.envFile)) fs.writeFileSync(paths.envFile, envFileTemplate, { mode: 0o600 });
+  for (const directory of [paths.workDir, paths.logsDir]) dataDirFs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (!fs.existsSync(paths.envFile)) dataDirFs.writeFileSync(paths.envFile, envFileTemplate, { mode: 0o600 });
   switchCurrentApp(paths, inputs.appDir);
   ensureLauncher(paths, process.execPath);
   writeRunnerConfig(paths, config);
@@ -432,7 +433,7 @@ export async function runGuiAgentCommand(io: CommandIo, homeDir: string = os.hom
   removeStopSignals?.();
   if (result === 'removed') {
     // The admin removed the daemons: nothing is left to serve. The definition is the account's own file — it goes too, so the agent does not come back at the next login.
-    fs.rmSync(getGuiAgentFile(paths.homeDir, names), { force: true });
+    dataDirFs.rmSync(getGuiAgentFile(paths.homeDir, names), { force: true });
     io.stdout('charness-runner: the always-on service of this account was removed: the login session\'s agent removes itself and leaves\n');
     return 0;
   }
@@ -720,8 +721,8 @@ export async function runUnpair(options: UnpairOptions, io: CommandIo, homeDir: 
     return 1;
   }
   if (!(await stopAllPueueJobs(paths, deps.queueRunner))) io.stderr('charness-runner: some jobs of the queue may still be running; check `pueue status` with the runner\'s configuration.\n');
-  for (const file of [paths.config, paths.status, paths.pairing, paths.pausedFlag, paths.iosCheck]) fs.rmSync(file, { force: true });
-  fs.rmSync(paths.keysDir, { recursive: true, force: true });
+  for (const file of [paths.config, paths.status, paths.pairing, paths.pausedFlag, paths.iosCheck]) dataDirFs.rmSync(file, { force: true });
+  dataDirFs.rmSync(paths.keysDir, { recursive: true, force: true });
   io.stdout(`Unpaired from charness ${config.hub.label}${options.isLocalOnly ? ' (here only — the hub was not told)' : ''}. The link on this machine is stopped, and so are its jobs.\n`);
   return 0;
 }

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { maxTimeoutSeconds } from './cliArgs';
 import { parseJobId } from './jobId';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The main box's own record of a job: which local project it was submitted from. `wait` and `fetch` bring result files back
  * into THAT project — the runner is not trusted to say where its files go (its `meta.json` is only shown by `ls` and `status`; a
@@ -37,8 +38,8 @@ function getRecordPath(cacheDir: string, jobId: string): string {
 /** @description Remember where `jobId` came from; also drops the records the runner has surely pruned. */
 export function writeLocalJobRecord(cacheDir: string, jobId: string, record: LocalJobRecord, nowMs: number = Date.now()): void {
   const recordPath = getRecordPath(cacheDir, jobId);
-  fs.mkdirSync(path.dirname(recordPath), { recursive: true, mode: recordsDirectoryMode });
-  fs.writeFileSync(recordPath, JSON.stringify(record), { mode: recordFileMode });
+  dataDirFs.mkdirSync(path.dirname(recordPath), { recursive: true, mode: recordsDirectoryMode });
+  dataDirFs.writeFileSync(recordPath, JSON.stringify(record), { mode: recordFileMode });
   pruneLocalJobRecords(cacheDir, nowMs);
 }
 
@@ -98,7 +99,7 @@ function pruneLocalJobRecords(cacheDir: string, nowMs: number): void {
     if (!name.endsWith(recordSuffix)) continue;
     const recordPath = path.join(directory, name);
     try {
-      if (nowMs > readFileExpiryMs(recordPath)) fs.rmSync(recordPath, { force: true });
+      if (nowMs > readFileExpiryMs(recordPath)) dataDirFs.rmSync(recordPath, { force: true });
     } catch {
       /* gone already: nothing to prune */
     }

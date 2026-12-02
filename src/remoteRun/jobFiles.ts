@@ -11,6 +11,7 @@ import { copyFetchedFiles } from './safeCopy';
 import { buildRsyncFetchArgs } from './sendPlan';
 import type { LocalJobRecord } from './jobRecords';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description Bring a finished job's result files back. The job kept them on the runner under `jobs/<job>/artifacts/` (only what it
  * created or changed and `pull:` names); they are rsynced without symlinks into a temp folder and copied into the project by
@@ -56,7 +57,7 @@ export async function fetchJobFiles(params: { client: RunnerClient; facts: JobFa
   const { client, facts, target } = params;
   if (!facts.isWithArtifacts || target.patterns.length === 0) return;
   const workDir = await client.getAbsoluteWorkDir();
-  const fetchedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-run-files-'));
+  const fetchedRoot = dataDirFs.mkdtempSync(path.join(os.tmpdir(), 'remote-run-files-'));
   try {
     const fetched = await runRsync(buildRsyncFetchArgs({
       sshCommand: client.rsyncSshCommand,
@@ -69,6 +70,6 @@ export async function fetchJobFiles(params: { client: RunnerClient; facts: JobFa
       sayOwn(params.io, `${copied.copied.length} result file${copied.copied.length === 1 ? '' : 's'} came back${copied.refusedCount > 0 ? `, ${copied.refusedCount} refused (not a regular file a "pull:" pattern names, or inside a .git, the project's .remote-run or a git hooks folder)` : ''}`);
     }
   } finally {
-    fs.rmSync(fetchedRoot, { recursive: true, force: true });
+    dataDirFs.rmSync(fetchedRoot, { recursive: true, force: true });
   }
 }

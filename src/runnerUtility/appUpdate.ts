@@ -1,4 +1,3 @@
-import * as fs from 'fs';
 import * as path from 'path';
 import { noPackageMarker } from '../runners/gateProtocol';
 import { callGate, connectToHub, type HubEndpoint } from './hubClient';
@@ -7,6 +6,7 @@ import { installAppFromArchive, removeOldApps, switchCurrentApp } from './appIns
 import { writeRunnerConfig, type RunnerConfig } from './runnerConfig';
 import type { RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description Updating the runner to the hub's current package: the hub's `link` answer names the package id; when it is not the one
  * installed, an IDLE runner fetches the package with the `package` request (a connection of its own), checks that the archive hashes to
@@ -37,7 +37,7 @@ export async function updateFromHub(params: UpdateParams): Promise<UpdateOutcome
       for await (const chunk of answer.channel) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       const archive = Buffer.concat(chunks);
       if (getPackageIdOfArchive(archive) !== expectedId) return { ok: false, reason: 'the package the hub sent does not match the id it announced' };
-      fs.writeFileSync(archivePath, archive, { mode: 0o600 });
+      dataDirFs.writeFileSync(archivePath, archive, { mode: 0o600 });
       const appDir = await installAppFromArchive(archivePath, params.paths);
       switchCurrentApp(params.paths, appDir);
       writeRunnerConfig(params.paths, { ...params.config, packageId: expectedId });
@@ -49,7 +49,7 @@ export async function updateFromHub(params: UpdateParams): Promise<UpdateOutcome
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : 'the update failed' };
   } finally {
-    fs.rmSync(archivePath, { force: true });
+    dataDirFs.rmSync(archivePath, { force: true });
   }
 }
 

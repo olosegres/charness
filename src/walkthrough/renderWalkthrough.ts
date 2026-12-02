@@ -3,7 +3,6 @@
  * shoots the pages of `walkthroughPages.ts`, and `ffmpeg` (on `PATH`) makes an H.264 `.mp4` of the video's frames. Nothing leaves the machine.
  */
 import { spawnSync } from 'node:child_process';
-import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { chromium, type Browser } from 'playwright-core';
@@ -12,6 +11,7 @@ import { selectShotView } from './selectShotView';
 import { buildFramePageHtml, buildShotPageHtml, listTopicColumns, phoneHeightPx, phoneWidthPx, videoHeightPx, videoWidthPx } from './walkthroughPages';
 import type { WalkthroughConfig, WalkthroughRecording, WalkthroughShot } from './walkthroughTypes';
 
+import { dataDirFs } from '../dataDirFs';
 const videoFramesPerSecond = 25;
 const videoCrf = 23;
 const encodeTimeoutMs = 10 * 60 * 1000;
@@ -44,7 +44,7 @@ export async function renderWalkthroughVideo(input: { recording: WalkthroughReco
   if (timedFrames.length === 0) throw new Error('the recording holds no step: nothing to draw (was the flow run with the recorder?)');
   const columns = listTopicColumns(timedFrames[timedFrames.length - 1].frame.messages, config);
   const title = config.title ?? defaultVideoTitle;
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'walkthrough-'));
+  const workDir = dataDirFs.mkdtempSync(path.join(os.tmpdir(), 'walkthrough-'));
   const browser = await launchBrowser(input);
   try {
     const page = await browser.newPage({ viewport: { width: videoWidthPx, height: videoHeightPx } });
@@ -56,8 +56,8 @@ export async function renderWalkthroughVideo(input: { recording: WalkthroughReco
       pictures.push({ file, seconds: timedFrame.seconds });
     }
     const listPath = path.join(workDir, 'frames.txt');
-    fs.writeFileSync(listPath, buildConcatList(pictures));
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+    dataDirFs.writeFileSync(listPath, buildConcatList(pictures));
+    dataDirFs.mkdirSync(path.dirname(outputPath), { recursive: true });
     const encode = spawnSync('ffmpeg', [
       '-y', '-f', 'concat', '-safe', '0', '-i', listPath,
       '-vf', `fps=${videoFramesPerSecond},format=yuv420p`,
@@ -68,14 +68,14 @@ export async function renderWalkthroughVideo(input: { recording: WalkthroughReco
     return { frameCount: timedFrames.length, seconds: pictures.reduce((sum, picture) => sum + picture.seconds, 0) };
   } finally {
     await browser.close();
-    fs.rmSync(workDir, { recursive: true, force: true });
+    dataDirFs.rmSync(workDir, { recursive: true, force: true });
   }
 }
 
 /** @description The phone-size screenshots `shots` name, as `<name>.png` in `outputDir`. Resolves the names it wrote and the names no state of the recording matched. */
 export async function renderWalkthroughScreenshots(input: { recording: WalkthroughRecording; shots: readonly WalkthroughShot[]; outputDir: string } & RenderBrowserOptions): Promise<{ written: string[]; unmatched: string[] }> {
   const { recording, shots, outputDir } = input;
-  fs.mkdirSync(outputDir, { recursive: true });
+  dataDirFs.mkdirSync(outputDir, { recursive: true });
   const browser = await launchBrowser(input);
   const written: string[] = [];
   const unmatched: string[] = [];

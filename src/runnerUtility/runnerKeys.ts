@@ -3,6 +3,7 @@ import { writeTextFileAtomically } from '../configDirFile';
 import { generateEd25519KeyPair, type SshKeyPair } from '../runners/sshKeys';
 import type { RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The runner's two keys, made at pairing and never changed: the CLIENT key (the hub's `authorized_keys` line holds its
  * public half — it is how the runner logs in and may do nothing but speak to the gate) and the HOST key of its built-in ssh server (the
@@ -40,7 +41,7 @@ export interface RunnerKeys {
 
 /** @description Both keys, made now when missing. */
 export function ensureRunnerKeys(paths: RunnerHomePaths): RunnerKeys {
-  fs.mkdirSync(paths.keysDir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(paths.keysDir, { recursive: true, mode: 0o700 });
   return { client: ensureKeyPair(paths.clientKey, 'charness-runner-client'), server: ensureKeyPair(paths.serverKey, 'charness-runner-host') };
 }
 

@@ -18,6 +18,7 @@ import {
   type PackageVersionFacts,
 } from './hubShrinkwrap';
 
+import { dataDirFs } from '../dataDirFs';
 const registryTimeoutMs = 30_000;
 const integrityPrefix = 'sha512-';
 /** The scripts npm runs when it installs a package (`prepare` runs only for a git or folder dependency). */
@@ -49,7 +50,7 @@ async function main(): Promise<void> {
   }
   const text = renderHubShrinkwrap(buildHubShrinkwrap({ yarnLockText, rootPackageJson, facts }));
   const isChanged = !fs.existsSync(shrinkwrapPath) || fs.readFileSync(shrinkwrapPath, 'utf8') !== text;
-  if (isChanged) fs.writeFileSync(shrinkwrapPath, text);
+  if (isChanged) dataDirFs.writeFileSync(shrinkwrapPath, text);
   process.stdout.write(isChanged ? `wrote ${shrinkwrapFileName}\n` : `${shrinkwrapFileName} is up to date\n`);
 }
 

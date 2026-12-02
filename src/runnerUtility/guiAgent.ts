@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { writeTextFileAtomically } from '../configDirFile';
 import type { RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The login session's agent of an always-on Mac. A runner kept running by LaunchDaemons lives in launchd's System session, and
  * Xcode's nested builds crash there (SIGTRAP at «Resolve Package Graph»; the same build is fine in the account's GUI session). The account's own
@@ -69,7 +70,7 @@ export function readGuiAgentStatus(paths: RunnerHomePaths): GuiAgentStatus | nul
 }
 
 export function writeGuiAgentStatus(paths: RunnerHomePaths, status: GuiAgentStatus): void {
-  fs.mkdirSync(path.dirname(paths.guiAgentStatus), { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(path.dirname(paths.guiAgentStatus), { recursive: true, mode: 0o700 });
   writeTextFileAtomically(paths.guiAgentStatus, `${JSON.stringify(statusSchema.parse(status))}\n`, statusFileMode);
 }
 
@@ -261,11 +262,11 @@ export function createGuiAgent(paths: RunnerHomePaths, deps: GuiAgentDeps): GuiA
     const file = path.join(requestDir, name);
     const tempFile = `${file}.${process.pid}.tmp`;
     try {
-      fs.writeFileSync(tempFile, text, { mode: 0o644 });
-      fs.renameSync(tempFile, file);
+      dataDirFs.writeFileSync(tempFile, text, { mode: 0o644 });
+      dataDirFs.renameSync(tempFile, file);
       return true;
     } catch (error) {
-      fs.rmSync(tempFile, { force: true });
+      dataDirFs.rmSync(tempFile, { force: true });
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
       throw error;
     }
@@ -408,7 +409,7 @@ export function createGuiAgent(paths: RunnerHomePaths, deps: GuiAgentDeps): GuiA
     for (const id of ids) {
       const requestDir = path.join(paths.guiRequestsDir, id);
       if (checkIsFromEarlierBoot(requestDir)) {
-        fs.rmSync(requestDir, { recursive: true, force: true });
+        dataDirFs.rmSync(requestDir, { recursive: true, force: true });
         continue;
       }
       if (fs.existsSync(path.join(requestDir, requestFileNames.exit)) || !fs.existsSync(path.join(requestDir, requestFileNames.started))) continue;
@@ -418,7 +419,7 @@ export function createGuiAgent(paths: RunnerHomePaths, deps: GuiAgentDeps): GuiA
         writeIntoRequest(requestDir, requestFileNames.cut, '');
         writeExit(requestDir, cutStepExitCode);
       } else {
-        fs.rmSync(requestDir, { recursive: true, force: true });
+        dataDirFs.rmSync(requestDir, { recursive: true, force: true });
       }
     }
   };
@@ -440,7 +441,7 @@ export function createGuiAgent(paths: RunnerHomePaths, deps: GuiAgentDeps): GuiA
     let logFd: number | null = null;
     try {
       const env: NodeJS.ProcessEnv = { ...deps.readEnv(), ...(request.locale === '' ? {} : { LC_ALL: request.locale }), ...parseJobEnvLines(request.jobEnvText) };
-      logFd = fs.openSync(request.logFile, 'a');
+      logFd = dataDirFs.openSync(request.logFile, 'a');
       const child = deps.startStep({ directory: request.directory, command: request.command, env, logFd });
       const step: RunningStep = { child, terminatedAtMs: null, isKilled: false };
       running.set(id, step);
@@ -492,7 +493,7 @@ export function createGuiAgent(paths: RunnerHomePaths, deps: GuiAgentDeps): GuiA
     const step = running.get(id);
     // A folder from before the system booted — whatever its pids and groups now name — is removed with nothing signalled. (Never a folder this agent runs a step for.)
     if (step === undefined && checkIsFromEarlierBoot(requestDir)) {
-      fs.rmSync(requestDir, { recursive: true, force: true });
+      dataDirFs.rmSync(requestDir, { recursive: true, force: true });
       return;
     }
     const request = readStepRequest(requestDir);
@@ -506,7 +507,7 @@ export function createGuiAgent(paths: RunnerHomePaths, deps: GuiAgentDeps): GuiA
     // started (by an earlier agent) is never started again.
     if (isOwnerGone) {
       if (!fs.existsSync(path.join(requestDir, requestFileNames.exit))) endGroupOfOrphan(requestDir);
-      fs.rmSync(requestDir, { recursive: true, force: true });
+      dataDirFs.rmSync(requestDir, { recursive: true, force: true });
       return;
     }
     const failed = failedRequests.get(id);
@@ -545,7 +546,7 @@ export function createGuiAgent(paths: RunnerHomePaths, deps: GuiAgentDeps): GuiA
     getRunningCount: () => running.size,
     stop: () => {
       for (const step of running.values()) endStep(step);
-      fs.rmSync(paths.guiAgentStatus, { force: true });
+      dataDirFs.rmSync(paths.guiAgentStatus, { force: true });
     },
     getStartedAtMs: () => startedAtMs,
   };
@@ -575,7 +576,7 @@ export interface GuiAgentRunOptions {
  * the new code); `'removed'` when its always-on service is gone.
  */
 export async function runGuiAgent(paths: RunnerHomePaths, deps: GuiAgentDeps, options: GuiAgentRunOptions): Promise<'stopped' | 'restart' | 'removed'> {
-  fs.mkdirSync(paths.guiRequestsDir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(paths.guiRequestsDir, { recursive: true, mode: 0o700 });
   const agent = createGuiAgent(paths, deps);
   const startedAppId = options.getAppId();
   return new Promise((resolve) => {

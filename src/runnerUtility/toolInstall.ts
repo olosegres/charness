@@ -5,6 +5,7 @@ import * as path from 'path';
 import { runCommand, type CommandRunner } from '../selfUpdate/commandRunner';
 import type { RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The two tools phase 1 needs on a runner besides Node, `ssh` and `tar`.
  *
@@ -66,10 +67,10 @@ export async function downloadVerified(url: string, expectedSha256: string, dest
   if (bytes.length > maxDownloadBytes) throw new Error(`download is larger than expected: ${url}`);
   const actualSha256 = createHash('sha256').update(bytes).digest('hex');
   if (actualSha256 !== expectedSha256) throw new Error(`checksum mismatch for ${url}: expected ${expectedSha256.slice(0, 12)}…, got ${actualSha256.slice(0, 12)}…`);
-  fs.mkdirSync(path.dirname(destinationPath), { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(path.dirname(destinationPath), { recursive: true, mode: 0o700 });
   const temporaryPath = `${destinationPath}.${process.pid}.tmp`;
-  fs.writeFileSync(temporaryPath, bytes, { mode: executableMode });
-  fs.renameSync(temporaryPath, destinationPath);
+  dataDirFs.writeFileSync(temporaryPath, bytes, { mode: executableMode });
+  dataDirFs.renameSync(temporaryPath, destinationPath);
 }
 
 /** @description The first `x.y.z` in a tool's `--version` output, or `null`. */
@@ -179,7 +180,7 @@ export async function buildRsync(paths: RunnerHomePaths, deps: ToolDeps): Promis
   const compiler = await deps.runner('cc', ['--version'], { timeoutMs: versionProbeTimeoutMs });
   const make = await deps.runner('make', ['--version'], { timeoutMs: versionProbeTimeoutMs });
   if (!compiler.ok || !make.ok) return { ok: false, reason: describeRsyncRemedy(deps.platform) };
-  fs.mkdirSync(paths.buildDir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(paths.buildDir, { recursive: true, mode: 0o700 });
   try {
     await downloadVerified(rsyncSourceUrl, rsyncSourceSha256, path.join(paths.buildDir, `rsync-${rsyncVersion}.tar.gz`), deps.fetchImpl);
   } catch (error) {
@@ -190,9 +191,9 @@ export async function buildRsync(paths: RunnerHomePaths, deps: ToolDeps): Promis
     if (!result.ok) return { ok: false, reason: `building rsync failed at «${step.file} ${step.args[0] ?? ''}»: ${result.stderr.trim().split('\n').slice(-2).join(' | ')}` };
   }
   const built = path.join(paths.root, 'rsync', 'bin', 'rsync');
-  fs.mkdirSync(paths.binDir, { recursive: true, mode: 0o700 });
-  fs.rmSync(path.join(paths.binDir, 'rsync'), { force: true });
-  fs.symlinkSync(built, path.join(paths.binDir, 'rsync'));
+  dataDirFs.mkdirSync(paths.binDir, { recursive: true, mode: 0o700 });
+  dataDirFs.rmSync(path.join(paths.binDir, 'rsync'), { force: true });
+  dataDirFs.symlinkSync(built, path.join(paths.binDir, 'rsync'));
   const found = await findRsync(paths, deps);
   return found === null ? { ok: false, reason: 'the rsync that was built does not run' } : { ok: true, tool: found, wasInstalled: true };
 }
@@ -205,9 +206,9 @@ export async function buildRsync(paths: RunnerHomePaths, deps: ToolDeps): Promis
 export function linkToolIntoBin(paths: RunnerHomePaths, name: string, targetPath: string): void {
   const linkPath = path.join(paths.binDir, name);
   if (linkPath === targetPath) return;
-  fs.mkdirSync(paths.binDir, { recursive: true, mode: 0o700 });
-  fs.rmSync(linkPath, { force: true });
-  fs.symlinkSync(targetPath, linkPath);
+  dataDirFs.mkdirSync(paths.binDir, { recursive: true, mode: 0o700 });
+  dataDirFs.rmSync(linkPath, { force: true });
+  dataDirFs.symlinkSync(targetPath, linkPath);
 }
 
 /** @description rsync: the usable one that is there — linked into the runner's bin folder so jobs run exactly that one — else a built one. */

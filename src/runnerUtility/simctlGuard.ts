@@ -4,6 +4,7 @@ import { writeTextFileAtomically } from '../configDirFile';
 import { shellSingleQuote } from '../utils/tmuxExec';
 import type { RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description Jobs of different projects run side by side on one Mac, and each iOS job has a Simulator device of its own (`REMOTE_RUN_IOS_SIMULATOR_UDID`, made by
  * `runner.sh ios-device`). Agents and test tools habitually clear the field with `xcrun simctl shutdown all` (Detox, a freshness gate that refuses two booted devices,
@@ -118,13 +119,13 @@ export function ensureXcrunGuard(paths: RunnerHomePaths, deps: GuardDeps): Guard
   const isOurs = current !== null && current.includes(xcrunGuardMarker);
   if (deps.platform !== 'darwin' || !deps.checkIsExecutable(deps.realXcrun)) {
     if (!isOurs) return 'not-needed';
-    fs.rmSync(guardPath, { force: true });
+    dataDirFs.rmSync(guardPath, { force: true });
     return 'removed';
   }
   if (current !== null && !isOurs) return 'foreign';
   const text = renderXcrunGuard(deps.realXcrun);
   if (current === text) return 'current';
-  fs.mkdirSync(paths.binDir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(paths.binDir, { recursive: true, mode: 0o700 });
   writeTextFileAtomically(guardPath, text, guardMode);
   return 'installed';
 }

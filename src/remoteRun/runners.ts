@@ -18,6 +18,7 @@ import { checkIsSshTimeout, describeSshFailure, notConnectedReason, type RunnerC
 import type { RunnerConfig, RunnersConfig } from './runnersConfig';
 import { sshFailureExitCode } from './ssh';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description Which runners exist right now: probe them (in parallel, bounded), remember each one's last answer so an offline runner
  * still shows what it was, and pick the one a command should use — the named one, or the first in the catalog (`runners.json` entries,
@@ -82,7 +83,7 @@ export function readProbeFailure(cacheDir: string, runnerName: string, notBefore
 
 /** @description Remember that a probe of `runnerName` got no answer. */
 export function writeProbeFailure(cacheDir: string, runnerName: string, failure: ProbeFailure): void {
-  fs.writeFileSync(getProbeFailurePath(cacheDir, runnerName), JSON.stringify(failure), { mode: 0o600 });
+  dataDirFs.writeFileSync(getProbeFailurePath(cacheDir, runnerName), JSON.stringify(failure), { mode: 0o600 });
 }
 
 /**
@@ -103,13 +104,13 @@ export function readLastProbe(cacheDir: string, runnerName: string, notBeforeMs:
 
 /** @description Forget the last report of `runnerName`, and the failed probe it may have left (a removed runner's: the name is free for the next machine). What is not there is nothing to forget. */
 export function removeLastProbe(cacheDir: string, runnerName: string): void {
-  fs.rmSync(getStoredProbePath(cacheDir, runnerName), { force: true });
-  fs.rmSync(getProbeFailurePath(cacheDir, runnerName), { force: true });
+  dataDirFs.rmSync(getStoredProbePath(cacheDir, runnerName), { force: true });
+  dataDirFs.rmSync(getProbeFailurePath(cacheDir, runnerName), { force: true });
 }
 
 function writeLastProbe(cacheDir: string, runnerName: string, text: string, seenAtMs: number): void {
   const stored: StoredProbe = { seenAtMs, text };
-  fs.writeFileSync(getStoredProbePath(cacheDir, runnerName), JSON.stringify(stored), { mode: 0o600 });
+  dataDirFs.writeFileSync(getStoredProbePath(cacheDir, runnerName), JSON.stringify(stored), { mode: 0o600 });
 }
 
 /** Why a Mac with its lid shut is not called (a shared wording: `clean` says it, the probe\'s `lid-closed` report is the same fact). */

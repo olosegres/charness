@@ -28,6 +28,7 @@ import {
   type WalkthroughShot,
 } from './walkthroughTypes';
 
+import { dataDirFs } from '../dataDirFs';
 const repositoryRoot = path.resolve(__dirname, '..', '..');
 const defaultOutputRoot = path.join(repositoryRoot, 'agent', 'tmp', 'walkthroughs');
 const globalTestSetupPath = path.join(repositoryRoot, 'src', '__tests__', 'globalTestSetup.ts');
@@ -98,7 +99,7 @@ async function main(): Promise<void> {
   const outputDir = path.resolve(values.out ?? path.join(defaultOutputRoot, baseName));
   const config = values.config === undefined ? {} : readJsonFile(path.resolve(values.config), walkthroughConfigSchema);
   const shots = values.shots === undefined ? [] : readJsonFile(path.resolve(values.shots), walkthroughShotsSchema);
-  fs.mkdirSync(outputDir, { recursive: true });
+  dataDirFs.mkdirSync(outputDir, { recursive: true });
 
   let recordingPath = inputPath;
   if (subcommand === 'record') {

@@ -7,6 +7,7 @@ import { getJobPathDirectories } from './execEnv';
 import { getEnvironmentWithNode } from './nodeOnPath';
 import type { RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description Jobs need `yarn` (and `pnpm`) on their PATH, and a job's PATH is `<root>/bin`, the folder of the Node that runs the link, and the
  * Homebrew / system folders. A Node from nvm, Volta or Homebrew ships Corepack but not its shims: `yarn` is in the Node's folder only when
@@ -113,13 +114,13 @@ function syncCorepackWrapper(paths: RunnerHomePaths, deps: ShimDeps): void {
   const realCorepack = path.join(deps.nodeDir, corepackName);
   const current = readTextOrNull(wrapperPath);
   if (!deps.checkIsExecutable(realCorepack)) {
-    if (current !== null && current.includes(wrapperMarker)) fs.rmSync(wrapperPath, { force: true });
+    if (current !== null && current.includes(wrapperMarker)) dataDirFs.rmSync(wrapperPath, { force: true });
     return;
   }
   if (current !== null && !current.includes(wrapperMarker)) return;
   const text = renderCorepackWrapper(realCorepack, paths.binDir);
   if (current === text) return;
-  fs.mkdirSync(paths.binDir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(paths.binDir, { recursive: true, mode: 0o700 });
   writeTextFileAtomically(wrapperPath, text, wrapperMode);
 }
 
@@ -139,7 +140,7 @@ export async function ensurePackageManagerShims(paths: RunnerHomePaths, deps: Sh
       continue;
     }
     const shimPath = path.join(paths.binDir, manager);
-    if (checkIsCorepackShim(shimPath)) fs.rmSync(shimPath, { force: true });
+    if (checkIsCorepackShim(shimPath)) dataDirFs.rmSync(shimPath, { force: true });
     outcomes.push({ manager, kind: 'offered', folder });
   }
   if (unoffered.length > 0) outcomes.push(...(await enableCorepackShims(paths, deps, unoffered)));
@@ -150,7 +151,7 @@ async function enableCorepackShims(paths: RunnerHomePaths, deps: ShimDeps, manag
   const corepackPath = path.join(deps.nodeDir, corepackName);
   const reportMissing = (reason: string): ShimOutcome[] => managers.map((manager) => ({ manager, kind: 'missing', reason }));
   if (!deps.checkIsExecutable(corepackPath)) return reportMissing(`the Node that runs the link (${deps.nodeDir}) has no Corepack — install ${managers.join(' and ')} for it (\`npm install -g ${managers.join(' ')}\`)`);
-  fs.mkdirSync(paths.binDir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(paths.binDir, { recursive: true, mode: 0o700 });
   // Corepack's own launcher finds `node` through PATH.
   const result = await deps.runner(corepackPath, ['enable', '--install-directory', paths.binDir, ...managers], { env: getEnvironmentWithNode(deps.environment, deps.nodeDir), timeoutMs: corepackDeadlineMs });
   if (!result.ok) {

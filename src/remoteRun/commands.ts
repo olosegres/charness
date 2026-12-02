@@ -1,4 +1,3 @@
-import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { z } from 'zod';
@@ -27,6 +26,7 @@ import { chooseRunnerWithWait, planRunnerWait, type RunnerAttempt } from './runn
 import { checkIsConnectionLost } from './ssh';
 import { getJobOwner, stageJob } from './submit';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The commands of `charness remote-run`, each as a function from its parsed arguments to an exit code. They share one
  * context: the runners file, the local cache, the script to upload and the lease in force. Failures that are remote-run's own are
@@ -145,10 +145,10 @@ export async function runRunCommand(command: Extract<RemoteRunCommand, { kind: '
   const { io } = context;
   const project = getProjectContext(io.cwd);
   const client = await chooseClient(context, { runner: command.options.runner, needs: command.options.needs, waitSeconds: command.options.runnerWaitSeconds ?? defaultRunnerWaitSeconds });
-  const metaDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-run-'));
+  const metaDirectory = dataDirFs.mkdtempSync(path.join(os.tmpdir(), 'remote-run-'));
   // Before the job exists an interrupt only has the temp files to clean up.
   const removeStagingGuard = addInterruptHandler((signal) => {
-    fs.rmSync(metaDirectory, { recursive: true, force: true });
+    dataDirFs.rmSync(metaDirectory, { recursive: true, force: true });
     process.exit(planInterrupt(signal).exitCode);
   });
   let staged: Awaited<ReturnType<typeof stageJob>>;
@@ -156,7 +156,7 @@ export async function runRunCommand(command: Extract<RemoteRunCommand, { kind: '
     staged = await stageJob({ client, project, command: command.command, options: command.options, metaDirectory, say: (line) => sayOwn(io, line) });
   } finally {
     removeStagingGuard();
-    fs.rmSync(metaDirectory, { recursive: true, force: true });
+    dataDirFs.rmSync(metaDirectory, { recursive: true, force: true });
   }
   if (command.options.isBackground) {
     await client.callOrThrow('submit', [staged.slug, staged.jobId, staged.group]);

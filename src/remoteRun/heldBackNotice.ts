@@ -3,6 +3,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { hashContent } from './depsPlan';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description «Held back N secret-looking files» is said when the LIST changes, not on every submit: a project with `.pem` test fixtures
  * would repeat the same sixteen names before every run until the agent stopped reading the line. The main box remembers, per project, a hash
@@ -41,14 +42,14 @@ export function recordHeldBackFiles(cacheDir: string, slug: string, files: reado
   if (noticePath === null) return true;
   const lastKey = readLastKey(noticePath);
   if (files.length === 0) {
-    if (lastKey !== null) fs.rmSync(noticePath, { force: true });
+    if (lastKey !== null) dataDirFs.rmSync(noticePath, { force: true });
     return false;
   }
   const key = hashContent(Buffer.from([...files].sort().join('\n')));
   if (key === lastKey) return false;
   try {
-    fs.mkdirSync(path.dirname(noticePath), { recursive: true, mode: noticeDirectoryMode });
-    fs.writeFileSync(noticePath, JSON.stringify({ key }), { mode: noticeFileMode });
+    dataDirFs.mkdirSync(path.dirname(noticePath), { recursive: true, mode: noticeDirectoryMode });
+    dataDirFs.writeFileSync(noticePath, JSON.stringify({ key }), { mode: noticeFileMode });
   } catch {
     /* an unwritable cache only costs the next submit the same line */
   }

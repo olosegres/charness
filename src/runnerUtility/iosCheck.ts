@@ -4,6 +4,7 @@ import { writeTextFileAtomically } from '../configDirFile';
 import { runCommand, type CommandRunner } from '../selfUpdate/commandRunner';
 import type { RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description Can this runner drive the iOS Simulator? Apple: the Simulator is not available to a LaunchDaemon or a process started as
  * another user — it needs the account's own login session. So the runner does not guess from «Xcode is installed»: it really boots one.
@@ -200,7 +201,7 @@ export interface IosRefreshOptions {
  */
 export async function refreshIosCheck(paths: RunnerHomePaths, deps: IosCheckDeps, options: IosRefreshOptions): Promise<IosCheckRecord | null> {
   if (deps.platform !== 'darwin') return null;
-  if (options.isStartup) fs.rmSync(paths.iosCheck, { force: true });
+  if (options.isStartup) dataDirFs.rmSync(paths.iosCheck, { force: true });
   const current = await readXcodeVersion(deps);
   if (!options.isStartup && !checkShouldRunIosCheck(readIosCheck(paths), current)) return null;
   const record = await runIosBootCheck(deps);

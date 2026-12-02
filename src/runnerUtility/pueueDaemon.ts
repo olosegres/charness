@@ -4,6 +4,7 @@ import { writeTextFileAtomically } from '../configDirFile';
 import { runCommand, type CommandRunner } from '../selfUpdate/commandRunner';
 import type { RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The runner's private Pueue: its config under `~/.charness-runner/pueue/` (own directories and unix socket — never the
  * account's default Pueue), and a daemon that is started if it is not running. Pueue is a service of its own: stopping or restarting the
@@ -30,8 +31,8 @@ export function renderPueueConfig(paths: RunnerHomePaths): string {
 
 /** @description Write the config (and its folders) when it is missing or differs. */
 export function ensurePueueConfig(paths: RunnerHomePaths): void {
-  fs.mkdirSync(path.join(paths.pueueDir, 'run'), { recursive: true, mode: 0o700 });
-  fs.mkdirSync(path.join(paths.pueueDir, 'data'), { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(path.join(paths.pueueDir, 'run'), { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(path.join(paths.pueueDir, 'data'), { recursive: true, mode: 0o700 });
   const text = renderPueueConfig(paths);
   let current: string | null = null;
   try {

@@ -8,6 +8,7 @@ import { getHubFilePaths, getRunnerLinkPaths } from './hubPaths';
 import { hubIdPattern } from './hubIds';
 import { getLinkConcern, linkSourceChangeSchema, maxRecordedSourceChanges, maxSourceLength, type LinkConcern } from './linkConcern';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The hub's view of a runner's link: the gate that holds it writes `link/<id>.json` (its pid, since when, a heartbeat) and
  * listens on `link/<id>.sock`. A runner is ONLINE when its socket accepts a connection; the json only says who holds the socket and
@@ -78,7 +79,7 @@ export function readLinkState(dir: string, runnerId: string): LinkState | null {
 }
 
 export function writeLinkState(dir: string, runnerId: string, state: LinkState): void {
-  fs.mkdirSync(getHubFilePaths(dir).linkDir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(getHubFilePaths(dir).linkDir, { recursive: true, mode: 0o700 });
   writeJsonFileAtomically(getRunnerLinkPaths(dir, runnerId).state, linkStateSchema.parse(state), stateFileMode);
 }
 
@@ -93,7 +94,7 @@ export function readLidState(dir: string, runnerId: string): LidState | null {
 }
 
 export function writeLidState(dir: string, runnerId: string, state: LidState): void {
-  fs.mkdirSync(getHubFilePaths(dir).linkDir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(getHubFilePaths(dir).linkDir, { recursive: true, mode: 0o700 });
   writeJsonFileAtomically(getRunnerLinkPaths(dir, runnerId).lid, lidStateSchema.parse(state), lidFileMode);
 }
 
@@ -135,7 +136,7 @@ export function checkIsGateProcessOf(pid: number, runnerId: string): boolean {
 export function cutRunnerLink(dir: string, runnerId: string): void {
   const state = readLinkState(dir, runnerId);
   const paths = getRunnerLinkPaths(dir, runnerId);
-  fs.rmSync(paths.socket, { force: true });
+  dataDirFs.rmSync(paths.socket, { force: true });
   if (state !== null && state.endedAtMs === null && checkIsGateProcessOf(state.pid, runnerId)) {
     try {
       process.kill(state.pid, 'SIGTERM');
@@ -145,8 +146,8 @@ export function cutRunnerLink(dir: string, runnerId: string): void {
   }
   // Nobody reads the status of a runner that is gone, and a gate that leaves because of the removal writes none (`gateLink.ts`). Its lid report goes with it:
   // the name or the id may belong to another machine tomorrow.
-  fs.rmSync(paths.state, { force: true });
-  fs.rmSync(paths.lid, { force: true });
+  dataDirFs.rmSync(paths.state, { force: true });
+  dataDirFs.rmSync(paths.lid, { force: true });
 }
 
 const linkRecordExtensions = ['json', 'sock', 'lid'];
@@ -184,7 +185,7 @@ export function sweepOrphanLinkRecords(dir: string, registeredRunnerIds: readonl
     const state = readLinkState(dir, runnerId);
     if (state !== null && state.endedAtMs === null && checkIsGateProcessOf(state.pid, runnerId)) continue;
     try {
-      fs.rmSync(path.join(linkDir, name), { force: true });
+      dataDirFs.rmSync(path.join(linkDir, name), { force: true });
       deleted.push(name);
     } catch (error) {
       onProblem(`the leftover link file ${name} could not be deleted (${getCaughtErrnoCode(error)})`);

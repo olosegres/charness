@@ -64,6 +64,7 @@ import { getShrinkwrapDeviations, setShrinkwrapVersion, shrinkwrapFileName } fro
 import { startLocalRegistry, type LocalRegistryManifest } from './localRegistry';
 import { parseRunnerLock, registryUrl } from '../runners/runnerLock';
 
+import { dataDirFs } from '../dataDirFs';
 const shortShaLength = 7;
 const gitTimeoutMs = 60_000;
 const gitPushTimeoutMs = 5 * 60_000;
@@ -191,7 +192,7 @@ function writePackageVersion(version: string): void {
   // Edit the one value in place: JSON.stringify would rewrite the file's whole formatting.
   const versionLine = new RegExp(`("version"\\s*:\\s*")${current.replaceAll('.', '\\.')}(")`);
   if (!versionLine.test(text)) throw new ReleaseError(`Cannot find "version": "${current}" in ${manifestFileName}.`);
-  fs.writeFileSync(manifestFileName, text.replace(versionLine, `$1${version}$2`));
+  dataDirFs.writeFileSync(manifestFileName, text.replace(versionLine, `$1${version}$2`));
 }
 
 /** Writes the CHANGELOG release section for `version` and returns the notes (the section body). */
@@ -204,18 +205,18 @@ function writeChangelogRelease(version: string): string {
     getReleaseDate(new Date()),
     getChangelogFallback(commits),
   );
-  fs.writeFileSync(changelogFileName, changelog);
+  dataDirFs.writeFileSync(changelogFileName, changelog);
   return notes;
 }
 
 function writeGithubOutput(name: string, value: string): void {
   const outputFile = process.env.GITHUB_OUTPUT;
-  if (outputFile) fs.appendFileSync(outputFile, `${name}=${value.replace(/\s*\n\s*/g, ' ')}\n`);
+  if (outputFile) dataDirFs.appendFileSync(outputFile, `${name}=${value.replace(/\s*\n\s*/g, ' ')}\n`);
 }
 
 function writeStepSummary(markdown: string): void {
   const summaryFile = process.env.GITHUB_STEP_SUMMARY;
-  if (summaryFile) fs.appendFileSync(summaryFile, `${markdown}\n`);
+  if (summaryFile) dataDirFs.appendFileSync(summaryFile, `${markdown}\n`);
 }
 
 function describePlan(plan: ReleasePlan): string {
@@ -281,7 +282,7 @@ function requireVersionArgument(positionals: string[]): string {
 /** The shrinkwrap carries the package's version too (as `npm version` writes it); a repository without one has nothing to write. */
 function writeShrinkwrapVersion(version: string): boolean {
   if (!fs.existsSync(shrinkwrapFileName)) return false;
-  fs.writeFileSync(shrinkwrapFileName, setShrinkwrapVersion(fs.readFileSync(shrinkwrapFileName, 'utf8'), version));
+  dataDirFs.writeFileSync(shrinkwrapFileName, setShrinkwrapVersion(fs.readFileSync(shrinkwrapFileName, 'utf8'), version));
   return true;
 }
 
@@ -332,10 +333,10 @@ function runCommandAsync(command: string, args: string[], timeoutMs: number): Pr
  * `charness --version`, and checks that npm installed exactly the tree the shrinkwrap pins.
  */
 async function runInstallSmokeTest(tarballPath: string, expectedVersion: string): Promise<void> {
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-install-'));
+  const workDir = dataDirFs.mkdtempSync(path.join(os.tmpdir(), 'charness-install-'));
   try {
     const unpackedDir = path.join(workDir, 'unpacked');
-    fs.mkdirSync(unpackedDir);
+    dataDirFs.mkdirSync(unpackedDir);
     runCommand('tar', ['-xzf', tarballPath, '-C', unpackedDir], npmPackTimeoutMs);
     const unpackedRoot = path.join(unpackedDir, tarballRootFolder);
     const manifest: LocalRegistryManifest = JSON.parse(fs.readFileSync(path.join(unpackedRoot, manifestFileName), 'utf8'));
@@ -362,20 +363,20 @@ async function runInstallSmokeTest(tarballPath: string, expectedVersion: string)
       throw new ReleaseError(`npm did not install the tree ${shrinkwrapFileName} pins:\n${deviations.map((line) => `  ${line}`).join('\n')}`);
     }
   } finally {
-    fs.rmSync(workDir, { recursive: true, force: true });
+    dataDirFs.rmSync(workDir, { recursive: true, force: true });
   }
 }
 
 /** Packs the working tree into a throwaway folder and runs {@link runInstallSmokeTest} on the tarball. */
 async function runPackedInstallSmokeTest(expectedVersion: string): Promise<void> {
-  const packDir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-pack-'));
+  const packDir = dataDirFs.mkdtempSync(path.join(os.tmpdir(), 'charness-pack-'));
   try {
     const [packed]: { filename: string }[] = JSON.parse(
       runCommand('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', packDir], npmPackTimeoutMs),
     );
     await runInstallSmokeTest(path.join(packDir, packed.filename), expectedVersion);
   } finally {
-    fs.rmSync(packDir, { recursive: true, force: true });
+    dataDirFs.rmSync(packDir, { recursive: true, force: true });
   }
 }
 
@@ -633,7 +634,7 @@ function mergeBranchIntoRelease(remoteRef: string, version: string, consequence:
   const branch = readFileAt('MERGE_HEAD', changelogFileName);
   const changelog = base !== null && release !== null && branch !== null && branch !== base ? mergeReleaseChangelog({ base, release, branch, version }) : null;
   if (changelog !== null) {
-    fs.writeFileSync(changelogFileName, changelog);
+    dataDirFs.writeFileSync(changelogFileName, changelog);
     git('add', changelogFileName);
   }
   const unresolved = conflicted.filter((filePath) => filePath !== changelogFileName || changelog === null);
@@ -749,16 +750,16 @@ function listReleaseFileNames(): string[] {
  */
 function copyReleaseFilesFromTarball(tarballPath: string): void {
   const fileNames = listReleaseFileNames();
-  const unpackedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-release-files-'));
+  const unpackedDir = dataDirFs.mkdtempSync(path.join(os.tmpdir(), 'charness-release-files-'));
   try {
     try {
       runCommand('tar', ['-xzf', tarballPath, '-C', unpackedDir, ...fileNames.map((fileName) => `${tarballRootFolder}/${fileName}`)], npmPackTimeoutMs);
     } catch (error) {
       throw new ReleaseError(`${tarballPath} does not hold the release's ${fileNames.join(', ')}; nothing is committed.\n${error instanceof Error ? error.message : String(error)}`);
     }
-    for (const fileName of fileNames) fs.copyFileSync(path.join(unpackedDir, tarballRootFolder, fileName), fileName);
+    for (const fileName of fileNames) dataDirFs.copyFileSync(path.join(unpackedDir, tarballRootFolder, fileName), fileName);
   } finally {
-    fs.rmSync(unpackedDir, { recursive: true, force: true });
+    dataDirFs.rmSync(unpackedDir, { recursive: true, force: true });
   }
 }
 

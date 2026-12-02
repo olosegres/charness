@@ -4,6 +4,7 @@ import { shellSingleQuote } from '../utils/tmuxExec';
 import { nodeMovedExitCode, restartExitCode } from './appInstall';
 import type { RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description `~/.charness-runner/bin/charness-runner`: a two-line `sh` loop that starts the app `current` points at and starts it
  * AGAIN when it exits with {@link restartExitCode} (an update installed a newer copy). The app runs in the background of the
@@ -70,7 +71,7 @@ export function checkLauncherIsFor(paths: RunnerHomePaths, nodePath: string): bo
 
 /** @description Write the launcher (when it differs) and return its path. */
 export function ensureLauncher(paths: RunnerHomePaths, nodePath: string): string {
-  fs.mkdirSync(paths.binDir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(paths.binDir, { recursive: true, mode: 0o700 });
   if (!checkLauncherIsFor(paths, nodePath)) writeTextFileAtomically(paths.launcher, renderLauncher(paths, nodePath), launcherMode);
   return paths.launcher;
 }

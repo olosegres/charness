@@ -3,6 +3,7 @@ import * as path from 'path';
 import { createPathMatcher } from './pathPatterns';
 import { projectConfigName } from './projectConfig';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description Bring a job's result files into the project, from a temp folder the runner's files were rsynced into. The runner is not
  * trusted to write into the main box: only REGULAR files whose project-relative path a `pull:` pattern names are copied — never one that
@@ -39,7 +40,7 @@ function ensureSafeDirectory(rootReal: string, relativeDirectory: string): boole
     } catch {
       stat = null;
     }
-    if (stat === null) fs.mkdirSync(current);
+    if (stat === null) dataDirFs.mkdirSync(current);
     else if (!stat.isDirectory()) return false;
   }
   return true;
@@ -102,9 +103,9 @@ export function copyFetchedFiles(params: { fetchedRoot: string; projectRoot: str
     }
     const source = path.join(params.fetchedRoot, entry.relativePath);
     const temporary = `${destination}.remote-run-${process.pid}.tmp`;
-    fs.copyFileSync(source, temporary);
-    fs.chmodSync(temporary, fs.statSync(source).mode & copiedFileModeMask);
-    fs.renameSync(temporary, destination);
+    dataDirFs.copyFileSync(source, temporary);
+    dataDirFs.chmodSync(temporary, fs.statSync(source).mode & copiedFileModeMask);
+    dataDirFs.renameSync(temporary, destination);
     result.copied.push(entry.relativePath);
   }
   return result;

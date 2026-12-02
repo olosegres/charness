@@ -16,6 +16,7 @@ import { fakeClaudeLogFileNames, type FakeClaudeAnswer, type FakeClaudePrompt, t
 import { FakeTelegram, type FakeTelegramMessage, type TelegramUser } from '../__tests__/telegramE2e/fakeTelegram';
 import { walkthroughLayoutPrefixEnvName, walkthroughOutEnvName, type RecordedMessage, type WalkthroughEvent, type WalkthroughRecording } from './walkthroughTypes';
 
+import { dataDirFs } from '../dataDirFs';
 /** How often the chat and the agent's logs are looked at. */
 const pollIntervalMs = 150;
 
@@ -49,7 +50,7 @@ const getElapsedMs = (): number => Date.now() - startedAtMs;
 
 function writeRecording(): void {
   const recording: WalkthroughRecording = { startedAtMs, events };
-  fs.writeFileSync(recordingFilePath, JSON.stringify(recording));
+  dataDirFs.writeFileSync(recordingFilePath, JSON.stringify(recording));
 }
 
 // ── the steps: every `it` of the flow ──

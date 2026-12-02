@@ -18,6 +18,7 @@ import {
   type TranscriptionEndpoint,
 } from '../utils/transcribeAudio';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The voice-recognition settings: ONE JSON file, `stt.json`, next to
  * the instance's `.env`, holding the engine chain, the language, the local
@@ -280,8 +281,8 @@ function getMigratedMarkerPath(filePath: string): string {
 function writeMigratedMarker(filePath: string): void {
   const markerPath = getMigratedMarkerPath(filePath);
   if (fs.existsSync(markerPath)) return;
-  fs.mkdirSync(path.dirname(markerPath), { recursive: true });
-  fs.writeFileSync(markerPath, sttDefaultsMigratedMarkerText, { mode: configFileMode });
+  dataDirFs.mkdirSync(path.dirname(markerPath), { recursive: true });
+  dataDirFs.writeFileSync(markerPath, sttDefaultsMigratedMarkerText, { mode: configFileMode });
 }
 
 /** `config` normalised, validated (a caller that builds an invalid file has a bug) and laid out for the file. */

@@ -11,6 +11,7 @@ import { getHubFilePaths, type HubContext } from './hubPaths';
 import { parseRootPackageJson, parseRunnerLock, renderRunnerLockForPackage, renderRunnerPackageJson, runnerLockRelativePath } from './runnerLock';
 import { createTarArchive, type TarEntry } from './tarArchive';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The charness package a runner installs: the hub's OWN `dist/`, `runner-scripts/runner.sh` and `runner-scripts/ensureNode.sh` (the runner's own Node.js install), its `LICENSE` (the license requires its text to travel with every copy of the software), a `package.json` cut down to the runner's
  * own dependencies and the `package-lock.json` that pins them (`runnerLock.ts`: made from `yarn.lock`, so the runner installs with `npm ci` exactly
@@ -145,10 +146,10 @@ export function getHubPackage(ctx: HubContext): HubPackage {
   const packed = packFiles(files);
   const fileName = `${packed.id}${archiveSuffix}`;
   const filePath = path.join(packageDir, fileName);
-  fs.mkdirSync(packageDir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(packageDir, { recursive: true, mode: 0o700 });
   const temporaryPath = `${filePath}.${process.pid}.${Math.random().toString(36).slice(2)}${temporarySuffix}`;
-  fs.writeFileSync(temporaryPath, packed.gzip, { mode: cacheFileMode });
-  fs.renameSync(temporaryPath, filePath);
+  dataDirFs.writeFileSync(temporaryPath, packed.gzip, { mode: cacheFileMode });
+  dataDirFs.renameSync(temporaryPath, filePath);
   writeJsonFileAtomically(path.join(packageDir, currentFileName), { stamp, id: packed.id, fileName }, cacheFileMode);
   removeSupersededArchives(packageDir, fileName, Date.now());
   return { id: packed.id, filePath };
@@ -161,7 +162,7 @@ function removeSupersededArchives(packageDir: string, currentFileName: string, n
     if (!isArchive && !name.endsWith(temporarySuffix)) continue;
     const filePath = path.join(packageDir, name);
     try {
-      if (nowMs - fs.statSync(filePath).mtimeMs > supersededArchiveGraceMs) fs.rmSync(filePath, { force: true });
+      if (nowMs - fs.statSync(filePath).mtimeMs > supersededArchiveGraceMs) dataDirFs.rmSync(filePath, { force: true });
     } catch {
       // Already gone: another gate swept it.
     }

@@ -32,21 +32,8 @@ const exemptFiles: Record<string, string> = {
   'hooks/claudeSkillsRestoreHook.ts': 'runs inside the bot\'s own agents (a Claude Code hook) and writes the skills-restore markers of their conversation on purpose',
   'cli/claudeProfiles.ts': '`charness claude-profiles`, which agents run with the bot\'s DATA_DIR on purpose: its repair of the account folders writes with node:fs',
   'utils/claudeApiCredit.ts': 'an agent\'s `charness claude-profiles credit` records the API credit figure into the running bot\'s data dir on purpose; the bot reads it from there',
-  'stt/sttSettings.ts': 'writes the config dir (`~/.config/charness`), never a data dir',
-  'selfUpdate/hostLock.ts': 'the host-wide update lock beside the install, never a data dir',
-  'selfUpdate/selfCheck.ts': 'a throwaway data dir of its own in the temp folder',
-  'release/cli.ts': 'release tooling: writes the checkout',
-  'release/updateRunnerLock.ts': 'release tooling: writes the checkout',
-  'release/updateShrinkwrap.ts': 'release tooling: writes the checkout',
-  'walkthrough/cli.ts': 'dev tooling (not built or shipped): writes its own output folder',
-  'walkthrough/recorder.ts': 'dev tooling (not built or shipped): writes its own output folder',
-  'walkthrough/renderWalkthrough.ts': 'dev tooling (not built or shipped): writes its own output folder',
-};
-/** Folders whose files never write a data dir: the runner machine's program, the hub's runner gate, the remote-run CLI. */
-const exemptFolders: Record<string, string> = {
-  'runnerUtility/': '`charness-runner` on a runner machine: writes that machine\'s install, service and job folders',
-  'runners/': 'the hub\'s runner registry and gate, run by sshd as their own processes: `~/.config/charness/runners/`, never a data dir',
-  'remoteRun/': '`charness remote-run`, run by agents: loads no env file and never opens the store; writes its job folders',
+  'runnerUtility/adminService.ts': 'the runner machine\'s root step (`rootServiceCli.ts`, as root, from a root-owned copy) imports it: that graph is held to Node built-ins and its own files, never the bot\'s lock code (`runnerUtilityRootStep.test.ts`); writes the LaunchDaemons',
+  'runnerUtility/serviceCommon.ts': 'in the root step\'s graph too (see adminService.ts): writes service files on the runner machine',
 };
 
 /** @description Every `.ts` source file under `directory`, relative to the source root, tests left out. */
@@ -61,10 +48,7 @@ function listSourceFiles(directory: string): string[] {
 
 /** @description Why `relativePath` may write directly, or null. */
 function getExemptionReason(relativePath: string): string | null {
-  const normalized = relativePath.split(path.sep).join('/');
-  if (exemptFiles[normalized]) return exemptFiles[normalized];
-  const folder = Object.keys(exemptFolders).find((prefix) => normalized.startsWith(prefix));
-  return folder ? exemptFolders[folder] : null;
+  return exemptFiles[relativePath.split(path.sep).join('/')] ?? null;
 }
 
 /** @description How many direct writes the scan finds in `source`. */

@@ -18,6 +18,7 @@ import { describeCallFailure, describeRunnerRefusal, prepareCallTimeoutMs, type 
 import { defaultPueueGroup, formatGroupLimits } from './runnersConfig';
 import { buildRsyncGitArgs, buildRsyncMetaArgs, buildRsyncSendArgs, formatHeldBackNotice, formatManifest, formatNulSeparatedList, formatSentOnRequestNotice } from './sendPlan';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description Stage a job on a runner: send the project's files into `stage/<job>/` (only what changed crosses the network — unchanged
  * files are copied from the runner's own copy), write the job's small files next to it, and leave it there. The job itself is added to
@@ -50,7 +51,7 @@ function hashKeyFile(filePath: string): string {
 }
 
 function writeJobFiles(directory: string, files: Readonly<Record<string, string>>): void {
-  for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(directory, name), content);
+  for (const [name, content] of Object.entries(files)) dataDirFs.writeFileSync(path.join(directory, name), content);
 }
 
 /** @description Stage the project for `command` on `client`'s runner; progress lines go through `say` (stderr). */

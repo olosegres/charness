@@ -7,6 +7,7 @@ import type { PueueActivity } from './pueueDaemon';
 import { checkIsManagedNode, describeNode, ensureOwnNode, getInstalledVersion, getOwnInstallFolder, testKeepNodeEnvName, type NodeMoveDeps } from './managedNode';
 import type { RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description Looking after the runner's own Node.js while the link is up — never before it, and never at the cost of a job:
  *
@@ -56,7 +57,7 @@ export function readNodeFailure(paths: Pick<RunnerHomePaths, 'nodeFailure'>): No
 }
 
 function writeNodeFailure(paths: Pick<RunnerHomePaths, 'nodeFailure'>, failure: NodeFailure | null): void {
-  if (failure === null) fs.rmSync(paths.nodeFailure, { force: true });
+  if (failure === null) dataDirFs.rmSync(paths.nodeFailure, { force: true });
   else writeJsonFileAtomically(paths.nodeFailure, nodeFailureSchema.parse(failure), failureFileMode);
 }
 
@@ -115,7 +116,7 @@ export async function pruneOwnNodes(paths: Pick<RunnerHomePaths, 'ownNodeDir' | 
   for (const name of names.filter((candidate) => candidate.startsWith(workFolderPrefix))) {
     const folder = path.join(ownDir, name);
     if (nowMs - (getModifiedAtMs(folder) ?? nowMs) < staleInstallMs) continue;
-    fs.rmSync(folder, { recursive: true, force: true });
+    dataDirFs.rmSync(folder, { recursive: true, force: true });
     removed.push(name);
     deps.log(`removed the leftover of an interrupted Node.js install (${name})`);
   }
@@ -129,7 +130,7 @@ export async function pruneOwnNodes(paths: Pick<RunnerHomePaths, 'ownNodeDir' | 
     deps.log(`keeps ${expired.map((name) => name.slice(1)).join(', ')}: Node.js version(s) the runner left more than ${nodeVersionGraceMs / 86_400_000} days ago, while Pueue has ${activity.description}`);
   } else {
     for (const name of expired) {
-      fs.rmSync(path.join(ownDir, name), { recursive: true, force: true });
+      dataDirFs.rmSync(path.join(ownDir, name), { recursive: true, force: true });
       delete stamps[name];
       removed.push(name);
       deps.log(`removed Node.js ${name.slice(1)}, which the runner left more than ${nodeVersionGraceMs / 86_400_000} days ago`);

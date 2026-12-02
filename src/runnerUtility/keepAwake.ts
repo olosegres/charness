@@ -5,6 +5,7 @@ import { writeTextFileAtomically } from '../configDirFile';
 import { keepAwakeHoldSeconds, type KeepAwakeMethod } from '../remoteRun/probe';
 import type { RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description A runner keeps its machine awake while its link runs: it holds an IDLE-sleep assertion, the way `caffeinate -i` does, so a Mac with its lid
  * open never goes to sleep under a job (or between two jobs), and one with the lid closed sleeps as it always did — closing the lid is not idle, and
@@ -286,7 +287,7 @@ export function createKeepAwakeDeps(paths: RunnerHomePaths): KeepAwakeDeps {
     settleMs: defaultSettleMs,
     retryMs: retryAfterMs,
     writeState: (line) => { writeTextFileAtomically(paths.awakeFile, line, stateFileMode); },
-    removeState: () => { fs.rmSync(paths.awakeFile, { force: true }); },
+    removeState: () => { dataDirFs.rmSync(paths.awakeFile, { force: true }); },
     readPredecessorPid: () => {
       try {
         return parseHolderPid(fs.readFileSync(paths.awakeFile, 'utf8'));

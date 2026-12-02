@@ -4,6 +4,7 @@ import * as path from 'path';
 import { getEnvironmentWithNode } from './nodeOnPath';
 import { getAppDirPath, type RunnerHomePaths } from './runnerHome';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description Installing a copy of the hub's charness package for the runner to run, and switching to it. BUILTINS ONLY: the first
  * `charness-runner pair` is started from a package that has no `node_modules` yet, and this is the step that makes them.
@@ -61,7 +62,7 @@ export const npmInstallArgs: readonly string[] = ['ci', '--omit=dev', '--ignore-
 export function installDependencies(appDir: string, env: NodeJS.ProcessEnv = process.env, npmCommand: string = findNpm()): Promise<void> {
   const linked = env[testNodeModulesEnvName];
   if (linked !== undefined && linked !== '') {
-    fs.symlinkSync(linked, path.join(appDir, 'node_modules'), 'dir');
+    dataDirFs.symlinkSync(linked, path.join(appDir, 'node_modules'), 'dir');
     return Promise.resolve();
   }
   return new Promise<void>((resolve, reject) => {
@@ -93,12 +94,12 @@ export function installDependencies(appDir: string, env: NodeJS.ProcessEnv = pro
 /** @description Copy an unpacked package into a new app folder and install its dependencies; returns the folder. Removes it again if the install fails. */
 export async function installAppFromDirectory(sourceDir: string, paths: RunnerHomePaths): Promise<string> {
   const appDir = getAppDirPath(paths, createAppId());
-  fs.mkdirSync(paths.root, { recursive: true, mode: 0o700 });
-  fs.cpSync(sourceDir, appDir, { recursive: true });
+  dataDirFs.mkdirSync(paths.root, { recursive: true, mode: 0o700 });
+  dataDirFs.cpSync(sourceDir, appDir, { recursive: true });
   try {
     await installDependencies(appDir);
   } catch (error) {
-    fs.rmSync(appDir, { recursive: true, force: true });
+    dataDirFs.rmSync(appDir, { recursive: true, force: true });
     throw error;
   }
   return appDir;
@@ -107,13 +108,13 @@ export async function installAppFromDirectory(sourceDir: string, paths: RunnerHo
 /** @description Unpack a gzip tar archive (the hub's package) into a new app folder with the system `tar`, and install its dependencies. */
 export async function installAppFromArchive(archivePath: string, paths: RunnerHomePaths): Promise<string> {
   const appDir = getAppDirPath(paths, createAppId());
-  fs.mkdirSync(appDir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(appDir, { recursive: true, mode: 0o700 });
   try {
     const unpacked = spawnSync('tar', ['-xzf', archivePath, '-C', appDir], { encoding: 'utf8' });
     if (unpacked.status !== 0) throw new Error(`could not unpack the package (tar exit ${unpacked.status ?? 'none'})`);
     await installDependencies(appDir);
   } catch (error) {
-    fs.rmSync(appDir, { recursive: true, force: true });
+    dataDirFs.rmSync(appDir, { recursive: true, force: true });
     throw error;
   }
   return appDir;
@@ -122,9 +123,9 @@ export async function installAppFromArchive(archivePath: string, paths: RunnerHo
 /** @description Point `current` at `appDir` in one atomic step. */
 export function switchCurrentApp(paths: RunnerHomePaths, appDir: string): void {
   const temporaryLink = `${paths.currentApp}.${process.pid}.tmp`;
-  fs.rmSync(temporaryLink, { force: true });
-  fs.symlinkSync(appDir, temporaryLink, 'dir');
-  fs.renameSync(temporaryLink, paths.currentApp);
+  dataDirFs.rmSync(temporaryLink, { force: true });
+  dataDirFs.symlinkSync(appDir, temporaryLink, 'dir');
+  dataDirFs.renameSync(temporaryLink, paths.currentApp);
 }
 
 /** @description Remove old app folders: all but the one `current` points at and the newest other one (the previous version, in case the new one must be rolled back by hand). */
@@ -140,5 +141,5 @@ export function removeOldApps(paths: RunnerHomePaths): void {
     .map((name) => ({ name, dir: path.join(paths.root, name), modifiedAt: fs.statSync(path.join(paths.root, name)).mtimeMs }))
     .filter((app) => currentTarget === null || fs.realpathSync(app.dir) !== currentTarget)
     .sort((left, right) => right.modifiedAt - left.modifiedAt);
-  for (const app of apps.slice(appsToKeep - 1)) fs.rmSync(app.dir, { recursive: true, force: true });
+  for (const app of apps.slice(appsToKeep - 1)) dataDirFs.rmSync(app.dir, { recursive: true, force: true });
 }

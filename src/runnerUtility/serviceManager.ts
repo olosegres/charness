@@ -35,6 +35,7 @@ import {
   type ServiceNames,
 } from './serviceUnits';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description `charness-runner service install|uninstall`: keep the link and Pueue running without a terminal — as the account that runs
  * them, with the account's own rights.
@@ -128,8 +129,8 @@ function getSystemdFiles(homeDir: string, names: ServiceNames): ServiceFiles {
 }
 
 function writeMarker(paths: RunnerHomePaths, kind: ServiceKind): void {
-  fs.mkdirSync(paths.root, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(paths.serviceMarker, `${kind}\n`, { mode: markerMode });
+  dataDirFs.mkdirSync(paths.root, { recursive: true, mode: 0o700 });
+  dataDirFs.writeFileSync(paths.serviceMarker, `${kind}\n`, { mode: markerMode });
 }
 
 const stillRunningStates: readonly string[] = ['active', 'activating', 'reloading', 'deactivating'];
@@ -201,9 +202,9 @@ async function installSystemd(paths: RunnerHomePaths, deps: ServiceDeps): Promis
         : 'Its definitions are back as they were, but systemd could not be asked to read them again: run `systemctl --user daemon-reload`.');
     }
     await stopSystemdUnits(names, deps);
-    for (const file of [files.link, files.pueued]) fs.rmSync(file, { force: true });
+    for (const file of [files.link, files.pueued]) dataDirFs.rmSync(file, { force: true });
     await deps.runner('systemctl', ['--user', 'daemon-reload'], { timeoutMs: commandTimeoutMs });
-    fs.rmSync(paths.serviceMarker, { force: true });
+    dataDirFs.rmSync(paths.serviceMarker, { force: true });
     return fail(...reason, 'Nothing was left installed.');
   };
   writeDefinition(files.pueued, renderSystemdPueuedUnit(paths));
@@ -232,9 +233,9 @@ async function uninstallSystemd(paths: RunnerHomePaths, deps: ServiceDeps): Prom
   if (reason !== null) {
     return fail(`The services were not removed: ${reason}.`, 'Their definitions and the record of them stay, so this can be run again; to stop them by hand: ' + `systemctl --user stop ${names.systemdLink} ${names.systemdPueued}`);
   }
-  for (const file of [files.link, files.pueued]) fs.rmSync(file, { force: true });
+  for (const file of [files.link, files.pueued]) dataDirFs.rmSync(file, { force: true });
   await deps.runner('systemctl', ['--user', 'daemon-reload'], { timeoutMs: commandTimeoutMs });
-  fs.rmSync(paths.serviceMarker, { force: true });
+  dataDirFs.rmSync(paths.serviceMarker, { force: true });
   return { ok: true, lines: ['Removed the two user services (stopped, and checked to be stopped). Lingering is left as it was.'] };
 }
 
@@ -258,7 +259,7 @@ async function installLaunchd(deps: ServiceDeps, paths: RunnerHomePaths): Promis
     jobs,
     hadService,
     isLogDirMade: true,
-    forgetFirstInstall: () => { fs.rmSync(paths.serviceMarker, { force: true }); },
+    forgetFirstInstall: () => { dataDirFs.rmSync(paths.serviceMarker, { force: true }); },
     retryText: 'run `charness-runner service install` again.',
     render: renderLaunchdPlist,
   });
@@ -287,8 +288,8 @@ async function removeSystemService(paths: RunnerHomePaths, deps: ServiceDeps): P
   }
   // The login session's agent goes with the service (best effort: from here only the account's own session can still reach it).
   await deps.runner('launchctl', ['bootout', `gui/${deps.uid}/${names.launchdGui}`], { timeoutMs: commandTimeoutMs });
-  fs.rmSync(getGuiAgentFile(paths.homeDir, names), { force: true });
-  fs.rmSync(paths.serviceMarker, { force: true });
+  dataDirFs.rmSync(getGuiAgentFile(paths.homeDir, names), { force: true });
+  dataDirFs.rmSync(paths.serviceMarker, { force: true });
   return { ok: true, lines: ['The always-on service is gone (stopped and removed by an admin): its record here is forgotten.'] };
 }
 
@@ -300,8 +301,8 @@ async function uninstallLaunchd(deps: ServiceDeps, paths: RunnerHomePaths): Prom
   if (reason !== null) {
     return fail(`The services were not removed: ${reason}.`, 'Their definitions and the record of them stay, so this can be run again.');
   }
-  for (const file of [files.link, files.pueued]) fs.rmSync(file, { force: true });
-  fs.rmSync(paths.serviceMarker, { force: true });
+  for (const file of [files.link, files.pueued]) dataDirFs.rmSync(file, { force: true });
+  dataDirFs.rmSync(paths.serviceMarker, { force: true });
   return { ok: true, lines: ['Removed the two LaunchAgents (stopped, and checked to be stopped).'] };
 }
 
@@ -340,8 +341,8 @@ export async function runSystemStep(step: string, deps: ServiceDeps): Promise<Sy
   const paths = getRunnerHomePaths(deps.homeDir);
   if (step === 'abandon') {
     if (readServiceKind(paths) === 'system-service') {
-      fs.rmSync(paths.serviceMarker, { force: true });
-      fs.rmSync(getGuiAgentFile(paths.homeDir, getServiceNames(paths.root)), { force: true });
+      dataDirFs.rmSync(paths.serviceMarker, { force: true });
+      dataDirFs.rmSync(getGuiAgentFile(paths.homeDir, getServiceNames(paths.root)), { force: true });
     }
     return { ok: true, hadService: false };
   }
@@ -357,7 +358,7 @@ export async function runSystemStep(step: string, deps: ServiceDeps): Promise<Sy
   // The login session's agent's definition is the account's own file in its own LaunchAgents folder (root never writes into the account's tree); the admin
   // step only loads it into the account's GUI session — now when there is one, at the account's next login when there is not.
   const guiJob = planGuiAgentJob(paths, names, deps.accountName, path.dirname(deps.nodePath));
-  fs.mkdirSync(paths.logsDir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(paths.logsDir, { recursive: true, mode: 0o700 });
   writeDefinition(getGuiAgentFile(paths.homeDir, names), renderLaunchdPlist(guiJob));
   // The admin step loads it next: what the link could not do on its own (`guiAgentHeal.ts`) is now the admin line's to do, and it says so itself if it fails.
   writeGuiAgentInstallFailure(paths, null);

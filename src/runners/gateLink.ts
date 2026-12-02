@@ -13,6 +13,7 @@ import { recordLinkSource, type LinkSourceChange } from './linkConcern';
 import { readLidState, readLinkState, writeLidState, writeLinkState, type LinkState } from './linkControl';
 import { parsePublicKey } from './sshKeys';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The `link` request: the hub end of a runner's permanent connection.
  *
@@ -227,16 +228,16 @@ export function runGateLink(params: GateLinkParams): Promise<number> {
     // replaced closes its server without touching the new gate's file (`net.Server.close()` deletes whatever file is at the path it was
     // bound to — at the link's path that would be the successor's socket).
     const bindSocket = (): void => {
-      fs.mkdirSync(path.dirname(paths.socket), { recursive: true, mode: linkDirMode });
+      dataDirFs.mkdirSync(path.dirname(paths.socket), { recursive: true, mode: linkDirMode });
       const ownPath = `${paths.socket}.${randomBytes(socketSuffixBytes).toString('hex')}`;
       const listener = net.createServer(acceptConnection);
       server = listener;
       listener.once('error', (error) => finish(`cannot listen on the link socket (${getCaughtErrnoCode(error)})`));
       listener.listen(ownPath, () => {
         try {
-          fs.chmodSync(ownPath, socketMode);
+          dataDirFs.chmodSync(ownPath, socketMode);
           boundInode = fs.statSync(ownPath).ino;
-          fs.renameSync(ownPath, paths.socket);
+          dataDirFs.renameSync(ownPath, paths.socket);
         } catch (error) {
           finish(`cannot publish the link socket (${getCaughtErrnoCode(error)})`);
           return;

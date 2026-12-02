@@ -8,6 +8,7 @@ import type { RunnerHomePaths } from './runnerHome';
 import { bootOutAndWaitUntilGone, commandTimeoutMs, getGuiAgentFile, restorePreviousDefinitions, writeDefinition } from './serviceCommon';
 import { getServiceNames, planGuiAgentJob, renderLaunchdPlist } from './serviceUnits';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The link puts the login session's agent (`guiAgent.ts`) of an always-on Mac in place ITSELF, so a Mac paired before the agent existed — or
  * one whose agent definition changed in a newer version — does not need an admin to paste the pairing line again just for that. The agent is a
@@ -144,10 +145,10 @@ export function readGuiAgentInstallFailure(paths: RunnerHomePaths): GuiAgentInst
 export function writeGuiAgentInstallFailure(paths: RunnerHomePaths, failure: GuiAgentInstallFailure | null): void {
   try {
     if (failure === null) {
-      fs.rmSync(paths.guiInstallFailure, { force: true });
+      dataDirFs.rmSync(paths.guiInstallFailure, { force: true });
       return;
     }
-    fs.mkdirSync(path.dirname(paths.guiInstallFailure), { recursive: true, mode: 0o700 });
+    dataDirFs.mkdirSync(path.dirname(paths.guiInstallFailure), { recursive: true, mode: 0o700 });
     writeTextFileAtomically(paths.guiInstallFailure, `${failure.cure} ${formatInstallFailureReason(failure.reason)}\n`, failureFileMode);
   } catch {
     // Without the record `runners` says «needs a login», as it did before this existed.
@@ -234,7 +235,7 @@ export async function healGuiAgent(paths: RunnerHomePaths, deps: GuiAgentHealDep
   if (plan === 'wait-for-idle') return { kind: 'waiting-for-idle' };
   try {
     // The agent's log goes to the logs folder, which launchd does not make.
-    fs.mkdirSync(paths.logsDir, { recursive: true, mode: 0o700 });
+    dataDirFs.mkdirSync(paths.logsDir, { recursive: true, mode: 0o700 });
     if (plan !== 'load') writeDefinition(file, definition);
   } catch (error) {
     return { kind: 'failed', reason: `the agent's definition ${file} could not be written (${getCaughtErrnoCode(error)})`, cure: 'admin' };

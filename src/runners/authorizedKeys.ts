@@ -3,6 +3,7 @@ import * as path from 'path';
 import { writeTextFileAtomically } from '../configDirFile';
 import { quoteShellWord } from '../remoteRun/ssh';
 
+import { dataDirFs } from '../dataDirFs';
 /**
  * @description The part of the account's `authorized_keys` that charness owns: ONE marked block, replaced as a whole and derived from
  * the registry (`hubRegistry.ts` renders it), so the file and the registry never drift apart. Every line outside the markers is the
@@ -128,7 +129,7 @@ export function assertManagedBlockIntact(authorizedKeysPath: string): void {
  * points to, never over the link (a dotfile manager keeps the real file elsewhere). Nothing is written when nothing changes.
  */
 export function writeManagedBlock(authorizedKeysPath: string, blockLines: readonly string[]): void {
-  fs.mkdirSync(path.dirname(authorizedKeysPath), { recursive: true, mode: sshDirectoryMode });
+  dataDirFs.mkdirSync(path.dirname(authorizedKeysPath), { recursive: true, mode: sshDirectoryMode });
   const targetPath = fs.existsSync(authorizedKeysPath) ? fs.realpathSync(authorizedKeysPath) : authorizedKeysPath;
   const current = readTextIfPresent(targetPath);
   const next = replaceManagedBlock(current, blockLines);
