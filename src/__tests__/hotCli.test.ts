@@ -367,7 +367,7 @@ test('hot supervisor hands its worker the speech-engine owner env, and stops the
   }
 });
 
-test('hot supervisor re-executes itself after the host was renamed: its worker releases its lock (under the other host name) first, and the new image starts a worker again, not refused', { skip: typeof process.execve !== 'function' }, async () => {
+test('hot supervisor re-executes itself: its worker releases its lock first, and the new image starts a worker again, not refused', { skip: typeof process.execve !== 'function' }, async () => {
   const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-hot-rename-'));
   const startedSidecars: ExternalProcessIdentity[] = [];
   const startedSupervisors: ChildProcess[] = [];

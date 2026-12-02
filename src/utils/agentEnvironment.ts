@@ -93,7 +93,7 @@ export const botSecretEnvironmentNames = ['TELEGRAM_BOT_TOKEN', 'OPENCODE_PASSWO
 /**
  * The hot-mode handshake the supervisor hands its worker (`charness hot`, `buildHotWorkerEnv`), under the current and the
  * pre-rename names: "you are a hot worker", "this is the instance's OpenCode ownership file", "this supervisor is the owner the
- * speech engine's sidecar dies with" and "this supervisor's hold on the data dir lets you take its lock". It belongs to the bot's own processes only. A child
+ * speech engine's sidecar dies with" and "this supervisor's pid, to record in your lock". It belongs to the bot's own processes only. A child
  * that inherits it — an agent's shell, and through it a test or a script the agent runs — passes for the live worker: it
  * reads and overwrites the live instance's OpenCode server credential and ownership record (it locked the bot out of its
  * own server once). `DATA_DIR` is NOT in it: the agents' `charness claude-profiles` reads the live instance's state through it.

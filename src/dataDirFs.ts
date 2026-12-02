@@ -8,9 +8,8 @@
  * handling applies (a best-effort writer swallows it, the rest fail).
  *
  * The data dir is found from the path itself: the nearest folder, from the target up, that holds an `instance.lock`. A path in
- * no such folder (a project
- * folder, the temp folder, a fresh install before its lock) is anyone's. A refusal sticks: once a data dir refused this process,
- * it stays refused there — through a moment its holder has no lock (a restart in place) — until this process holds it itself.
+ * no such folder (a project folder, the temp folder, a fresh install before its lock) is anyone's. A refusal sticks: once a data dir refused this process,
+ * it stays refused there — through a moment its holder has no lock (a hot reload, a boot rollback's release) — until this process holds it itself.
  *
  * A child process (a shell redirect, `mkfifo`, `tar -C`, `rsync`, an installer) writes past this guard. So a child that writes into
  * a data dir runs only after a guarded write of its target folder here (its `mkdir`, a file in it): a held data dir refuses that
@@ -59,7 +58,7 @@ const heldDataDirCache = new Map<string, { heldDataDir: HeldDataDir | null; read
 /**
  * Every data dir that refused this process, with the holder that refused it. Kept for the process's life: a reader that saw the
  * folder held (a store that loaded `state.json` from it) must not write there a moment later only because its holder is between
- * two locks — a hot worker's reload, a restart in place.
+ * two locks — a hot worker's reload, a boot rollback's release.
  */
 const refusedDataDirs = new Map<string, InstanceLockHolder>();
 
@@ -68,7 +67,7 @@ function checkIsMarkedDataDirectory(directory: string): boolean {
   return fs.existsSync(path.join(directory, instanceLockFileName));
 }
 
-/** @description The nearest folder, from `directory` up, that holds an instance lock or hold record, or null. */
+/** @description The nearest folder, from `directory` up, that holds an instance lock, or null. */
 function findLockedDataDirectory(directory: string): string | null {
   let current = directory;
   while (!checkIsMarkedDataDirectory(current)) {
