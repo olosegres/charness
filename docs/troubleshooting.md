@@ -69,7 +69,10 @@ and delete the credential file, which is sent first.
 server or write its files" comes from a process that is not the bot — a test, a script, a second `charness` — started with
 the running bot's `DATA_DIR` (an agent's shell has it): it would have adopted or stopped the bot's OpenCode server, or
 overwritten its credential and locked the bot out of it. `charness hot` started that way exits with "charness hot: <dir>
-belongs to the running instance pid N …; this supervisor does not start on it". The process neither adopted, stopped nor
+belongs to the running instance pid N …; this supervisor does not start on it" (a holder on another host — a shared disk
+— cannot be checked from here, so the message adds "if it is already gone, remove the lock file and start again"). A lock
+written in another pid namespace of the same host (a restarted container) counts as left behind: two live instances in two
+containers of one host that share a `DATA_DIR` are not told apart — give each its own. The process neither adopted, stopped nor
 started the bot's OpenCode server nor wrote its server files, and nothing of the bot's code it runs writes into that
 `DATA_DIR`: a log line or a trace record is skipped, any other write fails with "refusing to write <file>: <dir> belongs to the
 running instance pid N (its instance.lock), not to this process (pid M)". Only what agents record there on purpose passes

@@ -22,6 +22,7 @@ import {
   getUnexpectedHotChildExitCode,
   getHotChildShutdownSignal,
   prepareHotOpenCodeServer,
+  getHotDataDirRefusal,
 } from '../cli/hot';
 import {
   checkIsOpenCodeExternalHost,
@@ -276,4 +277,14 @@ test('hot builds never emit broken artifacts that nodemon could restart', () => 
     'utf8',
   );
   assert.match(tsconfigSource, /"noEmitOnError"\s*:\s*true/);
+});
+
+test('the refusal of a held data dir tells the operator to remove a lock whose holder is on another host once it is gone; a holder here is not', () => {
+  const removeHint = 'If it is already gone, remove the lock file and start again.';
+  const onAnotherHost = getHotDataDirRefusal('/data/bot', { pid: 42, isOnThisHost: false, tokenHash: 'dddddddddddd' });
+  assert.match(onAnotherHost, /belongs to the running instance on another host/);
+  assert.ok(onAnotherHost.includes(removeHint), onAnotherHost);
+  const here = getHotDataDirRefusal('/data/bot', { pid: 42, isOnThisHost: true, tokenHash: 'dddddddddddd' });
+  assert.match(here, /belongs to the running instance pid 42/);
+  assert.ok(!here.includes(removeHint), 'a live holder here is stopped, not removed by hand');
 });
