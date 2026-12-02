@@ -1,7 +1,6 @@
 import { promises as fsp } from 'node:fs';
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { checkIsDataDirHeldByOtherInstance } from './instanceLock';
 import { resolveDataDir } from './state';
 import { getHourBucketPath, pruneExpiredBuckets, retentionMs } from './utils/rotatingLogFile';
 import { cutTextSurrogateSafe } from './utils/surrogateSafeCut';
@@ -9,7 +8,7 @@ import { GENERAL_THREAD_ID } from './threadRouting';
 import type { SessionKey } from './sessionKey';
 import { keyToString } from './sessionKey';
 import { makeTelegramKey } from './connectors/telegram/sessionKeyCodec';
-import { dataDirFs } from './dataDirFs';
+import { checkMayWriteAt, dataDirFs } from './dataDirFs';
 
 /**
  * @description Output-trace special mode: a JSONL record of what the bot
@@ -134,7 +133,7 @@ function getTraceFilePath(): string {
  * called at boot and on the file-sweep interval by the bot's janitor.
  */
 export function pruneTraceBuckets(nowMs: number): Promise<void> {
-  if (checkIsDataDirHeldByOtherInstance(resolveDataDir())) return Promise.resolve();
+  if (!checkMayWriteAt(resolveDataDir())) return Promise.resolve();
   return pruneExpiredBuckets(resolveDataDir(), traceFileBase, traceFileExt, retentionMs, nowMs);
 }
 
@@ -301,7 +300,7 @@ export function flushTraceBufferSyncOnExit(): void {
  */
 function appendTraceEntry(kind: string, fields: Record<string, TraceFieldValue>): void {
   // Not this process's trace when another running instance holds the data dir (a test or a script from an agent's shell).
-  if (checkIsDataDirHeldByOtherInstance(resolveDataDir(), { isCached: true })) return;
+  if (!checkMayWriteAt(getTraceFilePath())) return;
   traceBuffer.push(`${JSON.stringify({ ts: new Date().toISOString(), kind, ...fields })}\n`);
   if (traceBuffer.length >= traceFlushMaxEntries) {
     void flushTraceBuffer();

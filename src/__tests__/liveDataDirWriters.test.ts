@@ -109,6 +109,7 @@ test('a data dir another running instance holds gets no diagnostic line, no trac
   setTraceConfig({ allThreads: true, threadKeys: [] });
   try {
     writeLiveInstanceLock(dataDir, process.ppid);
+    clearHeldDataDirCache();
     assert.ok(checkIsDataDirHeldByOtherInstance(dataDir), 'the stand-in live data dir reads as held');
 
     writeOneOfEach('while-held');
@@ -120,6 +121,7 @@ test('a data dir another running instance holds gets no diagnostic line, no trac
     // The running instance is this process now (its own lock): it writes into its data dir as before.
     writeLiveInstanceLock(dataDir, process.pid);
     // Re-read now, not after the writers' cache window.
+    clearHeldDataDirCache();
     assert.equal(checkIsDataDirHeldByOtherInstance(dataDir), false);
 
     writeOneOfEach('own-lock');
@@ -153,6 +155,7 @@ test('a data dir another running instance holds gets no state save and no prefs 
     const corruptFileNames = [claudeEffortPrefsFileName, openCodeModelPrefsFileName, openCodeEffortPrefsFileName, stateFileName];
     for (const name of corruptFileNames) fs.writeFileSync(path.join(dataDir, name), '{not json');
     writeLiveInstanceLock(dataDir, process.ppid);
+    clearHeldDataDirCache();
     const before = getDataDirEntries(dataDir);
     console.warn = () => {};
 
@@ -170,6 +173,7 @@ test('a data dir another running instance holds gets no state save and no prefs 
 
     // The running instance is this process now (its own lock): it writes, and archives, in its data dir as before.
     writeLiveInstanceLock(dataDir, process.pid);
+    clearHeldDataDirCache();
     // The OpenCode ones would only fail the saves below; the Claude one and the state file are the archives' controls.
     fs.rmSync(path.join(dataDir, openCodeModelPrefsFileName));
     fs.rmSync(path.join(dataDir, openCodeEffortPrefsFileName));

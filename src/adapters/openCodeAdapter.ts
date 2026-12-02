@@ -3,7 +3,6 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as fs from 'fs';
 import * as path from 'path';
-import { checkIsDataDirHeldByOtherInstance } from '../instanceLock';
 import type { AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, DisplayPrefsReader, DisplayVerbosityMode, EffortSetOutcome, EffortState, OpenCodePendingQuestion, OpenCodeQuestion, ReattachRecap, RecentTurn, ResolvedThreadDisplayPrefs, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, ToolResultEvent } from '../types';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
@@ -74,7 +73,7 @@ import {
   parseProviderAuthMethods,
   type OpenCodeAuthMethod,
 } from '../utils/openCodeAuthLogin';
-import { dataDirFs } from '../dataDirFs';
+import { checkMayWriteAt, dataDirFs } from '../dataDirFs';
 
 const execFileAsync = promisify(execFile);
 
@@ -110,7 +109,7 @@ function loadSavedModel(key: SessionKey): { providerID: string; modelID: string 
     // save can start clean; previous silent return left users wondering
     // why /model selections didn't stick across restarts.
     console.error(`[OpenCode] loadSavedModel failed:`, e instanceof Error ? e.message : e);
-    if (fs.existsSync(modelStateFile) && !checkIsDataDirHeldByOtherInstance(path.dirname(modelStateFile))) {
+    if (fs.existsSync(modelStateFile) && checkMayWriteAt(modelStateFile)) {
       const ts = new Date().toISOString().replace(/[:.]/g, '-');
       try { dataDirFs.renameSync(modelStateFile, `${modelStateFile}.corrupted-${ts}`); }
       catch (re) { console.warn(`[OpenCode] archive of corrupt prefs failed:`, re); }
@@ -146,7 +145,7 @@ function saveModelPref(key: SessionKey, label: string): void {
       data = JSON.parse(fs.readFileSync(modelStateFile, 'utf-8'));
     }
     data[keyToString(key)] = label;
-    if (checkIsDataDirHeldByOtherInstance(path.dirname(modelStateFile))) return;
+    if (!checkMayWriteAt(modelStateFile)) return;
     dataDirFs.writeFileSync(modelStateFile, JSON.stringify(data, null, 2));
   } catch (e) {
     console.error(`[OpenCode] Failed to save model pref:`, e instanceof Error ? e.message : e);
@@ -175,7 +174,7 @@ function loadEffortPrefs(): Record<string, string> {
       : {};
   } catch (e) {
     console.error(`[OpenCode] loadEffortPrefs failed:`, e instanceof Error ? e.message : e);
-    if (fs.existsSync(effortStateFile) && !checkIsDataDirHeldByOtherInstance(path.dirname(effortStateFile))) {
+    if (fs.existsSync(effortStateFile) && checkMayWriteAt(effortStateFile)) {
       const ts = new Date().toISOString().replace(/[:.]/g, '-');
       try { dataDirFs.renameSync(effortStateFile, `${effortStateFile}.corrupted-${ts}`); }
       catch (re) { console.warn(`[OpenCode] archive of corrupt effort prefs failed:`, re); }
@@ -193,7 +192,7 @@ function saveEffortPref(key: SessionKey, level: string): void {
   try {
     const data = loadEffortPrefs();
     data[keyToString(key)] = level;
-    if (checkIsDataDirHeldByOtherInstance(path.dirname(effortStateFile))) return;
+    if (!checkMayWriteAt(effortStateFile)) return;
     dataDirFs.writeFileSync(effortStateFile, JSON.stringify(data, null, 2));
   } catch (e) {
     console.error(`[OpenCode] Failed to save effort pref:`, e instanceof Error ? e.message : e);
@@ -205,7 +204,7 @@ function clearEffortPref(key: SessionKey): void {
     const data = loadEffortPrefs();
     if (!(keyToString(key) in data)) return;
     delete data[keyToString(key)];
-    if (checkIsDataDirHeldByOtherInstance(path.dirname(effortStateFile))) return;
+    if (!checkMayWriteAt(effortStateFile)) return;
     dataDirFs.writeFileSync(effortStateFile, JSON.stringify(data, null, 2));
   } catch (e) {
     console.error(`[OpenCode] Failed to clear effort pref:`, e instanceof Error ? e.message : e);

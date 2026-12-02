@@ -275,23 +275,13 @@ export function getOtherInstanceLockHolder(directory: string): InstanceLockHolde
   return readInstanceLockHolder(directory);
 }
 
-/** How long {@link checkIsDataDirHeldByOtherInstance} trusts an answer when asked with a cache: a log line must not read a file. */
-export const dataDirHolderCacheMs = 1000;
-const dataDirHolderCache = new Map<string, { isHeld: boolean; readAtMs: number }>();
-
 /**
  * @description Does a running instance other than this process hold the data dir `directory`? Such a process — a test or a
- * script started from an agent's shell, which carries the bot's `DATA_DIR` — writes nothing there: the files belong to that
- * instance. `isCached`: answer from a read at most {@link dataDirHolderCacheMs} old (for writers called per log line).
+ * script started from an agent's shell, which carries the bot's `DATA_DIR` — does not manage that instance's OpenCode server or
+ * plugin files. A writer that skips quietly asks `checkMayWriteAt` (`dataDirFs.ts`) about its own target instead.
  */
-export function checkIsDataDirHeldByOtherInstance(directory: string, options: { isCached?: boolean } = {}): boolean {
-  const resolvedDirectory = path.resolve(directory);
-  const nowMs = Date.now();
-  const cached = dataDirHolderCache.get(resolvedDirectory);
-  if (options.isCached && cached && nowMs - cached.readAtMs < dataDirHolderCacheMs) return cached.isHeld;
-  const isHeld = getOtherInstanceLockHolder(resolvedDirectory) !== null;
-  dataDirHolderCache.set(resolvedDirectory, { isHeld, readAtMs: nowMs });
-  return isHeld;
+export function checkIsDataDirHeldByOtherInstance(directory: string): boolean {
+  return getOtherInstanceLockHolder(path.resolve(directory)) !== null;
 }
 
 /**

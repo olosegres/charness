@@ -17,7 +17,6 @@ import {
 import { keyToString, tryKeyFromString, type SessionKey } from './sessionKey';
 import { claudeTmuxAdapterName } from './adapters/adapterNames';
 import { resolveDefaultDataDir } from './legacyNames';
-import { checkIsDataDirHeldByOtherInstance } from './instanceLock';
 import { stateFileName } from './stateFile';
 import { defaultDisplayVerbosityMode, normalizeDisplayVerbosityMode } from './utils/displayVerbosity';
 import { defaultTopicView, parseTopicView } from './utils/topicView';
@@ -74,7 +73,7 @@ import {
   type TopicTalkersMap,
   type TopicTalkerUser,
 } from './topicTalkers';
-import { dataDirFs } from './dataDirFs';
+import { checkMayWriteAt, dataDirFs } from './dataDirFs';
 
 /**
  * @description On-disk state for the multi-thread telegram bot.
@@ -1239,7 +1238,7 @@ export class StateStore {
    */
   async init(): Promise<void> {
     // Another running instance's data dir (a test or a script from an agent's shell): its state is read, nothing in it is changed.
-    const isHeldByOtherInstance = checkIsDataDirHeldByOtherInstance(this.dataDir);
+    const isHeldByOtherInstance = !checkMayWriteAt(this.dataDir);
     if (!isHeldByOtherInstance) await this.prepareDataDir();
 
     const loaded = await loadStateFile(this.statePath, { isArchiveAllowed: !isHeldByOtherInstance });
@@ -3963,7 +3962,7 @@ export class StateStore {
       this.saveTimer = null;
     }
     // A test or a script started from an agent's shell carries the bot's DATA_DIR: the state there is the running instance's.
-    if (checkIsDataDirHeldByOtherInstance(this.dataDir)) {
+    if (!checkMayWriteAt(this.statePath)) {
       if (!this.isHeldDataDirReported) {
         console.warn(`[state] ${this.dataDir} belongs to another running instance (its instance.lock): this process does not save its state there`);
         this.isHeldDataDirReported = true;

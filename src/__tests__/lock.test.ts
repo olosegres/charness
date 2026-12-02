@@ -360,15 +360,6 @@ test('the instance\'s lock goes to a job on its command line and back: what it t
   assert.equal(getOwnInstanceLock(), null, 'released');
 });
 
-test('checkIsDataDirHeldByOtherInstance: a cached answer is at most a second old, an uncached one reads the lock again', () => {
-  writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
-  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true);
-  fs.rmSync(lockPath());
-  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot, { isCached: true }), true, 'within the cache window');
-  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'read again');
-  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot, { isCached: true }), false, 'the fresh read is what the cache holds now');
-});
-
 test('waitForOtherInstanceToLeave: waits out its own predecessor (same bot token), never another bot, and gives up after its bound', async () => {
   const ownTokenHash = crypto.createHash('sha256').update('unit-test-token-do-not-use').digest('hex').slice(0, 12);
   const sleeps: number[] = [];

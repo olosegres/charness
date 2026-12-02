@@ -1,8 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { checkIsDataDirHeldByOtherInstance } from './instanceLock';
 import { resolveDataDir } from './state';
-import { dataDirFs } from './dataDirFs';
+import { checkMayWriteAt, dataDirFs } from './dataDirFs';
 
 /**
  * @description Bounded, rotating diagnostic log for agent-backend lifecycle
@@ -43,7 +42,7 @@ function rotateIfOversized(): void {
 export function appendDiagLog(message: string): void {
   try {
     // Not this process's log when another running instance holds the data dir (a test or a script from an agent's shell).
-    if (checkIsDataDirHeldByOtherInstance(path.dirname(logFilePath), { isCached: true })) return;
+    if (!checkMayWriteAt(logFilePath)) return;
     if (!isLogDirEnsured) {
       dataDirFs.mkdirSync(path.dirname(logFilePath), { recursive: true, mode: 0o700 });
       isLogDirEnsured = true;
