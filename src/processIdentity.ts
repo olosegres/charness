@@ -85,3 +85,16 @@ export function getProcessStartStamp(pid: number): string | null {
     return null;
   }
 }
+
+/**
+ * @description Was a {@link getProcessStartStamp} written on this machine since its last boot? Linux only: its stamp starts with
+ * the boot id. Elsewhere (macOS `lstart`, Windows ticks) a stamp names no boot, so this is false.
+ */
+export function checkIsStampOfThisBoot(stamp: string): boolean {
+  if (process.platform !== 'linux') return false;
+  try {
+    return stamp.startsWith(`${fs.readFileSync(linuxBootIdPath, 'utf8').trim()}:`);
+  } catch {
+    return false;
+  }
+}

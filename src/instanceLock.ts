@@ -5,7 +5,7 @@ import * as crypto from 'crypto';
 import { DEFAULT_WATCHDOG_MS } from './shutdown';
 import { hotSupervisorPidEnvName, resolveDefaultDataDir } from './legacyNames';
 import { getConfigDirectory } from './configDirectory';
-import { getProcessStartStamp } from './processIdentity';
+import { checkIsStampOfThisBoot, getProcessStartStamp } from './processIdentity';
 
 /**
  * @description Number of acquisition attempts before giving up.
@@ -73,14 +73,25 @@ function getOwnProcessStart(): string | null {
  * @description Classify an existing lock (plan S8 C20, the whole bot in a container). A record with this process's pid and start
  * stamp is this very process — `live`, whatever host name it records (the host may have been renamed since it was written: macOS
  * renames with the network). Otherwise a pid is only meaningful in the pid namespace and on the host that wrote it:
- *  - another hostname → `foreign-host`: its holder cannot be probed from here, so the start is refused;
+ *  - another hostname → `foreign-host`: its holder cannot be probed from here, so the start is refused. Except a record this
+ *    machine wrote since its last boot in this pid namespace (Linux: its start stamp carries the boot id) — the host was renamed
+ *    since: its pid is probed against its start stamp (`live` / `stale`), so a lock a crash left behind does not block every
+ *    restart. On macOS and Windows a stamp names no boot, so such a record stays `foreign-host`;
  *  - the same hostname, another pid namespace → `stale`: the container that wrote it was restarted and every
  *    process in it ended — a probe would read a reused small container pid as a live holder;
  *  - otherwise (or a lock without these fields) → today's probe.
  */
 function getLockHolderState(holder: LockData, own: { hostname: string; pidNamespace: string | undefined }): LockHolderState {
   if (holder.pid === process.pid && holder.processStart !== undefined && holder.processStart === getOwnProcessStart()) return 'live';
-  if (holder.hostname !== undefined && holder.hostname !== own.hostname) return 'foreign-host';
+  if (holder.hostname !== undefined && holder.hostname !== own.hostname) {
+    const isWrittenOnThisMachine =
+      holder.processStart !== undefined &&
+      checkIsStampOfThisBoot(holder.processStart) &&
+      holder.pidNamespace !== undefined &&
+      holder.pidNamespace === own.pidNamespace;
+    if (!isWrittenOnThisMachine) return 'foreign-host';
+    return getProcessStartStamp(holder.pid) === holder.processStart ? 'live' : 'stale';
+  }
   if (holder.pidNamespace !== undefined && own.pidNamespace !== undefined && holder.pidNamespace !== own.pidNamespace) return 'stale';
   return isAlive(holder.pid) ? 'live' : 'stale';
 }

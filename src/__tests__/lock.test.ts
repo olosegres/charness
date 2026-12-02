@@ -33,6 +33,7 @@ import {
   readInstanceLockArgument,
 } from '../instanceLock';
 import { hotSupervisorPidEnvName } from '../legacyNames';
+import { getProcessStartStamp } from '../processIdentity';
 import { spawnSync } from 'child_process';
 import * as crypto from 'crypto';
 
@@ -462,6 +463,29 @@ test('waitForOtherInstanceToLeave: waits out its own predecessor (same bot token
   assert.equal(stuck?.pid, livePid, 'a predecessor that outlives the bound is returned');
 });
 
+
+test('a lock this machine wrote since its boot under another host name (a renamed host, Linux) is probed: a dead writer leaves it stale, a live one holds it; another boot\'s stays another host\'s', { skip: process.platform !== 'linux' }, () => {
+  const liveStamp = getProcessStartStamp(livePid);
+  assert.ok(liveStamp, 'the parent process has a start stamp');
+  const bootId = liveStamp.slice(0, liveStamp.lastIndexOf(':'));
+  const renamedHost = { hostname: 'host-before-rename', pidNamespace: readOwnPidNamespace() };
+  // A crash left it behind: the pid is gone (or reused by another process, which has another start).
+  writeLock({ pid: deadPid, ...renamedHost, processStart: `${bootId}:12345` });
+  assert.equal(readInstanceLockHolder(tmpRoot), null, 'a dead writer: left behind');
+  assert.deepEqual(tryAcquireLock(), { ok: true }, 'the restart is not blocked');
+  releaseLock();
+  writeLock({ pid: livePid, ...renamedHost, processStart: `${bootId}:12345` });
+  assert.equal(readInstanceLockHolder(tmpRoot), null, 'a live pid that started at another time: another process, the writer is gone');
+  writeLock({ pid: livePid, ...renamedHost, processStart: liveStamp });
+  assert.equal(readInstanceLockHolder(tmpRoot)?.isOnThisHost, true, 'its writer still runs: held, here');
+  const refused = tryAcquireLock();
+  assert.equal(refused.ok, false);
+  if (!refused.ok) assert.equal(refused.reason, 'live-holder');
+  writeLock({ pid: deadPid, ...renamedHost, processStart: '00000000-0000-0000-0000-000000000000:12345' });
+  assert.equal(readInstanceLockHolder(tmpRoot)?.isOnThisHost, false, 'written in another boot (a shared disk): another host\'s, never probed');
+  writeLock({ pid: deadPid, hostname: 'host-before-rename', pidNamespace: 'pid:[1]', processStart: `${bootId}:12345` });
+  assert.equal(readInstanceLockHolder(tmpRoot)?.isOnThisHost, false, 'written in another pid namespace (another container): never probed');
+});
 
 test('a hot worker records its supervisor (the handshake) in the lock it takes; without the handshake it records none', () => {
   const savedHandshake = process.env[hotSupervisorPidEnvName];

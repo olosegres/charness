@@ -70,7 +70,8 @@ server or write its files" comes from a process that is not the bot — a test, 
 the running bot's `DATA_DIR` (an agent's shell has it): it would have adopted or stopped the bot's OpenCode server, or
 overwritten its credential and locked the bot out of it. `charness hot` started that way exits with "charness hot: <dir>
 belongs to the running instance pid N …; this supervisor does not start on it" (a holder on another host — a shared disk
-— cannot be checked from here, so the message adds "if it is already gone, remove instance.lock and start again"). A lock
+— cannot be checked from here, so the message adds "if it is already gone, remove instance.lock and start again"; a lock the same machine wrote since its last boot under another host name — a
+renamed host, Linux — is checked like a local one). A lock
 written in another pid namespace of the same host (a restarted container) counts as left behind: two live instances in two
 containers of one host that share a `DATA_DIR` are not told apart — give each its own. The process neither adopted, stopped nor
 started the bot's OpenCode server nor wrote its server files, and nothing of the bot's code it runs writes into that
