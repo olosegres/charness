@@ -27,6 +27,7 @@ import {
   warnLegacyNamesAtBoot,
 } from '../legacyNames';
 import { resolveDataDir } from '../state';
+import { lockPath } from '../instanceLock';
 
 let homeDir: string;
 let savedHome: string | undefined;
@@ -208,4 +209,22 @@ test('warnLegacyNameOnce: once per key, independent between keys', () => {
   assert.equal(warnLegacyNameOnce('b', 'second', sink.write), true);
 
   assert.deepEqual(sink.lines, ['[deprecated] first\n', '[deprecated] second\n']);
+});
+
+test('lockPath: without DATA_DIR the lock lives in ~/.charness, or in a pre-rename ~/.telegramCode that exists', () => {
+  assert.equal(lockPath(), path.join(homeDir, '.charness', 'instance.lock'));
+
+  // The default is decided once per process and home dir, so each case forgets the earlier decision.
+  resetLegacyNameState();
+  fs.mkdirSync(path.join(homeDir, '.telegramCode'));
+  assert.equal(lockPath(), path.join(homeDir, '.telegramCode', 'instance.lock'));
+
+  fs.mkdirSync(path.join(homeDir, '.charness'));
+  assert.equal(
+    lockPath(),
+    path.join(homeDir, '.telegramCode', 'instance.lock'),
+    'a ~/.charness that appears later does not move a running process',
+  );
+  resetLegacyNameState();
+  assert.equal(lockPath(), path.join(homeDir, '.charness', 'instance.lock'), 'the new dir wins at the next start');
 });

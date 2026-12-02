@@ -20,7 +20,7 @@ import * as os from 'os';
 import {
   tryAcquireLock,
   releaseLock,
-  lockPath,
+  instanceLockFileName,
   readInstanceLockHolder,
   getOtherInstanceLockHolder,
   checkIsDataDirHeldByOtherInstance,
@@ -33,7 +33,6 @@ import {
   readInstanceLockArgument,
 } from '../instanceLock';
 import * as crypto from 'crypto';
-import { resetLegacyNameState } from '../legacyNames';
 
 let tmpRoot: string;
 let savedDataDir: string | undefined;
@@ -44,6 +43,11 @@ let savedToken: string | undefined;
  * a single test: 4194303, above the default pid_max on most kernels.
  */
 const deadPid = 2 ** 22 - 1;
+
+/** @description The lock file of this test's own data dir. */
+function getTestLockPath(): string {
+  return path.join(tmpRoot, instanceLockFileName);
+}
 
 beforeEach(() => {
   tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-lock-'));
@@ -66,7 +70,7 @@ test('happy path: tryAcquireLock writes file with our pid and metadata', () => {
   const r = tryAcquireLock();
   assert.equal(r.ok, true);
 
-  const lp = lockPath();
+  const lp = getTestLockPath();
   assert.equal(fs.existsSync(lp), true);
   const data = JSON.parse(fs.readFileSync(lp, 'utf8'));
   assert.equal(data.pid, process.pid);
@@ -80,23 +84,23 @@ test('happy path: tryAcquireLock writes file with our pid and metadata', () => {
 test('releaseLock removes the file we own', () => {
   const r = tryAcquireLock();
   assert.equal(r.ok, true);
-  assert.equal(fs.existsSync(lockPath()), true);
+  assert.equal(fs.existsSync(getTestLockPath()), true);
 
   releaseLock();
-  assert.equal(fs.existsSync(lockPath()), false);
+  assert.equal(fs.existsSync(getTestLockPath()), false);
 });
 
 test('releaseLock is a no-op when no lock file exists', () => {
   // Should not throw.
   releaseLock();
-  assert.equal(fs.existsSync(lockPath()), false);
+  assert.equal(fs.existsSync(getTestLockPath()), false);
 });
 
 test('releaseLock refuses to delete a lockfile owned by a different pid', () => {
   // Plant a foreign lockfile (some other live process owns it — we use pid 1
   // because init is always alive and unsignalable from non-root, which is
   // exactly the EPERM-means-alive case we want to exercise).
-  const lp = lockPath();
+  const lp = getTestLockPath();
   fs.mkdirSync(path.dirname(lp), { recursive: true });
   fs.writeFileSync(
     lp,
@@ -124,7 +128,7 @@ test('second tryAcquireLock returns live-holder when first instance is still ali
   // it, which surfaces as EPERM in `process.kill(1, 0)` — our `isAlive`
   // helper treats EPERM as alive.
   fs.writeFileSync(
-    lockPath(),
+    getTestLockPath(),
     JSON.stringify({
       pid: 1,
       cwd: '/elsewhere',
@@ -144,9 +148,9 @@ test('second tryAcquireLock returns live-holder when first instance is still ali
 
 test('stale lock (dead pid) is cleared and reclaimed on next tryAcquireLock', () => {
   // Plant a stale lockfile pointing at a guaranteed-dead pid.
-  fs.mkdirSync(path.dirname(lockPath()), { recursive: true });
+  fs.mkdirSync(path.dirname(getTestLockPath()), { recursive: true });
   fs.writeFileSync(
-    lockPath(),
+    getTestLockPath(),
     JSON.stringify({
       pid: deadPid,
       cwd: '/long-gone',
@@ -159,24 +163,24 @@ test('stale lock (dead pid) is cleared and reclaimed on next tryAcquireLock', ()
   assert.equal(r.ok, true);
 
   // Lockfile should now name us, not the stale pid.
-  const data = JSON.parse(fs.readFileSync(lockPath(), 'utf8'));
+  const data = JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8'));
   assert.equal(data.pid, process.pid);
 });
 
 test('corrupted lockfile is treated as stale and reclaimed', () => {
-  fs.mkdirSync(path.dirname(lockPath()), { recursive: true });
-  fs.writeFileSync(lockPath(), '{not valid json');
+  fs.mkdirSync(path.dirname(getTestLockPath()), { recursive: true });
+  fs.writeFileSync(getTestLockPath(), '{not valid json');
 
   const r = tryAcquireLock();
   assert.equal(r.ok, true);
 
-  const data = JSON.parse(fs.readFileSync(lockPath(), 'utf8'));
+  const data = JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8'));
   assert.equal(data.pid, process.pid);
 });
 
 test('lockfile without a numeric pid is treated as stale', () => {
-  fs.mkdirSync(path.dirname(lockPath()), { recursive: true });
-  fs.writeFileSync(lockPath(), JSON.stringify({ pid: 'not-a-number' }));
+  fs.mkdirSync(path.dirname(getTestLockPath()), { recursive: true });
+  fs.writeFileSync(getTestLockPath(), JSON.stringify({ pid: 'not-a-number' }));
 
   const r = tryAcquireLock();
   assert.equal(r.ok, true);
@@ -187,7 +191,7 @@ test('tokenHash is "no-token" when TELEGRAM_BOT_TOKEN is unset', () => {
   const r = tryAcquireLock();
   assert.equal(r.ok, true);
 
-  const data = JSON.parse(fs.readFileSync(lockPath(), 'utf8'));
+  const data = JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8'));
   assert.equal(data.tokenHash, 'no-token');
 });
 
@@ -202,13 +206,13 @@ function readOwnPidNamespace(): string {
 const livePid = process.ppid;
 
 function writeLock(fields: Record<string, string | number>): void {
-  fs.mkdirSync(path.dirname(lockPath()), { recursive: true });
-  fs.writeFileSync(lockPath(), JSON.stringify({ cwd: '/elsewhere', startedAt: '2026-01-01T00:00:00.000Z', tokenHash: 'dddddddddddd', ...fields }));
+  fs.mkdirSync(path.dirname(getTestLockPath()), { recursive: true });
+  fs.writeFileSync(getTestLockPath(), JSON.stringify({ cwd: '/elsewhere', startedAt: '2026-01-01T00:00:00.000Z', tokenHash: 'dddddddddddd', ...fields }));
 }
 
 test('the lock records the hostname and the pid namespace', () => {
   assert.equal(tryAcquireLock().ok, true);
-  const data = JSON.parse(fs.readFileSync(lockPath(), 'utf8'));
+  const data = JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8'));
   assert.equal(data.hostname, os.hostname());
   assert.equal(data.pidNamespace, readOwnPidNamespace());
 });
@@ -217,7 +221,7 @@ test('same hostname, other pid namespace: the lock is stale even when its pid is
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: 'pid:[1]' });
   const r = tryAcquireLock();
   assert.equal(r.ok, true);
-  assert.equal(JSON.parse(fs.readFileSync(lockPath(), 'utf8')).pid, process.pid);
+  assert.equal(JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8')).pid, process.pid);
 });
 
 test('same hostname and pid namespace: today\'s probe — a live holder is refused', () => {
@@ -241,8 +245,8 @@ test('another hostname: refused without a probe, naming the holder\'s host — e
   assert.equal(r.reason, 'foreign-host');
   if (r.reason !== 'foreign-host') return;
   assert.equal(r.holder.hostname, 'other-host');
-  assert.equal(r.lockPath, lockPath());
-  assert.equal(fs.existsSync(lockPath()), true, 'the foreign lock is left in place');
+  assert.equal(r.lockPath, getTestLockPath());
+  assert.equal(fs.existsSync(getTestLockPath()), true, 'the foreign lock is left in place');
 });
 
 test('a live or foreign holder is refused before anything is written beside its lock; a stale lock is replaced through the temp file', () => {
@@ -256,17 +260,17 @@ test('a live or foreign holder is refused before anything is written beside its 
   try {
     for (const holder of [{ pid: livePid, hostname: os.hostname() }, { pid: deadPid, hostname: 'other-host' }]) {
       writeLock({ ...holder, pidNamespace: readOwnPidNamespace() });
-      const holderLock = fs.readFileSync(lockPath(), 'utf8');
+      const holderLock = fs.readFileSync(getTestLockPath(), 'utf8');
       writtenPaths.length = 0;
       assert.equal(tryAcquireLock().ok, false);
       assert.deepEqual(writtenPaths, [], `${holder.hostname}: nothing written`);
       assert.deepEqual(fs.readdirSync(tmpRoot), ['instance.lock']);
-      assert.equal(fs.readFileSync(lockPath(), 'utf8'), holderLock);
+      assert.equal(fs.readFileSync(getTestLockPath(), 'utf8'), holderLock);
     }
     writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
     writtenPaths.length = 0;
     assert.equal(tryAcquireLock().ok, true);
-    assert.deepEqual(writtenPaths, [`${lockPath()}.${process.pid}.tmp`]);
+    assert.deepEqual(writtenPaths, [`${getTestLockPath()}.${process.pid}.tmp`]);
     assert.deepEqual(fs.readdirSync(tmpRoot), ['instance.lock']);
   } finally {
     mock.restoreAll();
@@ -294,9 +298,9 @@ test('readInstanceLockHolder: a live holder here, one on another host, none for 
   assert.equal(readInstanceLockHolder(tmpRoot), null, 'a dead holder');
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: 'pid:[1]' });
   assert.equal(readInstanceLockHolder(tmpRoot), null, 'a restarted container');
-  fs.writeFileSync(lockPath(), '{not json');
+  fs.writeFileSync(getTestLockPath(), '{not json');
   assert.equal(readInstanceLockHolder(tmpRoot), null, 'a corrupt lock');
-  assert.equal(fs.readFileSync(lockPath(), 'utf8'), '{not json', 'read-only: the lock is left as it was');
+  assert.equal(fs.readFileSync(getTestLockPath(), 'utf8'), '{not json', 'read-only: the lock is left as it was');
 });
 
 test('getOtherInstanceLockHolder / checkIsDataDirHeldByOtherInstance: held by another live process, not by this one or by nobody', () => {
@@ -314,17 +318,17 @@ test('getOtherInstanceLockHolder / checkIsDataDirHeldByOtherInstance: held by an
 
 test('the lock this process took stays its own when the host is renamed under it; another start of the same pid elsewhere does not', () => {
   assert.equal(tryAcquireLock().ok, true);
-  const ownLock = JSON.parse(fs.readFileSync(lockPath(), 'utf8'));
-  fs.writeFileSync(lockPath(), JSON.stringify({ ...ownLock, hostname: 'other-host' }));
+  const ownLock = JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8'));
+  fs.writeFileSync(getTestLockPath(), JSON.stringify({ ...ownLock, hostname: 'other-host' }));
   assert.equal(getOtherInstanceLockHolder(tmpRoot), null, 'the host name changed while the bot ran: still its own lock');
   assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false);
   assert.equal(checkHoldsDataDir(tmpRoot), true);
-  fs.writeFileSync(lockPath(), JSON.stringify({ ...ownLock, hostname: 'other-host', startedAt: '2000-01-01T00:00:00.000Z' }));
+  fs.writeFileSync(getTestLockPath(), JSON.stringify({ ...ownLock, hostname: 'other-host', startedAt: '2000-01-01T00:00:00.000Z' }));
   assert.equal(getOtherInstanceLockHolder(tmpRoot)?.isOnThisHost, false, 'the same pid started at another time on another host');
   assert.equal(checkHoldsDataDir(tmpRoot), false);
-  fs.writeFileSync(lockPath(), JSON.stringify(ownLock));
+  fs.writeFileSync(getTestLockPath(), JSON.stringify(ownLock));
   releaseLock();
-  assert.equal(fs.existsSync(lockPath()), false);
+  assert.equal(fs.existsSync(getTestLockPath()), false);
   writeLock({ pid: process.pid, hostname: 'other-host', pidNamespace: readOwnPidNamespace(), startedAt: ownLock.startedAt });
   assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'released: the old start no longer names this process');
 });
@@ -338,7 +342,7 @@ test('a hot supervisor reads its worker\'s lock (same bot token, a live pid here
     claimDataDirForHotWorker(tmpRoot);
     assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'its worker');
     assert.equal(checkHoldsDataDir(tmpRoot), true);
-    fs.writeFileSync(path.join(otherDataDir, 'instance.lock'), fs.readFileSync(lockPath()));
+    fs.writeFileSync(path.join(otherDataDir, 'instance.lock'), fs.readFileSync(getTestLockPath()));
     assert.equal(checkIsDataDirHeldByOtherInstance(otherDataDir), true, 'the same token in another data dir');
     writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), tokenHash: 'eeeeeeeeeeee' });
     assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'another bot in the claimed data dir');
@@ -367,7 +371,7 @@ test('a job the instance started claims the data dir only with the instance\'s l
     assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'before the claim');
     assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), true);
     assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'the instance that started the job');
-    fs.writeFileSync(path.join(otherDataDir, 'instance.lock'), fs.readFileSync(lockPath()));
+    fs.writeFileSync(path.join(otherDataDir, 'instance.lock'), fs.readFileSync(getTestLockPath()));
     assert.equal(checkIsDataDirHeldByOtherInstance(otherDataDir), true, 'the same lock in another data dir');
     writeLock({ pid: livePid, hostname: 'renamed-host', pidNamespace: readOwnPidNamespace(), startedAt: handedLock.startedAt });
     assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'the instance\'s host was renamed while it ran');
@@ -390,7 +394,7 @@ test('the instance\'s lock goes to a job on its command line and back: what it t
   assert.equal(getOwnInstanceLock(), null, 'no lock taken');
   assert.equal(tryAcquireLock().ok, true);
   const ownLock = getOwnInstanceLock();
-  const lockOnDisk = JSON.parse(fs.readFileSync(lockPath(), 'utf8'));
+  const lockOnDisk = JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8'));
   assert.deepEqual(ownLock, { pid: process.pid, startedAt: lockOnDisk.startedAt });
   assert.ok(ownLock);
   assert.deepEqual(readInstanceLockArgument(['node', 'job.js', tmpRoot, '--force', ...createInstanceLockArguments(ownLock)]), ownLock);
@@ -410,7 +414,7 @@ test('waitForOtherInstanceToLeave: waits out its own predecessor (same bot token
     intervalMs: 5,
     sleep: async (ms) => {
       sleeps.push(ms);
-      if (sleeps.length === 2) fs.rmSync(lockPath());
+      if (sleeps.length === 2) fs.rmSync(getTestLockPath());
     },
   });
   assert.equal(leaving, null);
@@ -427,31 +431,3 @@ test('waitForOtherInstanceToLeave: waits out its own predecessor (same bot token
   assert.equal(stuck?.pid, livePid, 'a predecessor that outlives the bound is returned');
 });
 
-test('lockPath: without DATA_DIR the lock lives in ~/.charness, or in a pre-rename ~/.telegramCode that exists', () => {
-  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-lock-home-'));
-  const savedHome = process.env.HOME;
-  delete process.env.DATA_DIR;
-  process.env.HOME = fakeHome;
-  try {
-    assert.equal(lockPath(), path.join(fakeHome, '.charness', 'instance.lock'));
-
-    // The default is decided once per process and home dir, so each case forgets the earlier decision.
-    resetLegacyNameState();
-    fs.mkdirSync(path.join(fakeHome, '.telegramCode'));
-    assert.equal(lockPath(), path.join(fakeHome, '.telegramCode', 'instance.lock'));
-
-    fs.mkdirSync(path.join(fakeHome, '.charness'));
-    assert.equal(
-      lockPath(),
-      path.join(fakeHome, '.telegramCode', 'instance.lock'),
-      'a ~/.charness that appears later does not move a running process',
-    );
-    resetLegacyNameState();
-    assert.equal(lockPath(), path.join(fakeHome, '.charness', 'instance.lock'), 'the new dir wins at the next start');
-  } finally {
-    resetLegacyNameState();
-    if (savedHome === undefined) delete process.env.HOME;
-    else process.env.HOME = savedHome;
-    fs.rmSync(fakeHome, { recursive: true, force: true });
-  }
-});

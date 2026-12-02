@@ -204,12 +204,13 @@ describe('runClaudeProfilesCli', () => {
 // streams) stays in `cli.test.ts`.
 describe('runClaudeProfilesCli — the report of a bot cache', () => {
   let dataDir = '';
-  const savedEnv: Record<'DATA_DIR' | 'ENV_FILE', string | undefined> = { DATA_DIR: undefined, ENV_FILE: undefined };
+  let savedDataDir: string | undefined;
+  let savedEnvFile: string | undefined;
 
   beforeEach(() => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-profiles-report-'));
-    savedEnv.DATA_DIR = process.env.DATA_DIR;
-    savedEnv.ENV_FILE = process.env.ENV_FILE;
+    savedDataDir = process.env.DATA_DIR;
+    savedEnvFile = process.env.ENV_FILE;
     process.env.DATA_DIR = dataDir;
     // An empty env file of its own, as the spawned CLI had with its own HOME: no operator's .env is loaded into the run.
     const envFile = path.join(dataDir, '.env');
@@ -219,10 +220,10 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
   });
 
   afterEach(() => {
-    for (const name of ['DATA_DIR', 'ENV_FILE'] as const) {
-      if (savedEnv[name] === undefined) delete process.env[name];
-      else process.env[name] = savedEnv[name];
-    }
+    if (savedDataDir === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = savedDataDir;
+    if (savedEnvFile === undefined) delete process.env.ENV_FILE;
+    else process.env.ENV_FILE = savedEnvFile;
     resetInstanceSettingsCache();
     fs.rmSync(dataDir, { recursive: true, force: true });
   });

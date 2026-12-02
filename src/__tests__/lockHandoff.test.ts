@@ -30,7 +30,7 @@ import {
   tryAcquireLock,
   tryAcquireLockWithRetry,
   releaseLock,
-  lockPath,
+  instanceLockFileName,
   lockHandoffMaxWaitMs,
 } from '../instanceLock';
 import { DEFAULT_WATCHDOG_MS } from '../shutdown';
@@ -38,6 +38,11 @@ import { DEFAULT_WATCHDOG_MS } from '../shutdown';
 let tmpRoot: string;
 let savedDataDir: string | undefined;
 let savedToken: string | undefined;
+
+/** @description The lock file of this test's own data dir. */
+function getTestLockPath(): string {
+  return path.join(tmpRoot, instanceLockFileName);
+}
 
 beforeEach(() => {
   tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-handoff-'));
@@ -97,9 +102,9 @@ test('happy path: no holder → first try succeeds, sleep never called', async (
 test('same-token live holder that releases mid-retry → eventually acquires', async () => {
   // Plant a foreign-PID lockfile with OUR token hash (pid 1 = init, alive).
   const ourHash = tokenHashFor(process.env.TELEGRAM_BOT_TOKEN!);
-  fs.mkdirSync(path.dirname(lockPath()), { recursive: true });
+  fs.mkdirSync(path.dirname(getTestLockPath()), { recursive: true });
   fs.writeFileSync(
-    lockPath(),
+    getTestLockPath(),
     JSON.stringify({
       pid: 1,
       cwd: '/predecessor',
@@ -114,7 +119,7 @@ test('same-token live holder that releases mid-retry → eventually acquires', a
   const sleep = async (_ms: number): Promise<void> => {
     calls += 1;
     if (calls === 3) {
-      fs.unlinkSync(lockPath());
+      fs.unlinkSync(getTestLockPath());
     }
   };
 
@@ -128,7 +133,7 @@ test('same-token live holder that releases mid-retry → eventually acquires', a
   assert.ok(calls >= 3, `expected at least 3 retries before predecessor released; got ${calls}`);
 
   // Lockfile should now name us, not the planted pid.
-  const data = JSON.parse(fs.readFileSync(lockPath(), 'utf8'));
+  const data = JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8'));
   assert.equal(data.pid, process.pid);
 });
 
@@ -136,9 +141,9 @@ test('different-token live holder → fails immediately (no retry)', async () =>
   // Plant pid 1 (alive) with a DIFFERENT token hash — represents an
   // operator who started a second bot pointing at the same DATA_DIR
   // by mistake.
-  fs.mkdirSync(path.dirname(lockPath()), { recursive: true });
+  fs.mkdirSync(path.dirname(getTestLockPath()), { recursive: true });
   fs.writeFileSync(
-    lockPath(),
+    getTestLockPath(),
     JSON.stringify({
       pid: 1,
       cwd: '/other-bot',
@@ -162,9 +167,9 @@ test('different-token live holder → fails immediately (no retry)', async () =>
 
 test('same-token live holder that never releases → surfaces live-holder after deadline', async () => {
   const ourHash = tokenHashFor(process.env.TELEGRAM_BOT_TOKEN!);
-  fs.mkdirSync(path.dirname(lockPath()), { recursive: true });
+  fs.mkdirSync(path.dirname(getTestLockPath()), { recursive: true });
   fs.writeFileSync(
-    lockPath(),
+    getTestLockPath(),
     JSON.stringify({
       pid: 1,
       cwd: '/wedged-predecessor',
@@ -191,9 +196,9 @@ test('same-token live holder that never releases → surfaces live-holder after 
 test('stale (dead) same-token holder → first retry reclaims it (no live holder, just stale lock)', async () => {
   // A dead pid + our token. tryAcquireLock's own stale-recovery clears it
   // on the first call, so we never enter the retry loop.
-  fs.mkdirSync(path.dirname(lockPath()), { recursive: true });
+  fs.mkdirSync(path.dirname(getTestLockPath()), { recursive: true });
   fs.writeFileSync(
-    lockPath(),
+    getTestLockPath(),
     JSON.stringify({
       pid: 2 ** 22 - 1, // guaranteed-dead
       cwd: '/long-gone',
@@ -218,9 +223,9 @@ test('tryAcquireLock direct call unchanged: same-token live-holder still reports
   // wrapper softens behaviour. Important so anywhere we still use the
   // pure call (tests, future callers) keeps deterministic semantics.
   const ourHash = tokenHashFor(process.env.TELEGRAM_BOT_TOKEN!);
-  fs.mkdirSync(path.dirname(lockPath()), { recursive: true });
+  fs.mkdirSync(path.dirname(getTestLockPath()), { recursive: true });
   fs.writeFileSync(
-    lockPath(),
+    getTestLockPath(),
     JSON.stringify({
       pid: 1,
       cwd: '/predecessor',

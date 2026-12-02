@@ -142,14 +142,43 @@ function listTestFiles(directory: string): string[] {
   });
 }
 
-test('the read scan finds a test reading the environment\'s data dir, and lets a write, a delete and a saved copy for putting it back through', () => {
-  assert.equal(getDataDirReads("const dataDir = process.env.DATA_DIR ?? '';").length, 1);
-  assert.equal(getDataDirReads("fs.writeFileSync(path.join(process.env.DATA_DIR!, 'x'), '');").length, 1);
-  assert.equal(getDataDirReads("const dataDir = process.env['DATA_DIR'];").length, 1);
-  assert.equal(getDataDirReads('const store = new StateStore(resolveDataDir());').length, 1);
-  assert.deepEqual(getDataDirReads('process.env.DATA_DIR = dataDir;\ndelete process.env.DATA_DIR;'), []);
-  assert.deepEqual(getDataDirReads('const savedDataDir = process.env.DATA_DIR;\npreviousDataDir = process.env.DATA_DIR;\nsavedEnv.DATA_DIR = process.env.DATA_DIR;\nconst originalDataDir = process.env.DATA_DIR;'), []);
-  assert.deepEqual(getDataDirReads("const script = 'process.stdout.write(process.env.DATA_DIR)';\n// process.env.DATA_DIR in a comment"), []);
+test('the read scan finds a test reading the environment\'s data dir, and lets a write, a delete and a saved copy that is only put back through', () => {
+  const reads: Array<[string, string]> = [
+    ["const dataDir = process.env.DATA_DIR ?? '';", 'a read'],
+    ["fs.writeFileSync(path.join(process.env.DATA_DIR!, 'x'), '');", 'a read inside a call'],
+    ["run(process.env['DATA_DIR']);", 'a literal key'],
+    ['const { DATA_DIR } = process.env;', 'destructured'],
+    ['const { DATA_DIR: dataDir, HOME } = process.env;', 'destructured under another name'],
+    ['let dataDir;\n({ DATA_DIR: dataDir } = process.env);', 'destructured in an assignment'],
+    ['const env = process.env;\nrun(env.DATA_DIR);', 'an alias of process.env'],
+    ["const environment = process.env;\nconst alias = environment;\nrun(alias['DATA_DIR']);", 'an alias of an alias'],
+    ['const { HOME, ...inherited } = process.env;\nrun(inherited.DATA_DIR);', 'the rest of a destructured process.env'],
+    ["const savedDataDir = process.env.DATA_DIR;\nfs.rmSync(path.join(savedDataDir!, 'state.json'));", 'a saved copy used for a path'],
+    ['let previousDataDir: string | undefined;\npreviousDataDir = process.env.DATA_DIR;\nconst store = { dir: previousDataDir };', 'a saved copy handed on'],
+    ['savedEnv.DATA_DIR = process.env.DATA_DIR;', 'a copy into a property'],
+    ['const store = new StateStore(resolveDataDir());', 'resolveDataDir()'],
+    ['const dataDir = resolveOwnDataDirectory();', 'resolveOwnDataDirectory()'],
+    ['fs.writeFileSync(lockPath(), lock);', 'lockPath()'],
+    ['const home = resolveDefaultDataDir();', 'resolveDefaultDataDir() handed no home'],
+    ['const dataDir = instanceLock.resolveOwnDataDirectory();', 'a resolver called on its module'],
+  ];
+  for (const [source, shape] of reads) assert.ok(getDataDirReads(source).length >= 1, `${shape}: ${source}`);
+  const passes: Array<[string, string]> = [
+    ['process.env.DATA_DIR = dataDir;\ndelete process.env.DATA_DIR;', 'a write and a delete'],
+    [[
+      'const savedDataDir = process.env.DATA_DIR;',
+      'let previousDataDir: string | undefined;',
+      'previousDataDir = process.env.DATA_DIR;',
+      'if (savedDataDir === undefined) delete process.env.DATA_DIR;',
+      'else process.env.DATA_DIR = savedDataDir;',
+      'if (undefined !== previousDataDir) process.env.DATA_DIR = previousDataDir;',
+    ].join('\n'), 'saved copies that are only put back'],
+    ['const env = process.env;\nenv.DATA_DIR = dataDir;', 'a write through an alias'],
+    ['const { TMUX, ...inherited } = process.env;\nspawn(cmd, { env: { ...inherited, DATA_DIR: dataDir } });', 'the rest of process.env handed on with a DATA_DIR of its own'],
+    ['const home = resolveDefaultDataDir(homeDir);', 'resolveDefaultDataDir() handed a home'],
+    ["const script = 'process.stdout.write(process.env.DATA_DIR)';\n// process.env.DATA_DIR in a comment", 'a string and a comment'],
+  ];
+  for (const [source, shape] of passes) assert.deepEqual(getDataDirReads(source), [], shape);
 });
 
 test('no test reads the environment\'s data dir except through getTestDataDir(), which checks the test owns it', () => {

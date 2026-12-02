@@ -8,8 +8,9 @@
  *   read-only; and the module, its `.promises` or a write function used as a value (passed, assigned, spread, cast), which would let
  *   another module write with it; and the module's name anywhere but the specifier of such an import or `require` (a
  *   `process.getBuiltinModule('fs')`, `createRequire(…)('fs')` or `module.require('fs')` hands out the module unseen).
- * - {@link getDataDirReads}: where a test reads the data dir the environment gives it (`process.env.DATA_DIR`, `resolveDataDir()`)
- *   instead of the one helper that checks the test owns it.
+ * - {@link getDataDirReads}: where a test reads the data dir the environment gives it (`DATA_DIR` from `process.env` or an alias of
+ *   it, destructured, or saved and then used; a resolver call such as `resolveDataDir()` or `lockPath()`) instead of the one helper
+ *   that checks the test owns it.
  *
  * Matches neither runner glob; imported by `liveDataDirAccess.test.ts`.
  */
@@ -204,44 +205,135 @@ export function getDirectFsWrites(sourceText: string, fileName = 'scanned.ts'): 
   return findings.sort((left, right) => left.line - right.line).map((finding) => finding.text);
 }
 
-/** The names a saved copy of the environment's `DATA_DIR` goes by, so a test can put it back. */
-const savedValueNamePattern = /^(saved|previous|original)/i;
+const dataDirVariableName = 'DATA_DIR';
+/** Calls that resolve the data dir from the environment (`DATA_DIR`, else the default under `$HOME`). */
+const dataDirResolverNames = new Set(['resolveDataDir', 'resolveOwnDataDirectory', 'lockPath']);
+/** Resolves the default data dir under the home it is handed — under `$HOME` when it is handed none. */
+const defaultDataDirResolverName = 'resolveDefaultDataDir';
+const equalityOperators = new Set([
+  ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken,
+]);
 
-/** @description Is `expression` read only to be saved — the value of a variable or a property named `saved…` / `previous…` / `original…`? */
-function checkIsSavedCopy(expression: ts.Expression): boolean {
-  const outer = getOuterExpression(expression);
+/** @description `expression` with the parentheses, `!` and casts around it taken off. */
+function getInnerExpression(expression: ts.Expression): ts.Expression {
+  let current = expression;
+  while (ts.isParenthesizedExpression(current) || ts.isNonNullExpression(current) || ts.isAsExpression(current)) current = current.expression;
+  return current;
+}
+
+/** @description Is `node` the left side of a plain `=`? */
+function checkIsAssignedTo(node: ts.Expression): boolean {
+  const outer = getOuterExpression(node);
   const parent = outer.parent;
-  let target: ts.Node | null = null;
-  if (ts.isVariableDeclaration(parent) && parent.initializer === outer) target = parent.name;
-  else if (ts.isBinaryExpression(parent) && parent.right === outer && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) target = parent.left;
-  while (target !== null && (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target))) target = target.expression;
-  return target !== null && ts.isIdentifier(target) && savedValueNamePattern.test(target.text);
+  return ts.isBinaryExpression(parent) && parent.left === outer && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+}
+
+/** @description The name a call calls: `name(…)` or `anything.name(…)`. */
+function getCalledName(call: ts.CallExpression): string | null {
+  if (ts.isIdentifier(call.expression)) return call.expression.text;
+  return ts.isPropertyAccessExpression(call.expression) ? call.expression.name.text : null;
 }
 
 /**
- * @description Where a test reads the environment's data dir — `process.env.DATA_DIR` (anything but a write to it or a saved copy for
- * putting it back) or a call of `resolveDataDir()` — as `<line>: <the line's code>`.
+ * @description Where a test reads the environment's data dir, as `<line>: <the line's code>`: `DATA_DIR` read from `process.env` or from
+ * a variable bound to it (`const env = process.env`, `const { ...env } = process.env`), destructured out of it, or copied into a
+ * variable that is then used for anything but putting it back (`process.env.DATA_DIR = saved`, a comparison with `undefined`); and a
+ * call that resolves it — `resolveDataDir()`, `resolveOwnDataDirectory()`, `lockPath()`, or `resolveDefaultDataDir()` handed no home.
  */
 export function getDataDirReads(sourceText: string, fileName = 'scanned.test.ts'): string[] {
   const sourceFile = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const lines = sourceText.split('\n');
-  const findings: string[] = [];
-  const visit = (node: ts.Node): void => {
-    const isEnvRead = (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
-      && getAccessedMemberName(node) === 'DATA_DIR'
-      && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'env'
-      && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'process';
-    if (isEnvRead) {
+  const findings: Array<{ line: number; text: string }> = [];
+  const report = (node: ts.Node, what = ''): void => {
+    const line = getLine(sourceFile, node);
+    findings.push({ line, text: `${line}: ${what}${lines[line - 1].trim()}` });
+  };
+
+  const envAliases = new Set<string>();
+  const checkIsProcessEnv = (expression: ts.Expression): boolean => {
+    const inner = getInnerExpression(expression);
+    if (ts.isIdentifier(inner)) return envAliases.has(inner.text);
+    return ts.isPropertyAccessExpression(inner) && inner.name.text === 'env' && ts.isIdentifier(inner.expression) && inner.expression.text === 'process';
+  };
+  /** Every name bound to `process.env` — an alias of an alias too, so the walk repeats until it finds no new one. */
+  const collectEnvAliases = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && node.initializer && checkIsProcessEnv(node.initializer)) {
+      if (ts.isIdentifier(node.name)) envAliases.add(node.name.text);
+      else if (ts.isObjectBindingPattern(node.name)) {
+        for (const element of node.name.elements) if (element.dotDotDotToken && ts.isIdentifier(element.name)) envAliases.add(element.name.text);
+      }
+    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left) && checkIsProcessEnv(node.right)) {
+      envAliases.add(node.left.text);
+    }
+    ts.forEachChild(node, collectEnvAliases);
+  };
+  for (let aliasCount = -1; aliasCount !== envAliases.size;) {
+    aliasCount = envAliases.size;
+    collectEnvAliases(sourceFile);
+  }
+
+  /** The variables a `DATA_DIR` read was copied into, each to be checked for a use other than putting it back. */
+  const savedCopyNames = new Set<string>();
+  const savedCopyNodes = new Set<ts.Node>();
+  const visitReads = (node: ts.Node): void => {
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && getAccessedMemberName(node) === dataDirVariableName
+      && checkIsProcessEnv(node.expression)) {
       const outer = getOuterExpression(node);
       const parent = outer.parent;
-      const isWrite = (ts.isBinaryExpression(parent) && parent.left === outer && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-        || ts.isDeleteExpression(parent);
-      if (!isWrite && !checkIsSavedCopy(node)) findings.push(`${getLine(sourceFile, node)}: ${lines[getLine(sourceFile, node) - 1].trim()}`);
-    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'resolveDataDir') {
-      findings.push(`${getLine(sourceFile, node)}: ${lines[getLine(sourceFile, node) - 1].trim()}`);
+      if (checkIsAssignedTo(node) || ts.isDeleteExpression(parent)) {
+        // A write to it, or its delete.
+      } else if (ts.isVariableDeclaration(parent) && parent.initializer === outer && ts.isIdentifier(parent.name)) {
+        savedCopyNames.add(parent.name.text);
+        savedCopyNodes.add(parent.name);
+      } else if (ts.isBinaryExpression(parent) && parent.right === outer && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(parent.left)) {
+        savedCopyNames.add(parent.left.text);
+        savedCopyNodes.add(parent.left);
+      } else {
+        report(node);
+      }
+    } else if (ts.isVariableDeclaration(node) && node.initializer && checkIsProcessEnv(node.initializer) && ts.isObjectBindingPattern(node.name)) {
+      for (const element of node.name.elements) {
+        const boundName = element.propertyName ?? element.name;
+        if (!element.dotDotDotToken && (ts.isIdentifier(boundName) || ts.isStringLiteral(boundName)) && boundName.text === dataDirVariableName) report(element, 'destructured: ');
+      }
+    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isObjectLiteralExpression(node.left) && checkIsProcessEnv(node.right)) {
+      for (const property of node.left.properties) {
+        if (property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) && property.name.text === dataDirVariableName) report(property, 'destructured: ');
+      }
+    } else if (ts.isCallExpression(node)) {
+      const calledName = getCalledName(node);
+      if (calledName !== null && (dataDirResolverNames.has(calledName) || (calledName === defaultDataDirResolverName && node.arguments.length === 0))) report(node);
     }
-    ts.forEachChild(node, visit);
+    ts.forEachChild(node, visitReads);
   };
-  visit(sourceFile);
-  return findings;
+  visitReads(sourceFile);
+
+  /** A saved copy may be declared, put back into the environment, and compared with `undefined` — nothing else. */
+  const checkIsRestoreUse = (identifier: ts.Identifier): boolean => {
+    if (savedCopyNodes.has(identifier)) return true;
+    const parent = identifier.parent;
+    if (ts.isVariableDeclaration(parent) && parent.name === identifier && parent.initializer === undefined) return true;
+    const outer = getOuterExpression(identifier);
+    const outerParent = outer.parent;
+    if (ts.isBinaryExpression(outerParent) && outerParent.right === outer && outerParent.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const target = getInnerExpression(outerParent.left);
+      return (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) && getAccessedMemberName(target) === dataDirVariableName
+        && checkIsProcessEnv(target.expression);
+    }
+    if (ts.isBinaryExpression(outerParent) && equalityOperators.has(outerParent.operatorToken.kind)) {
+      const other = getInnerExpression(outerParent.left === outer ? outerParent.right : outerParent.left);
+      return ts.isIdentifier(other) && other.text === 'undefined';
+    }
+    return false;
+  };
+  const visitSavedCopyUses = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && savedCopyNames.has(node.text)) {
+      const parent = node.parent;
+      const isMemberName = (ts.isPropertyAccessExpression(parent) && parent.name === node) || (ts.isPropertyAssignment(parent) && parent.name === node);
+      if (!isMemberName && !checkIsInType(node) && !checkIsRestoreUse(node)) report(node, `the saved copy ${node.text} used for more than putting it back: `);
+    }
+    ts.forEachChild(node, visitSavedCopyUses);
+  };
+  visitSavedCopyUses(sourceFile);
+  return findings.sort((left, right) => left.line - right.line).map((finding) => finding.text);
 }

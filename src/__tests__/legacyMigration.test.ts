@@ -19,7 +19,7 @@ import {
   type LegacyMigrationOptions,
 } from '../legacyMigration';
 import { resetLegacyNameState, resolveDefaultDataDir } from '../legacyNames';
-import { lockPath, releaseLock } from '../instanceLock';
+import { instanceLockFileName, releaseLock } from '../instanceLock';
 
 let homeDir: string;
 
@@ -381,7 +381,7 @@ test('under the lock: an instance that holds it blocks the migration, which says
     writeLegacyDataDir();
     // pid 1 is always alive and never us: a live holder with another token.
     fs.writeFileSync(
-      lockPath(),
+      path.join(legacyDataDir(), instanceLockFileName),
       JSON.stringify({ pid: 1, cwd: '/elsewhere', startedAt: '2026-01-01T00:00:00.000Z', tokenHash: 'aaaaaaaaaaaa' }),
     );
     const { options, logged, warned } = collect({ env: process.env });
