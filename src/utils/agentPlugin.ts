@@ -97,7 +97,8 @@ export async function getClaudeAgentPluginFlags(
 
 /** OpenCode's variable naming an extra config folder, searched like a project's `.opencode` (its `skills/` included). */
 export const openCodeConfigDirEnvName = 'OPENCODE_CONFIG_DIR';
-const openCodeAgentConfigDirName = 'opencode-config';
+/** The bot's OpenCode config folder inside `DATA_DIR` (it holds the `skills` link). */
+export const openCodeAgentConfigDirName = 'opencode-config';
 
 /** @description The bot-owned OpenCode config folder in `DATA_DIR`. */
 export function getOpenCodeAgentConfigDir(dataDir: string): string {

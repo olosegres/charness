@@ -8,6 +8,9 @@ Before, an agent sometimes wrote its reply to a mid-turn message into a hidden r
 **On OpenCode, the words an agent was writing when you sent a message no longer vanish from the topic.**
 Before, a message you sent while the agent was in the middle of a sentence wiped the part of that sentence the bot had not posted yet (it posts the agent's text in short batches), so the topic showed the sentence without its beginning — or not at all. Now the bot posts what it was holding before it passes your message on, and the agent's sentence goes on in the same message.
 
+**A test or a script an agent runs can no longer lock the bot out of its own OpenCode server.**
+Before, an agent's shell carried the bot's data folder and, on a tmux server an older bot had started, the variables `charness hot` gives its worker; a test that started an OpenCode server from there overwrote the bot's saved server password with its own, and every OpenCode topic failed with "requires a password the bot does not hold" until the server was stopped by hand. Now only the running instance (or its hot supervisor) writes its OpenCode server files: any other process stops with "… belongs to the running instance pid N" and touches nothing.
+
 ## 4.4.0 — 2026-11-29
 
 **You can now name your Claude accounts as you like — `Work`, `me@company`, `Работа` — and rename them at any time with ✏️ in `/accounts`; the account in `~/.claude` is no longer called «default».**

@@ -76,9 +76,12 @@ function dataDir(): string {
   return process.env.DATA_DIR || resolveDefaultDataDir();
 }
 
+/** The lock's file name inside a data dir. */
+const lockFileName = 'instance.lock';
+
 /** @description Lockfile path: `${DATA_DIR}/instance.lock`. */
 export function lockPath(): string {
-  return path.join(dataDir(), 'instance.lock');
+  return path.join(dataDir(), lockFileName);
 }
 
 /**
@@ -131,6 +134,25 @@ function readLock(lp: string): LockData | null {
 function hashToken(token: string | undefined): string {
   if (!token) return 'no-token';
   return crypto.createHash('sha256').update(token).digest('hex').slice(0, 12);
+}
+
+/** @description Who holds the instance lock of a data dir: its pid, and whether that pid can be probed from this host. */
+export interface InstanceLockHolder {
+  pid: number;
+  /** false: the lock was written on another host (a shared disk) — its pid names no process here. */
+  isOnThisHost: boolean;
+}
+
+/**
+ * @description The process holding the instance lock in `directory` — a data dir — or null when no instance holds it (no
+ * lock, a corrupt one, or one whose holder is gone). Read-only: unlike {@link tryAcquireLock} it never clears a stale lock.
+ */
+export function readInstanceLockHolder(directory: string): InstanceLockHolder | null {
+  const holder = readLock(path.join(directory, lockFileName));
+  if (!holder) return null;
+  const holderState = getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
+  if (holderState === 'stale') return null;
+  return { pid: holder.pid, isOnThisHost: holderState === 'live' };
 }
 
 /**

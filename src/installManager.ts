@@ -5,11 +5,12 @@ import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import { readInstanceLockHolder } from './instanceLock';
 import { sleep } from './utils';
 import { getChildProcessEnvironment } from './utils/agentEnvironment';
 import { installOpenCodeCompactPlugin } from './utils/openCodeCompactPlugin';
 import { checkIsBotSkillsEnabled } from './utils/botSkills';
-import { checkIsOpenCodeServeCommand, getOpenCodeAgentConfigEnv, getPidlessServerLaunchReading, parseOpenCodeServerLaunch, type OpenCodeServerLaunchReading } from './utils/agentPlugin';
+import { checkIsOpenCodeServeCommand, getOpenCodeAgentConfigEnv, openCodeAgentConfigDirName, getPidlessServerLaunchReading, parseOpenCodeServerLaunch, type OpenCodeServerLaunchReading } from './utils/agentPlugin';
 import {
   hotReloadEnvName,
   openCodeProcessFileEnvName,
@@ -427,6 +428,7 @@ function readOpenCodeServerCredential(): OpenCodeServerCredential | null {
 /** @description Save the credential of a server generation about to start, atomically, readable by the bot's user only. */
 function saveOpenCodeServerCredential(credential: OpenCodeServerCredential): void {
   const filePath = getOpenCodeServerCredentialFilePath();
+  assertMayWriteOpenCodeServerFile(path.dirname(filePath), path.basename(filePath));
   const temporaryPath = `${filePath}.tmp-${process.pid}`;
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
   fs.writeFileSync(temporaryPath, `${JSON.stringify(credential)}\n`, { mode: 0o600 });
@@ -655,6 +657,7 @@ export function getDefaultOpenCodeOwnershipFilePath(baseDirectory = process.cwd(
 function saveOpenCodeServerProcessOwnership(processOwnership: OpenCodeProcessOwnership): void {
   const ownershipFilePath = readOpenCodeOwnershipFilePath();
   if (!ownershipFilePath) return;
+  assertMayWriteOpenCodeServerFile(path.dirname(ownershipFilePath), path.basename(ownershipFilePath));
   const ownershipDirectory = path.dirname(ownershipFilePath);
   const temporaryPath = `${ownershipFilePath}.tmp-${process.pid}`;
   fs.mkdirSync(ownershipDirectory, { recursive: true, mode: 0o700 });
@@ -713,7 +716,7 @@ function getPersistedOpenCodeProcessOwnership(
       (signalScope !== 'group' && signalScope !== 'process') ||
       (persistedState !== 'starting' && persistedState !== 'ready')
     ) {
-      fs.rmSync(ownershipFilePath, { force: true });
+      removeOpenCodeOwnershipFile(ownershipFilePath);
       return null;
     }
     if (expectedEndpoint && endpoint !== expectedEndpoint) return null;
@@ -730,7 +733,7 @@ function getPersistedOpenCodeProcessOwnership(
     ) {
       return processOwnership;
     }
-    fs.rmSync(ownershipFilePath, { force: true });
+    removeOpenCodeOwnershipFile(ownershipFilePath);
     return null;
   } catch (error) {
     console.warn(
@@ -751,7 +754,7 @@ function clearPersistedOpenCodeProcessOwnership(processOwnership: OpenCodeProces
       persistedOwnership.startToken === processOwnership.startToken &&
       persistedOwnership.endpoint === processOwnership.endpoint
     ) {
-      fs.rmSync(ownershipFilePath, { force: true });
+      removeOpenCodeOwnershipFile(ownershipFilePath);
     }
   } catch (error) {
     console.warn(
@@ -806,6 +809,65 @@ function getProcessStartToken(pid: number): string | null {
   } catch {
     return null;
   }
+}
+
+/** @description The parent of process `pid`, or null when it cannot be read (gone, or no `/proc` / `ps` here). */
+function getParentPid(pid: number): number | null {
+  try {
+    if (process.platform === 'linux') {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+      // Fields after the command start at #3 (state); the parent pid is #4.
+      const parentPidText = stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/)[1];
+      return parentPidText ? Number.parseInt(parentPidText, 10) : null;
+    }
+    if (process.platform === 'win32') return null;
+    const output = execFileSync('ps', ['-o', 'ppid=', '-p', pid.toString()], { encoding: 'utf8', timeout: processProbeTimeoutMs });
+    return Number.parseInt(output.trim(), 10) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** How many parents up {@link checkIsProcessDescendant} looks: far deeper than supervisor → nodemon → shell → worker. */
+const maxProcessAncestryDepth = 64;
+
+/** @description Is `pid` a descendant of `ancestorPid` (the hot supervisor of the worker that holds the instance lock)? */
+function checkIsProcessDescendant(pid: number, ancestorPid: number): boolean {
+  let currentPid: number | null = pid;
+  for (let depth = 0; currentPid !== null && currentPid > 1 && depth < maxProcessAncestryDepth; depth += 1) {
+    currentPid = getParentPid(currentPid);
+    if (currentPid === ancestorPid) return true;
+  }
+  return false;
+}
+
+/**
+ * @description May this process write (or remove) OpenCode server files — the credential, the ownership record, the bot's
+ * OpenCode config folder — in `directory`? Not when a RUNNING instance holds that data dir (`instance.lock`) and this process
+ * is neither that instance nor its hot supervisor. A shell an agent runs in inherits the bot's `DATA_DIR` (and, from a tmux
+ * server an older bot started, its hot-mode handshake); a test or a script started there that brings an OpenCode server up
+ * would otherwise overwrite the live bot's credential and lock the bot out of its own server.
+ */
+function checkMayWriteOpenCodeServerFiles(directory: string): boolean {
+  const holder = readInstanceLockHolder(directory);
+  if (!holder) return true;
+  return holder.isOnThisHost && (holder.pid === process.pid || checkIsProcessDescendant(holder.pid, process.pid));
+}
+
+/** @description {@link checkMayWriteOpenCodeServerFiles}, failing with what to do instead: before a write that must happen. */
+function assertMayWriteOpenCodeServerFile(directory: string, fileName: string): void {
+  if (checkMayWriteOpenCodeServerFiles(directory)) return;
+  const holder = readInstanceLockHolder(directory);
+  throw new Error(
+    `[OpenCode] ${directory} belongs to the running instance ${holder?.isOnThisHost ? `pid ${holder.pid}` : 'on another host'} ` +
+      `(its instance.lock); this process (pid ${process.pid}) is not that instance and does not write ${fileName} there. ` +
+      'Run it with a DATA_DIR of its own and without CHARNESS_OPENCODE_PROCESS_FILE / TELEGRAMCODE_OPENCODE_PROCESS_FILE.',
+  );
+}
+
+/** @description Remove a stale or broken ownership record — only one this process may write ({@link checkMayWriteOpenCodeServerFiles}). */
+function removeOpenCodeOwnershipFile(ownershipFilePath: string): void {
+  if (checkMayWriteOpenCodeServerFiles(path.dirname(ownershipFilePath))) fs.rmSync(ownershipFilePath, { force: true });
 }
 
 export function checkIsProcessIdentityCurrent(processIdentity: ExternalProcessIdentity): boolean {
@@ -1360,6 +1422,10 @@ async function ensureOpenCodeServerUnlocked(): Promise<void> {
   console.log(`[OpenCode] Starting server on port ${port}... (${opencodeCmd})`);
 
   const serverLaunch = getToolLaunch(opencodeCmd, ['serve', '--hostname', '127.0.0.1', '--port', port]);
+  // The raw DATA_DIR on purpose, not `resolveDataDir()` (`state.ts`, which the hot supervisor must not import): `getOpenCodeAgentConfigDir` makes it absolute.
+  const dataDirectory = process.env.DATA_DIR || resolveDefaultDataDir();
+  // Before anything is written: the bot's OpenCode config folder lives in DATA_DIR, which may be a running instance's.
+  assertMayWriteOpenCodeServerFile(path.resolve(dataDirectory), openCodeAgentConfigDirName);
   const serverCredential = prepareOpenCodeServerCredential(endpoint);
   const serverEnv: NodeJS.ProcessEnv = {
     ...getOpenCodeChildEnv(),
@@ -1376,8 +1442,7 @@ async function ensureOpenCodeServerUnlocked(): Promise<void> {
     // entire sub-agent run and the topic looks hung.
     OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'true',
     // The skills the bot gives its agents (`utils/agentPlugin.ts`) while the instance's «Bot skills» switch is on; OpenCode reads the folder once, at start.
-    // The raw DATA_DIR on purpose, not `resolveDataDir()` (`state.ts`, which the hot supervisor must not import): `getOpenCodeAgentConfigDir` makes it absolute.
-    ...getOpenCodeAgentConfigEnv(process.env, process.env.DATA_DIR || resolveDefaultDataDir(), checkIsBotSkillsEnabled(null)),
+    ...getOpenCodeAgentConfigEnv(process.env, dataDirectory, checkIsBotSkillsEnabled(null)),
   };
   // The bot's compaction plugin, so an overflow compaction (which never gets the
   // bot's per-invocation instruction) still gets the resume guidance. Installed

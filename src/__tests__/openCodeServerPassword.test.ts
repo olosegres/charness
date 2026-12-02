@@ -51,6 +51,7 @@ import {
   stopTestProcess,
   waitForTestServerHealth,
 } from './openCodeOwnershipFixtures';
+import { hotReloadEnvName, openCodeProcessFileEnvName } from '../legacyNames';
 
 const unauthorizedStatus = 401;
 const okStatus = 200;
@@ -131,6 +132,9 @@ async function runWithPasswordFixture(
     FAKE_OPENCODE_PID_FILE: path.join(testDirectory, 'server.pid'),
     [openCodeExternalHostEnvName]: options.isHotWorker ? openCodeExternalHostEnvValue : undefined,
     [openCodeOwnershipFileEnvName]: options.isHotWorker ? path.join(testDirectory, 'owned-process') : undefined,
+    // The pre-rename names are the fallback of the current ones: a plain instance must not keep a handshake the shell inherited.
+    [hotReloadEnvName.legacy]: undefined,
+    [openCodeProcessFileEnvName.legacy]: undefined,
     ...options.extraEnv,
   };
   const savedEnv: Record<string, string | undefined> = {};

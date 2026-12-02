@@ -696,6 +696,10 @@ text the CLI injects goes into that one module; what makes a poor TITLE (a bare 
   and is sent before `OPENCODE_PASSWORD` (that one only reaches a server the bot never started), so an operator who adds,
   changes or removes it gets it at the next server start, never a lockout of a plain instance, whose server outlives the
   bot. A health probe answered 401 is `unauthorized`: an owned server is replaced, any other holder of the port is refused.
+  Only the instance writes these files: the credential, the ownership record and `DATA_DIR/opencode-config` are written (and a
+  stale record removed) by a process that holds the data dir's `instance.lock` or is the hot supervisor of the one that does
+  (`checkMayWriteOpenCodeServerFiles`); any other process `ensure` runs in — a test or a script an agent started with the bot's
+  `DATA_DIR` — fails before it writes or starts anything. No lock or a stale one: anyone may (a dev run, a test's temp dir).
   A server started without a password (by a bot from before passwords) is still adopted; the boot step
   `replaceMislaunchedServer` reads its exposure the way another account would — one health request WITHOUT the header
   (`readOpenCodeServerExposure`, every platform) — and replaces it once nothing works in it (looking again every 10 min

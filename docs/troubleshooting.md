@@ -64,3 +64,8 @@ does not know as its own: another instance's, one you run with another password,
 outlives the bot — the bot's own after the credential file was deleted. Stop that server (`lsof -iTCP:N -sTCP:LISTEN` names it) and
 the bot starts its own with a fresh password; or, for a server you run yourself, set `OPENCODE_PASSWORD` to its password
 and delete the credential file, which is sent first.
+
+"<dir> belongs to the running instance pid N (its instance.lock); this process … does not write …" comes from a process
+that is not the bot — a test, a script, a second `charness` — started with the running bot's `DATA_DIR` (an agent's shell
+has it): it would have overwritten the bot's OpenCode server credential and locked the bot out of its own server. Give
+that process a `DATA_DIR` of its own; the bot itself is unaffected.

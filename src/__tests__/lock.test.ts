@@ -20,6 +20,7 @@ import {
   tryAcquireLock,
   releaseLock,
   lockPath,
+  readInstanceLockHolder,
 } from '../instanceLock';
 import { resetLegacyNameState } from '../legacyNames';
 
@@ -240,6 +241,23 @@ test('a lock without the new fields keeps today\'s logic', () => {
   if (!live.ok) assert.equal(live.reason, 'live-holder');
   writeLock({ pid: deadPid });
   assert.equal(tryAcquireLock().ok, true);
+});
+
+// ── readInstanceLockHolder: who holds a data dir, read without touching it (the OpenCode server files' guard) ──
+
+test('readInstanceLockHolder: a live holder here, one on another host, none for a dead, foreign-namespace, corrupt or missing lock — and it never clears a lock', () => {
+  assert.equal(readInstanceLockHolder(tmpRoot), null, 'no lock');
+  writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
+  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: livePid, isOnThisHost: true });
+  writeLock({ pid: deadPid, hostname: 'other-host', pidNamespace: readOwnPidNamespace() });
+  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: deadPid, isOnThisHost: false }, 'another host: held, never probed');
+  writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
+  assert.equal(readInstanceLockHolder(tmpRoot), null, 'a dead holder');
+  writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: 'pid:[1]' });
+  assert.equal(readInstanceLockHolder(tmpRoot), null, 'a restarted container');
+  fs.writeFileSync(lockPath(), '{not json');
+  assert.equal(readInstanceLockHolder(tmpRoot), null, 'a corrupt lock');
+  assert.equal(fs.readFileSync(lockPath(), 'utf8'), '{not json', 'read-only: the lock is left as it was');
 });
 
 test('lockPath: without DATA_DIR the lock lives in ~/.charness, or in a pre-rename ~/.telegramCode that exists', () => {
