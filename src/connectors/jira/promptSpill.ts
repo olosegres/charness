@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from 'crypto';
-import { promises as fsp } from 'fs';
 import * as path from 'path';
 import { requestPromptMaxLength } from '../../requests/requestLedger';
 import { getIssueBlockText, type IssueBlock } from './issueBlocks';
+import { dataDirFs } from '../../dataDirFs';
 
 /**
  * @description Nothing in a Jira prompt is ever cut off, and nothing is lost
@@ -97,13 +97,13 @@ function getCommentsFile(commentBlocks: readonly IssueBlock[], textDir: string):
 
 /** Atomic: written beside its final name and renamed, so a reader never sees half a file. */
 async function writeTextFile(filePath: string, text: string): Promise<void> {
-  await fsp.mkdir(path.dirname(filePath), { recursive: true, mode: textDirMode });
+  await dataDirFs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: textDirMode });
   const tmpPath = `${filePath}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await fsp.writeFile(tmpPath, text, { mode: textFileMode, flag: 'wx' });
-    await fsp.rename(tmpPath, filePath);
+    await dataDirFs.promises.writeFile(tmpPath, text, { mode: textFileMode, flag: 'wx' });
+    await dataDirFs.promises.rename(tmpPath, filePath);
   } catch (error) {
-    await fsp.rm(tmpPath, { force: true });
+    await dataDirFs.promises.rm(tmpPath, { force: true });
     throw error;
   }
 }

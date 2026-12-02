@@ -1,4 +1,3 @@
-import * as fs from 'fs';
 import * as path from 'path';
 import { getOutputTail, type CommandRunner } from './commandRunner';
 import { installTimeoutMs, queryTimeoutMs } from './constants';
@@ -6,6 +5,7 @@ import { checkIsEmittedSource } from './emittedSource';
 import { UpdateSourceError } from './npmSource';
 import type { GitCheckStatus, GitSkipReason } from './types';
 import type { GitCheck } from './updatePolicy';
+import { dataDirFs } from '../dataDirFs';
 
 const selfUpdateScriptRelativePath = path.join('scripts', 'self-update.sh');
 const changelogFileName = 'CHANGELOG.md';
@@ -101,7 +101,7 @@ export function createGitSource({ runCommand, root, env }: { runCommand: Command
     const entry = path.join(root, hotWorkerEntryRelativePath);
     const now = new Date();
     try {
-      await fs.promises.utimes(entry, now, now);
+      await dataDirFs.promises.utimes(entry, now, now);
     } catch (error) {
       throw new UpdateSourceError(`cannot ask the hot worker to reload (${entry}): ${error instanceof Error ? error.message : String(error)}`);
     }

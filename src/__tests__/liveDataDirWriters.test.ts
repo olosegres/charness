@@ -28,6 +28,13 @@ import { clearEffortPref, loadEffortPrefs, saveEffortPref } from '../adapters/cl
 import { stateFileName } from '../stateFile';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { assertIsTestOwnedDirectory, writeLiveInstanceLock } from './testOwnedDirectory';
+import { clearHeldDataDirCache } from '../dataDirFs';
+import { RunLedger, type ScheduleRunRecord } from '../scheduler/runLedger';
+import { RotatingJsonlFile } from '../utils/rotatingJsonlFile';
+import { createEmptyTodoTopicFile, TodoStore } from '../todos/store';
+import { ensureThreadFilesDir, resolveThreadFilesDir } from '../botFileStorage';
+import { cleanupMcpTempFiles } from '../mcpConfig';
+import { keyToString } from '../sessionKey';
 
 const diagLogFileName = 'agent-diag.log';
 const traceFileBase = 'output-trace';
@@ -190,5 +197,53 @@ test('a data dir another running instance holds gets no state save and no prefs 
     console.warn = originalWarn;
     fs.rmSync(path.join(dataDir, 'instance.lock'), { force: true });
     removeEntries(dataDir, ownFiles);
+  }
+});
+
+test('a data dir another running instance holds gets no request or run history line, no todo list, no file intake folder and no MCP temp file change; its own instance writes them all', { skip: process.platform === 'win32' }, async () => {
+  const dataDir = getOwnTestDataDir();
+  const ownEntries = ['requests.jsonl', 'scheduler-runs.jsonl', 'todos', 'files', 'tmp'];
+  removeEntries(dataDir, ownEntries);
+  const mcpTempDir = path.join(dataDir, 'tmp');
+  const mcpTempFile = path.join(mcpTempDir, `mcp-${keyToString(threadKey)}-group.json`);
+  const runRecord: ScheduleRunRecord = { runId: 'run-1', jobId: 'schedule-1', threadKey: keyToString(threadKey), firedAt: 1, kind: 'on-time' };
+  /** Every writer once: true for each one that reported its write as done. */
+  const writeWithEach = async (): Promise<Record<string, boolean>> => {
+    new RunLedger(path.join(dataDir, 'scheduler-runs.jsonl')).append(runRecord);
+    const isRequestLineWritten = new RotatingJsonlFile(path.join(dataDir, 'requests.jsonl'), 1024 * 1024).append({ id: 'request-1' });
+    const isTodoListSaved = await Promise.resolve()
+      .then(() => new TodoStore(dataDir).saveTopic(threadKey, createEmptyTodoTopicFile(threadKey)))
+      .then(() => true, () => false);
+    const isIntakeFolderMade = await ensureThreadFilesDir(dataDir, threadKey).then(() => true, () => false);
+    cleanupMcpTempFiles({ dataDir, key: threadKey });
+    return { isRequestLineWritten, isTodoListSaved, isIntakeFolderMade };
+  };
+  const originalWarn = console.warn;
+  try {
+    fs.mkdirSync(mcpTempDir, { recursive: true });
+    fs.writeFileSync(mcpTempFile, '{}');
+    writeLiveInstanceLock(dataDir, process.ppid);
+    clearHeldDataDirCache();
+    const before = getDataDirEntries(dataDir);
+    console.warn = () => {};
+
+    assert.deepEqual(await writeWithEach(), { isRequestLineWritten: false, isTodoListSaved: false, isIntakeFolderMade: false });
+    assert.deepEqual(getDataDirEntries(dataDir), before, 'no history file, no todo folder, no intake folder');
+    assert.ok(fs.existsSync(mcpTempFile), 'the running instance\'s MCP temp file is left in place');
+
+    // The instance itself: its own lock.
+    writeLiveInstanceLock(dataDir, process.pid);
+    clearHeldDataDirCache();
+    console.warn = originalWarn;
+    assert.deepEqual(await writeWithEach(), { isRequestLineWritten: true, isTodoListSaved: true, isIntakeFolderMade: true });
+    assert.match(fs.readFileSync(path.join(dataDir, 'scheduler-runs.jsonl'), 'utf8'), /schedule-1/, 'the run ledger line');
+    assert.ok(fs.existsSync(path.join(dataDir, 'todos')), 'the todo list');
+    assert.ok(fs.existsSync(resolveThreadFilesDir(dataDir, threadKey)), 'the intake folder');
+    assert.equal(fs.existsSync(mcpTempFile), false, 'the instance removes its MCP temp file');
+  } finally {
+    console.warn = originalWarn;
+    fs.rmSync(path.join(dataDir, 'instance.lock'), { force: true });
+    clearHeldDataDirCache();
+    for (const name of ownEntries) fs.rmSync(path.join(dataDir, name), { recursive: true, force: true });
   }
 });

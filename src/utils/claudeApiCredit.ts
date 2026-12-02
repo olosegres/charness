@@ -25,6 +25,7 @@
  * Pure except the file store at the bottom.
  */
 
+import * as fs from 'fs';
 import * as path from 'path';
 import { z } from 'zod';
 import { createConfigFileLoader, writeJsonFileAtomically, type ConfigFileLoad, type ConfigValidation } from '../configDirFile';
@@ -301,7 +302,9 @@ export function writeClaudeApiCreditAnchor(dataDir: string, profile: string, anc
   const next = anchor === null ? others : { ...others, [profile]: anchor };
   const validation = validateClaudeApiCreditAnchors(next);
   if (!validation.ok) throw new Error(`refusing to write an invalid ${claudeApiCreditFileName}: ${validation.errors.join('; ')}`);
-  writeJsonFileAtomically(filePath, next, creditFileMode);
+  // `node:fs` itself, not the data-dir guard: an agent's `charness claude-profiles credit` records the figure into the running
+  // bot's data dir on purpose, and the bot reads it from there.
+  writeJsonFileAtomically(filePath, next, creditFileMode, fs);
   return true;
 }
 

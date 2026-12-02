@@ -34,6 +34,7 @@ import type { SessionKey } from './sessionKey';
 import { keyToString } from './sessionKey';
 import { buildClaudeSchedulerMcpConfig, schedulerMcpServerName } from './scheduler/injection';
 import { checkIsRecord } from './utils/checkIsRecord';
+import { dataDirFs } from './dataDirFs';
 
 /** The platform whose sessions keep the user's and project's own MCP servers. */
 const telegramPlatform = 'telegram';
@@ -133,16 +134,16 @@ function writeExpandedTmp(sourcePath: string, tmpPath: string): string | null {
   }
 
   const expanded = getWithoutBotServer(expandEnvVars(parsed), sourcePath);
-  fs.mkdirSync(path.dirname(tmpPath), { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(path.dirname(tmpPath), { recursive: true, mode: 0o700 });
   // Truncating write into a fixed per-key path: one tmp file per (key,
   // scope) means a second startSession overwrites the previous one rather
   // than piling up junk. `chmodSync` immediately after the write tightens
   // perms in case the umask widened the openSync mode.
   try {
-    const fd = fs.openSync(tmpPath, 'w', 0o600);
-    try { fs.writeFileSync(fd, JSON.stringify(expanded)); }
+    const fd = dataDirFs.openSync(tmpPath, 'w', 0o600);
+    try { dataDirFs.writeFileSync(fd, JSON.stringify(expanded)); }
     finally { fs.closeSync(fd); }
-    fs.chmodSync(tmpPath, 0o600);
+    dataDirFs.chmodSync(tmpPath, 0o600);
   } catch (e) {
     console.warn(`[mcp] cannot write tmp ${tmpPath}:`, e);
     return null;
@@ -185,12 +186,12 @@ function schedulerMcpTmp(dataDir: string, key: SessionKey): string {
  * failed (a broken scheduler config must never gate the agent start).
  */
 function writeGeneratedTmp(config: unknown, tmpPath: string): string | null {
-  fs.mkdirSync(path.dirname(tmpPath), { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(path.dirname(tmpPath), { recursive: true, mode: 0o700 });
   try {
-    const fd = fs.openSync(tmpPath, 'w', 0o600);
-    try { fs.writeFileSync(fd, JSON.stringify(config)); }
+    const fd = dataDirFs.openSync(tmpPath, 'w', 0o600);
+    try { dataDirFs.writeFileSync(fd, JSON.stringify(config)); }
     finally { fs.closeSync(fd); }
-    fs.chmodSync(tmpPath, 0o600);
+    dataDirFs.chmodSync(tmpPath, 0o600);
   } catch (e) {
     console.warn(`[mcp] cannot write tmp ${tmpPath}:`, e);
     return null;
@@ -265,7 +266,7 @@ export function cleanupMcpTempFiles(opts: PrepareMcpOptions): void {
     threadMcpTmp(opts.dataDir, opts.key),
     schedulerMcpTmp(opts.dataDir, opts.key),
   ]) {
-    try { fs.unlinkSync(tmp); }
+    try { dataDirFs.unlinkSync(tmp); }
     catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn(`[mcp] failed to remove ${tmp}:`, e);

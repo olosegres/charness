@@ -588,6 +588,7 @@ import { claudeApiCreditRecheckIntervalMs, claudeApiCreditRecheckPollMs, probeCl
 import { formatClaudeApiSpendWords } from './utils/claudeProfileUsageLines';
 import { resolveClaudeBinary } from './utils/resolveBinary';
 import { getRunnerSummaryLines } from './remoteRun/runnerSummary';
+import { dataDirFs } from './dataDirFs';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  ENV parsing & fatal validation
@@ -7810,7 +7811,7 @@ async function createWorkFolder(key: SessionKey, rawName: string): Promise<WorkF
   const targetPath = path.join(ENV.workRoot, validated.name);
   const alreadyExisted = fs.existsSync(targetPath);
   try {
-    fs.mkdirSync(targetPath, { recursive: true });
+    dataDirFs.mkdirSync(targetPath, { recursive: true });
   } catch (e) {
     await replyToThread(key, t('bind.create_failed', {
       error: e instanceof Error ? e.message : String(e),
@@ -11916,7 +11917,7 @@ async function processVoiceJob(
       return;
     }
     const result = await transcribeVoiceFile(key, tempFile, durationSeconds, warmedEndpoint);
-    fs.unlink(tempFile, () => {});
+    dataDirFs.unlink(tempFile, () => {});
     // Text or failure — either way the wait is over. The note is gone BEFORE the echo or the failure notice goes out (the finish is
     // bounded, so a stalled delete holds the answer back for a moment at most; what it cut short ends in the background).
     await progressNote.finish();

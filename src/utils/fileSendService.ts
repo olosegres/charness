@@ -178,7 +178,7 @@ const verifiedPathOpenFlags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?
 function openPinnedFileSendRoot(workDir: string, strategy: FileSendOpenStrategy): PinnedFileSendRoot {
   const rootPath = fs.realpathSync(workDir);
   if (strategy === 'verifiedPath') return { strategy, rootPath };
-  return { strategy, rootPath, fd: fs.openSync(rootPath, directoryOpenFlags) };
+  return { strategy, rootPath, fd: fs.openSync(rootPath, directoryOpenFlags) }; // read-only open
 }
 
 /** `absPath` relative to `rootPath` when it lies strictly inside it, else `null`. */
@@ -234,13 +234,13 @@ function openFileBeneathRoot(pinnedRoot: PinnedFileSendRoot & { strategy: 'descr
   try {
     let parentDescriptor = pinnedRoot.fd;
     for (const directoryName of directoryComponents) {
-      parentDescriptor = fs.openSync(
+      parentDescriptor = fs.openSync( // read-only open
         getDescriptorChildPath(parentDescriptor, directoryName),
         directoryOpenFlags,
       );
       directoryDescriptors.push(parentDescriptor);
     }
-    fileDescriptor = fs.openSync(
+    fileDescriptor = fs.openSync( // read-only open
       getDescriptorChildPath(parentDescriptor, fileName),
       fileOpenFlags,
     );
@@ -281,7 +281,7 @@ function openVerifiedPath(rootPath: string, absPath: string): number {
   if (getPathWithinRoot(rootPath, absPath) === null) {
     throw new Error(`file is outside its validated root: ${absPath}`);
   }
-  return fs.openSync(absPath, verifiedPathOpenFlags);
+  return fs.openSync(absPath, verifiedPathOpenFlags); // read-only open
 }
 
 /**

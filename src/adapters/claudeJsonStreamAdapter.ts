@@ -147,6 +147,7 @@ import {
   loopWakeupToolName,
   type ScheduledJob,
 } from '../utils/claudeScheduledJobs';
+import { dataDirFs } from '../dataDirFs';
 
 
 /** The two lifecycles of the json-stream host (see {@link ClaudeJsonStreamAdapter.lifecycle}). */
@@ -794,10 +795,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     let fifoFd: number;
     try {
       // Fresh host layout — a stale dir/fifo from a crashed run must not be reused.
-      fs.rmSync(sessionDir, { recursive: true, force: true });
-      fs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
+      dataDirFs.rmSync(sessionDir, { recursive: true, force: true });
+      dataDirFs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
       await execFilePromise('mkfifo', [paths.stdinFifo]);
-      fs.writeFileSync(paths.wrapperFile, buildWrapperScript(this.claudePath, args, workDir, paths, getClaudePlatformEnvironment(key), opts.configDir), { mode: 0o755 });
+      dataDirFs.writeFileSync(paths.wrapperFile, buildWrapperScript(this.claudePath, args, workDir, paths, getClaudePlatformEnvironment(key), opts.configDir), { mode: 0o755 });
       // A stale same-name tmux session (crashed bot / pre-adopt build) would make
       // `new-session` fail — and must not keep running unowned next to ours.
       await tmuxAsync('kill-session', '-t', getTmuxSessionTarget(tmuxName));
@@ -811,7 +812,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     } catch (e) {
       cleanupMcpTempFiles({ key, dataDir: resolveDataDir() });
       await tmuxAsync('kill-session', '-t', getTmuxSessionTarget(tmuxName));
-      try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+      try { dataDirFs.rmSync(sessionDir, { recursive: true, force: true }); } catch { /* best-effort */ }
       throw new Error(`Failed to start Claude stream session: ${e instanceof Error ? e.message : String(e)}`);
     }
 
@@ -1032,7 +1033,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // An explicit stop killed the host and waited for the process already (`terminateSessionProcess`). A second kill, by
     // name and not awaited, could run after the NEXT start created its tmux session of the same name and end that one.
     if (!session.isStopping) void tmuxAsync('kill-session', '-t', getTmuxSessionTarget(buildJsonStreamTmuxSessionName(key)));
-    try { fs.rmSync(session.paths.dir, { recursive: true, force: true }); } catch { /* best-effort */ }
+    try { dataDirFs.rmSync(session.paths.dir, { recursive: true, force: true }); } catch { /* best-effort */ }
     cleanupMcpTempFiles({ key, dataDir: resolveDataDir() });
     if (session.pendingInitResolve !== null && !session.isStopping) {
       // Gone before its initialize handshake: a start that failed, which the start reports by throwing — not a session
@@ -1091,7 +1092,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     const key = parseJsonStreamTmuxSessionName(sessionName);
     if (!key) return;
     try {
-      fs.rmSync(resolveJsonStreamSessionDir(resolveDataDir(), key), { recursive: true, force: true });
+      dataDirFs.rmSync(resolveJsonStreamSessionDir(resolveDataDir(), key), { recursive: true, force: true });
     } catch { /* best-effort */ }
   }
 
@@ -2593,14 +2594,14 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   private writeQuestionSidecar(session: StreamSession): void {
     if (!session.pendingQuestion) return;
     try {
-      fs.writeFileSync(session.paths.questionFile, JSON.stringify(session.pendingQuestion));
+      dataDirFs.writeFileSync(session.paths.questionFile, JSON.stringify(session.pendingQuestion));
     } catch (e) {
       console.warn(`[ClaudeJson] cannot persist pending question for ${keyToString(session.key)}:`, e instanceof Error ? e.message : e);
     }
   }
 
   private clearQuestionSidecar(session: StreamSession): void {
-    try { fs.unlinkSync(session.paths.questionFile); } catch { /* absent */ }
+    try { dataDirFs.unlinkSync(session.paths.questionFile); } catch { /* absent */ }
   }
 
   /** Map the AskUserQuestion `input.questions` to the shared question shape

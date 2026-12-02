@@ -1,5 +1,6 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
+import { dataDirFs } from '../dataDirFs';
 
 /**
  * @description Shared retention window for the time-bucketed log files (the
@@ -67,7 +68,7 @@ export async function pruneExpiredBuckets(
     const filePath = path.join(dir, name);
     try {
       const stat = await fsp.stat(filePath);
-      if (stat.mtimeMs < cutoffMs) await fsp.unlink(filePath);
+      if (stat.mtimeMs < cutoffMs) await dataDirFs.promises.unlink(filePath);
     } catch {
       // Best-effort: ignore a vanished/locked file, keep sweeping the rest.
     }

@@ -1,4 +1,5 @@
 import { promises as fsp } from 'fs';
+import { dataDirFs } from '../../dataDirFs';
 
 /**
  * @description Stream one Jira attachment's content to a file (prompt context
@@ -75,7 +76,7 @@ export async function downloadJiraAttachment(
         const detail = (await response.text().catch(() => '')).slice(0, 200);
         return { ok: false, status: response.status, detail: detail || 'no details' };
       }
-      file = await fsp.open(destinationPath, 'wx', attachmentFileMode);
+      file = await dataDirFs.promises.open(destinationPath, 'wx', attachmentFileMode);
       const reader = response.body.getReader();
       let bytes = 0;
       for (;;) {
@@ -91,7 +92,7 @@ export async function downloadJiraAttachment(
     }
   } catch (error) {
     await file?.close().catch(() => {});
-    await fsp.rm(destinationPath, { force: true });
+    await dataDirFs.promises.rm(destinationPath, { force: true });
     const reason = controller.signal.aborted ? controller.signal.reason : error;
     return { ok: false, status: 0, detail: reason instanceof Error ? reason.message : String(reason) };
   } finally {

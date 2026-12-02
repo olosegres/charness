@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { resolveGlobalConfigEnvPath } from './legacyNames';
+import { dataDirFs } from './dataDirFs';
 
 /**
  * @description The mechanics every JSON file in the charness config directory shares (`stt.json`, `settings.json`):
@@ -146,17 +147,24 @@ export function createConfigFileLoader<TConfig>(options: ConfigFileLoaderOptions
 }
 
 /**
+ * The file operations of an atomic save. `dataDirFs` by default: a save into a data dir another running instance holds is
+ * refused. A writer that records into a running bot's data dir ON PURPOSE (an agent's `charness claude-profiles credit`) hands
+ * `node:fs` itself, and is an exemption of the writer scan (`liveDataDirAccess.test.ts`).
+ */
+export type AtomicFileWriteOps = Pick<typeof dataDirFs, 'mkdirSync' | 'writeFileSync' | 'renameSync' | 'rmSync'>;
+
+/**
  * @description Write `text` to `filePath` with `fileMode`, creating missing directories, through a temp file and a
  * rename so a reader never sees half a file.
  */
-export function writeTextFileAtomically(filePath: string, text: string, fileMode: number): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+export function writeTextFileAtomically(filePath: string, text: string, fileMode: number, writeOps: AtomicFileWriteOps = dataDirFs): void {
+  writeOps.mkdirSync(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(tempPath, text, { mode: fileMode });
-    fs.renameSync(tempPath, filePath);
+    writeOps.writeFileSync(tempPath, text, { mode: fileMode });
+    writeOps.renameSync(tempPath, filePath);
   } catch (e) {
-    fs.rmSync(tempPath, { force: true });
+    writeOps.rmSync(tempPath, { force: true });
     throw e;
   }
 }
@@ -165,8 +173,8 @@ export function writeTextFileAtomically(filePath: string, text: string, fileMode
  * @description Write `value` as JSON to `filePath` with `fileMode` (see {@link writeTextFileAtomically}). The caller
  * validates first: a caller that builds an invalid file has a bug.
  */
-export function writeJsonFileAtomically(filePath: string, value: object, fileMode: number): void {
-  writeTextFileAtomically(filePath, `${JSON.stringify(value, null, 2)}\n`, fileMode);
+export function writeJsonFileAtomically(filePath: string, value: object, fileMode: number, writeOps: AtomicFileWriteOps = dataDirFs): void {
+  writeTextFileAtomically(filePath, `${JSON.stringify(value, null, 2)}\n`, fileMode, writeOps);
 }
 
 /** The nearest directory of `filePath`'s ancestors that exists (the save creates the rest), or the errno code that stops the walk. */

@@ -329,7 +329,7 @@ describe('the mid-turn engine and the inbox cannot reach what a note must never 
   });
 
   it('the inbox imports files, the session key, the todo dir and two process helpers: no activity, adapter or request module', () => {
-    assert.deepEqual(importsOf('utils/midTurnInbox.ts'), ['../sessionKey', '../todos/store', './jsonStreamHost', './tmuxExec', 'fs', 'path']);
+    assert.deepEqual(importsOf('utils/midTurnInbox.ts'), ['../dataDirFs', '../sessionKey', '../todos/store', './jsonStreamHost', './tmuxExec', 'fs', 'path']);
   });
 });
 

@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { dataDirFs } from '../../dataDirFs';
 
 /**
  * @description Tools the Jira agents find on their PATH (prompt context C11):
@@ -15,9 +16,9 @@ const dirMode = 0o700;
 /** Make `linkPath` a symlink to `target`, atomically: a process running the tool never finds a gap. */
 function replaceSymlink(target: string, linkPath: string): void {
   const tmpPath = `${linkPath}.${process.pid}.tmp`;
-  fs.rmSync(tmpPath, { force: true });
-  fs.symlinkSync(target, tmpPath);
-  fs.renameSync(tmpPath, linkPath);
+  dataDirFs.rmSync(tmpPath, { force: true });
+  dataDirFs.symlinkSync(target, tmpPath);
+  dataDirFs.renameSync(tmpPath, linkPath);
 }
 
 /**
@@ -27,12 +28,12 @@ function replaceSymlink(target: string, linkPath: string): void {
 export function linkAgentBinaries(dataDir: string, binaries: ReadonlyMap<string, string>): string | null {
   const dir = path.join(dataDir, agentBinDirName);
   if (binaries.size === 0) {
-    fs.rmSync(dir, { recursive: true, force: true });
+    dataDirFs.rmSync(dir, { recursive: true, force: true });
     return null;
   }
-  fs.mkdirSync(dir, { recursive: true, mode: dirMode });
+  dataDirFs.mkdirSync(dir, { recursive: true, mode: dirMode });
   for (const entry of fs.readdirSync(dir)) {
-    if (!binaries.has(entry)) fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+    if (!binaries.has(entry)) dataDirFs.rmSync(path.join(dir, entry), { recursive: true, force: true });
   }
   for (const [name, binaryPath] of binaries) replaceSymlink(binaryPath, path.join(dir, name));
   return dir;

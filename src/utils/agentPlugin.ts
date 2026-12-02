@@ -22,6 +22,7 @@ import fs from 'fs';
 import path from 'path';
 import { promisify } from 'util';
 import { checkIsClaudePluginDirSupported, minPluginDirClaudeCodeVersion } from './claudeCodeVersion';
+import { dataDirFs } from '../dataDirFs';
 
 const execFileAsync = promisify(execFile);
 /** A `claude --version` that takes longer is treated as an unknown version (the launch then goes without the flag). */
@@ -117,15 +118,15 @@ export function prepareOpenCodeAgentConfigDir(dataDir: string, pluginDir: string
   const skillsLink = path.join(configDir, agentPluginSkillsDirName);
   const skillsTarget = path.join(pluginDir, agentPluginSkillsDirName);
   try {
-    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    dataDirFs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
     const existing = fs.lstatSync(skillsLink, { throwIfNoEntry: false });
     if (existing && !existing.isSymbolicLink()) {
       console.warn(`[agentPlugin] ${skillsLink} is not the bot's link; OpenCode starts without the bot's skills`);
       return null;
     }
     if (existing && fs.readlinkSync(skillsLink) === skillsTarget) return configDir;
-    if (existing) fs.unlinkSync(skillsLink);
-    fs.symlinkSync(skillsTarget, skillsLink, 'dir');
+    if (existing) dataDirFs.unlinkSync(skillsLink);
+    dataDirFs.symlinkSync(skillsTarget, skillsLink, 'dir');
     return configDir;
   } catch (e) {
     console.warn(`[agentPlugin] cannot prepare ${configDir}; OpenCode starts without the bot's skills:`, e instanceof Error ? e.message : e);

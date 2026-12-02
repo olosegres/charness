@@ -1,5 +1,6 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
+
 import { getHourBucketPath } from './rotatingLogFile';
+import { dataDirFs } from '../dataDirFs';
 
 /**
  * @description Tee `process.stdout`/`process.stderr` to an hourly bucket file so
@@ -10,7 +11,7 @@ import { getHourBucketPath } from './rotatingLogFile';
  * Critical constraints:
  *  - Best-effort: a tap append failure is swallowed; it must NEVER throw into
  *    the hot `write()` path or change the original write's return value.
- *  - NO recursion: the tap appends with `fs.appendFileSync` directly and uses
+ *  - NO recursion: the tap appends with `dataDirFs.appendFileSync` directly and uses
  *    NO `console.*` / no `process.std*.write` — logging from inside the tap
  *    would re-enter the wrapped write and loop forever.
  *  - Idempotent: a second install is a no-op (a hot rebuild re-imports cleanly).
@@ -42,7 +43,7 @@ export type AppendChunkFn = (chunk: WriteChunk) => void;
  */
 export function appendConsoleBucketChunk(dir: string, chunk: WriteChunk): void {
   try {
-    appendFileSync(getHourBucketPath(dir, consoleFileBase, consoleFileExt, Date.now()), chunk, {
+    dataDirFs.appendFileSync(getHourBucketPath(dir, consoleFileBase, consoleFileExt, Date.now()), chunk, {
       mode: 0o600,
     });
   } catch {
@@ -117,7 +118,7 @@ export function startConsoleFileWrites(dir: string): void {
   if (consoleFileDir !== null) return;
   // Owner-only mode: console logs may quote prompts; the state store additionally chmod-heals the dir at init.
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    dataDirFs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch {
     // Best-effort: if the dir can't be created the per-append swallow still holds.
   }

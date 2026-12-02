@@ -424,10 +424,7 @@ test('a start that loses the instance lock does not count as a boot of a pending
   // Two stray starts while a healthy new version runs must not reach the boot limit and roll it back from underneath it.
   const dataDir = path.join(tmpRoot, 'data-pending-conflict');
   fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dataDir, 'instance.lock'),
-    JSON.stringify({ pid: 1, cwd: '/somewhere-else', startedAt: '2026-01-01T00:00:00.000Z', tokenHash: 'aaaaaaaaaaaa' }),
-  );
+  // The marker first: once the running instance's lock is there, this process may not write into its data dir.
   writeUpdatePending(dataDir, {
     kind: 'npm',
     status: 'pending',
@@ -436,6 +433,10 @@ test('a start that loses the instance lock does not count as a boot of a pending
     attempts: 2,
     isUserRequested: false,
   });
+  fs.writeFileSync(
+    path.join(dataDir, 'instance.lock'),
+    JSON.stringify({ pid: 1, cwd: '/somewhere-else', startedAt: '2026-01-01T00:00:00.000Z', tokenHash: 'aaaaaaaaaaaa' }),
+  );
 
   const r = spawnSync(process.execPath, [cliPath], {
     env: {

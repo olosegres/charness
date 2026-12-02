@@ -5,6 +5,7 @@ import type { SessionKey } from '../../sessionKey';
 import { JiraAuthError, type JiraAttachment, type JiraClient } from './client';
 import { getSingleLineText } from './promptText';
 import type { JiraTrust } from './trustedGroup';
+import { dataDirFs } from '../../dataDirFs';
 
 /**
  * @description `jira_get_attachment` (prompt context C10): the agent names an
@@ -123,14 +124,14 @@ export async function fetchIssueAttachment(deps: JiraAttachmentToolDeps, key: Se
     if (await checkHasRegularFileOfSize(filePath, attachment.size)) {
       return { ok: true, message: describeSavedAttachment(attachment, filePath, attachment.size ?? 0) };
     }
-    await fsp.mkdir(downloadDir, { recursive: true, mode: 0o700 });
+    await dataDirFs.promises.mkdir(downloadDir, { recursive: true, mode: 0o700 });
     const tmpPath = `${filePath}.${randomBytes(6).toString('hex')}.tmp`;
     try {
       const bytes = await deps.client.downloadAttachment(attachment.id, tmpPath);
-      await fsp.rename(tmpPath, filePath);
+      await dataDirFs.promises.rename(tmpPath, filePath);
       return { ok: true, message: describeSavedAttachment(attachment, filePath, bytes) };
     } finally {
-      await fsp.rm(tmpPath, { force: true });
+      await dataDirFs.promises.rm(tmpPath, { force: true });
     }
   } catch (error) {
     if (error instanceof JiraAuthError) return { ok: false, error: `Jira refused the download of attachment ${attachmentId} (${error.status}).` };

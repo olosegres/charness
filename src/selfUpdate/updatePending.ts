@@ -3,6 +3,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { writeJsonFileAtomically } from '../configDirFile';
 import { maxUnconfirmedBoots } from './constants';
+import { dataDirFs } from '../dataDirFs';
 
 /**
  * `DATA_DIR/update-pending.json` — written BEFORE the switch to a new version, and the one thing the next boot needs to know
@@ -50,7 +51,7 @@ export function writeUpdatePending(dataDir: string, marker: UpdatePendingMarker)
 }
 
 export function clearUpdatePending(dataDir: string): void {
-  fs.rmSync(getUpdatePendingPath(dataDir), { force: true });
+  dataDirFs.rmSync(getUpdatePendingPath(dataDir), { force: true });
 }
 
 /** @description A marker for a switch about to happen: no boot of the new version has started. */

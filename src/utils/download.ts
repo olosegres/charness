@@ -24,8 +24,7 @@
 
 import * as https from 'https';
 import * as http from 'http';
-import * as fs from 'fs';
-import { promises as fsp } from 'fs';
+import { dataDirFs } from '../dataDirFs';
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_RETRIES = 2; // → up to 3 attempts total
@@ -108,8 +107,8 @@ export function downloadFileOnce(url: string, destPath: string, opts: DownloadOp
   return new Promise((resolve, reject) => {
     const isHttps = url.startsWith('https');
     const client = isHttps ? https : http;
-    const file = fs.createWriteStream(destPath);
-    const cleanup = () => fsp.unlink(destPath).catch(() => {});
+    const file = dataDirFs.createWriteStream(destPath);
+    const cleanup = () => dataDirFs.promises.unlink(destPath).catch(() => {});
 
     // Only an https.Agent makes sense for https requests; never hand it to the
     // plain-http client (Telegram file URLs are https, but stay defensive).

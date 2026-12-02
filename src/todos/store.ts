@@ -5,6 +5,7 @@ import { writeJsonFileAtomically } from '../configDirFile';
 import { keyToSlug, keyToString, type SessionKey } from '../sessionKey';
 import { checkIsOpenTodoItem } from './order';
 import { todoSources, todoStatuses, type TodoItem, type TodoTopicFile } from './types';
+import { dataDirFs } from '../dataDirFs';
 
 /**
  * @description The file store of the todo registry — the truth and the full history (D26). One JSON file per
@@ -126,7 +127,7 @@ export class TodoStore {
       return parsed;
     } catch (e) {
       const asidePath = `${filePath}.corrupt-${this.getNowMs()}`;
-      fs.renameSync(filePath, asidePath);
+      dataDirFs.renameSync(filePath, asidePath);
       console.error(`[todos] ${filePath} is unreadable (${e instanceof Error ? e.message : String(e)}); set aside as ${asidePath}, the list starts empty`);
       return createEmptyTodoTopicFile(key);
     }
@@ -137,10 +138,10 @@ export class TodoStore {
     const split = getTodoArchiveSplit(file, this.getNowMs());
     if (split.archived.length > 0) {
       const archivePath = this.getArchivePath(key);
-      fs.mkdirSync(path.dirname(archivePath), { recursive: true, mode: 0o700 });
-      fs.appendFileSync(archivePath, split.archived.map((item) => `${JSON.stringify(item)}\n`).join(''), { mode: todoFileMode });
+      dataDirFs.mkdirSync(path.dirname(archivePath), { recursive: true, mode: 0o700 });
+      dataDirFs.appendFileSync(archivePath, split.archived.map((item) => `${JSON.stringify(item)}\n`).join(''), { mode: todoFileMode });
     }
-    fs.mkdirSync(this.getDir(), { recursive: true, mode: 0o700 });
+    dataDirFs.mkdirSync(this.getDir(), { recursive: true, mode: 0o700 });
     writeJsonFileAtomically(this.getFilePath(key), split.file, todoFileMode);
     this.files.set(keyToString(key), split.file);
     return split.file;

@@ -258,7 +258,7 @@ per-backend controls are optional methods the bot checks before calling.
 | `installManager.ts` | Locate/install agent binaries; OpenCode server generations (launched outside nodemon's tree) |
 | `instanceSettings.ts` | `settings.json` (instance-wide settings: `defaultEffort` set by `/effort` in General, `autoUpdate` + `whatsNew` set by `/update` in General, `runnerHost` by `/runners` in General) on `configDirFile.ts`; `effortLevels.ts` holds the resolver (`getInstanceDefaultEffort`: file → code fallback `medium`) the adapters call |
 | `configDirFile.ts` | The shared mechanics of the JSON files in the config dir (`stt.json`, `settings.json`): location beside the REAL `.env`, stamp-cached load, atomic save, the unwritable / container-disk checks |
-| `outputTrace.ts`, `diagLog.ts`, `instanceLock.ts`, `shutdown.ts`, `bootClassifier.ts` | Always-on trace (`/trace`) + diagnostic log; single-instance lock; ordered graceful shutdown; hot-reload vs cold-start decision |
+| `outputTrace.ts`, `diagLog.ts`, `instanceLock.ts`, `dataDirFs.ts`, `shutdown.ts`, `bootClassifier.ts` | Always-on trace (`/trace`) + diagnostic log; single-instance lock; the one file-write accessor (refuses another running instance's data dir); ordered graceful shutdown; hot-reload vs cold-start decision |
 | `stt/` | Voice recognition: `stt.json` settings (UI-first, one source of truth), the engine chain with fallback and a timeout proportional to the voice, the local GigaAM engine's installer; its Python sidecar is `stt/gigaam_sidecar.py` at the package root (shipped in `files`). README: contracts and the sidecar protocol |
 | `botFileStorage.ts`, `voiceQueue.ts`, `voiceProgressNote.ts`, `sendErrorClassifier.ts` | File-intake dirs + janitor; per-thread voice queue; the silent «transcribing…» note of a voice that waits (`stt/README.md`); send-failure classes |
 | `adapters/` | Backends behind `AgentAdapter`: `claudeJsonStreamAdapter`, `claudeCliAdapter` (tmux scrape, deprecated), `openCodeAdapter`, `terminalAdapter`; `createAdapter.ts` (factory + DI hub), `adapterEventRouting.ts` (foreign-platform event gate), `claudePlatformFlags.ts`, `sessionLaunchDefaults.ts`. README: protocol + traps |
@@ -380,8 +380,9 @@ History was scrubbed of real operator identifiers — keep it that way:
 - **One test file by hand: always with the global setup** — `node --import tsx --import ./src/__tests__/globalTestSetup.ts --test <file>`.
   It gives the run a temp `DATA_DIR`, `XDG_CONFIG_HOME` and tmux dir and drops the hot-mode handshake; a bare `node --test` from an
   agent's shell keeps the live bot's `DATA_DIR` (and, from an older tmux server, its handshake). A data dir another instance's
-  `instance.lock` holds is then refused by the OpenCode server code, `charness hot`, the logs, trace, state store and prefs
-  (`checkIsDataDirHeldByOtherInstance`), and a test that writes into an env-given dir checks it first (`testOwnedDirectory.ts`).
+  `instance.lock` holds is then refused by the OpenCode server code, `charness hot` and every file write: the code writes only
+  through `dataDirFs` (`src/dataDirFs.ts`; `liveDataDirAccess.test.ts` fails on a direct `node:fs` write outside its reasoned
+  exemptions), and a test that writes into an env-given dir checks it first (`testOwnedDirectory.ts`).
 - **"A message never reached the user":** the hourly `DATA_DIR/output-trace-*.jsonl` buckets (ON by default;
   stdout is also tee'd to `bot-console-*.log`) are the source of truth. Follow `recv` → `emit` → `sendTry` →
   `sendOk` / `sendErr`: no `emit` = lost in the adapter; `emit` without `sendTry` = lost in the send path;

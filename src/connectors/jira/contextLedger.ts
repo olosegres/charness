@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { z } from 'zod';
+import { dataDirFs } from '../../dataDirFs';
 
 /**
  * @description What each issue's conversation was already told (prompt context
@@ -178,11 +179,11 @@ export class JiraContextLedger {
     const filePath = path.join(this.dir, getStateFileName(issueKey));
     const tmpPath = `${filePath}.${randomBytes(6).toString('hex')}.tmp`;
     try {
-      fs.mkdirSync(this.dir, { recursive: true, mode: dirMode });
-      fs.writeFileSync(tmpPath, JSON.stringify(state), { mode: fileMode, flag: 'wx' });
-      fs.renameSync(tmpPath, filePath);
+      dataDirFs.mkdirSync(this.dir, { recursive: true, mode: dirMode });
+      dataDirFs.writeFileSync(tmpPath, JSON.stringify(state), { mode: fileMode, flag: 'wx' });
+      dataDirFs.renameSync(tmpPath, filePath);
     } catch (error) {
-      fs.rmSync(tmpPath, { force: true });
+      dataDirFs.rmSync(tmpPath, { force: true });
       console.warn(`[jira] ${issueKey}: its sent-state could not be saved (kept in memory): ${error instanceof Error ? error.message : String(error)}`);
     }
   }

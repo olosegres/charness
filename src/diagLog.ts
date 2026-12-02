@@ -1,7 +1,8 @@
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { checkIsDataDirHeldByOtherInstance } from './instanceLock';
 import { resolveDataDir } from './state';
+import { dataDirFs } from './dataDirFs';
 
 /**
  * @description Bounded, rotating diagnostic log for agent-backend lifecycle
@@ -32,7 +33,7 @@ let isLogDirEnsured = false;
 function rotateIfOversized(): void {
   if (!existsSync(logFilePath)) return;
   if (statSync(logFilePath).size <= maxLogBytes) return;
-  renameSync(logFilePath, `${logFilePath}.1`);
+  dataDirFs.renameSync(logFilePath, `${logFilePath}.1`);
 }
 
 /**
@@ -44,12 +45,12 @@ export function appendDiagLog(message: string): void {
     // Not this process's log when another running instance holds the data dir (a test or a script from an agent's shell).
     if (checkIsDataDirHeldByOtherInstance(path.dirname(logFilePath), { isCached: true })) return;
     if (!isLogDirEnsured) {
-      mkdirSync(path.dirname(logFilePath), { recursive: true, mode: 0o700 });
+      dataDirFs.mkdirSync(path.dirname(logFilePath), { recursive: true, mode: 0o700 });
       isLogDirEnsured = true;
     }
     rotateIfOversized();
     // Owner-only file (mode applies at creation) — diag lines may quote agent errors.
-    appendFileSync(logFilePath, `${new Date().toISOString()} ${message}\n`, { mode: 0o600 });
+    dataDirFs.appendFileSync(logFilePath, `${new Date().toISOString()} ${message}\n`, { mode: 0o600 });
   } catch {
     // Diagnostics are best-effort; a logging failure must never break the bot.
   }

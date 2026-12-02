@@ -12,6 +12,7 @@
  */
 import fs from 'fs';
 import path from 'path';
+import { dataDirFs } from '../dataDirFs';
 
 /** Folder of the Claude hook's flags, inside `DATA_DIR`. */
 const claudeCompactSelfReviewOffDirName = 'compact-self-review-off';
@@ -50,11 +51,11 @@ export function applyCompactSelfReviewOffFlag(flagDir: string, sessionId: string
   const flagPath = path.join(flagDir, sessionId);
   try {
     if (isEnabled) {
-      fs.rmSync(flagPath, { force: true });
+      dataDirFs.rmSync(flagPath, { force: true });
       return;
     }
-    fs.mkdirSync(flagDir, { recursive: true });
-    fs.writeFileSync(flagPath, '');
+    dataDirFs.mkdirSync(flagDir, { recursive: true });
+    dataDirFs.writeFileSync(flagPath, '');
   } catch (e) {
     console.warn(`[compact-self-review] cannot ${isEnabled ? 'remove' : 'write'} the flag ${flagPath}:`, e instanceof Error ? e.message : e);
   }
@@ -113,7 +114,7 @@ export function pruneStaleClaudeCompactSelfReviewFlags(sessions: readonly Compac
   for (const entry of entries) {
     if (!entry.isFile() || !checkIsFlagSessionId(entry.name) || keptSessionIds.has(entry.name)) continue;
     try {
-      fs.rmSync(path.join(claudeOffDir, entry.name), { force: true });
+      dataDirFs.rmSync(path.join(claudeOffDir, entry.name), { force: true });
     } catch (e) {
       console.warn(`[compact-self-review] cannot remove the stale flag ${entry.name}:`, e instanceof Error ? e.message : e);
     }

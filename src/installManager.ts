@@ -17,6 +17,7 @@ import {
   readRenamedEnv,
   resolveDefaultDataDir,
 } from './legacyNames';
+import { dataDirFs } from './dataDirFs';
 
 /**
  * The OpenCode server URL when `OPENCODE_URL` is unset — also every OTHER
@@ -425,9 +426,9 @@ function saveOpenCodeServerCredential(credential: OpenCodeServerCredential): voi
   const filePath = getOpenCodeServerCredentialFilePath();
   assertMayManageOpenCodeServer();
   const temporaryPath = `${filePath}.tmp-${process.pid}`;
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(temporaryPath, `${JSON.stringify(credential)}\n`, { mode: 0o600 });
-  fs.renameSync(temporaryPath, filePath);
+  dataDirFs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  dataDirFs.writeFileSync(temporaryPath, `${JSON.stringify(credential)}\n`, { mode: 0o600 });
+  dataDirFs.renameSync(temporaryPath, filePath);
 }
 
 /**
@@ -655,15 +656,15 @@ function saveOpenCodeServerProcessOwnership(processOwnership: OpenCodeProcessOwn
   assertMayManageOpenCodeServer();
   const ownershipDirectory = path.dirname(ownershipFilePath);
   const temporaryPath = `${ownershipFilePath}.tmp-${process.pid}`;
-  fs.mkdirSync(ownershipDirectory, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(
+  dataDirFs.mkdirSync(ownershipDirectory, { recursive: true, mode: 0o700 });
+  dataDirFs.writeFileSync(
     temporaryPath,
     `${processOwnership.pid}\n${processOwnership.startToken}\n` +
       `${processOwnership.endpoint}\n${processOwnership.signalProcessGroup ? 'group' : 'process'}\n` +
       `${processOwnership.state}\n`,
     { mode: 0o600 },
   );
-  fs.renameSync(temporaryPath, ownershipFilePath);
+  dataDirFs.renameSync(temporaryPath, ownershipFilePath);
 }
 
 const loopbackHostnames = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
@@ -713,7 +714,7 @@ function getPersistedOpenCodeProcessOwnership(
       (signalScope !== 'group' && signalScope !== 'process') ||
       (persistedState !== 'starting' && persistedState !== 'ready')
     ) {
-      fs.rmSync(ownershipFilePath, { force: true });
+      dataDirFs.rmSync(ownershipFilePath, { force: true });
       return null;
     }
     if (expectedEndpoint && endpoint !== expectedEndpoint) return null;
@@ -730,7 +731,7 @@ function getPersistedOpenCodeProcessOwnership(
     ) {
       return processOwnership;
     }
-    fs.rmSync(ownershipFilePath, { force: true });
+    dataDirFs.rmSync(ownershipFilePath, { force: true });
     return null;
   } catch (error) {
     console.warn(
@@ -751,7 +752,7 @@ function clearPersistedOpenCodeProcessOwnership(processOwnership: OpenCodeProces
       persistedOwnership.startToken === processOwnership.startToken &&
       persistedOwnership.endpoint === processOwnership.endpoint
     ) {
-      fs.rmSync(ownershipFilePath, { force: true });
+      dataDirFs.rmSync(ownershipFilePath, { force: true });
     }
   } catch (error) {
     console.warn(

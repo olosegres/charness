@@ -19,6 +19,7 @@
 import { promises as fsp, type Dirent } from 'fs';
 import * as path from 'path';
 import { keyToSlug, type SessionKey } from './sessionKey';
+import { dataDirFs } from './dataDirFs';
 
 /** Subdirectory of `DATA_DIR` that holds every thread's intake folder. */
 export const filesRootDirName = 'files';
@@ -64,7 +65,7 @@ export function resolveThreadFilesDir(dataDir: string, key: SessionKey): string 
  */
 export async function ensureThreadFilesDir(dataDir: string, key: SessionKey): Promise<string> {
   const dir = resolveThreadFilesDir(dataDir, key);
-  await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+  await dataDirFs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
 
@@ -75,7 +76,7 @@ export async function ensureThreadFilesDir(dataDir: string, key: SessionKey): Pr
  */
 export async function purgeThreadFiles(dataDir: string, key: SessionKey): Promise<void> {
   const dir = resolveThreadFilesDir(dataDir, key);
-  await fsp.rm(dir, { recursive: true, force: true });
+  await dataDirFs.promises.rm(dir, { recursive: true, force: true });
 }
 
 /** Outcome of one sweep pass — handy for logging and assertions. */
@@ -106,7 +107,7 @@ async function sweepDirectory(dir: string, cutoff: number, result: SweepResult):
     if (entry.isDirectory()) {
       if (await sweepDirectory(entryPath, cutoff, result) === 0) {
         try {
-          await fsp.rmdir(entryPath);
+          await dataDirFs.promises.rmdir(entryPath);
           result.removedDirs += 1;
         } catch (e) {
           console.warn(`[fileSweep] cannot remove empty dir ${entryPath}:`, e);
@@ -119,7 +120,7 @@ async function sweepDirectory(dir: string, cutoff: number, result: SweepResult):
       try {
         const stat = await fsp.stat(entryPath);
         if (stat.mtimeMs < cutoff) {
-          await fsp.unlink(entryPath);
+          await dataDirFs.promises.unlink(entryPath);
           result.removedFiles += 1;
         } else {
           remaining += 1;
@@ -171,7 +172,7 @@ export async function sweepExpiredThreadFiles(
     const dir = path.join(filesRoot, dirName);
     if (await sweepDirectory(dir, cutoff, result) === 0) {
       try {
-        await fsp.rmdir(dir);
+        await dataDirFs.promises.rmdir(dir);
         result.removedDirs += 1;
       } catch (e) {
         console.warn(`[fileSweep] cannot remove empty dir ${dir}:`, e);

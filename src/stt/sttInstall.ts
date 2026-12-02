@@ -6,6 +6,7 @@ import { checkIsProcessIdentityCurrent, getProcessIdentity } from '../installMan
 import { checkIsPidAlive } from '../utils/jsonStreamHost';
 import { getSttChildEnv } from './sttChildEnv';
 import { getErrnoCode } from '../configDirFile';
+import { dataDirFs } from '../dataDirFs';
 
 /**
  * @description The install of the local speech engine: a private Python venv
@@ -260,23 +261,23 @@ export function isGigaamInstalling(dataDir: string, nowMs: number = Date.now()):
 
 /** Take the lock; a stale or dead-owner one is replaced. False when a live install holds it. */
 function acquireInstallLock(paths: SttPaths, nowMs: number): boolean {
-  fs.mkdirSync(paths.root, { recursive: true });
+  dataDirFs.mkdirSync(paths.root, { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      fs.mkdirSync(paths.lockDir);
-      fs.writeFileSync(path.join(paths.lockDir, lockOwnerFileName), `${process.pid}\n${getProcessIdentity(process.pid)?.startToken ?? ''}\n`);
+      dataDirFs.mkdirSync(paths.lockDir);
+      dataDirFs.writeFileSync(path.join(paths.lockDir, lockOwnerFileName), `${process.pid}\n${getProcessIdentity(process.pid)?.startToken ?? ''}\n`);
       return true;
     } catch (error) {
       if (!(error instanceof Error && getErrnoCode(error) === 'EEXIST')) throw error;
       if (checkIsLockHeld(paths, nowMs)) return false;
-      fs.rmSync(paths.lockDir, { recursive: true, force: true });
+      dataDirFs.rmSync(paths.lockDir, { recursive: true, force: true });
     }
   }
   return false;
 }
 
 function releaseInstallLock(paths: SttPaths): void {
-  fs.rmSync(paths.lockDir, { recursive: true, force: true });
+  dataDirFs.rmSync(paths.lockDir, { recursive: true, force: true });
 }
 
 // ─────────────────────────── progress ───────────────────────────
@@ -368,7 +369,7 @@ export type SttCommandRunner = (
 
 export const runSttCommand: SttCommandRunner = (command, args, { env, logFile, timeoutMs }) =>
   new Promise((resolve) => {
-    const logFd = fs.openSync(logFile, 'a');
+    const logFd = dataDirFs.openSync(logFile, 'a');
     fs.writeSync(logFd, `\n$ ${command} ${args.join(' ')}\n`);
     const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', logFd] });
     let stdout = '';
@@ -411,7 +412,7 @@ export type SttInstallResult =
 
 function appendProgressLine(paths: SttPaths, progress: SttInstallProgress): void {
   try {
-    fs.appendFileSync(paths.progressFile, `${JSON.stringify(progress)}\n`);
+    dataDirFs.appendFileSync(paths.progressFile, `${JSON.stringify(progress)}\n`);
   } catch {
     // The file only feeds a status message; a full disk must not fail the install itself.
   }
@@ -453,7 +454,7 @@ export async function runSttInstall(dataDir: string, options: SttInstallOptions 
     return { ok: false, reason: 'locked', error: 'another install is already running', logTail: [] };
   }
   // This run's progress starts from an empty file, so a reader never mistakes an earlier run's `done` for it.
-  fs.writeFileSync(paths.progressFile, '');
+  dataDirFs.writeFileSync(paths.progressFile, '');
   const fail = (error: string): SttInstallResult => {
     const logTail = readLogTail(paths.installLog);
     report({ phase: 'failed', detail: '', bytesDownloaded: 0, error, logTail });
@@ -464,10 +465,10 @@ export async function runSttInstall(dataDir: string, options: SttInstallOptions 
       report({ phase: 'done', detail: '', bytesDownloaded: getDirectorySizeBytes(paths.hfHome) });
       return { ok: true, wasAlreadyInstalled: true };
     }
-    fs.mkdirSync(paths.hfHome, { recursive: true });
-    fs.rmSync(paths.installLog, { force: true });
-    fs.rmSync(paths.markerFile, { force: true });
-    fs.rmSync(paths.venvDir, { recursive: true, force: true });
+    dataDirFs.mkdirSync(paths.hfHome, { recursive: true });
+    dataDirFs.rmSync(paths.installLog, { force: true });
+    dataDirFs.rmSync(paths.markerFile, { force: true });
+    dataDirFs.rmSync(paths.venvDir, { recursive: true, force: true });
 
     const plan = planSttInstall((options.detectFacts ?? detectSttInstallFacts)(paths, env));
     if (!plan.ok) return fail(plan.error);
@@ -519,7 +520,7 @@ export async function runSttInstall(dataDir: string, options: SttInstallOptions 
       pins: [...gigaamPinnedRequirements],
       installedAt: new Date(nowMs()).toISOString(),
     };
-    fs.writeFileSync(paths.markerFile, `${JSON.stringify(marker, null, 2)}\n`);
+    dataDirFs.writeFileSync(paths.markerFile, `${JSON.stringify(marker, null, 2)}\n`);
     report({ phase: 'done', detail: '', bytesDownloaded: getDirectorySizeBytes(paths.hfHome) });
     return { ok: true, wasAlreadyInstalled: false };
   } catch (error) {
@@ -554,7 +555,7 @@ export function removeSttInstall(dataDir: string): boolean {
   const paths = getSttPaths(dataDir);
   if (checkIsLockHeld(paths, Date.now())) return false;
   for (const target of [paths.venvDir, paths.hfHome, paths.uvCacheDir, paths.markerFile, paths.installLog, paths.progressFile, paths.lockDir]) {
-    fs.rmSync(target, { recursive: true, force: true });
+    dataDirFs.rmSync(target, { recursive: true, force: true });
   }
   return true;
 }

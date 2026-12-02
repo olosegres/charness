@@ -12,6 +12,7 @@ import {
   readSttInstallProgress,
   type SttInstallProgress,
 } from './sttInstall';
+import { dataDirFs } from '../dataDirFs';
 
 /**
  * @description The install job manager, shared by the boot auto-install and the `/stt` "Enable local
@@ -87,7 +88,7 @@ export function createDefaultSttInstallJobDeps(getDataDir: () => string): SttIns
     checkIsLaunchedAlive: checkIsProcessIdentityCurrent,
     checkIsInstalling: () => isGigaamInstalling(getDataDir()),
     readProgress: () => readSttInstallProgress(getDataDir()),
-    clearProgress: () => fs.rmSync(getSttPaths(getDataDir()).progressFile, { force: true }),
+    clearProgress: () => dataDirFs.rmSync(getSttPaths(getDataDir()).progressFile, { force: true }),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     pollIntervalMs,
     log: (line) => console.log(line),

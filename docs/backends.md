@@ -74,8 +74,8 @@ as the bot's own user, so it is not a wall against one that goes looking for the
 hands its worker (`CHARNESS_HOT_RELOAD`, `CHARNESS_OPENCODE_PROCESS_FILE` and their `TELEGRAMCODE_*` names, and the speech
 engine's owner `CHARNESS_STT_OWNER_PID` / `CHARNESS_STT_OWNER_START_TOKEN`): with them a test or a script an agent runs passed
 for the bot and took over its OpenCode server files. `DATA_DIR` does reach the agents (their `charness claude-profiles` reads
-the bot's state through it); a process that is not the running instance never adopts or stops the instance's OpenCode server
-nor writes its server files, console and diagnostic logs, trace, state or prefs there anyway (see troubleshooting, "belongs to the running instance").
+the bot's state through it); a process that is not the running instance never adopts or stops the instance's OpenCode server,
+and the bot's code it runs writes nothing into that data dir anyway — what `charness claude-profiles` records there on purpose aside (see troubleshooting, "belongs to the running instance").
 
 ## OpenCode
 

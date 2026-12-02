@@ -38,6 +38,7 @@ import { buildTmuxSessionName, parseTmuxSessionName } from './tmuxSessionName';
 import { getBotOnlyUnsetArguments } from './agentEnvironment';
 import { shellSingleQuote } from './tmuxExec';
 import { claudeConfigDirVariableName, parseClaudeConfigDirFromCommand } from './claudeProfiles';
+import { dataDirFs } from '../dataDirFs';
 
 /** Subdirectory of `DATA_DIR` that holds every thread's json-stream host dir. */
 export const jsonStreamRootDirName = 'jsonstream';
@@ -260,7 +261,7 @@ export async function openFifoWriterNonBlocking(
 ): Promise<number | null> {
   for (let attempt = 0; attempt < maxTries; attempt++) {
     try {
-      return fs.openSync(fifoPath, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
+      return dataDirFs.openSync(fifoPath, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENXIO') throw e;
       await sleep(fifoOpenRetryDelayMs);
@@ -627,7 +628,7 @@ export async function sweepOrphanJsonStreamDirs(
     const key = parseJsonStreamDirName(entry.name);
     if (!key || checkIsThreadOwned(key)) continue;
     try {
-      await fs.promises.rm(path.join(jsonStreamRoot, entry.name), { recursive: true, force: true });
+      await dataDirFs.promises.rm(path.join(jsonStreamRoot, entry.name), { recursive: true, force: true });
       removedCount += 1;
     } catch (e) {
       console.warn(`[jsonStreamSweep] cannot remove orphan dir ${entry.name}:`, e);

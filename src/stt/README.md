@@ -332,7 +332,9 @@ or when a voice note arrives.
 `CHARNESS_STT_OWNER_PID` + `CHARNESS_STT_OWNER_START_TOKEN` to its worker (names in `legacyNames.ts`; no process the bot
 starts for an agent gets them — `botHandshakeEnvironmentNames`); in plain mode the bot process. A worker
 without the variables (an older supervisor) has no owner context, the engine is skipped and `/stt` says to restart the
-supervisor.
+supervisor. The supervisor stops the sidecar and removes its record at exit while its worker may still hold the data dir's
+lock: the lock of its worker (same bot token, this host, in the data dir it claimed at start — `claimDataDirForHotWorker`)
+counts as its own, so the file-write guard (`dataDirFs`) lets it; any other process with that `DATA_DIR` is refused.
 
 **No watchdog, no restart backoff.** A crash, a refusal or a timeout makes the CURRENT voice fall back; the NEXT voice's
 `ensure` finds the dead (or non-answering) process and starts a new one. The only guard is the spawn-storm one: 3 failed

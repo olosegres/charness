@@ -4,6 +4,7 @@ import { getTodosDir } from '../todos/store';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { checkIsPidAlive } from './jsonStreamHost';
 import { shellSingleQuote } from './tmuxExec';
+import { dataDirFs } from '../dataDirFs';
 
 /**
  * @description The per-session mid-turn INBOX of a running Claude agent: text the bot wants the agent to read inside its turn, not
@@ -153,10 +154,10 @@ export function createMidTurnInbox(deps: MidTurnInboxDeps): MidTurnInbox {
 
   function writeInbox(pending: PendingInbox): void {
     const text = midTurnInboxSections.flatMap((section) => pending.sections.get(section)?.text ?? []).join(sectionSeparator);
-    fs.mkdirSync(path.dirname(pending.filePath), { recursive: true, mode: 0o700 });
+    dataDirFs.mkdirSync(path.dirname(pending.filePath), { recursive: true, mode: 0o700 });
     const tempPath = `${pending.filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tempPath, buildMidTurnInboxHookOutput(text), { mode: inboxFileMode });
-    fs.renameSync(tempPath, pending.filePath);
+    dataDirFs.writeFileSync(tempPath, buildMidTurnInboxHookOutput(text), { mode: inboxFileMode });
+    dataDirFs.renameSync(tempPath, pending.filePath);
   }
 
   /** The hook took the file: every section it held counts as taken. */
@@ -181,7 +182,7 @@ export function createMidTurnInbox(deps: MidTurnInboxDeps): MidTurnInbox {
     }
     for (const name of names) {
       const hookPid = takenCopyNameRe.exec(name)?.[1];
-      if (hookPid !== undefined && !checkIsProcessAlive(Number(hookPid))) fs.rmSync(path.join(inboxDir, name), { force: true });
+      if (hookPid !== undefined && !checkIsProcessAlive(Number(hookPid))) dataDirFs.rmSync(path.join(inboxDir, name), { force: true });
     }
   }
 
@@ -190,7 +191,7 @@ export function createMidTurnInbox(deps: MidTurnInboxDeps): MidTurnInbox {
     const pending = pendingInboxes.get(conversationKey);
     if (pending === undefined) return;
     pendingInboxes.delete(conversationKey);
-    fs.rmSync(pending.filePath, { force: true });
+    dataDirFs.rmSync(pending.filePath, { force: true });
     for (const section of midTurnInboxSections) pending.sections.get(section)?.onWithdrawn?.();
   }
 
@@ -243,7 +244,7 @@ export function createMidTurnInbox(deps: MidTurnInboxDeps): MidTurnInbox {
       try {
         if (remaining.length === 0) {
           pendingInboxes.delete(conversationKey);
-          fs.rmSync(pending.filePath, { force: true });
+          dataDirFs.rmSync(pending.filePath, { force: true });
         } else {
           writeInbox(pending);
         }
@@ -252,7 +253,7 @@ export function createMidTurnInbox(deps: MidTurnInboxDeps): MidTurnInbox {
         // exists to prevent. Remove it whole and withdraw every section it held: «withdrawn» only means «stays due / stays unseen».
         pendingInboxes.delete(conversationKey);
         try {
-          fs.rmSync(pending.filePath, { force: true });
+          dataDirFs.rmSync(pending.filePath, { force: true });
         } finally {
           for (const offer of remaining) offer.onWithdrawn?.();
           withdrawn.onWithdrawn?.();
@@ -265,7 +266,7 @@ export function createMidTurnInbox(deps: MidTurnInboxDeps): MidTurnInbox {
     clearAll() {
       const pendings = [...pendingInboxes.values()];
       pendingInboxes.clear();
-      fs.rmSync(inboxDir, { recursive: true, force: true });
+      dataDirFs.rmSync(inboxDir, { recursive: true, force: true });
       for (const pending of pendings) for (const section of midTurnInboxSections) pending.sections.get(section)?.onWithdrawn?.();
     },
   };

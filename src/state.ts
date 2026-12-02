@@ -74,6 +74,7 @@ import {
   type TopicTalkersMap,
   type TopicTalkerUser,
 } from './topicTalkers';
+import { dataDirFs } from './dataDirFs';
 
 /**
  * @description On-disk state for the multi-thread telegram bot.
@@ -1018,7 +1019,7 @@ export async function writeFileAtomic(
   );
 
   // 1. write + fsync the tmp file
-  const fh = await fsp.open(tmp, 'w', mode);
+  const fh = await dataDirFs.promises.open(tmp, 'w', mode);
   try {
     await fh.writeFile(content);
     await fh.sync();
@@ -1028,10 +1029,10 @@ export async function writeFileAtomic(
 
   // 2. atomic rename
   try {
-    await fsp.rename(tmp, finalPath);
+    await dataDirFs.promises.rename(tmp, finalPath);
   } catch (e) {
     // Try to clean up the tmp if rename fails so we don't litter the dir.
-    await fsp.unlink(tmp).catch(() => {});
+    await dataDirFs.promises.unlink(tmp).catch(() => {});
     throw e;
   }
 
@@ -1124,7 +1125,7 @@ async function archiveCorruptedFile(filePath: string): Promise<string | null> {
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
   const archive = `${filePath}.corrupted-${ts}`;
   try {
-    await fsp.rename(filePath, archive);
+    await dataDirFs.promises.rename(filePath, archive);
     return archive;
   } catch (e) {
     console.error(`[state] failed to archive corrupted file ${filePath}:`, e);
@@ -1152,7 +1153,7 @@ export async function migrateLegacyMessageIdsFile(): Promise<string | null> {
   }
   const backup = `${legacy}.bak`;
   try {
-    await fsp.rename(legacy, backup);
+    await dataDirFs.promises.rename(legacy, backup);
     return backup;
   } catch (e) {
     console.warn(`[state] failed to archive legacy ${legacy}:`, e);
@@ -1214,14 +1215,14 @@ export class StateStore {
 
   /** @description Create the data dir owner-only (or heal its mode) and move the legacy message-id file aside: the boot's changes. */
   private async prepareDataDir(): Promise<void> {
-    await fsp.mkdir(this.dataDir, { recursive: true, mode: 0o700 });
+    await dataDirFs.promises.mkdir(this.dataDir, { recursive: true, mode: 0o700 });
     // `mkdir`'s mode applies only when the dir is CREATED — an existing deploy
     // (or a dir created earlier in this boot by the console tap / trace writer)
     // keeps its old bits. Heal to owner-only: DATA_DIR holds state.json, traces
     // and console logs that quote prompts/session ids. Best-effort — an exotic
     // filesystem may refuse chmod, which must not block boot.
     try {
-      await fsp.chmod(this.dataDir, 0o700);
+      await dataDirFs.promises.chmod(this.dataDir, 0o700);
     } catch (e) {
       console.warn(
         `[state] could not chmod DATA_DIR to owner-only:`,

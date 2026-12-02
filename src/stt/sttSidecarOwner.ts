@@ -21,6 +21,7 @@ import {
   type SttGigaamSettings,
 } from './sttSettings';
 import type { TranscriptionEndpoint } from '../utils/transcribeAudio';
+import { dataDirFs } from '../dataDirFs';
 
 /**
  * @description The lifecycle of the local engine's process (`stt/gigaam_sidecar.py`), owned by the bot and
@@ -296,7 +297,7 @@ export function createSttSidecarOwner(deps: SttSidecarOwnerDeps): SttSidecarOwne
   }
 
   function removeRecord(): void {
-    fs.rmSync(getRecordPath(), { force: true });
+    dataDirFs.rmSync(getRecordPath(), { force: true });
   }
 
   async function waitUntilGone(identity: ExternalProcessIdentity, budgetMs: number): Promise<boolean> {
@@ -427,7 +428,7 @@ export function createSttSidecarOwner(deps: SttSidecarOwnerDeps): SttSidecarOwne
       throw new Error(`gigaam is unhealthy until ${formatLocalClock(unhealthyUntilMs)}`);
     }
     const paths = getPaths();
-    fs.mkdirSync(paths.root, { recursive: true });
+    dataDirFs.mkdirSync(paths.root, { recursive: true });
     const token = crypto.randomBytes(tokenBytes).toString('hex');
     const readyFile = path.join(paths.root, `${readyFilePrefix}${crypto.randomBytes(readyFileRandomBytes).toString('hex')}${readyFileSuffix}`);
     const launch = deps.getLaunch(paths);
@@ -462,7 +463,7 @@ export function createSttSidecarOwner(deps: SttSidecarOwnerDeps): SttSidecarOwne
 
     const fail = async (reason: string): Promise<never> => {
       await terminate(identity, 0);
-      fs.rmSync(readyFile, { force: true });
+      dataDirFs.rmSync(readyFile, { force: true });
       // The sidecar claimed the record before it loaded the model: a start that failed must not leave it behind.
       if (readRecord()?.pid === identity.pid) removeRecord();
       noteSpawnFailure();
@@ -477,7 +478,7 @@ export function createSttSidecarOwner(deps: SttSidecarOwnerDeps): SttSidecarOwne
         if (!record || record.pid !== identity.pid || record.token !== token) {
           return fail('the local engine did not record itself (see sidecar.log)');
         }
-        fs.rmSync(readyFile, { force: true });
+        dataDirFs.rmSync(readyFile, { force: true });
         deps.log(`[STT] sidecar started pid ${identity.pid} port ${ready.port} in ${deps.nowMs() - startedAtMs}ms (workers ${settings.workers})`);
         spawnFailureTimes = [];
         return { port: ready.port, token };
@@ -487,7 +488,7 @@ export function createSttSidecarOwner(deps: SttSidecarOwnerDeps): SttSidecarOwne
         // claimed and left. That is no failure — use the sidecar that holds the record.
         const earlierStart = await adoptRecorded(settings, owner, isWarmUp);
         if (earlierStart) {
-          fs.rmSync(readyFile, { force: true });
+          dataDirFs.rmSync(readyFile, { force: true });
           deps.log(`[STT] sidecar pid ${identity.pid} found another start already running and left; using that one`);
           return earlierStart;
         }
@@ -546,7 +547,7 @@ export function createSttSidecarOwner(deps: SttSidecarOwnerDeps): SttSidecarOwne
       const paths = getPaths();
       try {
         for (const name of fs.readdirSync(paths.root)) {
-          if (name.startsWith(readyFilePrefix) && name.endsWith(readyFileSuffix)) fs.rmSync(path.join(paths.root, name), { force: true });
+          if (name.startsWith(readyFilePrefix) && name.endsWith(readyFileSuffix)) dataDirFs.rmSync(path.join(paths.root, name), { force: true });
         }
       } catch {
         return; // no stt dir: nothing was ever started

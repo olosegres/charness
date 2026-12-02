@@ -74,6 +74,7 @@ import {
   parseProviderAuthMethods,
   type OpenCodeAuthMethod,
 } from '../utils/openCodeAuthLogin';
+import { dataDirFs } from '../dataDirFs';
 
 const execFileAsync = promisify(execFile);
 
@@ -111,7 +112,7 @@ function loadSavedModel(key: SessionKey): { providerID: string; modelID: string 
     console.error(`[OpenCode] loadSavedModel failed:`, e instanceof Error ? e.message : e);
     if (fs.existsSync(modelStateFile) && !checkIsDataDirHeldByOtherInstance(path.dirname(modelStateFile))) {
       const ts = new Date().toISOString().replace(/[:.]/g, '-');
-      try { fs.renameSync(modelStateFile, `${modelStateFile}.corrupted-${ts}`); }
+      try { dataDirFs.renameSync(modelStateFile, `${modelStateFile}.corrupted-${ts}`); }
       catch (re) { console.warn(`[OpenCode] archive of corrupt prefs failed:`, re); }
     }
     return null;
@@ -146,7 +147,7 @@ function saveModelPref(key: SessionKey, label: string): void {
     }
     data[keyToString(key)] = label;
     if (checkIsDataDirHeldByOtherInstance(path.dirname(modelStateFile))) return;
-    fs.writeFileSync(modelStateFile, JSON.stringify(data, null, 2));
+    dataDirFs.writeFileSync(modelStateFile, JSON.stringify(data, null, 2));
   } catch (e) {
     console.error(`[OpenCode] Failed to save model pref:`, e instanceof Error ? e.message : e);
   }
@@ -176,7 +177,7 @@ function loadEffortPrefs(): Record<string, string> {
     console.error(`[OpenCode] loadEffortPrefs failed:`, e instanceof Error ? e.message : e);
     if (fs.existsSync(effortStateFile) && !checkIsDataDirHeldByOtherInstance(path.dirname(effortStateFile))) {
       const ts = new Date().toISOString().replace(/[:.]/g, '-');
-      try { fs.renameSync(effortStateFile, `${effortStateFile}.corrupted-${ts}`); }
+      try { dataDirFs.renameSync(effortStateFile, `${effortStateFile}.corrupted-${ts}`); }
       catch (re) { console.warn(`[OpenCode] archive of corrupt effort prefs failed:`, re); }
     }
     return {};
@@ -193,7 +194,7 @@ function saveEffortPref(key: SessionKey, level: string): void {
     const data = loadEffortPrefs();
     data[keyToString(key)] = level;
     if (checkIsDataDirHeldByOtherInstance(path.dirname(effortStateFile))) return;
-    fs.writeFileSync(effortStateFile, JSON.stringify(data, null, 2));
+    dataDirFs.writeFileSync(effortStateFile, JSON.stringify(data, null, 2));
   } catch (e) {
     console.error(`[OpenCode] Failed to save effort pref:`, e instanceof Error ? e.message : e);
   }
@@ -205,7 +206,7 @@ function clearEffortPref(key: SessionKey): void {
     if (!(keyToString(key) in data)) return;
     delete data[keyToString(key)];
     if (checkIsDataDirHeldByOtherInstance(path.dirname(effortStateFile))) return;
-    fs.writeFileSync(effortStateFile, JSON.stringify(data, null, 2));
+    dataDirFs.writeFileSync(effortStateFile, JSON.stringify(data, null, 2));
   } catch (e) {
     console.error(`[OpenCode] Failed to clear effort pref:`, e instanceof Error ? e.message : e);
   }

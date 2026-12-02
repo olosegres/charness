@@ -3,6 +3,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { writeJsonFileAtomically } from '../configDirFile';
 import { runGitInAgentFolder } from '../utils/folderGit';
+import { dataDirFs } from '../dataDirFs';
 
 /**
  * @description Which conversations share a project board (D15, D16, D57) — automatic by repository:
@@ -126,7 +127,7 @@ export function createRepositoryRootCommitFile(todosDir: string, logWarning: (li
       }
     },
     save(rootCommits) {
-      fs.mkdirSync(todosDir, { recursive: true, mode: 0o700 });
+      dataDirFs.mkdirSync(todosDir, { recursive: true, mode: 0o700 });
       writeJsonFileAtomically(filePath, { version: 1, rootCommits }, rootCommitFileMode);
     },
   };

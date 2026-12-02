@@ -40,7 +40,6 @@
  * compaction there keeps asking the agent to load its skills again.
  */
 
-import fs from 'fs';
 import path from 'path';
 import {
   buildCompactionInstruction,
@@ -54,6 +53,7 @@ import { checkHasClaudeProfileApiKey, claudeProfileLaunchSettingsFileName, claud
 import { buildClaudeApiKeyHelperSettings } from './claudeApiKeyHelper';
 import { buildMidTurnInboxHookCommand, getMidTurnInboxDir } from './midTurnInbox';
 import { skillsRestoreSlotCount } from './skillsRestore';
+import { dataDirFs } from '../dataDirFs';
 
 /**
  * Names of the hook settings files inside `DATA_DIR`, one per kind of launch: ONE file shared by every session of that kind
@@ -245,12 +245,12 @@ export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string
 function writeLaunchSettingsFile(dir: string, settingsPath: string, settings: object): string | null {
   const tmpPath = `${settingsPath}.${process.pid}.${Date.now()}.tmp`;
   try {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(tmpPath, JSON.stringify(settings), { mode: 0o600 });
-    fs.renameSync(tmpPath, settingsPath);
+    dataDirFs.mkdirSync(dir, { recursive: true });
+    dataDirFs.writeFileSync(tmpPath, JSON.stringify(settings), { mode: 0o600 });
+    dataDirFs.renameSync(tmpPath, settingsPath);
   } catch (e) {
     console.warn(`[compact-hook] cannot write ${settingsPath}:`, e);
-    try { fs.unlinkSync(tmpPath); } catch { /* never written */ }
+    try { dataDirFs.unlinkSync(tmpPath); } catch { /* never written */ }
     return null;
   }
   return settingsPath;

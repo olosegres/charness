@@ -1,6 +1,7 @@
-import { appendFileSync, existsSync, mkdirSync, promises as fsp, renameSync, statSync } from 'node:fs';
+import { existsSync, promises as fsp, statSync } from 'node:fs';
 import path from 'node:path';
 import type { ZodType } from 'zod';
+import { dataDirFs } from '../dataDirFs';
 
 /**
  * @description An append-only JSONL file with ONE size-bounded backup: once the
@@ -33,18 +34,18 @@ export class RotatingJsonlFile<TRecord> {
   private rotateIfOversized(): void {
     if (!existsSync(this.path)) return;
     if (statSync(this.path).size <= this.maxBytes) return;
-    renameSync(this.path, `${this.path}.1`);
+    dataDirFs.renameSync(this.path, `${this.path}.1`);
   }
 
   /** @description Append one record as a JSONL line. Returns `false` when the write failed. */
   append(record: TRecord): boolean {
     try {
       if (!this.isDirEnsured) {
-        mkdirSync(path.dirname(this.path), { recursive: true, mode: 0o700 });
+        dataDirFs.mkdirSync(path.dirname(this.path), { recursive: true, mode: 0o700 });
         this.isDirEnsured = true;
       }
       this.rotateIfOversized();
-      appendFileSync(this.path, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+      dataDirFs.appendFileSync(this.path, `${JSON.stringify(record)}\n`, { mode: 0o600 });
       return true;
     } catch {
       return false;

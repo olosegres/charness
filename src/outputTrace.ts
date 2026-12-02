@@ -1,5 +1,5 @@
 import { promises as fsp } from 'node:fs';
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { checkIsDataDirHeldByOtherInstance } from './instanceLock';
 import { resolveDataDir } from './state';
@@ -9,6 +9,7 @@ import { GENERAL_THREAD_ID } from './threadRouting';
 import type { SessionKey } from './sessionKey';
 import { keyToString } from './sessionKey';
 import { makeTelegramKey } from './connectors/telegram/sessionKeyCodec';
+import { dataDirFs } from './dataDirFs';
 
 /**
  * @description Output-trace special mode: a JSONL record of what the bot
@@ -173,10 +174,10 @@ export interface TraceWriterDeps {
 const defaultWriterDeps: TraceWriterDeps = {
   // Trace lines quote message previews / agent output → files are owner-only
   // (0600; mode applies at creation), and DATA_DIR is created owner-only too.
-  appendFile: (filePath, data) => fsp.appendFile(filePath, data, { mode: 0o600 }),
-  appendFileSync: (filePath, data) => appendFileSync(filePath, data, { mode: 0o600 }),
+  appendFile: (filePath, data) => dataDirFs.promises.appendFile(filePath, data, { mode: 0o600 }),
+  appendFileSync: (filePath, data) => dataDirFs.appendFileSync(filePath, data, { mode: 0o600 }),
   mkdir: async (dirPath) => {
-    await fsp.mkdir(dirPath, { recursive: true, mode: 0o700 });
+    await dataDirFs.promises.mkdir(dirPath, { recursive: true, mode: 0o700 });
   },
   getFileSize: async (filePath) => {
     try {
@@ -185,7 +186,7 @@ const defaultWriterDeps: TraceWriterDeps = {
       return null;
     }
   },
-  rename: (fromPath, toPath) => fsp.rename(fromPath, toPath),
+  rename: (fromPath, toPath) => dataDirFs.promises.rename(fromPath, toPath),
   setTimer: (callback, ms) => setTimeout(callback, ms),
   clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
 };
@@ -280,9 +281,9 @@ export function flushTraceBufferSyncOnExit(): void {
   if (traceBuffer.length === 0) return;
   try {
     const filePath = getTraceFilePath();
-    mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+    dataDirFs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
     if (existsSync(filePath) && statSync(filePath).size > maxTraceBytes) {
-      renameSync(filePath, `${filePath}.1`);
+      dataDirFs.renameSync(filePath, `${filePath}.1`);
     }
     const pending = traceBuffer;
     traceBuffer = [];

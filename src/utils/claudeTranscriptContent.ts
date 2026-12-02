@@ -8,6 +8,7 @@
  */
 import * as fs from 'fs';
 import * as readline from 'readline';
+import { dataDirFs } from '../dataDirFs';
 
 /**
  * The entry types that make a transcript a conversation. Measured against CLI 2.1.302: `--resume` runs on a transcript
@@ -68,7 +69,7 @@ export async function prepareClaudeSessionLaunch(
   isConversationRecorded = false,
 ): Promise<{ isResumable: boolean; isConversationLost: boolean }> {
   const content = await readClaudeTranscriptContent(transcriptPath);
-  if (content === 'metadataOnly') await fs.promises.rm(transcriptPath, { force: true });
+  if (content === 'metadataOnly') await dataDirFs.promises.rm(transcriptPath, { force: true });
   const isGone = content === 'metadataOnly' || (content === 'absent' && isConversationRecorded);
   return { isResumable: isResumeRequested && content === 'conversation', isConversationLost: isResumeRequested && isGone };
 }

@@ -83,6 +83,7 @@ import {
 import { flagSessionIdPattern, openCodeCompactSelfReviewOffDirName } from './compactSelfReviewFlags';
 import { formatDeprecation, warnLegacyNameOnce } from '../legacyNames';
 import { checkHoldsDataDir, checkIsDataDirHeldByOtherInstance, resolveOwnDataDirectory } from '../instanceLock';
+import { dataDirFs } from '../dataDirFs';
 
 /** OpenCode requires a path plugin to export an id. */
 export const openCodeCompactPluginId = 'charness-compaction';
@@ -457,7 +458,7 @@ function removeLegacyOpenCodeCompactPlugin(pluginDir: string): void {
   try {
     const source = fs.readFileSync(legacyPath, 'utf-8');
     if (!source.includes(JSON.stringify(legacyOpenCodeCompactPluginId))) return;
-    fs.unlinkSync(legacyPath);
+    dataDirFs.unlinkSync(legacyPath);
   } catch {
     return;
   }
@@ -486,7 +487,7 @@ function removeOutdatedOpenCodeCompactPlugins(pluginDir: string): void {
     const outdatedPath = path.join(pluginDir, fileName);
     try {
       if (!fs.readFileSync(outdatedPath, 'utf-8').includes(JSON.stringify(openCodeCompactPluginId))) continue;
-      fs.unlinkSync(outdatedPath);
+      dataDirFs.unlinkSync(outdatedPath);
       console.log(`[compact-plugin] removed the outdated plugin file ${outdatedPath}`);
     } catch {
       // Gone already or not ours to read: it stays.
@@ -547,12 +548,12 @@ export function installOpenCodeCompactPlugin(
   if (!isCurrentFileInPlace) {
     const tmpPath = `${pluginPath}.${process.pid}.${Date.now()}.tmp`;
     try {
-      fs.mkdirSync(pluginDir, { recursive: true });
-      fs.writeFileSync(tmpPath, source);
-      fs.renameSync(tmpPath, pluginPath);
+      dataDirFs.mkdirSync(pluginDir, { recursive: true });
+      dataDirFs.writeFileSync(tmpPath, source);
+      dataDirFs.renameSync(tmpPath, pluginPath);
     } catch (e) {
       console.warn(`[compact-plugin] cannot write ${pluginPath}:`, e);
-      try { fs.unlinkSync(tmpPath); } catch { /* never written */ }
+      try { dataDirFs.unlinkSync(tmpPath); } catch { /* never written */ }
       return 'failed';
     }
   }
@@ -560,7 +561,7 @@ export function installOpenCodeCompactPlugin(
   // Only an instance names itself the owner: a process holding no data dir has no files of its own to protect.
   if (isOwnInstance && ownerDataDir !== ownDataDir) {
     try {
-      fs.writeFileSync(path.join(pluginDir, openCodeCompactPluginOwnerFileName), `${ownDataDir}\n`);
+      dataDirFs.writeFileSync(path.join(pluginDir, openCodeCompactPluginOwnerFileName), `${ownDataDir}\n`);
     } catch (e) {
       console.warn(`[compact-plugin] cannot record the plugin's instance in ${pluginDir}:`, e);
     }
