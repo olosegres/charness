@@ -78,6 +78,7 @@ import { claudeSkillsRestoreHookSettingsFileNames } from '../utils/claudeCompact
 import type { OpenRequestState } from '../requests/types';
 import type { ScheduleRecord } from '../scheduler/types';
 import { claudeProfileSkillsRestoreSettingsFileNames, createClaudeProfileLayout, writeClaudeProfileApiKey } from '../utils/claudeProfiles';
+import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -277,8 +278,8 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
 
   it('an account holding a pasted key is probed and launched with ONE settings file of its own whose helper yields the key; the key is in no file of the bot but its own', async () => {
     const keyDir = getAccountConfigDir(getLayout(), keyAccount);
-    createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: keyAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') });
-    writeClaudeProfileApiKey(keyDir, pastedApiKey);
+    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: keyAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
+    writeIntoRunningInstance(getLayout().dataDir, () => writeClaudeProfileApiKey(keyDir, pastedApiKey));
     await restartWithState((persisted) => {
       persisted.claudeProfiles = { ...persisted.claudeProfiles, [keyAccount]: { createdAt: new Date().toISOString(), loggedIn: true, billing: 'api' } };
     });

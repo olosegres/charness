@@ -59,6 +59,7 @@ import {
 } from './e2e/fallbackFlowKit';
 import { findCreditLine, readAccountRowLines as readAccountRowLinesOf, readCreditFile as readCreditFileOf, runCreditCommand as runCreditCommandOf, type CommandResult } from './e2e/apiCreditKit';
 import { createClaudeProfileLayout, writeClaudeProfileApiKey } from '../utils/claudeProfiles';
+import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -164,8 +165,8 @@ describe('The bonus API credit end to end: built charness, built command line, f
     assert.ok(sessionId);
 
     const keyDir = getAccountConfigDir(getLayout(), apiAccount);
-    createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: apiAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') });
-    writeClaudeProfileApiKey(keyDir, pastedApiKey);
+    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: apiAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
+    writeIntoRunningInstance(getLayout().dataDir, () => writeClaudeProfileApiKey(keyDir, pastedApiKey));
     await restartWithState((persisted) => {
       persisted.claudeProfiles = { ...persisted.claudeProfiles, [apiAccount]: { createdAt: new Date().toISOString(), loggedIn: true, billing: 'api' } };
       // The only rung: a refused balance has nowhere to switch to, so the topic stays and the notice is all.

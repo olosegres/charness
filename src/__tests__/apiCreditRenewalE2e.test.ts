@@ -68,6 +68,7 @@ import {
 import { findCreditLine, readAccountRowLines as readAccountRowLinesOf, runClaudeProfilesCommand, runCreditCommand as runCreditCommandOf } from './e2e/apiCreditKit';
 import { claudeApiCreditProbeModel } from '../utils/claudeApiCreditRecheck';
 import { createClaudeProfileLayout, writeClaudeProfileApiKey } from '../utils/claudeProfiles';
+import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -243,10 +244,10 @@ describe('A used-up API credit that comes back, end to end: built charness, fake
     assert.ok(sessionId);
 
     for (const name of [apiAccount, idleAccount, subscriptionAccount]) {
-      createClaudeProfileLayout({ dataDir: getLayout().dataDir, name, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') });
+      writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     }
-    writeClaudeProfileApiKey(getAccountConfigDir(getLayout(), apiAccount), apiKey);
-    writeClaudeProfileApiKey(getAccountConfigDir(getLayout(), idleAccount), idleKey);
+    writeIntoRunningInstance(getLayout().dataDir, () => writeClaudeProfileApiKey(getAccountConfigDir(getLayout(), apiAccount), apiKey));
+    writeIntoRunningInstance(getLayout().dataDir, () => writeClaudeProfileApiKey(getAccountConfigDir(getLayout(), idleAccount), idleKey));
     // The subscription account's key sits where a Console login keeps one — the bot can read it, and the fake CLI still reports a
     // subscription login for the directory: only the account's billing keeps the recheck away from it.
     fs.writeFileSync(path.join(getAccountConfigDir(getLayout(), subscriptionAccount), '.claude.json'), JSON.stringify({ primaryApiKey: subscriptionKey }));

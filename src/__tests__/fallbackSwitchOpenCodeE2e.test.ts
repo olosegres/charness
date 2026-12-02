@@ -92,6 +92,7 @@ import {
   type PersistedState,
 } from './e2e/fallbackFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
+import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { legacySchedulerMcpServerName } from '../legacyNames';
 import { enDict } from '../i18n/en';
 import { claudeJsonStreamAdapterName, openCodeAdapterName } from '../adapters/adapterNames';
@@ -344,7 +345,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
   });
 
   it('Claude → OpenCode: one notice, an OpenCode session in the topic\'s folder that starts with the context bridge, the Claude conversation parked', async () => {
-    createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: takeoverAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') });
+    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: takeoverAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     await restartWithState((persisted) => {
       persisted.claudeProfiles = { ...persisted.claudeProfiles, [takeoverAccount]: { createdAt: new Date().toISOString(), loggedIn: true, email: 'work@example.com', subscriptionType: 'max' } };
       persisted.fallbackChain = [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }];

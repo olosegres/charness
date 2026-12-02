@@ -71,6 +71,7 @@ import {
   type PersistedState,
 } from './e2e/fallbackFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
+import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { readClaudeTranscriptContent } from '../utils/claudeTranscriptContent';
 import { checkIsPidAlive } from '../utils/jsonStreamHost';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
@@ -213,7 +214,7 @@ describe('A conversation whose transcript was removed, end to end: built charnes
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
     await topic.sendAndAwaitReply(`/bind ${projectFolder}`, `Bound to \`${projectFolder}\``);
     await topic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
-    createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: secondAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') });
+    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: secondAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     await restartWith((persisted) => {
       persisted.claudeProfiles = {
         ...persisted.claudeProfiles,

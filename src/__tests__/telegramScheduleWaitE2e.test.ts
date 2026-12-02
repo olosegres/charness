@@ -111,6 +111,7 @@ import { bindLeaveCurrentCallback } from '../connectors/telegram/bindPicker';
 import { checkIsProcessAlive } from './recordedProcess';
 import { getAccountConfigDir, getSessionLaunches, restartCharnessWithState } from './e2e/fallbackFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
+import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import type { ScheduleRunRecord } from '../scheduler/runLedger';
 import type { ScheduleRecord } from '../scheduler/types';
 import type { ClosedRequestRecord, OpenRequestState } from '../requests/types';
@@ -656,7 +657,7 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
     // A clean slate, a second signed-in account, and the idle lifecycle: per turn, the stop would end the process the switch re-spawns.
     fakeTelegram.pushOperatorMessage(topicThreadId, '/esc');
     await getCharness().waitFor('every open request to close', replyTimeoutMs, () => Object.keys(readState().openRequests ?? {}).length === 0);
-    createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: secondAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') });
+    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: secondAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
       persisted.claudeProfiles = { ...persisted.claudeProfiles, [secondAccount]: { createdAt: new Date().toISOString(), loggedIn: true, email: 'second@example.com', subscriptionType: 'max' } };
     });

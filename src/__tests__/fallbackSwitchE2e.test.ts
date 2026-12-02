@@ -85,6 +85,7 @@ import {
   type PersistedState,
 } from './e2e/fallbackFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
+import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
@@ -278,7 +279,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
   });
 
   it('seeds a second signed-in account and a one-rung chain onto it while the bot is down', async () => {
-    createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: takeoverAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') });
+    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: takeoverAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     await restartWithState((persisted) => {
       persisted.claudeProfiles = {
         ...persisted.claudeProfiles,
@@ -643,7 +644,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     }
     // The previous steps leave the agents of the fifth topic answering; a restart inside a turn is another scenario.
     await getCharness().waitFor('the fifth topic\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(fifthTopicThreadId));
-    createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: soonestResetAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') });
+    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: soonestResetAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     await restartWithState((persisted) => {
       delete persisted.claudeAutoSwitchOnLimitEnabled;
       persisted.fallbackChain = [];

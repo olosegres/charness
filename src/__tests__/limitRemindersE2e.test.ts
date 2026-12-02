@@ -47,6 +47,7 @@ import {
 import { openLimitsBoard, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { checkIsAccountUsageFresh, getFakePromptText, reminderNoteRe, writeFakeUsageWindows } from './e2e/limitNotesFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
+import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -178,7 +179,7 @@ describe('/limits_reminders and the /limits row end to end: built charness, fake
       await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
       await topic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
     }
-    createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: accountName, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') });
+    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: accountName, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
       persisted.claudeProfiles = { ...persisted.claudeProfiles, [accountName]: { createdAt: new Date().toISOString(), loggedIn: true, email: 'work@example.com', subscriptionType: 'max' } };
       persisted.claudeProfileOverrides = { ...persisted.claudeProfileOverrides, [firstTopicKey]: accountName, [secondTopicKey]: accountName };

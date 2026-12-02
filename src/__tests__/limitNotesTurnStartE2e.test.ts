@@ -53,6 +53,7 @@ import { checkIsAccountUsageFresh, getFakePromptText, listFakePrompts, reminderN
 import type { LimitNoteRecord } from '../limitNotes/plan';
 import { limitReminderOffMinutes } from '../limitNotes/reminderChoices';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
+import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
 
@@ -215,7 +216,7 @@ describe('The accounts note at a turn start, end to end: built charness, fake Bo
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
     await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
     await topic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
-    createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: accountName, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') });
+    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: accountName, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
       persisted.claudeProfiles = {
         ...persisted.claudeProfiles,

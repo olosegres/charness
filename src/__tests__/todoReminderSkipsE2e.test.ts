@@ -55,6 +55,7 @@ import {
 import { restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
+import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { buildJsonStreamTmuxSessionName } from '../utils/jsonStreamHost';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
@@ -228,7 +229,7 @@ describe('The todo reminder\'s held-back cases and the per-turn backend: built c
 
   it('while the bot is down, M is put on an account billed to API credits and L on an account marked limited', async () => {
     const homeClaudeDir = path.join(getLayout().instanceHome, '.claude');
-    for (const account of [meteredAccount, cappedAccount]) createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: account, homeClaudeDir });
+    writeIntoRunningInstance(getLayout().dataDir, () => { for (const account of [meteredAccount, cappedAccount]) createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: account, homeClaudeDir }); });
     const limitedUntil = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
       persisted.claudeProfiles = {
