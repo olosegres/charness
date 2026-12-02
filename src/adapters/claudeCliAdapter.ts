@@ -83,7 +83,7 @@ import {
   shellSingleQuote,
   startAgentTmuxSession,
 } from '../utils/tmuxExec';
-import { getBotSecretUnsetArguments } from '../utils/agentEnvironment';
+import { getBotOnlyUnsetArguments } from '../utils/agentEnvironment';
 import { convertAnsiToMarkdown, cleanOutput } from '../utils/ansiClean';
 import { getNewPaneContent, type NewPaneContent } from '../utils/paneDiff';
 import { getPaneResizeGuardDecision, parsePaneSize } from '../utils/paneResizeGuard';
@@ -3461,7 +3461,7 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
       // The bot's own secrets never reach claude, whoever started the tmux server; a non-default account
       // profile adds `env CLAUDE_CONFIG_DIR=<dir>` (the pane's shell runs it, so a child claude the agent
       // starts inherits the same account).
-      'env', ...getBotSecretUnsetArguments(),
+      'env', ...getBotOnlyUnsetArguments(),
       ...buildConfigDirEnvPrefix(configDir),
       claudePath,
       // Followed by an option on purpose: `--disallowedTools` takes several values.
@@ -4147,7 +4147,7 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
     const configDir = this.resolveConfigDir(key);
     const claudeArgv: string[] = [
       // As `startSession`: the bot's own secrets never reach claude.
-      'env', ...getBotSecretUnsetArguments(),
+      'env', ...getBotOnlyUnsetArguments(),
       ...buildConfigDirEnvPrefix(configDir),
       claudePath,
       // Followed by an option on purpose: `--disallowedTools` takes several values.

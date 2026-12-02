@@ -1,6 +1,6 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { botSecretEnvironmentNames, getAgentEnvironment, getChildProcessEnvironment } from './agentEnvironment';
+import { botOnlyEnvironmentNames, getAgentEnvironment, getChildProcessEnvironment } from './agentEnvironment';
 
 export const execFilePromise = promisify(execFile);
 
@@ -41,7 +41,7 @@ export function getTmuxBaseArgs(): string[] {
  * which every session inherits and any process on the server can read back (`show-environment -g`). On a PRIVATE server
  * (`TMUX_SOCKET_NAME`) only the agent allowlist plus where its socket lives (R32) — a tracker instance's secrets must not
  * be in it. The default server (a Telegram instance) gets the bot's environment without the bot's own secrets
- * ({@link getChildProcessEnvironment}): the user's variables reach the agents, the bot token does not.
+ * ({@link getChildProcessEnvironment}): the user's variables reach the agents, the bot token and the hot-mode handshake do not.
  */
 export function getTmuxExecEnv(): NodeJS.ProcessEnv {
   if (!process.env.TMUX_SOCKET_NAME) return getChildProcessEnvironment();
@@ -50,13 +50,13 @@ export function getTmuxExecEnv(): NodeJS.ProcessEnv {
 }
 
 /**
- * @description Drop the bot's own secrets from the global environment of the tmux server the bot's agents run on, before
- * an agent's session is made there: a server another process started — an older bot, a shell that exported the token —
- * holds what that process had, and every new session would inherit it. Best-effort: with no server running there is
+ * @description Drop the bot's own secrets and its hot-mode handshake ({@link botOnlyEnvironmentNames}) from the global
+ * environment of the tmux server the bot's agents run on, before an agent's session is made there: a server another process
+ * started — an older bot, a shell that exported the token — holds what that process had, and every new session would inherit it. Best-effort: with no server running there is
  * nothing to drop (and nothing is started).
  */
-export async function removeBotSecretsFromTmuxServer(): Promise<void> {
-  for (const name of botSecretEnvironmentNames) await tmuxAsync('set-environment', '-g', '-u', name);
+export async function removeBotOnlyEnvironmentFromTmuxServer(): Promise<void> {
+  for (const name of botOnlyEnvironmentNames) await tmuxAsync('set-environment', '-g', '-u', name);
 }
 
 /** Best-effort tmux call: returns stdout on success, empty string on any error. */
@@ -91,11 +91,11 @@ export async function tmuxOrThrowAsync(...args: string[]): Promise<string> {
 
 /**
  * @description Make the tmux session an agent or a terminal runs in (`newSessionArgs` begins with `new-session`): the
- * server's global environment is cleared of the bot's own secrets first ({@link removeBotSecretsFromTmuxServer}), so
+ * server's global environment is cleared of the bot's own secrets first ({@link removeBotOnlyEnvironmentFromTmuxServer}), so
  * the session cannot inherit them. Strict, like {@link tmuxOrThrowAsync}.
  */
 export async function startAgentTmuxSession(...newSessionArgs: string[]): Promise<string> {
-  await removeBotSecretsFromTmuxServer();
+  await removeBotOnlyEnvironmentFromTmuxServer();
   return tmuxOrThrowAsync(...newSessionArgs);
 }
 

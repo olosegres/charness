@@ -12,7 +12,7 @@ import {
   shellSingleQuote,
   startAgentTmuxSession,
 } from '../utils/tmuxExec';
-import { getBotSecretUnsetArguments } from '../utils/agentEnvironment';
+import { getBotOnlyUnsetArguments } from '../utils/agentEnvironment';
 import { cleanOutput } from '../utils/ansiClean';
 import { terminalAdapterName } from './adapterNames';
 import { getNewPaneContent } from '../utils/paneDiff';
@@ -134,7 +134,7 @@ export class TerminalAdapter extends EventEmitter implements AgentAdapter {
     // shell path (defence-in-depth — same idiom as the Claude command line)
     // even though `$SHELL` is operator-controlled, not user input. `env -u` keeps
     // the bot's own secrets out of the shell whoever started the tmux server.
-    const shellCommand = ['env', ...getBotSecretUnsetArguments(), defaultShell].map(shellSingleQuote).join(' ');
+    const shellCommand = ['env', ...getBotOnlyUnsetArguments(), defaultShell].map(shellSingleQuote).join(' ');
     try {
       await startAgentTmuxSession(
         ...buildTerminalNewSessionArgs({

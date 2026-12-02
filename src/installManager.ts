@@ -332,18 +332,13 @@ export function setOpenCodeOwnershipFileEnv(filePath: string, env: NodeJS.Proces
 
 /**
  * @description The environment of every OpenCode process the bot starts (the server, `--version`, `models`, a sign-in):
- * `baseEnv` without the bot's own secrets ({@link getChildProcessEnvironment}) — the server runs the agents' tools — and
- * without the hot-mode handshake, which belongs to the bot's own processes.
+ * `baseEnv` without the bot's own secrets and its hot-mode handshake ({@link getChildProcessEnvironment}) — the server runs
+ * the agents' tools.
  */
 export function getOpenCodeChildEnv(
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  const childEnv = getChildProcessEnvironment(baseEnv);
-  for (const name of [hotReloadEnvName, openCodeProcessFileEnvName]) {
-    delete childEnv[name.current];
-    delete childEnv[name.legacy];
-  }
-  return childEnv;
+  return getChildProcessEnvironment(baseEnv);
 }
 
 // ═══════════════════════════════════════════

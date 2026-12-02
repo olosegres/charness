@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { hotReloadEnvName, openCodeProcessFileEnvName } from '../legacyNames';
 
 /**
  * @description The environment an agent of a tracker conversation starts with
@@ -90,24 +91,41 @@ export function getAgentEnvironment(env: NodeJS.ProcessEnv = process.env): Recor
 export const botSecretEnvironmentNames = ['TELEGRAM_BOT_TOKEN', 'OPENCODE_PASSWORD'] as const;
 
 /**
- * @description `env` without the bot's own secrets ({@link botSecretEnvironmentNames}): the environment of every child the
- * bot starts for an agent or for code it does not own — the tmux server its agents and terminals run on, the OpenCode
- * server, a scheduled check, a sign-in, an install or update. Only the bot's own processes keep it (the hot worker, a
- * restart in place).
+ * The hot-mode handshake the supervisor hands its worker (`charness hot`), under the current and the pre-rename names: "you
+ * are a hot worker" and "this is the instance's OpenCode ownership file". It belongs to the bot's own processes only. A child
+ * that inherits it — an agent's shell, and through it a test or a script the agent runs — passes for the live worker: it
+ * reads and overwrites the live instance's OpenCode server credential and ownership record (it locked the bot out of its
+ * own server once). `DATA_DIR` is NOT in it: the agents' `charness claude-profiles` reads the live instance's state through it.
+ */
+export const botHandshakeEnvironmentNames = [
+  hotReloadEnvName.current,
+  hotReloadEnvName.legacy,
+  openCodeProcessFileEnvName.current,
+  openCodeProcessFileEnvName.legacy,
+] as const;
+
+/** Every variable of the bot's environment that no child it starts for an agent or for foreign code may inherit. */
+export const botOnlyEnvironmentNames: readonly string[] = [...botSecretEnvironmentNames, ...botHandshakeEnvironmentNames];
+
+/**
+ * @description `env` without the bot's own secrets ({@link botSecretEnvironmentNames}) and its hot-mode handshake
+ * ({@link botHandshakeEnvironmentNames}): the environment of every child the bot starts for an agent or for code it does not
+ * own — the tmux server its agents and terminals run on, the OpenCode server, a scheduled check, a sign-in, an install or
+ * update. Only the bot's own processes keep it (the hot worker, a restart in place).
  */
 export function getChildProcessEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const childEnvironment = { ...env };
-  for (const name of botSecretEnvironmentNames) delete childEnvironment[name];
+  for (const name of botOnlyEnvironmentNames) delete childEnvironment[name];
   return childEnvironment;
 }
 
 /**
- * @description `-u <name>` for each of the bot's secrets — for the `env` a command run by a tmux server starts with (an
- * agent's process, a terminal's shell): that server's environment is not the bot's to choose when another process
- * started it, and tmux cannot unset a variable for one session.
+ * @description `-u <name>` for each of the bot's secrets and handshake variables — for the `env` a command run by a tmux
+ * server starts with (an agent's process, a terminal's shell): that server's environment is not the bot's to choose when
+ * another process (or an older bot) started it, and tmux cannot unset a variable for one session.
  */
-export function getBotSecretUnsetArguments(): string[] {
-  return botSecretEnvironmentNames.flatMap((name) => ['-u', name]);
+export function getBotOnlyUnsetArguments(): string[] {
+  return botOnlyEnvironmentNames.flatMap((name) => ['-u', name]);
 }
 
 /** What a shell searches when the environment holds no PATH of its own. */

@@ -24,13 +24,13 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
-import { addEnvFileVariableNames, agentEnvironmentNames, botSecretEnvironmentNames, getAgentEnvironment, getChildProcessEnvironment, resetEnvFileVariableNamesForTests } from '../utils/agentEnvironment';
+import { addEnvFileVariableNames, agentEnvironmentNames, botHandshakeEnvironmentNames, botOnlyEnvironmentNames, botSecretEnvironmentNames, getAgentEnvironment, getChildProcessEnvironment, resetEnvFileVariableNamesForTests } from '../utils/agentEnvironment';
 import { getOpenCodeChildEnv } from '../installManager';
 import { TerminalAdapter } from '../adapters/terminalAdapter';
 import { loadEnvFiles } from '../cli/envLoader';
 import { getClaudePlatformEnvironment } from '../adapters/claudePlatformFlags';
 import { buildWrapperScript, claudeSessionStateEventsVariableName, getJsonStreamSessionPaths } from '../utils/jsonStreamHost';
-import { getTmuxExecEnv, getTmuxPaneTarget, removeBotSecretsFromTmuxServer, startAgentTmuxSession, tmuxAsync, tmuxOrThrowAsync } from '../utils/tmuxExec';
+import { getTmuxExecEnv, getTmuxPaneTarget, removeBotOnlyEnvironmentFromTmuxServer, startAgentTmuxSession, tmuxAsync, tmuxOrThrowAsync } from '../utils/tmuxExec';
 import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
@@ -210,28 +210,37 @@ describe('tmux on a private server starts it clean', () => {
 const userToolVariableName = 'CHARNESS_TEST_USER_TOOL_TOKEN';
 const userToolVariableValue = 'placeholder-user-value';
 const botSecretValue = 'placeholder-bot-secret';
+/** A live instance's handshake value: what an agent's shell inherited from the bot (the ownership file of the live data dir). */
+const liveHandshakeValue = '/home/user/.charness/.opencode-server-process';
 
 /** @description An environment that holds the bot's own secrets, the key a json-stream wrapper drops, and a variable of the user's. */
 function createBotEnvironment(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return {
     ...base,
     ...Object.fromEntries(botSecretEnvironmentNames.map((name) => [name, botSecretValue])),
+    // What the hot supervisor hands its worker: a child holding it passes for the live worker.
+    ...Object.fromEntries(botHandshakeEnvironmentNames.map((name) => [name, liveHandshakeValue])),
     ANTHROPIC_API_KEY: 'placeholder-key',
     [userToolVariableName]: userToolVariableValue,
   };
 }
 
 describe('the bot\'s own secrets never reach a child it starts for an agent', () => {
-  it('names the Telegram bot token and the operator\'s OpenCode password — and drops only them', () => {
+  it('names the Telegram bot token, the operator\'s OpenCode password and the hot-mode handshake — and drops only them', () => {
     assert.deepEqual([...botSecretEnvironmentNames].sort(), ['OPENCODE_PASSWORD', 'TELEGRAM_BOT_TOKEN']);
+    assert.deepEqual([...botHandshakeEnvironmentNames].sort(), [
+      'CHARNESS_HOT_RELOAD',
+      'CHARNESS_OPENCODE_PROCESS_FILE',
+      'TELEGRAMCODE_HOT_RELOAD',
+      'TELEGRAMCODE_OPENCODE_PROCESS_FILE',
+    ]);
     const childEnvironment = getChildProcessEnvironment(createBotEnvironment({ PATH: '/usr/bin' }));
     assert.deepEqual(childEnvironment, { PATH: '/usr/bin', ANTHROPIC_API_KEY: 'placeholder-key', [userToolVariableName]: userToolVariableValue });
   });
 
   it('an OpenCode process gets neither them nor the hot-mode handshake; the user\'s variables stay', () => {
-    const childEnvironment = getOpenCodeChildEnv({ ...createBotEnvironment({ PATH: '/usr/bin' }), CHARNESS_HOT_RELOAD: '1' });
-    for (const name of botSecretEnvironmentNames) assert.equal(childEnvironment[name], undefined, name);
-    assert.equal(childEnvironment.CHARNESS_HOT_RELOAD, undefined);
+    const childEnvironment = getOpenCodeChildEnv(createBotEnvironment({ PATH: '/usr/bin' }));
+    for (const name of botOnlyEnvironmentNames) assert.equal(childEnvironment[name], undefined, name);
     assert.equal(childEnvironment[userToolVariableName], userToolVariableValue);
   });
 
@@ -244,7 +253,7 @@ describe('the bot\'s own secrets never reach a child it starts for an agent', ()
       fs.writeFileSync(paths.wrapperFile, buildWrapperScript('/usr/bin/env', [], dir, paths), { mode: 0o755 });
       await execFileAsync(paths.wrapperFile, [], { env: createBotEnvironment() });
       const names = getEnvNames(fs.readFileSync(paths.stdoutFile, 'utf8'));
-      for (const name of [...botSecretEnvironmentNames, 'ANTHROPIC_API_KEY']) assert.ok(!names.includes(name), name);
+      for (const name of [...botOnlyEnvironmentNames, 'ANTHROPIC_API_KEY']) assert.ok(!names.includes(name), name);
       assert.ok(names.includes(userToolVariableName), 'the user\'s own variables reach the agent');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -255,7 +264,7 @@ describe('the bot\'s own secrets never reach a child it starts for an agent', ()
 describe('the default tmux server the agents and terminals run on holds none of the bot\'s secrets', () => {
   let socketDir: string;
   let isTmuxAvailable = false;
-  const touchedNames = ['TMUX_SOCKET_NAME', 'TMUX_TMPDIR', 'TMUX', 'TMUX_PANE', userToolVariableName, ...botSecretEnvironmentNames];
+  const touchedNames = ['TMUX_SOCKET_NAME', 'TMUX_TMPDIR', 'TMUX', 'TMUX_PANE', userToolVariableName, ...botOnlyEnvironmentNames];
   const savedValues: Record<string, string | undefined> = {};
 
   const getSocketPath = (): string => path.join(socketDir, `tmux-${process.getuid?.() ?? 0}`, 'default');
@@ -307,7 +316,7 @@ describe('the default tmux server the agents and terminals run on holds none of 
       context.skip('tmux is not installed');
       return;
     }
-    await removeBotSecretsFromTmuxServer();
+    await removeBotOnlyEnvironmentFromTmuxServer();
     assert.equal(fs.existsSync(getSocketPath()), false);
   });
 
@@ -319,7 +328,7 @@ describe('the default tmux server the agents and terminals run on holds none of 
     await startAgentTmuxSession('new-session', '-d', '-s', 'probe', 'sleep 60');
     const names = await readGlobalNames();
     assert.ok(names.includes(userToolVariableName), 'the server environment was read');
-    for (const name of botSecretEnvironmentNames) assert.ok(!names.includes(name), name);
+    for (const name of botOnlyEnvironmentNames) assert.ok(!names.includes(name), name);
   });
 
   it('a server an older bot started with them loses them before a terminal is opened on it, and the terminal\'s shell has none', async (context) => {
@@ -328,7 +337,8 @@ describe('the default tmux server the agents and terminals run on holds none of 
       return;
     }
     await runTmuxAs(createBotEnvironment(), 'new-session', '-d', '-s', 'older-bot', 'sleep 60');
-    assert.ok((await readGlobalNames()).includes('TELEGRAM_BOT_TOKEN'), 'precondition: the server holds the token');
+    const olderServerNames = await readGlobalNames();
+    for (const name of ['TELEGRAM_BOT_TOKEN', 'TELEGRAMCODE_OPENCODE_PROCESS_FILE']) assert.ok(olderServerNames.includes(name), `precondition: the server holds ${name}`);
 
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-env-terminal-'));
     const terminal = new TerminalAdapter();
@@ -340,7 +350,7 @@ describe('the default tmux server the agents and terminals run on holds none of 
       assert.ok(sessionName, 'the terminal session exists');
       // The second guard, for a server whose environment could not be cleared: the shell itself starts under `env -u`.
       const startCommand = await tmuxAsync('display-message', '-p', '-t', getTmuxPaneTarget(sessionName), '#{pane_start_command}');
-      for (const name of botSecretEnvironmentNames) assert.ok(startCommand.includes(`'-u' '${name}'`), `the shell starts without ${name}: ${startCommand}`);
+      for (const name of botOnlyEnvironmentNames) assert.ok(startCommand.includes(`'-u' '${name}'`), `the shell starts without ${name}: ${startCommand}`);
       await tmuxAsync('send-keys', '-t', getTmuxPaneTarget(sessionName), `env > ${dumpPath}`, 'Enter');
       const deadline = Date.now() + 30_000;
       while (!(fs.existsSync(dumpPath) && fs.readFileSync(dumpPath, 'utf8').includes(`${userToolVariableName}=`)) && Date.now() < deadline) {
@@ -348,8 +358,8 @@ describe('the default tmux server the agents and terminals run on holds none of 
       }
       const shellNames = getEnvNames(fs.readFileSync(dumpPath, 'utf8'));
       assert.ok(shellNames.includes(userToolVariableName), 'the shell\'s environment was read');
-      for (const name of botSecretEnvironmentNames) assert.ok(!shellNames.includes(name), `the shell: ${name}`);
-      for (const name of botSecretEnvironmentNames) assert.ok(!(await readGlobalNames()).includes(name), `the server: ${name}`);
+      for (const name of botOnlyEnvironmentNames) assert.ok(!shellNames.includes(name), `the shell: ${name}`);
+      for (const name of botOnlyEnvironmentNames) assert.ok(!(await readGlobalNames()).includes(name), `the server: ${name}`);
     } finally {
       await terminal.stopSession(key);
       fs.rmSync(workDir, { recursive: true, force: true });
