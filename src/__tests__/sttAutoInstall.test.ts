@@ -10,8 +10,10 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { spawnSync } from 'node:child_process';
 import { signalExternallyHostedProcess, startExternallyParentedProcess, type ExternalProcessIdentity } from '../installManager';
-import { getSttPaths, isGigaamInstalling, type SttInstallProgress } from '../stt/sttInstall';
+import { releaseLock, tryAcquireLock } from '../instanceLock';
+import { getSttPaths, isGigaamInstalling, missingPythonToolError, type SttInstallProgress } from '../stt/sttInstall';
 import {
   createDefaultSttInstallJobDeps,
   createSttInstallJobManager,
@@ -232,6 +234,60 @@ test('production wiring: a real job that dies without a result is a failed repor
   const vanished = await run('vanish');
   assert.equal(vanished.phase, 'failed');
   assert.match(vanished.error ?? '', /ended without a result/);
+});
+
+/** @description Every file under `directory` with its content: what a job that may not write there must leave as it was. */
+function readDirectorySnapshot(directory: string): Record<string, string> {
+  const snapshot: Record<string, string> = {};
+  for (const entry of fs.readdirSync(directory, { recursive: true, withFileTypes: true })) {
+    const entryPath = path.join(entry.parentPath, entry.name);
+    snapshot[path.relative(directory, entryPath)] = entry.isFile() ? fs.readFileSync(entryPath, 'utf8') : '<dir>';
+  }
+  return snapshot;
+}
+
+/**
+ * @description Run `body` while this test process is the running instance of `dataDir` (it holds the lock, the way the bot does)
+ * and `PATH` and `HOME` name an empty folder, so the real job's install plan fails at once (no uv, no python3 — the plan also looks
+ * in `~/.local/bin`) instead of downloading.
+ */
+async function runAsInstanceWithEmptyPath(body: () => Promise<void>): Promise<void> {
+  const savedDataDir = process.env.DATA_DIR;
+  const savedPath = process.env.PATH;
+  const savedHome = process.env.HOME;
+  const emptyPathDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stt-empty-path-'));
+  process.env.DATA_DIR = dataDir;
+  try {
+    assert.equal(tryAcquireLock().ok, true, 'the test process holds the data dir like the running bot');
+    process.env.PATH = emptyPathDir;
+    process.env.HOME = emptyPathDir;
+    await body();
+  } finally {
+    process.env.PATH = savedPath;
+    process.env.HOME = savedHome;
+    releaseLock();
+    if (savedDataDir === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = savedDataDir;
+    fs.rmSync(emptyPathDir, { recursive: true, force: true });
+  }
+}
+
+test('the real install job the running instance starts may write its data dir: it fails on its own install plan, not on the data-dir guard', { timeout: 30_000 }, async () => {
+  await runAsInstanceWithEmptyPath(async () => {
+    const deps: SttInstallJobDeps = { ...createDefaultSttInstallJobDeps(() => dataDir), pollIntervalMs: 60, log: () => {} };
+    const result = await createSttInstallJobManager(deps).start({ reportTo: () => {} });
+    assert.equal(result.phase, 'failed');
+    assert.equal(result.error, missingPythonToolError, 'the job wrote the plan\'s own error (no uv, no python3) into the data dir');
+  });
+});
+
+test('the real install job started without the instance\'s lock leaves a data dir a running instance holds unchanged', { timeout: 30_000 }, async () => {
+  await runAsInstanceWithEmptyPath(async () => {
+    const before = readDirectorySnapshot(dataDir);
+    const job = spawnSync(process.execPath, [getSttInstallEntryPath(), dataDir], { env: process.env, encoding: 'utf8', timeout: 20_000 });
+    assert.notEqual(job.status, 0, 'the job did not install');
+    assert.deepEqual(readDirectorySnapshot(dataDir), before);
+  });
 });
 
 test('the entry path resolves to the compiled job beside the module, or the build output from sources', () => {

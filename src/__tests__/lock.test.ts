@@ -26,6 +26,10 @@ import {
   waitForOtherInstanceToLeave,
   checkHoldsDataDir,
   claimDataDirForHotWorker,
+  claimDataDirForInstanceJob,
+  createInstanceLockArguments,
+  getOwnInstanceLock,
+  readInstanceLockArgument,
 } from '../instanceLock';
 import * as crypto from 'crypto';
 import { resetLegacyNameState } from '../legacyNames';
@@ -315,6 +319,43 @@ test('a hot supervisor reads its worker\'s lock (same bot token, this host) in t
     claimDataDirForHotWorker(null);
     fs.rmSync(otherDataDir, { recursive: true, force: true });
   }
+});
+
+test('a job the instance started reads the instance\'s lock it was handed as its own — only that pid and start, only in that data dir', () => {
+  writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-01-01T00:00:00.000Z' });
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'before the claim');
+  const otherDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-lock-other-'));
+  try {
+    claimDataDirForInstanceJob({ directory: tmpRoot, lock: { pid: livePid, startedAt: '2026-01-01T00:00:00.000Z' } });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'the instance that started the job');
+    fs.writeFileSync(path.join(otherDataDir, 'instance.lock'), fs.readFileSync(lockPath()));
+    assert.equal(checkIsDataDirHeldByOtherInstance(otherDataDir), true, 'the same lock in another data dir');
+    writeLock({ pid: livePid, hostname: 'renamed-host', pidNamespace: readOwnPidNamespace(), startedAt: '2026-01-01T00:00:00.000Z' });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'the instance\'s host was renamed while it ran');
+    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-02-02T00:00:00.000Z' });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'the same pid started again: another instance');
+    writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-01-01T00:00:00.000Z' });
+    claimDataDirForInstanceJob({ directory: tmpRoot, lock: { pid: deadPid, startedAt: '2026-01-01T00:00:00.000Z' } });
+    assert.equal(checkHoldsDataDir(tmpRoot), false, 'the instance is gone: the job holds nothing');
+  } finally {
+    claimDataDirForInstanceJob(null);
+    fs.rmSync(otherDataDir, { recursive: true, force: true });
+  }
+});
+
+test('the instance\'s lock goes to a job on its command line and back: what it took, nothing before or after', () => {
+  assert.equal(getOwnInstanceLock(), null, 'no lock taken');
+  assert.equal(tryAcquireLock().ok, true);
+  const ownLock = getOwnInstanceLock();
+  const lockOnDisk = JSON.parse(fs.readFileSync(lockPath(), 'utf8'));
+  assert.deepEqual(ownLock, { pid: process.pid, startedAt: lockOnDisk.startedAt });
+  assert.ok(ownLock);
+  assert.deepEqual(readInstanceLockArgument(['node', 'job.js', tmpRoot, '--force', ...createInstanceLockArguments(ownLock)]), ownLock);
+  for (const malformed of [[], ['--instance-lock'], ['--instance-lock', 'abc:2026'], ['--instance-lock', '12'], ['--instance-lock', '12:'], ['--instance-lock', ':2026']]) {
+    assert.equal(readInstanceLockArgument(malformed), null, malformed.join(' '));
+  }
+  releaseLock();
+  assert.equal(getOwnInstanceLock(), null, 'released');
 });
 
 test('checkIsDataDirHeldByOtherInstance: a cached answer is at most a second old, an uncached one reads the lock again', () => {

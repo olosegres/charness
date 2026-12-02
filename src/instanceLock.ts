@@ -196,13 +196,68 @@ export function claimDataDirForHotWorker(directory: string | null): void {
   hotWorkerDataDir = directory === null ? null : { directory: path.resolve(directory), tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN) };
 }
 
-/** @description Is the lock `holder`, read in `directory`, this process's own — the one it took, or its hot worker's? */
+/** @description The lock this process took ({@link tryAcquireLock}) while it holds it: what a job it starts claims ({@link claimDataDirForInstanceJob}). */
+export function getOwnInstanceLock(): OwnInstanceLock | null {
+  return ownLockStartedAt === null ? null : { pid: process.pid, startedAt: ownLockStartedAt };
+}
+
+/** A running instance's lock as a job it started names it: the pid and the `startedAt` of that lock. */
+export interface OwnInstanceLock {
+  pid: number;
+  startedAt: string;
+}
+
+/** The command-line flag that hands a job the running instance's lock: `--instance-lock <pid>:<startedAt>`. */
+export const instanceLockFlag = '--instance-lock';
+
+/** @description The command-line arguments that hand `lock` to a job ({@link readInstanceLockArgument} reads them back). */
+export function createInstanceLockArguments(lock: OwnInstanceLock): string[] {
+  return [instanceLockFlag, `${lock.pid}:${lock.startedAt}`];
+}
+
+/** @description The lock a job's command line hands it ({@link createInstanceLockArguments}), or null when it names none or a malformed one. */
+export function readInstanceLockArgument(argv: readonly string[]): OwnInstanceLock | null {
+  const flagIndex = argv.indexOf(instanceLockFlag);
+  const value = flagIndex < 0 ? undefined : argv[flagIndex + 1];
+  const separatorIndex = value?.indexOf(':') ?? -1;
+  if (value === undefined || separatorIndex <= 0) return null;
+  const pid = Number(value.slice(0, separatorIndex));
+  const startedAt = value.slice(separatorIndex + 1);
+  return Number.isInteger(pid) && pid > 0 && startedAt !== '' ? { pid, startedAt } : null;
+}
+
+/** A job's claim on the data dir it writes for the running instance that started it ({@link claimDataDirForInstanceJob}). */
+export interface InstanceJobClaim {
+  directory: string;
+  /** That instance's lock, as its command line named it. */
+  lock: OwnInstanceLock;
+}
+
+let instanceJobClaim: InstanceJobClaim | null = null;
+
+/**
+ * @description Called by a job the running instance started to write into its data dir (the speech-engine install): the instance
+ * hands its {@link getOwnInstanceLock} on the job's command line, and from then on the live lock in `claim.directory` with exactly
+ * that pid and `startedAt` counts as this process's own. A command-line argument, never an environment variable: an agent the bot
+ * starts inherits its environment and must not inherit the claim. `null` drops the claim.
+ */
+export function claimDataDirForInstanceJob(claim: InstanceJobClaim | null): void {
+  instanceJobClaim = claim === null ? null : { directory: path.resolve(claim.directory), lock: claim.lock };
+}
+
+/**
+ * @description Is the lock `holder`, read in `directory`, this process's own — the one it took, its hot worker's, or the instance's
+ * that started this job? The job's claimed holder needs only a live pid here: the host name it records can be an old one (a renamed
+ * host).
+ */
 function checkIsOwnLock(directory: string, holder: LockData): boolean {
   if (holder.pid === process.pid && ownLockStartedAt !== null && holder.startedAt === ownLockStartedAt) return true;
-  const holderState = getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
-  if (holderState !== 'live') return false;
+  const resolvedDirectory = path.resolve(directory);
+  if (instanceJobClaim !== null && instanceJobClaim.directory === resolvedDirectory
+    && holder.pid === instanceJobClaim.lock.pid && holder.startedAt === instanceJobClaim.lock.startedAt) return isAlive(holder.pid);
+  if (getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() }) !== 'live') return false;
   if (holder.pid === process.pid) return true;
-  return hotWorkerDataDir !== null && hotWorkerDataDir.directory === path.resolve(directory) && holder.tokenHash === hotWorkerDataDir.tokenHash;
+  return hotWorkerDataDir !== null && hotWorkerDataDir.directory === resolvedDirectory && holder.tokenHash === hotWorkerDataDir.tokenHash;
 }
 
 /** @description Does this process (or, for a hot supervisor, its worker) hold the instance lock of `directory`? */

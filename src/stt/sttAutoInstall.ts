@@ -13,6 +13,7 @@ import {
   type SttInstallProgress,
 } from './sttInstall';
 import { dataDirFs } from '../dataDirFs';
+import { createInstanceLockArguments, getOwnInstanceLock } from '../instanceLock';
 
 /**
  * @description The install job manager, shared by the boot auto-install and the `/stt` "Enable local
@@ -83,8 +84,12 @@ export function getSttInstallEntryPath(): string {
 /** @description The production dependencies; the data dir is read when used (a cold start may move the default one). */
 export function createDefaultSttInstallJobDeps(getDataDir: () => string): SttInstallJobDeps {
   return {
-    launchEntry: (extraArgs) =>
-      startExternallyParentedProcess(process.execPath, [getSttInstallEntryPath(), getDataDir(), ...extraArgs], getSttChildEnv()),
+    launchEntry: (extraArgs) => {
+      // The job writes into this instance's data dir: it is handed the instance's lock, or the data-dir guard refuses its writes.
+      const ownLock = getOwnInstanceLock();
+      const lockArgs = ownLock ? createInstanceLockArguments(ownLock) : [];
+      return startExternallyParentedProcess(process.execPath, [getSttInstallEntryPath(), getDataDir(), ...extraArgs, ...lockArgs], getSttChildEnv());
+    },
     checkIsLaunchedAlive: checkIsProcessIdentityCurrent,
     checkIsInstalling: () => isGigaamInstalling(getDataDir()),
     readProgress: () => readSttInstallProgress(getDataDir()),

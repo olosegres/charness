@@ -73,6 +73,7 @@ belongs to the running instance pid N …; this supervisor does not start on it"
 started the bot's OpenCode server nor wrote its server files, and nothing of the bot's code it runs writes into that
 `DATA_DIR`: a log line or a trace record is skipped, any other write fails with "refusing to write <file>: <dir> belongs to the
 running instance pid N (its instance.lock), not to this process (pid M)". Only what agents record there on purpose passes
-(`charness claude-profiles`, the bot's hooks in its agents). Give it a `DATA_DIR` and
+(`charness claude-profiles`, the bot's hooks in its agents), and the jobs the bot starts itself: the speech-engine install
+is handed the bot's lock on its command line and installs into its data dir. Give it a `DATA_DIR` and
 an `XDG_CONFIG_HOME` of its own (OpenCode's plugin folder is under the latter); a test file run by hand takes both from
 `--import ./src/__tests__/globalTestSetup.ts`.
