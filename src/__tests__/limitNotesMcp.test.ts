@@ -43,6 +43,7 @@ const emptyReport: ClaudeProfilesReport = { model: null, relevantBuckets: [], re
 let fakeHome: string;
 let originalHome: string | undefined;
 let handle: SchedulerMcpHandle;
+let store: StateStore;
 let ledger: RequestLedger;
 let clients: Client[];
 /** The notes the fake bot has due, by conversation: taking one empties it, like the real notes do. */
@@ -60,7 +61,7 @@ beforeEach(async () => {
   fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-limit-mcp-'));
   process.env.HOME = fakeHome;
   const dataDir = path.join(fakeHome, 'data');
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  store = new StateStore(dataDir, { saveDebounceMs: 5 });
   await store.init();
   ledger = new RequestLedger({ store, history: new RotatingJsonlFile(path.join(dataDir, 'requests.jsonl'), requestHistoryMaxBytes) });
   await ledger.load();
@@ -114,6 +115,9 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const client of clients) await client.close().catch(() => {});
   await handle.stop();
+  // A request the test closed schedules a debounced state save; its atomic write (a tmp file renamed onto state.json) would land in the
+  // folder while it is being removed (ENOTEMPTY on a loaded box). `flush` cancels the timer and awaits any write already on its way.
+  await store.flush();
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
   fs.rmSync(fakeHome, { recursive: true, force: true });
