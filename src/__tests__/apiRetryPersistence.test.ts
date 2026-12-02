@@ -26,6 +26,7 @@ import { StateStore } from '../state';
 import { type ApiRetryState } from '../types';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const threadA: SessionKey = makeTelegramKey(-1001234567890, 11);
 const threadB: SessionKey = makeTelegramKey(-1001234567890, 22);
@@ -60,11 +61,10 @@ describe('StateStore api-retry collection', () => {
   afterEach(async () => {
     // Flush before removing the dir — a still-armed debounced save firing
     // after rmSync logs a harmless-but-noisy ENOENT from the background flush.
-    for (const store of createdStores) await store.flush();
-    createdStores = [];
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
-    fs.rmSync(fakeHome, { recursive: true, force: true });
+    await removeStoreFolder(fakeHome, createdStores);
+    createdStores = [];
   });
 
   it('round-trips an armed retry across a StateStore reload', async () => {

@@ -14,6 +14,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { StateStore } from '../state';
+import { removeStoreFolder } from './stateStoreTestKit';
 import { keyToString } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
@@ -22,15 +23,24 @@ const topicB = makeTelegramKey(-1001111111111, 12);
 
 let dataDir: string;
 let store: StateStore;
+/** Every store the suite opened: flushed before its folder is removed. */
+const openStores: StateStore[] = [];
+
+/** Open a store over the test's folder, recorded so the teardown flushes it. */
+function createStore(): StateStore {
+  const opened = new StateStore(dataDir);
+  openStores.push(opened);
+  return opened;
+}
 
 describe('StateStore: Claude account profiles', () => {
   before(async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-profiles-state-'));
-    store = new StateStore(dataDir);
+    store = createStore();
     await store.init();
   });
 
-  after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  after(() => removeStoreFolder(dataDir, openStores));
 
   it('starts with no profiles: everything resolves to default', () => {
     assert.deepEqual(store.getClaudeProfileRecords(), {});
@@ -98,7 +108,7 @@ describe('StateStore: Claude account profiles', () => {
     assert.equal(store.getClaudeProfileOverride(topicA), 'ghost');
     assert.equal(store.resolveClaudeProfileName(topicA), 'default');
     await store.flush();
-    const reloaded = new StateStore(dataDir);
+    const reloaded = createStore();
     await reloaded.init();
     assert.equal(reloaded.getClaudeProfileOverride(topicA), 'ghost');
     assert.equal(reloaded.resolveClaudeProfileName(topicA), 'default');
@@ -113,7 +123,7 @@ describe('StateStore: Claude account profiles', () => {
     assert.equal(store.checkIsClaudeAutoSwitchOnLimitEnabled(topicA), true);
     assert.equal(store.checkIsClaudeAutoSwitchOnLimitEnabled(topicB), false);
     await store.flush();
-    const reloaded = new StateStore(dataDir);
+    const reloaded = createStore();
     await reloaded.init();
     assert.equal(reloaded.getClaudeAutoSwitchOnLimitGlobalDefault(), false, 'an explicit OFF survives a restart and stays off');
     assert.equal(reloaded.getClaudeAutoSwitchOnLimitOverride(topicA), true);
@@ -126,12 +136,12 @@ describe('StateStore: Claude account profiles', () => {
     const stored = JSON.parse(fs.readFileSync(statePath, 'utf8'));
     delete stored.claudeAutoSwitchOnLimitEnabled;
     fs.writeFileSync(statePath, JSON.stringify(stored));
-    const unset = new StateStore(dataDir);
+    const unset = createStore();
     await unset.init();
     assert.equal(unset.checkIsClaudeAutoSwitchOnLimitEnabled(topicB), true);
     stored.claudeAutoSwitchOnLimitEnabled = false;
     fs.writeFileSync(statePath, JSON.stringify(stored));
-    const turnedOff = new StateStore(dataDir);
+    const turnedOff = createStore();
     await turnedOff.init();
     assert.equal(turnedOff.checkIsClaudeAutoSwitchOnLimitEnabled(topicB), false);
   });

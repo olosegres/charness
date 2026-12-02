@@ -13,21 +13,31 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { StateStore } from '../state';
+import { removeStoreFolder } from './stateStoreTestKit';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
 const topic = makeTelegramKey(-1001111111111, 11);
 
 let dataDir: string;
 let store: StateStore;
+/** Every store the suite opened: flushed before its folder is removed. */
+const openStores: StateStore[] = [];
+
+/** Open a store over the test's folder, recorded so the teardown flushes it. */
+function createStore(): StateStore {
+  const opened = new StateStore(dataDir);
+  openStores.push(opened);
+  return opened;
+}
 
 describe('StateStore: fallback chain, OpenCode limit marks, parked sessions', () => {
   before(async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fallback-chain-state-'));
-    store = new StateStore(dataDir);
+    store = createStore();
     await store.init();
   });
 
-  after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  after(() => removeStoreFolder(dataDir, openStores));
 
   it('starts empty and persists a chain, validated on the way in and out', async () => {
     assert.deepEqual(store.getFallbackChain(), []);
@@ -36,7 +46,7 @@ describe('StateStore: fallback chain, OpenCode limit marks, parked sessions', ()
       { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' },
       { backend: 'claude', profile: 'work', model: 'fable' }, // a duplicate is folded
     ]);
-    const reloaded = new StateStore(dataDir);
+    const reloaded = createStore();
     await reloaded.init();
     assert.deepEqual(reloaded.getFallbackChain(), [
       { backend: 'claude', profile: 'work', model: 'fable' },
@@ -55,7 +65,7 @@ describe('StateStore: fallback chain, OpenCode limit marks, parked sessions', ()
     const raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')) as { fallbackChain: Array<Record<string, unknown>> };
     assert.equal(raw.fallbackChain[0].disabled, true);
     assert.equal('disabled' in raw.fallbackChain[1], false);
-    const reloaded = new StateStore(dataDir);
+    const reloaded = createStore();
     await reloaded.init();
     assert.deepEqual(reloaded.getFallbackChain(), [
       { backend: 'claude', profile: 'work', model: null, disabled: true },
@@ -95,7 +105,7 @@ describe('StateStore: fallback chain, OpenCode limit marks, parked sessions', ()
     await store.setAgent(topic, { name: 'opencode', opencodeSessionId: 'ses_live' });
     await store.setParkedSession(topic, { adapterName: 'claude-json-stream', claudeSessionId: '11111111-1111-4111-8111-111111111111', parkedAt: '2026-10-12T10:00:00.000Z' });
     await store.flush();
-    const reloaded = new StateStore(dataDir);
+    const reloaded = createStore();
     await reloaded.init();
     assert.equal(reloaded.getParkedSession(topic)?.claudeSessionId, '11111111-1111-4111-8111-111111111111');
     await store.clearAgentSessionIds(topic);

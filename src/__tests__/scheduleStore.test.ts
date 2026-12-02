@@ -35,6 +35,7 @@ import {
 import { RunLedger, maxLedgerBytes, type ScheduleRunRecord } from '../scheduler/runLedger';
 import type { ScheduleSpec } from '../scheduler/types';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const threadA: SessionKey = makeTelegramKey(-1001234567890, 11);
 const threadB: SessionKey = makeTelegramKey(-1001234567890, 22);
@@ -112,11 +113,10 @@ describe('StateStore schedule collection', () => {
   afterEach(async () => {
     // Flush before removing the dir — a still-armed debounced save firing
     // after rmSync logs a harmless-but-noisy ENOENT from the background flush.
-    for (const store of createdStores) await store.flush();
-    createdStores = [];
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
-    fs.rmSync(fakeHome, { recursive: true, force: true });
+    await removeStoreFolder(fakeHome, createdStores);
+    createdStores = [];
   });
 
   it('tells the status listener which conversation\'s schedules changed: a create, a pause, a rewrite and a cancel — a watched worker coming and going', async () => {

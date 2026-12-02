@@ -22,25 +22,36 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { StateStore } from '../state';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 let tmpRoot: string;
+/** Every store a test opened: flushed before its folder is removed. */
+let openStores: StateStore[] = [];
 
 beforeEach(() => {
+  openStores = [];
   tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-heartbeat-'));
 });
 
-afterEach(() => {
-  fs.rmSync(tmpRoot, { recursive: true, force: true });
+afterEach(async () => {
+  await removeStoreFolder(tmpRoot, openStores);
 });
 
-test('fresh store → getDowntimeMs returns null', async () => {
+/** Open a store over the test's folder, recorded so the teardown flushes it. */
+function createStore(): StateStore {
   const store = new StateStore(tmpRoot);
+  openStores.push(store);
+  return store;
+}
+
+test('fresh store → getDowntimeMs returns null', async () => {
+  const store = createStore();
   await store.init();
   assert.equal(store.getDowntimeMs(), null);
 });
 
 test('touchHeartbeat → getDowntimeMs returns small positive ms', async () => {
-  const store = new StateStore(tmpRoot);
+  const store = createStore();
   await store.init();
 
   store.touchHeartbeat(1_000_000);
@@ -50,7 +61,7 @@ test('touchHeartbeat → getDowntimeMs returns small positive ms', async () => {
 });
 
 test('downtime is never negative even if clocks skew', async () => {
-  const store = new StateStore(tmpRoot);
+  const store = createStore();
   await store.init();
 
   // Stamp in the FUTURE relative to the read clock — simulates wall-clock
@@ -62,13 +73,13 @@ test('downtime is never negative even if clocks skew', async () => {
 });
 
 test('heartbeat survives flush + fresh store init (the cross-process case)', async () => {
-  const storeA = new StateStore(tmpRoot);
+  const storeA = createStore();
   await storeA.init();
   storeA.touchHeartbeat(1_700_000_000_000);
   await storeA.flush();
 
   // Brand-new store on the same dir — simulates the nodemon respawn.
-  const storeB = new StateStore(tmpRoot);
+  const storeB = createStore();
   await storeB.init();
 
   const downtime = storeB.getDowntimeMs(1_700_000_000_500);
@@ -89,7 +100,7 @@ test('older state.json without lastHeartbeatAt loads and returns null downtime',
     }, null, 2),
   );
 
-  const store = new StateStore(tmpRoot);
+  const store = createStore();
   await store.init();
   assert.equal(store.getDowntimeMs(), null);
 });
@@ -98,7 +109,7 @@ test('touchHeartbeat is cheap: many calls coalesce via debounced save', async ()
   // Smoke: 100 calls should not throw or leak. We don't assert disk write
   // count (that's an internal detail of scheduleSave's debounce) — just
   // that the API stays consistent under repeated use.
-  const store = new StateStore(tmpRoot);
+  const store = createStore();
   await store.init();
 
   for (let i = 0; i < 100; i += 1) {
@@ -109,7 +120,7 @@ test('touchHeartbeat is cheap: many calls coalesce via debounced save', async ()
 });
 
 test('lastHeartbeatAt is the LAST value passed, not the first or some merged value', async () => {
-  const store = new StateStore(tmpRoot);
+  const store = createStore();
   await store.init();
 
   store.touchHeartbeat(1_000);

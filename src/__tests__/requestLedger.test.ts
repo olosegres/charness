@@ -32,6 +32,7 @@ import type { ClosedRequestRecord, RequestOrigin } from '../requests/types';
 import { RotatingJsonlFile } from '../utils/rotatingJsonlFile';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { makeTestKey, registerTestSessionKeyCodec } from '../connectors/test/sessionKeyCodec';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const topicKey: SessionKey = makeTelegramKey(-1001234567890, 42);
 const otherTopicKey: SessionKey = makeTelegramKey(-1001234567890, 99);
@@ -59,11 +60,10 @@ beforeEach(() => {
 let createdStores: StateStore[] = [];
 
 afterEach(async () => {
-  await Promise.all(createdStores.map((store) => store.flush()));
-  createdStores = [];
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
-  fs.rmSync(fakeHome, { recursive: true, force: true });
+  await removeStoreFolder(fakeHome, createdStores);
+  createdStores = [];
 });
 
 async function createStore(): Promise<StateStore> {

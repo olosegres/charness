@@ -39,6 +39,7 @@ import { StateStore } from '../state';
 import { buildMidTurnInboxHookCommand, createMidTurnInbox, getMidTurnInboxDir, type MidTurnInbox } from '../utils/midTurnInbox';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { buildReport, hourMs, minuteMs, nowMs } from './limitNotesFixtures';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const key: SessionKey = makeTelegramKey(-1001111111111, 401);
 const secondKey: SessionKey = makeTelegramKey(-1001111111111, 402);
@@ -476,8 +477,7 @@ describe('on the real json-stream adapter, a real StateStore and the real hook',
   afterEach(async () => {
     engine.stop();
     adapter['clearTimers'](session);
-    for (const store of stores.splice(0)) await store.flush();
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    await removeStoreFolder(dataDir, stores.splice(0));
   });
 
   it('L6 + L4 + L2: a mid-turn note read by the running turn moves nothing a lifecycle reader looks at — no stdin, no request, no stamp, no busy flag — and stamps only its own record', async () => {

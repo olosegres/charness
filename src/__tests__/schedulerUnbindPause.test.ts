@@ -19,6 +19,7 @@ import { createScheduleForThread, recordCheckStatusLine } from '../scheduler/sto
 import { pauseSchedulesOnUnbind, type UnbindPauseDeps } from '../scheduler/unbindPause';
 import { createScheduleDelivery, type ScheduleDeliveryDeps } from '../scheduler/delivery';
 import type { CheckStatusLine, ScheduleRecord } from '../scheduler/types';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const topic: SessionKey = makeTelegramKey(-1001234567890, 11);
 const otherTopic: SessionKey = makeTelegramKey(-1001234567890, 22);
@@ -42,10 +43,9 @@ describe('pausing a topic\'s schedules on /unbind', () => {
   });
 
   afterEach(async () => {
-    await store.flush();
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
-    fs.rmSync(fakeHome, { recursive: true, force: true });
+    await removeStoreFolder(fakeHome, [store]);
   });
 
   async function seed(name: string, extra: Partial<ScheduleRecord> = {}, key: SessionKey = topic): Promise<ScheduleRecord> {
@@ -217,10 +217,9 @@ describe('recordCheckStatusLine', () => {
   });
 
   afterEach(async () => {
-    await store.flush();
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
-    fs.rmSync(fakeHome, { recursive: true, force: true });
+    await removeStoreFolder(fakeHome, [store]);
   });
 
   it('sets the line and the time of the last one; clearing drops only the line; a job that is gone answers false', async () => {

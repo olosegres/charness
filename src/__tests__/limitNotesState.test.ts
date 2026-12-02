@@ -17,6 +17,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
 import type { LimitNoteRecord } from '../limitNotes/plan';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 const threadA: SessionKey = makeTelegramKey(-1001111111111, 11);
 const threadB: SessionKey = makeTelegramKey(-1001111111111, 22);
@@ -60,11 +61,10 @@ describe('StateStore: the accounts notes and the limit reminders', () => {
   });
 
   afterEach(async () => {
-    for (const store of createdStores) await store.flush();
-    createdStores = [];
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
-    fs.rmSync(fakeHome, { recursive: true, force: true });
+    await removeStoreFolder(fakeHome, createdStores);
+    createdStores = [];
   });
 
   describe('the note record', () => {

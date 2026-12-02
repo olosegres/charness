@@ -23,6 +23,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { StateStore } from '../state';
+import { removeStoreFolder } from './stateStoreTestKit';
 import { topicInviteTtlMs } from '../topicTalkers';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { getTelegramChatId, makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -30,8 +31,11 @@ import { getTelegramChatId, makeTelegramKey } from '../connectors/telegram/sessi
 let dataDir: string;
 let fakeHome: string;
 let originalHome: string | undefined;
+/** Every store a test opened: flushed before its folder is removed. */
+let openStores: StateStore[] = [];
 
 beforeEach(() => {
+  openStores = [];
   fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-home-'));
   dataDir = path.join(fakeHome, '.charness');
   fs.mkdirSync(dataDir, { recursive: true });
@@ -42,11 +46,18 @@ beforeEach(() => {
   process.env.HOME = fakeHome;
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = originalHome;
-  fs.rmSync(fakeHome, { recursive: true, force: true });
+  await removeStoreFolder(fakeHome, openStores);
 });
+
+/** Open a store over the test's `dataDir`, recorded so the teardown flushes it. */
+function createStore(options?: ConstructorParameters<typeof StateStore>[1]): StateStore {
+  const store = new StateStore(dataDir, options);
+  openStores.push(store);
+  return store;
+}
 
 const key1: SessionKey = makeTelegramKey(-1001234567890, 42);
 const key2: SessionKey = makeTelegramKey(-1001234567890, 99);
@@ -55,7 +66,7 @@ test('R4: legacy ~/.telegram-bot-messages.json is renamed to .bak on init', asyn
   const legacy = path.join(fakeHome, '.telegram-bot-messages.json');
   fs.writeFileSync(legacy, JSON.stringify({ '12345': [1, 2, 3] }));
 
-  const store = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const store = createStore({ saveDebounceMs: 20 });
   await store.init();
 
   assert.equal(fs.existsSync(legacy), false, 'legacy file should be gone');
@@ -64,13 +75,13 @@ test('R4: legacy ~/.telegram-bot-messages.json is renamed to .bak on init', asyn
 });
 
 test('R4: init is a no-op if there is no legacy file', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const store = createStore({ saveDebounceMs: 20 });
   await store.init();
   assert.equal(store.getLegacyMigrationPath(), null);
 });
 
 test('R5: concurrent setBinding under the same key serialises and both writes land', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
 
   // Fire two writes for the same key concurrently. Without the per-key
@@ -93,7 +104,7 @@ test('R5: concurrent setBinding under the same key serialises and both writes la
 });
 
 test('R5: concurrent setBinding on DIFFERENT keys both land', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
 
   await Promise.all([
@@ -107,7 +118,7 @@ test('R5: concurrent setBinding on DIFFERENT keys both land', async () => {
 });
 
 test('scheduler MCP port: undefined by default, persisted + reloaded across restarts', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   assert.equal(store.getPersistedSchedulerMcpPort(), undefined, 'no port persisted on a fresh store');
 
@@ -116,18 +127,18 @@ test('scheduler MCP port: undefined by default, persisted + reloaded across rest
 
   // A fresh store over the same dataDir must reload the persisted port (the
   // whole point: the next boot reuses it so registrations stay valid).
-  const reloaded = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const reloaded = createStore({ saveDebounceMs: 5 });
   await reloaded.init();
   assert.equal(reloaded.getPersistedSchedulerMcpPort(), 41234, 'reloaded from disk');
 });
 
 test('the install message of the local speech engine keeps its "enable on done" flag across a restart; an unreadable record reads as none', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   assert.equal(store.getSttInstallProgressMessage(), null);
 
   await store.setSttInstallProgressMessage({ threadKey: '-1001111111111:77', messageId: 321, shouldEnableOnDone: true });
-  const reloaded = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const reloaded = createStore({ saveDebounceMs: 5 });
   await reloaded.init();
   assert.deepEqual(reloaded.getSttInstallProgressMessage(), { threadKey: '-1001111111111:77', messageId: 321, shouldEnableOnDone: true });
 
@@ -138,7 +149,7 @@ test('the install message of the local speech engine keeps its "enable on done" 
   assert.equal(reloaded.getSttInstallProgressMessage(), null);
 
   fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ sttInstallProgress: { threadKey: '-1001111111111:77', messageId: 'not a number' } }));
-  const damaged = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const damaged = createStore({ saveDebounceMs: 5 });
   await damaged.init();
   assert.equal(damaged.getSttInstallProgressMessage(), null);
 });
@@ -147,7 +158,7 @@ test('R6: corrupted state.json is archived and store starts fresh', async () => 
   const statePath = path.join(dataDir, 'state.json');
   fs.writeFileSync(statePath, '{ this is not valid json');
 
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
 
   assert.equal(store.wasCorruptedOnLoad(), true, 'corruption flag must be set');
@@ -160,7 +171,7 @@ test('R6: corrupted state.json is archived and store starts fresh', async () => 
 });
 
 test('R6: missing state.json is treated as a fresh start (no archive, no corruption flag)', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   assert.equal(store.wasCorruptedOnLoad(), false);
   assert.equal(store.getCorruptedArchivePath(), null);
@@ -170,13 +181,13 @@ test('R6: missing state.json is treated as a fresh start (no archive, no corrupt
 test('R6: valid state.json is loaded and bindings are visible after restart', async () => {
   // Round-trip persistence: write some data, reload from disk in a
   // second store instance, confirm the bindings are intact.
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setBinding(key1, 'alpha');
   await first.setAgent(key1, { name: 'claude' });
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.wasCorruptedOnLoad(), false);
   assert.equal(second.getBinding(key1)?.subdir, 'alpha');
@@ -199,7 +210,7 @@ test('Forward-compat: state.json with an unknown future field still loads cleanl
   };
   fs.writeFileSync(statePath, JSON.stringify(futureShape));
 
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   assert.equal(store.wasCorruptedOnLoad(), false, 'unknown field must not trigger corruption');
   assert.equal(store.listBindings().length, 1, 'binding must survive');
@@ -207,7 +218,7 @@ test('Forward-compat: state.json with an unknown future field still loads cleanl
 });
 
 test('pinnedStatusText: set → get round-trips on the binding row', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setBinding(key1, 'alpha');
   await store.setBindingPinnedStatusText(key1, 'Claude · idle');
@@ -219,19 +230,19 @@ test('pinnedStatusText: survives a reload from disk (the B8 restart case)', asyn
   // restart, so the persisted text is the ONLY thing that lets the boot
   // refresh wave skip identical-banner edits. If this doesn't survive a
   // reload, the whole B8 fix is a no-op.
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setBinding(key1, 'alpha');
   await first.setBindingPinnedStatusText(key1, 'Claude · running');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getBinding(key1)?.pinnedStatusText, 'Claude · running');
 });
 
 test('pinnedStatusText: passing null clears it on disk', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setBinding(key1, 'alpha');
   await first.setBindingPinnedStatusText(key1, 'Claude · running');
@@ -244,13 +255,13 @@ test('pinnedStatusText: passing null clears it on disk', async () => {
   const raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
   assert.equal('pinnedStatusText' in raw.bindings[keyToString(key1)], false);
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getBinding(key1)?.pinnedStatusText, undefined);
 });
 
 test('pinnedStatusText: no-op when binding does not exist (no dangling row)', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setBindingPinnedStatusText(key1, 'orphan');
   assert.equal(store.getBinding(key1), null, 'must not create a binding row');
@@ -260,7 +271,7 @@ test('pinnedStatusText: setting the same text twice does not re-mark for save', 
   // Mirrors setBindingPinnedStatusMessageId: an unchanged value is a no-op.
   // We assert idempotency via the on-disk round-trip rather than spying on
   // scheduleSave (private), which is enough to prove the value is stable.
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setBinding(key1, 'alpha');
   await store.setBindingPinnedStatusText(key1, 'same');
@@ -270,41 +281,41 @@ test('pinnedStatusText: setting the same text twice does not re-mark for save', 
 });
 
 test('pinnedStatusText: persists alongside pinnedStatusMessageId independently', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setBinding(key1, 'alpha');
   await first.setBindingPinnedStatusMessageId(key1, 777);
   await first.setBindingPinnedStatusText(key1, 'Claude · idle');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getBinding(key1)?.pinnedStatusMessageId, 777);
   assert.equal(second.getBinding(key1)?.pinnedStatusText, 'Claude · idle');
 });
 
 test('pairedGroupId: defaults to null when never paired', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   assert.equal(store.getPairedGroupId(), null);
 });
 
 test('pairedGroupId: set → get round-trips and survives a reload from disk', async () => {
   const groupId = -1009876543210;
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setPairedGroupId(groupId);
   assert.equal(first.getPairedGroupId(), groupId);
 
   // setPairedGroupId flushes immediately — a second store reads it back
   // without an explicit flush, proving the id is durable across restart.
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getPairedGroupId(), groupId);
 });
 
 test('clearAgentSessionIds: removes both session ids but keeps name and model', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'opencode', model: 'anthropic/claude-3-5-sonnet' });
   await store.setClaudeSessionId(key1, 'claude-uuid-1');
@@ -325,14 +336,14 @@ test('clearAgentSessionIds: removes both session ids but keeps name and model', 
 });
 
 test('clearAgentSessionIds: no-op when the thread has no agent record', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.clearAgentSessionIds(key1);
   assert.equal(store.getAgent(key1), null, 'must not create a dangling agent row');
 });
 
 test('setAgentMcpToolDigest: persisted on the agent row, dropped with the session ids (L4)', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgentMcpToolDigest(key1, 'orphan');
   assert.equal(store.getAgent(key1), null, 'merge-only: no row is created for a digest');
@@ -348,7 +359,7 @@ test('setAgentMcpToolDigest: persisted on the agent row, dropped with the sessio
 });
 
 test('clearAgentSessionIds: also drops the session-start timestamp', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'claude' });
   await store.setClaudeSessionId(key1, 'claude-uuid-1');
@@ -366,7 +377,7 @@ test('clearAgentSessionIds: also drops the session-start timestamp', async () =>
 // ── setAgentStartedAt (session-start timestamp for /status) ──
 
 test('setAgentStartedAt: merges onto the agent row without flipping name, coexists with session ids', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'claude', model: 'sonnet' });
   await store.setClaudeSessionId(key1, 'claude-uuid-1');
@@ -381,7 +392,7 @@ test('setAgentStartedAt: merges onto the agent row without flipping name, coexis
 });
 
 test('setAgentStartedAt: a later setAgent (model change) does NOT wipe startedAt (merge)', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'opencode' });
   await store.setAgentStartedAt(key1, '2026-06-27T19:42:10+04:00');
@@ -393,21 +404,21 @@ test('setAgentStartedAt: a later setAgent (model change) does NOT wipe startedAt
 });
 
 test('setAgentStartedAt: no-op when the thread has no agent record (needs a live agent)', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgentStartedAt(key1, '2026-06-27T19:42:10+04:00');
   assert.equal(store.getAgent(key1), null, 'must not create a dangling agent row');
 });
 
 test('setAgentStartedAt: persists to disk and survives a reload', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setAgent(key1, { name: 'claude' });
   await first.setClaudeSessionId(key1, 'claude-uuid-1');
   await first.setAgentStartedAt(key1, '2026-06-27T19:42:10+04:00');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getAgent(key1)?.startedAt, '2026-06-27T19:42:10+04:00', 'startedAt must survive a restart');
 });
@@ -415,7 +426,7 @@ test('setAgentStartedAt: persists to disk and survives a reload', async () => {
 // ── setSeenWatermark (reattach recap watermark) ──
 
 test('setSeenWatermark: merges onto the agent row without flipping name, coexists with session ids', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'claude', model: 'sonnet' });
   await store.setClaudeSessionId(key1, 'claude-uuid-1');
@@ -430,7 +441,7 @@ test('setSeenWatermark: merges onto the agent row without flipping name, coexist
 });
 
 test('setSeenWatermark: a later write overwrites the previous watermark', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'opencode' });
   await store.setSeenWatermark(key1, { sessionId: 'oc-id-1', opencodeMessageId: 'msg-1' });
@@ -441,28 +452,28 @@ test('setSeenWatermark: a later write overwrites the previous watermark', async 
 });
 
 test('setSeenWatermark: no-op when the thread has no agent record (a watermark needs a live agent)', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setSeenWatermark(key1, { sessionId: 'oc-id-1', opencodeMessageId: 'msg-1' });
   assert.equal(store.getAgent(key1), null, 'must not create a dangling agent row');
 });
 
 test('setSeenWatermark: persists to disk and survives a reload', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setAgent(key1, { name: 'opencode' });
   await first.setOpenCodeSessionId(key1, 'oc-id-1');
   await first.setSeenWatermark(key1, { sessionId: 'oc-id-1', opencodeMessageId: 'msg-42' });
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getAgent(key1)?.opencodeSessionId, 'oc-id-1', 'session id must survive');
   assert.deepEqual(second.getAgent(key1)?.seenWatermark, { sessionId: 'oc-id-1', opencodeMessageId: 'msg-42' });
 });
 
 test('clearSeenWatermark: drops the watermark only, keeps the rest of the row, and the drop survives a reload', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setAgent(key1, { name: 'claude', model: 'sonnet' });
   await first.setClaudeSessionId(key1, 'claude-uuid-1');
@@ -471,7 +482,7 @@ test('clearSeenWatermark: drops the watermark only, keeps the rest of the row, a
   await first.clearSeenWatermark(key1);
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   const agent = second.getAgent(key1);
   assert.equal(agent?.seenWatermark, undefined, 'the watermark is gone');
@@ -480,7 +491,7 @@ test('clearSeenWatermark: drops the watermark only, keeps the rest of the row, a
 });
 
 test('clearAgentSessionIds: the wipe is persisted to disk', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setAgent(key1, { name: 'opencode' });
   await first.setOpenCodeSessionId(key1, 'oc-id-1');
@@ -489,7 +500,7 @@ test('clearAgentSessionIds: the wipe is persisted to disk', async () => {
 
   // Reload from disk: the persisted record must have the name but no ids,
   // so a later bot restart can't auto-reattach the released session.
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getAgent(key1)?.name, 'opencode');
   assert.equal(second.getOpenCodeSessionId(key1), null);
@@ -502,7 +513,7 @@ test('clearAgentSessionIds: the wipe is persisted to disk', async () => {
 // ── topicName (thread-context preamble) ──
 
 test('topicName: setBinding with topicName persists it and survives a reload', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   // Mirrors the `/new` and pending-name-copy-on-bind paths: the caller knows
   // the topic name at bind time and passes it through `setBinding`.
@@ -510,14 +521,14 @@ test('topicName: setBinding with topicName persists it and survives a reload', a
   assert.equal(first.getBinding(key1)?.topicName, 'Fix login bug');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getBinding(key1)?.topicName, 'Fix login bug', 'name must survive restart');
   assert.equal(second.getBinding(key1)?.subdir, 'alpha');
 });
 
 test('topicName: re-binding WITHOUT a name keeps the previously stored name', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setBinding(key1, 'alpha', { topicName: 'Fix login bug' });
   // A later re-bind that doesn't know the name (e.g. a picker tap) must not
@@ -528,7 +539,7 @@ test('topicName: re-binding WITHOUT a name keeps the previously stored name', as
 });
 
 test('setBindingTopicNaming: renames an existing binding and persists', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setBinding(key1, 'alpha', { topicName: 'Old name' });
   // The forum_topic_edited (rename) path.
@@ -536,20 +547,20 @@ test('setBindingTopicNaming: renames an existing binding and persists', async ()
   assert.equal(first.getBinding(key1)?.topicName, 'New name');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getBinding(key1)?.topicName, 'New name', 'rename must survive restart');
 });
 
 test('setBindingTopicNaming: no-op when the binding does not exist (no dangling row)', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setBindingTopicNaming(key1, { topicName: 'orphan', topicNameCandidate: 'orphan' });
   assert.equal(store.getBinding(key1), null, 'must not create a binding row');
 });
 
 test('setBindingTopicNaming: a field left out stays, null clears it, and a change that changes nothing saves nothing', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setBinding(key1, 'alpha');
   await first.setBindingTopicNaming(key1, { topicNameCandidate: 'Created as', indicatorAppliedName: 'Deploy ⏳', indicatorDroppedMark: '✅' });
@@ -565,14 +576,14 @@ test('setBindingTopicNaming: a field left out stays, null clears it, and a chang
   assert.equal(binding?.indicatorAppliedName, 'Deploy ⏳', 'a field left out stays');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getBinding(key1)?.indicatorAppliedName, 'Deploy ⏳', 'it survives a restart: a restart renames only what must change');
   assert.equal(second.getBinding(key1)?.topicName, 'Deploy');
 });
 
 test('topic naming: a re-bind to another folder keeps the candidate and the name the bot applied', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setBinding(key1, 'alpha');
   await store.setBindingTopicNaming(key1, { topicNameCandidate: 'Created as', indicatorAppliedName: 'Created as 💤', indicatorDroppedMark: '✅' });
@@ -584,7 +595,7 @@ test('topic naming: a re-bind to another folder keeps the candidate and the name
 });
 
 test('indicatorRenameRefused: the refusal of a rename is kept with the binding through a re-bind and a restart, and null clears it', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setBinding(key1, 'alpha');
   await first.setBinding(key2, 'alpha');
@@ -594,7 +605,7 @@ test('indicatorRenameRefused: the refusal of a rename is kept with the binding t
   assert.equal(first.getBinding(key2)?.indicatorRenameRefused, undefined, 'another topic is untouched');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getBinding(key1)?.indicatorRenameRefused, true, 'it survives a restart: the restart does not try the topic again');
   await second.setBindingTopicNaming(key1, { indicatorAppliedName: 'Deploy ✅', indicatorRenameRefused: null });
@@ -603,7 +614,7 @@ test('indicatorRenameRefused: the refusal of a rename is kept with the binding t
 });
 
 test('setAsideQuestions: the status listener hears of a conversation whose set-aside questions changed', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   const changed: string[] = [];
   store.setStatusSourceChangeListener((key) => changed.push(keyToString(key)));
@@ -615,7 +626,7 @@ test('setAsideQuestions: the status listener hears of a conversation whose set-a
 // ── the status marks a topic chose for itself (`/topic_status`) ──
 
 test('topicStatusOverrides: a topic\'s own set round-trips through a reload, another topic is untouched, null hands it back to the instance', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   assert.equal(first.getTopicStatusOverride(key1), undefined);
   const own = { question: true, stuck: true, working: false, finished: true, asleep: false, agents: true, queued: false };
@@ -624,7 +635,7 @@ test('topicStatusOverrides: a topic\'s own set round-trips through a reload, ano
   assert.equal(first.getTopicStatusOverride(key2), undefined, 'another topic follows the instance');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.deepEqual(second.getTopicStatusOverride(key1), own, 'survives a restart');
   await second.setTopicStatusOverride(key1, null);
@@ -634,7 +645,7 @@ test('topicStatusOverrides: a topic\'s own set round-trips through a reload, ano
 });
 
 test('topicStatusOverrides: the stored set is a copy — the caller changing its object afterwards, or a reader changing what it got, never changes the topic\'s choice', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   const own = { question: true, stuck: true, working: false, finished: true, asleep: false, agents: true, queued: false };
   await store.setTopicStatusOverride(key1, own);
@@ -650,7 +661,7 @@ test('topicStatusOverrides: a set that is not whole booleans (a hand edit) count
   fs.mkdirSync(dataDir, { recursive: true });
   const whole = { question: true, stuck: true, working: true, finished: true, asleep: true, agents: false, queued: false };
   fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ version: 1, bindings: {}, agents: {}, messages: {}, topicStatusOverrides: { [keyToString(key1)]: { ...whole, queued: 'yes' }, [keyToString(key2)]: whole } }));
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   assert.equal(store.getTopicStatusOverride(key1), undefined);
   assert.deepEqual(store.getTopicStatusOverride(key2), whole);
@@ -659,14 +670,14 @@ test('topicStatusOverrides: a set that is not whole booleans (a hand edit) count
 // ── output-trace toggle (/trace) ──
 
 test('traceConfig: defaults all-threads ON (always-on observability) on a fresh state file', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   assert.deepEqual(store.getTraceConfig(), { allThreads: true, threadKeys: [] });
 });
 
 test('traceConfig: set → get round-trips and survives a reload from disk', async () => {
   const keyStr = keyToString(key1);
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setTraceConfig({ allThreads: false, threadKeys: [keyStr] });
   assert.deepEqual(first.getTraceConfig(), { allThreads: false, threadKeys: [keyStr] });
@@ -674,24 +685,24 @@ test('traceConfig: set → get round-trips and survives a reload from disk', asy
 
   // The whole point of persisting the toggle: a hot rebuild mid-debug must
   // re-seed the SAME traced threads, or the trace silently turns off.
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.deepEqual(second.getTraceConfig(), { allThreads: false, threadKeys: [keyStr] });
 });
 
 test('traceConfig: the all-flag persists and reloads', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setTraceConfig({ allThreads: true, threadKeys: [] });
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getTraceConfig().allThreads, true);
 });
 
 test('traceConfig: `/trace off all` is DURABLE — false persists and reloads (not re-enabled by the ON default)', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   // Turn the always-on default OFF.
   await first.setTraceConfig({ allThreads: false, threadKeys: [] });
@@ -703,13 +714,13 @@ test('traceConfig: `/trace off all` is DURABLE — false persists and reloads (n
   const raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
   assert.equal(raw.traceAllThreads, false, 'off all-flag stored explicitly as false');
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getTraceConfig().allThreads, false, 'off survives reload');
 });
 
 test('traceConfig: dedups + sorts thread keys and drops an empty thread list on disk', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setTraceConfig({ allThreads: true, threadKeys: ['-1:2', '-1:1', '-1:2'] });
   assert.deepEqual(store.getTraceConfig().threadKeys, ['-1:1', '-1:2'], 'deduped + sorted');
@@ -727,27 +738,27 @@ test('traceConfig: dedups + sorts thread keys and drops an empty thread list on 
 // ── prompt-timestamp toggle (/timestamps) ──
 
 test('timestamps: default OFF on a fresh state file', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   assert.equal(store.checkIsTimestampsEnabled(key1), false);
 });
 
 test('timestamps: on → persists, survives a reload, and is per-thread', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setTimestampsEnabled(key1, true);
   assert.equal(first.checkIsTimestampsEnabled(key1), true);
   assert.equal(first.checkIsTimestampsEnabled(key2), false, 'toggle is per-thread');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.checkIsTimestampsEnabled(key1), true, 'on survives reload');
   assert.equal(second.checkIsTimestampsEnabled(key2), false);
 });
 
 test('timestamps: off removes the thread and drops an empty list on disk', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setTimestampsEnabled(key1, true);
   await store.setTimestampsEnabled(key1, false);
@@ -760,7 +771,7 @@ test('timestamps: off removes the thread and drops an empty list on disk', async
 // ── compact-on-idle growth threshold (/compact_on_idle) ──
 
 test('compactGrowth: 30 000 on a fresh state file; the General value is the default of every topic, a topic\'s own wins, both survive a reload', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   assert.equal(first.getCompactGrowthGlobalDefault(), 30_000);
   assert.equal(first.getCompactGrowthTokens(key1), 30_000);
@@ -775,7 +786,7 @@ test('compactGrowth: 30 000 on a fresh state file; the General value is the defa
   assert.equal(first.getCompactGrowthTokens(key2), 0, '0 is a value, not «unset»');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getCompactGrowthGlobalDefault(), 50_000);
   assert.equal(second.getCompactGrowthTokens(key1), 10_000);
@@ -783,7 +794,7 @@ test('compactGrowth: 30 000 on a fresh state file; the General value is the defa
 });
 
 test('the retired idle-compaction latch: its dead key is dropped from an older state file on load', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setAgent(key1, { name: 'claude', claudeSessionId: '11111111-1111-4111-8111-111111111111' });
   await first.flush();
@@ -791,7 +802,7 @@ test('the retired idle-compaction latch: its dead key is dropped from an older s
   const older = { ...JSON.parse(fs.readFileSync(statePath, 'utf8')), compactIdleLatchedThreads: [keyToString(key1)] };
   fs.writeFileSync(statePath, JSON.stringify(older));
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   await second.setCompactGrowthGlobalDefault(40_000);
   await second.flush();
@@ -811,7 +822,7 @@ test('compactIdleTracking: an untracked thread reads back as all zeros', async (
   // `0` is the explicit "no history" value: the arming path takes it as "use the
   // full idle window", the fire guard as "nothing to compress". A pre-feature
   // state file must therefore behave exactly like an untracked thread.
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdA });
   assert.deepEqual(store.getCompactIdleTracking(key1), noTracking);
@@ -823,7 +834,7 @@ test('compactIdleTracking: the instants survive a reload (THE restart guard)', a
   // forbidding a reschedule — the feature stayed dead in every quiet topic.
   const turnEndAt = activityAt + 1_000;
   const compactedAt = activityAt - 60_000;
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdA });
   first.noteCompactIdleActivity(key1, activityAt);
@@ -831,7 +842,7 @@ test('compactIdleTracking: the instants survive a reload (THE restart guard)', a
   await first.setCompactIdleCompactedAt(key1, compactedAt);
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.deepEqual(second.getCompactIdleTracking(key1), {
     lastActivityAt: activityAt,
@@ -853,7 +864,7 @@ test('compactIdleTracking: a sub-step bump still updates what a reader sees', as
   // The coarse persist step only throttles the SAVE (the stamps are written on
   // every output chunk and `state.json` is rewritten whole). The in-memory value
   // must stay exact, or the countdown would be measured from a stale instant.
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'opencode', opencodeSessionId: sessionIdA });
   store.noteCompactIdleActivity(key1, activityAt);
@@ -866,7 +877,7 @@ test('compactIdleTracking: a sub-step bump still updates what a reader sees', as
 test('compactIdleTracking: clearing (session teardown) drops the entry and the map', async () => {
   // Teardown clears it so the NEXT session finds no history and gets the FULL idle
   // window — which is why the fresh-start path needs no special case.
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdA });
   await store.setAgent(key2, { name: 'claude', claudeSessionId: sessionIdB });
@@ -887,7 +898,7 @@ test('compactIdleTracking: a session swap reads as no history (not the old marke
   // replaced session (/new, /quit + start, a /sessions resume of an older session)
   // must start from scratch. Binding the entry to the session id makes that true
   // even when no stopped/closed event fired (a killed process emits none).
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdA });
   store.noteCompactIdleActivity(key1, activityAt);
@@ -899,7 +910,7 @@ test('compactIdleTracking: a session swap reads as no history (not the old marke
 });
 
 test('compactIdleTracking: the context baseline is the epoch\'s FIRST call, not the end of the first turn; it survives a reload, is dropped by a shrink and by a compaction', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdA });
   const figures = (store: StateStore) => [store.getCompactIdleTracking(key1).baselineContextTokens, store.getCompactIdleTracking(key1).lastContextTokens];
@@ -913,7 +924,7 @@ test('compactIdleTracking: the context baseline is the epoch\'s FIRST call, not 
   assert.deepEqual(figures(first), [25_000, 150_000], 'growth moves the newest figure only');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.deepEqual(figures(second), [25_000, 150_000], 'a restart keeps the baseline');
 
@@ -934,7 +945,7 @@ test('compactIdleTracking: the context baseline is the epoch\'s FIRST call, not 
 });
 
 test('compactIdleTracking: a baseline RECHECK replaces the stored baseline with the first call read again, and a read that gave none keeps it', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdA });
   const figures = () => [store.getCompactIdleTracking(key1).baselineContextTokens, store.getCompactIdleTracking(key1).lastContextTokens];
@@ -952,7 +963,7 @@ test('compactIdleTracking: a baseline RECHECK replaces the stored baseline with 
 test('compactIdleTracking: no session id on the agent record → zeros regardless', async () => {
   // A raw `/terminal` shell has no session id and cannot be compacted anyway, so
   // there is nothing to bind the marker to: reads are zeros and stamps are skipped.
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdA });
   store.noteCompactIdleActivity(key1, activityAt);
@@ -967,7 +978,7 @@ test('compactIdleTracking: a compaction stamp under a new session starts the ent
   // Same session-swap rule as the activity/turn stamps, on the compaction path: the
   // previous session's `lastTurnEndAt` must not ride along, or the fresh session
   // would look like it already had a turn to compress.
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdA });
   store.noteCompactIdleActivity(key1, activityAt);
@@ -981,7 +992,7 @@ test('compactIdleTracking: a compaction stamp under a new session starts the ent
 test('compactIdleTracking: stamping under a new session overwrites, never merges', async () => {
   // The old session's instants must not survive the swap — a stale `lastTurnEndAt`
   // would claim the fresh session already has something to compress.
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdA });
   store.noteCompactIdleActivity(key1, activityAt);
@@ -996,7 +1007,7 @@ test('compactIdleTracking: the held idle mark survives a reload, rides beside th
   // The idle mark that found the process working forwent its compaction; a hot reload during the hold must not forget that, or
   // the re-armed (overdue) fire would post its notice again and compact long after the cache went cold.
   const heldAt = activityAt + 55 * 60_000;
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdA });
   first.noteCompactIdleActivity(key1, activityAt);
@@ -1006,7 +1017,7 @@ test('compactIdleTracking: the held idle mark survives a reload, rides beside th
   assert.deepEqual(first.getCompactIdleTracking(key1), { ...noTracking, lastActivityAt: heldAt + 1_000, lastTurnEndAt: activityAt, lastHeldMarkAt: heldAt }, 'stamping activity leaves the held mark alone');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getCompactIdleTracking(key1).lastHeldMarkAt, heldAt, 'persisted');
   await second.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdB });
@@ -1018,7 +1029,7 @@ test('compactIdleTracking: the held idle mark survives a reload, rides beside th
 // ── full-compaction-summary toggle (/compact_summary) ──
 
 test('compactSummary: OFF by default for the instance and for every thread', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   assert.equal(store.getCompactSummaryGlobalDefault(), false, 'unset default means OFF');
   assert.equal(store.getCompactSummaryOverride(key1), undefined, 'no thread has an override yet');
@@ -1026,7 +1037,7 @@ test('compactSummary: OFF by default for the instance and for every thread', asy
 });
 
 test('compactSummary: a General choice is DURABLE — stored explicitly either way and reloads', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setCompactSummaryGlobalDefault(true);
   await first.flush();
@@ -1034,7 +1045,7 @@ test('compactSummary: a General choice is DURABLE — stored explicitly either w
   // The failure this pins: dropping the stored value reads back as the OFF default
   // on the next boot, so a summary the operator turned on for every topic would
   // silently stop after a restart.
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getCompactSummaryGlobalDefault(), true, 'on survives a reload');
   assert.equal(second.checkIsCompactSummaryEnabled(key1), true, 'and the instance default applies to a thread');
@@ -1048,7 +1059,7 @@ test('compactSummary: a General choice is DURABLE — stored explicitly either w
 });
 
 test('compactSummary: a per-thread override beats the instance default, both ways, and is per-thread', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setCompactSummaryGlobalDefault(false);
   // An ON override over an OFF instance default.
@@ -1057,7 +1068,7 @@ test('compactSummary: a per-thread override beats the instance default, both way
   assert.equal(first.checkIsCompactSummaryEnabled(key2), false, 'an untouched thread still follows the default');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getCompactSummaryOverride(key1), true, 'the override survives a reload');
   assert.equal(second.checkIsCompactSummaryEnabled(key1), true);
@@ -1074,7 +1085,7 @@ test('compactSummary: a per-thread override beats the instance default, both way
 // ── self-review-section toggle (/compact_self_review) ──
 
 test('compactSelfReview: ON by default for the instance and for every thread — the section shipped enabled, so nothing changes until somebody turns it off', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   assert.equal(store.getCompactSelfReviewGlobalDefault(), true, 'unset default means ON');
   assert.equal(store.getCompactSelfReviewOverride(key1), undefined, 'no thread has an override yet');
@@ -1082,7 +1093,7 @@ test('compactSelfReview: ON by default for the instance and for every thread —
 });
 
 test('compactSelfReview: a General choice is DURABLE — an explicit off is stored as false and reloads', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setCompactSelfReviewGlobalDefault(false);
   await first.flush();
@@ -1091,7 +1102,7 @@ test('compactSelfReview: a General choice is DURABLE — an explicit off is stor
   // operator switched off for every topic would silently come back after a restart.
   const raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
   assert.equal(raw.compactSelfReviewEnabled, false, 'off stored explicitly as false, not omitted');
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getCompactSelfReviewGlobalDefault(), false, 'off survives a reload');
   assert.equal(second.checkIsCompactSelfReviewEnabled(key1), false, 'and the instance default applies to a thread');
@@ -1102,7 +1113,7 @@ test('compactSelfReview: a General choice is DURABLE — an explicit off is stor
 });
 
 test('compactSelfReview: a per-thread override beats the instance default, both ways, and is per-thread', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   // An OFF override under the shipped ON default.
   await first.setCompactSelfReviewOverride(key1, false);
@@ -1110,7 +1121,7 @@ test('compactSelfReview: a per-thread override beats the instance default, both 
   assert.equal(first.checkIsCompactSelfReviewEnabled(key2), true, 'an untouched thread still follows the default');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getCompactSelfReviewOverride(key1), false, 'the override survives a reload');
   assert.equal(second.checkIsCompactSelfReviewEnabled(key1), false);
@@ -1124,7 +1135,7 @@ test('compactSelfReview: a per-thread override beats the instance default, both 
 });
 
 test('getAgentSessionIds / listAgentSessionIds: the ids of both backends a thread holds, the PARKED ones too, once each', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   assert.deepEqual(store.listAgentSessionIds(), []);
   assert.deepEqual(store.getAgentSessionIds(key1), { claudeSessionIds: [], opencodeSessionIds: [] }, 'a thread with nothing holds no ids');
@@ -1152,14 +1163,14 @@ test('getAgentSessionIds / listAgentSessionIds: the ids of both backends a threa
 // ── setTransientFrames (transient status-frame ids — restart cleanup, S2) ──
 
 test('setTransientFrames: set → get round-trips the id list for a thread', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setTransientFrames(key1, [101, 202, 303]);
   assert.deepEqual(store.getTransientFrames(), { [keyToString(key1)]: [101, 202, 303] });
 });
 
 test('setTransientFrames: an empty list clears the key (clean state.json)', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setTransientFrames(key1, [101]);
   // Intermediate state proves the first write landed (not a vacuous pass).
@@ -1169,18 +1180,18 @@ test('setTransientFrames: an empty list clears the key (clean state.json)', asyn
 });
 
 test('setTransientFrames: survives a save/load round-trip from disk', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setTransientFrames(key1, [55, 66]);
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.deepEqual(second.getTransientFrames(), { [keyToString(key1)]: [55, 66] });
 });
 
 test('setTransientFrames: the empty-list clear is persisted to disk (no dangling key)', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setTransientFrames(key1, [7, 8]);
   await first.setTransientFrames(key1, []);
@@ -1190,7 +1201,7 @@ test('setTransientFrames: the empty-list clear is persisted to disk (no dangling
 });
 
 test('setTransientFrames: does not touch agents or bindings', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setBinding(key1, 'proj');
   await store.setAgent(key1, { name: 'claude', model: 'sonnet' });
@@ -1201,7 +1212,7 @@ test('setTransientFrames: does not touch agents or bindings', async () => {
 });
 
 test('setTransientFrames: two threads are independent', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setTransientFrames(key1, [1, 2]);
   await store.setTransientFrames(key2, [3]);
@@ -1218,7 +1229,7 @@ test('setTransientFrames: two threads are independent', async () => {
 // key or assigns a fresh `.slice()`.
 
 test('getTransientFrames: a captured snapshot survives a later CLEAR clobber', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setTransientFrames(key1, [101]);
   const snapshot = store.getTransientFrames(); // captured "before reattach"
@@ -1232,7 +1243,7 @@ test('getTransientFrames: a captured snapshot survives a later CLEAR clobber', a
 });
 
 test('getTransientFrames: a captured snapshot survives a later REPLACE clobber', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setTransientFrames(key1, [101]);
   const snapshot = store.getTransientFrames();
@@ -1246,12 +1257,12 @@ test('getTransientFrames: a captured snapshot survives a later REPLACE clobber',
 });
 
 test('chatLocaleOverride: set → reload → clear drops the persisted map', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setChatLocaleOverride(getTelegramChatId(key1), 'de');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getChatLocaleOverride(getTelegramChatId(key1)), 'de');
 
@@ -1263,20 +1274,20 @@ test('chatLocaleOverride: set → reload → clear drops the persisted map', asy
 });
 
 test('chatTelegramLocale: persists separately from an explicit override', async () => {
-  const first = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const first = createStore({ saveDebounceMs: 5 });
   await first.init();
   await first.setChatTelegramLocale(getTelegramChatId(key1), 'pt');
   await first.setChatLocaleOverride(getTelegramChatId(key1), 'ru');
   await first.flush();
 
-  const second = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const second = createStore({ saveDebounceMs: 5 });
   await second.init();
   assert.equal(second.getChatTelegramLocale(getTelegramChatId(key1)), 'pt');
   assert.equal(second.getChatLocaleOverride(getTelegramChatId(key1)), 'ru');
 });
 
 test('pushMessageIds and pushMessageId append in response order through the same bounded ring', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
 
   await store.pushMessageIds(key1, [101, 102, 103]);
@@ -1289,13 +1300,13 @@ test('pushMessageIds and pushMessageId append in response order through the same
 });
 
 test('pushMessageIds persists the complete response batch before it resolves', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 60_000 });
+  const store = createStore({ saveDebounceMs: 60_000 });
   await store.init();
 
   try {
     await store.pushMessageIds(key1, [111, 112, 113]);
 
-    const reloaded = new StateStore(dataDir, { saveDebounceMs: 60_000 });
+    const reloaded = createStore({ saveDebounceMs: 60_000 });
     await reloaded.init();
     assert.deepEqual(
       reloaded.getMessageIds(key1),
@@ -1308,7 +1319,7 @@ test('pushMessageIds persists the complete response batch before it resolves', a
 });
 
 test('takeMessageIds atomically hands off tracked plus additional IDs while preserving a concurrent push', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.pushMessageIds(key1, [201, 202]);
 
@@ -1329,14 +1340,14 @@ test('takeMessageIds atomically hands off tracked plus additional IDs while pres
 test('answerPins: the latest pinned answer is remembered per conversation and survives a reload', async () => {
   const key1: SessionKey = makeTelegramKey(-1001234567890, 42);
   const key2: SessionKey = makeTelegramKey(-1001234567890, 43);
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   assert.equal(store.getAnswerPinMessageId(key1), undefined);
   await store.setAnswerPinMessageId(key1, 501);
   await store.setAnswerPinMessageId(key2, 777);
   await store.flush();
 
-  const reloaded = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const reloaded = createStore({ saveDebounceMs: 5 });
   await reloaded.init();
   assert.equal(reloaded.getAnswerPinMessageId(key1), 501, 'an answer after a restart still knows which one to unpin');
   assert.equal(reloaded.getAnswerPinMessageId(key2), 777, 'per conversation');
@@ -1344,7 +1355,7 @@ test('answerPins: the latest pinned answer is remembered per conversation and su
 
 test('answerPins: leaving the folder drops the record of the pinned answer; the map goes with its last entry', async () => {
   const key: SessionKey = makeTelegramKey(-1001234567890, 42);
-  const store = new StateStore(dataDir, { saveDebounceMs: 5 });
+  const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setBinding(key, 'proj');
   await store.setAnswerPinMessageId(key, 501);
@@ -1356,7 +1367,7 @@ test('answerPins: leaving the folder drops the record of the pinned answer; the 
 });
 
 test('the update engine record and the last-run version survive a restart; an old state file reads as empty', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const store = createStore({ saveDebounceMs: 20 });
   await store.init();
   assert.deepEqual(store.getSelfUpdateRecord(), {});
   assert.equal(store.getLastRunVersion(), undefined);
@@ -1373,7 +1384,7 @@ test('the update engine record and the last-run version survive a restart; an ol
   await store.setLastRunVersion({ version: '3.4.0', commit: null });
   await store.flush();
 
-  const reopened = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const reopened = createStore({ saveDebounceMs: 20 });
   await reopened.init();
   assert.deepEqual(reopened.getLastRunVersion(), { version: '3.4.0', commit: null });
   assert.deepEqual(reopened.getSelfUpdateRecord().firstSeenAt, { '3.5.0': 1_700_000_000_000 });
@@ -1382,23 +1393,23 @@ test('the update engine record and the last-run version survive a restart; an ol
 });
 
 test('the task-agent cap: no General value until one is set; 0 (no limit) is a value; it survives a restart', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const store = createStore({ saveDebounceMs: 20 });
   await store.init();
   assert.equal(store.getTaskAgentsMaxConcurrentGlobalValue(), undefined, 'never chose: settings.json and the default decide');
   await store.setTaskAgentsMaxConcurrentGlobalValue(12);
   await store.flush();
-  const reloaded = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const reloaded = createStore({ saveDebounceMs: 20 });
   await reloaded.init();
   assert.equal(reloaded.getTaskAgentsMaxConcurrentGlobalValue(), 12);
   await reloaded.setTaskAgentsMaxConcurrentGlobalValue(0);
   await reloaded.flush();
-  const reloadedAgain = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const reloadedAgain = createStore({ saveDebounceMs: 20 });
   await reloadedAgain.init();
   assert.equal(reloadedAgain.getTaskAgentsMaxConcurrentGlobalValue(), 0, 'no limit is kept as chosen, not read as «never chose»');
 });
 
 test('the task-agent wait list: empty by default, kept in order across a restart, and dropped from the file when emptied', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const store = createStore({ saveDebounceMs: 20 });
   await store.init();
   assert.deepEqual(store.getTaskAgentWaitList(), []);
   const waitList = [
@@ -1408,7 +1419,7 @@ test('the task-agent wait list: empty by default, kept in order across a restart
   store.setTaskAgentWaitList(waitList);
   await store.flush();
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')).taskAgentWaitList, waitList);
-  const reloaded = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const reloaded = createStore({ saveDebounceMs: 20 });
   await reloaded.init();
   assert.deepEqual(reloaded.getTaskAgentWaitList(), waitList);
   const copy = reloaded.getTaskAgentWaitList();
@@ -1434,7 +1445,7 @@ function readStateFileJson(): {
 
 test('talkers: a fresh or pre-feature state file reads as nobody, and the file gets no field until somebody is added', async () => {
   fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ version: 1, bindings: {}, agents: {}, messages: {} }));
-  const store = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const store = createStore({ saveDebounceMs: 20 });
   await store.init();
   assert.deepEqual(store.getTopicTalkers(key1), { revision: 0, talkers: [], invites: [] });
   assert.deepEqual([...store.getEffectiveTalkerIds(key1, talkerGeneralKey)], []);
@@ -1448,7 +1459,7 @@ test('talkers: a fresh or pre-feature state file reads as nobody, and the file g
 
 test('talkers: an add and a revoke reach the disk BEFORE the call returns (a crash cannot undo a revoke)', async () => {
   // A debounce far longer than the test proves the write is the call's own flush, not the background timer.
-  const store = new StateStore(dataDir, { saveDebounceMs: 600_000 });
+  const store = createStore({ saveDebounceMs: 600_000 });
   await store.init();
   assert.equal(await store.addTopicTalker(key1, talkerAlice, talkerAdmin), 'added');
   assert.equal(readStateFileJson().topicTalkers?.[keyToString(key1)]?.talkers.length, 1);
@@ -1462,14 +1473,14 @@ test('talkers: an add and a revoke reach the disk BEFORE the call returns (a cra
 });
 
 test('talkers: the lists, their revisions and the waiting invitations survive a restart', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const store = createStore({ saveDebounceMs: 20 });
   await store.init();
   await store.addTopicTalker(key1, talkerAlice, talkerAdmin);
   await store.addTopicTalker(key1, talkerBob, talkerAdmin);
   await store.addTopicInvite(key2, 'carol_x', talkerAdmin);
   const before = store.getTopicTalkers(key1);
 
-  const reloaded = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const reloaded = createStore({ saveDebounceMs: 20 });
   await reloaded.init();
   assert.deepEqual(reloaded.getTopicTalkers(key1), before);
   assert.equal(before.revision, 2);
@@ -1479,7 +1490,7 @@ test('talkers: the lists, their revisions and the waiting invitations survive a 
 });
 
 test('talkers: a read is a copy', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const store = createStore({ saveDebounceMs: 20 });
   await store.init();
   await store.addTopicTalker(key1, talkerAlice, talkerAdmin);
   const view = store.getTopicTalkers(key1);
@@ -1489,7 +1500,7 @@ test('talkers: a read is a copy', async () => {
 });
 
 test('talkers: General\'s list is group-wide, and the counts summarise the topics that have talkers', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const store = createStore({ saveDebounceMs: 20 });
   await store.init();
   await store.addTopicTalker(talkerGeneralKey, talkerAlice, talkerAdmin);
   await store.addTopicTalker(key1, talkerBob, talkerAdmin);
@@ -1506,7 +1517,7 @@ test('talkers: General\'s list is group-wide, and the counts summarise the topic
 });
 
 test('talkers: a username invitation resolves on the first message of its person, across topics, and the grant is on disk', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 600_000 });
+  const store = createStore({ saveDebounceMs: 600_000 });
   await store.init();
   await store.addTopicInvite(key1, 'alice_w', talkerAdmin);
   await store.addTopicInvite(key2, 'Alice_W', talkerAdmin);
@@ -1522,7 +1533,7 @@ test('talkers: a username invitation resolves on the first message of its person
 });
 
 test('talkers: a waiting invitation expires after 7 days — on read it is gone and the revision moved', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const store = createStore({ saveDebounceMs: 20 });
   await store.init();
   await store.addTopicInvite(key1, 'carol_x', talkerAdmin);
   const fresh = store.getTopicTalkers(key1);
@@ -1536,7 +1547,7 @@ test('talkers: a waiting invitation expires after 7 days — on read it is gone 
 });
 
 test('talkers: leaving the group drops the person from every list at once, flushed', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 600_000 });
+  const store = createStore({ saveDebounceMs: 600_000 });
   await store.init();
   await store.addTopicTalker(key1, talkerAlice, talkerAdmin);
   await store.addTopicTalker(key2, talkerAlice, talkerAdmin);
@@ -1549,7 +1560,7 @@ test('talkers: leaving the group drops the person from every list at once, flush
 });
 
 test('talkers: leaving also cancels the waiting invitation for the person\'s username, so rejoining and writing grants nothing (flushed)', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 600_000 });
+  const store = createStore({ saveDebounceMs: 600_000 });
   await store.init();
   await store.addTopicInvite(key1, 'alice_w', talkerAdmin);
   await store.addTopicTalker(key2, talkerAlice, talkerAdmin);
@@ -1560,7 +1571,7 @@ test('talkers: leaving also cancels the waiting invitation for the person\'s use
 });
 
 test('talkers: an expired invitation nobody read does not block a fresh one for the same name', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const store = createStore({ saveDebounceMs: 20 });
   await store.init();
   await store.addTopicInvite(key1, 'carol_x', talkerAdmin);
   const { addedAt } = store.getTopicTalkers(key1).invites[0];
@@ -1572,7 +1583,7 @@ test('talkers: an expired invitation nobody read does not block a fresh one for 
 });
 
 test('talkers: a rename or a new @username refreshes the entries, and only a real change schedules a write', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 20 });
+  const store = createStore({ saveDebounceMs: 20 });
   await store.init();
   await store.addTopicTalker(key1, talkerAlice, talkerAdmin);
   await store.flush();
@@ -1592,7 +1603,7 @@ test('talkers: a rename or a new @username refreshes the entries, and only a rea
 });
 
 test('talkers: a re-pair empties the lists of the old group, flushed; the revisions stay so a later pair back never reuses one', async () => {
-  const store = new StateStore(dataDir, { saveDebounceMs: 600_000 });
+  const store = createStore({ saveDebounceMs: 600_000 });
   await store.init();
   const otherGroupKey = makeTelegramKey(-1009999999999, 5);
   await store.addTopicTalker(key1, talkerAlice, talkerAdmin);

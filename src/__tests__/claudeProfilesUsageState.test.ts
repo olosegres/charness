@@ -14,6 +14,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { StateStore } from '../state';
 import type { ClaudeUsageSnapshot } from '../utils/claudeUsage';
+import { removeStoreFolder } from './stateStoreTestKit';
 
 let dataDir: string;
 let store: StateStore;
@@ -32,8 +33,7 @@ describe('StateStore: Claude profile usage and the hidden default record', () =>
   });
 
   after(async () => {
-    await store.flush();
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    await removeStoreFolder(dataDir, [store]);
   });
 
   it('the usage of default lands on a hidden record the registry views never list', async () => {
@@ -115,8 +115,7 @@ describe('StateStore: the used-up credit evidence of an account', () => {
   });
 
   after(async () => {
-    await credits.flush();
-    fs.rmSync(creditDir, { recursive: true, force: true });
+    await removeStoreFolder(creditDir, [credits]);
   });
 
   const record = (name: string) => credits.getClaudeProfileRecord(name);
