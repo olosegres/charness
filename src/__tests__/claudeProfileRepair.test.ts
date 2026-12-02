@@ -35,8 +35,12 @@ import {
   listClaudeProfileConfigRisks,
   repairClaudeProfileFolderForLaunch,
   repairClaudeProfileLayout,
+  removeClaudeProfileLayout,
   resetClaudeProfileRepairWarningsForTests,
+  writeClaudeProfileApiKey,
 } from '../utils/claudeProfiles';
+import { clearHeldDataDirCache, DataDirHeldError } from '../dataDirFs';
+import { writeLiveInstanceLock } from './testOwnedDirectory';
 
 const fixedNowMs = Date.parse('2026-11-18T18:43:05.000Z');
 const movedStamp = '20261118T184305Z';
@@ -434,6 +438,29 @@ describe('claudeProfileRepair', () => {
       assert.equal(result.status, 'skipped');
       assert.doesNotThrow(() => repairClaudeProfileFolderForLaunch({ dataDir: '\0bad', configDir: profileDir, homeClaudeDir, log: () => {} }));
     });
+  });
+
+  it('in a data dir another running instance holds, removing a profile, storing its key and creating one are refused and leave the folder; the repair of the agents\' CLI (node:fs) still repairs', () => {
+    plant('settings.json');
+    writeLiveInstanceLock(dataDir, process.ppid);
+    clearHeldDataDirCache();
+    try {
+      const listProfilesRoot = (): string[] => fs.readdirSync(path.join(dataDir, 'claude-profiles'), { recursive: true, encoding: 'utf8' }).sort();
+      const before = listProfilesRoot();
+      assert.throws(() => removeClaudeProfileLayout(dataDir, 'work'), DataDirHeldError);
+      assert.throws(() => writeClaudeProfileApiKey(profileDir, 'sk-ant-api03-test'), DataDirHeldError);
+      assert.throws(() => createClaudeProfileLayout({ dataDir, name: 'second', homeClaudeDir }), DataDirHeldError);
+      assert.equal(repairClaudeProfileFolderForLaunch({ dataDir, configDir: profileDir, homeClaudeDir, now: () => fixedNowMs, log: (line) => logLines.push(line) }).status, 'failed', 'the bot\'s own repair is refused (and never throws)');
+      assert.deepEqual(listProfilesRoot(), before, 'the folder is as it was');
+
+      const cliRepair = repairClaudeProfileFolderForLaunch({ dataDir, configDir: profileDir, homeClaudeDir, now: () => fixedNowMs, log: (line) => logLines.push(line), writeOps: realFs });
+      assert.equal(cliRepair.status, 'ok');
+      assert.deepEqual(listMovedAside('settings.json'), [`settings.json.moved-${movedStamp}`]);
+      assert.equal(fs.readlinkSync(path.join(profileDir, 'settings.json')), path.join(homeClaudeDir, 'settings.json'));
+    } finally {
+      fs.rmSync(path.join(dataDir, 'instance.lock'), { force: true });
+      clearHeldDataDirCache();
+    }
   });
 
   it('every entry the layout links is one the repair covers, and the always-linked four are never optional', () => {

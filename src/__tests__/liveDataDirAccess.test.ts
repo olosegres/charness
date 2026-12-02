@@ -54,7 +54,7 @@ const exemptFiles: Record<string, string> = {
   'instanceLock.ts': 'the lock: a start takes a free or stale lock and releases only its own; the refusal is decided here',
   'legacyMigration.ts': 'runs under this process\'s own lock at a cold start, through its own injectable FsOps seam',
   'hooks/claudeSkillsRestoreHook.ts': 'runs inside the bot\'s own agents (a Claude Code hook) and writes the skills-restore markers of their conversation on purpose',
-  'utils/claudeProfiles.ts': 'also behind `charness claude-profiles`, which agents run with the bot\'s DATA_DIR on purpose to read and repair the account folders',
+  'cli/claudeProfiles.ts': '`charness claude-profiles`, which agents run with the bot\'s DATA_DIR on purpose: its repair of the account folders writes with node:fs',
   'utils/claudeApiCredit.ts': 'an agent\'s `charness claude-profiles credit` records the API credit figure into the running bot\'s data dir on purpose; the bot reads it from there',
   'stt/sttSettings.ts': 'writes the config dir (`~/.config/charness`), never a data dir',
   'selfUpdate/hostLock.ts': 'the host-wide update lock beside the install, never a data dir',

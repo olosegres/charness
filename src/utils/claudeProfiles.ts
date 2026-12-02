@@ -31,6 +31,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { getChildProcessEnvironment } from './agentEnvironment';
+import { dataDirFs } from '../dataDirFs';
 
 /** The profile that is `~/.claude` itself (no `CLAUDE_CONFIG_DIR`). */
 export const defaultClaudeProfileName = 'default';
@@ -136,12 +137,12 @@ export function createClaudeProfileLayout(input: { dataDir: string; name: string
   const homeClaudeDir = input.homeClaudeDir ?? resolveHomeClaudeDir();
   const dir = resolveClaudeProfileDir(dataDir, name);
   if (dir === null) throw new Error('the default profile has no directory of its own');
-  fs.mkdirSync(resolveClaudeProfilesRoot(dataDir), { recursive: true, mode: 0o700 });
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(resolveClaudeProfilesRoot(dataDir), { recursive: true, mode: 0o700 });
+  dataDirFs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const dirStat = fs.statSync(dir);
   // Only the owner may chmod (anyone else gets EPERM), and nothing is written when the mode is already right.
-  if (checkCanChmod(dirStat, input.uid === undefined ? readCurrentUid() : input.uid) && (dirStat.mode & 0o777) !== 0o700) fs.chmodSync(dir, 0o700);
-  fs.mkdirSync(path.join(homeClaudeDir, 'projects'), { recursive: true });
+  if (checkCanChmod(dirStat, input.uid === undefined ? readCurrentUid() : input.uid) && (dirStat.mode & 0o777) !== 0o700) dataDirFs.chmodSync(dir, 0o700);
+  dataDirFs.mkdirSync(path.join(homeClaudeDir, 'projects'), { recursive: true });
   repairClaudeProfileLayout({ dataDir, name, homeClaudeDir, uid: input.uid, isStrict: true });
   return dir;
 }
@@ -169,6 +170,12 @@ export interface ClaudeProfileRepairResult {
   /** The entries still wrong afterwards (`notOwned`, `failed`). */
   pending: string[];
 }
+
+/**
+ * The writes a profile folder's repair makes: the data-dir guard (`dataDirFs`) by default. `charness claude-profiles`, which agents run
+ * with the bot's DATA_DIR on purpose to repair the account folders they launch workers on, passes `node:fs`.
+ */
+export type ClaudeProfileRepairWriteOps = Pick<typeof dataDirFs, 'renameSync' | 'mkdirSync' | 'symlinkSync'>;
 
 /** Profiles whose unrepairable layout was already warned about by this process: one warning each, not one per launch. */
 const unrepairedWarnedDirs = new Set<string>();
@@ -243,9 +250,11 @@ export function repairClaudeProfileLayout(input: {
   uid?: number | null;
   now?: () => number;
   log?: (line: string) => void;
+  writeOps?: ClaudeProfileRepairWriteOps;
 }): ClaudeProfileRepairResult {
   const { dataDir, name } = input;
   const log = input.log ?? ((line: string) => console.warn(line));
+  const writeOps = input.writeOps ?? dataDirFs;
   const dir = resolveClaudeProfileDir(dataDir, name);
   const skipped: ClaudeProfileRepairResult = { dir: null, status: 'skipped', actions: [], pending: [] };
   if (dir === null || !checkIsValidClaudeProfileName(name)) return skipped;
@@ -303,13 +312,13 @@ export function repairClaudeProfileLayout(input: {
       let movedTo: string | null = null;
       if (step.isMoveNeeded) {
         movedTo = pickMovedAsideName(dir, step.entry, nowMs);
-        fs.renameSync(entryPath, path.join(dir, movedTo));
+        writeOps.renameSync(entryPath, path.join(dir, movedTo));
         log(`[accounts] profile ${name}: ${step.entry} was ${step.found === 'wrongLink' ? 'a link to somewhere else' : `a ${step.found} of its own`}, not the link into ~/.claude — moved aside to ${movedTo}${step.target === null ? ' (~/.claude has no such entry)' : ''}`);
       }
       if (step.target !== null) {
-        if (step.entry === 'projects') fs.mkdirSync(step.target, { recursive: true });
+        if (step.entry === 'projects') writeOps.mkdirSync(step.target, { recursive: true });
         try {
-          fs.symlinkSync(step.target, entryPath);
+          writeOps.symlinkSync(step.target, entryPath);
         } catch (linkError) {
           // Another process — the bot's watch of the profiles folder adopting this very folder, a CLI call — made the same link between the plan
           // and this write: the layout is what this step wanted, so it is done. Anything else at that path is a failure as before.
@@ -385,6 +394,8 @@ export function repairClaudeProfileFolderForLaunch(input: {
   uid?: number | null;
   now?: () => number;
   log?: (line: string) => void;
+  /** The repair's writes ({@link ClaudeProfileRepairWriteOps}). */
+  writeOps?: ClaudeProfileRepairWriteOps;
 }): ClaudeProfileRepairResult {
   const skipped: ClaudeProfileRepairResult = { dir: null, status: 'skipped', actions: [], pending: [] };
   if (input.configDir === null) return skipped;
@@ -393,7 +404,7 @@ export function repairClaudeProfileFolderForLaunch(input: {
   const name = path.basename(resolved);
   if (path.dirname(resolved) !== path.resolve(resolveClaudeProfilesRoot(input.dataDir)) || !checkIsValidClaudeProfileName(name)) return skipped;
   try {
-    const result = repairClaudeProfileLayout({ dataDir: input.dataDir, name, homeClaudeDir: input.homeClaudeDir, uid: input.uid, now: input.now, log });
+    const result = repairClaudeProfileLayout({ dataDir: input.dataDir, name, homeClaudeDir: input.homeClaudeDir, uid: input.uid, now: input.now, log, writeOps: input.writeOps });
     if (result.dir === null) return result;
     const stat = fs.statSync(path.join(result.dir, '.claude.json'), { throwIfNoEntry: false });
     const stamp = stat === undefined ? 'none' : `${stat.size}:${stat.mtimeMs}`;
@@ -419,7 +430,7 @@ export function repairClaudeProfileFolderForLaunch(input: {
 export function removeClaudeProfileLayout(dataDir: string, name: string): void {
   const dir = resolveClaudeProfileDir(dataDir, name);
   if (dir === null || !checkIsValidClaudeProfileName(name)) throw new Error(`cannot remove the Claude profile ${JSON.stringify(name)}`);
-  fs.rmSync(dir, { recursive: true, force: true });
+  dataDirFs.rmSync(dir, { recursive: true, force: true });
 }
 
 /**
@@ -440,13 +451,13 @@ export function signOutDefaultClaudeLogin(homeClaudeDir: string = resolveHomeCla
   const rest = { ...(parsed as Record<string, unknown>) };
   delete rest.claudeAiOauth;
   if (Object.keys(rest).length === 0) {
-    fs.rmSync(file, { force: true });
+    dataDirFs.rmSync(file, { force: true });
     return true;
   }
   const mode = fs.statSync(file).mode & 0o777;
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(rest), { mode });
-  fs.renameSync(tmp, file);
+  dataDirFs.writeFileSync(tmp, JSON.stringify(rest), { mode });
+  dataDirFs.renameSync(tmp, file);
   return true;
 }
 
@@ -662,16 +673,16 @@ export function checkHasClaudeProfileApiKey(configDir: string | null): boolean {
 export function writeClaudeProfileApiKey(configDir: string, apiKey: string): void {
   const file = resolveClaudeProfileApiKeyFile(configDir);
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${apiKey.trim()}\n`, { mode: 0o600 });
-  fs.chmodSync(tmp, 0o600);
-  fs.renameSync(tmp, file);
+  dataDirFs.writeFileSync(tmp, `${apiKey.trim()}\n`, { mode: 0o600 });
+  dataDirFs.chmodSync(tmp, 0o600);
+  dataDirFs.renameSync(tmp, file);
 }
 
 /** Drop a profile's pasted key (and the launch settings that point at it); a missing file is fine. */
 export function removeClaudeProfileApiKey(configDir: string): void {
-  fs.rmSync(resolveClaudeProfileApiKeyFile(configDir), { force: true });
+  dataDirFs.rmSync(resolveClaudeProfileApiKeyFile(configDir), { force: true });
   for (const fileName of [claudeProfileLaunchSettingsFileName, ...Object.values(claudeProfileSkillsRestoreSettingsFileNames)]) {
-    fs.rmSync(path.join(configDir, fileName), { force: true });
+    dataDirFs.rmSync(path.join(configDir, fileName), { force: true });
   }
 }
 

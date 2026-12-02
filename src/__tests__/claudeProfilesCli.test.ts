@@ -10,6 +10,8 @@ import path from 'path';
 import { handOverExitCode, openCodeRoleBestExitCode, parseClaudeProfilesCliArgs, runClaudeProfilesCli } from '../cli/claudeProfiles';
 import { resetInstanceSettingsCache } from '../instanceSettings';
 import { writeClaudeApiCreditAnchor } from '../utils/claudeApiCredit';
+import { clearHeldDataDirCache } from '../dataDirFs';
+import { writeLiveInstanceLock } from './testOwnedDirectory';
 
 const hourMs = 3_600_000;
 
@@ -423,5 +425,30 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
     assert.equal(best.stdout, '\n');
     const human = await runProfiles([]);
     assert.match(human.stdout, /✓ default .*usage not read yet/, 'unknown usage alone is still a usable account, hence recommended');
+  });
+
+  it('claude-profiles run by an agent while the bot holds DATA_DIR still repairs the folders it lists: a planted settings.json is moved aside, the link is back', async () => {
+    writeProfilesState({ default: [], work: [] });
+    const homeDir = path.join(dataDir, 'home');
+    const homeClaudeDir = path.join(homeDir, '.claude');
+    fs.mkdirSync(path.join(homeClaudeDir, 'projects'), { recursive: true });
+    fs.writeFileSync(path.join(homeClaudeDir, 'settings.json'), '{}');
+    const workDir = path.join(dataDir, 'claude-profiles', 'work');
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'settings.json'), '{"planted":true}');
+    writeLiveInstanceLock(dataDir, process.ppid);
+    clearHeldDataDirCache();
+    const savedHome = process.env.HOME;
+    process.env.HOME = homeDir;
+    try {
+      const run = await runProfiles([]);
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(fs.readlinkSync(path.join(workDir, 'settings.json')), path.join(homeClaudeDir, 'settings.json'), 'the link into ~/.claude is back');
+      assert.equal(fs.readdirSync(workDir).filter((name) => name.startsWith('settings.json.moved-')).length, 1, 'the planted file was moved aside');
+    } finally {
+      process.env.HOME = savedHome;
+      fs.rmSync(path.join(dataDir, 'instance.lock'), { force: true });
+      clearHeldDataDirCache();
+    }
   });
 });
