@@ -25,8 +25,8 @@ conversations, Claude Code and OpenCode. The operator's own sessions outside the
 
 ## Rules for a skill here
 
-- Folder name = frontmatter `name` = `charness-<role>`. OpenCode has no namespaces: a skill named like a
-  project's or user's own one (`manager`) would replace it there.
+- Folder name = frontmatter `name` = `charness-<role>`. OpenCode has no namespaces: a skill named like one of the
+  project's or the user's own would replace it there.
 - **Policy belongs to the general skills, the bot's mechanics to these.** A manager or delegate skill of the
   project or the user owns the delivery policy (the loop, review, parallel work, the queue, finishing, the model and
   effort per role); the skills here own only how the bot launches, detaches, watches and wakes, which account to take,
@@ -44,8 +44,9 @@ conversations, Claude Code and OpenCode. The operator's own sessions outside the
 - The watch recipe in `charness-orchestration` is the `workerWatchCheckCommand` constant of
   `src/scheduler/workerWatch.ts` verbatim, with its cron and its status arguments (the bot posts the
   topic's status line; a unit test holds them equal), and every bot tool a skill names must exist on the bot's MCP surface.
-- Written for this public repository: no real ids, paths or names. The shared rules repository keeps its own
-  `manager`; a change wanted in both is ported by hand — into `charness-delivery-loop` for the loop, into
-  `charness-orchestration` for a bot mechanic.
+- Written for this public repository: no real ids, paths or names, and no knowledge of any one operator's own skills,
+  rules or folder layout — the plugin serves users who have none. Name a project's skills only by their role (a
+  manager skill, a delegate skill), never by a name; a delivery-loop change goes into `charness-delivery-loop`, a bot
+  mechanic into `charness-orchestration`.
 - Shipped in the npm package (`files`); a commit that touches only this folder still counts as a release change.
   A Claude session reads a new version at its next start, OpenCode when it next creates the folder's instance.

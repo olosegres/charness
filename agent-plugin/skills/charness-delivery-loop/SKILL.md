@@ -12,9 +12,9 @@ check, accounts, reaching the user) are in `charness-orchestration`; this skill 
 ## Modes
 
 - **autonomous** — the default for a scheduled or unattended run, or when the user says so. Drive a READY plan
-  (no draft marker, no open questions); ask nothing; decide from the plan and the project rules; stop and report
-  what you cannot resolve. Without a named plan pick one ready plan that a worker can finish alone (the oldest by
-  its file date); none → say "nothing to do" and stop.
+  (not marked a draft, no open questions); ask nothing; decide from the plan and the project rules; stop and report
+  what you cannot resolve. Without a named plan pick one ready plan that a worker can finish alone (the oldest);
+  none → say "nothing to do" and stop.
 - **interactive** — the user is talking to you. Answer their question first, decide every point yourself and list
   the decisions for them to correct, ask only about a fork you could not resolve.
 
@@ -49,7 +49,7 @@ check, accounts, reaching the user) are in `charness-orchestration`; this skill 
 - Brief without a plan: like a colleague who just walked in — the goal, file paths, what to change and why. Never
   "based on your findings, implement it".
 - Name the skills the worker must load, never their content, and never restate project rules.
-- Role skills such as `developer`, `task-review`, `review`, `commit`: name them when the project offers them.
+- Role skills the project offers for building, reviewing and committing: name them when it has them.
   Otherwise state the role in words — builder: implement, test, self-review, commit each scope, no push;
   reviewer: read the commit range against the plan or the user's asks and report findings, change nothing.
 - Reuse the warm session: rework, the next small scope, or the next role on the same task resumes the SAME worker
@@ -60,7 +60,7 @@ check, accounts, reaching the user) are in `charness-orchestration`; this skill 
 1. **Build.** One builder for the whole plan (or a group of small scopes); it commits each scope as it is green.
    A large or risky scope, or an independent part running in parallel, may get a builder of its own.
 2. **Bookkeeping.** A finished scope flips its `[x]`; the commit that flips the plan's last box also moves the
-   plan file to `completed/`.
+   plan file to where the project keeps finished plans (or marks the plan done when it has no such place).
 3. **Finish — only when the whole task is done, never per scope:**
    1. A fresh reviewer reviews ALL the task's commits once. Its brief: the plan path or the user's asks nearly
       verbatim, the commit range, and the absolute path of its report file outside the worktree (e.g. its run

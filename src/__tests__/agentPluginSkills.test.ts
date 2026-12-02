@@ -2,7 +2,7 @@
  * @description The skills Charness ships to its agents (`agent-plugin/`): the plugin manifest names the plugin
  * `charness`, every skill folder holds a `SKILL.md` whose frontmatter `name` equals the folder (OpenCode names a
  * skill by the frontmatter, Claude Code by the folder — they must agree) and carries the `charness-` prefix
- * (OpenCode has no namespaces: an unprefixed `manager` would replace a project's own), every skill has a
+ * (OpenCode has no namespaces: an unprefixed name would replace a project's own skill of that name), every skill has a
  * description (OpenCode hides a skill without one), and nothing in the folder holds a real-looking identifier
  * (the repository is public).
  */
