@@ -22,8 +22,7 @@ import {
 import { migrateLegacyNamesUnderLock } from '../legacyMigration';
 import {
   claimDataDirForHotWorker,
-  holdDataDirForInstance,
-  releaseDataDirHold,
+  instanceLockFileName,
   resolveOwnDataDirectory,
   setDataDirBaseDirectory,
   waitForOtherInstanceToLeave,
@@ -135,11 +134,6 @@ export async function runHot(): Promise<void> {
     process.exit(1);
     return;
   }
-  // From here to this process's exit the data dir is the instance's, also while no worker holds `instance.lock` (before the
-  // first one, during a reload, across this supervisor's own re-exec, which writes it again with the same pid). Released at
-  // exit, never on the re-exec path: `execve` fires no exit handler.
-  holdDataDirForInstance(dataDirectory);
-  process.on('exit', releaseDataDirHold);
   // The supervisor's start is the cold start of a hot-mode instance (its workers never migrate): move the
   // pre-rename config / data dirs now, under the instance lock, before anything below resolves a path in them.
   migrateLegacyNamesUnderLock();
@@ -177,7 +171,6 @@ export async function runHot(): Promise<void> {
   // the lock its worker takes there is this supervisor's own: it may still tidy up the instance's files (the speech sidecar it
   // stops at exit) while the worker holds the lock.
   const workerDataDir = resolveOwnDataDirectory();
-  if (path.resolve(workerDataDir) !== path.resolve(dataDirectory)) holdDataDirForInstance(workerDataDir);
   claimDataDirForHotWorker(workerDataDir);
   const supervisorIdentity = getProcessIdentity(process.pid);
   const reexecTarget = getReexecTarget({ execPath: process.execPath, packageRoot: projectRoot, argv: process.argv });
@@ -414,10 +407,10 @@ export function checkIsTscWatchReady(text: string): boolean {
 export function getHotDataDirRefusal(dataDirectory: string, holder: InstanceLockHolder): string {
   return (
     `charness hot: ${dataDirectory} belongs to the running instance ${holder.isOnThisHost ? `pid ${holder.pid}` : 'on another host'} ` +
-    `(its ${holder.recordFileName}); this supervisor does not start on it.\n` +
+    `(its ${instanceLockFileName}); this supervisor does not start on it.\n` +
     'Stop the running instance first, or set DATA_DIR to a data dir of its own.' +
     // Another host's holder cannot be probed from here: only the operator can tell it is gone.
-    (holder.isOnThisHost ? '' : ` If it is already gone, remove ${holder.recordFileName} and start again.`) +
+    (holder.isOnThisHost ? '' : ` If it is already gone, remove ${instanceLockFileName} and start again.`) +
     '\n'
   );
 }
@@ -476,7 +469,7 @@ export function buildHotWorkerEnv(
     // Both names: this supervisor may outlive a rename of the worker's code.
     [hotReloadEnvName.current]: openCodeExternalHostEnvValue,
     [hotReloadEnvName.legacy]: openCodeExternalHostEnvValue,
-    // This supervisor's hold keeps the data dir between workers; its worker, and no other process, takes the lock under it.
+    // The worker's lock names this supervisor, so the supervisor knows its own worker's lock whatever it records (a renamed host).
     [hotSupervisorPidEnvName]: process.pid.toString(),
     // The long-lived process the local speech engine's sidecar dies with. Without it (an older supervisor) the
     // worker sees no owner and keeps the engine unavailable.

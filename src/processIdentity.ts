@@ -70,7 +70,7 @@ export function getProcessStartToken(pid: number): string | null {
 
 /**
  * @description When `pid` started, unique on this machine since its boot (Linux: the boot id with the start ticks) and kept by
- * `execve` — what a lock or a hold record stores to know the process that wrote it after a restart in place or a host rename.
+ * `execve` — what a lock stores to know the process that wrote it after a restart in place or a host rename.
  * Null when it cannot be read.
  */
 export function getProcessStartStamp(pid: number): string | null {

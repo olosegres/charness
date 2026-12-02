@@ -69,8 +69,8 @@ const supervisorEnvNames: readonly RenamedEnvName[] = [hotReloadEnvName, openCod
 export const sttOwnerPidEnvName = 'CHARNESS_STT_OWNER_PID';
 export const sttOwnerStartTokenEnvName = 'CHARNESS_STT_OWNER_START_TOKEN';
 /**
- * The hot supervisor's pid, handed to its worker: while the supervisor's hold record keeps the data dir between two workers, only
- * the process that carries it (and the supervisor itself) takes `instance.lock` there (`instanceLock.ts`). No legacy name.
+ * The hot supervisor's pid, handed to its worker, which records it in its `instance.lock`: the supervisor then knows its own
+ * worker's lock whatever host name or bot token it records (`instanceLock.ts`). No legacy name.
  */
 export const hotSupervisorPidEnvName = 'CHARNESS_HOT_SUPERVISOR_PID';
 

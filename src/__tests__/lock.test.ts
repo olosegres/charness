@@ -19,7 +19,6 @@ import * as path from 'path';
 import * as os from 'os';
 import {
   tryAcquireLock,
-  tryAcquireLockWithRetry,
   releaseLock,
   instanceLockFileName,
   readInstanceLockHolder,
@@ -32,12 +31,8 @@ import {
   createInstanceLockArguments,
   getOwnInstanceLock,
   readInstanceLockArgument,
-  holdDataDirForInstance,
-  releaseDataDirHold,
-  instanceHoldFileName,
 } from '../instanceLock';
 import { hotSupervisorPidEnvName } from '../legacyNames';
-import { assertMayWriteAt, checkMayWriteAt, clearHeldDataDirCache, DataDirHeldError } from '../dataDirFs';
 import { spawnSync } from 'child_process';
 import * as crypto from 'crypto';
 
@@ -309,11 +304,11 @@ test('a lock without the new fields keeps today\'s logic', () => {
 test('readInstanceLockHolder: a live holder here, one on another host, none for a dead, foreign-namespace, corrupt or missing lock — and it never clears a lock', () => {
   assert.equal(readInstanceLockHolder(tmpRoot), null, 'no lock');
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
-  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: livePid, isOnThisHost: true, tokenHash: 'dddddddddddd', configDirectory: null, recordFileName: 'instance.lock' }, 'a lock that names no config folder');
+  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: livePid, isOnThisHost: true, tokenHash: 'dddddddddddd', configDirectory: null }, 'a lock that names no config folder');
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), configDirectory: '/srv/bot-config' });
   assert.equal(readInstanceLockHolder(tmpRoot)?.configDirectory, '/srv/bot-config');
   writeLock({ pid: deadPid, hostname: 'other-host', pidNamespace: readOwnPidNamespace() });
-  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: deadPid, isOnThisHost: false, tokenHash: 'dddddddddddd', configDirectory: null, recordFileName: 'instance.lock' }, 'another host: held, never probed');
+  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: deadPid, isOnThisHost: false, tokenHash: 'dddddddddddd', configDirectory: null }, 'another host: held, never probed');
   writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
   assert.equal(readInstanceLockHolder(tmpRoot), null, 'a dead holder');
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: 'pid:[1]' });
@@ -353,30 +348,13 @@ test('the lock this process took stays its own when the host is renamed under it
   assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'released: the old start no longer names this process');
 });
 
-test('a record this very process wrote (its pid and process start) is its own whatever host name it records: a kept lock is taken again, a hold stays its own', async () => {
+test('a lock this very process wrote (its pid and process start) is its own whatever host name it records: a kept lock is taken again', () => {
   assert.equal(tryAcquireLock().ok, true);
   const ownLock = JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8'));
   assert.equal(typeof ownLock.processStart, 'string', 'the lock records when this process started');
   // The restarted image of a renamed host: the kept lock names the old host name.
   fs.writeFileSync(getTestLockPath(), JSON.stringify({ ...ownLock, hostname: 'host-before-rename' }));
   assert.deepEqual(tryAcquireLock(), { ok: true }, 'the bot is not refused by its own kept lock');
-
-  releaseLock();
-  holdDataDirForInstance(tmpRoot);
-  try {
-    const holdPath = path.join(tmpRoot, instanceHoldFileName);
-    const ownHold = JSON.parse(fs.readFileSync(holdPath, 'utf8'));
-    assert.equal(typeof ownHold.processStart, 'string');
-    // The re-exec'd supervisor of a renamed host reads its own hold first.
-    fs.writeFileSync(holdPath, JSON.stringify({ ...ownHold, hostname: 'host-before-rename' }));
-    assert.equal(getOtherInstanceLockHolder(tmpRoot), null, 'its own hold');
-    assert.equal(await waitForOtherInstanceToLeave(tmpRoot, { maxWaitMs: 0 }), null, 'nothing to wait for: the supervisor starts');
-    assert.equal(checkHoldsDataDir(tmpRoot), true);
-    fs.writeFileSync(holdPath, JSON.stringify({ ...ownHold, hostname: 'host-before-rename', processStart: 'another-start' }));
-    assert.equal(getOtherInstanceLockHolder(tmpRoot)?.isOnThisHost, false, 'another start of the same pid on another host is not this process');
-  } finally {
-    releaseDataDirHold();
-  }
 });
 
 test('a hot supervisor reads its worker\'s lock (same bot token, a live pid here, any host name) in the claimed data dir as its own, never another bot\'s', () => {
@@ -418,18 +396,6 @@ test('a job the instance started claims the data dir only with the instance\'s l
     assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), true, 'the bot reloaded before the job\'s first line: a later lock of the same bot');
     claimDataDirForInstanceJob(null);
 
-    // The job's first line runs while the bot reloads: no lock, its supervisor's hold.
-    fs.rmSync(getTestLockPath());
-    writeHold({ pid: livePid, tokenHash: handedLock.tokenHash, startedAt: '2025-12-12T00:00:00.000Z' });
-    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), true, 'the same bot\'s hold between two workers');
-    clearHeldDataDirCache();
-    assert.equal(checkMayWriteAt(path.join(tmpRoot, 'stt')), true, 'the job writes under the hold');
-    claimDataDirForInstanceJob(null);
-    writeHold({ pid: livePid, tokenHash: 'eeeeeeeeeeee' });
-    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), false, 'another bot\'s hold');
-    writeHold({ pid: deadPid, tokenHash: handedLock.tokenHash });
-    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), false, 'a hold a crash left behind');
-    fs.rmSync(path.join(tmpRoot, instanceHoldFileName));
 
     writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: handedLock.startedAt });
     assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'before the claim');
@@ -497,105 +463,17 @@ test('waitForOtherInstanceToLeave: waits out its own predecessor (same bot token
 });
 
 
-/** @description Write a hot supervisor's hold record into this test's data dir. */
-function writeHold(fields: Record<string, string | number>): void {
-  fs.writeFileSync(
-    path.join(tmpRoot, instanceHoldFileName),
-    JSON.stringify({ cwd: '/elsewhere', startedAt: '2026-01-01T00:00:00.000Z', tokenHash: 'dddddddddddd', hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), ...fields }),
-  );
-}
-
-test('a supervisor\'s hold record holds the data dir with no instance.lock in it: another process is refused, a claimant with its bot token is not, a dead one holds nothing', () => {
-  const ownTokenHash = crypto.createHash('sha256').update('unit-test-token-do-not-use').digest('hex').slice(0, 12);
-  const target = path.join(tmpRoot, 'state.json');
-  try {
-    writeHold({ pid: livePid, tokenHash: ownTokenHash });
-    clearHeldDataDirCache();
-    assert.equal(getOtherInstanceLockHolder(tmpRoot)?.pid, livePid, 'the hold names the instance');
-    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true);
-    assert.throws(() => assertMayWriteAt(target), /\(its instance\.hold\)/, 'a foreign process writes nothing there, told which file holds it');
-    assert.throws(() => assertMayWriteAt(tmpRoot), DataDirHeldError, 'nor into the folder itself');
-
-    claimDataDirForHotWorker(tmpRoot);
-    clearHeldDataDirCache();
-    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'its worker (the same bot token, claimed) is the instance');
-    assert.equal(checkMayWriteAt(target), true);
-    claimDataDirForHotWorker(null);
-
-    writeHold({ pid: livePid, tokenHash: 'eeeeeeeeeeee' });
-    claimDataDirForHotWorker(tmpRoot);
-    clearHeldDataDirCache();
-    assert.equal(checkMayWriteAt(target), false, 'a claim with another bot token is not its worker');
-    claimDataDirForHotWorker(null);
-
-    writeHold({ pid: deadPid, tokenHash: ownTokenHash });
-    clearHeldDataDirCache();
-    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'a hold a crash left behind holds nothing');
-    assert.equal(checkMayWriteAt(target), true);
-
-    writeHold({ pid: livePid });
-    writeLock({ pid: process.pid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
-    clearHeldDataDirCache();
-    assert.equal(checkMayWriteAt(target), true, 'a live lock speaks first: the hold counts only while no live lock is there');
-  } finally {
-    claimDataDirForHotWorker(null);
-    clearHeldDataDirCache();
-  }
-});
-
-test('the supervisor holds its data dir by its own pid and removes only its own hold record', () => {
-  holdDataDirForInstance(tmpRoot);
-  const holdPath = path.join(tmpRoot, instanceHoldFileName);
-  const hold = JSON.parse(fs.readFileSync(holdPath, 'utf8'));
-  assert.equal(hold.pid, process.pid);
-  assert.equal(checkHoldsDataDir(tmpRoot), true, 'the supervisor itself holds it');
-  assert.equal(getOtherInstanceLockHolder(tmpRoot), null);
-  releaseDataDirHold();
-  assert.equal(fs.existsSync(holdPath), false, 'removed at exit');
-
-  holdDataDirForInstance(tmpRoot);
-  writeHold({ pid: livePid });
-  releaseDataDirHold();
-  assert.equal(JSON.parse(fs.readFileSync(holdPath, 'utf8')).pid, livePid, 'a hold another process rewrote is left');
-});
-
-test('tryAcquireLock under a hold record: only the supervisor\'s own worker (its handshake, any bot token) takes the lock; another bot, or the same bot without the handshake, is refused before writing anything', async () => {
-  const ownTokenHash = crypto.createHash('sha256').update('unit-test-token-do-not-use').digest('hex').slice(0, 12);
+test('a hot worker records its supervisor (the handshake) in the lock it takes; without the handshake it records none', () => {
   const savedHandshake = process.env[hotSupervisorPidEnvName];
-  delete process.env[hotSupervisorPidEnvName];
   try {
-    writeHold({ pid: livePid, tokenHash: 'eeeeeeeeeeee' });
-    const refused = tryAcquireLock();
-    assert.equal(refused.ok, false);
-    if (refused.ok) return;
-    assert.equal(refused.reason, 'live-holder');
-    assert.deepEqual(fs.readdirSync(tmpRoot), [instanceHoldFileName], 'no lock and no temp file');
-
-    writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
-    assert.equal(tryAcquireLock().ok, false, 'nor over a stale lock');
-    fs.rmSync(getTestLockPath());
-
-    // A manual run from an agent's shell: the bot's own .env (the same bot token), no handshake.
-    writeHold({ pid: livePid, tokenHash: ownTokenHash });
-    const sameTokenRefusal = tryAcquireLock();
-    assert.equal(sameTokenRefusal.ok, false, 'the same bot token without the handshake');
-    if (sameTokenRefusal.ok) return;
-    assert.equal(path.basename(sameTokenRefusal.lockPath), instanceHoldFileName, 'named by the hold record');
-    const retried = await tryAcquireLockWithRetry({ maxWaitMs: 60_000, sleep: () => Promise.reject(new Error('waited on a hold')) });
-    assert.equal(retried.ok, false, 'refused at once: a hold lasts its supervisor\'s life, nothing to wait out');
-    assert.deepEqual(fs.readdirSync(tmpRoot), [instanceHoldFileName]);
-
-    // The supervisor's worker after the operator rotated the bot token: its handshake names the hold's pid.
     process.env[hotSupervisorPidEnvName] = livePid.toString();
-    process.env.TELEGRAM_BOT_TOKEN = 'rotated-unit-test-token';
-    assert.deepEqual(tryAcquireLock(), { ok: true }, 'its worker');
-    const workerLock = JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8'));
-    assert.equal(workerLock.pid, process.pid);
-    assert.equal(workerLock.hotSupervisorPid, livePid, 'the lock names the supervisor whose worker took it');
+    assert.deepEqual(tryAcquireLock(), { ok: true });
+    assert.equal(JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8')).hotSupervisorPid, livePid, 'the lock names the supervisor whose worker took it');
     releaseLock();
-
-    process.env[hotSupervisorPidEnvName] = deadPid.toString();
-    assert.equal(tryAcquireLock().ok, false, 'a handshake naming another supervisor');
+    delete process.env[hotSupervisorPidEnvName];
+    assert.deepEqual(tryAcquireLock(), { ok: true });
+    assert.equal(JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8')).hotSupervisorPid, undefined);
+    releaseLock();
   } finally {
     if (savedHandshake === undefined) delete process.env[hotSupervisorPidEnvName];
     else process.env[hotSupervisorPidEnvName] = savedHandshake;
@@ -652,15 +530,13 @@ for (const isHostRenamed of [false, true]) {
   });
 }
 
-test('taking the lock or the hold creates nothing in the config folder: a missing one stays missing for the legacy-name migration', () => {
+test('taking the lock creates nothing in the config folder: a missing one stays missing for the legacy-name migration', () => {
   const parentDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-lock-config-'));
   const configDirectory = path.join(parentDirectory, 'charness');
   const savedEnvFile = process.env.ENV_FILE;
   process.env.ENV_FILE = path.join(configDirectory, '.env');
   try {
     assert.equal(tryAcquireLock().ok, true);
-    holdDataDirForInstance(tmpRoot);
-    releaseDataDirHold();
     assert.equal(fs.existsSync(configDirectory), false);
   } finally {
     if (savedEnvFile === undefined) delete process.env.ENV_FILE;

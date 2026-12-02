@@ -70,7 +70,7 @@ server or write its files" comes from a process that is not the bot — a test, 
 the running bot's `DATA_DIR` (an agent's shell has it): it would have adopted or stopped the bot's OpenCode server, or
 overwritten its credential and locked the bot out of it. `charness hot` started that way exits with "charness hot: <dir>
 belongs to the running instance pid N …; this supervisor does not start on it" (a holder on another host — a shared disk
-— cannot be checked from here, so the message adds "if it is already gone, remove instance.lock (or instance.hold) and start again"). A lock
+— cannot be checked from here, so the message adds "if it is already gone, remove instance.lock and start again"). A lock
 written in another pid namespace of the same host (a restarted container) counts as left behind: two live instances in two
 containers of one host that share a `DATA_DIR` are not told apart — give each its own. The process neither adopted, stopped nor
 started the bot's OpenCode server nor wrote its server files, and nothing of the bot's code it runs writes into that
@@ -78,17 +78,15 @@ started the bot's OpenCode server nor wrote its server files, and nothing of the
 config folder a running instance records in its lock — the instance of its own data dir, of the data dir its env file names (a
 process with a `DATA_DIR` of its own reaches the bot's config folder through the bot's `.env` all the same) or of the default one;
 an instance that holds its own data dir saves into its own config folder, also one it shares with another instance — fails with
-"refusing to write <file>: <dir> belongs to the running instance pid N (its instance.lock), not to this process (pid M)" (or "its
-instance.hold" while `charness hot` reloads its worker). Only what agents record there on purpose passes
+"refusing to write <file>: <dir> belongs to the running instance pid N (its instance.lock), not to this process (pid M)". Only what agents record there on purpose passes
 (`charness claude-profiles`, the bot's hooks in its agents), and the jobs the bot starts itself: the speech-engine install
 is handed the bot's lock on its command line and installs into its data dir, also after the bot reloaded or restarted in
-place meanwhile, before its first line included (one handed a lock that is not the bot's any more exits 4 and writes nothing) (a lock there with the same bot token held by a live process still counts as the bot's). The folder stays the
-bot's also while no `instance.lock` is in it for a moment: `charness hot` keeps `instance.hold` there from its start to its exit
-(its first compile, every worker reload, its own restart) and only its own worker takes the lock under it (another `charness`
-with the bot's own `.env` included); a plain `charness` keeps its lock across the restart after an update (a boot rollback
-releases it first: the version it restores may not know a kept lock); and a process refused in a data dir once stays refused
-there until it holds that lock itself. The bot knows its own lock and hold by its pid and the time its process started, so a
-host renamed while it runs (macOS renames with the network) never makes it refuse itself. An `instance.hold`
-left behind by a killed supervisor names a pid that is gone and holds nothing. Give it a `DATA_DIR`, an
+place meanwhile, before its first line included (one handed a lock that is not the bot's any more exits 4 and writes nothing) (a lock there with the same bot token held by a live process still counts as the bot's). A plain
+`charness` keeps its lock across the restart after an update (a boot rollback releases it first: the version it restores may not
+know a kept lock), and a process refused in a data dir once stays refused there until it holds that lock itself. In hot mode the
+data dir has no lock for a few seconds while `charness hot` starts or restarts itself and while it replaces its worker: a process
+that starts in that window with the bot's `DATA_DIR` is not refused (an accepted window — a bot that refused itself would be
+worse). The bot knows its own lock by its pid and the time its process started, so a host renamed while it runs (macOS renames
+with the network) never makes it refuse itself. Give it a `DATA_DIR`, an
 `XDG_CONFIG_HOME` (OpenCode's plugin folder is under it) and an `ENV_FILE` (`settings.json` and `stt.json` live beside it) of its
 own; a test file run by hand takes all three from `--import ./src/__tests__/globalTestSetup.ts`.

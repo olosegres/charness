@@ -66,7 +66,7 @@ function getConfigFolderInstanceDataDirectories(ownDataDirectory: string): strin
  * @description Throw {@link DataDirHeldError} when `filePath` is a file of another running instance's config folder. A test or a
  * script started from an agent's shell reaches the bot's config folder through its `.env`; a save there would change the live bot's
  * settings. The rule, with folders compared as real paths (a symlinked folder is the same folder):
- *   - a process that holds its own data dir (its lock, a hot supervisor's hold, a claim) saves into its own config folder, whoever
+ *   - a process that holds its own data dir (its lock, a claim) saves into its own config folder, whoever
  *     else shares that folder (two instances may: the base `.env` plus a local override);
  *   - any other process is refused when a live instance holding one of {@link getConfigFolderInstanceDataDirectories} records the
  *     target folder in its lock.

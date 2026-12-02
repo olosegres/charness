@@ -23,8 +23,6 @@ import {
   type ExternalProcessIdentity,
 } from '../installManager';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
-import { instanceHoldFileName, instanceLockFileName } from '../instanceLock';
-import { checkMayWriteAt, clearHeldDataDirCache } from '../dataDirFs';
 
 const subprocessTimeoutMs = 10_000;
 
@@ -171,12 +169,8 @@ test('hot supervisor waits for a clean compile, starts nodemon once, and propaga
     // what it made of a completed compile on stderr.
     release({ stdout: failingMarkerStart });
     await supervisorOutput.waitFor(failingMarkerStart);
-    // The first compile runs with no worker and so no instance.lock: the supervisor's hold record keeps the data dir held.
-    const holdPath = path.join(dataDirectory, instanceHoldFileName);
-    assert.equal(JSON.parse(fs.readFileSync(holdPath, 'utf8')).pid, supervisor.pid, 'the supervisor holds its data dir from its start');
-    assert.equal(fs.existsSync(path.join(dataDirectory, instanceLockFileName)), false, 'no worker, no lock yet');
-    clearHeldDataDirCache();
-    assert.equal(checkMayWriteAt(path.join(dataDirectory, 'state.json')), false, 'another process writes nothing there meanwhile');
+    // The first compile runs with no worker and so no instance.lock: the accepted window — the supervisor writes no other record.
+    assert.deepEqual(fs.readdirSync(dataDirectory).filter((name) => name.startsWith('instance.')), [], 'no worker, no lock yet');
     release({ stdout: markerEnd });
     await supervisorOutput.waitFor('compile has TypeScript errors; nodemon is waiting for a clean build');
     release({ stdout: cleanMarkerStart });
@@ -203,7 +197,6 @@ test('hot supervisor waits for a clean compile, starts nodemon once, and propaga
 
     assert.equal(result.signal, null);
     assert.equal(result.code, 1, 'a clean unexpected nodemon exit must fail the wrapper');
-    assert.equal(fs.existsSync(holdPath), false, 'the supervisor removes its hold record at exit');
     assert.ok(failedCompileIndex >= 0);
     assert.ok(cleanCompileIndex > failedCompileIndex);
     assert.ok(recoveredCompileIndex > cleanCompileIndex);
@@ -374,7 +367,7 @@ test('hot supervisor hands its worker the speech-engine owner env, and stops the
   }
 });
 
-test('hot supervisor re-executes itself after the host was renamed: its own hold, under the old host name, does not refuse it', { skip: typeof process.execve !== 'function' }, async () => {
+test('hot supervisor re-executes itself after the host was renamed: its worker releases its lock (under the other host name) first, and the new image starts a worker again, not refused', { skip: typeof process.execve !== 'function' }, async () => {
   const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-hot-rename-'));
   const startedSidecars: ExternalProcessIdentity[] = [];
   const startedSupervisors: ChildProcess[] = [];
@@ -391,20 +384,17 @@ test('hot supervisor re-executes itself after the host was renamed: its own hold
     };
     await waitForWorkerStarts(1);
     assert.match(getOutput(), new RegExp(`SUPERVISOR_PID=${supervisor.pid}\\n`), 'its worker is handed the supervisor\'s pid');
-    const holdPath = path.join(fixture.dataDir, 'instance.hold');
-    const hold = JSON.parse(fs.readFileSync(holdPath, 'utf8'));
-    assert.equal(hold.pid, supervisor.pid);
-    fs.writeFileSync(holdPath, JSON.stringify({ ...hold, hostname: 'host-before-rename' }));
+    const lockPath = path.join(fixture.dataDir, 'instance.lock');
+    assert.equal(JSON.parse(fs.readFileSync(lockPath, 'utf8')).hostname, 'renamed-host', 'its worker\'s lock names a host name that is not this one');
 
     assert.ok(supervisor.pid);
     process.kill(supervisor.pid, 'SIGUSR2');
     await waitForWorkerStarts(2);
-    assert.doesNotMatch(getOutput(), /belongs to the running instance/, 'the re-executed supervisor is not refused by its own hold');
-    assert.equal(JSON.parse(fs.readFileSync(holdPath, 'utf8')).pid, supervisor.pid, 'the same pid holds the data dir again');
+    assert.doesNotMatch(getOutput(), /belongs to the running instance/, 'the re-executed supervisor is not refused');
+    assert.equal(JSON.parse(fs.readFileSync(lockPath, 'utf8')).hostname, 'renamed-host', 'its new worker holds the data dir');
 
     supervisor.kill('SIGTERM');
     assert.equal(await exited, 0, getOutput());
-    assert.equal(fs.existsSync(holdPath), false, 'released at exit');
   } finally {
     for (const supervisor of startedSupervisors) stopHotSupervisorGroup(supervisor);
     for (const sidecar of startedSidecars) if (checkIsProcessIdentityCurrent(sidecar)) process.kill(sidecar.pid, 'SIGKILL');

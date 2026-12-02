@@ -21,7 +21,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { appendDiagLog } from '../diagLog';
-import { checkIsDataDirHeldByOtherInstance, instanceHoldFileName } from '../instanceLock';
+import { checkIsDataDirHeldByOtherInstance } from '../instanceLock';
 import { flushTraceBufferSyncOnExit, pruneTraceBuckets, setTraceConfig, traceRecvUpdate } from '../outputTrace';
 import { StateStore } from '../state';
 import { getHourBucketPath, retentionMs } from '../utils/rotatingLogFile';
@@ -373,11 +373,6 @@ test('a process that holds no data dir saves nothing into the config folder of t
     assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), 'EDATADIRHELD');
     assert.throws(() => saveSttConfig(path.join(liveConfigDir, 'stt.json'), createEmptySttConfig()), DataDirHeldError);
     assert.deepEqual(readFolderSnapshot(liveConfigDir), before, 'the live config folder is as it was');
-
-    // Between two workers the hot supervisor's hold record holds the data dir.
-    fs.renameSync(path.join(liveDataDir, 'instance.lock'), path.join(liveDataDir, instanceHoldFileName));
-    assert.throws(() => saveSttConfig(path.join(liveConfigDir, 'stt.json'), createEmptySttConfig()), /\(its instance\.hold\)/, 'held by the hold record, named');
-    fs.rmSync(path.join(liveDataDir, instanceHoldFileName));
 
     writeLiveInstanceLock(liveDataDir, process.ppid, undefined, path.join(configRoot, 'moved'));
     assert.equal(saveInstanceSettingsChange(settingsFile, { defaultEffort: 'low' }), null, 'the instance uses another config folder now');

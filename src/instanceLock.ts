@@ -183,43 +183,22 @@ export interface InstanceLockHolder {
   tokenHash: string;
   /** The holder's config directory, or null when its lock does not name one (written before it was recorded). */
   configDirectory: string | null;
-  /** The file that names the holder: `instance.lock`, or the hot supervisor's `instance.hold` between two workers. */
-  recordFileName: string;
+}
+
+/** @description The lock of `directory` when its holder is live here or on another host; null when absent or left behind. */
+function readLiveLock(directory: string): LockData | null {
+  const lock = readLock(path.join(directory, instanceLockFileName));
+  if (!lock) return null;
+  return getLockHolderState(lock, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() }) === 'stale' ? null : lock;
 }
 
 /**
- * The file a hot supervisor keeps in its data dir for the instance's whole life ({@link holdDataDirForInstance}): the folder stays
- * held while no worker holds `instance.lock` — a reload, the supervisor's start before its first worker, its re-exec. Same shape as
- * the lock.
- */
-export const instanceHoldFileName = 'instance.hold';
-
-/** A lock-shaped record and the name of the file it was read from. */
-type HolderRecord = LockData & { recordFileName: string };
-
-/** @description A lock-shaped record of `filePath` whose holder is live here or on another host; null when absent or left behind. */
-function readUnstaleRecord(filePath: string): HolderRecord | null {
-  const record = readLock(filePath);
-  if (!record) return null;
-  if (getLockHolderState(record, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() }) === 'stale') return null;
-  return { ...record, recordFileName: path.basename(filePath) };
-}
-
-/**
- * @description What holds `directory` now: its `instance.lock`, or — while no live lock is there — the instance's hold record
- * ({@link instanceHoldFileName}). Null when neither names a holder that is still there.
- */
-function readLiveHolder(directory: string): HolderRecord | null {
-  return readUnstaleRecord(path.join(directory, instanceLockFileName)) ?? readUnstaleRecord(path.join(directory, instanceHoldFileName));
-}
-
-/**
- * @description The process holding `directory` — a data dir — by its instance lock or, between workers, by its hold record; null
+ * @description The process holding `directory` — a data dir — by its instance lock; null
  * when no instance holds it (no lock, a corrupt one, or one whose holder is gone). Read-only: unlike {@link tryAcquireLock} it never
  * clears a stale lock.
  */
 export function readInstanceLockHolder(directory: string): InstanceLockHolder | null {
-  const holder = readLiveHolder(directory);
+  const holder = readLiveLock(directory);
   if (!holder) return null;
   const holderState = getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
   return {
@@ -227,7 +206,6 @@ export function readInstanceLockHolder(directory: string): InstanceLockHolder | 
     isOnThisHost: holderState === 'live',
     tokenHash: holder.tokenHash,
     configDirectory: typeof holder.configDirectory === 'string' ? holder.configDirectory : null,
-    recordFileName: holder.recordFileName,
   };
 }
 
@@ -256,7 +234,7 @@ export function claimDataDirForHotWorker(directory: string | null): void {
   dataDirClaim = directory === null ? null : { directory: path.resolve(directory), tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN) };
 }
 
-/** @description What a lock or hold this process writes records about where and since when it runs ({@link getLockHolderState}). */
+/** @description What a lock this process writes records about where and since when it runs ({@link getLockHolderState}). */
 function getOwnRecordIdentity(): Pick<LockData, 'hostname' | 'pidNamespace' | 'processStart'> {
   const processStart = getOwnProcessStart();
   return { hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), ...(processStart === null ? {} : { processStart }) };
@@ -269,48 +247,6 @@ function getOwnRecordIdentity(): Pick<LockData, 'hostname' | 'pidNamespace' | 'p
 function readHotSupervisorPid(): number | null {
   const pid = Number(process.env[hotSupervisorPidEnvName]);
   return Number.isInteger(pid) && pid > 0 ? pid : null;
-}
-
-/** The data dir whose hold record this process wrote ({@link holdDataDirForInstance}), until it releases it. */
-let ownHoldDirectory: string | null = null;
-
-/**
- * @description Called by the hot supervisor once no other instance holds `directory`: write the hold record that keeps the folder
- * held for the instance's whole life — while a reload replaces the worker, before the first worker takes the lock, across the
- * supervisor's own re-exec (the same pid writes it again). Its workers take `instance.lock` as before (the same bot token,
- * {@link tryAcquireLock}); every other process is refused there. {@link releaseDataDirHold} removes it at the supervisor's exit;
- * one a crash leaves behind names a dead pid and holds nothing, like a lock.
- */
-export function holdDataDirForInstance(directory: string): void {
-  const resolvedDirectory = path.resolve(directory);
-  if (ownHoldDirectory !== null && ownHoldDirectory !== resolvedDirectory) releaseDataDirHold();
-  fs.mkdirSync(resolvedDirectory, { recursive: true, mode: 0o700 });
-  const holdPath = path.join(resolvedDirectory, instanceHoldFileName);
-  const record: LockData = {
-    pid: process.pid,
-    cwd: process.cwd(),
-    startedAt: new Date().toISOString(),
-    tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN),
-    configDirectory: getConfigDirectory(),
-    ...getOwnRecordIdentity(),
-  };
-  const tempPath = `${holdPath}.${process.pid}.tmp`;
-  fs.writeFileSync(tempPath, JSON.stringify(record, null, 2));
-  fs.renameSync(tempPath, holdPath);
-  ownHoldDirectory = resolvedDirectory;
-}
-
-/** @description Remove the hold record this process wrote ({@link holdDataDirForInstance}); one another process rewrote is left. */
-export function releaseDataDirHold(): void {
-  if (ownHoldDirectory === null) return;
-  const holdPath = path.join(ownHoldDirectory, instanceHoldFileName);
-  ownHoldDirectory = null;
-  if (readLock(holdPath)?.pid !== process.pid) return;
-  try {
-    fs.unlinkSync(holdPath);
-  } catch {
-    // best effort: a hold left behind names a pid that is gone once this process exits
-  }
 }
 
 /** @description The lock this process took ({@link tryAcquireLock}) while it holds it: what a job it starts claims ({@link claimDataDirForInstanceJob}). */
@@ -364,8 +300,7 @@ export interface InstanceJobClaim {
  * @description Called by a job the running instance started to write into its data dir (the speech-engine install): the instance
  * hands its {@link getOwnInstanceLock} on the job's command line. The job reads the lock in `claim.directory` once: a live lock with
  * the handed bot token, taken no earlier than the handed one, is claimed — the handed lock itself, or the lock of the same bot after
- * it reloaded or restarted before the job's first line; with no live lock there (a hot reload between two workers), the live hold
- * record of the same bot's supervisor is. From then on — by the same rule as the hot supervisor's claim — a lock there
+ * it reloaded or restarted before the job's first line. From then on — by the same rule as the hot supervisor's claim — a lock there
  * with that bot token held by a live process counts as this process's own, so the job keeps writing across a reload of the bot (its
  * job environment has no bot token, so the token comes from the command line). A command-line argument, never an environment
  * variable: an agent the bot starts inherits its environment and must not inherit the claim. Returns whether the data dir was
@@ -375,16 +310,11 @@ export function claimDataDirForInstanceJob(claim: InstanceJobClaim | null): bool
   dataDirClaim = null;
   if (claim === null) return false;
   const directory = path.resolve(claim.directory);
-  const lock = readLock(path.join(directory, instanceLockFileName));
-  const liveLock = lock !== null && isAlive(lock.pid) ? lock : null;
-  const holder = liveLock ?? readLock(path.join(directory, instanceHoldFileName));
+  const holder = readLock(path.join(directory, instanceLockFileName));
   if (holder === null || holder.tokenHash !== claim.lock.tokenHash || !isAlive(holder.pid)) return false;
-  if (liveLock !== null) {
-    // The handed lock, or a later one of the same bot. A hold is its supervisor's, older than any lock a worker took: no such check.
-    const lockStartMs = Date.parse(liveLock.startedAt);
-    const handedStartMs = Date.parse(claim.lock.startedAt);
-    if (Number.isNaN(lockStartMs) || Number.isNaN(handedStartMs) || lockStartMs < handedStartMs) return false;
-  }
+  const holderStartMs = Date.parse(holder.startedAt);
+  const handedStartMs = Date.parse(claim.lock.startedAt);
+  if (Number.isNaN(holderStartMs) || Number.isNaN(handedStartMs) || holderStartMs < handedStartMs) return false;
   dataDirClaim = { directory, tokenHash: claim.lock.tokenHash };
   return true;
 }
@@ -403,15 +333,15 @@ function checkIsOwnLock(directory: string, holder: LockData): boolean {
   return holder.pid === process.pid && getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() }) === 'live';
 }
 
-/** @description Does this process (or, for a hot supervisor, its worker) hold `directory` — by its lock or its hold record? */
+/** @description Does this process (or, for a hot supervisor, its worker) hold `directory` by its lock? */
 export function checkHoldsDataDir(directory: string): boolean {
-  const holder = readLiveHolder(directory);
+  const holder = readLiveLock(directory);
   return holder !== null && checkIsOwnLock(directory, holder);
 }
 
 /** @description The running instance that holds `directory` when it is not this process (or its hot worker), else null. */
 export function getOtherInstanceLockHolder(directory: string): InstanceLockHolder | null {
-  const holder = readLiveHolder(directory);
+  const holder = readLiveLock(directory);
   if (!holder || checkIsOwnLock(directory, holder)) return null;
   return readInstanceLockHolder(directory);
 }
@@ -474,27 +404,13 @@ function checkIsKeptAcrossRestart(existing: LockData, own: { hostname: string; p
 }
 
 /**
- * @description A refusal when `directory` has no live lock but a hot supervisor's hold record ({@link holdDataDirForInstance}) holds
- * it: only that supervisor itself and its own worker — the process it handed its pid ({@link readHotSupervisorPid}), whatever bot
- * token the worker runs with — take the lock there. Any other process is refused, one with the same bot token too (a test or a
- * script started from an agent's shell carries the bot's `.env`).
- */
-function checkIsHeldByOtherBot(directory: string): AcquireResult | null {
-  const hold = readUnstaleRecord(path.join(directory, instanceHoldFileName));
-  if (!hold) return null;
-  const holderState = getLockHolderState(hold, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
-  if (holderState === 'live' && (hold.pid === process.pid || hold.pid === readHotSupervisorPid())) return null;
-  return { ok: false, reason: holderState === 'foreign-host' ? 'foreign-host' : 'live-holder', holder: hold, lockPath: path.join(directory, instanceHoldFileName) };
-}
-
-/**
  * @description Why a lock `existing` in `lp` refuses this process (a live holder here, a holder on another host), or null when it
  * is free or left behind (missing, unreadable, stale) and may be replaced.
  */
 function getLockRefusal(existing: LockData | null, own: { hostname: string; pidNamespace: string | undefined }, lp: string): AcquireResult | null {
-  if (!existing) return checkIsHeldByOtherBot(path.dirname(lp));
+  if (!existing) return null;
   const holderState = getLockHolderState(existing, own);
-  if (holderState === 'stale' || checkIsKeptAcrossRestart(existing, own)) return checkIsHeldByOtherBot(path.dirname(lp));
+  if (holderState === 'stale' || checkIsKeptAcrossRestart(existing, own)) return null;
   return { ok: false, reason: holderState === 'foreign-host' ? 'foreign-host' : 'live-holder', holder: existing, lockPath: lp };
 }
 
@@ -636,8 +552,7 @@ export async function tryAcquireLockWithRetry(opts: {
 
     // Foreign holder: refuse fast, no retry. Wrong DATA_DIR config or two
     // different bots competing — surfacing the conflict is correct.
-    // A hot supervisor's hold refusing this process lasts that supervisor's whole life: nothing to wait for.
-    if (r.reason !== 'live-holder' || r.holder.tokenHash !== ourTokenHash || path.basename(r.lockPath) === instanceHoldFileName) {
+    if (r.reason !== 'live-holder' || r.holder.tokenHash !== ourTokenHash) {
       return r;
     }
 

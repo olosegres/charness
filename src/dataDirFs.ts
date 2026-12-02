@@ -7,8 +7,8 @@
  * bot's files. A refused write throws {@link DataDirHeldError}, the way a permission error would, so a caller's own error
  * handling applies (a best-effort writer swallows it, the rest fail).
  *
- * The data dir is found from the path itself: the nearest folder, from the target up, that holds an `instance.lock` or a hot
- * supervisor's `instance.hold` (the folder stays held while a reload replaces its worker). A path in no such folder (a project
+ * The data dir is found from the path itself: the nearest folder, from the target up, that holds an `instance.lock`. A path in
+ * no such folder (a project
  * folder, the temp folder, a fresh install before its lock) is anyone's. A refusal sticks: once a data dir refused this process,
  * it stays refused there — through a moment its holder has no lock (a restart in place) — until this process holds it itself.
  *
@@ -25,7 +25,6 @@ import { fileURLToPath } from 'node:url';
 import {
   checkHoldsDataDir,
   getOtherInstanceLockHolder,
-  instanceHoldFileName,
   instanceLockFileName,
   resolveOwnDataDirectory,
   type InstanceLockHolder,
@@ -50,7 +49,7 @@ export class DataDirHeldError extends Error {
     const { dataDirectory, holder } = heldDataDir;
     super(
       `refusing to write ${targetPath}: ${dataDirectory} belongs to the running instance ` +
-        `${holder.isOnThisHost ? `pid ${holder.pid}` : 'on another host'} (its ${holder.recordFileName}), not to this process (pid ${process.pid})`,
+        `${holder.isOnThisHost ? `pid ${holder.pid}` : 'on another host'} (its ${instanceLockFileName}), not to this process (pid ${process.pid})`,
     );
     this.name = 'DataDirHeldError';
   }
@@ -64,9 +63,9 @@ const heldDataDirCache = new Map<string, { heldDataDir: HeldDataDir | null; read
  */
 const refusedDataDirs = new Map<string, InstanceLockHolder>();
 
-/** @description Does `directory` carry an instance's lock or a hot supervisor's hold record? */
+/** @description Does `directory` carry an instance's lock? */
 function checkIsMarkedDataDirectory(directory: string): boolean {
-  return fs.existsSync(path.join(directory, instanceLockFileName)) || fs.existsSync(path.join(directory, instanceHoldFileName));
+  return fs.existsSync(path.join(directory, instanceLockFileName));
 }
 
 /** @description The nearest folder, from `directory` up, that holds an instance lock or hold record, or null. */
@@ -124,7 +123,7 @@ export function getHeldDataDirOfPath(target: fs.PathLike): HeldDataDir | null {
   return getRefusedDataDirOfPath(absolutePath);
 }
 
-/** @description The held data dir `absolutePath` is in as its lock or hold record says now. */
+/** @description The held data dir `absolutePath` is in as its lock says now. */
 function getCurrentlyHeldDataDirOfPath(absolutePath: string): HeldDataDir | null {
   if (checkIsMarkedDataDirectory(absolutePath)) {
     const holder = getOtherInstanceLockHolder(absolutePath);
