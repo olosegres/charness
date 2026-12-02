@@ -391,8 +391,18 @@ test('a job the instance started claims the data dir only with the instance\'s l
     writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-02-02T00:00:00.000Z', tokenHash: 'eeeeeeeeeeee' });
     assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), false, 'a later lock of another bot');
     writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: handedLock.startedAt });
-    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: { ...handedLock, pid: deadPid } }), false, 'the instance is gone');
-    assert.equal(checkHoldsDataDir(tmpRoot), false, 'the instance is gone: the job holds nothing');
+    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: { ...handedLock, pid: deadPid } }), true, 'a dead lock: no live holder, claimed by token');
+    assert.equal(checkHoldsDataDir(tmpRoot), false, 'the instance is gone: the job holds nothing until a live lock with its token');
+    claimDataDirForInstanceJob(null);
+
+    // The job's first line runs between two hot workers: no lock at all.
+    fs.rmSync(getTestLockPath());
+    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), true, 'the hot-reload gap: claimed with the handed token');
+    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-02-02T00:00:00.000Z' });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'the next worker\'s lock (same bot token) is the job\'s own');
+    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-02-02T00:00:00.000Z', tokenHash: 'eeeeeeeeeeee' });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'another bot took the folder in the gap: not the job\'s');
+    claimDataDirForInstanceJob(null);
     writeLock({ pid: process.pid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-02-02T00:00:00.000Z' });
     assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), true, 'the bot reloaded before the job\'s first line: a later lock of the same bot');
     claimDataDirForInstanceJob(null);
@@ -485,6 +495,20 @@ test('a lock this machine wrote since its boot under another host name (a rename
   assert.equal(readInstanceLockHolder(tmpRoot)?.isOnThisHost, false, 'written in another boot (a shared disk): another host\'s, never probed');
   writeLock({ pid: deadPid, hostname: 'host-before-rename', pidNamespace: 'pid:[1]', processStart: `${bootId}:12345` });
   assert.equal(readInstanceLockHolder(tmpRoot)?.isOnThisHost, false, 'written in another pid namespace (another container): never probed');
+});
+
+test('a lock under another host name whose writer still runs here with its recorded start is live (a hot worker overlapping its predecessor after a rename, macOS too): waited on, never refused as another host\'s', () => {
+  const liveStamp = getProcessStartStamp(livePid);
+  assert.ok(liveStamp, 'the parent process has a start stamp');
+  // Another pid namespace keeps the Linux boot-id branch out, so this runs the same on every system.
+  writeLock({ pid: livePid, hostname: 'host-before-rename', pidNamespace: 'pid:[1]', processStart: liveStamp });
+  const overlapping = tryAcquireLock();
+  assert.equal(overlapping.ok, false);
+  if (!overlapping.ok) assert.equal(overlapping.reason, 'live-holder', 'its predecessor, still running here');
+  writeLock({ pid: livePid, hostname: 'host-before-rename', pidNamespace: 'pid:[1]', processStart: `${liveStamp}0` });
+  const elsewhere = tryAcquireLock();
+  assert.equal(elsewhere.ok, false);
+  if (!elsewhere.ok) assert.equal(elsewhere.reason, 'foreign-host', 'another start of that pid: another host\'s');
 });
 
 test('a hot worker records its supervisor (the handshake) in the lock it takes; without the handshake it records none', () => {

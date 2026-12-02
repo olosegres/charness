@@ -355,6 +355,17 @@ test('the real install job claims the data dir when the bot reloaded before its 
   });
 });
 
+test('the real install job claims the data dir when its first line runs between two hot workers: no lock there', { timeout: 30_000 }, async () => {
+  await runAsInstanceWithEmptyPath(async () => {
+    const handedLock = getOwnInstanceLock();
+    assert.ok(handedLock);
+    fs.rmSync(path.join(dataDir, 'instance.lock'));
+    const job = spawnSync(process.execPath, [getSttInstallEntryPath(), dataDir, ...createInstanceLockArguments(handedLock)], { env: process.env, encoding: 'utf8', timeout: 20_000 });
+    assert.equal(job.status, 1, job.stderr);
+    assert.equal(readSttInstallProgress(dataDir)?.error, missingPythonToolError, 'the job ran its plan and wrote its own error into the data dir');
+  });
+});
+
 test('the real install job installs nothing and exits with its own code when the data dir is not the handed instance\'s any more: another bot holds it', { timeout: 30_000 }, async () => {
   await runAsInstanceWithEmptyPath(async () => {
     const sleepBinary = fs.existsSync('/bin/sleep') ? '/bin/sleep' : '/usr/bin/sleep';

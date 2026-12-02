@@ -76,7 +76,8 @@ function getOwnProcessStart(): string | null {
  *  - another hostname → `foreign-host`: its holder cannot be probed from here, so the start is refused. Except a record this
  *    machine wrote since its last boot in this pid namespace (Linux: its start stamp carries the boot id) — the host was renamed
  *    since: its pid is probed against its start stamp (`live` / `stale`), so a lock a crash left behind does not block every
- *    restart. On macOS and Windows a stamp names no boot, so such a record stays `foreign-host`;
+ *    restart. On macOS and Windows a stamp names no boot: such a record is `live` while its writer runs here with that start
+ *    stamp (a hot worker's predecessor overlapping it after a rename), otherwise it stays `foreign-host`;
  *  - the same hostname, another pid namespace → `stale`: the container that wrote it was restarted and every
  *    process in it ended — a probe would read a reused small container pid as a live holder;
  *  - otherwise (or a lock without these fields) → today's probe.
@@ -84,6 +85,9 @@ function getOwnProcessStart(): string | null {
 function getLockHolderState(holder: LockData, own: { hostname: string; pidNamespace: string | undefined }): LockHolderState {
   if (holder.pid === process.pid && holder.processStart !== undefined && holder.processStart === getOwnProcessStart()) return 'live';
   if (holder.hostname !== undefined && holder.hostname !== own.hostname) {
+    // Its writer still runs here with the start it recorded: this machine under its old name (a hot worker overlapping its
+    // predecessor after a rename, on macOS too). Only proves `live`: `stale` needs the boot id below.
+    if (holder.processStart !== undefined && getProcessStartStamp(holder.pid) === holder.processStart) return 'live';
     const isWrittenOnThisMachine =
       holder.processStart !== undefined &&
       checkIsStampOfThisBoot(holder.processStart) &&
@@ -311,7 +315,8 @@ export interface InstanceJobClaim {
  * @description Called by a job the running instance started to write into its data dir (the speech-engine install): the instance
  * hands its {@link getOwnInstanceLock} on the job's command line. The job reads the lock in `claim.directory` once: a live lock with
  * the handed bot token, taken no earlier than the handed one, is claimed — the handed lock itself, or the lock of the same bot after
- * it reloaded or restarted before the job's first line. From then on — by the same rule as the hot supervisor's claim — a lock there
+ * it reloaded or restarted before the job's first line — or, with no live lock there (between two hot workers), the data dir is
+ * claimed with the handed token and the next lock of that bot becomes its own. From then on — by the same rule as the hot supervisor's claim — a lock there
  * with that bot token held by a live process counts as this process's own, so the job keeps writing across a reload of the bot (its
  * job environment has no bot token, so the token comes from the command line). A command-line argument, never an environment
  * variable: an agent the bot starts inherits its environment and must not inherit the claim. Returns whether the data dir was
@@ -322,7 +327,13 @@ export function claimDataDirForInstanceJob(claim: InstanceJobClaim | null): bool
   if (claim === null) return false;
   const directory = path.resolve(claim.directory);
   const holder = readLock(path.join(directory, instanceLockFileName));
-  if (holder === null || holder.tokenHash !== claim.lock.tokenHash || !isAlive(holder.pid)) return false;
+  // No live lock: the bot is between two hot workers (the accepted window). Nobody holds the folder; the next worker's lock, with
+  // the handed bot token, is then the job's own by the claim's rule.
+  if (holder === null || !isAlive(holder.pid)) {
+    dataDirClaim = { directory, tokenHash: claim.lock.tokenHash };
+    return true;
+  }
+  if (holder.tokenHash !== claim.lock.tokenHash) return false;
   const holderStartMs = Date.parse(holder.startedAt);
   const handedStartMs = Date.parse(claim.lock.startedAt);
   if (Number.isNaN(holderStartMs) || Number.isNaN(handedStartMs) || holderStartMs < handedStartMs) return false;
