@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
 import { DEFAULT_WATCHDOG_MS } from './shutdown';
-import { resolveDefaultDataDir } from './legacyNames';
+import { hotSupervisorPidEnvName, resolveDefaultDataDir } from './legacyNames';
 import { getConfigDirectory } from './configDirectory';
 import { getProcessStartStamp } from './processIdentity';
 
@@ -41,6 +41,8 @@ interface LockData {
    * restart in place or a supervisor re-exec (`execve` keeps both) and whatever host name it records. Absent in an older record.
    */
   processStart?: string;
+  /** The pid of the hot supervisor whose worker took this lock (its handshake, {@link hotSupervisorPidEnvName}); absent otherwise. */
+  hotSupervisorPid?: number;
 }
 
 /** Where Linux names the pid namespace of the calling process. */
@@ -261,6 +263,15 @@ function getOwnRecordIdentity(): Pick<LockData, 'hostname' | 'pidNamespace' | 'p
 }
 
 /**
+ * @description The pid of the hot supervisor that started this process as its worker — the handshake it hands only its own
+ * worker ({@link hotSupervisorPidEnvName}; the bot strips it from every child it starts for an agent) — or null.
+ */
+function readHotSupervisorPid(): number | null {
+  const pid = Number(process.env[hotSupervisorPidEnvName]);
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+
+/**
  * The file in an instance's config folder (beside its real `.env`) that names the data dir of the instance using that folder:
  * `{ dataDirectory }`. A process with a data dir of its own reaches the bot's config folder through the bot's `.env` all the same;
  * this record lets the config-folder guard (`assertMayWriteConfigDirFile`) find the instance there. It is judged by that data dir's
@@ -395,7 +406,8 @@ export interface InstanceJobClaim {
  * @description Called by a job the running instance started to write into its data dir (the speech-engine install): the instance
  * hands its {@link getOwnInstanceLock} on the job's command line. The job reads the lock in `claim.directory` once: a live lock with
  * the handed bot token, taken no earlier than the handed one, is claimed — the handed lock itself, or the lock of the same bot after
- * it reloaded or restarted before the job's first line. From then on — by the same rule as the hot supervisor's claim — a lock there
+ * it reloaded or restarted before the job's first line; with no live lock there (a hot reload between two workers), the live hold
+ * record of the same bot's supervisor is. From then on — by the same rule as the hot supervisor's claim — a lock there
  * with that bot token held by a live process counts as this process's own, so the job keeps writing across a reload of the bot (its
  * job environment has no bot token, so the token comes from the command line). A command-line argument, never an environment
  * variable: an agent the bot starts inherits its environment and must not inherit the claim. Returns whether the data dir was
@@ -405,11 +417,16 @@ export function claimDataDirForInstanceJob(claim: InstanceJobClaim | null): bool
   dataDirClaim = null;
   if (claim === null) return false;
   const directory = path.resolve(claim.directory);
-  const holder = readLock(path.join(directory, instanceLockFileName));
+  const lock = readLock(path.join(directory, instanceLockFileName));
+  const liveLock = lock !== null && isAlive(lock.pid) ? lock : null;
+  const holder = liveLock ?? readLock(path.join(directory, instanceHoldFileName));
   if (holder === null || holder.tokenHash !== claim.lock.tokenHash || !isAlive(holder.pid)) return false;
-  const holderStartMs = Date.parse(holder.startedAt);
-  const handedStartMs = Date.parse(claim.lock.startedAt);
-  if (Number.isNaN(holderStartMs) || Number.isNaN(handedStartMs) || holderStartMs < handedStartMs) return false;
+  if (liveLock !== null) {
+    // The handed lock, or a later one of the same bot. A hold is its supervisor's, older than any lock a worker took: no such check.
+    const lockStartMs = Date.parse(liveLock.startedAt);
+    const handedStartMs = Date.parse(claim.lock.startedAt);
+    if (Number.isNaN(lockStartMs) || Number.isNaN(handedStartMs) || lockStartMs < handedStartMs) return false;
+  }
   dataDirClaim = { directory, tokenHash: claim.lock.tokenHash };
   return true;
 }
@@ -421,6 +438,7 @@ export function claimDataDirForInstanceJob(claim: InstanceJobClaim | null): bool
  */
 function checkIsOwnLock(directory: string, holder: LockData): boolean {
   if (holder.pid === process.pid && ownLockStartedAt !== null && holder.startedAt === ownLockStartedAt) return true;
+  if (holder.hotSupervisorPid === process.pid) return isAlive(holder.pid);
   if (dataDirClaim !== null && dataDirClaim.directory === path.resolve(directory) && holder.tokenHash === dataDirClaim.tokenHash) {
     return isAlive(holder.pid);
   }
@@ -498,13 +516,16 @@ function checkIsKeptAcrossRestart(existing: LockData, own: { hostname: string; p
 }
 
 /**
- * @description A refusal when `directory` has no live lock but another bot's hold record ({@link holdDataDirForInstance}) holds it:
- * a supervisor's workers run with its bot token and take the lock; any other bot does not start there.
+ * @description A refusal when `directory` has no live lock but a hot supervisor's hold record ({@link holdDataDirForInstance}) holds
+ * it: only that supervisor itself and its own worker — the process it handed its pid ({@link readHotSupervisorPid}), whatever bot
+ * token the worker runs with — take the lock there. Any other process is refused, one with the same bot token too (a test or a
+ * script started from an agent's shell carries the bot's `.env`).
  */
 function checkIsHeldByOtherBot(directory: string): AcquireResult | null {
   const hold = readUnstaleRecord(path.join(directory, instanceHoldFileName));
-  if (!hold || hold.pid === process.pid || hold.tokenHash === hashToken(process.env.TELEGRAM_BOT_TOKEN)) return null;
+  if (!hold) return null;
   const holderState = getLockHolderState(hold, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
+  if (holderState === 'live' && (hold.pid === process.pid || hold.pid === readHotSupervisorPid())) return null;
   return { ok: false, reason: holderState === 'foreign-host' ? 'foreign-host' : 'live-holder', holder: hold, lockPath: path.join(directory, instanceHoldFileName) };
 }
 
@@ -550,6 +571,7 @@ export function tryAcquireLock(): AcquireResult {
   fs.mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
   const lp = lockPath();
   const own = { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() };
+  const hotSupervisorPid = readHotSupervisorPid();
   const payload: LockData = {
     pid: process.pid,
     cwd: process.cwd(),
@@ -557,6 +579,7 @@ export function tryAcquireLock(): AcquireResult {
     tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN),
     configDirectory: getConfigDirectory(),
     ...getOwnRecordIdentity(),
+    ...(hotSupervisorPid === null ? {} : { hotSupervisorPid }),
   };
   // A live or foreign holder is refused before anything is written beside its lock: a refused start leaves its data dir as it was.
   const existingBeforeWrite = readLock(lp);
@@ -657,7 +680,8 @@ export async function tryAcquireLockWithRetry(opts: {
 
     // Foreign holder: refuse fast, no retry. Wrong DATA_DIR config or two
     // different bots competing — surfacing the conflict is correct.
-    if (r.reason !== 'live-holder' || r.holder.tokenHash !== ourTokenHash) {
+    // A hot supervisor's hold refusing this process lasts that supervisor's whole life: nothing to wait for.
+    if (r.reason !== 'live-holder' || r.holder.tokenHash !== ourTokenHash || path.basename(r.lockPath) === instanceHoldFileName) {
       return r;
     }
 

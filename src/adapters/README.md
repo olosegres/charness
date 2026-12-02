@@ -704,7 +704,8 @@ text the CLI injects goes into that one module; what makes a poor TITLE (a bare 
   or this process's own: anyone may (a plain instance, a dev run, a test's temp dir). Its own is the lock it took (its pid and
   `startedAt`, so a host renamed under the bot changes nothing) and, for the hot supervisor, its worker's: once `runHot` made
   sure no other instance holds the data dir (it refuses one that does) it claims it (`claimDataDirForHotWorker`), and a lock
-  there with its bot token on this host is its own. The hot supervisor pre-starts the server before its worker takes the
+  there with its bot token on this host is its own — as is one its worker took with another token (the worker's lock records the
+  supervisor's pid from its handshake, `CHARNESS_HOT_SUPERVISOR_PID`). The hot supervisor pre-starts the server before its worker takes the
   lock. A relative `DATA_DIR` resolves against the project root in both processes (`resolveOwnDataDirectory`; the supervisor
   sets the base). The compaction plugin (`installOpenCodeCompactPlugin`, the account-wide `$XDG_CONFIG_HOME/opencode/plugins`)
   records in `.charness-compaction-plugin-owner` the data dir of the instance that installed it: an instance holding its own

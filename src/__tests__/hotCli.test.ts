@@ -294,7 +294,7 @@ async function prepareHotSttFixture(
       `const lockPath = ${JSON.stringify(path.join(dataDir, 'instance.lock'))};`,
       `const recordPath = ${JSON.stringify(recordPath)};`,
       `fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ...${JSON.stringify(workerLock)} }));`,
-      "process.stdout.write('FAKE_NODEMON_STARTED OWNER_PID=' + process.env.CHARNESS_STT_OWNER_PID + ' OWNER_TOKEN=' + process.env.CHARNESS_STT_OWNER_START_TOKEN + '\\n');",
+      "process.stdout.write('FAKE_NODEMON_STARTED OWNER_PID=' + process.env.CHARNESS_STT_OWNER_PID + ' OWNER_TOKEN=' + process.env.CHARNESS_STT_OWNER_START_TOKEN + ' SUPERVISOR_PID=' + process.env.CHARNESS_HOT_SUPERVISOR_PID + '\\n');",
       'setInterval(() => {}, 1000);',
       "process.on('SIGINT', () => {",
       '  const releaseAtMs = Date.now() + 5000;',
@@ -390,6 +390,7 @@ test('hot supervisor re-executes itself after the host was renamed: its own hold
       assert.equal(countWorkerStarts(), count, getOutput());
     };
     await waitForWorkerStarts(1);
+    assert.match(getOutput(), new RegExp(`SUPERVISOR_PID=${supervisor.pid}\\n`), 'its worker is handed the supervisor\'s pid');
     const holdPath = path.join(fixture.dataDir, 'instance.hold');
     const hold = JSON.parse(fs.readFileSync(holdPath, 'utf8'));
     assert.equal(hold.pid, supervisor.pid);

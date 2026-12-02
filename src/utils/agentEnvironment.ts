@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { hotReloadEnvName, openCodeProcessFileEnvName, sttOwnerPidEnvName, sttOwnerStartTokenEnvName } from '../legacyNames';
+import { hotReloadEnvName, hotSupervisorPidEnvName, openCodeProcessFileEnvName, sttOwnerPidEnvName, sttOwnerStartTokenEnvName } from '../legacyNames';
 
 /**
  * @description The environment an agent of a tracker conversation starts with
@@ -92,8 +92,8 @@ export const botSecretEnvironmentNames = ['TELEGRAM_BOT_TOKEN', 'OPENCODE_PASSWO
 
 /**
  * The hot-mode handshake the supervisor hands its worker (`charness hot`, `buildHotWorkerEnv`), under the current and the
- * pre-rename names: "you are a hot worker", "this is the instance's OpenCode ownership file" and "this supervisor is the owner the
- * speech engine's sidecar dies with". It belongs to the bot's own processes only. A child
+ * pre-rename names: "you are a hot worker", "this is the instance's OpenCode ownership file", "this supervisor is the owner the
+ * speech engine's sidecar dies with" and "this supervisor's hold on the data dir lets you take its lock". It belongs to the bot's own processes only. A child
  * that inherits it — an agent's shell, and through it a test or a script the agent runs — passes for the live worker: it
  * reads and overwrites the live instance's OpenCode server credential and ownership record (it locked the bot out of its
  * own server once). `DATA_DIR` is NOT in it: the agents' `charness claude-profiles` reads the live instance's state through it.
@@ -105,6 +105,7 @@ export const botHandshakeEnvironmentNames = [
   openCodeProcessFileEnvName.legacy,
   sttOwnerPidEnvName,
   sttOwnerStartTokenEnvName,
+  hotSupervisorPidEnvName,
 ] as const;
 
 /** Every variable of the bot's environment that no child it starts for an agent or for foreign code may inherit. */

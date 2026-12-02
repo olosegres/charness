@@ -47,6 +47,11 @@ test('hands the worker the supervisor as the local speech engine\'s owner, and n
   assert.equal(withoutOwner.CHARNESS_STT_OWNER_START_TOKEN, undefined);
 });
 
+test('hands the worker the supervisor\'s pid: the one process its hold on the data dir lets take the lock', () => {
+  const env = buildHotWorkerEnv({ PATH: '/usr/bin' }, launchCwd);
+  assert.equal(env.CHARNESS_HOT_SUPERVISOR_PID, process.pid.toString());
+});
+
 test('injects launchCwd as WORK_ROOT when unset', () => {
   const env = buildHotWorkerEnv({ PATH: '/usr/bin' }, launchCwd);
   assert.equal(env.WORK_ROOT, launchCwd);

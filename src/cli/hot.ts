@@ -13,7 +13,7 @@ import {
   setOpenCodeOwnershipFileEnv,
   stopOpenCodeServer,
 } from '../installManager';
-import { hotReloadEnvName, sttOwnerPidEnvName, sttOwnerStartTokenEnvName, warnLegacyNamesAtBoot } from '../legacyNames';
+import { hotReloadEnvName, hotSupervisorPidEnvName, sttOwnerPidEnvName, sttOwnerStartTokenEnvName, warnLegacyNamesAtBoot } from '../legacyNames';
 import {
   createDefaultSttSidecarOwnerDeps,
   stopRecordedSttSidecar,
@@ -476,6 +476,8 @@ export function buildHotWorkerEnv(
     // Both names: this supervisor may outlive a rename of the worker's code.
     [hotReloadEnvName.current]: openCodeExternalHostEnvValue,
     [hotReloadEnvName.legacy]: openCodeExternalHostEnvValue,
+    // This supervisor's hold keeps the data dir between workers; its worker, and no other process, takes the lock under it.
+    [hotSupervisorPidEnvName]: process.pid.toString(),
     // The long-lived process the local speech engine's sidecar dies with. Without it (an older supervisor) the
     // worker sees no owner and keeps the engine unavailable.
     ...(sttOwner ? { [sttOwnerPidEnvName]: sttOwner.pid.toString(), [sttOwnerStartTokenEnvName]: sttOwner.startToken } : {}),
