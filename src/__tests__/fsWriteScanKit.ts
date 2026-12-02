@@ -6,7 +6,8 @@
  *   (`dataDirFs`) — a write call on any binding of `fs` / `fs/promises` (namespace, default, `promises as X`, `require`, an alias by
  *   any name) or on its `.promises`, by name or by computed key; a call of a named-imported write function; an open that is not
  *   read-only; and the module, its `.promises` or a write function used as a value (passed, assigned, spread, cast), which would let
- *   another module write with it.
+ *   another module write with it; and the module's name anywhere but the specifier of such an import or `require` (a
+ *   `process.getBuiltinModule('fs')`, `createRequire(…)('fs')` or `module.require('fs')` hands out the module unseen).
  * - {@link getDataDirReads}: where a test reads the data dir the environment gives it (`process.env.DATA_DIR`, `resolveDataDir()`)
  *   instead of the one helper that checks the test owns it.
  *
@@ -24,7 +25,7 @@ export const fsWriteFunctionNames: ReadonlySet<string> = new Set([
   'mkdir', 'mkdirSync', 'mkdtemp', 'mkdtempSync', 'rmdir', 'rmdirSync', 'createWriteStream', 'copyFile', 'copyFileSync', 'cp', 'cpSync',
   'symlink', 'symlinkSync', 'link', 'linkSync', 'chmod', 'chmodSync', 'lchmod', 'lchmodSync', 'fchmod', 'fchmodSync', 'chown', 'chownSync',
   'lchown', 'lchownSync', 'fchown', 'fchownSync', 'truncate', 'truncateSync', 'ftruncate', 'ftruncateSync', 'utimes', 'utimesSync',
-  'lutimes', 'lutimesSync', 'futimes', 'futimesSync', 'write', 'writeSync', 'writev', 'writevSync',
+  'lutimes', 'lutimesSync', 'futimes', 'futimesSync', 'write', 'writeSync', 'writev', 'writevSync', 'WriteStream',
 ]);
 /** Opens: a write only when their flags are not a literal read-only one. */
 const openFunctionNames = new Set(['open', 'openSync']);
@@ -43,6 +44,19 @@ function getLine(sourceFile: ts.SourceFile, node: ts.Node): number {
 function checkIsFsRequire(node: ts.Node): node is ts.CallExpression {
   return ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require'
     && node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0]) && fsModuleSpecifiers.has(node.arguments[0].text);
+}
+
+/**
+ * @description Is the string `node` the module specifier of an import, an `import x = require(…)`, an `export … from`, a `require(…)`
+ * or an `import(…)` — the forms the scan reads (or reports) itself? Any other place that names `node:fs` hands the module to code the
+ * scan does not follow (`process.getBuiltinModule('fs')`, `createRequire(…)('fs')`, `module.require('fs')`).
+ */
+function checkIsReadModuleSpecifier(node: ts.StringLiteralLike): boolean {
+  const parent = node.parent;
+  if ((ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) && parent.moduleSpecifier === node) return true;
+  if (ts.isExternalModuleReference(parent) || (ts.isModuleDeclaration(parent) && parent.name === node)) return true;
+  return ts.isCallExpression(parent) && parent.arguments[0] === node
+    && (checkIsFsRequire(parent) || parent.expression.kind === ts.SyntaxKind.ImportKeyword);
 }
 
 /** @description Is `node` inside a type (`typeof fs`, `Pick<typeof fs, …>`) — no value use? */
@@ -175,6 +189,8 @@ export function getDirectFsWrites(sourceText: string, fileName = 'scanned.ts'): 
       }
     } else if (checkIsFsRequire(node) && !ts.isVariableDeclaration(node.parent)) {
       checkModuleUse(node);
+    } else if (ts.isStringLiteralLike(node) && fsModuleSpecifiers.has(node.text) && !checkIsReadModuleSpecifier(node) && !checkIsInType(node)) {
+      report(node, 'node:fs named outside an import or require the scan reads');
     }
     ts.forEachChild(node, visitUses);
   };

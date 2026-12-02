@@ -81,6 +81,10 @@ test('the scan finds a direct write in every shape it can take: any alias, a nam
     ["export { writeFileSync } from 'node:fs';", 'a re-export'],
     ["const fs = await import('node:fs');", 'a run-time import'],
     ["require('fs').unlinkSync(file);", 'an inline require'],
+    ["const nodeFs = process.getBuiltinModule('node:fs');\nnodeFs.writeFileSync(file, 'x');", 'process.getBuiltinModule'],
+    ["import { createRequire } from 'node:module';\nconst nodeFs = createRequire(__filename)('fs');\nnodeFs.rmSync(dir);", 'a require made by createRequire'],
+    ["const nodeFs = module.require('fs');\nnodeFs.unlinkSync(file);", 'module.require'],
+    ["import * as fs from 'fs';\nconst stream = new fs.WriteStream(file);", 'the WriteStream constructor'],
     [`import * as fs from 'fs';\nconst text = fs.readFileSync(file, 'utf8'); ${readOnlyOpenMarker}`, 'the read-only open marker on a line with no open'],
   ];
   for (const [source, shape] of cases) assert.ok(countDirectWrites(source) >= 1, `${shape}: ${source}`);
@@ -99,6 +103,7 @@ test('the scan lets through the accessor, reads, read-only opens, types, strings
     ["import * as fs from 'fs';\n// fs.writeFileSync(file, 'x') is what it used to do\n/* fs.rmSync(dir) */", 'comments'],
     ["const store = { fs: 1 };\nstore.fs = 2;\nfunction fs() {}", 'a name that is not the module'],
     ["import * as fs from 'fs';\nconst config = { fs: readConfig() };\nconfig.fs.writeFileSync(file);", 'a property that happens to be called fs'],
+    ["import type { Stats } from 'node:fs';\ntype FsModule = typeof import('fs');\nlet stream: import('fs').WriteStream;", 'the module named in types'],
   ];
   for (const [source, shape] of cases) assert.deepEqual(getDirectFsWrites(source), [], shape);
 });
