@@ -16,7 +16,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getOtherInstanceLockHolder, instanceLockFileName, type InstanceLockHolder } from './instanceLock';
+import { getOtherInstanceLockHolder, instanceLockFileName, resolveOwnDataDirectory, type InstanceLockHolder } from './instanceLock';
 
 /** How long the holder of a folder's data dir is trusted once read: a log line or a trace record must not re-read the lock. */
 export const heldDataDirCacheMs = 1000;
@@ -105,6 +105,22 @@ export function assertMayWriteAt(target: fs.PathLike | number): void {
   if (heldDataDir) throw new DataDirHeldError(getAbsolutePath(target), heldDataDir);
 }
 
+/**
+ * @description {@link assertMayWriteAt} for a write that takes a whole folder away (a recursive delete, the old path of a rename):
+ * also refused when the folder CONTAINS this process's data dir and another running instance holds it — the write would take
+ * that data dir away with it, and its lock is below the folder, where the walk up from the target never looks.
+ */
+export function assertMayRemoveTree(target: fs.PathLike): void {
+  assertMayWriteAt(target);
+  const ownDataDirectory = resolveOwnDataDirectory();
+  const pathToOwnDataDirectory = path.relative(getAbsolutePath(target), ownDataDirectory);
+  const isOwnDataDirectoryInside = pathToOwnDataDirectory !== '..' && !pathToOwnDataDirectory.startsWith(`..${path.sep}`)
+    && !path.isAbsolute(pathToOwnDataDirectory);
+  if (!isOwnDataDirectoryInside) return;
+  const holder = getOtherInstanceLockHolder(ownDataDirectory);
+  if (holder) throw new DataDirHeldError(getAbsolutePath(target), { dataDirectory: ownDataDirectory, holder });
+}
+
 /** @description Forget every cached answer: a test that locks and frees a folder within a second. */
 export function clearHeldDataDirCache(): void {
   heldDataDirCache.clear();
@@ -128,11 +144,11 @@ export const dataDirFs = {
     return fs.mkdirSync(directory, options);
   },
   rmSync(target: fs.PathLike, options?: fs.RmOptions): void {
-    assertMayWriteAt(target);
+    assertMayRemoveTree(target);
     fs.rmSync(target, options);
   },
   rmdirSync(target: fs.PathLike): void {
-    assertMayWriteAt(target);
+    assertMayRemoveTree(target);
     fs.rmdirSync(target);
   },
   unlinkSync(target: fs.PathLike): void {
@@ -140,7 +156,7 @@ export const dataDirFs = {
     fs.unlinkSync(target);
   },
   renameSync(oldPath: fs.PathLike, newPath: fs.PathLike): void {
-    assertMayWriteAt(oldPath);
+    assertMayRemoveTree(oldPath);
     assertMayWriteAt(newPath);
     fs.renameSync(oldPath, newPath);
   },
@@ -213,7 +229,7 @@ export const dataDirFs = {
       return fs.promises.mkdir(directory, options);
     },
     async rm(target: fs.PathLike, options?: fs.RmOptions): Promise<void> {
-      assertMayWriteAt(target);
+      assertMayRemoveTree(target);
       await fs.promises.rm(target, options);
     },
     async unlink(target: fs.PathLike): Promise<void> {
@@ -221,7 +237,7 @@ export const dataDirFs = {
       await fs.promises.unlink(target);
     },
     async rename(oldPath: fs.PathLike, newPath: fs.PathLike): Promise<void> {
-      assertMayWriteAt(oldPath);
+      assertMayRemoveTree(oldPath);
       assertMayWriteAt(newPath);
       await fs.promises.rename(oldPath, newPath);
     },
@@ -238,7 +254,7 @@ export const dataDirFs = {
       await fs.promises.chmod(target, mode);
     },
     async rmdir(target: fs.PathLike): Promise<void> {
-      assertMayWriteAt(target);
+      assertMayRemoveTree(target);
       await fs.promises.rmdir(target);
     },
     async utimes(target: fs.PathLike, accessTime: fs.TimeLike, modificationTime: fs.TimeLike): Promise<void> {

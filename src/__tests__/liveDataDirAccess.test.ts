@@ -160,6 +160,44 @@ test('no test reads the environment\'s data dir except through getTestDataDir(),
   assert.deepEqual(exemptWithoutReads, [], 'an exemption of a test that no longer reads the data dir goes');
 });
 
+test('dataDirFs refuses to delete or move a folder that contains this process\'s data dir while another running instance holds it', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'data-dir-container-'));
+  const savedDataDir = process.env.DATA_DIR;
+  try {
+    const container = path.join(root, 'projects');
+    const dataDir = path.join(container, 'bot', 'data');
+    const sibling = path.join(root, 'sibling');
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.mkdirSync(sibling);
+    process.env.DATA_DIR = dataDir;
+    writeLiveInstanceLock(dataDir, process.ppid);
+    clearHeldDataDirCache();
+
+    const refusedRemovals: Array<[string, () => unknown]> = [
+      ['rmSync', () => dataDirFs.rmSync(container, { recursive: true, force: true })],
+      ['rmdirSync', () => dataDirFs.rmdirSync(path.join(container, 'bot'))],
+      ['renameSync of the old path', () => dataDirFs.renameSync(container, path.join(root, 'moved'))],
+    ];
+    for (const [name, removal] of refusedRemovals) assert.throws(removal, DataDirHeldError, name);
+    await assert.rejects(dataDirFs.promises.rm(container, { recursive: true }), DataDirHeldError);
+    await assert.rejects(dataDirFs.promises.rmdir(path.join(container, 'bot')), DataDirHeldError);
+    await assert.rejects(dataDirFs.promises.rename(root, `${root}-moved`), DataDirHeldError);
+    assert.ok(fs.existsSync(path.join(dataDir, 'instance.lock')), 'the held data dir is still there');
+    dataDirFs.rmSync(sibling, { recursive: true });
+    assert.equal(fs.existsSync(sibling), false, 'a folder beside it is anyone\'s');
+
+    // The instance itself may take its own data dir's parent away.
+    writeLiveInstanceLock(dataDir, process.pid);
+    clearHeldDataDirCache();
+    dataDirFs.renameSync(container, path.join(root, 'moved'));
+    assert.ok(fs.existsSync(path.join(root, 'moved', 'bot', 'data', 'instance.lock')));
+  } finally {
+    if (savedDataDir === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = savedDataDir;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('dataDirFs refuses every kind of write inside a data dir another running instance holds, nested paths too; its own lock and a free folder are writable', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'data-dir-access-'));
   try {
