@@ -13,14 +13,20 @@ import {
   setOpenCodeOwnershipFileEnv,
   stopOpenCodeServer,
 } from '../installManager';
-import { hotReloadEnvName, resolveDefaultDataDir, sttOwnerPidEnvName, sttOwnerStartTokenEnvName, warnLegacyNamesAtBoot } from '../legacyNames';
+import { hotReloadEnvName, sttOwnerPidEnvName, sttOwnerStartTokenEnvName, warnLegacyNamesAtBoot } from '../legacyNames';
 import {
   createDefaultSttSidecarOwnerDeps,
   stopRecordedSttSidecar,
   type SttOwnerContext,
 } from '../stt/sttSidecarOwner';
 import { migrateLegacyNamesUnderLock } from '../legacyMigration';
-import { waitForOtherInstanceToLeave, type InstanceLockHolder } from '../instanceLock';
+import {
+  claimDataDirForHotWorker,
+  resolveOwnDataDirectory,
+  setDataDirBaseDirectory,
+  waitForOtherInstanceToLeave,
+  type InstanceLockHolder,
+} from '../instanceLock';
 import { getLaunchEnvironment } from '../selfUpdate/launchEnvironment';
 import { createDefaultReexecDeps, getReexecProblems, getReexecTarget, reexecProcess } from '../selfUpdate/restart';
 import { collectLoadedDistModules, supervisorReexecSignal, writeHotSupervisorRecord } from '../selfUpdate/hotSupervisor';
@@ -117,7 +123,10 @@ export async function runHot(): Promise<void> {
   // Before anything below writes into the data dir or starts something for it (the supervisor record, the OpenCode server, the
   // speech sidecar it stops at exit, the migration): a data dir another running instance holds is that instance's. An agent's
   // shell carries the bot's DATA_DIR, so a `charness hot` started there would take over the live bot's files and processes.
-  const dataDirectory = path.resolve(projectRoot, process.env.DATA_DIR || resolveDefaultDataDir());
+  // A relative DATA_DIR names a folder under the project root, the worker's working folder — for every data dir path this
+  // process resolves (the OpenCode server's files, the compaction plugin's owner), not only the ones below.
+  setDataDirBaseDirectory(projectRoot);
+  const dataDirectory = resolveOwnDataDirectory();
   const otherInstance = await waitForOtherInstanceToLeave(dataDirectory);
   if (otherInstance) {
     process.stderr.write(getHotDataDirRefusal(dataDirectory, otherInstance));
@@ -157,8 +166,11 @@ export async function runHot(): Promise<void> {
   const connectors = parseConnectors(process.env.CONNECTORS);
   if (connectors.ok && connectors.connectors.includes('telegram')) await prepareHotOpenCodeServer();
 
-  // The data dir the worker will use (a relative DATA_DIR resolves against the project root, nodemon's cwd).
-  const workerDataDir = path.resolve(projectRoot, process.env.DATA_DIR || resolveDefaultDataDir());
+  // The data dir the worker will use, resolved again after the migration above. No other instance holds it (checked above), so
+  // the lock its worker takes there is this supervisor's own: it may still tidy up the instance's files (the speech sidecar it
+  // stops at exit) while the worker holds the lock.
+  const workerDataDir = resolveOwnDataDirectory();
+  claimDataDirForHotWorker(workerDataDir);
   const supervisorIdentity = getProcessIdentity(process.pid);
   const reexecTarget = getReexecTarget({ execPath: process.execPath, packageRoot: projectRoot, argv: process.argv });
   const canReexec = supervisorIdentity !== null && typeof process.execve === 'function';

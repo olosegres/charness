@@ -11,8 +11,8 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { instanceLockFileName } from '../instanceLock';
 
-const instanceLockFileName = 'instance.lock';
 const globalSetupHint = 'run the file with --import ./src/__tests__/globalTestSetup.ts';
 
 /** @description Why the test may not write in `directory`, or null when it may. */
@@ -31,4 +31,16 @@ export function checkIsTestOwnedDirectory(directory: string): boolean {
 export function assertIsTestOwnedDirectory(directory: string): void {
   const refusalReason = getRefusalReason(directory);
   assert.equal(refusalReason, null, `refusing to write in ${directory}: ${refusalReason} — ${globalSetupHint}`);
+}
+
+/**
+ * @description Lock `directory` the way a running instance with pid `holderPid` on this host writes its lock: a test's stand-in for
+ * the live bot (another live pid) or for this process being the instance (`process.pid`).
+ */
+export function writeLiveInstanceLock(directory: string, holderPid: number, tokenHash = 'dddddddddddd'): void {
+  const pidNamespace = fs.existsSync('/proc/self/ns/pid') ? fs.readlinkSync('/proc/self/ns/pid') : undefined;
+  fs.writeFileSync(
+    path.join(directory, instanceLockFileName),
+    JSON.stringify({ pid: holderPid, cwd: directory, startedAt: new Date().toISOString(), tokenHash, hostname: os.hostname(), pidNamespace }),
+  );
 }

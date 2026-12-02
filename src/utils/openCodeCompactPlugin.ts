@@ -81,8 +81,8 @@ import {
   skillsRestoreTexts,
 } from './skillsRestore';
 import { flagSessionIdPattern, openCodeCompactSelfReviewOffDirName } from './compactSelfReviewFlags';
-import { formatDeprecation, resolveDefaultDataDir, warnLegacyNameOnce } from '../legacyNames';
-import { checkIsDataDirHeldByOtherInstance } from '../instanceLock';
+import { formatDeprecation, warnLegacyNameOnce } from '../legacyNames';
+import { checkHoldsDataDir, checkIsDataDirHeldByOtherInstance, resolveOwnDataDirectory } from '../instanceLock';
 
 /** OpenCode requires a path plugin to export an id. */
 export const openCodeCompactPluginId = 'charness-compaction';
@@ -522,11 +522,15 @@ function readOpenCodeCompactPluginOwner(pluginDir: string): string | null {
 export function installOpenCodeCompactPlugin(
   pluginDir: string = resolveOpenCodeGlobalPluginDir(process.env),
 ): CompactPluginInstallResult {
-  const ownDataDir = path.resolve(process.env.DATA_DIR || resolveDefaultDataDir());
+  const ownDataDir = resolveOwnDataDirectory();
   const ownerDataDir = readOpenCodeCompactPluginOwner(pluginDir);
-  // The folder's plugin belongs to another instance that is running — the one that installed it, or the one whose data dir
-  // this process was started with: neither replaced nor removed from here.
-  const runningOwnerDataDir = [ownerDataDir, ownDataDir].find((dataDir) => dataDir !== null && checkIsDataDirHeldByOtherInstance(dataDir));
+  // An instance installs its own plugin, also beside another running instance's (two bots on one account). Any other process —
+  // a test or a script with a running instance's DATA_DIR, or one whose plugin folder another running instance installed into —
+  // neither replaces nor removes that instance's plugin.
+  const isOwnInstance = checkHoldsDataDir(ownDataDir);
+  const runningOwnerDataDir = isOwnInstance
+    ? undefined
+    : [ownerDataDir, ownDataDir].find((dataDir) => dataDir !== null && checkIsDataDirHeldByOtherInstance(dataDir));
   if (runningOwnerDataDir) {
     console.warn(`[compact-plugin] ${pluginDir} holds the plugin of the running instance of ${runningOwnerDataDir}; it is left as it is`);
     return 'failed';
@@ -553,7 +557,8 @@ export function installOpenCodeCompactPlugin(
     }
   }
   removeOutdatedOpenCodeCompactPlugins(pluginDir);
-  if (ownerDataDir !== ownDataDir) {
+  // Only an instance names itself the owner: a process holding no data dir has no files of its own to protect.
+  if (isOwnInstance && ownerDataDir !== ownDataDir) {
     try {
       fs.writeFileSync(path.join(pluginDir, openCodeCompactPluginOwnerFileName), `${ownDataDir}\n`);
     } catch (e) {

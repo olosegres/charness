@@ -22,6 +22,7 @@ import {
   startExternallyParentedProcess,
   type ExternalProcessIdentity,
 } from '../installManager';
+import { writeLiveInstanceLock } from './testOwnedDirectory';
 
 const subprocessTimeoutMs = 10_000;
 
@@ -359,10 +360,7 @@ test('hot supervisor refuses a data dir another running instance holds, before i
     const fixture = await prepareHotSttFixture(temporaryRoot, startedSidecars);
     const { sidecarIdentity } = fixture;
     // The running instance: this test process holds the data dir's lock, under another bot's token.
-    fs.writeFileSync(
-      path.join(fixture.dataDir, 'instance.lock'),
-      JSON.stringify({ pid: process.pid, cwd: fixture.dataDir, startedAt: new Date().toISOString(), tokenHash: 'dddddddddddd', hostname: os.hostname(), pidNamespace: fs.existsSync('/proc/self/ns/pid') ? fs.readlinkSync('/proc/self/ns/pid') : undefined }),
-    );
+    writeLiveInstanceLock(fixture.dataDir, process.pid);
     const entriesBefore = fs.readdirSync(fixture.dataDir).sort();
     const { supervisor, getOutput, exited } = startHotSupervisor(fixture);
     startedSupervisors.push(supervisor);

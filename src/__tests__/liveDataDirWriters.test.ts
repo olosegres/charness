@@ -6,7 +6,8 @@
  * bot's files (and a trace prune deleted the live buckets, a corrupt-looking prefs file was archived away).
  *
  * The test's own `DATA_DIR` (from the global setup) stands in for the live one: an `instance.lock` naming this process's parent
- * makes it "held". Once the lock is gone the same calls write again — the control that the check, not something else, held them.
+ * makes it "held". Once the lock names this process — the instance itself — the same calls write again: the control that the
+ * check, not something else, held them, and that an instance is never kept out of its own data dir.
  * The test writes and removes that lock itself, so it first refuses a data dir it cannot own: one outside the temp folder, or one
  * that already has a lock (a real instance's, when the file is run without the global setup from a shell that names the bot's).
  *
@@ -16,7 +17,6 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { appendDiagLog } from '../diagLog';
 import { checkIsDataDirHeldByOtherInstance } from '../instanceLock';
@@ -27,7 +27,7 @@ import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import { clearEffortPref, loadEffortPrefs, saveEffortPref } from '../adapters/claudeCliAdapter';
 import { stateFileName } from '../stateFile';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
-import { assertIsTestOwnedDirectory } from './testOwnedDirectory';
+import { assertIsTestOwnedDirectory, writeLiveInstanceLock } from './testOwnedDirectory';
 
 const diagLogFileName = 'agent-diag.log';
 const traceFileBase = 'output-trace';
@@ -76,15 +76,6 @@ function getOwnTestDataDir(): string {
   return dataDir;
 }
 
-/** @description Lock `directory` the way a running instance with pid `holderPid` on this host does. */
-function writeInstanceLock(directory: string, holderPid: number): void {
-  const pidNamespace = fs.existsSync('/proc/self/ns/pid') ? fs.readlinkSync('/proc/self/ns/pid') : undefined;
-  fs.writeFileSync(
-    path.join(directory, 'instance.lock'),
-    JSON.stringify({ pid: holderPid, cwd: directory, startedAt: new Date().toISOString(), tokenHash: 'dddddddddddd', hostname: os.hostname(), pidNamespace }),
-  );
-}
-
 /** @description The trace bucket files in `directory`. */
 function getTraceBucketNames(directory: string): string[] {
   return fs.readdirSync(directory).filter((name) => name.startsWith(traceFileBase)).sort();
@@ -110,7 +101,7 @@ test('a data dir another running instance holds gets no diagnostic line, no trac
   fs.utimesSync(expiredBucketPath, expiredAt, expiredAt);
   setTraceConfig({ allThreads: true, threadKeys: [] });
   try {
-    writeInstanceLock(dataDir, process.ppid);
+    writeLiveInstanceLock(dataDir, process.ppid);
     assert.ok(checkIsDataDirHeldByOtherInstance(dataDir), 'the stand-in live data dir reads as held');
 
     writeOneOfEach('while-held');
@@ -119,19 +110,20 @@ test('a data dir another running instance holds gets no diagnostic line, no trac
     assert.equal(fs.existsSync(diagLogPath), false, 'no diagnostic line was written');
     assert.deepEqual(getTraceBucketNames(dataDir), [path.basename(expiredBucketPath)], 'no trace record was written and no bucket was pruned');
 
-    fs.rmSync(path.join(dataDir, 'instance.lock'));
+    // The running instance is this process now (its own lock): it writes into its data dir as before.
+    writeLiveInstanceLock(dataDir, process.pid);
     // Re-read now, not after the writers' cache window.
     assert.equal(checkIsDataDirHeldByOtherInstance(dataDir), false);
 
-    writeOneOfEach('after-release');
+    writeOneOfEach('own-lock');
     await pruneTraceBuckets(nowMs);
 
-    assert.match(fs.readFileSync(diagLogPath, 'utf8'), /after-release/, 'the diagnostic line is written once the dir is free');
+    assert.match(fs.readFileSync(diagLogPath, 'utf8'), /own-lock/, 'the instance writes its diagnostic line');
     assert.doesNotMatch(fs.readFileSync(diagLogPath, 'utf8'), /while-held/);
-    assert.equal(fs.existsSync(expiredBucketPath), false, 'the prune runs once the dir is free');
+    assert.equal(fs.existsSync(expiredBucketPath), false, 'the instance prunes its trace');
     const currentBucket = getHourBucketPath(dataDir, traceFileBase, traceFileExt, Date.now());
     const traceText = fs.readFileSync(currentBucket, 'utf8');
-    assert.match(traceText, /after-release/, 'the trace record is written once the dir is free');
+    assert.match(traceText, /own-lock/, 'the instance writes its trace record');
     assert.doesNotMatch(traceText, /while-held/);
   } finally {
     setTraceConfig({ allThreads: false, threadKeys: [] });
@@ -153,7 +145,7 @@ test('a data dir another running instance holds gets no state save and no prefs 
     // And a state file that does not parse: a store that may own the dir archives it at boot.
     const corruptFileNames = [claudeEffortPrefsFileName, openCodeModelPrefsFileName, openCodeEffortPrefsFileName, stateFileName];
     for (const name of corruptFileNames) fs.writeFileSync(path.join(dataDir, name), '{not json');
-    writeInstanceLock(dataDir, process.ppid);
+    writeLiveInstanceLock(dataDir, process.ppid);
     const before = getDataDirEntries(dataDir);
     console.warn = () => {};
 
@@ -169,22 +161,31 @@ test('a data dir another running instance holds gets no state save and no prefs 
     assert.deepEqual(getDataDirEntries(dataDir), before, 'no state.json, no prefs file, no archived copy');
     for (const name of corruptFileNames) assert.equal(fs.readFileSync(path.join(dataDir, name), 'utf8'), '{not json', `the live ${name} is as it was`);
 
-    fs.rmSync(path.join(dataDir, 'instance.lock'));
-    // The OpenCode ones would only fail the saves below; the Claude one is the archive's control.
+    // The running instance is this process now (its own lock): it writes, and archives, in its data dir as before.
+    writeLiveInstanceLock(dataDir, process.pid);
+    // The OpenCode ones would only fail the saves below; the Claude one and the state file are the archives' controls.
     fs.rmSync(path.join(dataDir, openCodeModelPrefsFileName));
     fs.rmSync(path.join(dataDir, openCodeEffortPrefsFileName));
     console.warn = originalWarn;
+    const silencedError = console.error;
+    console.error = () => {};
+    try {
+      await new StateStore(dataDir).init();
+    } finally {
+      console.error = silencedError;
+    }
+    assert.ok(fs.readdirSync(dataDir).some((name) => name.startsWith(`${stateFileName}.corrupted-`)), 'the instance archives its corrupt state at boot');
 
     await store.flush();
-    assert.ok(fs.existsSync(path.join(dataDir, stateFileName)), 'the state is saved once the dir is free');
-    assert.deepEqual(loadEffortPrefs(), {}, 'the corrupt prefs file is archived once the dir is free');
+    assert.ok(fs.existsSync(path.join(dataDir, stateFileName)), 'the instance saves its state');
+    assert.deepEqual(loadEffortPrefs(), {}, 'the instance archives its corrupt prefs file');
     assert.ok(fs.readdirSync(dataDir).some((name) => name.startsWith(`${claudeEffortPrefsFileName}.corrupted-`)));
     saveEffortPref(threadKey, 'high');
     assert.deepEqual(loadEffortPrefs(), { '-1001111111111:7': 'high' });
     assert.equal(await createOpenCodeAdapterWithoutSession().setModel(threadKey, openCodeModelLabel), null);
-    assert.ok(fs.existsSync(path.join(dataDir, openCodeModelPrefsFileName)), 'the OpenCode model pick is saved once the dir is free');
+    assert.ok(fs.existsSync(path.join(dataDir, openCodeModelPrefsFileName)), 'the instance saves its OpenCode model pick');
     assert.deepEqual(await createOpenCodeAdapterWithoutSession().setEffort(threadKey, 'high'), { status: 'applied' });
-    assert.ok(fs.existsSync(path.join(dataDir, openCodeEffortPrefsFileName)), 'the OpenCode effort pick is saved once the dir is free');
+    assert.ok(fs.existsSync(path.join(dataDir, openCodeEffortPrefsFileName)), 'the instance saves its OpenCode effort pick');
   } finally {
     console.warn = originalWarn;
     fs.rmSync(path.join(dataDir, 'instance.lock'), { force: true });

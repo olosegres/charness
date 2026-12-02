@@ -701,11 +701,16 @@ text the CLI injects goes into that one module; what makes a poor TITLE (a bare 
   `stopAdoptedOpenCodeServer` throw before they probe, adopt, stop, start or write anything, and that dir's ownership record
   reads as absent (`getPersistedOpenCodeProcessOwnership`), so a later `stopOpenCodeServer` has nothing to signal — a test or a
   script an agent started with the bot's `DATA_DIR` or hot-mode handshake never reaches the live server. No lock, a stale one
-  or this process's own: anyone may (a plain instance, a dev run, a test's temp dir). The hot supervisor pre-starts the server
-  before its worker takes the lock, and `runHot` itself refuses a data dir another instance holds. The compaction plugin
-  (`installOpenCodeCompactPlugin`, the account-wide `$XDG_CONFIG_HOME/opencode/plugins`) records the installing instance's data
-  dir in `.charness-compaction-plugin-owner`; an install whose own data dir, or the recorded one, is held by another instance
-  leaves the folder as it is (`failed`).
+  or this process's own: anyone may (a plain instance, a dev run, a test's temp dir). Its own is the lock it took (its pid and
+  `startedAt`, so a host renamed under the bot changes nothing) and, for the hot supervisor, its worker's: once `runHot` made
+  sure no other instance holds the data dir (it refuses one that does) it claims it (`claimDataDirForHotWorker`), and a lock
+  there with its bot token on this host is its own. The hot supervisor pre-starts the server before its worker takes the
+  lock. A relative `DATA_DIR` resolves against the project root in both processes (`resolveOwnDataDirectory`; the supervisor
+  sets the base). The compaction plugin (`installOpenCodeCompactPlugin`, the account-wide `$XDG_CONFIG_HOME/opencode/plugins`)
+  records in `.charness-compaction-plugin-owner` the data dir of the instance that installed it: an instance holding its own
+  data dir installs and records itself, also beside another running instance's plugin (two bots on one account); any other
+  process installs only when neither its own data dir nor the recorded one is held by another instance (else it leaves the
+  folder as it is, `failed`) and never records itself.
   A server started without a password (by a bot from before passwords) is still adopted; the boot step
   `replaceMislaunchedServer` reads its exposure the way another account would — one health request WITHOUT the header
   (`readOpenCodeServerExposure`, every platform) — and replaces it once nothing works in it (looking again every 10 min

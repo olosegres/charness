@@ -41,6 +41,7 @@ import {
   restoreTestEnvironment,
   stopTestProcess,
 } from './openCodeOwnershipFixtures';
+import { writeLiveInstanceLock } from './testOwnedDirectory';
 
 const ownershipFileName = '.opencode-server-process';
 const liveCredentialText = '{"endpoint":"http://localhost:4096","username":"opencode","password":"live-instance-password"}\n';
@@ -133,15 +134,6 @@ async function waitForSignalDelivery(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, processExitPollMs * 4));
 }
 
-/** @description Write `<dir>/instance.lock` as a running instance with pid `holderPid` on this host writes it. */
-function writeInstanceLock(directory: string, holderPid: number): void {
-  const pidNamespace = fs.existsSync('/proc/self/ns/pid') ? fs.readlinkSync('/proc/self/ns/pid') : undefined;
-  fs.writeFileSync(
-    path.join(directory, 'instance.lock'),
-    JSON.stringify({ pid: holderPid, cwd: directory, startedAt: new Date().toISOString(), tokenHash: 'no-token', hostname: os.hostname(), pidNamespace }),
-  );
-}
-
 /** @description Every entry of `directory` (recursively): a file's content, a link's target, `dir` — what "untouched" is compared by. */
 function readDirectorySnapshot(directory: string): Record<string, string> {
   const snapshot: Record<string, string> = {};
@@ -217,7 +209,7 @@ for (const leakedEnvironment of ['handshake', 'dataDirOnly', 'ownHandshake'] as 
     async () => {
       await runWithLeakedLiveEnvironment(leakedEnvironment, async ({ liveDataDir, spawnLogPath }) => {
         // The running instance: a live process that is not this one.
-        writeInstanceLock(liveDataDir, process.ppid);
+        writeLiveInstanceLock(liveDataDir, process.ppid, 'no-token');
         const before = readDirectorySnapshot(liveDataDir);
 
         await assert.rejects(ensureOpenCodeServer(), /belongs to the running instance pid \d+ \(its instance\.lock\)/);
@@ -239,7 +231,7 @@ for (const liveServerVersion of [installedVersion, '0.9.0']) {
         const liveServer = await startLiveServer(serverUrl, liveServerVersion);
         try {
           recordLiveServer(liveDataDir, serverUrl, liveServer);
-          writeInstanceLock(liveDataDir, process.ppid);
+          writeLiveInstanceLock(liveDataDir, process.ppid, 'no-token');
           const before = readDirectorySnapshot(liveDataDir);
 
           await assert.rejects(ensureOpenCodeServer(), /belongs to the running instance pid \d+ \(its instance\.lock\)/);
@@ -266,7 +258,7 @@ test(
   { skip: process.platform === 'win32' },
   async () => {
     await runWithLeakedLiveEnvironment('handshake', async ({ liveDataDir, spawnLogPath }) => {
-      writeInstanceLock(liveDataDir, process.pid);
+      writeLiveInstanceLock(liveDataDir, process.pid, 'no-token');
       await ensureOpenCodeServer();
       assert.equal(getSpawnedPids(spawnLogPath).length, 1);
       assert.notEqual(fs.readFileSync(path.join(liveDataDir, openCodeServerCredentialFileName), 'utf8'), liveCredentialText, 'the instance saved its own credential');

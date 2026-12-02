@@ -24,6 +24,8 @@ import {
   getOtherInstanceLockHolder,
   checkIsDataDirHeldByOtherInstance,
   waitForOtherInstanceToLeave,
+  checkHoldsDataDir,
+  claimDataDirForHotWorker,
 } from '../instanceLock';
 import * as crypto from 'crypto';
 import { resetLegacyNameState } from '../legacyNames';
@@ -274,7 +276,45 @@ test('getOtherInstanceLockHolder / checkIsDataDirHeldByOtherInstance: held by an
   assert.equal(getOtherInstanceLockHolder(tmpRoot)?.pid, livePid);
   assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true);
   writeLock({ pid: process.pid, hostname: 'other-host', pidNamespace: readOwnPidNamespace() });
-  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'the same pid on another host is another instance');
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'the same pid, another start, on another host is another instance');
+});
+
+test('the lock this process took stays its own when the host is renamed under it; another start of the same pid elsewhere does not', () => {
+  assert.equal(tryAcquireLock().ok, true);
+  const ownLock = JSON.parse(fs.readFileSync(lockPath(), 'utf8'));
+  fs.writeFileSync(lockPath(), JSON.stringify({ ...ownLock, hostname: 'other-host' }));
+  assert.equal(getOtherInstanceLockHolder(tmpRoot), null, 'the host name changed while the bot ran: still its own lock');
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false);
+  assert.equal(checkHoldsDataDir(tmpRoot), true);
+  fs.writeFileSync(lockPath(), JSON.stringify({ ...ownLock, hostname: 'other-host', startedAt: '2000-01-01T00:00:00.000Z' }));
+  assert.equal(getOtherInstanceLockHolder(tmpRoot)?.isOnThisHost, false, 'the same pid started at another time on another host');
+  assert.equal(checkHoldsDataDir(tmpRoot), false);
+  fs.writeFileSync(lockPath(), JSON.stringify(ownLock));
+  releaseLock();
+  assert.equal(fs.existsSync(lockPath()), false);
+  writeLock({ pid: process.pid, hostname: 'other-host', pidNamespace: readOwnPidNamespace(), startedAt: ownLock.startedAt });
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'released: the old start no longer names this process');
+});
+
+test('a hot supervisor reads its worker\'s lock (same bot token, this host) in the claimed data dir as its own, never another bot\'s', () => {
+  const ownTokenHash = crypto.createHash('sha256').update('unit-test-token-do-not-use').digest('hex').slice(0, 12);
+  writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), tokenHash: ownTokenHash });
+  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'before the claim');
+  const otherDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-lock-other-'));
+  try {
+    claimDataDirForHotWorker(tmpRoot);
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'its worker');
+    assert.equal(checkHoldsDataDir(tmpRoot), true);
+    fs.writeFileSync(path.join(otherDataDir, 'instance.lock'), fs.readFileSync(lockPath()));
+    assert.equal(checkIsDataDirHeldByOtherInstance(otherDataDir), true, 'the same token in another data dir');
+    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), tokenHash: 'eeeeeeeeeeee' });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'another bot in the claimed data dir');
+    writeLock({ pid: livePid, hostname: 'other-host', pidNamespace: readOwnPidNamespace(), tokenHash: ownTokenHash });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'the same token on another host');
+  } finally {
+    claimDataDirForHotWorker(null);
+    fs.rmSync(otherDataDir, { recursive: true, force: true });
+  }
 });
 
 test('checkIsDataDirHeldByOtherInstance: a cached answer is at most a second old, an uncached one reads the lock again', () => {

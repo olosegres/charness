@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
-import { checkIsDataDirHeldByOtherInstance, getOtherInstanceLockHolder } from './instanceLock';
+import { checkIsDataDirHeldByOtherInstance, getOtherInstanceLockHolder, resolveOwnDataDirectory } from './instanceLock';
 import { sleep } from './utils';
 import { getChildProcessEnvironment } from './utils/agentEnvironment';
 import { installOpenCodeCompactPlugin } from './utils/openCodeCompactPlugin';
@@ -375,7 +375,7 @@ export function getOpenCodeServerCredentialFilePath(): string {
   const ownershipFilePath = readOpenCodeOwnershipFilePath();
   const directory = ownershipFilePath
     ? path.dirname(ownershipFilePath)
-    : path.resolve(process.env.DATA_DIR || resolveDefaultDataDir());
+    : resolveOwnDataDirectory();
   return path.join(directory, openCodeServerCredentialFileName);
 }
 
@@ -813,7 +813,7 @@ function getProcessStartToken(pid: number): string | null {
  * file, else `DATA_DIR`) and `DATA_DIR` (the bot's OpenCode config folder).
  */
 function getOpenCodeServerFileDirectories(): string[] {
-  const directories = [path.dirname(getOpenCodeServerCredentialFilePath()), path.resolve(process.env.DATA_DIR || resolveDefaultDataDir())];
+  const directories = [path.dirname(getOpenCodeServerCredentialFilePath()), resolveOwnDataDirectory()];
   return [...new Set(directories)];
 }
 
@@ -1392,8 +1392,9 @@ async function ensureOpenCodeServerUnlocked(): Promise<void> {
   console.log(`[OpenCode] Starting server on port ${port}... (${opencodeCmd})`);
 
   const serverLaunch = getToolLaunch(opencodeCmd, ['serve', '--hostname', '127.0.0.1', '--port', port]);
-  // The raw DATA_DIR on purpose, not `resolveDataDir()` (`state.ts`, which the hot supervisor must not import): `getOpenCodeAgentConfigDir` makes it absolute.
-  const dataDirectory = process.env.DATA_DIR || resolveDefaultDataDir();
+  // Not `resolveDataDir()` (`state.ts`, which the hot supervisor must not import): resolved against the folder the supervisor
+  // and its workers agree on.
+  const dataDirectory = resolveOwnDataDirectory();
   const serverCredential = prepareOpenCodeServerCredential(endpoint);
   const serverEnv: NodeJS.ProcessEnv = {
     ...getOpenCodeChildEnv(),

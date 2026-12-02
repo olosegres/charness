@@ -76,12 +76,28 @@ function dataDir(): string {
   return process.env.DATA_DIR || resolveDefaultDataDir();
 }
 
+/**
+ * The folder a relative `DATA_DIR` is resolved against when it is not this process's working folder: the hot supervisor runs
+ * in the folder it was launched from, its worker in the project root ({@link setDataDirBaseDirectory}).
+ */
+let dataDirBaseDirectory: string | null = null;
+
+/** @description Resolve a relative `DATA_DIR` against `directory` from now on (the hot supervisor: its worker's working folder). */
+export function setDataDirBaseDirectory(directory: string): void {
+  dataDirBaseDirectory = directory;
+}
+
+/** @description The absolute path of this instance's data dir — the one its lock is (or will be) in. */
+export function resolveOwnDataDirectory(): string {
+  return path.resolve(dataDirBaseDirectory ?? process.cwd(), dataDir());
+}
+
 /** The lock's file name inside a data dir. */
-const lockFileName = 'instance.lock';
+export const instanceLockFileName = 'instance.lock';
 
 /** @description Lockfile path: `${DATA_DIR}/instance.lock`. */
 export function lockPath(): string {
-  return path.join(dataDir(), lockFileName);
+  return path.join(dataDir(), instanceLockFileName);
 }
 
 /**
@@ -150,17 +166,56 @@ export interface InstanceLockHolder {
  * lock, a corrupt one, or one whose holder is gone). Read-only: unlike {@link tryAcquireLock} it never clears a stale lock.
  */
 export function readInstanceLockHolder(directory: string): InstanceLockHolder | null {
-  const holder = readLock(path.join(directory, lockFileName));
+  const holder = readLock(path.join(directory, instanceLockFileName));
   if (!holder) return null;
   const holderState = getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
   if (holderState === 'stale') return null;
   return { pid: holder.pid, isOnThisHost: holderState === 'live', tokenHash: holder.tokenHash };
 }
 
-/** @description The running instance that holds `directory` when it is not this process, else null. */
+/**
+ * The `startedAt` of the lock this process took ({@link tryAcquireLock}), until it releases it. With the pid it identifies the
+ * lock as this process's own wherever it is read from: a lock records the host name, which can change while the bot runs (a
+ * renamed host), and a host check alone would then read the bot's own lock as another instance's and stop its own writes.
+ */
+let ownLockStartedAt: string | null = null;
+
+/**
+ * The data dir a hot supervisor started its worker on, and the bot token they share ({@link claimDataDirForHotWorker}): the
+ * worker's lock in it counts as this process's own, so the supervisor can still tidy up the files of that instance (the speech
+ * sidecar it stops at shutdown) while the worker holds the lock.
+ */
+let hotWorkerDataDir: { directory: string; tokenHash: string } | null = null;
+
+/**
+ * @description Called by the hot supervisor once it made sure no other instance holds `directory` (its predecessor left, no
+ * other bot runs there): from then on a lock in `directory` taken with the same bot token on this host is its own worker's.
+ * `null` drops the claim.
+ */
+export function claimDataDirForHotWorker(directory: string | null): void {
+  hotWorkerDataDir = directory === null ? null : { directory: path.resolve(directory), tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN) };
+}
+
+/** @description Is the lock `holder`, read in `directory`, this process's own — the one it took, or its hot worker's? */
+function checkIsOwnLock(directory: string, holder: LockData): boolean {
+  if (holder.pid === process.pid && ownLockStartedAt !== null && holder.startedAt === ownLockStartedAt) return true;
+  const holderState = getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
+  if (holderState !== 'live') return false;
+  if (holder.pid === process.pid) return true;
+  return hotWorkerDataDir !== null && hotWorkerDataDir.directory === path.resolve(directory) && holder.tokenHash === hotWorkerDataDir.tokenHash;
+}
+
+/** @description Does this process (or, for a hot supervisor, its worker) hold the instance lock of `directory`? */
+export function checkHoldsDataDir(directory: string): boolean {
+  const holder = readLock(path.join(directory, instanceLockFileName));
+  return holder !== null && checkIsOwnLock(directory, holder);
+}
+
+/** @description The running instance that holds `directory` when it is not this process (or its hot worker), else null. */
 export function getOtherInstanceLockHolder(directory: string): InstanceLockHolder | null {
-  const holder = readInstanceLockHolder(directory);
-  return holder && !(holder.isOnThisHost && holder.pid === process.pid) ? holder : null;
+  const lock = readLock(path.join(directory, instanceLockFileName));
+  if (!lock || checkIsOwnLock(directory, lock)) return null;
+  return readInstanceLockHolder(directory);
 }
 
 /** How long {@link checkIsDataDirHeldByOtherInstance} trusts an answer when asked with a cache: a log line must not read a file. */
@@ -266,6 +321,7 @@ export function tryAcquireLock(): AcquireResult {
     for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt++) {
       try {
         fs.linkSync(tmpPath, lp);
+        ownLockStartedAt = payload.startedAt;
         return { ok: true };
       } catch (e: unknown) {
         const code = (e as NodeJS.ErrnoException)?.code;
@@ -427,6 +483,7 @@ export function releaseLock(): void {
   if (!existing || existing.pid !== process.pid) return;
   try {
     fs.unlinkSync(lp);
+    ownLockStartedAt = null;
   } catch {
     // best effort
   }

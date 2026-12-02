@@ -35,6 +35,7 @@ import { resetLegacyNameState } from '../legacyNames';
 import { compactionChecklistGuidance, compactionGapsGuidance, compactionResumeGuidance, compactionResumeGuidanceWithoutGaps, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../utils/compactOnIdle';
 import { skillsRestoreHeader } from '../utils/skillsRestore';
 import { getOpenCodeCompactSelfReviewOffDir, applyCompactSelfReviewOffFlag } from '../utils/compactSelfReviewFlags';
+import { writeLiveInstanceLock } from './testOwnedDirectory';
 
 type CompactingHook = (input: { sessionID: string }, output: { context: string[]; prompt?: string }) => Promise<void>;
 
@@ -89,7 +90,7 @@ test('installOpenCodeCompactPlugin: the installed plugin pushes the guidance on 
   await withTempDir(async (dir) => {
     const pluginDir = path.join(dir, 'opencode', 'plugins');
     assert.equal(installOpenCodeCompactPlugin(pluginDir), 'written');
-    assert.deepEqual(fs.readdirSync(pluginDir).sort(), [openCodeCompactPluginFileName, openCodeCompactPluginOwnerFileName].sort(), 'no temp file is left behind');
+    assert.deepEqual(fs.readdirSync(pluginDir), [openCodeCompactPluginFileName], 'no temp file is left behind, and a process that holds no data dir names no owner');
 
     const mod = await import(pathToFileURL(path.join(pluginDir, openCodeCompactPluginFileName)).href);
     assert.equal(mod.default.id, openCodeCompactPluginId);
@@ -281,7 +282,7 @@ test('installOpenCodeCompactPlugin: the older copies of the bot\'s plugin go, so
 
     assert.deepEqual(
       fs.readdirSync(dir).sort(),
-      [openCodeCompactPluginFileName, openCodeCompactPluginOwnerFileName, 'charness-compaction-11111111.js', 'charness-compaction-notes.js'].sort(),
+      [openCodeCompactPluginFileName, 'charness-compaction-11111111.js', 'charness-compaction-notes.js'].sort(),
     );
 
     // An older copy that turns up later (a second bot of an older release) goes on the next install, whether or not the current file is there.
@@ -290,15 +291,6 @@ test('installOpenCodeCompactPlugin: the older copies of the bot\'s plugin go, so
     assert.equal(fs.existsSync(otherHashPath), false);
   });
 });
-
-/** @description Lock `directory` the way a running instance with pid `holderPid` on this host does. */
-function writeInstanceLock(directory: string, holderPid: number): void {
-  const pidNamespace = fs.existsSync('/proc/self/ns/pid') ? fs.readlinkSync('/proc/self/ns/pid') : undefined;
-  fs.writeFileSync(
-    path.join(directory, 'instance.lock'),
-    JSON.stringify({ pid: holderPid, cwd: directory, startedAt: new Date().toISOString(), tokenHash: 'dddddddddddd', hostname: os.hostname(), pidNamespace }),
-  );
-}
 
 /** @description Every file of `directory` with its content: what "left as it is" is compared by. */
 function readFolderSnapshot(directory: string): Record<string, string> {
@@ -324,13 +316,15 @@ test('installOpenCodeCompactPlugin: the plugin a running instance installed is n
     const ownDataDir = path.join(dir, 'own-data');
     fs.mkdirSync(liveDataDir);
     fs.mkdirSync(ownDataDir);
-    // The live bot's plugin of ITS tree (another text, so another hashed name) and the record that it installed it.
+    // The live bot's plugin of ITS tree (another text, so another hashed name) and the record that it installed it — written
+    // while this process stands in for that instance (it holds the lock), then the lock goes to the live stand-in.
+    writeLiveInstanceLock(liveDataDir, process.pid);
     withDataDir(liveDataDir, () => assert.equal(installOpenCodeCompactPlugin(pluginDir), 'written'));
     assert.equal(fs.readFileSync(path.join(pluginDir, openCodeCompactPluginOwnerFileName), 'utf-8').trim(), path.resolve(liveDataDir));
     const liveTreePluginPath = path.join(pluginDir, 'charness-compaction-00000000.js');
     fs.renameSync(path.join(pluginDir, openCodeCompactPluginFileName), liveTreePluginPath);
     fs.writeFileSync(liveTreePluginPath, `export default { id: ${JSON.stringify(openCodeCompactPluginId)}, server: async () => ({}) };\n`);
-    writeInstanceLock(liveDataDir, process.ppid);
+    writeLiveInstanceLock(liveDataDir, process.ppid);
     const before = readFolderSnapshot(pluginDir);
 
     // A test or a script with a DATA_DIR of its own but the account's XDG_CONFIG_HOME.
@@ -341,8 +335,31 @@ test('installOpenCodeCompactPlugin: the plugin a running instance installed is n
     silenceWarnings(() => withDataDir(liveDataDir, () => assert.equal(installOpenCodeCompactPlugin(pluginDir), 'failed')));
     assert.deepEqual(readFolderSnapshot(pluginDir), before);
 
-    // Once that instance is gone, the folder is anyone's again: the next install replaces the old copy and records itself.
+    // Once that instance is gone, the folder is anyone's again: the next install replaces the old copy; a process that holds no
+    // data dir does not name itself the owner.
     fs.rmSync(path.join(liveDataDir, 'instance.lock'));
+    withDataDir(ownDataDir, () => assert.equal(installOpenCodeCompactPlugin(pluginDir), 'written'));
+    assert.deepEqual(fs.readdirSync(pluginDir).sort(), [openCodeCompactPluginFileName, openCodeCompactPluginOwnerFileName].sort());
+    assert.equal(fs.readFileSync(path.join(pluginDir, openCodeCompactPluginOwnerFileName), 'utf-8').trim(), path.resolve(liveDataDir));
+  });
+});
+
+test('installOpenCodeCompactPlugin: an instance holding its own data dir installs its plugin beside another running instance\'s and names itself the owner', async () => {
+  await withTempDir((dir) => {
+    const pluginDir = path.join(dir, 'plugins');
+    const otherInstanceDataDir = path.join(dir, 'other-instance-data');
+    const ownDataDir = path.join(dir, 'own-data');
+    fs.mkdirSync(otherInstanceDataDir);
+    fs.mkdirSync(ownDataDir);
+    // Two bots on one account: the other one installed its plugin (another text) and runs.
+    fs.mkdirSync(pluginDir);
+    const otherPluginPath = path.join(pluginDir, 'charness-compaction-00000000.js');
+    fs.writeFileSync(otherPluginPath, `export default { id: ${JSON.stringify(openCodeCompactPluginId)}, server: async () => ({}) };\n`);
+    fs.writeFileSync(path.join(pluginDir, openCodeCompactPluginOwnerFileName), `${path.resolve(otherInstanceDataDir)}\n`);
+    writeLiveInstanceLock(otherInstanceDataDir, process.ppid);
+    // This process is the other instance: it holds its own data dir.
+    writeLiveInstanceLock(ownDataDir, process.pid);
+
     withDataDir(ownDataDir, () => assert.equal(installOpenCodeCompactPlugin(pluginDir), 'written'));
     assert.deepEqual(fs.readdirSync(pluginDir).sort(), [openCodeCompactPluginFileName, openCodeCompactPluginOwnerFileName].sort());
     assert.equal(fs.readFileSync(path.join(pluginDir, openCodeCompactPluginOwnerFileName), 'utf-8').trim(), path.resolve(ownDataDir));
@@ -473,7 +490,7 @@ test('installOpenCodeCompactPlugin: removes the pre-rename file once, so a folde
 
     assert.deepEqual(written, ['written', 'unchanged']);
     assert.equal(fs.existsSync(legacyPath), false);
-    assert.deepEqual(fs.readdirSync(dir).sort(), [openCodeCompactPluginFileName, openCodeCompactPluginOwnerFileName].sort());
+    assert.deepEqual(fs.readdirSync(dir), [openCodeCompactPluginFileName]);
     assert.equal(firstWarnings.length, 1, 'announced once');
     assert.match(firstWarnings[0], /telegramcode-compaction\.js is deprecated, rename it to .*charness-compaction-[0-9a-f]{8}\.js/);
     assert.match(firstWarnings[0], /MIGRATION_RENAME_TO_CHARNESS\.md/);
