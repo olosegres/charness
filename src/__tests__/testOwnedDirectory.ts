@@ -34,6 +34,20 @@ export function assertIsTestOwnedDirectory(directory: string): void {
 }
 
 /**
+ * @description The data dir the environment gives this test (`DATA_DIR`; a relative one resolved against the working folder, as the bot
+ * resolves it), refused — before the test touches anything — unless the test owns it. The ONE place a test reads that variable or
+ * calls `resolveDataDir()`: run without the global setup from an agent's shell, it names the RUNNING bot's data dir
+ * (`liveDataDirAccess.test.ts` fails on a read anywhere else).
+ */
+export function getTestDataDir(): string {
+  const dataDir = process.env.DATA_DIR;
+  assert.ok(dataDir, `DATA_DIR is not set — ${globalSetupHint}`);
+  const resolvedDataDir = path.resolve(dataDir);
+  assertIsTestOwnedDirectory(resolvedDataDir);
+  return resolvedDataDir;
+}
+
+/**
  * @description Lock `directory` the way a running instance with pid `holderPid` on this host writes its lock: a test's stand-in for
  * the live bot (another live pid) or for this process being the instance (`process.pid`).
  */

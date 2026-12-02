@@ -35,7 +35,7 @@ import {
   compactionSummaryGuidance,
 } from '../utils/compactOnIdle';
 import { getClaudeCompactSelfReviewOffDir } from '../utils/compactSelfReviewFlags';
-import { resolveDataDir } from '../state';
+import { getTestDataDir } from './testOwnedDirectory';
 import { buildMidTurnInboxHookCommand, getMidTurnInboxDir } from '../utils/midTurnInbox';
 
 function runHook(command: string, hookInput: unknown): string {
@@ -366,10 +366,10 @@ test('prepareClaudeCompactHookFlags with a relative DATA_DIR: the settings path 
   try {
     process.chdir(botFolder);
     process.env.DATA_DIR = 'data';
-    const flags = prepareClaudeCompactHookFlags(resolveDataDir(), null, { skillsRestore: { unavailableSkillsDir: null } });
+    const flags = prepareClaudeCompactHookFlags(getTestDataDir(), null, { skillsRestore: { unavailableSkillsDir: null } });
     assert.ok(path.isAbsolute(flags[1]), `the --settings path is absolute: ${flags[1]}`);
     const command: string = JSON.parse(fs.readFileSync(flags[1], 'utf-8')).hooks.PreCompact[0].hooks[0].command;
-    const flagDir = getClaudeCompactSelfReviewOffDir(resolveDataDir());
+    const flagDir = getClaudeCompactSelfReviewOffDir(getTestDataDir());
     fs.mkdirSync(flagDir, { recursive: true });
     fs.writeFileSync(path.join(flagDir, 'sessionRelative'), '');
 

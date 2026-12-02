@@ -17,7 +17,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { clearHeldDataDirCache, dataDirFs, DataDirHeldError, checkMayWriteAt } from '../dataDirFs';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
-import { getDirectFsWrites, readOnlyOpenMarker } from './fsWriteScanKit';
+import { getDataDirReads, getDirectFsWrites, readOnlyOpenMarker } from './fsWriteScanKit';
 
 const sourceRoot = path.resolve(__dirname, '..');
 
@@ -114,6 +114,50 @@ test('no source file writes with node:fs directly outside the exemptions: every 
   }
   assert.deepEqual(offenders, [], 'write through dataDirFs (src/dataDirFs.ts), or add a reasoned exemption');
   assert.deepEqual(exemptWithoutWrites, [], 'an exemption of a file that no longer writes directly goes');
+});
+
+const testsRoot = __dirname;
+
+/**
+ * Test files that read the environment's data dir directly ON PURPOSE, each with the reason. Every other test reaches it through
+ * `getTestDataDir()` (`testOwnedDirectory.ts`), which refuses a folder the test does not own.
+ */
+const dataDirReadExemptTestFiles: Record<string, string> = {
+  'testOwnedDirectory.ts': 'the helper itself',
+  'legacyNames.test.ts': 'tests `resolveDataDir()` itself, under a HOME and a DATA_DIR of its own',
+  'selfUpdateSelfCheck.test.ts': 'checks that the self-check puts the DATA_DIR it swapped for a throwaway one back',
+};
+
+/** @description Every `.ts` file under the tests folder, relative to it. */
+function listTestFiles(directory: string): string[] {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) return listTestFiles(entryPath);
+    return entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts') ? [path.relative(testsRoot, entryPath)] : [];
+  });
+}
+
+test('the read scan finds a test reading the environment\'s data dir, and lets a write, a delete and a saved copy for putting it back through', () => {
+  assert.equal(getDataDirReads("const dataDir = process.env.DATA_DIR ?? '';").length, 1);
+  assert.equal(getDataDirReads("fs.writeFileSync(path.join(process.env.DATA_DIR!, 'x'), '');").length, 1);
+  assert.equal(getDataDirReads("const dataDir = process.env['DATA_DIR'];").length, 1);
+  assert.equal(getDataDirReads('const store = new StateStore(resolveDataDir());').length, 1);
+  assert.deepEqual(getDataDirReads('process.env.DATA_DIR = dataDir;\ndelete process.env.DATA_DIR;'), []);
+  assert.deepEqual(getDataDirReads('const savedDataDir = process.env.DATA_DIR;\npreviousDataDir = process.env.DATA_DIR;\nsavedEnv.DATA_DIR = process.env.DATA_DIR;\nconst originalDataDir = process.env.DATA_DIR;'), []);
+  assert.deepEqual(getDataDirReads("const script = 'process.stdout.write(process.env.DATA_DIR)';\n// process.env.DATA_DIR in a comment"), []);
+});
+
+test('no test reads the environment\'s data dir except through getTestDataDir(), which checks the test owns it', () => {
+  const offenders: string[] = [];
+  const exemptWithoutReads: string[] = [];
+  for (const relativePath of listTestFiles(testsRoot)) {
+    const normalized = relativePath.split(path.sep).join('/');
+    const reads = getDataDirReads(fs.readFileSync(path.join(testsRoot, relativePath), 'utf8'), relativePath);
+    if (dataDirReadExemptTestFiles[normalized] === undefined && reads.length > 0) offenders.push(`${normalized}\n    ${reads.join('\n    ')}`);
+    if (dataDirReadExemptTestFiles[normalized] !== undefined && reads.length === 0) exemptWithoutReads.push(normalized);
+  }
+  assert.deepEqual(offenders, [], 'read the data dir through getTestDataDir() (testOwnedDirectory.ts), or add a reasoned exemption');
+  assert.deepEqual(exemptWithoutReads, [], 'an exemption of a test that no longer reads the data dir goes');
 });
 
 test('dataDirFs refuses every kind of write inside a data dir another running instance holds, nested paths too; its own lock and a free folder are writable', async () => {

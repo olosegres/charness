@@ -21,13 +21,13 @@ import * as path from 'path';
 import { appendDiagLog } from '../diagLog';
 import { checkIsDataDirHeldByOtherInstance } from '../instanceLock';
 import { flushTraceBufferSyncOnExit, pruneTraceBuckets, setTraceConfig, traceRecvUpdate } from '../outputTrace';
-import { resolveDataDir, StateStore } from '../state';
+import { StateStore } from '../state';
 import { getHourBucketPath, retentionMs } from '../utils/rotatingLogFile';
 import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import { clearEffortPref, loadEffortPrefs, saveEffortPref } from '../adapters/claudeCliAdapter';
 import { stateFileName } from '../stateFile';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
-import { assertIsTestOwnedDirectory, writeLiveInstanceLock } from './testOwnedDirectory';
+import { getTestDataDir, writeLiveInstanceLock } from './testOwnedDirectory';
 import { clearHeldDataDirCache } from '../dataDirFs';
 import { RunLedger, type ScheduleRunRecord } from '../scheduler/runLedger';
 import { RotatingJsonlFile } from '../utils/rotatingJsonlFile';
@@ -77,8 +77,7 @@ function removeEntries(directory: string, names: string[]): void {
  * deletes `instance.lock`, `state.json` and the prefs files there.
  */
 function getOwnTestDataDir(): string {
-  const dataDir = resolveDataDir();
-  assertIsTestOwnedDirectory(dataDir);
+  const dataDir = getTestDataDir();
   fs.mkdirSync(dataDir, { recursive: true });
   return dataDir;
 }

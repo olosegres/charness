@@ -382,7 +382,8 @@ History was scrubbed of real operator identifiers — keep it that way:
   agent's shell keeps the live bot's `DATA_DIR` (and, from an older tmux server, its handshake). A data dir another instance's
   `instance.lock` holds is then refused by the OpenCode server code, `charness hot` and every file write: the code writes only
   through `dataDirFs` (`src/dataDirFs.ts`; `liveDataDirAccess.test.ts` fails on a direct `node:fs` write outside its reasoned
-  exemptions), and a test that writes into an env-given dir checks it first (`testOwnedDirectory.ts`).
+  exemptions), and a test reaches the env-given data dir only through `getTestDataDir()` (`testOwnedDirectory.ts`), which refuses
+  one it does not own (the same test file fails on a `process.env.DATA_DIR` read or a `resolveDataDir()` call anywhere else).
 - **"A message never reached the user":** the hourly `DATA_DIR/output-trace-*.jsonl` buckets (ON by default;
   stdout is also tee'd to `bot-console-*.log`) are the source of truth. Follow `recv` → `emit` → `sendTry` →
   `sendOk` / `sendErr`: no `emit` = lost in the adapter; `emit` without `sendTry` = lost in the send path;
