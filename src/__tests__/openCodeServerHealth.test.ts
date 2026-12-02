@@ -25,9 +25,9 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { getOpenCodeServerCredentialFilePath, getOpenCodeServerHealth, openCodeHealthAttemptTimeoutMs, openCodeHealthTimeoutRetries, probeOpenCodePort } from '../installManager';
+import { getOpenCodeServerHealth, openCodeServerCredentialFileName, openCodeHealthAttemptTimeoutMs, openCodeHealthTimeoutRetries, probeOpenCodePort } from '../installManager';
 import { startFullBacklogListener } from './fullBacklogListener';
-import { assertIsTestOwnedDirectory } from './testOwnedDirectory';
+import { getTestDataDir } from './testOwnedDirectory';
 
 /**
  * The attempt time of the cases that need an attempt to give up. Long enough that a loaded machine does not starve the test process past
@@ -114,15 +114,15 @@ describe('getOpenCodeServerHealth', () => {
     const serverUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     process.env.OPENCODE_URL = serverUrl;
     const savedPassword = 'a-saved-generation-password';
-    // The credential lives beside the hot supervisor's ownership file, else in DATA_DIR: a running bot's when the environment names it.
-    assertIsTestOwnedDirectory(path.dirname(getOpenCodeServerCredentialFilePath()));
-    fs.writeFileSync(getOpenCodeServerCredentialFilePath(), JSON.stringify({ endpoint: serverUrl, username: 'opencode', password: savedPassword }), { mode: 0o600 });
+    // The credential the health check reads: in the test's own data dir (the global setup names no hot supervisor's ownership file).
+    const credentialFilePath = path.join(getTestDataDir(), openCodeServerCredentialFileName);
+    fs.writeFileSync(credentialFilePath, JSON.stringify({ endpoint: serverUrl, username: 'opencode', password: savedPassword }), { mode: 0o600 });
     try {
       await getOpenCodeServerHealth({ attemptTimeoutMs: promptServerAttemptTimeoutMs });
-      fs.writeFileSync(getOpenCodeServerCredentialFilePath(), JSON.stringify({ endpoint: 'http://127.0.0.1:1', username: 'opencode', password: savedPassword }), { mode: 0o600 });
+      fs.writeFileSync(credentialFilePath, JSON.stringify({ endpoint: 'http://127.0.0.1:1', username: 'opencode', password: savedPassword }), { mode: 0o600 });
       await getOpenCodeServerHealth({ attemptTimeoutMs: promptServerAttemptTimeoutMs });
     } finally {
-      fs.rmSync(getOpenCodeServerCredentialFilePath(), { force: true });
+      fs.rmSync(credentialFilePath, { force: true });
     }
     assert.deepEqual(authorizations, [`Basic ${Buffer.from(`opencode:${savedPassword}`).toString('base64')}`, undefined]);
   });

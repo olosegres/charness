@@ -132,6 +132,8 @@ const dataDirReadExemptTestFiles: Record<string, string> = {
   'legacyNames.test.ts': 'tests `resolveDataDir()` itself, under a HOME and a DATA_DIR of its own',
   'selfUpdateSelfCheck.test.ts': 'checks that the self-check puts the DATA_DIR it swapped for a throwaway one back',
   'globalTestSetup.test.ts': 'checks that the setup\'s own config folder, the one a default config path resolves to, is private',
+  'hotWorkerEnv.test.ts': 'tests `getDefaultOpenCodeOwnershipFilePath()` itself, under a relative DATA_DIR of its own that names no folder',
+  'openCodeServerPassword.test.ts': 'tests where `getOpenCodeServerCredentialFilePath()` puts the file, inside a fixture whose DATA_DIR and ownership file it created',
 };
 
 /** @description Every `.ts` file under the tests folder, relative to it. */
@@ -161,6 +163,15 @@ test('the read scan finds a test reading the environment\'s data dir, and lets a
     ['const dataDir = resolveOwnDataDirectory();', 'resolveOwnDataDirectory()'],
     ['fs.writeFileSync(lockPath(), lock);', 'lockPath()'],
     ['const home = resolveDefaultDataDir();', 'resolveDefaultDataDir() handed no home'],
+    ['fs.writeFileSync(getOpenCodeServerCredentialFilePath(), credential);', 'the OpenCode server\'s credential file'],
+    ["const ownership = getDefaultOpenCodeOwnershipFilePath('/opt/charness');", 'the OpenCode ownership record, whatever base it is handed'],
+    ['const claudeDir = resolveHomeClaudeDir();', 'resolveHomeClaudeDir() handed no home'],
+    ['signOutDefaultClaudeLogin();', 'signOutDefaultClaudeLogin() handed no folder'],
+    ['const runners = getRunnersConfigPath();', 'getRunnersConfigPath() handed no home'],
+    ['const envPath = resolveGlobalConfigEnvPath();', 'resolveGlobalConfigEnvPath() handed no home'],
+    ['const hub = createHubContext();', 'createHubContext() with no overrides'],
+    ["const hub = createHubContext({ dir: hubDir });", 'createHubContext() without authorizedKeysPath'],
+    ["const hub = createHubContext({ authorizedKeysPath: keysPath, log });", 'createHubContext() without its folder'],
     ['const dataDir = instanceLock.resolveOwnDataDirectory();', 'a resolver called on its module'],
     ['saveInstanceSettingsChange(getInstanceSettingsPath(), change);', 'getInstanceSettingsPath() with no env'],
     ['const sttFile = getSttConfigPath(process.env);', 'getSttConfigPath() with the environment'],
@@ -181,6 +192,9 @@ test('the read scan finds a test reading the environment\'s data dir, and lets a
     ['const env = process.env;\nenv.DATA_DIR = dataDir;', 'a write through an alias'],
     ['const { TMUX, ...inherited } = process.env;\nspawn(cmd, { env: { ...inherited, DATA_DIR: dataDir } });', 'the rest of process.env handed on with a DATA_DIR of its own'],
     ['const home = resolveDefaultDataDir(homeDir);', 'resolveDefaultDataDir() handed a home'],
+    ['const claudeDir = resolveHomeClaudeDir(homeDir);\nsignOutDefaultClaudeLogin(claudeDir);', 'the Claude login under a home of its own'],
+    ['const runners = getRunnersConfigPath(homeDir);\nconst envPath = resolveGlobalConfigEnvPath(homeDir);', 'the global config under a home of its own'],
+    ["const hub = createHubContext({ dir: hubDir, authorizedKeysPath: keysPath });\nconst other = createHubContext({ homeDir });\nconst third = createHubContext(overrides);", 'createHubContext() with its paths, a home, or an overrides variable'],
     ["const settingsFile = getInstanceSettingsPath({ ENV_FILE: envFile });\nconst sttFile = getSttConfigPath({}, homeDir);\nconst marker = getConfigDirFilePath('x', { ENV_FILE: envFile }, homeDir);", 'config paths with an env of their own'],
     ["const script = 'process.stdout.write(process.env.DATA_DIR)';\n// process.env.DATA_DIR in a comment", 'a string and a comment'],
   ];

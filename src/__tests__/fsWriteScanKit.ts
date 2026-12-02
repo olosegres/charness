@@ -207,10 +207,23 @@ export function getDirectFsWrites(sourceText: string, fileName = 'scanned.ts'): 
 }
 
 const dataDirVariableName = 'DATA_DIR';
-/** Calls that resolve the data dir from the environment (`DATA_DIR`, else the default under `$HOME`). */
-const dataDirResolverNames = new Set(['resolveDataDir', 'resolveOwnDataDirectory', 'lockPath']);
-/** Resolves the default data dir under the home it is handed — under `$HOME` when it is handed none. */
-const defaultDataDirResolverName = 'resolveDefaultDataDir';
+/**
+ * Calls that resolve the data dir from the environment (`DATA_DIR`, else the default under `$HOME`) whatever they are handed: the
+ * OpenCode server's credential file and ownership record live there (the ownership path's argument is only the base a relative
+ * `DATA_DIR` is resolved against).
+ */
+const dataDirResolverNames = new Set([
+  'resolveDataDir', 'resolveOwnDataDirectory', 'lockPath', 'getOpenCodeServerCredentialFilePath', 'getDefaultOpenCodeOwnershipFilePath',
+]);
+/**
+ * Calls that resolve a folder of the account under the home they are handed — under `$HOME`, the live bot's, when they are handed
+ * none — by the index of that argument: the default data dir, the default Claude login, the global config and the runners' files.
+ */
+const homeArgumentIndexes = new Map([
+  ['resolveDefaultDataDir', 0], ['resolveHomeClaudeDir', 0], ['signOutDefaultClaudeLogin', 0], ['getRunnersConfigPath', 0], ['resolveGlobalConfigEnvPath', 0],
+]);
+/** The hub's paths (`createHubContext`): its folder and `authorized_keys` come from the overrides, else from `homeDir`, else `$HOME`. */
+const hubContextFactoryName = 'createHubContext';
 /**
  * The paths of the config folder's files, by the index of their `env` argument: called without one (or with `process.env`), they
  * resolve beside the `.env` of the environment — run without the global setup, the live bot's `~/.config/charness/`.
@@ -234,6 +247,22 @@ function checkIsAssignedTo(node: ts.Expression): boolean {
   return ts.isBinaryExpression(parent) && parent.left === outer && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
 }
 
+/** @description Does the object literal `overrides` name `propertyName`? */
+function checkHasProperty(overrides: ts.ObjectLiteralExpression, propertyName: string): boolean {
+  return overrides.properties.some((property) => property.name !== undefined
+    && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) && property.name.text === propertyName);
+}
+
+/** @description Does `createHubContext(…)` resolve the hub's folder or `authorized_keys` under `$HOME`? An overrides variable is trusted. */
+function checkIsHubContextUnderHome(call: ts.CallExpression): boolean {
+  const overrides = call.arguments[0];
+  if (overrides === undefined) return true;
+  const inner = getInnerExpression(overrides);
+  if (!ts.isObjectLiteralExpression(inner)) return false;
+  if (checkHasProperty(inner, 'homeDir')) return false;
+  return !checkHasProperty(inner, 'dir') || !checkHasProperty(inner, 'authorizedKeysPath');
+}
+
 /** @description The name a call calls: `name(…)` or `anything.name(…)`. */
 function getCalledName(call: ts.CallExpression): string | null {
   if (ts.isIdentifier(call.expression)) return call.expression.text;
@@ -244,8 +273,10 @@ function getCalledName(call: ts.CallExpression): string | null {
  * @description Where a test reads the environment's data dir, as `<line>: <the line's code>`: `DATA_DIR` read from `process.env` or from
  * a variable bound to it (`const env = process.env`, `const { ...env } = process.env`), destructured out of it, or copied into a
  * variable that is then used for anything but putting it back (`process.env.DATA_DIR = saved`, a comparison with `undefined`); a
- * call that resolves it — `resolveDataDir()`, `resolveOwnDataDirectory()`, `lockPath()`, or `resolveDefaultDataDir()` handed no home;
- * and a path in the config folder of the environment — `getInstanceSettingsPath()`, `getSttConfigPath()`, `getConfigDirFilePath()`,
+ * call that resolves it — `resolveDataDir()`, `resolveOwnDataDirectory()`, `lockPath()`, the OpenCode server's credential and
+ * ownership paths; a folder of the account resolved under `$HOME` — `resolveDefaultDataDir()`, `resolveHomeClaudeDir()`,
+ * `signOutDefaultClaudeLogin()`, `getRunnersConfigPath()`, `resolveGlobalConfigEnvPath()` handed no home, `createHubContext()`
+ * without its folder and `authorizedKeysPath` (or a `homeDir`); and a path in the config folder of the environment — `getInstanceSettingsPath()`, `getSttConfigPath()`, `getConfigDirFilePath()`,
  * `getConfigDirectory()` handed no `env` of their own.
  */
 export function getDataDirReads(sourceText: string, fileName = 'scanned.test.ts'): string[] {
@@ -310,7 +341,10 @@ export function getDataDirReads(sourceText: string, fileName = 'scanned.test.ts'
       }
     } else if (ts.isCallExpression(node)) {
       const calledName = getCalledName(node);
-      if (calledName !== null && (dataDirResolverNames.has(calledName) || (calledName === defaultDataDirResolverName && node.arguments.length === 0))) report(node);
+      const homeArgumentIndex = calledName === null ? undefined : homeArgumentIndexes.get(calledName);
+      if (calledName !== null && dataDirResolverNames.has(calledName)) report(node);
+      else if (homeArgumentIndex !== undefined && node.arguments[homeArgumentIndex] === undefined) report(node, 'under $HOME: ');
+      else if (calledName === hubContextFactoryName && checkIsHubContextUnderHome(node)) report(node, 'under $HOME: ');
       const envArgumentIndex = calledName === null ? undefined : configDirPathEnvArgumentIndexes.get(calledName);
       const envArgument = envArgumentIndex === undefined ? undefined : node.arguments[envArgumentIndex];
       if (envArgumentIndex !== undefined && (envArgument === undefined || checkIsProcessEnv(envArgument))) report(node, 'the config folder of the environment: ');

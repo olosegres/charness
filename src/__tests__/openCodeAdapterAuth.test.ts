@@ -13,9 +13,9 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
-import { getOpenCodeServerCredentialFilePath } from '../installManager';
+import { openCodeServerCredentialFileName } from '../installManager';
 import { OpenCodeApiFailure, useStubbedOpenCodeServer } from './openCodeServerStub';
-import { assertIsTestOwnedDirectory, checkIsTestOwnedDirectory } from './testOwnedDirectory';
+import { getTestDataDir } from './testOwnedDirectory';
 
 const server = useStubbedOpenCodeServer();
 const serverUrl = 'http://127.0.0.1:4196';
@@ -27,8 +27,16 @@ function createBasicAuthorization(username: string, password: string): string {
   return `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
 }
 
+/**
+ * @description The credential file the adapter reads: in the test's own data dir (the global setup names no hot supervisor's
+ * ownership file, beside which it would live otherwise); `getTestDataDir()` refuses a data dir the test does not own.
+ */
+function getCredentialFilePath(): string {
+  return path.join(getTestDataDir(), openCodeServerCredentialFileName);
+}
+
 function saveGenerationPassword(endpoint: string, password: string): void {
-  fs.writeFileSync(getOpenCodeServerCredentialFilePath(), JSON.stringify({ endpoint, username: 'opencode', password }), { mode: 0o600 });
+  fs.writeFileSync(getCredentialFilePath(), JSON.stringify({ endpoint, username: 'opencode', password }), { mode: 0o600 });
 }
 
 /** @description Open the adapter's event stream once: the stubbed server refuses it and the stream is closed, so it never reconnects. */
@@ -49,8 +57,7 @@ async function openEventStreamOnce(adapter: OpenCodeAdapter): Promise<void> {
 }
 
 beforeEach(() => {
-  // The credential lives beside the hot supervisor's ownership file, else in DATA_DIR: a running bot's when the environment names it.
-  assertIsTestOwnedDirectory(path.dirname(getOpenCodeServerCredentialFilePath()));
+  getCredentialFilePath();
   savedEnv = { OPENCODE_URL: process.env.OPENCODE_URL, OPENCODE_PASSWORD: process.env.OPENCODE_PASSWORD, OPENCODE_USERNAME: process.env.OPENCODE_USERNAME };
   process.env.OPENCODE_URL = serverUrl;
   delete process.env.OPENCODE_PASSWORD;
@@ -58,7 +65,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (checkIsTestOwnedDirectory(path.dirname(getOpenCodeServerCredentialFilePath()))) fs.rmSync(getOpenCodeServerCredentialFilePath(), { force: true });
+  fs.rmSync(getCredentialFilePath(), { force: true });
   for (const [name, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
