@@ -345,7 +345,11 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
 
     // The resume prompt has no issue label: the fake answers it "Working on unknown.", which only the resumed turn produces here.
     await perTurnTopic.waitForMessage('the resumed turn\'s answer', (message) => message.text === 'Working on unknown.');
-    assert.equal(countSentToTopic((text) => text.includes(resumedNoticeText), perTurnTopicSpec) - resumeMessagesBefore, 1, 'the topic was told once that the work resumed');
+    // The notice is posted once the nudge's write into the restarted process has come back up its chain of awaits, so a fast answer
+    // (on a loaded host, the tail read of the answer done first) can reach the topic ahead of it: wait for it, then count.
+    const countResumeNotices = (): number => countSentToTopic((text) => text.includes(resumedNoticeText), perTurnTopicSpec) - resumeMessagesBefore;
+    await getCharness().waitFor('the resume notice', replyTimeoutMs, () => countResumeNotices() > 0);
+    assert.equal(countResumeNotices(), 1, 'the topic was told once that the work resumed');
   });
 
   it('a limit that ended a turn while the bot was down (a reset named as an instant) is handled once: no notice for a window that is over, one resume, one "Continue"', async () => {
