@@ -105,7 +105,7 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited"; exit 1; }; [ -n "$(fi
 - An `[Accounts …]` note (at a wake, in a send tool's result, during a turn) says where the limits stand: plan your next launch on it
   and call `claude_profiles` right before it. No reply is needed; a worker that is running stays where it is.
 - A role the user allowed on both CLIs: start it where the limit resets sooner and still has room.
-- A worker that only waits for a shared lane is not kept running: resume it when the lane frees.
+- A worker that only waits for a shared device or test environment is not kept running: resume it when it frees.
 - Your own usage limit is the bot's business: it waits or switches and then wakes you.
 
 ## Talking to the user

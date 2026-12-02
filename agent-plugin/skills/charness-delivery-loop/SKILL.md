@@ -13,8 +13,8 @@ check, accounts, reaching the user) are in `charness-orchestration`; this skill 
 
 - **autonomous** — the default for a scheduled or unattended run, or when the user says so. Drive a READY plan
   (not marked a draft, no open questions); ask nothing; decide from the plan and the project rules; stop and report
-  what you cannot resolve. Without a named plan pick one ready plan that a worker can finish alone (the oldest);
-  none → say "nothing to do" and stop.
+  what you cannot resolve. Without a named plan pick one ready plan that a worker can finish alone (the oldest by
+  its first commit); none → say "nothing to do" and stop.
 - **interactive** — the user is talking to you. Answer their question first, decide every point yourself and list
   the decisions for them to correct, ask only about a fork you could not resolve.
 
@@ -35,17 +35,17 @@ check, accounts, reaching the user) are in `charness-orchestration`; this skill 
   ask in the queue counts, even when the project ships one release a day — gets its own git worktree and branch, named
   in its brief; the builder commits only there. A lone task, or the scopes of ONE plan or task, works on the current
   checkout. Two tasks touching the same file queue.
-- Serialize what shares state: builds, test runs (devices, ports, e2e lanes — through their locks) and commits
+- Serialize what shares state: builds, test runs on a shared device, port or test environment (one at a time) and commits
   (one at a time, path-limited). Two workers never share a file, a port, a browser profile or a device at once.
 - Every new ask joins the queue the moment it is said; start it at once when nothing it needs is taken, else tell
   the user its place. A long run never holds the queue: while a worker waits on a long run (a full suite, a remote
-  job, a busy lane), start the next independent task — in its own worktree when it is released separately.
+  job, a busy device or test environment), start the next independent task — in its own worktree when it is released separately.
 
 ## Briefing
 
 - Brief for a ready plan: its path, "implement it yourself, spawn no sub-agents", and — when several scopes go to
-  one builder — "your scopes are one batch: test each pointwise (unit tests and only its own new or changed e2e
-  flows), the full suites run once at the finish".
+  one builder — "your scopes are one batch: test each scope with its own tests, the full suites run once at the
+  finish".
 - Brief without a plan: like a colleague who just walked in — the goal, file paths, what to change and why. Never
   "based on your findings, implement it".
 - Name the skills the worker must load, never their content, and never restate project rules.
@@ -89,4 +89,4 @@ check, accounts, reaching the user) are in `charness-orchestration`; this skill 
 ## Finally
 
 Confirm from the reports that every changed file is listed, verification passed, the reviews are clean and the
-plan is archived. Blocked or incomplete → leave the plan as it is for inspection. Report one line of outcome.
+plan is archived or marked done. Blocked or incomplete → leave the plan as it is for inspection. Report one line of outcome.
