@@ -86,6 +86,8 @@ const knownVersionFolder = 'replay-known-version';
 const seedLabel = 'SEED-1';
 const downtimeLabel = 'DOWN-1';
 const perTurnDowntimeLabel = 'PT-2';
+/** The per-turn topic's sentinel: answered only after anything the resume set in motion is in. */
+const perTurnSentinelLabel = 'PT-3';
 const limitsOffSeedLabel = 'OFF-0';
 const limitsOffDowntimeLabel = 'OFF-1';
 
@@ -341,15 +343,22 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
 
     await runLimitedTurnWhileBotIsDown(perTurnDowntimeLabel, new Date(Date.now() - resetAgoMs).toISOString(), undefined, perTurnTopicSpec);
     const resumeMessagesBefore = countSentToTopic((text) => text.includes(resumedNoticeText), perTurnTopicSpec);
+    const resumePromptsBefore = listResumePrompts().length;
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
 
     // The resume prompt has no issue label: the fake answers it "Working on unknown.", which only the resumed turn produces here.
     await perTurnTopic.waitForMessage('the resumed turn\'s answer', (message) => message.text === 'Working on unknown.');
-    // The notice is posted once the nudge's write into the restarted process has come back up its chain of awaits, so a fast answer
-    // (on a loaded host, the tail read of the answer done first) can reach the topic ahead of it: wait for it, then count.
+    // The kick posts the notice only after the nudge reached the restarted process (announced only once a session took the nudge),
+    // and nothing orders it against the agent's answer: on a loaded runner the answer was measured reaching the topic first. Wait for
+    // the notice; then count only after a sentinel's whole round trip (Telegram → bot → agent → bot → Telegram), so a second resume set
+    // off by the replayed limit error would be in by then. Only this topic has a limit episode at this restart, so every "Continue"
+    // the agent read since is this topic's: exactly one says the resume prompt reached the agent, and was not repeated.
     const countResumeNotices = (): number => countSentToTopic((text) => text.includes(resumedNoticeText), perTurnTopicSpec) - resumeMessagesBefore;
     await getCharness().waitFor('the resume notice', replyTimeoutMs, () => countResumeNotices() > 0);
+    fakeTelegram.pushOperatorMessage(perTurnThreadId, `${perTurnSentinelLabel} did anything else happen?`);
+    await perTurnTopic.waitForMessage('the sentinel\'s answer', (message) => message.text.includes(`Working on ${perTurnSentinelLabel}.`));
     assert.equal(countResumeNotices(), 1, 'the topic was told once that the work resumed');
+    assert.equal(listResumePrompts().length - resumePromptsBefore, 1, 'the resume prompt reached the agent, once');
   });
 
   it('a limit that ended a turn while the bot was down (a reset named as an instant) is handled once: no notice for a window that is over, one resume, one "Continue"', async () => {
