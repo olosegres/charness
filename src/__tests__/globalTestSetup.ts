@@ -24,9 +24,12 @@
  * bot's compaction plugin into `$XDG_CONFIG_HOME/opencode/plugins` and removes every other version of it from there — with the
  * variable unset that is the real account's plugin folder, and a suite run would replace the live bot's plugin file with the
  * tree's own (`globalTestSetup.test.ts` pins this).
+ *
+ * And for the bot's config folder: `ENV_FILE` names an empty `.env` inside that private config home, because `settings.json` and
+ * `stt.json` live beside the env file — with the variable unset, beside the account's own `~/.config/charness/.env`.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 // Arms the Telegram and Jira SessionKeyCodecs for the whole suite: modules that
@@ -48,6 +51,14 @@ process.env.DATA_DIR = testDataDir;
 // Unconditional, like `DATA_DIR`: the shell that runs the suite may export a real one.
 const testConfigHome = mkdtempSync(path.join(os.tmpdir(), 'charness-test-config-'));
 process.env.XDG_CONFIG_HOME = testConfigHome;
+
+// The bot's config folder — `settings.json`, `stt.json` — is where its REAL env file lives, and with `ENV_FILE` unset that is the
+// account's `~/.config/charness/` (`$HOME`, not `XDG_CONFIG_HOME`): the live bot's. An empty env file of the suite's own, inside the
+// config home above, so a default config path and a CLI this process spawns read and write there. Unconditional, like `DATA_DIR`.
+const testEnvFile = path.join(testConfigHome, 'charness', '.env');
+mkdirSync(path.dirname(testEnvFile));
+writeFileSync(testEnvFile, '');
+process.env.ENV_FILE = testEnvFile;
 
 // A suite run from an agent session of a live hot-mode bot inherits that supervisor's handshake: with
 // it, `installManager` would treat the test process as the live worker and persist OpenCode ownership

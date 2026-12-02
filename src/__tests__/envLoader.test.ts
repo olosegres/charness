@@ -42,6 +42,8 @@ const TOUCHED = [
   'ENV_LOADER_TEST_OVERRIDE',
   'ENV_LOADER_TEST_PREEXISTING',
   'ENV_LOADER_TEST_DIR_PICK',
+  // The suite's own (globalTestSetup.ts): these tests are about the files the loader finds without one.
+  'ENV_FILE',
 ];
 let savedEnv: Record<string, string | undefined>;
 

@@ -156,8 +156,9 @@ function writePreRenameInstall(): { legacyDataDir: string; legacyConfigDir: stri
 
 /** What the start needs to get past the lock and into the bot, which then fails fast on the fake token. */
 function runPastTheLock(entryPath: string, workRoot: string, extraEnv: Record<string, string> = {}): { status: number | null; stderr: string } {
-  // The old voice keys would make the child announce its own (unrelated) deprecation and write a stt.json.
-  const { GROQ_API_KEY: _groqApiKey, OPENAI_API_KEY: _openAiApiKey, ...inheritedEnv } = process.env;
+  // The old voice keys would make the child announce its own (unrelated) deprecation and write a stt.json; the suite's own
+  // ENV_FILE would make it an isolated instance, which reads only that file and migrates nothing.
+  const { GROQ_API_KEY: _groqApiKey, OPENAI_API_KEY: _openAiApiKey, ENV_FILE: _suiteEnvFile, ...inheritedEnv } = process.env;
   const r = spawnSync(process.execPath, [entryPath], {
     env: {
       ...inheritedEnv,

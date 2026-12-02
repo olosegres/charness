@@ -10,7 +10,8 @@
  *   `process.getBuiltinModule('fs')`, `createRequire(…)('fs')` or `module.require('fs')` hands out the module unseen).
  * - {@link getDataDirReads}: where a test reads the data dir the environment gives it (`DATA_DIR` from `process.env` or an alias of
  *   it, destructured, or saved and then used; a resolver call such as `resolveDataDir()` or `lockPath()`) instead of the one helper
- *   that checks the test owns it.
+ *   that checks the test owns it, and where it resolves a file of the environment's config folder (`getInstanceSettingsPath()` with
+ *   no `env` of its own).
  *
  * Matches neither runner glob; imported by `liveDataDirAccess.test.ts`.
  */
@@ -210,6 +211,11 @@ const dataDirVariableName = 'DATA_DIR';
 const dataDirResolverNames = new Set(['resolveDataDir', 'resolveOwnDataDirectory', 'lockPath']);
 /** Resolves the default data dir under the home it is handed — under `$HOME` when it is handed none. */
 const defaultDataDirResolverName = 'resolveDefaultDataDir';
+/**
+ * The paths of the config folder's files, by the index of their `env` argument: called without one (or with `process.env`), they
+ * resolve beside the `.env` of the environment — run without the global setup, the live bot's `~/.config/charness/`.
+ */
+const configDirPathEnvArgumentIndexes = new Map([['getInstanceSettingsPath', 0], ['getSttConfigPath', 0], ['getConfigDirFilePath', 1], ['getConfigDirectory', 0]]);
 const equalityOperators = new Set([
   ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken,
 ]);
@@ -237,8 +243,10 @@ function getCalledName(call: ts.CallExpression): string | null {
 /**
  * @description Where a test reads the environment's data dir, as `<line>: <the line's code>`: `DATA_DIR` read from `process.env` or from
  * a variable bound to it (`const env = process.env`, `const { ...env } = process.env`), destructured out of it, or copied into a
- * variable that is then used for anything but putting it back (`process.env.DATA_DIR = saved`, a comparison with `undefined`); and a
- * call that resolves it — `resolveDataDir()`, `resolveOwnDataDirectory()`, `lockPath()`, or `resolveDefaultDataDir()` handed no home.
+ * variable that is then used for anything but putting it back (`process.env.DATA_DIR = saved`, a comparison with `undefined`); a
+ * call that resolves it — `resolveDataDir()`, `resolveOwnDataDirectory()`, `lockPath()`, or `resolveDefaultDataDir()` handed no home;
+ * and a path in the config folder of the environment — `getInstanceSettingsPath()`, `getSttConfigPath()`, `getConfigDirFilePath()`,
+ * `getConfigDirectory()` handed no `env` of their own.
  */
 export function getDataDirReads(sourceText: string, fileName = 'scanned.test.ts'): string[] {
   const sourceFile = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -303,6 +311,9 @@ export function getDataDirReads(sourceText: string, fileName = 'scanned.test.ts'
     } else if (ts.isCallExpression(node)) {
       const calledName = getCalledName(node);
       if (calledName !== null && (dataDirResolverNames.has(calledName) || (calledName === defaultDataDirResolverName && node.arguments.length === 0))) report(node);
+      const envArgumentIndex = calledName === null ? undefined : configDirPathEnvArgumentIndexes.get(calledName);
+      const envArgument = envArgumentIndex === undefined ? undefined : node.arguments[envArgumentIndex];
+      if (envArgumentIndex !== undefined && (envArgument === undefined || checkIsProcessEnv(envArgument))) report(node, 'the config folder of the environment: ');
     }
     ts.forEachChild(node, visitReads);
   };

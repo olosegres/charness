@@ -26,6 +26,9 @@ import {
   resolveOpenCodeGlobalPluginDir,
 } from '../utils/openCodeCompactPlugin';
 
+import { getInstanceSettingsPath } from '../instanceSettings';
+import { getSttConfigPath } from '../stt/sttSettings';
+
 const repoRoot = path.join(__dirname, '..', '..');
 const globalTestSetupUrl = pathToFileURL(path.join(__dirname, 'globalTestSetup.ts')).href;
 const setupChildTimeoutMs = 30_000;
@@ -205,6 +208,15 @@ test('globalTestSetup: this process\'s default OpenCode plugin folder is inside 
   const pluginDir = resolveOpenCodeGlobalPluginDir(process.env);
   assert.ok(checkIsInside(pluginDir, os.tmpdir()), `the default plugin folder is a temp folder: ${pluginDir}`);
   assert.ok(!checkIsInside(pluginDir, path.join(os.homedir(), '.config')), `and not under the account's own ~/.config: ${pluginDir}`);
+});
+
+test('globalTestSetup: this process\'s config folder — settings.json, stt.json — is inside the private config home, never the account\'s own ~/.config', () => {
+  const settingsPath = getInstanceSettingsPath();
+  const sttConfigPath = getSttConfigPath();
+  assert.ok(process.env.XDG_CONFIG_HOME !== undefined && checkIsInside(settingsPath, process.env.XDG_CONFIG_HOME), `settings.json: ${settingsPath}`);
+  assert.equal(path.dirname(sttConfigPath), path.dirname(settingsPath));
+  assert.ok(!checkIsInside(settingsPath, path.join(os.homedir(), '.config')), `and not under the account's own ~/.config: ${settingsPath}`);
+  assert.equal(fs.readFileSync(process.env.ENV_FILE ?? '', 'utf8'), '', 'an empty env file: a CLI the suite spawns loads nothing of the operator\'s');
 });
 
 test('globalTestSetup: the default plugin install goes to that private folder — a decoy older version there is replaced, nothing outside it is touched', () => {

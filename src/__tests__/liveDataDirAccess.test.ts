@@ -131,6 +131,7 @@ const dataDirReadExemptTestFiles: Record<string, string> = {
   'testOwnedDirectory.ts': 'the helper itself',
   'legacyNames.test.ts': 'tests `resolveDataDir()` itself, under a HOME and a DATA_DIR of its own',
   'selfUpdateSelfCheck.test.ts': 'checks that the self-check puts the DATA_DIR it swapped for a throwaway one back',
+  'globalTestSetup.test.ts': 'checks that the setup\'s own config folder, the one a default config path resolves to, is private',
 };
 
 /** @description Every `.ts` file under the tests folder, relative to it. */
@@ -161,6 +162,10 @@ test('the read scan finds a test reading the environment\'s data dir, and lets a
     ['fs.writeFileSync(lockPath(), lock);', 'lockPath()'],
     ['const home = resolveDefaultDataDir();', 'resolveDefaultDataDir() handed no home'],
     ['const dataDir = instanceLock.resolveOwnDataDirectory();', 'a resolver called on its module'],
+    ['saveInstanceSettingsChange(getInstanceSettingsPath(), change);', 'getInstanceSettingsPath() with no env'],
+    ['const sttFile = getSttConfigPath(process.env);', 'getSttConfigPath() with the environment'],
+    ["const marker = getConfigDirFilePath('stt.defaults-migrated');", 'getConfigDirFilePath() with no env'],
+    ['const env = process.env;\nconst folder = getConfigDirectory(env, homeDir);', 'getConfigDirectory() with an alias of the environment'],
   ];
   for (const [source, shape] of reads) assert.ok(getDataDirReads(source).length >= 1, `${shape}: ${source}`);
   const passes: Array<[string, string]> = [
@@ -176,6 +181,7 @@ test('the read scan finds a test reading the environment\'s data dir, and lets a
     ['const env = process.env;\nenv.DATA_DIR = dataDir;', 'a write through an alias'],
     ['const { TMUX, ...inherited } = process.env;\nspawn(cmd, { env: { ...inherited, DATA_DIR: dataDir } });', 'the rest of process.env handed on with a DATA_DIR of its own'],
     ['const home = resolveDefaultDataDir(homeDir);', 'resolveDefaultDataDir() handed a home'],
+    ["const settingsFile = getInstanceSettingsPath({ ENV_FILE: envFile });\nconst sttFile = getSttConfigPath({}, homeDir);\nconst marker = getConfigDirFilePath('x', { ENV_FILE: envFile }, homeDir);", 'config paths with an env of their own'],
     ["const script = 'process.stdout.write(process.env.DATA_DIR)';\n// process.env.DATA_DIR in a comment", 'a string and a comment'],
   ];
   for (const [source, shape] of passes) assert.deepEqual(getDataDirReads(source), [], shape);

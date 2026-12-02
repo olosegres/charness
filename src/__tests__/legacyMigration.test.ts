@@ -348,8 +348,11 @@ test('a failing symlink rolls the move back, so the old path is never left missi
 test('under the lock: takes it, migrates, releases it; with nothing to do it never touches the lock', () => {
   const savedHome = process.env.HOME;
   const savedDataDir = process.env.DATA_DIR;
+  // The default config, not the suite's own ENV_FILE: an isolated instance migrates nothing.
+  const savedEnvFile = process.env.ENV_FILE;
   process.env.HOME = homeDir;
   delete process.env.DATA_DIR;
+  delete process.env.ENV_FILE;
   try {
     const idle = collect({ env: process.env });
     migrateLegacyNamesUnderLock(idle.options);
@@ -369,14 +372,19 @@ test('under the lock: takes it, migrates, releases it; with nothing to do it nev
     else process.env.HOME = savedHome;
     if (savedDataDir === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = savedDataDir;
+    if (savedEnvFile === undefined) delete process.env.ENV_FILE;
+    else process.env.ENV_FILE = savedEnvFile;
   }
 });
 
 test('under the lock: an instance that holds it blocks the migration, which says so and moves nothing', () => {
   const savedHome = process.env.HOME;
   const savedDataDir = process.env.DATA_DIR;
+  // The default config, not the suite's own ENV_FILE: an isolated instance migrates nothing.
+  const savedEnvFile = process.env.ENV_FILE;
   process.env.HOME = homeDir;
   delete process.env.DATA_DIR;
+  delete process.env.ENV_FILE;
   try {
     writeLegacyDataDir();
     // pid 1 is always alive and never us: a live holder with another token.
@@ -399,6 +407,8 @@ test('under the lock: an instance that holds it blocks the migration, which says
     else process.env.HOME = savedHome;
     if (savedDataDir === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = savedDataDir;
+    if (savedEnvFile === undefined) delete process.env.ENV_FILE;
+    else process.env.ENV_FILE = savedEnvFile;
   }
 });
 
