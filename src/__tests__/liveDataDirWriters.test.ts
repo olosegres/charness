@@ -30,7 +30,7 @@ import { clearEffortPref, loadEffortPrefs, saveEffortPref } from '../adapters/cl
 import { stateFileName } from '../stateFile';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { getTestDataDir, writeLiveInstanceLock } from './testOwnedDirectory';
-import { clearHeldDataDirCache, DataDirHeldError } from '../dataDirFs';
+import { clearHeldDataDirCache, DataDirHeldError, heldDataDirCacheMs } from '../dataDirFs';
 import { saveInstanceSettingsChange } from '../instanceSettings';
 import { createEmptySttConfig, migrateSttStoredDefaults, saveSttConfig, sttDefaultsMigratedMarkerName } from '../stt/sttSettings';
 import { RunLedger, type ScheduleRunRecord } from '../scheduler/runLedger';
@@ -204,6 +204,43 @@ test('a data dir another running instance holds gets no state save and no prefs 
     console.warn = originalWarn;
     fs.rmSync(path.join(dataDir, 'instance.lock'), { force: true });
     removeEntries(dataDir, ownFiles);
+  }
+});
+
+test('a store that loaded its state while another instance held the data dir saves nothing there once that instance is between two locks (a reload, a restart in place); its own instance saves again', { skip: process.platform === 'win32' }, async () => {
+  const dataDir = getOwnTestDataDir();
+  removeEntries(dataDir, [stateFileName]);
+  const statePath = path.join(dataDir, stateFileName);
+  const originalWarn = console.warn;
+  try {
+    // The live instance's state, written compactly: a save by the store would rewrite it indented.
+    const liveState = new StateStore(dataDir);
+    await liveState.init();
+    await liveState.flush();
+    const liveStateText = JSON.stringify(JSON.parse(fs.readFileSync(statePath, 'utf8')));
+    fs.writeFileSync(statePath, liveStateText);
+    writeLiveInstanceLock(dataDir, process.ppid);
+    clearHeldDataDirCache();
+    console.warn = () => {};
+    const store = new StateStore(dataDir);
+    await store.init();
+
+    // The holder's worker reloads: its lock is gone for a moment, and the guard's cache has long expired.
+    fs.rmSync(path.join(dataDir, 'instance.lock'));
+    await new Promise((resolve) => setTimeout(resolve, heldDataDirCacheMs * 2));
+    await store.flush();
+
+    assert.equal(fs.readFileSync(statePath, 'utf8'), liveStateText, 'the live state.json is as it was');
+
+    // This process takes the lock itself: the earlier refusal ends.
+    writeLiveInstanceLock(dataDir, process.pid);
+    await store.flush();
+    assert.notEqual(fs.readFileSync(statePath, 'utf8'), liveStateText, 'the instance saves its state');
+  } finally {
+    console.warn = originalWarn;
+    fs.rmSync(path.join(dataDir, 'instance.lock'), { force: true });
+    clearHeldDataDirCache();
+    removeEntries(dataDir, [stateFileName]);
   }
 });
 

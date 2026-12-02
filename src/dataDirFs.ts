@@ -7,8 +7,10 @@
  * bot's files. A refused write throws {@link DataDirHeldError}, the way a permission error would, so a caller's own error
  * handling applies (a best-effort writer swallows it, the rest fail).
  *
- * The data dir is found from the path itself: the nearest folder, from the target up, that holds an `instance.lock`. A path in
- * no such folder (a project folder, the temp folder, a fresh install before its lock) is anyone's.
+ * The data dir is found from the path itself: the nearest folder, from the target up, that holds an `instance.lock` or a hot
+ * supervisor's `instance.hold` (the folder stays held while a reload replaces its worker). A path in no such folder (a project
+ * folder, the temp folder, a fresh install before its lock) is anyone's. A refusal sticks: once a data dir refused this process,
+ * it stays refused there — through a moment its holder has no lock (a restart in place) — until this process holds it itself.
  *
  * `liveDataDirAccess.test.ts` fails when a source file outside its exemption list writes with `node:fs` directly.
  */
@@ -16,7 +18,14 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getOtherInstanceLockHolder, instanceLockFileName, resolveOwnDataDirectory, type InstanceLockHolder } from './instanceLock';
+import {
+  checkHoldsDataDir,
+  getOtherInstanceLockHolder,
+  instanceHoldFileName,
+  instanceLockFileName,
+  resolveOwnDataDirectory,
+  type InstanceLockHolder,
+} from './instanceLock';
 
 /** How long the holder of a folder's data dir is trusted once read: a log line or a trace record must not re-read the lock. */
 export const heldDataDirCacheMs = 1000;
@@ -44,11 +53,22 @@ export class DataDirHeldError extends Error {
 }
 
 const heldDataDirCache = new Map<string, { heldDataDir: HeldDataDir | null; readAtMs: number }>();
+/**
+ * Every data dir that refused this process, with the holder that refused it. Kept for the process's life: a reader that saw the
+ * folder held (a store that loaded `state.json` from it) must not write there a moment later only because its holder is between
+ * two locks — a hot worker's reload, a restart in place.
+ */
+const refusedDataDirs = new Map<string, InstanceLockHolder>();
 
-/** @description The nearest folder, from `directory` up, that holds an instance lock, or null. */
+/** @description Does `directory` carry an instance's lock or a hot supervisor's hold record? */
+function checkIsMarkedDataDirectory(directory: string): boolean {
+  return fs.existsSync(path.join(directory, instanceLockFileName)) || fs.existsSync(path.join(directory, instanceHoldFileName));
+}
+
+/** @description The nearest folder, from `directory` up, that holds an instance lock or hold record, or null. */
 function findLockedDataDirectory(directory: string): string | null {
   let current = directory;
-  while (!fs.existsSync(path.join(current, instanceLockFileName))) {
+  while (!checkIsMarkedDataDirectory(current)) {
     const parent = path.dirname(current);
     if (parent === current) return null;
     current = parent;
@@ -80,17 +100,49 @@ function getAbsolutePath(target: fs.PathLike): string {
   return path.resolve(target.toString());
 }
 
+/** @description Is the absolute path `candidate` the folder `directory` itself or inside it? */
+function checkIsPathWithin(directory: string, candidate: string): boolean {
+  const relativePath = path.relative(directory, candidate);
+  return relativePath !== '..' && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath);
+}
+
 /**
  * @description The data dir another running instance holds that a write to `target` would land in, or null when this process
  * may write there. A target that is itself a locked data dir (its creation, its recursive delete) counts as inside it.
  */
 export function getHeldDataDirOfPath(target: fs.PathLike): HeldDataDir | null {
   const absolutePath = getAbsolutePath(target);
-  if (fs.existsSync(path.join(absolutePath, instanceLockFileName))) {
+  const heldDataDir = getCurrentlyHeldDataDirOfPath(absolutePath);
+  if (heldDataDir) {
+    refusedDataDirs.set(heldDataDir.dataDirectory, heldDataDir.holder);
+    return heldDataDir;
+  }
+  return getRefusedDataDirOfPath(absolutePath);
+}
+
+/** @description The held data dir `absolutePath` is in as its lock or hold record says now. */
+function getCurrentlyHeldDataDirOfPath(absolutePath: string): HeldDataDir | null {
+  if (checkIsMarkedDataDirectory(absolutePath)) {
     const holder = getOtherInstanceLockHolder(absolutePath);
     return holder ? { dataDirectory: absolutePath, holder } : null;
   }
   return getHeldDataDirOfDirectory(path.dirname(absolutePath));
+}
+
+/**
+ * @description A data dir that refused this process earlier and holds `absolutePath`, unless this process holds that data dir
+ * itself now (it took its lock) — then the refusal is forgotten.
+ */
+function getRefusedDataDirOfPath(absolutePath: string): HeldDataDir | null {
+  for (const [dataDirectory, holder] of refusedDataDirs) {
+    if (!checkIsPathWithin(dataDirectory, absolutePath)) continue;
+    if (checkHoldsDataDir(dataDirectory)) {
+      refusedDataDirs.delete(dataDirectory);
+      continue;
+    }
+    return { dataDirectory, holder };
+  }
+  return null;
 }
 
 /** @description May this process write to `target`? For a writer that skips quietly instead of failing (a log line). */
@@ -113,17 +165,15 @@ export function assertMayWriteAt(target: fs.PathLike | number): void {
 export function assertMayRemoveTree(target: fs.PathLike): void {
   assertMayWriteAt(target);
   const ownDataDirectory = resolveOwnDataDirectory();
-  const pathToOwnDataDirectory = path.relative(getAbsolutePath(target), ownDataDirectory);
-  const isOwnDataDirectoryInside = pathToOwnDataDirectory !== '..' && !pathToOwnDataDirectory.startsWith(`..${path.sep}`)
-    && !path.isAbsolute(pathToOwnDataDirectory);
-  if (!isOwnDataDirectoryInside) return;
+  if (!checkIsPathWithin(getAbsolutePath(target), ownDataDirectory)) return;
   const holder = getOtherInstanceLockHolder(ownDataDirectory);
   if (holder) throw new DataDirHeldError(getAbsolutePath(target), { dataDirectory: ownDataDirectory, holder });
 }
 
-/** @description Forget every cached answer: a test that locks and frees a folder within a second. */
+/** @description Forget every cached answer and every earlier refusal: a test that locks and frees a folder within a second. */
 export function clearHeldDataDirCache(): void {
   heldDataDirCache.clear();
+  refusedDataDirs.clear();
 }
 
 /** @description The callback of a callback-style write. */

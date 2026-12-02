@@ -167,14 +167,36 @@ export interface InstanceLockHolder {
 }
 
 /**
- * @description The process holding the instance lock in `directory` — a data dir — or null when no instance holds it (no
- * lock, a corrupt one, or one whose holder is gone). Read-only: unlike {@link tryAcquireLock} it never clears a stale lock.
+ * The file a hot supervisor keeps in its data dir for the instance's whole life ({@link holdDataDirForInstance}): the folder stays
+ * held while no worker holds `instance.lock` — a reload, the supervisor's start before its first worker, its re-exec. Same shape as
+ * the lock.
+ */
+export const instanceHoldFileName = 'instance.hold';
+
+/** @description A lock-shaped record of `filePath` whose holder is live here or on another host; null when absent or left behind. */
+function readUnstaleRecord(filePath: string): LockData | null {
+  const record = readLock(filePath);
+  if (!record) return null;
+  return getLockHolderState(record, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() }) === 'stale' ? null : record;
+}
+
+/**
+ * @description What holds `directory` now: its `instance.lock`, or — while no live lock is there — the instance's hold record
+ * ({@link instanceHoldFileName}). Null when neither names a holder that is still there.
+ */
+function readLiveHolder(directory: string): LockData | null {
+  return readUnstaleRecord(path.join(directory, instanceLockFileName)) ?? readUnstaleRecord(path.join(directory, instanceHoldFileName));
+}
+
+/**
+ * @description The process holding `directory` — a data dir — by its instance lock or, between workers, by its hold record; null
+ * when no instance holds it (no lock, a corrupt one, or one whose holder is gone). Read-only: unlike {@link tryAcquireLock} it never
+ * clears a stale lock.
  */
 export function readInstanceLockHolder(directory: string): InstanceLockHolder | null {
-  const holder = readLock(path.join(directory, instanceLockFileName));
+  const holder = readLiveHolder(directory);
   if (!holder) return null;
   const holderState = getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
-  if (holderState === 'stale') return null;
   return {
     pid: holder.pid,
     isOnThisHost: holderState === 'live',
@@ -206,6 +228,49 @@ let dataDirClaim: { directory: string; tokenHash: string } | null = null;
  */
 export function claimDataDirForHotWorker(directory: string | null): void {
   dataDirClaim = directory === null ? null : { directory: path.resolve(directory), tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN) };
+}
+
+/** The data dir whose hold record this process wrote ({@link holdDataDirForInstance}), until it releases it. */
+let ownHoldDirectory: string | null = null;
+
+/**
+ * @description Called by the hot supervisor once no other instance holds `directory`: write the hold record that keeps the folder
+ * held for the instance's whole life — while a reload replaces the worker, before the first worker takes the lock, across the
+ * supervisor's own re-exec (the same pid writes it again). Its workers take `instance.lock` as before (the same bot token,
+ * {@link tryAcquireLock}); every other process is refused there. {@link releaseDataDirHold} removes it at the supervisor's exit;
+ * one a crash leaves behind names a dead pid and holds nothing, like a lock.
+ */
+export function holdDataDirForInstance(directory: string): void {
+  const resolvedDirectory = path.resolve(directory);
+  if (ownHoldDirectory !== null && ownHoldDirectory !== resolvedDirectory) releaseDataDirHold();
+  fs.mkdirSync(resolvedDirectory, { recursive: true, mode: 0o700 });
+  const holdPath = path.join(resolvedDirectory, instanceHoldFileName);
+  const record: LockData = {
+    pid: process.pid,
+    cwd: process.cwd(),
+    startedAt: new Date().toISOString(),
+    tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN),
+    configDirectory: getConfigDirectory(),
+    hostname: os.hostname(),
+    pidNamespace: readOwnPidNamespace(),
+  };
+  const tempPath = `${holdPath}.${process.pid}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(record, null, 2));
+  fs.renameSync(tempPath, holdPath);
+  ownHoldDirectory = resolvedDirectory;
+}
+
+/** @description Remove the hold record this process wrote ({@link holdDataDirForInstance}); one another process rewrote is left. */
+export function releaseDataDirHold(): void {
+  if (ownHoldDirectory === null) return;
+  const holdPath = path.join(ownHoldDirectory, instanceHoldFileName);
+  ownHoldDirectory = null;
+  if (readLock(holdPath)?.pid !== process.pid) return;
+  try {
+    fs.unlinkSync(holdPath);
+  } catch {
+    // best effort: a hold left behind names a pid that is gone once this process exits
+  }
 }
 
 /** @description The lock this process took ({@link tryAcquireLock}) while it holds it: what a job it starts claims ({@link claimDataDirForInstanceJob}). */
@@ -277,16 +342,16 @@ function checkIsOwnLock(directory: string, holder: LockData): boolean {
   return holder.pid === process.pid && getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() }) === 'live';
 }
 
-/** @description Does this process (or, for a hot supervisor, its worker) hold the instance lock of `directory`? */
+/** @description Does this process (or, for a hot supervisor, its worker) hold `directory` — by its lock or its hold record? */
 export function checkHoldsDataDir(directory: string): boolean {
-  const holder = readLock(path.join(directory, instanceLockFileName));
+  const holder = readLiveHolder(directory);
   return holder !== null && checkIsOwnLock(directory, holder);
 }
 
 /** @description The running instance that holds `directory` when it is not this process (or its hot worker), else null. */
 export function getOtherInstanceLockHolder(directory: string): InstanceLockHolder | null {
-  const lock = readLock(path.join(directory, instanceLockFileName));
-  if (!lock || checkIsOwnLock(directory, lock)) return null;
+  const holder = readLiveHolder(directory);
+  if (!holder || checkIsOwnLock(directory, holder)) return null;
   return readInstanceLockHolder(directory);
 }
 
@@ -340,13 +405,32 @@ export type AcquireResult =
   | { ok: false; reason: 'lost-race'; lockPath: string };
 
 /**
+ * @description Is `existing` this process's own lock from before an in-place restart? `execve` keeps the pid, and a plain-mode
+ * restart keeps its lock so the data dir stays held while the new image starts: the new image replaces it, never waits for it.
+ */
+function checkIsKeptAcrossRestart(existing: LockData, own: { hostname: string; pidNamespace: string | undefined }): boolean {
+  return existing.pid === process.pid && getLockHolderState(existing, own) === 'live';
+}
+
+/**
+ * @description A refusal when `directory` has no live lock but another bot's hold record ({@link holdDataDirForInstance}) holds it:
+ * a supervisor's workers run with its bot token and take the lock; any other bot does not start there.
+ */
+function checkIsHeldByOtherBot(directory: string): AcquireResult | null {
+  const hold = readUnstaleRecord(path.join(directory, instanceHoldFileName));
+  if (!hold || hold.pid === process.pid || hold.tokenHash === hashToken(process.env.TELEGRAM_BOT_TOKEN)) return null;
+  const holderState = getLockHolderState(hold, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
+  return { ok: false, reason: holderState === 'foreign-host' ? 'foreign-host' : 'live-holder', holder: hold, lockPath: path.join(directory, instanceHoldFileName) };
+}
+
+/**
  * @description Why a lock `existing` in `lp` refuses this process (a live holder here, a holder on another host), or null when it
  * is free or left behind (missing, unreadable, stale) and may be replaced.
  */
 function getLockRefusal(existing: LockData | null, own: { hostname: string; pidNamespace: string | undefined }, lp: string): AcquireResult | null {
-  if (!existing) return null;
+  if (!existing) return checkIsHeldByOtherBot(path.dirname(lp));
   const holderState = getLockHolderState(existing, own);
-  if (holderState === 'stale') return null;
+  if (holderState === 'stale' || checkIsKeptAcrossRestart(existing, own)) return checkIsHeldByOtherBot(path.dirname(lp));
   return { ok: false, reason: holderState === 'foreign-host' ? 'foreign-host' : 'live-holder', holder: existing, lockPath: lp };
 }
 
@@ -390,12 +474,19 @@ export function tryAcquireLock(): AcquireResult {
     ...own,
   };
   // A live or foreign holder is refused before anything is written beside its lock: a refused start leaves its data dir as it was.
-  const refusalBeforeWrite = getLockRefusal(readLock(lp), own, lp);
+  const existingBeforeWrite = readLock(lp);
+  const refusalBeforeWrite = getLockRefusal(existingBeforeWrite, own, lp);
   if (refusalBeforeWrite) return refusalBeforeWrite;
   const tmpPath = `${lp}.${process.pid}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2));
 
   try {
+    if (existingBeforeWrite && checkIsKeptAcrossRestart(existingBeforeWrite, own)) {
+      // Replaced in one step: the folder is never without a lock between the old image and this one.
+      fs.renameSync(tmpPath, lp);
+      ownLockStartedAt = payload.startedAt;
+      return { ok: true };
+    }
     for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt++) {
       try {
         fs.linkSync(tmpPath, lp);

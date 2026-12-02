@@ -51,7 +51,9 @@ Restart and rollback:
   read. A re-exec uses it, so an edited `.env` is read afresh and a removed key is gone.
 - `restart.ts` — `process.execve` in place (the SAME pid: systemd, pm2, nohup, a foreground terminal see nothing): the new image is
   `node <packageRoot>/dist/cli.js <the original arguments>`; its problems (a missing node or `cli.js`) are found BEFORE anything is
-  shut down; an `execve` that fails is logged and ends with exit 75 rather than a silent death.
+  shut down; an `execve` that fails is logged and ends with exit 75 rather than a silent death. A plain process keeps its
+  `instance.lock` across it (the update restart and the boot rollback): the new image, the same pid, replaces its own lock in one
+  step, so the data dir is never without a holder; a failed `execve` exits and the exit handler releases it.
 - `hotSupervisor.ts` + `cli/hot.ts` — a worker reload is all an update needs until a file the SUPERVISOR loaded changed. At its
   start the supervisor writes `DATA_DIR/hot-supervisor.json` (pid, start token, hash of every `dist/` module it loaded); a worker
   that finds one changed signals it with `SIGUSR2` — only when the pid still has that start token — and the supervisor stops

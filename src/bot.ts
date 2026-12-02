@@ -17741,14 +17741,17 @@ export async function startBot(): Promise<void> {
   //    opencode survive the bot process by design and are picked back up
   //    by `reattachExistingSessions` on the next boot.
   // The ordered sequence is the same for a signal and for an update's restart; only what happens AFTER it differs
-  // (`exit` ends the process, the restart replaces it with a fresh image of the same install).
-  const runShutdown = (signal: string, exit: (code: number) => void): Promise<void> =>
+  // (`exit` ends the process, the restart replaces it with a fresh image of the same install). A restart in place keeps the
+  // instance lock (`isLockKept`): the new image, the same pid, replaces it, so the data dir is never without a holder; if
+  // `execve` fails the process exits and the exit handler releases it.
+  const keepLockAcrossRestart = (): void => {};
+  const runShutdown = (signal: string, exit: (code: number) => void, isLockKept = false): Promise<void> =>
     gracefulShutdown({
       signal,
       // Without Telegram there is no polling to stop, and `bot.stop` throws when it never launched.
       bot: ENV.isTelegramServed ? bot : { stop: () => {} },
       state,
-      releaseLock,
+      releaseLock: isLockKept ? keepLockAcrossRestart : releaseLock,
       exit,
       drainPendingUpdates: () => updateDispatcher.drainIdle(updateDrainTimeoutMs),
       finalizePendingOutput: () => finalizePendingOutputOnShutdown(),
@@ -17814,7 +17817,7 @@ export async function startBot(): Promise<void> {
     },
     getIdleVerdict: getUpdateIdleVerdict,
     postToGeneral: postUpdateMessageToGeneral,
-    restartInPlace: () => runShutdown('update', () => reexecProcess(updateRuntime.reexecTarget, getLaunchEnvironment(), createDefaultReexecDeps())),
+    restartInPlace: () => runShutdown('update', () => reexecProcess(updateRuntime.reexecTarget, getLaunchEnvironment(), createDefaultReexecDeps()), true),
   });
   const startUpdates = async (): Promise<void> => {
     try {

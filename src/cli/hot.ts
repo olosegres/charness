@@ -22,6 +22,8 @@ import {
 import { migrateLegacyNamesUnderLock } from '../legacyMigration';
 import {
   claimDataDirForHotWorker,
+  holdDataDirForInstance,
+  releaseDataDirHold,
   resolveOwnDataDirectory,
   setDataDirBaseDirectory,
   waitForOtherInstanceToLeave,
@@ -133,6 +135,11 @@ export async function runHot(): Promise<void> {
     process.exit(1);
     return;
   }
+  // From here to this process's exit the data dir is the instance's, also while no worker holds `instance.lock` (before the
+  // first one, during a reload, across this supervisor's own re-exec, which writes it again with the same pid). Released at
+  // exit, never on the re-exec path: `execve` fires no exit handler.
+  holdDataDirForInstance(dataDirectory);
+  process.on('exit', releaseDataDirHold);
   // The supervisor's start is the cold start of a hot-mode instance (its workers never migrate): move the
   // pre-rename config / data dirs now, under the instance lock, before anything below resolves a path in them.
   migrateLegacyNamesUnderLock();
@@ -170,6 +177,7 @@ export async function runHot(): Promise<void> {
   // the lock its worker takes there is this supervisor's own: it may still tidy up the instance's files (the speech sidecar it
   // stops at exit) while the worker holds the lock.
   const workerDataDir = resolveOwnDataDirectory();
+  if (path.resolve(workerDataDir) !== path.resolve(dataDirectory)) holdDataDirForInstance(workerDataDir);
   claimDataDirForHotWorker(workerDataDir);
   const supervisorIdentity = getProcessIdentity(process.pid);
   const reexecTarget = getReexecTarget({ execPath: process.execPath, packageRoot: projectRoot, argv: process.argv });

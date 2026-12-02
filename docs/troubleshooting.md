@@ -79,6 +79,10 @@ config folder the running instance records in its lock — fails with "refusing 
 running instance pid N (its instance.lock), not to this process (pid M)". Only what agents record there on purpose passes
 (`charness claude-profiles`, the bot's hooks in its agents), and the jobs the bot starts itself: the speech-engine install
 is handed the bot's lock on its command line and installs into its data dir, also after the bot reloaded or restarted in
-place meanwhile (a lock there with the same bot token held by a live process still counts as the bot's). Give it a `DATA_DIR`, an
+place meanwhile (a lock there with the same bot token held by a live process still counts as the bot's). The folder stays the
+bot's also while no `instance.lock` is in it for a moment: `charness hot` keeps `instance.hold` there from its start to its exit
+(its first compile, every worker reload, its own restart), a plain `charness` keeps its lock across a restart in place (an update,
+a rollback), and a process refused in a data dir once stays refused there until it holds that lock itself. An `instance.hold`
+left behind by a killed supervisor names a pid that is gone and holds nothing. Give it a `DATA_DIR`, an
 `XDG_CONFIG_HOME` (OpenCode's plugin folder is under it) and an `ENV_FILE` (`settings.json` and `stt.json` live beside it) of its
 own; a test file run by hand takes all three from `--import ./src/__tests__/globalTestSetup.ts`.

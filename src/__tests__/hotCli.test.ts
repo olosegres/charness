@@ -23,6 +23,8 @@ import {
   type ExternalProcessIdentity,
 } from '../installManager';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
+import { instanceHoldFileName, instanceLockFileName } from '../instanceLock';
+import { checkMayWriteAt, clearHeldDataDirCache } from '../dataDirFs';
 
 const subprocessTimeoutMs = 10_000;
 
@@ -92,6 +94,7 @@ test('hot supervisor waits for a clean compile, starts nodemon once, and propaga
   const copiedBotEntry = path.join(copiedDist, 'cli', 'botEntry.js');
   const fakeTscPath = path.join(localBinDirectory, 'tsc');
   const fakeNodemonPath = path.join(localBinDirectory, 'nodemon');
+  const dataDirectory = path.join(temporaryRoot, 'data');
   // The fake `tsc -w` writes what the test tells it to, when it tells it: the supervisor's reading of the output is the thing
   // under test, and a fake that wrote on its own timetable would race the supervisor's scheduling (a supervisor that gets the
   // CPU late reads several pieces at once, and the «clean compile, no worker entry yet» moment never happens).
@@ -145,7 +148,7 @@ test('hot supervisor waits for a clean compile, starts nodemon once, and propaga
     supervisor = spawn(process.execPath, [path.join(copiedDist, 'cli.js'), 'hot'], {
       cwd: launchRoot,
       env: {
-        DATA_DIR: path.join(temporaryRoot, 'data'),
+        DATA_DIR: dataDirectory,
         HOME: homeDirectory,
         NODE_PATH: path.resolve(__dirname, '..', '..', 'node_modules'),
         PATH: emptyBinDirectory,
@@ -168,6 +171,12 @@ test('hot supervisor waits for a clean compile, starts nodemon once, and propaga
     // what it made of a completed compile on stderr.
     release({ stdout: failingMarkerStart });
     await supervisorOutput.waitFor(failingMarkerStart);
+    // The first compile runs with no worker and so no instance.lock: the supervisor's hold record keeps the data dir held.
+    const holdPath = path.join(dataDirectory, instanceHoldFileName);
+    assert.equal(JSON.parse(fs.readFileSync(holdPath, 'utf8')).pid, supervisor.pid, 'the supervisor holds its data dir from its start');
+    assert.equal(fs.existsSync(path.join(dataDirectory, instanceLockFileName)), false, 'no worker, no lock yet');
+    clearHeldDataDirCache();
+    assert.equal(checkMayWriteAt(path.join(dataDirectory, 'state.json')), false, 'another process writes nothing there meanwhile');
     release({ stdout: markerEnd });
     await supervisorOutput.waitFor('compile has TypeScript errors; nodemon is waiting for a clean build');
     release({ stdout: cleanMarkerStart });
@@ -194,6 +203,7 @@ test('hot supervisor waits for a clean compile, starts nodemon once, and propaga
 
     assert.equal(result.signal, null);
     assert.equal(result.code, 1, 'a clean unexpected nodemon exit must fail the wrapper');
+    assert.equal(fs.existsSync(holdPath), false, 'the supervisor removes its hold record at exit');
     assert.ok(failedCompileIndex >= 0);
     assert.ok(cleanCompileIndex > failedCompileIndex);
     assert.ok(recoveredCompileIndex > cleanCompileIndex);

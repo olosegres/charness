@@ -31,7 +31,12 @@ import {
   createInstanceLockArguments,
   getOwnInstanceLock,
   readInstanceLockArgument,
+  holdDataDirForInstance,
+  releaseDataDirHold,
+  instanceHoldFileName,
 } from '../instanceLock';
+import { assertMayWriteAt, checkMayWriteAt, clearHeldDataDirCache, DataDirHeldError } from '../dataDirFs';
+import { spawnSync } from 'child_process';
 import * as crypto from 'crypto';
 
 let tmpRoot: string;
@@ -444,3 +449,115 @@ test('waitForOtherInstanceToLeave: waits out its own predecessor (same bot token
   assert.equal(stuck?.pid, livePid, 'a predecessor that outlives the bound is returned');
 });
 
+
+/** @description Write a hot supervisor's hold record into this test's data dir. */
+function writeHold(fields: Record<string, string | number>): void {
+  fs.writeFileSync(
+    path.join(tmpRoot, instanceHoldFileName),
+    JSON.stringify({ cwd: '/elsewhere', startedAt: '2026-01-01T00:00:00.000Z', tokenHash: 'dddddddddddd', hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), ...fields }),
+  );
+}
+
+test('a supervisor\'s hold record holds the data dir with no instance.lock in it: another process is refused, a claimant with its bot token is not, a dead one holds nothing', () => {
+  const ownTokenHash = crypto.createHash('sha256').update('unit-test-token-do-not-use').digest('hex').slice(0, 12);
+  const target = path.join(tmpRoot, 'state.json');
+  try {
+    writeHold({ pid: livePid, tokenHash: ownTokenHash });
+    clearHeldDataDirCache();
+    assert.equal(getOtherInstanceLockHolder(tmpRoot)?.pid, livePid, 'the hold names the instance');
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true);
+    assert.throws(() => assertMayWriteAt(target), DataDirHeldError, 'a foreign process writes nothing there');
+    assert.throws(() => assertMayWriteAt(tmpRoot), DataDirHeldError, 'nor into the folder itself');
+
+    claimDataDirForHotWorker(tmpRoot);
+    clearHeldDataDirCache();
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'its worker (the same bot token, claimed) is the instance');
+    assert.equal(checkMayWriteAt(target), true);
+    claimDataDirForHotWorker(null);
+
+    writeHold({ pid: livePid, tokenHash: 'eeeeeeeeeeee' });
+    claimDataDirForHotWorker(tmpRoot);
+    clearHeldDataDirCache();
+    assert.equal(checkMayWriteAt(target), false, 'a claim with another bot token is not its worker');
+    claimDataDirForHotWorker(null);
+
+    writeHold({ pid: deadPid, tokenHash: ownTokenHash });
+    clearHeldDataDirCache();
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'a hold a crash left behind holds nothing');
+    assert.equal(checkMayWriteAt(target), true);
+
+    writeHold({ pid: livePid });
+    writeLock({ pid: process.pid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
+    clearHeldDataDirCache();
+    assert.equal(checkMayWriteAt(target), true, 'a live lock speaks first: the hold counts only while no live lock is there');
+  } finally {
+    claimDataDirForHotWorker(null);
+    clearHeldDataDirCache();
+  }
+});
+
+test('the supervisor holds its data dir by its own pid and removes only its own hold record', () => {
+  holdDataDirForInstance(tmpRoot);
+  const holdPath = path.join(tmpRoot, instanceHoldFileName);
+  const hold = JSON.parse(fs.readFileSync(holdPath, 'utf8'));
+  assert.equal(hold.pid, process.pid);
+  assert.equal(checkHoldsDataDir(tmpRoot), true, 'the supervisor itself holds it');
+  assert.equal(getOtherInstanceLockHolder(tmpRoot), null);
+  releaseDataDirHold();
+  assert.equal(fs.existsSync(holdPath), false, 'removed at exit');
+
+  holdDataDirForInstance(tmpRoot);
+  writeHold({ pid: livePid });
+  releaseDataDirHold();
+  assert.equal(JSON.parse(fs.readFileSync(holdPath, 'utf8')).pid, livePid, 'a hold another process rewrote is left');
+});
+
+test('tryAcquireLock under a hold record: another bot is refused before writing anything, the supervisor\'s worker (same bot token) takes the lock', () => {
+  const ownTokenHash = crypto.createHash('sha256').update('unit-test-token-do-not-use').digest('hex').slice(0, 12);
+  writeHold({ pid: livePid, tokenHash: 'eeeeeeeeeeee' });
+  const refused = tryAcquireLock();
+  assert.equal(refused.ok, false);
+  if (refused.ok) return;
+  assert.equal(refused.reason, 'live-holder');
+  assert.deepEqual(fs.readdirSync(tmpRoot), [instanceHoldFileName], 'no lock and no temp file');
+
+  writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
+  assert.equal(tryAcquireLock().ok, false, 'nor over a stale lock');
+
+  writeHold({ pid: livePid, tokenHash: ownTokenHash });
+  assert.equal(tryAcquireLock().ok, true, 'its worker');
+  assert.equal(JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8')).pid, process.pid);
+});
+
+test('a plain process keeps its lock across an in-place restart: the new image (same pid) replaces it in one step', { skip: process.platform === 'win32' || typeof process.execve !== 'function' }, () => {
+  // A child that takes the lock, then execve's into a second image of itself that takes it again without releasing it first.
+  const script = `
+    const fs = require('fs');
+    const lock = require(${JSON.stringify(path.resolve(__dirname, '..', 'instanceLock.ts'))});
+    const lockPath = require('path').join(process.env.DATA_DIR, 'instance.lock');
+    if (process.env.LOCK_STAGE !== 'after') {
+      if (!lock.tryAcquireLock().ok) process.exit(3);
+      fs.writeFileSync(lockPath + '.before', fs.readFileSync(lockPath));
+      process.execve(process.execPath, [process.execPath, ...process.execArgv, __filename], { ...process.env, LOCK_STAGE: 'after' });
+    }
+    const result = lock.tryAcquireLock();
+    fs.writeFileSync(lockPath + '.after', JSON.stringify({ result, lock: JSON.parse(fs.readFileSync(lockPath, 'utf8')), pid: process.pid }));
+  `;
+  const scriptDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-lock-execve-'));
+  const scriptPath = path.join(scriptDirectory, 'restartInPlace.cjs');
+  fs.writeFileSync(scriptPath, script);
+  let child: ReturnType<typeof spawnSync>;
+  try {
+    child = spawnSync(process.execPath, ['--import', 'tsx', scriptPath], { env: { ...process.env, DATA_DIR: tmpRoot }, encoding: 'utf8', timeout: 60_000 });
+  } finally {
+    fs.rmSync(scriptDirectory, { recursive: true, force: true });
+  }
+  assert.equal(child.status, 0, String(child.stderr));
+  const before = JSON.parse(fs.readFileSync(`${getTestLockPath()}.before`, 'utf8'));
+  const after = JSON.parse(fs.readFileSync(`${getTestLockPath()}.after`, 'utf8'));
+  assert.deepEqual(after.result, { ok: true }, 'the new image takes its own kept lock');
+  assert.equal(after.lock.pid, before.pid, 'the same pid');
+  assert.equal(after.pid, before.pid);
+  assert.notEqual(after.lock.startedAt, before.startedAt, 'the new image\'s lock');
+  assert.equal(fs.readdirSync(tmpRoot).some((name) => name.endsWith('.tmp')), false, 'no temp file left');
+});
