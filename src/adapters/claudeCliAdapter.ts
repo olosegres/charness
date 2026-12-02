@@ -11,6 +11,7 @@ import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { checkIsDataDirHeldByOtherInstance } from '../instanceLock';
 import { sleep } from '../utils';
 import { claudeTmuxAdapterName } from './adapterNames';
 import type {
@@ -448,7 +449,7 @@ export function loadEffortPrefs(): Record<string, string> {
       : {};
   } catch (e) {
     console.error(`[Claude] loadEffortPrefs failed:`, e instanceof Error ? e.message : e);
-    if (fs.existsSync(effortPrefsFile)) {
+    if (fs.existsSync(effortPrefsFile) && !checkIsDataDirHeldByOtherInstance(path.dirname(effortPrefsFile))) {
       const ts = new Date().toISOString().replace(/[:.]/g, '-');
       try { fs.renameSync(effortPrefsFile, `${effortPrefsFile}.corrupted-${ts}`); }
       catch (re) { console.warn(`[Claude] archive of corrupt effort prefs failed:`, re); }
@@ -461,6 +462,7 @@ export function saveEffortPref(key: SessionKey, level: string): void {
   try {
     const data = loadEffortPrefs();
     data[keyToString(key)] = level;
+    if (checkIsDataDirHeldByOtherInstance(path.dirname(effortPrefsFile))) return;
     fs.writeFileSync(effortPrefsFile, JSON.stringify(data, null, 2));
   } catch (e) {
     console.error(`[Claude] saveEffortPref failed:`, e instanceof Error ? e.message : e);
@@ -473,6 +475,7 @@ export function clearEffortPref(key: SessionKey): void {
     const data = loadEffortPrefs();
     if (!(keyToString(key) in data)) return;
     delete data[keyToString(key)];
+    if (checkIsDataDirHeldByOtherInstance(path.dirname(effortPrefsFile))) return;
     fs.writeFileSync(effortPrefsFile, JSON.stringify(data, null, 2));
   } catch (e) {
     console.error(`[Claude] clearEffortPref failed:`, e instanceof Error ? e.message : e);

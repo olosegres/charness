@@ -28,6 +28,7 @@ import {
   openCodeAncestryLookupTimeoutMs,
   openCodeHistoryLookupTimeoutMs,
   openCodeCompactPluginId,
+  openCodeCompactPluginOwnerFileName,
   resolveOpenCodeGlobalPluginDir,
 } from '../utils/openCodeCompactPlugin';
 import { resetLegacyNameState } from '../legacyNames';
@@ -88,7 +89,7 @@ test('installOpenCodeCompactPlugin: the installed plugin pushes the guidance on 
   await withTempDir(async (dir) => {
     const pluginDir = path.join(dir, 'opencode', 'plugins');
     assert.equal(installOpenCodeCompactPlugin(pluginDir), 'written');
-    assert.deepEqual(fs.readdirSync(pluginDir), [openCodeCompactPluginFileName], 'no temp file is left behind');
+    assert.deepEqual(fs.readdirSync(pluginDir).sort(), [openCodeCompactPluginFileName, openCodeCompactPluginOwnerFileName].sort(), 'no temp file is left behind');
 
     const mod = await import(pathToFileURL(path.join(pluginDir, openCodeCompactPluginFileName)).href);
     assert.equal(mod.default.id, openCodeCompactPluginId);
@@ -278,12 +279,73 @@ test('installOpenCodeCompactPlugin: the older copies of the bot\'s plugin go, so
 
     assert.equal(installOpenCodeCompactPlugin(dir), 'written');
 
-    assert.deepEqual(fs.readdirSync(dir).sort(), [openCodeCompactPluginFileName, 'charness-compaction-11111111.js', 'charness-compaction-notes.js'].sort());
+    assert.deepEqual(
+      fs.readdirSync(dir).sort(),
+      [openCodeCompactPluginFileName, openCodeCompactPluginOwnerFileName, 'charness-compaction-11111111.js', 'charness-compaction-notes.js'].sort(),
+    );
 
     // An older copy that turns up later (a second bot of an older release) goes on the next install, whether or not the current file is there.
     fs.writeFileSync(otherHashPath, ownSource(openCodeCompactPluginId));
     assert.equal(installOpenCodeCompactPlugin(dir), 'unchanged');
     assert.equal(fs.existsSync(otherHashPath), false);
+  });
+});
+
+/** @description Lock `directory` the way a running instance with pid `holderPid` on this host does. */
+function writeInstanceLock(directory: string, holderPid: number): void {
+  const pidNamespace = fs.existsSync('/proc/self/ns/pid') ? fs.readlinkSync('/proc/self/ns/pid') : undefined;
+  fs.writeFileSync(
+    path.join(directory, 'instance.lock'),
+    JSON.stringify({ pid: holderPid, cwd: directory, startedAt: new Date().toISOString(), tokenHash: 'dddddddddddd', hostname: os.hostname(), pidNamespace }),
+  );
+}
+
+/** @description Every file of `directory` with its content: what "left as it is" is compared by. */
+function readFolderSnapshot(directory: string): Record<string, string> {
+  return Object.fromEntries(fs.readdirSync(directory).sort().map((name) => [name, fs.readFileSync(path.join(directory, name), 'utf-8')]));
+}
+
+/** @description Run `body` with `DATA_DIR` set to `dataDir`, restoring the test's own afterwards. */
+function withDataDir(dataDir: string, body: () => void): void {
+  const savedDataDir = process.env.DATA_DIR;
+  process.env.DATA_DIR = dataDir;
+  try {
+    body();
+  } finally {
+    if (savedDataDir === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = savedDataDir;
+  }
+}
+
+test('installOpenCodeCompactPlugin: the plugin a running instance installed is neither replaced nor removed by another process', async () => {
+  await withTempDir((dir) => {
+    const pluginDir = path.join(dir, 'plugins');
+    const liveDataDir = path.join(dir, 'live-data');
+    const ownDataDir = path.join(dir, 'own-data');
+    fs.mkdirSync(liveDataDir);
+    fs.mkdirSync(ownDataDir);
+    // The live bot's plugin of ITS tree (another text, so another hashed name) and the record that it installed it.
+    withDataDir(liveDataDir, () => assert.equal(installOpenCodeCompactPlugin(pluginDir), 'written'));
+    assert.equal(fs.readFileSync(path.join(pluginDir, openCodeCompactPluginOwnerFileName), 'utf-8').trim(), path.resolve(liveDataDir));
+    const liveTreePluginPath = path.join(pluginDir, 'charness-compaction-00000000.js');
+    fs.renameSync(path.join(pluginDir, openCodeCompactPluginFileName), liveTreePluginPath);
+    fs.writeFileSync(liveTreePluginPath, `export default { id: ${JSON.stringify(openCodeCompactPluginId)}, server: async () => ({}) };\n`);
+    writeInstanceLock(liveDataDir, process.ppid);
+    const before = readFolderSnapshot(pluginDir);
+
+    // A test or a script with a DATA_DIR of its own but the account's XDG_CONFIG_HOME.
+    silenceWarnings(() => withDataDir(ownDataDir, () => assert.equal(installOpenCodeCompactPlugin(pluginDir), 'failed')));
+    assert.deepEqual(readFolderSnapshot(pluginDir), before, 'the live plugin and its record are as they were');
+
+    // One that carries the live DATA_DIR itself (an agent's shell).
+    silenceWarnings(() => withDataDir(liveDataDir, () => assert.equal(installOpenCodeCompactPlugin(pluginDir), 'failed')));
+    assert.deepEqual(readFolderSnapshot(pluginDir), before);
+
+    // Once that instance is gone, the folder is anyone's again: the next install replaces the old copy and records itself.
+    fs.rmSync(path.join(liveDataDir, 'instance.lock'));
+    withDataDir(ownDataDir, () => assert.equal(installOpenCodeCompactPlugin(pluginDir), 'written'));
+    assert.deepEqual(fs.readdirSync(pluginDir).sort(), [openCodeCompactPluginFileName, openCodeCompactPluginOwnerFileName].sort());
+    assert.equal(fs.readFileSync(path.join(pluginDir, openCodeCompactPluginOwnerFileName), 'utf-8').trim(), path.resolve(ownDataDir));
   });
 });
 
@@ -411,7 +473,7 @@ test('installOpenCodeCompactPlugin: removes the pre-rename file once, so a folde
 
     assert.deepEqual(written, ['written', 'unchanged']);
     assert.equal(fs.existsSync(legacyPath), false);
-    assert.deepEqual(fs.readdirSync(dir), [openCodeCompactPluginFileName]);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [openCodeCompactPluginFileName, openCodeCompactPluginOwnerFileName].sort());
     assert.equal(firstWarnings.length, 1, 'announced once');
     assert.match(firstWarnings[0], /telegramcode-compaction\.js is deprecated, rename it to .*charness-compaction-[0-9a-f]{8}\.js/);
     assert.match(firstWarnings[0], /MIGRATION_RENAME_TO_CHARNESS\.md/);

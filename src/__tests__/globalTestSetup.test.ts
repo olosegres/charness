@@ -23,6 +23,7 @@ import {
   installOpenCodeCompactPlugin,
   openCodeCompactPluginFileName,
   openCodeCompactPluginId,
+  openCodeCompactPluginOwnerFileName,
   resolveOpenCodeGlobalPluginDir,
 } from '../utils/openCodeCompactPlugin';
 
@@ -218,5 +219,9 @@ test('globalTestSetup: the default plugin install goes to that private folder â€
   installOpenCodeCompactPlugin();
 
   assert.equal(fs.existsSync(decoyPath), false, 'the older version in the default folder was removed');
-  assert.deepEqual(fs.readdirSync(pluginDir), [openCodeCompactPluginFileName], 'and the current one is the only file there');
+  assert.deepEqual(
+    fs.readdirSync(pluginDir).sort(),
+    [openCodeCompactPluginFileName, openCodeCompactPluginOwnerFileName].sort(),
+    'and the current one is the only plugin there (beside the record of the instance that installed it)',
+  );
 });

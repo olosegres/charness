@@ -17,6 +17,7 @@ import {
 import { keyToString, tryKeyFromString, type SessionKey } from './sessionKey';
 import { claudeTmuxAdapterName } from './adapters/adapterNames';
 import { resolveDefaultDataDir } from './legacyNames';
+import { checkIsDataDirHeldByOtherInstance } from './instanceLock';
 import { stateFileName } from './stateFile';
 import { defaultDisplayVerbosityMode, normalizeDisplayVerbosityMode } from './utils/displayVerbosity';
 import { defaultTopicView, parseTopicView } from './utils/topicView';
@@ -1064,9 +1065,11 @@ export async function writeFileAtomic(
  *      We also handle EPERM / EACCES on read here for completeness — same
  *      treatment: archive (if possible) and start fresh.
  *
+ * `isArchiveAllowed: false` (a data dir another running instance holds) reads only: a file that does not parse is left where it is.
+ *
  * Exported for unit tests (plan §11 Этап 7, R6).
  */
-export async function loadStateFile(filePath: string): Promise<
+export async function loadStateFile(filePath: string, options: { isArchiveAllowed?: boolean } = {}): Promise<
   | { ok: true; state: StateV1 }
   | { ok: false; reason: 'missing' }
   | { ok: false; reason: 'corrupted'; archivedTo: string | null; error: string }
@@ -1100,7 +1103,7 @@ export async function loadStateFile(filePath: string): Promise<
     }
     throw new Error('shape mismatch');
   } catch (e) {
-    const archivedTo = await archiveCorruptedFile(filePath);
+    const archivedTo = options.isArchiveAllowed === false ? null : await archiveCorruptedFile(filePath);
     return {
       ok: false,
       reason: 'corrupted',
@@ -1200,18 +1203,17 @@ export class StateStore {
 
   private readonly keyLock = new KeyLock();
 
+  /** Whether the "another instance holds this data dir" notice was printed: once per store, not per save. */
+  private isHeldDataDirReported = false;
+
   constructor(dataDir: string, options: StateStoreOptions = {}) {
     this.dataDir = dataDir;
     this.statePath = path.join(dataDir, stateFileName);
     this.saveDebounceMs = options.saveDebounceMs ?? DEFAULT_SAVE_DEBOUNCE_MS;
   }
 
-  /**
-   * @description One-shot boot. Creates `dataDir` if missing, performs
-   * legacy migration, loads the existing state file (or starts fresh on
-   * corruption).
-   */
-  async init(): Promise<void> {
+  /** @description Create the data dir owner-only (or heal its mode) and move the legacy message-id file aside: the boot's changes. */
+  private async prepareDataDir(): Promise<void> {
     await fsp.mkdir(this.dataDir, { recursive: true, mode: 0o700 });
     // `mkdir`'s mode applies only when the dir is CREATED — an existing deploy
     // (or a dir created earlier in this boot by the console tap / trace writer)
@@ -1227,8 +1229,19 @@ export class StateStore {
       );
     }
     this.legacyMigrationPath = await migrateLegacyMessageIdsFile();
+  }
 
-    const loaded = await loadStateFile(this.statePath);
+  /**
+   * @description One-shot boot. Creates `dataDir` if missing, performs
+   * legacy migration, loads the existing state file (or starts fresh on
+   * corruption). In a data dir another running instance holds it only reads.
+   */
+  async init(): Promise<void> {
+    // Another running instance's data dir (a test or a script from an agent's shell): its state is read, nothing in it is changed.
+    const isHeldByOtherInstance = checkIsDataDirHeldByOtherInstance(this.dataDir);
+    if (!isHeldByOtherInstance) await this.prepareDataDir();
+
+    const loaded = await loadStateFile(this.statePath, { isArchiveAllowed: !isHeldByOtherInstance });
     if (loaded.ok) {
       this.state = loaded.state;
       // Top up missing fields if loaded from an older v1 file.
@@ -1245,7 +1258,7 @@ export class StateStore {
       this.corruptedArchivePath = loaded.archivedTo;
       console.error(
         `[state] previous state.json was corrupted (${loaded.error}); ` +
-          `archived to ${loaded.archivedTo ?? '(archive failed)'}, starting fresh`,
+          `archived to ${loaded.archivedTo ?? (isHeldByOtherInstance ? '(nowhere: another running instance holds the data dir)' : '(archive failed)')}, starting fresh`,
       );
       this.state = emptyState();
       await this.flush();
@@ -3947,6 +3960,14 @@ export class StateStore {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
+    }
+    // A test or a script started from an agent's shell carries the bot's DATA_DIR: the state there is the running instance's.
+    if (checkIsDataDirHeldByOtherInstance(this.dataDir)) {
+      if (!this.isHeldDataDirReported) {
+        console.warn(`[state] ${this.dataDir} belongs to another running instance (its instance.lock): this process does not save its state there`);
+        this.isHeldDataDirReported = true;
+      }
+      return;
     }
     const snapshot = JSON.stringify(this.state, null, 2);
     const writeNow = () => writeFileAtomic(this.statePath, snapshot);

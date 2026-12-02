@@ -20,6 +20,7 @@ import {
   type SttOwnerContext,
 } from '../stt/sttSidecarOwner';
 import { migrateLegacyNamesUnderLock } from '../legacyMigration';
+import { waitForOtherInstanceToLeave, type InstanceLockHolder } from '../instanceLock';
 import { getLaunchEnvironment } from '../selfUpdate/launchEnvironment';
 import { createDefaultReexecDeps, getReexecProblems, getReexecTarget, reexecProcess } from '../selfUpdate/restart';
 import { collectLoadedDistModules, supervisorReexecSignal, writeHotSupervisorRecord } from '../selfUpdate/hotSupervisor';
@@ -113,6 +114,16 @@ export async function runHot(): Promise<void> {
   // WORK_ROOT. This is load-bearing when the repo .env selects a custom port.
   // The connector guards wrap it, as in the plain start (Jira plan J3).
   loadEnvWithConnectorGuards(projectRoot);
+  // Before anything below writes into the data dir or starts something for it (the supervisor record, the OpenCode server, the
+  // speech sidecar it stops at exit, the migration): a data dir another running instance holds is that instance's. An agent's
+  // shell carries the bot's DATA_DIR, so a `charness hot` started there would take over the live bot's files and processes.
+  const dataDirectory = path.resolve(projectRoot, process.env.DATA_DIR || resolveDefaultDataDir());
+  const otherInstance = await waitForOtherInstanceToLeave(dataDirectory);
+  if (otherInstance) {
+    process.stderr.write(getHotDataDirRefusal(dataDirectory, otherInstance));
+    process.exit(1);
+    return;
+  }
   // The supervisor's start is the cold start of a hot-mode instance (its workers never migrate): move the
   // pre-rename config / data dirs now, under the instance lock, before anything below resolves a path in them.
   migrateLegacyNamesUnderLock();
@@ -377,6 +388,15 @@ export function checkIsHotModeSupported(platform: typeof process.platform): bool
 
 export function checkIsTscWatchReady(text: string): boolean {
   return text.includes(tscWatchReadyMarker);
+}
+
+/** @description Why `charness hot` does not start: `dataDirectory` is held by another running instance (`holder`). */
+export function getHotDataDirRefusal(dataDirectory: string, holder: InstanceLockHolder): string {
+  return (
+    `charness hot: ${dataDirectory} belongs to the running instance ${holder.isOnThisHost ? `pid ${holder.pid}` : 'on another host'} ` +
+    '(its instance.lock); this supervisor does not start on it.\n' +
+    'Stop the running instance first, or set DATA_DIR to a data dir of its own.\n'
+  );
 }
 
 /**

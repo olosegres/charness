@@ -71,10 +71,11 @@ run on is started without them and cleared of them before each new session (a se
 them — without `TMUX_SOCKET_NAME` that is your default tmux server), and the agent's command starts under `env -u` for
 them as well; the OpenCode server is started without them. This keeps them out of what agents print and log; agents run
 as the bot's own user, so it is not a wall against one that goes looking for them. The same goes for the variables `charness hot`
-hands its worker (`CHARNESS_HOT_RELOAD`, `CHARNESS_OPENCODE_PROCESS_FILE` and their `TELEGRAMCODE_*` names): with them a test or a
-script an agent runs passed for the bot and took over its OpenCode server files. `DATA_DIR` does reach the agents (their
-`charness claude-profiles` reads the bot's state through it); a process that is not the running instance never writes the
-instance's OpenCode server files there anyway (see troubleshooting, "belongs to the running instance").
+hands its worker (`CHARNESS_HOT_RELOAD`, `CHARNESS_OPENCODE_PROCESS_FILE` and their `TELEGRAMCODE_*` names, and the speech
+engine's owner `CHARNESS_STT_OWNER_PID` / `CHARNESS_STT_OWNER_START_TOKEN`): with them a test or a script an agent runs passed
+for the bot and took over its OpenCode server files. `DATA_DIR` does reach the agents (their `charness claude-profiles` reads
+the bot's state through it); a process that is not the running instance never adopts or stops the instance's OpenCode server
+nor writes its server files, logs, trace, state or prefs there anyway (see troubleshooting, "belongs to the running instance").
 
 ## OpenCode
 

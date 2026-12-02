@@ -379,8 +379,9 @@ History was scrubbed of real operator identifiers — keep it that way:
   (`node --import tsx --import ./src/__tests__/globalTestSetup.ts --test src/__tests__/live/jiraLive.test.ts`) with `TMUX` / `TMUX_PANE` unset.
 - **One test file by hand: always with the global setup** — `node --import tsx --import ./src/__tests__/globalTestSetup.ts --test <file>`.
   It gives the run a temp `DATA_DIR`, `XDG_CONFIG_HOME` and tmux dir and drops the hot-mode handshake; a bare `node --test` from an
-  agent's shell keeps the live bot's `DATA_DIR` (and, from an older tmux server, its handshake) and an OpenCode test then
-  reaches the live instance's files — the OpenCode ones are refused by `checkMayWriteOpenCodeServerFiles`, others are not.
+  agent's shell keeps the live bot's `DATA_DIR` (and, from an older tmux server, its handshake). A data dir another instance's
+  `instance.lock` holds is then refused by the OpenCode server code, `charness hot`, the logs, trace, state store and prefs
+  (`checkIsDataDirHeldByOtherInstance`), and a test that writes into an env-given dir checks it first (`testOwnedDirectory.ts`).
 - **"A message never reached the user":** the hourly `DATA_DIR/output-trace-*.jsonl` buckets (ON by default;
   stdout is also tee'd to `bot-console-*.log`) are the source of truth. Follow `recv` → `emit` → `sendTry` →
   `sendOk` / `sendErr`: no `emit` = lost in the adapter; `emit` without `sendTry` = lost in the send path;

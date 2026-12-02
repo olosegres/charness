@@ -81,7 +81,8 @@ import {
   skillsRestoreTexts,
 } from './skillsRestore';
 import { flagSessionIdPattern, openCodeCompactSelfReviewOffDirName } from './compactSelfReviewFlags';
-import { formatDeprecation, warnLegacyNameOnce } from '../legacyNames';
+import { formatDeprecation, resolveDefaultDataDir, warnLegacyNameOnce } from '../legacyNames';
+import { checkIsDataDirHeldByOtherInstance } from '../instanceLock';
 
 /** OpenCode requires a path plugin to export an id. */
 export const openCodeCompactPluginId = 'charness-compaction';
@@ -494,6 +495,22 @@ function removeOutdatedOpenCodeCompactPlugins(pluginDir: string): void {
 }
 
 /**
+ * The file beside the plugin that names the data dir of the instance that installed it last. The plugin folder is the
+ * account's, shared by every OpenCode server of the user: a test or a script run with a `DATA_DIR` of its own but the account's
+ * `XDG_CONFIG_HOME` would otherwise replace the running bot's plugin with its own tree's text and delete the bot's version.
+ */
+export const openCodeCompactPluginOwnerFileName = '.charness-compaction-plugin-owner';
+
+/** @description The data dir of the instance that installed the plugin in `pluginDir` last, or null when none is recorded. */
+function readOpenCodeCompactPluginOwner(pluginDir: string): string | null {
+  try {
+    return fs.readFileSync(path.join(pluginDir, openCodeCompactPluginOwnerFileName), 'utf-8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * @description Put the plugin into OpenCode's global plugin folder. Idempotent:
  * an identical file is left alone, a stale one is replaced atomically (a folder
  * instance being created concurrently never reads half a file). Any failure is
@@ -505,6 +522,15 @@ function removeOutdatedOpenCodeCompactPlugins(pluginDir: string): void {
 export function installOpenCodeCompactPlugin(
   pluginDir: string = resolveOpenCodeGlobalPluginDir(process.env),
 ): CompactPluginInstallResult {
+  const ownDataDir = path.resolve(process.env.DATA_DIR || resolveDefaultDataDir());
+  const ownerDataDir = readOpenCodeCompactPluginOwner(pluginDir);
+  // The folder's plugin belongs to another instance that is running — the one that installed it, or the one whose data dir
+  // this process was started with: neither replaced nor removed from here.
+  const runningOwnerDataDir = [ownerDataDir, ownDataDir].find((dataDir) => dataDir !== null && checkIsDataDirHeldByOtherInstance(dataDir));
+  if (runningOwnerDataDir) {
+    console.warn(`[compact-plugin] ${pluginDir} holds the plugin of the running instance of ${runningOwnerDataDir}; it is left as it is`);
+    return 'failed';
+  }
   removeLegacyOpenCodeCompactPlugin(pluginDir);
   const pluginPath = path.join(pluginDir, openCodeCompactPluginFileName);
   const source = buildCurrentOpenCodeCompactPluginSource();
@@ -527,5 +553,12 @@ export function installOpenCodeCompactPlugin(
     }
   }
   removeOutdatedOpenCodeCompactPlugins(pluginDir);
+  if (ownerDataDir !== ownDataDir) {
+    try {
+      fs.writeFileSync(path.join(pluginDir, openCodeCompactPluginOwnerFileName), `${ownDataDir}\n`);
+    } catch (e) {
+      console.warn(`[compact-plugin] cannot record the plugin's instance in ${pluginDir}:`, e);
+    }
+  }
   return isCurrentFileInPlace ? 'unchanged' : 'written';
 }

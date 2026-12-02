@@ -696,10 +696,16 @@ text the CLI injects goes into that one module; what makes a poor TITLE (a bare 
   and is sent before `OPENCODE_PASSWORD` (that one only reaches a server the bot never started), so an operator who adds,
   changes or removes it gets it at the next server start, never a lockout of a plain instance, whose server outlives the
   bot. A health probe answered 401 is `unauthorized`: an owned server is replaced, any other holder of the port is refused.
-  Only the instance writes these files: the credential, the ownership record and `DATA_DIR/opencode-config` are written (and a
-  stale record removed) by a process that holds the data dir's `instance.lock` or is the hot supervisor of the one that does
-  (`checkMayWriteOpenCodeServerFiles`); any other process `ensure` runs in — a test or a script an agent started with the bot's
-  `DATA_DIR` — fails before it writes or starts anything. No lock or a stale one: anyone may (a dev run, a test's temp dir).
+  Only the instance manages its server: when another live process holds the `instance.lock` of the credential's folder or of
+  `DATA_DIR` (`assertMayManageOpenCodeServer` over `checkIsDataDirHeldByOtherInstance`), `ensure`, a restart and
+  `stopAdoptedOpenCodeServer` throw before they probe, adopt, stop, start or write anything, and that dir's ownership record
+  reads as absent (`getPersistedOpenCodeProcessOwnership`), so a later `stopOpenCodeServer` has nothing to signal — a test or a
+  script an agent started with the bot's `DATA_DIR` or hot-mode handshake never reaches the live server. No lock, a stale one
+  or this process's own: anyone may (a plain instance, a dev run, a test's temp dir). The hot supervisor pre-starts the server
+  before its worker takes the lock, and `runHot` itself refuses a data dir another instance holds. The compaction plugin
+  (`installOpenCodeCompactPlugin`, the account-wide `$XDG_CONFIG_HOME/opencode/plugins`) records the installing instance's data
+  dir in `.charness-compaction-plugin-owner`; an install whose own data dir, or the recorded one, is held by another instance
+  leaves the folder as it is (`failed`).
   A server started without a password (by a bot from before passwords) is still adopted; the boot step
   `replaceMislaunchedServer` reads its exposure the way another account would — one health request WITHOUT the header
   (`readOpenCodeServerExposure`, every platform) — and replaces it once nothing works in it (looking again every 10 min

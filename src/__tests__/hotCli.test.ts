@@ -16,7 +16,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { checkIsProcessIdentityCurrent, getProcessIdentity, startExternallyParentedProcess } from '../installManager';
+import {
+  checkIsProcessIdentityCurrent,
+  getProcessIdentity,
+  startExternallyParentedProcess,
+  type ExternalProcessIdentity,
+} from '../installManager';
 
 const subprocessTimeoutMs = 10_000;
 
@@ -219,8 +224,27 @@ test('nodemon config launches the dedicated internal worker entry', () => {
   assert.doesNotMatch(nodemonConfigSource, /dist\/cli\.js bot/);
 });
 
-test('hot supervisor hands its worker the speech-engine owner env, and stops the recorded sidecar when it shuts down', async () => {
-  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-hot-stt-'));
+interface HotSttFixture {
+  projectRoot: string;
+  launchRoot: string;
+  homeDirectory: string;
+  dataDir: string;
+  emptyBinDirectory: string;
+  copiedDist: string;
+  recordPath: string;
+  sidecarIdentity: ExternalProcessIdentity;
+}
+
+/**
+ * @description A copy of `dist` with a fake `tsc` (one clean compile) and a fake `nodemon` that prints the speech-engine owner it
+ * was handed, plus a data dir whose speech sidecar is running and recorded the way an earlier worker leaves it. The test process
+ * is the sidecar's owner, so only a supervisor's shutdown can end it. The sidecar goes into `startedSidecars` before anything can
+ * fail, so the caller's `finally` always reaches it.
+ */
+async function prepareHotSttFixture(
+  temporaryRoot: string,
+  startedSidecars: ExternalProcessIdentity[],
+): Promise<HotSttFixture> {
   const projectRoot = path.join(temporaryRoot, 'telegram-code');
   const launchRoot = path.join(temporaryRoot, 'projects');
   const homeDirectory = path.join(temporaryRoot, 'home');
@@ -231,72 +255,128 @@ test('hot supervisor hands its worker the speech-engine owner env, and stops the
   const fakeSidecarPath = path.join(__dirname, 'fixtures', 'fakeSttSidecar.cjs');
   const sttRoot = path.join(dataDir, 'stt');
   const recordPath = path.join(sttRoot, 'sidecar.json');
-  let sidecarIdentity: { pid: number; startToken: string } | null = null;
+  fs.mkdirSync(localBinDirectory, { recursive: true });
+  fs.mkdirSync(launchRoot, { recursive: true });
+  fs.mkdirSync(homeDirectory, { recursive: true });
+  fs.mkdirSync(emptyBinDirectory, { recursive: true });
+  fs.mkdirSync(sttRoot, { recursive: true });
+  fs.cpSync(path.resolve(__dirname, '..', '..', 'dist'), copiedDist, { recursive: true });
+  fs.writeFileSync(
+    path.join(localBinDirectory, 'tsc'),
+    [
+      "const fs = require('fs');",
+      "const path = require('path');",
+      "fs.writeFileSync(path.join(process.cwd(), 'dist', 'cli', 'botEntry.js'), '');",
+      "process.stdout.write('Found 0 errors. Watching for file changes.\\n');",
+      'setInterval(() => {}, 1000);',
+      "process.on('SIGTERM', () => process.exit(0));",
+    ].join('\n'),
+  );
+  fs.writeFileSync(
+    path.join(localBinDirectory, 'nodemon'),
+    [
+      "process.stdout.write('FAKE_NODEMON_STARTED OWNER_PID=' + process.env.CHARNESS_STT_OWNER_PID + ' OWNER_TOKEN=' + process.env.CHARNESS_STT_OWNER_START_TOKEN + '\\n');",
+      'setInterval(() => {}, 1000);',
+      "process.on('SIGINT', () => process.exit(0));",
+    ].join('\n'),
+  );
+
+  const ownerIdentity = getProcessIdentity(process.pid);
+  assert.ok(ownerIdentity);
+  const sidecarIdentity = await startExternallyParentedProcess(
+    process.execPath,
+    [fakeSidecarPath, '--ready-file', path.join(sttRoot, 'ready.json'), '--record-file', recordPath, '--owner-pid', process.pid.toString(), '--owner-start-token', ownerIdentity.startToken, '--config-hash', 'hot-test-hash'],
+    { ...process.env, CHARNESS_STT_SIDECAR_TOKEN: 'hot-test-token' },
+  );
+  startedSidecars.push(sidecarIdentity);
+  const recordDeadlineMs = Date.now() + subprocessTimeoutMs;
+  while (!fs.existsSync(recordPath) && Date.now() < recordDeadlineMs) await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.ok(fs.existsSync(recordPath), 'the sidecar recorded itself');
+  return { projectRoot, launchRoot, homeDirectory, dataDir, emptyBinDirectory, copiedDist, recordPath, sidecarIdentity };
+}
+
+/**
+ * @description Start the copied `charness hot` the way an operator does, collecting both streams into one text. It leads a process
+ * group of its own, so a test that fails half-way can end it with its watchers (`stopHotSupervisorGroup`).
+ */
+function startHotSupervisor(fixture: HotSttFixture): { supervisor: ChildProcess; getOutput: () => string; exited: Promise<number | null> } {
+  const supervisor = spawn(process.execPath, [path.join(fixture.copiedDist, 'cli.js'), 'hot'], {
+    cwd: fixture.launchRoot,
+    env: { DATA_DIR: fixture.dataDir, HOME: fixture.homeDirectory, NODE_PATH: path.resolve(__dirname, '..', '..', 'node_modules'), PATH: fixture.emptyBinDirectory },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: true,
+  });
+  let output = '';
+  supervisor.stdout?.on('data', (chunk: Buffer) => { output += chunk.toString(); });
+  supervisor.stderr?.on('data', (chunk: Buffer) => { output += chunk.toString(); });
+  const exited = new Promise<number | null>((resolve) => supervisor.once('exit', (code) => resolve(code)));
+  return { supervisor, getOutput: () => output, exited };
+}
+
+/** @description End a supervisor started by `startHotSupervisor` and every watcher it started; quiet when they are gone. */
+function stopHotSupervisorGroup(supervisor: ChildProcess): void {
+  if (!supervisor.pid) return;
+  try {
+    process.kill(-supervisor.pid, 'SIGKILL');
+  } catch {
+    // The group already ended.
+  }
+}
+
+test('hot supervisor hands its worker the speech-engine owner env, and stops the recorded sidecar when it shuts down', async () => {
+  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-hot-stt-'));
+  const startedSidecars: ExternalProcessIdentity[] = [];
 
   try {
-    fs.mkdirSync(localBinDirectory, { recursive: true });
-    fs.mkdirSync(launchRoot, { recursive: true });
-    fs.mkdirSync(homeDirectory, { recursive: true });
-    fs.mkdirSync(emptyBinDirectory, { recursive: true });
-    fs.mkdirSync(sttRoot, { recursive: true });
-    fs.cpSync(path.resolve(__dirname, '..', '..', 'dist'), copiedDist, { recursive: true });
-    fs.writeFileSync(
-      path.join(localBinDirectory, 'tsc'),
-      [
-        "const fs = require('fs');",
-        "const path = require('path');",
-        "fs.writeFileSync(path.join(process.cwd(), 'dist', 'cli', 'botEntry.js'), '');",
-        "process.stdout.write('Found 0 errors. Watching for file changes.\\n');",
-        'setInterval(() => {}, 1000);',
-        "process.on('SIGTERM', () => process.exit(0));",
-      ].join('\n'),
-    );
-    fs.writeFileSync(
-      path.join(localBinDirectory, 'nodemon'),
-      [
-        "process.stdout.write('FAKE_NODEMON_STARTED OWNER_PID=' + process.env.CHARNESS_STT_OWNER_PID + ' OWNER_TOKEN=' + process.env.CHARNESS_STT_OWNER_START_TOKEN + '\\n');",
-        'setInterval(() => {}, 1000);',
-        "process.on('SIGINT', () => process.exit(0));",
-      ].join('\n'),
-    );
-
-    // A live sidecar the way an earlier worker would have left it: it records itself (the contract). The test
-    // process is its owner, so only the supervisor's shutdown can end it.
-    const ownerIdentity = getProcessIdentity(process.pid);
-    assert.ok(ownerIdentity);
-    sidecarIdentity = await startExternallyParentedProcess(
-      process.execPath,
-      [fakeSidecarPath, '--ready-file', path.join(sttRoot, 'ready.json'), '--record-file', recordPath, '--owner-pid', process.pid.toString(), '--owner-start-token', ownerIdentity.startToken, '--config-hash', 'hot-test-hash'],
-      { ...process.env, CHARNESS_STT_SIDECAR_TOKEN: 'hot-test-token' },
-    );
-    const recordDeadlineMs = Date.now() + subprocessTimeoutMs;
-    while (!fs.existsSync(recordPath) && Date.now() < recordDeadlineMs) await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.ok(fs.existsSync(recordPath), 'the sidecar recorded itself');
-
-    const supervisor = spawn(process.execPath, [path.join(copiedDist, 'cli.js'), 'hot'], {
-      cwd: launchRoot,
-      env: { DATA_DIR: dataDir, HOME: homeDirectory, NODE_PATH: path.resolve(__dirname, '..', '..', 'node_modules'), PATH: emptyBinDirectory },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let output = '';
-    supervisor.stdout.on('data', (chunk: Buffer) => { output += chunk.toString(); });
-    supervisor.stderr.on('data', (chunk: Buffer) => { output += chunk.toString(); });
-    const exited = new Promise<number | null>((resolve) => supervisor.once('exit', (code) => resolve(code)));
+    const fixture = await prepareHotSttFixture(temporaryRoot, startedSidecars);
+    const { sidecarIdentity } = fixture;
+    const { supervisor, getOutput, exited } = startHotSupervisor(fixture);
 
     const deadlineMs = Date.now() + subprocessTimeoutMs;
-    while (!output.includes('FAKE_NODEMON_STARTED') && Date.now() < deadlineMs) await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.ok(supervisor.pid && output.includes('FAKE_NODEMON_STARTED'), output);
+    while (!getOutput().includes('FAKE_NODEMON_STARTED') && Date.now() < deadlineMs) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.ok(supervisor.pid && getOutput().includes('FAKE_NODEMON_STARTED'), getOutput());
     const supervisorIdentity = getProcessIdentity(supervisor.pid);
     assert.ok(supervisorIdentity);
-    assert.match(output, new RegExp(`FAKE_NODEMON_STARTED OWNER_PID=${supervisor.pid} OWNER_TOKEN=${supervisorIdentity.startToken}`));
+    assert.match(getOutput(), new RegExp(`FAKE_NODEMON_STARTED OWNER_PID=${supervisor.pid} OWNER_TOKEN=${supervisorIdentity.startToken}`));
     assert.ok(checkIsProcessIdentityCurrent(sidecarIdentity), 'the worker starting does not touch a sidecar');
 
     supervisor.kill('SIGTERM');
-    assert.equal(await exited, 0, output);
+    assert.equal(await exited, 0, getOutput());
     assert.equal(checkIsProcessIdentityCurrent(sidecarIdentity), false, 'the supervisor\'s shutdown stopped the recorded sidecar');
-    assert.equal(fs.existsSync(recordPath), false, 'and removed its record');
+    assert.equal(fs.existsSync(fixture.recordPath), false, 'and removed its record');
   } finally {
-    if (sidecarIdentity && checkIsProcessIdentityCurrent(sidecarIdentity)) process.kill(sidecarIdentity.pid, 'SIGKILL');
+    for (const sidecar of startedSidecars) if (checkIsProcessIdentityCurrent(sidecar)) process.kill(sidecar.pid, 'SIGKILL');
+    fs.rmSync(temporaryRoot, { recursive: true, force: true });
+  }
+});
+
+test('hot supervisor refuses a data dir another running instance holds, before it writes there or touches its sidecar', async () => {
+  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-hot-held-'));
+  const startedSidecars: ExternalProcessIdentity[] = [];
+  const startedSupervisors: ChildProcess[] = [];
+
+  try {
+    const fixture = await prepareHotSttFixture(temporaryRoot, startedSidecars);
+    const { sidecarIdentity } = fixture;
+    // The running instance: this test process holds the data dir's lock, under another bot's token.
+    fs.writeFileSync(
+      path.join(fixture.dataDir, 'instance.lock'),
+      JSON.stringify({ pid: process.pid, cwd: fixture.dataDir, startedAt: new Date().toISOString(), tokenHash: 'dddddddddddd', hostname: os.hostname(), pidNamespace: fs.existsSync('/proc/self/ns/pid') ? fs.readlinkSync('/proc/self/ns/pid') : undefined }),
+    );
+    const entriesBefore = fs.readdirSync(fixture.dataDir).sort();
+    const { supervisor, getOutput, exited } = startHotSupervisor(fixture);
+    startedSupervisors.push(supervisor);
+    const exitCode = await Promise.race([exited, sleep(subprocessTimeoutMs).then(() => 'hung' as const)]);
+
+    assert.equal(exitCode, 1, getOutput());
+    assert.match(getOutput(), new RegExp(`charness hot: .* belongs to the running instance pid ${process.pid} \\(its instance\\.lock\\); this supervisor does not start on it`));
+    assert.doesNotMatch(getOutput(), /FAKE_NODEMON_STARTED/, 'no worker was started');
+    assert.deepEqual(fs.readdirSync(fixture.dataDir).sort(), entriesBefore, 'nothing was written into the held data dir (no hot-supervisor.json)');
+    assert.ok(checkIsProcessIdentityCurrent(sidecarIdentity), 'the running instance\'s sidecar still runs');
+    assert.ok(fs.existsSync(fixture.recordPath), 'and its record is in place');
+  } finally {
+    for (const supervisor of startedSupervisors) stopHotSupervisorGroup(supervisor);
+    for (const sidecar of startedSidecars) if (checkIsProcessIdentityCurrent(sidecar)) process.kill(sidecar.pid, 'SIGKILL');
     fs.rmSync(temporaryRoot, { recursive: true, force: true });
   }
 });

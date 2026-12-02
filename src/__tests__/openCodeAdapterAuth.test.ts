@@ -11,9 +11,11 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
+import * as path from 'path';
 import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import { getOpenCodeServerCredentialFilePath } from '../installManager';
 import { OpenCodeApiFailure, useStubbedOpenCodeServer } from './openCodeServerStub';
+import { assertIsTestOwnedDirectory, checkIsTestOwnedDirectory } from './testOwnedDirectory';
 
 const server = useStubbedOpenCodeServer();
 const serverUrl = 'http://127.0.0.1:4196';
@@ -47,6 +49,8 @@ async function openEventStreamOnce(adapter: OpenCodeAdapter): Promise<void> {
 }
 
 beforeEach(() => {
+  // The credential lives beside the hot supervisor's ownership file, else in DATA_DIR: a running bot's when the environment names it.
+  assertIsTestOwnedDirectory(path.dirname(getOpenCodeServerCredentialFilePath()));
   savedEnv = { OPENCODE_URL: process.env.OPENCODE_URL, OPENCODE_PASSWORD: process.env.OPENCODE_PASSWORD, OPENCODE_USERNAME: process.env.OPENCODE_USERNAME };
   process.env.OPENCODE_URL = serverUrl;
   delete process.env.OPENCODE_PASSWORD;
@@ -54,7 +58,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  fs.rmSync(getOpenCodeServerCredentialFilePath(), { force: true });
+  if (checkIsTestOwnedDirectory(path.dirname(getOpenCodeServerCredentialFilePath()))) fs.rmSync(getOpenCodeServerCredentialFilePath(), { force: true });
   for (const [name, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
