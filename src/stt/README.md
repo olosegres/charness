@@ -335,10 +335,11 @@ without the variables (an older supervisor) has no owner context, the engine is 
 supervisor. The supervisor stops the sidecar and removes its record at exit while its worker may still hold the data dir's
 lock: the lock of its worker (same bot token, a live pid here whatever host name it records, in the data dir it claimed at start — `claimDataDirForHotWorker`)
 counts as its own, so the file-write guard (`dataDirFs`) lets it. The install job (`sttInstallEntry`) is a process of its own
-too: the bot hands it its lock on the command line (`--instance-lock <pid>:<startedAt>`, from `getOwnInstanceLock`), and the
-job claims the data dir only when the lock there is that live lock (`claimDataDirForInstanceJob`), before it writes. From then on
-both claims follow ONE rule: a lock in the claimed data dir with the claimed bot token (the job reads it from the lock it was
-handed; its environment has no token) held by a live pid counts as the process's own — so the job keeps writing when the bot
+too: the bot hands it its lock on the command line (`--instance-lock <pid>:<startedAt>:<tokenHash>`, from `getOwnInstanceLock`),
+and the job claims the data dir only when the lock there is live, carries that bot token and was taken no earlier than the handed
+one — that lock, or the bot's next one when it reloaded before the job's first line (`claimDataDirForInstanceJob`); else it writes
+nothing, says so on stderr and exits 4. From then on both claims follow ONE rule: a lock in the claimed data dir with the claimed
+bot token (the job's from its command line; its environment has no token) held by a live pid counts as the process's own — so the job keeps writing when the bot
 reloads or restarts in place mid-install (a new pid and start, the same token). Any other process with that `DATA_DIR` — the
 same job started without the argument included — is refused.
 

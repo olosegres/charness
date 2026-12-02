@@ -374,16 +374,21 @@ test('a hot supervisor reads its worker\'s lock (same bot token, a live pid here
   }
 });
 
-test('a job the instance started claims the data dir only with the instance\'s live lock it was handed, then keeps it across a reload of that instance — same bot token, a live pid, only in that data dir', () => {
-  const handedLock = { pid: livePid, startedAt: '2026-01-01T00:00:00.000Z' };
+test('a job the instance started claims the data dir only with the instance\'s live lock it was handed or a later one of the same bot, then keeps it across a reload of that instance — same bot token, a live pid, only in that data dir', () => {
+  const handedLock = { pid: livePid, startedAt: '2026-01-01T00:00:00.000Z', tokenHash: 'dddddddddddd' };
   const otherDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-lock-other-'));
   try {
-    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-02-02T00:00:00.000Z' });
-    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), false, 'another start of that pid: not the handed lock');
+    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2025-12-12T00:00:00.000Z' });
+    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), false, 'a lock older than the handed one: not that instance');
     assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true);
+    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-02-02T00:00:00.000Z', tokenHash: 'eeeeeeeeeeee' });
+    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), false, 'a later lock of another bot');
     writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: handedLock.startedAt });
-    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: { pid: deadPid, startedAt: handedLock.startedAt } }), false, 'the instance is gone');
+    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: { ...handedLock, pid: deadPid } }), false, 'the instance is gone');
     assert.equal(checkHoldsDataDir(tmpRoot), false, 'the instance is gone: the job holds nothing');
+    writeLock({ pid: process.pid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-02-02T00:00:00.000Z' });
+    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), true, 'the bot reloaded before the job\'s first line: a later lock of the same bot');
+    claimDataDirForInstanceJob(null);
 
     writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: handedLock.startedAt });
     assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'before the claim');
@@ -413,10 +418,11 @@ test('the instance\'s lock goes to a job on its command line and back: what it t
   assert.equal(tryAcquireLock().ok, true);
   const ownLock = getOwnInstanceLock();
   const lockOnDisk = JSON.parse(fs.readFileSync(getTestLockPath(), 'utf8'));
-  assert.deepEqual(ownLock, { pid: process.pid, startedAt: lockOnDisk.startedAt });
+  assert.deepEqual(ownLock, { pid: process.pid, startedAt: lockOnDisk.startedAt, tokenHash: lockOnDisk.tokenHash });
   assert.ok(ownLock);
   assert.deepEqual(readInstanceLockArgument(['node', 'job.js', tmpRoot, '--force', ...createInstanceLockArguments(ownLock)]), ownLock);
-  for (const malformed of [[], ['--instance-lock'], ['--instance-lock', 'abc:2026'], ['--instance-lock', '12'], ['--instance-lock', '12:'], ['--instance-lock', ':2026']]) {
+  for (const malformed of [[], ['--instance-lock'], ['--instance-lock', 'abc:2026'], ['--instance-lock', '12'], ['--instance-lock', '12:'], ['--instance-lock', ':2026'],
+    ['--instance-lock', '12:2026-01-01T00:00:00.000Z'], ['--instance-lock', '12::dddddddddddd'], ['--instance-lock', '12:2026:not-a-hash']]) {
     assert.equal(readInstanceLockArgument(malformed), null, malformed.join(' '));
   }
   releaseLock();

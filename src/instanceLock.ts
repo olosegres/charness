@@ -275,32 +275,42 @@ export function releaseDataDirHold(): void {
 
 /** @description The lock this process took ({@link tryAcquireLock}) while it holds it: what a job it starts claims ({@link claimDataDirForInstanceJob}). */
 export function getOwnInstanceLock(): OwnInstanceLock | null {
-  return ownLockStartedAt === null ? null : { pid: process.pid, startedAt: ownLockStartedAt };
+  return ownLockStartedAt === null ? null : { pid: process.pid, startedAt: ownLockStartedAt, tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN) };
 }
 
-/** A running instance's lock as a job it started names it: the pid and the `startedAt` of that lock. */
+/** A running instance's lock as a job it started names it: the pid, the `startedAt` and the bot token hash of that lock. */
 export interface OwnInstanceLock {
   pid: number;
   startedAt: string;
+  tokenHash: string;
 }
 
-/** The command-line flag that hands a job the running instance's lock: `--instance-lock <pid>:<startedAt>`. */
+/** The command-line flag that hands a job the running instance's lock: `--instance-lock <pid>:<startedAt>:<tokenHash>`. */
 export const instanceLockFlag = '--instance-lock';
+
+/** What {@link hashToken} returns: 12 hex digits, or `no-token`. */
+const tokenHashPattern = /^(?:[0-9a-f]{12}|no-token)$/;
 
 /** @description The command-line arguments that hand `lock` to a job ({@link readInstanceLockArgument} reads them back). */
 export function createInstanceLockArguments(lock: OwnInstanceLock): string[] {
-  return [instanceLockFlag, `${lock.pid}:${lock.startedAt}`];
+  return [instanceLockFlag, `${lock.pid}:${lock.startedAt}:${lock.tokenHash}`];
 }
 
-/** @description The lock a job's command line hands it ({@link createInstanceLockArguments}), or null when it names none or a malformed one. */
+/**
+ * @description The lock a job's command line hands it ({@link createInstanceLockArguments}), or null when it names none or a
+ * malformed one. The `startedAt` between the pid and the token hash has colons of its own.
+ */
 export function readInstanceLockArgument(argv: readonly string[]): OwnInstanceLock | null {
   const flagIndex = argv.indexOf(instanceLockFlag);
   const value = flagIndex < 0 ? undefined : argv[flagIndex + 1];
-  const separatorIndex = value?.indexOf(':') ?? -1;
-  if (value === undefined || separatorIndex <= 0) return null;
-  const pid = Number(value.slice(0, separatorIndex));
-  const startedAt = value.slice(separatorIndex + 1);
-  return Number.isInteger(pid) && pid > 0 && startedAt !== '' ? { pid, startedAt } : null;
+  if (value === undefined) return null;
+  const firstSeparatorIndex = value.indexOf(':');
+  const lastSeparatorIndex = value.lastIndexOf(':');
+  if (firstSeparatorIndex <= 0 || lastSeparatorIndex <= firstSeparatorIndex + 1) return null;
+  const pid = Number(value.slice(0, firstSeparatorIndex));
+  const startedAt = value.slice(firstSeparatorIndex + 1, lastSeparatorIndex);
+  const tokenHash = value.slice(lastSeparatorIndex + 1);
+  return Number.isInteger(pid) && pid > 0 && tokenHashPattern.test(tokenHash) ? { pid, startedAt, tokenHash } : null;
 }
 
 /** A job's claim on the data dir it writes for the running instance that started it ({@link claimDataDirForInstanceJob}). */
@@ -312,10 +322,11 @@ export interface InstanceJobClaim {
 
 /**
  * @description Called by a job the running instance started to write into its data dir (the speech-engine install): the instance
- * hands its {@link getOwnInstanceLock} on the job's command line. The job reads the lock in `claim.directory` once: only a live lock
- * with exactly that pid and `startedAt` is claimed, and from then on — by the same rule as the hot supervisor's claim — a lock there
- * with that lock's bot token held by a live process counts as this process's own, so the job keeps writing across a reload of the
- * bot (its job environment has no bot token, so the token comes from the lock). A command-line argument, never an environment
+ * hands its {@link getOwnInstanceLock} on the job's command line. The job reads the lock in `claim.directory` once: a live lock with
+ * the handed bot token, taken no earlier than the handed one, is claimed — the handed lock itself, or the lock of the same bot after
+ * it reloaded or restarted before the job's first line. From then on — by the same rule as the hot supervisor's claim — a lock there
+ * with that bot token held by a live process counts as this process's own, so the job keeps writing across a reload of the bot (its
+ * job environment has no bot token, so the token comes from the command line). A command-line argument, never an environment
  * variable: an agent the bot starts inherits its environment and must not inherit the claim. Returns whether the data dir was
  * claimed; `null` drops the claim.
  */
@@ -324,8 +335,11 @@ export function claimDataDirForInstanceJob(claim: InstanceJobClaim | null): bool
   if (claim === null) return false;
   const directory = path.resolve(claim.directory);
   const holder = readLock(path.join(directory, instanceLockFileName));
-  if (holder === null || typeof holder.tokenHash !== 'string' || holder.pid !== claim.lock.pid || holder.startedAt !== claim.lock.startedAt || !isAlive(holder.pid)) return false;
-  dataDirClaim = { directory, tokenHash: holder.tokenHash };
+  if (holder === null || holder.tokenHash !== claim.lock.tokenHash || !isAlive(holder.pid)) return false;
+  const holderStartMs = Date.parse(holder.startedAt);
+  const handedStartMs = Date.parse(claim.lock.startedAt);
+  if (Number.isNaN(holderStartMs) || Number.isNaN(handedStartMs) || holderStartMs < handedStartMs) return false;
+  dataDirClaim = { directory, tokenHash: claim.lock.tokenHash };
   return true;
 }
 

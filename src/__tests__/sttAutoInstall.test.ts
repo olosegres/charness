@@ -13,8 +13,8 @@ import * as path from 'path';
 import { spawn, spawnSync } from 'node:child_process';
 import { signalExternallyHostedProcess, startExternallyParentedProcess, type ExternalProcessIdentity } from '../installManager';
 import { heldDataDirCacheMs } from '../dataDirFs';
-import { releaseLock, tryAcquireLock } from '../instanceLock';
-import { getSttPaths, isGigaamInstalling, missingPythonToolError, type SttInstallProgress } from '../stt/sttInstall';
+import { createInstanceLockArguments, getOwnInstanceLock, releaseLock, tryAcquireLock } from '../instanceLock';
+import { getSttPaths, isGigaamInstalling, missingPythonToolError, readSttInstallProgress, type SttInstallProgress } from '../stt/sttInstall';
 import {
   createDefaultSttInstallJobDeps,
   createSttInstallJobManager,
@@ -324,6 +324,52 @@ test('the real install job keeps writing its data dir across a reload of the bot
       assert.equal(fs.existsSync(getSttPaths(dataDir).lockDir), false, 'the job removed its install lock after the reload');
     } finally {
       reloadedInstance.kill('SIGKILL');
+    }
+  });
+});
+
+/**
+ * @description Stand in for the bot's reload between launching the job and its first line: the lock it handed the job is gone, a
+ * live process (a `sleep` the caller ends) holds the data dir under `tokenHash` with a later start.
+ */
+function replaceInstanceLock(livePid: number, tokenHash: string): void {
+  const oldLock = JSON.parse(fs.readFileSync(path.join(dataDir, 'instance.lock'), 'utf8'));
+  releaseLock();
+  fs.writeFileSync(path.join(dataDir, 'instance.lock'), JSON.stringify({ ...oldLock, pid: livePid, tokenHash, startedAt: new Date(Date.now() + 1000).toISOString() }));
+}
+
+test('the real install job claims the data dir when the bot reloaded before its first line: a later lock of the same bot', { timeout: 30_000 }, async () => {
+  await runAsInstanceWithEmptyPath(async () => {
+    const sleepBinary = fs.existsSync('/bin/sleep') ? '/bin/sleep' : '/usr/bin/sleep';
+    const reloadedInstance = spawn(sleepBinary, ['60'], { stdio: 'ignore' });
+    try {
+      const handedLock = getOwnInstanceLock();
+      assert.ok(handedLock && reloadedInstance.pid !== undefined);
+      replaceInstanceLock(reloadedInstance.pid, handedLock.tokenHash);
+      const job = spawnSync(process.execPath, [getSttInstallEntryPath(), dataDir, ...createInstanceLockArguments(handedLock)], { env: process.env, encoding: 'utf8', timeout: 20_000 });
+      assert.equal(job.status, 1, job.stderr);
+      assert.equal(readSttInstallProgress(dataDir)?.error, missingPythonToolError, 'the job ran its plan and wrote its own error into the data dir');
+    } finally {
+      reloadedInstance.kill('SIGKILL');
+    }
+  });
+});
+
+test('the real install job installs nothing and exits with its own code when the data dir is not the handed instance\'s any more: another bot holds it', { timeout: 30_000 }, async () => {
+  await runAsInstanceWithEmptyPath(async () => {
+    const sleepBinary = fs.existsSync('/bin/sleep') ? '/bin/sleep' : '/usr/bin/sleep';
+    const otherInstance = spawn(sleepBinary, ['60'], { stdio: 'ignore' });
+    try {
+      const handedLock = getOwnInstanceLock();
+      assert.ok(handedLock && otherInstance.pid !== undefined);
+      replaceInstanceLock(otherInstance.pid, 'eeeeeeeeeeee');
+      const before = readDirectorySnapshot(dataDir);
+      const job = spawnSync(process.execPath, [getSttInstallEntryPath(), dataDir, ...createInstanceLockArguments(handedLock)], { env: process.env, encoding: 'utf8', timeout: 20_000 });
+      assert.equal(job.status, 4, job.stderr);
+      assert.match(job.stderr, /is not held by the instance that started this job/);
+      assert.deepEqual(readDirectorySnapshot(dataDir), before, 'nothing written');
+    } finally {
+      otherInstance.kill('SIGKILL');
     }
   });
 });

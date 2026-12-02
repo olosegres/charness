@@ -79,7 +79,7 @@ config folder the running instance records in its lock — fails with "refusing 
 running instance pid N (its instance.lock), not to this process (pid M)". Only what agents record there on purpose passes
 (`charness claude-profiles`, the bot's hooks in its agents), and the jobs the bot starts itself: the speech-engine install
 is handed the bot's lock on its command line and installs into its data dir, also after the bot reloaded or restarted in
-place meanwhile (a lock there with the same bot token held by a live process still counts as the bot's). The folder stays the
+place meanwhile, before its first line included (one handed a lock that is not the bot's any more exits 4 and writes nothing) (a lock there with the same bot token held by a live process still counts as the bot's). The folder stays the
 bot's also while no `instance.lock` is in it for a moment: `charness hot` keeps `instance.hold` there from its start to its exit
 (its first compile, every worker reload, its own restart), a plain `charness` keeps its lock across a restart in place (an update,
 a rollback), and a process refused in a data dir once stays refused there until it holds that lock itself. An `instance.hold`
