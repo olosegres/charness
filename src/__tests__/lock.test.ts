@@ -323,22 +323,34 @@ test('a hot supervisor reads its worker\'s lock (same bot token, a live pid here
   }
 });
 
-test('a job the instance started reads the instance\'s lock it was handed as its own — only that pid and start, only in that data dir', () => {
-  writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-01-01T00:00:00.000Z' });
-  assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'before the claim');
+test('a job the instance started claims the data dir only with the instance\'s live lock it was handed, then keeps it across a reload of that instance — same bot token, a live pid, only in that data dir', () => {
+  const handedLock = { pid: livePid, startedAt: '2026-01-01T00:00:00.000Z' };
   const otherDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-lock-other-'));
   try {
-    claimDataDirForInstanceJob({ directory: tmpRoot, lock: { pid: livePid, startedAt: '2026-01-01T00:00:00.000Z' } });
+    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-02-02T00:00:00.000Z' });
+    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), false, 'another start of that pid: not the handed lock');
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true);
+    writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: handedLock.startedAt });
+    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: { pid: deadPid, startedAt: handedLock.startedAt } }), false, 'the instance is gone');
+    assert.equal(checkHoldsDataDir(tmpRoot), false, 'the instance is gone: the job holds nothing');
+
+    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: handedLock.startedAt });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'before the claim');
+    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), true);
     assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'the instance that started the job');
     fs.writeFileSync(path.join(otherDataDir, 'instance.lock'), fs.readFileSync(lockPath()));
     assert.equal(checkIsDataDirHeldByOtherInstance(otherDataDir), true, 'the same lock in another data dir');
-    writeLock({ pid: livePid, hostname: 'renamed-host', pidNamespace: readOwnPidNamespace(), startedAt: '2026-01-01T00:00:00.000Z' });
+    writeLock({ pid: livePid, hostname: 'renamed-host', pidNamespace: readOwnPidNamespace(), startedAt: handedLock.startedAt });
     assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'the instance\'s host was renamed while it ran');
-    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-02-02T00:00:00.000Z' });
-    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'the same pid started again: another instance');
-    writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-01-01T00:00:00.000Z' });
-    claimDataDirForInstanceJob({ directory: tmpRoot, lock: { pid: deadPid, startedAt: '2026-01-01T00:00:00.000Z' } });
-    assert.equal(checkHoldsDataDir(tmpRoot), false, 'the instance is gone: the job holds nothing');
+    writeLock({ pid: process.pid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: '2026-03-03T00:00:00.000Z' });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'the bot reloaded: a new pid and start, the same bot token');
+    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: handedLock.startedAt, tokenHash: 'eeeeeeeeeeee' });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'another bot in the claimed data dir');
+    writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: handedLock.startedAt });
+    assert.equal(checkHoldsDataDir(tmpRoot), false, 'the claimed instance\'s lock with a dead pid');
+    assert.equal(claimDataDirForInstanceJob(null), false);
+    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), startedAt: handedLock.startedAt });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'the claim dropped');
   } finally {
     claimDataDirForInstanceJob(null);
     fs.rmSync(otherDataDir, { recursive: true, force: true });

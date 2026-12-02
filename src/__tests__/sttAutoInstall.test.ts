@@ -10,8 +10,9 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { signalExternallyHostedProcess, startExternallyParentedProcess, type ExternalProcessIdentity } from '../installManager';
+import { heldDataDirCacheMs } from '../dataDirFs';
 import { releaseLock, tryAcquireLock } from '../instanceLock';
 import { getSttPaths, isGigaamInstalling, missingPythonToolError, type SttInstallProgress } from '../stt/sttInstall';
 import {
@@ -278,6 +279,52 @@ test('the real install job the running instance starts may write its data dir: i
     const result = await createSttInstallJobManager(deps).start({ reportTo: () => {} });
     assert.equal(result.phase, 'failed');
     assert.equal(result.error, missingPythonToolError, 'the job wrote the plan\'s own error (no uv, no python3) into the data dir');
+  });
+});
+
+/** @description Poll until `filePath` exists, failing after `timeoutMs`. */
+async function waitForFile(filePath: string, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!fs.existsSync(filePath)) {
+    assert.ok(Date.now() < deadline, `${filePath} never appeared`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+test('the real install job keeps writing its data dir across a reload of the bot: a new lock with the same bot token, another pid and start', { timeout: 30_000 }, async () => {
+  await runAsInstanceWithEmptyPath(async () => {
+    const toolDir = process.env.PATH ?? '';
+    const sleepBinary = fs.existsSync('/bin/sleep') ? '/bin/sleep' : '/usr/bin/sleep';
+    const stepStartedFile = path.join(toolDir, 'step-started');
+    const stepMayEndFile = path.join(toolDir, 'step-may-end');
+    // The first step of the uv plan: it says it started, waits for the test to reload the bot, then fails with its own code.
+    fs.writeFileSync(path.join(toolDir, 'uv'), [
+      '#!/bin/sh',
+      `: > '${stepStartedFile}'`,
+      `while [ ! -e '${stepMayEndFile}' ]; do ${sleepBinary} 0.05; done`,
+      'exit 3',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    const reloadedInstance = spawn(sleepBinary, ['60'], { stdio: 'ignore' });
+    try {
+      const deps: SttInstallJobDeps = { ...createDefaultSttInstallJobDeps(() => dataDir), pollIntervalMs: 60, log: () => {} };
+      const resultPromise = createSttInstallJobManager(deps).start({ reportTo: () => {} });
+      await waitForFile(stepStartedFile, 20_000);
+      // The reload: the old instance leaves, the new one takes the data dir with the same bot token under another pid and start.
+      const oldLock = JSON.parse(fs.readFileSync(path.join(dataDir, 'instance.lock'), 'utf8'));
+      releaseLock();
+      assert.ok(reloadedInstance.pid !== undefined);
+      fs.writeFileSync(path.join(dataDir, 'instance.lock'), JSON.stringify({ ...oldLock, pid: reloadedInstance.pid, startedAt: new Date(Date.now() + 1000).toISOString() }));
+      // The step ends only after the guard's per-folder answer from before the reload has expired: its next writes read the new lock.
+      await new Promise((resolve) => setTimeout(resolve, heldDataDirCacheMs * 2));
+      fs.writeFileSync(stepMayEndFile, '');
+      const result = await resultPromise;
+      assert.equal(result.phase, 'failed');
+      assert.match(result.error ?? '', /^uv venv failed \(exit 3\)$/, 'the step\'s own error, written into the data dir after the reload');
+      assert.equal(fs.existsSync(getSttPaths(dataDir).lockDir), false, 'the job removed its install lock after the reload');
+    } finally {
+      reloadedInstance.kill('SIGKILL');
+    }
   });
 });
 

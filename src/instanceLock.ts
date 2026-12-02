@@ -181,11 +181,12 @@ export function readInstanceLockHolder(directory: string): InstanceLockHolder | 
 let ownLockStartedAt: string | null = null;
 
 /**
- * The data dir a hot supervisor started its worker on, and the bot token they share ({@link claimDataDirForHotWorker}): the
- * worker's lock in it counts as this process's own, so the supervisor can still tidy up the files of that instance (the speech
- * sidecar it stops at shutdown) while the worker holds the lock.
+ * The data dir this process writes for an instance it did not start itself, and that instance's bot token
+ * ({@link claimDataDirForHotWorker}, {@link claimDataDirForInstanceJob}): a lock in it taken with that token by a live process here
+ * counts as this process's own, whatever pid, start and host name it records. So the claim outlives a reload of the instance (a
+ * hot worker replaced, the bot restarted in place): the new lock carries the same token. One record and one rule for every claim.
  */
-let hotWorkerDataDir: { directory: string; tokenHash: string } | null = null;
+let dataDirClaim: { directory: string; tokenHash: string } | null = null;
 
 /**
  * @description Called by the hot supervisor once it made sure no other instance holds `directory` (its predecessor left, no
@@ -194,7 +195,7 @@ let hotWorkerDataDir: { directory: string; tokenHash: string } | null = null;
  * `null` drops the claim.
  */
 export function claimDataDirForHotWorker(directory: string | null): void {
-  hotWorkerDataDir = directory === null ? null : { directory: path.resolve(directory), tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN) };
+  dataDirClaim = directory === null ? null : { directory: path.resolve(directory), tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN) };
 }
 
 /** @description The lock this process took ({@link tryAcquireLock}) while it holds it: what a job it starts claims ({@link claimDataDirForInstanceJob}). */
@@ -234,29 +235,33 @@ export interface InstanceJobClaim {
   lock: OwnInstanceLock;
 }
 
-let instanceJobClaim: InstanceJobClaim | null = null;
-
 /**
  * @description Called by a job the running instance started to write into its data dir (the speech-engine install): the instance
- * hands its {@link getOwnInstanceLock} on the job's command line, and from then on the live lock in `claim.directory` with exactly
- * that pid and `startedAt` counts as this process's own. A command-line argument, never an environment variable: an agent the bot
- * starts inherits its environment and must not inherit the claim. `null` drops the claim.
+ * hands its {@link getOwnInstanceLock} on the job's command line. The job reads the lock in `claim.directory` once: only a live lock
+ * with exactly that pid and `startedAt` is claimed, and from then on — by the same rule as the hot supervisor's claim — a lock there
+ * with that lock's bot token held by a live process counts as this process's own, so the job keeps writing across a reload of the
+ * bot (its job environment has no bot token, so the token comes from the lock). A command-line argument, never an environment
+ * variable: an agent the bot starts inherits its environment and must not inherit the claim. Returns whether the data dir was
+ * claimed; `null` drops the claim.
  */
-export function claimDataDirForInstanceJob(claim: InstanceJobClaim | null): void {
-  instanceJobClaim = claim === null ? null : { directory: path.resolve(claim.directory), lock: claim.lock };
+export function claimDataDirForInstanceJob(claim: InstanceJobClaim | null): boolean {
+  dataDirClaim = null;
+  if (claim === null) return false;
+  const directory = path.resolve(claim.directory);
+  const holder = readLock(path.join(directory, instanceLockFileName));
+  if (holder === null || typeof holder.tokenHash !== 'string' || holder.pid !== claim.lock.pid || holder.startedAt !== claim.lock.startedAt || !isAlive(holder.pid)) return false;
+  dataDirClaim = { directory, tokenHash: holder.tokenHash };
+  return true;
 }
 
 /**
- * @description Is the lock `holder`, read in `directory`, this process's own — the one it took, its hot worker's, or the instance's
- * that started this job? A claimed holder (the job's instance, the supervisor's worker) needs only a live pid here: the host name
- * it records can be an old one (a renamed host).
+ * @description Is the lock `holder`, read in `directory`, this process's own — the one it took, or the claimed instance's (its hot
+ * worker's, the instance's that started this job)? A claimed holder needs only a live pid here and the claim's bot token: the host
+ * name it records can be an old one (a renamed host), and a reload gives it a new pid and start.
  */
 function checkIsOwnLock(directory: string, holder: LockData): boolean {
   if (holder.pid === process.pid && ownLockStartedAt !== null && holder.startedAt === ownLockStartedAt) return true;
-  const resolvedDirectory = path.resolve(directory);
-  if (instanceJobClaim !== null && instanceJobClaim.directory === resolvedDirectory
-    && holder.pid === instanceJobClaim.lock.pid && holder.startedAt === instanceJobClaim.lock.startedAt) return isAlive(holder.pid);
-  if (hotWorkerDataDir !== null && hotWorkerDataDir.directory === resolvedDirectory && holder.tokenHash === hotWorkerDataDir.tokenHash) {
+  if (dataDirClaim !== null && dataDirClaim.directory === path.resolve(directory) && holder.tokenHash === dataDirClaim.tokenHash) {
     return isAlive(holder.pid);
   }
   return holder.pid === process.pid && getLockHolderState(holder, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() }) === 'live';

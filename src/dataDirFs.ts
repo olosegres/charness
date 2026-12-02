@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { getOtherInstanceLockHolder, instanceLockFileName, type InstanceLockHolder } from './instanceLock';
 
 /** How long the holder of a folder's data dir is trusted once read: a log line or a trace record must not re-read the lock. */
-const heldDataDirCacheMs = 1000;
+export const heldDataDirCacheMs = 1000;
 /** When the per-folder cache holds this many entries, the expired ones are dropped. */
 const heldDataDirCachePruneSize = 1000;
 
