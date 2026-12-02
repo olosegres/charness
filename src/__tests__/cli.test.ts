@@ -22,6 +22,8 @@ import * as path from 'path';
 import * as os from 'os';
 import { readUpdatePending, writeUpdatePending } from '../selfUpdate/updatePending';
 import { testTimingsEnvName } from '../testTimings';
+import { consoleFileBase, consoleFileExt } from '../utils/consoleFileTap';
+import { getHourBucketPath } from '../utils/rotatingLogFile';
 
 let tmpRoot: string;
 let claudeShim: string;
@@ -233,14 +235,17 @@ test('a hot worker reload does not migrate; it announces what the old names stil
 test('a fresh install uses ~/.charness and ~/.config/charness without any deprecation notice', () => {
   fs.mkdirSync(path.join(tmpRoot, '.config', 'charness'), { recursive: true });
   fs.writeFileSync(path.join(tmpRoot, '.config', 'charness', '.env'), 'CLI_TEST_FRESH_CONFIG=1\n');
-  const missingWorkRoot = path.join(tmpRoot, 'missing-work-root');
+  const workRoot = path.join(tmpRoot, 'work');
+  fs.mkdirSync(workRoot);
 
-  const { status, stderr } = runCli([], { DATA_DIR: '', WORK_ROOT: missingWorkRoot });
+  const { stderr } = runPastTheLock(cliPath, workRoot);
 
-  assert.equal(status, 1);
-  assert.match(stderr, /WORK_ROOT does not exist or is not a directory/);
   assert.doesNotMatch(stderr, /deprecated/);
-  assert.ok(fs.existsSync(path.join(tmpRoot, '.charness')), 'the console tee created the default data dir');
+  const defaultDataDir = path.join(tmpRoot, '.charness');
+  assert.ok(
+    fs.readdirSync(defaultDataDir).some((name) => name.startsWith(`${consoleFileBase}-`)),
+    'the lock and the console tee are in the default data dir',
+  );
 });
 
 test('internal hot worker entry invokes the shared runBot preflight', () => {
@@ -379,6 +384,40 @@ test('runBot refuses to start when a foreign lockfile holds the data dir', () =>
   // Foreign lock must survive — we don't delete other holders' files.
   const stillThere = fs.existsSync(path.join(dataDir, 'instance.lock'));
   assert.equal(stillThere, true);
+});
+
+test('a start that loses the instance lock writes nothing into the running instance\'s console log', () => {
+  // The running instance is this test process: it holds the lock and has an hour bucket of its own.
+  const dataDir = path.join(tmpRoot, 'data-console-held');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dataDir, 'instance.lock'),
+    JSON.stringify({ pid: process.pid, cwd: '/somewhere-else', startedAt: '2026-01-01T00:00:00.000Z', tokenHash: 'aaaaaaaaaaaa', hostname: os.hostname() }),
+  );
+  const ownBucket = path.join(dataDir, path.basename(getHourBucketPath(dataDir, consoleFileBase, consoleFileExt, Date.now())));
+  fs.writeFileSync(ownBucket, 'the running instance\'s line\n');
+  const listConsoleFiles = (): string[] => fs.readdirSync(dataDir).filter((name) => name.startsWith(`${consoleFileBase}-`)).sort();
+  const filesBefore = listConsoleFiles();
+
+  const r = spawnSync(process.execPath, [cliPath], {
+    env: {
+      ...process.env,
+      CLAUDE_BIN: claudeShim,
+      HOME: tmpRoot,
+      DATA_DIR: dataDir,
+      TELEGRAM_BOT_TOKEN: 'fake-token-' + Date.now(),
+      ALLOWED_GROUP_ID: '-100',
+      WORK_ROOT: tmpRoot,
+    },
+    cwd: tmpRoot,
+    encoding: 'utf8',
+    timeout: 5_000,
+  });
+
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /charness is already running/);
+  assert.deepEqual(listConsoleFiles(), filesBefore, 'no console bucket appeared');
+  assert.equal(fs.readFileSync(ownBucket, 'utf8'), 'the running instance\'s line\n', 'the running instance\'s bucket did not grow');
 });
 
 test('a start that loses the instance lock does not count as a boot of a pending update', () => {

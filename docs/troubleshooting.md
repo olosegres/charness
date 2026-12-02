@@ -69,7 +69,8 @@ and delete the credential file, which is sent first.
 server or write its files" comes from a process that is not the bot — a test, a script, a second `charness` — started with
 the running bot's `DATA_DIR` (an agent's shell has it): it would have adopted or stopped the bot's OpenCode server, or
 overwritten its credential and locked the bot out of it. `charness hot` started that way exits with "charness hot: <dir>
-belongs to the running instance pid N …; this supervisor does not start on it". The process refused before it touched
-anything of the bot's, and it also writes nothing into that `DATA_DIR`'s logs, trace, state or prefs. Give it a `DATA_DIR` and
+belongs to the running instance pid N …; this supervisor does not start on it". The process neither adopted, stopped nor
+started the bot's OpenCode server nor wrote its server files, and it writes nothing into that `DATA_DIR`'s console log,
+diagnostic log, trace, state or prefs. Give it a `DATA_DIR` and
 an `XDG_CONFIG_HOME` of its own (OpenCode's plugin folder is under the latter); a test file run by hand takes both from
 `--import ./src/__tests__/globalTestSetup.ts`.

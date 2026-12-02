@@ -304,7 +304,8 @@ export type AcquireResult =
  * loops; persistent EEXIST surfaces as `lost-race`.
  */
 export function tryAcquireLock(): AcquireResult {
-  fs.mkdirSync(dataDir(), { recursive: true });
+  // Owner-only: on a fresh install this is the folder's first mkdir (the state store chmod-heals an existing one).
+  fs.mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
   const lp = lockPath();
   const own = { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() };
   const payload: LockData = {

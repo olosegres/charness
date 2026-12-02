@@ -75,7 +75,7 @@ hands its worker (`CHARNESS_HOT_RELOAD`, `CHARNESS_OPENCODE_PROCESS_FILE` and th
 engine's owner `CHARNESS_STT_OWNER_PID` / `CHARNESS_STT_OWNER_START_TOKEN`): with them a test or a script an agent runs passed
 for the bot and took over its OpenCode server files. `DATA_DIR` does reach the agents (their `charness claude-profiles` reads
 the bot's state through it); a process that is not the running instance never adopts or stops the instance's OpenCode server
-nor writes its server files, logs, trace, state or prefs there anyway (see troubleshooting, "belongs to the running instance").
+nor writes its server files, console and diagnostic logs, trace, state or prefs there anyway (see troubleshooting, "belongs to the running instance").
 
 ## OpenCode
 

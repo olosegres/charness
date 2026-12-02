@@ -3,7 +3,7 @@ import * as path from 'path';
 import { loadEnvWithConnectorGuards } from './connectorGuards';
 import { acquireLock, installLockCleanupHandlers, releaseLock } from '../instanceLock';
 import { resolveDataDir } from '../state';
-import { installConsoleFileTap } from '../utils/consoleFileTap';
+import { installConsoleFileTap, startConsoleFileWrites } from '../utils/consoleFileTap';
 import { warnLegacyNamesAtBoot } from '../legacyNames';
 import { migrateLegacyNames } from '../legacyMigration';
 import { createBootRollback } from '../selfUpdate/bootRollback';
@@ -27,7 +27,8 @@ import { runBootUpdateCheck } from '../selfUpdate/updatePending';
  *      the projects/topics you want to bind.
  *   3. Validate `WORK_ROOT` resolves to an existing directory — fail fast
  *      with a clear message if not.
- *   4. Acquire the single-instance lock and wire cleanup handlers.
+ *   4. Acquire the single-instance lock and wire cleanup handlers; only then
+ *      does the console tee start writing into `DATA_DIR`.
  *   5. Count this boot against a pending update (`update-pending.json`): a new version that has failed to start twice
  *      is rolled back here — before the bot module can break the boot — and the process restarts onto the old one.
  *      After the lock, never before: a start that loses the lock is not a boot, and counting it would let two stray
@@ -45,11 +46,12 @@ export async function runBot(options: { isHotWorker?: boolean } = {}): Promise<v
   // console tee, the lock or the bot module can do anything (Jira plan J3).
   const { loaded } = loadEnvWithConnectorGuards();
 
-  // Tee stdout/stderr to an hourly bucket file under DATA_DIR as EARLY as
-  // possible (right after env load, so DATA_DIR from .env is honoured) — boot
-  // logs below this line are captured for post-incident reading, terminal view
-  // preserved. Best-effort; never throws into a write.
-  installConsoleFileTap(resolveDataDir());
+  // Tee stdout/stderr as EARLY as possible — boot logs below this line are
+  // captured for post-incident reading, terminal view preserved. They wait in
+  // memory until the lock is ours (startConsoleFileWrites below): a start that
+  // loses the lock writes nothing into the running instance's console log.
+  // Best-effort; never throws into a write.
+  installConsoleFileTap();
 
   if (loaded.length === 0) {
     process.stderr.write(
@@ -76,6 +78,7 @@ export async function runBot(options: { isHotWorker?: boolean } = {}): Promise<v
 
   await acquireLock();
   installLockCleanupHandlers();
+  startConsoleFileWrites(resolveDataDir());
 
   await handleUpdateRollbackAtBoot(options.isHotWorker === true);
 

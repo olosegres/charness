@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   installConsoleFileTap,
+  startConsoleFileWrites,
   tapStreamWrite,
   type TappableStream,
 } from '../utils/consoleFileTap';
@@ -123,23 +124,29 @@ afterEach(() => {
   fs.rmSync(tempDataDir, { recursive: true, force: true });
 });
 
-test('installConsoleFileTap: a write lands in the bucket file even when DATA_DIR did not exist yet', () => {
+test('installConsoleFileTap: output waits in memory until the writes start, then lands in the bucket file, even in a data dir that did not exist yet', () => {
   // Point at a NON-EXISTENT subdir — the production-critical fresh-boot case:
-  // the tap is installed BEFORE the state store creates DATA_DIR, so the
-  // install-time mkdir must run or the very boot logs we want would be dropped.
+  // the writes start right after the lock, before the state store creates DATA_DIR.
   const freshDir = path.join(tempDataDir, 'not-created-yet');
   assert.equal(fs.existsSync(freshDir), false, 'precondition: dir absent');
 
-  installConsoleFileTap(freshDir);
+  installConsoleFileTap();
   // Idempotent: a second install must be a no-op (would double-wrap otherwise).
-  installConsoleFileTap(freshDir);
+  installConsoleFileTap();
 
-  const marker = `console-tap-marker-${Date.now()}\n`;
+  const bootMarker = `console-tap-boot-marker-${Date.now()}\n`;
   // Write through the (now wrapped) real stdout. The original write still goes
-  // to the terminal; the tap also appends it to the hourly bucket file.
-  process.stdout.write(marker);
+  // to the terminal; the tap keeps it until the writes start.
+  process.stdout.write(bootMarker);
+  assert.equal(fs.existsSync(freshDir), false, 'nothing is written before the writes start (the lock is not ours yet)');
+
+  startConsoleFileWrites(freshDir);
+  const laterMarker = `console-tap-later-marker-${Date.now()}\n`;
+  process.stdout.write(laterMarker);
 
   const bucket = getHourBucketPath(freshDir, 'bot-console', 'log', Date.now());
   const contents = fs.readFileSync(bucket, 'utf8');
-  assert.ok(contents.includes(marker.trim()), 'marker captured in the bucket file on a fresh dir');
+  assert.ok(contents.includes(bootMarker.trim()), 'the output kept since the install is written first');
+  assert.ok(contents.includes(laterMarker.trim()), 'later output is appended at once');
+  assert.ok(contents.indexOf(bootMarker.trim()) < contents.indexOf(laterMarker.trim()), 'in order');
 });
