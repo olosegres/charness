@@ -12,6 +12,10 @@
  * folder, the temp folder, a fresh install before its lock) is anyone's. A refusal sticks: once a data dir refused this process,
  * it stays refused there — through a moment its holder has no lock (a restart in place) — until this process holds it itself.
  *
+ * A child process (a shell redirect, `mkfifo`, `tar -C`, `rsync`, an installer) writes past this guard. So a child that writes into
+ * a data dir runs only after a guarded write of its target folder here (its `mkdir`, a file in it): a held data dir refuses that
+ * write, and the child never starts.
+ *
  * `liveDataDirAccess.test.ts` fails when a source file outside its exemption list writes with `node:fs` directly.
  */
 

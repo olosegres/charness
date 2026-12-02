@@ -7,6 +7,9 @@
  * It also proves the accessor itself: a held data dir refuses every kind of write, nested paths included, the instance's own
  * lock and a free folder do not.
  *
+ * Not scanned: a write a CHILD process makes (a shell redirect, `mkfifo`, `tar -C`, `rsync`, an installer). The rule (`dataDirFs.ts`):
+ * such a child runs only after a guarded write of its target folder — a reviewer checks that by hand.
+ *
  * Test case: N/A - Charness has no Jira tracker.
  */
 
@@ -48,11 +51,14 @@ const runnerOnlyWriterExports: Record<string, ReadonlySet<string> | 'all'> = {
 };
 const runnerProgramDirectory = 'runnerUtility/';
 
-/** @description The runner-only writers the source file `relativePath` (relative to the source root) imports, as `<module>: <names>`. */
+/**
+ * @description The runner-only writers the source file `relativePath` (relative to the source root) takes, as `<module>: <names>`. A file of
+ * the runner program may import them, but not re-export them: a re-export would hand them on to a file outside it.
+ */
 function getRunnerWriterImports(relativePath: string, sourceText: string): string[] {
-  if (relativePath.startsWith(runnerProgramDirectory)) return [];
-  return getModuleImports(sourceText, relativePath).flatMap(({ specifier, names }) => {
-    if (!specifier.startsWith('.')) return [];
+  const isRunnerProgramFile = relativePath.startsWith(runnerProgramDirectory);
+  return getModuleImports(sourceText, relativePath).flatMap(({ specifier, names, isReExport }) => {
+    if (!specifier.startsWith('.') || (isRunnerProgramFile && !isReExport)) return [];
     const importedPath = path.posix.normalize(path.posix.join(path.posix.dirname(relativePath), `${specifier.replace(/\.js$/, '')}.ts`));
     const writers = runnerOnlyWriterExports[importedPath];
     if (writers === undefined) return [];
@@ -355,4 +361,11 @@ test('only the runner machine\'s program imports the raw writers of the exempt r
   ];
   for (const [source, shape] of passes) assert.deepEqual(getRunnerWriterImports('runners/someModule.ts', source), [], shape);
   assert.deepEqual(getRunnerWriterImports('runnerUtility/guiAgentHeal.ts', "import { writeDefinition } from './serviceCommon';"), [], 'the runner program itself');
+  for (const [source, shape] of [
+    ["export { writeDefinition } from './serviceCommon';", 'a named re-export'],
+    ["export { writeDefinition as write } from './serviceCommon';", 'a renamed re-export'],
+    ["export * from './adminService';", 'a re-export of everything'],
+  ]) {
+    assert.equal(getRunnerWriterImports('runnerUtility/someModule.ts', source).length, 1, `${shape} inside the runner program hands the writers on`);
+  }
 });

@@ -13,6 +13,9 @@
  *   that checks the test owns it, and where it resolves a file of the environment's config folder (`getInstanceSettingsPath()` with
  *   no `env` of its own).
  *
+ * Out of reach of both: a write a CHILD process makes (a shell redirect, `mkfifo`, `tar -C`, `rsync`, an installer). The rule
+ * (`dataDirFs.ts`): such a child runs only after a guarded write of its target folder; a reviewer looks for it by hand.
+ *
  * Matches neither runner glob; imported by `liveDataDirAccess.test.ts`.
  */
 

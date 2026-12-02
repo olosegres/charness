@@ -58,6 +58,8 @@ export function getPackageName(specifier: string): string {
 export interface ModuleImport {
   specifier: string;
   names: string[] | null;
+  /** `export … from`: the names pass on to whoever imports this file. */
+  isReExport: boolean;
 }
 
 /**
@@ -71,13 +73,13 @@ export function getModuleImports(sourceText: string, fileName = 'scanned.ts'): M
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const clause = node.importClause;
-      if (!clause) imports.push({ specifier: node.moduleSpecifier.text, names: [] });
+      if (!clause) imports.push({ specifier: node.moduleSpecifier.text, names: [], isReExport: false });
       else if (!clause.isTypeOnly) {
         const bindings = clause.namedBindings;
-        if (clause.name || (bindings && ts.isNamespaceImport(bindings))) imports.push({ specifier: node.moduleSpecifier.text, names: null });
+        if (clause.name || (bindings && ts.isNamespaceImport(bindings))) imports.push({ specifier: node.moduleSpecifier.text, names: null, isReExport: false });
         else if (bindings) {
           const names = bindings.elements.filter((element) => !element.isTypeOnly).map((element) => (element.propertyName ?? element.name).text);
-          imports.push({ specifier: node.moduleSpecifier.text, names });
+          imports.push({ specifier: node.moduleSpecifier.text, names, isReExport: false });
         }
       }
     } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && !node.isTypeOnly) {
@@ -85,10 +87,10 @@ export function getModuleImports(sourceText: string, fileName = 'scanned.ts'): M
       const names = clause && ts.isNamedExports(clause)
         ? clause.elements.filter((element) => !element.isTypeOnly).map((element) => (element.propertyName ?? element.name).text)
         : null;
-      imports.push({ specifier: node.moduleSpecifier.text, names });
+      imports.push({ specifier: node.moduleSpecifier.text, names, isReExport: true });
     } else if (ts.isCallExpression(node) && node.arguments.length > 0 && ts.isStringLiteralLike(node.arguments[0])
       && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
-      imports.push({ specifier: node.arguments[0].text, names: null });
+      imports.push({ specifier: node.arguments[0].text, names: null, isReExport: false });
     }
     ts.forEachChild(node, visit);
   };
