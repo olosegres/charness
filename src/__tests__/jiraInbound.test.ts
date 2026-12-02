@@ -3167,6 +3167,11 @@ describe('JiraInbound', () => {
     });
 
     it('a rejected token stops polling for good; any other failure retries at the next interval', async () => {
+      // Both loops run side by side on one 5 ms interval, so the failing one's polls are the clock: by its third, the refused
+      // one has had the same chances to poll again, however loaded the host is. Waited for, never a fixed sleep.
+      const retriedPollsWindow = 3;
+      const waitStepMs = 5;
+      const waitStepLimit = 1000;
       let authPolls = 0;
       const refused = createInbound({
         pollIntervalMs: 5,
@@ -3180,11 +3185,6 @@ describe('JiraInbound', () => {
           ...emptyIssueContext,
         },
       });
-      refused.start();
-      await waitMs(60);
-      refused.stop();
-      assert.equal(authPolls, 1);
-
       let flakyPolls = 0;
       const flaky = createInbound({
         pollIntervalMs: 5,
@@ -3198,10 +3198,13 @@ describe('JiraInbound', () => {
           ...emptyIssueContext,
         },
       });
+      refused.start();
       flaky.start();
-      await waitMs(60);
+      for (let step = 0; step < waitStepLimit && (authPolls < 1 || flakyPolls < retriedPollsWindow); step += 1) await waitMs(waitStepMs);
+      refused.stop();
       flaky.stop();
-      assert.ok(flakyPolls >= 2, `${flakyPolls} polls`);
+      assert.ok(flakyPolls >= retriedPollsWindow, `any other failure retries: ${flakyPolls} polls`);
+      assert.equal(authPolls, 1, 'a rejected token is polled once and never again');
     });
   });
 });
