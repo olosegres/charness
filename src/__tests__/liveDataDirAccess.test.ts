@@ -1,7 +1,7 @@
 /**
  * @description Every write the bot's code makes goes through `dataDirFs` (`src/dataDirFs.ts`), which refuses one inside a data
  * dir another running instance holds; this file fails when a source file writes with `node:fs` directly, outside the reasoned
- * exemptions below. A test or a script started from an agent's shell carries the running bot's `DATA_DIR`; a writer that
+ * exemptions below. The scan reads the syntax tree (`fsWriteScanKit.ts`), so no alias, line break, cast or computed key hides a write. A test or a script started from an agent's shell carries the running bot's `DATA_DIR`; a writer that
  * bypasses the accessor puts its records, ledgers, session folders or todo lists into the bot's files (or deletes them).
  *
  * It also proves the accessor itself: a held data dir refuses every kind of write, nested paths included, the instance's own
@@ -17,33 +17,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { clearHeldDataDirCache, dataDirFs, DataDirHeldError, checkMayWriteAt } from '../dataDirFs';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
+import { getDirectFsWrites, readOnlyOpenMarker } from './fsWriteScanKit';
 
 const sourceRoot = path.resolve(__dirname, '..');
-
-/** The `node:fs` calls that change the file system: a call of one of them on `fs`, `fsp`, `promises` … is a direct write. */
-const writeFunctionNames = [
-  'writeFileSync', 'appendFileSync', 'writeFile', 'appendFile', 'rmSync', 'rm', 'unlinkSync', 'unlink', 'renameSync', 'rename',
-  'mkdirSync', 'mkdir', 'createWriteStream', 'copyFileSync', 'copyFile', 'cpSync', 'cp', 'symlinkSync', 'symlink', 'linkSync',
-  'link', 'chmodSync', 'chmod', 'rmdirSync', 'rmdir', 'truncateSync', 'truncate', 'mkdtempSync', 'mkdtemp', 'openSync', 'open',
-  'utimesSync', 'utimes', 'chownSync', 'chown',
-];
-const writeNamesPattern = writeFunctionNames.join('|');
-/** `fs.writeFileSync(`, `fsp.rm(`, `fs.promises.rename(` — but not `dataDirFs.writeFileSync(` / `dataDirFs.promises.rename(`. */
-const directWriteCallPattern = new RegExp(`(?<!dataDirFs\\.)\\b(?:fs|fsp|fsPromises|nodeFs|promises)\\.(?:${writeNamesPattern})\\(`);
-/**
- * `import { appendFileSync } from 'node:fs'` (and `fs/promises`). A named `open` is left to the reader: most are read-only opens,
- * which a bare call does not tell apart from a write.
- */
-const importedWriteNamesPattern = writeFunctionNames.filter((name) => name !== 'open' && name !== 'openSync').join('|');
-const directWriteImportPattern = new RegExp(
-  `import\\s*\\{[^}]*\\b(?:${importedWriteNamesPattern})\\b[^}]*\\}\\s*from\\s*['"](?:node:)?fs(?:/promises)?['"]`,
-);
-/** `fsOps: options.fsOps ?? fs,`, `save(file, body, mode, fs)` — the raw module handed to a writer as its file operations. */
-const rawModuleHandOverPattern = /(?:\?\?|[^=!<>]=|:|,|\()\s*(?:fs|fsp|fs\.promises)\s*[,;)}]/;
-/** An open for reading only: no write. */
-const readOnlyOpenPattern = /\.(?:openSync|open)\([^,()]+,\s*'r'\s*[,)]/;
-/** A line that opens for reading with flags in a constant says so; the scan takes its word. */
-const readOnlyOpenMarker = '// read-only open';
 
 /**
  * Files that write with `node:fs` directly ON PURPOSE, each with the reason it is not (or must not be) refused in a held data
@@ -83,23 +59,6 @@ function listSourceFiles(directory: string): string[] {
   });
 }
 
-/** @description The lines of `source` that write with `node:fs` directly, as `<line number>: <text>`; comments do not count. */
-function getDirectWriteLines(source: string): string[] {
-  const offendingLines: string[] = [];
-  const importMatch = directWriteImportPattern.exec(source);
-  if (importMatch) offendingLines.push(`import: ${importMatch[0].replace(/\s+/g, ' ')}`);
-  source.split('\n').forEach((line, index) => {
-    const code = line.trimStart();
-    if (code.startsWith('*') || code.startsWith('//') || code.startsWith('/*')) return;
-    // A line of a script built as text (a hook another process runs): not this process's write.
-    if (/^['"`]/.test(code)) return;
-    if (!directWriteCallPattern.test(line) && !rawModuleHandOverPattern.test(line)) return;
-    if (readOnlyOpenPattern.test(line) || line.includes(readOnlyOpenMarker)) return;
-    offendingLines.push(`${index + 1}: ${code}`);
-  });
-  return offendingLines;
-}
-
 /** @description Why `relativePath` may write directly, or null. */
 function getExemptionReason(relativePath: string): string | null {
   const normalized = relativePath.split(path.sep).join('/');
@@ -108,30 +67,63 @@ function getExemptionReason(relativePath: string): string | null {
   return folder ? exemptFolders[folder] : null;
 }
 
-test('the scan finds a direct write in every shape it can take, and lets the accessor, a read-only open and comments through', () => {
-  assert.equal(getDirectWriteLines("fs.writeFileSync(file, 'x');").length, 1);
-  assert.equal(getDirectWriteLines('await fsp.rm(dir, { recursive: true });').length, 1);
-  assert.equal(getDirectWriteLines('await fs.promises.rename(a, b);').length, 1);
-  assert.equal(getDirectWriteLines("const fd = fs.openSync(fifo, fs.constants.O_WRONLY);").length, 1);
-  assert.equal(getDirectWriteLines("import { appendFileSync, existsSync } from 'node:fs';").length, 1);
-  assert.equal(getDirectWriteLines("import { mkdir } from 'fs/promises';").length, 1);
-  assert.equal(getDirectWriteLines('    fsOps: options.fsOps ?? fs,').length, 1, 'the raw module handed over as a writer\'s file operations');
-  assert.equal(getDirectWriteLines('  writeJsonFileAtomically(filePath, next, mode, fs);').length, 1, 'the raw module passed as an argument');
-  assert.deepEqual(getDirectWriteLines("dataDirFs.writeFileSync(file, 'x');"), []);
-  assert.deepEqual(getDirectWriteLines('await dataDirFs.promises.rm(dir);'), []);
-  assert.deepEqual(getDirectWriteLines("const fd = fs.openSync(file, 'r');"), []);
-  assert.deepEqual(getDirectWriteLines(`const fd = fs.openSync(root, readFlags); ${readOnlyOpenMarker}`), []);
-  assert.deepEqual(getDirectWriteLines(' * naive `fs.openSync(lp, \'wx\')` followed by'), []);
-  assert.deepEqual(getDirectWriteLines("import { existsSync, readFileSync } from 'node:fs';"), []);
-  assert.deepEqual(getDirectWriteLines("  '    try { fs.renameSync(file, taken); } catch { return; }',"), [], 'a line of a script another process runs');
-  assert.deepEqual(getDirectWriteLines('const isSame = a === fs;'), []);
+/** @description How many direct writes the scan finds in `source`. */
+function countDirectWrites(source: string): number {
+  return getDirectFsWrites(source).length;
+}
+
+test('the scan finds a direct write in every shape it can take: any alias, a named function, a split call, a computed key, a hand-over', () => {
+  const cases: Array<[string, string]> = [
+    ["import * as fs from 'node:fs';\nfs.writeFileSync(file, 'x');", 'the namespace'],
+    ["import fs from 'fs';\nawait fs.promises.rename(a, b);", 'the default import and its .promises'],
+    ["import * as fileSystem from 'node:fs';\nfileSystem.writeFileSync(file, 'x');", 'an alias of the namespace'],
+    ["import { promises as fsAsync } from 'fs';\nawait fsAsync.rm(dir, { recursive: true });", 'promises under an alias'],
+    ["const nodeFsModule = require('node:fs');\nnodeFsModule.mkdirSync(dir);", 'a require under an alias'],
+    ["import * as fsp from 'node:fs/promises';\nawait fsp.appendFile(file, 'x');", 'fs/promises'],
+    ["import { appendFileSync as appendLine } from 'node:fs';\nappendLine(file, 'x');", 'a named write function under an alias'],
+    ["import { open } from 'node:fs/promises';\nconst handle = await open(file, 'w');", 'a named open that writes'],
+    ["import * as fs from 'fs';\nconst fd = fs.openSync(fifo, fs.constants.O_WRONLY);", 'an open with write flags'],
+    ["import * as fs from 'fs';\nfs\n  .writeFileSync(file, 'x');", 'a call split across lines'],
+    ["import * as fs from 'fs';\nfs['writeFileSync'](file, 'x');", 'a literal computed key'],
+    ["import * as fs from 'fs';\nconst name = pick();\nfs[name](file, 'x');", 'a computed key the scan cannot read'],
+    ["import * as fs from 'fs';\nconst writer = fs as typeof dataDirFs;", 'a cast hand-over'],
+    ["import * as fs from 'fs';\nconst ops = {\n  label: 'x',\n  fsOps: fs\n};", 'the last property of a multi-line object'],
+    ["import * as fs from 'fs';\nconst ops = { fs };", 'a shorthand property'],
+    ["import * as fs from 'fs';\nwriteJsonFileAtomically(file, value, 0o600, fs);", 'an argument'],
+    ["import * as fs from 'fs';\nconst { writeFileSync } = fs;", 'destructured'],
+    ["import * as fs from 'fs';\nconst write = fs.writeSync;", 'a write function handed over'],
+    ["import * as fs from 'fs';\nfs.lutimesSync(file, now, now);\nfs.ftruncateSync(fd);\nfs.writev(fd, buffers, done);", 'the descriptor and link writes'],
+    ["import * as fs from 'fs';\nexport { fs as fsForTests };", 'an export'],
+    ["export { writeFileSync } from 'node:fs';", 'a re-export'],
+    ["const fs = await import('node:fs');", 'a run-time import'],
+    ["require('fs').unlinkSync(file);", 'an inline require'],
+    [`import * as fs from 'fs';\nconst text = fs.readFileSync(file, 'utf8'); ${readOnlyOpenMarker}`, 'the read-only open marker on a line with no open'],
+  ];
+  for (const [source, shape] of cases) assert.ok(countDirectWrites(source) >= 1, `${shape}: ${source}`);
+});
+
+test('the scan lets through the accessor, reads, read-only opens, types, strings and comments', () => {
+  const cases: Array<[string, string]> = [
+    ["import { dataDirFs } from '../dataDirFs';\ndataDirFs.writeFileSync(file, 'x');\nawait dataDirFs.promises.rm(dir);", 'the accessor'],
+    ["import * as fs from 'fs';\nconst text = fs.readFileSync(file, 'utf8');\nconst isThere = fs.existsSync(file);\nconst mode = fs.constants.O_RDONLY;", 'reads'],
+    ["import * as fs from 'fs';\nconst fd = fs.openSync(file, 'r');\nconst other = fs.openSync(file);", 'read-only opens'],
+    ["import { open } from 'node:fs/promises';\nconst handle = await open(filePath, 'r');", 'a named read-only open'],
+    [`import * as fs from 'fs';\nconst fd = fs.openSync(root, readFlags); ${readOnlyOpenMarker}`, 'an open with the marker'],
+    [`import * as fs from 'fs';\nconst fd = fs.openSync(\n  root,\n  readFlags, ${readOnlyOpenMarker}\n);`, 'a split open with the marker on one of its lines'],
+    ["import * as fs from 'fs';\ntype Ops = Pick<typeof fs, 'writeFileSync'>;\nlet stat: fs.Stats;", 'types'],
+    ["import * as fs from 'fs';\nconst script = 'fs.writeFileSync(file, \"x\");';", 'a script built as text'],
+    ["import * as fs from 'fs';\n// fs.writeFileSync(file, 'x') is what it used to do\n/* fs.rmSync(dir) */", 'comments'],
+    ["const store = { fs: 1 };\nstore.fs = 2;\nfunction fs() {}", 'a name that is not the module'],
+    ["import * as fs from 'fs';\nconst config = { fs: readConfig() };\nconfig.fs.writeFileSync(file);", 'a property that happens to be called fs'],
+  ];
+  for (const [source, shape] of cases) assert.deepEqual(getDirectFsWrites(source), [], shape);
 });
 
 test('no source file writes with node:fs directly outside the exemptions: every other write goes through dataDirFs', () => {
   const offenders: string[] = [];
   const exemptWithoutWrites: string[] = [];
   for (const relativePath of listSourceFiles(sourceRoot)) {
-    const directWrites = getDirectWriteLines(fs.readFileSync(path.join(sourceRoot, relativePath), 'utf8'));
+    const directWrites = getDirectFsWrites(fs.readFileSync(path.join(sourceRoot, relativePath), 'utf8'), relativePath);
     const exemptionReason = getExemptionReason(relativePath);
     if (exemptionReason === null && directWrites.length > 0) offenders.push(`${relativePath}\n    ${directWrites.join('\n    ')}`);
     if (exemptFiles[relativePath.split(path.sep).join('/')] && directWrites.length === 0) exemptWithoutWrites.push(relativePath);

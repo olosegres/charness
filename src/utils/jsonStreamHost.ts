@@ -307,7 +307,7 @@ export interface FifoWriteOptions {
  */
 export async function writeFifoText(fd: number, text: string, options: FifoWriteOptions = {}): Promise<void> {
   const payload = Buffer.from(text, 'utf8');
-  const write = options.writeSync ?? fs.writeSync;
+  const write = options.writeSync ?? dataDirFs.writeSync;
   const wait = options.sleep ?? sleep;
   const now = options.now ?? Date.now;
   const stallTimeoutMs = options.stallTimeoutMs ?? fifoWriteStallTimeoutMs;

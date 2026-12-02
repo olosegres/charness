@@ -181,6 +181,8 @@ export const dataDirFs = {
     assertMayWriteAt(prefix);
     return fs.mkdtempSync(prefix);
   },
+  /** A write to a descriptor: not checked — the guarded open that returned it was the check ({@link dataDirFs.openSync}). */
+  writeSync: fs.writeSync,
   createWriteStream(target: fs.PathLike, options?: Parameters<typeof fs.createWriteStream>[1]): fs.WriteStream {
     assertMayWriteAt(target);
     return fs.createWriteStream(target, options);

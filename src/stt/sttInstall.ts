@@ -370,13 +370,13 @@ export type SttCommandRunner = (
 export const runSttCommand: SttCommandRunner = (command, args, { env, logFile, timeoutMs }) =>
   new Promise((resolve) => {
     const logFd = dataDirFs.openSync(logFile, 'a');
-    fs.writeSync(logFd, `\n$ ${command} ${args.join(' ')}\n`);
+    dataDirFs.writeSync(logFd, `\n$ ${command} ${args.join(' ')}\n`);
     const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', logFd] });
     let stdout = '';
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (chunk: string) => {
       stdout += chunk;
-      fs.writeSync(logFd, chunk);
+      dataDirFs.writeSync(logFd, chunk);
     });
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
     let isFinished = false;
@@ -388,7 +388,7 @@ export const runSttCommand: SttCommandRunner = (command, args, { env, logFile, t
       resolve({ exitCode, stdout });
     };
     child.once('error', (error) => {
-      fs.writeSync(logFd, `spawn failed: ${error.message}\n`);
+      dataDirFs.writeSync(logFd, `spawn failed: ${error.message}\n`);
       finish(null);
     });
     child.once('close', finish);

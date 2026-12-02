@@ -1,4 +1,3 @@
-import * as fs from 'fs';
 import { promises as fsp } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -4041,7 +4040,3 @@ export function _resetStateStoreSingletonForTests(): void {
   singleton = null;
   singletonInFlight = null;
 }
-
-// Re-export `fs` flag used by tests to confirm the file ended up where we
-// expect it; keeps the test surface from depending on `path` directly.
-export { fs as _fsForTests };
