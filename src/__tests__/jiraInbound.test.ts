@@ -151,6 +151,41 @@ describe('JiraInbound', () => {
     return log;
   }
 
+  /** How many polls of the control loop make a window long enough for a stopped loop to have polled again. */
+  const controlPollsWindow = 3;
+  const controlWaitStepMs = 5;
+  const controlWaitStepLimit = 1000;
+
+  /**
+   * @description A poll loop whose every search fails with a plain 503, so it retries at its 5 ms interval: started beside a loop
+   * that must stop, its polls are the clock — by its {@link controlPollsWindow}th, the other loop has had the same chances to poll
+   * again, however loaded the host is.
+   */
+  function startRetryingControlLoop(): { getPolls: () => number; stop: () => void } {
+    let polls = 0;
+    const control = createInbound({
+      pollIntervalMs: 5,
+      client: {
+        searchIssues: async () => {
+          polls += 1;
+          throw new Error('Jira 503');
+        },
+        getChangelogPage: async () => ({ startAt: 0, maxResults: 0, total: 0, values: [] }),
+        getIssue: async (issueKey, fields) => pickIssueFields(createIssue(issueKey), fields),
+        ...emptyIssueContext,
+      },
+    });
+    control.start();
+    return { getPolls: () => polls, stop: () => control.stop() };
+  }
+
+  /** Wait, in short steps and bounded, until `checkIsDone` holds — never a fixed sleep. */
+  async function waitForPolls(checkIsDone: () => boolean): Promise<void> {
+    for (let step = 0; step < controlWaitStepLimit && !checkIsDone(); step += 1) {
+      await new Promise((resolve) => setTimeout(resolve, controlWaitStepMs));
+    }
+  }
+
   function createInbound(overrides: Partial<JiraInboundDeps> = {}): JiraInbound {
     let pageIndex = 0;
     return new JiraInbound({
@@ -1127,8 +1162,11 @@ describe('JiraInbound', () => {
           }),
         });
         gone.start();
-        await new Promise((resolve) => setTimeout(resolve, 60));
+        const control = startRetryingControlLoop();
+        await waitForPolls(() => polls >= 1 && control.getPolls() >= controlPollsWindow);
         gone.stop();
+        control.stop();
+        assert.ok(control.getPolls() >= controlPollsWindow, `the control loop retried: ${control.getPolls()} polls`);
         assert.equal(polls, 1);
         assert.deepEqual(errors.mock.calls.map((call) => String(call.arguments[0])), [
           '[jira] polling STOPPED: the trusted group "ai-trusted" no longer exists on the site',
@@ -1150,8 +1188,11 @@ describe('JiraInbound', () => {
           }),
         });
         refused.start();
-        await new Promise((resolve) => setTimeout(resolve, 60));
+        const control = startRetryingControlLoop();
+        await waitForPolls(() => polls >= 1 && control.getPolls() >= controlPollsWindow);
         refused.stop();
+        control.stop();
+        assert.ok(control.getPolls() >= controlPollsWindow, `the control loop retried: ${control.getPolls()} polls`);
         assert.equal(polls, 1);
         assert.match(String(errors.mock.calls[0].arguments[0]), /^\[jira\] polling STOPPED: Jira refused GET \/rest\/api\/3\/group\/member with 403/);
       } finally {
@@ -3167,11 +3208,7 @@ describe('JiraInbound', () => {
     });
 
     it('a rejected token stops polling for good; any other failure retries at the next interval', async () => {
-      // Both loops run side by side on one 5 ms interval, so the failing one's polls are the clock: by its third, the refused
-      // one has had the same chances to poll again, however loaded the host is. Waited for, never a fixed sleep.
-      const retriedPollsWindow = 3;
-      const waitStepMs = 5;
-      const waitStepLimit = 1000;
+      // The control loop's polls are the clock (`startRetryingControlLoop`), and it is also the "any other failure" case: it retries.
       let authPolls = 0;
       const refused = createInbound({
         pollIntervalMs: 5,
@@ -3185,25 +3222,12 @@ describe('JiraInbound', () => {
           ...emptyIssueContext,
         },
       });
-      let flakyPolls = 0;
-      const flaky = createInbound({
-        pollIntervalMs: 5,
-        client: {
-          searchIssues: async () => {
-            flakyPolls += 1;
-            throw new Error('Jira 503');
-          },
-          getChangelogPage: async () => ({ startAt: 0, maxResults: 0, total: 0, values: [] }),
-          getIssue: async (issueKey, fields) => pickIssueFields(createIssue(issueKey), fields),
-          ...emptyIssueContext,
-        },
-      });
       refused.start();
-      flaky.start();
-      for (let step = 0; step < waitStepLimit && (authPolls < 1 || flakyPolls < retriedPollsWindow); step += 1) await waitMs(waitStepMs);
+      const flaky = startRetryingControlLoop();
+      await waitForPolls(() => authPolls >= 1 && flaky.getPolls() >= controlPollsWindow);
       refused.stop();
       flaky.stop();
-      assert.ok(flakyPolls >= retriedPollsWindow, `any other failure retries: ${flakyPolls} polls`);
+      assert.ok(flaky.getPolls() >= controlPollsWindow, `any other failure retries: ${flaky.getPolls()} polls`);
       assert.equal(authPolls, 1, 'a rejected token is polled once and never again');
     });
   });
