@@ -17,7 +17,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
 import { StartupPromptBuffer, type BufferedPromptOutcome } from '../startupPromptBuffer';
-import { deliverLatePrompt, deliverPromptOrBuffer, getLatePromptRoute, type LatePromptDeliveryPorts, type LatePromptOutcome, type PromptDeliveryDeps, type PromptDeliveryOptions } from '../utils/promptDelivery';
+import { bufferedPromptDroppedError, deliverLatePrompt, deliverPromptOrBuffer, deliverPromptToSession, getLatePromptRoute, noSessionForPostError, type LatePromptDeliveryPorts, type LatePromptOutcome, type PromptDeliveryDeps, type PromptDeliveryOptions } from '../utils/promptDelivery';
 
 const topicKey: SessionKey = makeTelegramKey(-1001234567890, 42);
 const issueKey: SessionKey = makeJiraKey('PROJ-7');
@@ -390,8 +390,9 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     assert.ok(botSource.includes('checkIsSessionActive: (key) => checkIsAcceptingInput(key),'));
     assert.match(botSource, /wakeSession: \(key\) => \(checkIsTelegramKey\(key\)\n\s*\? wakeSleepingSessionForPrompt\(key\)\n\s*: wakeSleepingSessionForPrompt\(key, async \(notice\) => \{ console\.log\(/, 'a tracker conversation\'s resume notice is logged, never sent to Telegram');
     // A session post whose prompt found no session and nothing to wake is a failed post (its caller retries it), never one that reads as written.
+    // Both go through `deliverPromptToSession`, whose rule (`noSession` fails the post) is unit-tested in its own block below.
     for (const name of ['createSessionPostDeps', 'createLostWorkPostDeps']) {
-      assert.match(getBody(`function ${name}(`, name === 'createSessionPostDeps' ? 'async function forwardScheduledRun(' : 'function createBufferedOutcome('), /if \(delivery === 'noSession'\) throw new Error\(noSessionForPostError\);/, name);
+      assert.match(getBody(`function ${name}(`, name === 'createSessionPostDeps' ? 'async function forwardScheduledRun(' : 'function handleAgentError('), /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(/, name);
     }
     assert.match(botSource, /if \(options\.isPersonInput === true && !isAlreadyTold\) await replyToThread\(key, t\('agent\.no_session'\)\);/, 'only a person\'s own prompt is told about in the topic');
     assert.ok(botSource.includes('const outcome = await forwardPromptToAgent(key, adapter, prompt, undefined, options);'), 'a buffered prompt is replayed with the options it was buffered with');
@@ -693,7 +694,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   it('a bot-made post waits while a command ends or replaces the conversation, and a replay during one leaves the limit-held prompts for the command\'s first prompt — so nothing reaches the new agent ahead of a move\'s bridge (review 26 #5)', () => {
     const postDeps = getBody('function createSessionPostDeps(', '/**\n * @description Write a scheduled run\'s prompt');
     assert.match(postDeps, /waitForConversationChange: \(conversationKey\) => conversationEndings\.waitForMessagesAccepted\(conversationKey\),/, 'every session post — a fire, a check\'s wake, a tracker post, the lost-work post — builds on these deps (`postToSession.test.ts` pins where the post waits)');
-    assert.match(getBody('function createLostWorkPostDeps(', 'function createBufferedOutcome('), /\.\.\.createSessionPostDeps\(\),/);
+    assert.match(getBody('function createLostWorkPostDeps(', 'function handleAgentError('), /\.\.\.createSessionPostDeps\(\),/);
     const replay = getBody('async function replayBufferedPrompts(', 'async function forwardPromptToLiveAgent(');
     const afterReplay = replay.slice(replay.indexOf('afterReplay: async () => {'));
     assert.ok(afterReplay.indexOf('if (conversationEndings.checkIsRefusingMessages(keyToString(key))) return;') >= 0, 'the held prompts are left for the command\'s first prompt');
@@ -720,8 +721,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(adopt.indexOf('waitBeforeRoute: options.waitBeforeRoute,') > adopt.indexOf('await waitForAdoptedReplay(adapter, key);'), 'whose routing after an adopt replay waits again');
     assert.match(adopt, /const bufferedOptions: PromptDeliveryOptions = \{[^}]*waitBeforeRoute: options\.waitBeforeRoute \};/);
     const postDeps = getBody('function createSessionPostDeps(', 'function deliverPostPrompt(');
-    assert.match(postDeps, /const delivery = await deliverPostPrompt\(keyFromString\(conversationKey\), text, buffered\.settle, \{ isAccountsNoteCarrier: true \}\);/, 'a session post: a tracker post, a stream-view topic fire');
-    assert.match(getBody('function createLostWorkPostDeps(', 'function createBufferedOutcome('), /const delivery = await deliverPostPrompt\(keyFromString\(conversationKey\), text, buffered\.settle\);/, 'the lost-work post');
+    assert.match(postDeps, /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(keyFromString\(conversationKey\), text, onBufferedSettled, \{ isAccountsNoteCarrier: true \}\)\);/, 'a session post: a tracker post, a stream-view topic fire');
+    assert.match(getBody('function createLostWorkPostDeps(', 'function handleAgentError('), /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(keyFromString\(conversationKey\), text, onBufferedSettled\)\);/, 'the lost-work post');
     assert.match(getBody('async function forwardScheduledRun(', 'async function forwardTopicSchedulerRequestRun('), /const delivery = await deliverPostPrompt\(key, text, buffered\.settle, \{ isAccountsNoteCarrier: true, lostWorkTelling \}, headerRequest\);/, 'a fire riding a request');
     const ownRequestRun = getBody('async function forwardTopicSchedulerRequestRun(', 'function wireScheduler(');
     assert.ok(ownRequestRun.indexOf('await openTopicRequest(') < ownRequestRun.indexOf('await deliverPostPrompt('), 'a fire opening the scheduler\'s request: the wait after the request is open');
@@ -979,5 +980,54 @@ describe('getLatePromptRoute: how a prompt decided on at arrival is delivered at
     assert.equal(getLatePromptRoute({ isWindowOpen: true, isSessionActive: true, isTechnical: true }), 'drop');
     assert.equal(getLatePromptRoute({ isWindowOpen: false, isSessionActive: false, isTechnical: true }), 'drop');
     assert.equal(getLatePromptRoute({ isWindowOpen: true, isSessionActive: false, isTechnical: true }), 'drop');
+  });
+});
+
+describe('deliverPromptToSession: a bot-made prompt counts once it reached the session — never hangs on a window that closed meanwhile', () => {
+  /** Long enough for every promise of a delivery to settle; a delivery still pending then is one nobody will ever settle. */
+  const settleWindowMs = 1000;
+  const hungMark = 'hung';
+  /** Race `delivery` against {@link settleWindowMs}: its outcome, or {@link hungMark}. */
+  async function readWithinWindow(delivery: Promise<void>): Promise<string> {
+    let timer: NodeJS.Timeout | undefined;
+    const hung = new Promise<string>((resolve) => { timer = setTimeout(() => resolve(hungMark), settleWindowMs); });
+    try {
+      return await Promise.race([delivery.then(() => 'delivered', (error: Error) => `failed: ${error.message}`), hung]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  /** A bot post's wait for a command, during which the window it arrived in closes (the start ended, or the stop it waited behind). */
+  function createWaitClosingWindow(): () => Promise<void> {
+    return async () => { startupBuffer.closeWindow(keyToString(topicKey)); };
+  }
+
+  it('the window closed during the post\'s wait and the session is live: forwarded, and the post is done — the buffer\'s callback is never settled', async () => {
+    startupBuffer.markStarting(keyToString(topicKey));
+    const outcome = await readWithinWindow(deliverPromptToSession((onBufferedSettled) => deliverPromptOrBuffer(deps, topicKey, 'a wake-up', onBufferedSettled, { waitBeforeRoute: createWaitClosingWindow() })));
+    assert.equal(outcome, 'delivered');
+    assert.deepEqual(forwarded.map((entry) => entry.text), ['a wake-up']);
+  });
+
+  it('the window closed during the wait and no session is left to wake: the post fails as one that found no session', async () => {
+    startupBuffer.markStarting(keyToString(topicKey));
+    isSessionActive = false;
+    isWakeOk = false;
+    const outcome = await readWithinWindow(deliverPromptToSession((onBufferedSettled) => deliverPromptOrBuffer(deps, topicKey, 'a wake-up', onBufferedSettled, { waitBeforeRoute: createWaitClosingWindow() })));
+    assert.equal(outcome, `failed: ${noSessionForPostError}`);
+    assert.deepEqual(forwarded, []);
+  });
+
+  it('buffered behind a window that stays open: done only once the replay wrote it, and failed when the window dropped it', async () => {
+    startupBuffer.markStarting(keyToString(topicKey));
+    const replayed = deliverPromptToSession((onBufferedSettled) => deliverPromptOrBuffer(deps, topicKey, 'replayed later', onBufferedSettled));
+    assert.equal(await readWithinWindow(replayed), hungMark, 'it waits for the replay');
+    assert.deepEqual(await replayTexts(startupBuffer, topicKey), ['replayed later']);
+    assert.equal(await readWithinWindow(replayed), 'delivered');
+
+    startupBuffer.markStarting(keyToString(topicKey));
+    const dropped = deliverPromptToSession((onBufferedSettled) => deliverPromptOrBuffer(deps, topicKey, 'dropped', onBufferedSettled));
+    startupBuffer.discardPrompts(keyToString(topicKey));
+    assert.equal(await readWithinWindow(dropped), `failed: ${bufferedPromptDroppedError}`);
   });
 });

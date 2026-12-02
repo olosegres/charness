@@ -230,7 +230,7 @@ import { getLimitResumeMessage, type LimitResumeMessage } from './utils/limitHel
 import { waitForAdoptedReplay } from './utils/adoptReplayGate';
 import { createTopicRequestSettler } from './requests/topicRequestSettle';
 import { createTrackerTurnPoster } from './requests/trackerTurnPoster';
-import { deliverLatePrompt, deliverPromptOrBuffer as deliverPromptWithDeps, type LatePromptOutcome, type LateWakeResult, type PromptDelivery, type PromptDeliveryDeps, type PromptDeliveryOptions } from './utils/promptDelivery';
+import { bufferedPromptDroppedError, createBufferedOutcome, deliverLatePrompt, deliverPromptOrBuffer as deliverPromptWithDeps, deliverPromptToSession, noSessionForPostError, type LatePromptOutcome, type LateWakeResult, type PromptDelivery, type PromptDeliveryDeps, type PromptDeliveryOptions } from './utils/promptDelivery';
 import { restoreApiRetryTimers, restoreFiredLimitProbes, runApiRetryKick, type ApiRetryKickDeps, type ApiRetryTimerEntry } from './apiRetryKick';
 import { LimitHeldPromptQueue } from './utils/limitHeldPromptQueue';
 import type { JiraConnector } from './connectors/jira/connector';
@@ -263,7 +263,7 @@ import {
 } from './sendErrorClassifier';
 import { formatPinnedStatus } from './pinnedStatus';
 import { checkIsProgressChunk, collapseProgressChunk } from './progressLine';
-import { StartupPromptBuffer, type BufferedPromptOutcome, type BufferedPromptSettled } from './startupPromptBuffer';
+import { StartupPromptBuffer, type BufferedPromptSettled } from './startupPromptBuffer';
 import { ConversationEndings, type ConversationEnding } from './utils/conversationEnding';
 import { renderAgentFrame, renderAgentHtml, type AgentFrame } from './connectors/telegram/renderAgentHtml';
 import { splitMessage, MAX_MESSAGE_LEN } from './connectors/telegram/messageSplit';
@@ -6621,10 +6621,10 @@ async function forwardPromptToAgent(
         await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, options.requestId ?? null), bufferedOptions);
         return;
       }
-      // A bot-made prompt (a wake-up) that waits here counts only once its replay reached the agent, as at any other buffer.
-      const buffered = createBufferedOutcome();
-      await deliverPromptOrBuffer(key, bufferedText, buffered.settle, bufferedOptions);
-      await buffered.assertReplayed();
+      // A bot-made prompt (a wake-up) that waits here counts only once its replay reached the agent, as at any other buffer. The
+      // delivery routes again after its own `waitBeforeRoute`: a window that closed meanwhile forwards it (or finds no session) and
+      // never settles the buffer's callback, so only a `buffered` delivery waits for the replay.
+      await deliverPromptToSession((onBufferedSettled) => deliverPromptOrBuffer(key, bufferedText, onBufferedSettled, bufferedOptions));
     },
     wake: () => wakeSleepingSessionForPrompt(key),
     forward: async () => {
@@ -14971,44 +14971,15 @@ async function resumeConversationForLostWork(key: SessionKey): Promise<boolean> 
   return false;
 }
 
-/** Why a session post failed when its prompt found no session at the write and nothing to wake (`deliverPromptOrBuffer` → `noSession`). */
-const noSessionForPostError = 'the session went away before the prompt was written, and nothing could be woken for it';
-
 /** The session post of a lost-work note: a bot note to the agent, not a request — no request is opened for it. */
 function createLostWorkPostDeps(): PostToSessionDeps {
   return {
     ...createSessionPostDeps(),
     forwardPrompt: async (conversationKey, text) => {
-      const buffered = createBufferedOutcome();
-      const delivery = await deliverPostPrompt(keyFromString(conversationKey), text, buffered.settle);
-      if (delivery === 'buffered') await buffered.assertReplayed();
-      if (delivery === 'noSession') throw new Error(noSessionForPostError);
+      await deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), text, onBufferedSettled));
     },
   };
 }
-
-/**
- * @description How a prompt that waited in the startup buffer ended, for a post that must know it reached the session:
- * `settle` is the buffer's callback; `getOutcome` resolves with that outcome (`replayed` or `dropped`) for a caller that acts on
- * either (the scheduler's request a fire opened closes on `dropped`); `assertReplayed` resolves once it was replayed into the session
- * and rejects when it was dropped — the start failed, or its write did not reach the agent.
- */
-function createBufferedOutcome(): { settle: BufferedPromptSettled; getOutcome: () => Promise<BufferedPromptOutcome>; assertReplayed: () => Promise<void> } {
-  let settle: BufferedPromptSettled = () => {};
-  const outcome = new Promise<BufferedPromptOutcome>((resolve) => {
-    settle = resolve;
-  });
-  return {
-    settle: (result) => settle(result),
-    getOutcome: () => outcome,
-    assertReplayed: async () => {
-      if ((await outcome) !== 'replayed') throw new Error(bufferedPromptDroppedError);
-    },
-  };
-}
-
-/** Why a post whose prompt waited for a session start failed: the window dropped it. */
-const bufferedPromptDroppedError = 'the prompt waited for the session to start and never reached the agent';
 
 function handleAgentError(key: SessionKey, error: Error): void {
   console.error(`[Bot] adapter error ${keyToString(key)}:`, error.message);
@@ -16496,12 +16467,9 @@ function createSessionPostDeps(): PostToSessionDeps {
       return { ok: false, reason };
     },
     forwardPrompt: async (conversationKey, text) => {
-      const buffered = createBufferedOutcome();
-      const delivery = await deliverPostPrompt(keyFromString(conversationKey), text, buffered.settle, { isAccountsNoteCarrier: true });
-      // A prompt that waited for the session's start counts only once it reached it: a replay whose write failed is a failed post.
-      if (delivery === 'buffered') await buffered.assertReplayed();
-      // The session the post ensured went to sleep before the write, and nothing could be woken for it: no turn will take the prompt.
-      if (delivery === 'noSession') throw new Error(noSessionForPostError);
+      // A prompt that waited for the session's start counts only once it reached it (a replay whose write failed is a failed post), and
+      // one whose session went to sleep before the write with nothing to wake fails the post: no turn will take it.
+      await deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), text, onBufferedSettled, { isAccountsNoteCarrier: true }));
     },
     // The watches whose turn ended are settled before the post picks a request and builds its text; the reminders they decided, and the
     // ones handed to the post while it waited, are delivered after the post's own write (`requests/README.md` § Turn starts).

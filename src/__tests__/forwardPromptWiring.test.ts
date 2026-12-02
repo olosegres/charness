@@ -168,22 +168,24 @@ test('an API error that arms nothing holds the turn end until its stop, move or 
 test('a prompt that waits for an adopted replay keeps its lost-work wording when it lands in a start window (review 16 nit 7)', () => {
   const body = getFunctionBody('forwardPromptToAgent');
   assert.ok(body.includes('const bufferedOptions: PromptDeliveryOptions = { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute };'));
-  assert.equal(body.match(/, bufferedOptions\);/g)?.length, 2, 'a person\'s prompt and a bot-made one alike');
+  assert.equal(body.match(/, bufferedOptions\)/g)?.length, 2, 'a person\'s prompt and a bot-made one alike');
 });
 
 test('a bot-made prompt that waits for an adopt replay behind a start counts only once replayed', () => {
   const body = getFunctionBody('forwardPromptToAgent');
   const buffer = body.slice(body.indexOf('buffer: async () => {'));
-  assert.match(buffer, /const buffered = createBufferedOutcome\(\);\n\s*await deliverPromptOrBuffer\(key, bufferedText, buffered\.settle, bufferedOptions\);\n\s*await buffered\.assertReplayed\(\);/);
+  // Through the one helper that waits for the replay only when the delivery came out `buffered`: routed again after its wait, a window
+  // that closed meanwhile forwards it and never settles (`promptDelivery.test.ts` › "deliverPromptToSession").
+  assert.match(buffer, /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPromptOrBuffer\(key, bufferedText, onBufferedSettled, bufferedOptions\)\);/);
   // A person's prompt there has the person's own settle (review 19 #1): told and its request closed when it is dropped.
   assert.match(buffer, /if \(isPersonInput\) \{\n\s*await deliverPromptOrBuffer\(key, bufferedText, createPersonBufferedSettle\(key, options\.requestId \?\? null\), bufferedOptions\);\n\s*return;\n\s*\}/);
 });
 
 test('a session post (a tracker\'s request or update, a scheduled run, the lost-work note) whose prompt waited for the session start counts only once it was replayed', () => {
   const postDeps = botSource.slice(botSource.indexOf('function createSessionPostDeps('), botSource.indexOf('function createSessionPostDeps(') + 3000);
-  assert.match(postDeps, /if \(delivery === 'buffered'\) await buffered\.assertReplayed\(\);/);
+  assert.match(postDeps, /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(/);
   const lostWork = getFunctionBody('createLostWorkPostDeps');
-  assert.match(lostWork, /if \(delivery === 'buffered'\) await buffered\.assertReplayed\(\);/);
+  assert.match(lostWork, /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(/);
 });
 
 test('an untold lost-work note rides a request\'s reminder too (the restart wake of a tracker request), never a slash command, a technical prompt or a shell line', () => {

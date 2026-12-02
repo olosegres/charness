@@ -1,6 +1,6 @@
 import { keyToString, type SessionKey } from '../sessionKey';
 import { checkIsTelegramKey } from '../connectors/telegram/sessionKeyCodec';
-import type { BufferedPromptSettled, StartupPromptBuffer } from '../startupPromptBuffer';
+import type { BufferedPromptOutcome, BufferedPromptSettled, StartupPromptBuffer } from '../startupPromptBuffer';
 import type { LostWorkTelling } from './lostWork';
 
 /**
@@ -266,4 +266,52 @@ async function routeLatePrompt(ports: LatePromptDeliveryPorts, wakesLeft: number
 async function reportRefused(ports: LatePromptDeliveryPorts): Promise<LatePromptOutcome> {
   await (ports.reportRefused ? ports.reportRefused() : ports.reportNoSession(false));
   return 'noSession';
+}
+
+/** Why a session post failed when its prompt found no session at the write and nothing to wake (`deliverPromptOrBuffer` → `noSession`). */
+export const noSessionForPostError = 'the session went away before the prompt was written, and nothing could be woken for it';
+
+/** Why a post whose prompt waited for a session start failed: the window dropped it. */
+export const bufferedPromptDroppedError = 'the prompt waited for the session to start and never reached the agent';
+
+/** @description How a prompt that waited in the startup buffer ended ({@link createBufferedOutcome}). */
+export interface BufferedOutcome {
+  settle: BufferedPromptSettled;
+  getOutcome: () => Promise<BufferedPromptOutcome>;
+  assertReplayed: () => Promise<void>;
+}
+
+/**
+ * @description How a prompt that waited in the startup buffer ended, for a post that must know it reached the session:
+ * `settle` is the buffer's callback; `getOutcome` resolves with that outcome (`replayed` or `dropped`) for a caller that acts on
+ * either (the scheduler's request a fire opened closes on `dropped`); `assertReplayed` resolves once it was replayed into the session
+ * and rejects when it was dropped — the start failed, or its write did not reach the agent. Only a delivery that came out `buffered`
+ * ever settles: wait on it for that one alone ({@link deliverPromptToSession}).
+ */
+export function createBufferedOutcome(): BufferedOutcome {
+  let settle: BufferedPromptSettled = () => {};
+  const outcome = new Promise<BufferedPromptOutcome>((resolve) => {
+    settle = resolve;
+  });
+  return {
+    settle: (result) => settle(result),
+    getOutcome: () => outcome,
+    assertReplayed: async () => {
+      if ((await outcome) !== 'replayed') throw new Error(bufferedPromptDroppedError);
+    },
+  };
+}
+
+/**
+ * @description Deliver a bot-made prompt through `deliver` (handed the buffer's settle callback) and resolve once it reached the
+ * session: `forwarded` at once, `buffered` once its window replayed it. Rejects when the window dropped it
+ * ({@link bufferedPromptDroppedError}) or no session was left to take it ({@link noSessionForPostError}). A delivery that is not
+ * `buffered` never settles the callback (one that routed again after a `waitBeforeRoute` and found the window closed forwards it, or
+ * finds no session), so the replay is waited for only on `buffered`.
+ */
+export async function deliverPromptToSession(deliver: (onBufferedSettled: BufferedPromptSettled) => Promise<PromptDelivery>): Promise<void> {
+  const buffered = createBufferedOutcome();
+  const delivery = await deliver(buffered.settle);
+  if (delivery === 'buffered') await buffered.assertReplayed();
+  if (delivery === 'noSession') throw new Error(noSessionForPostError);
 }
