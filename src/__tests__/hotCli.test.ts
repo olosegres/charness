@@ -374,6 +374,43 @@ test('hot supervisor hands its worker the speech-engine owner env, and stops the
   }
 });
 
+test('hot supervisor re-executes itself after the host was renamed: its own hold, under the old host name, does not refuse it', { skip: typeof process.execve !== 'function' }, async () => {
+  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-hot-rename-'));
+  const startedSidecars: ExternalProcessIdentity[] = [];
+  const startedSupervisors: ChildProcess[] = [];
+
+  try {
+    const fixture = await prepareHotSttFixture(temporaryRoot, startedSidecars);
+    const { supervisor, getOutput, exited } = startHotSupervisor(fixture);
+    startedSupervisors.push(supervisor);
+    const countWorkerStarts = (): number => getOutput().split('FAKE_NODEMON_STARTED').length - 1;
+    const waitForWorkerStarts = async (count: number): Promise<void> => {
+      const deadlineMs = Date.now() + subprocessTimeoutMs;
+      while (countWorkerStarts() < count && Date.now() < deadlineMs) await sleep(25);
+      assert.equal(countWorkerStarts(), count, getOutput());
+    };
+    await waitForWorkerStarts(1);
+    const holdPath = path.join(fixture.dataDir, 'instance.hold');
+    const hold = JSON.parse(fs.readFileSync(holdPath, 'utf8'));
+    assert.equal(hold.pid, supervisor.pid);
+    fs.writeFileSync(holdPath, JSON.stringify({ ...hold, hostname: 'host-before-rename' }));
+
+    assert.ok(supervisor.pid);
+    process.kill(supervisor.pid, 'SIGUSR2');
+    await waitForWorkerStarts(2);
+    assert.doesNotMatch(getOutput(), /belongs to the running instance/, 'the re-executed supervisor is not refused by its own hold');
+    assert.equal(JSON.parse(fs.readFileSync(holdPath, 'utf8')).pid, supervisor.pid, 'the same pid holds the data dir again');
+
+    supervisor.kill('SIGTERM');
+    assert.equal(await exited, 0, getOutput());
+    assert.equal(fs.existsSync(holdPath), false, 'released at exit');
+  } finally {
+    for (const supervisor of startedSupervisors) stopHotSupervisorGroup(supervisor);
+    for (const sidecar of startedSidecars) if (checkIsProcessIdentityCurrent(sidecar)) process.kill(sidecar.pid, 'SIGKILL');
+    fs.rmSync(temporaryRoot, { recursive: true, force: true });
+  }
+});
+
 test('hot supervisor refuses a data dir another running instance holds, before it writes there or touches its sidecar', async () => {
   const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-hot-held-'));
   const startedSidecars: ExternalProcessIdentity[] = [];

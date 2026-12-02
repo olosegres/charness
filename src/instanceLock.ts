@@ -5,6 +5,7 @@ import * as crypto from 'crypto';
 import { DEFAULT_WATCHDOG_MS } from './shutdown';
 import { resolveDefaultDataDir } from './legacyNames';
 import { getConfigDirectory } from './configDirectory';
+import { getProcessStartStamp } from './processIdentity';
 
 /**
  * @description Number of acquisition attempts before giving up.
@@ -35,6 +36,11 @@ interface LockData {
   pidNamespace?: string;
   /** The holder's config directory ({@link getConfigDirectory}); absent in a lock written before it was recorded. */
   configDirectory?: string;
+  /**
+   * When the holder process started ({@link getProcessStartStamp}). With the pid it tells this very process's own record — after a
+   * restart in place or a supervisor re-exec (`execve` keeps both) and whatever host name it records. Absent in an older record.
+   */
+  processStart?: string;
 }
 
 /** Where Linux names the pid namespace of the calling process. */
@@ -52,15 +58,26 @@ function readOwnPidNamespace(): string | undefined {
 /** @name LockHolderState @description What an existing lock means for a starting instance. */
 type LockHolderState = 'live' | 'stale' | 'foreign-host';
 
+/** This process's {@link getProcessStartStamp}: `undefined` until first read, null when it cannot be read. */
+let ownProcessStart: string | null | undefined;
+
+/** @description This process's start stamp, read once (`execve` keeps it: a restarted image reads the same). */
+function getOwnProcessStart(): string | null {
+  if (ownProcessStart === undefined) ownProcessStart = getProcessStartStamp(process.pid);
+  return ownProcessStart;
+}
+
 /**
- * @description Classify an existing lock (plan S8 C20, the whole bot in a container). A pid is only meaningful in
- * the pid namespace and on the host that wrote it:
+ * @description Classify an existing lock (plan S8 C20, the whole bot in a container). A record with this process's pid and start
+ * stamp is this very process — `live`, whatever host name it records (the host may have been renamed since it was written: macOS
+ * renames with the network). Otherwise a pid is only meaningful in the pid namespace and on the host that wrote it:
  *  - another hostname → `foreign-host`: its holder cannot be probed from here, so the start is refused;
  *  - the same hostname, another pid namespace → `stale`: the container that wrote it was restarted and every
  *    process in it ended — a probe would read a reused small container pid as a live holder;
  *  - otherwise (or a lock without these fields) → today's probe.
  */
 function getLockHolderState(holder: LockData, own: { hostname: string; pidNamespace: string | undefined }): LockHolderState {
+  if (holder.pid === process.pid && holder.processStart !== undefined && holder.processStart === getOwnProcessStart()) return 'live';
   if (holder.hostname !== undefined && holder.hostname !== own.hostname) return 'foreign-host';
   if (holder.pidNamespace !== undefined && own.pidNamespace !== undefined && holder.pidNamespace !== own.pidNamespace) return 'stale';
   return isAlive(holder.pid) ? 'live' : 'stale';
@@ -164,6 +181,8 @@ export interface InstanceLockHolder {
   tokenHash: string;
   /** The holder's config directory, or null when its lock does not name one (written before it was recorded). */
   configDirectory: string | null;
+  /** The file that names the holder: `instance.lock`, or the hot supervisor's `instance.hold` between two workers. */
+  recordFileName: string;
 }
 
 /**
@@ -173,18 +192,22 @@ export interface InstanceLockHolder {
  */
 export const instanceHoldFileName = 'instance.hold';
 
+/** A lock-shaped record and the name of the file it was read from. */
+type HolderRecord = LockData & { recordFileName: string };
+
 /** @description A lock-shaped record of `filePath` whose holder is live here or on another host; null when absent or left behind. */
-function readUnstaleRecord(filePath: string): LockData | null {
+function readUnstaleRecord(filePath: string): HolderRecord | null {
   const record = readLock(filePath);
   if (!record) return null;
-  return getLockHolderState(record, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() }) === 'stale' ? null : record;
+  if (getLockHolderState(record, { hostname: os.hostname(), pidNamespace: readOwnPidNamespace() }) === 'stale') return null;
+  return { ...record, recordFileName: path.basename(filePath) };
 }
 
 /**
  * @description What holds `directory` now: its `instance.lock`, or — while no live lock is there — the instance's hold record
  * ({@link instanceHoldFileName}). Null when neither names a holder that is still there.
  */
-function readLiveHolder(directory: string): LockData | null {
+function readLiveHolder(directory: string): HolderRecord | null {
   return readUnstaleRecord(path.join(directory, instanceLockFileName)) ?? readUnstaleRecord(path.join(directory, instanceHoldFileName));
 }
 
@@ -202,6 +225,7 @@ export function readInstanceLockHolder(directory: string): InstanceLockHolder | 
     isOnThisHost: holderState === 'live',
     tokenHash: holder.tokenHash,
     configDirectory: typeof holder.configDirectory === 'string' ? holder.configDirectory : null,
+    recordFileName: holder.recordFileName,
   };
 }
 
@@ -228,6 +252,12 @@ let dataDirClaim: { directory: string; tokenHash: string } | null = null;
  */
 export function claimDataDirForHotWorker(directory: string | null): void {
   dataDirClaim = directory === null ? null : { directory: path.resolve(directory), tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN) };
+}
+
+/** @description What a lock or hold this process writes records about where and since when it runs ({@link getLockHolderState}). */
+function getOwnRecordIdentity(): Pick<LockData, 'hostname' | 'pidNamespace' | 'processStart'> {
+  const processStart = getOwnProcessStart();
+  return { hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), ...(processStart === null ? {} : { processStart }) };
 }
 
 /**
@@ -292,8 +322,7 @@ export function holdDataDirForInstance(directory: string): void {
     startedAt: new Date().toISOString(),
     tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN),
     configDirectory: getConfigDirectory(),
-    hostname: os.hostname(),
-    pidNamespace: readOwnPidNamespace(),
+    ...getOwnRecordIdentity(),
   };
   const tempPath = `${holdPath}.${process.pid}.tmp`;
   fs.writeFileSync(tempPath, JSON.stringify(record, null, 2));
@@ -527,7 +556,7 @@ export function tryAcquireLock(): AcquireResult {
     startedAt: new Date().toISOString(),
     tokenHash: hashToken(process.env.TELEGRAM_BOT_TOKEN),
     configDirectory: getConfigDirectory(),
-    ...own,
+    ...getOwnRecordIdentity(),
   };
   // A live or foreign holder is refused before anything is written beside its lock: a refused start leaves its data dir as it was.
   const existingBeforeWrite = readLock(lp);

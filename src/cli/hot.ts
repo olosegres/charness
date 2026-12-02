@@ -414,10 +414,10 @@ export function checkIsTscWatchReady(text: string): boolean {
 export function getHotDataDirRefusal(dataDirectory: string, holder: InstanceLockHolder): string {
   return (
     `charness hot: ${dataDirectory} belongs to the running instance ${holder.isOnThisHost ? `pid ${holder.pid}` : 'on another host'} ` +
-    '(its instance.lock); this supervisor does not start on it.\n' +
+    `(its ${holder.recordFileName}); this supervisor does not start on it.\n` +
     'Stop the running instance first, or set DATA_DIR to a data dir of its own.' +
     // Another host's holder cannot be probed from here: only the operator can tell it is gone.
-    (holder.isOnThisHost ? '' : ' If it is already gone, remove the lock file and start again.') +
+    (holder.isOnThisHost ? '' : ` If it is already gone, remove ${holder.recordFileName} and start again.`) +
     '\n'
   );
 }

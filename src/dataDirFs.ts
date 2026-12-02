@@ -46,7 +46,7 @@ export class DataDirHeldError extends Error {
     const { dataDirectory, holder } = heldDataDir;
     super(
       `refusing to write ${targetPath}: ${dataDirectory} belongs to the running instance ` +
-        `${holder.isOnThisHost ? `pid ${holder.pid}` : 'on another host'} (its ${instanceLockFileName}), not to this process (pid ${process.pid})`,
+        `${holder.isOnThisHost ? `pid ${holder.pid}` : 'on another host'} (its ${holder.recordFileName}), not to this process (pid ${process.pid})`,
     );
     this.name = 'DataDirHeldError';
   }

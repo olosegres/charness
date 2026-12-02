@@ -70,7 +70,7 @@ server or write its files" comes from a process that is not the bot — a test, 
 the running bot's `DATA_DIR` (an agent's shell has it): it would have adopted or stopped the bot's OpenCode server, or
 overwritten its credential and locked the bot out of it. `charness hot` started that way exits with "charness hot: <dir>
 belongs to the running instance pid N …; this supervisor does not start on it" (a holder on another host — a shared disk
-— cannot be checked from here, so the message adds "if it is already gone, remove the lock file and start again"). A lock
+— cannot be checked from here, so the message adds "if it is already gone, remove instance.lock (or instance.hold) and start again"). A lock
 written in another pid namespace of the same host (a restarted container) counts as left behind: two live instances in two
 containers of one host that share a `DATA_DIR` are not told apart — give each its own. The process neither adopted, stopped nor
 started the bot's OpenCode server nor wrote its server files, and nothing of the bot's code it runs writes into that
@@ -83,7 +83,9 @@ is handed the bot's lock on its command line and installs into its data dir, als
 place meanwhile, before its first line included (one handed a lock that is not the bot's any more exits 4 and writes nothing) (a lock there with the same bot token held by a live process still counts as the bot's). The folder stays the
 bot's also while no `instance.lock` is in it for a moment: `charness hot` keeps `instance.hold` there from its start to its exit
 (its first compile, every worker reload, its own restart), a plain `charness` keeps its lock across a restart in place (an update,
-a rollback), and a process refused in a data dir once stays refused there until it holds that lock itself. An `instance.hold`
+a rollback), and a process refused in a data dir once stays refused there until it holds that lock itself. The bot knows its own
+lock and hold by its pid and the time its process started, so a host renamed while it runs (macOS renames with the network) never
+makes it refuse itself. An `instance.hold`
 left behind by a killed supervisor names a pid that is gone and holds nothing. Give it a `DATA_DIR`, an
 `XDG_CONFIG_HOME` (OpenCode's plugin folder is under it) and an `ENV_FILE` (`settings.json` and `stt.json` live beside it) of its
 own; a test file run by hand takes all three from `--import ./src/__tests__/globalTestSetup.ts`.

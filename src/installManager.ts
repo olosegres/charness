@@ -6,6 +6,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { checkIsDataDirHeldByOtherInstance, getOtherInstanceLockHolder, resolveOwnDataDirectory } from './instanceLock';
+import { getProcessStartToken } from './processIdentity';
 import { sleep } from './utils';
 import { getChildProcessEnvironment } from './utils/agentEnvironment';
 import { installOpenCodeCompactPlugin } from './utils/openCodeCompactPlugin';
@@ -759,53 +760,6 @@ function clearPersistedOpenCodeProcessOwnership(processOwnership: OpenCodeProces
       `[OpenCode] Failed to clear process ownership file ${ownershipFilePath}:`,
       error instanceof Error ? error.message : error,
     );
-  }
-}
-
-/** @description `Threads:` of `/proc/<pid>/status` (Linux); `0` when it cannot be read — the process is gone. */
-function readProcessThreadCount(pid: number): number {
-  try {
-    const threadsLine = fs.readFileSync(`/proc/${pid}/status`, 'utf8').split('\n').find((line) => line.startsWith('Threads:'));
-    return Number.parseInt(threadsLine?.split(/\s+/)[1] ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function getProcessStartToken(pid: number): string | null {
-  try {
-    if (process.platform === 'linux') {
-      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-      const commandEndIndex = stat.lastIndexOf(')');
-      if (commandEndIndex < 0) return null;
-      // Fields after the command start at #3 (state); process start time is #22.
-      const processFields = stat.slice(commandEndIndex + 1).trim().split(/\s+/);
-      // A zombie is gone only once its whole thread group is: the leader of a multi-threaded process (Node's libuv
-      // pool) reads `Z` while other threads still exit and still hold its sockets — a listening port then accepts
-      // connections and resets them. Measured under load: 35 of 40 Node exits passed through that window.
-      if (processFields[0] === 'Z' && readProcessThreadCount(pid) <= 1) return null;
-      return processFields[19] ?? null;
-    }
-    if (process.platform === 'win32') {
-      const output = execFileSync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`,
-        ],
-        { encoding: 'utf8', timeout: processProbeTimeoutMs },
-      );
-      return output.trim() || null;
-    }
-    const output = execFileSync('ps', ['-o', 'lstart=', '-o', 'command=', '-p', pid.toString()], {
-      encoding: 'utf8',
-      timeout: processProbeTimeoutMs,
-    });
-    return output.trim() || null;
-  } catch {
-    return null;
   }
 }
 

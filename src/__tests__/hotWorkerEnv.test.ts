@@ -279,12 +279,21 @@ test('hot builds never emit broken artifacts that nodemon could restart', () => 
   assert.match(tsconfigSource, /"noEmitOnError"\s*:\s*true/);
 });
 
-test('the refusal of a held data dir tells the operator to remove a lock whose holder is on another host once it is gone; a holder here is not', () => {
-  const removeHint = 'If it is already gone, remove the lock file and start again.';
-  const onAnotherHost = getHotDataDirRefusal('/data/bot', { pid: 42, isOnThisHost: false, tokenHash: 'dddddddddddd', configDirectory: null });
-  assert.match(onAnotherHost, /belongs to the running instance on another host/);
+test('the refusal of a held data dir tells the operator to remove a record whose holder is on another host once it is gone; a holder here is not', () => {
+  const removeHint = 'If it is already gone, remove instance.lock and start again.';
+  const lockHolder = { pid: 42, isOnThisHost: false, tokenHash: 'dddddddddddd', configDirectory: null, recordFileName: 'instance.lock' };
+  const onAnotherHost = getHotDataDirRefusal('/data/bot', lockHolder);
+  assert.match(onAnotherHost, /belongs to the running instance on another host \(its instance\.lock\)/);
   assert.ok(onAnotherHost.includes(removeHint), onAnotherHost);
-  const here = getHotDataDirRefusal('/data/bot', { pid: 42, isOnThisHost: true, tokenHash: 'dddddddddddd', configDirectory: null });
+  const here = getHotDataDirRefusal('/data/bot', { ...lockHolder, isOnThisHost: true });
   assert.match(here, /belongs to the running instance pid 42/);
   assert.ok(!here.includes(removeHint), 'a live holder here is stopped, not removed by hand');
+});
+
+test('the refusal names the hold record when a hot supervisor holds the data dir between two workers', () => {
+  const holdHolder = { pid: 42, isOnThisHost: false, tokenHash: 'dddddddddddd', configDirectory: null, recordFileName: 'instance.hold' };
+  const refusal = getHotDataDirRefusal('/data/bot', holdHolder);
+  assert.match(refusal, /\(its instance\.hold\)/);
+  assert.match(refusal, /remove instance\.hold and start again/);
+  assert.ok(!refusal.includes('instance.lock'), refusal);
 });
