@@ -305,9 +305,9 @@ export function createBufferedOutcome(): BufferedOutcome {
 /**
  * @description Deliver a bot-made prompt through `deliver` (handed the buffer's settle callback) and resolve once it reached the
  * session — `forwarded` at once, `buffered` once its window replayed it (answered `forwarded`) — or with `noSession` when no session
- * was left to take it (the person was told). Rejects when the window dropped it ({@link bufferedPromptDroppedError}). A delivery that is
- * not `buffered` never settles the callback (one that routed again after a `waitBeforeRoute` and found the window closed forwards it, or
- * finds no session), so the replay is waited for only on `buffered`.
+ * was left to take it (logged; the caller closes what it opened for the prompt). Rejects when the window dropped it
+ * ({@link bufferedPromptDroppedError}). A delivery that is not `buffered` never settles the callback (one that routed again after a
+ * `waitBeforeRoute` and found the window closed forwards it, or finds no session), so the replay is waited for only on `buffered`.
  */
 export async function waitForPromptInSession(
   deliver: (onBufferedSettled: BufferedPromptSettled) => Promise<PromptDelivery>,

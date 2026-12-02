@@ -6572,8 +6572,9 @@ async function replayBufferedPrompts(key: SessionKey): Promise<void> {
  * An adapter without the method forwards directly.
  *
  * Resolves where the prompt went (`LatePromptOutcome`): `forwarded` to the session, `buffered` behind a stop window, `noSession`
- * (nothing to take it; the person was told), `dropped` (a technical prompt found no live idle session). Only a prompt that waited
- * for an adopt replay can come out as anything but `forwarded`; most callers have no use for the answer.
+ * (nothing took it: a person's prompt is told so, a bot-made one is only logged), `dropped` (a technical prompt found no live idle
+ * session). Only a prompt that waited for an adopt replay can come out as anything but `forwarded`; most callers have no use for the
+ * answer.
  */
 async function forwardPromptToAgent(
   key: SessionKey,
