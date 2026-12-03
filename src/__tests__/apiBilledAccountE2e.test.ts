@@ -12,8 +12,8 @@
  *     and the Console organization; `/accounts` shows the account as `💳 API · pay per use`
  *   → a tap on it moves the topic: the session is re-spawned under the account's directory, the confirmation says
  *     every request is billed
- *   → an account holding a PASTED key (seeded while the bot is down: a key cannot be checked offline) is probed WITH
- *     its `apiKeyHelper` and launched with ONE settings file of its own — the PreCompact hook and the helper — whose
+ *   → an account holding a PASTED key (its folder and key seeded into the running bot, its record while the bot is
+ *     down: a key cannot be checked offline) is probed WITH its `apiKeyHelper` and launched with ONE settings file of its own — the PreCompact hook and the helper — whose
  *     helper really yields the key; the key is in no settings file, no wrapper script and not in `state.json`;
  *     `/status` marks the account `💳 API`
  *   → spend: a turn on the subscription (its figure is notional and never counted), then a limit there moves the topic

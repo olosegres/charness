@@ -5,8 +5,9 @@
  * through the BUILT command line — `charness claude-profiles credit …`, a second process — while the bot runs. One flow,
  * in order:
  *
- *   boot → the topic is bound and its agent runs; an account holding a pasted key (seeded while the bot is down) is
- *     picked, so the topic runs on it; with no figure given `/accounts` writes no credit line
+ *   boot → the topic is bound and its agent runs; an account holding a pasted key (its folder and key seeded into the
+ *     running bot, its record while the bot is down) is picked, so the topic runs on it; with no figure given `/accounts`
+ *     writes no credit line
  *   → `credit <profile> 67.71 --of 200 --expires …`: exit 0, the figure is in `claudeApiCredit.json` and NOT in
  *     `state.json` (the live bot rewrites that file from its memory), and `/accounts` and the `/limits` message show
  *     `🎁 API credit ≈ $67.71 of $200.00 · $0.00 spent via the bot since … · expires …` at once

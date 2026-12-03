@@ -15,9 +15,27 @@ import { instanceLockFileName } from '../instanceLock';
 
 const globalSetupHint = 'run the file with --import ./src/__tests__/globalTestSetup.ts';
 
-/** @description Is `directory` inside the temp folder — where a test's own folders are made (the global setup points it at a test one)? */
+/**
+ * @description `target` with every symlink resolved: the real path of its nearest existing folder, the rest as written. A folder
+ * not made yet still compares with real paths.
+ */
+function resolveRealPath(target: string): string {
+  const absolutePath = path.resolve(target);
+  const parent = path.dirname(absolutePath);
+  try {
+    return fs.realpathSync(absolutePath);
+  } catch {
+    return parent === absolutePath ? absolutePath : path.join(resolveRealPath(parent), path.basename(absolutePath));
+  }
+}
+
+/**
+ * @description Is `directory` inside the temp folder — where a test's own folders are made (the global setup points it at a test one)?
+ * Real paths on both sides: the temp folder may go through a symlink (macOS: `/var` → `/private/var`), and a folder may be named by
+ * its real path (`fs.realpathSync(mkdtemp(…))`) or by the temp folder's own (`mkdtemp(…)`).
+ */
 export function checkIsInsideTempFolder(directory: string): boolean {
-  return !path.relative(path.resolve(os.tmpdir()), path.resolve(directory)).startsWith('..');
+  return !path.relative(resolveRealPath(os.tmpdir()), resolveRealPath(directory)).startsWith('..');
 }
 
 /** @description Why the test may not write in `directory`, or null when it may. */
