@@ -42,7 +42,10 @@ echo $! > "<run-dir>/pid"
    does not (the launcher handed over to a new process), take the newest match,
    `pgrep -n -f "opencode.* run .*--title <scope>"` (a launcher may run the binary as a child: two matches), and
    write that one PID into the pid file — the watch fires "worker exited" at once on a PID that is not the worker.
-4. Record the session id — the top-level `sessionID` of the first JSON event in `events.jsonl` — with the
+4. About a minute after the launch read `events.jsonl`: an `error` event there (a provider's usage limit, a refused
+   model) means the worker never started — do not arm the watch; relaunch on another model. An empty log proves
+   nothing yet.
+5. Record the session id — the top-level `sessionID` of the first JSON event in `events.jsonl` — with the
    checkout and run directory in the plan, then arm the watch check from `charness-orchestration` with this PID and
    run directory.
 
