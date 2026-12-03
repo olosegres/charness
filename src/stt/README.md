@@ -338,8 +338,10 @@ counts as its own, so the file-write guard (`dataDirFs`) lets it. The install jo
 too: the bot hands it its lock on the command line (`--instance-lock <pid>:<startedAt>:<tokenHash>`, from `getOwnInstanceLock`),
 and the job claims the data dir only when the lock there is live, carries that bot token and was taken no earlier than the handed
 one — that lock, or the bot's next one when it reloaded before the job's first line; with no live lock there (between two hot
-workers) it claims the data dir with the handed token (`claimDataDirForInstanceJob`). A live lock of another bot, or an older one:
-it writes nothing, says so on stderr and exits 4. From then on both claims follow ONE rule: a lock in the claimed data dir with the claimed
+workers) it claims the data dir with the handed token (`claimDataDirForInstanceJob`). "Live" is the file-write guard's own rule: a
+lock another host wrote on a shared disk is held, one a process of another pid namespace left behind is not. A live lock of another
+bot, an older one, or the same bot's lock written on another host (no live pid here to write beside): it writes nothing, says so on
+stderr and exits 4. From then on both claims follow ONE rule: a lock in the claimed data dir with the claimed
 bot token (the job's from its command line; its environment has no token) held by a live pid counts as the process's own — so the job keeps writing when the bot
 reloads or restarts in place mid-install (a new pid and start, the same token). Any other process with that `DATA_DIR` — the
 same job started without the argument included — is refused.

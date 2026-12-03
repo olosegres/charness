@@ -385,6 +385,24 @@ test('the real install job installs nothing and exits with its own code when the
   });
 });
 
+test('the real install job installs nothing and exits with its own code when another host took the data dir in the reload gap (a shared disk)', { timeout: 30_000 }, async () => {
+  await runAsInstanceWithEmptyPath(async () => {
+    const handedLock = getOwnInstanceLock();
+    assert.ok(handedLock);
+    const oldLock = JSON.parse(fs.readFileSync(path.join(dataDir, 'instance.lock'), 'utf8'));
+    releaseLock();
+    // The same bot's lock written by another host: its pid names no process here and its start stamp is of another machine's boot
+    // (left out: a stamp of this boot would mark it as written here). The write guard counts it held.
+    const { processStart: _ownProcessStart, ...otherHostLock } = oldLock;
+    fs.writeFileSync(path.join(dataDir, 'instance.lock'), JSON.stringify({ ...otherHostLock, pid: 2 ** 22 - 1, hostname: `${os.hostname()}-other`, startedAt: new Date(Date.now() + 1000).toISOString() }));
+    const before = readDirectorySnapshot(dataDir);
+    const job = spawnSync(process.execPath, [getSttInstallEntryPath(), dataDir, ...createInstanceLockArguments(handedLock)], { env: process.env, encoding: 'utf8', timeout: 20_000 });
+    assert.equal(job.status, 4, job.stderr);
+    assert.match(job.stderr, /is not held by the instance that started this job/);
+    assert.deepEqual(readDirectorySnapshot(dataDir), before, 'nothing written');
+  });
+});
+
 test('the real install job started without the instance\'s lock leaves a data dir a running instance holds unchanged', { timeout: 30_000 }, async () => {
   await runAsInstanceWithEmptyPath(async () => {
     const before = readDirectorySnapshot(dataDir);

@@ -305,11 +305,11 @@ test('a lock without the new fields keeps today\'s logic', () => {
 test('readInstanceLockHolder: a live holder here, one on another host, none for a dead, foreign-namespace, corrupt or missing lock — and it never clears a lock', () => {
   assert.equal(readInstanceLockHolder(tmpRoot), null, 'no lock');
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
-  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: livePid, isOnThisHost: true, tokenHash: 'dddddddddddd', configDirectory: null }, 'a lock that names no config folder');
+  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: livePid, isOnThisHost: true, tokenHash: 'dddddddddddd', configDirectory: null, startedAt: '2026-01-01T00:00:00.000Z' }, 'a lock that names no config folder');
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace(), configDirectory: '/srv/bot-config' });
   assert.equal(readInstanceLockHolder(tmpRoot)?.configDirectory, '/srv/bot-config');
   writeLock({ pid: deadPid, hostname: 'other-host', pidNamespace: readOwnPidNamespace() });
-  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: deadPid, isOnThisHost: false, tokenHash: 'dddddddddddd', configDirectory: null }, 'another host: held, never probed');
+  assert.deepEqual(readInstanceLockHolder(tmpRoot), { pid: deadPid, isOnThisHost: false, tokenHash: 'dddddddddddd', configDirectory: null, startedAt: '2026-01-01T00:00:00.000Z' }, 'another host: held, never probed');
   writeLock({ pid: deadPid, hostname: os.hostname(), pidNamespace: readOwnPidNamespace() });
   assert.equal(readInstanceLockHolder(tmpRoot), null, 'a dead holder');
   writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: 'pid:[1]' });
@@ -428,6 +428,26 @@ test('a job the instance started claims the data dir only with the instance\'s l
   } finally {
     claimDataDirForInstanceJob(null);
     fs.rmSync(otherDataDir, { recursive: true, force: true });
+  }
+});
+
+test('a job\'s claim reads who holds the data dir by the write guard\'s own rule: a lock another host wrote is refused at the claim, a lock left behind in another pid namespace is no holder', () => {
+  const handedLock = { pid: livePid, startedAt: '2026-01-01T00:00:00.000Z', tokenHash: 'dddddddddddd' };
+  try {
+    // Another machine on a shared disk took the folder in the reload gap: its pid names no process here.
+    writeLock({ pid: deadPid, hostname: 'other-host', pidNamespace: readOwnPidNamespace(), startedAt: '2026-02-02T00:00:00.000Z', tokenHash: 'eeeeeeeeeeee' });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'the guard counts it held');
+    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), false, 'another bot on another host');
+    writeLock({ pid: deadPid, hostname: 'other-host', pidNamespace: readOwnPidNamespace(), startedAt: '2026-02-02T00:00:00.000Z' });
+    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), false, 'the same bot on another host: not a holder the job can write beside');
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), true, 'and no claim was left behind');
+
+    // A lock a process of another pid namespace left behind, its pid number reused here: the guard reads it as no holder.
+    writeLock({ pid: livePid, hostname: os.hostname(), pidNamespace: 'pid:[1]', startedAt: '2026-02-02T00:00:00.000Z', tokenHash: 'eeeeeeeeeeee' });
+    assert.equal(checkIsDataDirHeldByOtherInstance(tmpRoot), false, 'the guard: nobody holds it');
+    assert.equal(claimDataDirForInstanceJob({ directory: tmpRoot, lock: handedLock }), true, 'the claim agrees');
+  } finally {
+    claimDataDirForInstanceJob(null);
   }
 });
 

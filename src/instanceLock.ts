@@ -198,6 +198,8 @@ export interface InstanceLockHolder {
   tokenHash: string;
   /** The holder's config directory, or null when its lock does not name one (written before it was recorded). */
   configDirectory: string | null;
+  /** When the holder took the lock: with the pid and the token hash it is the lock a job of that holder is handed ({@link OwnInstanceLock}). */
+  startedAt: string;
 }
 
 /** @description The lock of `directory` when its holder is live here or on another host; null when absent or left behind. */
@@ -221,6 +223,7 @@ export function readInstanceLockHolder(directory: string): InstanceLockHolder | 
     isOnThisHost: holderState === 'live',
     tokenHash: holder.tokenHash,
     configDirectory: typeof holder.configDirectory === 'string' ? holder.configDirectory : null,
+    startedAt: holder.startedAt,
   };
 }
 
@@ -326,10 +329,12 @@ export function claimDataDirForInstanceJob(claim: InstanceJobClaim | null): bool
   dataDirClaim = null;
   if (claim === null) return false;
   const directory = path.resolve(claim.directory);
-  const holder = readLock(path.join(directory, instanceLockFileName));
+  // The write guard's own liveness rule ({@link readLiveLock}): a lock another host wrote on a shared disk stays held, one left
+  // behind by a process of another pid namespace does not.
+  const holder = readLiveLock(directory);
   // No live lock: the bot is between two hot workers (the accepted window). Nobody holds the folder; the next worker's lock, with
   // the handed bot token, is then the job's own by the claim's rule.
-  if (holder === null || !isAlive(holder.pid)) {
+  if (holder === null) {
     dataDirClaim = { directory, tokenHash: claim.lock.tokenHash };
     return true;
   }
@@ -338,7 +343,11 @@ export function claimDataDirForInstanceJob(claim: InstanceJobClaim | null): bool
   const handedStartMs = Date.parse(claim.lock.startedAt);
   if (Number.isNaN(holderStartMs) || Number.isNaN(handedStartMs) || holderStartMs < handedStartMs) return false;
   dataDirClaim = { directory, tokenHash: claim.lock.tokenHash };
-  return true;
+  // Claimed only where the write guard then reads the holder as this job's own: a lock of the same bot that another host wrote on
+  // a shared disk names no live process here, so the job stops at once (exit 4), not at its first write.
+  if (checkIsOwnLock(directory, holder)) return true;
+  dataDirClaim = null;
+  return false;
 }
 
 /**

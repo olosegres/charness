@@ -286,7 +286,7 @@ test('hot builds never emit broken artifacts that nodemon could restart', () => 
 
 test('the refusal of a held data dir tells the operator to remove a record whose holder is on another host once it is gone; a holder here is not', () => {
   const removeHint = 'If it is already gone, remove instance.lock and start again.';
-  const lockHolder = { pid: 42, isOnThisHost: false, tokenHash: 'dddddddddddd', configDirectory: null };
+  const lockHolder = { pid: 42, isOnThisHost: false, tokenHash: 'dddddddddddd', configDirectory: null, startedAt: '2026-01-01T00:00:00.000Z' };
   const onAnotherHost = getHotDataDirRefusal('/data/bot', lockHolder);
   assert.match(onAnotherHost, /belongs to the running instance on another host \(its instance\.lock\)/);
   assert.ok(onAnotherHost.includes(removeHint), onAnotherHost);
