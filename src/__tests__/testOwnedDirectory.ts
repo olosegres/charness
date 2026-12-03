@@ -15,9 +15,14 @@ import { instanceLockFileName } from '../instanceLock';
 
 const globalSetupHint = 'run the file with --import ./src/__tests__/globalTestSetup.ts';
 
+/** @description Is `directory` inside the temp folder — where a test's own folders are made (the global setup points it at a test one)? */
+export function checkIsInsideTempFolder(directory: string): boolean {
+  return !path.relative(path.resolve(os.tmpdir()), path.resolve(directory)).startsWith('..');
+}
+
 /** @description Why the test may not write in `directory`, or null when it may. */
 function getRefusalReason(directory: string): string | null {
-  if (path.relative(path.resolve(os.tmpdir()), path.resolve(directory)).startsWith('..')) return 'it is not inside the temp folder';
+  if (!checkIsInsideTempFolder(directory)) return 'it is not inside the temp folder';
   if (fs.existsSync(path.join(directory, instanceLockFileName))) return 'an instance has locked it (instance.lock)';
   return null;
 }

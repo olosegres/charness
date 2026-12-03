@@ -244,10 +244,10 @@ describe('A used-up API credit that comes back, end to end: built charness, fake
     assert.ok(sessionId);
 
     for (const name of [apiAccount, idleAccount, subscriptionAccount]) {
-      writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
+      writeIntoRunningInstance(getLayout(), () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     }
-    writeIntoRunningInstance(getLayout().dataDir, () => writeClaudeProfileApiKey(getAccountConfigDir(getLayout(), apiAccount), apiKey));
-    writeIntoRunningInstance(getLayout().dataDir, () => writeClaudeProfileApiKey(getAccountConfigDir(getLayout(), idleAccount), idleKey));
+    writeIntoRunningInstance(getLayout(), () => writeClaudeProfileApiKey(getAccountConfigDir(getLayout(), apiAccount), apiKey));
+    writeIntoRunningInstance(getLayout(), () => writeClaudeProfileApiKey(getAccountConfigDir(getLayout(), idleAccount), idleKey));
     // The subscription account's key sits where a Console login keeps one — the bot can read it, and the fake CLI still reports a
     // subscription login for the directory: only the account's billing keeps the recheck away from it.
     fs.writeFileSync(path.join(getAccountConfigDir(getLayout(), subscriptionAccount), '.claude.json'), JSON.stringify({ primaryApiKey: subscriptionKey }));

@@ -188,7 +188,7 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
     await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
     // Requests on: the agent's turn is a request it answers through `answer_request` (its `claude-profiles` mode runs there).
     await topic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
-    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: accountName, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
+    writeIntoRunningInstance(getLayout(), () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: accountName, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
       persisted.claudeProfiles = { ...persisted.claudeProfiles, [accountName]: { createdAt: new Date().toISOString(), loggedIn: true, email: 'work@example.com', subscriptionType: 'max' } };
       persisted.claudeProfileOverrides = { ...persisted.claudeProfileOverrides, [topicKey]: accountName };

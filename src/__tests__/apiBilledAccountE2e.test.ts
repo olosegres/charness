@@ -278,8 +278,8 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
 
   it('an account holding a pasted key is probed and launched with ONE settings file of its own whose helper yields the key; the key is in no file of the bot but its own', async () => {
     const keyDir = getAccountConfigDir(getLayout(), keyAccount);
-    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: keyAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
-    writeIntoRunningInstance(getLayout().dataDir, () => writeClaudeProfileApiKey(keyDir, pastedApiKey));
+    writeIntoRunningInstance(getLayout(), () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: keyAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
+    writeIntoRunningInstance(getLayout(), () => writeClaudeProfileApiKey(keyDir, pastedApiKey));
     await restartWithState((persisted) => {
       persisted.claudeProfiles = { ...persisted.claudeProfiles, [keyAccount]: { createdAt: new Date().toISOString(), loggedIn: true, billing: 'api' } };
     });

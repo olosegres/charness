@@ -8,8 +8,8 @@
  *   boot → the instance zone is set to UTC, auto switch reads ON in General and on the `/limits` board with the single
  *     signed-in account and nobody having chosen it (nothing stored), four topics are bound (each message opens a request,
  *     as in the operator's own topics)
- *   → a second account («work») and a one-rung chain are seeded while the bot is down (a sign-in cannot be driven
- *     without the real CLI), the bot starts again
+ *   → a second account's folder («work») is seeded into the running bot (a sign-in cannot be driven without the real
+ *     CLI), then a one-rung chain onto it while the bot is down, and the bot starts again
  *   → topic A's agent hits its limit: ONE short notice names the account that hit it, the account the topic
  *     continues on, when the limit resets (in the instance zone) and `/limits` — and no wait notice; the same
  *     conversation continues under the second account and answers
@@ -278,8 +278,8 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     await fourthTopic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
   });
 
-  it('seeds a second signed-in account and a one-rung chain onto it while the bot is down', async () => {
-    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: takeoverAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
+  it('seeds a second signed-in account\'s folder, then a one-rung chain onto it while the bot is down', async () => {
+    writeIntoRunningInstance(getLayout(), () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: takeoverAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     await restartWithState((persisted) => {
       persisted.claudeProfiles = {
         ...persisted.claudeProfiles,
@@ -644,7 +644,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     }
     // The previous steps leave the agents of the fifth topic answering; a restart inside a turn is another scenario.
     await getCharness().waitFor('the fifth topic\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(fifthTopicThreadId));
-    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: soonestResetAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
+    writeIntoRunningInstance(getLayout(), () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: soonestResetAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     await restartWithState((persisted) => {
       delete persisted.claudeAutoSwitchOnLimitEnabled;
       persisted.fallbackChain = [];

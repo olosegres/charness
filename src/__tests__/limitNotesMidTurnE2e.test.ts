@@ -219,7 +219,7 @@ describe('An accounts note is a passenger, never a cause, end to end: built char
       await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
       await topic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
     }
-    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: accountName, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
+    writeIntoRunningInstance(getLayout(), () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: accountName, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
       persisted.claudeProfiles = {
         ...persisted.claudeProfiles,

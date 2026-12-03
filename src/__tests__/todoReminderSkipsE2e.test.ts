@@ -8,7 +8,8 @@
  *   boot → P runs the per-turn backend: the process stops after every turn, and the adapter's turn end still starts
  *   the reminder's clock; a turn past the interval is held back — the session sleeps after every turn, it is never
  *   woken for a reminder — and P's next message carries the reminder line instead
- *   → while the bot is down, M is put on an account billed to API credits and L on an account marked limited
+ *   → two accounts' folders are seeded into the running bot, then, while the bot is down, M is put on the one billed to
+ *   API credits and L on the one marked limited
  *   → M works past the interval: held back, billed to API credits (never spend money unasked); M's first prompt is a
  *   fresh session and carries the whole board with P's list
  *   → P's next prompt, after its per-turn stop and resume, carries only what changed — a stop is no fresh context, the
@@ -227,9 +228,9 @@ describe('The todo reminder\'s held-back cases and the per-turn backend: built c
     await awaitPerTurnStop(topicP.threadId);
   });
 
-  it('while the bot is down, M is put on an account billed to API credits and L on an account marked limited', async () => {
+  it('seeds two accounts\' folders, then, while the bot is down, puts M on the one billed to API credits and L on the one marked limited', async () => {
     const homeClaudeDir = path.join(getLayout().instanceHome, '.claude');
-    writeIntoRunningInstance(getLayout().dataDir, () => { for (const account of [meteredAccount, cappedAccount]) createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: account, homeClaudeDir }); });
+    writeIntoRunningInstance(getLayout(), () => { for (const account of [meteredAccount, cappedAccount]) createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: account, homeClaudeDir }); });
     const limitedUntil = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
       persisted.claudeProfiles = {

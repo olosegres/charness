@@ -216,7 +216,7 @@ describe('The accounts note at a turn start, end to end: built charness, fake Bo
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
     await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
     await topic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
-    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: accountName, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
+    writeIntoRunningInstance(getLayout(), () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: accountName, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
       persisted.claudeProfiles = {
         ...persisted.claudeProfiles,

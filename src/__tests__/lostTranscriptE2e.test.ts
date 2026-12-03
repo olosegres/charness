@@ -214,7 +214,7 @@ describe('A conversation whose transcript was removed, end to end: built charnes
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
     await topic.sendAndAwaitReply(`/bind ${projectFolder}`, `Bound to \`${projectFolder}\``);
     await topic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
-    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: secondAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
+    writeIntoRunningInstance(getLayout(), () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: secondAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     await restartWith((persisted) => {
       persisted.claudeProfiles = {
         ...persisted.claudeProfiles,

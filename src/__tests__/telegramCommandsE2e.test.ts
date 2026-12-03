@@ -558,7 +558,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
   it('/limits_autoswitch asks before a rung of a backend the list does not use yet joins automatic switching: ✖️ Cancel keeps the list, ✅ Continue adds it', async (testContext) => {
     // No OpenCode catalog here to add from, so the list starts with the OpenCode rung the state holds and the other
     // backend is a second Claude account, signed in.
-    writeIntoRunningInstance(getLayout().dataDir, () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: limitsAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
+    writeIntoRunningInstance(getLayout(), () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: limitsAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
     // «Signed in» as this flow's own `claude auth status` says it (the marker, for every directory): the bot reads the CLI's word at its
     // boot — the profile scan — so a record seeded as signed in while the CLI says otherwise would be corrected to signed out.
     const signedInMarker = path.join(authStateDir, 'logged-in');
