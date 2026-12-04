@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.4.1 — 2026-12-04
+
 **The skills Charness gives its agents no longer assume one particular setup: the fallback delivery loop names a project's role skills, plan folders and test environments by what they do, not by the names of one private rules repository.**
 
 **A prompt the bot posts into a conversation itself — a tracker request, an issue update, a scheduled run, the note about work lost with a stopped process — no longer gets stuck when it arrives just as the bot restarts while that conversation's process is stopping.**
