@@ -302,6 +302,7 @@ import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
 import { AgentBackendUnavailableError } from './adapters/backendUnavailableError';
 import { getPerTurnRefusedVersion, minAutoStopClaudeCodeVersion } from './utils/claudeCodeVersion';
+import { KeyedInFlight } from './utils/keyedInFlight';
 import { KeyedTransitionQueue } from './utils/keyedTransitionQueue';
 import { checkIsAdoptedToolListStale } from './utils/adoptedToolList';
 import { buildLostWorkNote, checkHasLostBackgroundWork, checkHasLostWork, type LostWorkRecord, type LostWorkTelling, formatLostWorkTopicLine, getHeldLostWorkPlan, getLostWorkFromTailRecord, getLostWorkPlan, getTailRecordWithoutPendingWork, lostWorkResumeCooldownMs, mergeLostWorkRecords, type LostWork, type LostWorkReason } from './utils/lostWork';
@@ -2396,18 +2397,20 @@ const wedgeRecoveriesInFlight = new Set<string>();
  * limited or refused session would end on the same error — the second silent turn, the give-up. The OpenCode login move waiting for
  * the turn's end reads it the same way, so it never moves the topic beside the limit plan (which claims that move itself).
  */
-const apiErrorsInHandling = new Map<string, number>();
+const apiErrorsInHandling = new KeyedInFlight();
 
 /** Hold `key`'s turn end ({@link apiErrorsInHandling}) until `handling` — an API error's stop, move or wait — has settled. */
 function holdTurnEndWhileHandlingApiError(key: SessionKey, handling: Promise<void>): void {
-  const k = keyToString(key);
-  apiErrorsInHandling.set(k, (apiErrorsInHandling.get(k) ?? 0) + 1);
-  void handling.finally(() => {
-    const count = (apiErrorsInHandling.get(k) ?? 1) - 1;
-    if (count > 0) apiErrorsInHandling.set(k, count);
-    else apiErrorsInHandling.delete(k);
-  });
+  void handling.finally(apiErrorsInHandling.begin(keyToString(key)));
 }
+
+/**
+ * Conversations whose usage limit is being DECIDED — from the error until `announceUsageLimitOrSwitch` knows whether the work moves to
+ * another account or waits for a reset. The wait is armed from the error on, but a move cancels it, so until the decision is made it is
+ * no fact a requester may be told: a request opened in that time hears nothing from `announceLimitWaitToNewRequest`, and the decision
+ * tells every request open when it ends — that one included — only if the wait stands.
+ */
+const limitDecisionsInProgress = new KeyedInFlight();
 
 /** @description Where an {@link handleApiError} call comes from, when it is not a live `apiError`. */
 interface HandleApiErrorOptions {
@@ -2768,6 +2771,8 @@ async function announceLimitWait(
  * over, auto-switch ON moves the topic there at once and the wait is never announced (the work continues — one
  * line says so); OFF puts «switch to …» buttons on the wait notice (on a line of their own when an open request's
  * answer replaced the notice). No rung available, or a backend without accounts: the wait is announced as before.
+ * Nothing is announced before the decision is made ({@link limitDecisionsInProgress}): a request that opens while the move is under way
+ * is told nothing of the wait the move cancels.
  */
 async function announceUsageLimitOrSwitch(
   key: SessionKey,
@@ -2777,35 +2782,42 @@ async function announceUsageLimitOrSwitch(
   attempt: number,
   isPlainNoticeDue: boolean,
 ): Promise<void> {
-  let wait = initialWait;
-  let plan: Awaited<ReturnType<typeof planFallbackSwitch>> = { action: 'none', from: null, earliest: null };
+  const endDecision = limitDecisionsInProgress.begin(keyToString(key));
   try {
-    plan = await planFallbackSwitch(key, cls, episodeId);
-  } catch (e) {
-    console.warn(`[fallback] ${keyToString(key)}: the limit switch plan failed:`, e instanceof Error ? e.message : e);
-  }
-  if (plan.action === 'auto') {
-    const to = plan.to;
-    const outcome = await switchTopicToFallbackEntry(key, plan.from, to, { isAnnounced: true, isAutomatic: true }).catch((e) => {
-      console.warn(`[fallback] ${keyToString(key)}: the auto-switch to ${formatFallbackEntryById(to)} failed:`, e instanceof Error ? e.message : e);
-      return { isSwitched: false };
-    });
-    if (outcome.isSwitched) return;
-  }
-  // Every rung is limited and another one comes back before this one: the wait (armed for this rung's reset)
-  // is re-targeted to that rung — the resume moves the topic there first.
-  let resumeOn: FallbackChainEntry | undefined;
-  if (plan.earliest && wait.kind !== 'autoResumeOff') {
-    const retargeted = retargetLimitWait(key, episodeId, plan.earliest);
-    if (retargeted) {
-      wait = retargeted;
-      resumeOn = plan.earliest.entry;
+    let wait = initialWait;
+    let plan: Awaited<ReturnType<typeof planFallbackSwitch>> = { action: 'none', from: null, earliest: null };
+    try {
+      plan = await planFallbackSwitch(key, cls, episodeId);
+    } catch (e) {
+      console.warn(`[fallback] ${keyToString(key)}: the limit switch plan failed:`, e instanceof Error ? e.message : e);
     }
+    if (plan.action === 'auto') {
+      const to = plan.to;
+      const outcome = await switchTopicToFallbackEntry(key, plan.from, to, { isAnnounced: true, isAutomatic: true }).catch((e) => {
+        console.warn(`[fallback] ${keyToString(key)}: the auto-switch to ${formatFallbackEntryById(to)} failed:`, e instanceof Error ? e.message : e);
+        return { isSwitched: false };
+      });
+      if (outcome.isSwitched) return;
+    }
+    // Every rung is limited and another one comes back before this one: the wait (armed for this rung's reset)
+    // is re-targeted to that rung — the resume moves the topic there first.
+    let resumeOn: FallbackChainEntry | undefined;
+    if (plan.earliest && wait.kind !== 'autoResumeOff') {
+      const retargeted = retargetLimitWait(key, episodeId, plan.earliest);
+      if (retargeted) {
+        wait = retargeted;
+        resumeOn = plan.earliest.entry;
+      }
+    }
+    const texts = getLimitWaitTexts(key, wait, attempt, resumeOn);
+    const keyboard = plan.action === 'offer' ? buildFallbackSwitchKeyboard(episodeId, plan.candidates) : undefined;
+    // The wait stands: a request opened from here on hears it by itself, and every request open now hears it below.
+    endDecision();
+    const { isPlainNoticePosted } = await announceLimitWait(key, wait, texts, isPlainNoticeDue, keyboard);
+    if (keyboard && !isPlainNoticePosted) await replyToThread(key, t('fallback.switchOffer'), keyboard);
+  } finally {
+    endDecision();
   }
-  const texts = getLimitWaitTexts(key, wait, attempt, resumeOn);
-  const keyboard = plan.action === 'offer' ? buildFallbackSwitchKeyboard(episodeId, plan.candidates) : undefined;
-  const { isPlainNoticePosted } = await announceLimitWait(key, wait, texts, isPlainNoticeDue, keyboard);
-  if (keyboard && !isPlainNoticePosted) await replyToThread(key, t('fallback.switchOffer'), keyboard);
 }
 
 /** The «🔁 Switch to …» buttons of a limit episode's notice, one per candidate (best first; the index is into that episode's list). */
@@ -2940,6 +2952,8 @@ async function rearmLimitWaitForOwnReset(key: SessionKey, untilMs: number): Prom
  * would be woken straight into the limit and end in a false alert.
  */
 function announceLimitWaitToNewRequest(key: SessionKey): void {
+  // The limit is being decided: the move that may follow cancels this wait. If it stands, the decision tells this request too.
+  if (limitDecisionsInProgress.has(keyToString(key))) return;
   const armed = getArmedApiRetry(key);
   const armedLimit = armed?.kind === 'usageLimit' ? armed : null;
   const wait = getLimitWaitForNewRequest({

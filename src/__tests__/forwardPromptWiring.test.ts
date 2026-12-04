@@ -161,7 +161,7 @@ test('an API error that arms nothing holds the turn end until its stop, move or 
   assert.match(handler, /holdTurnEndWhileHandlingApiError\(key, announceUsageLimitOrSwitch\(key, cls, Date\.now\(\), wait, 0, isFirstOffNotice\)\);/);
   assert.match(handler, /holdTurnEndWhileHandlingApiError\(key, getThreadAdapter\(key\) instanceof ClaudeJsonStreamAdapter \? handleClaudeAuthRefusal\(key, cls\) : surfaceLoggedOutNotice\(key\)\);/);
   assert.doesNotMatch(handler, /void (handleBalanceExhausted|handleClaudeAuthRefusal|surfaceLoggedOutNotice)\(/, 'no branch that arms nothing is left fire-and-forget');
-  assert.match(getFunctionBody('holdTurnEndWhileHandlingApiError'), /apiErrorsInHandling\.set\(k, \(apiErrorsInHandling\.get\(k\) \?\? 0\) \+ 1\);\s*void handling\.finally\(/, 'held from the synchronous branch to the handling\'s end');
+  assert.match(getFunctionBody('holdTurnEndWhileHandlingApiError'), /void handling\.finally\(apiErrorsInHandling\.begin\(keyToString\(key\)\)\);/, 'held from the synchronous branch (`begin` counts at once) to the handling\'s end');
   assert.ok(botSource.includes('checkIsApiErrorInHandling: (keyString) => apiErrorsInHandling.has(keyString),'), 'the probe reads it');
 });
 

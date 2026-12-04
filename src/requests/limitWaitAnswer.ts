@@ -67,7 +67,8 @@ export interface LimitEpisodeState {
  * @description The limit wait a request opened right now falls into, or `null`
  * when the topic is not waiting out a limit. An operator message cancels the
  * wait BEFORE its request is opened, so only a request that does not cancel it
- * (a scheduled run, a tracker event) ever lands here.
+ * (a scheduled run, a tracker event) ever lands here. The caller asks only once the limit's
+ * switch decision is made: until then the armed wait may be about to be cancelled by a move.
  */
 export function getLimitWaitForNewRequest(episode: LimitEpisodeState): UsageLimitWait | null {
   if (episode.armedLimitWait) {

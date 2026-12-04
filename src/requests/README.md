@@ -759,7 +759,10 @@ match a process the prompt was not written to:
   answer, or another comment of the bot's, is delivered: then the next one is delivered anew); the account-moved and
   no-account notices carry none. It replaces the plain notice, is
   deduplicated per request and per wait, and a request opened mid-wait is told by the ledger's
-  `onRequestCreated` hook.
+  `onRequestCreated` hook — but not while the limit is still being DECIDED (`limitDecisionsInProgress`, set for the whole of
+  `announceUsageLimitOrSwitch`): the wait is armed from the error on, yet a move to another account cancels it, so it is no fact to
+  tell before that decision. A request opened in that time hears nothing from the hook; the decision tells every request open when
+  it ends, that one included, only if the wait stands (`jiraFallbackNoticeE2e.test.ts`).
 - When the retry's "continue" nudge is forwarded, `trackContinuationTurn` watches its turn afresh and, after a
   LIMIT wait, restarts the counters. A wait that will not end by itself (auto-resume off, «Skip once»,
   the retry giving up) calls `stopWakingForLimitWait` — no alert; a later limit resume lifts it, otherwise the

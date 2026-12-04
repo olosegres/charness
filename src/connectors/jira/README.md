@@ -301,7 +301,9 @@ When a Jira conversation's agent hits a usage limit the bot moves it to the next
 resumed (`--resume`) under that account's `CLAUDE_CONFIG_DIR`, answered as before — by the rules a Telegram topic follows: the fallback
 list's Claude entries when it has any (an OpenCode entry is skipped: a hand-over to another backend has no surface here; a list with no
 Claude entry restricts nothing), else the ranking by the soonest weekly reset (`pickClaudeLimitSwitchCandidates`). The requester hears
-nothing — the work simply goes on; the bot's log has the `[fallback]` line. With NO account free the conversation waits — announced to the
+nothing — the work simply goes on; the bot's log has the `[fallback]` line. That holds for every request of the issue, one opened while the
+move is under way included: a wait is told only once the decision is made and no account took the work over (`limitDecisionsInProgress`;
+the ledger's create hook says nothing before that), never for a wait the move is about to cancel. With NO account free the conversation waits — announced to the
 open request — for the Claude account that comes back FIRST among the same accounts (the list's Claude entries, else the signed-in
 subscriptions; `pickEarliestResetRung`), not only for its own: the notice names that time, the target rides in the persisted retry record,
 and when the wait ends the retry kick moves the conversation there by itself, as above (`resumeOn`). If that account refuses after all
@@ -317,7 +319,8 @@ own (an automatic move pins it to the account it moved to, as it does a topic): 
 list and General's «Auto switch» (`claudeAutoSwitchOnLimitEnabled`, ON unless turned OFF) and «Wait for reset»
 (`autoContinueOnLimitEnabled`, ON unless turned OFF) of `/limits_autoswitch`. Telegram's General topic is where they are set (an instance that serves
 Jira and Telegram together uses the same values for both); a Jira-only one keeps them in `state.json`. A launch under an account's directory carries
-`CLAUDE_CONFIG_DIR` — a path, the one variable beyond the agent allowlist (R32). Flow: `jiraFallbackSwitchE2e.test.ts`.
+`CLAUDE_CONFIG_DIR` — a path, the one variable beyond the agent allowlist (R32). Flows: `jiraFallbackSwitchE2e.test.ts`, and
+`jiraFallbackNoticeE2e.test.ts` for what the requesters are told while the move is under way.
 
 An account that cannot work because of its SIGN-IN is never started or resumed on (`utils/claudeAuthRefusal.ts`): one its last status check
 found signed out, or one the CLI refused on a turn — the stream's `authentication_failed` / `oauth_org_not_allowed` code, or its words (signed
@@ -828,7 +831,8 @@ app starts the agent, an unlisted one — a group member — is refused and its 
 (with a group, `mentionMode: "act"` and the backstop an hour away: a comment mid-turn reaches the same request, a comment
 after the final answer opens one, an acting mention, a kill-and-restart mid-turn answered within a minute) and
 `jiraFallbackSwitchE2e.test.ts` (an account signed in by hand is adopted with no Telegram; a conversation at its usage limit continues
-on it, and waits when auto switch is OFF) and `jiraRequestWakeE2e.test.ts` (the follow-up shortened to 15 s: a progress note with nothing
+on it, and waits when auto switch is OFF), `jiraFallbackNoticeE2e.test.ts` (with a group: a mention at the usage limit, and a second
+person's mention while the move's re-spawn is under way — no wait is told to either request) and `jiraRequestWakeE2e.test.ts` (the follow-up shortened to 15 s: a progress note with nothing
 armed nudged once, then the alert and the hand-back; a nudge answered by arming a job left alone; a note with a background command of
 the agent's own running left alone across a bot restart, then one nudge as soon as the turn its end starts ends with nothing pending), sharing
 `__tests__/jiraE2e/jiraFlowKit.ts`;
