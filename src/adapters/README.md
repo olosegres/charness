@@ -635,6 +635,8 @@ text the CLI injects goes into that one module; what makes a poor TITLE (a bare 
 
 Named ChatGPT accounts added in `/accounts` use the same adapter against a private loopback server per account. The profile's `XDG_DATA_HOME` isolates provider auth; `OPENCODE_DB` keeps the standard OpenCode session database shared. An idle topic detaches and resumes the same session ID on the selected server. Account servers run outside the worker tree and are re-adopted after a restart; the default server's lifecycle is unchanged.
 
+Detached `opencode run` workers do not use those servers. The bot's `claude_profiles` tool lists the default and named OpenAI logins in `openCodeAccounts`, with the environment to set and the overrides to unset. A worker's session stays in its own `XDG_DATA_HOME`; reuse that environment for `--session`. The ChatGPT reader polls each named login separately and caches its windows in memory, separate from the default provider's figures.
+
 - **One `/global/event` stream for the whole server**, opened with the first active session anywhere and closed
   with the last. The per-folder `/event?directory=` it replaced goes silent for an aged sole subscriber (only
   `server.heartbeat` keeps flowing), so the stall watchdog never trips and the topic hangs.

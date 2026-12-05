@@ -163,8 +163,11 @@ export function getOpenCodeAuthFilePath(env: {
   XDG_DATA_HOME?: string;
   HOME?: string;
 }): string {
-  const dataHome = env.XDG_DATA_HOME?.trim() || path.join(env.HOME || '', '.local', 'share');
-  return path.join(dataHome, 'opencode', 'auth.json');
+  return path.join(getOpenCodeDataHome(env), 'opencode', 'auth.json');
+}
+
+export function getOpenCodeDataHome(env: { XDG_DATA_HOME?: string; HOME?: string }): string {
+  return env.XDG_DATA_HOME?.trim() || path.join(env.HOME || '', '.local', 'share');
 }
 
 /**

@@ -1981,7 +1981,7 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
   server.registerTool(
     'claude_profiles',
     {
-      title: 'Claude accounts and their usage',
+      title: 'Claude and OpenCode accounts and their usage',
       description:
         'The Claude account profiles signed in on this host, each with its usage windows — session (5 h), weekly ' +
         '(all models) and weekly Fable — as percent used + reset instant, and `recommended`: the account a process of ' +
@@ -2019,7 +2019,12 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
         'delegate skill you follow names for the role, wins. `worker.cli: opencode` with `worker.unavailable` null needs no Claude account ' +
         '(`recommended`, `resume` and `nextAvailable` do not apply to it); `worker.unavailable` set → launch the worker on the CLI, ' +
         'model and effort this conversation runs on — on Claude, call this tool again with that model and take its account. A worker you resume keeps its first run\'s ' +
-        'model and effort: pass that `model`, not the role.',
+        'model and effort: pass that `model`, not the role. ' +
+        '`openCodeAccounts` lists the default and named OpenCode logins for `openai`, with id, label, on-disk login status ' +
+        'and ChatGPT usage windows when available. Choose the account separately from the Claude recommendation. ' +
+        'For a detached `opencode run`, set `env.XDG_DATA_HOME` and remove every variable in `unsetEnv` from the worker environment. ' +
+        'Record that environment with the session ID and reuse it for `opencode run --session <id>`: the local session database ' +
+        'lives in that data home. Only the bot-managed topic servers set `OPENCODE_DB` to the shared transcript database; do not copy it to a detached worker.',
       inputSchema: createStrictToolInput({
         model: z
           .string()

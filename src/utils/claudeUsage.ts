@@ -36,6 +36,7 @@ import type { ClaudeApiCreditAnchor, ClaudeApiCreditSpend } from './claudeApiCre
 import { checkIsRecord } from './checkIsRecord';
 import { idleCompactMs } from './compactOnIdle';
 import type { WorkerRoleReport } from './workerRoles';
+import type { OpenCodeWorkerAccount } from './openCodeProfiles';
 
 export const claudeUsageEndpoint = 'https://api.anthropic.com/api/oauth/usage';
 
@@ -475,6 +476,8 @@ export interface ClaudeProfilesReport {
   resume?: ClaudeResumeAdvice | null;
   /** Only for a query by worker role: the role's default CLI, model and effort, and whether it can run here (`utils/workerRoles.ts`). */
   worker?: WorkerRoleReport;
+  /** MCP only: standalone OpenCode logins; not part of the Claude launch pick or resume advice. */
+  openCodeAccounts?: OpenCodeWorkerAccount[];
   profiles: ClaudeProfileReportEntry[];
 }
 

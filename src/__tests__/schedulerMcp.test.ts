@@ -1212,6 +1212,10 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
           pickReason,
           nextAvailable: model === 'exhausted' ? { profile: 'work', at: '2026-10-20T10:00:00.000Z' } : null,
           launchOrder: recommended === null ? [] : [recommended],
+          openCodeAccounts: [{
+            id: 'second', label: 'Second ChatGPT', isDefault: false, provider: 'openai', authKind: 'subscription', loggedIn: true,
+            env: { XDG_DATA_HOME: '/data/opencode-profiles/second' }, unsetEnv: ['OPENAI_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], usage: null,
+          }],
           ...(isColdHandOver ? { resume: { verdict: 'handOver' as const, profile: 'default', reason: 'cold' as const, pickReason: 'soonestWeeklyReset' as const } } : {}),
           // A query by role: the operator set the builder to Sonnet, the reviewer to an OpenCode model, the planner's OpenCode model is gone.
           ...(query.role === null ? {} : { worker: buildWorkerRoleReport({
@@ -1667,6 +1671,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
         const tool = (await client.listTools()).tools.find((candidate) => candidate.name === 'claude_profiles');
         assert.ok(tool, `claude_profiles is offered to a ${scope.kind} scope`);
         assert.match(tool.description ?? '', /CLAUDE_CONFIG_DIR/);
+        assert.match(tool.description ?? '', /openCodeAccounts[^]*?XDG_DATA_HOME[^]*?--session[^]*?OPENCODE_DB/);
         const description = tool.description ?? '';
         // The opening is what an agent reads: the list rule comes first, then the order it implies (API credit, then the soonest weekly reset).
         assert.match(
@@ -1692,6 +1697,10 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
         assert.equal(report.model, 'fable');
         assert.equal(report.pickReason, 'soonestWeeklyReset');
         assert.deepEqual(report.profiles.map((profile) => profile.name), ['default', 'work']);
+        assert.deepEqual(JSON.parse(rest.join('\n')).openCodeAccounts, [{
+          id: 'second', label: 'Second ChatGPT', isDefault: false, provider: 'openai', authKind: 'subscription', loggedIn: true,
+          env: { XDG_DATA_HOME: '/data/opencode-profiles/second' }, unsetEnv: ['OPENAI_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], usage: null,
+        }]);
         assert.match(await callProfiles(client, {}), /^recommended: default → default profile, set no CLAUDE_CONFIG_DIR \(soonest weekly reset\)\n/);
         assert.match(
           await callProfiles(client, { currentProfile: 'work' }),

@@ -486,7 +486,7 @@ import {
   parseOAuthCallbackFromReply,
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, type ClaudeLoginProfile } from './agentLogin/agentLogin';
-import { getOpenCodeProfile, type OpenCodeProfile } from './utils/openCodeProfiles';
+import { createOpenCodeWorkerAccounts, getOpenCodeProfile, type OpenCodeProfile } from './utils/openCodeProfiles';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
@@ -541,7 +541,7 @@ import {
   type ClaudeAuthRefusal,
   type ClaudeProfileUsability,
 } from './utils/claudeAuthRefusal';
-import { createOpenCodeUsagePoller, readOpenCodeCredentials } from './utils/openCodeUsage';
+import { chatGptProviderId, createOpenCodeUsagePoller, readOpenCodeCredentials } from './utils/openCodeUsage';
 import { refreshUsageWithinBudget } from './utils/usageRefreshBudget';
 import { resolveClaudeLimitedUntil } from './utils/claudeLimitSwitch';
 import { checkIsLimitSwitchPossible, decideAimedWaitEnd, decideLimitSwitch, type LimitWaitTarget } from './utils/limitSwitchPlan';
@@ -9610,6 +9610,11 @@ const openCodeUsagePoller = createOpenCodeUsagePoller({
   getRecord: (providerId) => state.getOpenCodeProviderUsage(providerId),
   saveRecord: (providerId, record) => state.setOpenCodeProviderUsage(providerId, record),
 });
+const openCodeWorkerAccounts = createOpenCodeWorkerAccounts({
+  getDataDir: resolveDataDir,
+  getDefaultEnv: () => ({ XDG_DATA_HOME: process.env.XDG_DATA_HOME, HOME: os.homedir() }),
+  getDefaultUsage: () => state.getOpenCodeProviderUsage(chatGptProviderId),
+});
 
 /**
  * The registry of Claude profiles kept in step with the disk and the CLI, with no Telegram in the way (`utils/claudeProfileSync.ts`):
@@ -9650,8 +9655,13 @@ const claudeUsageRefresher = createClaudeUsageRefresher({
   saveSnapshot: (name, snapshot) => state.setClaudeProfileUsage(name, snapshot),
   readToken: (configDir) => readClaudeOAuthToken(configDir),
   fetchUsage: (accessToken, signal) => fetchClaudeUsage(accessToken, { signal }),
-  refreshOpenCode: (options) => openCodeUsagePoller.refreshAll(options),
-  markOpenCodeStale: (reason) => openCodeUsagePoller.markAllStale(reason),
+  refreshOpenCode: async (options) => {
+    await Promise.all([openCodeUsagePoller.refreshAll(options), openCodeWorkerAccounts.refreshAll(options)]);
+  },
+  markOpenCodeStale: (reason) => {
+    openCodeUsagePoller.markAllStale(reason);
+    openCodeWorkerAccounts.markAllStale(reason);
+  },
 });
 
 /**
@@ -10575,7 +10585,7 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
     },
   );
   const worker = buildWorkerRoleReportForQuery(workerRoles, query.role, report.profiles, openCodeCatalog);
-  return worker === null ? report : { ...report, worker };
+  return { ...report, openCodeAccounts: openCodeWorkerAccounts.getAccounts(), ...(worker === null ? {} : { worker }) };
 }
 
 /**

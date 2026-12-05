@@ -26,6 +26,10 @@ variant per role); this one wins on the launch, detaching and the watch.
    file and how you verified".
 2. Run it:
 
+For a ChatGPT worker, choose a signed-in `subscription` from `openCodeAccounts` in `claude_profiles` (including `default`).
+Add `-u OPENAI_API_KEY -u OPENCODE_AUTH_CONTENT -u OPENCODE_DB XDG_DATA_HOME="<account env.XDG_DATA_HOME>"`
+right after `env` below. Use that same environment for `opencode models` and `opencode export`.
+
 ```bash
 setsid nohup env OPENCODE_CONFIG_CONTENT='{"permission":{"bash":{"git push*":"deny","git reset --hard*":"deny","git clean*":"deny","git branch -D*":"deny"}}}' \
   opencode run --auto --dir "<checkout>" --model "<provider>/<model>" --variant "<variant>" \
@@ -46,8 +50,8 @@ echo $! > "<run-dir>/pid"
    model) means the worker never started — do not arm the watch; relaunch on another model. An empty log proves
    nothing yet.
 5. Record the session id — the top-level `sessionID` of the first JSON event in `events.jsonl` — with the
-   checkout and run directory in the plan, then arm the watch check from `charness-orchestration` with this PID and
-   run directory.
+   checkout, account id, worker environment and run directory in the plan, then arm the watch check from
+   `charness-orchestration` with this PID and run directory.
 
 ## Watch and finish
 
@@ -70,8 +74,12 @@ jq -r 'select(.type=="tool_use" or .type=="text") |
 
 - Confirm the old PID is gone, then repeat the launch with `--session "<session-id>"`, a new brief and new log
   files (`events-2.jsonl`, …), `touch "<run-dir>/watch-armed"` (the run directory is reused, so the marker of the first
-  run is old) and arm a new check. Keep the checkout, model and variant. Never `--continue` or `--fork`.
+  run is old) and arm a new check. Keep the checkout, model, variant and account environment: the session is in that
+  data home, not the bot's shared transcript DB. Never `--continue` or `--fork`.
 - A turn stopped by a provider's usage limit: resume the same session with another provider's model whose
   context window holds the session.
+- A named ChatGPT account can hit its usage limit mid-run. To go on on another ChatGPT account, move the session:
+  `opencode export <session-id> > <run-dir>/session.json` under the old account's environment, then
+  `opencode import <run-dir>/session.json` under the new one's, and resume there with the new environment (record it).
 - To stop a worker: confirm the PID is that worker (`ps -o args= -p <pid>`), `kill -TERM <pid>`, confirm it is
   gone. Never kill the OpenCode server or a process you did not start.

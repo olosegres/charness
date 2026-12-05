@@ -49,6 +49,9 @@ import {
 } from './e2e/isolatedCharness';
 import { restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
+import { createOpenCodeProfile, type OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
+import { getOpenCodeAuthFilePath } from '../utils/openCodeAuthLogin';
+import { dataDirFs } from '../dataDirFs';
 import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -125,7 +128,7 @@ async function tapScreen(driver: TopicDriver, screen: FakeTelegramMessage, data:
 }
 
 /** A turn in which the topic's agent asks `claude_profiles` with `args`; resolves the answer the bot gave it (verdict line + report). */
-async function askProfilesAsAgent(args: Record<string, string>): Promise<{ verdict: string; report: { worker?: Record<string, unknown> } }> {
+async function askProfilesAsAgent(args: Record<string, string>): Promise<{ verdict: string; report: { worker?: Record<string, unknown>; openCodeAccounts: OpenCodeWorkerAccount[] } }> {
   turnCounter += 1;
   const label = `WR-${turnCounter}`;
   fakeTelegram.pushOperatorMessage(threadId, `${label} [fake:claude-profiles] [profiles-args:${JSON.stringify(args)}] launch a worker`);
@@ -248,6 +251,24 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
     const { verdict, report } = await askProfilesAsAgent({ role: 'reviewer' });
     assert.equal(verdict, 'reviewer: opencode run --model openai/gpt-6-astra --variant medium — the bot\'s default for this role; a model the user or your general delegate skill names wins; no Claude account needed');
     assert.deepEqual(report.worker, { role: 'reviewer', cli: 'opencode', model: 'openai/gpt-6-astra', effort: 'medium', isBuiltIn: false, unavailable: null });
+  });
+
+  it('lets the agent discover a named OpenCode login added to the running bot without hiding the default', async () => {
+    const profile = writeIntoRunningInstance(getLayout(), () => {
+      const named = createOpenCodeProfile(getLayout().dataDir, 'second', 'Second ChatGPT');
+      const authFile = getOpenCodeAuthFilePath({ XDG_DATA_HOME: named.dataHome });
+      dataDirFs.mkdirSync(path.dirname(authFile));
+      dataDirFs.writeFileSync(authFile, JSON.stringify({ openai: { type: 'oauth', access: 'fixture-only', expires: 1 } }));
+      return named;
+    });
+    const { report } = await askProfilesAsAgent({ model: 'openai/gpt-6-astra' });
+    assert.deepEqual(report.openCodeAccounts.map(({ id, label, provider, loggedIn }) => ({ id, label, provider, loggedIn })), [
+      { id: 'default', label: 'Default', provider: 'openai', loggedIn: false },
+      { id: 'second', label: 'Second ChatGPT', provider: 'openai', loggedIn: true },
+    ]);
+    assert.equal(report.openCodeAccounts[1].env.XDG_DATA_HOME, profile.dataHome);
+    assert.equal(report.openCodeAccounts[1].usage?.isStale, true);
+    assert.doesNotMatch(JSON.stringify(report), /fixture-only/);
   });
 
   it('the provider disconnects: the overview warns and marks the row, and the agent is told to launch the reviewer on its own model', async () => {

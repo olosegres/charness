@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**Agents can now launch detached OpenCode workers on the ChatGPT accounts added through `/accounts`.** `claude_profiles` lists the default and named logins, their sign-in state, and ChatGPT usage when available. Resume a detached worker with its original account environment; only the bot's topic servers share a transcript database.
+
 **The login-code confirmation names OpenCode when you sign in through OpenCode, instead of saying the code was sent to Claude.**
 
 **Add and switch between named ChatGPT accounts for OpenCode in Telegram with `/accounts`.** Each login stays separate, and switching an idle OpenCode topic keeps its conversation.

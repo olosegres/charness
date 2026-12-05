@@ -61,7 +61,7 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited"; exit 1; }; [ -n "$(fi
   event, its exit, the end of its log), then decide: finished → the next step of the loop; stalled → look at its
   last tool call, stop it, resume the same session; running 2 h 30 min without a report → look at what it is doing
   now and step in, or, when it is fine, `touch` the marker and KEEP this check (do not cancel it); stopped by a usage
-  limit → resume it at once on another account (Accounts and usage limits).
+  limit → resume it at once on another account (Accounts and usage limits; an OpenCode session moves as `charness-delegate-opencode` says).
 - Then cancel the check (`schedule_list` → `schedule_cancel`) — unless you kept it for a worker that is fine — which
   also deletes its status line, so a finished worker leaves nothing behind. A new run gets a new check.
 - Never build your own watcher: no sleep loop, `CronCreate`, `ScheduleWakeup`, background job or tmux pane. They
@@ -89,6 +89,8 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited"; exit 1; }; [ -n "$(fi
   id) beside the worker's session id; its `label` is what the operator calls the account — use it when you tell the user.
 - `worker.cli: opencode` and `worker.unavailable` null → no account to take: `recommended`, `resume` and `nextAvailable` do not
   apply — launch it with `charness-delegate-opencode`.
+- Before launching a ChatGPT worker (even one whose model is already named), pick a signed-in login from `openCodeAccounts` of
+  `claude_profiles` and keep its environment for every resume, as `charness-delegate-opencode` shows.
 - `worker.unavailable` set → the worker runs on this conversation's CLI and model: on Claude, call `claude_profiles` again with that
   model and take `recommended` as for any Claude worker.
 - `resume.verdict: handOver` → do not resume that worker on another account. Give its work to a NEW worker on `resume.profile` (brief:
