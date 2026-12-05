@@ -283,7 +283,7 @@ export const zhDict: Record<string, string> = {
   'agent.set_aside_question_gone_notice': '该问题已经回答或已关闭——这次操作没有改变任何内容。',
   'agent.set_aside_reply_failed_notice': '⚠️ 未能告知智能体不等该问题的答案继续工作——服务器没有收下这条消息，智能体可能仍在等待。给它发送任意消息即可让它继续。',
   'agent.set_aside_next_question_failed_notice': '无法发送下一个问题，因此你的回答未被采纳——请重试。',
-  'agent.login_code_relayed': '🔐 登录码已转发给 Claude — 包含 token 的消息已从历史中删除。',
+  'agent.login_code_relayed': '🔐 登录码已转发给 {agent} — 包含 token 的消息已从历史中删除。',
   'agent.login_url': '🔐 要登录 Claude，请打开此链接，完成登录，然后把代码粘贴回这里：\n{url}',
   'agent.login_success': '✅ 已登录 Claude。',
   'agent.login_failed': '⚠️ Claude 登录失败。运行 /login 重试。',

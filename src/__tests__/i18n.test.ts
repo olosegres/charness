@@ -537,6 +537,15 @@ test('connect provider-auth keys exist in every locale', () => {
   }
 });
 
+test('the login-code relay notice names the receiving agent in every locale', () => {
+  assert.ok(checkKeyInAllLangs('agent.login_code_relayed'));
+  for (const locale of localeCodes) {
+    const notice = runWithLocale(locale, () => t('agent.login_code_relayed', { agent: 'OpenCode' }));
+    assert.match(notice, /OpenCode/, locale);
+    assert.doesNotMatch(notice, /Claude|\{agent\}/, locale);
+  }
+});
+
 test('rename_session.success substitutes the {title}', () => {
   const out = t('rename_session.success', { title: 'Refactor auth' });
   assert.ok(out.includes('Refactor auth'), `expected the title in "${out}"`);

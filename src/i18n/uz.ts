@@ -283,7 +283,7 @@ export const uzDict: Record<string, string> = {
   'agent.set_aside_question_gone_notice': 'Bu savolga allaqachon javob berilgan yoki u yopilgan — bu hech narsani o‘zgartirmadi.',
   'agent.set_aside_reply_failed_notice': '⚠️ Agentga savolsiz davom etishni aytib bo‘lmadi — server xabarni qabul qilmadi va agent hali ham kutayotgan bo‘lishi mumkin. Davom etishi uchun unga istalgan xabar yuboring.',
   'agent.set_aside_next_question_failed_notice': 'Keyingi savolni yuborib bo‘lmadi, shuning uchun javobingiz qabul qilinmadi — qayta urinib ko‘ring.',
-  'agent.login_code_relayed': '🔐 Kirish kodi Claude ga yuborildi — token xabari tarixdan o‘chirildi.',
+  'agent.login_code_relayed': '🔐 Kirish kodi {agent}’ga yuborildi — token xabari tarixdan o‘chirildi.',
   'agent.login_url': '🔐 Claude ga kirish uchun ushbu havolani oching, kirishni yakunlang va kodni shu yerga joylashtiring:\n{url}',
   'agent.login_success': '✅ Claude ga kirildi.',
   'agent.login_failed': '⚠️ Claude ga kirib bo‘lmadi. Qayta urinish uchun /login ni ishga tushiring.',

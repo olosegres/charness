@@ -358,7 +358,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     }
     pending.pty.write(`${code.trim()}\r`);
     await deleteThreadMessage(key, messageId);
-    await replyToThread(key, t('agent.login_code_relayed'));
+    await replyToThread(key, t('agent.login_code_relayed', { agent: 'Claude' }));
     return true;
   }
 
@@ -383,7 +383,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       return true;
     }
     cancelClaudeAuthLogin(key); // the key replaces the console login: its pty must not report a failure later
-    await replyToThread(key, t('agent.login_code_relayed'));
+    await replyToThread(key, t('agent.login_code_relayed', { agent: 'Claude' }));
     await replyToThread(key, await onClaudeProfileApiKey(key, profile, apiKey));
     return true;
   }
@@ -620,7 +620,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
         return false;
       }
       await deleteThreadMessage(key, messageId);
-      await replyToThread(key, t('agent.login_code_relayed'));
+      await replyToThread(key, t('agent.login_code_relayed', { agent: 'OpenCode' }));
       try {
         // The CLI's local callback server exchanges the code and lets the pty exit.
         const res = await fetch(completionUrl, { signal: AbortSignal.timeout(30_000) });
@@ -637,7 +637,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
 
     // Paste flow: type the code into the pty verbatim.
     await deleteThreadMessage(key, messageId);
-    await replyToThread(key, t('agent.login_code_relayed'));
+    await replyToThread(key, t('agent.login_code_relayed', { agent: 'OpenCode' }));
     pending.pty.write(`${reply.code}\r`);
     return true;
   }

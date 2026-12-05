@@ -287,7 +287,7 @@ export const enDict: Record<string, string> = {
   'agent.set_aside_question_gone_notice': 'That question is already answered or closed — this changed nothing.',
   'agent.set_aside_reply_failed_notice': '⚠️ The agent could not be told to go on without its question — the server did not take the message, and the agent may still be waiting for it. Send it any message to move it on.',
   'agent.set_aside_next_question_failed_notice': 'The next question could not be posted, so your answer was not taken — try again.',
-  'agent.login_code_relayed': '🔐 Login code relayed to Claude — the token message was deleted from history.',
+  'agent.login_code_relayed': '🔐 Login code relayed to {agent} — the token message was deleted from history.',
   'agent.login_url': '🔐 To sign in to Claude, open this link, complete sign-in, then paste the code back here:\n{url}',
   'agent.login_success': '✅ Signed in to Claude.',
   'agent.login_failed': '⚠️ Claude sign-in failed. Run /login to try again.',

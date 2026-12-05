@@ -11793,7 +11793,7 @@ bot.on(message('text'), async (ctx) => {
     markNeedsNewMessage(key);
     adapter.sendInput(key, text);
     await deleteThreadMessage(key, ctx.message.message_id);
-    await replyToThread(key, t('agent.login_code_relayed'));
+    await replyToThread(key, t('agent.login_code_relayed', { agent: 'Claude' }));
     return;
   }
 

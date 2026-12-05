@@ -8,6 +8,7 @@ owned by the bot and relays it through the topic. `bot.ts` wires the ports (`rep
 - **The link goes out only once the CLI's "paste the code" prompt (or a device code / wait line) is on screen** —
   never a chunk-split half-URL.
 - **The pasted code is a single-use secret:** the user's message is deleted, then the code is typed into the pty.
+  The relay notice names the CLI receiving it, including when a localhost callback is replayed for OpenCode.
   Gate on `checkIs…Awaiting…` before taking a plain message for a code: a flow that has not relayed its link yet
   must not swallow the user's text, and an OpenCode reply that is neither a callback link nor a plausible code is
   never consumed (`submitOpenCodeOAuthReply` returns `false`; the flow stays armed).

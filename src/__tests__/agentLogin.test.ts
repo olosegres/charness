@@ -28,6 +28,7 @@ const pastedCode = 'fake-oauth-code-4711';
 const claudeLoginUrl = 'https://claude.example.test/oauth/authorize?code=true';
 const openCodeLoginUrl = 'https://auth.example.test/authorize?client=opencode';
 const loopbackState = 'st4t3-9d2f';
+const openCodeRelayNotice = '🔐 Login code relayed to OpenCode — the token message was deleted from history.';
 const secretMessageId = 901;
 const strayMessageId = 902;
 /** The localized shortcut line under every "paste the code" prompt. */
@@ -456,6 +457,7 @@ describe('agentLogin: the sign-in drivers', () => {
     const isCodeConsumed = await login.submitOpenCodeOAuthReply(key, pastedCode, secretMessageId);
     assert.equal(isCodeConsumed, true);
     assert.deepEqual(recorded.deletedMessageIds, [secretMessageId], 'the code message is a single-use secret');
+    assert.ok(recorded.replies.includes(openCodeRelayNotice));
     await waitUntil('the failure notice', () => recorded.replies.some((reply) => reply.includes('`openai`') && reply.includes("didn't complete")));
 
     assert.equal(readFakeFile('opencode.code'), pastedCode, 'the code reached the CLI');
@@ -468,7 +470,7 @@ describe('agentLogin: the sign-in drivers', () => {
     process.env.FAKE_OPENCODE_MODE = 'loopback';
     try {
       await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)');
-      await waitUntil('the loopback hint', () => recorded.replies.some((reply) => reply.includes('open https://auth.example.test/authorize')));
+      await waitUntil('the loopback hint', () => recorded.replies.some((reply) => reply.endsWith(escToCancelHint)));
       assert.equal(login.checkIsOpenCodeOAuthAwaitingReply(key), true, 'a loopback flow awaits the code or the callback link');
 
       const isCodeConsumed = await login.submitOpenCodeOAuthReply(key, pastedCode, secretMessageId);
@@ -478,6 +480,31 @@ describe('agentLogin: the sign-in drivers', () => {
       assert.equal(readFakeFile('opencode.callback'), `/auth/callback?code=${pastedCode}&state=${loopbackState}`);
       await waitUntil('the failure notice', () => recorded.replies.some((reply) => reply.includes("didn't complete")));
     } finally {
+      delete process.env.FAKE_OPENCODE_MODE;
+    }
+  });
+
+  it('OpenCode OAuth: a pasted localhost callback is deleted and the relay notice names OpenCode', async () => {
+    const recorded = createRecordedPorts('{"loggedIn":true}');
+    const login = createAgentLogin(recorded.ports);
+    process.env.FAKE_OPENCODE_MODE = 'loopback';
+    try {
+      await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)');
+      await waitUntil('the loopback hint', () => recorded.replies.some((reply) => reply.endsWith(escToCancelHint)));
+      const authorizeUrl = recorded.replies.join('\n').match(/https:\/\/auth\.example\.test\/authorize\?\S+/)?.[0];
+      assert.ok(authorizeUrl);
+      const redirectUri = new URL(authorizeUrl).searchParams.get('redirect_uri');
+      assert.ok(redirectUri);
+      const callback = new URL(redirectUri);
+      callback.searchParams.set('code', pastedCode);
+      callback.searchParams.set('state', loopbackState);
+
+      assert.equal(await login.submitOpenCodeOAuthReply(key, callback.href, secretMessageId), true);
+      assert.deepEqual(recorded.deletedMessageIds, [secretMessageId]);
+      assert.ok(recorded.replies.includes(openCodeRelayNotice));
+      await waitUntil('the failure notice', () => recorded.replies.some((reply) => reply.includes("didn't complete")));
+    } finally {
+      login.cancelPendingLogin(key);
       delete process.env.FAKE_OPENCODE_MODE;
     }
   });
