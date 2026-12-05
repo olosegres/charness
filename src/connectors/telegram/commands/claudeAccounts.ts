@@ -17,6 +17,7 @@ import { appendLimitsListNote, type ClaudeLoginProfile } from '../../../agentLog
 import { getRunningModelOfProvider, listOpenCodeModelsOfProvider, parseOpenCodeModelLabel, type FallbackChainEntry } from '../../../utils/fallbackChain';
 import type { BackendFamily } from '../../../utils/backendSwitchPlan';
 import { chatGptProviderId } from '../../../utils/openCodeUsage';
+import { checkIsOpenCodeProfileSignedIn, createOpenCodeProfile, listOpenCodeProfiles, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
 import { modelPickerNoopCallback } from '../../../utils/modelPickerPlan';
 import type { OperatorSwitchOutcome } from '../../../utils/operatorSwitchPlan';
 import {
@@ -153,6 +154,8 @@ export interface ClaudeAccountsPorts
   disconnectOpenCodeProvider: (key: SessionKey, providerId: string) => Promise<void>;
   /** Start the `/connect <provider>` flow (the method picker: OAuth or API key), unchanged. */
   startOpenCodeConnect: (key: SessionKey, providerId: string) => Promise<void>;
+  startOpenCodeProfileLogin: (key: SessionKey, profile: OpenCodeProfile) => Promise<void>;
+  pickOpenCodeProfile: (key: SessionKey, profile: OpenCodeProfile | undefined) => Promise<string>;
   /**
    * The «auto switch to a fallback model» setting (`fallbackChain.ts` owns it and its confirmation): the legacy
    * `autoswitch on|off` verb and the old `acct_autosw_*` buttons write it through here.
@@ -179,6 +182,7 @@ const providerSnapshotLimit = 50;
 type ProfileNameCapture =
   | { kind: 'claudeName' }
   | { kind: 'claudeApiName' }
+  | { kind: 'openCodeName' }
   | { kind: 'providerId' }
   | { kind: 'rename'; name: string; pickerMessageId: number | null };
 
@@ -190,6 +194,9 @@ const explicitIdPrefix = 'id:';
 
 /** The last word of `/accounts add <name> api`: the account is billed to API credits. */
 const apiBillingWord = 'api';
+const addOpenCodeProfileCallback = 'acct_addchatgpt';
+const openCodeProfileCallbackRe = /^acct_chatgpt_(use|login)_([a-z0-9_-]+)$/;
+const defaultOpenCodeProfileCallback = 'acct_chatgpt_default';
 
 /**
  * @description The words after `/accounts add`: the display name, whether the last word is `api` (an account billed to API credits)
@@ -489,12 +496,22 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     const [rows, providers] = await Promise.all([buildPickerRows(key, isGeneral), readOpenCodeProviders()]);
     const list = rows.map(formatRow).join('\n');
     const run = getTopicRun(key);
+    const activeProfile = !isGeneral && run.family === 'opencode' ? getState().getAgent(key)?.openCodeProfileId : undefined;
+    const openCodeProfiles = listOpenCodeProfiles(getDataDir()).map((profile) => ({
+      ...profile,
+      isActive: profile.id === activeProfile,
+      isSignedIn: checkIsOpenCodeProfileSignedIn(profile),
+    }));
+    const providerRung = isGeneral || activeProfile ? null : run.rung;
     const title = isGeneral
       ? t('account.titleGeneral', { name: formatLabel(resolveClaudeAccountName(key, true)), list })
       : t('account.title', { current: formatRunLabel(key), list });
-    const openCodeSection = providers.length === 0
+    const openCodeList = [formatProviderList(providers, providerRung), ...openCodeProfiles.map((profile) =>
+      `${profile.isActive ? '✓' : '•'} ${profile.label} — ${t(profile.isSignedIn ? 'accounts.providerSubscription' : 'account.row.loggedOut')}`),
+    ].filter(Boolean).join('\n');
+    const openCodeSection = openCodeList === ''
       ? t('accounts.openCodeNone')
-      : t('accounts.openCodeSection', { list: formatProviderList(providers, isGeneral ? null : run.rung) });
+      : t('accounts.openCodeSection', { list: openCodeList });
     const isDefaultRemoved = getState().getClaudeProfileInfo(defaultClaudeProfileName)?.isRemoved === true;
     const removedNote = isDefaultRemoved
       ? `\n\n${t('accounts.defaultRemovedNote', { name: formatLabel(defaultClaudeProfileName), login: formatCommandName(defaultClaudeProfileName) })}`
@@ -520,11 +537,21 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
           Markup.button.callback('🔑', buildAccountReconnectCallback(index)),
         ]
         : [
-          Markup.button.callback(formatProviderRowButton(provider, run.rung), buildAccountOpenCodeUseCallback(index)),
+          Markup.button.callback(formatProviderRowButton(provider, providerRung), buildAccountOpenCodeUseCallback(index)),
           Markup.button.callback('🔑', buildAccountReconnectCallback(index)),
           Markup.button.callback('🔌', buildAccountDisconnectCallback(index)),
         ]);
     });
+    for (const profile of openCodeProfiles) {
+      const label = shortenClaudeProfileLabel(profile.label);
+      const signIn = `acct_chatgpt_login_${profile.id}`;
+      keyboardRows.push(!isGeneral && profile.isSignedIn ? [
+        Markup.button.callback(`${profile.isActive ? '✓ ' : ''}${label} · ChatGPT`, `acct_chatgpt_use_${profile.id}`),
+        Markup.button.callback('🔑', signIn),
+      ] : [Markup.button.callback(`🔑 ${label} · ChatGPT`, signIn)]);
+    }
+    if (activeProfile) keyboardRows.push([Markup.button.callback(t('accounts.openCodeDefaultButton'), defaultOpenCodeProfileCallback)]);
+    keyboardRows.push([Markup.button.callback(t('accounts.addOpenCodeProfileButton'), addOpenCodeProfileCallback)]);
     keyboardRows.push([
       Markup.button.callback(t('accounts.addClaudeButton'), accountAddCallback),
       Markup.button.callback(t('accounts.addProviderButton'), accountAddProviderCallback),
@@ -814,12 +841,28 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     }
     // The name is checked first: a refused one keeps the prompt armed for the next try.
     const label = normaliseClaudeProfileLabel(text);
-    const problem = checkClaudeProfileLabel({ label, selfName: null, accounts: listNameEntries() });
+    const openCodeEntries = asked?.kind === 'openCodeName'
+      ? listOpenCodeProfiles(getDataDir()).map((profile) => ({ name: profile.id, labels: [profile.label] }))
+      : null;
+    const problem = checkClaudeProfileLabel({ label, selfName: null, accounts: openCodeEntries ?? listNameEntries() });
     if (problem !== null) {
       await replyToThread(key, `${describeLabelProblem(problem)}\n${t('login.esc_hint')}`);
       return;
     }
     awaitingProfileName.delete(keyToString(key));
+    if (openCodeEntries) {
+      const id = deriveClaudeProfileId(label, (candidate) => openCodeEntries.some((entry) => entry.name === candidate));
+      let profile: OpenCodeProfile;
+      try {
+        profile = createOpenCodeProfile(getDataDir(), id, label);
+      } catch (error) {
+        console.warn('[accounts] Could not create OpenCode account:', error);
+        await replyToThread(key, t('account.createFailed', { name: label }));
+        return;
+      }
+      await ports.startOpenCodeProfileLogin(key, profile);
+      return;
+    }
     const message = await addProfile(key, label, asked?.kind === 'claudeApiName' ? 'api' : 'subscription');
     if (message) await replyToThread(key, message);
   }
@@ -940,6 +983,31 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   }
 
   function registerClaudeAccountCallbacks(): void {
+    bot.action(addOpenCodeProfileCallback, (ctx) => handleTap(ctx, async (key) => {
+      awaitingProfileName.set(keyToString(key), { kind: 'openCodeName' });
+      await answerCallbackQuerySafely(ctx);
+      await replyToThread(key, `${t('accounts.askOpenCodeProfileName', { max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
+    }));
+
+    bot.action(openCodeProfileCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      const profile = listOpenCodeProfiles(getDataDir()).find(({ id }) => id === ctx.match[2]);
+      if (!profile) { await answerCallbackQuerySafely(ctx, t('accounts.stale')); return; }
+      await answerCallbackQuerySafely(ctx);
+      if (ctx.match[1] === 'login' || !checkIsOpenCodeProfileSignedIn(profile)) {
+        await ports.startOpenCodeProfileLogin(key, profile);
+      } else if (!isGeneral) {
+        await replyToThread(key, await ports.pickOpenCodeProfile(key, profile));
+        await rerenderPicker(key, messageId, isGeneral);
+      }
+    }));
+
+    bot.action(defaultOpenCodeProfileCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      await answerCallbackQuerySafely(ctx);
+      if (isGeneral) return;
+      await replyToThread(key, await ports.pickOpenCodeProfile(key, undefined));
+      await rerenderPicker(key, messageId, isGeneral);
+    }));
+
     bot.action(accountUseCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       const name = parseAccountCallbackName(ctx.match[0], accountUseCallbackRe, { allowDefault: true });
       if (name === null) { await answerCallbackQuerySafely(ctx); return; }

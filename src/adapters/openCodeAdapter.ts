@@ -9,6 +9,8 @@ import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
 import { checkIsShortStatedReset, classifyAgentApiError, usageLimitDefaultMs } from '../apiErrorRetry';
 import { checkIsInstalled, defaultOpenCodeUrl, installTool, checkIsOpenCodeServerRunning, ensureOpenCodeServer, getOpenCodeChildEnv, getOpenCodeServerAuthHeaders, getOpenCodeServerHealth, getToolCommand, getToolLaunch, onOpenCodeServerExit, readOpenCodeServerExposure, readOpenCodeServerLaunch, restartOpenCodeServer, type OpenCodeServerExposure } from '../installManager';
+import { createOpenCodeProfileServer } from './openCodeProfileServer';
+import { getOpenCodeProfileEnv, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import { resolveDataDir } from '../state';
 import { appendDiagLog } from '../diagLog';
 import { sleep } from '../utils';
@@ -1738,9 +1740,9 @@ export function parseProvidersResponse(raw: unknown): ParsedProvidersConfig {
  * @description Fetch available models from OpenCode CLI.
  * Results are cached for 5 minutes.
  */
-async function fetchAvailableModels(): Promise<string[]> {
+async function fetchAvailableModels(profile?: OpenCodeProfile): Promise<string[]> {
   const now = Date.now();
-  if (cachedModels && now - modelsCacheTime < modelsCacheTtlMs) {
+  if (!profile && cachedModels && now - modelsCacheTime < modelsCacheTtlMs) {
     return cachedModels;
   }
   
@@ -1749,11 +1751,11 @@ async function fetchAvailableModels(): Promise<string[]> {
     const modelsLaunch = getToolLaunch(getToolCommand('opencode'), ['models']);
     const { stdout } = await execFileAsync(modelsLaunch.command, modelsLaunch.args, {
       timeout: 10000,
-      env: getOpenCodeChildEnv(),
+      env: profile ? getOpenCodeProfileEnv(getOpenCodeChildEnv(), profile) : getOpenCodeChildEnv(),
       windowsVerbatimArguments: modelsLaunch.windowsVerbatimArguments,
     });
     const models = stdout.trim().split('\n').filter(line => line.includes('/'));
-    if (models.length > 0) {
+    if (!profile && models.length > 0) {
       cachedModels = models;
       modelsCacheTime = now;
       console.log(`[OpenCode] Fetched ${models.length} models from CLI`);
@@ -1761,7 +1763,7 @@ async function fetchAvailableModels(): Promise<string[]> {
     return models;
   } catch (e) {
     console.log(`[OpenCode] Failed to fetch models:`, e instanceof Error ? e.message : e);
-    return cachedModels || [];
+    return profile ? [] : cachedModels || [];
   }
 }
 
@@ -1900,6 +1902,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   private sseDropLogThrottle: Map<string, number> = new Map();
 
   private baseUrl: string;
+  private readonly profileServer?: ReturnType<typeof createOpenCodeProfileServer>;
+  private profileProvidersCache?: { config: ParsedProvidersConfig; time: number };
 
   /**
    * Grace period (ms) the fallback rename waits for opencode's native
@@ -2016,13 +2020,22 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     return this.getDisplayPrefs(key).subagent;
   }
 
-  constructor() {
+  constructor(private readonly profile?: OpenCodeProfile) {
     super();
     // Audit S7 / #34: SSRF guard on OPENCODE_URL before any fetch runs.
     this.baseUrl = validateOpenCodeUrl(process.env.OPENCODE_URL || defaultOpenCodeUrl);
 
     // Listen for unexpected server crashes (OOM kill, segfault, etc.)
-    onOpenCodeServerExit((code, signal) => {
+    if (profile) {
+      const server = createOpenCodeProfileServer(profile, () => this.handleServerCrash(null, null));
+      this.profileServer = server;
+      this.serverRestartOps = {
+        ...defaultOpenCodeServerRestartOps,
+        checkIsServerRunning: async () => server.checkIsRunning(),
+        ensureServer: server.ensure,
+        restartServer: server.restart,
+      };
+    } else onOpenCodeServerExit((code, signal) => {
       console.error(`[OpenCode] Server crashed unexpectedly: code=${code}, signal=${signal}`);
       this.handleServerCrash(code, signal);
     });
@@ -2208,6 +2221,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * as it is and nothing is dropped; a fresh worker process starts with both empty.)
    */
   private dropServerGenerationState(): void {
+    this.profileProvidersCache = undefined;
     this.registeredSchedulerMcpDirs.clear();
     this.configDefinedMcpNames.clear();
   }
@@ -2231,7 +2245,19 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * Reuses the normal restart + active-session restoration path.
    */
   async reloadProviderAuth(): Promise<boolean> {
+    if (this.profileServer && !this.profileServer.checkIsRunning()) return true;
     return this.restartServer(true);
+  }
+
+  private getServerUrl(): string {
+    if (!this.profileServer) return this.baseUrl;
+    const url = this.profileServer.getEndpoint();
+    if (!url) throw new Error('OpenCode account server is not running');
+    return url;
+  }
+
+  private getServerAuthHeaders(): Record<string, string> {
+    return this.profileServer ? this.profileServer.getHeaders() : getOpenCodeServerAuthHeaders();
   }
 
   /** @description Read per request: every server generation the bot starts has a password of its own. */
@@ -2239,7 +2265,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     return {
       'Content-Type': 'application/json',
       'Accept': 'application/json',
-      ...getOpenCodeServerAuthHeaders(),
+      ...this.getServerAuthHeaders(),
     };
   }
 
@@ -2249,7 +2275,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     body?: unknown,
     options?: { signal?: AbortSignal },
   ): Promise<T> {
-    const url = `${this.baseUrl}${urlPath}`;
+    const url = `${this.getServerUrl()}${urlPath}`;
     // Audit S7 / #12: every fetch carries a timeout so a saturated server can
     // never park a request forever (B18). An external `AbortSignal` (e.g. tied
     // to session lifetime) is COMPOSED with the timeout via `AbortSignal.any`
@@ -2339,7 +2365,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const k = keyToString(key);
     await this.waitForServerRestart();
     return this.withLifecycleLock(k, async () => {
-      this.stopSessionInner(key);
+      await this.stopSessionInner(key);
       await this.ensureServerForSession(key);
 
       console.log(`[OpenCode] Starting session for ${k} in ${workDir}`);
@@ -2465,12 +2491,16 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // Public API contract: stop is fire-and-forget. We still queue it on
     // the lifecycle chain so an in-flight start finishes first.
     const k = keyToString(key);
-    void this.withLifecycleLock(k, async () => { this.stopSessionInner(key); });
+    void this.withLifecycleLock(k, () => this.stopSessionInner(key));
+  }
+
+  async stopSessionAndWait(key: SessionKey): Promise<void> {
+    await this.withLifecycleLock(keyToString(key), () => this.stopSessionInner(key));
   }
 
   /** Lock-free body of `stopSession`; safe to call from start/resume paths
    * that already hold the lifecycle lock. */
-  private stopSessionInner(key: SessionKey): void {
+  private async stopSessionInner(key: SessionKey): Promise<void> {
     const k = keyToString(key);
     const session = this.sessions.get(k);
     if (!session) return;
@@ -2514,11 +2544,12 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // Abort any running generation. Audit S15: log failures instead
     // of swallowing — a 4xx here usually means the server already
     // dropped the session, which is worth surfacing.
-    this.apiRequest('POST', `/session/${session.sessionId}/abort`)
+    const abort = this.apiRequest('POST', `/session/${session.sessionId}/abort`)
       .catch(e => console.warn(`[OpenCode] abort on stopSession failed:`, e instanceof Error ? e.message : e));
 
     this.dropSession(k);
     this.emit('stopped', key);
+    await abort;
   }
 
   checkIsActive(key: SessionKey): boolean {
@@ -3135,7 +3166,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * @description Get list of available models from OpenCode CLI.
    */
   async getAvailableModels(): Promise<string[]> {
-    return fetchAvailableModels();
+    return fetchAvailableModels(this.profile);
   }
 
   /** @description The variants of a catalog model (`provider/model`) from the providers config (cached like the session's own read); `[]` for none. */
@@ -3171,7 +3202,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // concurrently so `/status` waits for the slower one, not for their sum.
     const [health, providers] = await Promise.all([
       // One attempt: this only shows the version, and a hung server must not make `/status` wait for retries.
-      getOpenCodeServerHealth({ timeoutRetries: 0 }),
+      this.profileServer
+        ? this.apiRequest<{ version?: string }>('GET', '/global/health').catch(() => null)
+        : getOpenCodeServerHealth({ timeoutRetries: 0 }),
       runtimeModel
         ? this.getProvidersConfig().catch((error) => {
           console.warn('[OpenCode] getRuntimeInfo providers lookup failed:', error instanceof Error ? error.message : error);
@@ -3184,7 +3217,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       : null;
 
     return {
-      version: health.version,
+      version: health?.version ?? null,
       model: runtimeModel ? `${runtimeModel.providerID}/${runtimeModel.modelID}` : null,
       contextWindowTokens,
       contextUsedTokens: runtimeContext?.contextUsedTokens ?? null,
@@ -3251,12 +3284,17 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    */
   private async getProvidersConfig(): Promise<ParsedProvidersConfig> {
     const now = Date.now();
-    const freshConfig = getFreshProvidersConfig(now);
+    const freshConfig = this.profileServer
+      ? this.profileProvidersCache && now - this.profileProvidersCache.time < providersCacheTtlMs ? this.profileProvidersCache.config : null
+      : getFreshProvidersConfig(now);
     if (freshConfig) return freshConfig;
     const raw = await this.apiRequest<unknown>('GET', '/config/providers');
     const parsed = parseProvidersResponse(raw);
-    cachedProviders = parsed;
-    providersCacheTime = now;
+    if (this.profileServer) this.profileProvidersCache = { config: parsed, time: now };
+    else {
+      cachedProviders = parsed;
+      providersCacheTime = now;
+    }
     return parsed;
   }
 
@@ -3790,7 +3828,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   }
 
   private async resumeSessionInner(key: SessionKey, workDir: string, sessionId: string, options?: ResumeSessionOptions): Promise<void> {
-    this.stopSessionInner(key);
+    await this.stopSessionInner(key);
 
     const k = keyToString(key);
     await this.ensureServerForSession(key);
@@ -4349,7 +4387,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // regardless of connection age (plan 2026-06-17 S1: the per-directory
     // endpoint goes silent for an aged sole subscriber on opencode 1.14.41).
     // Each event is parsed once here and routed by envelope directory + sessionID.
-    const sseUrl = `${this.baseUrl}/global/event`;
+    const sseUrl = `${this.getServerUrl()}/global/event`;
     console.log(`[OpenCode] Connecting global SSE: ${sseUrl}`);
     appendDiagLog(`sse open ${globalStreamLabel}`);
 
@@ -4598,7 +4636,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
     const headers: Record<string, string> = {
       'Accept': 'text/event-stream',
-      ...getOpenCodeServerAuthHeaders(),
+      ...this.getServerAuthHeaders(),
     };
 
     // Audit S7 / #12: SSE was previously read with no abort path —

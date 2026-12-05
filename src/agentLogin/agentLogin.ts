@@ -4,7 +4,8 @@
  */
 import { promises as fsp } from 'fs';
 import * as os from 'os';
-import { getAdapter } from '../adapters/createAdapter';
+import { getAdapter, getOpenCodeProfileAdapter } from '../adapters/createAdapter';
+import { getOpenCodeProfileEnv, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
 import { getOpenCodeChildEnv } from '../installManager';
@@ -104,6 +105,7 @@ interface PendingOpenCodeOAuth {
   readonly pty: IPty;
   readonly providerId: string;
   readonly methodLabel: string;
+  readonly profile?: OpenCodeProfile;
   /** Accumulated pty output (ANSI included) — re-parsed on each chunk. */
   output: string;
   /** The sign-in URL/code has been relayed to the topic. */
@@ -136,10 +138,10 @@ interface PendingOpenCodeOAuth {
  * earlier key-based `/connect`), `false` when it isn't, `null` when the file
  * can't be read (caller falls back to the exit code).
  */
-async function readOpenCodeProviderAuthed(providerId: string): Promise<boolean | null> {
+async function readOpenCodeProviderAuthed(providerId: string, profile?: OpenCodeProfile): Promise<boolean | null> {
   try {
     const authPath = getOpenCodeAuthFilePath({
-      XDG_DATA_HOME: process.env.XDG_DATA_HOME,
+      XDG_DATA_HOME: profile?.dataHome ?? process.env.XDG_DATA_HOME,
       HOME: os.homedir(),
     });
     const raw = await fsp.readFile(authPath, 'utf8');
@@ -477,16 +479,22 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     key: SessionKey,
     providerId: string,
     methodLabel: string,
+    profile?: OpenCodeProfile,
   ): Promise<void> {
     const k = keyToString(key);
     cancelOpenCodeOAuthLogin(key); // clean restart on a repeat
+    const provider = profile?.label ?? providerId;
+    if (profile && [...pendingOpenCodeOAuth.values()].some((pending) => pending.profile?.id === profile.id)) {
+      await replyToThread(key, t('connect.oauth_waiting'));
+      return;
+    }
 
     let child: IPty;
     try {
       // Drop provider API-key envs so the login uses the subscription/account path
       // and can't be short-circuited by an ambient key. cwd is irrelevant — login
       // writes to OpenCode's global auth.json.
-      const env: Record<string, string | undefined> = getOpenCodeChildEnv();
+      const env = profile ? getOpenCodeProfileEnv(getOpenCodeChildEnv(), profile) : getOpenCodeChildEnv();
       delete env.OPENAI_API_KEY;
       delete env.ANTHROPIC_API_KEY;
       child = spawnPty(resolveOpenCodeBinary(), buildOpenCodeAuthLoginArgs(providerId, methodLabel), {
@@ -498,7 +506,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       });
     } catch (e) {
       console.warn(`[connect] ${k} opencode oauth pty spawn failed:`, e);
-      await replyToThread(key, t('connect.oauth_failed', { provider: providerId }));
+      await replyToThread(key, t('connect.oauth_failed', { provider }));
       return;
     }
 
@@ -506,6 +514,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       pty: child,
       providerId,
       methodLabel,
+      profile,
       output: '',
       infoRelayed: false,
       awaitingReply: false,
@@ -540,9 +549,9 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       // URL (with state) is fully rendered.
       const isLoopback = !deviceCode && !isPaste && checkIsLoopbackOAuthFlow(current.output);
       if (deviceCode) {
-        void replyToThread(key, t('connect.oauth_device', { provider: providerId, url, code: deviceCode }));
+        void replyToThread(key, t('connect.oauth_device', { provider, url, code: deviceCode }));
       } else {
-        void replyToThread(key, t('connect.oauth_url_only', { provider: providerId, url }));
+        void replyToThread(key, t('connect.oauth_url_only', { provider, url }));
       }
       if (isPaste) {
         current.awaitingReply = true;
@@ -658,19 +667,20 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     if (!pending || pending.pty !== child) return; // cancelled/replaced → no report
     clearTimeout(pending.timeoutTimer);
     pendingOpenCodeOAuth.delete(k);
-    const authed = await readOpenCodeProviderAuthed(pending.providerId);
-    if (checkIsOpenCodeOAuthSucceeded({ exitCode, authed })) {
-      const adapter = getAdapter('opencode');
+    const authed = await readOpenCodeProviderAuthed(pending.providerId, pending.profile);
+    const provider = pending.profile?.label ?? pending.providerId;
+    if (pending.profile ? exitCode === 0 && authed === true : checkIsOpenCodeOAuthSucceeded({ exitCode, authed })) {
+      const adapter = pending.profile ? getOpenCodeProfileAdapter(pending.profile) : getAdapter('opencode');
       const isProviderAuthReloaded = adapter.reloadProviderAuth
         ? await adapter.reloadProviderAuth()
         : false;
       if (isProviderAuthReloaded) {
-        await replyToThread(key, t('connect.oauth_success', { provider: pending.providerId }));
+        await replyToThread(key, t('connect.oauth_success', { provider }));
       } else {
-        await replyToThread(key, t('connect.oauth_failed', { provider: pending.providerId }));
+        await replyToThread(key, t('connect.oauth_failed', { provider }));
       }
     } else {
-      await replyToThread(key, t('connect.oauth_failed', { provider: pending.providerId }));
+      await replyToThread(key, t('connect.oauth_failed', { provider }));
     }
   }
 

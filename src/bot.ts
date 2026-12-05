@@ -11,6 +11,8 @@ const execFileAsync = promisify(execFile);
 
 import {
   getAdapter,
+  getOpenCodeProfileAdapter,
+  registerOpenCodeProfileReader,
   getThreadAdapter,
   getThreadAdapterNameRaw,
   setThreadAdapter,
@@ -484,6 +486,7 @@ import {
   parseOAuthCallbackFromReply,
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, type ClaudeLoginProfile } from './agentLogin/agentLogin';
+import { getOpenCodeProfile, type OpenCodeProfile } from './utils/openCodeProfiles';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
@@ -4081,7 +4084,7 @@ function computePinnedStatusText(key: SessionKey): string | null {
   const agent = state.getAgent(key);
   if (agent?.name) {
     try {
-      const adapter = getAdapter(agent.name);
+      const adapter = getAdapter(agent.name, key);
       agentLabel = adapter.label;
       isActive = adapter.checkIsActive(key);
       model = adapter.getCurrentModel?.(key) ?? agent.model ?? null;
@@ -4148,7 +4151,7 @@ function readTopicAgent(key: SessionKey): TopicAgentReading | null {
     }
     return { adapterName, isActive: false, isTurnRunning: false };
   }
-  const adapter = getAdapter(adapterName);
+  const adapter = getAdapter(adapterName, key);
   const isActive = adapter.checkIsActive(key);
   return { adapterName, isActive, isTurnRunning: isActive && (adapter.checkIsWorking ? adapter.checkIsWorking(key) : adapter.checkIsBusy?.(key) === true) };
 }
@@ -5647,12 +5650,12 @@ function listAvailableSubdirs(workRoot: string, limit = 200): string[] {
  * cover the sweep logic directly with fakes.
  */
 function stopAllAdaptersFor(key: SessionKey, adapterNames?: string[]) {
-  return sweepAdapters(key, getAdapter, adapterNames);
+  return sweepAdapters(key, (name) => getAdapter(name, key), adapterNames);
 }
 
 /** {@link stopAllAdaptersFor} that resolves once every process it stopped is gone (`stopSessionAndWait` where the adapter has it). */
 function stopAndWaitAllAdaptersFor(key: SessionKey, adapterNames?: string[]) {
-  return sweepAdaptersAndWait(key, getAdapter, adapterNames);
+  return sweepAdaptersAndWait(key, (name) => getAdapter(name, key), adapterNames);
 }
 
 /**
@@ -10396,6 +10399,46 @@ function buildBackendSwitchTargetOfRung(to: FallbackChainEntry): BackendSwitchTa
   return { backend: 'opencode', modelLabel: buildOpenCodeModelLabel(to), model: { providerId: to.providerId, modelId: to.modelId } };
 }
 
+/** Move an idle OpenCode conversation between credential stores without changing its session id. */
+async function applyOpenCodeProfilePick(key: SessionKey, profile: OpenCodeProfile | undefined, requestedModel?: string): Promise<{ isOk: boolean; text: string }> {
+  return runCommandSessionTransition(key, async () => {
+    const refused = (text: string) => ({ isOk: false, text });
+    if (getTopicBackendFamily(key) !== 'opencode') return refused(t('accounts.openCodeProfileRequiresTopic'));
+    const current = getThreadAdapter(key);
+    if (current.checkIsBusy?.(key) || current.checkIsWorking?.(key)) return refused(t('accounts.openCodeProfileBusy'));
+    const previous = state.getAgent(key)?.openCodeProfileId;
+    const target = getOpenCodeProfileAdapter(profile);
+    const oldModel = current.getCurrentModel?.(key) ?? null;
+    const catalog = await target.getAvailableModels?.() ?? [];
+    const models = catalog.filter((model) => model.startsWith('openai/'));
+    const model = requestedModel ?? (oldModel && models.includes(oldModel) ? oldModel : models[0]);
+    if (!model || !catalog.includes(model)) return refused(t('accounts.openCodeProfileUnavailable'));
+    const sessionId = current.checkIsActive(key) ? state.getOpenCodeSessionId(key) : null;
+    // Recheck after the catalog read: a prompt may have arrived in the meantime.
+    if (current.checkIsBusy?.(key) || current.checkIsWorking?.(key)) return refused(t('accounts.openCodeProfileBusy'));
+    if (current !== target && sessionId) {
+      startupPromptBuffer.markStarting(keyToString(key));
+      await current.stopSessionAndWait?.(key);
+    }
+    const name = profile?.label ?? t('accounts.openCodeDefaultLabel');
+    const modelError = await target.setModel?.(key, model);
+    if (!modelError) {
+      await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: profile?.id, model });
+      if (current === target || !sessionId || await resumeSleepingSession(key, sessionId) === null) {
+        cancelApiRetry(key);
+        await updatePinnedStatus(key).catch(() => {});
+        return { isOk: true, text: t('accounts.openCodeProfilePicked', { name }) };
+      }
+      await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: previous, model: oldModel ?? undefined });
+      if (oldModel) await current.setModel?.(key, oldModel);
+    }
+    if (sessionId && current !== target && await resumeSleepingSession(key, sessionId) !== null) {
+      startupPromptBuffer.discardPrompts(keyToString(key));
+    }
+    return refused(t('accounts.openCodeProfileUnavailable'));
+  });
+}
+
 /**
  * @description The ONE path an operator's own pick takes — a row of `/limits` or `/accounts`, a model page,
  * `/accounts use` (`utils/operatorSwitchPlan.ts` decides which move it is):
@@ -10436,6 +10479,10 @@ async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): P
     }
     case 'sameFamily': {
       if (to.backend === 'opencode') {
+        if (state.getAgent(key)?.openCodeProfileId !== undefined) {
+          const outcome = await applyOpenCodeProfilePick(key, undefined, buildOpenCodeModelLabel(to));
+          return outcome.isOk ? { kind: 'switched', text: outcome.text, label } : { kind: 'refused', text: outcome.text };
+        }
         const { isOk, message, setModelError } = await applyModelSelection(key, buildOpenCodeModelLabel(to));
         return isOk ? { kind: 'switched', text: message, label } : { kind: 'refused', text: t('cb.model_error', { error: setModelError ?? message }) };
       }
@@ -10620,6 +10667,8 @@ const {
   getTopicRun: (key) => ({ family: getTopicBackendFamily(key), rung: getTopicFallbackPosition(key) }),
   disconnectOpenCodeProvider: applyProviderDisconnect,
   startOpenCodeConnect: showConnectMethodPicker,
+  startOpenCodeProfileLogin: (key, profile) => startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (headless)', profile),
+  pickOpenCodeProfile: async (key, profile) => (await applyOpenCodeProfilePick(key, profile)).text,
   applyAutoSwitch,
   verifyAnthropicApiKey: (apiKey) => verifyAnthropicApiKey(apiKey),
   getProfileUsageView: getClaudeProfileUsageView,
@@ -15429,11 +15478,11 @@ async function reattachExistingSessions(
   //    Resolve the opencode adapter directly: state.agents[key].name === 'opencode'
   //    is the source of truth here, not the (possibly stale) default-fallback
   //    from `getThreadAdapter(key)` (review CRITICAL #2).
-  const opencodeAdapter = getAdapter('opencode');
   let reopened = 0;
   for (const { key } of getServedBindings()) {
     const agent = state.getAgent(key);
     if (!agent || agent.name !== 'opencode' || !agent.opencodeSessionId) continue;
+    const opencodeAdapter = getAdapter(openCodeAdapterName, key);
     if (opencodeAdapter.checkIsActive(key)) continue;
     try {
       const workDirDecision = getWorkDirStartDecision(key);
@@ -17129,6 +17178,7 @@ export async function startBot(): Promise<void> {
   //     It starts polling once the sessions are restored.
   // Every Claude spawn from here on reads the conversation's account profile (`/account`).
   registerClaudeConfigDirReader(resolveThreadClaudeConfigDir);
+  registerOpenCodeProfileReader((key) => getOpenCodeProfile(resolveDataDir(), state.getAgent(key)?.openCodeProfileId));
   // The «Bot skills» switch (`/bot_skills`): every agent start, the OpenCode server's start and the bot MCP's instructions read it.
   setBotSkillsReader(botSkillsReader);
   // Every screen that names a Claude account shows its display name (`/accounts` ✏️), read live off the registry.

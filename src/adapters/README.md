@@ -633,6 +633,8 @@ text the CLI injects goes into that one module; what makes a poor TITLE (a bare 
 
 ## OpenCode (`openCodeAdapter.ts`)
 
+Named ChatGPT accounts added in `/accounts` use the same adapter against a private loopback server per account. The profile's `XDG_DATA_HOME` isolates provider auth; `OPENCODE_DB` keeps the standard OpenCode session database shared. An idle topic detaches and resumes the same session ID on the selected server. Account servers run outside the worker tree and are re-adopted after a restart; the default server's lifecycle is unchanged.
+
 - **One `/global/event` stream for the whole server**, opened with the first active session anywhere and closed
   with the last. The per-folder `/event?directory=` it replaced goes silent for an aged sole subscriber (only
   `server.heartbeat` keeps flowing), so the stall watchdog never trips and the topic hangs.

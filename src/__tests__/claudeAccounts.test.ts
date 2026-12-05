@@ -127,6 +127,8 @@ describe('claudeAccounts: /accounts over its ports', () => {
         startedConnects.push({ key, providerId });
       },
       // The setting is `/limits`'s (`fallbackChain.ts`); here a stand-in writes the same state and words it tersely.
+      startOpenCodeProfileLogin: async () => {},
+      pickOpenCodeProfile: async () => '',
       applyAutoSwitch: async (key, isGeneral, enabled) => {
         if (isGeneral) await harness.state.setClaudeAutoSwitchOnLimitGlobalDefault(enabled);
         else await harness.state.setClaudeAutoSwitchOnLimitOverride(key, enabled);
@@ -154,6 +156,9 @@ describe('claudeAccounts: /accounts over its ports', () => {
   it('registers /account and /accounts (the hidden alias and the menu name) and the buttons', () => {
     assert.deepEqual(harness.registeredCommandNames, ['account', 'accounts']);
     assert.deepEqual(harness.registeredActionPatterns, [
+      'acct_addchatgpt',
+      String(/^acct_chatgpt_(use|login)_([a-z0-9_-]+)$/),
+      'acct_chatgpt_default',
       String(/^acct_use_([a-z0-9][a-z0-9_-]{0,31})$/),
       'acct_follow',
       'acct_add',
@@ -187,9 +192,10 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.deepEqual(harness.getKeyboardData(picker), [
       ['acct_use_default', 'acct_login_default', 'acct_rm_default'],
       ['acct_renmenu'],
+      ['acct_addchatgpt'],
       ['acct_add', 'acct_ocadd'],
       ['acct_addapi'],
-    ], 'one row of three per account (pick + re-login + remove, `default` included) — a phone splits a row evenly, so the pick keeps a third —, ✏️ once under them, then the two adders and the API account adder');
+    ], 'Claude rows keep pick, re-login and remove; the add controls include a separate ChatGPT login');
     assert.deepEqual(harness.getKeyboardLabels(picker).slice(0, 2), [['✓ Main · me@example.com', '🔑', '🗑'], ['✏️ Rename an account']]);
     assert.match(picker?.text ?? '', /OpenCode providers: none connected yet/);
     // The default's probe lands on its hidden record (the usage ranking and the CLI twin read it there), never on the registry.

@@ -511,6 +511,8 @@ the text says how each provider is signed in (`accounts.providerSubscription` fo
 subscription's usage windows under it like an account's (`state.openCodeProviderUsage`, `utils/openCodeUsage.ts`). Typed form: `/accounts use <provider>/<model>`
 (a value with a `/`; never in General). The factory returns `pickClaudeAccount` (the `/accounts` pick, login check included) for the `/limits` board.
 
+**Named OpenAI logins:** the OpenAI add button uses the same name capture and validation as Claude, then starts the OpenCode headless OAuth driver with a separate data home. Signed-in accounts get a named pick button in a topic and a key button to reauthenticate. Only the topic's selected account carries the check mark; the default provider rows still use the default OpenCode server.
+
 ## `fallbackChain.ts`
 
 `/limits_autoswitch` (hidden alias `/fallback`; `/auto_continue_limits` opens the same screen; `/limits` hands it the old text verbs through `runAutoSwitchCommand`) and the buttons

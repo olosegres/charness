@@ -7,9 +7,10 @@ import { OpenCodeAdapter } from './openCodeAdapter';
 import type { OpenCodePendingQuestion } from './openCodeAdapter';
 import { TerminalAdapter } from './terminalAdapter';
 import { ClaudeJsonStreamAdapter } from './claudeJsonStreamAdapter';
-import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, checkIsClaudeBackend } from './adapterNames';
+import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, openCodeAdapterName, checkIsClaudeBackend } from './adapterNames';
 import type { SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
 import type { ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
+import type { OpenCodeProfile } from '../utils/openCodeProfiles';
 
 // The predicate lives with the names (a reader of a name should not load a backend); callers keep importing it here.
 export { checkIsClaudeBackend };
@@ -344,15 +345,30 @@ export function registerAdapterEventHandlers(handlers: {
   }
 }
 
-export function getAdapter(name: string): AgentAdapter {
-  let adapter = adapterInstances.get(name);
+let readThreadOpenCodeProfile: ((key: SessionKey) => OpenCodeProfile | undefined) | undefined;
+
+export function registerOpenCodeProfileReader(reader: typeof readThreadOpenCodeProfile): void {
+  readThreadOpenCodeProfile = reader;
+}
+
+export function getAdapter(name: string, key?: SessionKey): AgentAdapter {
+  return getAdapterInstance(name, name === openCodeAdapterName && key ? readThreadOpenCodeProfile?.(key) : undefined);
+}
+
+export function getOpenCodeProfileAdapter(profile?: OpenCodeProfile): AgentAdapter {
+  return getAdapterInstance(openCodeAdapterName, profile);
+}
+
+function getAdapterInstance(name: string, profile?: OpenCodeProfile): AgentAdapter {
+  const instanceKey = profile ? `${name}:${profile.id}` : name;
+  let adapter = adapterInstances.get(instanceKey);
   if (!adapter) {
     const factory = adapterFactories[name];
     if (!factory) {
       throw new Error(`Unknown adapter: ${name}. Available: ${Object.keys(adapterFactories).join(', ')}`);
     }
-    adapter = factory();
-    adapterInstances.set(name, adapter);
+    adapter = profile ? new OpenCodeAdapter(profile) : factory();
+    adapterInstances.set(instanceKey, adapter);
     wireAdapterEvents(adapter);
     if (displayPrefsReader && checkAdapterTakesDisplayPrefs(adapter)) {
       adapter.setDisplayPrefsReader(displayPrefsReader);
@@ -539,7 +555,7 @@ export function getClaudeModeAction(input: {
  * `ensureAgentSession`, which refuses when no adapter is picked.
  */
 export function getThreadAdapter(key: SessionKey): AgentAdapter {
-  return getAdapter(getThreadAdapterNameRaw(key) ?? resolveClaudeBackendName(key));
+  return getAdapter(getThreadAdapterNameRaw(key) ?? resolveClaudeBackendName(key), key);
 }
 
 /**

@@ -218,6 +218,8 @@ export interface AgentData {
    * after a bot restart (plan §13.19).
    */
   opencodeSessionId?: string;
+  /** Named ChatGPT login for this topic's OpenCode session; absent uses the regular server. */
+  openCodeProfileId?: string;
   /**
    * Per-thread "seen" watermark advanced at each turn end (see
    * {@link SeenWatermark}). Lets a bot restart compute how much output the agent

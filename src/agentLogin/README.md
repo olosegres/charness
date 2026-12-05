@@ -39,3 +39,4 @@ owned by the bot and relays it through the topic. `bot.ts` wires the ports (`rep
   profile only) and the Console login is stopped; any other credential, or a key in a subscription sign-in, is refused
   and the flow stays armed.
 - The parse and decision helpers are `../utils/claudeAuthLogin.ts` and `../utils/openCodeAuthLogin.ts`.
+- The named ChatGPT button in `/accounts` uses the same OpenCode OAuth driver in headless mode, but gives the CLI the account's own `XDG_DATA_HOME`. Success requires an OAuth record in that directory and never reloads the default server.

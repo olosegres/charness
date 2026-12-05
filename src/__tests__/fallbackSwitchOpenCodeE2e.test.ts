@@ -139,6 +139,52 @@ const chainOpenCodeModel = 'openai/gpt-5';
 const chainOpenCodeModelAlternative = 'google/gemini-2.5-pro';
 const sameProviderOpenCodeModel = 'openai/gpt-5-mini';
 const openCodeModels = [defaultOpenCodeModel, chainOpenCodeModel, chainOpenCodeModelAlternative, sameProviderOpenCodeModel] as const;
+const profileRouteLog = 'opencode-account-routes.jsonl';
+
+/** Fake the device authorization and the profile-specific server, sharing the flow's session store. */
+function writeOpenCodeAccountLauncher(layout: IsolatedInstanceLayout, upstream: string): void {
+  const defaultBinary = writeFakeOpenCodeBinary(layout.binDir, { version: fakeOpenCodeVersion, models: openCodeModels });
+  const catalogBinary = `${defaultBinary}-catalog`;
+  fs.renameSync(defaultBinary, catalogBinary);
+  const script = path.join(layout.binDir, 'opencode-account.cjs');
+  fs.writeFileSync(script, `
+const { spawnSync } = require('node:child_process');
+const { mkdirSync, readFileSync, writeFileSync, appendFileSync } = require('node:fs');
+const { createServer, request } = require('node:http');
+const path = require('node:path');
+const args = process.argv.slice(2);
+const authDir = path.join(process.env.XDG_DATA_HOME || path.join(process.env.HOME, '.local', 'share'), 'opencode');
+const authFile = path.join(authDir, 'auth.json');
+if (args[0] === 'auth') {
+  if (args.join(' ') !== 'auth login -p openai -m ChatGPT Pro/Plus (headless)') process.exit(2);
+  if (!process.env.XDG_DATA_HOME) process.exit(3);
+  console.log('Go to: https://auth.example.test/codex/device\\nEnter code: TEST-1234');
+  mkdirSync(authDir, { recursive: true });
+  writeFileSync(authFile, JSON.stringify({ openai: { type: 'oauth', access: path.basename(process.env.XDG_DATA_HOME) } }));
+} else if (args.join(' ') === 'db path') {
+  console.log(path.join(authDir, 'opencode-custom.db'));
+} else if (args[0] === 'serve') {
+  const account = JSON.parse(readFileSync(authFile, 'utf8')).openai.access;
+  if (!process.env.OPENCODE_SERVER_PASSWORD) process.exit(4);
+  const auth = 'Basic ' + Buffer.from(process.env.OPENCODE_SERVER_USERNAME + ':' + process.env.OPENCODE_SERVER_PASSWORD).toString('base64');
+  const server = createServer((incoming, outgoing) => {
+    if (incoming.headers.authorization !== auth) { outgoing.writeHead(401).end(); return; }
+    if (incoming.url.includes('/prompt_async')) appendFileSync(${JSON.stringify(path.join(layout.fakeLogDir, profileRouteLog))}, JSON.stringify({ account, url: incoming.url, db: process.env.OPENCODE_DB }) + '\\n');
+    const relay = request(new URL(incoming.url, ${JSON.stringify(upstream)}), { method: incoming.method, headers: incoming.headers }, response => {
+      outgoing.writeHead(response.statusCode, response.headers);
+      response.pipe(outgoing);
+    });
+    outgoing.on('close', () => relay.destroy());
+    relay.on('error', () => outgoing.destroy());
+    incoming.pipe(relay);
+  });
+  server.listen(Number(args[args.indexOf('--port') + 1]), '127.0.0.1');
+} else {
+  process.exit(spawnSync(${JSON.stringify(catalogBinary)}, args, { stdio: 'inherit' }).status ?? 1);
+}
+`);
+  fs.writeFileSync(defaultBinary, `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+}
 /** The summary the CLI wrote when it compacted the Claude conversation, and a word of its body. */
 const compactionSummaryStart = 'This session is being continued from a previous conversation that ran out of context.';
 const compactionSummaryMarker = 'Primary Request and Intent';
@@ -304,7 +350,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     // The OpenCode server the bot adopts, and the `opencode` CLI it shells out to, on the instance's private PATH.
     fakeOpenCode = new FakeOpenCodeServer({ version: fakeOpenCodeVersion, models: openCodeModels, defaultModel: defaultOpenCodeModel });
     const openCodeUrl = await fakeOpenCode.start(await getFreePort());
-    writeFakeOpenCodeBinary(layout.binDir, { version: fakeOpenCodeVersion, models: openCodeModels });
+    writeOpenCodeAccountLauncher(layout, openCodeUrl);
     writeInstanceEnvFile(layout, {
       TELEGRAM_BOT_TOKEN: fakeBotToken,
       TELEGRAM_API_ROOT: apiRoot,
@@ -696,6 +742,54 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     assert.match(picker.text, /✓ google — API key\n/);
     const usage = readPersistedState(getLayout()).openCodeProviderUsage as Record<string, { usage?: { buckets: unknown[] } }> | undefined;
     assert.equal(usage?.openai?.usage?.buckets.length, 2, 'the poller left the seeded snapshot alone (auth.json lists no such provider)');
+  });
+
+  it('adds two named ChatGPT accounts from /accounts and routes the same topic session through each selected login', async () => {
+    const threadId = claudeToOpenCode.threadId;
+    const sessionId = getOpenCodeSessionOf(claudeToOpenCode.folder).id;
+    const openAccounts = () => claudeTopic.sendAndAwaitReply('/accounts', 'OpenCode providers');
+    const defaultAuth = path.join(getLayout().instanceHome, '.local', 'share', 'opencode', 'auth.json');
+    const defaultAuthBefore = fs.existsSync(defaultAuth) ? fs.readFileSync(defaultAuth, 'utf8') : null;
+
+    for (const [label, id] of [['Work ChatGPT', 'work-chatgpt'], ['Personal ChatGPT', 'personal-chatgpt']]) {
+      const screen = await openAccounts();
+      await claudeTopic.tapAndAwaitAnswer(screen, 'acct_addchatgpt');
+      await claudeTopic.waitForMessage('the name prompt', (message) => message.message_id > screen.message_id && message.text.includes('Send a name for this ChatGPT account'));
+      fakeTelegram.pushOperatorMessage(threadId, label);
+      await claudeTopic.waitForMessage('the device sign-in', (message) => message.message_id > screen.message_id && message.text.includes(`To connect \`${label}\``) && message.text.includes('TEST-1234'));
+      await claudeTopic.waitForMessage('the named login confirmation', (message) => message.message_id > screen.message_id && message.text.includes(`\`${label}\` connected via OAuth`));
+      const auth = path.join(getLayout().dataDir, 'opencode-profiles', id, 'opencode', 'auth.json');
+      assert.equal(JSON.parse(fs.readFileSync(auth, 'utf8')).openai.access, id);
+    }
+    assert.equal(fs.existsSync(defaultAuth) ? fs.readFileSync(defaultAuth, 'utf8') : null, defaultAuthBefore);
+
+    let screen = await openAccounts();
+    assert.ok(screen.text.includes('• Work ChatGPT') && screen.text.includes('• Personal ChatGPT'));
+    for (const [label, id] of [['Work ChatGPT', 'work-chatgpt'], ['Personal ChatGPT', 'personal-chatgpt']]) {
+      await claudeTopic.tapAndAwaitAnswer(screen, `acct_chatgpt_use_${id}`);
+      await getCharness().waitFor('the check mark to follow the selected account', replyTimeoutMs, () => screen.text.includes(`✓ ${label}`));
+      const probe = `ACCOUNT-${id}`;
+      ask(threadId, probe);
+      await getCharness().waitFor('the prompt to reach the original session', agentStartTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(probe) && prompt.sessionId === sessionId && prompt.model === chainOpenCodeModel));
+      const routes = readJsonLines<{ account: string; url: string; db: string }>(path.join(getLayout().fakeLogDir, profileRouteLog));
+      assert.equal(routes.at(-1)?.account, id);
+      assert.match(routes.at(-1)?.url ?? '', new RegExp(`/session/${sessionId}/prompt_async`));
+      assert.equal(routes.at(-1)?.db, path.join(path.dirname(defaultAuth), 'opencode-custom.db'));
+      const answer = `Reply through ${label}`;
+      fakeOpenCode.emitAssistantText(sessionId, `msg_${id}`, answer);
+      fakeOpenCode.emitSessionIdle(sessionId);
+      await claudeTopic.waitForMessage('the selected session to answer', (message) => message.message_id > screen.message_id && message.text.includes(answer));
+    }
+    const processFile = path.join(getLayout().dataDir, 'opencode-profiles', 'personal-chatgpt', '.server');
+    const readProfilePid = (): number => JSON.parse(fs.readFileSync(processFile, 'utf8')).pid;
+    const profilePid = readProfilePid();
+    await restartWithState(() => {});
+    screen = await openAccounts();
+    assert.ok(screen.text.includes('✓ Personal ChatGPT'), 'the selected account survived the restart');
+    assert.equal(readProfilePid(), profilePid, 'the bot adopted the same profile server instead of starting another');
+    assert.equal(readAgent(threadId)?.opencodeSessionId, sessionId);
+    await claudeTopic.tapAndAwaitAnswer(screen, 'acct_chatgpt_default');
+    await getCharness().waitFor('the default provider to get its check mark again', replyTimeoutMs, () => screen.text.includes('✓ openai') && !screen.text.includes('✓ Personal ChatGPT'));
   });
 
   it('an idle Claude account frozen at 100 % — stale, its resets already passed, no token to re-read it — shows a bare 0 % with the stale mark on /limits and /accounts, never «100% 🔄 in 1m»', async () => {

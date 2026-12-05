@@ -1347,27 +1347,8 @@ async function ensureOpenCodeServerUnlocked(): Promise<void> {
   console.log(`[OpenCode] Starting server on port ${port}... (${opencodeCmd})`);
 
   const serverLaunch = getToolLaunch(opencodeCmd, ['serve', '--hostname', '127.0.0.1', '--port', port]);
-  // Not `resolveDataDir()` (`state.ts`, which the hot supervisor must not import): resolved against the folder the supervisor
-  // and its workers agree on.
-  const dataDirectory = resolveOwnDataDirectory();
   const serverCredential = prepareOpenCodeServerCredential(endpoint);
-  const serverEnv: NodeJS.ProcessEnv = {
-    ...getOpenCodeChildEnv(),
-    PATH: getNpmGlobalSearchPath(),
-    // Every route requires this password (Basic auth): loopback is shared by every account of the machine, and the API
-    // drives agents that run as the bot's user. A new one per generation (or the operator's `OPENCODE_PASSWORD`).
-    [openCodeServerUsernameEnvName]: serverCredential.username,
-    [openCodeServerPasswordEnvName]: serverCredential.password,
-    // Enable OpenCode's background-subagents (experimental in 1.17.11): lets the
-    // bot detach a synchronous sub-agent that is blocking a session via
-    // `POST /experimental/session/:id/background` so a new message can be
-    // answered while the sub-agent keeps running (its result is auto-injected
-    // back when it finishes). Without this the whole session is locked for the
-    // entire sub-agent run and the topic looks hung.
-    OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'true',
-    // The skills the bot gives its agents (`utils/agentPlugin.ts`) while the instance's «Bot skills» switch is on; OpenCode reads the folder once, at start.
-    ...getOpenCodeAgentConfigEnv(process.env, dataDirectory, checkIsBotSkillsEnabled(null)),
-  };
+  const serverEnv = getOpenCodeServeEnv(serverCredential);
   // The bot's compaction plugin, so an overflow compaction (which never gets the
   // bot's per-invocation instruction) still gets the resume guidance. Installed
   // before the spawn so the new server's first folder instance already loads it.
@@ -1526,6 +1507,19 @@ async function ensureOpenCodeServerUnlocked(): Promise<void> {
 
 export function ensureOpenCodeServer(): Promise<void> {
   return runOpenCodeServerLifecycle(ensureOpenCodeServerUnlocked);
+}
+
+export function getOpenCodeServeEnv(credential: Pick<OpenCodeServerCredential, 'username' | 'password'>): NodeJS.ProcessEnv {
+  return {
+    ...getOpenCodeChildEnv(),
+    PATH: getNpmGlobalSearchPath(),
+    // Every route requires Basic auth: loopback is shared and the API drives agents as the bot's user.
+    [openCodeServerUsernameEnvName]: credential.username,
+    [openCodeServerPasswordEnvName]: credential.password,
+    // Let a new message detach a synchronous sub-agent rather than waiting for its whole run.
+    OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'true',
+    ...getOpenCodeAgentConfigEnv(process.env, resolveOwnDataDirectory(), checkIsBotSkillsEnabled(null)),
+  };
 }
 
 /**
