@@ -74,6 +74,8 @@ const storeSignInsRunning = new Set<string>();
 const openCodeSignIns: Array<{ key: SessionKey; profileId: string }> = [];
 /** The named logins the stand-in tracker was told «➕ Add» created, and how often it was asked to release abandoned ones. */
 const notedNewLogins: string[] = [];
+/** The new logins whose sign-in the screen said had started (their method menu shown). */
+const startedNewLogins: string[] = [];
 let abandonedReleases = 0;
 const openCodeMoves: Array<{ key: SessionKey; profileId: string | undefined }> = [];
 /** The accounts the models were asked of (`undefined` = the store login). */
@@ -189,7 +191,10 @@ describe('claudeAccounts: /accounts over its ports', () => {
         openCodeSignIns.push({ key, profileId: profile.id });
       },
       checkIsOpenCodeStoreSignInRunning: (provider) => storeSignInsRunning.has(provider),
-      noteNewOpenCodeLogin: (profile) => { notedNewLogins.push(profile.id); },
+      noteNewOpenCodeLogin: (profile) => {
+        notedNewLogins.push(profile.id);
+        return () => { startedNewLogins.push(profile.id); };
+      },
       releaseAbandonedOpenCodeLogins: async () => { abandonedReleases += 1; },
       pickOpenCodeProfile: async (key, profile) => {
         openCodeMoves.push({ key, profileId: profile?.id });
@@ -561,7 +566,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.match(harness.edits.at(-1)?.text ?? '', /^👤 Claude account «team»\nteam@example\.com, personal pro\nNo topic runs on it\.$/);
     assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_login_team'], ['acct_ren_team'], ['acct_rm_team'], ['acct_mgl']]);
     await harness.tapButton(picker!.messageId!, 'acct_rm_team');
-    assert.match(harness.edits.at(-1)?.text ?? '', /Remove profile team \(team@example\.com\)\? .* 1 topic/);
+    assert.match(harness.edits.at(-1)?.text ?? '', /Remove profile team \(team@example\.com\)\? .* topics that picked it: 1 —/);
     const callsBefore = applyEverywhereCalls;
     await harness.tapButton(picker!.messageId!, 'acct_rmok_team');
     assert.equal(harness.state.getClaudeProfileRecord('team'), undefined);
@@ -1064,6 +1069,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       assert.deepEqual(openCodeSignIns.at(-1), { key: harness.key, profileId: 'team-router' });
       assert.equal(abandonedReleases, releasesBefore + 1, 'a login an earlier ➕ left unsigned gives its name back before the name is checked');
       assert.equal(notedNewLogins.at(-1), 'team-router', 'the new named login is remembered until its first sign-in signs it in');
+      assert.equal(startedNewLogins.at(-1), 'team-router', 'and told once its method menu is shown: until then it counts as under way');
       assert.equal(fs.readFileSync(path.join(dataDir, 'opencode-profiles', 'team-router', 'provider'), 'utf8'), 'openrouter');
       assert.equal(accounts.checkIsAwaitingProfileName(harness.key), false);
     } finally {
@@ -1173,13 +1179,13 @@ describe('claudeAccounts: /accounts over its ports', () => {
       await harness.runCommand('accounts');
       const screen = harness.replies.at(-1)!;
       await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrm', 1));
-      assert.equal(harness.edits.at(-1)?.text, '🗑 Remove the OpenCode account «Second» (OpenAI · second@example.com)? Its sign-in is deleted. 1 topic(s) run on it and move to «Home» with their conversation.');
+      assert.equal(harness.edits.at(-1)?.text, '🗑 Remove the OpenCode account «Second» (OpenAI · second@example.com)? Its sign-in is deleted. Topics on it: 1 — they move to «Home» with their conversation.');
       assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [[oc(screen.messageId!, 'ocrmok', 1)], [oc(screen.messageId!, 'ocmg', 1)]]);
       assert.deepEqual(removedOpenCodeLogins, [], 'asking removes nothing');
       await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrmok', 1));
       assert.deepEqual(removedOpenCodeLogins, ['second']);
       assert.equal(fs.existsSync(path.join(second.dataHome, 'label')), false);
-      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '✅ OpenCode account «Second» removed. 1 topic(s) moved to «Home».');
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '✅ OpenCode account «Second» removed. Topics moved to «Home»: 1.');
     } finally {
       removedOpenCodeLogins.length = 0;
       openCodeAccounts = [];

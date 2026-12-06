@@ -196,10 +196,10 @@ export interface ClaudeAccountsPorts
   /** Whether a sign-in of `provider`'s login in OpenCode's own store is under way (its OAuth flow, or its API key awaited) in any topic. */
   checkIsOpenCodeStoreSignInRunning: (provider: string) => boolean;
   /**
-   * A named login this «➕ Add» just created: removed again when its first sign-in is cancelled or never starts (`utils/openCodeNewLogins.ts`),
-   * so its name is free again.
+   * A named login this «➕ Add» just created: removed again when its first sign-in is cancelled, refused or fails, or never starts
+   * (`utils/openCodeNewLogins.ts`), so its name is free again. Returns what to call once its sign-in started (its method menu posted).
    */
-  noteNewOpenCodeLogin: (profile: OpenCodeProfile) => void;
+  noteNewOpenCodeLogin: (profile: OpenCodeProfile) => () => void;
   /** Remove the logins a «➕ Add» created whose first sign-in ended without signing in; called before a new name is checked. */
   releaseAbandonedOpenCodeLogins: () => Promise<void>;
   /** Move a topic that runs OpenCode onto another login of the same provider (`profile` absent = the store login); the line to show. */
@@ -946,8 +946,12 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       return true;
     }
     console.log(`[accounts] added the OpenCode login ${profile.id} of ${provider}`);
-    noteNewOpenCodeLogin(profile);
-    await showOpenCodeSignInMethods(key, profile);
+    const markSignInStarted = noteNewOpenCodeLogin(profile);
+    try {
+      await showOpenCodeSignInMethods(key, profile);
+    } finally {
+      markSignInStarted();
+    }
     return true;
   }
 

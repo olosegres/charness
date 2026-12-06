@@ -225,6 +225,13 @@ export interface AgentLoginPorts {
   getOpenCodeAccountTitle?: (providerId: string, profile: OpenCodeProfile | undefined) => Promise<OpenCodeAccountTitle>;
   /** The other topic's name as the busy line shows it (`«Name»`); `null` when the bot knows none. */
   getTopicLabel?: (key: SessionKey) => string | null;
+  /**
+   * A named login's sign-in ended WITHOUT a sign-in — cancelled, refused by the busy rule, or failed — so whatever held the login
+   * for that sign-in is over (a login a ➕ Add just created is then removed: `utils/openCodeNewLogins.ts`).
+   */
+  onOpenCodeSignInEnded?: (profile: OpenCodeProfile) => void;
+  /** Whether the named login is one a ➕ Add just created that has never signed in: its failure line says it is not kept. */
+  checkIsNewOpenCodeLogin?: (profileId: string) => boolean;
   /** The OpenCode twin of {@link AgentLoginPorts.checkIsProfileMissingFromLimitsList}: `accountId` absent = the store login. */
   checkIsOpenCodeAccountMissingFromLimitsList?: (providerId: string, accountId: string | undefined) => boolean;
 }
@@ -246,6 +253,21 @@ export function appendLimitsListNote(text: string, accountName: string, isMissin
 export function createAgentLogin(ports: AgentLoginPorts) {
   const { replyToThread, deleteThreadMessage, clearAuthNotice, execFileAsync, onClaudeProfileAuthStatus, onClaudeProfileApiKey, checkIsProfileMissingFromLimitsList } = ports;
   const getTopicLabel = ports.getTopicLabel ?? ((): string | null => null);
+
+  /** A named login's sign-in is over without a sign-in (see {@link AgentLoginPorts.onOpenCodeSignInEnded}); the store login has nothing to free. */
+  function endOpenCodeSignInWithoutLogin(profile: OpenCodeProfile | undefined): void {
+    if (profile !== undefined) ports.onOpenCodeSignInEnded?.(profile);
+  }
+
+  /**
+   * The failure line of an OpenCode sign-in that is over, then the end itself: a login a ➕ Add just created is not kept, so its line says
+   * to add it again instead of signing in again.
+   */
+  async function reportOpenCodeSignInFailure(key: SessionKey, account: OpenCodeAccountTitle, profile: OpenCodeProfile | undefined, reason: string): Promise<void> {
+    const isNewLogin = profile !== undefined && ports.checkIsNewOpenCodeLogin?.(profile.id) === true;
+    await replyToThread(key, t(isNewLogin ? 'connect.oauth_failedNewAccount' : 'connect.oauth_failed', { account: formatOpenCodeAccountTitle(account), reason }));
+    endOpenCodeSignInWithoutLogin(profile);
+  }
 
   /** Per-thread in-flight `claude auth login` flows, keyed by `keyToString(key)`. */
   const pendingAuthLogins = new Map<string, PendingAuthLogin>();
@@ -557,6 +579,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     const busyLine = getBusySignInLine(k, providerId, methodLabel, profile, account);
     if (busyLine !== null) {
       await replyToThread(key, busyLine);
+      endOpenCodeSignInWithoutLogin(profile);
       return;
     }
 
@@ -577,7 +600,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       });
     } catch (e) {
       console.warn(`[connect] ${k} opencode oauth pty spawn failed:`, e);
-      await replyToThread(key, t('connect.oauth_failed', { account: accountTitle, reason: t('connect.oauth_failed_unknownReason') }));
+      await reportOpenCodeSignInFailure(key, account, profile, t('connect.oauth_failed_unknownReason'));
       return;
     }
 
@@ -725,7 +748,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     const pending = pendingOpenCodeOAuth.get(k);
     if (!pending || pending.pty !== child || pending.infoRelayed) return;
     cancelOpenCodeOAuthLogin(key);
-    await replyToThread(key, t('connect.oauth_failed', { account: formatOpenCodeAccountTitle(pending.account), reason: parseOpenCodeAuthLoginFailure(pending.output) ?? t('connect.oauth_failed_noLink') }));
+    await reportOpenCodeSignInFailure(key, pending.account, pending.profile, parseOpenCodeAuthLoginFailure(pending.output) ?? t('connect.oauth_failed_noLink'));
   }
 
   /**
@@ -758,7 +781,9 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     const isProviderAuthReloaded = isSignedIn && adapter.reloadProviderAuth ? await adapter.reloadProviderAuth() : false;
     if (!isProviderAuthReloaded) {
       const reason = isSignedIn ? t('connect.oauth_failed_notReloaded') : parseOpenCodeAuthLoginFailure(pending.output) ?? t('connect.oauth_failed_unknownReason');
-      await replyToThread(key, t('connect.oauth_failed', { account: formatOpenCodeAccountTitle(account), reason }));
+      // Signed in but not reloaded keeps its sign-in: only a login that holds none is over.
+      if (isSignedIn) await replyToThread(key, t('connect.oauth_failed', { account: formatOpenCodeAccountTitle(account), reason }));
+      else await reportOpenCodeSignInFailure(key, account, profile, reason);
       return;
     }
     const identity = readOpenCodeAccountIdentity(getOpenCodeLoginDataHome(profile), providerId);
@@ -776,8 +801,10 @@ export function createAgentLogin(ports: AgentLoginPorts) {
   function cancelPendingLogin(key: SessionKey): boolean {
     const k = keyToString(key);
     const hadPending = pendingAuthLogins.has(k) || pendingOpenCodeOAuth.has(k);
+    const cancelledProfile = pendingOpenCodeOAuth.get(k)?.profile;
     cancelClaudeAuthLogin(key);
     cancelOpenCodeOAuthLogin(key);
+    endOpenCodeSignInWithoutLogin(cancelledProfile);
     return hadPending;
   }
 

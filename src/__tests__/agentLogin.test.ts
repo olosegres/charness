@@ -693,6 +693,39 @@ describe('agentLogin: the sign-in drivers', () => {
     }
   });
 
+  it('OpenCode OAuth of a login a ➕ Add just created: a failure says it is not kept and reports the end; a busy refusal and a cancel report the end too — a store login has nothing to report', async () => {
+    const recorded = createRecordedPorts('{"loggedIn":true}');
+    const ended: string[] = [];
+    const login = createAgentLogin({ ...recorded.ports, onOpenCodeSignInEnded: (profile) => { ended.push(profile.id); }, checkIsNewOpenCodeLogin: (id) => id === 'second' });
+    const profile = createNamedLogin();
+    const otherKey = makeTelegramKey(-1001111111111, 4444);
+    try {
+      process.env.FAKE_OPENCODE_MODE = 'fail';
+      await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)', profile);
+      await waitUntil('the failure line', () => recorded.replies.some((reply) => reply.includes('was not signed in')));
+      assert.match(recorded.replies.at(-1) ?? '', /^❌ «Second» \(openai\) was not signed in: .*\. The new account was not kept — add it again with ➕ in \/accounts\.$/);
+      assert.deepEqual(ended, ['second'], 'the failed sign-in is over');
+
+      process.env.FAKE_OPENCODE_MODE = 'loopback';
+      await login.startOpenCodeOAuthLogin(otherKey, 'openai', 'ChatGPT Pro/Plus (browser)');
+      await waitUntil('the loopback hint', () => login.checkIsOpenCodeOAuthAwaitingReply(otherKey));
+      await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)', profile);
+      assert.match(recorded.replies.at(-1) ?? '', /^⏳ Another openai sign-in in the browser is waiting/);
+      assert.deepEqual(ended, ['second', 'second'], 'a busy refusal ends it at once');
+      login.cancelPendingLogin(otherKey);
+      assert.deepEqual(ended, ['second', 'second'], 'the store login\'s cancel frees nothing');
+
+      await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)', profile);
+      await waitUntil('the loopback hint of the login', () => login.checkIsOpenCodeOAuthAwaitingReply(key));
+      assert.equal(login.cancelPendingLogin(key), true);
+      assert.deepEqual(ended, ['second', 'second', 'second'], 'a cancel (/esc) ends it');
+    } finally {
+      login.cancelPendingLogin(key);
+      login.cancelPendingLogin(otherKey);
+      delete process.env.FAKE_OPENCODE_MODE;
+    }
+  });
+
   it('OpenCode OAuth: a cancel ends the pty', async () => {
     const recorded = createRecordedPorts('{"loggedIn":true}');
     const login = createAgentLogin(recorded.ports);

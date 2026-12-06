@@ -1,9 +1,12 @@
 /**
  * @description The named OpenCode logins a «➕ Add» created and that have not signed in yet (decision (agent), final review W4): a login
- * whose first sign-in is cancelled, refused (another topic's flow is busy) or never started — the method menu left untapped — holds no
- * sign-in and would only keep its name taken and sit on `/accounts` and `/limits` as «🔑 not signed in». Once nothing is under way for it
- * any more it is removed, so its name is free again. A login that signed in is forgotten here (it is an account like any other); one
- * the operator removed meanwhile is forgotten too. Kept in memory: a restart in between leaves such a login, which ⚙️ Manage removes.
+ * whose first sign-in is cancelled, refused (another topic's flow is busy), fails, or never starts — the method menu left untapped for
+ * 15 minutes — holds no sign-in and would only keep its name taken and sit on `/accounts` and `/limits` as «🔑 not signed in». Once nothing
+ * is under way for it any more it is removed, so its name is free again: at once when its sign-in ends (the bot calls
+ * {@link releaseAbandoned} then), before a new name is checked, and every minute. From the moment it is noted until its method menu is
+ * posted it counts as under way by itself (the menu is still being read from the server). A login that signed in is forgotten here
+ * (it is an account like any other); one the operator removed meanwhile is forgotten too. Kept in memory: a restart in between leaves
+ * such a login, which ⚙️ Manage removes.
  */
 
 import type { OpenCodeProfile } from './openCodeProfiles';
@@ -24,6 +27,8 @@ export interface NewOpenCodeLoginsPorts {
 
 export function createNewOpenCodeLogins(ports: NewOpenCodeLoginsPorts, sweepIntervalMs = newOpenCodeLoginSweepIntervalMs) {
   const waiting = new Set<string>();
+  /** Noted, its method menu not posted yet: under way whatever the ports say. */
+  const starting = new Set<string>();
   let timer: ReturnType<typeof setInterval> | null = null;
 
   function stopTimerWhenIdle(): void {
@@ -44,12 +49,12 @@ export function createNewOpenCodeLogins(ports: NewOpenCodeLoginsPorts, sweepInte
         waiting.delete(id);
         continue;
       }
-      if (ports.checkIsSignInUnderWay(profile)) continue;
+      if (starting.has(id) || ports.checkIsSignInUnderWay(profile)) continue;
       try {
         await ports.remove(profile);
         waiting.delete(id);
         removed.push(id);
-        console.log(`[accounts] removed the OpenCode login ${id}: its first sign-in was cancelled or never started`);
+        console.log(`[accounts] removed the OpenCode login ${id}: its first sign-in ended without signing it in`);
       } catch (error) {
         console.warn(`[accounts] could not remove the abandoned OpenCode login ${id}:`, error instanceof Error ? error.message : error);
       }
@@ -58,13 +63,24 @@ export function createNewOpenCodeLogins(ports: NewOpenCodeLoginsPorts, sweepInte
     return removed;
   }
 
-  /** Remember a login «➕ Add» just created; it is looked at every {@link newOpenCodeLoginSweepIntervalMs} until it signs in or goes. */
-  function note(profile: OpenCodeProfile): void {
+  /**
+   * Remember a login «➕ Add» just created; it is looked at every {@link newOpenCodeLoginSweepIntervalMs} until it signs in or goes. It
+   * counts as under way until the returned callback says its sign-in started (its method menu posted, or its one method begun).
+   */
+  function note(profile: OpenCodeProfile): () => void {
     waiting.add(profile.id);
-    if (timer !== null) return;
-    timer = setInterval(() => { void releaseAbandoned(); }, sweepIntervalMs);
-    timer.unref();
+    starting.add(profile.id);
+    if (timer === null) {
+      timer = setInterval(() => { void releaseAbandoned(); }, sweepIntervalMs);
+      timer.unref();
+    }
+    return () => { starting.delete(profile.id); };
   }
 
-  return { note, releaseAbandoned };
+  /** Whether the login is one «➕ Add» created that has not signed in (nor been removed) yet. */
+  function checkIsNew(id: string): boolean {
+    return waiting.has(id);
+  }
+
+  return { note, releaseAbandoned, checkIsNew };
 }

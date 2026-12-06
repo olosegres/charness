@@ -198,6 +198,17 @@ export interface FakeOpenCodeOptions {
   store?: { authFile: string; alwaysConnected?: readonly string[] };
 }
 
+/** A provider {@link FakeOpenCodeServer.addCatalogProviders} lists beside the served ones. */
+export interface FakeCatalogProvider {
+  id: string;
+  name: string;
+  /** How OpenCode enables it (`env`: a key in one of {@link env}); absent: not said. */
+  source?: 'env' | 'config' | 'api' | 'custom';
+  env?: readonly string[];
+  /** Counted as connected (OpenCode can use it now) without a stored sign-in. */
+  isConnected?: boolean;
+}
+
 /** OpenCode's ChatGPT plugin's sign-in methods, as `GET /provider/auth` lists them. */
 const chatGptAuthMethods = [
   { type: 'oauth', label: 'ChatGPT Pro/Plus (browser)' },
@@ -767,10 +778,29 @@ export class FakeOpenCodeServer {
     return { defaultModel: { providerID, modelID: rest.join('/') }, plugin: [`file:///fake-opencode/plugins/${loadBuiltOpenCodeCompactPlugin().openCodeCompactPluginFileName}`] };
   }
 
+  /** Providers listed in `GET /provider` beside the served models' ones, added by {@link addCatalogProviders}. */
+  private readonly extraCatalogProviders: FakeCatalogProvider[] = [];
+
+  /**
+   * List more providers in `GET /provider` — ones OpenCode knows but serves no model of here (the «More providers…» pages), or one it
+   * enables without a stored sign-in (`source: 'env'` with the variables it reads, `isConnected`). The bot reads the catalog anew only
+   * after its cache lapses or a restart.
+   */
+  addCatalogProviders(providers: readonly FakeCatalogProvider[]): void {
+    this.extraCatalogProviders.push(...providers);
+  }
+
   /** `GET /provider`: every provider of the served models with its name, each connected — as the real server counts one it serves models for. */
-  private buildProviderCatalog(): { all: Array<{ id: string; name: string; env: string[] }>; connected: string[] } {
+  private buildProviderCatalog(): { all: Array<{ id: string; name: string; env: string[]; source?: string }>; connected: string[] } {
     const ids = [...new Set(this.options.models.map((label) => label.split('/')[0]))];
-    return { all: ids.map((id) => ({ id, name: providerDisplayNames[id] ?? id, env: [] })), connected: ids.filter((id) => this.checkIsConnected(id)) };
+    const extra = this.extraCatalogProviders.filter((provider) => !ids.includes(provider.id));
+    return {
+      all: [
+        ...ids.map((id) => ({ id, name: providerDisplayNames[id] ?? id, env: [] })),
+        ...extra.map((provider) => ({ id: provider.id, name: provider.name, env: [...(provider.env ?? [])], ...(provider.source === undefined ? {} : { source: provider.source }) })),
+      ],
+      connected: [...ids.filter((id) => this.checkIsConnected(id)), ...extra.filter((provider) => provider.isConnected === true).map((provider) => provider.id)],
+    };
   }
 
   /** Whether the server serves `providerId`: every provider without {@link FakeOpenCodeOptions.store}, else the store's sign-ins. */

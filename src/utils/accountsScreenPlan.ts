@@ -298,19 +298,21 @@ export function buildOpenCodeAccountView(account: OpenCodeScreenAccount, ref: Op
  * @description The removal question of an OpenCode account. A named login: its sign-in is deleted, and the topics on it move to the
  * provider's login in OpenCode's own store (`storeLabel`) with their conversation — or, with no such login, keep it and meet the
  * provider's sign-in error. A store login: its sign-in leaves OpenCode's own store (`opencode` run by hand uses it too); one OpenCode
- * enables from an environment variable is said to stay active while that variable is set.
+ * enables from an environment variable holds nothing to remove — the screen says it stays active while that variable is set, and how to
+ * drop it, with ⬅️ Back only.
  */
 export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount; ref: OpenCodeButtonRef; storeLabel: string | null }): ScreenView {
   const { account, topicCount } = input.account;
   const back = { text: t('account.backButton'), data: buildAccountOpenCodeCallback('ocmg', input.ref) };
   const confirm = (text: string) => ({ text, data: buildAccountOpenCodeCallback('ocrmok', input.ref) });
   if (account.id === openCodeStoreAccountId) {
-    // One OpenCode enables from an environment variable stays active whatever is removed: the question says so before the «Yes».
-    const text = account.source === 'env'
-      ? t('accounts.confirmDisconnectEnv', { name: account.label, provider: account.providerName, variable: account.envVar ?? t('accounts.envVariableUnknown') })
-      : t('accounts.confirmDisconnectStore', { name: account.label, provider: account.providerName });
+    // One OpenCode enables from an environment variable holds nothing a disconnect could remove: the screen says how it is dropped,
+    // with no «Yes» that would change nothing (final review 2, nit 4).
+    if (account.source === 'env') {
+      return { text: t('accounts.envAccountStaysActive', { name: account.label, provider: account.providerName, variable: account.envVar ?? t('accounts.envVariableUnknown') }), rows: [[back]] };
+    }
     return {
-      text,
+      text: t('accounts.confirmDisconnectStore', { name: account.label, provider: account.providerName }),
       rows: [[confirm(t('accounts.confirmDisconnectButton', { provider: shortenClaudeProfileLabel(account.label) }))], [back]],
     };
   }

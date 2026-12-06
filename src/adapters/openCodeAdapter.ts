@@ -2027,7 +2027,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
     // Listen for unexpected server crashes (OOM kill, segfault, etc.)
     if (profile) {
-      const server = createOpenCodeProfileServer(profile, () => this.handleServerCrash(null, null));
+      // A server adopted after boot with another skills setting is replaced once idle, not only by the boot repairs (final review 2 W1).
+      const server = createOpenCodeProfileServer(profile, () => this.handleServerCrash(null, null), () => { void this.replaceMislaunchedServer(); });
       this.profileServer = server;
       this.serverRestartOps = {
         ...defaultOpenCodeServerRestartOps,

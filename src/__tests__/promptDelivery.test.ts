@@ -550,6 +550,13 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const switchBody = getBody('async function switchThreadAdapter(', 'function getStartReadyInfoBlock(');
     assert.match(switchBody, /const openCodeAccount = namedOpenCodeAccount === undefined \? switched\.ids\.openCodeProfileId : namedOpenCodeAccount \?\? undefined;/, 'a caller\'s target wins; else the login the topic keeps or gets back with its parked session');
     assert.doesNotMatch(switchBody, /next\.openCodeProfileId = options\./, 'no path writes the login from the options alone');
+    // A login removed since is dropped, whichever way it came (kept, restored from the parked slot, named): checked right before the write.
+    const existence = switchBody.indexOf('getOpenCodeProfile(resolveDataDir(), openCodeAccount) !== undefined');
+    assert.ok(existence > switchBody.indexOf('const openCodeAccount = ') && existence < switchBody.indexOf('next.openCodeProfileId = openCodeAccount;'), 'a gone login is never written');
+    const removal = getBody('async function removeNamedOpenCodeLogin(', 'async function moveTopicOffRemovedOpenCodeLogin(');
+    assert.ok(removal.indexOf('if (parked?.openCodeProfileId !== profile.id) continue;') > 0 && removal.indexOf('delete kept.openCodeProfileId;') < removal.indexOf('await removeOpenCodeAccount(profile);'), 'the removal clears the login from parked slots first');
+    // `/opencode` back to a parked named login names it in the question and reads the model from its own server.
+    assert.match(getBody('async function resolveBackendSwitchTarget(', 'async function askBeforeCrossBackendSwitch('), /const parkedLogin = state\.getParkedSession\(key\)\?\.openCodeProfileId;[^]*getOpenCodeProfileAdapter\(profile\)[^]*account: profile\.id/);
     // A hand-over names a login only when one was picked: a store rung as `null`; `/opencode` names none and gets the parked login back.
     assert.match(getBody('function buildBackendSwitchTargetOfRung(', 'async function announceOpenCodeMoveCancelled('), /return \{ \.\.\.target, account: to\.account \?\? null \};/);
     assert.match(getBody('async function executeBackendSwitch(', 'async function checkIsPickBeyondLimit('), /openCodeAccount: target\.backend === 'opencode' \? target\.account : undefined,/);

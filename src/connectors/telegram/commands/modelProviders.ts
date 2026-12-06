@@ -73,7 +73,7 @@ export interface ConnectMethodSnapshot {
   methods: OpenCodeAuthMethod[];
   /** Absent = OpenCode's own store. */
   profile?: OpenCodeProfile;
-  /** When the menu was posted; absent for a menu never posted (one method starts at once). */
+  /** When the menu was posted; absent for a menu never posted (one method starts at once) and once a method of it was tapped. */
   shownAtMs?: number;
 }
 
@@ -1244,6 +1244,9 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       const method = entry?.methods[Number(ctx.match[1])];
       if (!entry || !method) { await ctx.answerCbQuery(t('cb.connect_method_expired')); return; }
       await ctx.answerCbQuery();
+      // A tapped menu no longer waits for a pick: the sign-in it started is under way by itself (its flow, its key prompt), and once
+      // that ends without a sign-in nothing holds the account any more. The menu itself stays usable.
+      delete entry.shownAtMs;
       await startConnectMethod(key, entry, method);
     });
 

@@ -9,7 +9,7 @@
  *   2. ➕ → OpenCode · OpenRouter → «Team» → the key: the provider's FIRST account goes into OpenCode's own store under that name;
  *   3. ➕ → OpenCode · OpenRouter → «Research» → the key: a second one becomes a named login with its own sign-in file;
  *   4. ➕ → OpenCode · OpenAI → «Second» → 🌐 the browser method: the link is relayed; meanwhile another topic's browser sign-in («Third»)
- *      is refused with the busy line; the pasted callback address is deleted and replayed, the account signs in with email and plan;
+ *      is refused with the busy line, which removes the login that ➕ just made — the same name is accepted again; the pasted callback address is deleted and replayed, the account signs in with email and plan;
  *   5. the `/accounts` text: every account a block, one blank line apart, ✓ where the topic runs; buttons of the removed kinds answer
  *      «out of date»;
  *   6. a move while the agent works waits for the turn's end (same session, model kept); the ✓ row opens that login's model page;
@@ -103,6 +103,8 @@ let general: TopicDriver;
 let driverA: TopicDriver;
 let driverB: TopicDriver;
 let driverC: TopicDriver;
+/** The folder id of the login named «Third»: a removed login's id is never given out again, so the one re-added after its refusal has another. */
+let thirdId = 'third';
 let driverD: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
 /** Topic A's one OpenCode conversation: every move keeps it. */
@@ -380,6 +382,20 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const busy = await driverB.waitForMessage('the busy line', (message) => message.message_id > menuB.message_id && message.text.startsWith('⏳ Another OpenAI sign-in in the browser is waiting ('));
     assert.doesNotMatch(busy.text, /#\d/, 'the other topic is named, or «another topic» — never by its thread id');
     assert.equal(listAuthLogins().length, loginsBefore, 'no second `opencode auth login` was started');
+    // The refused first sign-in of a login this ➕ just made ends it: «Third» is gone at once, and the same name is taken again (final
+    // review 2, Critical 1). Its new menu is left untapped: «Third» stays, signed out, for the steps that sign it in later.
+    await getCharness().waitFor('the refused new login to be removed', replyTimeoutMs, () => !fs.existsSync(path.join(getLoginFolder('third'), 'label')));
+    assert.ok(!(await openAccounts(driverB, topicB.threadId)).text.includes('• Third — '), '«Third» is gone from /accounts');
+    const retryB = await startAdd(driverB, topicB.threadId, 'OpenCode · OpenAI', 'OpenAI');
+    fakeTelegram.pushOperatorMessage(topicB.threadId, 'Third');
+    await driverB.waitForMessage('the same name accepted', (message) => message.message_id > retryB.message_id && message.text.startsWith('🔐 «Third» (OpenAI) — how to sign in?'));
+    assert.ok(!driverB.listMessages().some((message) => message.message_id > retryB.message_id && message.text.includes('already has that name')), 'not refused as taken');
+    const profilesRoot = path.join(getLayout().dataDir, 'opencode-profiles');
+    thirdId = fs.readdirSync(profilesRoot).find((id) => {
+      const label = path.join(profilesRoot, id, 'label');
+      return fs.existsSync(label) && fs.readFileSync(label, 'utf8') === 'Third';
+    }) ?? '';
+    assert.ok(thirdId !== '' && thirdId !== 'third', `«Third» is a new login of its own: ${thirdId}`);
 
     // Back in A: the address the browser could not open, pasted — deleted, replayed to the CLI's own callback.
     const callback = `http://localhost:${redirect.port}/auth/callback?code=fake-authorization-code-1234&state=${state}`;
@@ -435,7 +451,8 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
 
   it('an idle topic moves to the store login at once, same conversation and model; /esc drops a move that waits for the turn\'s end', async () => {
     const screen = await openAccounts(driverA, topicA.threadId);
-    await tapButton(driverA, screen, 'OpenCode · openai');
+    const moved = await tapButton(driverA, screen, 'OpenCode · openai');
+    assert.equal(moved, enDict['accounts.openCodeProfilePicked'].replace('{name}', 'openai'), 'the move names the store login as every screen does (final review W1)');
     await waitForLogin(topicA.threadId, undefined, 'the move onto the store login');
     await assertPromptRoute(topicA.threadId, 'BACK-1', { sessionId: sessionA, login: 'store', model: `openai/${gptMini}` });
     endTurn(sessionA, 'BACK-1');
@@ -500,16 +517,16 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await getCharness().waitFor('the board drawn anew after the refusal', replyTimeoutMs, () => JSON.stringify(driverA.getKeyboardData(getCurrent(board.message))) !== drawingBeforeStaleTap);
 
     // Third's models cannot be read once it signs in: its row then goes, its usage entry stays (the next step).
-    fs.mkdirSync(path.dirname(getLoginAuthFile('third')), { recursive: true });
-    fs.writeFileSync(path.join(path.dirname(getLoginAuthFile('third')), fakeNoModelsFileName), '');
+    fs.mkdirSync(path.dirname(getLoginAuthFile(thirdId)), { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(getLoginAuthFile(thirdId)), fakeNoModelsFileName), '');
     const signInAnswer = await tapButton(driverA, board.message, '🔑 OpenCode · Third · openai');
     assert.equal(signInAnswer, '', 'the 🔑 row is answered without a toast: the sign-in is the answer');
     const menu = await driverA.waitForMessage('Third\'s method menu', (message) => message.message_id > board.message.message_id && message.text.startsWith('🔐 «Third» (OpenAI) — how to sign in?'))
       .catch((error: Error) => { throw new Error(`${error.message.split('\n')[0]}; the topic's last lines: ${JSON.stringify(driverA.listMessages().slice(-4).map((message) => message.text.slice(0, 100)))}`); });
     await tapButton(driverA, menu, '📟 ChatGPT with a device code');
     await driverA.waitForMessage('the device code', (message) => message.message_id > menu.message_id && message.text.startsWith('🔓 To sign in «Third» (OpenAI): open https://auth.example.test/codex/device and enter the code TEST-1234.'));
-    await driverA.waitForMessage('Third signed in', (message) => message.message_id > menu.message_id && message.text.startsWith(`✅ OpenCode account «Third» signed in: OpenAI · ChatGPT plus, ${getFakeChatGptEmail('third')}.`));
-    assert.equal(readJson(getLoginAuthFile('third')).openai?.type, 'oauth');
+    await driverA.waitForMessage('Third signed in', (message) => message.message_id > menu.message_id && message.text.startsWith(`✅ OpenCode account «Third» signed in: OpenAI · ChatGPT plus, ${getFakeChatGptEmail(thirdId)}.`));
+    assert.equal(readJson(getLoginAuthFile(thirdId)).openai?.type, 'oauth');
   });
 
   it('/limits: the named logins\' ChatGPT usage entries, each one blank line from the others; a login whose models cannot be read keeps its entry, not its row (after the main builder\'s S6 fix)', async () => {
@@ -527,7 +544,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     // Read before the restart: an edit that threw would leave the bot stopped for every later step.
     const accountUsage = {
       second: { authKind: 'subscription', loginKey: loginKeyOf('second'), usage: usage(91, 58) },
-      third: { authKind: 'subscription', loginKey: loginKeyOf('third'), usage: usage(33, 12) },
+      [thirdId]: { authKind: 'subscription', loginKey: loginKeyOf(thirdId), usage: usage(33, 12) },
     };
     await restartWithState((persisted) => {
       persisted.openCodeAccountUsage = accountUsage;
@@ -624,14 +641,14 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverA.waitForMessageText('Second Plus\'s screen', manage, (text) => text.startsWith('🔌 OpenCode account «Second Plus»'));
     await tapButton(driverA, manage, '🗑 Remove');
     await driverA.waitForMessageText('the confirmation', manage, (text) => text.startsWith('🗑 Remove the OpenCode account «Second Plus»'));
-    assert.ok(getCurrent(manage).text.includes('3 topic(s) run on it and move to «openai» with their conversation.'), getCurrent(manage).text);
+    assert.ok(getCurrent(manage).text.includes('Topics on it: 3 — they move to «openai» with their conversation.'), getCurrent(manage).text);
     assert.equal(readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicD.threadId)]?.kind, 'transient', 'precondition: D\'s retry is armed when the login is removed');
     assert.equal(readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicC.threadId)]?.kind, 'usageLimit', 'precondition: C waits on the limit when the login is removed');
     const answer = await tapButton(driverA, manage, '🗑 Yes, remove «Second Plus»');
     const removedLine = '✅ OpenCode account «Second Plus» removed.';
     await getCharness().waitFor('the removal confirmed', replyTimeoutMs, () => answer.includes(removedLine) || driverA.listMessages().some((message) => message.text.startsWith(removedLine)));
     const confirmation = answer.includes(removedLine) ? answer : driverA.listMessages().find((message) => message.text.startsWith(removedLine))?.text ?? '';
-    assert.ok(confirmation.includes('3 topic(s) moved to «openai».'), confirmation);
+    assert.ok(confirmation.includes('Topics moved to «openai»: 3.'), confirmation);
 
     for (const topic of [topicA, topicC, topicD]) assert.equal(readAgent(topic.threadId)?.openCodeProfileId, undefined, `${topic.folder} runs on the store login`);
     assert.ok(!fs.existsSync(getLoginAuthFile('second')), 'the sign-in is deleted — and the stopped one wrote none');
@@ -659,5 +676,90 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     });
     await getCharness().waitFor('D\'s retry to fire', agentStartTimeoutMs, () => fakeOpenCode.prompts.filter((prompt) => prompt.sessionId === sessionOfD).length > promptsOfD);
     assert.equal(listRoutes().length, routesBefore, 'the retry went to the store login\'s server');
+  });
+  it('a login this ➕ just made whose first sign-in is cancelled (/esc) is removed at once: gone from /accounts, and the same name is taken again (final review 2, Critical 1)', async () => {
+    const addFourth = async (): Promise<FakeTelegramMessage> => {
+      const prompt = await startAdd(driverC, topicC.threadId, 'OpenCode · OpenAI', 'OpenAI');
+      fakeTelegram.pushOperatorMessage(topicC.threadId, 'Fourth');
+      const menu = await driverC.waitForMessage('Fourth\'s method menu', (message) => message.message_id > prompt.message_id && message.text.startsWith('🔐 «Fourth» (OpenAI) — how to sign in?'));
+      await tapButton(driverC, menu, '🌐 ChatGPT in the browser');
+      await driverC.waitForMessage('Fourth\'s sign-in link', (message) => message.message_id > menu.message_id && message.text.startsWith('🔓 To sign in «Fourth» (OpenAI): open https://auth.example.test/oauth/authorize?'));
+      return menu;
+    };
+    /** The folder id of the login named «Fourth» now; each add makes a new one (a removed id is never given out again). */
+    const findFourth = (): string | undefined => {
+      const profilesRoot = path.join(getLayout().dataDir, 'opencode-profiles');
+      return fs.readdirSync(profilesRoot).find((id) => fs.existsSync(path.join(profilesRoot, id, 'label')) && fs.readFileSync(path.join(profilesRoot, id, 'label'), 'utf8') === 'Fourth');
+    };
+    const cancel = async (after: FakeTelegramMessage): Promise<void> => {
+      const fourthId = findFourth();
+      assert.ok(fourthId, 'the login exists while its sign-in runs');
+      fakeTelegram.pushOperatorMessage(topicC.threadId, '/esc');
+      await driverC.waitForMessage('the cancel line', (message) => message.message_id > after.message_id && message.text.startsWith('✖'));
+      await getCharness().waitFor('the cancelled new login to be removed', replyTimeoutMs, () => !fs.existsSync(path.join(getLoginFolder(fourthId), 'label')));
+      assert.ok(!(await openAccounts(driverC, topicC.threadId)).text.includes('• Fourth — '), '«Fourth» is gone from /accounts');
+    };
+    const first = await addFourth();
+    await cancel(first);
+    // The same name again: accepted (no «already has that name»), a new login under it; cancelled again, it goes again.
+    const second = await addFourth();
+    assert.ok(!driverC.listMessages().some((message) => message.message_id > first.message_id && message.text.includes('already has that name')), 'the name is free again');
+    await cancel(second);
+  });
+  it('➕ → OpenCode · More providers…: the providers OpenCode knows beyond its featured ones, 10 a page by name; ✍️ Type a provider id names one by its id; «Name it «…»» gives its account the provider id as its name and starts its sign-in (final review 2, Critical 2)', async () => {
+    const extra = Array.from({ length: 12 }, (_, index) => ({ id: `acme${String(index + 1).padStart(2, '0')}`, name: `Acme ${String(index + 1).padStart(2, '0')}` }));
+    fakeOpenCode.addCatalogProviders(extra);
+    await restartWithState(() => {});
+    const screen = await openAccounts(driverC, topicC.threadId);
+    await driverC.tapAndAwaitAnswer(screen, 'acct_addmenu');
+    await driverC.waitForMessageText('the ➕ service menu', screen, (text) => text.startsWith('➕ Add an account — which service?'));
+    await tapButton(driverC, screen, enDict['accounts.addMoreProviders']);
+    await driverC.waitForMessageText('the providers page', screen, (text) => text === enDict['accounts.addProvidersTitle']);
+    const pageLabels = () => driverC.getKeyboardLabels(getCurrent(screen)).flat();
+    assert.deepEqual(pageLabels().filter((label) => label.startsWith('Acme')), extra.slice(0, 10).map(({ name }) => name), 'the first 10 by name');
+    assert.ok(pageLabels().includes('1 / 2'), pageLabels().join(' | '));
+    await tapButton(driverC, screen, '▶');
+    await getCharness().waitFor('page 2', replyTimeoutMs, () => pageLabels().includes('2 / 2'));
+    assert.deepEqual(pageLabels().filter((label) => label.startsWith('Acme')), ['Acme 11', 'Acme 12'], 'the rest on page 2');
+
+    // A provider of the page: its name step, with «Name it «acme12»» — the tap makes the provider id its name and starts its sign-in.
+    await tapButton(driverC, screen, 'Acme 12');
+    const prompt = await driverC.waitForMessage('Acme 12\'s name prompt', (message) => message.message_id > screen.message_id && message.text.startsWith('➕ Name for the new Acme 12 account'));
+    assert.deepEqual(driverC.getKeyboardLabels(prompt), [[enDict['accounts.nameItButton'].replace('{name}', 'acme12')]]);
+    await tapButton(driverC, prompt, enDict['accounts.nameItButton'].replace('{name}', 'acme12'));
+    // A provider the catalog knows with no plugin method of its own signs in by API key: its one method starts at once — the first account
+    // of a provider is OpenCode's own store login, asked for its key the way `/connect` asks.
+    const keyPrompt = await driverC.waitForMessage('acme12\'s sign-in', (message) => message.message_id > prompt.message_id && message.text.startsWith('🔑 Send the API key for `acme12` as the next message'))
+      .catch((error: Error) => { throw new Error(`${error.message.split('\n')[0]}; the topic's last lines: ${JSON.stringify(driverC.listMessages().slice(-4).map((message) => message.text.slice(0, 120)))}`); });
+    fakeTelegram.pushOperatorMessage(topicC.threadId, '/esc');
+    await driverC.waitForMessage('the key prompt cancelled', (message) => message.message_id > keyPrompt.message_id && message.text === enDict['connect.cancelled']);
+
+    // ✍️ Type a provider id: the id typed is the provider of the name step.
+    const typeScreen = await openAccounts(driverC, topicC.threadId);
+    await driverC.tapAndAwaitAnswer(typeScreen, 'acct_addmenu');
+    await driverC.waitForMessageText('the ➕ service menu', typeScreen, (text) => text.startsWith('➕ Add an account — which service?'));
+    await tapButton(driverC, typeScreen, enDict['accounts.addTypeProvider']);
+    const ask = await driverC.waitForMessage('the provider id prompt', (message) => message.message_id > typeScreen.message_id && message.text.startsWith(enDict['accounts.askProvider']));
+    fakeTelegram.pushOperatorMessage(topicC.threadId, 'acme03');
+    const typedPrompt = await driverC.waitForMessage('acme03\'s name prompt', (message) => message.message_id > ask.message_id && message.text.startsWith('➕ Name for the new Acme 03 account'));
+    assert.deepEqual(driverC.getKeyboardLabels(typedPrompt), [[enDict['accounts.nameItButton'].replace('{name}', 'acme03')]]);
+    fakeTelegram.pushOperatorMessage(topicC.threadId, '/esc');
+    await driverC.waitForMessage('the name step cancelled', (message) => message.message_id > typedPrompt.message_id && message.text.startsWith('✖'));
+  });
+
+  it('a provider OpenCode enables from an environment variable: its account names the variable; 🔌 Disconnect says it stays active while that variable is set and how to drop it, with ⬅️ Back only (final review 2, Critical 2 and nit 4)', async () => {
+    fakeOpenCode.addCatalogProviders([{ id: 'google', name: 'Google', source: 'env', env: ['GOOGLE_GENERATIVE_AI_API_KEY', 'GEMINI_API_KEY'], isConnected: true }]);
+    fs.appendFileSync(getLayout().envFile, 'GEMINI_API_KEY=fixture-gemini-key\n');
+    await restartWithState(() => {});
+    const screen = await openAccounts(driverC, topicC.threadId);
+    assert.ok(screen.text.includes('\n\n• google — Google · key from GEMINI_API_KEY'), screen.text);
+    await driverC.tapAndAwaitAnswer(screen, 'acct_mgl');
+    await driverC.waitForMessageText('⚙️ Which account?', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
+    await tapButton(driverC, screen, 'OpenCode · google');
+    await driverC.waitForMessageText('google\'s own screen', screen, (text) => text.startsWith('🔌 OpenCode account «google»'));
+    await tapButton(driverC, screen, '🔌 Disconnect');
+    await driverC.waitForMessageText('the disconnect screen', screen, (text) => text === '🔌 «google» (Google) runs on the key in GEMINI_API_KEY, and OpenCode stores nothing for it: it stays active while that variable is set. To drop it, unset the variable and restart OpenCode.');
+    assert.deepEqual(driverC.getKeyboardLabels(getCurrent(screen)), [['⬅️ Back']], 'nothing to remove: no «Yes» that would change nothing');
+    assert.ok(!driverC.listMessages().some((message) => message.text.includes('fixture-gemini-key')), 'the key is never shown');
   });
 });

@@ -124,19 +124,20 @@ test('⚙️: «Which account?», one button per account in the screen\'s order 
 test('the removal question: a named login names its topics and where they go (the store login, or nowhere: they keep the conversation); a store login is a disconnect', () => {
   const second = buildOpenCode(buildAccount({ id: 'second', label: 'Second', source: 'named', email: 'second@example.com' }), { topicCount: 2 });
   const moving = buildOpenCodeRemoveView({ account: second, ref: { revision: 7, index: 3 }, storeLabel: 'openai' });
-  assert.equal(moving.text, '🗑 Remove the OpenCode account «Second» (OpenAI · second@example.com)? Its sign-in is deleted. 2 topic(s) run on it and move to «openai» with their conversation.');
+  assert.equal(moving.text, '🗑 Remove the OpenCode account «Second» (OpenAI · second@example.com)? Its sign-in is deleted. Topics on it: 2 — they move to «openai» with their conversation.');
   assert.deepEqual(getData(moving), [['acct_ocrmok_7_3'], ['acct_ocmg_7_3']]);
   assert.deepEqual(getLabels(moving)[0], ['🗑 Yes, remove «Second»']);
-  assert.match(buildOpenCodeRemoveView({ account: second, ref: { revision: 7, index: 3 }, storeLabel: null }).text, /2 topic\(s\) run on it: they keep their conversation, and their next prompt gets the OpenAI sign-in error until you move them\.$/);
+  assert.match(buildOpenCodeRemoveView({ account: second, ref: { revision: 7, index: 3 }, storeLabel: null }).text, /Topics on it: 2 — they keep their conversation, and their next prompt gets the OpenAI sign-in error until you move them\.$/);
   assert.match(buildOpenCodeRemoveView({ account: { ...second, topicCount: 0 }, ref: { revision: 7, index: 3 }, storeLabel: 'openai' }).text, /deleted\. No topic runs on it\.$/);
   const store = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount()), ref: { revision: 7, index: 0 }, storeLabel: 'openai' });
   assert.match(store.text, /^🔌 Disconnect «openai» \(OpenAI\)\? Its sign-in is removed from OpenCode's own store/);
   assert.deepEqual(getData(store), [['acct_ocrmok_7_0'], ['acct_ocmg_7_0']]);
   // One OpenCode enables from an environment variable: the question says it stays active while the variable is set.
   const fromEnv = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount({ provider: 'openrouter', providerName: 'OpenRouter', label: 'openrouter', source: 'env', authKind: null, envVar: 'OPENROUTER_API_KEY' })), ref: { revision: 7, index: 2 }, storeLabel: 'openrouter' });
-  assert.equal(fromEnv.text, '🔌 «openrouter» (OpenRouter) runs on the key in OPENROUTER_API_KEY: removing it here does not stop it — it stays active while that variable is set. Remove what OpenCode stores for it anyway?');
+  assert.equal(fromEnv.text, '🔌 «openrouter» (OpenRouter) runs on the key in OPENROUTER_API_KEY, and OpenCode stores nothing for it: it stays active while that variable is set. To drop it, unset the variable and restart OpenCode.');
+  assert.deepEqual(getData(fromEnv), [['acct_ocmg_7_2']], 'nothing to remove: ⬅️ Back only, no «Yes»');
   const unknownVariable = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount({ source: 'env', authKind: null })), ref: { revision: 7, index: 0 }, storeLabel: 'openai' });
-  assert.match(unknownVariable.text, /runs on the key in an environment variable:/);
+  assert.match(unknownVariable.text, /runs on the key in an environment variable, and OpenCode stores nothing for it/);
 });
 
 test('➕: the providers in OpenCode\'s order (its featured ones first, the rest by name); the menu shows the featured ones, More providers… only when others exist; pages of 10 by name, clamped, with arrows that stay put at the ends', () => {

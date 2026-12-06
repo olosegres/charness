@@ -55,7 +55,8 @@
  *     the same provider — with the same conversation;
  *   · a store login the operator named shows that name on its rung;
  *   · a topic on a named login stays on it: `/opencode` answers «already active» and the next prompt goes through that login's server
- *     only; a round trip through Claude comes back to the same login and session (final review, Critical 1).
+ *     only; a round trip through Claude comes back to the same login and session (final review, Critical 1);
+ *   · «🔄 Fill from connected» drafts an OpenCode account billed per use last and 🚫.
  *
  * Nothing leaves the machine: every server is on loopback and every agent is a fake. Everything the test starts is
  * stopped in `after`.
@@ -1169,12 +1170,13 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     const promptRoutes = (from: number) => routes().slice(from).filter((route) => route.url.includes(`/session/${sessionId}/prompt_async`));
     assert.equal(readAgent(threadId)?.openCodeProfileId, 'work-chatgpt', 'the step before left the topic on «Work ChatGPT»');
     // The restart before left the conversation asleep: a message wakes it on its login.
+    const wakeRoutesBefore = routes().length;
     ask(threadId, 'C1-WAKE');
     await getCharness().waitFor('the wake prompt', agentStartTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes('C1-WAKE')));
     fakeOpenCode.emitAssistantText(sessionId, 'msg_c1_wake', 'Awake on Work ChatGPT');
     fakeOpenCode.emitSessionIdle(sessionId);
     await claudeTopic.waitForMessage('the wake answer', (message) => message.text.includes('Awake on Work ChatGPT'));
-    assert.equal(routes().at(-1)?.account, 'work-chatgpt');
+    assert.ok(promptRoutes(wakeRoutesBefore).some((route) => route.account === 'work-chatgpt'), 'the wake itself went through «Work ChatGPT»');
 
     const askedAfter = getLatestMessageId(claudeTopic);
     fakeTelegram.pushOperatorMessage(threadId, '/opencode');
@@ -1220,6 +1222,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     const toOpenCodeAfter = getLatestMessageId(claudeTopic);
     fakeTelegram.pushOperatorMessage(threadId, '/opencode');
     const toOpenCode = await waitForSwitchQuestion(claudeTopic, toOpenCodeAfter);
+    assert.match(toOpenCode.text, /^🔁 Switch this topic from Claude to OpenCode «Work ChatGPT» /, 'the question names the login the topic goes back to (final review 2, nit 1)');
     await claudeTopic.tapAndAwaitAnswer(toOpenCode, continueCallback);
     await getCharness().waitFor('the topic back on OpenCode', agentStartTimeoutMs, () => readAgent(threadId)?.name === openCodeAdapterName);
     await getCharness().waitFor('back on the same login', replyTimeoutMs, () => readAgent(threadId)?.openCodeProfileId === 'work-chatgpt');
@@ -1227,5 +1230,22 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     await getCharness().waitFor('the bridge through «Work ChatGPT»', agentStartTimeoutMs, () => routes().slice(routesBefore).some((route) => route.account === 'work-chatgpt' && route.url.includes(`/session/${sessionId}/prompt_async`)));
     assert.ok(routes().slice(routesBefore).every((route) => route.account === 'work-chatgpt'), 'no other login served it');
     fakeOpenCode.emitSessionIdle(sessionId);
+  });
+  it('«🔄 Fill from connected» drafts an OpenCode account billed per use (an API key in OpenCode\'s own store) last and left out of switching 🚫; the others stay in (final review 2, Critical 2)', async () => {
+    const defaultAuth = path.join(getLayout().instanceHome, '.local', 'share', 'opencode', 'auth.json');
+    const stored = fs.existsSync(defaultAuth) ? JSON.parse(fs.readFileSync(defaultAuth, 'utf8')) as Record<string, unknown> : {};
+    fs.mkdirSync(path.dirname(defaultAuth), { recursive: true });
+    fs.writeFileSync(defaultAuth, JSON.stringify({ ...stored, anthropic: { type: 'api', key: 'fixture-anthropic-key' } }), { mode: 0o600 });
+    await restartWithState((persisted) => { persisted.fallbackChain = []; });
+    const screen = await openFallbackList();
+    const answer = await claudeTopic.tapAndAwaitAnswer(screen, 'fbk_prop');
+    assert.match(answer, /^🔄 Filled the list of fallback models from what is connected/);
+    const chain = (readPersistedState(getLayout()).fallbackChain ?? []) as Array<{ backend: string; providerId?: string; account?: string; disabled?: boolean }>;
+    const openCodeRungs = chain.filter((rung) => rung.backend === 'opencode');
+    assert.ok(openCodeRungs.length >= 2, JSON.stringify(chain));
+    assert.deepEqual({ providerId: chain.at(-1)?.providerId, account: chain.at(-1)?.account, disabled: chain.at(-1)?.disabled }, { providerId: 'anthropic', account: undefined, disabled: true }, `the per-use account last and 🚫: ${JSON.stringify(chain)}`);
+    assert.ok(openCodeRungs.slice(0, -1).every((rung) => rung.disabled === undefined), `the others stay in switching: ${JSON.stringify(chain)}`);
+    await getCharness().waitFor('the list drawn again', replyTimeoutMs, () => listRungLabels(screen).length === chain.length);
+    assert.match(listRungLabels(screen).at(-1) ?? '', /OpenCode · anthropic\/[^ ]+ 🚫$/, 'its row carries 🚫');
   });
 });

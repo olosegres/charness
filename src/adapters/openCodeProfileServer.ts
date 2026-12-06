@@ -96,7 +96,11 @@ async function killServerProcess(record: ProfileServerRecord): Promise<void> {
 }
 
 /** Use the same external process host as the default server, but keep ownership per profile. */
-export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: () => void) {
+/**
+ * `onStaleAdopted`: a server an earlier bot run left was adopted with another skills setting — the adapter replaces it once idle
+ * (`replaceMislaunchedServer`). One on an older OpenCode is never adopted: it is replaced at once, as the shared server is.
+ */
+export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: () => void, onStaleAdopted: () => void = () => {}) {
   const recordFile = path.join(profile.dataHome, '.server');
   let running: ProfileServerRecord | null = null;
   let startup: Promise<void> | null = null;
@@ -108,15 +112,25 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
     const existing = readServerRecord(recordFile);
     if (existing && checkIsProcessIdentityCurrent(existing)) {
       const runningVersion = await waitForHealth(existing);
-      running = existing;
-      staleness = getProfileServerStaleness({
+      const found = getProfileServerStaleness({
         runningVersion,
         installedVersion: getInstalledOpenCodeVersion(),
         launchedConfigDir: existing.configDir,
         currentConfigDir: readCurrentConfigDir(getOpenCodeServeEnv({ username, password: existing.password })),
       });
-      if (staleness !== null) console.log(`[OpenCode] the server of account ${profile.id} was launched with ${staleness === 'version' ? 'an older OpenCode' : 'another skills setting'}; it is replaced once idle`);
-      return;
+      if (found !== 'version') {
+        running = existing;
+        staleness = found;
+        if (found === 'skills') {
+          console.log(`[OpenCode] the server of account ${profile.id} was launched with another skills setting; it is replaced once idle`);
+          // After this start is over: the replacement restarts the server, which waits for a start under way.
+          setImmediate(onStaleAdopted);
+        }
+        return;
+      }
+      // An older binary may die on a database a newer OpenCode migrated: replaced now, the way the shared server is at every adopt.
+      console.log(`[OpenCode] the server of account ${profile.id} runs an older OpenCode; replacing it`);
+      await killServerProcess(existing);
     }
     staleness = null;
 

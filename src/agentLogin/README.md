@@ -47,6 +47,9 @@ owned by the bot and relays it through the topic. `bot.ts` wires the ports (`rep
   and email (read off the token's claims, `readOpenCodeAccountIdentity`) and the `/limits_autoswitch` note through the optional
   `checkIsOpenCodeAccountMissingFromLimitsList` port; a failure gives the CLI's own reason (`parseOpenCodeAuthLoginFailure`: its last
   `Failed to authorize: …` line).
+- **A named login's sign-in that ends without a sign-in** — `/esc`, the busy refusal below, a failure — is reported through the optional
+  `onOpenCodeSignInEnded` port (the bot then removes a login a ➕ Add just created: `utils/openCodeNewLogins.ts`); such a login's failure
+  line says it was not kept (`checkIsNewOpenCodeLogin`, `connect.oauth_failedNewAccount`).
 - **Busy rule:** another topic's flow of the SAME account (both would write one sign-in file), or a browser flow of the same provider
   and method that waits for its callback (OpenCode's callback port is fixed, one per machine), refuses a new sign-in with a line naming
   that topic (the optional `getTopicLabel` port); the check and the claim of the flow run with no await between them. A browser flow

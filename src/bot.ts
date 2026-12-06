@@ -123,7 +123,7 @@ import {
   getNativeWindowsDoctorLine,
   getNativeWindowsGeneralNotice,
 } from './utils/nativeWindows';
-import { getStateStore, KeyLock, resolveDataDir, type StateStore } from './state';
+import { getStateStore, KeyLock, resolveDataDir, type ParkedSession, type StateStore } from './state';
 import { appendDiagLog } from './diagLog';
 import { releaseLock } from './instanceLock';
 import { gracefulShutdown } from './shutdown';
@@ -3213,6 +3213,9 @@ const {
   onClaudeProfileApiKey: (key, profile, apiKey) => claudeProfileApiKeySink?.(key, profile, apiKey) ?? Promise.resolve(t('account.apiKeyNoDirectory', { name: getClaudeProfileLabel(profile.name) })),
   checkIsProfileMissingFromLimitsList: (name) => checkIsClaudeProfileMissingFromChain(state.getFallbackChain(), name),
   getOpenCodeAccountTitle,
+  // A named login's sign-in that ended without one frees the login a ➕ Add just created at once (its name can be given again).
+  onOpenCodeSignInEnded: () => { void newOpenCodeLogins.releaseAbandoned(); },
+  checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
   getTopicLabel: (key) => {
     const name = state.getBinding(key)?.topicName;
     return name === undefined ? null : `«${name}»`;
@@ -5840,7 +5843,10 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   if (switched.ids.opencodeSessionId) next.opencodeSessionId = switched.ids.opencodeSessionId;
   // The login: the caller's target when it names one (`null` = the store login), else the one the topic keeps or gets back.
   const openCodeAccount = namedOpenCodeAccount === undefined ? switched.ids.openCodeProfileId : namedOpenCodeAccount ?? undefined;
-  if (newName === openCodeAdapterName && openCodeAccount !== undefined) next.openCodeProfileId = openCodeAccount;
+  // A login removed since (its folder gone) is no login: the topic runs on the store login, and its record says so (final review 2 W2).
+  if (newName === openCodeAdapterName && openCodeAccount !== undefined && getOpenCodeProfile(resolveDataDir(), openCodeAccount) !== undefined) {
+    next.openCodeProfileId = openCodeAccount;
+  }
   // Work the switch cut off is told twice, once to each agent: the next prompt (the hand-over bridge, the next message)
   // tells the agent the topic moves to, and the parked conversation keeps it for its own agent's first prompt back.
   const cutOffRecord: LostWorkRecord | null = switchCutOffWork ? { ...switchCutOffWork, reason: 'switched', lostAt: Date.now() } : null;
@@ -7243,6 +7249,8 @@ async function exitPendingInputModes(key: SessionKey, messageText: string): Prom
   if (hadPendingProviderConnect && !checkIsConnectCommandText(messageText)) {
     await replyToThread(key, t('connect.cancelled'));
   }
+  // A named login's key prompt that ends here ends its sign-in: one a ➕ Add just created is freed.
+  if (hadPendingProviderConnect) void newOpenCodeLogins.releaseAbandoned();
   await cancelSttInput(key);
   await cancelReminderWizard(key);
 }
@@ -10490,8 +10498,12 @@ async function checkHasConversationToHandOver(key: SessionKey): Promise<boolean>
  */
 async function resolveBackendSwitchTarget(key: SessionKey, backend: BackendFamily): Promise<BackendSwitchTarget> {
   if (backend === 'claude') return { backend: 'claude', profile: state.resolveClaudeProfileName(key), isProfilePicked: false, model: null };
-  const modelLabel = await getAdapter(openCodeAdapterName, key).getProspectiveModelLabel?.(key).catch(() => null);
-  return { backend: 'opencode', modelLabel: modelLabel ?? null, model: null };
+  // Back to a parked OpenCode session on a named login: the question names that login, and its model is read from its own server.
+  const parkedLogin = state.getParkedSession(key)?.openCodeProfileId;
+  const profile = parkedLogin === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), parkedLogin);
+  const adapter = profile === undefined ? getAdapter(openCodeAdapterName, key) : getOpenCodeProfileAdapter(profile);
+  const modelLabel = await adapter.getProspectiveModelLabel?.(key).catch(() => null);
+  return { backend: 'opencode', modelLabel: modelLabel ?? null, model: null, ...(profile === undefined ? {} : { account: profile.id }) };
 }
 
 /**
@@ -10676,6 +10688,14 @@ async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ mov
     const isMoved = getTopicBackendFamily(key) === 'opencode' && await moveTopicOffRemovedOpenCodeLogin(key);
     if (isMoved) moved += 1;
     else stayed += 1;
+  }
+  // A topic that parked this login with its OpenCode session (a round trip through Claude) comes back on the store login.
+  for (const { key } of state.listBindings()) {
+    const parked = state.getParkedSession(key);
+    if (parked?.openCodeProfileId !== profile.id) continue;
+    const kept: ParkedSession = { ...parked };
+    delete kept.openCodeProfileId;
+    await state.setParkedSession(key, kept);
   }
   await removeOpenCodeAccount(profile);
   state.deleteOpenCodeAccountUsage(profile.id);
@@ -12040,6 +12060,7 @@ bot.on(message('text'), async (ctx) => {
   if (pendingProviderConnect && isSlashText) {
     pendingProviderConnects.delete(kStr);
     await replyToThread(key, t('connect.cancelled'));
+    void newOpenCodeLogins.releaseAbandoned();
   } else if (pendingProviderConnect) {
     pendingProviderConnects.delete(kStr);
     await handleProviderConnectKey(
@@ -12049,6 +12070,8 @@ bot.on(message('text'), async (ctx) => {
       ctx.message.message_id,
       pendingProviderConnect.profile,
     );
+    // A key that did not sign the login in (and armed no new prompt) ends its sign-in.
+    void newOpenCodeLogins.releaseAbandoned();
     return;
   }
 

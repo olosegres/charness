@@ -103,10 +103,12 @@ test('an adopted server is stale when it runs another OpenCode version than the 
   assert.equal(getProfileServerStaleness({ ...current, launchedConfigDir: undefined, currentConfigDir: '' }), null);
 });
 
-test('a server an earlier bot run left that answers with an older OpenCode version than the installed one is adopted as stale; restarting is the adapter\'s', { skip: !isLinux }, async (context) => {
+/** A decoy left server that answers its health check with `version`, recorded with `configDir`, and the stub binary that reports 9.9.9. */
+async function createLeftHealthServer(context: TestContext, version: string, configDir: string): Promise<{ profile: OpenCodeProfile; identity: ExternalProcessIdentity }> {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'open-code-profile-stale-'));
   const binary = path.join(directory, 'opencode');
-  fs.writeFileSync(binary, '#!/bin/sh\necho 9.9.9\n', { mode: 0o755 });
+  // `--version` answers 9.9.9; anything else (`db path` of a relaunch) prints no path, so a relaunch fails without starting anything.
+  fs.writeFileSync(binary, '#!/bin/sh\n[ "$1" = "--version" ] && echo 9.9.9\n', { mode: 0o755 });
   const savedOpenCodeBinary = process.env.OPENCODE_BIN;
   process.env.OPENCODE_BIN = binary;
   const port = await new Promise<number>((resolve, reject) => {
@@ -117,8 +119,7 @@ test('a server an earlier bot run left that answers with an older OpenCode versi
       probe.close(() => (typeof address === 'object' && address !== null ? resolve(address.port) : reject(new Error('no port'))));
     });
   });
-  // The decoy IS the left server: a health endpoint naming an older version.
-  const decoy = spawn(process.execPath, ['-e', `require('http').createServer((q, r) => r.end(JSON.stringify({ healthy: true, version: '1.0.0' }))).listen(${port}, '127.0.0.1')`], { detached: true, stdio: 'ignore' });
+  const decoy = spawn(process.execPath, ['-e', `require('http').createServer((q, r) => r.end(JSON.stringify({ healthy: true, version: '${version}' }))).listen(${port}, '127.0.0.1')`], { detached: true, stdio: 'ignore' });
   context.after(() => {
     if (decoy.exitCode === null && decoy.signalCode === null) decoy.kill('SIGKILL');
     fs.rmSync(directory, { recursive: true, force: true });
@@ -127,9 +128,29 @@ test('a server an earlier bot run left that answers with an older OpenCode versi
   });
   assert.ok(decoy.pid);
   const profile = createOpenCodeProfile(directory, 'second', 'Second', 'openai');
-  fs.writeFileSync(path.join(profile.dataHome, '.server'), JSON.stringify({ pid: decoy.pid, startToken: readStartToken(decoy.pid), port, password: fixturePassword }));
-  const server = createOpenCodeProfileServer(profile, () => {});
+  // The decoy needs a moment to listen before the health check.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const identity = { pid: decoy.pid, startToken: readStartToken(decoy.pid) };
+  fs.writeFileSync(path.join(profile.dataHome, '.server'), JSON.stringify({ ...identity, port, password: fixturePassword, configDir }));
+  return { profile, identity };
+}
+
+test('a server an earlier bot run left on an older OpenCode version than the installed one is never adopted: it is replaced at once, as the shared server is', { skip: !isLinux }, async (context) => {
+  const { profile, identity } = await createLeftHealthServer(context, '1.0.0', '');
+  const adoptedStale: string[] = [];
+  const server = createOpenCodeProfileServer(profile, () => {}, () => { adoptedStale.push(profile.id); });
+  await assert.rejects(server.ensure(), 'the relaunch fails on the stub binary — after the old process was ended');
+  assert.equal(checkIsProcessIdentityCurrent(identity), false, 'the old server is gone');
+  assert.deepEqual(adoptedStale, []);
+});
+
+test('a server left with another skills setting is adopted, and the adapter is told to replace it once idle — whenever this bot run adopts it, not only at boot', { skip: !isLinux }, async (context) => {
+  const { profile } = await createLeftHealthServer(context, '9.9.9', '/nowhere/another-skills-folder');
+  const adoptedStale: string[] = [];
+  const server = createOpenCodeProfileServer(profile, () => {}, () => { adoptedStale.push(profile.id); });
   await server.ensure();
-  assert.equal(server.checkIsRunning(), true, 'adopted, not replaced by the server itself');
-  assert.equal(server.getStaleness(), 'version');
+  assert.equal(server.checkIsRunning(), true, 'adopted: its turns go on');
+  assert.equal(server.getStaleness(), 'skills');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(adoptedStale, ['second'], 'the adapter is asked to replace it');
 });

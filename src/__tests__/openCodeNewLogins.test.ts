@@ -29,9 +29,12 @@ function createHarness() {
       onDisk.delete(profile.id);
     },
   }, 3_600_000);
-  const add = (id: string) => {
+  /** A login «➕ Add» created whose method menu is up (its sign-in started); `isMenuShown: false` keeps it at the menu-reading stage. */
+  const add = (id: string, isMenuShown = true) => {
     onDisk.set(id, profileOf(id));
-    logins.note(profileOf(id));
+    const markStarted = logins.note(profileOf(id));
+    if (isMenuShown) markStarted();
+    return markStarted;
   };
   return { logins, onDisk, signedIn, underWay, removed, add, setRemovalFailing: (value: boolean) => { isRemovalFailing = value; } };
 }
@@ -68,4 +71,14 @@ test('a login the operator removed meanwhile is forgotten; a removal that fails 
   harness.setRemovalFailing(false);
   assert.deepEqual(await harness.logins.releaseAbandoned(), ['stuck']);
   assert.deepEqual(await harness.logins.releaseAbandoned(), [], 'nothing left to look at');
+});
+
+test('from the note until its menu is posted a login counts as under way by itself: a sweep then (another topic\'s name check, the minute) never removes a login whose menu is about to appear', async () => {
+  const harness = createHarness();
+  const markStarted = harness.add('reading', false);
+  assert.equal(harness.logins.checkIsNew('reading'), true);
+  assert.deepEqual(await harness.logins.releaseAbandoned(), [], 'nothing under way by the ports, yet its menu is still being read');
+  markStarted();
+  assert.deepEqual(await harness.logins.releaseAbandoned(), ['reading'], 'its menu came and went (tapped, the sign-in ended): it goes');
+  assert.equal(harness.logins.checkIsNew('reading'), false);
 });
