@@ -3,7 +3,7 @@ import { parsePrunedCopies, type PrunedCopy } from './pruneReport';
 import { formatGigabytes } from './probe';
 
 /**
- * @description `charness remote-run clean`: what one runner answered (`runner.sh clean`, some lines on stdout) and the line the CLI prints for every runner.
+ * @description `charness runners clean`: what one runner answered (`runner.sh clean`, some lines on stdout) and the line the CLI prints for every runner.
  * The runner script answers with facts — `removed=<slug> freed_kb=<n> why=clean` (one per folder it removed: the copy, a leftover of an earlier removal, or both) · `absent=<slug>` ·
  * `removing=<slug>` (a leftover whose remover still lives) · `busy=<slug> kind=<kind> job=<id|->` · `stuck=<slug>` — and the words are chosen here. A runner that could not be asked,
  * or that did not finish in time, has its own outcomes.

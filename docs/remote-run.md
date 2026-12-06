@@ -1,7 +1,7 @@
-# Running heavy commands on another machine — `charness remote-run`
+# Running heavy commands on another machine — `charness runners`
 
 An agent edits files on the machine the bot lives on. A test suite, a build or an emulator run can take most of that
-machine's CPU and memory for an hour. `charness remote-run` sends such a command to a **runner** — another machine — runs it in a
+machine's CPU and memory for an hour. `charness runners run` sends such a command to a **runner** — another machine — runs it in a
 copy of the project there, and brings back its output, its exit code and the result files you declare, as if the command had run
 locally. Every agent of the OS user that runs charness can call it: Telegram topics (Claude and OpenCode), Jira agents, and you in a
 shell.
@@ -12,7 +12,7 @@ A runner is attached in one of two ways:
   machine — from an admin account there, or as the runner account itself. No ssh keys, no account setup on the charness host, no Pueue
   or `PATH` work, no open port.
 - **Plain ssh** (under [Advanced](#advanced-a-runner-over-plain-ssh)): a machine you reach by ordinary ssh, set up by hand and listed
-  in `~/.config/charness/runners.json`. Both kinds can be used together; `remote-run` treats them alike.
+  in `~/.config/charness/runners.json`. Both kinds can be used together; `charness runners` treats them alike.
 
 ## Pair a runner
 
@@ -96,7 +96,7 @@ A runner is attached in one of two ways:
      main account with a leftover `runner` at the end is never paired by mistake). It then uses a private copy in the account's own `$TMPDIR`,
      installs the runner its own Node in `~/.charness-runner/node`, pairs, and prints how to keep the runner running (the table below). It judges
      nothing about the account (it is the one you chose to be in) and installs no service.
-3. The runner appears in `/runners` (and in `charness remote-run runners`) with its OS, CPU, memory, disk, load, jobs and what it can
+3. The runner appears in `/runners` (and in `charness runners`) with its OS, CPU, memory, disk, load, jobs and what it can
    do. Anyone you give a line to can attach a machine until the code is used or expires — treat them like a password. Without Telegram,
    `charness runners pair --host … [--account <name>]` prints the line and says the same in words.
 
@@ -144,7 +144,7 @@ Mac that moment once was enough for it to fall asleep with two jobs on it. A new
 while, never none. On a Mac every job step also holds its own `caffeinate -i -w` for as long as it runs, so the link's holder is never the only one under a job; a restart, an update or a crash
 leaves the holder running (it ends by itself after 5 minutes) and the next link starts its own while it still holds and then ends the old one once the system lists the new one, so a machine has one holder (a crash loop piles none up); only a STOP of the runner (`Ctrl-C`, a service stop, `unpair`, a removal) ends the holder
 at once, so the machine sleeps normally again. A SIGKILLed or crashed link therefore leaves the machine awake for at most 5 more minutes — no orphan keeps it awake longer. Where there is no way (no `caffeinate` or `systemd-inhibit`
-on the PATH, no D-Bus for the latter, another system) the link says so in its log and `charness remote-run runners` / `/runners` show `keeps awake: NO — <why>` instead of
+on the PATH, no D-Bus for the latter, another system) the link says so in its log and `charness runners` / `/runners` show `keeps awake: NO — <why>` instead of
 `keeps awake: yes (…)`; the link comes up all the same. It never changes `pmset` or any admin power setting (it only reads `pmset -g assertions`), so nothing has to be set on the Mac — though «Prevent automatic sleeping on power adapter when the display is off» (System Settings → Battery → Options) is the strongest guard an owner can add on a Mac that is always plugged in.
 - **What it does not do.** Closing the lid is not idleness: a laptop whose lid is closed sleeps as it always did (and the runner goes offline until it wakes; see the next point for the minutes before that).
   The display may still turn off. The assertion is held on battery too, so a laptop left open on battery under a runner drains it — plug it in. Whether a
@@ -162,8 +162,8 @@ on the PATH, no D-Bus for the latter, another system) the link says so in its lo
   BEFORE the runner is online: a Mac that wakes for its minute with the lid shut is never, not even for a second, available with the lid of the last time. After that
   the runner reports only a change (a hub that refuses a report is not asked again at every look: 30 s, doubling to 5 minutes). The host treats a lid-closed runner like an
   offline one for NEW jobs:
-  `remote-run` and `exec` skip it (a named runner is refused: «has its lid closed»), `--needs` waits for it (`--runner-wait`, as for an offline runner: «waiting for a
-  runner with ios (mac has its lid closed)»), and `runners`, `charness runners ls` and `/runners` show «lid closed» in place of «online». A job that already runs
+  `run` and `exec` skip it (a named runner is refused: «has its lid closed»), `--needs` waits for it (`--runner-wait`, as for an offline runner: «waiting for a
+  runner with ios (mac has its lid closed)»), and `charness runners` and `/runners` show «lid closed» in place of «online». A job that already runs
   there, and every command about it (`status`, `wait`, `logs`, `kill`), is not touched. Opening the lid makes the Mac available within about 10 seconds (the
   next look), and a waiting job starts. Non-Mac runners never report a lid, and neither does a hand-made one over plain ssh (it has no runner program to tell). Unverified on a
   real Mac in this form: the `ioreg` output of every macOS version (the key names are the registry's own, not documented by Apple).
@@ -212,7 +212,7 @@ moved) lost it, and every job ended with `yarn: command not found`, exit 127. At
 runner now offers each of `yarn` and `pnpm` that neither the Node's folder nor the system folders have as a Corepack shim in
 `~/.charness-runner/bin` (`corepack enable --install-directory`: symlinks, nothing is downloaded before a job first runs it), and removes a
 shim it made earlier once the Node itself offers the manager again. A Node without Corepack (25 and later) cannot be helped: the runner says
-so in its log, and `charness remote-run runners` shows what jobs run with — `jobs run with: Node v24.22.2 · yarn 1.22.22`, or
+so in its log, and `charness runners` shows what jobs run with — `jobs run with: Node v24.22.2 · yarn 1.22.22`, or
 `yarn: NONE (a job that calls it ends with exit 127)` — so a Node that changed under a restarted link is visible there, not found by a failed job.
 
 **What a job can reach — the machine's own network.** A job runs as the runner account on the runner machine, so it shares that machine's network: the
@@ -236,7 +236,7 @@ The IPv6 ranges (unique-local `fc00::/7`, link-local `fe80::/10`) matter as much
 `tcp`/`udp` rules, hence `proto`; check the file first with `sudo pfctl -nf /etc/pf.anchors/charness.runner`. **Do not block `lo0`**: a job's own
 localhost — the dev server of a project, Metro, the web server a Playwright test starts — is what the e2e jobs run against. Add `anchor "charness.runner"`
 and `load anchor "charness.runner" from "/etc/pf.anchors/charness.runner"` to `/etc/pf.conf`, then `sudo pfctl -f /etc/pf.conf` and `sudo pfctl -E`. Check it
-before relying on it: as the runner account (a job: `charness remote-run exec -- curl -m 3 http://<a device on your LAN>/`) a connection to a private address
+before relying on it: as the runner account (a job: `charness runners exec mac curl -m 3 http://<a device on your LAN>/`) a connection to a private address
 must fail, and one to the charness host must still work.
 
 Linux (`nftables`; `meta skuid` matches the account that owns the socket):
@@ -265,7 +265,7 @@ which the admin line loads into the session when there is one and which loads by
 job of an always-on Mac runs its steps — dependencies and command — THERE**, as the same account with the same environment (an iOS build that was not
 marked would otherwise crash in the System session without a hint); a runner kept running as a user service or by hand is in a session already and runs
 everything where it always did. Without the session, jobs that do not need iOS run in the daemon as before and only `--needs ios` is refused — so an iOS
-build or a Simulator test always passes `--needs ios` (the agents' instructions and `remote-run --help` say so). `remote-run exec` runs where the link does. The agent also owns the Mac's Simulator check (it boots and deletes a
+build or a Simulator test always passes `--needs ios` (the agents' instructions and `charness runners --help` say so). `charness runners exec` runs where the link does. The agent also owns the Mac's Simulator check (it boots and deletes a
 Simulator when it starts and when Xcode changes) and keeps every Simulator silent (below).
 - **An update installs the agent for you.** A Mac paired before the agent existed — or one whose agent definition a newer charness changed — gets it by itself
   when its runner updates: the runner (which runs as the account) writes the definition into the account's own `~/Library/LaunchAgents` and loads it into the
@@ -293,7 +293,7 @@ Simulator when it starts and when Xcode changes) and keeps every Simulator silen
   process with that pid still started when it was recorded. A `--needs ios` step with no agent beating is refused at once with the reason.
 - **Replacing a loaded service waits for the jobs.** Pasting a fresh admin line over an installed one boots the loaded daemons (and the agent) out and in
   again — `launchctl bootout`, wait until `print` no longer finds them, `bootstrap` (right after a bootout it fails with error 5) — and is refused,
-  before anything is touched, while the queue is running a job: let it finish or `charness remote-run kill <id>` it, then paste again.
+  before anything is touched, while the queue is running a job: let it finish or `charness runners kill <job id>` it, then paste again.
 - **Removing it** needs nothing more than the daemons' commands: the agent notices that its daemons' definitions are gone, removes its own definition
   and leaves (no command an admin pastes names the account's folders — what a runner reports about itself never goes into a `sudo` line).
 Android emulators (`-no-window`), Jest, Playwright and Docker work from the daemon as before. If the Simulator refuses to boot even in the session,
@@ -311,7 +311,7 @@ third-party measurement (the Simlock project's spike on iOS 26.4 and 27.0, Xcode
 control only as a menu (Device > Sound) — and it takes effect 4–13 s after the command, so the first seconds after a boot are not covered. Look at it
 once on the Mac: run an iOS job that speaks and listen from another account; if the preview is still heard, `cat ~/.charness-runner/logs/gui-agent.log`
 says what the silencer did. **A known limit:** every login session has its own CoreSimulator service, and what a Simulator booted from the System session
-(`remote-run exec`, which runs where the link does, or a job while nobody is logged in as the account) looks like to the agent's `simctl list` has not been
+(`charness runners exec`, which runs where the link does, or a job while nobody is logged in as the account) looks like to the agent's `simctl list` has not been
 verified — it may not see it, and then that Simulator is not silenced. Jobs of an always-on Mac run in the login session while it exists, so theirs are.
 
 ## Advanced: a runner over plain ssh
@@ -337,7 +337,7 @@ yourself and list it in a file.
   ```
 
   Pick the asset for your platform from the release page (`aarch64-apple-darwin` for an Apple-silicon Mac, and so on).
-- Whatever the project's commands need: Node and a package manager, an Android SDK, Docker, Playwright's browsers. `charness remote-run
+- Whatever the project's commands need: Node and a package manager, an Android SDK, Docker, Playwright's browsers. `charness
   runners` shows what each runner has (below).
 
 #### Put the tools on the runner's PATH
@@ -358,20 +358,20 @@ ssh runner@runner.example 'command -v node yarn rsync pueue'
 - **zsh** (the macOS default): `~/.zshenv` is read by every zsh, ssh commands included (`export PATH=/opt/homebrew/bin:$PATH` there).
 - **Any shell**: an absolute path in `install:` (`install: /home/runner/.nvm/versions/node/v22.11.0/bin/yarn install`) covers the
   dependencies step; `-e PATH=…` on the call covers the step and the command (keep the system directories in it:
-  `charness remote-run -e PATH=/home/runner/.nvm/versions/node/v22.11.0/bin:/usr/bin:/bin yarn test`).
+  `charness runners run box1 -e PATH=/home/runner/.nvm/versions/node/v22.11.0/bin:/usr/bin:/bin yarn test`).
 
 `rsync` is found the same way: the main machine starts it on the runner over ssh, and the runner looks it up on that `PATH`. On macOS
 Homebrew's rsync (`brew install rsync`) is not on it, so the system's is used — a 2.6.9-compatible rsync (openrsync since macOS 15),
 older than the 3.1.3 needed. Put `/opt/homebrew/bin` (Apple silicon; `/usr/local/bin` on Intel) on the `PATH` as above before relying on a
 Mac runner.
 
-`remote-run` starts Pueue's daemon by itself when it does not answer. To run it as a service with limits, so a runaway test cannot
+`charness runners run` starts Pueue's daemon by itself when it does not answer. To run it as a service with limits, so a runaway test cannot
 take the machine, use a systemd user unit (and `loginctl enable-linger <account>` so it survives logout):
 
 ```ini
 # ~/.config/systemd/user/pueued.service
 [Unit]
-Description=Pueue daemon for charness remote-run
+Description=Pueue daemon for charness runners
 
 [Service]
 ExecStart=/home/user/.local/bin/pueued
@@ -386,7 +386,7 @@ WantedBy=default.target
 
 #### Reach it without a prompt, once
 
-`remote-run` never asks anything: ssh runs with `BatchMode=yes`, so a password prompt or an unknown host key is an error. Make
+`charness runners` never asks anything: ssh runs with `BatchMode=yes`, so a password prompt or an unknown host key is an error. Make
 `ssh runner@runner.example true` work from the main machine's user by hand — key login, and the host key accepted once. It
 never turns host-key checking off; it uses whatever your ssh config says.
 
@@ -434,60 +434,74 @@ call, so an edit applies at once; agents learn that runners exist when the first
 ## The commands
 
 ```
-charness remote-run [--runner <name>] [--needs <cap>] [--runner-wait <dur>] [--group <g>] [--timeout <dur>]
-                    [--with-git] [--send <path>]… [-e NAME=VALUE]… [--bg] <command…>
-charness remote-run runners
-charness remote-run ls [--all]
-charness remote-run status <id>
-charness remote-run logs <id> [-f] [--tail N]
-charness remote-run wait <id>
-charness remote-run kill <id>
-charness remote-run fetch <id>
-charness remote-run exec [--runner <name>] <command…>
+charness runners run <runner|any> [--needs <cap>] [--runner-wait <dur>] [--group <g>] [--timeout <dur>]
+                     [--with-git] [--send <path>]… [-e NAME=VALUE]… [--bg] <command…>
+charness runners exec <runner> <command…>
+charness runners jobs [<runner>] [--all]
+charness runners status <job id>
+charness runners logs <job id> [-f] [--tail N]
+charness runners wait <job id>
+charness runners kill <job id>
+charness runners fetch <job id>
+charness runners clean [<copy name>]
+charness runners [ls]
+charness runners pair … | remove|pause|resume|service-removal <runner> | jobs-at-once <runner> <n> | short-name <runner> <short name>
 ```
 
-Options go **before** the command; parsing stops at the first word that is not an option (like `env` and `ssh`). A command whose
-first word is a subcommand name goes after `--`: `charness remote-run -- ls build/`. A subcommand name that follows options is never
-run as a job of that name: `--runner box1 exec ls build/` is the `exec` of `ls build/` on `box1` (before `exec` only `--runner` is
-understood), and `--bg ls build/` is refused with the way out — put `--` before it. The words of the command are joined with spaces
-and run by `bash -c` on the runner, so `charness remote-run 'yarn build && yarn test'` works. A word that holds a space or an operator is
-therefore read again on the runner: `charness remote-run yarn e2e -t 'a b'` runs `yarn e2e -t a b`, so pass a whole script as ONE quoted
+**Running needs the verb `run` and a runner word, then the command — no quoting needed.** The runner word comes right after `run`: a
+runner's name or its [short name](#short-names-and-job-ids) (`mac`), or `any` — the first online runner that fits (with `--needs`, one that
+can do it). Options go between the runner word and the command; a command that starts with `-` goes after `--`
+(`charness runners run mac -- -weird`). Positions decide, so no word is ever mistaken for a command to run: a runner word that names no
+runner is refused (exit 2, the runners listed, nothing sent); options before the runner word (`run --bg mac …`) are refused with the line
+corrected; and any word after `charness runners` that is no command (`list`, `ps`, `cancel`, a program's name) is refused with «did you
+mean …» — never sent as a job. The words of the command are joined with spaces
+and run by `bash -c` on the runner, so `charness runners run mac 'yarn build && yarn test'` works. A word that holds a space or an operator is
+therefore read again on the runner: `charness runners run mac yarn e2e -t 'a b'` runs `yarn e2e -t a b`, so pass a whole script as ONE quoted
 word. The one exception is a shell given a script — `bash -c`, `sh -c`, `zsh -c`, `dash -c`, `ksh -c`, also `-lc` and the like, with the shell's own
 options before it (`bash -e -c`, `bash --login -c`, `bash -o pipefail -c`): there the script
-(and the words after it, the shell's `$0 $1 …`) is quoted for you, so `charness remote-run bash -c 'cd app && yarn e2e'` runs the whole
+(and the words after it, the shell's `$0 $1 …`) is quoted for you, so `charness runners run mac bash -c 'cd app && yarn e2e'` runs the whole
 script in `app` (before this, it ran `bash -c cd app` and then `yarn e2e` in the project root). A wrapper (`nice`, `env`, `timeout`, `sudo`, `caffeinate`) or
-another interpreter (`python3 -c`, `node -e`) is not guessed at — quote its whole command as one word: `charness remote-run 'nice -n 19 bash -c "cd app && yarn e2e"'`.
-When a word after the first holds a space, a quote or an operator, `remote-run` prints one line on stderr before it starts, saying that the words are read again on the runner.
+another interpreter (`python3 -c`, `node -e`) is not guessed at — quote its whole command as one word: `charness runners run mac 'nice -n 19 bash -c "cd app && yarn e2e"'`.
+When a word after the first holds a space, a quote or an operator, the command prints one line on stderr before it starts, saying that the words are read again on the runner.
 
 - **Foreground (default)**: syncs the project, runs the dependencies step when needed, runs the command in the same subfolder of the
   runner's copy, streams its output live, and exits with the command's exit code. Interrupting it (Ctrl-C, SIGTERM, an agent tool's
   timeout) or losing the connection kills the whole remote job.
-- **`--bg`**: prints the job id at once and returns; the job runs on (an e2e run can take two hours). `wait <id>` blocks until it
+- **`--bg`** (after the runner word): prints the job id at once and returns; the job runs on (an e2e run can take two hours). `wait <job id>` blocks until it
   ends, prints the last 50 log lines, brings the result files back and exits with the job's code — Claude can run it in the
-  background and is told when it ends. `ls` lists this project's jobs (`--all`: every project of this user), `status` shows one,
-  `logs` its output (`-f` follows it), `kill` stops it, `fetch` brings its result files back again.
-- **`exec`**: a one-off command in the runner's copy as the last job left it, without syncing (`ls build/`, `adb logcat -d`). On the
-  runner of this project's last job unless you name another with `--runner` (with several runners the first one in the file may
-  hold no copy, or an old one); a project that has no job yet goes to the first online runner. Not for editing. Killed like a foreground job. Its exit code is the command's own, also 255 — only a connection that dropped before the
+  background and is told when it ends. `jobs` lists this project's jobs (`jobs <runner>`: on that runner only; `--all`: every project of this user),
+  `status` shows one, `logs` its output (`-f` follows it), `kill` stops it, `fetch` brings its result files back again. Outside a git project `jobs`
+  says that `jobs --all` lists them all.
+- **`exec <runner>`**: a one-off command in that runner's copy as the last job left it, without syncing (`ls build/`, `adb logcat -d`). It needs
+  the runner named — `any` is refused, naming the runner of this project's last job when this machine knows it (with several runners the first
+  one may hold no copy, or an old one). Not for editing. Killed like a foreground job. Its exit code is the command's own, also 255 — only a connection that dropped before the
   runner reported the code ends with 125.
-- **`clean [<slug>]`**: removes a project's copy from every runner and prints what each freed — the copy of the project you run it in, or the one named (the name a runner's disk message gives, `myapp-0a1b2c3d4e`).
+- **`clean [<copy name>]`**: removes a project's copy from every runner and prints what each freed — the copy of the project you run it in, or the one named (the name a runner's disk message gives, `myapp-0a1b2c3d4e`).
   **A copy belongs to a project folder, not to a task:** every task run from one folder uses the same copy on a runner, so run `clean` when the LAST open task of that folder is closed — and before the folder or worktree is removed, since the
   name is lost with it — so that its tens of GB of build output do not wait for the 3-day prune. Refused — exit 125, the copy untouched — while a job of it runs or waits in the queue, an `exec` runs in it, a job is being submitted, or a job
   ended less than an hour ago whose results nobody has fetched (`wait`, `fetch` and a foreground run leave the mark that they have; `fetch <id>` does it too if the owner is gone); the line names the job. The logs and result files of that
   copy's jobs go with it, so `fetch` what you need first. A removal that ran past its time (a very big copy) or was cut off is finished by the next `clean` of the same name. A runner that cannot be reached — offline, its Mac's lid shut, or
-  a connection lost while it removed — is said so and does not fail the command: its copy stays (or is finished by the runner as far as it can) until you clean again; a copy that is not there is «nothing to clean». A command that is simply called
-  `clean` goes after `--`.
-- **`runners`**: one short block per runner, all probed at once (at most 20 s; a runner that does not answer in time is shown with its last snapshot: **busy** when it is THERE, **offline**
-  when nothing says it is — see below):
+  a connection lost while it removed — is said so and does not fail the command: its copy stays (or is finished by the runner as far as it can) until you clean again; a copy that is not there is «nothing to clean».
+- **`charness runners`** (or `ls`): ONE view of every runner, hand-made and paired, all probed at once (at most 20 s; a runner that does not answer in time is shown with its last snapshot: **busy** when it is THERE, **offline**
+  when nothing says it is — see below). A runner is headed by its name and, when it differs, its short name (`studio-mac (mac)`); a paired one adds when it was paired,
+  the trouble of its link (an address that changed, links that fight) and — never probed — what it reported at pairing; then come the pairing codes still open. A short
+  name that clashes with another runner's name (a later hand edit of `runners.json`) is set aside — that runner goes by its full name — with a `warning:` line:
 
   ```
+  studio-mac (mac) — online · macOS 15.1 (Darwin 24.1, arm64)
+    …
+    paired 2026-11-01 14:05
   box1 — online · Ubuntu 24.04 (Linux 6.8, x86_64)
     CPU AMD Ryzen 7 9700X 8-Core Processor, 8 cores / 16 threads, load 2.1 · RAM 63 GB, 41 GB free · disk 180 GB free (work dir) · 3 project copies, 24 GB
     jobs: 1 running, 2 queued, 2 projects · groups: default 2, emulator 1
     can: android (KVM, emulator) · docker · playwright (chromium) · ios: no (Linux)
-  mac — offline (ssh: connection timed out) · last seen 2026-10-30 14:02 UTC — as it was then: macOS 15.1 (Darwin 24.1, arm64)
+  ci2 — offline (ssh: connection timed out) · last seen 2026-10-30 14:02 UTC — as it was then: Ubuntu 22.04 (Linux 6.5, x86_64)
     …
+
+  Pairing code open until 2026-12-06 15:10 (hub.example:22)
   ```
+
+  No runner at all: `No runners yet. `charness runners pair --host <address>` makes a pairing line; a machine reached by plain ssh goes into ~/.config/charness/runners.json`.
 
   A paired runner (it has only the `default` group) reads `jobs at once: N` where this example reads `groups: …`. An offline runner shows its last snapshot.
   **A runner that is busy is not offline:** a paired runner whose link is up (the host's ssh keepalive was answered within the last minute), or any runner whose ssh answered the check of its script, that does not finish its probe in
@@ -498,10 +512,10 @@ When a word after the first holds a space, a quote or an operator, `remote-run` 
   and puts it there — before it stages the job; if the runner does not answer that either (a Mac that fell asleep with its link still up) it counts as offline from then on: a `--needs` job waits for it, any other fails at once saying so. A hand-made runner that does not answer ssh at all, a link that is down and a connection that drops stay **offline**.
   The probe itself no longer waits for what it has no need to: the scheduling safety net it used to run first (it waits up to 30 s for a project's scheduling mutex and asks Pueue with no limit of its own, and was measured at
   25.8 s against 0.4 s when a job was being queued behind a slow Pueue) runs detached, one at a time (`settle-queue`), so the answer is a handful of file reads and questions each bounded at 4 s. `--needs android|ios|docker|playwright` picks the first runner (in file order) that
-  answers and has that capability; `--runner <name>` picks one. None fits → exit 125 with this view and why.
+  answers and has that capability (`run any --needs …`); a named runner that cannot do it is refused. None fits → exit 125 with this view and why.
 
 - **Paired runners** ([attached](#pair-a-runner) with `/runners` or `charness runners pair`, no `runners.json` entry) are listed after the hand-made ones. A paused
-  runner is never picked (`charness runners pause <name>` / `resume <name>`, or `charness-runner pause` on the machine itself). With `--needs`, an
+  runner is never picked (`charness runners pause <runner>` / `resume <runner>`, or `charness-runner pause` on the machine itself). With `run any --needs`, an
   offline paired runner that had the capability when it was last seen is **waited for**: the command says `waiting for a runner with android (mac
   offline since …)` once, looks again every 10 s and gives up after `--runner-wait` (`15m` by default, `0` = fail at once) with exit 125. A
   capability no runner has, and a hand-made runner that is offline, are not waited for.
@@ -511,13 +525,35 @@ queued on the runner: a job that runs past it is killed and the exit code is 124
 group is over the moment it starts (124) without running its command. `-e NAME=VALUE` passes one environment variable explicitly; **no** variable of the main machine reaches the
 runner otherwise.
 
+### Short names and job ids
+
+Every runner has a **short name** — what its job ids start with, and a second word that names it anywhere a runner is named (`run`, `exec`,
+`jobs`, `pause`, …): letters and digits, a letter first, at most 12; `any` is reserved. A paired runner gets one when it pairs — from its OS:
+`mac`, `linux`, `win`, else the first part of its name — with `2`, `3`… when taken; a runner paired before short names gets its default the
+first time `charness runners` runs. A hand-made runner's short name is its name unless set. `charness runners short-name <runner> <short name>`
+sets one (a bad, taken or reserved one is refused). They are kept in `~/.config/charness/runners/short-names.json`.
+
+A **job id** is the short name and a number: `mac-223`. The RUNNER numbers its jobs (one counter per work folder, from 1), so every charness
+host that shares a runner gets distinct numbers and two submits at the same moment never collide. A job submitted before a short-name change
+keeps its id and is still found from the machine that submitted it; ids of the older form (`box1-ab2cde`) still answer `status`, `logs`,
+`wait`, `kill` and `fetch`.
+
+### The old form: `charness remote-run`
+
+`charness remote-run …` is the old form of these commands and still works for now, with its old grammar (`charness remote-run [--runner <name>]
+[options] <command…>`, `remote-run ls`, `remote-run runners`, …): every call prints one line on stderr naming the same call in the new form
+(`remote-run: [deprecated] … the same call now: charness runners run any --bg yarn test`; stdout is untouched, so `--bg` still prints only the
+id). It refuses — exit 2, nothing sent — what it was almost surely not meant to run: a first word that looks like a command (`jobs`, `list`,
+`cancel`, …) when every other word is an option or a job id; `run` as the first word; and a command that starts with `any` or a runner's name.
+`--` before the command sends it anyway: `charness remote-run -- jobs` runs a program called `jobs`.
+
 ### Exit codes
 
-The command's own code passes through. `remote-run` itself uses **125** when it failed (no runner, ssh, the file sync, the
+The command's own code passes through. `charness runners` itself uses **125** when it failed (no runner, ssh, the file sync, the
 dependencies step — the message says which), **124** for a timeout, **130 / 143 / 129** when it was interrupted locally (SIGINT /
-SIGTERM / SIGHUP), **141** when its stdout was closed — `charness remote-run … | head` — and it stopped the job it owned (the line on
-stderr says so; to read only a part of a long output, start the job with `--bg` and use `logs <id> --tail <lines>`), **137** when the
-job was killed (`kill`, a lost lease), **2** for a command line it cannot read. Its own lines go to stderr prefixed `remote-run:`; the
+SIGTERM / SIGHUP), **141** when its stdout was closed — `charness runners run … | head` — and it stopped the job it owned (the line on
+stderr says so; to read only a part of a long output, start the job with `--bg` and use `logs <job id> --tail <lines>`), **137** when the
+job was killed (`kill`, a lost lease), **2** for a command line it cannot read (`runners:` heads that line). The job machinery's own lines go to stderr prefixed `remote-run:`; the
 job's output goes to stdout.
 
 ## Files there, and back
@@ -529,7 +565,7 @@ The project is the git working tree the command runs in (anything else is refuse
   `--with-git`, and a copy that got one for a run does not keep it for the next plain run.
 - **Never sent** unless `.remote-run` opts them in with `send:` (for every call) or the call does with `--send <path>` (for that call
   alone, repeatable, the same patterns relative to the project root — also for a file git ignores): secret-looking files — `.env`,
-  `.env.*` (except `.env.example`, `.env.sample`, `.env.template`), `*.pem`, `*.p12`, `*.key`, `.npmrc`. `remote-run` says which ones it
+  `.env.*` (except `.env.example`, `.env.sample`, `.env.template`), `*.pem`, `*.p12`, `*.key`, `.npmrc`. `charness runners run` says which ones it
   held back — **once**: the line comes again only when the list changes (a file added, removed or opted in), not before every run; a file
   sent by `--send` is named on every call that sends it, and a `--send` pattern that matches nothing is said too. A file name with a
   newline is refused (named); drop it with `exclude:`.
@@ -553,7 +589,7 @@ The project is the git working tree the command runs in (anything else is refuse
   `.git`, nothing inside a folder git takes hooks from (the one `core.hooksPath` names when it is inside the project — husky's
   `.husky/_` brings its parent `.husky` with it — and the conventional `.husky` and `.githooks`), and not the project's own
   `.remote-run` is ever copied in: a hook or a config planted there would run code on the main machine at the next commit. That is
-  all remote-run can recognise. A pattern is trust in the runner for what it names, and other things also run at commit or install time
+  all `charness runners` can recognise. A pattern is trust in the runner for what it names, and other things also run at commit or install time
   (a `lint-staged` or `lefthook` config, `package.json` scripts), so keep patterns narrow (`test-results`, not `**`).
 
 ### `.remote-run`
@@ -586,7 +622,7 @@ paths are refused, and so is a pattern made of wildcards alone — it would name
 never entered; read-only folders (CocoaPods leaves them) are removed like the prune does; the files the job's `pull:` names are collected first, so a path in both lists still comes back; it happens before the next
 job of the project may start. The job's result is recorded **before** the removal starts, so a `kill`, a lost connection or a `wait` meets a job that has ended with its exit 0 — the removal (minutes, for tens of GB)
 finishes behind it, **with the project's lock held**: the next job of the project, and `clean`, wait for it (`clean` says the lock is held). A foreground run shows one line saying the removal is under way, and ends with the
-result; **how many paths went (`removed 0 paths` when none did) and which were kept or would not go are in the job's log on the runner** (`charness remote-run logs <job id>`), not in the run's output. **`.git`, `node_modules`
+result; **how many paths went (`removed 0 paths` when none did) and which were kept or would not go are in the job's log on the runner** (`charness runners logs <job id>`), not in the run's output. **`.git`, `node_modules`
 and `Pods` are never entered:** a pattern with such a folder in its path is refused, and the walk skips them — the dependencies step runs again only when the lockfile changes, not when its folder is gone, so a pattern like
 `**/build` would otherwise empty the `build` folders of every installed package for good. For the same reason **a folder a pattern names that holds a `node_modules` or a `Pods` anywhere below it is kept whole**, with a
 `kept <path>` line in the job's log: `ios` is kept for its `ios/Pods`, and `packages/*` keeps every package that has its own `node_modules`. The other patterns still apply inside a kept folder: with `ios` and
@@ -604,7 +640,7 @@ Job records, logs and result files on the runner are removed after 3 days.
 
 **A copy nobody has used for a day loses its Xcode derived data.** An iOS build leaves ~8.5 GB per app in the runner's copy (`ios/build`, the derived data a `-derivedDataPath ios/build` or `expo run:ios` writes; also an `ios/DerivedData`), which is the biggest
 single item of a copy and cannot be shared between copies. So a copy that has not been used for 24 hours (its last submit, `exec` or end of a job) loses that — and only that: not `ios/build/generated` (where `pod install` writes the sources of the codegen pods; a build with its
-`pod install` skipped needs them), never sources, a `node_modules` or `Pods`, an entry that holds a file `remote-run` sent, nor a copy that is in use. The next iOS job of that copy builds from scratch instead of incrementally (its log says so), the price of the disk. It is done by the same sweep that clears the copies' `TMPDIR`s: after a submit (of any project) at most every
+`pod install` skipped needs them), never sources, a `node_modules` or `Pods`, an entry that holds a file `charness runners run` sent, nor a copy that is in use. The next iOS job of that copy builds from scratch instead of incrementally (its log says so), the price of the disk. It is done by the same sweep that clears the copies' `TMPDIR`s: after a submit (of any project) at most every
 6 hours, and on a short disk before a copy is removed. Use `clean-after-success:` for build output that should go after every successful job instead.
 
 **The runner's disk keeps itself free.** A project copy is a whole checkout with its build output (an iOS build alone is tens of GB), so copies of finished
@@ -614,7 +650,7 @@ one until it has. When a submit creates a new copy and the disk is short, the co
 upload of a big project counts as long as files keep arriving), a copy whose job ended within the last hour (its result files are about to be fetched), and the copy of the job being
 submitted. A copy's «last use» is its last activity: a submit, an `exec` (start and end) or the end of one of its jobs. Each removal is one line of the submit's output (`runner mac: removed the project copy app-1a2b3c (freed 41 GB, the disk was short of free space)`); the result
 files of a finished job go with its copy. If the disk is still short after that, the submit fails at once (exit 125) instead of a build failing half-way with «No space left on
-device»: `runner mac: only 8 GB free on the work disk, the runner needs 60 GB; biggest project copies: app-1a2b3c 41 GB, …; free space with `charness remote-run clean <slug>` …`.
+device»: `runner mac: only 8 GB free on the work disk, the runner needs 60 GB; biggest project copies: app-1a2b3c 41 GB, …; free space with `charness runners clean <copy name>` …`.
 `runners` (and the bot's `/runners`) shows the free space, a **LOW** mark under the target, and how many project copies the runner keeps and what they take (sizes are measured in the
 background — by a view of the runners, and by a submit only when the disk is short, since a refusal names the biggest copies; the probe a run makes first starts none — and a copy again only after it was used and its job has ended,
 so a figure can lag: `~` / «so far» while some are not measured yet; «clones counted in full» when a copy was seeded from another — `du` cannot see the disk blocks they share, so the total is more than the disk holds, and a clone's removal gives back less than its size; a copy in use that has no figure at all is measured once anyway, so that a refusal can name it).
@@ -645,7 +681,7 @@ as a Gradle daemon or the adb server do) survives by design — it is the runner
 ## Jobs beside each other
 
 A runner runs **one job at a time** until its operator says otherwise. For a paired runner that is **Jobs at once** in [`/runners`](commands.md#runners) (a button under each machine: 1 2 3 4 6 8, with a suggestion made from the cores and memory the machine reports — a
-Mac with 10 cores and 32 GB: 2; an iOS end-to-end job peaks at about 12 GB and four cores), a row on the pairing message (1–4, for a machine that is not paired yet), `charness runners jobs-at-once <name> <n>` and
+Mac with 10 cores and 32 GB: 2; an iOS end-to-end job peaks at about 12 GB and four cores), a row on the pairing message (1–4, for a machine that is not paired yet), `charness runners jobs-at-once <runner> <n>` and
 `charness runners pair … --jobs-at-once <n>`; for a hand-made runner it is `groups.default` of its `runners.json` entry. The number is told to the machine at once when it is online (else at its next job) and applies to jobs that START: **a lower number
 never stops a job that runs** — it only keeps the next ones waiting until fewer than the new number run. `runners` / `/runners` show it (`jobs at once: 2`, «2 at once»).
 
@@ -673,11 +709,11 @@ The CocoaPods cache of a Mac is shared and unlocked: two `pod install`s that fet
 ## Agents
 
 While `runners.json` lists at least one runner or one is paired, the bot MCP's instructions (Telegram topics and tracker conversations alike) carry
-one bullet: what remote-run is for, `runners` first, `--bg` plus `wait` in the background for anything longer than the tool
-timeout, one sentence on jobs side by side (the two variables of a job's ports and its own simulator, never `simctl shutdown all`: [Jobs beside each other](#jobs-beside-each-other)), and `clean` for the runner copy of a folder whose last task is closed (never the copies of others) — with one line under it per runner: its name, its OS and what it could do when it was last probed (`mac — macOS 15.1, android,
+one bullet: what the runners are for, `charness runners` first, `charness runners run <runner|any> …`, `--bg` plus `wait` in the background for anything longer than the tool
+timeout, one sentence on jobs side by side (the two variables of a job's ports and its own simulator, never `simctl shutdown all`: [Jobs beside each other](#jobs-beside-each-other)), and `clean` for the runner copy of a folder whose last task is closed (never the copies of others) — with one line under it per runner: its short name, its OS and what it could do when it was last probed (`mac — macOS 15.1, android,
 playwright`; `(paused)` after the name of a runner that is held back; a runner nobody has probed yet shows only its name and, if paired,
 the OS it reported). Claude Code cuts a server's instructions at 4,096 characters, so the list gets the room that is left after the rest of the
-text — every runner when it fits (with the sentence on jobs side by side, two typical lines do), else the first ones and «… and N more» (the bullet itself always stays; `runners` is the full list). The lines are a snapshot taken at connect — `charness remote-run runners` has the live state. Nobody without a runner
+text — every runner when it fits (with the sentence on jobs side by side, two typical lines do), else the first ones and «… and N more» (the bullet itself always stays; `charness runners` is the full list). The lines are a snapshot taken at connect — `charness runners` has the live state. Nobody without a runner
 sees any change. A running agent reads the instructions at connect, so it sees the bullet and the list after its next session start or
 idle cycle.
 
@@ -690,13 +726,13 @@ of which project each job came from — and the runner lines above see the probe
 
 ## Troubleshooting
 
-- `runners` says **offline (ssh: …)**: run the ssh command by hand. «the host key is not trusted yet — connect once by hand» means
+- `charness runners` says **offline (ssh: …)**: run the ssh command by hand. «the host key is not trusted yet — connect once by hand» means
   exactly that; «the key was rejected» is the account's `authorized_keys`.
 - A paired runner says **offline (the runner is not connected)**: on that machine, `charness-runner status` shows the link state and the last
   error. Nothing holds the link until you run `charness-runner run` or `service install`; after a reboot a terminal `run` is gone, a service
   is not. «removed by …» means the charness host removed it (`/runners`): pair again with a new line.
-- A job stays **queued** with free slots: it waits for an earlier job of its project (it takes no slot while it waits, [above](#queue-limits-cleanup)) — `ls` shows both. If the earlier job is gone for good the next `prepare`, `probe`, `wait` or `kill` lets it in; a job whose Pueue task was lost is ended as killed.
+- A job stays **queued** with free slots: it waits for an earlier job of its project (it takes no slot while it waits, [above](#queue-limits-cleanup)) — `jobs` shows both. If the earlier job is gone for good the next `prepare`, `probe`, `wait` or `kill` lets it in; a job whose Pueue task was lost is ended as killed.
 - **Pueue: MISSING** on a hand-made runner: install it as above or set `pueue.bin` (a paired runner installs its own). **Pueue: present, no answer in time** is not that: Pueue is installed, its version call was cut off by the probe's 4 s limit (a busy machine), and the runner is used as usual. A Pueue that fails at once is MISSING.
-- A job «lost the connection» message: the runner stops the job by itself when its heartbeat lease (45 s) runs out; `ls` shows it.
+- A job «lost the connection» message: the runner stops the job by itself when its heartbeat lease (45 s) runs out; `jobs` shows it.
 - Where the files live: the runner's `workDir` (`~/.charness-runner/work/` on a paired one); the main machine keeps ssh control sockets and
   the last probe of each runner in `~/.cache/charness/remote-run/`; the pairing registry is `~/.config/charness/runners/`.

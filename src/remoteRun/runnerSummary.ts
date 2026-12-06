@@ -2,14 +2,14 @@ import * as os from 'os';
 import { runnerCapabilities, type RunnerCapability, type RunnerProbe } from './probe';
 import { readLastProbe } from './runners';
 import { loadRunnersCatalog } from './runnersCatalog';
-import type { RunnerConfig } from './runnersConfig';
+import { getRunnerShortName, type RunnerConfig } from './runnersConfig';
 import { getRemoteRunCacheDir } from './ssh';
 
 /**
- * @description The one line per runner that the bot MCP's instructions give an agent — `mac — macOS 15.1, android, playwright`: the name, the
- * OS and what the runner could do when it was last probed (`remote-run`'s own snapshot, so a runner nobody has probed yet shows only its name
+ * @description The one line per runner that the bot MCP's instructions give an agent — `mac — macOS 15.1, android, playwright`: the runner's SHORT
+ * name (the word an agent types after `run`; the full name costs room and names the same runner), the OS and what the runner could do when it was last probed (`remote-run`'s own snapshot, so a runner nobody has probed yet shows only its name
  * and the OS it reported at pairing). It is a hint for choosing `--needs`, read once per connect; the live state — online, load, jobs — stays
- * in `charness remote-run runners`, which the bullet tells the agent to look at first.
+ * in `charness runners`, which the bullet tells the agent to look at first.
  *
  * What a runner machine reported (its OS name) goes into an agent's instructions, so it is reduced to a short plain label here: a runner is
  * code the operator attached, not a voice the agent should obey.
@@ -26,6 +26,7 @@ export function sanitizeOsLabel(reportedOs: string): string {
 
 /** @name RunnerSummary @description What the instructions say of one runner. */
 export interface RunnerSummary {
+  /** The runner's short name: what the agent types after `run`. */
   name: string;
   osLabel: string;
   /** The capabilities it had when last probed, in the order `--needs` lists them. */
@@ -38,7 +39,7 @@ export interface RunnerSummary {
 export function summarizeRunner(runner: RunnerConfig, probe: RunnerProbe | null): RunnerSummary {
   const probedOs = probe === null ? '' : [probe.osName, probe.osVersion].filter((part) => part !== '').join(' ');
   return {
-    name: runner.name,
+    name: getRunnerShortName(runner),
     osLabel: sanitizeOsLabel(probedOs !== '' ? probedOs : (runner.paired?.os ?? '')),
     capabilities: probe === null ? [] : runnerCapabilities.filter((capability) => probe.capabilities[capability].isAvailable),
     isPaused: runner.paired?.isPausedByHub === true || probe?.isPaused === true,
@@ -53,7 +54,7 @@ export function formatRunnerSummaryLine(summary: RunnerSummary): string {
 
 /**
  * @description The lines for the instructions of a session that connects now: one per runner of the catalog (hand-made first, then paired; a
- * catalog with an error still gives the runners that last loaded). Empty = no runner, and remote-run is not mentioned. The snapshots are
+ * catalog with an error still gives the runners that last loaded). Empty = no runner, and the runners are not mentioned. The snapshots are
  * read from the cache `env` names — the bot's own, which the agents share (`XDG_CACHE_HOME` is on the tracker agents' allowlist).
  */
 export function getRunnerSummaryLines(homeDir: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): string[] {

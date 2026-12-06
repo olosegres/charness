@@ -5,7 +5,7 @@ import { createConfigFileLoader, type ConfigFileLoad } from '../configDirFile';
 import { resolveGlobalConfigEnvPath } from '../legacyNames';
 
 /**
- * @description `~/.config/charness/runners.json` — the machines `charness remote-run` may use, written by hand (phase 1). ONE file per
+ * @description `~/.config/charness/runners.json` — the machines `charness runners` may use, written by hand (phase 1). ONE file per
  * OS user, deliberately NOT in an instance's `DATA_DIR`: an agent's environment does not say which instance it belongs to (a Jira agent
  * has neither `ENV_FILE` nor `DATA_DIR`), so every charness instance of the user shares it.
  *

@@ -392,10 +392,10 @@ entry:
 
 (create the log directory once: `mkdir -p ~/.local/state/charness`).
 
-### Runners for heavy commands (`remote-run`)
+### Runners for heavy commands (`charness runners`)
 
 A test suite, a build or an emulator run can take most of the machine the bot lives on. Attach another machine as a **runner** and
-agents can send such commands there with `charness remote-run`: output, exit code and declared result files come back as if the command
+agents can send such commands there with `charness runners run <runner|any> <command…>`: output, exit code and declared result files come back as if the command
 had run locally. Without a runner nothing changes for anyone, and agents are not told of the command.
 
 **Pair it (the normal way).** Needs this machine's ordinary `sshd` (key login on) with an address the runner can reach — nothing else is

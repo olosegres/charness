@@ -29,9 +29,10 @@ import { getJobOwner, stageJob } from './submit';
 
 import { dataDirFs } from '../dataDirFs';
 /**
- * @description The commands of `charness remote-run`, each as a function from its parsed arguments to an exit code. They share one
- * context: the runners file, the local cache, the script to upload and the lease in force. Failures that are remote-run's own are
- * {@link RemoteRunError}s; the entry point turns them into a `remote-run:` line on stderr and their exit code.
+ * @description The job commands of `charness runners` (and of its old form `charness remote-run`), each as a function from its parsed arguments to an exit
+ * code. They share one context: the runners file, the local cache, the script to upload and the lease in force. Failures that are the job machinery's
+ * own are {@link RemoteRunError}s; the entry point (`runJobCommand`) turns them into a line on stderr — `runners:` for a usage error, `remote-run:` otherwise
+ * — and their exit code.
  */
 
 export interface CommandContext {

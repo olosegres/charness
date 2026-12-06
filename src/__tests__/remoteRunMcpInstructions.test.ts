@@ -1,5 +1,5 @@
 /**
- * @description The bot MCP's connect-time instructions and `charness remote-run`: ONE bullet that says what remote-run is for (the
+ * @description The bot MCP's connect-time instructions and `charness runners`: ONE bullet that says what the runners are for (the
  * `runners` view first, `--bg` + `wait` in the background for anything longer than the tool timeout) with one line under it per runner —
  * `mac — macOS 15.1, android, playwright`: the name, the OS and what the runner could do when last probed. Present while a runner is paired
  * or listed in `runners.json` — for a Telegram topic AND for a tracker conversation (Jira, or any other platform) — and absent otherwise, so
@@ -45,7 +45,9 @@ const offeredWith: OptionalBotTools = { ...offeredWithout, remoteRunRunnerLines:
 /** The lines the runner list adds under the bullet: its heading and one per runner. */
 const runnersHeading = '  Runners, as last seen:';
 /** Words only the bullet has. */
-const bulletMarkers = ['charness remote-run runners', 'charness remote-run --bg', 'charness remote-run wait <id>'];
+const bulletMarkers = ['`charness runners` lists them', 'charness runners run <runner|any>', 'charness runners wait <job id>'];
+/** What finds the bullet among the lines of the instructions. */
+const bulletKey = '`charness runners` lists them';
 const telegramTopic = makeTelegramKey(-1001111111111, 51);
 const jiraConversation = makeJiraKey('PROJ-34');
 
@@ -112,32 +114,33 @@ describe('the instructions built for a platform', () => {
       const withBullet = buildMcpServerInstructions(platform, offeredWith, true);
       assert.equal(countBulletMarkers(without), 0, `${platform ?? 'neutral'} without runners`);
       assert.equal(countBulletMarkers(withBullet), bulletMarkers.length, `${platform ?? 'neutral'} with runners`);
-      assert.equal(withBullet.split('charness remote-run runners').length - 1, 1, `${platform ?? 'neutral'}: once`);
+      assert.equal(withBullet.split(bulletKey).length - 1, 1, `${platform ?? 'neutral'}: once`);
     }
   });
 
   it('the bullet tells what remote-run is for, to look at `runners` first, and to run `wait` in the background for long jobs', () => {
-    const bullet = buildMcpServerInstructions('telegram', offeredWith, true).split('\n').find((line) => line.includes('charness remote-run runners')) ?? '';
+    const bullet = buildMcpServerInstructions('telegram', offeredWith, true).split('\n').find((line) => line.includes(bulletKey)) ?? '';
     assert.match(bullet, /test suite, build, e2e run/);
-    assert.match(bullet, /`charness remote-run runners` lists them and what each can do/);
+    assert.match(bullet, /`charness runners` lists them and what each can do; `charness runners run <runner\|any> \[--needs <capability>\] <command>`/);
     assert.match(bullet, /edit files only here/);
     assert.match(bullet, /\(iOS: `--needs ios`\)/, 'an iOS build must carry --needs ios: without it an always-on Mac runs it where Xcode\'s nested builds crash');
-    assert.match(bullet, /Longer than your tool timeout: `charness remote-run --bg <command>`.*`charness remote-run wait <id>` in the background/);
+    assert.match(bullet, /Longer than your tool timeout: `--bg` after the runner, then `charness runners wait <job id>` in the background/);
+    assert.ok(bullet.length <= 650, `${bullet.length} characters: no longer than the bullet it replaced`);
   });
 
   it('the bullet tells an agent to free the runner copy when the LAST task of its folder is closed — one folder is one copy, shared by its tasks — and not to touch the copies of others, in one sentence (the text is near Claude Code\'s cut), without a «there» that could read as «on the runner»', () => {
     for (const platform of ['telegram', 'jira', null] as const) {
-      const bullet = buildMcpServerInstructions(platform, offeredWith, true).split('\n').find((line) => line.includes('charness remote-run runners')) ?? '';
-      assert.match(bullet, /Folder's last task closed → `charness remote-run clean`, never others' copies/, `${platform ?? 'neutral'}`);
+      const bullet = buildMcpServerInstructions(platform, offeredWith, true).split('\n').find((line) => line.includes(bulletKey)) ?? '';
+      assert.match(bullet, /Folder's last task closed → `charness runners clean`, never others' copies/, `${platform ?? 'neutral'}`);
       assert.doesNotMatch(bullet, /clean` there/, 'the folder is where the command is run, not the runner');
-      assert.equal(bullet.split('charness remote-run clean').length - 1, 1, 'once');
+      assert.equal(bullet.split('charness runners clean').length - 1, 1, 'once');
     }
   });
 
   it('lists every runner by name with its OS and capabilities, one line each under the bullet, in order — for Telegram and tracker instructions alike', () => {
     for (const platform of ['telegram', 'jira', null] as const) {
       const lines = buildMcpServerInstructions(platform, offeredWith, true).split('\n');
-      const bulletIndex = lines.findIndex((line) => line.includes('charness remote-run runners'));
+      const bulletIndex = lines.findIndex((line) => line.includes(bulletKey));
       assert.deepEqual(lines.slice(bulletIndex + 1, bulletIndex + 4), [runnersHeading, `  – ${runnerLines[0]}`, `  – ${runnerLines[1]}`], `${platform ?? 'neutral'}`);
     }
   });
@@ -150,7 +153,7 @@ describe('the instructions built for a platform', () => {
         const text = buildMcpServerInstructions(platform, { ...offeredWithout, remoteRunRunnerLines: manyLines }, isBotSkillsEnabled);
         const label = `${platform ?? 'neutral'}, skills ${isBotSkillsEnabled ? 'on' : 'off'}: ${text.length}`;
         assert.ok(text.length <= claudeCodeInstructionsMaxLength, label);
-        assert.ok(text.includes('charness remote-run runners') && text.includes('charness remote-run wait <id>'), `the bullet is whole — ${label}`);
+        assert.ok(text.includes(bulletKey) && text.includes('charness runners wait <job id>'), `the bullet is whole — ${label}`);
         const shown = text.split('\n').filter((line) => line.startsWith('  – ') && !line.includes('… and '));
         const left = /… and (\d+) more/.exec(text);
         if (shown.length > 0) assert.equal(shown.length + Number(left?.[1] ?? 0), manyLines.length, `every runner is shown or counted — ${label}`);
@@ -161,7 +164,7 @@ describe('the instructions built for a platform', () => {
 
   it('the bullet tells an agent how a job lives beside others — its own ports, its own simulator, never `simctl shutdown all` or `booted` — in one sentence, with the names of the two variables, on every platform', () => {
     for (const platform of ['telegram', 'jira', null] as const) {
-      const bullet = buildMcpServerInstructions(platform, offeredWith, true).split('\n').find((line) => line.includes('charness remote-run runners')) ?? '';
+      const bullet = buildMcpServerInstructions(platform, offeredWith, true).split('\n').find((line) => line.includes(bulletKey)) ?? '';
       assert.match(bullet, /Bind ports from `\$REMOTE_RUN_PORT_BASE`, simulator `\$REMOTE_RUN_IOS_SIMULATOR_UDID`, never `simctl shutdown all` or `booted`\./, `${platform ?? 'neutral'}`);
       assert.equal(bullet.split('REMOTE_RUN_PORT_BASE').length - 1, 1, 'once');
     }
@@ -175,7 +178,7 @@ describe('the instructions built for a platform', () => {
     const text = buildMcpServerInstructions('telegram', { ...offeredWithout, remoteRunRunnerLines: typicalLines }, true);
     assert.deepEqual(text.split('\n').filter((line) => line.startsWith('  – ')), typicalLines.map((line) => `  – ${line}`), 'none of them is reduced to a count');
     // The sentence on jobs side by side (126 characters, the rule that keeps one job from stopping another's simulator) took the room of two runner lines: four used to fit whole, two do. The runner lines are a snapshot -
-    // `charness remote-run runners` has them all, live - and the rule is not. The mid-turn rule's question half came in with tighter
+    // `charness runners` has them all, live - and the rule is not. The mid-turn rule's question half came in with tighter
     // wording of the other Telegram bullets, which left a little more room: a third runner makes it two shown and "… and 1 more".
     assert.ok(text.length <= claudeCodeInstructionsMaxLength, `${text.length} of ${claudeCodeInstructionsMaxLength}`);
     const withThird = buildMcpServerInstructions('telegram', { ...offeredWithout, remoteRunRunnerLines: [...typicalLines, 'ci2 — Ubuntu 24.04, android, docker'] }, true);
@@ -192,7 +195,7 @@ describe('the instructions built for a platform', () => {
   it('nothing else moves: with the bullet and its runner lines taken out, the text is the one without runners', () => {
     for (const platform of ['telegram', 'jira', null] as const) {
       const without = buildMcpServerInstructions(platform, offeredWithout, true).split('\n');
-      const withBullet = buildMcpServerInstructions(platform, offeredWith, true).split('\n').filter((line) => !line.includes('charness remote-run runners') && line !== runnersHeading && !line.startsWith('  – '));
+      const withBullet = buildMcpServerInstructions(platform, offeredWith, true).split('\n').filter((line) => !line.includes(bulletKey) && line !== runnersHeading && !line.startsWith('  – '));
       assert.deepEqual(withBullet, without, `${platform ?? 'neutral'}`);
     }
   });
@@ -200,10 +203,11 @@ describe('the instructions built for a platform', () => {
   it('the bundled orchestration skill mentions remote-run for three things only — a brief for workers that run tests on a runner (the two variables, never `simctl shutdown all`, never `booted`, no command of the tool), the read-only `runners` look a worker that waits on a runner, or an unattended batch that needs one, takes (online AND able to run the job), and cleaning the runner copy when the last task of a folder is done — and nothing about running jobs there (that is the bullet\'s, and only while a runner exists)', () => {
     const skill = fs.readFileSync(path.resolve(__dirname, '..', '..', 'agent-plugin', 'skills', 'charness-orchestration', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
     assert.match(skill, /A worker that runs tests on a runner shares it with other jobs: its test scripts bind ports from `\$REMOTE_RUN_PORT_BASE`, use the simulator `\$REMOTE_RUN_IOS_SIMULATOR_UDID` and never run `simctl shutdown all` or name `booted`/);
-    assert.match(skill, /read the runner's line in `charness remote-run runners`\. It must be online AND its `can:` part must name what the job needs/);
-    assert.match(skill, /which ran on a runner \(`charness remote-run`\)\? Run `charness remote-run clean` in that folder BEFORE you remove the folder/);
-    assert.equal(skill.split('remote-run').length - 1, 3, 'the runners look, the name of the tool and the clean command: no other mention');
-    assert.ok(!/remote-run (--bg|--needs|wait)/.test(skill), 'running a job is the bullet\'s, not the skill\'s');
+    assert.match(skill, /read the runner's block in `charness runners`\. It must be online AND its `can:` part must name what the job needs/);
+    assert.match(skill, /which ran on a runner \(`charness runners run`\)\? Run `charness runners clean` in that folder BEFORE you remove the folder/);
+    assert.equal(skill.split('charness runners').length - 1, 3, 'the runners look, the name of the tool and the clean command: no other mention');
+    assert.ok(!/charness runners (run [^`]|wait)|--bg|--needs/.test(skill), 'running a job is the bullet\'s, not the skill\'s');
+    assert.ok(!skill.includes('remote-run '), 'the old form is not taught');
   });
 });
 

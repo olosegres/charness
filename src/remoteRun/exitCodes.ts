@@ -1,5 +1,5 @@
 /**
- * @description The exit codes of `charness remote-run` itself. The command's own code passes through untouched; these are the
+ * @description The exit codes of the job commands of `charness runners` (and its old form `charness remote-run`) themselves. The command's own code passes through untouched; these are the
  * ones remote-run reports when it is the one that failed or that stopped the job. They follow `timeout(1)` and the shell
  * (128 + signal) so a caller that already knows those reads them right.
  */

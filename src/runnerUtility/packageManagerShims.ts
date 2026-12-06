@@ -18,7 +18,7 @@ import { dataDirFs } from '../dataDirFs';
  * runs the link are put into `<root>/bin` (`corepack enable --install-directory <root>/bin <names>`: symlinks, nothing downloaded until a job
  * first runs the manager); a shim made earlier for a manager that is now offered by the Node or the system is removed again, so a Node's own
  * `yarn` is never shadowed by a stale one. A Node without Corepack (25 and later) cannot be helped: the manager is reported as missing, with
- * the way out, and `charness remote-run runners` shows it.
+ * the way out, and `charness runners` shows it.
  *
  * The Node's own folder is one the account cannot write (the runner's Node is the shared one, owned by root), and a bare `corepack enable` — what a
  * project's install step runs — writes its shims right there and fails. So `<root>/bin` also gets a `corepack` wrapper, first on a job's PATH: it hands

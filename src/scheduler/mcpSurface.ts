@@ -170,13 +170,13 @@ const answerRequestInstruction =
 const todoInstruction =
   '• BEFORE you start any task (fixes you found yourself included: a failing test, a leak) → todo_update adds it as inWork, naming the area (files, tests). Check the returned board for overlap with other agents. Take the queue top-down; mark items done / dropped at once. A ticket you create in a tracker gets an item with its key in `ref`.';
 /**
- * The `charness remote-run` bullet — present only while a runner is paired or listed in `runners.json`, for Telegram topics and tracker issues alike. The CLI's own `--help` has the job commands. It is the longest
+ * The `charness runners` bullet — present only while a runner is paired or listed in `runners.json`, for Telegram topics and tracker issues alike. The CLI's own `--help` has the job commands. It is the longest
  * line of the Telegram text, and that text is near Claude Code's cut (`claudeCodeInstructionsMaxLength`): every character here is a runner line less, so the `clean` sentence is the shortest that says when (the LAST task of a project folder: one folder is ONE copy on a runner, shared by every task run from it) and what not to do,
  * the sentence on jobs side by side names the two variables a job is given (its ports and its own iOS simulator: `docs/remote-run.md`, «Jobs beside each other») and the command and the alias that reach the others' simulators,
- * and the capability names (`runners` shows them per runner) are not spelled out.
+ * and the capability names (`charness runners` shows them per runner) are not spelled out.
  */
 const remoteRunInstruction =
-  '• Heavy work (test suite, build, e2e run) → run it on a runner, not here: `charness remote-run runners` lists them and what each can do; `charness remote-run [--needs <capability>] <command>` (iOS: `--needs ios`) runs it in a copy of this project, returns output and exit code (edit files only here). Bind ports from `$REMOTE_RUN_PORT_BASE`, simulator `$REMOTE_RUN_IOS_SIMULATOR_UDID`, never `simctl shutdown all` or `booted`. Longer than your tool timeout: `charness remote-run --bg <command>`, then `charness remote-run wait <id>` in the background. Folder\'s last task closed → `charness remote-run clean`, never others\' copies; `--help`: the rest.';
+  '• Heavy work (test suite, build, e2e run) → run it on a runner, not here: `charness runners` lists them and what each can do; `charness runners run <runner|any> [--needs <capability>] <command>` (iOS: `--needs ios`) runs it in a copy of this project, returns output and exit code (edit files only here). Bind ports from `$REMOTE_RUN_PORT_BASE`, simulator `$REMOTE_RUN_IOS_SIMULATOR_UDID`, never `simctl shutdown all` or `booted`. Longer than your tool timeout: `--bg` after the runner, then `charness runners wait <job id>` in the background. Folder\'s last task closed → `charness runners clean`, never others\' copies; `--help`: the rest.';
 
 /**
  * Claude Code cuts a server's connect-time `instructions` that are longer than this: whatever comes last is lost, silently. Measured, not
@@ -191,7 +191,7 @@ export const claudeCodeInstructionsMaxLength = 4096;
 /**
  * The remote-run bullet with one line per runner under it (`mac — macOS 15.1, android, playwright`: the name, the OS, what it could do when
  * last probed): the first `shownCount` runners, and «… and N more» for the rest. The lines are a snapshot taken at connect; `charness
- * remote-run runners` has the live state. `shownCount` 0 gives the bullet alone.
+ * runners` has the live state. `shownCount` 0 gives the bullet alone.
  */
 function buildRemoteRunInstruction(runnerLines: readonly string[], shownCount: number): string {
   if (shownCount === 0) return remoteRunInstruction;
@@ -265,7 +265,7 @@ export interface OptionalBotTools {
   /** A Jira session can show files on its issue (`send_file_to_user`, `answer_request`'s `files`). */
   isJiraFileSendOffered: boolean;
   isTodoToolOffered: boolean;
-  /** One line per runner that is paired or listed in `runners.json` (`remoteRun/runnerSummary.ts`); none = the instructions do not mention `charness remote-run`. */
+  /** One line per runner that is paired or listed in `runners.json` (`remoteRun/runnerSummary.ts`); none = the instructions do not mention `charness runners`. */
   remoteRunRunnerLines: readonly string[];
 }
 
@@ -577,9 +577,9 @@ export interface SchedulerMcpDeps {
    */
   getArmingRequestId?: (threadKey: string) => string | undefined;
   /**
-   * One line per runner `charness remote-run` can use — paired or in `runners.json` (`remoteRun/runnerSummary.ts`): name, OS, what it could do
+   * One line per runner `charness runners run` can use — paired or in `runners.json` (`remoteRun/runnerSummary.ts`): name, OS, what it could do
    * when last probed. Asked at every connect, so a runner added, removed or paused shows in the next session's instructions; absent or empty =
-   * the instructions do not mention remote-run.
+   * the instructions do not mention the runners.
    */
   getRemoteRunRunnerLines?: () => readonly string[];
   /**

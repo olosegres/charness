@@ -1,5 +1,5 @@
 /**
- * @description How long the view of the runners (`charness remote-run runners`, the bot's `/runners`, the probe that picks a runner for a run) waits for every runner's answer in all — in a leaf module of its own
+ * @description How long the view of the runners (`charness runners`, the bot's `/runners`, the probe that picks a runner for a run) waits for every runner's answer in all — in a leaf module of its own
  * so the CLI reads it without loading the bot (like `leaseTiming.ts`).
  *
  * The test seam `CHARNESS_TEST_TIMINGS` (`testTimings.ts`) may only SHORTEN it (key `remoteRunProbeDeadlineMs`): a flow that has to see a runner that is BUSY (its probe does not finish in time) cannot wait out 20 s of

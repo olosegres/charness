@@ -1,6 +1,6 @@
 # `src/runners/` — the hub side of paired runners
 
-A **runner** is a machine that runs the agents' tests and builds (`charness remote-run`, phase 1). This folder is how a charness
+A **runner** is a machine that runs the agents' tests and builds (`charness runners run`, phase 1). This folder is how a charness
 **hub** attaches one WITHOUT a VPN, an open port, root, or a second sshd: the runner dials OUT to the hub's stock sshd, and everything
 rides inside the forced command of the runner's key. The runner's side is `src/runnerUtility/`; the phase-1 core it reuses is
 `src/remoteRun/` (nothing there changes except where a paired runner is looked up).
@@ -14,7 +14,7 @@ charness-runner ──ssh, outbound──► sshd ─forced command─► <dir>/
   ssh2 Client: exec('link')                                  stdin/stdout = the channel
   ssh2 SERVER over that channel ◄── ssh2 CLIENT (the gate) ─ checks the runner's pinned host key, logs in with hub_ed25519
                                                               │ listens on  D/link/<id>.sock
-  stock `ssh` of remote-run ─ProxyCommand: charness runner-proxy <sock> ─► sock ─► client.forwardOut() ─► the runner's server
+  stock `ssh` of the job commands ─ProxyCommand: charness runner-proxy <sock> ─► sock ─► client.forwardOut() ─► the runner's server
 ```
 
 The roles turn around inside the channel: the runner is the ssh SERVER of an ssh session whose client is the gate. Each connection
@@ -171,7 +171,7 @@ nothing (a runner that is not a Mac, an older one) leaves the record as it was. 
 online link: `getRunnerLinkStatus` returns `isLidClosed` for the runner whose socket accepts; an offline runner is offline whatever it said. A record that does not read (damaged, a
 foreign shape) means an open lid — a runner is never taken out of use by a file nobody can read; and a link that could not carry the lid (an older hub, a record that could not be written) is followed by the runner's own report at its first look. `remoteRun/runners.ts` turns an online runner with a closed lid into the report `lid-closed` WITHOUT asking it (the ssh call may hang as the Mac falls asleep): not picked,
 a named one refused, `--needs` waits like for an offline one, `exec` refused; a job that already runs there, and `status` / `wait` / `logs` / `kill` of it, never go through a pick.
-`runners ls` and `/runners` say «lid closed» for «online».
+`charness runners` and `/runners` say «lid closed» for «online».
 
 **Where a link comes from** (`linkConcern.ts`). A job on the runner's machine can read the runner's key, and «newest link wins» means a second
 connection with it silently replaces the first — whoever holds the key could be that machine, receive the project code the agents send to it and
@@ -180,8 +180,8 @@ address and nothing else) in `link/<id>.json` (`source`), and when a link comes 
 (`sourceChanges`: from, to, when, and whether the old link was still up — its heartbeat younger than three check intervals — when the new one took its
 place; the last five are kept). `getLinkConcern` turns them into what is worth telling: **the source changed** (it does NOT expire: it stays until the runner is removed or paired again, the status file goes with it — where from now,
 where from before, when, and — for a live replacement — «if that is not your change of network, remove this runner and pair it again») or **a fight**
-(three changes within ten minutes: two links, two addresses, each replacing the other, the runner reconnecting by itself). `charness runners ls`
-puts it in parentheses on the machine's row and the `/runners` screen under its block (`runners.linkSourceChangedNote`, `…ReplacedNote`,
+(three changes within ten minutes: two links, two addresses, each replacing the other, the runner reconnecting by itself). `charness runners`
+puts it under the machine's block and so does the `/runners` screen (`runners.linkSourceChangedNote`, `…ReplacedNote`,
 `…FightNote`, every language), and the bot SAYS it once: `watchLinkConcernsOnce` (every look of the watcher, with the pairing messages) posts ONE message
 in General per new concern — `<name>: <the note>` — and pins it (the operator runs every topic muted; a pin pierces it). What it already told is the
 instance's own record, `DATA_DIR/runner-link-notices.json` (`connectors/telegram/runnerLinkNotices.ts`): a concern is told apart by the time of its
@@ -197,7 +197,7 @@ removes them (nothing of charness runs as root there). The commands — `sudo la
 state folder (`getServiceNames`), which the hub gets from the work folder the runner reported at pairing (`getRunnerHomePaths(home).workDir`; one that
 is not a state folder's own gets no commands, and a note on how to find the daemons by hand). They are shown where the operator removes a runner —
 `charness runners remove` prints them after the removal, the `/runners` Remove button answers with a second message (`runners.removedServiceText`, every
-language) — and by `charness runners service-removal <name>` for a runner that stays. The account's `charness-runner service uninstall` / `unpair` print
+language) — and by `charness runners service-removal <runner>` for a runner that stays. The account's `charness-runner service uninstall` / `unpair` print
 a POINTER to those, never a command.
 
 **`runner-proxy <socket>`** is the `ProxyCommand` of the ssh calls: it joins ssh's stdio to the socket; nothing listening → «the runner
@@ -225,7 +225,7 @@ the open handle.
 addresses of this machine and the first one that answers with its own sshd — proposed at the first pairing; the chosen address is `runnerHost` in
 `settings.json`), `runnersOverview.ts` (the registry + link status + last snapshots without ssh, then a live probe of the online machines through the
 phase-1 client), the paired runner as a phase-1 `RunnerConfig` is built by `remoteRun/pairedRunners.ts` (`runner-proxy` as the `ProxyCommand`, the hub key, this folder's
-`known_hosts`; its Pueue paths follow the layout of `runnerUtility/runnerHome.ts`) — the screen's probe uses the same builder `remote-run` does. The registry holds credentials only: which Telegram message offers a code is each
+`known_hosts`; its Pueue paths follow the layout of `runnerUtility/runnerHome.ts`) — the screen's probe uses the same builder the job commands do. The registry holds credentials only: which Telegram message offers a code is each
 instance's own record (`connectors/telegram/runnerPairingMessages.ts`), so a second charness of the same OS user neither edits nor loses it (`pending.json`'s
 `messageRef` stays for a front end that wants it; the Telegram one does not use it). **Where the line goes** (`offerPairing`, `postPairingLine`): the line is a secret and General is read by the
 whole group, so a pairing started in a topic is sent to the admin who started it (the tap or the typed address) in THEIR private chat with the bot — the record's `key` is that chat, `<user id>:0`,
@@ -238,8 +238,26 @@ surface itself stays the owner's alone.
 
 ## CLI
 
-`charness runners [ls | pair --host <host[:port]> [--label] [--jobs-at-once <n>] [--wait] | remove <name> | pause <name> | resume <name> | jobs-at-once <name> <n>]` (`runnersCli.ts`)
-is the headless twin of `/runners`: it loads no env file and never touches `DATA_DIR`. `ls` reads the screen's first step (`runnersOverview.ts`: registry, links, last snapshots) and asks only the machines that are online whose report is older than their link (a service installed after the pairing starts the link anew) or missing (`refreshStaleSnapshots`: a listing that finds every report fresh makes no ssh call, waits `staleRefreshDeadlineMs` (8 s) at most, and remembers a machine that gave no answer in `<cache>/<name>.probe-failed.json` — `{attemptedAtMs, linkSinceMs}`, forgotten with the report on removal — so that the next listings show it as last known until its link begins anew or `probeRetryAfterMs` (10 min) passes; such a row — online, report older than its link or missing, no answer — carries `isReportDoubtful` and `formatRunnerListLine` names the doubt beside it); "online" is exactly "the link is up", whatever the probe says; "how it is kept running" is what the machine last reported (`getCurrentServiceKind`, fed by every probe: the `/runners` screen, `remote-run runners`, a job start, the refresh), not the word the registry took at pairing — and the registry's word only for a machine nobody has probed yet. `charness runner-gate` and `charness runner-proxy`
+`charness runners …` (`runnersCli.ts`) is ONE namespace for the machines and their jobs, and loads no env file and never touches `DATA_DIR`. The job verbs
+(`run`, `exec`, `jobs`, `status`, `logs`, `wait`, `kill`, `fetch`, `clean`) go to `remoteRun/` (its README, «The commands»). The machine verbs — `pair`,
+`remove`, `pause`, `resume`, `service-removal`, `jobs-at-once`, `short-name` — are the headless twin of `/runners` and take a runner's name or short name
+(`resolveRunnerWord`). Any other word is refused with exit 2 and a «did you mean» (`describeUnknownVerb`: synonyms such as `list` → `jobs` / `ls`,
+`cancel` → `kill`, and the verbs within two edits), never sent as a job.
+
+`charness runners` / `ls` (`machineView.ts`) is ONE live view: every runner of the catalog — hand-made and paired — probed under one shared deadline
+(`probeRunners` with `isPruneAllowed`, 20 s; `probeTiming.ts`), each block headed `name (short)` (`formatMachineView`, `runnersList.ts`), a paired one with
+when it was paired, its link's concern and — never probed — what it reported at pairing (the registry's OS, service and version); then the pairing codes
+still open, and the catalog's `warnings` (a short name that clashes). "How it is kept running" is what the machine last reported (`getCurrentServiceKind`).
+
+**Short names** (`shortNames.ts`): `short-names.json` beside the registry = `{ paired: { <runner id>: <short> }, handMade: { <name>: <short> } }`
+(strict, 0600, written under the hub lock, stamp-cached read) — a file of its own because `paired.json` and `runners.json` are strict objects in every
+older build and a new key would make it reject the whole registry during an upgrade. Letters and digits, a letter first, at most 12; `any` is reserved
+(the `runners.json` schema refuses the name, `pickFreeRunnerName` never gives it). The default (`pickDefaultShortName`) is the OS family — `mac`,
+`linux`, `win` — else the first part of the name, then `2`, `3`…: given at pairing in `redeemPairing`'s lock hold (`assignShortNameLocked`, best
+effort), and to runners paired before short names by `ensureRunnerShortNames` at the start of every `charness runners` call (the lock is taken only when
+one is missing). A store that cannot be written leaves the runner on its full name (always resolvable). `runnerRemoval.ts` drops the entry.
+
+`charness runner-gate` and `charness runner-proxy`
 are hidden (named by `authorized_keys` and `ProxyCommand`). `src/cli.ts` is a hot-supervisor file: a deploy that touches it needs a full
 service restart after `tsc -w` is green.
 

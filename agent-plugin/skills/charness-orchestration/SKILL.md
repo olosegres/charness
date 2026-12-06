@@ -45,7 +45,7 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited"; exit 1; }; [ -n "$(fi
   — and its silence test names every run directory: `find "<run-dir-a>" "<run-dir-b>" -mmin -45 -print -quit`. The
   `watch-armed` marker of the third test goes in the first of them.
 - Runner availability and capability — for a worker that waits on a runner, and for the start of an unattended batch
-  that needs one: read the runner's line in `charness remote-run runners`. It must be online AND its `can:` part must
+  that needs one: read the runner's block in `charness runners`. It must be online AND its `can:` part must
   name what the job needs — a runner that is online but shows `ios: no (…)` cannot run an iOS job, so it is not free.
 - When it fires the topic gets one silent sentence («Worker "<role> <scope>" finished (2 h 5 min)», «… silent for
   45 min» or «… running 2 h 30 min without a report»), never the command and never a pin — a worker that simply finished fires it too. What the user must
@@ -170,5 +170,5 @@ arguments only mark it as a worker watch.
 ## Closing a task that ran on a runner
 
 Done, and the LAST open task of its project folder (the tasks of one folder share ONE copy on a runner), which ran on a
-runner (`charness remote-run`)? Run `charness remote-run clean` in that folder BEFORE you remove the folder or worktree
+runner (`charness runners run`)? Run `charness runners clean` in that folder BEFORE you remove the folder or worktree
 (the copy's name goes with it) and before you report; never delete other tasks' copies by hand. Report one line of outcome.

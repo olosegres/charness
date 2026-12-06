@@ -147,10 +147,10 @@ describe('agent-plugin', () => {
   test('charness-orchestration cleans the runner copy when the LAST open task of a project folder is done — in that folder, before the folder goes, before the report — and leaves the copies of other tasks alone', () => {
     const text = readSkill('charness-orchestration').replace(/\s+/g, ' ');
     assert.match(text, /the LAST open task of its project folder \(the tasks of one folder share ONE copy on a runner\)/);
-    assert.match(text, /Run `charness remote-run clean` in that folder BEFORE you remove the folder or worktree/);
+    assert.match(text, /Run `charness runners clean` in that folder BEFORE you remove the folder or worktree/);
     assert.match(text, /never delete other tasks' copies by hand\. Report one line of outcome\./);
-    assert.ok(text.indexOf('charness remote-run clean') < text.indexOf('Report one line of outcome'), 'the closing step comes before the report');
-    assert.equal(text.split('charness remote-run clean').length - 1, 1, 'said once: the skill is loaded text too');
+    assert.ok(text.indexOf('charness runners clean') < text.indexOf('Report one line of outcome'), 'the closing step comes before the report');
+    assert.equal(text.split('charness runners clean').length - 1, 1, 'said once: the skill is loaded text too');
   });
 
   test('charness-orchestration is an add-on: it holds no delivery loop, follows the session\'s own manager skill, names the fallback, and never says «instead of» another manager', () => {

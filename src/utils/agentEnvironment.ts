@@ -25,7 +25,7 @@ import { hotReloadEnvName, hotSupervisorPidEnvName, openCodeProcessFileEnvName, 
  * which the whole bot in a rootless Docker container is (the image sets it);
  * without it every agent there refuses to start. It holds no secret.
  * `XDG_CACHE_HOME` is a path: with it the agent and the bot (and the other agents) use ONE local cache —
- * `charness remote-run` keeps its ssh control sockets, the last probe of each runner and its record of
+ * `charness runners` keeps its ssh control sockets, the last probe of each runner and its record of
  * which project a job came from there; without it a tracker agent's cache followed `HOME` while the bot's
  * did not, and what one wrote the other could not read.
  */
@@ -48,7 +48,7 @@ export const agentEnvironmentNames = [
 /**
  * Allowlisted names that reach the agent even when the instance's `ENV_FILE` set them: a PATH or TZ from that file is the instance's own
  * business, but `XDG_CACHE_HOME` is a path the BOT then follows too — and the agent must follow the bot, or the two keep separate
- * `charness remote-run` caches (probes, ssh connections, job records) and cannot read each other's. It holds no secret.
+ * `charness runners` caches (probes, ssh connections, job records) and cannot read each other's. It holds no secret.
  */
 const namesPassedEvenFromEnvFile: ReadonlySet<string> = new Set(['XDG_CACHE_HOME']);
 

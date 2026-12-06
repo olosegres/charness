@@ -49,6 +49,10 @@ describe('summarizeRunner / formatRunnerSummaryLine', () => {
     assert.equal(formatRunnerSummaryLine(summarizeRunner(paired, null)), 'mac — macOS 15.1');
   });
 
+  it('a runner is named by its SHORT name — the word an agent types after `run` — not its full name', () => {
+    assert.equal(formatRunnerSummaryLine(summarizeRunner({ ...paired, name: 'studio-mac', shortName: 'mac' }, null)), 'mac — macOS 15.1');
+  });
+
   it('a hand-made runner nobody has probed is just its name', () => {
     assert.equal(formatRunnerSummaryLine(summarizeRunner(handMade, null)), 'box1');
   });
@@ -99,7 +103,7 @@ describe('getRunnerSummaryLines (the real files)', () => {
     fs.rmSync(homeDir, { recursive: true, force: true });
   });
 
-  it('no runner: no lines, so the instructions do not mention remote-run', () => {
+  it('no runner: no lines, so the instructions do not mention the runners', () => {
     assert.deepEqual(readLines(), []);
   });
 

@@ -5,7 +5,9 @@ import { runnerCapabilities, type RunnerCapability } from './probe';
 import { quoteShellWord } from './ssh';
 
 /**
- * @description The command line of `charness remote-run`, parsed. Options come only BEFORE the command and parsing stops at the first
+ * @description The command line of `charness remote-run` — the deprecated old form of `charness runners` (the new grammar is `jobCliArgs.ts`; what the old
+ * form refuses and the line it prints are `oldForm.ts`) — parsed, and the pieces both grammars share (run options, job ids, `logs`, `clean`, how the words
+ * of a command are joined). Options come only BEFORE the command and parsing stops at the first
  * non-option word (like `env` and `ssh`); a command whose first word is a subcommand name goes after `--`. A subcommand is recognised
  * as the very first word (`remote-run ls` lists jobs); a subcommand name that follows options is never run as a job of that name — it
  * is read as the subcommand when the options fit it (`--runner box1 exec ls`), and refused with the way out when they do not
@@ -159,7 +161,7 @@ function findScriptFlagIndex(words: readonly string[]): number {
 
 /**
  * @description The words of a command as the ONE string the runner reads with its own `bash -c`. They are joined with spaces, so a word
- * that holds a space or an operator is read again by that shell (`charness remote-run 'yarn build && yarn test'` is one word that way, on
+ * that holds a space or an operator is read again by that shell (`charness runners run mac 'yarn build && yarn test'` is one word that way, on
  * purpose). The one place where the words themselves say that a word is a single one is a shell given a script: `<shell> [options] -c <script>
  * [$0 $1 …]`. Joined plainly, `bash -c 'cd app && yarn e2e'` reached the runner as `bash -c cd app && yarn e2e` — a `bash -c cd` that does
  * nothing, and `yarn e2e` run in the project root (measured 2026-11-09: «Couldn't find a script named e2e:dev:ios:job», in a project

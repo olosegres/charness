@@ -28,7 +28,7 @@ import { dataDirFs } from '../dataDirFs';
 
 /**
  * @name ProbeOptions
- * @description `isPruneAllowed`: the probe is a VIEW of the runners (`remote-run runners`, the bot's `/runners`) and may start the runner's background prune when its disk is short. The probe that picks a runner
+ * @description `isPruneAllowed`: the probe is a VIEW of the runners (`charness runners`, the bot's `/runners`) and may start the runner's background prune when its disk is short. The probe that picks a runner
  * for a run or an `exec` never does (the default): that prune has no copy to keep, and the project about to be used is typically the least recently used one — the very copy it would take before the job's own
  * `prepare`, which keeps its slug, arrives.
  */

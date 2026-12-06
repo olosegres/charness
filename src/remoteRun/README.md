@@ -1,7 +1,30 @@
-# `src/remoteRun/` — `charness remote-run`
+# `src/remoteRun/` — the job commands of `charness runners`
 
 Run a command on another machine (a **runner**: one PAIRED with this charness — `src/runners/` — or reached by ordinary ssh) and get its
 output, exit code and declared result files back as if it had run here. User-facing description and setup: [`docs/remote-run.md`](../../docs/remote-run.md). Here: the contracts.
+
+## The commands
+
+`charness runners <verb>` (`src/runners/runnersCli.ts`) hands every job verb to ONE entry, `runJobCommand` (`remoteRunCli.ts`), parsed by
+`jobCliArgs.ts`: `run <runner|any> [options] <command…>`, `exec <runner> <command…>`, `jobs [<runner>] [--all]`, `status|logs|wait|kill|fetch <job id>`,
+`clean [<copy name>]`. Positions decide — the runner word comes right after `run` / `exec`, options sit between it and the command — so no word is
+ever mistaken for a command to run. A runner word is read against the catalog by ONE helper, `resolveRunnerWord` (`runners.ts`: a name, else a short
+name; else the error that lists them, `name (short)`), in `run`, `exec`, `jobs` and the machine verbs; `any` is `runner: null` for `run` and is refused
+by `exec` (it runs in ONE runner's copy) with the runner of the project's last job. A usage error (exit 2) is headed `runners:`; the job machinery's
+own lines keep `remote-run:` (the runner script writes that prefix into job logs and `output.ts` routes lines by it). Commands are named in messages
+by `formatRunnersCommand` (`runnersCommandText.ts`).
+
+**The old form** `charness remote-run …` (`runRemoteRunCli` over `cliArgs.ts`'s `parseRemoteRunArgs`, kept for scripts) keeps its grammar and defaults
+(`exec` without `--runner` goes to the runner of the project's last job). `oldForm.ts` prints ONE stderr line per call naming the same call in the new
+form (`formatNewFormCall`), and refuses — exit 2, nothing sent — a subcommand-looking first word with only options or job ids after it, `run` as the
+first word, and a command whose first word is `any` or a runner's name or short name (read right after the catalog loads); `--` lifts all three.
+
+**Job ids** (`jobId.ts`) are `<runner short name>-<n>`: `stageJob` (`submit.ts`) calls `prepare` with `<short>-` and the RUNNER numbers the job
+(`runner.sh` `number_job`: one counter per work dir, `<work>/job-number`, under `tmp/job-number.lock`; a number whose job folder exists in any copy is
+skipped) and answers `job=<id>`; the job's files and the local record are written after that. An explicit whole id (an older hub sharing the runner) is
+still accepted, refused when used in any copy. A job is found (`findRunnerOfJob`) by the local record's `runnerName` first, then by the id's prefix as a
+short name, then as a name (the older ids `<name>-<6 base32>`). Short names are the hub's (`src/runners/shortNames.ts`); the catalog applies them
+(`runnersCatalog.ts`: the stored one, else the name; one that clashes is set aside with a `warnings` line, never an error).
 
 "Runner" is the machine. "Worker" already means a detached agent process and the hot-mode child in charness — never use it for this.
 
@@ -28,14 +51,14 @@ agents run it from project folders) and never touches `DATA_DIR` or the state st
   `~/.config/charness/runners/paired.json` (`pairedRunners.ts`). `runnersCatalog.ts` is the only place that knows both: hand-made first, then
   paired, a name in both is an error naming it. An entry of either may carry `minFreeGb` and `copyMaxIdleDays` (the disk upkeep, «Prune» below): `ssh.ts` hands them to every script call as `REMOTE_RUN_MIN_FREE_GB` / `REMOTE_RUN_COPY_MAX_IDLE_DAYS`. The bot MCP offers the instruction bullet while the catalog lists a runner
   (`runnerSummary.ts` reads the catalog on every connect, both files stamp-cached).
-- **Local cache** — `${XDG_CACHE_HOME:-~/.cache}/charness/remote-run/` (0700): ssh control sockets (`ssh/`), the last probe of each runner
-  (`<runner>.probe.json`: named by the runner, and a name is handed on to the next machine — so a paired runner reads it only if it was taken since the runner was paired; removing the runner from the hub deletes it, while a runner that unpaired itself leaves it behind and the pairing floor ignores it), and `jobs/<id>.json` — the main box's own record of which local project a job came from.
+- **Local cache** — `${XDG_CACHE_HOME:-~/.cache}/charness/remote-run/` (0700; the folder keeps its old name): ssh control sockets (`ssh/`), the last probe of each runner
+  (`<runner>.probe.json`: named by the runner, and a name is handed on to the next machine — so a paired runner reads it only if it was taken since the runner was paired; removing the runner from the hub deletes it, while a runner that unpaired itself leaves it behind and the pairing floor ignores it), and `jobs/<id>.json` — the main box's own record of which local project a job came from, and of the runner it went to (`runnerName`).
   `XDG_CACHE_HOME` is on the tracker agents' environment allowlist (`utils/agentEnvironment.ts`), so the bot and every agent follow the same rule and
-  share this one cache — the runner lines of the agents' bullet (`runnerSummary.ts`), the `/runners` screen and `remote-run` itself read the same snapshots.
+  share this one cache — the runner lines of the agents' bullet (`runnerSummary.ts`), the `/runners` screen and `charness runners` itself read the same snapshots.
   (Before, a tracker agent's cache followed `HOME` while the bot's did not, and what one wrote the other could not read.)
 - **Runner** — `<workDir>/`: `bin/runner-<sha8>.sh`; `tmp/lease.*` (a lease watcher's state, removed when it ends, `prune` sweeps what a killed one left);
   `p/<slug>/{tree,stage/<job>,jobs/<job>,manifest,deps.hash,used,lock,size-kb,index,ios-simulator,sched.lock,project-key,seed.tmp,seeded-from,seed-shared}`; `t/<k>/` (the TMPDIR of the copy that holds number `k`; `t/.gone-<pid>-<k>-…` is one being removed); `tmpdir-sweep.at` (its stamp);
-  `tmp/{index.lock,prune.lock}`; `ios-devices-retired` (the Simulator devices of removed copies, deleted by the next iOS job). See «Jobs side by side» below.
+  `job-number` (the job counter) and `tmp/{index.lock,prune.lock,job-number.lock}`; `ios-devices-retired` (the Simulator devices of removed copies, deleted by the next iOS job). See «Jobs side by side» below.
   `slug` = `<basename>-<sha256(hostname:uid:root)[0..10]>`. A job folder holds `meta.json`, `cmd`, `env`, `pull.ere`, `pull.roots`, `manifest`,
   `clean-after-success.ere`/`.roots`, `install-command`/`install-key`, `project-key`, `log`, `phase`, `pid`, `task-id`, `exit`, `runner-env` (the variables the runner gives every step: `TMPDIR`, `REMOTE_RUN_PORT_BASE`, `REMOTE_RUN_IOS_SIMULATOR_UDID`), markers (`timeout`, `killed`, `failed-step`, `needs-ios`, `stashed`, `task-removed`), `artifacts/`.
 
@@ -210,10 +233,10 @@ being removed» when its job folder is gone after the prune. `prepare` ends with
 `prepare` therefore gets a 15-minute call timeout (`prepareCallTimeoutMs`): removing copies of tens of GB takes minutes.
 The refusal measures nothing: it names the copies that have a written `size-kb` and counts the others («and N not measured yet»; `prepare` starts `measure-copies` when it refuses, right after it has taken its own copy back (a walk that outlives the call must not meet the folder being removed) — only when the disk is short, the one case a refusal needs sizes for —, so the next submit has them).
 `probe` never prunes inline (it must answer in seconds, or the runner would read as offline): on a short disk it starts `prune` **detached** (`start_detached_run`, one at a time by a pid file in `tmp/`) — only when called as `probe <work> prune`, which a
-VIEW of the runners does (`probeRunners` with `isPruneAllowed`: `remote-run runners`, the bot's `/runners`); the probe `chooseClient` makes for a run or an `exec` does not: that prune has no `keep_slug`, and the project about to be used is typically the least recently used copy. It reports `disk_total_mb`, `disk_min_free_mb`,
+VIEW of the runners does (`probeRunners` with `isPruneAllowed`: `charness runners`, the bot's `/runners`); the probe `chooseClient` makes for a run or an `exec` does not: that prune has no `keep_slug`, and the project about to be used is typically the least recently used copy. It reports `disk_total_mb`, `disk_min_free_mb`,
 `copies_count`, `copies_size_mb`, `copies_unmeasured` and `copies_cloned` (how many copies share disk blocks with another: `check_copy_shares_blocks`) — the sizes are the `p/<slug>/size-kb` figures that the detached `measure-copies` (started by the probe of a VIEW of the runners — `probe <work> prune`, never the probe a run or an `exec` makes first, which comes right before its `prepare` — when a figure is missing or older than the copy's `used` mark, and by `prepare` when the disk is short; a copy is measured again only after it was used, never by the clock, and not while it is in use (`check_copy_is_busy`: its figure would be wrong as soon as the build writes, and the walk competes with the build) — except once, when a copy in use has no figure at all, so that a refusal on a short disk can name the copies left, which are mostly the ones in use; `du -sk` of a copy takes long) wrote; `runners` and the bot's `/runners` show count and total. `du` counts the blocks a clone shares with its source in full, so with clones the total is more than the disk holds: `runners` says «, clones counted in full» (`formatCopies`), `/runners` uses `runners.copiesWithClonesLine` (every locale) whenever `copies_cloned` is not 0, and the refusal's list of the biggest copies says « (clones counted in full)» when one of the copies is a clone; only the disk's free space shows what a clone really costs.
 
-**Clean** (`charness remote-run clean [<slug>]`; `runCleanCommand` over `runner.sh clean <work> <slug>`) is the explicit twin of the prune for ONE copy, on every runner of the catalog in parallel: the copy of the project the command is run
+**Clean** (`charness runners clean [<copy name>]`; `runCleanCommand` over `runner.sh clean <work> <slug>`) is the explicit twin of the prune for ONE copy, on every runner of the catalog in parallel: the copy of the project the command is run
 in (`getProjectContext(cwd).slug`; no «project» groups several slugs, so there is no wider form) or the named one. **A copy belongs to a project FOLDER, not to a task** (the slug is a hash of the folder's path): every task run from one folder shares it, so the agents are told
 to clean when the LAST open task of the folder is closed, and before the folder goes (the name is lost with it). The script does no removal of its own: `cmd_clean` takes the copy-removal lock (`begin_copy_removal … always`: waits for a prune at work up to
 `prune_wait_sec` whatever the disk says, then goes on — except when no copy is left and every leftover's remover still lives: then `removing=` AT ONCE, without the wait (that remover holds the lock to the end of its `rm`); and what went while it waited is `absent=`, never an empty answer), finishes a leftover `p/.trash-<slug>-<pid>` of an earlier removal first (`finish_trash_removal`, the prune's own `remove_leftover_trash` per folder: a live remover → `removing=`, something in use → `busy=`) so that «clean again» after a
@@ -260,7 +283,7 @@ makes Node stop ignoring it, and the next write to any closed pipe of the proces
 timeout differs between bash 3.2 and 4+ — and replaces its beat file atomically (an empty read must not be an arithmetic error: it ends the
 whole subshell).
 
-**Exit codes of remote-run itself**: the command's own pass through; 125 it failed (no runner, ssh, sync, deps step), 124 timeout,
+**Exit codes of the job commands themselves**: the command's own pass through; 125 it failed (no runner, ssh, sync, deps step), 124 timeout,
 130/143/129 interrupted locally, 141 stdout closed (a pipe into `head`), 137 job killed, 2 bad usage.
 
 ## Trust

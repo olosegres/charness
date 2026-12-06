@@ -155,7 +155,7 @@ lines come through as plain lines — a terminal-less child draws no dots.) Root
   `service install` runs AS the account the same way. The result is the ordinary user service — the account removes it itself.
 
 **Removing an always-on service is not this program's to say.** An admin stops the two LaunchDaemons with plain `launchctl` / `rm`, and the commands come
-from the hub (`charness runners service-removal <name>`, `charness runners remove`, the Remove button of `/runners`; `src/runners/serviceRemoval.ts`) —
+from the hub (`charness runners service-removal <runner>`, `charness runners remove`, the Remove button of `/runners`; `src/runners/serviceRemoval.ts`) —
 `service uninstall` and `unpair` on the runner print only a pointer to them (`systemServiceRemovalPointer`) and, once the daemons are gone, forget the
 service's record. The agents run as this account and can change what this program prints, so a command it printed could be anything.
 
@@ -174,7 +174,7 @@ opens `logs/<job>.log` itself (so a folder the account cleaned away never leaves
 A failed root step is the line's one «`<account>` is paired, but has no service: fix the above and paste a fresh admin line» (the same on both
 systems); a fresh line finds the account paired (`runPair` with `--service-follows` says so, CLOSES its own code on the hub with `cancel`, and returns 0) and only installs the service. The
 pairing runs with `sudo`'s `PATH`, not the account's login one, so Node must be installed system-wide. **Removing** an always-on service is plain
-`launchctl` / `rm` commands for an admin, made by the HUB (`runners/serviceRemoval.ts`: `charness runners remove` / `service-removal <name>`, the Remove button of
+`launchctl` / `rm` commands for an admin, made by the HUB (`runners/serviceRemoval.ts`: `charness runners remove` / `service-removal <runner>`, the Remove button of
 `/runners`); `service uninstall` on the account prints only a pointer to them, and forgets the record once the daemons are gone from `launchctl` and from
 `/Library/LaunchDaemons`; `unpair` points there.
 
@@ -185,7 +185,7 @@ stopped, their files and the record removed: nothing half-installed):
 3. a Pueue daemon that NO service owns is dealt with explicitly: while it runs jobs (Running or Paused) it is left alone and the install is
    refused — Pueue kills the jobs it runs when it stops — and an idle one is shut down so the managed one can take the socket. A
    re-install (the record exists) leaves the service's own daemon alone. A daemon that did NOT answer within the time (`unanswered`, from
-   `summarizePueueView`) is refused with its reason and «let the jobs finish» (`charness remote-run ls`) — never «stop the daemon», which would
+   `summarizePueueView`) is refused with its reason and «let the jobs finish» (`charness runners jobs` on the hub) — never «stop the daemon», which would
    cut the build that kept it from answering; «stop it by hand» is only for an answer that came back and is not a status (`unreadable`);
 4. Pueue's private configuration is written, and the service record (`~/.charness-runner/service`) is written — so the queue starts WITH
    its configuration, and the link, seeing the record, waits for the service's queue instead of starting a daemon of its own;
@@ -309,7 +309,7 @@ login). `prepare` also refuses a RE-install while Pueue runs a job (the bootouts
   right before the old agent is stopped, after the new file is written: a job that turned up between puts the old definition back (the next look sees the difference again) and
   stops nothing. What is left is the second or so between the stop and the new agent's first heartbeat: a job that STARTS then is refused («needs a login») or runs in the
   daemon, as without a session — never cut in the middle of a step, because no step runs through the old agent.
-  **What launchd answers was MEASURED** on the owner's always-on Mac (2026-11-05, macOS 26.7.1, through `remote-run exec`, which runs where the link does: `launchctl managername` →
+  **What launchd answers was MEASURED** on the owner's always-on Mac (2026-11-05, macOS 26.7.1, through `charness runners exec` (then `remote-run exec`), which runs where the link does: `launchctl managername` →
   `System`, the account's uid, not root; the account logged in through Fast User Switching): `print gui/<uid>` → exit 0 (`type = login`, `session = Aqua`, `creator =
   loginwindow[…]`), `print gui/<uid>/<agent label>` → exit 0 (`type = LaunchAgent`, `state = running`, `path = ~/Library/LaunchAgents/…`), `print gui/<uid>/no.such.label` → exit 113
   («Could not find service … in domain for user gui: <uid>»), `print gui/99999` → exit 112 («Bad request. / Could not find domain for user gui: 99999»), `print gui/<another
@@ -399,5 +399,5 @@ a newer release of the line is moved up to — not the newer major — and the o
 `runner-proxy`, restart, gate killed, the runner key's refusals (each against an endpoint the test owns, with the session kept up), an expired
 line, a line aimed at a server with another host key, a runner whose hub changes its host key, a package change found by polling, a lost
 redemption answer, remove.
-`remote-run` through a paired runner is `remoteRunPairedE2e.test.ts` (kit `remoteRunE2e/remoteRunFlowKit.ts`), and `/runners` from Telegram end to
+`charness runners run` through a paired runner is `remoteRunPairedE2e.test.ts` (kit `remoteRunE2e/remoteRunFlowKit.ts`), and `/runners` from Telegram end to
 end is `runnersScreenE2e.test.ts`.

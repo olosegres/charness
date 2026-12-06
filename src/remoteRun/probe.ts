@@ -3,7 +3,7 @@ import { serviceKindLabels } from '../runners/runnerServiceKind';
 import { defaultPueueGroup } from './runnersConfig';
 
 /**
- * @description What a runner says about itself (`runner.sh probe`), parsed, and the short block `remote-run runners` prints for it.
+ * @description What a runner says about itself (`runner.sh probe`), parsed, and the short block `charness runners` prints for it.
  * The runner prints `key=value` lines; an unknown key is ignored (a newer runner script, an older main box) and a missing one is
  * "unknown", never a guess.
  */

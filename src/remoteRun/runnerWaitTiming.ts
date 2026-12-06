@@ -1,5 +1,5 @@
 /**
- * @description How long `charness remote-run --needs <capability>` waits for a paired runner that is offline, and how often it looks
+ * @description How long `charness runners run any --needs <capability>` waits for a paired runner that is offline, and how often it looks
  * again — in a leaf module of its own so the CLI reads them without loading the bot (like `leaseTiming.ts`).
  *
  * The test seam `CHARNESS_TEST_TIMINGS` (`testTimings.ts`) may only SHORTEN the poll (key `remoteRunRunnerPollMs`); the CLI cannot import

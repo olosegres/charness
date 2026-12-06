@@ -5,7 +5,7 @@ import type { RunnerPick } from './runners';
 import type { RunnersConfig } from './runnersConfig';
 
 /**
- * @description The wait of `charness remote-run --needs <capability>`: when the only runners that could take the job are PAIRED ones
+ * @description The wait of `charness runners run any --needs <capability>`: when the only runners that could take the job are PAIRED ones
  * that are offline right now (a laptop that slept, a link that restarts) or have their Mac's lid shut, the command waits for one of them instead of failing — it says
  * so once, looks again every few seconds and gives up after `--runner-wait` (default 15 min, `0` = fail at once). A runner nothing is known
  * to be able to do the job (no runner with the capability at all, or one never seen) is not waited for: that is exit 125 at once, as in
