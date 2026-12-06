@@ -122,7 +122,7 @@ import {
   countTopicsPerProfile,
   parseAccountCallbackName,
 } from '../../../utils/claudeAccountPickerPlan';
-import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
+import { buildMessageSnapshotKey, createDrawingRevisions, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import type { BotCore } from './botCore';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
 import { buildOpenCodeProviderPage, handleModelPick, handleProviderTap } from './modelPage';
@@ -175,7 +175,7 @@ export interface ClaudeAccountsPorts
    * Every OpenCode account (`utils/openCodeProfiles.ts` `listOpenCodeAccounts`) and the shared server's provider catalog (`null`: unknown).
    * `isServerStartAllowed` false (drawing a screen): the server is never started for it — its catalog is then unknown while it is down.
    */
-  readOpenCodeAccounts: (options: { isServerStartAllowed: boolean }) => Promise<{ accounts: OpenCodeAccount[]; catalog: OpenCodeProviderCatalog | null }>;
+  readOpenCodeAccounts: (options: { isServerStartAllowed: boolean }) => Promise<OpenCodeAccountsRead>;
   /** The models an OpenCode account offers, as `provider/model` labels (`account` absent = the store login); `[]` when unknown. */
   listOpenCodeModelsOfAccount: (account: string | undefined) => Promise<string[]>;
   /** An OpenCode account's usage as the screens render it (a ChatGPT subscription's windows); `undefined` for none. */
@@ -210,6 +210,13 @@ export interface ClaudeAccountsPorts
   getProfileUsageView: (name: string) => ClaudeProfileUsageView;
   /** Whether the `/limits_autoswitch` list names Claude accounts but not this one (`checkIsClaudeProfileMissingFromChain`): a stored API key then says to add it. */
   checkIsProfileMissingFromLimitsList: (profileName: string) => boolean;
+}
+
+/** The OpenCode accounts as read for the screen, the catalog they were read with, and whether the list is complete (`readOpenCodeAccounts`). */
+export interface OpenCodeAccountsRead {
+  accounts: OpenCodeAccount[];
+  catalog: OpenCodeProviderCatalog | null;
+  isComplete: boolean;
 }
 
 /** Screens whose snapshot is kept (the newest); an older keyboard is refused as expired. */
@@ -280,8 +287,8 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     openCode?: { revision: number; accounts: { id: string; provider: string }[] };
     providers?: { id: string; name: string; isFeatured: boolean }[];
   }>();
-  /** The last revision given to a drawing of an OpenCode list (see {@link resolveOpenCodeAccount}). */
-  let lastOpenCodeRevision = 0;
+  /** The revisions of the drawings of a message's OpenCode list (see {@link resolveOpenCodeAccount}). */
+  const openCodeRevisions = createDrawingRevisions();
   /** The account whose model page a screen MESSAGE shows, with the models its buttons index (dropped when the screen is re-rendered). */
   const pageSnapshots = new Map<string, { providerId: string; account?: string; models: string[] }>();
 
@@ -328,10 +335,13 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
 
   /**
    * Drop the name kept for a store login that is not there — its sign-in at ➕ ended without a credential, or it was disconnected — unless
-   * a sign-in of that provider's store login is under way. A name of an account nobody sees never stays taken.
+   * a sign-in of that provider's store login is under way (its method menu open included). Only a COMPLETE listing may say a login is not
+   * there (the catalog known, the store's sign-ins read, every named login read): a login an environment variable, `opencode.json` or
+   * nothing enables is missing from a list read while the server is down, and its name the operator gave it must never go with it.
    */
-  async function releaseUnusedStoreNames(openCodeAccounts: readonly OpenCodeAccount[]): Promise<void> {
-    const listedStores = new Set(openCodeAccounts.filter(({ id }) => id === openCodeStoreAccountId).map(({ provider }) => provider));
+  async function releaseUnusedStoreNames(read: OpenCodeAccountsRead): Promise<void> {
+    if (!read.isComplete) return;
+    const listedStores = new Set(read.accounts.filter(({ id }) => id === openCodeStoreAccountId).map(({ provider }) => provider));
     for (const provider of Object.keys(getState().getOpenCodeDefaultLabels())) {
       if (listedStores.has(provider) || checkIsOpenCodeStoreSignInRunning(provider)) continue;
       await getState().setOpenCodeDefaultLabel(provider, null);
@@ -343,8 +353,9 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
    * The name rules' view of every account, OpenCode's included (D5: a name is unique across all of them, so a typed verb finds either
    * kind). A store login named at ➕ whose sign-in is still under way keeps its name taken; unused names are released first.
    */
-  async function readAllNameEntries(openCodeAccounts: readonly OpenCodeAccount[]): Promise<ClaudeProfileNameEntry[]> {
-    await releaseUnusedStoreNames(openCodeAccounts);
+  async function readAllNameEntries(read: OpenCodeAccountsRead): Promise<ClaudeProfileNameEntry[]> {
+    await releaseUnusedStoreNames(read);
+    const openCodeAccounts = read.accounts;
     const listedStores = new Set(openCodeAccounts.filter(({ id }) => id === openCodeStoreAccountId).map(({ provider }) => provider));
     const namedStores = Object.entries(getState().getOpenCodeDefaultLabels())
       .filter(([provider]) => !listedStores.has(provider))
@@ -506,12 +517,12 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
    * The OpenCode accounts and catalog; none when they cannot be read. A screen reads them without starting the server; ➕'s name step,
    * which decides between the store login and a named one, may start it (the sign-in that follows needs it anyway).
    */
-  async function readOpenCode(options: { isServerStartAllowed: boolean } = { isServerStartAllowed: false }): Promise<{ accounts: OpenCodeAccount[]; catalog: OpenCodeProviderCatalog | null }> {
+  async function readOpenCode(options: { isServerStartAllowed: boolean } = { isServerStartAllowed: false }): Promise<OpenCodeAccountsRead> {
     try {
       return await readOpenCodeAccounts(options);
     } catch (e) {
       console.warn('[accounts] the OpenCode accounts are unavailable:', e instanceof Error ? e.message : e);
-      return { accounts: [], catalog: null };
+      return { accounts: [], catalog: null, isComplete: false };
     }
   }
 
@@ -581,12 +592,6 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     return Markup.inlineKeyboard(view.rows.map((row) => row.map((button) => Markup.button.callback(button.text, button.data))));
   }
 
-  /** A new revision for a drawing of a message's OpenCode list (its buttons carry it). */
-  function allocateOpenCodeRevision(): number {
-    lastOpenCodeRevision += 1;
-    return lastOpenCodeRevision;
-  }
-
   /** Remember the OpenCode accounts a message's buttons point at, under the drawing's revision (its model page, if one was open, is gone). */
   function rememberOpenCodeAccounts(key: SessionKey, messageId: number, openCode: readonly OpenCodeScreenAccount[], revision: number): void {
     const snapshotKey = buildMessageSnapshotKey(key, messageId);
@@ -597,7 +602,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
 
   /** Post the screen as a new message and remember the accounts its buttons point at. */
   async function postPicker(key: SessionKey, isGeneral: boolean): Promise<void> {
-    const revision = allocateOpenCodeRevision();
+    const revision = openCodeRevisions.allocate();
     const { view, openCode } = await buildMainView(key, isGeneral, revision);
     const messageId = await replyToThread(key, view.text, toKeyboard(view));
     if (messageId !== null) rememberOpenCodeAccounts(key, messageId, openCode, revision);
@@ -606,7 +611,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   /** Re-render the main screen IN PLACE (it is meant for repeated use, like `/model`); best-effort. */
   async function rerenderPicker(key: SessionKey, messageId: number | null, isGeneral: boolean): Promise<void> {
     if (messageId === null) return;
-    const revision = allocateOpenCodeRevision();
+    const revision = openCodeRevisions.allocate();
     const { view, openCode } = await buildMainView(key, isGeneral, revision);
     rememberOpenCodeAccounts(key, messageId, openCode, revision);
     await editThreadMessage(key, messageId, view.text, toKeyboard(view));
@@ -615,7 +620,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   /** ⚙️: «Which account?» in the screen's message (drawn from the recorded state, no probes). */
   async function showManageList(key: SessionKey, isGeneral: boolean, messageId: number): Promise<void> {
     const { claude, openCode } = await buildScreenAccounts(key, isGeneral, false);
-    const revision = allocateOpenCodeRevision();
+    const revision = openCodeRevisions.allocate();
     rememberOpenCodeAccounts(key, messageId, openCode, revision);
     const view = buildAccountsManageView({ claude, openCode, openCodeRevision: revision });
     await editThreadMessage(key, messageId, view.text, toKeyboard(view));
@@ -713,7 +718,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
    */
   async function addProfile(key: SessionKey, rawLabel: string, billing: ClaudeProfileBilling = 'subscription', explicitId: string | null = null): Promise<string> {
     const label = normaliseClaudeProfileLabel(rawLabel);
-    const entries = await readAllNameEntries((await readOpenCode()).accounts);
+    const entries = await readAllNameEntries(await readOpenCode());
     const problem = checkClaudeProfileLabel({ label, selfName: null, accounts: entries });
     if (problem !== null) return describeLabelProblem(problem);
     const picked = pickNewProfileId(label, explicitId, entries);
@@ -849,7 +854,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       return;
     }
     const label = normaliseClaudeProfileLabel(text);
-    const problem = checkClaudeProfileLabel({ label, selfName: name, accounts: await readAllNameEntries((await readOpenCode()).accounts) });
+    const problem = checkClaudeProfileLabel({ label, selfName: name, accounts: await readAllNameEntries(await readOpenCode()) });
     if (problem !== null) {
       await replyToThread(key, `${describeLabelProblem(problem)}\n${t('login.esc_hint')}`);
       return;
@@ -879,9 +884,9 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
    */
   async function askOpenCodeAccountName(key: SessionKey, provider: string, providerName: string): Promise<void> {
     awaitingProfileName.set(keyToString(key), { kind: 'openCodeName', provider, providerName });
-    const { accounts } = await readOpenCode({ isServerStartAllowed: true });
+    const read = await readOpenCode({ isServerStartAllowed: true });
     const nameIt = buildAccountOpenCodeNameItCallback(provider);
-    const isProviderIdFree = nameIt !== null && checkClaudeProfileLabel({ label: provider, selfName: null, accounts: await readAllNameEntries(accounts) }) === null;
+    const isProviderIdFree = nameIt !== null && checkClaudeProfileLabel({ label: provider, selfName: null, accounts: await readAllNameEntries(read) }) === null;
     const prompt = `${t('accounts.askOpenCodeName', { provider: providerName, max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`;
     await replyToThread(key, prompt, isProviderIdFree
       ? Markup.inlineKeyboard([[Markup.button.callback(t('accounts.nameItButton', { name: provider }), nameIt)]])
@@ -895,8 +900,9 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
    */
   async function submitOpenCodeName(key: SessionKey, capture: Extract<ProfileNameCapture, { kind: 'openCodeName' }>, text: string): Promise<boolean> {
     const label = normaliseClaudeProfileLabel(text);
-    const { accounts } = await readOpenCode({ isServerStartAllowed: true });
-    const problem = checkClaudeProfileLabel({ label, selfName: null, accounts: await readAllNameEntries(accounts) });
+    const read = await readOpenCode({ isServerStartAllowed: true });
+    const { accounts } = read;
+    const problem = checkClaudeProfileLabel({ label, selfName: null, accounts: await readAllNameEntries(read) });
     if (problem !== null) {
       await replyToThread(key, `${describeLabelProblem(problem)}\n${t('login.esc_hint')}`);
       return false;
@@ -926,15 +932,15 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
    * login's name kept in `state.json` (its provider id drops it); topics, the `/limits_autoswitch` list and agents keep the account.
    */
   async function submitOpenCodeRename(key: SessionKey, capture: Extract<ProfileNameCapture, { kind: 'openCodeRename' }>, text: string): Promise<void> {
-    const { accounts } = await readOpenCode();
-    const account = accounts.find(({ id, provider }) => id === capture.account.id && provider === capture.account.provider);
+    const read = await readOpenCode();
+    const account = read.accounts.find(({ id, provider }) => id === capture.account.id && provider === capture.account.provider);
     if (account === undefined) {
       awaitingProfileName.delete(keyToString(key));
       await replyToThread(key, t('account.unknown', { name: capture.account.id }));
       return;
     }
     const label = normaliseClaudeProfileLabel(text);
-    const problem = checkClaudeProfileLabel({ label, selfName: getOpenCodeAccountKey(account), accounts: await readAllNameEntries(accounts) });
+    const problem = checkClaudeProfileLabel({ label, selfName: getOpenCodeAccountKey(account), accounts: await readAllNameEntries(read) });
     if (problem !== null) {
       await replyToThread(key, `${describeLabelProblem(problem)}\n${t('login.esc_hint')}`);
       return;
@@ -977,7 +983,9 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     }
     if (checkIsAnthropicSecretLike(text)) {
       if (messageId !== undefined) await deleteThreadMessage(key, messageId);
-      await replyToThread(key, `${t('account.apiKeyAsName', { max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
+      // A new name was asked at ✏️ (the rename wording); an account's first name at ➕ (the sign-in follows it).
+      const refusal = asked.kind === 'openCodeRename' ? t('account.apiKeyAsLabel') : t('account.apiKeyAsName', { max: claudeProfileLabelMaxLength });
+      await replyToThread(key, `${refusal}\n${t('login.esc_hint')}`);
       return;
     }
     if (asked.kind === 'openCodeRename') {
@@ -990,7 +998,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     }
     // The name is checked first (in `addProfile`): a refused one keeps the prompt armed for the next try.
     const label = normaliseClaudeProfileLabel(text);
-    const problem = checkClaudeProfileLabel({ label, selfName: null, accounts: await readAllNameEntries((await readOpenCode()).accounts) });
+    const problem = checkClaudeProfileLabel({ label, selfName: null, accounts: await readAllNameEntries(await readOpenCode()) });
     if (problem !== null) {
       await replyToThread(key, `${describeLabelProblem(problem)}\n${t('login.esc_hint')}`);
       return;
@@ -1005,7 +1013,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     if (account.id === openCodeStoreAccountId) {
       await disconnectOpenCodeProvider(key, account.provider);
       // Gone from the store (not one an environment variable keeps enabled): its name goes too, so it comes back under its provider id.
-      await releaseUnusedStoreNames((await readOpenCode()).accounts);
+      await releaseUnusedStoreNames(await readOpenCode());
       return null;
     }
     const profile = getNamedLogin(account);
@@ -1135,6 +1143,12 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       if (checkIsAnthropicSecretLike(parsed.argsText)) {
         await deleteThreadMessage(key, ctx.message.message_id);
         await replyToThread(key, t('account.apiKeyInCommand'));
+        return;
+      }
+      // Another provider's key (`/accounts add AIza…`, `/accounts use sk-…`) is a secret too: never a name, never echoed in a refusal.
+      if (parsed.args.some(checkIsProviderKeyShaped)) {
+        await deleteThreadMessage(key, ctx.message.message_id);
+        await replyToThread(key, t('accounts.keyInCommand'));
         return;
       }
       const isGeneral = checkIsGeneral(key);

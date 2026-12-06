@@ -369,21 +369,13 @@ export function checkIsPlausibleOAuthCode(text: string): boolean {
   return oauthCodeRe.test(text.trim());
 }
 
-/**
- * @description Is `text` a plausible provider API key? A key is sent verbatim as
- * an HTTP `Authorization: Bearer <key>` header, and HTTP header values are
- * ISO-8859-1 with no whitespace/controls — so a value carrying spaces, tabs,
- * newlines, control chars or non-Latin-1 characters (e.g. Cyrillic) can NEVER be
- * a real key. Rejecting them up front turns a stray chat message ("я
- * перезагрузил") captured by a stale `/connect` state into a clear error at
- * paste time, instead of a cryptic `Header … has invalid value` on the next
- * request (live 2026-07-20). Deliberately permissive otherwise — it
- * only rules out the impossible, never guesses a provider's key shape.
- */
 /** Prefixes provider API keys start with (OpenAI / DeepSeek / Anthropic `sk-`, Google `AIza`, Groq, xAI, Perplexity, …). */
 const providerKeyPrefixRe = /^(?:sk-|sk_|AIza|gsk_|xai-|pplx-|r8_|hf_|ghp_|gho_|github_pat_|nvapi-|fw_|csk-|tvly-)/;
-/** One unbroken token of key characters, long enough to be a generated key. */
-const keyTokenRe = /^[A-Za-z0-9_-]{24,}$/;
+/**
+ * One unbroken token of key characters as long as a generated key (Mistral's 32, Cohere's 40): shorter tokens are names often enough
+ * (`OpenRouter-Team-Account-2`).
+ */
+const keyTokenRe = /^[A-Za-z0-9_-]{32,}$/;
 
 /**
  * @description Whether an answer where a NAME (or a provider id) was asked is shaped like an API key: one unbroken token that starts
@@ -397,6 +389,17 @@ export function checkIsProviderKeyShaped(text: string): boolean {
   return keyTokenRe.test(token) && /[0-9]/.test(token) && /[a-z]/.test(token) && /[A-Z]/.test(token);
 }
 
+/**
+ * @description Is `text` a plausible provider API key? A key is sent verbatim as
+ * an HTTP `Authorization: Bearer <key>` header, and HTTP header values are
+ * ISO-8859-1 with no whitespace/controls — so a value carrying spaces, tabs,
+ * newlines, control chars or non-Latin-1 characters (e.g. Cyrillic) can NEVER be
+ * a real key. Rejecting them up front turns a stray chat message ("я
+ * перезагрузил") captured by a stale `/connect` state into a clear error at
+ * paste time, instead of a cryptic `Header … has invalid value` on the next
+ * request (live 2026-07-20). Deliberately permissive otherwise — it
+ * only rules out the impossible, never guesses a provider's key shape.
+ */
 export function checkIsPlausibleProviderApiKey(text: string): boolean {
   const key = text.trim();
   if (key.length < 8 || key.length > 4096) return false;

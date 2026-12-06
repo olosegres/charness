@@ -160,7 +160,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       readOpenCodeAccounts: async (options) => {
         openCodeReadModes.push(options.isServerStartAllowed);
         if (isOpenCodeUnreadable) throw new Error('the OpenCode server is down');
-        return { accounts: openCodeAccounts, catalog: openCodeCatalog };
+        return { accounts: openCodeAccounts, catalog: openCodeCatalog, isComplete: openCodeCatalog !== null };
       },
       listOpenCodeModelsOfAccount: async (account) => {
         modelsAskedOf.push(account);
@@ -648,9 +648,11 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.deepEqual(disconnected, [], 'asking disconnects nothing');
     assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [[oc(screen.messageId!, 'ocrmok', 1)], [oc(screen.messageId!, 'ocmg', 1)]]);
     await harness.state.setOpenCodeDefaultLabel('openrouter', 'Router');
+    openCodeCatalog = { providers: [], connected: [] };
     await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrmok', 1));
+    openCodeCatalog = null;
     assert.deepEqual(disconnected, [{ key: harness.key, providerId: 'openrouter' }]);
-    assert.equal(harness.state.getOpenCodeDefaultLabels().openrouter, undefined, 'a disconnected store login\'s name is released');
+    assert.equal(harness.state.getOpenCodeDefaultLabels().openrouter, undefined, 'a disconnected store login\'s name is released (a complete listing no longer has it)');
     assert.match(harness.edits.at(-1)?.text ?? '', /^👤 This topic runs on:/, 'the screen is re-rendered in place');
 
     const signInsBefore = startedConnects.length;
@@ -1072,14 +1074,40 @@ describe('claudeAccounts: /accounts over its ports', () => {
     storeSignInsRunning.add('myproxy');
     await harness.runCommand('accounts', 'add proxy');
     assert.match(harness.replies.at(-1)?.text ?? '', /^❌ The account «Proxy» already has that name\./, 'taken while its sign-in is under way');
-    // The sign-in ended without a credential: the name of an account nobody sees is released.
+    // The sign-in ended without a credential: on a COMPLETE listing (the catalog known) the name of an account nobody sees is released.
     storeSignInsRunning.delete('myproxy');
+    openCodeCatalog = { providers: [], connected: [] };
     await harness.runCommand('accounts', 'add proxy');
     assert.match(harness.replies.at(-1)?.text ?? '', /^✅ Profile proxy created/);
     assert.equal(harness.state.getOpenCodeDefaultLabels().myproxy, undefined);
+    openCodeCatalog = null;
     await harness.runCommand('accounts', 'remove proxy');
     await harness.tapButton(screen.messageId!, 'acct_octype');
     assert.equal(accounts.cancelProfileNameCapture(harness.key), 'add');
+  });
+
+  it('a name the operator gave a store login is never released on an INCOMPLETE listing: with the server down an environment-enabled login is missing from the list, and a read that fails lists nothing', async () => {
+    await harness.state.setOpenCodeDefaultLabel('openrouter', 'Team');
+    openCodeCatalog = null;
+    openCodeAccounts = [];
+    try {
+      await harness.runCommand('accounts', 'add spare2');
+      assert.match(harness.replies.at(-1)?.text ?? '', /^✅ Profile spare2 created/);
+      assert.equal(harness.state.getOpenCodeDefaultLabels().openrouter, 'Team', 'the catalog is unknown: the name stays');
+      await harness.runCommand('accounts', 'add team');
+      assert.match(harness.replies.at(-1)?.text ?? '', /^❌ The account «Team» already has that name\./, 'and stays taken');
+
+      isOpenCodeUnreadable = true;
+      openCodeCatalog = { providers: [], connected: [] };
+      await harness.runCommand('accounts', 'remove spare2');
+      await harness.runCommand('accounts', 'add spare3');
+      assert.equal(harness.state.getOpenCodeDefaultLabels().openrouter, 'Team', 'a failed read releases nothing');
+      await harness.runCommand('accounts', 'remove spare3');
+    } finally {
+      isOpenCodeUnreadable = false;
+      openCodeCatalog = null;
+      await harness.state.setOpenCodeDefaultLabel('openrouter', null);
+    }
   });
 
   it('✏️ of an OpenCode account: a named login\'s label file, a store login\'s name in state.json; the rules of every name', async () => {
@@ -1091,6 +1119,8 @@ describe('claudeAccounts: /accounts over its ports', () => {
       await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrn', 1));
       assert.match(harness.replies.at(-1)?.text ?? '', /^✏️ New name for «Second»/);
       const pasted = (await harness.core.replyToThread(harness.key, 'the pasted message'))!;
+      await accounts.submitProfileName(harness.key, `sk-ant-api03-${'r'.repeat(40)}`, pasted);
+      assert.match(harness.replies.at(-1)?.text ?? '', /looked like an Anthropic key[^\n]*new name/, 'the rename wording, not the add one');
       await accounts.submitProfileName(harness.key, 'gsk_0123456789abcdefghij', pasted);
       assert.equal(harness.deletedMessageIds.at(-1), pasted, 'a key pasted as the new name is deleted');
       assert.equal(fs.readFileSync(path.join(second.dataHome, 'label'), 'utf8'), 'Second', 'and never becomes the name');
@@ -1239,6 +1269,18 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.ok(harness.replies.every((reply) => !(reply.text ?? '').includes(typedKey)), 'the key is never echoed');
     assert.equal(startedLogins.length, startedBefore, 'no sign-in was started');
     assert.equal(harness.state.getClaudeProfileRecord('inline'), undefined, 'no account was created');
+  });
+
+  it('another provider\'s key typed on the command line — as a new account\'s name, or as the account to use — is deleted with its message, never echoed and never a name', async () => {
+    const googleKey = `AIza${'Sy0aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV'.slice(0, 35)}`;
+    for (const [verbIndex, args] of [`add ${googleKey}`, `use ${googleKey}`].entries()) {
+      const commandMessageId = 9_010 + verbIndex;
+      await harness.runCommand('accounts', args, commandMessageId);
+      assert.ok(harness.deletedMessageIds.includes(commandMessageId), `${args.split(' ')[0]}: the command message is deleted`);
+      assert.match(harness.replies.at(-1)?.text ?? '', /^🔐 That command carried a key, so the message was deleted and not used\./);
+    }
+    assert.ok(harness.replies.every((reply) => !(reply.text ?? '').includes(googleKey)), 'the key is never echoed');
+    assert.equal(Object.keys(harness.state.getClaudeProfileRecords()).some((name) => name.startsWith('aiza')), false, 'no account was created');
   });
 
   it('a pasted key the API refuses is not stored; an accepted one is kept 0600 in that account\'s directory, the account probed, recorded and applied', async () => {

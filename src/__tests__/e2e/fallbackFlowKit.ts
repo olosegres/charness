@@ -206,9 +206,9 @@ export async function waitForSessionRespawn(
 /** The `/limits` board a topic shows, found by the callback data of its rows (`lim_*`, or a signed-out account's `acct_signin_*`). */
 export interface OpenedLimitsBoard {
   message: FakeTelegramMessage;
-  /** The callback data of the row whose label (without its ✓) starts with `rowName` (`Claude · Main` — an account by its display name —, `OpenCode · openai`). */
+  /** The callback data of the row whose label (without its ✓) starts with `rowName` (`Claude · Main` — an account by its display name —, `OpenCode · openai`), on the board's current drawing. */
   rowData: (rowName: string) => string;
-  /** The label of that row. */
+  /** The label of that row, on the current drawing. */
   rowLabel: (rowName: string) => string;
 }
 
@@ -220,12 +220,14 @@ export interface OpenedLimitsBoard {
 export async function openLimitsBoard(fakeTelegram: FakeTelegram, driver: TopicDriver, threadId: number): Promise<OpenedLimitsBoard> {
   const sentMessageId = fakeTelegram.pushOperatorMessage(threadId, '/limits');
   const message = await driver.waitForMessage('the /limits board', (candidate) => candidate.message_id > sentMessageId && driver.getKeyboardData(candidate).flat().some((data) => data.startsWith('lim_') || data.startsWith('acct_signin_')));
-  const labels = driver.getKeyboardLabels(message).flat();
-  const data = driver.getKeyboardData(message).flat();
-  const indexOf = (rowName: string): number => {
+  // Read off the message's CURRENT keyboard: a row button carries the revision of the drawing it sits in, so a redrawn board's rows
+  // have new data and a button of an older drawing is refused.
+  const findRow = (rowName: string): { label: string; data: string } => {
+    const labels = driver.getKeyboardLabels(message).flat();
+    const data = driver.getKeyboardData(message).flat();
     const index = labels.findIndex((label) => label.replace('✓ ', '').startsWith(rowName));
     if (index < 0) throw new Error(`no board row «${rowName}» in ${labels.join(' | ')}`);
-    return index;
+    return { label: labels[index], data: data[index] };
   };
-  return { message, rowData: (rowName) => data[indexOf(rowName)], rowLabel: (rowName) => labels[indexOf(rowName)] };
+  return { message, rowData: (rowName) => findRow(rowName).data, rowLabel: (rowName) => findRow(rowName).label };
 }

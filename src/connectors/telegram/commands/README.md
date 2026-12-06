@@ -474,7 +474,7 @@ featured providers and every page of «More providers…» as `acct_addp_<i>` / 
 `acct_renmenu`, `acct_login_menu`, `acct_rm_menu`) are registered FIRST under one pattern (`accountRetiredCallbackRe`) and answer «out of date» with a
 re-render. **Names** (`utils/claudeProfileLabels.ts`): every text and button names an account by its DISPLAY NAME (`formatLabel`:
 the record's `label`, `default`'s localised «Main», else the id — a button cuts it to `claudeProfileButtonLabelMaxLength` with `…`); a name is unique
-across Claude and OpenCode accounts (`listAllNameEntries`: an OpenCode account answers as `getOpenCodeAccountKey`, never a Claude id). The Claude id
+across Claude and OpenCode accounts (`readAllNameEntries`: an OpenCode account answers as `getOpenCodeAccountKey`, never a Claude id). The Claude id
 (`<name>` above) stays the record's key and the button data. «➕» captures a display name (free text, `checkClaudeProfileLabel`: ≤ 40 characters,
 no other account's name or id, case ignored) and derives the id (`pickNewProfileId` → `deriveClaudeProfileId`; a number on a clash with an id,
 `default`, another account's display name or a folder already on disk) unless `/accounts add <name> id:<id>` (`parseAccountAddWords`) types it
@@ -483,9 +483,12 @@ arms the `openCodeName` capture with a one-tap «Name it «<provider id>»» (`a
 topic still waits for that provider's name): the provider's FIRST account is its store login (its name kept in `state.openCodeDefaultLabels` unless it
 is the provider id; `startOpenCodeConnect`), a further one a named login (`createOpenCodeProfile` → `showOpenCodeSignInMethods`); this choice reads the
 accounts with the server allowed to start (a screen never starts it). A kept store name stays taken only while that provider's store sign-in is under
-way (`checkIsOpenCodeStoreSignInRunning`); otherwise, and after a disconnect, it is released (`releaseUnusedStoreNames`). Any capture's answer shaped like a
-provider's key (`checkIsProviderKeyShaped`: a known prefix, or a long token of both cases and digits — Google's 39-character key included) is deleted and
-never used as a name or a provider id.
+way (`checkIsOpenCodeStoreSignInRunning`: an OAuth flow, a key awaited, or its method menu posted within 15 minutes); otherwise, and after a disconnect,
+it is released (`releaseUnusedStoreNames`) — but only on a COMPLETE listing (`readOpenCodeAccounts`' `isComplete`: the catalog known, the store's `auth.json`
+read or missing, every named login read). A list read while the server is down lacks the logins an environment variable, `opencode.json` or nothing enables,
+and a failed read lists nothing: a name the operator gave is never dropped on such a read. Any capture's answer shaped like a provider's key
+(`checkIsProviderKeyShaped`: a known prefix, or a token of 32+ characters of both cases and digits — Google's 39-character key included) is deleted and never used as
+a name or a provider id; the typed `/accounts …` with such a word is deleted with its message (`accounts.keyInCommand`).
 ✏️ of a Claude account turns the screen back into the main one and arms the `rename` capture with the screen's message id: the next plain message is the new display name (same rules, its own name and id allowed — its id
 drops the label), stored by `setClaudeProfileLabel`, and the screen is re-rendered in place; ✏️ of an OpenCode account (`openCodeRename`) rewrites a named
 login's `label` file (`renameOpenCodeProfile`) or the store login's name in `state.json`; `cancelProfileNameCapture` returns the kind it
@@ -581,7 +584,8 @@ its text gains the same `handover.note` line.
 
 ## `limitsBoard.ts`
 
-`/limits` — the SWITCH BOARD — and its buttons `lim_c_<i>` (a Claude account row), `lim_o_<i>` (an OpenCode ACCOUNT row: a store login or a named login, or a named login's sign-in row), `lim_pg_<p>` /
+`/limits` — the SWITCH BOARD — and its buttons `lim_c_<rev>_<i>` (a Claude account row), `lim_o_<rev>_<i>` (an OpenCode ACCOUNT row: a store login or a named login, or a
+named login's sign-in row; a signed-in named login that offers no model has no row), `lim_pg_<p>` /
 `lim_m_<i>` (the open model page's arrow / model) and `lim_back`. The MESSAGE carries every figure; the BUTTONS carry none (they do not fit a phone's
 button). Text, joined by blank lines: the usage block (`formatLimitsUsageBlock` in `utils/limitsBoardPlan.ts`: the heading `limits.usageHeading`, then — one blank
 line apart — `<name> — <first usage line>` per signed-in Claude account that has a figure or a limit, then per OpenCode account that reports usage
@@ -601,8 +605,11 @@ A tap in a topic: an unbound topic is told to bind a folder first; a Claude row 
 switch path), except the ✓ row, which opens the shared model page of the topic's account (the adapter's aliases, from `listClaudeModels`); an OpenCode row opens
 that ACCOUNT's page (its models: the store catalog, or the named login's own from the detection; `handleProviderTap` with the account: one model is
 switched at once unless the topic runs on it; a pick carries the account in its rung); a page pick is `handleModelPick` (see `modelPage.ts`: the short toast, `refused` keeps the page, `asked` has no toast, anything else returns to the board with the ✓ moved). In General a Claude row sets the default account (the same pick
-with `isGeneral`), an OpenCode row only toasts `limits.openCodeInTopicOnly`. Every button indexes a per-MESSAGE snapshot (`buildMessageSnapshotKey`, the newest 50): a tap on a message
-the board knows nothing about — a restart, another chat — answers `accounts.stale`, re-renders and never acts, and a row button on a page (or a page button on the board) is stale too.
+with `isGeneral`), an OpenCode row only toasts `limits.openCodeInTopicOnly`. Every button indexes a per-MESSAGE snapshot (`buildMessageSnapshotKey`, the newest 50); a row
+button also carries the REVISION of the board drawing (every drawing stores a new one), so a tap queued from an older drawing never resolves against rows that changed
+since. A tap on a message the board knows nothing about — a restart, another chat, an older drawing — answers `accounts.stale`, re-renders and never acts, and a row
+button on a page (or a page button on the board) is stale too. Providers outside OpenCode's featured ones are ordered by their display name (the `peekOpenCodeProviderCatalog`
+port, never starting the server), as on `/accounts`.
 `/limits rebuild|clear|switch|wait …` (the old text forms) go to the `runAutoSwitchCommand` port with the board's own usage text.
 The reminders setting left the board (D24); an older board's `lim_rem` row still answers and calls the `openRemindersPicker` port — the `/limits_reminders`
 picker as a message of its own, the board neither edited nor re-rendered, no account touched.

@@ -202,7 +202,7 @@ describe('A Claude account whose sign-in expires, end to end: built charness, fa
     await getCharness().waitFor(`${account} adopted and signed in`, replyTimeoutMs, () => readPersistedState(getLayout()).claudeProfiles?.[account]?.loggedIn === true);
     const board = await openLimitsBoard(fakeTelegram, general, generalTopicThreadId);
     assert.equal(board.rowLabel(`Claude · ${account}`), `Claude · ${account}`, 'an account adopted from a folder shows its id until it is renamed');
-    assert.match(board.rowData(`Claude · ${account}`), /^lim_c_\d+$/, 'a switch row');
+    assert.match(board.rowData(`Claude · ${account}`), /^lim_c_\d+_\d+$/, 'a switch row');
     assert.equal(listGeneralAlerts().length, 0);
     assert.equal(fakeTelegram.listPrivateBotMessages(operator.id).length, 0);
 
@@ -235,7 +235,7 @@ describe('A Claude account whose sign-in expires, end to end: built charness, fa
     assert.ok(fs.existsSync(getAccountConfigDir(getLayout(), account)), 'the folder keeps its name');
     const limits = await readLimitsOfAccount();
     assert.equal(limits.row?.label, `Claude · ${accountName}`, '/limits names it by its display name');
-    assert.match(limits.row?.data ?? '', /^lim_c_\d+$/);
+    assert.match(limits.row?.data ?? '', /^lim_c_\d+_\d+$/);
   });
 
   it('EPISODE 1, a refused turn: the conversation moves to `default`; General gets ONE pinned alert with the CLI\'s words; the operator never opened a private chat, so the private message is refused, nothing lands in any private chat and the alert asks them to open one', async () => {
@@ -295,7 +295,7 @@ describe('A Claude account whose sign-in expires, end to end: built charness, fa
 
     const limits = await readLimitsOfAccount();
     assert.equal(limits.row?.label, `Claude · ${accountName}`, 'an ordinary row again');
-    assert.match(limits.row?.data ?? '', /^lim_c_\d+$/);
+    assert.match(limits.row?.data ?? '', /^lim_c_\d+_\d+$/);
     assert.equal(limits.line, undefined, 'no figure was polled for it, and no «sign-in expired» line');
   });
 

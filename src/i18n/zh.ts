@@ -1321,6 +1321,7 @@ export const zhDict: Record<string, string> = {
   'accounts.askOpenCodeName': '➕ 新 {provider} 账号的名称——最多 {max} 个字符：任意语言、空格、@（例如 Work 或 me@company）。\n请在下一条消息中发送。',
   'accounts.nameItButton': '命名为 «{name}»',
   'accounts.keyAsName': '🔐 这看起来像密钥，所以消息已删除且未被使用。请发送所要求的内容——密钥只在登录时才会询问。',
+  'accounts.keyInCommand': '🔐 该命令中含有密钥，因此消息已删除且未被使用。密钥绝不应写在命令里——账号登录时才会询问。',
   'accounts.confirmDisconnectButton': '🔌 是，断开 {provider}',
   'limits.listNote': '🪜 备用模型，最靠上的优先：',
   'limits.listNoteEmpty': '🪜 暂无备用模型 — 只会尝试已登录的 Claude 账号。➕ 添加 或 🔄 用已连接项填充。',

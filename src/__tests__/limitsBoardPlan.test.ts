@@ -112,6 +112,15 @@ describe('buildLimitsBoardRows', () => {
     assert.equal(rows.filter((row) => row.isActive).length, 1, 'only the login the topic runs on, never the store login of the same provider');
   });
 
+  it('providers outside OpenCode\'s featured ones are ordered by their display name, as /accounts orders them — not by their id', () => {
+    const names: Record<string, string> = { zzz: 'Alpha Cloud', aaa: 'Zeta AI' };
+    const rows = buildRows({
+      detection: detectionOf([], ['aaa/m', 'zzz/m']),
+      getOpenCodeProviderName: (provider) => names[provider] ?? provider,
+    });
+    assert.deepEqual(rows.map((row) => row.id), ['zzz', 'aaa']);
+  });
+
   it('a sign-in row exists where a sign-in mends the account — never signed in, signed out, expired, refused by the API — and not where it does not (its organization turned the use off)', () => {
     const rows = buildRows({
       detection: detectionOf([
@@ -335,7 +344,7 @@ describe('formatLimitsUsageBlock', () => {
     const block = buildBlock({
       detection: {
         ...detectionOf([], ['google/gemini-2.5-pro', 'openai/gpt-5']),
-        openCodeAccounts: [{ id: 'second', provider: 'openai', isSignedIn: true, models: [] }],
+        openCodeAccounts: [{ id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/gpt-5'] }],
       },
       openCodeUsage: { 'default/openai': usageOf(12, 40), 'default/google': usageOf(3, 4), 'second/openai': usageOf(5, 6) },
     });

@@ -33,6 +33,16 @@ export function buildMessageSnapshotKey(key: SessionKey, messageId: number): str
 }
 
 /**
+ * @description A counter of DRAWINGS: each drawing of a screen's message takes the next number, stores it with what its keyboard
+ * indexes and bakes it into its buttons, so a tap queued from an older drawing of the same message is refused instead of resolving
+ * against a newer list (the `charness/CLAUDE.md` § Inline keyboards rule). In memory: after a restart every old button is stale.
+ */
+export function createDrawingRevisions(): { allocate: () => number } {
+  let last = 0;
+  return { allocate: () => { last += 1; return last; } };
+}
+
+/**
  * @description Store a per-MESSAGE snapshot, keeping only the newest `limit`: the oldest is dropped, so a map keyed by
  * message never grows without bound and an older keyboard resolves to «out of date». Storing again refreshes the entry's age.
  */

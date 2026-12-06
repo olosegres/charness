@@ -1327,6 +1327,7 @@ export const deDict: Record<string, string> = {
   'accounts.askOpenCodeName': '➕ Name für das neue {provider}-Konto — bis zu {max} Zeichen: jede Sprache, Leerzeichen, @ (z. B. Work oder me@company).\nSchick ihn als nächste Nachricht.',
   'accounts.nameItButton': '«{name}» nennen',
   'accounts.keyAsName': '🔐 Das sah nach einem Key aus, darum wurde die Nachricht gelöscht und nicht verwendet. Schick, was gefragt war — ein Key wird erst bei der Anmeldung abgefragt.',
+  'accounts.keyInCommand': '🔐 Der Befehl enthielt einen Key, darum wurde die Nachricht gelöscht und nicht verwendet. Ein Key gehört nie in den Befehl: Er wird bei der Anmeldung des Kontos abgefragt.',
   'accounts.confirmDisconnectButton': '🔌 Ja, {provider} trennen',
   'limits.listNote': '🪜 Ersatzmodelle, oben zuerst:',
   'limits.listNoteEmpty': '🪜 Noch keine Ersatzmodelle — es werden nur angemeldete Claude-Konten genutzt. ➕ Hinzufügen oder 🔄 Aus Verbundenem füllen.',

@@ -1327,6 +1327,7 @@ export const uzDict: Record<string, string> = {
   'accounts.askOpenCodeName': '➕ Yangi {provider} hisobi nomi — {max} belgigacha: istalgan til, bo‘shliqlar, @ (masalan, Work yoki me@company).\nUni keyingi xabarda yuboring.',
   'accounts.nameItButton': '«{name}» deb nomlash',
   'accounts.keyAsName': '🔐 Bu kalitga o‘xshadi, shuning uchun xabar o‘chirildi va ishlatilmadi. So‘ralgan narsani yuboring — kalit faqat kirishda so‘raladi.',
+  'accounts.keyInCommand': '🔐 Buyruqda kalit bor edi, shuning uchun xabar o‘chirildi va ishlatilmadi. Kalit hech qachon buyruqqa yozilmaydi — u hisobga kirishda so‘raladi.',
   'accounts.confirmDisconnectButton': '🔌 Ha, {provider} ni uzish',
   'limits.listNote': '🪜 Zaxira modellar, birinchisi tepada:',
   'limits.listNoteEmpty': '🪜 Zaxira modellar hali yo‘q — faqat kirilgan Claude hisoblari sinab ko‘riladi. ➕ Qo\'shish yoki 🔄 Ulanganlardan to‘ldirish.',

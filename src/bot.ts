@@ -488,13 +488,13 @@ import {
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
 import { createPendingOpenCodeMoves, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
-import { checkIsOpenCodeProfileSignedIn, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeAccounts, listOpenCodeProfiles, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeProfile } from './utils/openCodeProfiles';
+import { checkIsOpenCodeProfileSignedIn, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, readOpenCodeAccounts, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeProfile } from './utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
 import { createReminders, type ReminderWizardSession } from './connectors/telegram/commands/reminders';
-import { createModelProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
+import { checkIsStoreConnectMenuWaiting, createModelProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
 import { answerCallbackWithFittedText, answerCallbackWithWholeText } from './connectors/telegram/commands/callbackToast';
 import { createCompaction, type ThreadContextReading } from './connectors/telegram/commands/compaction';
 import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens } from './utils/claudeRuntimeInfo';
@@ -10675,19 +10675,20 @@ async function resolveOpenCodeMoveTarget(key: SessionKey, account: string | unde
 }
 
 /**
- * @description The move onto `to` now, as the conversation's one transition: `busy` when the agent works (and the move is not after a
- * limit), `refused` when the topic runs no OpenCode or the login is gone; on a failed resume onto the new login the topic goes back to
- * where it ran.
- */
-/**
  * How a login move treats the topic's state: `isAfterLimit` — the limit move itself (it ignores a working turn and leaves the wait it is
- * part of to its caller); `isBusyIgnored` — a move that cannot wait for the turn's end (the login it leaves is being removed).
+ * part of to its caller); `isBusyIgnored` — a move that cannot wait for the turn's end (the login it leaves is being removed): it ignores
+ * a working turn and keeps an armed retry, which then fires under the new login.
  */
 interface OpenCodeAccountMoveOptions {
   isAfterLimit?: boolean;
   isBusyIgnored?: boolean;
 }
 
+/**
+ * @description The move onto `to` now, as the conversation's one transition: `busy` when the agent works (unless `isAfterLimit` or
+ * `isBusyIgnored`), `refused` when the topic runs no OpenCode or the login is gone; on a failed resume onto the new login the topic goes
+ * back to where it ran. An operator's move ends an armed retry (it is the new start); the two other moves keep it.
+ */
 async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget, options: OpenCodeAccountMoveOptions): Promise<{ status: 'moved' | 'busy' | 'refused'; text: string }> {
   return runCommandSessionTransition(key, async () => {
     const refused = (text: string) => ({ status: 'refused' as const, text });
@@ -10709,7 +10710,7 @@ async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget,
     if (!modelError) {
       await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: profile?.id, model });
       if (current === target || !sessionId || await resumeSleepingSession(key, sessionId) === null) {
-        if (options.isAfterLimit !== true) cancelApiRetry(key);
+        if (options.isAfterLimit !== true && options.isBusyIgnored !== true) cancelApiRetry(key);
         await updatePinnedStatus(key).catch(() => {});
         return { status: 'moved', text: t('accounts.openCodeProfilePicked', { name: formatOpenCodeAccountName(to.account) }) };
       }
@@ -10925,6 +10926,7 @@ const { registerLimitsBoardCommands, registerLimitsBoardCallbacks } = createLimi
   getArmedLimitRetryFireAt,
   openRemindersPicker: openLimitRemindersPicker,
   getOpenCodeAccountUsage: readOpenCodeAccountUsage,
+  peekOpenCodeProviderCatalog: () => readOpenCodeProviderCatalog({ isServerStartAllowed: false }),
   startOpenCodeAccountSignIn: async (key, account) => {
     const profile = getOpenCodeProfile(resolveDataDir(), account);
     if (profile === undefined) await replyToThread(key, t('connect.accountGone', { name: getOpenCodeAccountLabel(account) }));
@@ -10955,7 +10957,7 @@ const {
   switchTopicByOperator,
   readOpenCodeAccounts: async (options) => {
     const catalog = await readOpenCodeProviderCatalog(options);
-    return { catalog, accounts: listOpenCodeAccounts({ dataDir: resolveDataDir(), storeDataHome: getOpenCodeStoreDataHome(), catalog, env: process.env, storeLabels: state.getOpenCodeDefaultLabels() }) };
+    return { catalog, ...readOpenCodeAccounts({ dataDir: resolveDataDir(), storeDataHome: getOpenCodeStoreDataHome(), catalog, env: process.env, storeLabels: state.getOpenCodeDefaultLabels() }) };
   },
   listOpenCodeModelsOfAccount: async (account) => (await readOpenCodeLoginModels(account))?.models ?? [],
   getOpenCodeAccountUsage: (account) => {
@@ -10968,8 +10970,10 @@ const {
   startOpenCodeConnect: showConnectMethodPicker,
   showOpenCodeSignInMethods: showOpenCodeLoginSignInMethods,
   pickOpenCodeProfile: async (key, profile) => (await moveOpenCodeAccount(key, profile?.id, null)).text,
+  // An OAuth flow running, a key awaited, or a method menu posted lately that may still get its tap.
   checkIsOpenCodeStoreSignInRunning: (provider) => checkIsOpenCodeSignInRunning(provider)
-    || [...pendingProviderConnects.values()].some((pending) => pending.providerId === provider && pending.profile === undefined),
+    || [...pendingProviderConnects.values()].some((pending) => pending.providerId === provider && pending.profile === undefined)
+    || checkIsStoreConnectMenuWaiting(connectMethodLists.values(), provider, Date.now()),
   applyAutoSwitch,
   verifyAnthropicApiKey: (apiKey) => verifyAnthropicApiKey(apiKey),
   getProfileUsageView: getClaudeProfileUsageView,

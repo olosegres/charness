@@ -16,12 +16,12 @@
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
-import { after, before, describe, it } from 'node:test';
+import { after, before, describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { createModelProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
+import { checkIsStoreConnectMenuWaiting, createModelProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { getInstanceDefaultEffort, setInstanceDefaultEffortReader } from '../effortLevels';
 import { createInstanceDefaultEffortReader, resetInstanceSettingsCache } from '../instanceSettings';
@@ -686,4 +686,14 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       clearEffortPref(harness.key);
     }
   });
+});
+
+test('checkIsStoreConnectMenuWaiting: a store login\'s method menu posted in the last 15 minutes waits; an older one, a named login\'s, another provider\'s or a menu never posted does not', () => {
+  const nowMs = Date.now();
+  const menu = (extra: Partial<ConnectMethodSnapshot>): ConnectMethodSnapshot => ({ providerId: 'openai', methods: [], ...extra });
+  assert.equal(checkIsStoreConnectMenuWaiting([menu({ shownAtMs: nowMs - 60_000 })], 'openai', nowMs), true);
+  assert.equal(checkIsStoreConnectMenuWaiting([menu({ shownAtMs: nowMs - 16 * 60_000 })], 'openai', nowMs), false);
+  assert.equal(checkIsStoreConnectMenuWaiting([menu({ shownAtMs: nowMs, profile: { id: 'second', provider: 'openai', label: 'Second', dataHome: '/x' } })], 'openai', nowMs), false);
+  assert.equal(checkIsStoreConnectMenuWaiting([menu({ shownAtMs: nowMs })], 'openrouter', nowMs), false);
+  assert.equal(checkIsStoreConnectMenuWaiting([menu({})], 'openai', nowMs), false);
 });

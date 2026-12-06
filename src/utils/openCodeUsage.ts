@@ -17,6 +17,7 @@
 
 import { createHash } from 'crypto';
 import * as fs from 'fs';
+import { getCaughtErrnoCode } from '../configDirFile';
 import { checkIsRecord } from './checkIsRecord';
 import {
   fetchUsageBuckets,
@@ -88,10 +89,19 @@ export function parseOpenCodeCredentials(authJson: unknown): Record<string, Open
 
 /** @description {@link parseOpenCodeCredentials} of the file at `authFilePath`; `null` when it is missing or unreadable. */
 export function readOpenCodeCredentials(authFilePath: string): Record<string, OpenCodeProviderCredential> | null {
+  return readOpenCodeCredentialsFile(authFilePath).credentials;
+}
+
+/**
+ * @description {@link readOpenCodeCredentials} that also says whether the answer is the file's whole truth: `isComplete` is `true`
+ * for a parsed file and for a missing one (no sign-in at all), `false` for a file that could not be read or parsed (a half-written
+ * one included) — a caller that would drop something «not listed» must not act on such a read.
+ */
+export function readOpenCodeCredentialsFile(authFilePath: string): { credentials: Record<string, OpenCodeProviderCredential> | null; isComplete: boolean } {
   try {
-    return parseOpenCodeCredentials(JSON.parse(fs.readFileSync(authFilePath, 'utf8')));
-  } catch {
-    return null;
+    return { credentials: parseOpenCodeCredentials(JSON.parse(fs.readFileSync(authFilePath, 'utf8'))), isComplete: true };
+  } catch (error) {
+    return { credentials: null, isComplete: getCaughtErrnoCode(error) === 'ENOENT' };
   }
 }
 

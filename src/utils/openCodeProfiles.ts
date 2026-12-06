@@ -29,6 +29,7 @@ import {
   getOpenCodeLoginKey,
   readChatGptTokenProfile,
   readOpenCodeCredentials,
+  readOpenCodeCredentialsFile,
   type OpenCodeAuthKind,
   type OpenCodeProviderCredential,
   type OpenCodeProviderUsageRecord,
@@ -309,8 +310,18 @@ export function getOpenCodeStoreAccountLabel(storeLabels: Readonly<Record<string
  * sign-in; an unreadable named login is left out ({@link readOpenCodeProfiles}).
  */
 export function listOpenCodeAccounts(input: ListOpenCodeAccountsInput): OpenCodeAccount[] {
+  return readOpenCodeAccounts(input).accounts;
+}
+
+/**
+ * @description {@link listOpenCodeAccounts} with whether the list is COMPLETE: the provider catalog is known (it lists the providers an
+ * environment variable, `opencode.json` or nothing at all enables), the store's `auth.json` was read (or is missing) and every named
+ * login could be read. Only a complete list may be taken as «this account is not there» (the rule S1 set for dropping records).
+ */
+export function readOpenCodeAccounts(input: ListOpenCodeAccountsInput): { accounts: OpenCodeAccount[]; isComplete: boolean } {
   const { catalog } = input;
-  const storeCredentials = readOpenCodeCredentials(getOpenCodeAuthFilePath({ XDG_DATA_HOME: input.storeDataHome })) ?? {};
+  const store = readOpenCodeCredentialsFile(getOpenCodeAuthFilePath({ XDG_DATA_HOME: input.storeDataHome }));
+  const storeCredentials = store.credentials ?? {};
   const storeProviders = new Set([...Object.keys(storeCredentials).filter(checkIsValidProviderId), ...(catalog?.connected ?? [])]);
   const storeAccounts = [...storeProviders].map((provider): OpenCodeAccount => {
     const credential = storeCredentials[provider];
@@ -329,7 +340,8 @@ export function listOpenCodeAccounts(input: ListOpenCodeAccountsInput): OpenCode
       dataHome: input.storeDataHome,
     };
   });
-  const namedAccounts = listOpenCodeProfiles(input.dataDir).map((profile): OpenCodeAccount => {
+  const named = readOpenCodeProfiles(input.dataDir);
+  const namedAccounts = named.profiles.map((profile): OpenCodeAccount => {
     const credential = getOpenCodeCredential(profile.dataHome, profile.provider);
     return {
       id: profile.id,
@@ -343,10 +355,11 @@ export function listOpenCodeAccounts(input: ListOpenCodeAccountsInput): OpenCode
       dataHome: profile.dataHome,
     };
   });
-  return [...storeAccounts, ...namedAccounts].sort((a, b) => compareOpenCodeAccounts(
+  const accounts = [...storeAccounts, ...namedAccounts].sort((a, b) => compareOpenCodeAccounts(
     { provider: a.provider, providerName: a.providerName, isNamed: a.source === 'named', label: a.label, id: a.id },
     { provider: b.provider, providerName: b.providerName, isNamed: b.source === 'named', label: b.label, id: b.id },
   ));
+  return { accounts, isComplete: catalog !== null && store.isComplete && named.isComplete };
 }
 
 /** What orders OpenCode accounts: the provider (and its display name), whether it is a named login, the account's name and id. */

@@ -21,6 +21,7 @@ import { buildAccountSignInCallback } from '../../../utils/claudeAccountPickerPl
 import { getClaudeProfileLabel } from '../../../utils/claudeProfileLabels';
 import type { ClaudeUsageSnapshot } from '../../../utils/claudeUsage';
 import { getOpenCodeAccountLabel, getOpenCodeStoreAccountLabel } from '../../../utils/openCodeProfiles';
+import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from '../../../utils/openCodeProviderCatalog';
 import {
   listOpenCodeModelsOfProvider,
   type FallbackChainEntry,
@@ -31,26 +32,30 @@ import { buildLimitsBoardRows, formatLimitsUsageBlock, type LimitsBoardRow } fro
 import { modelPickerNoopCallback } from '../../../utils/modelPickerPlan';
 import type { OperatorSwitchOutcome } from '../../../utils/operatorSwitchPlan';
 import { refreshUsageWithinBudget } from '../../../utils/usageRefreshBudget';
-import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
+import { buildMessageSnapshotKey, createDrawingRevisions, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
 import { buildOpenCodeProviderPage, buildProviderModelPage, handleModelPick, handleProviderTap, type ProviderModelPage } from './modelPage';
 import type { BotCore } from './botCore';
 
-/** Claude account row / OpenCode account row / model on the open page / page arrow / back to the board: each carries an INDEX into the message's snapshot. */
-const boardClaudeRowCallbackRe = /^lim_c_(\d{1,3})$/;
-const boardOpenCodeRowCallbackRe = /^lim_o_(\d{1,3})$/;
+/**
+ * Claude account row / OpenCode account row: the REVISION of the board drawing and an INDEX into its rows — every drawing of a message
+ * stores a new revision, so a tap queued from an older drawing is refused, never resolved against rows that changed since. Model on the
+ * open page / page arrow / back to the board: an index into the page's snapshot.
+ */
+const boardClaudeRowCallbackRe = /^lim_c_(\d{1,9})_(\d{1,3})$/;
+const boardOpenCodeRowCallbackRe = /^lim_o_(\d{1,9})_(\d{1,3})$/;
 const boardModelPickCallbackRe = /^lim_m_(\d{1,3})$/;
 const boardPageCallbackRe = /^lim_pg_(\d{1,3})$/;
 const boardBackCallback = 'lim_back';
 /** The reminders row of a board from before the row left it (D24): its tap still opens the `/limits_reminders` picker. */
 const boardRemindersCallback = 'lim_rem';
 
-function buildClaudeRowCallback(index: number): string {
-  return `lim_c_${index}`;
+function buildClaudeRowCallback(revision: number, index: number): string {
+  return `lim_c_${revision}_${index}`;
 }
 
-function buildOpenCodeRowCallback(index: number): string {
-  return `lim_o_${index}`;
+function buildOpenCodeRowCallback(revision: number, index: number): string {
+  return `lim_o_${revision}_${index}`;
 }
 
 function buildModelPickCallback(index: number): string {
@@ -66,10 +71,10 @@ function buildPageCallback(page: number): string {
  * the account's NAME into the sign-in callback of `/accounts` (`acct_signin_<name>`, handled by `claudeAccounts.ts`), so an old
  * keyboard can only ever start the sign-in of the account it named and the row is never a switch target.
  */
-function buildRowCallback(row: LimitsBoardRow, index: number): string {
+function buildRowCallback(row: LimitsBoardRow, revision: number, index: number): string {
   if (row.kind === 'claudeSignIn') return buildAccountSignInCallback(row.id);
   // An OpenCode row and a named login's sign-in row share `lim_o_`: the tap reads which one from the snapshot.
-  return row.kind === 'claude' ? buildClaudeRowCallback(index) : buildOpenCodeRowCallback(index);
+  return row.kind === 'claude' ? buildClaudeRowCallback(revision, index) : buildOpenCodeRowCallback(revision, index);
 }
 
 /** Screens whose snapshot is kept (the newest); an older keyboard is refused as out of date. */
@@ -110,6 +115,8 @@ export interface LimitsBoardPorts
   openRemindersPicker: (key: SessionKey) => Promise<void>;
   /** What the pollers recorded for an OpenCode account (`account` absent = the store login): a ChatGPT subscription's windows. */
   getOpenCodeAccountUsage: (account: { provider: string; account?: string }) => ClaudeUsageSnapshot | undefined;
+  /** The shared OpenCode server's provider catalog when known — never starting the server; `null` otherwise. */
+  peekOpenCodeProviderCatalog: () => Promise<OpenCodeProviderCatalog | null>;
   /** Start the sign-in of the named OpenCode login `account` (its provider's method menu); says so when the login is gone. */
   startOpenCodeAccountSignIn: (key: SessionKey, account: string) => Promise<void>;
 }
@@ -119,7 +126,7 @@ type BoardRowRef = Pick<LimitsBoardRow, 'kind' | 'id' | 'account'>;
 
 /** What a message's keyboard indexes into: the board's rows, or the open model page's models. */
 type BoardSnapshot =
-  | { kind: 'board'; rows: BoardRowRef[] }
+  | { kind: 'board'; revision: number; rows: BoardRowRef[] }
   | { kind: 'page'; row: BoardRowRef; models: string[] };
 
 /** @description Build the `/limits` board over its ports: the command, its buttons. */
@@ -127,7 +134,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getInstanceTimezone, refreshUsage, detectFallbackOptions, getTopicPosition, pickClaudeAccount, switchTopicByOperator,
-    listClaudeModels, runAutoSwitchCommand, getArmedLimitRetryFireAt, openRemindersPicker, getOpenCodeAccountUsage, startOpenCodeAccountSignIn,
+    listClaudeModels, runAutoSwitchCommand, getArmedLimitRetryFireAt, openRemindersPicker, getOpenCodeAccountUsage, startOpenCodeAccountSignIn, peekOpenCodeProviderCatalog,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -140,6 +147,15 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
 
   function getSnapshot(key: SessionKey, messageId: number | null): BoardSnapshot | undefined {
     return messageId === null ? undefined : snapshots.get(buildMessageSnapshotKey(key, messageId));
+  }
+
+  /** The board drawings' revisions (see {@link boardClaudeRowCallbackRe}). */
+  const drawingRevisions = createDrawingRevisions();
+
+  /** The row a board button points at (`match`: its revision and index) — only while that drawing is the message's current one. */
+  function resolveBoardRow(key: SessionKey, messageId: number | null, match: RegExpExecArray): BoardRowRef | undefined {
+    const snapshot = getSnapshot(key, messageId);
+    return snapshot?.kind === 'board' && snapshot.revision === Number(match[1]) ? snapshot.rows[Number(match[2])] : undefined;
   }
 
   /** An OpenCode account's name: a named login's, or the name kept for the provider's store login (else its provider id). */
@@ -178,17 +194,20 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
    * there is none), the two settings' state with the link to their screen, the caption, then one full-width button per
    * account / provider and «skip once» while a limit wait is armed for the topic.
    */
-  async function buildBoard(key: SessionKey, isGeneral: boolean): Promise<{ text: string; keyboard: ReturnType<typeof Markup.inlineKeyboard>; rows: BoardRowRef[] }> {
-    const detection = await detectFallbackOptions();
+  async function buildBoard(key: SessionKey, isGeneral: boolean, revision: number): Promise<{ text: string; keyboard: ReturnType<typeof Markup.inlineKeyboard>; rows: BoardRowRef[] }> {
+    const [detection, catalog] = await Promise.all([detectFallbackOptions(), peekOpenCodeProviderCatalog()]);
+    const getOpenCodeProviderNameOf = (provider: string): string => getOpenCodeProviderName(catalog, provider);
     const rows = buildLimitsBoardRows({
       detection,
       current: getCurrentRung(key, isGeneral),
       words: getProgramWords(),
       getOpenCodeAccountLabel: readOpenCodeAccountLabel,
+      getOpenCodeProviderName: getOpenCodeProviderNameOf,
     });
     const usageBlock = formatLimitsUsageBlock({
       detection,
       getOpenCodeAccountLabel: readOpenCodeAccountLabel,
+      getOpenCodeProviderName: getOpenCodeProviderNameOf,
       getOpenCodeAccountUsage,
       nowMs: Date.now(),
       timezone: getInstanceTimezone(),
@@ -200,7 +219,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
       t(isGeneral ? 'limits.boardCaptionGeneral' : 'limits.boardCaption'),
     ];
     const keyboardRows = rows.map((row, index) => [
-      Markup.button.callback(row.label, buildRowCallback(row, index)),
+      Markup.button.callback(row.label, buildRowCallback(row, revision, index)),
     ]);
     const armedFireAt = isGeneral ? null : getArmedLimitRetryFireAt(key);
     if (armedFireAt !== null) keyboardRows.push([Markup.button.callback(t('autoContinueLimits.skipButton'), buildSkipArmedRetryCallbackData(armedFireAt))]);
@@ -210,16 +229,18 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
   /** Open the board as a fresh message; the usage is refreshed first (bounded: a slow endpoint never holds the screen). */
   async function openBoard(key: SessionKey): Promise<void> {
     await refreshUsageWithinBudget(refreshUsage);
-    const board = await buildBoard(key, checkIsGeneral(key));
+    const revision = drawingRevisions.allocate();
+    const board = await buildBoard(key, checkIsGeneral(key), revision);
     const messageId = await replyToThread(key, board.text, board.keyboard);
-    if (messageId !== null) rememberSnapshot(key, messageId, { kind: 'board', rows: board.rows });
+    if (messageId !== null) rememberSnapshot(key, messageId, { kind: 'board', revision, rows: board.rows });
   }
 
   /** Re-render the board IN PLACE off the cached usage (a tap never waits on the usage endpoint); best-effort. */
   async function rerenderBoard(key: SessionKey, messageId: number | null, isGeneral: boolean): Promise<void> {
     if (messageId === null) return;
-    const board = await buildBoard(key, isGeneral);
-    rememberSnapshot(key, messageId, { kind: 'board', rows: board.rows });
+    const revision = drawingRevisions.allocate();
+    const board = await buildBoard(key, isGeneral, revision);
+    rememberSnapshot(key, messageId, { kind: 'board', revision, rows: board.rows });
     await editThreadMessage(key, messageId, board.text, board.keyboard);
   }
 
@@ -300,8 +321,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     // A Claude account's row: in General the instance default; in a topic the account switch — or, on the ✓ row, the
     // model page of the account the topic runs on.
     bot.action(boardClaudeRowCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
-      const snapshot = getSnapshot(key, messageId);
-      const row = snapshot?.kind === 'board' ? snapshot.rows[Number(ctx.match[1])] : undefined;
+      const row = resolveBoardRow(key, messageId, ctx.match);
       if (messageId === null || row === undefined || row.kind !== 'claude') { await answerStale(ctx, key, messageId, isGeneral); return; }
       if (!isGeneral && !checkIsBound(key)) { await answerWithWholeText(ctx, key, t('thread.bind_required')); return; }
       const current = isGeneral ? null : getTopicPosition(key);
@@ -319,8 +339,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     // An OpenCode account's row: its model page (an account with one model switches at once); never in General. A named login
     // without its sign-in: its sign-in, anywhere.
     bot.action(boardOpenCodeRowCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
-      const snapshot = getSnapshot(key, messageId);
-      const row = snapshot?.kind === 'board' ? snapshot.rows[Number(ctx.match[1])] : undefined;
+      const row = resolveBoardRow(key, messageId, ctx.match);
       if (messageId === null || row === undefined || (row.kind !== 'opencode' && row.kind !== 'openCodeSignIn')) { await answerStale(ctx, key, messageId, isGeneral); return; }
       if (row.kind === 'openCodeSignIn' && row.account !== undefined) {
         await answerCallbackQuerySafely(ctx);

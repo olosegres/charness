@@ -129,7 +129,7 @@ async function tapPicker(driver: TopicDriver, picker: FakeTelegramMessage, data:
   return getCurrentMessage(driver, picker);
 }
 
-describe('/limits_reminders and the /limits row end to end: built charness, fake Bot API, fake agent', () => {
+describe('/limits_reminders end to end: built charness, fake Bot API, fake agent', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
     layout = createIsolatedInstanceLayout('charness-limitrem-', [firstFolder, secondFolder], getFlowDeadlineMs());

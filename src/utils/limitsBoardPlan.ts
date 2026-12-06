@@ -92,21 +92,30 @@ export interface LimitsBoardInput {
   /** The localised program names (`Claude` / `OpenCode`). */
   words: { claude: string; openCode: string };
   getOpenCodeAccountLabel: OpenCodeAccountLabelReader;
+  /** A provider's display name (the catalog's), which orders providers outside OpenCode's featured ones as `/accounts` does; its id when absent. */
+  getOpenCodeProviderName?: (provider: string) => string;
 }
 
 /**
  * @description The OpenCode accounts the board offers, in the `/accounts` order (OpenCode's provider order; within a provider the store
- * login first, then the named logins by name): each provider the store serves models of, and every named login the detection knows.
+ * login first, then the named logins by name): each provider the store serves models of, and every named login the detection knows that
+ * offers a model or needs its sign-in.
  */
-export function listLimitsBoardOpenCodeAccounts(detection: FallbackDetection, getLabel: OpenCodeAccountLabelReader): LimitsBoardOpenCodeAccount[] {
+export function listLimitsBoardOpenCodeAccounts(
+  detection: FallbackDetection,
+  getLabel: OpenCodeAccountLabelReader,
+  getProviderName: (provider: string) => string = (provider) => provider,
+): LimitsBoardOpenCodeAccount[] {
   const store = listOpenCodeProviders(detection.openCodeModels).map((provider): LimitsBoardOpenCodeAccount => ({ provider, label: getLabel({ provider }), isSignedIn: true }));
-  const named = (detection.openCodeAccounts ?? []).map((login): LimitsBoardOpenCodeAccount => ({
+  // A signed-in login that offers no model (its catalog could not be read) has nothing a pick could move to — like a store provider
+  // that serves none, it has no row; a signed-out one stays, as its sign-in.
+  const named = (detection.openCodeAccounts ?? []).filter((login) => !login.isSignedIn || login.models.length > 0).map((login): LimitsBoardOpenCodeAccount => ({
     provider: login.provider,
     account: login.id,
     label: getLabel({ provider: login.provider, account: login.id }),
     isSignedIn: login.isSignedIn,
   }));
-  const orderOf = (entry: LimitsBoardOpenCodeAccount) => ({ provider: entry.provider, providerName: entry.provider, isNamed: entry.account !== undefined, label: entry.label, id: entry.account ?? '' });
+  const orderOf = (entry: LimitsBoardOpenCodeAccount) => ({ provider: entry.provider, providerName: getProviderName(entry.provider), isNamed: entry.account !== undefined, label: entry.label, id: entry.account ?? '' });
   return [...store, ...named].sort((a, b) => compareOpenCodeAccounts(orderOf(a), orderOf(b)));
 }
 
@@ -146,7 +155,7 @@ export function buildLimitsBoardRows(input: LimitsBoardInput): LimitsBoardRow[] 
       isMetered: profile.billing === 'api',
     }));
   }
-  for (const account of listLimitsBoardOpenCodeAccounts(input.detection, input.getOpenCodeAccountLabel)) {
+  for (const account of listLimitsBoardOpenCodeAccounts(input.detection, input.getOpenCodeAccountLabel, input.getOpenCodeProviderName)) {
     rows.push(buildRow({
       kind: account.isSignedIn ? 'opencode' : 'openCodeSignIn',
       id: account.provider,
@@ -162,6 +171,7 @@ export function buildLimitsBoardRows(input: LimitsBoardInput): LimitsBoardRow[] 
 export interface LimitsUsageBlockInput {
   detection: FallbackDetection;
   getOpenCodeAccountLabel: OpenCodeAccountLabelReader;
+  getOpenCodeProviderName?: (provider: string) => string;
   /** What the pollers recorded for an OpenCode account (a ChatGPT subscription's windows); `undefined` for none. */
   getOpenCodeAccountUsage: (account: { provider: string; account?: string }) => ClaudeUsageSnapshot | undefined;
   nowMs: number;
@@ -204,7 +214,7 @@ export function formatLimitsUsageBlock(input: LimitsUsageBlockInput): string {
     const entry = formatUsageEntry(name, profile.billing === 'api' ? [t('account.kind.api'), ...usageLines] : usageLines);
     if (entry !== null) entries.push(entry);
   }
-  for (const account of listLimitsBoardOpenCodeAccounts(input.detection, input.getOpenCodeAccountLabel)) {
+  for (const account of listLimitsBoardOpenCodeAccounts(input.detection, input.getOpenCodeAccountLabel, input.getOpenCodeProviderName)) {
     const usage = account.isSignedIn ? input.getOpenCodeAccountUsage(account) : undefined;
     if (usage === undefined) continue;
     const entry = formatUsageEntry(formatUsageAccountName(account), formatClaudeProfileUsageLines({ usage }, input.timezone, input.nowMs));

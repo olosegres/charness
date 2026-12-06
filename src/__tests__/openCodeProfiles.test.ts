@@ -23,6 +23,7 @@ import {
   getOpenCodeProfile,
   getOpenCodeProfileEnv,
   listOpenCodeAccounts,
+  readOpenCodeAccounts,
   listOpenCodeProfiles,
   readOpenCodeProfiles,
   removeOpenCodeProfile,
@@ -293,4 +294,19 @@ test('an unchanged named login is not written to the state store again on a refr
   await accounts.refreshAll({});
   accounts.markAllStale('unreachable');
   assert.deepEqual(saves, [], 'no state.json write when nothing changed');
+});
+
+test('readOpenCodeAccounts says whether the list is complete: the catalog known, the store\'s sign-ins read (or none at all), every named login read', (context) => {
+  const directory = createTempDirectory(context, 'open-code-complete-');
+  const storeDataHome = path.join(directory, 'store-xdg');
+  const catalog = { providers: [{ id: 'openrouter', name: 'OpenRouter', source: 'env' as const, env: ['OPENROUTER_API_KEY'] }], connected: ['openrouter'] };
+  const read = (input: { catalog: typeof catalog | null }) => readOpenCodeAccounts({ dataDir: directory, storeDataHome, catalog: input.catalog, env: {}, storeLabels: {} });
+  assert.equal(read({ catalog }).isComplete, true, 'no auth.json at all is a complete answer: no stored sign-in');
+  assert.equal(read({ catalog: null }).isComplete, false, 'with the server down an environment-enabled login is missing');
+  writeAuth(storeDataHome, { openai: { type: 'oauth' } });
+  assert.equal(read({ catalog }).isComplete, true);
+  fs.writeFileSync(path.join(storeDataHome, 'opencode', 'auth.json'), '{"openai": {"type": "oau');
+  const halfWritten = read({ catalog });
+  assert.equal(halfWritten.isComplete, false, 'a half-written auth.json is no proof that a sign-in is gone');
+  assert.deepEqual(halfWritten.accounts.map(({ provider }) => provider), ['openrouter']);
 });

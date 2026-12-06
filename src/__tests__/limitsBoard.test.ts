@@ -88,6 +88,18 @@ async function openBoard(): Promise<{ messageId: number; labels: string[]; data:
   return { messageId: sent!.messageId!, labels: harness.getKeyboardLabels(sent).flat(), data: harness.getKeyboardData(sent).flat(), text: sent?.text ?? '' };
 }
 
+/**
+ * The data of a board row's button on the message's latest drawing (`prefix` `lim_c` / `lim_o`): the highest revision any drawing of the
+ * message carried (`0` for a message with none) and the index.
+ */
+function row(messageId: number, prefix: 'lim_c' | 'lim_o', index: number): string {
+  const revisions = [...harness.replies, ...harness.edits]
+    .filter((sent) => sent.messageId === messageId)
+    .flatMap((sent) => harness.getKeyboardData(sent).flat())
+    .map((data) => Number(/^lim_[co]_(\d+)_\d+$/.exec(data)?.[1] ?? 0));
+  return `${prefix}_${Math.max(0, ...revisions)}_${index}`;
+}
+
 function lastEdit(): { text: string; labels: string[][]; data: string[][] } {
   const edit = harness.edits.at(-1);
   return { text: edit?.text ?? '', labels: harness.getKeyboardLabels(edit), data: harness.getKeyboardData(edit) };
@@ -125,6 +137,7 @@ describe('limitsBoard: /limits over its ports', () => {
       openRemindersPicker: async (key) => { openedReminderPickers.push(key); },
       getOpenCodeAccountUsage: ({ provider, account }) => openCodeUsage.get(`${account ?? 'default'}/${provider}`),
       startOpenCodeAccountSignIn: async (key, account) => { openCodeSignIns.push({ key, account }); },
+      peekOpenCodeProviderCatalog: async () => null,
     });
     board.registerLimitsBoardCommands();
     board.registerLimitsBoardCallbacks();
@@ -138,8 +151,8 @@ describe('limitsBoard: /limits over its ports', () => {
   it('registers /limits and its six buttons', () => {
     assert.deepEqual(harness.registeredCommandNames, ['limits']);
     assert.deepEqual(harness.registeredActionPatterns, [
-      String(/^lim_c_(\d{1,3})$/),
-      String(/^lim_o_(\d{1,3})$/),
+      String(/^lim_c_(\d{1,9})_(\d{1,3})$/),
+      String(/^lim_o_(\d{1,9})_(\d{1,3})$/),
       String(/^lim_pg_(\d{1,3})$/),
       String(/^lim_m_(\d{1,3})$/),
       'lim_back',
@@ -160,7 +173,7 @@ describe('limitsBoard: /limits over its ports', () => {
     assert.equal(board.text.split('\n').length, 9);
     assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).map((row) => row.length), [1, 1, 1, 1, 1], 'one button per row');
     assert.deepEqual(board.labels, ['✓ Claude · perf', 'Claude · default', 'OpenCode · openai', 'OpenCode · openrouter', 'OpenCode · solo'], 'the name only: no figure, no reset, no ⛔, no model — and no reminders row');
-    assert.deepEqual(board.data, ['lim_c_0', 'lim_c_1', 'lim_o_2', 'lim_o_3', 'lim_o_4']);
+    assert.deepEqual(board.data, [row(board.messageId, 'lim_c', 0), row(board.messageId, 'lim_c', 1), row(board.messageId, 'lim_o', 2), row(board.messageId, 'lim_o', 3), row(board.messageId, 'lim_o', 4)]);
     assert.deepEqual(usageRefreshes.at(-1), { maxAgeMs: 60_000 }, 'the usage is refreshed on demand when the screen opens');
   });
 
@@ -171,7 +184,7 @@ describe('limitsBoard: /limits over its ports', () => {
       const topicBoard = await openBoard();
       assert.deepEqual(topicBoard.text.split('\n\n').slice(0, 3), ['Usage (% used)', 'perf — ⏱ 5h 5% 🔄 in 3h · week 78% 🔄 in 4d', 'out — 🔑 sign-in expired']);
       assert.deepEqual(topicBoard.labels.slice(0, 3), ['✓ Claude · perf', '🔑 Claude · out', 'Claude · default']);
-      assert.deepEqual(topicBoard.data.slice(0, 3), ['lim_c_0', 'acct_signin_out', 'lim_c_2'], 'the signed-out row bakes the name into the sign-in callback; the others keep indexing the snapshot');
+      assert.deepEqual(topicBoard.data.slice(0, 3), [row(topicBoard.messageId, 'lim_c', 0), 'acct_signin_out', row(topicBoard.messageId, 'lim_c', 2)], 'the signed-out row bakes the name into the sign-in callback; the others keep indexing the snapshot');
       assert.equal(topicBoard.data.every((callbackData) => Buffer.byteLength(callbackData) <= 64), true);
 
       isGeneralTopic = true;
@@ -203,7 +216,7 @@ describe('limitsBoard: /limits over its ports', () => {
       const board = await openBoard();
       assert.deepEqual(board.text.split('\n\n').slice(0, 3), ['Usage (% used)', 'org — 🚫 its organization turned it off', 'bare — 🔑 refused by the API (401/403)']);
       assert.deepEqual(board.labels, ['✓ Claude · perf', '🔑 Claude · bare'], 'the organization\'s account has no row at all');
-      assert.deepEqual(board.data, ['lim_c_0', 'acct_signin_bare']);
+      assert.deepEqual(board.data, [row(board.messageId, 'lim_c', 0), 'acct_signin_bare']);
     } finally {
       resetDetection();
     }
@@ -226,6 +239,35 @@ describe('limitsBoard: /limits over its ports', () => {
     }
   });
 
+  it('a tap queued from an older drawing of the board is out of date once the board was redrawn on a changed list: it never opens or moves onto the account that took that place', async () => {
+    position = claudePerf();
+    operatorSwitches.length = 0;
+    const board = await openBoard();
+    const oldOpenAi = row(board.messageId, 'lim_o', 2);
+    // Another topic removes the account «default»: in the next drawing openrouter takes openai's place (index 2).
+    detection = { ...detection, claudeProfiles: detection.claudeProfiles.filter(({ name }) => name !== 'default') };
+    try {
+      await harness.tapButton(board.messageId, 'lim_back');
+      assert.equal(lastEdit().labels[2][0], 'OpenCode · openrouter', 'the redrawn board has another account at that place');
+      await harness.tapButton(board.messageId, oldOpenAi);
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
+      assert.equal(operatorSwitches.length, 0, 'nothing moved');
+      assert.equal(lastEdit().text.includes('pick the model'), false, 'no model page opened');
+    } finally {
+      resetDetection();
+    }
+  });
+
+  it('a signed-in named login whose models cannot be read has no row (a tap could only answer «out of date»); a store provider without models has none either', async () => {
+    detection = { ...detection, openCodeAccounts: [{ id: 'broken', provider: 'openai', isSignedIn: true, models: [] }] };
+    try {
+      const board = await openBoard();
+      assert.equal(board.labels.some((label) => label.includes('broken')), false);
+    } finally {
+      resetDetection();
+    }
+  });
+
   it('a named login\'s row opens ITS model page (its own catalog), and the pick moves the topic onto that login; a named login without its sign-in is a 🔑 row whose tap signs it in', async () => {
     position = claudePerf();
     detection = {
@@ -240,10 +282,10 @@ describe('limitsBoard: /limits over its ports', () => {
     try {
       const board = await openBoard();
       assert.deepEqual(board.labels.slice(2, 5), ['OpenCode · openai', '🔑 OpenCode · off · openai', 'OpenCode · second · openai']);
-      await harness.tapButton(board.messageId, 'lim_o_3');
+      await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 3));
       assert.deepEqual(openCodeSignIns, [{ key: harness.key, account: 'off' }]);
       assert.equal(operatorSwitches.length, 0, 'a sign-in row never moves the topic');
-      await harness.tapButton(board.messageId, 'lim_o_4');
+      await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 4));
       assert.deepEqual(lastEdit().labels.slice(0, 2).map((row) => row[0]), ['gpt-5', 'o3'], 'the login\'s own models');
       await harness.tapButton(board.messageId, 'lim_m_1');
       assert.deepEqual(operatorSwitches.at(-1)?.to, { backend: 'opencode', providerId: 'openai', modelId: 'o3', account: 'second' });
@@ -313,7 +355,7 @@ describe('limitsBoard: /limits over its ports', () => {
     claudePicks.length = 0;
     const board = await openBoard();
     claudePickLine = '✅ Claude account for this topic: default. The running session was restarted under it — same conversation.';
-    await harness.tapButton(board.messageId, 'lim_c_1');
+    await harness.tapButton(board.messageId, row(board.messageId, 'lim_c', 1));
     assert.deepEqual(claudePicks, [{ key: harness.key, isGeneral: false, name: 'default' }]);
     assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), claudePickLine);
     const rerender = lastEdit();
@@ -329,7 +371,7 @@ describe('limitsBoard: /limits over its ports', () => {
     claudePickLine = null;
     followPicks = false;
     try {
-      await harness.tapButton(board.messageId, 'lim_c_0');
+      await harness.tapButton(board.messageId, row(board.messageId, 'lim_c', 0));
       assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '');
     } finally {
       claudePickLine = '✅ Claude account for this topic: work.';
@@ -342,7 +384,7 @@ describe('limitsBoard: /limits over its ports', () => {
     operatorSwitches.length = 0;
     claudePicks.length = 0;
     const board = await openBoard();
-    await harness.tapButton(board.messageId, 'lim_c_0');
+    await harness.tapButton(board.messageId, row(board.messageId, 'lim_c', 0));
     assert.deepEqual(claudePicks, [], 'the ✓ row is not a switch');
     const page = lastEdit();
     assert.equal(page.text, 'Claude · perf — pick the model for this topic:');
@@ -358,7 +400,7 @@ describe('limitsBoard: /limits over its ports', () => {
     position = claudePerf();
     operatorSwitches.length = 0;
     const board = await openBoard();
-    await harness.tapButton(board.messageId, 'lim_o_2'); // openai
+    await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 2)); // openai
     const page = lastEdit();
     assert.equal(page.text, 'OpenCode · openai — pick the model for this topic:');
     assert.equal(page.labels[0][0], 'gpt-5');
@@ -373,7 +415,7 @@ describe('limitsBoard: /limits over its ports', () => {
     position = claudePerf();
     operatorSwitches.length = 0;
     const board = await openBoard();
-    await harness.tapButton(board.messageId, 'lim_o_3'); // openrouter
+    await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 3)); // openrouter
     const first = lastEdit();
     assert.equal(first.labels.length, 10 + 2);
     assert.deepEqual(first.data[10], ['mdlnoop', 'lim_pg_1']);
@@ -389,7 +431,7 @@ describe('limitsBoard: /limits over its ports', () => {
   it('a refusal stays on the page with its error as the toast; an asked question (no toast) returns to the board', async () => {
     position = claudePerf();
     const board = await openBoard();
-    await harness.tapButton(board.messageId, 'lim_o_2');
+    await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 2));
     operatorOutcome = { kind: 'refused', text: '⚠️ Model change failed: nope' };
     try {
       const editsBefore = harness.edits.length;
@@ -409,20 +451,20 @@ describe('limitsBoard: /limits over its ports', () => {
     position = { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' };
     operatorSwitches.length = 0;
     const board = await openBoard();
-    await harness.tapButton(board.messageId, 'lim_o_2');
+    await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 2));
     assert.equal(lastEdit().labels[0][0], 'gpt-5 ✓');
     assert.deepEqual(operatorSwitches, []);
 
     position = claudePerf();
     const again = await openBoard();
-    await harness.tapButton(again.messageId, 'lim_o_4'); // solo: one model
+    await harness.tapButton(again.messageId, row(again.messageId, 'lim_o', 4)); // solo: one model
     assert.deepEqual(operatorSwitches, [{ key: harness.key, to: { backend: 'opencode', providerId: 'solo', modelId: 'only-model' } }]);
     assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '✅ This topic runs on stub label.', 'the short locked toast, not the route\'s long line');
 
     position = { backend: 'opencode', providerId: 'solo', modelId: 'only-model' };
     operatorSwitches.length = 0;
     const here = await openBoard();
-    await harness.tapButton(here.messageId, 'lim_o_4');
+    await harness.tapButton(here.messageId, row(here.messageId, 'lim_o', 4));
     assert.deepEqual(operatorSwitches, []);
     assert.equal(lastEdit().labels[0][0], 'only-model ✓');
   });
@@ -440,10 +482,10 @@ describe('limitsBoard: /limits over its ports', () => {
       assert.deepEqual(board.labels, ['Claude · perf', '✓ Claude · default', 'OpenCode · openai', 'OpenCode · openrouter', 'OpenCode · solo'], 'General has no reminders row either');
       assert.equal(board.labels[1].startsWith('✓ Claude · default'), true, 'the default account carries the ✓');
       claudePickLine = '✅ Claude account for all topics: perf.';
-      await harness.tapButton(board.messageId, 'lim_c_0');
+      await harness.tapButton(board.messageId, row(board.messageId, 'lim_c', 0));
       assert.deepEqual(claudePicks, [{ key: harness.key, isGeneral: true, name: 'perf' }]);
       assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), claudePickLine);
-      await harness.tapButton(board.messageId, 'lim_o_2');
+      await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 2));
       assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'An OpenCode model is picked inside a topic.');
       assert.deepEqual(operatorSwitches, []);
     } finally {
@@ -463,7 +505,7 @@ describe('limitsBoard: /limits over its ports', () => {
       const general = await openBoard();
       assert.match(general.labels[1], /^✓ Claude · default/, 'precondition: the board was drawn with the old default');
       let repliesBefore = harness.replies.length;
-      await harness.tapButton(general.messageId, 'lim_c_0'); // perf
+      await harness.tapButton(general.messageId, row(general.messageId, 'lim_c', 0)); // perf
       assert.equal(harness.state.getClaudeProfileGlobalDefault(), 'perf');
       assert.match(lastEdit().labels[0][0], /^✓ Claude · perf/, 'the board was re-rendered with the new default');
       assert.equal(harness.edits.at(-1)?.messageId, general.messageId);
@@ -477,7 +519,7 @@ describe('limitsBoard: /limits over its ports', () => {
       claudePickLine = '✅ Claude account for this topic: default.';
       const topic = await openBoard();
       repliesBefore = harness.replies.length;
-      await harness.tapButton(topic.messageId, 'lim_c_1'); // default
+      await harness.tapButton(topic.messageId, row(topic.messageId, 'lim_c', 1)); // default
       assert.match(lastEdit().labels[1][0], /^✓ Claude · default/);
       assert.equal(harness.replies[repliesBefore]?.text, claudePickLine);
 
@@ -485,7 +527,7 @@ describe('limitsBoard: /limits over its ports', () => {
       position = claudePerf();
       operatorSwitches.length = 0;
       const page = await openBoard();
-      await harness.tapButton(page.messageId, 'lim_c_0'); // the ✓ row opens its model page
+      await harness.tapButton(page.messageId, row(page.messageId, 'lim_c', 0)); // the ✓ row opens its model page
       assert.equal(lastEdit().text, 'Claude · perf — pick the model for this topic:');
       await harness.tapButton(page.messageId, 'lim_m_2'); // sonnet
       assert.equal(operatorSwitches.length, 1);
@@ -493,7 +535,7 @@ describe('limitsBoard: /limits over its ports', () => {
 
       // The «out of date» answer, the page arrows and Back re-render although their toast is refused.
       const editsBefore = harness.edits.length;
-      await harness.tapButton(page.messageId + 9_000, 'lim_c_1');
+      await harness.tapButton(page.messageId + 9_000, row(page.messageId + 9_000, 'lim_c', 1));
       assert.equal(harness.edits.length, editsBefore + 1, 'a tap on an unknown message re-rendered it');
       await harness.tapButton(page.messageId, 'lim_back');
       assert.equal(harness.edits.length, editsBefore + 2, 'Back re-rendered the board');
@@ -514,7 +556,7 @@ describe('limitsBoard: /limits over its ports', () => {
     claudePicks.length = 0;
     operatorSwitches.length = 0;
     try {
-      for (const data of ['lim_c_1', 'lim_o_2']) {
+      for (const data of [row(board.messageId, 'lim_c', 1), row(board.messageId, 'lim_o', 2)]) {
         await harness.tapButton(board.messageId, data);
         assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '📁 Bind a folder first: /bind <subdir>. The agent only ever runs inside the bound folder.', data);
       }
@@ -530,9 +572,9 @@ describe('limitsBoard: /limits over its ports', () => {
     operatorSwitches.length = 0;
     const board = await openBoard();
     const editsBefore = harness.edits.length;
-    await harness.tapButton(board.messageId + 9_000, 'lim_c_1'); // a message id the board never posted
+    await harness.tapButton(board.messageId + 9_000, row(board.messageId + 9_000, 'lim_c', 1)); // a message id the board never posted
     assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
-    await harness.asForeignChat(() => harness.tapButton(board.messageId, 'lim_o_2'));
+    await harness.asForeignChat(() => harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 2)));
     assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
     assert.deepEqual([claudePicks, operatorSwitches], [[], []]);
     assert.equal(harness.edits.length, editsBefore + 2, 'each stale tap re-rendered its message');
@@ -551,8 +593,8 @@ describe('limitsBoard: /limits over its ports', () => {
     operatorSwitches.length = 0;
     try {
       const board = await openBoard();
-      assert.deepEqual(board.data.slice(0, 2), ['lim_c_0', 'acct_signin_out']);
-      await harness.tapButton(board.messageId, 'lim_c_1'); // the index the signed-out row holds in the message's snapshot
+      assert.deepEqual(board.data.slice(0, 2), [row(board.messageId, 'lim_c', 0), 'acct_signin_out']);
+      await harness.tapButton(board.messageId, row(board.messageId, 'lim_c', 1)); // the index the signed-out row holds in the message's snapshot
       assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
       assert.deepEqual([claudePicks, operatorSwitches], [[], []]);
     } finally {
@@ -563,7 +605,7 @@ describe('limitsBoard: /limits over its ports', () => {
   it('every callback the board and its pages carry fits Telegram\'s 64 bytes', async () => {
     position = claudePerf();
     const board = await openBoard();
-    await harness.tapButton(board.messageId, 'lim_o_3');
+    await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 3));
     for (const data of [...board.data, ...lastEdit().data.flat()]) assert.ok(Buffer.byteLength(data) <= 64, data);
   });
 

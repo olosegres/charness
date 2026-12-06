@@ -73,6 +73,20 @@ export interface ConnectMethodSnapshot {
   methods: OpenCodeAuthMethod[];
   /** Absent = OpenCode's own store. */
   profile?: OpenCodeProfile;
+  /** When the menu was posted; absent for a menu never posted (one method starts at once). */
+  shownAtMs?: number;
+}
+
+/** How long a posted method menu counts as a sign-in under way (it keeps a name given at ➕ reserved): a sign-in times out in 5 minutes. */
+const connectMethodMenuWaitMs = 15 * 60_000;
+
+/**
+ * @description Whether a sign-in method menu of `provider`'s store login was posted within {@link connectMethodMenuWaitMs}: the operator
+ * may still pick a method. A menu stays usable afterwards (an older menu signs in its own account), but no longer counts as waiting.
+ */
+export function checkIsStoreConnectMenuWaiting(menus: Iterable<ConnectMethodSnapshot>, provider: string, nowMs: number): boolean {
+  return [...menus].some((menu) => menu.providerId === provider && menu.profile === undefined
+    && menu.shownAtMs !== undefined && nowMs - menu.shownAtMs < connectMethodMenuWaitMs);
 }
 
 /** How many method menus are kept; an older menu's buttons answer «expired». */
@@ -576,7 +590,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       [t('connect.pick_method', { account }), ...hints].join('\n'),
       Markup.inlineKeyboard(buttons, { columns: 1 }),
     );
-    if (messageId !== null) rememberBoundedSnapshot(connectMethodLists, buildMessageSnapshotKey(key, messageId), snapshot, connectMethodSnapshotLimit);
+    if (messageId !== null) rememberBoundedSnapshot(connectMethodLists, buildMessageSnapshotKey(key, messageId), { ...snapshot, shownAtMs: Date.now() }, connectMethodSnapshotLimit);
   }
 
   /** A method picked (or the only one): OAuth runs `opencode auth login` out-of-band; the API key arms the key paste. */

@@ -1327,6 +1327,7 @@ export const esDict: Record<string, string> = {
   'accounts.askOpenCodeName': '➕ Nombre para la nueva cuenta de {provider}: hasta {max} caracteres, cualquier idioma, espacios, @ (p. ej. Work o me@company).\nEnvíalo como siguiente mensaje.',
   'accounts.nameItButton': 'Llamarla «{name}»',
   'accounts.keyAsName': '🔐 Eso parecía una clave, así que el mensaje se borró y no se usó. Envía lo que se pidió: la clave solo se pide al iniciar sesión.',
+  'accounts.keyInCommand': '🔐 El comando llevaba una clave, así que el mensaje se borró y no se usó. Una clave nunca va en el comando: se pide al iniciar sesión en la cuenta.',
   'accounts.confirmDisconnectButton': '🔌 Sí, desconectar {provider}',
   'limits.listNote': '🪜 Modelos de respaldo, el primero arriba:',
   'limits.listNoteEmpty': '🪜 Aún sin modelos de respaldo: solo se prueban las cuentas de Claude con sesión. ➕ Añadir o 🔄 Rellenar con lo conectado.',
