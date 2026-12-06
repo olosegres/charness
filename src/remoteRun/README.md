@@ -98,8 +98,10 @@ config are found from the reported work dir with the layout `runnerUtility/runne
   seen (…) — if it is asleep now, nothing can wake it from here» (`formatKeepsAwake`, `isLastSeen`). The holder is timed and outlives the link (`keepAwakeHoldSeconds`): a restart never leaves the machine with no assertion.
 - **A Mac does not sleep under a job**: a step that `runner.sh` runs ITSELF — the job's command and its dependencies step on a hand-made ssh runner, or on a paired
   runner with no login session to go through, and `exec` — gets a sibling `caffeinate -i -w <pid>` (it ends with the process; the command keeps its signals and exit
-  status). Nothing off a Mac or without `caffeinate`. A step the login session's agent runs gets none: a PAIRED runner's link holds the idle-sleep assertion for the
-  whole time it runs (`keepAwake.ts`, below), so the machine stays awake under it all the same.
+  status). A step the login session's agent runs (`gui_run_step`) gets one too, `caffeinate -i -w <job script>` — the script waits in the daemon for the whole step —
+  ended when the step is over (`keep_awake_pid`), so none piles up over a job of many steps. Nothing off a Mac or without `caffeinate`. A PAIRED runner's link holds
+  its own idle-sleep assertion besides (`keepAwake.ts`): two independent holders, so a gap in one (on 2026-12-06 a renewal of the link's left a loaded Mac with none for
+  a second, and it idle-slept with two iOS jobs on it, whose steps then held nothing) no longer lets the Mac sleep under a job.
 
 ## Contracts
 

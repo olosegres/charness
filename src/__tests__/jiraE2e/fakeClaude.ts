@@ -436,6 +436,16 @@ function readLaunchSettings(argv: readonly string[]): unknown {
   }
 }
 
+/**
+ * The `autoCompactWindow` of the launch's settings (its last `--settings`), `null` without one: the window the real CLI
+ * compacts by itself at when neither its environment nor a managed file names one (`utils/claudeAutoCompactWindow.ts`).
+ */
+function readLaunchSettingsAutoCompactWindow(argv: readonly string[]): unknown {
+  const settings = readLaunchSettings(argv);
+  if (!settings || typeof settings !== 'object' || !('autoCompactWindow' in settings)) return null;
+  return settings.autoCompactWindow;
+}
+
 /** The `PostToolUse` command hooks of the launch's settings (no matcher: every tool). */
 function getPostToolUseHookCommands(argv: readonly string[]): string[] {
   const settings = readLaunchSettings(argv) as { hooks?: { PostToolUse?: Array<{ hooks?: Array<{ type?: string; command?: string }> }> } } | null;
@@ -1872,6 +1882,7 @@ async function main(): Promise<void> {
   appendJsonLine(fakeClaudeLogFileNames.launches, {
     argv, isSessionLaunch, pid: process.pid, overlapsPid, envNames: Object.keys(process.env), home: process.env.HOME, path: process.env.PATH,
     claudeConfigDir: process.env.CLAUDE_CONFIG_DIR ?? null, isHelperKeyPlausible: apiKey.isHelperKeyPlausible,
+    launchSettingsAutoCompactWindow: readLaunchSettingsAutoCompactWindow(argv),
   });
   if (!isSessionLaunch) {
     if (argv.includes('auth') && argv.includes('login')) {

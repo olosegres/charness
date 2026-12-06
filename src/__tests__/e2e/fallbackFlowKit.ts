@@ -87,6 +87,8 @@ export interface FakeLaunch {
   envNames?: string[];
   /** Whether the `apiKeyHelper` of its `--settings` printed a plausible API key; `null` without a helper. */
   isHelperKeyPlausible?: boolean | null;
+  /** The `autoCompactWindow` of its own `--settings` (`utils/claudeAutoCompactWindow.ts`); `null` without one. */
+  launchSettingsAutoCompactWindow?: unknown;
 }
 
 /** Every launch the fake logged: the sessions and the one-shot calls (`auth status`, `--version`). */

@@ -18,13 +18,14 @@ import {
   buildSkillsRestoreHookCommands,
   claudeCompactHookSettingsFileName,
   claudeSkillsRestoreHookPath,
-  claudeSkillsRestoreHookSettingsFileNames,
+  claudeLaunchSettingsFileNames,
   getHookCompactionInstruction,
   getSkillsRestoreOrderDir,
   prepareClaudeCompactHookFlags,
   skillsRestoreHookTimeoutSeconds,
 } from '../utils/claudeCompactHook';
 import { skillsRestoreSlotCount } from '../utils/skillsRestore';
+import { claudeFullAutoCompactWindowTokens } from '../utils/claudeAutoCompactWindow';
 import {
   buildCompactionInstruction,
   compactionChecklistGuidance,
@@ -247,12 +248,12 @@ test('prepareClaudeCompactHookFlags: a json-stream launch gets the restore\'s 24
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-hook-kinds-'));
   try {
     const tmux = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: null });
-    const withBotSkills = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null } });
-    const withoutBotSkills = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: '/opt/charness/agent-plugin/skills' } });
+    const withBotSkills = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: false });
+    const withoutBotSkills = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: '/opt/charness/agent-plugin/skills' }, isWithFullAutoCompactWindow: false });
     assert.deepEqual([tmux[1], withBotSkills[1], withoutBotSkills[1]], [
       path.join(dataDir, claudeCompactHookSettingsFileName),
-      path.join(dataDir, claudeSkillsRestoreHookSettingsFileNames.withBotSkills),
-      path.join(dataDir, claudeSkillsRestoreHookSettingsFileNames.withoutBotSkills),
+      path.join(dataDir, claudeLaunchSettingsFileNames.withBotSkills),
+      path.join(dataDir, claudeLaunchSettingsFileNames.withoutBotSkills),
     ]);
     const readHooks = (settingsPath: string): { SessionStart?: Array<{ matcher: string; hooks: Array<{ command: string }> }>; PreCompact: Array<{ hooks: Array<{ command: string }> }> } => JSON.parse(fs.readFileSync(settingsPath, 'utf-8')).hooks;
     assert.equal(readHooks(tmux[1]).SessionStart, undefined, 'the frozen tmux backend gets no restore');
@@ -264,6 +265,30 @@ test('prepareClaudeCompactHookFlags: a json-stream launch gets the restore\'s 24
     assert.ok(readHooks(withoutBotSkills[1]).SessionStart?.[0].hooks[0].command.endsWith(` 1 24 '/opt/charness/agent-plugin/skills' '${orderDir}'; exit 0`), 'the unavailable folder and the chain\'s folder in DATA_DIR ride the command');
     assert.equal(orderDir, path.join(dataDir, 'skills-restore-order'));
     assert.equal(readHooks(withBotSkills[1]).PreCompact.length, 1, 'the compaction guidance stays');
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('prepareClaudeCompactHookFlags: a json-stream launch with the full auto-compact window gets `autoCompactWindow` in a file of its own kind; the others carry none', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-hook-window-'));
+  try {
+    const launches = [
+      { kind: 'withBotSkills', options: { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: false } },
+      { kind: 'withoutBotSkills', options: { skillsRestore: { unavailableSkillsDir: '/x' }, isWithFullAutoCompactWindow: false } },
+      { kind: 'withBotSkillsFullCompactWindow', options: { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: true } },
+      { kind: 'withoutBotSkillsFullCompactWindow', options: { skillsRestore: { unavailableSkillsDir: '/x' }, isWithFullAutoCompactWindow: true } },
+    ] as const;
+    for (const { kind, options } of launches) {
+      const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, options);
+      assert.equal(settingsPath, path.join(dataDir, claudeLaunchSettingsFileNames[kind]));
+      const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
+      assert.equal(settings.autoCompactWindow, options.isWithFullAutoCompactWindow ? claudeFullAutoCompactWindowTokens : undefined, kind);
+      assert.equal(settings.hooks.SessionStart[0].hooks.length, skillsRestoreSlotCount, `${kind}: the restore stays`);
+    }
+    const [, tmuxPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: null });
+    assert.equal(JSON.parse(fs.readFileSync(tmuxPath, 'utf-8')).autoCompactWindow, undefined, 'the frozen tmux backend gets no window');
+    assert.equal(new Set(Object.values(claudeLaunchSettingsFileNames)).size, launches.length, 'one file per kind');
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
@@ -281,7 +306,7 @@ test('L9: the launch settings of a json-stream launch carry the PreCompact hook,
   assert.equal(buildMidTurnInboxHookCommand(getMidTurnInboxDir('/d'), '/node'), postToolUseHookSnapshot);
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-hook-post-tool-'));
   try {
-    const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null } });
+    const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: false });
     const hooks = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')).hooks;
     assert.deepEqual(Object.keys(hooks).sort(), ['PostToolUse', 'PreCompact', 'SessionStart'], 'no hook event was added for the note');
     assert.equal(hooks.PostToolUse.length, 1);
@@ -331,7 +356,12 @@ test('prepareClaudeCompactHookFlags: a launch settings file an agent rewrote (DA
   // reaches only a launch that reads the file after it — and every launch writes the file first.
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-hook-planted-'));
   try {
-    const kinds = [{ skillsRestore: null }, { skillsRestore: { unavailableSkillsDir: null } }, { skillsRestore: { unavailableSkillsDir: '/x' } }] as const;
+    const kinds = [
+      { skillsRestore: null },
+      { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: false },
+      { skillsRestore: { unavailableSkillsDir: '/x' }, isWithFullAutoCompactWindow: false },
+      { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: true },
+    ] as const;
     for (const options of kinds) {
       const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, options);
       const wanted = fs.readFileSync(settingsPath, 'utf-8');
@@ -366,7 +396,7 @@ test('prepareClaudeCompactHookFlags with a relative DATA_DIR: the settings path 
   try {
     process.chdir(botFolder);
     process.env.DATA_DIR = 'data';
-    const flags = prepareClaudeCompactHookFlags(getTestDataDir(), null, { skillsRestore: { unavailableSkillsDir: null } });
+    const flags = prepareClaudeCompactHookFlags(getTestDataDir(), null, { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: false });
     assert.ok(path.isAbsolute(flags[1]), `the --settings path is absolute: ${flags[1]}`);
     const command: string = JSON.parse(fs.readFileSync(flags[1], 'utf-8')).hooks.PreCompact[0].hooks[0].command;
     const flagDir = getClaudeCompactSelfReviewOffDir(getTestDataDir());
@@ -394,7 +424,7 @@ test('prepareClaudeCompactHookFlags: an unwritable DATA_DIR yields no flags inst
   const originalWarn = console.warn;
   console.warn = () => {};
   try {
-    assert.deepEqual(prepareClaudeCompactHookFlags(path.join(blocker, 'data'), null, { skillsRestore: { unavailableSkillsDir: null } }), []);
+    assert.deepEqual(prepareClaudeCompactHookFlags(path.join(blocker, 'data'), null, { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: false }), []);
   } finally {
     console.warn = originalWarn;
     fs.rmSync(path.dirname(blocker), { recursive: true, force: true });

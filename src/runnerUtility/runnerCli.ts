@@ -25,6 +25,7 @@ import { installAppFromDirectory, restartExitCode } from './appInstall';
 import { checkArchiveHasId, checkIsPackageId } from './packageId';
 import { serviceFollowsFlag, splitServiceFollowsFlag } from './pairArgs';
 import { checkIsTerminal, createStepRunner, stepLabels, stepLinePrefix, type RunStep } from './progress';
+import { createTimestampedWriter } from './logTimestamps';
 import { getRunnerHomePaths } from './runnerHome';
 
 import { dataDirFs } from '../dataDirFs';
@@ -95,9 +96,23 @@ async function runBootstrap(args: BootstrapArgs, runStep: RunStep): Promise<numb
   return result.status ?? 1;
 }
 
-async function main(): Promise<number> {
+export interface CommandOutput {
+  writeOut: (text: string) => void;
+  writeErr: (text: string) => void;
+}
+
+/**
+ * @description Where a command writes: a service's log (`run`, `gui-agent` into a file, not a terminal) gets the time at each line (`logTimestamps.ts`) — its fatal
+ * line included; a terminal and the one-shot commands keep plain lines.
+ */
+export function createCommandOutput(command: string, streams: CommandOutput & { isTerminal: boolean }): CommandOutput {
+  const isStamped = (command === 'run' || command === 'gui-agent') && !streams.isTerminal;
+  return isStamped ? { writeOut: createTimestampedWriter(streams.writeOut), writeErr: createTimestampedWriter(streams.writeErr) } : { writeOut: streams.writeOut, writeErr: streams.writeErr };
+}
+
+async function main({ writeOut, writeErr }: CommandOutput): Promise<number> {
   const [command = 'status', ...args] = process.argv.slice(2);
-  const runStep = createStepRunner({ write: (text) => { process.stdout.write(text); }, isTerminal: checkIsTerminal(process.stdout), getColumns: () => process.stdout.columns });
+  const runStep = createStepRunner({ write: writeOut, isTerminal: checkIsTerminal(process.stdout), getColumns: () => process.stdout.columns });
   if (command === 'pair' && splitServiceFollowsFlag(args).rest[0] === '--bootstrap') {
     const bootstrapArgs = parseBootstrapArgs(args);
     if (bootstrapArgs === null) {
@@ -106,7 +121,7 @@ async function main(): Promise<number> {
     }
     return runBootstrap(bootstrapArgs, runStep);
   }
-  const io = { stdout: (text: string): void => { process.stdout.write(text); }, stderr: (text: string): void => { process.stderr.write(text); }, runStep };
+  const io = { stdout: writeOut, stderr: writeErr, runStep };
   switch (command) {
     case 'pair': {
       const pairArgs = parsePairArgs(args);
@@ -163,14 +178,20 @@ async function main(): Promise<number> {
 
 // Only when this file IS the program (`charness-runner`, `node …/runnerCli.js`): importing it, as the self-check does, runs no command.
 if (require.main === module) {
-  main().then(
+  const output = createCommandOutput(process.argv[2] ?? 'status', {
+    writeOut: (text) => { process.stdout.write(text); },
+    writeErr: (text) => { process.stderr.write(text); },
+    isTerminal: checkIsTerminal(process.stdout),
+  });
+  main(output).then(
     (code) => {
       process.exitCode = code;
       // `run` holds sockets, a Pueue probe and timers: it leaves by itself — also with the restart code after an update; every other command ends when its output is flushed.
       if (process.argv[2] === 'run' || process.argv[2] === 'gui-agent' || code === restartExitCode) process.exit(code);
     },
     (error: Error) => {
-      process.stderr.write(`charness-runner: ${error.message}\n`);
+      // The line that says when the link crashed: through the same writer as the rest of the log.
+      output.writeErr(`charness-runner: ${error.message}\n`);
       process.exit(1);
     },
   );

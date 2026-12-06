@@ -360,6 +360,7 @@ import { createBotSkillsSettingsReader, createInstanceDefaultEffortReader, creat
 import { readTaskAgentLimit, type TaskAgentLimitSources } from './trackers/taskAgentLimit';
 import { TaskAgentSlots } from './trackers/taskAgentSlots';
 import { checkIsBotSkillsEnabled, createBotSkillsReader, readBotSkillsInstanceValue, setBotSkillsReader, type BotSkillsSources } from './utils/botSkills';
+import { setIdleCompactionReader } from './utils/claudeAutoCompactWindow';
 import { escapeClaudeProfileLabelForMarkdown, getClaudeProfileCommandName, getClaudeProfileLabel, setClaudeProfileLabelReader } from './utils/claudeProfileLabels';
 import { quietPeriodMs } from './selfUpdate/constants';
 import { getLaunchEnvironment } from './selfUpdate/launchEnvironment';
@@ -17651,6 +17652,8 @@ export async function startBot(): Promise<void> {
   setOpenCodeAccountLabelReader((id) => getOpenCodeProfile(resolveDataDir(), id)?.label);
   // The «Bot skills» switch (`/bot_skills`): every agent start, the OpenCode server's start and the bot MCP's instructions read it.
   setBotSkillsReader(botSkillsReader);
+  // A Claude launch of a conversation the bot compacts on idle holds back the CLI's own early compaction (`/compact_on_idle`).
+  setIdleCompactionReader((key) => state.checkIsCompactOnIdleEnabled(key));
   // Every screen that names a Claude account shows its display name (`/accounts` ✏️), read live off the registry.
   setClaudeProfileLabelReader(() => state.getAllClaudeProfileInfos());
   // The flags the CLI's and OpenCode's own compactions read for `/compact_self_review` follow the saved settings from the start.

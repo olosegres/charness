@@ -106,7 +106,7 @@ A runner is attached in one of two ways:
 |---|---|
 | `~/.charness-runner/bin/charness-runner run` | holds the link in this terminal (Ctrl-C stops) |
 | `charness-runner service install` | keeps it running in the background, no admin: a systemd user service on Linux (with `loginctl enable-linger`; where polkit asks for an admin, the one `sudo` line is printed), a LaunchAgent on macOS (while that account is logged in) |
-| an admin's fresh admin line (above) | always on — a Mac logged out too, across fast user switching: a LaunchDaemon that runs **as the runner account**, with no extra rights (its output goes to `~/.charness-runner/logs/` written by the account itself, never opened by root). This is the only way to install it: `service install --system` on the runner is refused, because root must not run the account's own program |
+| an admin's fresh admin line (above) | always on — a Mac logged out too, across fast user switching: a LaunchDaemon that runs **as the runner account**, with no extra rights (its output goes to `~/.charness-runner/logs/` written by the account itself, never opened by root; each line of `link.log` and `gui-agent.log` starts with the time, in UTC). This is the only way to install it: `service install --system` on the runner is refused, because root must not run the account's own program |
 | `charness-runner status` | whose charness it serves, the link state, how it is kept running, paused or not, running jobs |
 | `charness-runner pause` / `resume` | takes this machine out of rotation, or back in (the hub has its own pause, set in `/runners`) |
 | `charness-runner unpair` | tells the charness host to forget it, and stops the link and the queue's jobs here (an always-on service is removed first: see below) |
@@ -138,11 +138,14 @@ the system folders, the Android SDK where the usual installers put it, and `NPM_
 `caffeinate -i` does: on a Mac `caffeinate -i -t 300`, on Linux `systemd-inhibit --what=idle … sleep 300`. The holder is a TIMED one that OUTLIVES the link, on
 purpose: the link restarts itself for every update of the host's package, and a holder that died with it left the Mac with no assertion for a moment. Measured on one Mac (`pmset -g log`, four restarts): each time it
 went to sleep five seconds after the old holder died, and stayed away — an assertion cannot wake a sleeping Mac, and its dark wakes every quarter of an hour ended in sleep again — until someone pressed a key. That the
-instant without an assertion is what lets an idle Mac sleep is the likely cause, not a proven one (no experiment was run on the Mac). So the link starts a new holder every minute and ends the old one only after the new one holds; a restart, an update or a crash
-leaves the holder running (it ends by itself after 5 minutes) and the next link starts its own while it still holds and then ends the old one, so a machine has one holder (a crash loop piles none up); only a STOP of the runner (`Ctrl-C`, a service stop, `unpair`, a removal) ends the holder
+instant without an assertion is what lets an idle Mac sleep is the likely cause, not a proven one (no experiment was run on the Mac). So the link starts a new holder every minute and ends the old one only once the
+system LISTS the new one's assertion (`pmset -g assertions` on a Mac, `systemd-inhibit --list` on Linux — read-only): a new `caffeinate` that is already running may take a moment longer to register, and on a loaded
+Mac that moment once was enough for it to fall asleep with two jobs on it. A new holder the list does not show within a few seconds is kept anyway and the old one is left to run out by itself — two holders for a
+while, never none. On a Mac every job step also holds its own `caffeinate -i -w` for as long as it runs, so the link's holder is never the only one under a job; a restart, an update or a crash
+leaves the holder running (it ends by itself after 5 minutes) and the next link starts its own while it still holds and then ends the old one once the system lists the new one, so a machine has one holder (a crash loop piles none up); only a STOP of the runner (`Ctrl-C`, a service stop, `unpair`, a removal) ends the holder
 at once, so the machine sleeps normally again. A SIGKILLed or crashed link therefore leaves the machine awake for at most 5 more minutes — no orphan keeps it awake longer. Where there is no way (no `caffeinate` or `systemd-inhibit`
 on the PATH, no D-Bus for the latter, another system) the link says so in its log and `charness remote-run runners` / `/runners` show `keeps awake: NO — <why>` instead of
-`keeps awake: yes (…)`; the link comes up all the same. It never touches `pmset` or any admin power setting, so nothing has to be set on the Mac.
+`keeps awake: yes (…)`; the link comes up all the same. It never changes `pmset` or any admin power setting (it only reads `pmset -g assertions`), so nothing has to be set on the Mac — though «Prevent automatic sleeping on power adapter when the display is off» (System Settings → Battery → Options) is the strongest guard an owner can add on a Mac that is always plugged in.
 - **What it does not do.** Closing the lid is not idleness: a laptop whose lid is closed sleeps as it always did (and the runner goes offline until it wakes; see the next point for the minutes before that).
   The display may still turn off. The assertion is held on battery too, so a laptop left open on battery under a runner drains it — plug it in. Whether a
   Mac with an external display and power in clamshell mode stays awake is Apple's rule, not the runner's. Nor does it hold against **Sleep from the Apple menu, the power button, a battery running out, or a link
@@ -164,8 +167,9 @@ on the PATH, no D-Bus for the latter, another system) the link says so in its lo
   there, and every command about it (`status`, `wait`, `logs`, `kill`), is not touched. Opening the lid makes the Mac available within about 10 seconds (the
   next look), and a waiting job starts. Non-Mac runners never report a lid, and neither does a hand-made one over plain ssh (it has no runner program to tell). Unverified on a
   real Mac in this form: the `ioreg` output of every macOS version (the key names are the registry's own, not documented by Apple).
-- **Only verifiable on the real Mac, and NOT yet verified there:** that `caffeinate -i` lets a closed lid sleep the machine, and that a restart of the link no longer lets an idle Mac sleep (after the first update
-  that installs this: `pmset -g log` must show no `[System: No Assertions]` at the restart, and no `Entering Sleep state due to 'Idle Sleep'` right after it; until then the fix rests on the measured sequence and the Linux tests of the hand-over). On Linux the hand-over is tested
+- **Only verifiable on the real Mac:** that `caffeinate -i` lets a closed lid sleep the machine (NOT yet verified there). Seen on the real Mac (`pmset -g log`, 2026-12-05/06): the link's restarts and
+  hand-overs leave no gap (`[System: PrevIdle]` at each, never `No Assertions`). NOT yet seen there: a renewal that waits for the list — after the first update that installs it, `pmset -g log` must show no
+  `[System: No Assertions]` while the link runs. On Linux the hand-over is tested
   with the real `systemd-inhibit` (the lock shows in `systemd-inhibit --list`, is still there when the next link's holder takes over, and is gone by itself when its time is up; a stopped link's is gone at once).
 
 **A runner's Node.** A runner runs on its own Node.js (`~/.charness-runner/node/v<version>`, or the root-owned `/usr/local/lib/charness-runner/node/v<version>`
