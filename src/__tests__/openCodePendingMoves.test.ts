@@ -1,7 +1,7 @@
 /**
  * `utils/openCodePendingMoves.ts` — the OpenCode login move that waits for the end of the agent's turn: made once the turn is over,
  * replaced by a newer pick, dropped (silently or with the operator told), cancelled with a word when the topic left OpenCode, and
- * waiting again when a new turn started just before the move.
+ * waiting again when a new turn started just before the move, and claimed by the usage-limit planner.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -118,4 +118,16 @@ test('a turn that started just before the move: the move waits for that turn too
   raced.setTurn('over');
   await raced.tick();
   assert.deepEqual(raced.moves.peek(key), third, 'the newer pick stays; the busy one is not put back over it');
+});
+
+test('a take claims the waiting move: returned once, unannounced, and the poll never makes it', async () => {
+  const harness = createHarness();
+  harness.moves.defer(key, second);
+  assert.deepEqual(harness.moves.take(key), second);
+  assert.equal(harness.moves.take(key), undefined, 'claimed once');
+  assert.equal(harness.moves.peek(key), undefined);
+  harness.setTurn('over');
+  await harness.tick();
+  assert.deepEqual(harness.applied, [], 'the taken move is the taker\'s to make');
+  assert.deepEqual(harness.cancelled, [], 'a take tells the operator nothing by itself');
 });

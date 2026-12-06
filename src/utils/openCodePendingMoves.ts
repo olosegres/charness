@@ -32,6 +32,11 @@ export interface PendingOpenCodeMoves {
   defer: (key: SessionKey, to: OpenCodeMoveTarget) => void;
   /** The move waiting for the topic, if any. */
   peek: (key: SessionKey) => OpenCodeMoveTarget | undefined;
+  /**
+   * Claim the waiting move: it is forgotten and returned in one step, unannounced — the caller (the usage-limit planner) decides
+   * the move itself, and the poll can never make it a second time.
+   */
+  take: (key: SessionKey) => OpenCodeMoveTarget | undefined;
   /** Forget the waiting move; `isAnnounced` tells the operator it is cancelled. Resolves whether one was waiting. */
   drop: (key: SessionKey, options?: { isAnnounced?: boolean }) => Promise<boolean>;
 }
@@ -73,6 +78,12 @@ export function createPendingOpenCodeMoves(ports: PendingOpenCodeMovesPorts): Pe
   return {
     defer,
     peek: (key) => moves.get(keyToString(key))?.to,
+    take: (key) => {
+      const k = keyToString(key);
+      const move = moves.get(k);
+      moves.delete(k);
+      return move?.to;
+    },
     drop: async (key, options = {}) => {
       const k = keyToString(key);
       const move = moves.get(k);

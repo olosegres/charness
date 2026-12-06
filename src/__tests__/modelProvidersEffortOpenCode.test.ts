@@ -90,7 +90,6 @@ describe('/effort on an OpenCode topic: General\'s value as the model will reall
       startOpenCodeOAuthLogin: async () => {},
       getOpenCodeAccountTitle: async (providerId: string) => ({ name: providerId, providerName: providerId }),
       checkIsOpenCodeAccountMissingFromLimitsList: () => false,
-      getDataDir: () => '/nowhere',
       getInstanceSettingsPath: () => settingsPath,
     });
     modelProviders.registerModelCommands();

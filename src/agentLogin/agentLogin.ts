@@ -5,7 +5,7 @@
 import { promises as fsp } from 'fs';
 import * as os from 'os';
 import { getAdapter, getOpenCodeProfileAdapter } from '../adapters/createAdapter';
-import { getOpenCodeProfileEnv, readOpenCodeAccountIdentity, type OpenCodeProfile } from '../utils/openCodeProfiles';
+import { getOpenCodeProfileEnv, readOpenCodeAccountIdentity, removeOpenCodeProfile, rereadOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
 import { getOpenCodeChildEnv } from '../installManager';
@@ -39,7 +39,7 @@ import {
   checkIsLoopbackOAuthFlow,
   parseOAuthAuthorizeDetails,
   classifyOpenCodeOAuthReply,
-  buildLoopbackCompletionUrl,
+  planLoopbackReplay,
   checkIsOpenCodeOAuthSucceeded,
   checkIsPlausibleOAuthCode,
   parseOpenCodeAuthLoginFailure,
@@ -544,6 +544,11 @@ export function createAgentLogin(ports: AgentLoginPorts) {
   ): Promise<void> {
     const k = keyToString(key);
     cancelOpenCodeOAuthLogin(key); // clean restart on a repeat
+    if (profile !== undefined && rereadOpenCodeProfile(profile) === undefined) {
+      // An older menu of a login removed since: no sign-in is written into its folder.
+      await replyToThread(key, t('connect.accountGone', { name: profile.label }));
+      return;
+    }
     const account = await readOpenCodeAccountTitle(providerId, profile);
     const accountTitle = formatOpenCodeAccountTitle(account);
     // From here to the flow's entry nothing awaits: the busy check and the claim are one step.
@@ -674,18 +679,22 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     }
 
     if (pending.isLoopback) {
-      // Complete the loopback exchange on the host. Prefer values from the pasted
-      // callback URL; fall back to the stored port/path/state for a bare code.
-      const completionUrl = buildLoopbackCompletionUrl({
-        port: (reply.kind === 'callback' ? reply.port : null) ?? pending.redirectPort,
-        path: (reply.kind === 'callback' ? reply.path : null) ?? pending.redirectPath,
-        code: reply.code,
-        state: (reply.kind === 'callback' ? reply.state : null) ?? pending.oauthState,
+      // Complete the loopback exchange on the host, at the CLI's own callback address: the paste gives only the code and state.
+      const replay = planLoopbackReplay({
+        redirect: { port: pending.redirectPort, path: pending.redirectPath, state: pending.oauthState },
+        reply,
       });
-      if (!completionUrl) {
+      if (replay.kind === 'otherAddress') {
+        // A link from some other sign-in still carries a code: it leaves the chat like any pasted secret, and is never replayed.
+        await deleteThreadMessage(key, messageId);
+        await replyToThread(key, appendEscToCancelHint(t('connect.oauth_otherCallbackAddress')));
+        return false;
+      }
+      if (replay.kind === 'incomplete') {
         await replyToThread(key, appendEscToCancelHint(t('connect.oauth_invalid_reply')));
         return false;
       }
+      const completionUrl = replay.url;
       await deleteThreadMessage(key, messageId);
       await replyToThread(key, t('agent.login_code_relayed', { agent: 'OpenCode' }));
       try {
@@ -736,6 +745,12 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     clearTimeout(pending.timeoutTimer);
     pendingOpenCodeOAuth.delete(k);
     const { profile, providerId, account } = pending;
+    if (profile !== undefined && rereadOpenCodeProfile(profile) === undefined) {
+      // Removed while the sign-in ran (and its cancel missed it): whatever the CLI wrote there goes with the login.
+      removeOpenCodeProfile(profile);
+      await replyToThread(key, t('connect.accountGone', { name: account.name }));
+      return;
+    }
     const authed = await readOpenCodeProviderAuthed(providerId, profile);
     const isSignedIn = profile ? exitCode === 0 && authed === true : checkIsOpenCodeOAuthSucceeded({ exitCode, authed });
     const adapter = profile ? getOpenCodeProfileAdapter(profile) : getAdapter('opencode');
@@ -765,6 +780,16 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     return hadPending;
   }
 
+  /**
+   * @description Stop every sign-in of the named login `profileId` — called before the login is removed, so no flow writes a
+   * credential into it afterwards. Each topic whose sign-in stops is told, and its next message is no longer taken as a code.
+   */
+  async function cancelOpenCodeOAuthLoginsOfAccount(profileId: string): Promise<void> {
+    const stopped = [...pendingOpenCodeOAuth.values()].filter((pending) => pending.profile?.id === profileId);
+    for (const pending of stopped) cancelOpenCodeOAuthLogin(pending.key);
+    for (const pending of stopped) await replyToThread(pending.key, t('connect.accountGone', { name: pending.account.name }));
+  }
+
   /** Whether any topic has a sign-in flow in flight — the bot must not restart under it (the updater waits). */
   function checkIsAnyLoginInProgress(): boolean {
     return pendingAuthLogins.size > 0 || pendingOpenCodeOAuth.size > 0;
@@ -779,6 +804,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     submitClaudeAuthLoginCode,
     checkIsOpenCodeOAuthAwaitingReply,
     cancelOpenCodeOAuthLogin,
+    cancelOpenCodeOAuthLoginsOfAccount,
     startOpenCodeOAuthLogin,
     submitOpenCodeOAuthReply,
   };

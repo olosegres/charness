@@ -28,7 +28,7 @@ import {
   checkIsPlausibleOAuthCode,
   parseOAuthCallbackFromReply,
   classifyOpenCodeOAuthReply,
-  buildLoopbackCompletionUrl,
+  planLoopbackReplay,
 } from '../utils/openCodeAuthLogin';
 
 /** The real `/provider/auth` catalog shape (trimmed to the shapes that matter). */
@@ -266,18 +266,33 @@ describe('OAuth reply parsing (URL-first, then validated code)', () => {
     assert.equal(parseOAuthCallbackFromReply('see https://example.com/docs'), null);
   });
 
-  test('builds the loopback completion URL against 127.0.0.1 only when complete', () => {
-    assert.equal(
-      buildLoopbackCompletionUrl({ port: 1455, path: '/auth/callback', code: 'ac_x', state: 'st' }),
-      'http://127.0.0.1:1455/auth/callback?code=ac_x&state=st',
+  test('planLoopbackReplay: always the CLI\'s own port and path on 127.0.0.1; a paste naming another address is refused; incomplete without port, code or state', () => {
+    const redirect = { port: 1455, path: '/auth/callback', state: 'st' };
+    const callback = (url: string) => {
+      const reply = classifyOpenCodeOAuthReply(url);
+      assert.ok(reply);
+      return reply;
+    };
+    assert.deepEqual(
+      planLoopbackReplay({ redirect, reply: callback('http://localhost:1455/auth/callback?code=ac_x&state=st2') }),
+      { kind: 'url', url: 'http://127.0.0.1:1455/auth/callback?code=ac_x&state=st2' },
+      'the paste gives the code and its state, nothing else',
     );
-    // Missing state (bare code with no stored state) → cannot complete.
-    assert.equal(buildLoopbackCompletionUrl({ port: 1455, path: '/auth/callback', code: 'ac_x', state: null }), null);
-    assert.equal(buildLoopbackCompletionUrl({ port: null, path: null, code: 'ac_x', state: 'st' }), null);
+    assert.deepEqual(planLoopbackReplay({ redirect, reply: callback('http://localhost:22/auth/callback?code=ac_x&state=st') }), { kind: 'otherAddress' });
+    assert.deepEqual(planLoopbackReplay({ redirect, reply: callback('http://localhost:1455/admin/callback?code=ac_x&state=st') }), { kind: 'otherAddress' });
+    assert.deepEqual(
+      planLoopbackReplay({ redirect, reply: callback('http://localhost/auth/callback/?code=ac_x&state=st') }),
+      { kind: 'url', url: 'http://127.0.0.1:1455/auth/callback?code=ac_x&state=st' },
+      'a link without a port or with a trailing slash still names this sign-in\'s callback',
+    );
+    // A bare code takes the stored state; without one it cannot complete.
+    assert.deepEqual(planLoopbackReplay({ redirect, reply: { kind: 'code', code: 'ac_x' } }), { kind: 'url', url: 'http://127.0.0.1:1455/auth/callback?code=ac_x&state=st' });
+    assert.deepEqual(planLoopbackReplay({ redirect: { ...redirect, state: null }, reply: { kind: 'code', code: 'ac_x' } }), { kind: 'incomplete' });
+    assert.deepEqual(planLoopbackReplay({ redirect: { port: null, path: null, state: 'st' }, reply: { kind: 'code', code: 'ac_x' } }), { kind: 'incomplete' });
     // Path defaults + encodes params.
-    assert.equal(
-      buildLoopbackCompletionUrl({ port: 8080, path: null, code: 'a b', state: 's/t' }),
-      'http://127.0.0.1:8080/auth/callback?code=a+b&state=s%2Ft',
+    assert.deepEqual(
+      planLoopbackReplay({ redirect: { port: 8080, path: null, state: 's/t' }, reply: { kind: 'code', code: 'a b' } }),
+      { kind: 'url', url: 'http://127.0.0.1:8080/auth/callback?code=a+b&state=s%2Ft' },
     );
   });
 });

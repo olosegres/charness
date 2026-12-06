@@ -15,10 +15,13 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { appendLimitsListNote, createAgentLogin, type AgentLoginPorts, type ClaudeLoginProfile } from '../agentLogin/agentLogin';
 import type { ClaudeAuthStatus } from '../utils/claudeProfiles';
+import { createOpenCodeProfile, removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import type { SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { checkIsProcessAlive, killRecordedProcess } from './recordedProcess';
@@ -106,6 +109,11 @@ function writeLauncher(name: string, source: string): string {
   const launcherPath = path.join(workDir, name);
   fs.writeFileSync(launcherPath, `#!/bin/sh\nexec '${process.execPath}' '${scriptPath}' "$@"\n`, { mode: 0o755 });
   return launcherPath;
+}
+
+/** A named OpenAI login «Second» on disk, in a data dir of its own (a sign-in re-reads its login before it starts and when it ends). */
+function createNamedLogin(): OpenCodeProfile {
+  return createOpenCodeProfile(fs.mkdtempSync(path.join(workDir, 'data-')), 'second', 'Second', 'openai');
 }
 
 /** Ports that record what the drivers did; `statusStdout` is what the `claude auth status` probe prints. */
@@ -521,6 +529,42 @@ describe('agentLogin: the sign-in drivers', () => {
     }
   });
 
+  it('OpenCode OAuth: a pasted callback pointing at another local address is deleted, refused and never called; the flow stays armed for the right one', async () => {
+    const recorded = createRecordedPorts('{"loggedIn":true}');
+    const login = createAgentLogin(recorded.ports);
+    const strayHits: string[] = [];
+    const stray = http.createServer((request, response) => { strayHits.push(request.url ?? ''); response.end('ok'); });
+    await new Promise<void>((resolve) => { stray.listen(0, '127.0.0.1', resolve); });
+    const strayPort = (stray.address() as AddressInfo).port;
+    fs.rmSync(path.join(workDir, 'opencode.callback'), { force: true });
+    process.env.FAKE_OPENCODE_MODE = 'loopback';
+    try {
+      await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)');
+      await waitUntil('the loopback hint', () => recorded.replies.some((reply) => reply.endsWith(escToCancelHint)));
+      const authorizeUrl = recorded.replies.join('\n').match(/https:\/\/auth\.example\.test\/authorize\?\S+/)?.[0];
+      assert.ok(authorizeUrl);
+      const callback = new URL(new URL(authorizeUrl).searchParams.get('redirect_uri') ?? '');
+      callback.searchParams.set('code', pastedCode);
+      callback.searchParams.set('state', loopbackState);
+      for (const foreign of [`http://localhost:${strayPort}/auth/callback?code=${pastedCode}&state=${loopbackState}`, `http://localhost:${callback.port}/admin/callback?code=${pastedCode}&state=${loopbackState}`]) {
+        assert.equal(await login.submitOpenCodeOAuthReply(key, foreign, strayMessageId), false);
+      }
+      assert.deepEqual(recorded.deletedMessageIds, [strayMessageId, strayMessageId], 'the foreign links carry a code: they leave the chat');
+      assert.equal(recorded.replies.filter((reply) => reply.includes('another sign-in')).length, 2);
+      assert.equal(fs.existsSync(path.join(workDir, 'opencode.callback')), false, 'the CLI got no request from them');
+      assert.equal(login.checkIsOpenCodeOAuthAwaitingReply(key), true, 'still waiting for this sign-in\'s own link');
+
+      assert.equal(await login.submitOpenCodeOAuthReply(key, callback.href, secretMessageId), true);
+      await waitUntil('the CLI to get the callback', () => fs.existsSync(path.join(workDir, 'opencode.callback')));
+      assert.equal(readFakeFile('opencode.callback'), `/auth/callback?code=${pastedCode}&state=${loopbackState}`);
+      assert.deepEqual(strayHits, [], 'the other local service was never called');
+    } finally {
+      login.cancelPendingLogin(key);
+      delete process.env.FAKE_OPENCODE_MODE;
+      await new Promise<void>((resolve) => { stray.close(() => resolve()); });
+    }
+  });
+
   it('OpenCode OAuth of a named login by the browser method: runs in its folder, names the account, finishes on the pasted callback and confirms with the subscription\'s email and plan', async () => {
     const recorded = createRecordedPorts('{"loggedIn":true}');
     const askedTitles: Array<string | undefined> = [];
@@ -532,8 +576,8 @@ describe('agentLogin: the sign-in drivers', () => {
       },
       checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => providerId === 'openai' && accountId === 'second',
     });
-    const dataHome = path.join(workDir, 'profiles', 'second');
-    const profile = { id: 'second', provider: 'openai', label: 'Second', dataHome };
+    const profile = createNamedLogin();
+    const { dataHome } = profile;
     const claims = { 'https://api.openai.com/profile': { email: 'second@example.com' }, 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } };
     process.env.FAKE_OPENCODE_MODE = 'loopback';
     process.env.FAKE_OPENCODE_TOKEN = `e30.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.sig`;
@@ -564,7 +608,7 @@ describe('agentLogin: the sign-in drivers', () => {
     const recorded = createRecordedPorts('{"loggedIn":true}');
     const login = createAgentLogin({ ...recorded.ports, getTopicLabel: (topicKey) => (topicKey.thread === key.thread ? '«Research»' : '«Other»') });
     const otherKey = makeTelegramKey(-1001111111111, 4343);
-    const profile = { id: 'second', provider: 'openai', label: 'Second', dataHome: path.join(workDir, 'profiles', 'second') };
+    const profile = createNamedLogin();
     process.env.FAKE_OPENCODE_MODE = 'loopback';
     try {
       await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)');
@@ -584,6 +628,48 @@ describe('agentLogin: the sign-in drivers', () => {
       login.cancelPendingLogin(key);
       login.cancelPendingLogin(otherKey);
       delete process.env.FAKE_OPENCODE_MODE;
+    }
+  });
+
+  it('OpenCode OAuth of a removed login: an older menu starts no sign-in; removal stops a running one and frees the topic; one that ends after its login was removed keeps nothing', async () => {
+    const recorded = createRecordedPorts('{"loggedIn":true}');
+    const login = createAgentLogin(recorded.ports);
+    process.env.FAKE_OPENCODE_MODE = 'loopback';
+    try {
+      const removedBefore = createNamedLogin();
+      removeOpenCodeProfile(removedBefore);
+      fs.rmSync(path.join(workDir, 'opencode.pid'), { force: true });
+      await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)', removedBefore);
+      assert.deepEqual(recorded.replies, ['⚠️ The account «Second» was removed — its sign-in is stopped and nothing was saved.']);
+      assert.equal(fs.existsSync(path.join(workDir, 'opencode.pid')), false, 'no sign-in process was started');
+
+      const removedDuring = createNamedLogin();
+      await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)', removedDuring);
+      await waitUntil('the loopback hint', () => login.checkIsOpenCodeOAuthAwaitingReply(key));
+      const pid = Number(readFakeFile('opencode.pid'));
+      await login.cancelOpenCodeOAuthLoginsOfAccount('other-login');
+      assert.equal(login.checkIsOpenCodeOAuthAwaitingReply(key), true, 'another login\'s removal leaves this sign-in alone');
+      await login.cancelOpenCodeOAuthLoginsOfAccount('second');
+      assert.equal(recorded.replies.at(-1), '⚠️ The account «Second» was removed — its sign-in is stopped and nothing was saved.');
+      assert.equal(login.checkIsOpenCodeOAuthAwaitingReply(key), false, 'the next message is no longer taken as a code');
+      await waitUntil('the sign-in process to end', () => !checkIsProcessAlive(pid));
+
+      // The cancel missed it: the login goes while the sign-in runs, and the CLI still writes its token there.
+      const removedLate = createNamedLogin();
+      process.env.FAKE_OPENCODE_TOKEN = 'e30.e30.sig';
+      await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)', removedLate);
+      await waitUntil('the loopback hint', () => login.checkIsOpenCodeOAuthAwaitingReply(key));
+      removeOpenCodeProfile(removedLate);
+      const repliesBefore = recorded.replies.length;
+      assert.equal(await login.submitOpenCodeOAuthReply(key, pastedCode, secretMessageId), true);
+      await waitUntil('the outcome', () => recorded.replies.slice(repliesBefore).some((reply) => reply.startsWith('⚠️') || reply.startsWith('✅') || reply.startsWith('❌')));
+      assert.equal(recorded.replies.at(-1), '⚠️ The account «Second» was removed — its sign-in is stopped and nothing was saved.');
+      assert.ok(!recorded.replies.some((reply) => reply.startsWith('✅')), 'no false confirmation');
+      assert.equal(fs.existsSync(path.join(removedLate.dataHome, 'opencode', 'auth.json')), false, 'the token the CLI wrote went with the login');
+    } finally {
+      login.cancelPendingLogin(key);
+      delete process.env.FAKE_OPENCODE_MODE;
+      delete process.env.FAKE_OPENCODE_TOKEN;
     }
   });
 

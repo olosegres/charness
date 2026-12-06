@@ -51,3 +51,9 @@ owned by the bot and relays it through the topic. `bot.ts` wires the ports (`rep
   and method that waits for its callback (OpenCode's callback port is fixed, one per machine), refuses a new sign-in with a line naming
   that topic (the optional `getTopicLabel` port); the check and the claim of the flow run with no await between them. A browser flow
   that has not relayed its link yet is not caught: the second CLI's `listen` fails and that reason is reported.
+- **The loopback replay goes only to the CLI's own callback address** (`planLoopbackReplay`): the port and path the CLI printed in its
+  authorize URL, on `127.0.0.1`; the paste gives the code and state only. A pasted link naming another port or path is a link from
+  another sign-in: it is deleted (it carries a code) and refused, and the flow stays armed.
+- **A sign-in never writes into a removed login.** `startOpenCodeOAuthLogin` re-reads the named login (`rereadOpenCodeProfile`) before
+  it spawns; removing a login first calls `cancelOpenCodeOAuthLoginsOfAccount(id)`, which stops its flows and tells their topics; a flow
+  that still ends after its login went removes what the CLI wrote there and reports the removal, never a success.

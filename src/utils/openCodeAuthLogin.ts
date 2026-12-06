@@ -440,22 +440,29 @@ export function classifyOpenCodeOAuthReply(text: string): OpenCodeOAuthReply {
   return null;
 }
 
+/** What replaying a pasted OAuth reply to the CLI's local callback server comes to ({@link planLoopbackReplay}). */
+export type LoopbackReplay = { kind: 'url'; url: string } | { kind: 'otherAddress' } | { kind: 'incomplete' };
+
 /**
- * @description Build the loopback completion URL to replay against the CLI's
- * local callback server on the host: `http://127.0.0.1:<port><path>?code&state`.
- * Returns `null` unless all of port, code and state are known (state may come
- * from the stored authorize URL when the user pasted only a bare code). Path
- * defaults to `/auth/callback`.
+ * @description Where a pasted OAuth reply is replayed: `http://127.0.0.1:<port><path>?code&state`, always the port and path the
+ * CLI itself printed in its authorize URL (`redirect`) — never ones from the paste, so a pasted link can never make the bot call
+ * another local service. A pasted callback naming another port or path is `otherAddress` (a link from some other sign-in);
+ * `incomplete` when the CLI's port, the code or the state is unknown (the state may come from the stored authorize URL when only a
+ * bare code was pasted). The path defaults to `/auth/callback`.
  */
-export function buildLoopbackCompletionUrl(input: {
-  port: number | null;
-  path: string | null;
-  code: string | null;
-  state: string | null;
-}): string | null {
-  const { port, code, state } = input;
-  if (port === null || !code || !state) return null;
-  const path = input.path && input.path.startsWith('/') ? input.path : '/auth/callback';
-  const params = new URLSearchParams({ code, state });
-  return `http://127.0.0.1:${port}${path}?${params.toString()}`;
+export function planLoopbackReplay(input: {
+  redirect: { port: number | null; path: string | null; state: string | null };
+  reply: Exclude<OpenCodeOAuthReply, null>;
+}): LoopbackReplay {
+  const { redirect, reply } = input;
+  const path = redirect.path && redirect.path.startsWith('/') ? redirect.path : '/auth/callback';
+  if (reply.kind === 'callback') {
+    const isOtherPort = reply.port !== null && reply.port !== redirect.port;
+    const isOtherPath = reply.path !== null && reply.path.replace(/\/$/, '') !== path.replace(/\/$/, '');
+    if (isOtherPort || isOtherPath) return { kind: 'otherAddress' };
+  }
+  const state = (reply.kind === 'callback' ? reply.state : null) ?? redirect.state;
+  if (redirect.port === null || !reply.code || !state) return { kind: 'incomplete' };
+  const params = new URLSearchParams({ code: reply.code, state });
+  return { kind: 'url', url: `http://127.0.0.1:${redirect.port}${path}?${params.toString()}` };
 }

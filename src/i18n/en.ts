@@ -649,6 +649,7 @@ export const enDict: Record<string, string> = {
   'connect.oauth_waiting': '⏳ Waiting for authorization…',
   'connect.oauth_loopback': '🔑 Your browser then opens a `localhost` page that fails to load — that\'s expected. Copy that page\'s address and send it here within a few minutes (or just its `code` value). I delete it from the chat and finish the sign-in.',
   'connect.oauth_invalid_reply': '❌ That does not look like a callback URL or an auth code. After authorizing, paste the `localhost` callback URL from your browser (or the `code` value).',
+  'connect.oauth_otherCallbackAddress': '❌ That link is from another sign-in: it points to another local address. Paste the `localhost` address your browser opened after this sign-in (or just its `code` value).',
   'connect.oauth_callback_no_flow': '⚠️ That looks like an OAuth callback URL, but no sign-in is in progress here — I deleted it. Run /connect to start again.',
   'connect.oauth_success': '✅ OpenCode account «{name}» signed in: {provider}.',
   'connect.oauth_failed': '❌ {account} was not signed in: {reason}. Sign in again from /accounts.',
@@ -667,7 +668,7 @@ export const enDict: Record<string, string> = {
   'connect.oauth_sameAccountBusy': '⏳ {account} is already signing in (topic {topic}): finish it or /esc it there.',
   'connect.prompt_key_account': '🔑 Send the API key for {account} as the next message — I delete it right away.',
   'connect.apiKey_success_account': '✅ OpenCode account «{name}» signed in: {provider} · API key.',
-  'connect.account_gone': '⚠️ The account «{name}» was removed meanwhile — the key was not saved.',
+  'connect.accountGone': '⚠️ The account «{name}» was removed — its sign-in is stopped and nothing was saved.',
   'connect.keyNotSaved': 'the key could not be saved',
 
   'quit_all.none_active': 'No agents running — nothing to stop.',

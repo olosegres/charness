@@ -59,7 +59,6 @@ const { applyModelPagePickArming, checkIsNumberedModelPickArmed, getNumberedMode
   startOpenCodeOAuthLogin: async () => {},
   getOpenCodeAccountTitle: async (providerId: string) => ({ name: providerId, providerName: providerId }),
   checkIsOpenCodeAccountMissingFromLimitsList: () => false,
-  getDataDir: () => '/nowhere',
   getInstanceSettingsPath: () => '/nowhere/settings.json',
 });
 

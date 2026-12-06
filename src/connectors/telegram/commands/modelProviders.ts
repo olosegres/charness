@@ -54,7 +54,7 @@ import {
   checkIsOAuthMethod,
   getConnectMethodHint,
 } from '../../../utils/openCodeAuthLogin';
-import { getOpenCodeProfile, writeOpenCodeProfileApiKey, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
+import { rereadOpenCodeProfile, writeOpenCodeProfileApiKey, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
 import { appendLimitsListNote, formatOpenCodeAccountTitle, type OpenCodeAccountTitle } from '../../../agentLogin/agentLogin';
 import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { buildModelPageButtons, modelPageSize } from './modelPage';
@@ -368,8 +368,6 @@ export interface ModelProvidersPorts
   getOpenCodeAccountTitle: (providerId: string, profile: OpenCodeProfile | undefined) => Promise<OpenCodeAccountTitle>;
   /** Whether the `/limits_autoswitch` list names OpenCode logins but not this one (`accountId` absent = the store login). */
   checkIsOpenCodeAccountMissingFromLimitsList: (providerId: string, accountId: string | undefined) => boolean;
-  /** The data directory the named logins live in. */
-  getDataDir: () => string;
   /** Where `settings.json` (the instance default effort `/effort` sets in General) lives. */
   getInstanceSettingsPath: () => string;
 }
@@ -380,7 +378,7 @@ export interface ModelProvidersPorts
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, getOpenCodeAccountTitle, checkIsOpenCodeAccountMissingFromLimitsList, getDataDir, getInstanceSettingsPath, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, getOpenCodeAccountTitle, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -473,9 +471,9 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    * key was asked gets nothing. The key is never logged or echoed.
    */
   async function saveNamedLoginApiKey(key: SessionKey, asked: OpenCodeProfile, apiKey: string): Promise<void> {
-    const profile = getOpenCodeProfile(getDataDir(), asked.id);
-    if (profile === undefined || profile.provider !== asked.provider) {
-      await replyToThread(key, t('connect.account_gone', { name: asked.label }));
+    const profile = rereadOpenCodeProfile(asked);
+    if (profile === undefined) {
+      await replyToThread(key, t('connect.accountGone', { name: asked.label }));
       return;
     }
     const account = await getOpenCodeAccountTitle(profile.provider, profile);

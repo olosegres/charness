@@ -2386,11 +2386,12 @@ const wedgeRecoveryTier = new Map<string, number>();
  */
 const wedgeRecoveriesInFlight = new Set<string>();
 /**
- * Threads whose API error the bot is still handling with NOTHING armed — «wait for reset» off, a used-up credit balance, an account
- * refusal or a logged-out notice ({@link handleApiError}), by how many such errors are in hand: from the error, which the adapter
- * reports right before the turn's end, until that handling's stop, move or wait has landed. The request wake-up probe reads it as «not
- * a turn end»: decided at once, the turn that ended on the error would be a silent one, and its reminder written into the limited or
- * refused session would end on the same error — the second silent turn, the give-up. A branch that arms a retry is held by the timer.
+ * Threads whose API error the bot is still handling — «wait for reset» off, a used-up credit balance, an account refusal, a logged-out
+ * notice, or the usage-limit plan of an armed wait ({@link handleApiError}), by how many such errors are in hand: from the error, which
+ * the adapter reports right before the turn's end, until that handling's stop, move or wait has landed. The request wake-up probe reads
+ * it as «not a turn end»: decided at once, the turn that ended on the error would be a silent one, and its reminder written into the
+ * limited or refused session would end on the same error — the second silent turn, the give-up. The OpenCode login move waiting for
+ * the turn's end reads it the same way, so it never moves the topic beside the limit plan (which claims that move itself).
  */
 const apiErrorsInHandling = new Map<string, number>();
 
@@ -2516,7 +2517,7 @@ function handleApiError(key: SessionKey, cls: AgentApiErrorClass, options: Handl
     if (options.isRecoveredEpisode === true && checkIsUsageLimitWindowOver(cls, now)) {
       console.log(`[apiRetry] ${k}: the recovered limit window has already reset — resuming without a limit notice`);
     } else {
-      void announceUsageLimitOrSwitch(key, cls, action.fireAt, limitWait, action.attempt, true);
+      holdTurnEndWhileHandlingApiError(key, announceUsageLimitOrSwitch(key, cls, action.fireAt, limitWait, action.attempt, true));
     }
   } else if (cls.kind === 'conversationTail') {
     // The topic's one line for it: the retry follows in a moment, and its raw provider text was not posted.
@@ -8821,7 +8822,6 @@ const {
   startOpenCodeOAuthLogin,
   getOpenCodeAccountTitle,
   checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => checkIsOpenCodeAccountMissingFromChain(state.getFallbackChain(), providerId, accountId),
-  getDataDir: resolveDataDir,
   getInstanceSettingsPath: () => getInstanceSettingsPath(),
 });
 
@@ -10029,6 +10029,28 @@ async function planFallbackSwitch(key: SessionKey, cls: AgentApiErrorClass, epis
   const from = getTopicFallbackPosition(key);
   const isTelegram = checkIsTelegramKey(key);
   if (from === null || !checkIsLimitSwitchPossible(isTelegram, from)) return { action: 'none', from, earliest: null };
+  // The operator's waiting login pick is claimed before the first await: the waiting move's poll can never make it beside this plan.
+  // It wins over the list and over auto-switch OFF when it can take the work over (`decideLimitSwitch`); otherwise it is off, said so.
+  const waitingPick = pendingOpenCodeMoves.take(key);
+  let isWaitingPickChosen = false;
+  try {
+    const plan = await planFallbackSwitchFrom(key, cls, episodeId, from, isTelegram, waitingPick);
+    isWaitingPickChosen = waitingPick !== undefined && plan.action === 'auto' && checkIsSameFallbackEntry(plan.to, waitingPick);
+    return plan;
+  } finally {
+    if (waitingPick !== undefined && !isWaitingPickChosen) await announceOpenCodeMoveCancelled(key, waitingPick);
+  }
+}
+
+/** {@link planFallbackSwitch} past its claim of the waiting pick: mark the limited rung, read fresh figures, decide. */
+async function planFallbackSwitchFrom(
+  key: SessionKey,
+  cls: AgentApiErrorClass,
+  episodeId: number,
+  from: FallbackChainEntry,
+  isTelegram: boolean,
+  waitingPick: OpenCodeMoveTarget | undefined,
+): Promise<FallbackSwitchPlan & { from: FallbackChainEntry; earliest: LimitWaitTarget | null }> {
   const k = keyToString(key);
   const nowMs = Date.now();
   const resetAtMs = cls.kind === 'usageLimit' ? cls.resetAt : undefined;
@@ -10061,7 +10083,7 @@ async function planFallbackSwitch(key: SessionKey, cls: AgentApiErrorClass, epis
     detection,
     isAutoSwitchEnabled: state.checkIsClaudeAutoSwitchOnLimitEnabled(key),
     nowMs: Date.now(),
-    waitingPick: pendingOpenCodeMoves.peek(key),
+    waitingPick,
   });
   if (plan.action === 'offer') fallbackSwitchOffers.set(k, { episodeId, from, candidates: plan.candidates });
   else fallbackSwitchOffers.delete(k);
@@ -10509,9 +10531,18 @@ function buildBackendSwitchTargetOfRung(to: FallbackChainEntry): BackendSwitchTa
  * The moves onto another OpenCode login the operator asked for while the agent worked (D18, `utils/openCodePendingMoves.ts`): made
  * once the turn is over — the limit move when the turn ended in a usage limit (the wait is armed then), else the plain move.
  */
+/** Tell the operator the OpenCode login move they picked will not happen. */
+async function announceOpenCodeMoveCancelled(key: SessionKey, to: OpenCodeMoveTarget): Promise<void> {
+  await withThreadLocale(key, async () => {
+    await replyToThread(key, t('accounts.openCodeMoveCancelled', { name: formatOpenCodeAccountName(to.account) }));
+  });
+}
+
 const pendingOpenCodeMoves = createPendingOpenCodeMoves({
   readTurnState: (key) => {
     if (getTopicBackendFamily(key) !== 'opencode') return 'left';
+    // A turn that ended on an API error is not over until its handling (the limit plan, which claims the pick) has landed.
+    if (apiErrorsInHandling.has(keyToString(key))) return 'working';
     return checkIsTurnOrWorkRunning(getThreadAdapter(key), key) ? 'working' : 'over';
   },
   apply: (key, to) => withThreadLocale(key, async () => {
@@ -10527,9 +10558,7 @@ const pendingOpenCodeMoves = createPendingOpenCodeMoves({
     await replyToThread(key, result.text);
     return 'done';
   }),
-  announceCancelled: (key, to) => withThreadLocale(key, async () => {
-    await replyToThread(key, t('accounts.openCodeMoveCancelled', { name: formatOpenCodeAccountName(to.account) }));
-  }),
+  announceCancelled: announceOpenCodeMoveCancelled,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   pollMs: 1000,
   log: (line) => console.log(line),

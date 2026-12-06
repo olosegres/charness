@@ -150,7 +150,19 @@ export function listOpenCodeProfiles(dataDir: string): OpenCodeProfile[] {
 /** @description A named login by its folder id; `undefined` for an unsafe id, a missing folder, a removed login (no `label`) or an unreadable provider. */
 export function getOpenCodeProfile(dataDir: string, id: string | undefined): OpenCodeProfile | undefined {
   if (!id || !checkIsValidClaudeProfileName(id)) return undefined;
-  const dataHome = path.join(getProfilesRoot(dataDir), id);
+  return readOpenCodeProfileAt(id, path.join(getProfilesRoot(dataDir), id));
+}
+
+/**
+ * @description The named login `profile` as it is on disk now — `undefined` once it was removed or its provider changed. For a
+ * holder of an older copy (a sign-in that ran meanwhile) that must not write into a login the operator removed.
+ */
+export function rereadOpenCodeProfile(profile: OpenCodeProfile): OpenCodeProfile | undefined {
+  const current = readOpenCodeProfileAt(profile.id, profile.dataHome);
+  return current?.provider === profile.provider ? current : undefined;
+}
+
+function readOpenCodeProfileAt(id: string, dataHome: string): OpenCodeProfile | undefined {
   try {
     if (!fs.lstatSync(dataHome).isDirectory()) return undefined;
     const label = fs.readFileSync(path.join(dataHome, labelFileName), 'utf8');

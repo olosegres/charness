@@ -134,7 +134,6 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       },
       getOpenCodeAccountTitle: async (providerId, profile) => ({ name: profile?.label ?? providerId, providerName: providerId === 'openai' ? 'OpenAI' : providerId }),
       checkIsOpenCodeAccountMissingFromLimitsList: () => isAccountMissingFromLimitsList,
-      getDataDir: () => dataDir,
       getInstanceSettingsPath: () => settingsPath,
       wakeSleepingSession: (key) => wakeBeforePick(key),
     });
@@ -645,7 +644,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
 
       removeOpenCodeProfile(team);
       await modelProviders.handleProviderConnectKey(harness.key, 'openrouter', 'sk-or-test-9876543210', secretMessageId, team);
-      assert.equal(harness.replies.at(-1)?.text, '⚠️ The account «Team» was removed meanwhile — the key was not saved.');
+      assert.equal(harness.replies.at(-1)?.text, '⚠️ The account «Team» was removed — its sign-in is stopped and nothing was saved.');
       assert.equal(fs.existsSync(teamAuth), false, 'no sign-in file comes back for a removed login');
     } finally {
       isAccountMissingFromLimitsList = false;
