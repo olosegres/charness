@@ -255,10 +255,12 @@ read_file() {
 
 # A Mac that idle-sleeps in the middle of a job drops the link and stalls the build: while the process $1 runs, `caffeinate -i -w` holds
 # the idle-sleep assertion and ends by itself with it. A sibling, not a wrapper: the command keeps its own signals and exit status.
-# Nothing on other systems, or where caffeinate is missing.
+# Its pid is left in keep_awake_pid (empty when none was started), for a caller that ends it sooner. Nothing on other systems, or where caffeinate is missing.
 keep_awake_while() {
+  keep_awake_pid=
   [ "$(uname -s)" = Darwin ] && command -v caffeinate > /dev/null 2>&1 || return 0
   caffeinate -i -w "$1" > /dev/null 2>&1 < /dev/null &
+  keep_awake_pid=$!
 }
 
 # End the background job $1 of this shell with SIGTERM ($2 names another signal) and say nothing about its death. A shell reports a job a signal ended on ITS OWN stderr — `line N: PID Killed: 9  ( sleep … )`, in a
@@ -421,6 +423,10 @@ gui_run_step() {
   gui_process_start "$$" > "$request/owner-start"
   # The agent applies the lines in order, a later one over an earlier (`parseJobEnvLines`): the runner's TMPDIR first (the job's own -e takes it back), the job's lines, then the runner's REMOTE_RUN_* (the job cannot).
   { print_runner_env_lines tmpdir; print_job_env_lines; print_runner_env_lines vars; } > "$request/env"
+  # The step holds the Mac awake itself, as one the script runs does: the link's holder must not be the only one under a job (on 2026-12-06 a one-second gap at its renewal
+  # let an idle Mac sleep with two jobs on it). Tied to this script, which waits for the step, and ended when the step is over: one per running step, none piling up.
+  keep_awake_while "$$"
+  local step_awake_pid=$keep_awake_pid
   : > "$request/go"
   local looks=0
   while [ ! -f "$request/exit" ]; do
@@ -429,6 +435,7 @@ gui_run_step() {
     if [ $((looks % 5)) -eq 0 ] && { ! gui_agent_alive || [ "$(gui_agent_field startedAtMs)" != "$started_at" ]; }; then
       say "the login session's agent stopped while this step ran: the step was cut"
       gui_end_step_group "$request"
+      [ -n "$step_awake_pid" ] && stop_background_job "$step_awake_pid"
       step_code=125
       rm -rf "$request"
       return 0
@@ -439,6 +446,7 @@ gui_run_step() {
   case $step_code in '' | *[!0-9]*) step_code=125 ;; esac
   # A restarted agent cut the step (and told us so): its group got a TERM and gets its KILL after the grace — the job must not go on before it is gone.
   [ -f "$request/cut" ] && gui_end_step_group "$request"
+  [ -n "$step_awake_pid" ] && stop_background_job "$step_awake_pid"
   rm -rf "$request"
 }
 

@@ -328,6 +328,32 @@ describe('a step of a job that needs iOS, run through the agent', () => {
     assert.deepEqual(fs.readdirSync(paths.guiRequestsDir), []);
   });
 
+  it('on a Mac each step through the agent holds its own `caffeinate -i -w <job script>` while it runs, and lets it go when the step ends — the link\'s holder is never the only one under a job', async () => {
+    // 2026-12-06: the link's holder had a one-second gap at a renewal, the job steps (all through the agent) held nothing, and the Mac idle-slept with two iOS jobs on it.
+    startAgent();
+    const fakeBin = path.join(root, 'fake-bin');
+    fs.mkdirSync(fakeBin);
+    const caffeinateLog = path.join(root, 'caffeinate.log');
+    // A stand-in that does what `-w` does: holds until the process it watches is gone (or it is ended), logging its arguments and its pid.
+    fs.writeFileSync(path.join(fakeBin, 'caffeinate'), `#!/bin/sh\necho "$$ $*" >> ${caffeinateLog}\nwhile kill -0 "$3" 2> /dev/null; do sleep 0.05; done\n`, { mode: 0o755 });
+    const treeDir = path.join(workDir, 'p', slug, 'tree');
+    const run = await runSourced([
+      `export PATH=${fakeBin}:$PATH; uname() { echo Darwin; }`,
+      `run_step ${treeDir} 'echo first step; sleep 0.5; exit 4'; first=$step_code`,
+      `run_step ${treeDir} 'echo second step; sleep 0.5; exit 0'`,
+      'sleep 0.5',
+      `alive=0; while read -r holder rest; do kill -0 "$holder" 2> /dev/null && alive=$((alive + 1)); done < ${caffeinateLog}`,
+      'echo "codes=$first,$step_code alive=$alive script=$$"',
+    ].join('\n'));
+    const result = /codes=(\S+) alive=(\d+) script=(\d+)/.exec(run.stdout);
+    assert.ok(result !== null, run.stdout + run.stderr);
+    assert.equal(result[1], '4,0', 'the steps keep their own exit codes');
+    assert.equal(fs.readFileSync(path.join(jobDir, 'log'), 'utf8'), 'first step\nsecond step\n', 'the agent ran both steps (it writes their output into the job\'s log)');
+    const holders = fs.readFileSync(caffeinateLog, 'utf8').trim().split('\n');
+    assert.deepEqual(holders.map((line) => line.replace(/^\d+ /, '')), [`-i -w ${result[3]}`, `-i -w ${result[3]}`], 'one holder per step, tied to the job script that waits for it');
+    assert.equal(result[2], '0', 'each step\'s holder ended with its step: none piles up for the rest of the job');
+  });
+
   it('the job\'s -e lines reach the step', async () => {
     markNeedsIos();
     startAgent();
