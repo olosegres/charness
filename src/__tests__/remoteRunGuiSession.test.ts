@@ -18,6 +18,7 @@ import { checkIsProcessAlive, createGuiAgent, createGuiAgentDeps, readProcessSta
 import { writeGuiAgentInstallFailure } from '../runnerUtility/guiAgentHeal';
 import { getRunnerHomePaths } from '../runnerUtility/runnerHome';
 import { jobId, scriptPath, slug, removeTestRoot } from './remoteRunRunnerScriptKit';
+import { reportToStderr } from './runnerUtilityGuiAgentTestKit';
 
 let root = '';
 let stateDir = '';
@@ -61,7 +62,7 @@ function markNeedsIos(): void {
 
 /** Run a real agent in this process, looking every 50 ms. */
 function startAgent(): GuiAgent {
-  const started = createGuiAgent(paths, { ...createGuiAgentDeps(() => ({ PATH: process.env.PATH, HOME: paths.homeDir })), killGraceMs: 300 });
+  const started = createGuiAgent(paths, { ...createGuiAgentDeps(() => ({ PATH: process.env.PATH, HOME: paths.homeDir }), reportToStderr), killGraceMs: 300 });
   agent = started;
   fs.mkdirSync(paths.guiRequestsDir, { recursive: true });
   started.tick();
@@ -317,6 +318,23 @@ async function waitForProcessesGone(pids: number[]): Promise<void> {
   assert.deepEqual(pids.filter((pid) => checkIsProcessAlive(pid)), [], 'the step\'s process group is gone');
 }
 
+/**
+ * A `caffeinate` for a test that plays a Mac (`uname` faked in the sourced script): it does what `-w` does — holds until the process it watches is gone, or it is
+ * ended — and logs `<its pid> <its arguments>`, so a test reads which holders were started and whether they are still alive.
+ */
+function createFakeCaffeinate(): { fakeBin: string; caffeinateLog: string } {
+  const fakeBin = path.join(root, 'fake-bin');
+  fs.mkdirSync(fakeBin);
+  const caffeinateLog = path.join(root, 'caffeinate.log');
+  fs.writeFileSync(path.join(fakeBin, 'caffeinate'), `#!/bin/sh\necho "$$ $*" >> ${caffeinateLog}\nwhile kill -0 "$3" 2> /dev/null; do sleep 0.05; done\n`, { mode: 0o755 });
+  return { fakeBin, caffeinateLog };
+}
+
+/** Shell lines that set `alive` to how many holders the fake `caffeinate` logged are still running. */
+function countLiveHolders(caffeinateLog: string): string {
+  return `alive=0; while read -r holder rest; do kill -0 "$holder" 2> /dev/null && alive=$((alive + 1)); done < ${caffeinateLog}`;
+}
+
 describe('a step of a job that needs iOS, run through the agent', () => {
   it('runs in the agent: its exit code comes back, its output is in the job\'s log, and nothing is left in the request folders', async () => {
     markNeedsIos();
@@ -331,18 +349,14 @@ describe('a step of a job that needs iOS, run through the agent', () => {
   it('on a Mac each step through the agent holds its own `caffeinate -i -w <job script>` while it runs, and lets it go when the step ends — the link\'s holder is never the only one under a job', async () => {
     // 2026-12-06: the link's holder had a one-second gap at a renewal, the job steps (all through the agent) held nothing, and the Mac idle-slept with two iOS jobs on it.
     startAgent();
-    const fakeBin = path.join(root, 'fake-bin');
-    fs.mkdirSync(fakeBin);
-    const caffeinateLog = path.join(root, 'caffeinate.log');
-    // A stand-in that does what `-w` does: holds until the process it watches is gone (or it is ended), logging its arguments and its pid.
-    fs.writeFileSync(path.join(fakeBin, 'caffeinate'), `#!/bin/sh\necho "$$ $*" >> ${caffeinateLog}\nwhile kill -0 "$3" 2> /dev/null; do sleep 0.05; done\n`, { mode: 0o755 });
+    const { fakeBin, caffeinateLog } = createFakeCaffeinate();
     const treeDir = path.join(workDir, 'p', slug, 'tree');
     const run = await runSourced([
       `export PATH=${fakeBin}:$PATH; uname() { echo Darwin; }`,
       `run_step ${treeDir} 'echo first step; sleep 0.5; exit 4'; first=$step_code`,
       `run_step ${treeDir} 'echo second step; sleep 0.5; exit 0'`,
       'sleep 0.5',
-      `alive=0; while read -r holder rest; do kill -0 "$holder" 2> /dev/null && alive=$((alive + 1)); done < ${caffeinateLog}`,
+      countLiveHolders(caffeinateLog),
       'echo "codes=$first,$step_code alive=$alive script=$$"',
     ].join('\n'));
     const result = /codes=(\S+) alive=(\d+) script=(\d+)/.exec(run.stdout);
@@ -352,6 +366,23 @@ describe('a step of a job that needs iOS, run through the agent', () => {
     const holders = fs.readFileSync(caffeinateLog, 'utf8').trim().split('\n');
     assert.deepEqual(holders.map((line) => line.replace(/^\d+ /, '')), [`-i -w ${result[3]}`, `-i -w ${result[3]}`], 'one holder per step, tied to the job script that waits for it');
     assert.equal(result[2], '0', 'each step\'s holder ended with its step: none piles up for the rest of the job');
+  });
+
+  it('on a Mac the step\'s holder is let go too when the agent stops under the step (the cut, 125): it does not stay for the rest of the job', async () => {
+    markNeedsIos();
+    startAgent();
+    const { fakeBin, caffeinateLog } = createFakeCaffeinate();
+    const pidFile = path.join(root, 'cut-awake.pids');
+    endAgentSessionInBackground(pidFile);
+    const run = await runSourced([
+      `export PATH=${fakeBin}:$PATH; uname() { echo Darwin; }`,
+      `kill_grace_sec=1; run_step ${workDir} '${createGroupRecordingStep(pidFile)}'`,
+      'sleep 0.5',
+      countLiveHolders(caffeinateLog),
+      'echo "code=$step_code alive=$alive"',
+    ].join('\n'));
+    assert.equal(run.stdout.trim().split('\n').at(-1), 'code=125 alive=0', run.stderr);
+    assert.equal(fs.readFileSync(caffeinateLog, 'utf8').trim().split('\n').length, 1, 'the step had its holder while it ran');
   });
 
   it('the job\'s -e lines reach the step', async () => {
@@ -530,7 +561,7 @@ describe('a step of a job that needs iOS, run through the agent', () => {
     const pids = await readGroupPids(pidFile);
     // The next instance: it finds the step, TERMs its group (ignored), answers 125 with `cut`, and — its own grace being a minute — would KILL it long after the script went on.
     if (ticker !== null) clearInterval(ticker);
-    createGuiAgent(paths, { ...createGuiAgentDeps(() => ({ PATH: process.env.PATH, HOME: paths.homeDir })), killGraceMs: 60_000 });
+    createGuiAgent(paths, { ...createGuiAgentDeps(() => ({ PATH: process.env.PATH, HOME: paths.homeDir }), reportToStderr), killGraceMs: 60_000 });
     const run = await running;
     assert.equal(run.stdout.trim().split('\n').at(-1), 'code=125', run.stderr);
     for (const pid of pids) assert.equal(checkIsProcessAlive(pid), false, `pid ${pid} is gone by the time the script goes on`);

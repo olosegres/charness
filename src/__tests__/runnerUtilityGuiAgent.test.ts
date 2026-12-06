@@ -36,6 +36,7 @@ import { getRunnerHomePaths } from '../runnerUtility/runnerHome';
 import { getGuiAgentFile } from '../runnerUtility/serviceCommon';
 import { getServiceNames } from '../runnerUtility/serviceUnits';
 import { generateEd25519KeyPair } from '../runners/sshKeys';
+import { reportToStderr } from './runnerUtilityGuiAgentTestKit';
 
 let root = '';
 let paths = getRunnerHomePaths('/nonexistent');
@@ -51,7 +52,7 @@ afterEach(() => {
 });
 
 function createDeps(overrides: Partial<GuiAgentDeps> = {}): GuiAgentDeps {
-  return { ...createGuiAgentDeps(() => ({ PATH: process.env.PATH, HOME: path.join(root, 'home'), BASE_VAR: 'from the link' })), killGraceMs: 300, ...overrides };
+  return { ...createGuiAgentDeps(() => ({ PATH: process.env.PATH, HOME: path.join(root, 'home'), BASE_VAR: 'from the link' }), reportToStderr), killGraceMs: 300, ...overrides };
 }
 
 interface RequestOptions {
