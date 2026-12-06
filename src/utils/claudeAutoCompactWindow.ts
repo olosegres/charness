@@ -39,6 +39,7 @@ import os from 'os';
 import path from 'path';
 import type { SessionKey } from '../sessionKey';
 import { checkIsRecord } from './checkIsRecord';
+import { isInside } from '../runnerUtility/homeFolders';
 
 /**
  * The window the bot hands the CLI: the largest model window Claude Code knows (1M). The CLI caps it at the model's own window,
@@ -118,16 +119,18 @@ function getRealPath(filePath: string): string | null {
 }
 
 /**
- * @description The git root of `workDir` as Claude Code 2.1.337 finds it (its `SLi`): the nearest folder, from `workDir` up,
- * whose `.git` entry is a folder or a file; a symlinked `.git` ends the search with none. `null` outside a checkout.
+ * @description The git root of `workDir` as Claude Code 2.1.337 finds it (its `Je`, which the settings loader reaches through
+ * `u0t` → `ro` / `Lr`; the entry test is `G3t`): the nearest folder, from `workDir` up, whose `.git` entry is a folder or a
+ * file — a symlinked `.git` counts when the link leads to a folder or a file, and a broken one is passed over like a missing
+ * entry. `null` outside a checkout.
  */
 export function getClaudeGitRoot(workDir: string): string | null {
   for (let dir = path.resolve(workDir); ; dir = path.dirname(dir)) {
     try {
-      const entry = fs.lstatSync(path.join(dir, gitEntryName));
-      return entry.isSymbolicLink() ? null : dir;
+      const entry = fs.statSync(path.join(dir, gitEntryName)); // follows a link, as G3t does for a symlinked `.git`
+      if (entry.isDirectory() || entry.isFile()) return dir;
     } catch {
-      // No `.git` here: look one folder up.
+      // No `.git` here, or a broken link: look one folder up.
     }
     if (path.dirname(dir) === dir) return null;
   }
@@ -189,14 +192,19 @@ function checkIsOwnedRoot(root: string, uid: number): boolean {
  * @description The folder whose `.claude/settings.local.json` a launch in `workDir` reads besides the folder's own one — the
  * other "local settings root" of Claude Code 2.1.337 (its `V2` / `zNi`, with `vo` naming the folder's own file as well) — or
  * `null` when the CLI keeps only the folder's: the canonical git root ({@link getClaudeGitRoot}, {@link getClaudeCanonicalGitRoot}),
- * real path, when it is another folder, is not the real home folder, and it, its `.git` entry and an existing `.claude` entry
+ * real path — the git root instead when the canonical root lies inside it (`tn`) — when it is another folder, is not the real home folder, and it, its `.git` entry and an existing `.claude` entry
  * are owned by the effective uid (POSIX only; elsewhere the CLI keeps the folder).
  */
 export function getClaudeLocalSettingsRoot(workDir: string, probe: LocalSettingsRootProbe): string | null {
   const gitRoot = getClaudeGitRoot(workDir);
   if (gitRoot === null) return null;
-  const root = getRealPath(getClaudeCanonicalGitRoot(gitRoot));
-  if (root === null || root === getRealPath(workDir) || probe.realHomeDir === null || root === probe.realHomeDir) return null;
+  const realGitRoot = getRealPath(gitRoot);
+  const realCanonicalRoot = getRealPath(getClaudeCanonicalGitRoot(gitRoot));
+  if (realGitRoot === null || realCanonicalRoot === null) return null;
+  // The CLI's `tn(canonical, gitRoot)`: a canonical root that lies inside the git root (a main checkout placed in one of its own
+  // linked worktrees) gives way to the git root.
+  const root = isInside(realGitRoot, realCanonicalRoot) ? realGitRoot : realCanonicalRoot;
+  if (root === getRealPath(workDir) || probe.realHomeDir === null || root === probe.realHomeDir) return null;
   if (probe.effectiveUid === null || !checkIsOwnedRoot(root, probe.effectiveUid)) return null;
   return root;
 }

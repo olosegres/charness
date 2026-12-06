@@ -129,6 +129,30 @@ describe('getClaudeLocalSettingsRoot — the other folder whose settings.local.j
     assert.equal(getClaudeLocalSettingsRoot(path.join(repoDir, 'packages', 'app'), probe), repoDir);
   });
 
+  it('a .git that is a symlink to a git folder makes its folder the root (Je / G3t follow the link); a broken link is passed over', () => {
+    const repoDir = createRepository('symlinked-dotgit');
+    const gitStore = path.join(rootDir, 'dotgit-store', 'symlinked-dotgit.git');
+    fs.mkdirSync(path.dirname(gitStore), { recursive: true });
+    fs.renameSync(path.join(repoDir, '.git'), gitStore);
+    fs.symlinkSync(gitStore, path.join(repoDir, '.git'));
+    assert.equal(getClaudeLocalSettingsRoot(path.join(repoDir, 'packages', 'app'), probe), repoDir, 'the linked .git');
+
+    const brokenLinkFolder = path.join(createRepository('around-broken-link'), 'packages');
+    fs.symlinkSync(path.join(rootDir, 'no-such-git-dir'), path.join(brokenLinkFolder, '.git'));
+    assert.equal(getClaudeLocalSettingsRoot(path.join(brokenLinkFolder, 'app'), probe), path.dirname(brokenLinkFolder), 'past the broken link, the real root above');
+  });
+
+  it('a main checkout that lies inside its own linked worktree: the worktree stays the root (tn)', () => {
+    const mainDir = createRepository('nested-main-source');
+    const worktreeDir = path.join(rootDir, 'outer-worktree');
+    runGit(mainDir, ['worktree', 'add', '-q', worktreeDir]);
+    const movedMainDir = path.join(worktreeDir, 'inner-main');
+    fs.renameSync(mainDir, movedMainDir);
+    runGit(movedMainDir, ['worktree', 'repair', worktreeDir]);
+    fs.mkdirSync(path.join(worktreeDir, 'packages', 'app'), { recursive: true });
+    assert.equal(getClaudeLocalSettingsRoot(path.join(worktreeDir, 'packages', 'app'), probe), fs.realpathSync(worktreeDir));
+  });
+
   it('none when the root is the user\'s real home folder (dotfiles in git), or when the process does not own it', () => {
     const repoDir = createRepository('owned-checks');
     const appDir = path.join(repoDir, 'packages', 'app');
