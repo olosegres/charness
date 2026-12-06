@@ -1,0 +1,662 @@
+/**
+ * @description OpenCode accounts in `/accounts` and `/limits` at PROCESS level (the /accounts redo, D1–D30): the BUILT charness started the
+ * way an isolated instance is (`scripts/run-isolated.sh`) against the fake Bot API (`telegramE2e/fakeTelegram.ts`), a fake OpenCode server
+ * (`openCodeE2e/fakeOpenCodeServer.ts`, adopted, with OpenCode's own sign-in store modelled) and the fake `opencode` CLI of
+ * `openCodeE2e/fakeOpenCodeLogins.ts` (the sign-ins, each login's models and each named login's own server, a relay that logs which login a
+ * prompt came through). OpenCode's own store starts with one ChatGPT sign-in (`openai`). One flow, in order:
+ *
+ *   1. boot; topic A runs OpenCode on the store login; `/accounts` lists it in the «OpenCode» section, the hints close the screen;
+ *   2. ➕ → OpenCode · OpenRouter → «Team» → the key: the provider's FIRST account goes into OpenCode's own store under that name;
+ *   3. ➕ → OpenCode · OpenRouter → «Research» → the key: a second one becomes a named login with its own sign-in file;
+ *   4. ➕ → OpenCode · OpenAI → «Second» → 🌐 the browser method: the link is relayed; meanwhile another topic's browser sign-in («Third»)
+ *      is refused with the busy line; the pasted callback address is deleted and replayed, the account signs in with email and plan;
+ *   5. the `/accounts` text: every account a block, one blank line apart, ✓ where the topic runs; buttons of the removed kinds answer
+ *      «out of date»;
+ *   6. a move while the agent works waits for the turn's end (same session, model kept); the ✓ row opens that login's model page;
+ *      a move back to the store login now; `/esc` drops a waiting move;
+ *   7. a waiting move whose turn ends in a usage limit with auto switch ON and another rung in the list: ONE move, onto the operator's
+ *      pick, ONE notice;
+ *   8. `/limits`: a named login's row → its model page → a pick moves the topic onto it (same session); a signed-out login's 🔑 row starts
+ *      its sign-in (📟 device code); a tap from an older drawing of the board, and one of the old format, are refused; the ChatGPT
+ *      usage entries of the named logins, one blank line apart — also of a login whose models cannot be read;
+ *   9. ⚙️ Manage → rename; → remove: the confirmation counts the topics; a topic mid-turn, a topic waiting on the removed login's usage
+ *      limit (it continues at once) and a topic with an armed retry of a temporary error move to the store login with their
+ *      conversations; a sign-in of that login under way stops and leaves no `auth.json`; the topic with the retry keeps it, and it fires
+ *      under the store login.
+ *
+ * Nothing leaves the machine: every server is on loopback, every agent a fake, and the fake ChatGPT tokens are expired (the usage
+ * poller never sends one). Everything the test starts is stopped in `after`.
+ */
+
+/** Test case: N/A — Charness has no Jira tracker. */
+
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as path from 'path';
+import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
+import { TopicDriver } from './telegramE2e/topicDriver';
+import { FakeOpenCodeServer } from './openCodeE2e/fakeOpenCodeServer';
+import {
+  buildFakeChatGptCredential,
+  fakeNoModelsFileName,
+  fakeOpenCodeAuthLoginLog,
+  fakeOpenCodeRouteLog,
+  fakeSignInHoldFileName,
+  getFakeChatGptEmail,
+  writeFakeOpenCodeLoginsCli,
+  type FakeOpenCodeAuthLogin,
+  type FakeOpenCodeRoute,
+} from './openCodeE2e/fakeOpenCodeLogins';
+import {
+  builtCliPath,
+  createIsolatedInstanceLayout,
+  exitOnSignal,
+  getFlowDeadlineMs,
+  getFreeFixedPort,
+  getFreePort,
+  IsolatedCharness,
+  listTmuxSessions,
+  readJsonLines,
+  removeIsolatedInstanceSync,
+  writeFakeClaudeLauncher,
+  writeInstanceEnvFile,
+  type IsolatedInstanceLayout,
+} from './e2e/isolatedCharness';
+import { computeResetsAtIso, listSwitchNotices, openLimitsBoard, readPersistedState, restartCharnessWithState, startCharnessOnInstance, type PersistedState } from './e2e/fallbackFlowKit';
+import { getOpenCodeLoginKey, parseOpenCodeCredentials } from '../utils/openCodeUsage';
+import { enDict } from '../i18n/en';
+import { openCodeAdapterName } from '../adapters/adapterNames';
+import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
+
+const group = { id: -1001111111111, title: 'ExampleGroup' };
+const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
+const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username: 'fake_charness_bot' };
+/** Not a Telegram token: the fake Bot API accepts any `/bot<token>/` path, and the real host is never contacted. */
+const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
+
+/** A: the topic that runs on every account in turn; B: the second sign-in; C: a usage-limit wait; D: a temporary error's retry. */
+const topicA = { threadId: 211, folder: 'accounts-a' };
+const topicB = { threadId: 212, folder: 'accounts-b' };
+const topicC = { threadId: 213, folder: 'accounts-c' };
+const topicD = { threadId: 214, folder: 'accounts-d' };
+
+const fakeOpenCodeVersion = '1.17.11';
+const gpt = 'gpt-5.5';
+const gptMini = 'gpt-5.5-mini';
+const routerModel = 'model-a';
+const openCodeModels = [`openai/${gpt}`, `openai/${gptMini}`, `openrouter/${routerModel}`, 'openrouter/model-b'] as const;
+/** Fake keys (never real ones): OpenRouter's shape, so the bot takes them for keys. */
+const teamKey = `sk-or-v1-${'1a2b3c4d'.repeat(8)}`;
+const researchKey = `sk-or-v1-${'9f8e7d6c'.repeat(8)}`;
+
+const replyTimeoutMs = 20 * 1000;
+const agentStartTimeoutMs = 60 * 1000;
+/** One send pacer interval and a margin: a line already on its way is in the topic after it. */
+const pacerSettleMs = 5000;
+
+let layout: IsolatedInstanceLayout | null = null;
+let charness: IsolatedCharness | null = null;
+let fakeTelegram: FakeTelegram;
+let fakeOpenCode: FakeOpenCodeServer;
+let general: TopicDriver;
+let driverA: TopicDriver;
+let driverB: TopicDriver;
+let driverC: TopicDriver;
+let driverD: TopicDriver;
+let defaultTmuxSessionsBefore: string[] = [];
+/** Topic A's one OpenCode conversation: every move keeps it. */
+let sessionA = '';
+/** Topic D's conversation, which the removal of its login leaves with an armed retry. */
+let sessionOfD = '';
+
+function getLayout(): IsolatedInstanceLayout {
+  if (!layout) throw new Error('the instance layout is not created yet');
+  return layout;
+}
+
+function getCharness(): IsolatedCharness {
+  if (!charness) throw new Error('charness is not started yet');
+  return charness;
+}
+
+function removeInstanceSync(): void {
+  removeIsolatedInstanceSync(layout, charness);
+}
+
+async function restartWithState(edit: (state: PersistedState) => void): Promise<void> {
+  charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), edit);
+}
+
+function getTopicKey(threadId: number): string {
+  return `${group.id}:${threadId}`;
+}
+
+function readAgent(threadId: number): NonNullable<PersistedState['agents']>[string] | undefined {
+  return readPersistedState(getLayout()).agents?.[getTopicKey(threadId)];
+}
+
+/** OpenCode's own sign-in store of the instance. */
+function getStoreAuthFile(): string {
+  return path.join(getLayout().instanceHome, '.local', 'share', 'opencode', 'auth.json');
+}
+
+function getLoginFolder(id: string): string {
+  return path.join(getLayout().dataDir, 'opencode-profiles', id);
+}
+
+function getLoginAuthFile(id: string): string {
+  return path.join(getLoginFolder(id), 'opencode', 'auth.json');
+}
+
+function readJson(file: string): Record<string, { type?: string; key?: string }> {
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function listRoutes(): FakeOpenCodeRoute[] {
+  return readJsonLines<FakeOpenCodeRoute>(path.join(getLayout().fakeLogDir, fakeOpenCodeRouteLog));
+}
+
+function listAuthLogins(): FakeOpenCodeAuthLogin[] {
+  return readJsonLines<FakeOpenCodeAuthLogin>(path.join(getLayout().fakeLogDir, fakeOpenCodeAuthLoginLog));
+}
+
+function getSessionOf(folder: string): string {
+  const folderPath = path.join(getLayout().workRoot, folder);
+  const session = [...fakeOpenCode.sessions.values()].filter((candidate) => candidate.directory === folderPath).at(-1);
+  assert.ok(session, `a fake OpenCode session for ${folderPath}`);
+  return session.id;
+}
+
+/** The message `screen` with its CURRENT text and keyboard. */
+function getCurrent(screen: FakeTelegramMessage): FakeTelegramMessage {
+  const current = fakeTelegram.getMessage(screen.message_id);
+  assert.ok(current && !current.isDeleted, 'the screen message is still there');
+  return current;
+}
+
+/** The callback data of the button `label` on the screen's CURRENT drawing. */
+function findButton(driver: TopicDriver, screen: FakeTelegramMessage, label: string): string {
+  const labels = driver.getKeyboardLabels(getCurrent(screen)).flat();
+  const index = labels.indexOf(label);
+  assert.ok(index >= 0, `the button «${label}» is on the screen: ${labels.join(' | ')}`);
+  return driver.getKeyboardData(getCurrent(screen)).flat()[index];
+}
+
+async function tapButton(driver: TopicDriver, screen: FakeTelegramMessage, label: string): Promise<string> {
+  return driver.tapAndAwaitAnswer(screen, findButton(driver, screen, label));
+}
+
+async function openAccounts(driver: TopicDriver, threadId: number): Promise<FakeTelegramMessage> {
+  const sentMessageId = fakeTelegram.pushOperatorMessage(threadId, '/accounts');
+  return driver.waitForMessage('the /accounts screen', (message) => message.message_id > sentMessageId && driver.getKeyboardData(message).flat().includes('acct_addmenu'));
+}
+
+/** ➕ → the service menu → `service` → the name prompt (a new message); resolves it. */
+async function startAdd(driver: TopicDriver, threadId: number, service: string, providerName: string): Promise<FakeTelegramMessage> {
+  const screen = await openAccounts(driver, threadId);
+  await driver.tapAndAwaitAnswer(screen, 'acct_addmenu');
+  await driver.waitForMessageText('the ➕ service menu', screen, (text) => text.startsWith('➕ Add an account — which service?'));
+  await tapButton(driver, screen, service);
+  return driver.waitForMessage('the name prompt', (message) => message.message_id > screen.message_id && message.text.startsWith(`➕ Name for the new ${providerName} account`));
+}
+
+/** The operator pastes a secret; resolves its message id once the bot deleted it. */
+async function pasteSecret(threadId: number, text: string, description: string): Promise<number> {
+  const messageId = fakeTelegram.pushOperatorMessage(threadId, text);
+  await getCharness().waitFor(`${description} to be deleted from the topic`, replyTimeoutMs, () => fakeTelegram.getMessage(messageId)?.isDeleted === true);
+  return messageId;
+}
+
+/** A labelled message from the operator that opens a turn; resolves once its prompt reached the fake (through whichever login). */
+async function ask(threadId: number, label: string): Promise<void> {
+  fakeTelegram.pushOperatorMessage(threadId, `${label} please carry on`);
+  await getCharness().waitFor(`the prompt ${label} to reach OpenCode`, agentStartTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(label)));
+}
+
+function getPromptOf(label: string): { sessionId: string; model: string | null } {
+  const prompt = fakeOpenCode.prompts.find((candidate) => candidate.text.includes(label));
+  assert.ok(prompt, `the prompt ${label}`);
+  return prompt;
+}
+
+/** The newest prompt a named login's server relayed. */
+function getNewestRoute(): FakeOpenCodeRoute | undefined {
+  return listRoutes().at(-1);
+}
+
+/** A turn of topic `threadId` that keeps working: its prompt is in, the session is busy. */
+async function startWorkingTurn(threadId: number, folder: string, label: string): Promise<string> {
+  await ask(threadId, label);
+  const sessionId = getSessionOf(folder);
+  fakeOpenCode.emitSessionBusy(sessionId);
+  return sessionId;
+}
+
+/** Wait until the topic's agent record says it runs on `account` (`undefined`: the store login). */
+async function waitForLogin(threadId: number, account: string | undefined, description: string): Promise<void> {
+  await getCharness().waitFor(description, agentStartTimeoutMs, () => readAgent(threadId)?.name === openCodeAdapterName && readAgent(threadId)?.openCodeProfileId === account);
+}
+
+/** A labelled prompt reaches the session and the routes say which login it came through. */
+async function assertPromptRoute(threadId: number, label: string, expected: { sessionId: string; login: string; model?: string }): Promise<void> {
+  const routesBefore = listRoutes().length;
+  await ask(threadId, label);
+  const prompt = getPromptOf(label);
+  assert.equal(prompt.sessionId, expected.sessionId, `${label}: the same conversation`);
+  if (expected.model !== undefined) assert.equal(prompt.model, expected.model, `${label}: the model`);
+  if (expected.login === 'store') {
+    assert.equal(listRoutes().length, routesBefore, `${label}: no named login's server relayed it — it went to the store login's server`);
+  } else {
+    await getCharness().waitFor(`${label} routed through ${expected.login}`, replyTimeoutMs, () => listRoutes().length > routesBefore);
+    assert.equal(getNewestRoute()?.account, expected.login, `${label}: through the login ${expected.login}`);
+  }
+}
+
+/** The topic's agent answers and its turn ends. */
+function endTurn(sessionId: string, label: string): void {
+  fakeOpenCode.emitSessionBusy(sessionId);
+  fakeOpenCode.emitAssistantText(sessionId, `msg_${label}`, `Answer to ${label}.`);
+  fakeOpenCode.emitSessionIdle(sessionId);
+}
+
+describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenCode server and CLI', () => {
+  before(async () => {
+    if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
+    layout = createIsolatedInstanceLayout('charness-ocaccounts-', [topicA.folder, topicB.folder, topicC.folder, topicD.folder], getFlowDeadlineMs());
+    defaultTmuxSessionsBefore = listTmuxSessions([]);
+
+    process.on('exit', removeInstanceSync);
+    process.once('SIGINT', exitOnSignal);
+    process.once('SIGTERM', exitOnSignal);
+
+    fakeTelegram = new FakeTelegram({ botUser, operator, group });
+    general = new TopicDriver(fakeTelegram, getCharness, generalTopicThreadId, replyTimeoutMs);
+    driverA = new TopicDriver(fakeTelegram, getCharness, topicA.threadId, replyTimeoutMs);
+    driverB = new TopicDriver(fakeTelegram, getCharness, topicB.threadId, replyTimeoutMs);
+    driverC = new TopicDriver(fakeTelegram, getCharness, topicC.threadId, replyTimeoutMs);
+    driverD = new TopicDriver(fakeTelegram, getCharness, topicD.threadId, replyTimeoutMs);
+    const apiRoot = await fakeTelegram.start();
+
+    // OpenCode's own store holds one ChatGPT sign-in, as `/connect` or `opencode auth login` by hand would have left it.
+    fs.mkdirSync(path.dirname(getStoreAuthFile()), { recursive: true });
+    fs.writeFileSync(getStoreAuthFile(), JSON.stringify({ openai: buildFakeChatGptCredential('store') }), { mode: 0o600 });
+    fakeOpenCode = new FakeOpenCodeServer({ version: fakeOpenCodeVersion, models: openCodeModels, defaultModel: `openai/${gpt}`, store: { authFile: getStoreAuthFile() } });
+    const openCodeUrl = await fakeOpenCode.start(await getFreePort());
+    writeFakeOpenCodeLoginsCli(layout, { version: fakeOpenCodeVersion, upstream: openCodeUrl, models: openCodeModels });
+    writeInstanceEnvFile(layout, {
+      TELEGRAM_BOT_TOKEN: fakeBotToken,
+      TELEGRAM_API_ROOT: apiRoot,
+      ALLOWED_GROUP_ID: group.id.toString(),
+      CHAT_MODE: 'group',
+      DATA_DIR: layout.dataDir,
+      WORK_ROOT: layout.workRoot,
+      TMUX_TMPDIR: layout.tmuxTmpDir,
+      CLAUDE_BIN: writeFakeClaudeLauncher(layout, null),
+      OPENCODE_URL: openCodeUrl,
+      SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
+      ...getTelegramFlowTestTimingsEnv({}),
+    });
+  });
+
+  after(async () => {
+    await charness?.stop();
+    removeInstanceSync();
+    await fakeTelegram?.stop();
+    await fakeOpenCode?.stop();
+    process.off('exit', removeInstanceSync);
+    process.off('SIGINT', exitOnSignal);
+    process.off('SIGTERM', exitOnSignal);
+    assert.deepEqual(listTmuxSessions([]), defaultTmuxSessionsBefore, 'the default tmux server was not touched');
+    assert.deepEqual(fakeOpenCode.unhandled, [], 'the bot asked the fake OpenCode for nothing it does not model');
+  });
+
+  it('boots against the fake OpenCode (adopted), binds four topics; topic A runs on the store login; /accounts lists it in the OpenCode section', async () => {
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    await general.sendAndAwaitReply('/timezone UTC', 'Timezone: UTC');
+    await general.sendAndAwaitReply('/limits switch on', 'Auto switch to a fallback model: ON for ALL topics');
+    for (const [driver, topic] of [[driverA, topicA], [driverB, topicB], [driverC, topicC], [driverD, topicD]] as const) {
+      await driver.sendAndAwaitReply(`/bind ${topic.folder}`, `Bound to \`${topic.folder}\``);
+      await driver.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
+    }
+    await driverA.sendAndAwaitReply('/opencode', 'ready in');
+    sessionA = getSessionOf(topicA.folder);
+
+    const screen = await openAccounts(driverA, topicA.threadId);
+    assert.match(screen.text, new RegExp(`^👤 This topic runs on: OpenCode «openai» · openai/${gpt.replace('.', '\\.')}\\n\\nClaude Code\\n\\n`));
+    assert.ok(screen.text.includes(`\n\nOpenCode\n\n✓ openai — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('store')} · 1 topic(s)\n\n`), screen.text);
+    assert.ok(screen.text.endsWith(`\n\n${enDict['account.usageHint']}\n${enDict['accounts.tapHint']}\n${enDict['account.autoSwitchHint']}`), 'the three hints close the screen');
+    assert.deepEqual(driverA.getKeyboardLabels(screen).at(-1), ['⚙️ Manage', '➕ Add']);
+  });
+
+  it('➕ → OpenCode · OpenRouter → «Team» → the key: the provider\'s first account goes into OpenCode\'s own store under that name; the key message is deleted', async () => {
+    const prompt = await startAdd(driverA, topicA.threadId, 'OpenCode · OpenRouter', 'OpenRouter');
+    assert.ok(driverA.getKeyboardLabels(prompt).flat().includes('Name it «openrouter»'), 'a one-tap name while the provider id is free');
+    fakeTelegram.pushOperatorMessage(topicA.threadId, 'Team');
+    await driverA.waitForMessage('the key prompt of the store login', (message) => message.message_id > prompt.message_id && message.text.startsWith('🔑 Send the API key for `openrouter`'));
+    await pasteSecret(topicA.threadId, teamKey, 'the Team key');
+    await driverA.waitForMessage('the store connect confirmation', (message) => message.message_id > prompt.message_id && message.text.startsWith('✅ Provider `openrouter` connected.'));
+
+    assert.deepEqual(readJson(getStoreAuthFile()).openrouter, { type: 'api', key: teamKey }, 'the store holds the key (PUT /auth/openrouter)');
+    assert.equal(readPersistedState(getLayout()).openCodeDefaultLabels && (readPersistedState(getLayout()).openCodeDefaultLabels as Record<string, string>).openrouter, 'Team', 'the bot keeps the name');
+    assert.ok(!fs.existsSync(path.join(getLayout().dataDir, 'opencode-profiles')) || fs.readdirSync(path.join(getLayout().dataDir, 'opencode-profiles')).length === 0, 'no named login was made');
+  });
+
+  it('➕ → OpenCode · OpenRouter → «Research» → the key: a second account of the provider is a named login with its own sign-in file; the store is untouched', async () => {
+    const storeBefore = fs.readFileSync(getStoreAuthFile(), 'utf8');
+    const prompt = await startAdd(driverA, topicA.threadId, 'OpenCode · OpenRouter', 'OpenRouter');
+    fakeTelegram.pushOperatorMessage(topicA.threadId, 'Research');
+    await driverA.waitForMessage('the key prompt of the named login', (message) => message.message_id > prompt.message_id && message.text.startsWith('🔑 Send the API key for «Research» (OpenRouter) as the next message'));
+    await pasteSecret(topicA.threadId, researchKey, 'the Research key');
+    await driverA.waitForMessage('the named login confirmation', (message) => message.message_id > prompt.message_id && message.text.startsWith('✅ OpenCode account «Research» signed in: OpenRouter · API key.'));
+
+    assert.deepEqual(readJson(getLoginAuthFile('research')).openrouter, { type: 'api', key: researchKey });
+    assert.equal(fs.readFileSync(path.join(getLoginFolder('research'), 'provider'), 'utf8'), 'openrouter');
+    assert.equal(fs.readFileSync(getStoreAuthFile(), 'utf8'), storeBefore, 'OpenCode\'s own store is untouched');
+    assert.ok(!driverA.listMessages().some((message) => message.text.includes(researchKey) || message.text.includes(teamKey)), 'no key is ever echoed');
+  });
+
+  it('➕ → OpenCode · OpenAI → «Second» → 🌐 browser: the link is relayed; another topic\'s browser sign-in is refused meanwhile; the pasted callback is deleted and replayed, and the account signs in with its email and plan', async () => {
+    const storeBefore = fs.readFileSync(getStoreAuthFile(), 'utf8');
+    const prompt = await startAdd(driverA, topicA.threadId, 'OpenCode · OpenAI', 'OpenAI');
+    fakeTelegram.pushOperatorMessage(topicA.threadId, 'Second');
+    const menu = await driverA.waitForMessage('the method menu', (message) => message.message_id > prompt.message_id && message.text.startsWith('🔐 «Second» (OpenAI) — how to sign in?'));
+    assert.deepEqual(driverA.getKeyboardLabels(menu), [['🌐 ChatGPT in the browser'], ['📟 ChatGPT with a device code'], ['🔑 API key']]);
+    assert.ok(menu.text.includes(enDict['connect.methodHint_chatGptBrowser']) && menu.text.includes(enDict['connect.methodHint_chatGptDevice']), 'one line per method');
+    await tapButton(driverA, menu, '🌐 ChatGPT in the browser');
+    const link = await driverA.waitForMessage('the sign-in link', (message) => message.message_id > menu.message_id && message.text.startsWith('🔓 To sign in «Second» (OpenAI): open https://auth.example.test/oauth/authorize?'));
+    await driverA.waitForMessage('the loopback hint', (message) => message.message_id > menu.message_id && message.text.startsWith('🔑 Your browser then opens a `localhost` page'));
+    const authorize = new URL(/https:\/\/\S+/.exec(link.text)?.[0] ?? '');
+    const redirect = new URL(authorize.searchParams.get('redirect_uri') ?? '');
+    const state = authorize.searchParams.get('state') ?? '';
+    assert.ok(redirect.hostname === 'localhost' && state !== '', 'a loopback redirect and a state');
+
+    // Another topic: a browser sign-in of the same provider cannot listen while this one waits — refused before any CLI runs.
+    const loginsBefore = listAuthLogins().length;
+    const promptB = await startAdd(driverB, topicB.threadId, 'OpenCode · OpenAI', 'OpenAI');
+    fakeTelegram.pushOperatorMessage(topicB.threadId, 'Third');
+    const menuB = await driverB.waitForMessage('the method menu in topic B', (message) => message.message_id > promptB.message_id && message.text.startsWith('🔐 «Third» (OpenAI) — how to sign in?'));
+    await tapButton(driverB, menuB, '🌐 ChatGPT in the browser');
+    await driverB.waitForMessage('the busy line', (message) => message.message_id > menuB.message_id && message.text.startsWith('⏳ Another OpenAI sign-in in the browser is waiting (topic '));
+    assert.equal(listAuthLogins().length, loginsBefore, 'no second `opencode auth login` was started');
+
+    // Back in A: the address the browser could not open, pasted — deleted, replayed to the CLI's own callback.
+    const callback = `http://localhost:${redirect.port}/auth/callback?code=fake-authorization-code-1234&state=${state}`;
+    await pasteSecret(topicA.threadId, callback, 'the pasted callback address');
+    await driverA.waitForMessage('the relayed line', (message) => message.message_id > link.message_id && message.text === enDict['agent.login_code_relayed'].replace('{agent}', 'OpenCode'));
+    await driverA.waitForMessage('the sign-in confirmation with email and plan', (message) => message.message_id > link.message_id && message.text.startsWith(`✅ OpenCode account «Second» signed in: OpenAI · ChatGPT plus, ${getFakeChatGptEmail('second')}.`));
+    assert.equal(readJson(getLoginAuthFile('second')).openai?.type, 'oauth', 'the login is in the named folder');
+    assert.equal(fs.readFileSync(getStoreAuthFile(), 'utf8'), storeBefore, 'OpenCode\'s own store is untouched');
+    assert.deepEqual(listAuthLogins().filter((login) => login.account === 'second').map(({ provider, method }) => ({ provider, method })), [{ provider: 'openai', method: 'ChatGPT Pro/Plus (browser)' }]);
+  });
+
+  it('/accounts: every account a block one blank line apart, ✓ on the store login the topic runs on, a signed-out login as 🔑; old buttons of removed kinds answer «out of date» and act on nothing', async () => {
+    const screen = await openAccounts(driverA, topicA.threadId);
+    const openCodeSection = screen.text.slice(screen.text.indexOf('\n\nOpenCode\n\n') + 2, screen.text.indexOf(`\n\n${enDict['account.usageHint']}`));
+    assert.equal(openCodeSection, [
+      'OpenCode',
+      `✓ openai — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('store')} · 1 topic(s)`,
+      `• Second — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('second')}`,
+      `• Third — OpenAI · ${enDict['accounts.oc.notSignedIn']}`,
+      '• Team — OpenRouter · API key',
+      '• Research — OpenRouter · API key',
+    ].join('\n\n'));
+    const openCodeRows = driverA.getKeyboardLabels(screen).flat().filter((label) => label.includes('OpenCode · '));
+    assert.deepEqual(openCodeRows, ['✓ OpenCode · openai', 'OpenCode · Second · openai', '🔑 OpenCode · Third · openai', 'OpenCode · Team · openrouter', 'OpenCode · Research · openrouter']);
+
+    const agentBefore = JSON.stringify(readAgent(topicA.threadId));
+    for (const retired of ['acct_ocuse_0', 'acct_addchatgpt', 'acct_chatgpt_use_second']) {
+      assert.equal(await driverA.tapAndAwaitAnswer(screen, retired), enDict['accounts.stale'], `${retired} answers «out of date»`);
+    }
+    assert.equal(JSON.stringify(readAgent(topicA.threadId)), agentBefore, 'nothing moved');
+  });
+
+  it('a move while the agent works waits for the turn\'s end, then the SAME conversation runs on the login, model kept; the ✓ row opens that login\'s model page', async () => {
+    await startWorkingTurn(topicA.threadId, topicA.folder, 'MOVE-1');
+    const screen = await openAccounts(driverA, topicA.threadId);
+    assert.equal(await tapButton(driverA, screen, 'OpenCode · Second · openai'), 'Switches to «Second» when the current turn ends.');
+    // Load-bearing: the move waits — the agent record does not change while the turn runs.
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, undefined, 'still on the store login while the turn runs');
+    endTurn(sessionA, 'MOVE-1');
+    await waitForLogin(topicA.threadId, 'second', 'the waiting move to land at the turn\'s end');
+    await assertPromptRoute(topicA.threadId, 'MOVE-2', { sessionId: sessionA, login: 'second', model: `openai/${gpt}` });
+    endTurn(sessionA, 'MOVE-2');
+
+    const again = await openAccounts(driverA, topicA.threadId);
+    assert.ok(again.text.startsWith('👤 This topic runs on: OpenCode «Second» · '), again.text.split('\n')[0]);
+    await tapButton(driverA, again, '✓ OpenCode · Second · openai');
+    await driverA.waitForMessageText('Second\'s model page', again, (text) => text === 'OpenCode · openai — pick the model for this topic:');
+    await tapButton(driverA, again, gptMini);
+    await assertPromptRoute(topicA.threadId, 'MOVE-3', { sessionId: sessionA, login: 'second', model: `openai/${gptMini}` });
+    endTurn(sessionA, 'MOVE-3');
+  });
+
+  it('an idle topic moves to the store login at once, same conversation and model; /esc drops a move that waits for the turn\'s end', async () => {
+    const screen = await openAccounts(driverA, topicA.threadId);
+    await tapButton(driverA, screen, 'OpenCode · openai');
+    await waitForLogin(topicA.threadId, undefined, 'the move onto the store login');
+    await assertPromptRoute(topicA.threadId, 'BACK-1', { sessionId: sessionA, login: 'store', model: `openai/${gptMini}` });
+    endTurn(sessionA, 'BACK-1');
+
+    await startWorkingTurn(topicA.threadId, topicA.folder, 'ESC-1');
+    const picker = await openAccounts(driverA, topicA.threadId);
+    assert.equal(await tapButton(driverA, picker, 'OpenCode · Second · openai'), 'Switches to «Second» when the current turn ends.');
+    fakeTelegram.pushOperatorMessage(topicA.threadId, '/esc');
+    await driverA.waitForMessage('the line that the waiting move is cancelled', (message) => message.text === enDict['accounts.openCodeMoveCancelled'].replace('{name}', 'Second'));
+    // The abort ends the turn: a move still waiting would land within its one-second poll.
+    await getCharness().waitFor('the abort of the turn', replyTimeoutMs, () => fakeOpenCode.listRequests('POST', `/session/${sessionA}/abort`).length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, undefined, 'the dropped move never lands');
+    await assertPromptRoute(topicA.threadId, 'ESC-2', { sessionId: sessionA, login: 'store' });
+    endTurn(sessionA, 'ESC-2');
+  });
+
+  it('a waiting move whose turn ends in a usage limit, auto switch ON and another rung in the list: ONE move, onto the operator\'s pick, and ONE notice', async () => {
+    await restartWithState((persisted) => {
+      persisted.fallbackChain = [{ backend: 'opencode', providerId: 'openrouter', modelId: routerModel, account: 'research' }];
+    });
+    await startWorkingTurn(topicA.threadId, topicA.folder, 'LIMIT-1');
+    const noticesBefore = listSwitchNotices(driverA).length;
+    const routesBefore = listRoutes().length;
+    const screen = await openAccounts(driverA, topicA.threadId);
+    assert.equal(await tapButton(driverA, screen, 'OpenCode · Second · openai'), 'Switches to «Second» when the current turn ends.');
+    const cancelLine = enDict['accounts.openCodeMoveCancelled'].replace('{name}', 'Second');
+    const cancelLinesBefore = driverA.listMessages().filter((message) => message.text === cancelLine).length;
+    fakeOpenCode.emitUsageLimit(sessionA, computeResetsAtIso(2));
+    fakeOpenCode.emitSessionIdle(sessionA);
+
+    await waitForLogin(topicA.threadId, 'second', 'the limit move onto the operator\'s pick');
+    await getCharness().waitFor('the continue prompt through Second', agentStartTimeoutMs, () => listRoutes().slice(routesBefore).some((route) => route.account === 'second'));
+    await new Promise((resolve) => setTimeout(resolve, pacerSettleMs));
+    assert.equal(listSwitchNotices(driverA).length, noticesBefore + 1, 'one notice');
+    assert.ok(listSwitchNotices(driverA).at(-1)?.text.includes('Second'), listSwitchNotices(driverA).at(-1)?.text);
+    assert.ok(!listRoutes().slice(routesBefore).some((route) => route.account === 'research'), 'never onto the list\'s rung');
+    assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, 'second', 'one move: it stays on the pick');
+    assert.equal(driverA.listMessages().filter((message) => message.text === cancelLine).length, cancelLinesBefore, 'the pick is not called off');
+    endTurn(sessionA, 'LIMIT-1');
+  });
+
+  it('/limits: a named login\'s row → its model page → a pick moves the topic onto it (same session); a signed-out login\'s 🔑 row starts its sign-in (📟 device code); a tap from an older drawing is refused', async () => {
+    const board = await openLimitsBoard(fakeTelegram, driverA, topicA.threadId);
+    const rows = driverA.getKeyboardLabels(board.message).flat().filter((label) => label.includes('OpenCode · '));
+    assert.deepEqual(rows, ['OpenCode · openai', '✓ OpenCode · Second · openai', '🔑 OpenCode · Third · openai', 'OpenCode · Team · openrouter', 'OpenCode · Research · openrouter']);
+    const olderStoreRow = board.rowData('OpenCode · openai');
+
+    await driverA.tapAndAwaitAnswer(board.message, board.rowData('OpenCode · Research'));
+    await driverA.waitForMessageText('Research\'s model page', board.message, (text) => text === 'OpenCode · openrouter — pick the model for this topic:');
+    await tapButton(driverA, board.message, routerModel);
+    await waitForLogin(topicA.threadId, 'research', 'the move onto Research');
+    await assertPromptRoute(topicA.threadId, 'BOARD-1', { sessionId: sessionA, login: 'research', model: `openrouter/${routerModel}` });
+    endTurn(sessionA, 'BOARD-1');
+
+    // The board is drawn again after the pick: a button of its older drawing is refused, never acted on.
+    await getCharness().waitFor('the board drawn again', replyTimeoutMs, () => driverA.getKeyboardData(getCurrent(board.message)).flat().some((data) => data.startsWith('lim_')) && !driverA.getKeyboardData(getCurrent(board.message)).flat().includes(olderStoreRow));
+    const drawingBeforeStaleTap = JSON.stringify(driverA.getKeyboardData(getCurrent(board.message)));
+    assert.equal(await driverA.tapAndAwaitAnswer(board.message, olderStoreRow), enDict['accounts.stale']);
+    assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, 'research', 'the older tap moved nothing');
+    // The refusal draws the board anew (new revision): its buttons are read once that drawing is there.
+    await getCharness().waitFor('the board drawn anew after the refusal', replyTimeoutMs, () => JSON.stringify(driverA.getKeyboardData(getCurrent(board.message))) !== drawingBeforeStaleTap);
+
+    // Third's models cannot be read once it signs in: its row then goes, its usage entry stays (the next step).
+    fs.mkdirSync(path.dirname(getLoginAuthFile('third')), { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(getLoginAuthFile('third')), fakeNoModelsFileName), '');
+    const signInAnswer = await tapButton(driverA, board.message, '🔑 OpenCode · Third · openai');
+    assert.equal(signInAnswer, '', 'the 🔑 row is answered without a toast: the sign-in is the answer');
+    const menu = await driverA.waitForMessage('Third\'s method menu', (message) => message.message_id > board.message.message_id && message.text.startsWith('🔐 «Third» (OpenAI) — how to sign in?'))
+      .catch((error: Error) => { throw new Error(`${error.message.split('\n')[0]}; the topic's last lines: ${JSON.stringify(driverA.listMessages().slice(-4).map((message) => message.text.slice(0, 100)))}`); });
+    await tapButton(driverA, menu, '📟 ChatGPT with a device code');
+    await driverA.waitForMessage('the device code', (message) => message.message_id > menu.message_id && message.text.startsWith('🔓 To sign in «Third» (OpenAI): open https://auth.example.test/codex/device and enter the code `TEST-1234`.'));
+    await driverA.waitForMessage('Third signed in', (message) => message.message_id > menu.message_id && message.text.startsWith(`✅ OpenCode account «Third» signed in: OpenAI · ChatGPT plus, ${getFakeChatGptEmail('third')}.`));
+    assert.equal(readJson(getLoginAuthFile('third')).openai?.type, 'oauth');
+  });
+
+  it('/limits: the named logins\' ChatGPT usage entries, each one blank line from the others; a login whose models cannot be read keeps its entry, not its row (after the main builder\'s S6 fix)', async () => {
+    const inHours = (hours: number): string => new Date(Date.now() + hours * 3_600_000 + 30_000).toISOString();
+    const loginKeyOf = (id: string): string => {
+      const credential = parseOpenCodeCredentials(JSON.parse(fs.readFileSync(getLoginAuthFile(id), 'utf8')))?.openai;
+      assert.ok(credential, `${id} is signed in`);
+      return getOpenCodeLoginKey(credential);
+    };
+    const usage = (session: number, week: number) => ({
+      fetchedAt: new Date().toISOString(),
+      source: 'api',
+      buckets: [{ kind: 'session', percent: session, resetsAt: inHours(1), scopeModel: null }, { kind: 'weekly_all', percent: week, resetsAt: inHours(6 * 24), scopeModel: null }],
+    });
+    // Read before the restart: an edit that threw would leave the bot stopped for every later step.
+    const accountUsage = {
+      second: { authKind: 'subscription', loginKey: loginKeyOf('second'), usage: usage(91, 58) },
+      third: { authKind: 'subscription', loginKey: loginKeyOf('third'), usage: usage(33, 12) },
+    };
+    await restartWithState((persisted) => {
+      persisted.openCodeAccountUsage = accountUsage;
+    });
+    const board = await openLimitsBoard(fakeTelegram, driverA, topicA.threadId);
+    assert.match(board.message.text, /\n\nSecond \(ChatGPT\) — ⏱ 5h 91% 🔄 in 1h · week 58% 🔄 in 6d[^\n]*\n\n/, 'Second\'s windows, one blank line from the other entries');
+    assert.ok(!driverA.getKeyboardLabels(board.message).flat().some((label) => label.includes('Third')), 'a login with no models has no row');
+    assert.match(board.message.text, /\n\nThird \(ChatGPT\) — ⏱ 5h 33% 🔄 in 1h · week 12% 🔄 in 6d[^\n]*\n\n/, 'but keeps its usage entry (D23) — the main builder\'s fix of the S6 review\'s Warning 2');
+  });
+
+  it('/limits: a row button of the format before the revision (`lim_o_<i>`) answers «out of date» and acts on nothing (after the main builder\'s S6 fix)', async () => {
+    const board = await openLimitsBoard(fakeTelegram, driverA, topicA.threadId);
+    const agentBefore = JSON.stringify(readAgent(topicA.threadId));
+    assert.equal(await driverA.tapAndAwaitAnswer(board.message, 'lim_o_0'), enDict['accounts.stale'], 'the S6 review\'s Warning 1');
+    assert.equal(JSON.stringify(readAgent(topicA.threadId)), agentBefore);
+  });
+
+  it('⚙️ Manage → an OpenCode account\'s own screen → ✏️ Rename: the name changes on its screen and in its folder', async () => {
+    const screen = await openAccounts(driverA, topicA.threadId);
+    // Topic A goes back onto Second for the removal below (from Research, another provider: its model page, then a pick).
+    if (readAgent(topicA.threadId)?.openCodeProfileId !== 'second') {
+      await tapButton(driverA, screen, 'OpenCode · Second · openai');
+      await driverA.waitForMessageText('Second\'s model page', screen, (text) => text.endsWith('pick the model for this topic:'));
+      await tapButton(driverA, screen, gpt);
+      await waitForLogin(topicA.threadId, 'second', 'topic A back on Second');
+    }
+
+    const manage = await openAccounts(driverA, topicA.threadId);
+    await driverA.tapAndAwaitAnswer(manage, 'acct_mgl');
+    await driverA.waitForMessageText('⚙️ Which account?', manage, (text) => text.startsWith(enDict['accounts.manageTitle']));
+    await tapButton(driverA, manage, 'OpenCode · Second · openai');
+    await driverA.waitForMessageText('Second\'s own screen', manage, (text) => text.startsWith('🔌 OpenCode account «Second»'));
+    assert.deepEqual(driverA.getKeyboardLabels(getCurrent(manage)), [['🔑 Sign in again'], ['✏️ Rename'], ['🗑 Remove'], ['⬅️ Back']]);
+    await tapButton(driverA, manage, '✏️ Rename');
+    await driverA.waitForMessage('the rename prompt', (message) => message.message_id > manage.message_id && message.text.startsWith('✏️ New name for «Second»'));
+    fakeTelegram.pushOperatorMessage(topicA.threadId, 'Second Plus');
+    await getCharness().waitFor('the new name in the login\'s folder', replyTimeoutMs, () => fs.readFileSync(path.join(getLoginFolder('second'), 'label'), 'utf8') === 'Second Plus');
+    const after = await openAccounts(driverA, topicA.threadId);
+    assert.ok(after.text.includes(`\n\n✓ Second Plus — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('second')} · 1 topic(s)\n`), after.text);
+    assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, 'second', 'the topic keeps the account');
+  });
+
+  it('⚙️ → 🗑 Remove a named login: its topics — mid-turn, waiting on its usage limit, with an armed retry of a temporary error — move to the store login with their conversations; a sign-in of it under way stops and leaves no auth.json', async () => {
+    await restartWithState((persisted) => {
+      persisted.fallbackChain = [];
+      delete persisted.openCodeModelLimits;
+    });
+    // Topics C and D run on Second Plus too.
+    for (const [driver, topic] of [[driverC, topicC], [driverD, topicD]] as const) {
+      await driver.sendAndAwaitReply('/opencode', 'ready in');
+      const screen = await openAccounts(driver, topic.threadId);
+      await tapButton(driver, screen, 'OpenCode · Second Plus · openai');
+      await waitForLogin(topic.threadId, 'second', `topic ${topic.folder} on Second Plus`);
+    }
+    const sessionC = getSessionOf(topicC.folder);
+    const sessionD = getSessionOf(topicD.folder);
+    sessionOfD = sessionD;
+    // C: its turn hits Second Plus's usage limit, nothing else in the list — the wait is armed.
+    // A real turn is busy before it fails (an idle with no turn behind it reads as a wedged prompt, and the request is run again).
+    await startWorkingTurn(topicC.threadId, topicC.folder, 'WAIT-C');
+    fakeOpenCode.emitUsageLimit(sessionC, computeResetsAtIso(2));
+    fakeOpenCode.emitSessionIdle(sessionC);
+    await getCharness().waitFor('C\'s usage-limit wait', replyTimeoutMs, () => readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicC.threadId)]?.kind === 'usageLimit');
+    // D: its turn fails with a temporary error — a retry is armed minutes ahead.
+    await startWorkingTurn(topicD.threadId, topicD.folder, 'RETRY-D');
+    // As the real server fails a turn: the step's assistant message stored with the error, then the error and the idle (a turn with no
+    // assistant message at all reads as a wedged session, which the bot runs again).
+    const overloaded = { name: 'APIError', data: { message: 'The provider is overloaded (529)', statusCode: 529, isRetryable: false } };
+    fakeOpenCode.emitFailedAssistantMessage(sessionD, 'msg_retry_d', overloaded);
+    fakeOpenCode.emitSessionError(sessionD, overloaded);
+    fakeOpenCode.emitSessionIdle(sessionD);
+    await getCharness().waitFor('D\'s retry', replyTimeoutMs, () => readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicD.threadId)]?.kind === 'transient');
+    // A: mid-turn.
+    await startWorkingTurn(topicA.threadId, topicA.folder, 'REMOVE-A');
+    // B: signs Second Plus in again; the CLI waits (the hold file) — a sign-in under way.
+    fs.writeFileSync(path.join(path.dirname(getLoginAuthFile('second')), fakeSignInHoldFileName), '');
+    const manageB = await openAccounts(driverB, topicB.threadId);
+    await driverB.tapAndAwaitAnswer(manageB, 'acct_mgl');
+    await driverB.waitForMessageText('⚙️ in B', manageB, (text) => text.startsWith(enDict['accounts.manageTitle']));
+    await tapButton(driverB, manageB, 'OpenCode · Second Plus · openai');
+    await driverB.waitForMessageText('Second Plus\'s screen in B', manageB, (text) => text.startsWith('🔌 OpenCode account «Second Plus»'));
+    await tapButton(driverB, manageB, '🔑 Sign in again');
+    const menuB = await driverB.waitForMessage('the method menu in B', (message) => message.message_id > manageB.message_id && message.text.startsWith('🔐 «Second Plus» (OpenAI) — how to sign in?'));
+    await tapButton(driverB, menuB, '📟 ChatGPT with a device code');
+    await driverB.waitForMessage('the device code in B', (message) => message.message_id > menuB.message_id && message.text.includes('TEST-1234'));
+    const heldSignIn = listAuthLogins().filter((login) => login.account === 'second').at(-1);
+    assert.ok(heldSignIn && heldSignIn.method === 'ChatGPT Pro/Plus (headless)', 'the sign-in under way');
+
+    const promptsOfC = fakeOpenCode.prompts.filter((prompt) => prompt.sessionId === sessionC).length;
+    const manage = await openAccounts(driverA, topicA.threadId);
+    await driverA.tapAndAwaitAnswer(manage, 'acct_mgl');
+    await driverA.waitForMessageText('⚙️ in A', manage, (text) => text.startsWith(enDict['accounts.manageTitle']));
+    await tapButton(driverA, manage, 'OpenCode · Second Plus · openai');
+    await driverA.waitForMessageText('Second Plus\'s screen', manage, (text) => text.startsWith('🔌 OpenCode account «Second Plus»'));
+    await tapButton(driverA, manage, '🗑 Remove');
+    await driverA.waitForMessageText('the confirmation', manage, (text) => text.startsWith('🗑 Remove the OpenCode account «Second Plus»'));
+    assert.ok(getCurrent(manage).text.includes('3 topic(s) run on it and move to «openai» with their conversation.'), getCurrent(manage).text);
+    assert.equal(readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicD.threadId)]?.kind, 'transient', 'precondition: D\'s retry is armed when the login is removed');
+    assert.equal(readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicC.threadId)]?.kind, 'usageLimit', 'precondition: C waits on the limit when the login is removed');
+    const answer = await tapButton(driverA, manage, '🗑 Yes, remove «Second Plus»');
+    const removedLine = '✅ OpenCode account «Second Plus» removed.';
+    await getCharness().waitFor('the removal confirmed', replyTimeoutMs, () => answer.includes(removedLine) || driverA.listMessages().some((message) => message.text.startsWith(removedLine)));
+    const confirmation = answer.includes(removedLine) ? answer : driverA.listMessages().find((message) => message.text.startsWith(removedLine))?.text ?? '';
+    assert.ok(confirmation.includes('3 topic(s) moved to «openai».'), confirmation);
+
+    for (const topic of [topicA, topicC, topicD]) assert.equal(readAgent(topic.threadId)?.openCodeProfileId, undefined, `${topic.folder} runs on the store login`);
+    assert.ok(!fs.existsSync(getLoginAuthFile('second')), 'the sign-in is deleted — and the stopped one wrote none');
+    assert.ok(!fs.existsSync(path.join(getLoginFolder('second'), 'label')), 'the name is gone');
+    await driverB.waitForMessage('B told its sign-in stopped', (message) => message.text === enDict['connect.accountGone'].replace('{name}', 'Second Plus'));
+    assert.throws(() => process.kill(heldSignIn.pid, 0), 'the held `opencode auth login` was stopped');
+
+    // A: the same conversation, now through the store login.
+    fakeOpenCode.emitSessionIdle(sessionA);
+    await assertPromptRoute(topicA.threadId, 'AFTER-A', { sessionId: sessionA, login: 'store' });
+    // C: no longer waits for Second Plus's reset — it continues at once, on the store login.
+    await getCharness().waitFor('C to continue at once', agentStartTimeoutMs, () => fakeOpenCode.prompts.filter((prompt) => prompt.sessionId === sessionC).length > promptsOfC);
+    assert.equal(readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicC.threadId)], undefined, 'C\'s wait is dropped');
+  });
+
+  it('the topic of the removal with an armed retry of a temporary error keeps it, and it fires under the store login (after the main builder\'s fix: the move\'s stop must not cancel it)', async () => {
+    // D: keeps its retry; when it comes due it fires on the store login (moved forward through a restart: its backoff is minutes).
+    assert.equal(readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicD.threadId)]?.kind, 'transient', 'D keeps its armed retry');
+    const routesBefore = listRoutes().length;
+    const promptsOfD = fakeOpenCode.prompts.filter((prompt) => prompt.sessionId === sessionOfD).length;
+    await restartWithState((persisted) => {
+      const retry = persisted.apiRetries?.[getTopicKey(topicD.threadId)];
+      assert.ok(retry, 'D\'s retry is persisted');
+      retry.fireAt = Date.now() + 2000;
+    });
+    await getCharness().waitFor('D\'s retry to fire', agentStartTimeoutMs, () => fakeOpenCode.prompts.filter((prompt) => prompt.sessionId === sessionOfD).length > promptsOfD);
+    assert.equal(listRoutes().length, routesBefore, 'the retry went to the store login\'s server');
+  });
+});

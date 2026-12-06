@@ -11,6 +11,8 @@
  *     its row reads «Sonnet · high» and «All to built-in values» appears; the topic's own `/workers` shows the same bot-wide values
  *   → the agent asks `claude_profiles {role: builder}`: the launch, «the bot's default — your own instructions win», then the account
  *   → Reviewer → OpenCode → openai → gpt-6-astra → medium; the agent's answer names `opencode run … --variant medium`, no account needed
+ *   → named OpenCode logins added while the bot runs are in `openCodeAccounts`: a ChatGPT one beside the store's, an OpenRouter one with its
+ *     provider, API key, folder and the provider's key variable to unset; a named login's usage kept in `state.json` survives a restart
  *   → the provider disconnects (the catalog no longer lists it; a restart drops the adapter's cache): the overview warns, the role's row
  *     carries ⚠️, and the agent is told to launch it on its own model
  *   → `/bot_skills`: its «🛠 Worker models» row opens the screen as a NEW message, the picker untouched; with the skills off the screen says so
@@ -47,7 +49,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { readPersistedState as readFlowState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { createOpenCodeProfile, type OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
 import { getOpenCodeAuthFilePath } from '../utils/openCodeAuthLogin';
@@ -278,6 +280,41 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
     assert.equal(named[1].env.XDG_DATA_HOME, team.dataHome);
     assert.ok(named[1].unsetEnv.includes('OPENROUTER_API_KEY'), 'a worker on the named login never runs on an OpenRouter key from the agent\'s environment');
     assert.doesNotMatch(JSON.stringify(report), /fixture-only|fixture-router-key/);
+  });
+
+  it('a named login\'s usage the poller wrote to state.json is still served after a restart (D28)', async () => {
+    // The ChatGPT login of the step before was polled by its call (its token is expired: a stale reading, no request): the record is in
+    // state.json. A good reading an earlier poll left there (seeded) must come back after a restart — the poller only marks it stale.
+    const stored = readFlowState(getLayout()).openCodeAccountUsage as Record<string, { loginKey: string }> | undefined;
+    assert.ok(stored?.second?.loginKey, `the poller wrote the named login's record to state.json: ${JSON.stringify(stored)}`);
+    charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
+      const usage = persisted.openCodeAccountUsage as Record<string, Record<string, unknown>>;
+      usage.second = {
+        ...usage.second,
+        usage: { fetchedAt: new Date().toISOString(), source: 'api', buckets: [{ kind: 'session', percent: 42, resetsAt: new Date(Date.now() + 3_600_000).toISOString(), scopeModel: null }] },
+      };
+    });
+    const { report } = await askProfilesAsAgent({ model: 'openai/gpt-6-astra' });
+    const second = report.openCodeAccounts.find((account) => account.id === 'second');
+    assert.deepEqual(second?.usage?.buckets.map((bucket) => bucket.percent), [42], 'the reading kept in state.json is served after the restart');
+  });
+
+  it('a named OpenRouter login is in openCodeAccounts with its provider, API key and folder; its unsetEnv carries the provider\'s key variable (S7, D29 — after the main builder\'s S7)', async () => {
+    const routerKey = `sk-or-v1-fixture-only-${'0'.repeat(40)}`;
+    const router = writeIntoRunningInstance(getLayout(), () => {
+      const named = createOpenCodeProfile(getLayout().dataDir, 'team-router', 'Team Router', 'openrouter');
+      const authFile = getOpenCodeAuthFilePath({ XDG_DATA_HOME: named.dataHome });
+      dataDirFs.mkdirSync(path.dirname(authFile));
+      dataDirFs.writeFileSync(authFile, JSON.stringify({ openrouter: { type: 'api', key: routerKey } }));
+      return named;
+    });
+    const { report } = await askProfilesAsAgent({ model: 'openai/gpt-6-astra' });
+    const entry = report.openCodeAccounts.find((account) => account.id === 'team-router');
+    assert.ok(entry, `the named OpenRouter login is listed: ${JSON.stringify(report.openCodeAccounts.map(({ id, provider }) => ({ id, provider })))}`);
+    assert.deepEqual({ provider: entry.provider, label: entry.label, loggedIn: entry.loggedIn, authKind: entry.authKind }, { provider: 'openrouter', label: 'Team Router', loggedIn: true, authKind: 'apiKey' });
+    assert.equal(entry.env.XDG_DATA_HOME, router.dataHome, 'a worker launched with this env uses the login\'s own key');
+    assert.doesNotMatch(JSON.stringify(report), /fixture-only/, 'no key reaches the agent');
+    assert.ok(entry.unsetEnv.includes('OPENROUTER_API_KEY'), `the provider's own key variable is unset for the worker: ${entry.unsetEnv.join(', ')}`);
   });
 
   it('the provider disconnects: the overview warns and marks the row, and the agent is told to launch the reviewer on its own model', async () => {

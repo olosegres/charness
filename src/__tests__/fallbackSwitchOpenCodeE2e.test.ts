@@ -48,6 +48,13 @@
  *   · an idle Claude account whose last reading is frozen (stale, 100 %, its resets already passed — the bot could not
  *     re-read it: no login token) shows as a bare 0 % (no countdown) with the stale mark on both screens, never «100% 🔄 in 1m».
  *
+ * Then the named ChatGPT logins in the fallback list (`/limits_autoswitch`, D26):
+ *   · ➕ Add lists the accounts: `OpenCode · Work ChatGPT · openai` → a model → the rung in `state.json` carries the login, its row the
+ *     login's name;
+ *   · a usage limit on a named login marks THAT login's model only and auto switch moves the topic onto the next rung — another login of
+ *     the same provider — with the same conversation;
+ *   · a store login the operator named shows that name on its rung.
+ *
  * Nothing leaves the machine: every server is on loopback and every agent is a fake. Everything the test starts is
  * stopped in `after`.
  */
@@ -160,7 +167,8 @@ if (args[0] === 'auth') {
   if (!process.env.XDG_DATA_HOME) process.exit(3);
   console.log('Go to: https://auth.example.test/codex/device\\nEnter code: TEST-1234');
   mkdirSync(authDir, { recursive: true });
-  writeFileSync(authFile, JSON.stringify({ openai: { type: 'oauth', access: path.basename(process.env.XDG_DATA_HOME) } }));
+  // Expired: the bot's usage poller then never sends the fake token to the real ChatGPT usage endpoint (nothing leaves the machine).
+  writeFileSync(authFile, JSON.stringify({ openai: { type: 'oauth', access: path.basename(process.env.XDG_DATA_HOME), expires: 1 } }));
 } else if (args.join(' ') === 'db path') {
   console.log(path.join(authDir, 'opencode-custom.db'));
 } else if (args[0] === 'serve') {
@@ -1072,5 +1080,84 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     assert.equal(countDropped(), 1, 'told once, for the message the agent never read');
     assert.equal(readRequestCloseReasons().get(unreadRequestId), 'cancelled');
     assert.ok(!readTurns().some((turn) => turn.issueKey === 'UQ-2'), 'the agent never read it');
+  });
+
+  /** The fallback list's screen in topic A; resolves it. */
+  async function openFallbackList(): Promise<FakeTelegramMessage> {
+    return claudeTopic.sendAndAwaitReply('/limits_autoswitch', 'Runs on:');
+  }
+
+  /** The labels of the list's rung buttons (`1. …`), on the screen's current drawing. */
+  function listRungLabels(screen: FakeTelegramMessage): string[] {
+    return claudeTopic.getKeyboardLabels(screen).flat().filter((label) => /^(✓ )?\d+\. /.test(label));
+  }
+
+  it('/limits_autoswitch ➕ Add lists the accounts: a named login → its model → the rung in state.json carries the login and its row reads the login\'s name (S6 review, Warning 4)', async () => {
+    await restartWithState((persisted) => {
+      for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;
+      persisted.fallbackChain = [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }];
+    });
+    const screen = await openFallbackList();
+    await claudeTopic.tapAndAwaitAnswer(screen, 'fbk_add');
+    await claudeTopic.waitForMessageText('the account step', screen, (text) => text === enDict['fallback.pickAccount']);
+    const accountLabels = claudeTopic.getKeyboardLabels(screen).flat();
+    for (const label of ['OpenCode · openai', 'OpenCode · Work ChatGPT · openai', 'OpenCode · Personal ChatGPT · openai']) assert.ok(accountLabels.includes(label), `«${label}» in ${accountLabels.join(' | ')}`);
+    await claudeTopic.tapAndAwaitAnswer(screen, claudeTopic.getButtonData(screen, 'OpenCode · Work ChatGPT · openai'));
+    await claudeTopic.waitForMessageText('the login\'s model page', screen, (text) => text.includes('OpenCode · Work ChatGPT · openai'));
+    const toast = await claudeTopic.tapAndAwaitAnswer(screen, claudeTopic.getButtonData(screen, 'gpt-5'));
+    assert.equal(toast, '✅ Added: OpenCode · Work ChatGPT · openai/gpt-5');
+
+    await getCharness().waitFor('the rung in state.json', replyTimeoutMs, () => (readPersistedState(getLayout()).fallbackChain ?? []).length === 2);
+    assert.deepEqual(readPersistedState(getLayout()).fallbackChain, [
+      { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' },
+      { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'work-chatgpt' },
+    ], 'the rung carries the login; the store rung beside it does not');
+    await getCharness().waitFor('the list drawn again', replyTimeoutMs, () => listRungLabels(screen).length === 2);
+    assert.match(listRungLabels(screen)[1], /^2\. OpenCode · Work ChatGPT · openai · gpt-5/, 'its row reads the login\'s name');
+  });
+
+  it('a usage limit on a named login marks that login\'s model only, and auto switch moves the SAME conversation onto the next rung — another login of the provider', async () => {
+    await restartWithState((persisted) => {
+      persisted.fallbackChain = [
+        { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'personal-chatgpt' },
+        { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'work-chatgpt' },
+      ];
+      delete persisted.openCodeModelLimits;
+    });
+    const threadId = claudeToOpenCode.threadId;
+    const sessionId = getOpenCodeSessionOf(claudeToOpenCode.folder).id;
+    const sentMessageId = fakeTelegram.pushOperatorMessage(threadId, '/accounts');
+    const picker = await claudeTopic.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && claudeTopic.getKeyboardData(message).flat().includes('acct_addmenu'));
+    await claudeTopic.tapAndAwaitAnswer(picker, claudeTopic.getButtonData(picker, 'OpenCode · Personal ChatGPT · openai'));
+    await getCharness().waitFor('the topic on Personal ChatGPT', replyTimeoutMs, () => readAgent(threadId)?.openCodeProfileId === 'personal-chatgpt');
+
+    ask(threadId, 'LIM-NAMED');
+    await getCharness().waitFor('the prompt through Personal ChatGPT', agentStartTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes('LIM-NAMED')));
+    const routes = () => readJsonLines<{ account: string; url: string }>(path.join(getLayout().fakeLogDir, profileRouteLog));
+    assert.equal(routes().at(-1)?.account, 'personal-chatgpt');
+    const routesBefore = routes().length;
+    const noticesBefore = listSwitchNotices(claudeTopic).length;
+    fakeOpenCode.emitUsageLimit(sessionId, resetsAtIso);
+
+    await claudeTopic.waitForMessage('the switch notice', (message) => listSwitchNotices(claudeTopic).length > noticesBefore && message.text.startsWith('🔁'));
+    await getCharness().waitFor('the topic on the next rung\'s login', agentStartTimeoutMs, () => readAgent(threadId)?.openCodeProfileId === 'work-chatgpt');
+    await getCharness().waitFor('the continue message through Work ChatGPT', agentStartTimeoutMs, () => routes().slice(routesBefore).some((route) => route.account === 'work-chatgpt'));
+    const continued = routes().slice(routesBefore).find((route) => route.account === 'work-chatgpt');
+    assert.match(continued?.url ?? '', new RegExp(`/session/${sessionId}/prompt_async`), 'the same conversation');
+    assert.equal(readAgent(threadId)?.opencodeSessionId, sessionId);
+    const limits = readPersistedState(getLayout()).openCodeModelLimits as Record<string, unknown> | undefined;
+    assert.ok(limits?.['personal-chatgpt:openai/gpt-5'] !== undefined, `the named login's model is marked: ${JSON.stringify(limits)}`);
+    assert.equal(limits?.['openai/gpt-5'], undefined, 'the store login\'s model is not');
+    assert.equal(limits?.['work-chatgpt:openai/gpt-5'], undefined, 'nor the other login\'s');
+    fakeOpenCode.emitSessionIdle(sessionId);
+  });
+
+  it('a store login the operator named shows that name on its rung in the fallback list (after the main builder\'s S6 fix, Warning 3)', async () => {
+    await restartWithState((persisted) => {
+      persisted.fallbackChain = [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }];
+      persisted.openCodeDefaultLabels = { openai: 'Team GPT' };
+    });
+    const screen = await openFallbackList();
+    assert.match(listRungLabels(screen)[0] ?? '', /^(✓ )?1\. OpenCode · Team GPT · openai · gpt-5/, listRungLabels(screen).join(' | '));
   });
 });
