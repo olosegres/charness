@@ -73,6 +73,7 @@ import {
   getOpenCodeRungAccountName,
   listOpenCodeModelsOfAccount,
   buildOpenCodeLimitKey,
+  buildOpenCodeModelLabel,
   moveFallbackEntry,
   parseFallbackEditCallback,
   parseFallbackSwitchCallbackData,
@@ -215,7 +216,7 @@ export function createFallbackChain(ports: FallbackChainPorts) {
   }
 
   /**
-   * A rung on its label button: `✓ 1. Claude · Work · opus` / `3. OpenCode · openai · gpt-6.1 🚫` — the program, then
+   * A rung on its label button: `✓ 1. Claude · Work · opus` / `3. OpenCode · openai/gpt-6.1 🚫` — the program, then
    * the account (its display name, cut to fit a phone) or provider and the model when the rung names one (Telegram sizes and
    * truncates the button as it sees fit). The rung's state rides as a suffix (⛔ limited until, 🔒 not signed in, ❓ not offered any more, 💸 API
    * credits used up, 🚫 left out of switching) and ✓ at the start marks where the topic runs now. The one place the label is built: a two-row
@@ -225,7 +226,7 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     const words = getLabelWords();
     const base = entry.backend === 'claude'
       ? `${words.claude} · ${shortenClaudeProfileLabel(words.profileLabel(entry.profile))}${entry.model === null ? '' : ` · ${entry.model}`}`
-      : `${words.openCode} · ${formatOpenCodeRungAccount(entry, words.openCodeAccountName)}${entry.providerId} · ${entry.modelId}`;
+      : `${words.openCode} · ${formatOpenCodeRungAccount(entry, words.openCodeAccountName)}${buildOpenCodeModelLabel(entry)}`;
     const availability = getFallbackEntryAvailability(entry, detection, nowMs);
     let suffix = '';
     if (availability.status === 'limited') suffix += ` ⛔ ${formatClaudeUsageResetAt(availability.until, getInstanceTimezone(), nowMs)}`;

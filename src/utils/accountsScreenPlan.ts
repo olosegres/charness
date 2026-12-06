@@ -253,7 +253,7 @@ export function buildAccountsManageView(input: { claude: readonly ClaudeScreenAc
 }
 
 function formatTopicsLine(count: number): string {
-  return t('accounts.screen.topics', { count });
+  return count === 0 ? t('accounts.removeNoTopics') : t('accounts.screen.topics', { count });
 }
 
 /** A Claude account's own screen: its name, email and plan, the topics on it, its usage; 🔑 · ✏️ · 🗑 · ⬅️ (back to ⚙️'s list). */
@@ -297,15 +297,20 @@ export function buildOpenCodeAccountView(account: OpenCodeScreenAccount, ref: Op
 /**
  * @description The removal question of an OpenCode account. A named login: its sign-in is deleted, and the topics on it move to the
  * provider's login in OpenCode's own store (`storeLabel`) with their conversation — or, with no such login, keep it and meet the
- * provider's sign-in error. A store login: its sign-in leaves OpenCode's own store (`opencode` run by hand uses it too).
+ * provider's sign-in error. A store login: its sign-in leaves OpenCode's own store (`opencode` run by hand uses it too); one OpenCode
+ * enables from an environment variable is said to stay active while that variable is set.
  */
 export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount; ref: OpenCodeButtonRef; storeLabel: string | null }): ScreenView {
   const { account, topicCount } = input.account;
   const back = { text: t('account.backButton'), data: buildAccountOpenCodeCallback('ocmg', input.ref) };
   const confirm = (text: string) => ({ text, data: buildAccountOpenCodeCallback('ocrmok', input.ref) });
   if (account.id === openCodeStoreAccountId) {
+    // One OpenCode enables from an environment variable stays active whatever is removed: the question says so before the «Yes».
+    const text = account.source === 'env'
+      ? t('accounts.confirmDisconnectEnv', { name: account.label, provider: account.providerName, variable: account.envVar ?? t('accounts.envVariableUnknown') })
+      : t('accounts.confirmDisconnectStore', { name: account.label, provider: account.providerName });
     return {
-      text: t('accounts.confirmDisconnectStore', { name: account.label, provider: account.providerName }),
+      text,
       rows: [[confirm(t('accounts.confirmDisconnectButton', { provider: shortenClaudeProfileLabel(account.label) }))], [back]],
     };
   }

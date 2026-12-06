@@ -223,8 +223,8 @@ export interface AgentLoginPorts {
    * failing: the login's own label / the provider id.
    */
   getOpenCodeAccountTitle?: (providerId: string, profile: OpenCodeProfile | undefined) => Promise<OpenCodeAccountTitle>;
-  /** How a busy line names another topic (`«Research»`). Absent: `#<thread>`. */
-  getTopicLabel?: (key: SessionKey) => string;
+  /** The other topic's name as the busy line shows it (`«Name»`); `null` when the bot knows none. */
+  getTopicLabel?: (key: SessionKey) => string | null;
   /** The OpenCode twin of {@link AgentLoginPorts.checkIsProfileMissingFromLimitsList}: `accountId` absent = the store login. */
   checkIsOpenCodeAccountMissingFromLimitsList?: (providerId: string, accountId: string | undefined) => boolean;
 }
@@ -245,7 +245,7 @@ export function appendLimitsListNote(text: string, accountName: string, isMissin
  */
 export function createAgentLogin(ports: AgentLoginPorts) {
   const { replyToThread, deleteThreadMessage, clearAuthNotice, execFileAsync, onClaudeProfileAuthStatus, onClaudeProfileApiKey, checkIsProfileMissingFromLimitsList } = ports;
-  const getTopicLabel = ports.getTopicLabel ?? ((key: SessionKey) => `#${key.thread}`);
+  const getTopicLabel = ports.getTopicLabel ?? ((): string | null => null);
 
   /** Per-thread in-flight `claude auth login` flows, keyed by `keyToString(key)`. */
   const pendingAuthLogins = new Map<string, PendingAuthLogin>();
@@ -517,12 +517,14 @@ export function createAgentLogin(ports: AgentLoginPorts) {
   function getBusySignInLine(k: string, providerId: string, methodLabel: string, profile: OpenCodeProfile | undefined, account: OpenCodeAccountTitle): string | null {
     for (const [otherKey, other] of pendingOpenCodeOAuth) {
       if (otherKey === k) continue;
+      // Where the flow that holds it runs: the topic by its name, or «in another topic» when the bot has none for it (never a raw id).
       const topic = getTopicLabel(other.key);
+      const where = topic === null ? t('connect.busyElsewhere') : t('connect.busyInTopic', { topic });
       if (other.providerId === providerId && other.profile?.id === profile?.id) {
-        return t('connect.oauth_sameAccountBusy', { account: formatOpenCodeAccountTitle(account), topic });
+        return t('connect.oauth_sameAccountBusy', { account: formatOpenCodeAccountTitle(account), where });
       }
       if (other.providerId === providerId && other.methodLabel === methodLabel && other.isLoopback && other.awaitingReply) {
-        return t('connect.oauth_browserBusy', { provider: account.providerName, topic });
+        return t('connect.oauth_browserBusy', { provider: account.providerName, where });
       }
     }
     return null;

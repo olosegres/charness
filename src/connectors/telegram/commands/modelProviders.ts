@@ -81,11 +81,12 @@ export interface ConnectMethodSnapshot {
 const connectMethodMenuWaitMs = 15 * 60_000;
 
 /**
- * @description Whether a sign-in method menu of `provider`'s store login was posted within {@link connectMethodMenuWaitMs}: the operator
- * may still pick a method. A menu stays usable afterwards (an older menu signs in its own account), but no longer counts as waiting.
+ * @description Whether a sign-in method menu of an account — `provider`'s store login, or the named login `profileId` — was posted within
+ * {@link connectMethodMenuWaitMs}: the operator may still pick a method. A menu stays usable afterwards (an older menu signs in its own
+ * account), but no longer counts as waiting.
  */
-export function checkIsStoreConnectMenuWaiting(menus: Iterable<ConnectMethodSnapshot>, provider: string, nowMs: number): boolean {
-  return [...menus].some((menu) => menu.providerId === provider && menu.profile === undefined
+export function checkIsConnectMenuWaiting(menus: Iterable<ConnectMethodSnapshot>, account: { provider: string; profileId?: string }, nowMs: number): boolean {
+  return [...menus].some((menu) => menu.providerId === account.provider && menu.profile?.id === account.profileId
     && menu.shownAtMs !== undefined && nowMs - menu.shownAtMs < connectMethodMenuWaitMs);
 }
 

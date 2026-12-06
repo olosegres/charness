@@ -208,6 +208,26 @@ function readBucketKind(value: unknown): ClaudeUsageBucketKind | null {
   return value === 'session' || value === 'weekly_all' || value === 'weekly_scoped' ? value : null;
 }
 
+/**
+ * @description A usage snapshot as `state.json` keeps it, read field by field for a reader that has no `StateStore` (the
+ * `charness claude-profiles` CLI); `undefined` for anything that is not one. A bucket that is not one is dropped.
+ */
+export function readStoredClaudeUsageSnapshot(value: unknown): ClaudeUsageSnapshot | undefined {
+  if (!checkIsRecord(value) || typeof value.fetchedAt !== 'string' || (value.source !== 'api' && value.source !== 'stream') || !Array.isArray(value.buckets)) return undefined;
+  const buckets = value.buckets.flatMap((bucket): ClaudeUsageBucket[] => {
+    const kind = checkIsRecord(bucket) ? readBucketKind(bucket.kind) : null;
+    if (!checkIsRecord(bucket) || kind === null || typeof bucket.percent !== 'number') return [];
+    return [{ kind, percent: bucket.percent, resetsAt: typeof bucket.resetsAt === 'string' ? bucket.resetsAt : null, scopeModel: typeof bucket.scopeModel === 'string' ? bucket.scopeModel : null }];
+  });
+  return {
+    fetchedAt: value.fetchedAt,
+    source: value.source,
+    buckets,
+    ...(value.isStale === true ? { isStale: true } : {}),
+    ...(typeof value.error === 'string' ? { error: value.error } : {}),
+  };
+}
+
 // ── the stream frames ──
 
 /** One `unifiedWindows` entry of a `rate_limit_event` frame, as `claudeStreamJson.ts` lifts it. */

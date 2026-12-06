@@ -1061,7 +1061,7 @@ export const installedVersionCacheTtlMs = 10_000;
  * (`opencode --version`). Short-TTL cached to coalesce bursts. Returns null if
  * it can't be determined — an unknown version never forces a restart.
  */
-function getInstalledOpenCodeVersion(): string | null {
+export function getInstalledOpenCodeVersion(): string | null {
   const now = Date.now();
   if (installedOpenCodeVersionCache && now - installedOpenCodeVersionCache.at < installedVersionCacheTtlMs) {
     return installedOpenCodeVersionCache.value;
@@ -1509,15 +1509,28 @@ export function ensureOpenCodeServer(): Promise<void> {
   return runOpenCodeServerLifecycle(ensureOpenCodeServerUnlocked);
 }
 
+/**
+ * @description The environment of an `opencode serve` the bot starts — the shared server and every named login's own
+ * (`adapters/openCodeProfileServer.ts`).
+ */
 export function getOpenCodeServeEnv(credential: Pick<OpenCodeServerCredential, 'username' | 'password'>): NodeJS.ProcessEnv {
   return {
     ...getOpenCodeChildEnv(),
     PATH: getNpmGlobalSearchPath(),
-    // Every route requires Basic auth: loopback is shared and the API drives agents as the bot's user.
+    // Every route requires this password (Basic auth): loopback is shared by every account of the machine, and the API
+    // drives agents that run as the bot's user. A new one per generation (or the operator's `OPENCODE_PASSWORD`).
     [openCodeServerUsernameEnvName]: credential.username,
     [openCodeServerPasswordEnvName]: credential.password,
-    // Let a new message detach a synchronous sub-agent rather than waiting for its whole run.
+    // Enable OpenCode's background-subagents (experimental in 1.17.11): lets the
+    // bot detach a synchronous sub-agent that is blocking a session via
+    // `POST /experimental/session/:id/background` so a new message can be
+    // answered while the sub-agent keeps running (its result is auto-injected
+    // back when it finishes). Without this the whole session is locked for the
+    // entire sub-agent run and the topic looks hung.
     OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'true',
+    // The skills the bot gives its agents (`utils/agentPlugin.ts`) while the instance's «Bot skills» switch is on; OpenCode reads the
+    // folder once, at start. Not `resolveDataDir()` (`state.ts`, which the hot supervisor must not import): resolved against the folder
+    // the supervisor and its workers agree on.
     ...getOpenCodeAgentConfigEnv(process.env, resolveOwnDataDirectory(), checkIsBotSkillsEnabled(null)),
   };
 }

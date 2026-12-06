@@ -366,6 +366,8 @@ export interface ParkedSession {
   adapterName: string;
   claudeSessionId?: string;
   opencodeSessionId?: string;
+  /** The named OpenCode login the parked OpenCode session ran on (absent: OpenCode's own store login); restored with it. */
+  openCodeProfileId?: string;
   /** ISO instant of the switch. */
   parkedAt: string;
   /**

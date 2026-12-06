@@ -18,6 +18,7 @@ import path from 'node:path';
 import { getCaughtErrnoCode, writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFile';
 import { dataDirFs } from '../dataDirFs';
 import { t } from '../i18n';
+import { getXdgCacheHome } from './xdgCacheHome';
 import { deriveClaudeProfileId, type ClaudeProfileNameEntry } from './claudeProfileLabels';
 import { checkIsValidClaudeProfileName } from './claudeProfiles';
 import type { ClaudeUsageSnapshot } from './claudeUsage';
@@ -259,20 +260,66 @@ export function checkIsOpenCodeProfileSignedIn(profile: OpenCodeProfile): boolea
 }
 
 /**
- * @description The variables OpenCode may read `provider`'s key from: the catalog's list (`GET /provider` `env`) when known, plus the
- * usual `<PROVIDER>_API_KEY` name (`openrouter` → `OPENROUTER_API_KEY`), so a key is found without the catalog too.
+ * The key variables of OpenCode's featured providers (its models list's `env`), for when neither the live catalog nor OpenCode's models
+ * cache can be read: a guessed `<PROVIDER>_API_KEY` misses most of them (`GEMINI_API_KEY`, `AI_GATEWAY_API_KEY`, `COPILOT_GITHUB_TOKEN`).
  */
-export function listOpenCodeProviderKeyVariables(provider: string, catalog: OpenCodeProviderCatalog | null): string[] {
+const featuredProviderKeyVariables: Readonly<Record<string, readonly string[]>> = {
+  opencode: ['OPENCODE_API_KEY'],
+  openai: ['OPENAI_API_KEY'],
+  'github-copilot': ['COPILOT_GITHUB_TOKEN'],
+  google: ['GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GEMINI_API_KEY'],
+  anthropic: ['ANTHROPIC_API_KEY'],
+  openrouter: ['OPENROUTER_API_KEY'],
+  vercel: ['AI_GATEWAY_API_KEY'],
+};
+
+/** OpenCode's models cache read once per file change: provider id → the variables it reads the key from. */
+let modelsCacheKeyVariables: { file: string; mtimeMs: number; byProvider: ReadonlyMap<string, readonly string[]> } | null = null;
+
+/**
+ * @description The `env` lists of OpenCode's own models cache (`<XDG_CACHE_HOME or ~/.cache>/opencode/models.json`, the models.dev list every
+ * `opencode` process reads), kept per file change; an empty map when it cannot be read. Never throws.
+ */
+function readModelsCacheKeyVariables(env: NodeJS.ProcessEnv): ReadonlyMap<string, readonly string[]> {
+  const file = path.join(getXdgCacheHome(env), 'opencode', 'models.json');
+  try {
+    const { mtimeMs } = fs.statSync(file);
+    if (modelsCacheKeyVariables?.file === file && modelsCacheKeyVariables.mtimeMs === mtimeMs) return modelsCacheKeyVariables.byProvider;
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const byProvider = new Map<string, readonly string[]>();
+    if (typeof parsed === 'object' && parsed !== null) {
+      for (const [id, entry] of Object.entries(parsed)) {
+        const variables: unknown = typeof entry === 'object' && entry !== null && 'env' in entry ? entry.env : undefined;
+        if (Array.isArray(variables)) byProvider.set(id, variables.filter((name): name is string => typeof name === 'string' && /^[A-Z][A-Z0-9_]*$/.test(name)));
+      }
+    }
+    modelsCacheKeyVariables = { file, mtimeMs, byProvider };
+    return byProvider;
+  } catch {
+    return new Map();
+  }
+}
+
+/**
+ * @description The variables OpenCode may read `provider`'s key from: the live catalog's list (`GET /provider` `env`) when known, else
+ * OpenCode's own models cache, else the featured providers' known list — plus the usual `<PROVIDER>_API_KEY` name (`openrouter` →
+ * `OPENROUTER_API_KEY`) in every case.
+ */
+export function listOpenCodeProviderKeyVariables(provider: string, catalog: OpenCodeProviderCatalog | null, env: NodeJS.ProcessEnv = process.env): string[] {
   const conventional = `${provider.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_API_KEY`;
-  return [...new Set([...(catalog?.providers.find((entry) => entry.id === provider)?.env ?? []), conventional])];
+  const known = catalog?.providers.find((entry) => entry.id === provider)?.env
+    ?? readModelsCacheKeyVariables(env).get(provider)
+    ?? featuredProviderKeyVariables[provider]
+    ?? [];
+  return [...new Set([...known, conventional])];
 }
 
 /**
  * @description What a process on an OpenCode account must not inherit ({@link OpenCodeWorkerAccount.unsetEnv}): the bot's own OpenCode
  * variables and, unless the account is a store login that lives on its variable (`isKeyFromEnv`), its provider's key variables.
  */
-export function listOpenCodeAccountUnsetEnv(provider: string, catalog: OpenCodeProviderCatalog | null, isKeyFromEnv = false): string[] {
-  return [...(isKeyFromEnv ? [] : listOpenCodeProviderKeyVariables(provider, catalog)), ...openCodeProcessUnsetEnv];
+export function listOpenCodeAccountUnsetEnv(provider: string, catalog: OpenCodeProviderCatalog | null, isKeyFromEnv = false, env: NodeJS.ProcessEnv = process.env): string[] {
+  return [...(isKeyFromEnv ? [] : listOpenCodeProviderKeyVariables(provider, catalog, env)), ...openCodeProcessUnsetEnv];
 }
 
 /** @description The environment of a named login's own OpenCode process: its data home, and no key of its provider from `env`. */
@@ -281,7 +328,7 @@ export function getOpenCodeProfileEnv(env: NodeJS.ProcessEnv, profile: OpenCodeP
     ...env,
     XDG_DATA_HOME: profile.dataHome,
   };
-  for (const name of listOpenCodeAccountUnsetEnv(profile.provider, null)) delete profileEnv[name];
+  for (const name of listOpenCodeAccountUnsetEnv(profile.provider, null, false, env)) delete profileEnv[name];
   return profileEnv;
 }
 
@@ -513,7 +560,8 @@ export function createOpenCodeWorkerAccounts(options: {
    */
   function getAccounts(catalog: OpenCodeProviderCatalog | null = null): OpenCodeWorkerAccount[] {
     const storeDataHome = getOpenCodeDataHome(options.getDefaultEnv());
-    const { accounts } = readOpenCodeAccounts({ dataDir: options.getDataDir(), storeDataHome, catalog, env: options.getEnv(), storeLabels: options.getStoreLabels() });
+    const env = options.getEnv();
+    const { accounts } = readOpenCodeAccounts({ dataDir: options.getDataDir(), storeDataHome, catalog, env, storeLabels: options.getStoreLabels() });
     const named = new Map(getNamedLogins(readNamedProfiles().profiles).map((login) => [login.profile.id, login]));
     const toWorkerAccount = (account: OpenCodeAccount): OpenCodeWorkerAccount => {
       const isStore = account.source !== 'named';
@@ -529,7 +577,7 @@ export function createOpenCodeWorkerAccounts(options: {
         ...(account.email === undefined ? {} : { email: account.email }),
         ...(account.plan === undefined ? {} : { plan: account.plan }),
         env: { XDG_DATA_HOME: account.dataHome },
-        unsetEnv: listOpenCodeAccountUnsetEnv(account.provider, catalog, isStore && account.source === 'env'),
+        unsetEnv: listOpenCodeAccountUnsetEnv(account.provider, catalog, isStore && account.source === 'env', env),
         usage: (isStore ? storeUsage : named.get(account.id)?.record?.usage) ?? null,
       };
     };
@@ -543,8 +591,18 @@ export function createOpenCodeWorkerAccounts(options: {
     return [chatGpt, ...otherStore, ...namedAccounts].map(toWorkerAccount);
   }
 
+  /**
+   * The usage recorded for ONE named login, read for the sign-in it holds now (`null`: none, or no such login) — what a screen row
+   * needs, without reading every login's folder for each row.
+   */
+  function getNamedLoginUsage(id: string): ClaudeUsageSnapshot | null {
+    const profile = getOpenCodeProfile(options.getDataDir(), id);
+    return profile === undefined ? null : getNamedLogins([profile])[0]?.record?.usage ?? null;
+  }
+
   return {
     getAccounts,
+    getNamedLoginUsage,
     refreshAll: async (refreshOptions: { maxAgeMs?: number; signal?: AbortSignal }) => {
       await Promise.all(getNamedPollers().map((poller) => poller.refreshAll(refreshOptions)));
     },

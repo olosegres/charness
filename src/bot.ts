@@ -494,7 +494,7 @@ import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit,
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
 import { createReminders, type ReminderWizardSession } from './connectors/telegram/commands/reminders';
-import { checkIsStoreConnectMenuWaiting, createModelProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
+import { checkIsConnectMenuWaiting, createModelProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
 import { answerCallbackWithFittedText, answerCallbackWithWholeText } from './connectors/telegram/commands/callbackToast';
 import { createCompaction, type ThreadContextReading } from './connectors/telegram/commands/compaction';
 import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens } from './utils/claudeRuntimeInfo';
@@ -544,6 +544,7 @@ import {
   type ClaudeAuthRefusal,
   type ClaudeProfileUsability,
 } from './utils/claudeAuthRefusal';
+import { createNewOpenCodeLogins } from './utils/openCodeNewLogins';
 import { createOpenCodeUsagePoller, readOpenCodeCredentials } from './utils/openCodeUsage';
 import { refreshUsageWithinBudget } from './utils/usageRefreshBudget';
 import { resolveClaudeLimitedUntil } from './utils/claudeLimitSwitch';
@@ -3214,7 +3215,7 @@ const {
   getOpenCodeAccountTitle,
   getTopicLabel: (key) => {
     const name = state.getBinding(key)?.topicName;
-    return name === undefined ? `#${key.thread}` : `«${name}»`;
+    return name === undefined ? null : `«${name}»`;
   },
   checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => checkIsOpenCodeAccountMissingFromChain(state.getFallbackChain(), providerId, accountId),
 });
@@ -5768,8 +5769,10 @@ function closeSetAsideQuestionsInBackground(key: SessionKey): void {
  * Onto another agent or a shell it closes the conversation's requests (`cancelEndingConversationRequests`), telling a person whose words
  * the agent never took in; `options.promptsReachedOrHeld` is a reading of «taken in» a bridged move took ahead of its bridge (absent: read
  * here, before the old process is stopped). `options.isConversationKept` keeps the set-aside questions (an automatic move).
+ * `options.openCodeAccount` names the OpenCode login the topic moves onto (`null`: the provider's own store login); absent, a topic that stays
+ * on OpenCode keeps its login and one that comes back to a parked OpenCode session gets that session's login (`getAdapterSwitchSessionIds`).
  */
-async function switchThreadAdapter(key: SessionKey, newName: string, options: { isConversationKept?: boolean; promptsReachedOrHeld?: ReadonlySet<string>; openCodeAccount?: string } = {}): Promise<LostWork | null> {
+async function switchThreadAdapter(key: SessionKey, newName: string, options: { isConversationKept?: boolean; promptsReachedOrHeld?: ReadonlySet<string>; openCodeAccount?: string | null } = {}): Promise<LostWork | null> {
   const prevName = getThreadAdapterNameRaw(key);
   // Another agent or a shell takes the topic over: the open request belonged to
   // the old conversation, so it closes instead of a later wake-up reminding (or,
@@ -5811,16 +5814,15 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   setThreadAdapter(key, newName);
   const agent = state.getAgent(key);
   // The named OpenCode login the topic moves onto goes into the same record write, so no start in between lands on the store login.
-  const openCodeAccount = newName === openCodeAdapterName ? options.openCodeAccount : undefined;
+  const namedOpenCodeAccount = newName === openCodeAdapterName ? options.openCodeAccount : undefined;
   if (!agent) {
-    if (openCodeAccount !== undefined) await state.setAgent(key, { name: newName, openCodeProfileId: openCodeAccount });
+    if (typeof namedOpenCodeAccount === 'string') await state.setAgent(key, { name: newName, openCodeProfileId: namedOpenCodeAccount });
     return null;
   }
   // Wipe ids that don't belong to the new adapter. We persist via
   // setAgent (which merges), so build a fresh record with only the
   // surviving fields.
   const next: { name: string; model?: string; claudeSessionId?: string; opencodeSessionId?: string; startedAt?: string; seenWatermark?: SeenWatermark; openCodeProfileId?: string } = { name: newName };
-  if (openCodeAccount !== undefined) next.openCodeProfileId = openCodeAccount;
   if (agent.model !== undefined) next.model = agent.model;
   // Preserve the session-start time across a same-conversation backend switch
   // (`/claude_mode` tmux↔json-stream). A truly fresh start (the
@@ -5836,6 +5838,9 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   const switched = getAdapterSwitchSessionIds({ previousName: prevName, nextName: newName, agent, parked: parkedBefore, parkedAt: new Date().toISOString() });
   if (switched.ids.claudeSessionId) next.claudeSessionId = switched.ids.claudeSessionId;
   if (switched.ids.opencodeSessionId) next.opencodeSessionId = switched.ids.opencodeSessionId;
+  // The login: the caller's target when it names one (`null` = the store login), else the one the topic keeps or gets back.
+  const openCodeAccount = namedOpenCodeAccount === undefined ? switched.ids.openCodeProfileId : namedOpenCodeAccount ?? undefined;
+  if (newName === openCodeAdapterName && openCodeAccount !== undefined) next.openCodeProfileId = openCodeAccount;
   // Work the switch cut off is told twice, once to each agent: the next prompt (the hand-over bridge, the next message)
   // tells the agent the topic moves to, and the parked conversation keeps it for its own agent's first prompt back.
   const cutOffRecord: LostWorkRecord | null = switchCutOffWork ? { ...switchCutOffWork, reason: 'switched', lostAt: Date.now() } : null;
@@ -8754,6 +8759,12 @@ async function handleAgentStart(
   // "Claude Code" is one user-facing choice with several backends (json-stream,
   // per-turn, the deprecated tmux-scrape); open the thread's picked backend, else the default.
   adapterName = resolveStartAdapterName(key, adapterName);
+  // The agent the topic runs is already up: say so before anything rebuilds the topic's record (its OpenCode login included).
+  if (getThreadAdapterNameRaw(key) === adapterName && getThreadAdapter(key).checkIsActive(key)) {
+    ending?.release();
+    await replyToThread(key, t('agent.already_active', { label: getThreadAdapter(key).label }));
+    return;
+  }
   // The other backend, with a conversation to hand over: ask first; the answer makes the switch.
   const targetFamily = getBackendFamily(adapterName);
   if (targetFamily !== null && await askBeforeCrossBackendSwitch(key, targetFamily, args)) return;
@@ -10347,7 +10358,7 @@ async function switchTopicToFallbackEntryNow(
       isStoppingBackground = await moveTopicToOtherBackend(key, ending, to.backend, to.backend === 'claude' ? to.profile : null, {
         isConversationKept: options.isAutomatic === true,
         promptsReachedOrHeld,
-        openCodeAccount: to.backend === 'opencode' ? to.account : undefined,
+        openCodeAccount: to.backend === 'opencode' ? to.account ?? null : undefined,
       });
     } finally {
       ending.release();
@@ -10404,7 +10415,7 @@ function checkIsFallbackMoveAcrossBackends(key: SessionKey, from: FallbackChainE
  * whether the stop took background work with it — the caller tells the operator (the agent is told by the next prompt,
  * `switchThreadAdapter`).
  */
-async function moveTopicToOtherBackend(key: SessionKey, ending: ConversationEnding, backend: BackendFamily, account: string | null, options: { isConversationKept?: boolean; promptsReachedOrHeld?: ReadonlySet<string>; openCodeAccount?: string } = {}): Promise<boolean> {
+async function moveTopicToOtherBackend(key: SessionKey, ending: ConversationEnding, backend: BackendFamily, account: string | null, options: { isConversationKept?: boolean; promptsReachedOrHeld?: ReadonlySet<string>; openCodeAccount?: string | null } = {}): Promise<boolean> {
   if (account !== null) await state.setClaudeProfileOverride(key, account);
   // The old backend's stop and the id parking run as the conversation's one transition, after a re-spawn: a start or resume of the
   // old backend in flight is over first, and none comes back beside the new one (review 22, own pass). Held as ending the conversation
@@ -10533,7 +10544,7 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
         : null;
       isStoppingBackground = await moveTopicToOtherBackend(key, ending, target.backend, target.backend === 'claude' && target.isProfilePicked ? target.profile : null, {
         promptsReachedOrHeld,
-        openCodeAccount: target.backend === 'opencode' ? target.account : undefined,
+        openCodeAccount: target.backend === 'opencode' ? target.account ?? null : undefined,
       });
     } finally {
       ending.release();
@@ -10571,17 +10582,17 @@ function buildBackendSwitchTargetOfRung(to: FallbackChainEntry): BackendSwitchTa
   return to.account === undefined ? target : { ...target, account: to.account };
 }
 
+/** Tell the operator the OpenCode login move they picked will not happen. */
+async function announceOpenCodeMoveCancelled(key: SessionKey, to: OpenCodeMoveTarget): Promise<void> {
+  await withThreadLocale(key, async () => {
+    await replyToThread(key, t('accounts.openCodeMoveCancelled', { name: formatOpenCodeMoveTargetName(to) }));
+  });
+}
+
 /**
  * The moves onto another OpenCode login the operator asked for while the agent worked (D18, `utils/openCodePendingMoves.ts`): made
  * once the turn is over — the limit move when the turn ended in a usage limit (the wait is armed then), else the plain move.
  */
-/** Tell the operator the OpenCode login move they picked will not happen. */
-async function announceOpenCodeMoveCancelled(key: SessionKey, to: OpenCodeMoveTarget): Promise<void> {
-  await withThreadLocale(key, async () => {
-    await replyToThread(key, t('accounts.openCodeMoveCancelled', { name: formatOpenCodeAccountName(to.account) }));
-  });
-}
-
 const pendingOpenCodeMoves = createPendingOpenCodeMoves({
   readTurnState: (key) => {
     if (getTopicBackendFamily(key) !== 'opencode') return 'left';
@@ -10630,7 +10641,7 @@ async function moveOpenCodeAccount(key: SessionKey, account: string | undefined,
   const result = await applyOpenCodeAccountMove(key, to, options);
   if (result.status !== 'busy') return { status: result.status, text: result.text };
   pendingOpenCodeMoves.defer(key, to);
-  return { status: 'deferred', text: t('accounts.openCodeMoveDeferred', { name: formatOpenCodeAccountName(account) }) };
+  return { status: 'deferred', text: t('accounts.openCodeMoveDeferred', { name: formatOpenCodeMoveTargetName(to) }) };
 }
 
 /** The sign-in method menu of a named OpenCode login (its provider's methods; one method starts at once). */
@@ -10644,7 +10655,7 @@ function showOpenCodeLoginSignInMethods(key: SessionKey, profile: OpenCodeProfil
  */
 function readOpenCodeAccountUsage(target: { provider: string; account?: string }): ClaudeUsageSnapshot | undefined {
   if (target.account === undefined) return state.getOpenCodeProviderUsage(target.provider)?.usage;
-  return openCodeWorkerAccounts.getAccounts().find(({ id, isDefault }) => !isDefault && id === target.account)?.usage ?? undefined;
+  return openCodeWorkerAccounts.getNamedLoginUsage(target.account) ?? undefined;
 }
 
 /**
@@ -10677,8 +10688,26 @@ async function moveTopicOffRemovedOpenCodeLogin(key: SessionKey): Promise<boolea
   return to !== null && (await switchTopicByOperator(key, to)).kind === 'switched';
 }
 
-function formatOpenCodeAccountName(account: string | undefined): string {
-  return account === undefined ? t('accounts.openCodeDefaultLabel') : getOpenCodeAccountLabel(account);
+/**
+ * The OpenCode adapters the boot repairs go over: the shared server's always, then the adapter of every named login a bound topic runs on
+ * (a login whose folder is gone has no server to repair).
+ */
+function listOpenCodeAdaptersWithTopics(): AgentAdapter[] {
+  const accounts = new Set<string>();
+  for (const { key } of state.listBindings()) {
+    const agent = state.getAgent(key);
+    if (agent?.name === openCodeAdapterName && agent.openCodeProfileId !== undefined) accounts.add(agent.openCodeProfileId);
+  }
+  const profiles = [...accounts].flatMap((id) => {
+    const profile = getOpenCodeProfile(resolveDataDir(), id);
+    return profile === undefined ? [] : [profile];
+  });
+  return [getAdapter(openCodeAdapterName), ...profiles.map((profile) => getOpenCodeProfileAdapter(profile))];
+}
+
+/** What the move messages call the login a move goes to: the name every screen shows (the store login's: its provider id until renamed). */
+function formatOpenCodeMoveTargetName(to: OpenCodeMoveTarget): string {
+  return getOpenCodeAccountName(state.getOpenCodeDefaultLabels(), { provider: to.providerId, account: to.account });
 }
 
 /** The named login `account` (absent = the store login) and the models its server offers, as `provider/model` labels; `null` when the login is gone. */
@@ -10743,7 +10772,7 @@ async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget,
       if (current === target || !sessionId || await resumeSleepingSession(key, sessionId) === null) {
         if (options.isAfterLimit !== true && options.isBusyIgnored !== true) cancelApiRetry(key);
         await updatePinnedStatus(key).catch(() => {});
-        return { status: 'moved', text: t('accounts.openCodeProfilePicked', { name: formatOpenCodeAccountName(to.account) }) };
+        return { status: 'moved', text: t('accounts.openCodeProfilePicked', { name: formatOpenCodeMoveTargetName(to) }) };
       }
       await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: previous, model: oldModel ?? undefined });
       if (oldModel) await current.setModel?.(key, oldModel);
@@ -10980,6 +11009,25 @@ const { registerLimitsBoardCommands, registerLimitsBoardCallbacks } = createLimi
   },
 });
 
+
+/**
+ * Whether a sign-in of an OpenCode account is under way in any topic — `provider`'s store login, or the named login `profileId`: its OAuth
+ * flow running, its key awaited, or its method menu posted lately (it may still get its tap).
+ */
+function checkIsOpenCodeSignInUnderWay(account: { provider: string; profileId?: string }): boolean {
+  return checkIsOpenCodeSignInRunning(account.provider, account.profileId)
+    || [...pendingProviderConnects.values()].some((pending) => pending.providerId === account.provider && pending.profile?.id === account.profileId)
+    || checkIsConnectMenuWaiting(connectMethodLists.values(), account, Date.now());
+}
+
+/** The named logins a «➕ Add» created that have not signed in yet: removed once their first sign-in is cancelled or never starts. */
+const newOpenCodeLogins = createNewOpenCodeLogins({
+  readProfile: (id) => getOpenCodeProfile(resolveDataDir(), id),
+  checkIsSignedIn: checkIsOpenCodeProfileSignedIn,
+  checkIsSignInUnderWay: (profile) => checkIsOpenCodeSignInUnderWay({ provider: profile.provider, profileId: profile.id }),
+  remove: async (profile) => { await removeNamedOpenCodeLogin(profile); },
+});
+
 const {
   registerClaudeAccountCommands,
   registerClaudeAccountCallbacks,
@@ -11016,10 +11064,9 @@ const {
   startOpenCodeConnect: showConnectMethodPicker,
   showOpenCodeSignInMethods: showOpenCodeLoginSignInMethods,
   pickOpenCodeProfile: async (key, profile) => (await moveOpenCodeAccount(key, profile?.id, null)).text,
-  // An OAuth flow running, a key awaited, or a method menu posted lately that may still get its tap.
-  checkIsOpenCodeStoreSignInRunning: (provider) => checkIsOpenCodeSignInRunning(provider)
-    || [...pendingProviderConnects.values()].some((pending) => pending.providerId === provider && pending.profile === undefined)
-    || checkIsStoreConnectMenuWaiting(connectMethodLists.values(), provider, Date.now()),
+  checkIsOpenCodeStoreSignInRunning: (provider) => checkIsOpenCodeSignInUnderWay({ provider }),
+  noteNewOpenCodeLogin: (profile) => newOpenCodeLogins.note(profile),
+  releaseAbandonedOpenCodeLogins: async () => { await newOpenCodeLogins.releaseAbandoned(); },
   applyAutoSwitch,
   verifyAnthropicApiKey: (apiKey) => verifyAnthropicApiKey(apiKey),
   getProfileUsageView: getClaudeProfileUsageView,
@@ -17964,11 +18011,14 @@ export async function startBot(): Promise<void> {
       // bot's skills folder or without a password is replaced) and the compaction-plugin step go FIRST:
       // a replaced server or a recreated directory instance drops the MCP
       // registration, which this same reconcile then restores.
-      const openCodeAdapter = getAdapter('opencode');
+      // The same three steps for every named login's own server a topic runs on: each is a server of its own (an older OpenCode, another
+      // skills setting, a stale registration); one at a time, each never rejects.
       void (async () => {
-        await openCodeAdapter.replaceMislaunchedServer?.();
-        await openCodeAdapter.activateCompactionPluginForActiveSessions?.();
-        await openCodeAdapter.reconcileSchedulerMcpForActiveSessions?.();
+        for (const openCodeAdapter of listOpenCodeAdaptersWithTopics()) {
+          await openCodeAdapter.replaceMislaunchedServer?.();
+          await openCodeAdapter.activateCompactionPluginForActiveSessions?.();
+          await openCodeAdapter.reconcileSchedulerMcpForActiveSessions?.();
+        }
       })().catch((e) =>
         console.warn('[scheduler] MCP reconcile failed:', e instanceof Error ? e.message : e),
       );

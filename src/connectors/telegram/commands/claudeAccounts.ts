@@ -195,6 +195,13 @@ export interface ClaudeAccountsPorts
   showOpenCodeSignInMethods: (key: SessionKey, profile: OpenCodeProfile) => Promise<void>;
   /** Whether a sign-in of `provider`'s login in OpenCode's own store is under way (its OAuth flow, or its API key awaited) in any topic. */
   checkIsOpenCodeStoreSignInRunning: (provider: string) => boolean;
+  /**
+   * A named login this «➕ Add» just created: removed again when its first sign-in is cancelled or never starts (`utils/openCodeNewLogins.ts`),
+   * so its name is free again.
+   */
+  noteNewOpenCodeLogin: (profile: OpenCodeProfile) => void;
+  /** Remove the logins a «➕ Add» created whose first sign-in ended without signing in; called before a new name is checked. */
+  releaseAbandonedOpenCodeLogins: () => Promise<void>;
   /** Move a topic that runs OpenCode onto another login of the same provider (`profile` absent = the store login); the line to show. */
   pickOpenCodeProfile: (key: SessionKey, profile: OpenCodeProfile | undefined) => Promise<string>;
   /**
@@ -278,7 +285,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getDataDir, getInstanceTimezone, refreshClaudeUsage, syncClaudeProfiles, readClaudeAuthStatus, startClaudeProfileLogin, applyClaudeProfile,
     applyClaudeProfileEverywhere, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, getOpenCodeAccountUsage, removeOpenCodeLogin,
-    getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, applyAutoSwitch, getHomeClaudeDir,
+    getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, noteNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, applyAutoSwitch, getHomeClaudeDir,
     verifyAnthropicApiKey, getProfileUsageView, checkIsProfileMissingFromLimitsList, noteClaudeAccountsChanged,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
@@ -504,7 +511,11 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     // Read after the probes: a sign-in found there lifts `default`'s «removed» mark.
     const state = getState();
     const recordedDefault = state.getClaudeProfileInfo(defaultClaudeProfileName);
-    const topicCounts = countTopicsPerProfile(state.listBindings().map(({ key: boundKey }) => state.resolveClaudeProfileName(boundKey)));
+    // A topic is counted under the account it runs on: one that runs OpenCode counts under its OpenCode login only (decision (agent),
+    // final review nit 3), not also under the Claude account it would resolve to.
+    const topicCounts = countTopicsPerProfile(state.listBindings()
+      .filter(({ key: boundKey }) => getTopicRun(boundKey).family !== 'opencode')
+      .map(({ key: boundKey }) => state.resolveClaudeProfileName(boundKey)));
     const rows = buildAccountPickerRows({
       isDefaultRemoved: recordedDefault?.isRemoved === true,
       getLabel: formatLabel,
@@ -905,10 +916,13 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   /**
    * The name of a new OpenCode account (D12): checked against every account's name; then the provider's login in OpenCode's own store
    * when it has none yet (its name kept in `state.json` unless it is the provider id), else a named login — and its sign-in starts
-   * (the method menu, `modelProviders.ts`). A refused name keeps the prompt armed.
+   * (the method menu, `modelProviders.ts`); a named login whose first sign-in is cancelled or never starts is removed again
+   * (`noteNewOpenCodeLogin`). A refused name keeps the prompt armed.
    */
   async function submitOpenCodeName(key: SessionKey, capture: Extract<ProfileNameCapture, { kind: 'openCodeName' }>, text: string): Promise<boolean> {
     const label = normaliseClaudeProfileLabel(text);
+    // A login an earlier «➕ Add» left without a sign-in gives its name back first (a retry with the same name).
+    await releaseAbandonedOpenCodeLogins();
     const read = await readOpenCode({ isServerStartAllowed: true });
     const { accounts } = read;
     const problem = checkClaudeProfileLabel({ label, selfName: null, accounts: await readAllNameEntries(read) });
@@ -932,6 +946,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       return true;
     }
     console.log(`[accounts] added the OpenCode login ${profile.id} of ${provider}`);
+    noteNewOpenCodeLogin(profile);
     await showOpenCodeSignInMethods(key, profile);
     return true;
   }

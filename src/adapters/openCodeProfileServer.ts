@@ -6,7 +6,20 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { writeJsonFileAtomically } from '../configDirFile';
 import { dataDirFs } from '../dataDirFs';
-import { checkIsProcessIdentityCurrent, getOpenCodeChildEnv, getOpenCodeServeEnv, getToolCommand, getToolLaunch, signalExternallyHostedProcess, startExternallyParentedProcess, type ExternalProcessIdentity } from '../installManager';
+import {
+  checkIsOpenCodeServerStale,
+  checkIsProcessIdentityCurrent,
+  extractOpenCodeVersion,
+  getInstalledOpenCodeVersion,
+  getOpenCodeChildEnv,
+  getOpenCodeServeEnv,
+  getToolCommand,
+  getToolLaunch,
+  signalExternallyHostedProcess,
+  startExternallyParentedProcess,
+  type ExternalProcessIdentity,
+} from '../installManager';
+import { openCodeConfigDirEnvName } from '../utils/agentPlugin';
 import { sleep } from '../utils';
 import { installOpenCodeCompactPlugin } from '../utils/openCodeCompactPlugin';
 import { getOpenCodeProfileEnv, type OpenCodeProfile } from '../utils/openCodeProfiles';
@@ -21,6 +34,25 @@ const execFileAsync = promisify(execFile);
 interface ProfileServerRecord extends ExternalProcessIdentity {
   port: number;
   password: string;
+  /**
+   * The skills folder (`OPENCODE_CONFIG_DIR`) it was launched with, `''` for none: OpenCode reads it once, at start, so a server
+   * launched under another «Bot skills» value keeps offering the wrong skills until it is replaced. Absent in a record from before.
+   */
+  configDir?: string;
+}
+
+/** Why an adopted server needs replacing (an older binary, another skills folder), `null` when it is current. */
+export type ProfileServerStaleness = 'version' | 'skills' | null;
+
+/** @description Whether an adopted server is still what the bot would launch now: its version, then its skills folder. Pure. */
+export function getProfileServerStaleness(input: { runningVersion: string | null; installedVersion: string | null; launchedConfigDir: string | undefined; currentConfigDir: string }): ProfileServerStaleness {
+  if (checkIsOpenCodeServerStale(input.runningVersion, input.installedVersion)) return 'version';
+  return (input.launchedConfigDir ?? '') === input.currentConfigDir ? null : 'skills';
+}
+
+/** The skills folder a server launched now gets (`getOpenCodeServeEnv`), `''` for none. */
+function readCurrentConfigDir(env: NodeJS.ProcessEnv): string {
+  return env[openCodeConfigDirEnvName] ?? '';
 }
 
 function readServerRecord(file: string): ProfileServerRecord | null {
@@ -29,7 +61,7 @@ function readServerRecord(file: string): ProfileServerRecord | null {
     if (!record || typeof record.pid !== 'number' || !Number.isSafeInteger(record.pid) || record.pid <= 1 ||
         typeof record.startToken !== 'string' || typeof record.port !== 'number' || !Number.isInteger(record.port) ||
         record.port <= 0 || record.port > 65535 || typeof record.password !== 'string' || !/^[\w-]{43}$/.test(record.password)) return null;
-    return { pid: record.pid, startToken: record.startToken, port: record.port, password: record.password };
+    return { pid: record.pid, startToken: record.startToken, port: record.port, password: record.password, ...(typeof record.configDir === 'string' ? { configDir: record.configDir } : {}) };
   } catch (error) {
     if (error instanceof SyntaxError || (error instanceof Error && 'code' in error && error.code === 'ENOENT')) return null;
     throw error;
@@ -69,14 +101,24 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
   let running: ProfileServerRecord | null = null;
   let startup: Promise<void> | null = null;
   let isStopped = false;
+  /** Why the server adopted from an earlier bot run is not what a launch now gives; the adapter replaces it once idle. */
+  let staleness: ProfileServerStaleness = null;
 
   async function start(): Promise<void> {
     const existing = readServerRecord(recordFile);
     if (existing && checkIsProcessIdentityCurrent(existing)) {
-      await waitForHealth(existing);
+      const runningVersion = await waitForHealth(existing);
       running = existing;
+      staleness = getProfileServerStaleness({
+        runningVersion,
+        installedVersion: getInstalledOpenCodeVersion(),
+        launchedConfigDir: existing.configDir,
+        currentConfigDir: readCurrentConfigDir(getOpenCodeServeEnv({ username, password: existing.password })),
+      });
+      if (staleness !== null) console.log(`[OpenCode] the server of account ${profile.id} was launched with ${staleness === 'version' ? 'an older OpenCode' : 'another skills setting'}; it is replaced once idle`);
       return;
     }
+    staleness = null;
 
     // Let OpenCode resolve the default deployment's database (including custom build channels and overrides).
     const binary = getToolCommand('opencode');
@@ -93,12 +135,13 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
     const password = randomBytes(32).toString('base64url');
     const launch = getToolLaunch(binary, ['serve', '--hostname', '127.0.0.1', '--port', port.toString()]);
     const env = { ...getOpenCodeProfileEnv(getOpenCodeServeEnv({ username, password }), profile), OPENCODE_DB: dbPath };
+    const configDir = readCurrentConfigDir(env);
     const identity = await startExternallyParentedProcess(launch.command, launch.args, env, {
       prepareProcessIdentity: (processIdentity) => {
-        writeJsonFileAtomically(recordFile, { ...processIdentity, port, password }, 0o600);
+        writeJsonFileAtomically(recordFile, { ...processIdentity, port, password, configDir }, 0o600);
       },
     });
-    const record = { ...identity, port, password };
+    const record = { ...identity, port, password, configDir };
     try {
       await waitForHealth(record);
     } catch (error) {
@@ -108,15 +151,16 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
     running = record;
   }
 
-  async function waitForHealth(record: ProfileServerRecord): Promise<void> {
+  /** Wait until the server answers its health check; resolves the version it reports (`null` when it names none). */
+  async function waitForHealth(record: ProfileServerRecord): Promise<string | null> {
     const deadline = Date.now() + startupTimeoutMs;
     while (Date.now() < deadline && checkIsProcessIdentityCurrent(record)) {
       const response = await fetch(`${getEndpoint(record)}/global/health`, {
         headers: getHeaders(record), signal: AbortSignal.timeout(healthTimeoutMs), redirect: 'error',
       }).catch(() => null);
       if (response) {
-        await response.body?.cancel();
-        if (response.ok && checkIsProcessIdentityCurrent(record)) return;
+        const body = response.ok ? await response.json().catch(() => null) as { version?: unknown } | null : (await response.body?.cancel(), null);
+        if (response.ok && checkIsProcessIdentityCurrent(record)) return extractOpenCodeVersion(typeof body?.version === 'string' ? body.version : null);
       }
       await sleep(probeIntervalMs);
     }
@@ -165,6 +209,8 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
     restart,
     stop,
     checkIsRunning: () => running !== null && checkIsProcessIdentityCurrent(running),
+    /** Why the adopted server should be replaced; `null` for a current one (and after a restart). */
+    getStaleness: (): ProfileServerStaleness => (running === null ? null : staleness),
     getEndpoint: () => running ? getEndpoint(running) : '',
     getHeaders: () => running ? getHeaders(running) : {},
   };

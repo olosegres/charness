@@ -543,6 +543,15 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.doesNotMatch(held, /released during the stop/, 'no release can happen during a stop any more: it waits behind it');
   });
 
+  it('a topic on a named OpenCode login stays on it: `/opencode` on the running agent answers «already active» before anything rebuilds the record, and every rebuild takes the login from the switch helper (final review, Critical 1)', () => {
+    const start = getBody('async function handleAgentStart(', 'function handleStartCommand(');
+    const alreadyActive = start.indexOf("if (getThreadAdapterNameRaw(key) === adapterName && getThreadAdapter(key).checkIsActive(key)) {");
+    assert.ok(alreadyActive > 0 && alreadyActive < start.indexOf('const switchAdapter = ') && alreadyActive < start.indexOf('askBeforeCrossBackendSwitch('), 'checked on the topic\'s current adapter, ahead of the switch');
+    const switchBody = getBody('async function switchThreadAdapter(', 'function getStartReadyInfoBlock(');
+    assert.match(switchBody, /const openCodeAccount = namedOpenCodeAccount === undefined \? switched\.ids\.openCodeProfileId : namedOpenCodeAccount \?\? undefined;/, 'a caller\'s target wins; else the login the topic keeps or gets back with its parked session');
+    assert.doesNotMatch(switchBody, /next\.openCodeProfileId = options\./, 'no path writes the login from the options alone');
+  });
+
   it('every command that ends or replaces the conversation — /new and a /resume pick among them — marks it from the command until its OWN transition begins: a stop queued ahead drops what it held, and a start or resume queued ahead drops its window instead of replaying it into the conversation they leave — a person told (review 21 nit 4, review 22 nit 3)', () => {
     const fresh = getBody("command('new', async", '//  /whoami /version /help /status');
     assert.match(fresh, /return conversationEndings\.hold\(key\)\.run\(async \(\) => \{\n\s*await releaseThreadSession\(key\);\n\s*return startAgentSession\(key\);\n\s*\}\);/, '/new');

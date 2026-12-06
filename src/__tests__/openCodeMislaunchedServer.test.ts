@@ -20,6 +20,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { OpenCodeAdapter, type OpenCodeServerRestartOps } from '../adapters/openCodeAdapter';
 import type { OpenCodeServerExposure } from '../installManager';
+import type { ProfileServerStaleness } from '../adapters/openCodeProfileServer';
 import { keyToString } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { getOpenCodeAgentConfigDir, openCodeConfigDirEnvName, type OpenCodeServerLaunchReading } from '../utils/agentPlugin';
@@ -292,5 +293,57 @@ describe('replaceMislaunchedServer', () => {
     const { adapter, forcedRestarts } = createAdapter({ launch: { kind: 'openCodeServe', configDir: null, isOwnedByBot: true } });
     await runQuietly(adapter);
     assert.deepEqual(forcedRestarts, [true]);
+  });
+});
+
+describe('replaceMislaunchedServer on a named login\'s own server', () => {
+  /** A named login's adapter whose server reports `staleness`, with one session and a recorder of forced restarts; the shared server's readings throw. */
+  function createLoginAdapter(staleness: ProfileServerStaleness, isSessionBusy = false): { adapter: OpenCodeAdapter; forcedRestarts: boolean[] } {
+    const adapter = new OpenCodeAdapter({ id: 'second', provider: 'openai', label: 'Second', dataHome: path.join(dataDir, 'second') });
+    const key = makeTelegramKey(-100777, 8);
+    adapter['sessions'].set(keyToString(key), createOpenCodeSessionFixture({ key, sessionId: 'ses_2', workDir, isBusy: isSessionBusy }));
+    const notTheSharedServer = async (): Promise<never> => {
+      throw new Error('a named login never reads the shared server\'s launch');
+    };
+    adapter['serverRestartOps'] = { ...adapter['serverRestartOps'], readServerLaunch: notTheSharedServer, readServerExposure: notTheSharedServer };
+    const profileServer = adapter['profileServer'];
+    assert.ok(profileServer);
+    Object.defineProperty(adapter, 'profileServer', { value: { ...profileServer, getStaleness: () => staleness } });
+    const forcedRestarts: boolean[] = [];
+    adapter['restartServer'] = async (force = false) => {
+      forcedRestarts.push(force);
+      return true;
+    };
+    adapter['checkIsEveryActiveSessionIdle'] = async () => !isSessionBusy;
+    return { adapter, forcedRestarts };
+  }
+
+  it('replaces a server adopted from an earlier bot run that runs an older OpenCode or another skills setting, once idle, forced', async () => {
+    for (const staleness of ['version', 'skills'] as const) {
+      const { adapter, forcedRestarts } = createLoginAdapter(staleness);
+      await runQuietly(adapter);
+      assert.deepEqual(forcedRestarts, [true], staleness);
+    }
+  });
+
+  it('leaves a current one, and looks again later while a session works', async () => {
+    const current = createLoginAdapter(null);
+    await runQuietly(current.adapter);
+    assert.deepEqual(current.forcedRestarts, []);
+    const busy = createLoginAdapter('version', true);
+    await runQuietly(busy.adapter);
+    assert.deepEqual(busy.forcedRestarts, []);
+    assert.ok(busy.adapter['mislaunchedServerRecheckTimer'], 'a look again is armed');
+    clearTimeout(busy.adapter['mislaunchedServerRecheckTimer'] ?? undefined);
+  });
+});
+
+describe('the boot repairs reach every OpenCode server a topic runs on', () => {
+  it('healActiveSessions runs the three steps over the shared server and every named login a bound topic runs on, one at a time', () => {
+    const botSource = fs.readFileSync(path.join(__dirname, '..', 'bot.ts'), 'utf8');
+    assert.match(botSource, /for \(const openCodeAdapter of listOpenCodeAdaptersWithTopics\(\)\) \{\n\s*await openCodeAdapter\.replaceMislaunchedServer\?\.\(\);\n\s*await openCodeAdapter\.activateCompactionPluginForActiveSessions\?\.\(\);\n\s*await openCodeAdapter\.reconcileSchedulerMcpForActiveSessions\?\.\(\);\n\s*\}/);
+    const lister = botSource.slice(botSource.indexOf('function listOpenCodeAdaptersWithTopics('), botSource.indexOf('/** What the move messages call the login'));
+    assert.match(lister, /return \[getAdapter\(openCodeAdapterName\), \.\.\.profiles\.map\(\(profile\) => getOpenCodeProfileAdapter\(profile\)\)\];/);
+    assert.match(lister, /agent\?\.name === openCodeAdapterName && agent\.openCodeProfileId !== undefined/);
   });
 });

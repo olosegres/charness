@@ -15,10 +15,12 @@
 import { checkIsClaudeBackend, openCodeAdapterName } from '../adapters/adapterNames';
 import type { ParkedSession } from '../state';
 
-/** The ids the thread's row holds, per family. */
+/** The ids the thread's row holds, per family — and, with the OpenCode id, the named login that session runs on. */
 export interface SessionIds {
   claudeSessionId?: string;
   opencodeSessionId?: string;
+  /** The named OpenCode login (`DATA_DIR/opencode-profiles/<id>`); absent = OpenCode's own store login. */
+  openCodeProfileId?: string;
 }
 
 /**
@@ -43,12 +45,17 @@ export function getAdapterSwitchSessionIds(input: {
   // Both Claude backends share the on-disk transcript, so the id stays across tmux-scrape ↔ json-stream.
   if (checkIsClaudeBackend(nextName) && agent.claudeSessionId) ids.claudeSessionId = agent.claudeSessionId;
   if (nextName === openCodeAdapterName && agent.opencodeSessionId) ids.opencodeSessionId = agent.opencodeSessionId;
+  // A topic that stays on OpenCode stays on its login: a rebuild of the record (a start, a resume, `/opencode`) never moves it.
+  if (previousName === openCodeAdapterName && nextName === openCodeAdapterName && agent.openCodeProfileId !== undefined) {
+    ids.openCodeProfileId = agent.openCodeProfileId;
+  }
 
   let leftBehind: ParkedSession | null = null;
   if (previousName && checkIsClaudeBackend(previousName) && !checkIsClaudeBackend(nextName) && agent.claudeSessionId) {
     leftBehind = { adapterName: previousName, claudeSessionId: agent.claudeSessionId, parkedAt };
   } else if (previousName === openCodeAdapterName && nextName !== openCodeAdapterName && agent.opencodeSessionId) {
-    leftBehind = { adapterName: previousName, opencodeSessionId: agent.opencodeSessionId, parkedAt };
+    // The login is parked with the session: a round trip through Claude comes back to the same account.
+    leftBehind = { adapterName: previousName, opencodeSessionId: agent.opencodeSessionId, ...(agent.openCodeProfileId === undefined ? {} : { openCodeProfileId: agent.openCodeProfileId }), parkedAt };
   }
 
   let isRestored = false;
@@ -57,6 +64,7 @@ export function getAdapterSwitchSessionIds(input: {
     isRestored = true;
   } else if (parked && nextName === openCodeAdapterName && !ids.opencodeSessionId && parked.opencodeSessionId) {
     ids.opencodeSessionId = parked.opencodeSessionId;
+    if (parked.openCodeProfileId !== undefined) ids.openCodeProfileId = parked.openCodeProfileId;
     isRestored = true;
   }
 

@@ -4143,6 +4143,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * next boot). A server it leaves for another reason gets one log line per process. Best-effort, never rejects.
    */
   async replaceMislaunchedServer(): Promise<void> {
+    if (this.profileServer) return this.replaceStaleProfileServer();
     try {
       const expectation = getOpenCodeAgentSkillsExpectation(process.env, resolveDataDir(), checkIsBotSkillsEnabled(null));
       const skillsAction = getOpenCodeAgentSkillsServerAction(await this.serverRestartOps.readServerLaunch(), expectation);
@@ -4170,6 +4171,29 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       await this.restartServer(true);
     } catch (e) {
       console.warn(`[OpenCode] could not check how the server was started:`, e instanceof Error ? e.message : e);
+    }
+  }
+
+  /**
+   * @description {@link replaceMislaunchedServer} for a named login's own server: the bot launches it itself, always with a password, so
+   * what can be wrong with one adopted from an earlier bot run is its OpenCode version (the binary was updated since) and its skills folder
+   * (the «Bot skills» switch moved since) — `openCodeProfileServer.ts` `getStaleness`. Replaced by the same controlled restart, only when
+   * no session works; else looked at again later. Best-effort, never rejects.
+   */
+  private async replaceStaleProfileServer(): Promise<void> {
+    try {
+      const staleness = this.profileServer?.getStaleness() ?? null;
+      if (staleness === null) return;
+      const label = `the server of account ${this.profile?.id ?? '?'} (${staleness === 'version' ? 'an older OpenCode' : 'another skills setting'})`;
+      if (!(await this.checkIsEveryActiveSessionIdle())) {
+        console.log(`[OpenCode] ${label}: a session is working, looking again in ${Math.round(this.mislaunchedServerRecheckDelayMs / 60_000)} min`);
+        this.scheduleMislaunchedServerRecheck();
+        return;
+      }
+      console.log(`[OpenCode] replacing ${label}`);
+      await this.restartServer(true);
+    } catch (e) {
+      console.warn(`[OpenCode] could not replace the server of account ${this.profile?.id ?? '?'}:`, e instanceof Error ? e.message : e);
     }
   }
 

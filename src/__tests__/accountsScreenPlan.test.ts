@@ -56,12 +56,12 @@ test('the main screen: the header, «Claude Code» and «OpenCode» with every a
   assert.equal(view.text, [
     '👤 This topic runs on: OpenCode «Second» · openai/gpt-5.5',
     'Claude Code',
-    '• Main — me@example.com, personal max · 3 topic(s)\n    ⏱ 5h 5%\n    ⛔ at its limit until Sun 01:00',
+    '• Main — me@example.com, personal max · topics: 3\n    ⏱ 5h 5%\n    ⛔ at its limit until Sun 01:00',
     '• Console — 💳 API key · pay per use',
     '• Team — not signed in',
     'OpenCode',
     '• openai — OpenAI · ChatGPT pro, me@example.com\n    ⏱ 5h 12%',
-    '✓ Second — OpenAI · ChatGPT plus, second@example.com · 1 topic(s)',
+    '✓ Second — OpenAI · ChatGPT plus, second@example.com · topics: 1',
     '• Off — OpenAI · 🔑 not signed in',
     'Usage: % of each window used, then when it resets (🔄 in 2h = in two hours).\nTap an account to move this topic to it; ⚙️ signs one in again, renames or removes it.\nWhat happens on a usage limit is set in /limits_autoswitch.',
   ].join('\n\n'));
@@ -111,11 +111,11 @@ test('⚙️: «Which account?», one button per account in the screen\'s order 
   assert.deepEqual(getData(list), [['acct_mg_default'], ['acct_ocmg_7_0'], ['acct_ocmg_7_1'], ['acct_back']]);
 
   const claudeScreen = buildClaudeAccountView(claude[0]);
-  assert.equal(claudeScreen.text, '👤 Claude account «Main»\nme@example.com, personal max\n2 topic(s) run on it.\n    ⏱ 5h 5%');
+  assert.equal(claudeScreen.text, '👤 Claude account «Main»\nme@example.com, personal max\nTopics on it: 2.\n    ⏱ 5h 5%');
   assert.deepEqual(getData(claudeScreen), [['acct_login_default'], ['acct_ren_default'], ['acct_rm_default'], ['acct_mgl']]);
 
   const named = buildOpenCodeAccountView(openCode[1], { revision: 7, index: 1 });
-  assert.equal(named.text, '🔌 OpenCode account «Second»\nOpenAI · ChatGPT plus, second@example.com\n1 topic(s) run on it.\n    ⏱ 5h 91%');
+  assert.equal(named.text, '🔌 OpenCode account «Second»\nOpenAI · ChatGPT plus, second@example.com\nTopics on it: 1.\n    ⏱ 5h 91%');
   assert.deepEqual(getLabels(named), [['🔑 Sign in again'], ['✏️ Rename'], ['🗑 Remove'], ['⬅️ Back']]);
   assert.deepEqual(getData(named), [['acct_ocsi_7_1'], ['acct_ocrn_7_1'], ['acct_ocrm_7_1'], ['acct_mgl']]);
   assert.equal(getLabels(buildOpenCodeAccountView(openCode[0], { revision: 7, index: 0 }))[2][0], '🔌 Disconnect', 'a store login is disconnected, not removed');
@@ -132,6 +132,11 @@ test('the removal question: a named login names its topics and where they go (th
   const store = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount()), ref: { revision: 7, index: 0 }, storeLabel: 'openai' });
   assert.match(store.text, /^🔌 Disconnect «openai» \(OpenAI\)\? Its sign-in is removed from OpenCode's own store/);
   assert.deepEqual(getData(store), [['acct_ocrmok_7_0'], ['acct_ocmg_7_0']]);
+  // One OpenCode enables from an environment variable: the question says it stays active while the variable is set.
+  const fromEnv = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount({ provider: 'openrouter', providerName: 'OpenRouter', label: 'openrouter', source: 'env', authKind: null, envVar: 'OPENROUTER_API_KEY' })), ref: { revision: 7, index: 2 }, storeLabel: 'openrouter' });
+  assert.equal(fromEnv.text, '🔌 «openrouter» (OpenRouter) runs on the key in OPENROUTER_API_KEY: removing it here does not stop it — it stays active while that variable is set. Remove what OpenCode stores for it anyway?');
+  const unknownVariable = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount({ source: 'env', authKind: null })), ref: { revision: 7, index: 0 }, storeLabel: 'openai' });
+  assert.match(unknownVariable.text, /runs on the key in an environment variable:/);
 });
 
 test('➕: the providers in OpenCode\'s order (its featured ones first, the rest by name); the menu shows the featured ones, More providers… only when others exist; pages of 10 by name, clamped, with arrows that stay put at the ends', () => {

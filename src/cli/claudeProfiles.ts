@@ -68,6 +68,7 @@ import {
   describeClaudeResumeHandOver,
   formatClaudeUsageBucket,
   getClaudeProfileRecordsFromState,
+  readStoredClaudeUsageSnapshot,
   type ClaudeProfileReportEntry,
   type ClaudeUsageBucket,
   type ClaudeUsageBucketKind,
@@ -182,20 +183,26 @@ export function formatOpenCodeAccountCliLine(account: OpenCodeWorkerAccount, now
 function readOpenCodeWorkerAccounts(dataDir: string, stateFile: Readonly<Record<string, unknown>>): OpenCodeWorkerAccount[] {
   const readMap = (value: unknown): Record<string, unknown> => (checkIsRecord(value) ? value : {});
   const storeLabels = Object.fromEntries(Object.entries(readMap(stateFile.openCodeDefaultLabels)).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
-  // The records are the bot's own writes, taken the way `getClaudeProfileRecordsFromState` takes its: one with the shape's key fields.
-  const readUsageRecords = <TRecord>(value: unknown, isKeyed: boolean): Record<string, TRecord> => {
-    const records: Record<string, TRecord> = {};
-    for (const [id, record] of Object.entries(readMap(value))) {
-      if (checkIsRecord(record) && typeof record.authKind === 'string' && (!isKeyed || typeof record.loginKey === 'string')) records[id] = record as unknown as TRecord;
-    }
-    return records;
+  // The records are the bot's own writes, read field by field: one without a known sign-in kind is left out, a usage that is not one dropped.
+  const readUsageRecord = (record: unknown): OpenCodeProviderUsageRecord | undefined => {
+    if (!checkIsRecord(record) || (record.authKind !== 'subscription' && record.authKind !== 'apiKey' && record.authKind !== 'unknown')) return undefined;
+    const usage = readStoredClaudeUsageSnapshot(record.usage);
+    return { authKind: record.authKind, ...(usage === undefined ? {} : { usage }) };
   };
-  const storeUsage = readUsageRecords<OpenCodeProviderUsageRecord>(stateFile.openCodeProviderUsage, false);
-  const accountUsage = readUsageRecords<OpenCodeAccountUsageRecord>(stateFile.openCodeAccountUsage, true);
+  const storeUsage = new Map<string, OpenCodeProviderUsageRecord>();
+  for (const [provider, record] of Object.entries(readMap(stateFile.openCodeProviderUsage))) {
+    const read = readUsageRecord(record);
+    if (read !== undefined) storeUsage.set(provider, read);
+  }
+  const accountUsage: Record<string, OpenCodeAccountUsageRecord> = {};
+  for (const [id, record] of Object.entries(readMap(stateFile.openCodeAccountUsage))) {
+    const read = readUsageRecord(record);
+    if (read !== undefined && checkIsRecord(record) && typeof record.loginKey === 'string') accountUsage[id] = { ...read, loginKey: record.loginKey };
+  }
   return createOpenCodeWorkerAccounts({
     getDataDir: () => dataDir,
     getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeStoreDataHome() }),
-    getStoreUsage: (provider) => storeUsage[provider],
+    getStoreUsage: (provider) => storeUsage.get(provider),
     getStoreLabels: () => storeLabels,
     getEnv: () => process.env,
     // Read only: this command never polls, so nothing is saved or dropped.

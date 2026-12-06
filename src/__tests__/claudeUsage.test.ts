@@ -41,6 +41,7 @@ import {
   mergeClaudeUsageSnapshot,
   parseClaudeUsageResponse,
   readClaudeOAuthToken,
+  readStoredClaudeUsageSnapshot,
   sortClaudeProfilesByLaunchRank,
   type ClaudeLaunchChainScope,
   type ClaudeProfileUsageView,
@@ -1125,5 +1126,17 @@ describe('checkHasHeadroomForClaudeModel — is a model clear of an exhausted wi
     assert.equal(checkIsClaudeModelClearOfLimit(snapshotOf(100, 20, 100), 'claude-fable-5-1', 'opus', nowMs), false, 'the session window stops every model');
     assert.equal(checkIsClaudeModelClearOfLimit(snapshotOf(10, 100, 40), 'claude-fable-5-1', 'opus', nowMs), false, 'so does the shared weekly window');
     assert.equal(checkIsClaudeModelClearOfLimit(undefined, 'claude-fable-5-1', 'opus', nowMs), false, 'no figures: the limit is taken to cover it');
+  });
+});
+
+describe('readStoredClaudeUsageSnapshot', () => {
+  it('readStoredClaudeUsageSnapshot: a snapshot as state.json keeps it is read field by field; anything else is no snapshot, a bucket that is not one is dropped', () => {
+    const stored = { fetchedAt: '2026-12-06T10:00:00.000Z', source: 'api', buckets: [{ kind: 'weekly_all', percent: 40, resetsAt: '2026-12-08T10:00:00.000Z', scopeModel: null }, { kind: 'nonsense', percent: 1 }, 'x'], isStale: true, error: 'token expired' };
+    assert.deepEqual(readStoredClaudeUsageSnapshot(stored), {
+      fetchedAt: '2026-12-06T10:00:00.000Z', source: 'api', buckets: [{ kind: 'weekly_all', percent: 40, resetsAt: '2026-12-08T10:00:00.000Z', scopeModel: null }], isStale: true, error: 'token expired',
+    });
+    for (const value of [undefined, null, 'x', { fetchedAt: 1, source: 'api', buckets: [] }, { fetchedAt: 'x', source: 'other', buckets: [] }, { fetchedAt: 'x', source: 'api' }]) {
+      assert.equal(readStoredClaudeUsageSnapshot(value), undefined, JSON.stringify(value));
+    }
   });
 });

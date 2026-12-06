@@ -18,7 +18,7 @@ const claudeId = '11111111-1111-4111-8111-111111111111';
 const otherClaudeId = '22222222-2222-4222-8222-222222222222';
 const openCodeId = 'ses_open1';
 
-const switchAdapter = (input: { previousName: string | undefined; nextName: string; agent: { claudeSessionId?: string; opencodeSessionId?: string }; parked?: ParkedSession | null }) =>
+const switchAdapter = (input: { previousName: string | undefined; nextName: string; agent: { claudeSessionId?: string; opencodeSessionId?: string; openCodeProfileId?: string }; parked?: ParkedSession | null }) =>
   getAdapterSwitchSessionIds({ ...input, parked: input.parked ?? null, parkedAt });
 
 describe('getAdapterSwitchSessionIds', () => {
@@ -76,6 +76,32 @@ describe('getAdapterSwitchSessionIds', () => {
     assert.deepEqual(
       switchAdapter({ previousName: openCodeAdapterName, nextName: claudeJsonStreamAdapterName, agent: {} }),
       { ids: {}, parked: undefined, isRestored: false },
+    );
+  });
+
+  it('a topic on a named OpenCode login keeps that login through every rebuild of its record, and a round trip through Claude parks and restores the login with the session', () => {
+    const named = { opencodeSessionId: openCodeId, openCodeProfileId: 'second' };
+    assert.deepEqual(
+      switchAdapter({ previousName: openCodeAdapterName, nextName: openCodeAdapterName, agent: named }),
+      { ids: named, parked: undefined, isRestored: false },
+      '`/opencode` or a resume on the topic it already runs keeps the login: the topic stays with the adapter that holds its session',
+    );
+    const toClaude = switchAdapter({ previousName: openCodeAdapterName, nextName: claudeJsonStreamAdapterName, agent: { ...named, claudeSessionId: undefined } });
+    assert.deepEqual(toClaude.parked, { adapterName: openCodeAdapterName, opencodeSessionId: openCodeId, openCodeProfileId: 'second', parkedAt }, 'the login is parked with the session');
+    assert.deepEqual(
+      switchAdapter({ previousName: claudeJsonStreamAdapterName, nextName: openCodeAdapterName, agent: { claudeSessionId: claudeId }, parked: toClaude.parked ?? null }).ids,
+      { opencodeSessionId: openCodeId, openCodeProfileId: 'second' },
+      'back on the same login, same session',
+    );
+    assert.deepEqual(
+      switchAdapter({ previousName: openCodeAdapterName, nextName: openCodeAdapterName, agent: { opencodeSessionId: openCodeId } }).ids,
+      { opencodeSessionId: openCodeId },
+      'a topic on the store login stays on it',
+    );
+    assert.equal(
+      switchAdapter({ previousName: claudeJsonStreamAdapterName, nextName: openCodeAdapterName, agent: { claudeSessionId: claudeId, openCodeProfileId: 'second' } }).ids.openCodeProfileId,
+      undefined,
+      'a stale login on a Claude record is not carried onto a fresh OpenCode start',
     );
   });
 });

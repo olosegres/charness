@@ -176,8 +176,8 @@ describe('fallbackChain: /limits over its ports', () => {
     const labels = harness.getKeyboardLabels(rerender);
     assert.deepEqual(rows.slice(0, 5), [0, 1, 2, 3, 4].map((i) => [`fbk_op_${i}_${revision}`]), 'one full-width button per rung');
     assert.equal(labels[0][0], '1. Claude · Main');
-    assert.equal(labels[2][0], '3. OpenCode · openai · gpt-5-mini');
-    assert.match(labels[4][0], /^5\. OpenCode · google · gemini-2\.5-pro ⛔ /);
+    assert.equal(labels[2][0], '3. OpenCode · openai/gpt-5-mini');
+    assert.match(labels[4][0], /^5\. OpenCode · google\/gemini-2\.5-pro ⛔ /);
     assert.deepEqual(rows.at(-4), ['fbk_add', 'fbk_prop', 'fbk_clear']);
     assert.deepEqual(rows.slice(-3), [['fbk_asw_off'], ['fbk_wait_off'], ['fbk_rem_open']]);
     for (const row of rows) for (const data of row) assert.ok(Buffer.byteLength(data) <= 64, data);
@@ -341,7 +341,7 @@ describe('fallbackChain: /limits over its ports', () => {
       assert.equal(labels[1], 'gpt-5', 'the store login\'s limits do not mark another login');
       await harness.tapButton(pickerId, 'fbk_addm_1');
       assert.deepEqual(harness.state.getFallbackChain(), [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'second' }]);
-      assert.match(harness.getKeyboardLabels(harness.edits.at(-1))[0][0], /^1\. OpenCode · Second · openai · gpt-5/);
+      assert.match(harness.getKeyboardLabels(harness.edits.at(-1))[0][0], /^1\. OpenCode · Second · openai\/gpt-5/);
     } finally {
       detection = savedDetection;
       setOpenCodeAccountLabelReader(() => undefined);
@@ -384,7 +384,7 @@ describe('fallbackChain: /limits over its ports', () => {
       await harness.tapButton(pickerId, 'fbk_addm_0');
       assert.deepEqual(harness.state.getFallbackChain(), [openCode('openrouter', 'gpt-5-mini')]);
       const after = harness.edits.at(-1);
-      assert.match(harness.getKeyboardLabels(after)[0][0], /^1\. OpenCode · Team · openrouter · gpt-5-mini/);
+      assert.match(harness.getKeyboardLabels(after)[0][0], /^1\. OpenCode · Team · openrouter\/gpt-5-mini/);
       assert.ok([...harness.fakeTelegram.callbackAnswers, ...harness.replies.map((reply) => reply.text ?? ''), after?.text ?? ''].some((text) => text?.includes('OpenCode · Team · openrouter/gpt-5-mini')), 'the confirmation names the login too');
     } finally {
       detection = savedDetection;
@@ -559,7 +559,7 @@ describe('fallbackChain: /limits over its ports', () => {
     await harness.runCommand('fallback');
     const picker = harness.replies.at(-1);
     assert.equal(harness.getKeyboardLabels(picker)[0][0], '✓ 1. Claude · work · opus', 'the ✓ opens the label of the rung the topic runs on');
-    assert.equal(harness.getKeyboardLabels(picker)[1][0], '2. OpenCode · openai · gpt-5');
+    assert.equal(harness.getKeyboardLabels(picker)[1][0], '2. OpenCode · openai/gpt-5');
     assert.match(picker?.text ?? '', /^🔁 Automatic switching on a usage limit\nRuns on: Claude · work · claude-opus-4-1\n🔁 as in General · ⏳ as in General · 🔔 as in General\n\n🔔 Reminders — [^\n]*\n\n🪜 Fallback models, top first:$/);
     const revision = getFallbackChainRevision(harness.state.getFallbackChain());
     assert.deepEqual(harness.getKeyboardData(picker), [

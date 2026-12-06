@@ -606,7 +606,8 @@ describe('agentLogin: the sign-in drivers', () => {
 
   it('OpenCode OAuth busy rule: a browser sign-in waiting for its callback in one topic refuses the same provider and method in another, naming that topic; so does the same account by any method', async () => {
     const recorded = createRecordedPorts('{"loggedIn":true}');
-    const login = createAgentLogin({ ...recorded.ports, getTopicLabel: (topicKey) => (topicKey.thread === key.thread ? '«Research»' : '«Other»') });
+    let isTopicNameKnown = true;
+    const login = createAgentLogin({ ...recorded.ports, getTopicLabel: (topicKey) => (!isTopicNameKnown ? null : topicKey.thread === key.thread ? '«Research»' : '«Other»') });
     const otherKey = makeTelegramKey(-1001111111111, 4343);
     const profile = createNamedLogin();
     process.env.FAKE_OPENCODE_MODE = 'loopback';
@@ -624,6 +625,11 @@ describe('agentLogin: the sign-in drivers', () => {
       assert.equal(recorded.replies.at(-1), '⏳ «openai» (openai) is already signing in (topic «Research»): finish it or /esc it there.', 'the store login is signing in already');
       assert.equal(readFakeFile('opencode.pid'), firstPid);
       assert.equal(login.checkIsOpenCodeOAuthAwaitingReply(key), true, 'the waiting flow is left alone');
+
+      // A topic the bot has no name for is «another topic», never a raw thread id.
+      isTopicNameKnown = false;
+      await login.startOpenCodeOAuthLogin(otherKey, 'openai', 'ChatGPT Pro/Plus (headless)');
+      assert.equal(recorded.replies.at(-1), '⏳ «openai» (openai) is already signing in (in another topic): finish it or /esc it there.');
     } finally {
       login.cancelPendingLogin(key);
       login.cancelPendingLogin(otherKey);

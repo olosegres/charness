@@ -6,6 +6,7 @@ import { waitForChildEnd } from './interrupts';
 import type { RunnerConfig } from './runnersConfig';
 
 import { dataDirFs } from '../dataDirFs';
+import { getXdgCacheHome } from '../utils/xdgCacheHome';
 /**
  * @description Everything that touches ssh: the argument lists (pure, unit-tested), the quoting for the remote shell, and the process
  * helpers. Always non-interactive (`BatchMode`: a password or an unknown host key is an error, never a prompt), host keys checked as the
@@ -34,8 +35,7 @@ const cacheDirectoryMode = 0o700;
 
 /** @description Where remote-run keeps its local cache (ssh control sockets, the last probe of each runner): `${XDG_CACHE_HOME:-~/.cache}/charness/remote-run`. */
 export function getRemoteRunCacheDir(env: NodeJS.ProcessEnv = process.env, homeDir: string = os.homedir()): string {
-  const cacheHome = env.XDG_CACHE_HOME !== undefined && env.XDG_CACHE_HOME !== '' ? env.XDG_CACHE_HOME : path.join(homeDir, '.cache');
-  return path.join(cacheHome, 'charness', 'remote-run');
+  return path.join(getXdgCacheHome(env, homeDir), 'charness', 'remote-run');
 }
 
 /** @description Create the cache dir (mode 0700) and its ssh folder. */

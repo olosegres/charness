@@ -23,6 +23,7 @@ import {
   getOpenCodeAccountNameEntries,
   getOpenCodeProfile,
   getOpenCodeProfileEnv,
+  listOpenCodeProviderKeyVariables,
   listOpenCodeAccounts,
   readOpenCodeAccounts,
   listOpenCodeProfiles,
@@ -112,7 +113,7 @@ test('rename, API-key sign-in and removal of a named login; a removed folder kee
 
 test('OpenCode profile env isolates auth, drops the inherited database override and keeps the config path', () => {
   const profile = { id: 'work', provider: 'openai', label: 'Work', dataHome: '/isolated/work' };
-  const base = { HOME: '/home/user', XDG_CONFIG_HOME: '/config', OPENCODE_DB: '/state/custom.db', OPENAI_API_KEY: 'fake', OPENCODE_AUTH_CONTENT: '{}' };
+  const base = { HOME: '/home/user', XDG_CONFIG_HOME: '/config', XDG_CACHE_HOME: '/nowhere/cache', OPENCODE_DB: '/state/custom.db', OPENAI_API_KEY: 'fake', OPENCODE_AUTH_CONTENT: '{}' };
   const env = getOpenCodeProfileEnv(base, profile);
   assert.equal(env.OPENCODE_DB, undefined);
   assert.equal(env.XDG_CONFIG_HOME, '/config');
@@ -120,8 +121,10 @@ test('OpenCode profile env isolates auth, drops the inherited database override 
   assert.equal(env.OPENAI_API_KEY, undefined);
   assert.equal(env.OPENCODE_AUTH_CONTENT, undefined);
   assert.equal(base.OPENAI_API_KEY, 'fake');
-  const router = getOpenCodeProfileEnv({ OPENROUTER_API_KEY: 'fake', OPENAI_API_KEY: 'kept' }, { id: 'team', provider: 'openrouter', label: 'Team', dataHome: '/isolated/team' });
+  const router = getOpenCodeProfileEnv({ XDG_CACHE_HOME: '/nowhere/cache', OPENROUTER_API_KEY: 'fake', OPENAI_API_KEY: 'kept' }, { id: 'team', provider: 'openrouter', label: 'Team', dataHome: '/isolated/team' });
   assert.deepEqual([router.OPENROUTER_API_KEY, router.OPENAI_API_KEY], [undefined, 'kept'], 'a login of another provider drops ITS provider\'s key');
+  const gemini = getOpenCodeProfileEnv({ XDG_CACHE_HOME: '/nowhere/cache', GEMINI_API_KEY: 'fake', GOOGLE_GENERATIVE_AI_API_KEY: 'fake' }, { id: 'g', provider: 'google', label: 'G', dataHome: '/isolated/g' });
+  assert.deepEqual([gemini.GEMINI_API_KEY, gemini.GOOGLE_GENERATIVE_AI_API_KEY], [undefined, undefined], 'Google\'s own variable names, not a guessed GOOGLE_API_KEY alone');
 });
 
 test('every OpenCode account is listed: stored sign-ins, providers enabled without one, named logins — in OpenCode\'s order', (context) => {
@@ -216,7 +219,7 @@ test('worker account output keeps the default, reports signed-out profiles, and 
       getDefaultEnv: () => ({ XDG_DATA_HOME: defaultDataHome }),
       getStoreUsage: (provider) => (provider === 'openai' ? { authKind: 'subscription', usage: defaultUsage } : undefined),
       getStoreLabels: () => ({}),
-      getEnv: () => ({}),
+      getEnv: () => ({ XDG_CACHE_HOME: path.join(directory, 'no-cache') }),
       usageStore: { getAll: () => stored, save: (id, record) => { stored[id] = record; }, remove: (id) => { delete stored[id]; } },
       readers: { openai: async (credential) => {
         polled.push(credential.accessToken);
@@ -239,6 +242,9 @@ test('worker account output keeps the default, reports signed-out profiles, and 
 
   const restarted = createAccounts();
   assert.equal(restarted.getAccounts()[3].usage?.buckets[0].percent, 73, 'the figures come back after a restart');
+  assert.equal(restarted.getNamedLoginUsage('work')?.buckets[0].percent, 73, 'one login\'s usage alone, as a screen row reads it');
+  assert.equal(restarted.getNamedLoginUsage('personal'), null, 'a login without a sign-in has none');
+  assert.equal(restarted.getNamedLoginUsage('nobody'), null);
   await restarted.refreshAll({ maxAgeMs: 60_000 });
   assert.deepEqual(polled, ['secret-work'], 'the fresh snapshot is kept and only the named signed-in subscription was polled');
 
@@ -271,7 +277,7 @@ test('an unreadable named login is left out alone: the others are listed and no 
     getDefaultEnv: () => ({ XDG_DATA_HOME: storeDataHome }),
     getStoreUsage: () => undefined,
     getStoreLabels: () => ({}),
-    getEnv: () => ({}),
+    getEnv: () => ({ XDG_CACHE_HOME: path.join(directory, 'no-cache') }),
     usageStore: { getAll: () => stored, save: (id, record) => { stored[id] = record; }, remove: (id) => { delete stored[id]; } },
     readers: {},
   });
@@ -294,7 +300,7 @@ test('an unchanged named login is not written to the state store again on a refr
     getDefaultEnv: () => ({ XDG_DATA_HOME: path.join(directory, 'store-xdg') }),
     getStoreUsage: () => undefined,
     getStoreLabels: () => ({}),
-    getEnv: () => ({}),
+    getEnv: () => ({ XDG_CACHE_HOME: path.join(directory, 'no-cache') }),
     usageStore: { getAll: () => stored, save: (id, record) => { saves.push(id); stored[id] = record; }, remove: (id) => { delete stored[id]; } },
     readers: { openai: async () => ({ ok: false, error: 'unreachable', isAuthError: false }) },
   });
@@ -351,7 +357,7 @@ test('agents see every OpenCode account of every provider: ChatGPT\'s store logi
     getDefaultEnv: () => ({ XDG_DATA_HOME: storeDataHome }),
     getStoreUsage: () => undefined,
     getStoreLabels: () => ({ openrouter: 'Router' }),
-    getEnv: () => ({ GEMINI_API_KEY: 'from-env' }),
+    getEnv: () => ({ GEMINI_API_KEY: 'from-env', XDG_CACHE_HOME: path.join(directory, 'no-cache') }),
     usageStore: { getAll: () => ({}), save: () => undefined, remove: () => undefined },
     readers: {},
   });
@@ -371,4 +377,24 @@ test('agents see every OpenCode account of every provider: ChatGPT\'s store logi
   assert.equal(off.provider, 'openrouter');
   assert.doesNotMatch(JSON.stringify(listed), /secret|from-env/, 'no key in the answer');
   assert.deepEqual(accounts.getAccounts().map(({ id, provider }) => `${id}/${provider}`), ['default/openai', 'default/openrouter', 'off/openrouter', 'team/openrouter'], 'without the catalog: stored sign-ins and named logins');
+});
+
+test('a provider\'s key variables without the live catalog: OpenCode\'s own models cache, else the featured providers\' known names, always with <PROVIDER>_API_KEY', (context) => {
+  const directory = createTempDirectory(context, 'open-code-key-variables-');
+  const cacheHome = path.join(directory, 'cache');
+  fs.mkdirSync(path.join(cacheHome, 'opencode'), { recursive: true });
+  fs.writeFileSync(path.join(cacheHome, 'opencode', 'models.json'), JSON.stringify({
+    togetherai: { id: 'togetherai', env: ['TOGETHER_API_KEY'] },
+    'github-copilot': { id: 'github-copilot', env: ['COPILOT_GITHUB_TOKEN'] },
+    odd: { id: 'odd', env: ['lower-case', 42, 'GOOD_NAME'] },
+  }));
+  const withCache = { XDG_CACHE_HOME: cacheHome };
+  assert.deepEqual(listOpenCodeProviderKeyVariables('togetherai', null, withCache), ['TOGETHER_API_KEY', 'TOGETHERAI_API_KEY']);
+  assert.deepEqual(listOpenCodeProviderKeyVariables('github-copilot', null, withCache), ['COPILOT_GITHUB_TOKEN', 'GITHUB_COPILOT_API_KEY']);
+  assert.deepEqual(listOpenCodeProviderKeyVariables('odd', null, withCache), ['GOOD_NAME', 'ODD_API_KEY'], 'only names a variable can have');
+  const noCache = { XDG_CACHE_HOME: path.join(directory, 'none') };
+  assert.deepEqual(listOpenCodeProviderKeyVariables('vercel', null, noCache), ['AI_GATEWAY_API_KEY', 'VERCEL_API_KEY'], 'a featured provider by its known name');
+  assert.deepEqual(listOpenCodeProviderKeyVariables('somewhere', null, noCache), ['SOMEWHERE_API_KEY']);
+  const catalog = { providers: [{ id: 'togetherai', name: 'Together', source: 'api' as const, env: ['TOGETHER_LIVE_KEY'] }], connected: [] };
+  assert.deepEqual(listOpenCodeProviderKeyVariables('togetherai', catalog, withCache), ['TOGETHER_LIVE_KEY', 'TOGETHERAI_API_KEY'], 'the live catalog first');
 });

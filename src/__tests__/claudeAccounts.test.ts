@@ -72,6 +72,9 @@ const removedOpenCodeLogins: string[] = [];
 /** The providers whose store-login sign-in the stand-in bot says is under way. */
 const storeSignInsRunning = new Set<string>();
 const openCodeSignIns: Array<{ key: SessionKey; profileId: string }> = [];
+/** The named logins the stand-in tracker was told «➕ Add» created, and how often it was asked to release abandoned ones. */
+const notedNewLogins: string[] = [];
+let abandonedReleases = 0;
 const openCodeMoves: Array<{ key: SessionKey; profileId: string | undefined }> = [];
 /** The accounts the models were asked of (`undefined` = the store login). */
 const modelsAskedOf: Array<string | undefined> = [];
@@ -186,6 +189,8 @@ describe('claudeAccounts: /accounts over its ports', () => {
         openCodeSignIns.push({ key, profileId: profile.id });
       },
       checkIsOpenCodeStoreSignInRunning: (provider) => storeSignInsRunning.has(provider),
+      noteNewOpenCodeLogin: (profile) => { notedNewLogins.push(profile.id); },
+      releaseAbandonedOpenCodeLogins: async () => { abandonedReleases += 1; },
       pickOpenCodeProfile: async (key, profile) => {
         openCodeMoves.push({ key, profileId: profile?.id });
         return `moved to ${profile?.label ?? 'the store login'}`;
@@ -553,7 +558,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_mg_default'], ['acct_mg_work'], ['acct_mg_team'], ['acct_back']]);
     await harness.tapButton(picker!.messageId!, 'acct_mg_team');
     // Bound topics are counted; the harness topic picked it but is bound to no folder.
-    assert.match(harness.edits.at(-1)?.text ?? '', /^👤 Claude account «team»\nteam@example\.com, personal pro\n0 topic\(s\) run on it\.$/);
+    assert.match(harness.edits.at(-1)?.text ?? '', /^👤 Claude account «team»\nteam@example\.com, personal pro\nNo topic runs on it\.$/);
     assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_login_team'], ['acct_ren_team'], ['acct_rm_team'], ['acct_mgl']]);
     await harness.tapButton(picker!.messageId!, 'acct_rm_team');
     assert.match(harness.edits.at(-1)?.text ?? '', /Remove profile team \(team@example\.com\)\? .* 1 topic/);
@@ -640,7 +645,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.equal(list.text, '⚙️ Which account?');
     assert.deepEqual(harness.getKeyboardData(list).slice(-3), [[oc(screen.messageId!, 'ocmg', 0)], [oc(screen.messageId!, 'ocmg', 1)], ['acct_back']]);
     await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocmg', 1));
-    assert.equal(harness.edits.at(-1)?.text, '🔌 OpenCode account «openrouter»\nOpenRouter · API key\n0 topic(s) run on it.');
+    assert.equal(harness.edits.at(-1)?.text, '🔌 OpenCode account «openrouter»\nOpenRouter · API key\nNo topic runs on it.');
     assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [[oc(screen.messageId!, 'ocsi', 1)], [oc(screen.messageId!, 'ocrn', 1)], [oc(screen.messageId!, 'ocrm', 1)], ['acct_mgl']]);
     assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).map((row) => row[0]), ['🔑 Sign in again', '✏️ Rename', '🔌 Disconnect', '⬅️ Back']);
     await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrm', 1));
@@ -694,6 +699,16 @@ describe('claudeAccounts: /accounts over its ports', () => {
       screen = harness.replies.at(-1)!;
       assert.match(screen.text ?? '', /^👤 This topic runs on: OpenCode «Second» · openai\/gpt-5\n\nClaude Code\n\n• Main — /);
       assert.deepEqual(harness.getKeyboardLabels(screen).flat().filter((label) => label.startsWith('✓')), ['✓ OpenCode · Second · openai'], 'only the OpenCode account carries the ✓');
+      // Bound, the topic is counted: under its OpenCode login only, not also under the Claude account it would resolve to (nit 3, agent).
+      await harness.state.setBinding(harness.key, 'folder');
+      try {
+        await harness.runCommand('accounts');
+        const lines = (harness.replies.at(-1)?.text ?? '').split('\n');
+        assert.ok(lines.some((line) => /^✓ Second — .* · topics: 1$/.test(line)), `the topic counts under its OpenCode login: ${lines.join('\n')}`);
+        assert.ok(lines.filter((line) => line.startsWith('• Main — ') || line.startsWith('• work — ')).every((line) => !line.includes('topics:')), 'and not also under a Claude account');
+      } finally {
+        await harness.state.removeBinding(harness.key);
+      }
 
       topicRun = { family: 'opencode', rung: null };
       await harness.runCommand('accounts');
@@ -1044,8 +1059,11 @@ describe('claudeAccounts: /accounts over its ports', () => {
       assert.equal(harness.deletedMessageIds.at(-1), pastedGoogle);
       assert.ok(!harness.replies.some((reply) => (reply.text ?? '').includes(googleKey)), 'never echoed');
       assert.equal(fs.existsSync(path.join(dataDir, 'opencode-profiles', googleKey.toLowerCase().slice(0, 32))), false, 'never a folder');
+      const releasesBefore = abandonedReleases;
       await accounts.submitProfileName(harness.key, 'Team Router');
       assert.deepEqual(openCodeSignIns.at(-1), { key: harness.key, profileId: 'team-router' });
+      assert.equal(abandonedReleases, releasesBefore + 1, 'a login an earlier ➕ left unsigned gives its name back before the name is checked');
+      assert.equal(notedNewLogins.at(-1), 'team-router', 'the new named login is remembered until its first sign-in signs it in');
       assert.equal(fs.readFileSync(path.join(dataDir, 'opencode-profiles', 'team-router', 'provider'), 'utf8'), 'openrouter');
       assert.equal(accounts.checkIsAwaitingProfileName(harness.key), false);
     } finally {

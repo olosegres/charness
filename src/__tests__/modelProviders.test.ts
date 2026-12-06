@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { checkIsStoreConnectMenuWaiting, createModelProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
+import { checkIsConnectMenuWaiting, createModelProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { getInstanceDefaultEffort, setInstanceDefaultEffortReader } from '../effortLevels';
 import { createInstanceDefaultEffortReader, resetInstanceSettingsCache } from '../instanceSettings';
@@ -688,12 +688,15 @@ describe('modelProviders: the model, effort and provider flows over their ports'
   });
 });
 
-test('checkIsStoreConnectMenuWaiting: a store login\'s method menu posted in the last 15 minutes waits; an older one, a named login\'s, another provider\'s or a menu never posted does not', () => {
+test('checkIsConnectMenuWaiting: an account\'s method menu posted in the last 15 minutes waits; an older one, another account\'s (store or named), another provider\'s or a menu never posted does not', () => {
   const nowMs = Date.now();
   const menu = (extra: Partial<ConnectMethodSnapshot>): ConnectMethodSnapshot => ({ providerId: 'openai', methods: [], ...extra });
-  assert.equal(checkIsStoreConnectMenuWaiting([menu({ shownAtMs: nowMs - 60_000 })], 'openai', nowMs), true);
-  assert.equal(checkIsStoreConnectMenuWaiting([menu({ shownAtMs: nowMs - 16 * 60_000 })], 'openai', nowMs), false);
-  assert.equal(checkIsStoreConnectMenuWaiting([menu({ shownAtMs: nowMs, profile: { id: 'second', provider: 'openai', label: 'Second', dataHome: '/x' } })], 'openai', nowMs), false);
-  assert.equal(checkIsStoreConnectMenuWaiting([menu({ shownAtMs: nowMs })], 'openrouter', nowMs), false);
-  assert.equal(checkIsStoreConnectMenuWaiting([menu({})], 'openai', nowMs), false);
+  assert.equal(checkIsConnectMenuWaiting([menu({ shownAtMs: nowMs - 60_000 })], { provider: 'openai' }, nowMs), true);
+  assert.equal(checkIsConnectMenuWaiting([menu({ shownAtMs: nowMs - 16 * 60_000 })], { provider: 'openai' }, nowMs), false);
+  assert.equal(checkIsConnectMenuWaiting([menu({ shownAtMs: nowMs, profile: { id: 'second', provider: 'openai', label: 'Second', dataHome: '/x' } })], { provider: 'openai' }, nowMs), false);
+  assert.equal(checkIsConnectMenuWaiting([menu({ shownAtMs: nowMs })], { provider: 'openrouter' }, nowMs), false);
+  assert.equal(checkIsConnectMenuWaiting([menu({})], { provider: 'openai' }, nowMs), false);
+  const second = { id: 'second', provider: 'openai', label: 'Second', dataHome: '/x' };
+  assert.equal(checkIsConnectMenuWaiting([menu({ shownAtMs: nowMs, profile: second })], { provider: 'openai', profileId: 'second' }, nowMs), true, 'a named login\'s own menu');
+  assert.equal(checkIsConnectMenuWaiting([menu({ shownAtMs: nowMs, profile: second })], { provider: 'openai', profileId: 'third' }, nowMs), false);
 });

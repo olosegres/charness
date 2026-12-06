@@ -10,11 +10,12 @@
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { removeOpenCodeAccount } from '../adapters/createAdapter';
-import { createOpenCodeProfileServer } from '../adapters/openCodeProfileServer';
+import { createOpenCodeProfileServer, getProfileServerStaleness } from '../adapters/openCodeProfileServer';
 import { checkIsProcessIdentityCurrent, type ExternalProcessIdentity } from '../installManager';
 import { getOpenCodeAuthFilePath } from '../utils/openCodeAuthLogin';
 import { createOpenCodeProfile, getOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
@@ -90,4 +91,45 @@ test('removing an account deletes its sign-in, name and provider, then stops its
   assert.equal(checkIsProcessIdentityCurrent(identity), false, 'the server is stopped through the record the removal left');
   assert.equal(fs.existsSync(recordFile), false);
   assert.equal(fs.existsSync(workerTranscript), true);
+});
+
+test('an adopted server is stale when it runs another OpenCode version than the one installed, or was launched with another skills folder; else it is current', () => {
+  const current = { runningVersion: '1.17.11', installedVersion: '1.17.11', launchedConfigDir: '/data/skills', currentConfigDir: '/data/skills' };
+  assert.equal(getProfileServerStaleness(current), null);
+  assert.equal(getProfileServerStaleness({ ...current, installedVersion: '1.18.0' }), 'version', 'the binary was updated since');
+  assert.equal(getProfileServerStaleness({ ...current, runningVersion: null }), null, 'an unknown version never forces a restart');
+  assert.equal(getProfileServerStaleness({ ...current, currentConfigDir: '' }), 'skills', 'the «Bot skills» switch was turned off since');
+  assert.equal(getProfileServerStaleness({ ...current, launchedConfigDir: undefined }), 'skills', 'a record from before the field, while skills are offered');
+  assert.equal(getProfileServerStaleness({ ...current, launchedConfigDir: undefined, currentConfigDir: '' }), null);
+});
+
+test('a server an earlier bot run left that answers with an older OpenCode version than the installed one is adopted as stale; restarting is the adapter\'s', { skip: !isLinux }, async (context) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'open-code-profile-stale-'));
+  const binary = path.join(directory, 'opencode');
+  fs.writeFileSync(binary, '#!/bin/sh\necho 9.9.9\n', { mode: 0o755 });
+  const savedOpenCodeBinary = process.env.OPENCODE_BIN;
+  process.env.OPENCODE_BIN = binary;
+  const port = await new Promise<number>((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      probe.close(() => (typeof address === 'object' && address !== null ? resolve(address.port) : reject(new Error('no port'))));
+    });
+  });
+  // The decoy IS the left server: a health endpoint naming an older version.
+  const decoy = spawn(process.execPath, ['-e', `require('http').createServer((q, r) => r.end(JSON.stringify({ healthy: true, version: '1.0.0' }))).listen(${port}, '127.0.0.1')`], { detached: true, stdio: 'ignore' });
+  context.after(() => {
+    if (decoy.exitCode === null && decoy.signalCode === null) decoy.kill('SIGKILL');
+    fs.rmSync(directory, { recursive: true, force: true });
+    if (savedOpenCodeBinary === undefined) delete process.env.OPENCODE_BIN;
+    else process.env.OPENCODE_BIN = savedOpenCodeBinary;
+  });
+  assert.ok(decoy.pid);
+  const profile = createOpenCodeProfile(directory, 'second', 'Second', 'openai');
+  fs.writeFileSync(path.join(profile.dataHome, '.server'), JSON.stringify({ pid: decoy.pid, startToken: readStartToken(decoy.pid), port, password: fixturePassword }));
+  const server = createOpenCodeProfileServer(profile, () => {});
+  await server.ensure();
+  assert.equal(server.checkIsRunning(), true, 'adopted, not replaced by the server itself');
+  assert.equal(server.getStaleness(), 'version');
 });
