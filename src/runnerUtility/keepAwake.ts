@@ -1,8 +1,9 @@
-import { execFile, spawn, spawnSync, type ChildProcess } from 'child_process';
+import { spawn, spawnSync, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { writeTextFileAtomically } from '../configDirFile';
 import { keepAwakeHoldSeconds, type KeepAwakeMethod } from '../remoteRun/probe';
+import { runCommand } from '../selfUpdate/commandRunner';
 import type { RunnerHomePaths } from './runnerHome';
 
 import { dataDirFs } from '../dataDirFs';
@@ -32,9 +33,11 @@ import { dataDirFs } from '../dataDirFs';
  *     MEASURED on the same Mac (2026-12-06 04:27:10, two iOS jobs loading it): the new `caffeinate` was alive past the settle time, the old one was ended, and powerd logged
  *     `[System: No Assertions]` and dated the new assertion a second later; the Mac idle-slept 45 s after. A new holder the list does not show after {@link defaultListLooks}
  *     looks is kept all the same (it is the one on record), and the old one is left to run out by itself: two holders for a while, never none. The next renewal that IS listed
- *     ends every older holder this link still has;
+ *     ends every older holder this link still has. A renewal's holder is taken over only once listed; while it waits, a stop ends it and a hand-over lets it go at once;
  *   - left running when the link leaves to come back (an update, a restart, a crash: {@link KeepAwake.handOver}), so the next link starts its own holder while this
- *     one still holds — and ends it (the pid in `<state>/awake`, if it still is one of our holders) once the OS lists its own: one holder per machine, so a crash loop piles nothing up;
+ *     one still holds — and ends it (the pid in `<state>/awake`, if it still is one of our holders) once the OS lists its own: one holder per machine, so a crash loop piles nothing up.
+ *     The link's START does not wait for that list (its first holder takes over once settled, the predecessor goes in the background): a stop in the first seconds of a link
+ *     has no handle before {@link startKeepAwake} resolves, and the process leaves 3 s after the signal — a wait there would leave both holders for their five minutes;
  *   - ended at once only when the link is stopped ({@link KeepAwake.stop}: the operator's stop, an unpair, a removal) — with every older holder it still has, and the previous link's.
  *
  * What is not covered, and `runners` says: a closed lid, the Apple menu's Sleep and the power button, a battery running out, and a link that stays away for longer than
@@ -60,7 +63,6 @@ export const defaultListLooks = 6;
 export const defaultListLookEveryMs = 500;
 /** One look at the OS's list must not hang the renewal: `pmset` and `systemd-inhibit --list` answer at once on an idle machine. */
 const listTimeoutMs = 5000;
-const listMaxBufferBytes = 1024 * 1024;
 const stderrTailChars = 400;
 /** The `--who` of the lock `systemd-inhibit` takes; also what tells a holder of this runner from any other process behind a recorded pid. */
 const holderWho = 'charness-runner';
@@ -114,9 +116,10 @@ export function planHolderListing(method: KeepAwakeMethod): { file: string; args
  */
 export function checkIsHolderListed(method: KeepAwakeMethod, pid: number, listing: string): boolean {
   if (method === 'caffeinate') return new RegExp(`^\\s*pid ${pid}\\(caffeinate\\):.*\\sPreventUserIdleSystemSleep\\s`, 'm').test(listing);
+  // logind's columns: WHO UID USER PID COMM WHAT WHY MODE. The runner's own WHO has no space, so the PID and WHAT of its lines are columns 3 and 5 — never a pid that is the account's UID.
   return listing.split('\n').some((line) => {
     const columns = line.trim().split(/\s+/);
-    return columns[0] === holderWho && columns.includes(`${pid}`) && columns.includes('idle');
+    return columns[0] === holderWho && columns[3] === `${pid}` && columns[5] === 'idle';
   });
 }
 
@@ -181,8 +184,13 @@ export async function startKeepAwake(deps: KeepAwakeDeps): Promise<KeepAwake> {
   let predecessorPid = deps.readPredecessorPid();
   let state: KeepAwakeState = { method: null, reason: 'not started' };
   let holder: ChildProcess | null = null;
-  /** Older holders of this link that were not ended because the OS did not list the newer one in time: each runs out by itself, the next listed renewal or a stop ends them. */
-  const leftOver = new Set<ChildProcess>();
+  /** Each holder's place in the order they were started: a listed holder ends only the ones started BEFORE it. */
+  let generation = 0;
+  let holderGeneration = 0;
+  /** Older holders of this link that were not ended because the OS did not list a newer one in time, by generation: each runs out by itself, the next listed holder or a stop ends them. */
+  const leftOver = new Map<ChildProcess, number>();
+  /** A renewal's holder that is started but not yet taken over (settling, or waiting to be listed): a stop or a hand-over must reach it at once, not when its wait is over. */
+  let pending: ChildProcess | null = null;
   let timer: NodeJS.Timeout | null = null;
   let end: 'stop' | 'handOver' | null = null;
   /** How the link ended, read fresh: a flag another callback sets while an attempt awaits (TypeScript would keep a narrowing from before the await). */
@@ -228,8 +236,40 @@ export async function startKeepAwake(deps: KeepAwakeDeps): Promise<KeepAwake> {
     return 'unlisted';
   };
 
+  /** The holder of generation `listedGeneration` is listed by the OS: every holder started before it, and the previous link's, may go now — the machine is never left with none. */
+  const endOlderHolders = (listedGeneration: number): void => {
+    for (const [older, olderGeneration] of leftOver) {
+      if (olderGeneration >= listedGeneration) continue;
+      older.kill('SIGTERM');
+      leftOver.delete(older);
+    }
+    if (predecessorPid !== null) deps.endPredecessor(predecessorPid);
+    predecessorPid = null;
+  };
+
+  /** `child` becomes the holder on record; the one it replaces stays, as a left-over, until a listed holder ends it. */
+  const takeOver = (child: ChildProcess, childGeneration: number, method: KeepAwakeMethod, pid: number): void => {
+    if (holder !== null) leftOver.set(holder, holderGeneration);
+    holder = child;
+    holderGeneration = childGeneration;
+    publish({ method, holderPid: pid });
+    // The state file named this very pid (a recycled number): it is ours now, never the previous link's to end.
+    if (predecessorPid === pid) predecessorPid = null;
+    child.once('exit', (code, signal) => {
+      leftOver.delete(child);
+      if (holder !== child) return;
+      holder = null;
+      if (end !== null) return;
+      publish({ method: null, reason: `the ${method} process ended while the link runs (${code ?? signal ?? 'unknown'}); trying again` });
+      schedule(deps.retryMs);
+    });
+  };
+
   /**
-   * Start a holder — the first one, a renewal, or a retry — and let it take over from the ones there are only once the OS lists its assertion, so no instant is left without one.
+   * Start a holder — the first one, a renewal, or a retry — and let it end the older ones only once the OS lists its assertion, so no instant is left without one.
+   * A renewal (this link holds already) waits for the listing before it takes over: a holder that dies meanwhile is a failed renewal, and the one on record stays.
+   * A holder of a link that holds nothing yet (its start, a retry) takes over at once — the link's start must not wait seconds for a list (a stop in that stretch
+   * would find no handle to end it with) — and the older ones go when the list shows it, in the background.
    * Whatever goes wrong while a holder is still there leaves that holder and its state alone: it lasts for most of its lifetime yet, and the next try comes soon.
    */
   const attempt = async (): Promise<void> => {
@@ -247,58 +287,44 @@ export async function startKeepAwake(deps: KeepAwakeDeps): Promise<KeepAwake> {
       schedule(deps.retryMs);
       return;
     }
+    pending = child;
     child.stderr?.on('data', (chunk: Buffer) => { stderrTail = (stderrTail + chunk.toString()).slice(-stderrTailChars); });
     const outcome = await waitForHolderToSettle(child, deps.settleMs, () => stderrTail);
     const pid = child.pid;
     const failAttempt = (detail: string): void => {
+      pending = null;
       if (holder === null) publish({ method: null, reason: `${plan.method} ended at once (${detail})` });
       schedule(deps.retryMs);
     };
-    if (end === 'stop') {
-      child.kill('SIGTERM');
-      return;
-    }
     if (outcome.kind === 'ended' || pid === undefined) {
-      failAttempt(outcome.kind === 'ended' ? outcome.detail : 'no pid');
+      if (getEnd() === null) failAttempt(outcome.kind === 'ended' ? outcome.detail : 'no pid');
       return;
     }
-    // Something would be ended once this holder takes over: only after the OS lists its assertion. Nothing to end (a first start) — nothing to wait for.
-    const hasOlder = holder !== null || leftOver.size > 0 || predecessorPid !== null;
-    const listing = hasOlder && end === null ? await waitForListing(plan.method, child, pid) : 'listed';
-    if (getEnd() === 'stop') {
-      child.kill('SIGTERM');
-      return;
-    }
-    if (getEnd() === 'handOver') {
-      release(child);
-      return;
-    }
+    const childGeneration = (generation += 1);
+    const isRenewal = holder !== null;
+    const listing = isRenewal && getEnd() === null ? await waitForListing(plan.method, child, pid) : null;
+    // A stop or a hand-over that came meanwhile has dealt with the pending holder already (killed it, or let it go).
+    if (getEnd() !== null) return;
+    pending = null;
     if (listing === 'ended') {
       failAttempt(`exit while the list of ${plan.method} was read`);
       return;
     }
-    const previous = holder;
-    holder = child;
-    publish({ method: plan.method, holderPid: pid });
-    if (previous !== null) leftOver.add(previous);
-    if (listing === 'listed') {
-      // The older holders go only now: the OS lists the new one's assertion, so the machine is never left with none.
-      for (const older of leftOver) older.kill('SIGTERM');
-      leftOver.clear();
-      if (predecessorPid !== null && predecessorPid !== pid) deps.endPredecessor(predecessorPid);
-      predecessorPid = null;
-    }
-    child.once('exit', (code, signal) => {
-      leftOver.delete(child);
-      if (holder !== child) return;
-      holder = null;
-      if (end !== null) return;
-      publish({ method: null, reason: `the ${plan.method} process ended while the link runs (${code ?? signal ?? 'unknown'}); trying again` });
-      schedule(deps.retryMs);
-    });
+    takeOver(child, childGeneration, plan.method, pid);
     schedule(deps.renewMs);
+    if (listing === 'listed') {
+      endOlderHolders(childGeneration);
+      return;
+    }
+    if (listing === null && (leftOver.size > 0 || predecessorPid !== null)) void endOlderOnceListed(plan.method, child, childGeneration, pid);
   };
 
+  /** In the background: a holder that took over without waiting ends the older ones once the OS lists it — never while the link has ended meanwhile. */
+  const endOlderOnceListed = async (method: KeepAwakeMethod, child: ChildProcess, childGeneration: number, pid: number): Promise<void> => {
+    if ((await waitForListing(method, child, pid)) === 'listed' && getEnd() === null) endOlderHolders(childGeneration);
+  };
+
+  // Resolves once the first holder has settled and taken over: the end of the previous link's holder (once the OS lists this one) goes on in the background.
   await attempt();
   return {
     getState: () => state,
@@ -308,7 +334,9 @@ export async function startKeepAwake(deps: KeepAwakeDeps): Promise<KeepAwake> {
       if (timer !== null) clearTimeout(timer);
       holder?.kill('SIGTERM');
       holder = null;
-      for (const older of leftOver) older.kill('SIGTERM');
+      pending?.kill('SIGTERM');
+      pending = null;
+      for (const older of leftOver.keys()) older.kill('SIGTERM');
       leftOver.clear();
       if (predecessorPid !== null) deps.endPredecessor(predecessorPid);
       predecessorPid = null;
@@ -324,7 +352,9 @@ export async function startKeepAwake(deps: KeepAwakeDeps): Promise<KeepAwake> {
       if (timer !== null) clearTimeout(timer);
       if (holder !== null) release(holder);
       holder = null;
-      for (const older of leftOver) release(older);
+      if (pending !== null) release(pending);
+      pending = null;
+      for (const older of leftOver.keys()) release(older);
       leftOver.clear();
     },
   };
@@ -353,13 +383,18 @@ function checkIsExecutableFile(candidate: string): boolean {
   }
 }
 
+/** The PATH's `name`, then the system's folders: the same tool whether the link holds with it or reads its list. */
+function findSystemTool(name: string): string | null {
+  return findExecutableOnPath(name, `${process.env.PATH ?? ''}${path.delimiter}${systemToolFolders}`, checkIsExecutableFile);
+}
+
 /** @description The real holder of this machine's link: the PATH's `caffeinate` / `systemd-inhibit` (then the system's folders), `<state>/awake` for its state. */
 export function createKeepAwakeDeps(paths: RunnerHomePaths): KeepAwakeDeps {
   return {
     platform: process.platform,
     holdSeconds: keepAwakeHoldSeconds,
     renewMs: renewEveryMs,
-    findExecutable: (name) => findExecutableOnPath(name, `${process.env.PATH ?? ''}${path.delimiter}${systemToolFolders}`, checkIsExecutableFile),
+    findExecutable: findSystemTool,
     // Its own process group: a service manager that ends the link's group (launchd does, once the job's main process is gone) must not take the holder with it — that is the very gap this closes.
     spawnHolder: (file, args) => spawn(file, [...args], { stdio: ['ignore', 'ignore', 'pipe'], detached: true }),
     settleMs: defaultSettleMs,
@@ -382,16 +417,14 @@ export function createKeepAwakeDeps(paths: RunnerHomePaths): KeepAwakeDeps {
         /* gone in the meantime, or not ours to end */
       }
     },
-    readHolderListing: (method) => new Promise((resolve) => {
+    // Asynchronous (`runCommand`, the way the lid's `ioreg` is read): the link keeps serving its connection while a loaded machine takes its time to answer.
+    readHolderListing: async (method) => {
       const { file, args } = planHolderListing(method);
-      const found = findExecutableOnPath(file, `${process.env.PATH ?? ''}${path.delimiter}${systemToolFolders}`, checkIsExecutableFile);
-      if (found === null) {
-        resolve(null);
-        return;
-      }
-      // Asynchronous: the link keeps serving its connection while a loaded machine takes its time to answer.
-      execFile(found, args, { encoding: 'utf8', timeout: listTimeoutMs, maxBuffer: listMaxBufferBytes }, (error, stdout) => { resolve(error === null ? stdout : null); });
-    }),
+      const found = findSystemTool(file);
+      if (found === null) return null;
+      const result = await runCommand(found, args, { timeoutMs: listTimeoutMs });
+      return result.ok ? result.stdout : null;
+    },
     listLooks: defaultListLooks,
     listLookEveryMs: defaultListLookEveryMs,
   };
