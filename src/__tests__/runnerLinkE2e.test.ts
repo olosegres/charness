@@ -167,7 +167,7 @@ describe('runner link (process level)', { skip: skipReason }, () => {
     const paired = readHubPaired();
     assert.equal(paired.runners.length, 1);
     runnerId = paired.runners[0].id;
-    assert.match(runHubCli(layout, ['runners', 'ls']).stdout, / — offline, never connected/);
+    assert.match(runHubCli(layout, ['runners', 'ls']).stdout, / — offline \(the runner is not connected\) · never seen/);
 
     const again = runPairingLine(layout, line);
     assert.notEqual(again.status, 0, 'a used line is refused');
@@ -646,7 +646,7 @@ describe('runner link (process level)', { skip: skipReason }, () => {
     assert.notEqual(sshThroughLink(layout, secondRunnerId, 'echo after').status, 0);
     await new Promise((resolve) => { setTimeout(resolve, 8000); });
     assert.notEqual(sshThroughLink(layout, secondRunnerId, 'echo later').status, 0, 'no link came back: nothing on the machine retains the pairing');
-    assert.match(runHubCli(layout, ['runners', 'ls']).stdout, /machine-two — offline/);
+    assert.match(runHubCli(layout, ['runners', 'ls']).stdout, /^machine-two( \(\w+\))? — offline/m);
     await stopRunner(layout, second);
   });
 });

@@ -57,34 +57,9 @@ function getStoredProbePath(cacheDir: string, runnerName: string): string {
   return path.join(cacheDir, `${runnerName}${probeFileSuffix}`);
 }
 
+/** The note of a failed probe an earlier build of `charness runners ls` left: never written any more, removed with the runner's report. */
 function getProbeFailurePath(cacheDir: string, runnerName: string): string {
   return path.join(cacheDir, `${runnerName}${probeFailureFileSuffix}`);
-}
-
-/**
- * @description A probe of a runner that got no answer, remembered so that a quick look (`charness runners ls`) does not wait for the same
- * silence again and again: when it was made, and since when the runner's link had been up (`null` = not known) — a link that began anew is
- * a different situation and deserves a new question.
- */
-export interface ProbeFailure {
-  attemptedAtMs: number;
-  linkSinceMs: number | null;
-}
-
-/** @description The remembered failed probe of `runnerName`, `null` if there is none or it was made before `notBeforeMs` (it belongs to an earlier machine of that name, as for {@link readLastProbe}). */
-export function readProbeFailure(cacheDir: string, runnerName: string, notBeforeMs: number = 0): ProbeFailure | null {
-  try {
-    const stored: ProbeFailure = JSON.parse(fs.readFileSync(getProbeFailurePath(cacheDir, runnerName), 'utf8'));
-    if (typeof stored.attemptedAtMs !== 'number' || (stored.linkSinceMs !== null && typeof stored.linkSinceMs !== 'number')) return null;
-    return stored.attemptedAtMs < notBeforeMs ? null : { attemptedAtMs: stored.attemptedAtMs, linkSinceMs: stored.linkSinceMs };
-  } catch {
-    return null;
-  }
-}
-
-/** @description Remember that a probe of `runnerName` got no answer. */
-export function writeProbeFailure(cacheDir: string, runnerName: string, failure: ProbeFailure): void {
-  dataDirFs.writeFileSync(getProbeFailurePath(cacheDir, runnerName), JSON.stringify(failure), { mode: 0o600 });
 }
 
 /**
@@ -103,7 +78,10 @@ export function readLastProbe(cacheDir: string, runnerName: string, notBeforeMs:
   }
 }
 
-/** @description Forget the last report of `runnerName`, and the failed probe it may have left (a removed runner's: the name is free for the next machine). What is not there is nothing to forget. */
+/**
+ * @description Forget the last report of `runnerName`, and the note of a failed probe an earlier build left beside it (a removed runner's: the name is free for the next machine). What is not there is
+ * nothing to forget.
+ */
 export function removeLastProbe(cacheDir: string, runnerName: string): void {
   dataDirFs.rmSync(getStoredProbePath(cacheDir, runnerName), { force: true });
   dataDirFs.rmSync(getProbeFailurePath(cacheDir, runnerName), { force: true });
@@ -233,7 +211,7 @@ export type RunnerPick = { ok: true; runnerName: string } | { ok: false; message
 
 /** The `runners` view of why nothing fits, one block per runner. */
 export function formatRunnersView(reports: readonly RunnerReport[]): string {
-  return reports.map(formatRunnerBlock).join('\n\n');
+  return reports.map((report) => formatRunnerBlock(report)).join('\n\n');
 }
 
 /** What is known of a runner for choosing it: what it said just now, or — it is busy, its probe did not finish — what it said when last probed (`null` = never). */

@@ -1,7 +1,7 @@
 /**
  * @description Which callers of the runner's `probe` may start its background prune (`runner.sh probe <work> prune`). The probe that picks a runner for a `run` or an `exec` (`chooseClient`) must not: that
  * prune has no copy to keep, and the project about to be used is typically the least recently used one — the very copy it would take before the job's own `prepare` (which keeps its slug) arrives.
- * Only a VIEW of the runners may: `remote-run runners` and the bot's `/runners` (`probeRunnersOverview`). Proven through a fake `ssh` on the PATH that records the remote command line of every call.
+ * Only a VIEW of the runners may: `charness runners` and the bot's `/runners` (`probeRunnersOverview`). Proven through a fake `ssh` on the PATH that records the remote command line of every call.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -12,11 +12,12 @@ import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
-import { chooseClient, runRunnersCommand, type CommandContext } from '../remoteRun/commands';
+import { chooseClient, type CommandContext } from '../remoteRun/commands';
 import { createRunnerClient } from '../remoteRun/runnerClient';
 import { probeRunners } from '../remoteRun/runners';
-import type { RunnersConfig } from '../remoteRun/runnersConfig';
-import { getRunnerLinkPaths } from '../runners/hubPaths';
+import { getRunnersConfigPath, resetRunnersConfigCache, type RunnersConfig } from '../remoteRun/runnersConfig';
+import { createHubContext, getRunnerLinkPaths } from '../runners/hubPaths';
+import { runMachineView } from '../runners/machineView';
 import { writePairedFile } from '../runners/hubRegistry';
 import { writeLinkState } from '../runners/linkControl';
 import { probeRunnersOverview, readRunnersOverview } from '../runners/runnersOverview';
@@ -95,8 +96,13 @@ describe('the probe asks for the background prune only when a view of the runner
     assert.deepEqual(readProbeCalls(), ['probe /w']);
   });
 
-  it('`remote-run runners` does: it is a view', async () => {
-    assert.equal(await runRunnersCommand(createContext()), 0);
+  it('`charness runners` does: it is a view', async () => {
+    fs.mkdirSync(path.dirname(getRunnersConfigPath(root)), { recursive: true });
+    fs.writeFileSync(getRunnersConfigPath(root), JSON.stringify(runnerConfig));
+    resetRunnersConfigCache();
+    const io = { stdout: () => undefined, stderr: () => undefined, cwd: root, env: {}, homeDir: root };
+    const ctx = createHubContext({ homeDir: root, log: () => undefined });
+    assert.equal(await runMachineView(io, { ctx, cacheDir: path.join(root, 'cache'), probe: probeRunners, probeDeadlineMs: 20_000, now: Date.now }), 0);
     assert.deepEqual(readProbeCalls(), ['probe /w prune']);
   });
 

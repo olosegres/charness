@@ -295,7 +295,7 @@ export interface CliRun {
   finished: Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>;
 }
 
-/** @description Start the BUILT CLI as `charness remote-run <args>` in `cwd`, with an environment of its own (the layout's HOME and cache, nothing else of this process's). */
+/** @description Start the BUILT CLI as `charness runners <args>` in `cwd`, with an environment of its own (the layout's HOME and cache, nothing else of this process's). */
 export function startCli(layout: CliFlowLayout, args: readonly string[], options: { cwd: string; env?: NodeJS.ProcessEnv } = { cwd: layout.projectsDir }): CliRun {
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
@@ -305,7 +305,7 @@ export function startCli(layout: CliFlowLayout, args: readonly string[], options
     LANG: 'C.UTF-8',
     ...options.env,
   };
-  const child = spawn(process.execPath, [builtCliPath, 'remote-run', ...args], { cwd: options.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [builtCliPath, 'runners', ...args], { cwd: options.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   layout.cliChildren.add(child);
   const chunks: CliOutputChunk[] = [];
   child.stdout.setEncoding('utf8');
@@ -341,7 +341,7 @@ export async function runCli(layout: CliFlowLayout, args: readonly string[], opt
   const timer = setTimeout(() => run.child.kill('SIGKILL'), timeoutMs);
   const { exitCode, signal } = await run.finished;
   clearTimeout(timer);
-  if (signal === 'SIGKILL' && exitCode === null) throw new Error(`remote-run ${args.join(' ')} ran past ${timeoutMs} ms\nstdout: ${run.stdout()}\nstderr: ${run.stderr()}`);
+  if (signal === 'SIGKILL' && exitCode === null) throw new Error(`runners ${args.join(' ')} ran past ${timeoutMs} ms\nstdout: ${run.stdout()}\nstderr: ${run.stderr()}`);
   return { exitCode, stdout: run.stdout(), stderr: run.stderr(), chunks: run.chunks };
 }
 
@@ -408,7 +408,7 @@ export function waitForLayoutProcess(layout: FlowLayout, description: string, ma
  */
 export async function cleanUpOpenJobs(layout: FlowLayout, project: FlowProject, env: NodeJS.ProcessEnv): Promise<void> {
   for (const child of layout.cliChildren) child.kill('SIGKILL');
-  const listed = await runCli(layout, ['ls', '--all'], { cwd: project.root, env, timeoutMs: 60_000 }).catch(() => null);
+  const listed = await runCli(layout, ['jobs', '--all'], { cwd: project.root, env, timeoutMs: 60_000 }).catch(() => null);
   if (listed === null) return;
   for (const line of listed.stdout.split('\n')) {
     const match = /^(box1-[1-9]\d*) +(queued|running)\b/.exec(line);

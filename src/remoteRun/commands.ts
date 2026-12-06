@@ -13,14 +13,15 @@ import { readLastRunnerNameOfProject, readLocalJobRecord } from './jobRecords';
 import { readJobOutcome } from './jobQuery';
 import { describeJobOutcome, parseJobFacts, parsePueueStatus } from './jobState';
 import { createJobOutputRouter, sayOwn, type CliIo } from './output';
-import { formatRunnerBlock, type RunnerCapability, type RunnerReport } from './probe';
+import type { RunnerCapability, RunnerReport } from './probe';
 import { getProjectContext } from './project';
 import { RemoteRunError, RunnerUnreachableError } from './remoteRunError';
 import { checkIsCleanFailure, formatCleanLine, parseCleanAnswer, type CleanOutcome } from './cleanReport';
 import { millisecondsPerMinute } from './pruneReport';
 import { createRunnerClient, describeRunnerRefusal, describeSshFailure, prepareCallTimeoutMs, type RunnerClient, type RunnerScript } from './runnerClient';
-import { checkRunnerReachability, chooseExecRunnerName, findRunnerOfJob, lidClosedReason, pickRunner, probeRunners } from './runners';
-import type { RunnersConfig } from './runnersConfig';
+import { checkRunnerReachability, chooseExecRunnerName, findRunnerOfJob, lidClosedReason, pickRunner, probeRunners, resolveRunnerWord } from './runners';
+import { formatRunnersCommand } from './runnersCommandText';
+import { anyRunnerWord, formatRunnerTitle, getRunnerShortName, type RunnersConfig } from './runnersConfig';
 import { defaultRunnerWaitSeconds } from './runnerWaitTiming';
 import { chooseRunnerWithWait, planRunnerWait, type RunnerAttempt } from './runnerWait';
 import { checkIsConnectionLost } from './ssh';
@@ -141,10 +142,18 @@ async function openJobClient(context: CommandContext, jobId: string): Promise<Ru
 
 // ─────────────────────────── run ───────────────────────────
 
+/** The name of the runner a runner word of the command line names (`resolveRunnerWord`); a word that names none is a usage error that lists them, before anything is sent. */
+function resolveRunnerName(context: CommandContext, word: string, isAnyAllowed: boolean): string {
+  const resolved = resolveRunnerWord(context.config, word, { isAnyAllowed });
+  if (!resolved.ok) throw new RemoteRunError(resolved.error, remoteRunExitCodes.usage);
+  return resolved.runner.name;
+}
+
 export async function runRunCommand(command: Extract<RemoteRunCommand, { kind: 'run' }>, context: CommandContext): Promise<number> {
   const { io } = context;
+  const runnerName = command.options.runner === null ? null : resolveRunnerName(context, command.options.runner, true);
   const project = getProjectContext(io.cwd);
-  const client = await chooseClient(context, { runner: command.options.runner, needs: command.options.needs, waitSeconds: command.options.runnerWaitSeconds ?? defaultRunnerWaitSeconds });
+  const client = await chooseClient(context, { runner: runnerName, needs: command.options.needs, waitSeconds: command.options.runnerWaitSeconds ?? defaultRunnerWaitSeconds });
   const metaDirectory = dataDirFs.mkdtempSync(path.join(os.tmpdir(), 'remote-run-'));
   // Before the job exists an interrupt only has the temp files to clean up.
   const removeStagingGuard = addInterruptHandler((signal) => {
@@ -161,22 +170,13 @@ export async function runRunCommand(command: Extract<RemoteRunCommand, { kind: '
   if (command.options.isBackground) {
     await client.callOrThrow('submit', [staged.slug, staged.jobId, staged.group]);
     io.stdout(`${staged.jobId}\n`);
-    sayOwn(io, `job ${staged.jobId} runs on ${client.runner.name} — \`charness remote-run wait ${staged.jobId}\` blocks until it ends and brings its files back`);
+    sayOwn(io, `job ${staged.jobId} runs on ${client.runner.name} — ${formatRunnersCommand('wait', staged.jobId)} blocks until it ends and brings its files back`);
     return 0;
   }
   return followForeground({ client, staged, target: createFetchTarget(project.root, project.slug, project.config.pull), io, leaseMs: context.leaseMs });
 }
 
-// ─────────────────────────── runners ───────────────────────────
-
-export async function runRunnersCommand(context: CommandContext): Promise<number> {
-  const clients = context.config.runners.map((runner) => createRunnerClient(runner, context.cacheDir, context.script));
-  const reports = await probeRunners(clients, context.now(), context.probeDeadlineMs, undefined, { isPruneAllowed: true });
-  context.io.stdout(`${reports.map(formatRunnerBlock).join('\n\n')}\n`);
-  return 0;
-}
-
-// ─────────────────────────── ls / status ───────────────────────────
+// ─────────────────────────── jobs / status ───────────────────────────
 
 const jobListSchema = z.array(z.looseObject({ id: z.string(), facts: z.string(), meta: z.looseObject({}) }));
 
@@ -199,10 +199,22 @@ async function listRunnerJobs(client: RunnerClient, slugFilter: string | null): 
   return entries;
 }
 
-export async function runLsCommand(command: Extract<RemoteRunCommand, { kind: 'ls' }>, context: CommandContext): Promise<number> {
+/** The slug of the project the command is run in, for the jobs list; outside a git project the error says how to list every project's jobs. */
+function getJobsProjectSlug(cwd: string): string {
+  try {
+    return getProjectContext(cwd).slug;
+  } catch (error) {
+    if (!(error instanceof RemoteRunError)) throw error;
+    throw new RemoteRunError(`${error.message}; ${formatRunnersCommand('jobs', '--all')} lists every project's jobs`, error.exitCode);
+  }
+}
+
+/** `jobs [<runner>] [--all]`: this project's jobs (every project's with `--all`), on every runner or on the one named. */
+export async function runJobsCommand(command: Extract<RemoteRunCommand, { kind: 'jobs' }>, context: CommandContext): Promise<number> {
   const { io } = context;
-  const slugFilter = command.isAll ? null : getProjectContext(io.cwd).slug;
-  const clients = context.config.runners.map((runner) => createRunnerClient(runner, context.cacheDir, context.script));
+  const runnerName = command.runner === null ? null : resolveRunnerName(context, command.runner, false);
+  const slugFilter = command.isAll ? null : getJobsProjectSlug(io.cwd);
+  const clients = context.config.runners.filter((runner) => runnerName === null || runner.name === runnerName).map((runner) => createRunnerClient(runner, context.cacheDir, context.script));
   const results = await Promise.all(clients.map(async (client) => {
     try {
       return { client, entries: await listRunnerJobs(client, slugFilter), problem: null };
@@ -225,7 +237,7 @@ export async function runStatusCommand(command: Extract<RemoteRunCommand, { kind
   const meta = parseJobMeta(await client.callOrThrow('meta', ['-', command.jobId]));
   if (meta === null) throw new RemoteRunError(`job ${command.jobId} has no readable description on ${client.runner.name} (pruned?)`);
   const { facts, outcome } = await readJobOutcome(client, '-', command.jobId);
-  context.io.stdout(`${formatJobStatus({ meta, facts, outcome }, context.now())}\n`);
+  context.io.stdout(`${formatJobStatus({ meta, facts, outcome }, context.now(), formatRunnerTitle(client.runner))}\n`);
   return 0;
 }
 
@@ -318,7 +330,7 @@ export async function runWaitCommand(command: Extract<RemoteRunCommand, { kind: 
 export async function runFetchCommand(command: Extract<RemoteRunCommand, { kind: 'fetch' }>, context: CommandContext): Promise<number> {
   const client = await openJobClient(context, command.jobId);
   const { facts, outcome } = await readJobOutcome(client, '-', command.jobId);
-  if (outcome.state !== 'done') throw new RemoteRunError(`job ${command.jobId} has not finished yet (${outcome.state}) — \`charness remote-run wait ${command.jobId}\` waits for it`);
+  if (outcome.state !== 'done') throw new RemoteRunError(`job ${command.jobId} has not finished yet (${outcome.state}) — ${formatRunnersCommand('wait', command.jobId)} waits for it`);
   if (!facts.isWithArtifacts) sayOwn(context.io, 'the job left no result files');
   await fetchJobFiles({ client, facts, jobId: command.jobId, target: resolveFetchTarget(readLocalJobRecord(context.cacheDir, command.jobId)), io: context.io });
   await markJobFetched(client, command.jobId);
@@ -376,10 +388,26 @@ export async function runCleanCommand(command: Extract<RemoteRunCommand, { kind:
 
 // ─────────────────────────── exec ───────────────────────────
 
+/**
+ * `exec <runner> <command…>`: one runner's copy as the last job left it, so a runner must be named — `any` is refused, with the runner of this project's last job when
+ * this machine knows it. The old form without `--runner` (`runner: null`) keeps its default: that very runner.
+ */
 export async function runExecCommand(command: Extract<RemoteRunCommand, { kind: 'exec' }>, context: CommandContext): Promise<number> {
   const project = getProjectContext(context.io.cwd);
-  const chosen = chooseExecRunnerName(context.config, command.runner, command.runner === null ? readLastRunnerNameOfProject(context.cacheDir, project.root) : null);
+  const lastRunnerName = readLastRunnerNameOfProject(context.cacheDir, project.root);
+  if (command.runner === anyRunnerWord) throw new RemoteRunError(describeExecNeedsRunner(context.config, lastRunnerName, command.command), remoteRunExitCodes.usage);
+  const named = command.runner === null ? null : resolveRunnerName(context, command.runner, false);
+  const chosen = chooseExecRunnerName(context.config, named, named === null ? lastRunnerName : null);
   if (chosen.note !== null) sayOwn(context.io, chosen.note);
   const client = await chooseClient(context, { runner: chosen.runnerName, needs: null, waitSeconds: 0 });
   return runExec({ client, slug: project.slug, subfolder: project.subfolder, command: command.command, io: context.io, leaseMs: context.leaseMs });
+}
+
+/** Why `exec any` is refused, with the line to use instead when this project's last job names a runner that is still there. */
+function describeExecNeedsRunner(config: RunnersConfig, lastRunnerName: string | null, execCommand: string): string {
+  const reason = 'exec runs in one runner\'s copy as the last job left it, so it needs the runner';
+  const lastRunner = lastRunnerName === null ? undefined : config.runners.find((runner) => runner.name === lastRunnerName);
+  if (lastRunner === undefined) return `${reason}: charness runners exec <runner> <command…> (${formatRunnersCommand()} lists them)`;
+  const word = getRunnerShortName(lastRunner);
+  return `${reason} — this project's last job ran on ${word}:\ncharness runners exec ${word} ${execCommand}`;
 }

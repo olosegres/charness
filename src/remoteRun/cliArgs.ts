@@ -37,18 +37,27 @@ export interface RemoteRunOptions {
 export type RemoteRunCommand =
   | { kind: 'help' }
   | { kind: 'run'; options: RemoteRunOptions; command: string }
-  | { kind: 'ls'; isAll: boolean }
+  /** The jobs of this project (every project's with `isAll`), on every runner or on the one `runner` names (a name or short name, read against the catalog). */
+  | { kind: 'jobs'; runner: string | null; isAll: boolean }
   | { kind: 'status'; jobId: string }
   | { kind: 'logs'; jobId: string; isFollow: boolean; tail: number | null }
   | { kind: 'wait'; jobId: string }
   | { kind: 'kill'; jobId: string }
   | { kind: 'fetch'; jobId: string }
+  /** `runner`: a runner word (name or short name; `any` is refused by the command); `null` only from the old form, which keeps its default (the runner of this project's last job). */
   | { kind: 'exec'; runner: string | null; command: string }
   | { kind: 'clean'; slug: string | null }
   | { kind: 'runners' };
 
+/** @name JobCommand @description A command that works on the runners' jobs: every parsed command but the help and the machine view. */
+export type JobCommand = Exclude<RemoteRunCommand, { kind: 'help' } | { kind: 'runners' }>;
+
 /** `note` is a line for stderr before the command goes out (a word that the runner will read again, see `joinCommandWords`). */
-export type RemoteRunArgsParse = { ok: true; command: RemoteRunCommand; note?: string } | { ok: false; error: string };
+export type ArgsParse<TCommand> = { ok: true; command: TCommand; note?: string } | { ok: false; error: string };
+
+export type RemoteRunArgsParse = ArgsParse<RemoteRunCommand>;
+/** @name JobArgsParse @description The parse of a job command (`charness runners <job verb> …`). */
+export type JobArgsParse = ArgsParse<JobCommand>;
 
 export const defaultTimeoutSeconds = 3 * 60 * 60;
 /** The longest `--timeout`: Node's timers keep delays only up to 2^31 ms (~24.8 days), a longer one fires at once and would kill the job. */
@@ -70,12 +79,12 @@ export function parseDuration(text: string): number | null {
   return totalSeconds > 0 ? totalSeconds : null;
 }
 
-function createDefaultOptions(): RemoteRunOptions {
+export function createDefaultOptions(): RemoteRunOptions {
   return { runner: null, needs: null, runnerWaitSeconds: null, group: null, timeoutSeconds: null, isWithGit: false, send: [], env: [], isBackground: false };
 }
 
 /** The value of `--name value` / `--name=value` at `index`, and how many words it took; `null` when this word is not that option. */
-function readOptionValue(words: readonly string[], index: number, name: string): { value: string | undefined; consumed: number } | null {
+export function readOptionValue(words: readonly string[], index: number, name: string): { value: string | undefined; consumed: number } | null {
   const word = words[index];
   if (word === name) {
     const value = words[index + 1];
@@ -84,15 +93,15 @@ function readOptionValue(words: readonly string[], index: number, name: string):
   return word.startsWith(`${name}=`) ? { value: word.slice(name.length + 1), consumed: 1 } : null;
 }
 
-function parseJobIdArgument(words: readonly string[], commandName: string): { ok: true; jobId: string } | { ok: false; error: string } {
+export function parseJobIdArgument(words: readonly string[], commandName: string): { ok: true; jobId: string } | { ok: false; error: string } {
   const [jobId, ...extra] = words;
   if (jobId === undefined) return { ok: false, error: `${commandName} needs a job id` };
-  if (parseJobId(jobId) === null) return { ok: false, error: `"${jobId}" is not a job id (they look like box1-abc234)` };
+  if (parseJobId(jobId) === null) return { ok: false, error: `"${jobId}" is not a job id (they look like mac-223)` };
   if (extra.length > 0) return { ok: false, error: `${commandName} takes one job id, got extra: ${extra.join(' ')}` };
   return { ok: true, jobId };
 }
 
-function parseLogsArguments(words: readonly string[]): RemoteRunArgsParse {
+export function parseLogsArguments(words: readonly string[]): JobArgsParse {
   let isFollow = false;
   let tail: number | null = null;
   const positional: string[] = [];
@@ -113,7 +122,7 @@ function parseLogsArguments(words: readonly string[]): RemoteRunArgsParse {
 }
 
 /** `clean [<slug>]`: no word = the copy of the project the command is run in. */
-function parseCleanArguments(words: readonly string[]): RemoteRunArgsParse {
+export function parseCleanArguments(words: readonly string[]): JobArgsParse {
   const [slug, ...extra] = words;
   if (slug === undefined) return { ok: true, command: { kind: 'clean', slug: null } };
   if (slug.startsWith('-')) return { ok: false, error: `unknown option for clean: ${slug} (clean takes a project copy\'s name, or nothing for the copy of this project)` };
@@ -190,7 +199,7 @@ function parseExecArguments(words: readonly string[]): RemoteRunArgsParse {
 }
 
 /** The value-taking options of a run, each as the code that stores the value. */
-function applyRunOption(options: RemoteRunOptions, name: string, value: string): string | null {
+export function applyRunOption(options: RemoteRunOptions, name: string, value: string): string | null {
   if (name === '--runner') {
     if (value === '' || value.startsWith('-')) return '--runner needs a runner name';
     options.runner = value;
@@ -227,7 +236,7 @@ function applyRunOption(options: RemoteRunOptions, name: string, value: string):
   return null;
 }
 
-const runValueOptions: readonly string[] = ['--runner', '--needs', '--runner-wait', '--group', '--timeout', '--send'];
+export const runValueOptions: readonly string[] = ['--runner', '--needs', '--runner-wait', '--group', '--timeout', '--send'];
 
 /** The words that name a subcommand when they come first; after options they are read as the subcommand or refused (`parseOptionsBeforeSubcommand`). */
 const subcommandNames: readonly string[] = ['help', 'ls', 'runners', 'logs', 'exec', 'status', 'wait', 'kill', 'fetch', 'clean'];
@@ -249,18 +258,21 @@ function parseOptionsBeforeSubcommand(name: string, rest: readonly string[], run
   return { ok: true, command: { kind: 'exec', runner: runnerAfter ?? runner, command }, ...(parsed.note === undefined ? {} : { note: parsed.note }) };
 }
 
-function parseRunArguments(words: readonly string[]): RemoteRunArgsParse {
+/** @name RunOptionsRead @description The options at the start of some words: where the command begins (`index`), whether a `--` came before it, and the options used, in order. */
+export type RunOptionsRead = { ok: true; options: RemoteRunOptions; usedOptions: string[]; index: number; isCommandAfterSeparator: boolean } | { ok: false; error: string };
+
+/**
+ * @description Read run options from the start of `words` up to the first word that is not one (or a `--`, which is passed). `isRunnerOptionAllowed`:
+ * the old form's `--runner <name>` (the new form names the runner as a word of its own).
+ */
+export function readRunOptions(words: readonly string[], settings: { isRunnerOptionAllowed: boolean }): RunOptionsRead {
   const options = createDefaultOptions();
   const usedOptions: string[] = [];
-  let isCommandAfterSeparator = false;
+  const valueOptions = settings.isRunnerOptionAllowed ? runValueOptions : runValueOptions.filter((name) => name !== '--runner');
   let index = 0;
   for (; index < words.length; index += 1) {
     const word = words[index];
-    if (word === '--') {
-      isCommandAfterSeparator = true;
-      index += 1;
-      break;
-    }
+    if (word === '--') return { ok: true, options, usedOptions, index: index + 1, isCommandAfterSeparator: true };
     if (!word.startsWith('-') || word === '-') break;
     if (word === '--bg') {
       options.isBackground = true;
@@ -272,7 +284,7 @@ function parseRunArguments(words: readonly string[]): RemoteRunArgsParse {
       usedOptions.push(word);
       continue;
     }
-    const optionName = word === '-e' ? '-e' : runValueOptions.find((name) => word === name || word.startsWith(`${name}=`));
+    const optionName = word === '-e' ? '-e' : valueOptions.find((name) => word === name || word.startsWith(`${name}=`));
     if (optionName === undefined) return { ok: false, error: `unknown option: ${word} (options go before the command; a command that starts with "-" goes after --)` };
     const reading = readOptionValue(words, index, optionName);
     if (reading === null || reading.value === undefined) return { ok: false, error: `${optionName} needs a value` };
@@ -281,11 +293,17 @@ function parseRunArguments(words: readonly string[]): RemoteRunArgsParse {
     usedOptions.push(optionName);
     index += reading.consumed - 1;
   }
-  const commandWords = words.slice(index);
+  return { ok: true, options, usedOptions, index, isCommandAfterSeparator: false };
+}
+
+function parseRunArguments(words: readonly string[]): RemoteRunArgsParse {
+  const read = readRunOptions(words, { isRunnerOptionAllowed: true });
+  if (!read.ok) return read;
+  const commandWords = words.slice(read.index);
   if (commandWords.length === 0) return { ok: false, error: 'no command given' };
-  if (!isCommandAfterSeparator && subcommandNames.includes(commandWords[0])) return parseOptionsBeforeSubcommand(commandWords[0], commandWords.slice(1), options.runner, usedOptions);
+  if (!read.isCommandAfterSeparator && subcommandNames.includes(commandWords[0])) return parseOptionsBeforeSubcommand(commandWords[0], commandWords.slice(1), read.options.runner, read.usedOptions);
   const joined = joinCommandWords(commandWords);
-  return { ok: true, command: { kind: 'run', options, command: joined.command }, ...(joined.note === null ? {} : { note: joined.note }) };
+  return { ok: true, command: { kind: 'run', options: read.options, command: joined.command }, ...(joined.note === null ? {} : { note: joined.note }) };
 }
 
 /** @description Parse the words after `charness remote-run`. */
@@ -295,7 +313,7 @@ export function parseRemoteRunArgs(words: readonly string[]): RemoteRunArgsParse
   switch (first) {
     case 'ls': {
       const unknown = rest.find((word) => word !== '--all');
-      return unknown === undefined ? { ok: true, command: { kind: 'ls', isAll: rest.length > 0 } } : { ok: false, error: `unknown argument for ls: ${unknown}` };
+      return unknown === undefined ? { ok: true, command: { kind: 'jobs', runner: null, isAll: rest.length > 0 } } : { ok: false, error: `unknown argument for ls: ${unknown}` };
     }
     case 'runners':
       return rest.length === 0 ? { ok: true, command: { kind: 'runners' } } : { ok: false, error: 'runners takes no arguments' };

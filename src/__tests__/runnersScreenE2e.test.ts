@@ -53,6 +53,7 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_pr
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import { getRunnerLinkStatus, writeLinkState } from '../runners/linkControl';
+import { getShortNamesPath, type ShortNamesFile } from '../runners/shortNames';
 import * as path from 'node:path';
 import { testNodeModulesEnvName } from '../runnerUtility/appInstall';
 import { readLastProbe } from '../remoteRun/runners';
@@ -150,6 +151,8 @@ describe('/runners end to end: built charness, fake Bot API, loopback sshd, a ru
   let thirdPairingLine = '';
   let runnerId = '';
   let runnerName = '';
+  /** How `/runners` heads the paired machine: its name and the short name it got at pairing (`studio-mac (mac)`; this box is a Linux one). */
+  let runnerTitle = '';
 
   function getLayout(): IsolatedInstanceLayout {
     if (!layout) throw new Error('the instance layout is not created yet');
@@ -307,8 +310,14 @@ describe('/runners end to end: built charness, fake Bot API, loopback sshd, a ru
   }
 
   /** The names of the machines a list message shows, in order (the heading line of each block starts with the name). */
+  /** How `/runners` heads a paired machine: `name (short)`, the name alone when its short name is the same or it has none. */
+  function readRunnerTitle(id: string, name: string): string {
+    const shortName = readJson<ShortNamesFile>(getShortNamesPath(getRegistryDir())).paired[id];
+    return shortName === undefined || shortName === name ? name : `${name} (${shortName})`;
+  }
+
   function readListedNames(text: string): string[] {
-    return [...text.matchAll(/^([a-z0-9-]+) — /gm)].map((match) => match[1]);
+    return [...text.matchAll(/^([a-z0-9-]+)(?: \([a-z0-9]+\))? — /gm)].map((match) => match[1]);
   }
 
   /** The bot's output-trace records (every hourly bucket and its rollover), as text. */
@@ -498,6 +507,8 @@ describe('/runners end to end: built charness, fake Bot API, loopback sshd, a ru
     [{ id: runnerId, name: runnerName }] = runners;
     assert.equal(runners[0].jobsAtOnce, 2, 'the choice made on the message is the runner\'s');
     assert.ok(pairingMessage.text.includes(`“${runnerName}”`), pairingMessage.text);
+    assert.match(readJson<ShortNamesFile>(getShortNamesPath(getRegistryDir())).paired[runnerId], /^linux\d*$/, 'the machine got its short name when it paired');
+    runnerTitle = readRunnerTitle(runnerId, runnerName);
     assert.match(readAuthorizedKeys(), new RegExp(`charness-runner:${runnerId}`));
     assert.doesNotMatch(readAuthorizedKeys(), /charness-pairing:/);
   });
@@ -508,7 +519,7 @@ describe('/runners end to end: built charness, fake Bot API, loopback sshd, a ru
     // The runner reports «linked» when the gate's marker arrives; the hub counts it online a moment later, when the gate's own ssh handshake to the
     // runner is done and its socket is published — a list asked in between says «offline» and is not refreshed for 90 seconds.
     await waitUntil(async () => (await getRunnerLinkStatus(getRegistryDir(), runnerId)).isOnline, 'the hub to see the link (its socket accepts)', linkTimeoutMs);
-    const list = await general.sendAndAwaitReply('/runners', `${runnerName} — online`);
+    const list = await general.sendAndAwaitReply('/runners', `${runnerTitle} — online`);
     assert.deepEqual(general.getKeyboardData(list), [['rnr_pair'], [`rnr_${readPaired().rev}_0_p`, `rnr_${readPaired().rev}_0_x`], [`rnr_${readPaired().rev}_0_j`], ['rnr_refresh']]);
     await general.waitForMessageText('the live data on the list', list, (text) => text.includes('jobs: 0 running, 0 queued') && text.includes('can: ') && !text.includes('Checking the machines'));
     assert.match(list.text, /RAM \d/);
@@ -543,9 +554,9 @@ describe('/runners end to end: built charness, fake Bot API, loopback sshd, a ru
     await startCharness();
     makeRunnerProbeSlow(busyProbeAwkDelaySec);
     try {
-      const list = await general.sendAndAwaitReply('/runners', `${runnerName} — online`);
-      await general.waitForMessageText('the busy status after the probe ran out of time', list, (text) => text.includes(`${runnerName} — online, busy — did not answer the probe in time`) && !text.includes('Checking the machines'));
-      assert.ok(!list.text.includes(`${runnerName} — offline`) && !list.text.includes('offline since'), list.text);
+      const list = await general.sendAndAwaitReply('/runners', `${runnerTitle} — online`);
+      await general.waitForMessageText('the busy status after the probe ran out of time', list, (text) => text.includes(`${runnerTitle} — online, busy — did not answer the probe in time`) && !text.includes('Checking the machines'));
+      assert.ok(!list.text.includes(`${runnerTitle} — offline`) && !list.text.includes('offline since'), list.text);
       assert.match(list.text, /\n {2}as it was then: .* RAM \d/, 'its last snapshot, marked as old — no live load, jobs or capabilities');
       assert.ok(!list.text.includes('jobs: 0 running'), 'no live jobs line for a machine that did not answer');
       const revision = readPaired().rev;
@@ -558,7 +569,7 @@ describe('/runners end to end: built charness, fake Bot API, loopback sshd, a ru
     await getCharness().stop();
     rewriteInstanceEnv();
     await startCharness();
-    const again = await general.sendAndAwaitReply('/runners', `${runnerName} — online`);
+    const again = await general.sendAndAwaitReply('/runners', `${runnerTitle} — online`);
     await general.waitForMessageText('the live data again', again, (text) => text.includes('jobs: 0 running, 0 queued') && !text.includes('Checking the machines'));
     assert.ok(!again.text.includes('busy'), again.text);
   });
@@ -582,20 +593,20 @@ describe('/runners end to end: built charness, fake Bot API, loopback sshd, a ru
   it('a machine whose Pueue is too slow to answer its version call is still «online», and its line says Pueue is there but gave no answer — not that it is missing; with Pueue answering again the note is gone', async () => {
     const restorePueue = makeRunnerPueueSlowToAnswerVersion();
     try {
-      const list = await general.sendAndAwaitReply('/runners', `${runnerName} — online`);
+      const list = await general.sendAndAwaitReply('/runners', `${runnerTitle} — online`);
       await general.waitForMessageText('the slow Pueue told as there but silent', list, (text) => text.includes('2 at once · Pueue is there, but gave no answer in time') && !text.includes('Checking the machines'));
       assert.ok(!list.text.includes('Pueue is missing'), list.text);
-      assert.ok(!list.text.includes('busy') && !list.text.includes(`${runnerName} — offline`), list.text);
+      assert.ok(!list.text.includes('busy') && !list.text.includes(`${runnerTitle} — offline`), list.text);
     } finally {
       restorePueue();
     }
-    const again = await general.sendAndAwaitReply('/runners', `${runnerName} — online`);
+    const again = await general.sendAndAwaitReply('/runners', `${runnerTitle} — online`);
     await general.waitForMessageText('the live data with Pueue answering', again, (text) => text.includes('jobs: 0 running, 0 queued') && !text.includes('Checking the machines'));
     assert.ok(!again.text.includes('Pueue is'), again.text);
   });
 
   it('«Jobs at once» opens the picker with the machine\'s hardware, and picking a number tells the runner NOW — its Pueue runs that many in parallel — saves it, redraws the list; a picker of an older revision sets nothing', async () => {
-    const list = general.listMessages().find((message) => message.text.includes(`${runnerName} — online`));
+    const list = general.listMessages().find((message) => message.text.includes(`${runnerTitle} — online`));
     assert.ok(list);
     const revision = readPaired().rev;
     const readPueueDefaultParallel = (): number => (JSON.parse(runRunnerPueue(['status', '--json'])) as { groups: Record<string, { parallel_tasks: number }> }).groups.default.parallel_tasks;
@@ -621,11 +632,11 @@ describe('/runners end to end: built charness, fake Bot API, loopback sshd, a ru
   });
 
   it('Pause marks the machine and the list says so; a keyboard of an older revision only says the list changed; Resume undoes it', async () => {
-    const list = general.listMessages().find((message) => message.text.includes(`${runnerName} — online`));
+    const list = general.listMessages().find((message) => message.text.includes(`${runnerTitle} — online`));
     assert.ok(list);
     const revision = readPaired().rev;
     assert.equal(await general.tapAndAwaitAnswer(list, `rnr_${revision}_0_p`), `⏸ ${runnerName} paused`);
-    await general.waitForMessageText('the list to read paused', list, (text) => text.includes(`${runnerName} — online · paused`));
+    await general.waitForMessageText('the list to read paused', list, (text) => text.includes(`${runnerTitle} — online · paused`));
     assert.equal(readPaired().runners[0].isPaused, true);
     assert.deepEqual(general.getKeyboardLabels(list)[1], [`${runnerName}: Resume`, `${runnerName}: Remove`]);
 
@@ -638,7 +649,7 @@ describe('/runners end to end: built charness, fake Bot API, loopback sshd, a ru
   });
 
   it('Remove asks first and Cancel keeps the machine; Remove for sure takes its key out, empties the list, and the machine is refused and says it was removed', async () => {
-    const list = general.listMessages().find((message) => message.text.includes(`${runnerName} — online`));
+    const list = general.listMessages().find((message) => message.text.includes(`${runnerTitle} — online`));
     assert.ok(list);
     const revision = readPaired().rev;
     await general.tapAndAwaitAnswer(list, `rnr_${revision}_0_x`);
@@ -748,7 +759,7 @@ describe('/runners end to end: built charness, fake Bot API, loopback sshd, a ru
     await startCharness();
     await new Promise((resolve) => { setTimeout(resolve, 8_000); });
     assert.equal(general.listMessages().filter(isNotice).length, 1, 'and not again after a restart');
-    const list = await general.sendAndAwaitReply('/runners', `${secondName} —`);
+    const list = await general.sendAndAwaitReply('/runners', `${readRunnerTitle(secondId, secondName)} —`);
     assert.match(list.text, /⚠️ A link from 203\.0\.113\.9 took over while the one from 198\.51\.100\.7 was still up/, 'the list keeps the note');
   });
 

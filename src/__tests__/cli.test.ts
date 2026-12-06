@@ -104,20 +104,26 @@ test('removed `bot` worker entry is an unknown command', () => {
   assert.match(stderr, /Usage:/);
 });
 
-test('remote-run is dispatched, loads no env file (a project\'s .env cannot repoint it), and says where runners.json belongs', () => {
+test('runners and remote-run are dispatched, load no env file (a project\'s .env cannot repoint them), and say where runners.json belongs', () => {
   // The CLI is run from project folders by agents: the `.env` of a project, read with override like the bot's, would repoint HOME.
   fs.writeFileSync(path.join(tmpRoot, '.env'), `HOME=${path.join(tmpRoot, 'poisoned-home')}\nENV_FILE=${path.join(tmpRoot, 'poisoned.env')}\n`);
-  const runners = runCli(['remote-run', 'runners']);
-  assert.equal(runners.status, 125);
-  assert.ok(runners.stderr.includes(`${path.join(tmpRoot, '.config', 'charness', 'runners.json')} does not exist`), runners.stderr);
-  assert.ok(!runners.stderr.includes('poisoned'), 'the project .env was not read');
-  const help = runCli(['remote-run', '--help']);
+  for (const args of [['runners', 'jobs'], ['remote-run', 'ls']]) {
+    const jobs = runCli(args);
+    assert.equal(jobs.status, 125, args.join(' '));
+    assert.ok(jobs.stderr.includes(`${path.join(tmpRoot, '.config', 'charness', 'runners.json')} does not exist`), jobs.stderr);
+    assert.ok(!jobs.stderr.includes('poisoned'), 'the project .env was not read');
+  }
+  const machines = runCli(['runners']);
+  assert.equal(machines.status, 0, machines.stderr);
+  assert.match(machines.stdout, /^No runners yet\./);
+  const help = runCli(['runners', '--help']);
   assert.equal(help.status, 0);
-  assert.match(help.stdout, /^Usage:\n {2}charness remote-run /);
-  const bad = runCli(['remote-run', '--frob', 'x']);
+  assert.match(help.stdout, /^Usage:\n {2}charness runners run <runner\|any> /);
+  const bad = runCli(['runners', 'run', 'any', '--frob', 'x']);
   assert.equal(bad.status, 2);
-  assert.match(bad.stderr, /remote-run: unknown option: --frob/);
-  assert.match(runCli(['--help']).stderr, /charness remote-run {7}Run a command/);
+  assert.match(bad.stderr, /^runners: unknown option: --frob/);
+  assert.match(runCli(['--help']).stderr, /charness runners {10}Runner machines and their jobs/);
+  assert.match(runCli(['--help']).stderr, /charness remote-run {7}The old form of `charness runners run`/);
 });
 
 test('claude-profiles is dispatched: what it prints reaches stdout and stderr, and its exit code is the process\'s (a hand-over 3, a refused flag 2)', () => {

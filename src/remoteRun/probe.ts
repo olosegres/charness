@@ -1,5 +1,5 @@
 import { runnerServiceKinds, type RunnerServiceKind } from '../runners/hubRegistry';
-import { serviceKindLabels } from '../runners/runnersList';
+import { serviceKindLabels } from '../runners/runnerServiceKind';
 import { defaultPueueGroup } from './runnersConfig';
 
 /**
@@ -361,28 +361,31 @@ export function formatLastSeen(timestampMs: number): string {
   return `${new Date(timestampMs).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 }
 
-/** @description The block `remote-run runners` prints for one runner. An offline one, and one whose lid is closed, show their last snapshot, marked as old. */
-export function formatRunnerBlock(report: RunnerReport): string {
+/**
+ * @description The block `charness runners` prints for one runner. An offline one, and one whose lid is closed, show their last snapshot, marked as old. `title` heads it
+ * (`studio-mac (mac)`); the report's name by default.
+ */
+export function formatRunnerBlock(report: RunnerReport, title: string = report.name): string {
   const pauseTags = formatPauseTags(report).map((tag) => ` · ${tag}`).join('');
   if (report.status === 'online') {
-    return [`${report.name} — online${pauseTags} · ${formatSystem(report.probe)}`, ...formatRunnerDetails(report.probe, report.groupLimits)].join('\n');
+    return [`${title} — online${pauseTags} · ${formatSystem(report.probe)}`, ...formatRunnerDetails(report.probe, report.groupLimits)].join('\n');
   }
   if (report.status === 'lid-closed') {
-    const heading = `${report.name} — lid closed${pauseTags} · ${lidClosedNote}`;
+    const heading = `${title} — lid closed${pauseTags} · ${lidClosedNote}`;
     if (report.lastProbe === null) return heading;
     return [`${heading} — as last probed: ${formatSystem(report.lastProbe)}`, ...formatRunnerDetails(report.lastProbe, report.groupLimits)].join('\n');
   }
   if (report.status === 'busy') {
     // The runner is there: «offline» would make a job's next submit wait for, or refuse, a machine that is merely busy.
-    const heading = `${report.name} — online, busy${pauseTags} · ${report.reason}; ${report.evidence === 'link' ? 'it is linked' : 'its ssh answered'}, so it is not offline`;
+    const heading = `${title} — online, busy${pauseTags} · ${report.reason}; ${report.evidence === 'link' ? 'it is linked' : 'its ssh answered'}, so it is not offline`;
     if (report.lastProbe === null) return `${heading} · never probed`;
     const probedAt = report.lastSeenAtMs === null ? '' : ` ${formatLastSeen(report.lastSeenAtMs)}`;
     return [`${heading} · details as last probed${probedAt}: ${formatSystem(report.lastProbe)}`, ...formatRunnerDetails(report.lastProbe, report.groupLimits)].join('\n');
   }
   const lastSeen = report.lastSeenAtMs === null ? 'never seen' : `last seen ${formatLastSeen(report.lastSeenAtMs)}`;
-  if (report.lastProbe === null) return `${report.name} — offline (${report.reason})${pauseTags} · ${lastSeen}`;
+  if (report.lastProbe === null) return `${title} — offline (${report.reason})${pauseTags} · ${lastSeen}`;
   return [
-    `${report.name} — offline (${report.reason})${pauseTags} · ${lastSeen} — as it was then: ${formatSystem(report.lastProbe)}`,
+    `${title} — offline (${report.reason})${pauseTags} · ${lastSeen} — as it was then: ${formatSystem(report.lastProbe)}`,
     ...formatRunnerDetails(report.lastProbe, report.groupLimits, true),
   ].join('\n');
 }

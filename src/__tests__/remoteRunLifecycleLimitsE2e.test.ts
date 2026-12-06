@@ -32,14 +32,14 @@ describeLifecycleFlowPart('time limits', () => {
     registerOpenJobCleanup();
     it('`--timeout` of a foreground run: 124, and nothing is left', async () => {
       const decoy = createDecoyCommand('decoy-timeout');
-      const result = await run(['--timeout', `${decoyLimitSeconds}s`, decoy]);
+      const result = await run(['run', 'any', '--timeout', `${decoyLimitSeconds}s`, decoy]);
       assert.equal(result.exitCode, 124, result.stderr);
       assert.match(result.stderr, new RegExp(`timed out after ${decoyLimitSeconds}s`));
       await expectNothingLeft(await waitForPidFile(project, 'decoy-timeout.pid'), await waitForPidFile(project, 'decoy-timeout.child'), 20_000);
     });
 
     it('`--timeout` of a background job is the runner\'s own watchdog: `wait` gives 124 and nothing is left', async () => {
-      const jobId = readJobId(await run(['--bg', '--timeout', `${decoyLimitSeconds}s`, createDecoyCommand('decoy-bgtimeout')]));
+      const jobId = readJobId(await run(['run', 'any', '--bg', '--timeout', `${decoyLimitSeconds}s`, createDecoyCommand('decoy-bgtimeout')]));
       const decoyPid = await waitForPidFile(project, 'decoy-bgtimeout.pid');
       const childPid = await waitForPidFile(project, 'decoy-bgtimeout.child');
       const waited = await run(['wait', jobId]);
@@ -50,10 +50,10 @@ describeLifecycleFlowPart('time limits', () => {
     });
 
     it('the limit counts from the moment a job is queued: a `--bg` job that waited it out behind a busy group is over when it starts, and never runs', async () => {
-      const holder = readJobId(await run(['--bg', '--group', 'emulator', createGatedCommand('gate-qlimit', { before: 'echo started > ../qlimit-holder-started', after: 'true' })]));
+      const holder = readJobId(await run(['run', 'any', '--bg', '--group', 'emulator', createGatedCommand('gate-qlimit', { before: 'echo started > ../qlimit-holder-started', after: 'true' })]));
       await waitUntil('the holder to hold the emulator group', 60_000, () => fs.existsSync(path.join(project.runnerDirectory, 'qlimit-holder-started')));
       const limitSeconds = 6;
-      const waiting = readJobId(await run(['--bg', '--group', 'emulator', '--timeout', `${limitSeconds}s`, "sh -c 'touch ../qlimit-waiting-ran'"]));
+      const waiting = readJobId(await run(['run', 'any', '--bg', '--group', 'emulator', '--timeout', `${limitSeconds}s`, "sh -c 'touch ../qlimit-waiting-ran'"]));
       // Counted from the moment the runner queued it (staging takes a variable time), not from when this test asked.
       const queuedAtFile = path.join(project.runnerDirectory, 'jobs', waiting, 'queued-at');
       await waitUntil('the limit to run out while the job is still queued', 60_000, () => fs.existsSync(queuedAtFile) && Date.now() / 1000 - Number(fs.readFileSync(queuedAtFile, 'utf8').trim()) > limitSeconds + 2);
@@ -68,10 +68,10 @@ describeLifecycleFlowPart('time limits', () => {
     });
 
     it('a foreground run that waited behind a busy group until its limit ran out is recorded as TIMED OUT — the same word its exit code 124 says — not as killed', async () => {
-      const holder = readJobId(await run(['--bg', '--group', 'emulator', createGatedCommand('gate-fglimit', { before: 'echo started > ../fglimit-holder-started', after: 'true' })]));
+      const holder = readJobId(await run(['run', 'any', '--bg', '--group', 'emulator', createGatedCommand('gate-fglimit', { before: 'echo started > ../fglimit-holder-started', after: 'true' })]));
       await waitUntil('the holder to hold the emulator group', 60_000, () => fs.existsSync(path.join(project.runnerDirectory, 'fglimit-holder-started')));
       // Nothing runs on the runner for this job yet, so only the CLI's own timer can end it — and it used to record a plain kill.
-      const queued = await run(['--group', 'emulator', '--timeout', '4s', 'true'], { timeoutMs: 90_000 });
+      const queued = await run(['run', 'any', '--group', 'emulator', '--timeout', '4s', 'true'], { timeoutMs: 90_000 });
       assert.equal(queued.exitCode, 124, queued.stderr);
       assert.match(queued.stderr, /timed out after 4s/);
       assert.match(await readNewestJobState(), /timed out/, 'ls says timed out, as the exit code does');

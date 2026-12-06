@@ -1,7 +1,9 @@
 /**
- * @description `runners/runnersCli.ts` + `runnersList.ts`: `charness runners` — the headless twin of `/runners`. Pairing prints the
- * one line and registers the code; `--wait` follows it to «paired» or «expired»; `ls` shows the runners and the codes still open;
- * `remove`, `pause` and `resume` act on the registry; bad input is a usage error, not a stack trace.
+ * @description `runners/runnersCli.ts` + `runnersList.ts` + `machineView.ts`: `charness runners` — the machines (the headless twin of `/runners`) and
+ * the way into the job verbs. Pairing prints the one line and registers the code; `--wait` follows it to «paired» or «expired»; `ls` is ONE live view of
+ * every runner (hand-made and paired) with the codes still open; `remove`, `pause`, `resume`, `jobs-at-once` and `short-name` act on the registry by a
+ * runner's name or short name; an unknown word is a usage error with a «did you mean», never a job; bad input is a usage error, not a stack trace.
+ * The job verbs themselves run in the flows (`remoteRunCommandsE2e.test.ts` and the `remoteRun*E2e` files).
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -10,7 +12,10 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
-import { parseProbeOutput } from '../remoteRun/probe';
+import { parseProbeOutput, type RunnerReport } from '../remoteRun/probe';
+import { getRunnersConfigPath, resetRunnersConfigCache } from '../remoteRun/runnersConfig';
+import { probeRunners } from '../remoteRun/runners';
+import { resetPairedRunnersCache } from '../remoteRun/pairedRunners';
 import { extractManagedBlock } from '../runners/authorizedKeys';
 import { getHubFilePaths } from '../runners/hubPaths';
 import { cancelPairing, redeemPairing } from '../runners/hubPairing';
@@ -18,9 +23,9 @@ import type { RunnerGroupsOutcome } from '../runners/runnerGroups';
 import { pairingLifetimeMs } from '../runners/pairingTiming';
 import { readPairedFile, readPendingFile, type PairedRunner } from '../runners/hubRegistry';
 import { getCurrentServiceKind } from '../runners/runnerServiceKind';
-import { adminLineTrustSentence, runRunnersCli, type RunnersCliDeps } from '../runners/runnersCli';
-import { formatRunnerList, formatRunnerListLine } from '../runners/runnersList';
-import { refreshStaleSnapshots } from '../runners/runnersOverview';
+import { adminLineTrustSentence, describeUnknownVerb, runRunnersCli, type RunnersCliDeps } from '../runners/runnersCli';
+import { formatMachineView } from '../runners/runnersList';
+import { loadShortNames, resetShortNamesCache } from '../runners/shortNames';
 import { generateEd25519KeyPair } from '../runners/sshKeys';
 import { createHubFixture, createRedeemFixture, type HubFixture } from './runnersTestKit';
 
@@ -43,7 +48,9 @@ function createDeps(overrides: Partial<RunnersCliDeps> = {}): RunnersCliDeps {
   return {
     ctx: fixture.ctx,
     cacheDir: path.join(fixture.root, 'cache'),
-    refreshStale: refreshStaleSnapshots,
+    // The real probe: a paired runner whose link is down is reported offline from its link alone, with no ssh call.
+    probe: probeRunners,
+    probeDeadlineMs: 5000,
     scanHostKey: async () => hubHostKey,
     applyGroups: async (_ctx, runner) => {
       appliedGroups.push({ name: runner.name, jobsAtOnce: runner.jobsAtOnce });
@@ -74,7 +81,10 @@ async function pairMachine(suggestedName: string): Promise<string> {
 
 describe('charness runners', () => {
   beforeEach(() => {
-    fixture = createHubFixture();
+    fixture = createHubFixture({ isHomeLayout: true });
+    resetRunnersConfigCache();
+    resetPairedRunnersCache();
+    resetShortNamesCache();
     nowMs = startMs;
     appliedGroups = [];
     applyOutcome = 'applied';
@@ -86,7 +96,7 @@ describe('charness runners', () => {
   it('lists nothing yet and says how to pair', async () => {
     const run = await runCli([]);
     assert.equal(run.code, 0);
-    assert.match(run.stdout, /No runners paired yet/);
+    assert.equal(run.stdout, 'No runners yet. `charness runners pair --host <address>` makes a pairing line; a machine reached by plain ssh goes\ninto ~/.config/charness/runners.json (docs/remote-run.md).\n');
   });
 
   it('pair prints ONE line — the one that works with sudo for an admin account and without it for the runner account itself — with the words that say which word to change, writes the gate, and registers a code that is good for 10 minutes', async () => {
@@ -214,37 +224,56 @@ describe('charness runners', () => {
     assert.deepEqual(extractManagedBlock(fs.readFileSync(fixture.ctx.authorizedKeysPath, 'utf8')), []);
   });
 
-  it('ls shows a paired runner as offline until its link is up, and a code that is still open', async () => {
+  it('ls shows a paired runner that never connected as it reported at pairing, with its short name, when it was paired, and a code that is still open', async () => {
     await pairMachine('Mac Mini');
     await runCli(['pair', '--host', 'host.example']);
     const run = await runCli(['ls']);
-    assert.equal(run.code, 0);
-    assert.match(run.stdout, /^mac-mini — offline, never connected · macOS 15\.1 \(arm64\) · run by hand · charness 3\.7\.0 · 1 at once · paired /m);
-    assert.match(run.stdout, /Pairing code open until .* \(host\.example:22\)/);
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stdout, /^mac-mini \(mac\) — offline \(the runner is not connected\) · never seen\n {2}macOS 15\.1 \(arm64\) · run by hand · charness-runner 3\.7\.0 \(as it reported at pairing\)\n {2}paired \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/m);
+    assert.match(run.stdout, /\n\nPairing code open until .* \(host\.example:22\)\n$/);
   });
 
-  it('ls says how a runner is kept running as the machine last reported it, not as the registry recorded it at pairing — and, for a machine that is not online, makes no ssh call', async () => {
+  it('ls says how a runner is kept running as the machine last reported it — its last snapshot — and, for a machine that is not online, makes no ssh call', async () => {
     const name = await pairMachine('Mac Mini');
     const deps = createDeps();
-    assert.match((await runCli(['ls'], deps)).stdout, / · run by hand · /, 'never probed: the registry\'s pairing-time word is all there is');
     fs.mkdirSync(deps.cacheDir, { recursive: true });
-    fs.writeFileSync(path.join(deps.cacheDir, `${name}.probe.json`), JSON.stringify({ seenAtMs: nowMs, text: 'os_name=macOS\nservice=user-service' }));
+    fs.writeFileSync(path.join(deps.cacheDir, `${name}.probe.json`), JSON.stringify({ seenAtMs: nowMs + 1, text: 'os_name=macOS\nos_version=15.1\npueue=4.0.4\nrunner_version=3.7.0\nservice=user-service' }));
     const run = await runCli(['ls'], deps);
-    assert.match(run.stdout, /^mac-mini — offline since [\d-]+ [\d:]+ · macOS 15\.1 \(arm64\) · user service · charness 3\.7\.0 · 1 at once · paired /m, 'the snapshot speaks; the link, which is down, still decides online or not');
-    assert.doesNotMatch(run.stdout, /run by hand/);
+    assert.match(run.stdout, /^mac-mini \(mac\) — offline \(the runner is not connected\) · last seen [\d-]+ [\d:]+ UTC — as it was then: macOS 15\.1/m);
+    assert.match(run.stdout, /^ {2}charness-runner 3\.7\.0 · user service$/m);
+    assert.doesNotMatch(run.stdout, /run by hand|as it reported at pairing/);
   });
 
-  it('ls asks the machines whose report is stale (the list says which) before it prints, and shows what they answer — the link still decides «online»', async () => {
+  it('ls is ONE view of the hand-made runners and the paired ones, each as its live probe answers, headed `name (short)` where they differ', async () => {
     await pairMachine('Mac Mini');
-    const asked: string[] = [];
-    const refreshStale: RunnersCliDeps['refreshStale'] = async (_ctx, overview) => {
-      asked.push(...overview.entries.map((entry) => entry.runner.name));
-      return { ...overview, entries: overview.entries.map((entry) => ({ ...entry, isOnline: true, probe: parseProbeOutput('os_name=macOS\nservice=system-service') })) };
-    };
-    const run = await runCli(['ls'], createDeps({ refreshStale }));
-    assert.deepEqual(asked, ['mac-mini'], 'asked once, by the very overview ls read');
-    assert.match(run.stdout, /^mac-mini — online · macOS 15\.1 \(arm64\) · system service · charness 3\.7\.0 · 1 at once · paired /m);
-    assert.doesNotMatch(run.stdout, /run by hand/);
+    fs.writeFileSync(getRunnersConfigPath(fixture.root), JSON.stringify({ runners: [{ name: 'box1', ssh: 'u@box1.example', workDir: '/w' }] }));
+    const probed: string[] = [];
+    const online = parseProbeOutput('os=Linux\nos_name=Ubuntu\nos_version=24.04\npueue=4.0.4\ncap_android=yes\ncap_ios=no\ncap_docker=no\ncap_playwright=no\n');
+    const probe: RunnersCliDeps['probe'] = async (clients) => clients.map((client): RunnerReport => {
+      probed.push(client.runner.name);
+      return { name: client.runner.name, status: 'online', probe: online, groupLimits: client.runner.groups ?? {}, isPausedByHub: false };
+    });
+    const run = await runCli(['ls'], createDeps({ probe }));
+    assert.equal(run.code, 0, run.stderr);
+    assert.deepEqual(probed, ['box1', 'mac-mini'], 'every runner, hand-made first');
+    assert.match(run.stdout, /^box1 — online · Ubuntu 24\.04/m);
+    assert.match(run.stdout, /^mac-mini \(mac\) — online · Ubuntu 24\.04/m);
+    assert.match(run.stdout, /^ {2}paired \d{4}-/m);
+  });
+
+  it('ls gives a runner paired before short names its default, and says a short name that clashes instead of failing', async () => {
+    const name = await pairMachine('Mac Mini');
+    fs.rmSync(path.join(fixture.ctx.dir, 'short-names.json'));
+    resetShortNamesCache();
+    assert.match((await runCli(['ls'])).stdout, /^mac-mini \(mac\) — /m);
+    const runnerId = readPairedFile(fixture.ctx.dir).runners[0].id;
+    assert.equal(loadShortNames(fixture.ctx.dir).config?.paired[runnerId], 'mac');
+    fs.writeFileSync(getRunnersConfigPath(fixture.root), JSON.stringify({ runners: [{ name: 'mac', ssh: 'u@mac.example', workDir: '/w' }] }));
+    const offline: RunnersCliDeps['probe'] = async (clients) => clients.map((client): RunnerReport => ({ name: client.runner.name, status: 'offline', reason: 'test', lastSeenAtMs: null, lastProbe: null, groupLimits: {}, isPausedByHub: false }));
+    const run = await runCli(['ls'], createDeps({ probe: offline }));
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stdout, new RegExp(`^${name} — offline`, 'm'), 'it goes by its full name');
+    assert.match(run.stdout, /^warning: runner "mac-mini": its short name "mac" is another runner's name or short name, so it goes by its full name/m);
   });
 
   it('ls forgets a code that has expired', async () => {
@@ -261,7 +290,7 @@ describe('charness runners', () => {
     assert.equal(paused.code, 0);
     assert.match(paused.stdout, /paused/);
     assert.equal(readPairedFile(fixture.ctx.dir).runners[0].isPaused, true);
-    assert.match((await runCli(['ls'])).stdout, /· paused ·/);
+    assert.match((await runCli(['ls'])).stdout, /· paused from the hub ·/);
     assert.match((await runCli(['resume', name])).stdout, /resumed/);
     assert.equal(readPairedFile(fixture.ctx.dir).runners[0].isPaused, false);
     const removed = await runCli(['remove', name]);
@@ -336,7 +365,7 @@ describe('charness runners', () => {
       assert.equal(unplaced.code, 0);
       assert.match(unplaced.stdout, /cannot say which daemons are its/);
       assert.equal((await runCli(['service-removal'])).code, 2);
-      assert.match((await runCli(['help'])).stdout, /charness runners service-removal <name> {5}the admin's commands that remove a runner's always-on service/);
+      assert.match((await runCli(['help'])).stdout, /charness runners service-removal <runner> {4}the admin's commands that remove a runner's always-on service/);
     });
   });
 
@@ -365,13 +394,11 @@ describe('charness runners', () => {
 
   it('`jobs-at-once <name> <n>` sets the number, tells the runner now, says so — and `ls` shows it', async () => {
     const name = await pairMachine('Mac');
-    assert.match((await runCli(['ls'])).stdout, / · charness 3\.7\.0 · 1 at once · paired /, 'an entry that never said runs 1');
     const run = await runCli(['jobs-at-once', name, '2']);
     assert.equal(run.code, 0, run.stderr);
     assert.equal(run.stdout, `Runner "${name}" runs 2 jobs at once (told to the runner now). A job that runs is never stopped by a lower number.\n`);
     assert.equal(readPairedFile(fixture.ctx.dir).runners[0].jobsAtOnce, 2);
     assert.deepEqual(appliedGroups, [{ name, jobsAtOnce: 2 }], 'the runner is told what the registry now holds');
-    assert.match((await runCli(['ls'])).stdout, / · 2 at once · paired /);
     const back = await runCli(['jobs-at-once', name, '1']);
     assert.match(back.stdout, /runs 1 job at once/);
     assert.equal(readPairedFile(fixture.ctx.dir).runners[0].jobsAtOnce, 1);
@@ -412,7 +439,7 @@ describe('charness runners', () => {
   it('the usage names the option, the command, and the rule that a lower number never stops a job', async () => {
     const usage = (await runCli(['help'])).stdout;
     assert.match(usage, /--jobs-at-once <n>\] \[--wait\]/);
-    assert.match(usage, /charness runners jobs-at-once <name> <n>/);
+    assert.match(usage, /charness runners jobs-at-once <runner> <n>/);
     assert.match(usage, /A job that runs is never stopped by a lower number/);
   });
 
@@ -426,13 +453,36 @@ describe('charness runners', () => {
     }
   });
 
-  it('an unknown command is a usage error; help prints the usage', async () => {
+  it('an unknown word is a usage error that says how to run a command — never a job; help prints the usage', async () => {
     const unknown = await runCli(['frobnicate']);
     assert.equal(unknown.code, 2);
-    assert.match(unknown.stderr, /unknown command: frobnicate/);
+    assert.equal(unknown.stderr, 'runners: unknown command "frobnicate"\nTo run a command on a runner: charness runners run <runner|any> <command…>\n');
     const help = await runCli(['help']);
     assert.equal(help.code, 0);
     assert.match(help.stdout, /charness runners pair --host/);
+    assert.match(help.stdout, /^ {2}charness runners run <runner\|any> \[options\] <command…>$/m);
+    assert.match(help.stdout, /`charness remote-run …` is the old form/);
+  });
+
+  it('pause, resume and jobs-at-once take a runner\'s short name as well as its name', async () => {
+    const name = await pairMachine('Mac Mini');
+    assert.match((await runCli(['pause', 'mac'])).stdout, new RegExp(`Runner "${name}" paused`));
+    assert.match((await runCli(['resume', 'mac'])).stdout, new RegExp(`Runner "${name}" resumed`));
+    assert.match((await runCli(['jobs-at-once', 'mac', '2'])).stdout, new RegExp(`Runner "${name}" runs 2 jobs at once`));
+  });
+
+  it('short-name sets one — the next job ids start with it — and refuses a bad, a taken or the reserved one, and an unknown runner', async () => {
+    const name = await pairMachine('Mac Mini');
+    await pairMachine('Studio');
+    const set = await runCli(['short-name', name, 'mc']);
+    assert.equal(set.code, 0, set.stderr);
+    assert.equal(set.stdout, `Runner "${name}" now has the short name "mc": new job ids look like mc-<number> (jobs started before keep their ids).\n`);
+    assert.equal(loadShortNames(fixture.ctx.dir).config?.paired[readPairedFile(fixture.ctx.dir).runners[0].id], 'mc');
+    for (const [args, problem] of [[['short-name', 'mc', 'Bad'], /not a short name/], [['short-name', 'mc', 'any'], /reserved/], [['short-name', 'mc', 'mac2'], /already another runner's name or short name/], [['short-name', 'nobody', 'x'], /no runner named "nobody" — the runners: mc \(mac-mini\), mac2 \(studio\)$/m], [['short-name', 'mc'], /short-name needs a runner and the short name/]] as const) {
+      const run = await runCli([...args]);
+      assert.equal(run.code, 2, args.join(' '));
+      assert.match(run.stderr, problem, args.join(' '));
+    }
   });
 
   it('a broken registry is reported by name, not as a crash', async () => {
@@ -444,7 +494,7 @@ describe('charness runners', () => {
   });
 });
 
-describe('runner list text', () => {
+describe('the machine view text', () => {
   const runner: PairedRunner = {
     id: 'abcdef012345',
     name: 'box1',
@@ -461,31 +511,24 @@ describe('runner list text', () => {
     label: '@ExampleBot',
     host: 'host.example',
     port: 22,
-    isPaused: true,
+    isPaused: false,
   };
+  const neverSeen: RunnerReport = { name: 'box1', status: 'offline', reason: 'not connected', lastSeenAtMs: null, lastProbe: null, groupLimits: {}, isPausedByHub: false };
+  const catalogEntry = { name: 'box1', shortName: 'linux', ssh: 'x', workDir: '/w' };
 
-  it('says online, or since when it is offline, and what is paused', () => {
-    assert.match(formatRunnerListLine({ runner, isOnline: true, lastSeenMs: startMs, probe: null }), /^box1 — online · paused · Ubuntu 24\.04 \(x86_64\) · system service · charness 3\.7\.0 · 1 at once · paired \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
-    assert.match(formatRunnerListLine({ runner: { ...runner, isPaused: false, jobsAtOnce: 4 }, isOnline: true, lastSeenMs: startMs, probe: null }), / · charness 3\.7\.0 · 4 at once · paired /);
-    assert.match(formatRunnerListLine({ runner: { ...runner, isPaused: false }, isOnline: false, lastSeenMs: startMs, probe: null }), /^box1 — offline since \d{4}-\d{2}-\d{2} \d{2}:\d{2} · Ubuntu/);
-    assert.match(formatRunnerListLine({ runner: { ...runner, isPaused: false }, isOnline: false, lastSeenMs: null, probe: null }), /^box1 — offline, never connected · Ubuntu/);
+  it('a paired runner\'s block carries its link\'s trouble under it — and nothing when the link is as it was', () => {
+    const base = { runner, isOnline: true, lastSeenMs: startMs, probe: null };
+    const changed = formatMachineView({ runners: [{ runner: catalogEntry, report: neverSeen, paired: { ...base, linkConcern: { kind: 'sourceChanged', fromSource: '198.51.100.7', toSource: '203.0.113.9', atMs: startMs, isLiveReplacement: false } } }], pending: [], warnings: [], nowMs: startMs });
+    assert.match(changed, /^box1 \(linux\) — offline/);
+    assert.match(changed, /\n {2}\(its link now comes from 203\.0\.113\.9, before from 198\.51\.100\.7, \d{4}-\d{2}-\d{2} \d{2}:\d{2}\)\n$/);
+    const fight = formatMachineView({ runners: [{ runner: catalogEntry, report: neverSeen, paired: { ...base, linkConcern: { kind: 'fighting', sources: ['198.51.100.7', '203.0.113.9'], changeCount: 3, atMs: startMs } } }], pending: [], warnings: [], nowMs: startMs });
+    assert.match(fight, / {2}\(links from 198\.51\.100\.7, 203\.0\.113\.9 keep replacing each other: 3 switches in 10 minutes — two machines may be using this runner's key;/);
+    assert.ok(!formatMachineView({ runners: [{ runner: catalogEntry, report: neverSeen, paired: base }], pending: [], warnings: [], nowMs: startMs }).includes('(its link'), 'nothing to say');
   });
 
-  it('says «lid closed» instead of «online» for a linked machine whose Mac has its lid shut — and never for an offline one', () => {
-    assert.match(formatRunnerListLine({ runner, isOnline: true, lastSeenMs: startMs, probe: null, isLidClosed: true }), /^box1 — lid closed \(takes no new jobs until its lid is opened \(a job already running there goes on\)\) · paused · Ubuntu/);
-    assert.match(formatRunnerListLine({ runner: { ...runner, isPaused: false }, isOnline: false, lastSeenMs: startMs, probe: null, isLidClosed: true }), /^box1 — offline since /);
-  });
-
-  it('a row carries the note of a link that came from another address, or whose links fight — and nothing when the link is as it was', () => {
-    const base = { runner: { ...runner, isPaused: false }, isOnline: true, lastSeenMs: startMs, probe: null };
-    const changed = formatRunnerListLine({ ...base, linkConcern: { kind: 'sourceChanged', fromSource: '198.51.100.7', toSource: '203.0.113.9', atMs: startMs, isLiveReplacement: false } });
-    assert.match(changed, / \(its link now comes from 203\.0\.113\.9, before from 198\.51\.100\.7, \d{4}-\d{2}-\d{2} \d{2}:\d{2}\)$/);
-    const fight = formatRunnerListLine({ ...base, linkConcern: { kind: 'fighting', sources: ['198.51.100.7', '203.0.113.9'], changeCount: 3, atMs: startMs } });
-    assert.match(fight, / \(links from 198\.51\.100\.7, 203\.0\.113\.9 keep replacing each other: 3 switches in 10 minutes — two machines may be using this runner's key;/);
-    assert.ok(!formatRunnerListLine({ ...base, linkConcern: null }).includes('link'), 'nothing to say');
-    assert.ok(!formatRunnerListLine(base).includes('(its link'), 'nothing to say');
-    const both = formatRunnerListLine({ ...base, isReportDoubtful: true, linkConcern: { kind: 'fighting', sources: ['a', 'b'], changeCount: 3, atMs: startMs } });
-    assert.ok(both.indexOf('(no report yet; it did not answer)') > 0 && both.indexOf('(links from') > both.indexOf('(no report yet'), 'both notes, the report\'s first');
+  it('a hand-made runner has no pairing lines, and its heading is its name alone when its short name is the same', () => {
+    const text = formatMachineView({ runners: [{ runner: { ...catalogEntry, shortName: 'box1' }, report: neverSeen, paired: null }], pending: [], warnings: [], nowMs: startMs });
+    assert.equal(text, 'box1 — offline (not connected) · never seen\n');
   });
 
   it('how it is kept running: the latest probe first (live, or the last snapshot of a machine that is off), the registry only where the probe has none', () => {
@@ -494,16 +537,22 @@ describe('runner list text', () => {
     assert.equal(getCurrentServiceKind(registryByHand, parseProbeOutput('service=system-service')), 'system-service');
     assert.equal(getCurrentServiceKind(registryByHand, parseProbeOutput('os_name=Ubuntu')), 'foreground', 'a probe with no word on it leaves the registry\'s');
     assert.equal(getCurrentServiceKind(registryByHand, null), 'foreground', 'never probed');
-    const line = (probeText: string | null, isOnline: boolean): string =>
-      formatRunnerListLine({ runner: registryByHand, isOnline, lastSeenMs: startMs, probe: probeText === null ? null : parseProbeOutput(probeText) });
-    assert.match(line('service=user-service', true), / · user service · /);
-    assert.match(line('service=system-service', false), / · system service · /, 'the last snapshot of an offline machine speaks too');
-    assert.match(line(null, true), / · run by hand · /);
   });
 
   it('lists only the codes that are still open', () => {
     const open = { pairId: 'a', publicKey: runner.publicKey, keyFingerprint: 'x', expiresAtMs: startMs + 1000, host: 'host.example', port: 22, label: 'l', messageRef: null };
-    const text = formatRunnerList([], [open, { ...open, expiresAtMs: startMs - 1 }], startMs);
+    const text = formatMachineView({ runners: [], pending: [open, { ...open, expiresAtMs: startMs - 1 }], warnings: [], nowMs: startMs });
     assert.equal(text.match(/Pairing code open/g)?.length, 1);
+  });
+});
+
+describe('an unknown word after `charness runners`', () => {
+  it('says what it most likely meant — a synonym, or a verb within two edits — and always how to run a command', () => {
+    assert.equal(describeUnknownVerb('list'), 'runners: unknown command "list" — did you mean `charness runners jobs` (the jobs) or `charness runners` (the machines)?\nTo run a command on a runner: charness runners run <runner|any> <command…>\n');
+    assert.match(describeUnknownVerb('cancel'), /did you mean `charness runners kill <job id>`\?/);
+    assert.match(describeUnknownVerb('tail'), /did you mean `charness runners logs <job id>`\?/);
+    assert.match(describeUnknownVerb('stauts'), /did you mean `charness runners status <job id>`\?/);
+    assert.match(describeUnknownVerb('rm'), /`charness runners remove <runner>` \(a runner\) or `charness runners clean` \(a project's copy\)/);
+    assert.equal(describeUnknownVerb('yarn').split('\n')[0], 'runners: unknown command "yarn"');
   });
 });

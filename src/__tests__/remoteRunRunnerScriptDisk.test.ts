@@ -236,8 +236,8 @@ describe('a submit on a disk that stays short', () => {
     assert.equal(result.status, diskTooLowRunnerExitCode, result.stderr);
     const lines = result.stderr.trim().split('\n');
     assert.equal(lines.length, 1, 'one line, so the CLI shows it whole');
-    assert.match(lines[0], /^remote-run-runner: only 28 GB free on the work disk, the runner needs 60 GB; biggest project copies: big-qqqqqqqqqq 41 GB, mid-rrrrrrrrrr 30 GB, tiny-ssssssssss 1 GB; free space with `charness remote-run clean <slug>`/);
-    assert.match(lines[0], /on the copies of project folders whose last task is closed \(`charness remote-run runners` shows what they take\)/, 'a copy is a folder\'s, shared by its tasks: an agent that read «your own finished tasks» would clean one a sibling task still uses');
+    assert.match(lines[0], /^remote-run-runner: only 28 GB free on the work disk, the runner needs 60 GB; biggest project copies: big-qqqqqqqqqq 41 GB, mid-rrrrrrrrrr 30 GB, tiny-ssssssssss 1 GB; free space with `charness runners clean <copy name>`/);
+    assert.match(lines[0], /on the copies of project folders whose last task is closed \(`charness runners` shows what they take\)/, 'a copy is a folder\'s, shared by its tasks: an agent that read «your own finished tasks» would clean one a sibling task still uses');
     assert.doesNotMatch(lines[0], /your own finished tasks/);
     assert.deepEqual(listCopies(), ['big-qqqqqqqqqq', 'mid-rrrrrrrrrr', 'tiny-ssssssssss'], 'the new project left no empty copy behind');
     assert.equal(result.stdout.includes('work='), false);
@@ -466,7 +466,7 @@ describe('the refusal never measures', () => {
     const outcome = refuse();
     assert.equal(outcome.status, diskTooLowRunnerExitCode, outcome.stderr);
     assert.equal(outcome.duLog, '', 'nothing was measured on the way to the refusal');
-    assert.match(outcome.stderr, /2 project copies, their sizes are still being measured; free space with `charness remote-run clean <slug>`/);
+    assert.match(outcome.stderr, /2 project copies, their sizes are still being measured; free space with `charness runners clean <copy name>`/);
   });
 
   it('names the copies that have a written size and counts the others', () => {

@@ -56,8 +56,12 @@ export function assertRunnerLinkSocketFits(instanceHome: string): void {
   assertUnixSocketPathFits(`${getRunnerLinkPaths(registryDir, createRandomId()).socket}.${'0'.repeat(6)}`, 'the runner link of the isolated instance');
 }
 
-/** A hub in a temp folder. The registry folder has a short name so the unix socket paths below it stay far under the OS limit. */
-export function createHubFixture(): HubFixture {
+/**
+ * A hub in a temp folder. The registry folder has a short name so the unix socket paths below it stay far under the OS limit — unless `isHomeLayout`: then the
+ * temp folder is a HOME and the registry sits where `charness runners` looks for it there (`~/.config/charness/runners`), beside `runners.json`, for the tests
+ * that go through the runners catalog of that home.
+ */
+export function createHubFixture(options: { isHomeLayout?: boolean } = {}): HubFixture {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rnr-'));
   const packageRoot = path.join(root, 'pkg');
   fs.mkdirSync(path.join(packageRoot, 'dist', 'runners'), { recursive: true });
@@ -74,7 +78,7 @@ export function createHubFixture(): HubFixture {
   fs.writeFileSync(path.join(packageRoot, 'dist', 'runners', 'example.js.map'), '{}\n');
   fs.writeFileSync(path.join(packageRoot, 'dist', '__tests__', 'skipped.js'), 'module.exports = 2;\n');
   const ctx = createHubContext({
-    dir: path.join(root, 'r'),
+    ...(options.isHomeLayout === true ? { homeDir: root } : { dir: path.join(root, 'r') }),
     authorizedKeysPath: path.join(root, 'home', '.ssh', 'authorized_keys'),
     nodePath: process.execPath,
     cliPath: path.join(packageRoot, 'dist', 'cli.js'),

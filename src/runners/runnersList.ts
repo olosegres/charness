@@ -1,22 +1,14 @@
-import { lidClosedNote } from '../remoteRun/probe';
-import { getJobsAtOnce } from '../remoteRun/runnersConfig';
-import type { PendingPairing, RunnerServiceKind } from './hubRegistry';
+import { formatRunnerBlock, type RunnerReport } from '../remoteRun/probe';
+import { formatRunnerTitle, type RunnerConfig } from '../remoteRun/runnersConfig';
+import type { PendingPairing } from './hubRegistry';
 import { formatLinkConcernNote } from './linkConcern';
-import { getCurrentServiceKind } from './runnerServiceKind';
+import { getCurrentServiceKind, serviceKindLabels } from './runnerServiceKind';
 import type { OverviewEntry } from './runnersOverview';
 
 /**
- * @description The text of `charness runners ls`: one line per paired runner (name, online or offline since when, paused, OS, how it
- * is kept running, version, how many jobs it runs at once) and a line for each pairing code still open. Pure: the entries — the same ones the `/runners` screen is built
- * from, with the probe — are read by the caller, and how a runner is kept running is the one rule of `getCurrentServiceKind`.
+ * @description The text of `charness runners` (one machine view): every runner's live block — the probe's — with a paired runner's pairing facts under it, and the
+ * pairing codes still open. Pure: the reports and registry entries are read by the caller; how a runner is kept running is the one rule of `getCurrentServiceKind`.
  */
-
-export const serviceKindLabels: Record<RunnerServiceKind, string> = {
-  foreground: 'run by hand',
-  'user-service': 'user service',
-  'system-service': 'system service',
-  unknown: 'service unknown',
-};
 
 /** @description `2026-11-01 14:05` in the zone of this process. */
 export function formatListTimestamp(epochMs: number): string {
@@ -25,37 +17,46 @@ export function formatListTimestamp(epochMs: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function describeConnection(entry: OverviewEntry): string {
-  if (entry.isOnline) return entry.isLidClosed === true ? `lid closed (${lidClosedNote})` : 'online';
-  return entry.lastSeenMs === null ? 'offline, never connected' : `offline since ${formatListTimestamp(entry.lastSeenMs)}`;
+/** @name MachineViewRunner @description One runner of the machine view: its catalog entry, its probe report, and — a paired one — its registry entry and link. */
+export interface MachineViewRunner {
+  runner: RunnerConfig;
+  report: RunnerReport;
+  /** `null` for a hand-made runner. */
+  paired: OverviewEntry | null;
 }
 
-/** What stands beside a row whose «how it is kept running» may be out of date: the machine is online but its report is older than its link (or missing) and it did not answer. */
-function describeDoubtfulReport(entry: OverviewEntry): string {
-  return `(${entry.probe === null ? 'no report yet' : 'last report from before its link started'}; it did not answer)`;
+/** @name MachineViewInput @description Everything `charness runners` shows. */
+export interface MachineViewInput {
+  runners: readonly MachineViewRunner[];
+  pending: readonly PendingPairing[];
+  /** What the catalog set aside without failing (a short name that clashes). */
+  warnings: readonly string[];
+  nowMs: number;
 }
 
-export function formatRunnerListLine(entry: OverviewEntry): string {
-  const { runner, probe } = entry;
-  const parts = [
-    describeConnection(entry),
-    ...(runner.isPaused ? ['paused'] : []),
-    `${runner.os} (${runner.arch})`,
-    serviceKindLabels[getCurrentServiceKind(runner, probe)],
-    `charness ${runner.version}`,
-    `${getJobsAtOnce(runner)} at once`,
-    `paired ${formatListTimestamp(runner.pairedAtMs)}`,
+/** What `charness runners` says when there is no runner at all. */
+const noRunnersText = 'No runners yet. `charness runners pair --host <address>` makes a pairing line; a machine reached by plain ssh goes\ninto ~/.config/charness/runners.json (docs/remote-run.md).';
+
+/** The lines a PAIRED runner adds under its block: what it reported at pairing when it was never probed, when it was paired, the trouble of its link. */
+function formatPairedLines(entry: OverviewEntry, report: RunnerReport): string[] {
+  const { runner } = entry;
+  const hasProbe = report.status === 'online' || report.lastProbe !== null;
+  return [
+    ...(hasProbe ? [] : [`  ${runner.os} (${runner.arch}) · ${serviceKindLabels[getCurrentServiceKind(runner, null)]} · charness-runner ${runner.version} (as it reported at pairing)`]),
+    `  paired ${formatListTimestamp(runner.pairedAtMs)}`,
+    ...(entry.linkConcern == null ? [] : [`  ${formatLinkConcernNote(entry.linkConcern, formatListTimestamp)}`]),
   ];
-  const notes = [...(entry.isOnline && entry.isReportDoubtful === true ? [describeDoubtfulReport(entry)] : []), ...(entry.linkConcern == null ? [] : [formatLinkConcernNote(entry.linkConcern, formatListTimestamp)])];
-  return `${runner.name} — ${parts.join(' · ')}${notes.map((note) => ` ${note}`).join('')}`;
 }
 
-/** @description The whole `ls` output. */
-export function formatRunnerList(entries: readonly OverviewEntry[], pending: readonly PendingPairing[], nowMs: number): string {
-  const lines = entries.length === 0 ? ['No runners paired yet. `charness runners pair --host <address>` makes a pairing line.'] : entries.map(formatRunnerListLine);
-  const open = pending.filter((pairing) => pairing.expiresAtMs > nowMs);
-  if (open.length > 0) {
-    lines.push('', ...open.map((pairing) => `Pairing code open until ${formatListTimestamp(pairing.expiresAtMs)} (${pairing.host}:${pairing.port})`));
-  }
-  return `${lines.join('\n')}\n`;
+/**
+ * @description The text of `charness runners`: one block per runner — hand-made and paired alike, live (the probe's block, headed `name (short)`) — with the
+ * pairing facts of a paired one under it; the pairing codes still open; what the catalog set aside. No runner at all: how to get one.
+ */
+export function formatMachineView(input: MachineViewInput): string {
+  const blocks = input.runners.map(({ runner, report, paired }) => [formatRunnerBlock(report, formatRunnerTitle(runner)), ...(paired === null ? [] : formatPairedLines(paired, report))].join('\n'));
+  const sections = blocks.length === 0 ? [noRunnersText] : [...blocks];
+  const open = input.pending.filter((pairing) => pairing.expiresAtMs > input.nowMs);
+  if (open.length > 0) sections.push(open.map((pairing) => `Pairing code open until ${formatListTimestamp(pairing.expiresAtMs)} (${pairing.host}:${pairing.port})`).join('\n'));
+  if (input.warnings.length > 0) sections.push(input.warnings.map((warning) => `warning: ${warning}`).join('\n'));
+  return `${sections.join('\n\n')}\n`;
 }

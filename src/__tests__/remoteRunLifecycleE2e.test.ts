@@ -63,13 +63,13 @@ describeLifecycleFlowPart('interrupts and closed streams', () => {
     registerOpenJobCleanup();
     it('a foreground run whose stdout is closed (piped into `head`) stops its job, says why on stderr and ends with 141 — nothing is left', async () => {
       const name = 'decoy-chatty';
-      const cli = startCli(layout, [createChattyDecoyCommand(name)], { cwd: project.root, env: flowEnv });
+      const cli = startCli(layout, ['run', 'any', createChattyDecoyCommand(name)], { cwd: project.root, env: flowEnv });
       const decoyPid = await waitForPidFile(project, `${name}.pid`);
       const childPid = await waitForPidFile(project, `${name}.child`);
       await waitUntil('the first line of the job to arrive', jobStartTimeoutMs, () => cli.stdout().includes('line\n'));
       cli.child.stdout?.destroy();
       assert.equal(await waitForExit(cli, afterInterruptTimeoutMs), 141, cli.stderr());
-      assert.match(cli.stderr(), /remote-run: stdout was closed \(what reads it, a pipe into `head` for one, is gone\) — job box1-\d+ was stopped on box1; to read only a part of a long output, start it with --bg and use `charness remote-run logs box1-\d+ --tail <lines>`/);
+      assert.match(cli.stderr(), /remote-run: stdout was closed \(what reads it, a pipe into `head` for one, is gone\) — job box1-\d+ was stopped on box1; to read only a part of a long output, start it with --bg and use `charness runners logs box1-\d+ --tail <lines>`/);
       assert.doesNotMatch(cli.stderr(), /interrupted —|unexpected error|EPIPE/);
       await expectNothingLeft(decoyPid, childPid, 20_000);
       assert.match(await readNewestJobState(), /\bkilled\b/);
@@ -77,7 +77,7 @@ describeLifecycleFlowPart('interrupts and closed streams', () => {
 
     it('`exec` whose stdout is closed stops its command and says why', async () => {
       const name = 'decoy-chatty-exec';
-      const cli = startCli(layout, ['exec', createChattyDecoyCommand(name)], { cwd: project.root, env: flowEnv });
+      const cli = startCli(layout, ['exec', 'box1', createChattyDecoyCommand(name)], { cwd: project.root, env: flowEnv });
       const decoyPid = await waitForPidFile(project, `${name}.pid`);
       const childPid = await waitForPidFile(project, `${name}.child`);
       await waitUntil('the first line of the command to arrive', jobStartTimeoutMs, () => cli.stdout().includes('line\n'));
@@ -88,9 +88,9 @@ describeLifecycleFlowPart('interrupts and closed streams', () => {
     });
 
     it('`ls`, which owns no job, ends with its own code when its stdout is closed — no crash, no message', async () => {
-      const listed = await run(['ls']);
+      const listed = await run(['jobs']);
       assert.equal(listed.exitCode, 0, listed.stderr);
-      const cli = startCli(layout, ['ls', '--all'], { cwd: project.root, env: flowEnv });
+      const cli = startCli(layout, ['jobs', '--all'], { cwd: project.root, env: flowEnv });
       cli.child.stdout?.destroy();
       const exitCode = await waitForExit(cli, afterInterruptTimeoutMs);
       assert.ok(exitCode === 0 || exitCode === 141, `ended with ${exitCode}; ${cli.stderr()}`);

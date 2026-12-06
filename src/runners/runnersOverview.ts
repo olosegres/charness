@@ -1,6 +1,6 @@
 import { buildPairedRunnerConfig, PairedRunnerSetupError } from '../remoteRun/pairedRunners';
 import { probeAllTimeoutMs } from '../remoteRun/probeTiming';
-import { probeRunners, readLastProbe, readProbeFailure, writeProbeFailure } from '../remoteRun/runners';
+import { probeRunners, readLastProbe } from '../remoteRun/runners';
 import { createRunnerClient } from '../remoteRun/runnerClient';
 import { ensureRemoteRunCacheDir } from '../remoteRun/ssh';
 import type { RunnerReport } from '../remoteRun/probe';
@@ -8,6 +8,7 @@ import type { RunnerScreenEntry } from '../utils/runnersScreenPlan';
 import type { HubContext } from './hubPaths';
 import { readPairedFile, readPendingFile, type PairedRunner } from './hubRegistry';
 import { getRunnerLinkStatus } from './linkControl';
+import { loadShortNames } from './shortNames';
 
 /**
  * @description What the `/runners` screen shows, read in two steps so it can open at once: {@link readRunnersOverview} is the registry,
@@ -16,20 +17,8 @@ import { getRunnerLinkStatus } from './linkControl';
  * probe), keeping the snapshot of a machine that does not answer.
  */
 
-/** A one-shot listing is a quick look: a machine that does not answer within this is shown as it was last known (the screen's own probe waits longer). */
-export const staleRefreshDeadlineMs = 8 * 1000;
-/** A machine that did not answer a listing is not asked again by one for this long, unless its link began anew — a silent machine must not cost a wait at every listing. */
-export const probeRetryAfterMs = 10 * 60 * 1000;
-
-/**
- * One machine of the overview. `isSnapshotStale`: it is online (its link is up) and its last report is older than that link — or it has none —
- * so what the report says (above all how it is kept running: a service installed after the report began the link anew) may no longer be true;
- * a machine that did not answer a listing's probe lately is not stale again until its link begins anew or {@link probeRetryAfterMs} passes.
- * `isReportDoubtful`: it is online and its report is still older than its link (or missing) — it was not refreshed, because it did not answer
- * or was not asked lately — so the listing says so beside its row instead of presenting the report as how things are now.
- * `linkSinceMs`: since when its link has been up, as its status file says (`null` = not known).
- */
-export type OverviewEntry = RunnerScreenEntry & { isSnapshotStale?: boolean; isReportDoubtful?: boolean; linkSinceMs?: number | null };
+/** One machine of the overview. */
+export type OverviewEntry = RunnerScreenEntry;
 
 export interface RunnersOverview {
   /** The registry revision (`paired.json` `rev`): what a keyboard built from this overview is valid for. */
@@ -39,21 +28,17 @@ export interface RunnersOverview {
   openPairingExpiries: number[];
 }
 
-async function readEntry(ctx: HubContext, runner: PairedRunner, cacheDir: string, nowMs: number): Promise<OverviewEntry> {
+async function readEntry(ctx: HubContext, runner: PairedRunner, cacheDir: string, shortNames: Readonly<Record<string, string>>): Promise<OverviewEntry> {
   const status = await getRunnerLinkStatus(ctx.dir, runner.id);
   // Only a report taken since this machine was paired is its own: its name may have belonged to a machine that was removed.
   const snapshot = readLastProbe(cacheDir, runner.name, runner.pairedAtMs);
-  const failure = readProbeFailure(cacheDir, runner.name, runner.pairedAtMs);
-  const isRecentlySilent = failure !== null && failure.linkSinceMs === status.sinceMs && nowMs - failure.attemptedAtMs < probeRetryAfterMs;
-  const isReportOutOfDate = status.isOnline && (snapshot === null || (status.sinceMs !== null && snapshot.seenAtMs < status.sinceMs));
+  const shortName = shortNames[runner.id];
   return {
     runner,
+    ...(shortName === undefined ? {} : { shortName }),
     isOnline: status.isOnline,
     lastSeenMs: status.lastSeenMs ?? snapshot?.seenAtMs ?? null,
     probe: snapshot?.probe ?? null,
-    isSnapshotStale: isReportOutOfDate && !isRecentlySilent,
-    isReportDoubtful: isReportOutOfDate,
-    linkSinceMs: status.sinceMs,
     linkConcern: status.concern,
     isLidClosed: status.isOnline && status.isLidClosed,
   };
@@ -62,9 +47,11 @@ async function readEntry(ctx: HubContext, runner: PairedRunner, cacheDir: string
 /** @description The overview without any ssh call: the registry, which links are up, the last snapshots. */
 export async function readRunnersOverview(ctx: HubContext, cacheDir: string, nowMs: number): Promise<RunnersOverview> {
   const paired = readPairedFile(ctx.dir);
+  const shortNames = loadShortNames(ctx.dir);
+  const pairedShortNames = shortNames.status === 'invalid' ? {} : shortNames.config.paired;
   return {
     revision: paired.rev,
-    entries: await Promise.all(paired.runners.map((runner) => readEntry(ctx, runner, cacheDir, nowMs))),
+    entries: await Promise.all(paired.runners.map((runner) => readEntry(ctx, runner, cacheDir, pairedShortNames))),
     openPairingExpiries: readPendingFile(ctx.dir).pending.filter((pairing) => pairing.expiresAtMs > nowMs).map((pairing) => pairing.expiresAtMs),
   };
 }
@@ -98,39 +85,4 @@ export async function probeRunnersOverview(ctx: HubContext, overview: RunnersOve
   ensureRemoteRunCacheDir(cacheDir);
   const reports = await probeRunners(clients, nowMs, deadlineMs, undefined, { isPruneAllowed: true });
   return { ...overview, entries: overview.entries.map((entry) => applyReport(entry, reports.find((report) => report.name === entry.runner.name))) };
-}
-
-/** A failed note is no failure of the listing: the next listing then simply asks again. */
-function rememberSilence(cacheDir: string, entry: OverviewEntry, nowMs: number): void {
-  try {
-    writeProbeFailure(cacheDir, entry.runner.name, { attemptedAtMs: nowMs, linkSinceMs: entry.linkSinceMs ?? null });
-  } catch {
-    // The cache folder cannot be written (the probe's own report could not be either): the cost is one more wait at the next listing.
-  }
-}
-
-/**
- * @description The overview for a one-shot listing (`charness runners ls`): as read, with the machines whose report is stale (see
- * {@link OverviewEntry}) asked what they are like now — only those, so a listing that finds every report fresh makes no ssh call, and the report
- * that every probe leaves behind is refreshed for the next reader too. Only the REPORT is taken from the answer: whether a machine is online stays
- * what its link says, so a probe that fails (an ssh that cannot start, a slow machine) never turns a linked machine «offline» in the list.
- * The wait is short ({@link staleRefreshDeadlineMs}), and a machine that gave no answer is remembered ({@link probeRetryAfterMs}) so that the
- * next listing shows it as it was last known at once instead of waiting for the same silence.
- */
-export async function refreshStaleSnapshots(ctx: HubContext, overview: RunnersOverview, cacheDir: string, nowMs: number, probe: typeof probeRunnersOverview = probeRunnersOverview): Promise<RunnersOverview> {
-  const stale = overview.entries.filter((entry) => entry.isSnapshotStale === true);
-  if (stale.length === 0) return overview;
-  const asked = await probe(ctx, { ...overview, entries: stale }, cacheDir, nowMs, staleRefreshDeadlineMs);
-  return {
-    ...overview,
-    entries: overview.entries.map((entry) => {
-      const answer = asked.entries.find((candidate) => candidate.runner.id === entry.runner.id);
-      if (answer === undefined) return entry;
-      // An answer is a machine that is online AND handed back a report of its own: the probe returns an entry as it was when it could not
-      // ask it (an ssh that cannot be started safely), and that is no answer either.
-      const isAnswered = answer.isOnline && answer.isBusy !== true && answer.probe !== entry.probe;
-      if (!answer.isOnline || answer.isBusy === true) rememberSilence(cacheDir, entry, nowMs);
-      return { ...entry, probe: answer.probe, isSnapshotStale: false, isReportDoubtful: !isAnswered };
-    }),
-  };
 }

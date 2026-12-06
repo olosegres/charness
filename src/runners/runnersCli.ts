@@ -1,6 +1,11 @@
 import * as os from 'os';
+import { checkIsJobVerb, parseJobVerbArgs } from '../remoteRun/jobCliArgs';
 import type { CliIo } from '../remoteRun/output';
-import { getJobsAtOnce, jobsAtOnceSchema, maxJobsAtOnce } from '../remoteRun/runnersConfig';
+import { readProbeDeadlineMs } from '../remoteRun/probeTiming';
+import { exitCodesText, jobsBesideEachOtherText, runJobCommand } from '../remoteRun/remoteRunCli';
+import { probeRunners, resolveRunnerWord } from '../remoteRun/runners';
+import { loadRunnersCatalog } from '../remoteRun/runnersCatalog';
+import { getJobsAtOnce, getRunnerShortName, jobsAtOnceSchema, maxJobsAtOnce, type RunnersConfig } from '../remoteRun/runnersConfig';
 import { getRemoteRunCacheDir } from '../remoteRun/ssh';
 import { buildAdminBootstrapLine, checkIsAccountName, defaultRunnerAccount } from './bootstrapLine';
 import { ensureGateWrapper } from './gateWrapper';
@@ -11,14 +16,17 @@ import { applyRunnerGroups, type RunnerGroupsOutcome } from './runnerGroups';
 import { formatLifetime, readPairingLifetimeMs } from './pairingTiming';
 import { HubRegistryError, readClosedCodes, readPairedFile, readPendingFile } from './hubRegistry';
 import { removeRunnerAndEndItsWork } from './runnerRemoval';
-import { readRunnersOverview, refreshStaleSnapshots } from './runnersOverview';
-import { formatListTimestamp, formatRunnerList, serviceKindLabels } from './runnersList';
+import { ensureShortNamesOrSay, runMachineView } from './machineView';
+import { formatListTimestamp } from './runnersList';
+import { serviceKindLabels } from './runnerServiceKind';
 import { formatServiceRemovalNote, formatServiceRemovalUnknownNote, readServiceRemovalForRunner } from './serviceRemoval';
+import { setRunnerShortName } from './shortNames';
 
 /**
- * @description `charness runners [ls | pair | remove <name> | service-removal <name> | pause <name> | resume <name> | jobs-at-once <name> <n>]` — the headless twin of `/runners`, for an
- * instance without Telegram (a Jira-only one) and for the flow tests. It works on the registry of the OS user
- * (`~/.config/charness/runners/`), loads no env file and never touches `DATA_DIR`.
+ * @description `charness runners …` — ONE namespace for the runner machines and their jobs. The machines: the live view (`[ls]`), `pair`, `remove`, `pause`,
+ * `resume`, `service-removal`, `jobs-at-once`, `short-name` — the headless twin of `/runners`. The jobs: `run <runner|any> <command…>`, `exec`, `jobs`, `status`,
+ * `logs`, `wait`, `kill`, `fetch`, `clean` (`remoteRun/`). Positions decide: running needs the verb `run` and a runner word, and any other word is refused
+ * with a «did you mean», never sent as a job. It works on the registry of the OS user (`~/.config/charness/runners/`), loads no env file and never touches `DATA_DIR`.
  */
 
 /** What the admin line does to the machine it is pasted on, in the words every place that offers it uses (the Telegram message has it in each language). */
@@ -29,33 +37,71 @@ const failedExitCode = 1;
 const waitPollMs = 1000;
 
 export const runnersUsage = `Usage:
-  charness runners [ls]                       the machines paired as runners: online or not, OS, how they are kept running
-                                              (as each machine last reported it; one whose report is older than its link is asked first)
+  charness runners run <runner|any> [options] <command…>
+        run <command…> on a runner, in the same folder of a copy of this git project; output and exit code come back,
+        an interrupt or the time limit kills the remote job. Every word after the options is the command (no quoting needed).
+        <runner|any>   a runner's name or short name (\`charness runners\` lists them), or any = the first online runner that fits
+        --needs ios|android|docker|playwright
+                       with any: a runner that can do it; a paired one that has it but is offline is waited for up to
+                       --runner-wait (default 15m, 0 = fail at once). A named runner that cannot do it is refused.
+                       An iOS build or a Simulator test always carries --needs ios: an always-on Mac runs such a job in its
+                       login session and refuses it with the reason when there is none
+        --bg           print the job id and return (long runs); then \`charness runners wait <job id>\`
+        --timeout <dur> (default 3h) · --runner-wait <dur> · --group <g> · --with-git (send .git too)
+        --send <path>… a held-back secret-looking file (a pattern, relative to the project root), for this call only
+        -e NAME=VALUE… an environment variable of the job
+        Options go between the runner and the command; a command that starts with "-" goes after --.
+        The words are joined with spaces and read again by the runner's shell: pass a whole script as ONE quoted word
+        (\`bash -c '<script>'\` is quoted for you; a wrapper such as nice, env or timeout, or \`python3 -c\`, is not).
+  charness runners exec <runner> <command…>
+        one-off command in that runner's copy of this project as the last job left it (no sync)
+
+  Jobs — a job id names its runner: mac-223
+  charness runners jobs [<runner>] [--all]     this project's jobs (every project's with --all), on every runner or one
+  charness runners status <job id>
+  charness runners logs <job id> [-f] [--tail N]
+  charness runners wait <job id>               block until the job ends, fetch its files, exit with its code
+  charness runners kill <job id>
+  charness runners fetch <job id>              bring a finished job's result files back (again)
+  charness runners clean [<copy name>]         remove this project folder's copy from every runner (or the named one: the name a
+                                               runner's disk message gives, myapp-0a1b2c3d4e). The copy is shared by every task run from
+                                               the folder: clean when the LAST of them is closed. Frees its disk; its jobs' logs and result
+                                               files go with it. Refused (exit 125) while a job of it runs or waits, an exec runs in it, a job
+                                               is being submitted, or a job that ended under an hour ago was not fetched (wait / fetch it).
+
+  Machines
+  charness runners [ls]                        every runner: online, hardware, load, what it can do, how it is kept running
   charness runners pair --host <host[:port]> [--label <text>] [--account <name>] [--jobs-at-once <n>] [--wait]
-                                              make two pairing lines (valid 10 minutes, single use, the first one used wins) to run on
-                                              the runner machine: one for an ADMIN account there (it pairs <name>, default "runner", and
-                                              installs its always-on service), one for the runner account itself;
-                                              <host[:port]> is the address the runner dials to reach this machine's sshd;
-                                              --jobs-at-once <n> (1-8, default 1) is how many jobs the new runner runs side by side;
-                                              --wait blocks until a line is used or the code expires (a line pasted for a machine that
-                                              was already paired ends it too, with exit 0: nothing new was paired)
-  charness runners remove <name>              detach a runner: its key is deleted and its link cut (a machine that runs as an always-on
-                                              service keeps it until an admin there removes it: the commands are printed)
-  charness runners service-removal <name>     the admin's commands that remove a runner's always-on service on its machine
-  charness runners pause <name>               keep a runner attached but send it no jobs
-  charness runners resume <name>
-  charness runners jobs-at-once <name> <n>    how many jobs a runner runs at once (1-8; default 1): told to the runner now when it is online, else
-                                              at its next job. A job that runs is never stopped by a lower number: it only keeps the next ones waiting.
-                                              Jobs side by side must use the ports and the simulator the runner gives them (docs/remote-run.md)
+                                               make two pairing lines (valid 10 minutes, single use, the first one used wins) to run on
+                                               the runner machine: one for an ADMIN account there (it pairs <name>, default "runner", and
+                                               installs its always-on service), one for the runner account itself;
+                                               <host[:port]> is the address the runner dials to reach this machine's sshd;
+                                               --jobs-at-once <n> (1-8, default 1) is how many jobs the new runner runs side by side;
+                                               --wait blocks until a line is used or the code expires (a line pasted for a machine that
+                                               was already paired ends it too, with exit 0: nothing new was paired)
+  charness runners remove <runner>             detach a runner: its key is deleted and its link cut (a machine that runs as an always-on
+                                               service keeps it until an admin there removes it: the commands are printed)
+  charness runners service-removal <runner>    the admin's commands that remove a runner's always-on service on its machine
+  charness runners pause <runner>              keep a runner attached but send it no jobs
+  charness runners resume <runner>
+  charness runners jobs-at-once <runner> <n>   how many jobs a runner runs at once (1-8; default 1): told to the runner now when it is online, else
+                                               at its next job. A job that runs is never stopped by a lower number: it only keeps the next ones waiting.
+                                               Jobs side by side must use the ports and the simulator the runner gives them (docs/remote-run.md)
+  charness runners short-name <runner> <short name>   what job ids start with (mac → mac-223): letters and digits, a letter first, at most 12
+
+${jobsBesideEachOtherText}${exitCodesText}\`charness remote-run …\` is the old form: it still works for now and prints the new one.
+Setup: docs/remote-run.md
 `;
 
 /** @description What the CLI needs from outside; tests replace the scanner, the clock and the wait. */
 export interface RunnersCliDeps {
   ctx: HubContext;
-  /** Where remote-run keeps the last probe snapshot of each machine: `ls` reads them, and refreshes the stale ones. */
+  /** Where remote-run keeps the last probe snapshot of each machine (an offline one is shown as it was). */
   cacheDir: string;
-  /** Asks the machines whose report is older than their link what they are like now (default: the `/runners` screen's own probe; a test's own). */
-  refreshStale: typeof refreshStaleSnapshots;
+  /** Asks every runner what it is like now, for the machine view (default: the live probe; a test's own). */
+  probe: typeof probeRunners;
+  /** How long the machine view waits for the runners' answers in all. */
+  probeDeadlineMs: number;
   scanHostKey: HostKeyScanner;
   /** Tells a runner its jobs-at-once limit now (default: over its link, `runners/runnerGroups.ts`; a test's own). */
   applyGroups: typeof applyRunnerGroups;
@@ -68,7 +114,8 @@ export function createRunnersCliDeps(io: Pick<CliIo, 'homeDir' | 'env'>): Runner
   return {
     ctx: createHubContext({ homeDir: io.homeDir }),
     cacheDir: getRemoteRunCacheDir(io.env, io.homeDir),
-    refreshStale: refreshStaleSnapshots,
+    probe: probeRunners,
+    probeDeadlineMs: readProbeDeadlineMs(io.env),
     scanHostKey,
     applyGroups: applyRunnerGroups,
     now: Date.now,
@@ -185,16 +232,6 @@ async function waitForPairing(pairId: string, io: CliIo, deps: RunnersCliDeps): 
   }
 }
 
-async function runListCommand(io: CliIo, deps: RunnersCliDeps): Promise<number> {
-  await sweepExpiredPairings(deps.ctx, deps.now());
-  // The screen's first step — the registry, which links are up, the last report of each machine — and a fresh look at the machines whose report
-  // is older than their link (a service installed after pairing starts the link anew), and nothing more: a listing that finds the reports fresh
-  // makes no ssh call, and a machine is online exactly when its link is, whatever its probe says.
-  const overview = await deps.refreshStale(deps.ctx, await readRunnersOverview(deps.ctx, deps.cacheDir, deps.now()), deps.cacheDir, deps.now());
-  io.stdout(formatRunnerList(overview.entries, readPendingFile(deps.ctx.dir).pending, deps.now()));
-  return 0;
-}
-
 async function runServiceRemovalCommand(name: string, io: CliIo, deps: RunnersCliDeps): Promise<number> {
   const found = readServiceRemovalForRunner(deps.ctx, deps.cacheDir, name);
   if (found === null) {
@@ -270,36 +307,149 @@ async function runPauseCommand(name: string, isPaused: boolean, io: CliIo, deps:
   return 0;
 }
 
+/** The runners for a machine verb's word: the catalog as it loads (a broken file still yields what it can). */
+function loadRunnersForWords(homeDir: string): RunnersConfig {
+  return loadRunnersCatalog(homeDir).config ?? { runners: [] };
+}
+
+/** The NAME of the runner a machine verb's word names — its name or its short name; the word itself when it names none (the verb then says «no runner named»). */
+function resolveMachineWord(homeDir: string, word: string): string {
+  const resolved = resolveRunnerWord(loadRunnersForWords(homeDir), word, { isAnyAllowed: false });
+  return resolved.ok ? resolved.runner.name : word;
+}
+
+async function runShortNameCommand(args: readonly string[], io: CliIo, deps: RunnersCliDeps): Promise<number> {
+  const [word, shortName, ...extra] = args;
+  if (word === undefined || shortName === undefined || extra.length > 0) {
+    io.stderr('runners: short-name needs a runner and the short name: charness runners short-name <runner> <short name>\n');
+    return usageExitCode;
+  }
+  const config = loadRunnersForWords(io.homeDir);
+  const resolved = resolveRunnerWord(config, word, { isAnyAllowed: false });
+  if (!resolved.ok) {
+    io.stderr(`runners: ${resolved.error}\n`);
+    return usageExitCode;
+  }
+  const { runner } = resolved;
+  const taken = new Set(config.runners.filter((candidate) => candidate.name !== runner.name).flatMap((candidate) => [candidate.name, getRunnerShortName(candidate)]));
+  const target = runner.paired === undefined ? { kind: 'handMade' as const, name: runner.name } : { kind: 'paired' as const, runnerId: runner.paired.runnerId };
+  const result = await setRunnerShortName(deps.ctx, target, shortName, taken);
+  if (!result.ok) {
+    io.stderr(`runners: ${result.error}\n`);
+    return usageExitCode;
+  }
+  io.stdout(`Runner "${runner.name}" now has the short name "${shortName}": new job ids look like ${shortName}-<number> (jobs started before keep their ids).\n`);
+  return 0;
+}
+
+/** What an unknown word most likely meant: the verbs it is a synonym of, or a verb it is a typo of. */
+const verbSynonyms: Readonly<Record<string, readonly string[]>> = {
+  list: ['jobs', 'ls'], ps: ['jobs', 'ls'], queue: ['jobs', 'ls'], top: ['jobs', 'ls'], machines: ['ls'],
+  log: ['logs'], tail: ['logs'], follow: ['logs'],
+  cancel: ['kill'], stop: ['kill'], abort: ['kill'],
+  show: ['status'], info: ['status'], state: ['status'],
+  start: ['run'], submit: ['run'],
+  rm: ['remove', 'clean'], delete: ['remove', 'clean'],
+};
+
+/** How each verb is shown in a «did you mean». */
+const verbHints: Readonly<Record<string, string>> = {
+  jobs: '`charness runners jobs` (the jobs)',
+  ls: '`charness runners` (the machines)',
+  logs: '`charness runners logs <job id>`',
+  kill: '`charness runners kill <job id>`',
+  status: '`charness runners status <job id>`',
+  wait: '`charness runners wait <job id>`',
+  fetch: '`charness runners fetch <job id>`',
+  run: '`charness runners run <runner|any> <command…>`',
+  exec: '`charness runners exec <runner> <command…>`',
+  clean: '`charness runners clean` (a project\'s copy)',
+  remove: '`charness runners remove <runner>` (a runner)',
+  pair: '`charness runners pair --host <address>`',
+  pause: '`charness runners pause <runner>`',
+  resume: '`charness runners resume <runner>`',
+  'service-removal': '`charness runners service-removal <runner>`',
+  'jobs-at-once': '`charness runners jobs-at-once <runner> <n>`',
+  'short-name': '`charness runners short-name <runner> <short name>`',
+};
+
+const maxTypoDistance = 2;
+
+/** The Levenshtein distance of two short words. */
+function getEditDistance(left: string, right: string): number {
+  let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let row = 1; row <= left.length; row += 1) {
+    const current = [row];
+    for (let column = 1; column <= right.length; column += 1) {
+      current.push(Math.min(previous[column] + 1, current[column - 1] + 1, previous[column - 1] + (left[row - 1] === right[column - 1] ? 0 : 1)));
+    }
+    previous = current;
+  }
+  return previous[right.length];
+}
+
+/**
+ * @description What `charness runners <word>` says for a word that is no verb: a «did you mean» from the synonyms and the verbs within two edits, and always how
+ * to run a command — the word is never sent as a job.
+ */
+export function describeUnknownVerb(word: string): string {
+  const synonyms = verbSynonyms[word] ?? [];
+  const typos = synonyms.length > 0 ? [] : Object.keys(verbHints).filter((verb) => getEditDistance(word, verb) <= maxTypoDistance);
+  const hints = [...synonyms, ...typos].map((verb) => verbHints[verb]);
+  const guess = hints.length === 0 ? '' : ` — did you mean ${hints.join(' or ')}?`;
+  return `runners: unknown command "${word}"${guess}\nTo run a command on a runner: charness runners run <runner|any> <command…>\n`;
+}
+
+const machineVerbsWithOneRunner: readonly string[] = ['service-removal', 'remove', 'pause', 'resume'];
+
 /** @description Run the command line (the words after `runners`); resolves with the exit code. */
 export async function runRunnersCli(argv: readonly string[], io: CliIo, deps: RunnersCliDeps = createRunnersCliDeps(io)): Promise<number> {
   const [command = 'ls', ...args] = argv;
+  if (command === '--help' || command === '-h' || command === 'help') {
+    io.stdout(runnersUsage);
+    return 0;
+  }
+  if (checkIsJobVerb(command)) {
+    const parsed = parseJobVerbArgs(command, args);
+    if (!parsed.ok) {
+      io.stderr(`runners: ${parsed.error}\n`);
+      return usageExitCode;
+    }
+    if (parsed.note !== undefined) io.stderr(`runners: ${parsed.note}\n`);
+    await ensureShortNamesOrSay(io, deps.ctx);
+    return runJobCommand(parsed.command, io, 'runners');
+  }
   try {
     switch (command) {
       case 'ls':
-        return await runListCommand(io, deps);
-      case 'pair':
-        return await runPairCommand(args, io, deps);
-      case 'jobs-at-once':
-        return await runJobsAtOnceCommand(args, io, deps);
-      case 'service-removal':
-      case 'remove':
-      case 'pause':
-      case 'resume': {
-        if (args.length !== 1) {
-          io.stderr(`runners: ${command} needs exactly one runner name\n\n${runnersUsage}`);
+        if (args.length > 0) {
+          io.stderr(`runners: ls takes no arguments (the jobs: charness runners jobs)\n`);
           return usageExitCode;
         }
-        if (command === 'service-removal') return await runServiceRemovalCommand(args[0], io, deps);
-        return command === 'remove' ? await runRemoveCommand(args[0], io, deps) : await runPauseCommand(args[0], command === 'pause', io, deps);
+        return await runMachineView(io, { ctx: deps.ctx, cacheDir: deps.cacheDir, probe: deps.probe, probeDeadlineMs: deps.probeDeadlineMs, now: deps.now });
+      case 'pair':
+        await ensureShortNamesOrSay(io, deps.ctx);
+        return await runPairCommand(args, io, deps);
+      case 'short-name':
+        await ensureShortNamesOrSay(io, deps.ctx);
+        return await runShortNameCommand(args, io, deps);
+      case 'jobs-at-once':
+        await ensureShortNamesOrSay(io, deps.ctx);
+        return await runJobsAtOnceCommand(args.length > 0 ? [resolveMachineWord(io.homeDir, args[0]), ...args.slice(1)] : args, io, deps);
+      default: {
+        if (!machineVerbsWithOneRunner.includes(command)) {
+          io.stderr(describeUnknownVerb(command));
+          return usageExitCode;
+        }
+        if (args.length !== 1) {
+          io.stderr(`runners: ${command} needs exactly one runner (its name or short name)\n\n${runnersUsage}`);
+          return usageExitCode;
+        }
+        await ensureShortNamesOrSay(io, deps.ctx);
+        const name = resolveMachineWord(io.homeDir, args[0]);
+        if (command === 'service-removal') return await runServiceRemovalCommand(name, io, deps);
+        return command === 'remove' ? await runRemoveCommand(name, io, deps) : await runPauseCommand(name, command === 'pause', io, deps);
       }
-      case '--help':
-      case '-h':
-      case 'help':
-        io.stdout(runnersUsage);
-        return 0;
-      default:
-        io.stderr(`runners: unknown command: ${command}\n\n${runnersUsage}`);
-        return usageExitCode;
     }
   } catch (error) {
     io.stderr(`runners: ${error instanceof HubRegistryError ? error.message : `failed (${error instanceof Error ? error.name : 'unknown error'}: ${error instanceof Error ? error.message : ''})`}\n`);

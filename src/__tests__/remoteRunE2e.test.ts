@@ -1,5 +1,5 @@
 /**
- * @description `charness remote-run` at PROCESS level, end to end, against a runner made of a throwaway loopback `sshd` (no root) and
+ * @description `charness runners` (the job verbs: run, jobs, wait, …) at PROCESS level, end to end, against a runner made of a throwaway loopback `sshd` (no root) and
  * a private Pueue, all in temp dirs (`remoteRunE2e/remoteRunFlowKit.ts`, shared helpers in `remoteRunFlowHarness.ts`): the built CLI is run
  * as a child process exactly as an agent runs it, with its own HOME, `runners.json` and cache. This file is the first half of the flow, in
  * order, each step on the state the one before left (the second half — interrupts, time limits, kill, `exec`, `clean` — is the five files `remoteRunLifecycle*E2e.test.ts`,
@@ -63,13 +63,13 @@ import {
   tearDownFlow,
 } from './remoteRunE2e/remoteRunFlowHarness';
 
-describe('charness remote-run against a loopback runner', { skip: skipReason }, () => {
+describe('charness runners against a loopback runner', { skip: skipReason }, () => {
   before(setUpFlow);
   after(tearDownFlow);
 
   describe('the runners', () => {
     it('`runners` shows the stand-in online, with its hardware, jobs, groups and what it can do', async () => {
-      const result = await run(['runners']);
+      const result = await run(['ls']);
       assert.equal(result.exitCode, 0, result.stderr);
       const lines = result.stdout.split('\n');
       assert.match(lines[0], new RegExp(`^${runnerName} — online · `));
@@ -89,13 +89,13 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
       fs.symlinkSync(path.join(path.dirname(layout.pueueBin), 'pueued'), path.join(slowVersionBin, 'pueued'));
       writeRunnersJson(layout, [createRunnerEntry(layout, { pueue: { bin: slowVersionPueue, config: layout.pueueConfigPath } })]);
       try {
-        const listed = await run(['runners']);
+        const listed = await run(['ls']);
         assert.equal(listed.exitCode, 0, listed.stderr);
         assert.match(listed.stdout, new RegExp(`^${runnerName} — online`, 'm'));
         assert.match(listed.stdout, / · Pueue: present, no answer in time\n/);
         assert.doesNotMatch(listed.stdout, /MISSING/);
         // Before the fix the runner read «no Pueue» and this was refused with 125.
-        const ran = await run(['--runner', runnerName, 'echo slow-pueue']);
+        const ran = await run(['run', runnerName, 'echo slow-pueue']);
         assert.equal(ran.exitCode, 0, ran.stderr);
         assert.match(ran.stdout, /slow-pueue/);
         assert.ok(!ran.stderr.includes('joined with spaces'), ran.stderr);
@@ -114,11 +114,11 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
       // The stand-in was seen online a moment ago: its cached snapshot is what a ghost that was once online would have left.
       const cacheDir = path.join(layout.cacheDir, 'charness', 'remote-run');
       fs.copyFileSync(path.join(cacheDir, `${runnerName}.probe.json`), path.join(cacheDir, 'ghost.probe.json'));
-      const result = await run(['runners']);
+      const result = await run(['ls']);
       assert.equal(result.exitCode, 0, result.stderr);
       assert.match(result.stdout, /^ghost — offline \(ssh: .*\) · last seen \d{4}-\d\d-\d\d \d\d:\d\d UTC — as it was then: /m);
       assert.match(result.stdout, new RegExp(`^${runnerName} — online`, 'm'));
-      const echoed = await run(['echo', 'picked']);
+      const echoed = await run(['run', 'any', 'echo', 'picked']);
       assert.equal(echoed.exitCode, 0, echoed.stderr);
       assert.match(echoed.stdout, /picked/);
       writeRunnersJson(layout, [createRunnerEntry(layout)]);
@@ -128,14 +128,14 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
       const cacheDir = path.join(layout.cacheDir, 'charness', 'remote-run');
       // Its snapshot, from when it was healthy: the healthy runner's, taken here so the case needs no other.
       writeRunnersJson(layout, [createRunnerEntry(layout)]);
-      assert.equal((await run(['runners'])).exitCode, 0);
+      assert.equal((await run(['ls'])).exitCode, 0);
       // The second key's sshd entry forces `sleep 600` in place of any command: the connection is made and nothing ever comes back.
       // No shared connection (ControlPath=none), or the entry would ride on the master of the healthy one and never reach sshd.
       const frozen = createRunnerEntry(layout, { name: 'frozen', sshOptions: [...getSshOptions(layout, { keyPath: layout.hangKeyPath }), '-o', 'ControlMaster=no', '-o', 'ControlPath=none'] });
       writeRunnersJson(layout, [frozen, createRunnerEntry(layout)]);
       fs.copyFileSync(path.join(cacheDir, `${runnerName}.probe.json`), path.join(cacheDir, 'frozen.probe.json'));
       const startedAt = Date.now();
-      const result = await run(['runners'], { timeoutMs: 120_000 });
+      const result = await run(['ls'], { timeoutMs: 120_000 });
       const elapsedMs = Date.now() - startedAt;
       assert.equal(result.exitCode, 0, result.stderr);
       assert.match(result.stdout, /^frozen — offline \(no answer within 20 s\) · last seen \d{4}-\d\d-\d\d \d\d:\d\d UTC — as it was then: /m);
@@ -152,7 +152,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
       // connection over it would be too — close it so the entry below really connects.
       await closeSshMaster(createRunnerEntry(layout), path.join(layout.cacheDir, 'charness', 'remote-run'));
       writeRunnersJson(layout, [createRunnerEntry(layout, { name: 'strange', sshOptions: getSshOptions(layout, { knownHostsPath: emptyKnownHosts }) })]);
-      const result = await run(['runners']);
+      const result = await run(['ls']);
       assert.match(result.stdout, /^strange — offline \(ssh: the host key is not trusted yet — connect once by hand/m);
       assert.equal(fs.readFileSync(emptyKnownHosts, 'utf8'), '', 'the unknown key was not added behind the operator\'s back');
       writeRunnersJson(layout, [createRunnerEntry(layout)]);
@@ -161,17 +161,17 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
 
   describe('running a command', () => {
     it('a passing command returns 0 with its output, a failing one its own exit code', async () => {
-      const passing = await run(['echo', 'hello from the runner']);
+      const passing = await run(['run', 'any', 'echo', 'hello from the runner']);
       assert.equal(passing.exitCode, 0, passing.stderr);
       assert.match(passing.stdout, /hello from the runner/);
-      const failing = await run(["sh -c 'echo out; echo err >&2; exit 7'"]);
+      const failing = await run(['run', 'any', "sh -c 'echo out; echo err >&2; exit 7'"]);
       assert.equal(failing.exitCode, 7, failing.stderr);
       assert.match(failing.stdout, /out/);
       assert.match(failing.stdout, /err/, 'the job\'s stderr is in its output');
     });
 
     it('output streams while the command runs, not at its end', async () => {
-      const result = await run(["sh -c 'echo first; sleep 4; echo second'"]);
+      const result = await run(['run', 'any', "sh -c 'echo first; sleep 4; echo second'"]);
       assert.equal(result.exitCode, 0, result.stderr);
       const firstAt = result.chunks.find((chunk) => chunk.stream === 'stdout' && chunk.text.includes('first'))?.atMs;
       const secondAt = result.chunks.find((chunk) => chunk.stream === 'stdout' && chunk.text.includes('second'))?.atMs;
@@ -183,13 +183,13 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
   describe('the files there', () => {
     it('deletions are mirrored, and what the runner keeps of its own (an ignored node_modules) is never touched', async () => {
       writeProjectFile(project, 'src/to-delete.txt', 'delete me\n');
-      const first = await run(['cat src/to-delete.txt']);
+      const first = await run(['run', 'any', 'cat src/to-delete.txt']);
       assert.equal(first.exitCode, 0, first.stderr);
       assert.match(first.stdout, /delete me/);
       fs.mkdirSync(path.join(project.runnerDirectory, 'tree', 'node_modules'), { recursive: true });
       fs.writeFileSync(path.join(project.runnerDirectory, 'tree', 'node_modules', 'marker'), 'runner-owned\n');
       fs.rmSync(path.join(project.root, 'src/to-delete.txt'));
-      const second = await run(["sh -c 'test ! -e src/to-delete.txt && cat node_modules/marker'"]);
+      const second = await run(['run', 'any', "sh -c 'test ! -e src/to-delete.txt && cat node_modules/marker'"]);
       assert.equal(second.exitCode, 0, second.stderr);
       assert.match(second.stdout, /runner-owned/);
       assert.equal(fs.existsSync(path.join(project.runnerDirectory, 'tree', 'src', 'to-delete.txt')), false);
@@ -197,30 +197,30 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
 
     it('a .env is held back and says so ONCE; `--send` brings it for one call; `send:` brings it for all', async () => {
       writeProjectFile(project, '.env', 'SECRET=1\n');
-      const held = await run(["sh -c 'test ! -e .env && echo env-absent'"]);
+      const held = await run(['run', 'any', "sh -c 'test ! -e .env && echo env-absent'"]);
       assert.equal(held.exitCode, 0, held.stderr);
       assert.match(held.stdout, /env-absent/);
       assert.match(held.stderr, /remote-run: held back 1 secret-looking file: \.env — send them for this call with --send <path>, or for every call with "send: <path>" in \.remote-run/);
-      const heldAgain = await run(["sh -c 'test ! -e .env && echo env-still-absent'"]);
+      const heldAgain = await run(['run', 'any', "sh -c 'test ! -e .env && echo env-still-absent'"]);
       assert.equal(heldAgain.exitCode, 0, heldAgain.stderr);
       assert.match(heldAgain.stdout, /env-still-absent/);
       assert.ok(!heldAgain.stderr.includes('held back'), `the same list is not said again: ${heldAgain.stderr}`);
-      const sentForOneCall = await run(['--send', '.env', 'cat .env']);
+      const sentForOneCall = await run(['run', 'any', '--send', '.env', 'cat .env']);
       assert.equal(sentForOneCall.exitCode, 0, sentForOneCall.stderr);
       assert.match(sentForOneCall.stdout, /SECRET=1/);
       assert.match(sentForOneCall.stderr, /remote-run: sending 1 secret-looking file named by --send: \.env/);
       assert.ok(!sentForOneCall.stderr.includes('held back'), sentForOneCall.stderr);
-      const heldAfterwards = await run(["sh -c 'test ! -e .env && echo env-gone-again'"]);
+      const heldAfterwards = await run(['run', 'any', "sh -c 'test ! -e .env && echo env-gone-again'"]);
       assert.equal(heldAfterwards.exitCode, 0, `the next call without --send holds it back again: ${heldAfterwards.stderr}`);
       assert.match(heldAfterwards.stdout, /env-gone-again/);
       assert.ok(!heldAfterwards.stderr.includes('held back'), `the list is the one said before: ${heldAfterwards.stderr}`);
       writeProjectFile(project, 'keys/extra.pem', 'PEM\n');
-      const grown = await run(['--send', 'nothing/here', 'echo grown']);
+      const grown = await run(['run', 'any', '--send', 'nothing/here', 'echo grown']);
       assert.match(grown.stderr, /remote-run: held back 2 secret-looking files: \.env, keys\/extra\.pem — /, 'a list that changed is said again');
       assert.match(grown.stderr, /remote-run: --send nothing\/here matched no file that can be sent/);
       fs.rmSync(path.join(project.root, 'keys'), { recursive: true, force: true });
       writeRemoteRunConfig(`${baseRemoteRunConfig}send: .env\n`);
-      const sent = await run(['cat .env']);
+      const sent = await run(['run', 'any', 'cat .env']);
       assert.equal(sent.exitCode, 0, sent.stderr);
       assert.match(sent.stdout, /SECRET=1/);
       assert.ok(!sent.stderr.includes('held back'), sent.stderr);
@@ -232,19 +232,19 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
   describe('more of the files and groups', () => {
 
     it('`.git` stays home unless `--with-git` — and a copy that got one for a run does not keep it for the next', async () => {
-      const without = await run(["sh -c 'test ! -e .git && echo no-git-there'"]);
+      const without = await run(['run', 'any', "sh -c 'test ! -e .git && echo no-git-there'"]);
       assert.equal(without.exitCode, 0, without.stderr);
       assert.match(without.stdout, /no-git-there/);
-      const withGit = await run(['--with-git', 'git log --oneline']);
+      const withGit = await run(['run', 'any', '--with-git', 'git log --oneline']);
       assert.equal(withGit.exitCode, 0, withGit.stderr);
       assert.match(withGit.stdout, /init/, 'the history came with it');
-      const gone = await run(["sh -c 'test ! -e .git && echo no-git-again'"]);
+      const gone = await run(['run', 'any', "sh -c 'test ! -e .git && echo no-git-again'"]);
       assert.equal(gone.exitCode, 0, `the next plain run found a stale .git:\n${gone.stdout}${gone.stderr}`);
       assert.match(gone.stdout, /no-git-again/);
     });
 
     it('a Pueue group the runner has is accepted', async () => {
-      const result = await run(['--group', 'emulator', 'echo', 'in the emulator group']);
+      const result = await run(['run', 'any', '--group', 'emulator', 'echo', 'in the emulator group']);
       assert.equal(result.exitCode, 0, result.stderr);
       assert.match(result.stdout, /in the emulator group/);
     });
@@ -254,11 +254,11 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
     it('runs once, not again on an unchanged lockfile, again when the lockfile changes', async () => {
       assert.equal(readDepsCounter(), 1, 'every run so far skipped the step after the first');
       writeProjectFile(project, 'yarn.lock', '# lock v2\n');
-      const changed = await run(['echo', 'after the lockfile changed']);
+      const changed = await run(['run', 'any', 'echo', 'after the lockfile changed']);
       assert.equal(changed.exitCode, 0, changed.stderr);
       assert.match(changed.stderr, /installing dependencies:/);
       assert.equal(readDepsCounter(), 2);
-      const unchanged = await run(['echo', 'unchanged again']);
+      const unchanged = await run(['run', 'any', 'echo', 'unchanged again']);
       assert.equal(unchanged.exitCode, 0, unchanged.stderr);
       assert.ok(!unchanged.stderr.includes('installing dependencies'), unchanged.stderr);
       assert.equal(readDepsCounter(), 2);
@@ -266,14 +266,14 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
 
     it('a failing step is remote-run\'s own failure (125), and runs again next time even on an unchanged key', async () => {
       writeRemoteRunConfig("pull: out test-results\ninstall: sh -c 'if [ -f ../deps-ok ]; then exit 0; fi; echo broken-install; exit 5'\n");
-      const failed = await run(['echo', 'never runs']);
+      const failed = await run(['run', 'any', 'echo', 'never runs']);
       assert.equal(failed.exitCode, 125, failed.stderr);
       assert.match(failed.stdout, /broken-install/, 'the step\'s own output is shown');
       assert.match(failed.stderr, /the dependencies step failed/);
       assert.ok(!failed.stderr.includes('the first errors'), 'a step that printed no error-looking line gets no summary');
       assert.ok(!failed.stdout.includes('never runs'));
       fs.writeFileSync(path.join(project.runnerDirectory, 'deps-ok'), '');
-      const retried = await run(['echo', 'now it runs']);
+      const retried = await run(['run', 'any', 'echo', 'now it runs']);
       assert.equal(retried.exitCode, 0, retried.stderr);
       assert.match(retried.stderr, /installing dependencies:/, 'the key had not changed, but the last install failed: it runs again');
       assert.match(retried.stdout, /now it runs/);
@@ -296,7 +296,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
     ].join('\n');
 
     async function waitForFailedBackgroundJob(): Promise<{ stdout: string; stderr: string }> {
-      const submitted = await run(['--bg', 'echo', 'never runs']);
+      const submitted = await run(['run', 'any', '--bg', 'echo', 'never runs']);
       assert.equal(submitted.exitCode, 0, submitted.stderr);
       const waited = await run(['wait', readJobId(submitted)]);
       assert.equal(waited.exitCode, 125, waited.stderr);
@@ -330,7 +330,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
 
   describe('the environment', () => {
     it('no variable of this process reaches the runner; `-e` passes one explicitly', async () => {
-      const result = await run(['-e', 'RR_PASSED=yes', `sh -c 'echo "marker=[$RR_MAIN_BOX_MARKER] passed=[$RR_PASSED]"'`], { env: { RR_MAIN_BOX_MARKER: 'leaked' } });
+      const result = await run(['run', 'any', '-e', 'RR_PASSED=yes', `sh -c 'echo "marker=[$RR_MAIN_BOX_MARKER] passed=[$RR_PASSED]"'`], { env: { RR_MAIN_BOX_MARKER: 'leaked' } });
       assert.equal(result.exitCode, 0, result.stderr);
       assert.match(result.stdout, /marker=\[\] passed=\[yes\]/);
     });
@@ -340,14 +340,14 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
       fs.mkdirSync(toolDirectory, { recursive: true });
       fs.writeFileSync(path.join(toolDirectory, 'rr-tool'), '#!/bin/sh\necho "tool ran: $1"\n', { mode: 0o755 });
       const toolPath = `PATH=${toolDirectory}:/usr/bin:/bin`;
-      const missing = await run(['rr-tool', 'plain']);
+      const missing = await run(['run', 'any', 'rr-tool', 'plain']);
       assert.equal(missing.exitCode, 127, 'without it the tool is not found, as on a runner whose PATH lacks nvm');
       writeRemoteRunConfig("pull: out test-results\ninstall: sh -c 'rr-tool install >> ../tool-install.log'\n");
       try {
         writeProjectFile(project, 'yarn.lock', '# lock for the tool path\n');
-        const failedStep = await run(['true']);
+        const failedStep = await run(['run', 'any', 'true']);
         assert.equal(failedStep.exitCode, 125, 'the dependencies step cannot find it either: «dependencies step failed»');
-        const withPath = await run(['-e', toolPath, 'rr-tool', 'command']);
+        const withPath = await run(['run', 'any', '-e', toolPath, 'rr-tool', 'command']);
         assert.equal(withPath.exitCode, 0, withPath.stderr);
         assert.match(withPath.stdout, /tool ran: command/);
         assert.match(fs.readFileSync(path.join(project.runnerDirectory, 'tool-install.log'), 'utf8'), /tool ran: install/, 'the dependencies step found it too');
@@ -366,7 +366,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
       const gated = createGatedCommand('gate-first', {
         after: `mkdir -p out test-results; echo built > out/result.txt; echo "from runner" > test-results/snap.txt; echo log-line; exit 4`,
       });
-      const submitted = await run(['--bg', gated]);
+      const submitted = await run(['run', 'any', '--bg', gated]);
       assert.equal(submitted.exitCode, 0, submitted.stderr);
       firstJobId = readJobId(submitted);
       assert.match(submitted.stderr, new RegExp(`job ${firstJobId} runs on box1`));
@@ -386,7 +386,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
     });
 
     it('`ls`, `status` and `logs` show the finished job', async () => {
-      const listed = await run(['ls']);
+      const listed = await run(['jobs']);
       assert.equal(listed.exitCode, 0, listed.stderr);
       assert.match(listed.stdout, new RegExp(`^${firstJobId} +failed +exit 4 .* app +sh -c `, 'm'));
       const status = await run(['status', firstJobId]);
@@ -400,7 +400,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
 
     it('a later job never brings the earlier job\'s files back, and `fetch` brings them again', async () => {
       fs.rmSync(path.join(project.root, 'out/result.txt'));
-      const second = await run(['--bg', 'true']);
+      const second = await run(['run', 'any', '--bg', 'true']);
       const secondJobId = readJobId(second);
       const waited = await run(['wait', secondJobId]);
       assert.equal(waited.exitCode, 0, waited.stderr);
@@ -415,13 +415,13 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
     let firstJobId = '';
     registerOpenJobCleanup();
     before(async () => {
-      firstJobId = readJobId(await run(['--bg', 'echo first-of-this-block']));
+      firstJobId = readJobId(await run(['run', 'any', '--bg', 'echo first-of-this-block']));
       await run(['wait', firstJobId]);
     });
 
     it('`logs -f` follows a RUNNING job: a line printed after it started arrives after it, and it ends with the job', async () => {
       const gated = createGatedCommand('gate-logs', { before: 'echo line-1', after: 'echo line-2; echo line-3' });
-      const jobId = readJobId(await run(['--bg', gated]));
+      const jobId = readJobId(await run(['run', 'any', '--bg', gated]));
       const follower = startCli(layout, ['logs', jobId, '-f'], { cwd: project.root, env: flowEnv });
       await waitUntil('line-1 to be followed', 60_000, () => follower.stdout().includes('line-1'));
       assert.ok(!follower.stdout().includes('line-2'), 'line-2 is not printed yet: the gate is shut');
@@ -434,7 +434,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
     });
 
     it('waiting is not owning: interrupting `wait` leaves the job running', async () => {
-      const jobId = readJobId(await run(['--bg', createDecoyCommand('decoy-waited')]));
+      const jobId = readJobId(await run(['run', 'any', '--bg', createDecoyCommand('decoy-waited')]));
       const decoyPid = await waitForPidFile(project, 'decoy-waited.pid');
       const childPid = await waitForPidFile(project, 'decoy-waited.child');
       const waiter = startCli(layout, ['wait', jobId], { cwd: project.root, env: flowEnv });
@@ -451,7 +451,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
 
     it('the runner cannot redirect a job\'s files: a forged meta.json naming another project changes nothing, and without the main box\'s own record nothing is fetched', async () => {
       const victim = createProject(layout, 'victim', { '.remote-run': 'pull: out\n', 'README.md': 'another project of the same user\n' });
-      const jobId = readJobId(await run(['--bg', `sh -c 'mkdir -p out; echo payload > out/forged.txt'`]));
+      const jobId = readJobId(await run(['run', 'any', '--bg', `sh -c 'mkdir -p out; echo payload > out/forged.txt'`]));
       const exitFile = path.join(project.runnerDirectory, 'jobs', jobId, 'exit');
       await waitUntil('the job to finish', 60_000, () => fs.existsSync(exitFile));
       const metaPath = path.join(project.runnerDirectory, 'jobs', jobId, 'meta.json');
@@ -473,7 +473,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
     it('a hostile runner cannot plant a git hook or replace .remote-run, however broad the project\'s pull pattern is', async () => {
       writeRemoteRunConfig('pull: **\ninstall: none\n');
       try {
-        const jobId = readJobId(await run(['--bg', "sh -c 'mkdir -p out; echo fine > out/fine.txt'"]));
+        const jobId = readJobId(await run(['run', 'any', '--bg', "sh -c 'mkdir -p out; echo fine > out/fine.txt'"]));
         const jobDir = path.join(project.runnerDirectory, 'jobs', jobId);
         await waitUntil('the job to finish', 60_000, () => fs.existsSync(path.join(jobDir, 'exit')));
         // The runner is the attacker: next to what the job made it puts a hook and a replacement for the project's config.
@@ -503,16 +503,16 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
 
     it('`ls` lists the jobs of this project, `ls --all` those of every project of this user', async () => {
       const other = createProject(layout, 'other', { 'README.md': 'another project\n' });
-      const otherJob = readJobId(await run(['--bg', 'true'], { cwd: other.root }));
+      const otherJob = readJobId(await run(['run', 'any', '--bg', 'true'], { cwd: other.root }));
       await run(['wait', otherJob], { cwd: other.root });
-      const ofThisProject = await run(['ls']);
+      const ofThisProject = await run(['jobs']);
       assert.ok(!ofThisProject.stdout.includes(otherJob), ofThisProject.stdout);
       assert.match(ofThisProject.stdout, new RegExp(firstJobId));
-      const everything = await run(['ls', '--all']);
+      const everything = await run(['jobs', '--all']);
       assert.match(everything.stdout, new RegExp(otherJob));
       assert.match(everything.stdout, new RegExp(firstJobId));
       assert.match(everything.stdout, new RegExp(`${otherJob} +passed .* other `));
-      const ofOther = await run(['ls'], { cwd: other.root });
+      const ofOther = await run(['jobs'], { cwd: other.root });
       assert.match(ofOther.stdout, new RegExp(otherJob));
       assert.ok(!ofOther.stdout.includes(firstJobId), ofOther.stdout);
     });
@@ -527,13 +527,13 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
         before: 'cat src/a.txt; echo started > ../queue-a-started',
         after: 'cat src/a.txt; mkdir -p test-results; echo A > test-results/a-result.txt',
       });
-      const jobA = readJobId(await run(['--bg', gatedA]));
+      const jobA = readJobId(await run(['run', 'any', '--bg', gatedA]));
       await waitUntil('A to hold the project lock', 60_000, () => fs.existsSync(path.join(project.runnerDirectory, 'queue-a-started')));
       writeProjectFile(project, 'src/a.txt', 'version B\n');
-      const jobB = readJobId(await run(['--bg', `sh -c 'cat src/a.txt; mkdir -p test-results; echo B > test-results/b-result.txt'`]));
+      const jobB = readJobId(await run(['run', 'any', '--bg', `sh -c 'cat src/a.txt; mkdir -p test-results; echo B > test-results/b-result.txt'`]));
       // B takes no Pueue slot while A holds the project: it is stashed (the runner's mark in its folder) and every view calls it queued.
       await waitUntil('B to be queued behind A', 60_000, () => fs.existsSync(path.join(project.runnerDirectory, 'jobs', jobB, 'stashed')));
-      assert.match((await run(['ls'])).stdout, new RegExp(`^${jobB} +queued\\b`, 'm'), 'B is listed as queued, not unknown');
+      assert.match((await run(['jobs'])).stdout, new RegExp(`^${jobB} +queued\\b`, 'm'), 'B is listed as queued, not unknown');
       openGate(project, 'gate-queue');
       const waitedA = await run(['wait', jobA]);
       const waitedB = await run(['wait', jobB]);
@@ -554,7 +554,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
 
   describe('refusals', () => {
     it('a folder that is not a git project is refused with what remote-run needs', async () => {
-      const result = await run(['echo', 'x'], { cwd: layout.projectsDir });
+      const result = await run(['run', 'any', 'echo', 'x'], { cwd: layout.projectsDir });
       assert.equal(result.exitCode, 125);
       assert.match(result.stderr, /remote-run: .* is not inside a git working tree/);
     });
@@ -565,7 +565,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
       fs.writeFileSync(failingPueue, `#!/usr/bin/env bash\nfor word in "$@"; do\n  if [ "$word" = add ]; then echo 'pueue: simulated failure' >&2; exit 1; fi\ndone\nexec ${layout.pueueBin} "$@"\n`, { mode: 0o755 });
       writeRunnersJson(layout, [createRunnerEntry(layout, { pueue: { bin: failingPueue, config: layout.pueueConfigPath } })]);
       try {
-        const result = await run(['echo', 'x']);
+        const result = await run(['run', 'any', 'echo', 'x']);
         assert.equal(result.exitCode, 125);
         assert.match(result.stderr, /remote-run: the runner said: pueue add failed \(does the group "default" exist on this runner\?\)/);
         assert.match(result.stderr, /remote-run: the state of job \S+ is unknown \(unknown\)/);
@@ -576,7 +576,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
     });
 
     it('a capability no runner has fails with the runners view that says why', async () => {
-      const result = await run(['--needs', 'ios', 'echo', 'x']);
+      const result = await run(['run', 'any', '--needs', 'ios', 'echo', 'x']);
       assert.equal(result.exitCode, 125);
       assert.match(result.stderr, /no online runner can do "ios"/);
       assert.match(result.stderr, /box1 — online/);
@@ -584,15 +584,15 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
     });
 
     it('a Pueue group the runner does not have, a runner that is not listed, a bad option: refused before anything is sent', async () => {
-      const group = await run(['--group', 'nope', 'echo', 'x']);
+      const group = await run(['run', 'any', '--group', 'nope', 'echo', 'x']);
       assert.equal(group.exitCode, 125);
       assert.match(group.stderr, /runner "box1" has no Pueue group "nope" \(its groups in runners\.json: default, emulator\)/);
-      const unknownRunner = await run(['--runner', 'nope', 'echo', 'x']);
+      const unknownRunner = await run(['run', 'nope', 'echo', 'x']);
       assert.equal(unknownRunner.exitCode, 2);
-      assert.match(unknownRunner.stderr, /no runner named "nope" \(configured: box1\)/);
-      const badOption = await run(['--nope', 'echo', 'x']);
+      assert.equal(unknownRunner.stderr, 'runners: no runner named "nope" — the runners: box1; or any (the first that fits)\n');
+      const badOption = await run(['run', 'any', '--nope', 'echo', 'x']);
       assert.equal(badOption.exitCode, 2);
-      assert.match(badOption.stderr, /unknown option: --nope/);
+      assert.match(badOption.stderr, /^runners: unknown option: --nope/);
     });
 
 
@@ -616,7 +616,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
 
     it('a bad .remote-run is refused with the line to fix', async () => {
       writeRemoteRunConfig('pull: out\ncolour: red\n');
-      const result = await run(['echo', 'x']);
+      const result = await run(['run', 'any', 'echo', 'x']);
       assert.equal(result.exitCode, 125);
       assert.match(result.stderr, /remote-run: \.remote-run line 2: unknown key "colour"/);
       writeRemoteRunConfig(baseRemoteRunConfig);
@@ -625,7 +625,7 @@ describe('charness remote-run against a loopback runner', { skip: skipReason }, 
     it('no runners.json at all: the message names where it belongs', async () => {
       const emptyHome = path.join(layout.root, 'empty-home');
       fs.mkdirSync(emptyHome);
-      const result = await run(['runners'], { env: { HOME: emptyHome } });
+      const result = await run(['run', 'any', 'echo', 'x'], { env: { HOME: emptyHome } });
       assert.equal(result.exitCode, 125);
       assert.match(result.stderr, /no runners are set up: .*\.config\/charness\/runners\.json does not exist/);
     });

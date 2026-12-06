@@ -34,7 +34,7 @@ describeLifecycleFlowPart('kill', () => {
   describe('kill', () => {
     registerOpenJobCleanup();
     it('`kill` of a job that has already finished says it had already ended, with its exit code — and does not mark it killed', async () => {
-      const finishedId = readJobId(await run(['--bg', "sh -c 'exit 3'"]));
+      const finishedId = readJobId(await run(['run', 'any', '--bg', "sh -c 'exit 3'"]));
       assert.equal((await run(['wait', finishedId])).exitCode, 3);
       const killed = await run(['kill', finishedId]);
       assert.equal(killed.exitCode, 0, killed.stderr);
@@ -44,12 +44,12 @@ describeLifecycleFlowPart('kill', () => {
     });
 
     it('a job killed while queued: Pueue gives its task number to the next job, and `wait` / `logs -f` of the killed job still end at once with its own 137 instead of following the other job', async () => {
-      const holder = readJobId(await run(['--bg', '--group', 'emulator', createGatedCommand('gate-reuse', { before: 'echo started > ../reuse-holder-started', after: 'true' })]));
+      const holder = readJobId(await run(['run', 'any', '--bg', '--group', 'emulator', createGatedCommand('gate-reuse', { before: 'echo started > ../reuse-holder-started', after: 'true' })]));
       await waitUntil('the holder to hold the emulator group', 60_000, () => fs.existsSync(path.join(project.runnerDirectory, 'reuse-holder-started')));
-      const killedId = readJobId(await run(['--bg', '--group', 'emulator', 'true']));
+      const killedId = readJobId(await run(['run', 'any', '--bg', '--group', 'emulator', 'true']));
       assert.match((await run(['status', killedId])).stdout, /— queued/, 'it waits behind the holder');
       assert.equal((await run(['kill', killedId])).exitCode, 0);
-      const nextId = readJobId(await run(['--bg', '--group', 'emulator', 'true']));
+      const nextId = readJobId(await run(['run', 'any', '--bg', '--group', 'emulator', 'true']));
       const readTaskNumber = (id: string): string => fs.readFileSync(path.join(project.runnerDirectory, 'jobs', id, 'task-id'), 'utf8').trim();
       assert.equal(readTaskNumber(nextId), readTaskNumber(killedId), 'the setup: Pueue gave the freed number to the next job');
 
@@ -74,7 +74,7 @@ describeLifecycleFlowPart('kill', () => {
     });
 
     it('a command that ignores SIGTERM is SIGKILLed after the grace time and still ends as an ENDED job: its exit is recorded — 137 for `kill`, 124 for the time limit — so prune can remove it', async () => {
-      const killedId = readJobId(await run(['--bg', createDecoyCommand('decoy-stubborn-killed', { isIgnoringTerm: true })]));
+      const killedId = readJobId(await run(['run', 'any', '--bg', createDecoyCommand('decoy-stubborn-killed', { isIgnoringTerm: true })]));
       const killedPid = await waitForPidFile(project, 'decoy-stubborn-killed.pid');
       const killedChild = await waitForPidFile(project, 'decoy-stubborn-killed.child');
       assert.equal((await run(['kill', killedId])).exitCode, 0);
@@ -82,7 +82,7 @@ describeLifecycleFlowPart('kill', () => {
       assert.equal(fs.readFileSync(path.join(project.runnerDirectory, 'jobs', killedId, 'exit'), 'utf8').trim(), '137', 'the kill is on record');
       assert.equal((await run(['wait', killedId])).exitCode, 137);
 
-      const limitedId = readJobId(await run(['--bg', '--timeout', `${decoyLimitSeconds}s`, createDecoyCommand('decoy-stubborn-limited', { isIgnoringTerm: true })]));
+      const limitedId = readJobId(await run(['run', 'any', '--bg', '--timeout', `${decoyLimitSeconds}s`, createDecoyCommand('decoy-stubborn-limited', { isIgnoringTerm: true })]));
       const limitedPid = await waitForPidFile(project, 'decoy-stubborn-limited.pid');
       const limitedChild = await waitForPidFile(project, 'decoy-stubborn-limited.child');
       const waited = await run(['wait', limitedId]);
@@ -92,12 +92,12 @@ describeLifecycleFlowPart('kill', () => {
     });
 
     it('the lock of a job that had to be SIGKILLed passes to the jobs queued behind it ONE at a time — two of them never run on the project together', async () => {
-      const holder = readJobId(await run(['--bg', createDecoyCommand('decoy-lockholder', { isIgnoringTerm: true })]));
+      const holder = readJobId(await run(['run', 'any', '--bg', createDecoyCommand('decoy-lockholder', { isIgnoringTerm: true })]));
       const holderPid = await waitForPidFile(project, 'decoy-lockholder.pid');
       const holderChild = await waitForPidFile(project, 'decoy-lockholder.child');
       const section = "sh -c 'echo start >> ../lock-sections; sleep 2; echo end >> ../lock-sections'";
-      const first = readJobId(await run(['--bg', section]));
-      const second = readJobId(await run(['--bg', section]));
+      const first = readJobId(await run(['run', 'any', '--bg', section]));
+      const second = readJobId(await run(['run', 'any', '--bg', section]));
       // Both wait for the holder's project without a Pueue slot: stashed (the runner's mark in the job's folder).
       for (const waiting of [first, second]) {
         await waitUntil(`${waiting} to be stashed behind the holder`, 60_000, () => fs.existsSync(path.join(project.runnerDirectory, 'jobs', waiting, 'stashed')));
@@ -113,7 +113,7 @@ describeLifecycleFlowPart('kill', () => {
     });
 
     it('`kill <id>` of a background job leaves nothing; `wait` then gives 137', async () => {
-      const jobId = readJobId(await run(['--bg', createDecoyCommand('decoy-killed')]));
+      const jobId = readJobId(await run(['run', 'any', '--bg', createDecoyCommand('decoy-killed')]));
       const decoyPid = await waitForPidFile(project, 'decoy-killed.pid');
       const childPid = await waitForPidFile(project, 'decoy-killed.child');
       const killed = await run(['kill', jobId]);

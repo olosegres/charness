@@ -506,7 +506,7 @@ describe('installing and removing the services', () => {
     calls = [];
     const busy = await installService({ isSystem: false, userName: null }, createDeps({ runner: recordingRunner({ 'status --json': { ok: true, stdout: JSON.stringify({ tasks: { 0: { status: { Running: {} } }, 1: { status: { Running: {} } } } }) } }) }));
     assert.equal(busy.ok, false);
-    assert.match(busy.lines.join('\n'), /running 2 job\(s\): replacing the service now would cut them\. Let them finish .* or stop them .*charness remote-run kill <id>/);
+    assert.match(busy.lines.join('\n'), /running 2 job\(s\): replacing the service now would cut them\. Let them finish .* or stop them .*charness runners kill <job id>/);
     assert.ok(!commandLines().some((line) => line.startsWith('systemctl') || line.includes('enable --now')), 'nothing of the service was touched');
 
     calls = [];
@@ -519,7 +519,7 @@ describe('installing and removing the services', () => {
     const timedOut = await installService({ isSystem: false, userName: null }, createDeps({ runner: recordingRunner({ 'status --json': { ok: false, exitCode: null, isTimedOut: true } }) }));
     assert.equal(timedOut.ok, false);
     const timedOutText = timedOut.lines.join('\n');
-    assert.match(timedOutText, /^Pueue did not answer \(it did not answer within 5 s\): it may be busy with a heavy job, so replacing the service now could cut it\. Let the jobs finish \(`charness remote-run ls` shows them\) and install the service again — do not kill the daemon, that would cut them too\.$/);
+    assert.match(timedOutText, /^Pueue did not answer \(it did not answer within 5 s\): it may be busy with a heavy job, so replacing the service now could cut it\. Let the jobs finish \(`charness runners jobs` on the hub shows them\) and install the service again — do not kill the daemon, that would cut them too\.$/);
     assert.doesNotMatch(timedOutText, /answers but|cannot be read|Stop (it|the daemon) by hand/i);
     assert.ok(!commandLines().some((line) => line.startsWith('systemctl') || line.includes('enable --now')), 'nothing of the service was touched');
   });

@@ -63,7 +63,7 @@ describe('a new project copy is seeded from a sibling copy of the same repositor
   after(tearDownFlow);
 
   it('the first copy installs, and holds a package, an Expo app\'s native `ios` and the build output a native build left in them', async () => {
-    const first = await run(['echo', 'first copy']);
+    const first = await run(['run', 'any', 'echo', 'first copy']);
     assert.equal(first.exitCode, 0, first.stderr);
     assert.match(first.stderr, /installing dependencies:/);
     assert.equal(readDepsCounter(), 1);
@@ -88,7 +88,7 @@ describe('a new project copy is seeded from a sibling copy of the same repositor
   it('a checkout in a folder of another name is seeded on its first run: the package and the `ios` with its Pods are there, the build output is not, and the dependencies step did not run', async () => {
     const secondCheckout = createProjectClone(layout, project, 'second/lingua');
     assert.notEqual(secondCheckout.runnerDirectory, project.runnerDirectory, 'a copy of its own on the runner');
-    const seeded = await run([readCopyCommand], { cwd: secondCheckout.root });
+    const seeded = await run(['run', 'any', readCopyCommand], { cwd: secondCheckout.root });
     assert.equal(seeded.exitCode, 0, seeded.stderr);
     assert.match(seeded.stderr, /remote-run: seeded from the copy app-[0-9a-f]+ of this project: 2 folders cloned; its dependencies are the same, so the dependencies step is skipped/);
     assert.ok(!seeded.stderr.includes('installing dependencies'), seeded.stderr);
@@ -102,7 +102,7 @@ describe('a new project copy is seeded from a sibling copy of the same repositor
     assert.equal(fs.readFileSync(path.join(project.runnerDirectory, 'tree', buildOutputFile), 'utf8'), 'a build of the first copy');
     assert.equal(fs.readFileSync(path.join(project.runnerDirectory, 'tree', 'ios/build/Products/app.txt'), 'utf8'), 'derived data');
     assert.equal(fs.existsSync(path.join(project.runnerDirectory, 'lock')), false);
-    const again = await run(['echo', 'first copy again']);
+    const again = await run(['run', 'any', 'echo', 'first copy again']);
     assert.equal(again.exitCode, 0, again.stderr);
     assert.equal(readDepsCounter(), 1);
   });
@@ -110,14 +110,14 @@ describe('a new project copy is seeded from a sibling copy of the same repositor
   it('a third checkout with another lockfile is seeded too, and its dependencies step still runs on top of the seeded folders', async () => {
     const thirdCheckout = createProjectClone(layout, project, 'third/timeline');
     writeProjectFile(thirdCheckout, 'yarn.lock', '# a lockfile that changed\n');
-    const result = await run([readCopyCommand], { cwd: thirdCheckout.root });
+    const result = await run(['run', 'any', readCopyCommand], { cwd: thirdCheckout.root });
     assert.equal(result.exitCode, 0, result.stderr);
     assert.match(result.stderr, /remote-run: seeded from the copy [a-z]+-[0-9a-f]+ of this project: 2 folders cloned; its dependencies differ, so the dependencies step still runs on top/);
     assert.match(result.stderr, /installing dependencies:/);
     assert.equal(readCopyDepsCounter(thirdCheckout), 1);
     assert.match(result.stdout, new RegExp(carriedContent), 'the folders the seed put there are still there');
     assert.match(result.stdout, /no-build-output/);
-    const second = await run([readCopyCommand], { cwd: thirdCheckout.root });
+    const second = await run(['run', 'any', readCopyCommand], { cwd: thirdCheckout.root });
     assert.equal(second.exitCode, 0, second.stderr);
     assert.ok(!second.stderr.includes('seeded') && !second.stderr.includes('installing dependencies'), 'only the first run of a copy seeds it, and an unchanged key runs no step');
   });
@@ -132,7 +132,7 @@ describe('a new project copy is seeded from a sibling copy of the same repositor
       '.remote-run': readProjectFile(project, '.remote-run') ?? '',
     });
     assert.equal(path.basename(sameNameOtherRepository.root), path.basename(project.root), 'the same folder name');
-    const result = await run(["sh -c 'test ! -e node_modules && test ! -e ios && echo nothing-seeded'"], { cwd: sameNameOtherRepository.root });
+    const result = await run(['run', 'any', "sh -c 'test ! -e node_modules && test ! -e ios && echo nothing-seeded'"], { cwd: sameNameOtherRepository.root });
     assert.equal(result.exitCode, 0, result.stderr);
     assert.match(result.stdout, /nothing-seeded/);
     assert.match(result.stderr, /installing dependencies:/);
@@ -156,7 +156,7 @@ describe('a new project copy is seeded from a sibling copy of the same repositor
     const stamp = path.join(layout.workDir, 'tmpdir-sweep.at');
     if (fs.existsSync(stamp)) fs.utimesSync(stamp, longAgo, longAgo);
     const trigger = createProject(layout, 'sixth/trigger', { 'README.md': 'a project that only submits\n' });
-    const submitted = await run(['echo', 'another project'], { cwd: trigger.root });
+    const submitted = await run(['run', 'any', 'echo', 'another project'], { cwd: trigger.root });
     assert.equal(submitted.exitCode, 0, submitted.stderr);
     // The trim renames the build folders out of the tree first, then writes its note (`build-data-trimmed`), and removes the trash last: «Products is gone» is not the trim being over. And how long the sweep takes is not
     // for the test to guess (it is `nice -n 19`: on a CI runner at a load of 27 it did not finish in 45 s): the test waits for the sweep ITSELF to end.
@@ -173,11 +173,11 @@ describe('a new project copy is seeded from a sibling copy of the same repositor
     assert.equal(fs.readFileSync(path.join(firstTree, 'ios', 'Pods', 'Pod', 'pod.h'), 'utf8'), 'pod');
     assert.equal(fs.readFileSync(path.join(firstTree, 'node_modules', 'pkg', 'index.js'), 'utf8'), seededPackageContent);
     assert.equal(fs.readFileSync(trimNote, 'utf8').trim(), 'ios/build');
-    const next = await run(['echo', 'first copy after the trim']);
+    const next = await run(['run', 'any', 'echo', 'first copy after the trim']);
     assert.equal(next.exitCode, 0, next.stderr);
     assert.match(next.stderr, /remote-run: the Xcode build data of this copy \(ios\/build\) was removed after it had been idle for 24 hours: an iOS build here starts from scratch/);
     assert.equal(fs.existsSync(trimNote), false, 'said once');
-    const again = await run(['echo', 'and again']);
+    const again = await run(['run', 'any', 'echo', 'and again']);
     assert.ok(!again.stderr.includes('Xcode build data'), again.stderr);
   });
 });

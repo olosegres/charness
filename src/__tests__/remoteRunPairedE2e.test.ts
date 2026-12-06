@@ -95,6 +95,8 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
   let runnerName = '';
   let runnerId = '';
   let runnerShortName = '';
+  /** How `charness runners` heads the runner, as a pattern: its name and its short name. */
+  let listedTitle = '';
   /** The Mac the runner plays: its `ioreg` says what the lid is. */
   let ioreg: IoregStandIn;
 
@@ -128,6 +130,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
     // The short name pairing gave it (its job ids start with it): this box is a Linux one.
     runnerShortName = readJson<ShortNamesFile>(getShortNamesPath(layout.hubDir)).paired[runnerId];
     assert.match(runnerShortName, /^linux\d*$/);
+    listedTitle = `${runnerName} \\(${runnerShortName}\\)`;
     ioreg = createIoregStandIn(layout.root);
     // The runner "has Playwright browsers": a folder with a chromium-* entry, named in the runner's own env file (read again for every job).
     const browsersDir = path.join(layout.root, 'browsers');
@@ -159,7 +162,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
 
   /** What `charness runners ls` of the hub says about the runner: `online`, `offline`, or `lid closed`. */
   async function waitForListedState(state: 'online' | 'offline' | 'lid closed'): Promise<void> {
-    await waitUntil(() => new RegExp(`^${runnerName} — ${state}`, 'm').test(runHubCli(layout, ['runners', 'ls']).stdout), `the hub to list ${runnerName} as ${state}`, linkTimeoutMs);
+    await waitUntil(() => new RegExp(`^${listedTitle} — ${state}`, 'm').test(runHubCli(layout, ['runners', 'ls']).stdout), `the hub to list ${runnerName} as ${state}`, linkTimeoutMs);
   }
 
   /** The runner as a Mac: `ioreg` on its PATH is the stand-in, so the utility looks at a lid like it does on a MacBook (its look is a second here, ten in production). */
@@ -192,9 +195,9 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
   }
 
   it('lists the paired runner online: what it can do, the program it runs and how it is kept running', async () => {
-    const result = await run(['runners']);
+    const result = await run(['ls']);
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.match(result.stdout, new RegExp(`^${runnerName} — online · `, 'm'));
+    assert.match(result.stdout, new RegExp(`^${listedTitle} — online · `, 'm'));
     assert.match(result.stdout, /playwright \(chromium\)/, 'the capability the runner\'s env file gives it');
     assert.match(result.stdout, /ios: no \(Linux\)/);
     assert.match(result.stdout, /^ {2}charness-runner \S+ · run by hand$/m);
@@ -205,17 +208,17 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
   });
 
   it('a passing and a failing command: output and exit code come back through the link', async () => {
-    const passed = await run(['echo hello from the runner']);
+    const passed = await run(['run', 'any', 'echo hello from the runner']);
     assert.equal(passed.exitCode, 0, passed.stderr);
     assert.match(passed.stdout, /^hello from the runner$/m);
-    const failed = await run(['echo out; echo err >&2; exit 3']);
+    const failed = await run(['run', 'any', 'echo out; echo err >&2; exit 3']);
     assert.equal(failed.exitCode, 3, failed.stderr);
     assert.match(failed.stdout, /^out$/m);
     assert.match(failed.stdout, /^err$/m, 'the job\'s stderr is in its output');
   });
 
   it('output arrives while the job still runs — not when it ends', async () => {
-    const cli = start([createGatedCommand('live.gate', { before: 'echo first', after: 'echo second' })]);
+    const cli = start(['run', 'any', createGatedCommand('live.gate', { before: 'echo first', after: 'echo second' })]);
     await waitUntil(() => cli.stdout().includes('first\n'), 'the first line to arrive', ordinaryRunTimeoutMs);
     assert.equal(cli.child.exitCode, null, 'the job is still waiting for its gate');
     assert.ok(!cli.stdout().includes('second'));
@@ -225,19 +228,19 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
   });
 
   it('--bg prints the job id and `wait` brings the result files back, with the job\'s exit code', async () => {
-    const submitted = await run(['--bg', 'mkdir -p out && echo built > out/result.txt']);
+    const submitted = await run(['run', 'any', '--bg', 'mkdir -p out && echo built > out/result.txt']);
     assert.equal(submitted.exitCode, 0, submitted.stderr);
     const jobId = submitted.stdout.trim();
     assert.match(jobId, new RegExp(`^${runnerShortName}-[1-9]\\d*$`));
     const waited = await run(['wait', jobId]);
     assert.equal(waited.exitCode, 0, waited.stderr);
     assert.equal(fs.readFileSync(path.join(project.root, 'out', 'result.txt'), 'utf8'), 'built\n');
-    const listed = await run(['ls']);
+    const listed = await run(['jobs']);
     assert.match(listed.stdout, new RegExp(jobId));
   });
 
   it('an interrupt (Ctrl-C) ends the remote job and everything it started', async () => {
-    const cli = start([createDecoyCommand('decoy')]);
+    const cli = start(['run', 'any', createDecoyCommand('decoy')]);
     const decoyPid = await waitForPidFile(project, 'decoy.pid');
     const childPid = await waitForPidFile(project, 'decoy.child');
     cli.child.kill('SIGINT');
@@ -247,7 +250,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
   });
 
   it('`exec` runs in the runner\'s copy of the project as the last job left it', async () => {
-    const result = await run(['exec', 'cat src/a.txt']);
+    const result = await run(['exec', runnerShortName, 'cat src/a.txt']);
     assert.equal(result.exitCode, 0, result.stderr);
     assert.equal(result.stdout, 'version A\n');
   });
@@ -256,7 +259,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
     const second = createProject(cliLayout, 'app2', { '.gitignore': 'out/\n', '.remote-run': 'pull: out\n', 'package.json': '{ "name": "app2" }\n', 'src/a.txt': 'version A\n' });
     const runIn = (target: FlowProject, args: string[]): ReturnType<typeof runCli> => runCli(cliLayout, args, { cwd: target.root, env: flowEnv, timeoutMs: ordinaryRunTimeoutMs });
     const submitGated = async (target: FlowProject, name: string): Promise<string> => {
-      const submitted = await runIn(target, ['--bg', createGatedCommand(`${name}.gate`, { before: `touch ../${name}.started`, after: `touch ../${name}.ended` })]);
+      const submitted = await runIn(target, ['run', 'any', '--bg', createGatedCommand(`${name}.gate`, { before: `touch ../${name}.started`, after: `touch ../${name}.ended` })]);
       assert.equal(submitted.exitCode, 0, submitted.stderr);
       return submitted.stdout.trim();
     };
@@ -291,18 +294,18 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
   it('a runner paused from the hub is never picked — and the message says who paused it and how to resume', async () => {
     assert.equal(runHubCli(layout, ['runners', 'pause', runnerName]).status, 0);
     try {
-      const any = await run(['echo x']);
+      const any = await run(['run', 'any', 'echo x']);
       assert.equal(any.exitCode, 125);
       assert.match(any.stderr, new RegExp(`no runner is online \\(paused, so not used: ${runnerName}\\)`));
-      const named = await run(['--runner', runnerName, 'echo x']);
+      const named = await run(['run', runnerName, 'echo x']);
       assert.equal(named.exitCode, 125);
       assert.match(named.stderr, new RegExp(`runner "${runnerName}" is paused from the hub — \`charness runners resume ${runnerName}\``));
-      const view = await run(['runners']);
-      assert.match(view.stdout, new RegExp(`^${runnerName} — online · paused from the hub · `, 'm'));
+      const view = await run(['ls']);
+      assert.match(view.stdout, new RegExp(`^${listedTitle} — online · paused from the hub · `, 'm'));
     } finally {
       assert.equal(runHubCli(layout, ['runners', 'resume', runnerName]).status, 0);
     }
-    const resumed = await run(['echo again']);
+    const resumed = await run(['run', 'any', 'echo again']);
     assert.equal(resumed.exitCode, 0, resumed.stderr);
     assert.match(resumed.stdout, /^again$/m);
   });
@@ -311,14 +314,14 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
     const flag = path.join(runnerPaths.root, 'paused');
     fs.writeFileSync(flag, '');
     try {
-      const blocked = await run(['echo x']);
+      const blocked = await run(['run', 'any', 'echo x']);
       assert.equal(blocked.exitCode, 125);
       assert.match(blocked.stderr, new RegExp(`no runner is online \\(paused, so not used: ${runnerName}\\)`));
-      assert.match((await run(['runners'])).stdout, new RegExp(`^${runnerName} — online · paused on the runner · `, 'm'));
+      assert.match((await run(['ls'])).stdout, new RegExp(`^${listedTitle} — online · paused on the runner · `, 'm'));
     } finally {
       fs.rmSync(flag);
     }
-    assert.equal((await run(['echo free'])).exitCode, 0);
+    assert.equal((await run(['run', 'any', 'echo free'])).exitCode, 0);
   });
 
   describe('a runner whose probe does not finish in time (a Mac under load, a job in flight)', () => {
@@ -341,19 +344,19 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
     }
 
     it('`runners` says «online, busy» — with the details as last probed — never «offline»; the next submit takes it from that snapshot and the job runs; a probe in time makes it plainly online again', async () => {
-      const first = await run(['runners']);
-      assert.match(first.stdout, new RegExp(`^${runnerName} — online · `, 'm'), 'a probe in time: plainly online (this also stores the snapshot)');
+      const first = await run(['ls']);
+      assert.match(first.stdout, new RegExp(`^${listedTitle} — online · `, 'm'), 'a probe in time: plainly online (this also stores the snapshot)');
       makeProbeSlow();
       const startedAt = Date.now();
-      const view = await runCli(cliLayout, ['runners'], { cwd: project.root, env: busyEnv, timeoutMs: ordinaryRunTimeoutMs });
+      const view = await runCli(cliLayout, ['ls'], { cwd: project.root, env: busyEnv, timeoutMs: ordinaryRunTimeoutMs });
       assert.equal(view.exitCode, 0, view.stderr);
       assert.ok(Date.now() - startedAt < busyDeadlineMs + 15_000, 'the view ended with its deadline, not with the runner');
-      assert.match(view.stdout, new RegExp(`^${runnerName} — online, busy · no answer within 2 s \\(its probe did not finish\\); it is linked, so it is not offline · details as last probed `, 'm'));
+      assert.match(view.stdout, new RegExp(`^${listedTitle} — online, busy · no answer within 2 s \\(its probe did not finish\\); it is linked, so it is not offline · details as last probed `, 'm'));
       assert.doesNotMatch(view.stdout, /— offline|offline \(/, 'the word is only in «so it is not offline»');
       assert.match(view.stdout, /playwright \(chromium\)/, 'the details of the last probe are shown');
-      assert.match(await waitForListed('online'), new RegExp(`^${runnerName} — online`, 'm'), 'the hub\'s own list agrees: the link is up');
+      assert.match(await waitForListed('online'), new RegExp(`^${listedTitle} — online`, 'm'), 'the hub\'s own list agrees: the link is up');
 
-      const job = await runCli(cliLayout, ['--needs', 'playwright', 'echo busy-ok'], { cwd: project.root, env: busyEnv, timeoutMs: ordinaryRunTimeoutMs });
+      const job = await runCli(cliLayout, ['run', 'any', '--needs', 'playwright', 'echo busy-ok'], { cwd: project.root, env: busyEnv, timeoutMs: ordinaryRunTimeoutMs });
       assert.equal(job.exitCode, 0, `${job.stderr}\n${job.stdout}`);
       assert.match(job.stdout, /^busy-ok$/m, 'a busy runner takes a job: it is picked from its last snapshot, not waited for as an offline one');
       assert.ok(!job.stderr.includes('waiting for a runner'), job.stderr);
@@ -361,7 +364,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
       // The recovery is judged under the ORDINARY deadline (20 s), not the 2 s one that makes the runner busy above: how long an ordinary probe takes depends on the machine (on a CI runner at a load of 26 it took more than 2 s),
       // and the case proves that a probe that finishes in time ends the busy state, not how fast the box is.
       fs.writeFileSync(runnerPaths.envFile, browsersLine(), { mode: 0o600 });
-      assert.match((await run(['runners'])).stdout, new RegExp(`^${runnerName} — online · `, 'm'), 'once its probe fits the deadline it is plainly online again');
+      assert.match((await run(['ls'])).stdout, new RegExp(`^${listedTitle} — online · `, 'm'), 'once its probe fits the deadline it is plainly online again');
     });
 
     /**
@@ -379,14 +382,14 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
     it('the check of its script is cut off by the deadline AND the script of the new version is not there yet (an update renamed it): the runner reads busy, is picked, and the script is looked for again and uploaded — the job runs, it does not die in `prepare`', async () => {
       const scriptOnRunner = path.join(runnerPaths.workDir, 'bin', readRunnerScript().name);
       // A probe in time first: it puts the script there and leaves the snapshot a busy runner is picked from.
-      assert.match((await run(['runners'])).stdout, new RegExp(`^${runnerName} — online · `, 'm'));
+      assert.match((await run(['ls'])).stdout, new RegExp(`^${listedTitle} — online · `, 'm'));
       assert.ok(fs.existsSync(scriptOnRunner));
       fs.rmSync(scriptOnRunner);
       const slowEnv = { ...busyEnv, PATH: `${createSlowScriptCheckSsh(busyDeadlineMs + 2000)}:${process.env.PATH ?? ''}` };
-      const view = await runCli(cliLayout, ['runners'], { cwd: project.root, env: slowEnv, timeoutMs: ordinaryRunTimeoutMs });
-      assert.match(view.stdout, new RegExp(`^${runnerName} — online, busy · no answer within 2 s \\(its first call, the check of its script, was not answered\\)`, 'm'), 'the check was cut off by the deadline: busy, and nobody knows whether the script is there');
+      const view = await runCli(cliLayout, ['ls'], { cwd: project.root, env: slowEnv, timeoutMs: ordinaryRunTimeoutMs });
+      assert.match(view.stdout, new RegExp(`^${listedTitle} — online, busy · no answer within 2 s \\(its first call, the check of its script, was not answered\\)`, 'm'), 'the check was cut off by the deadline: busy, and nobody knows whether the script is there');
       assert.ok(!fs.existsSync(scriptOnRunner), 'a view uploads nothing: it was cut off before it could');
-      const job = await runCli(cliLayout, ['--needs', 'playwright', 'echo script-ok'], { cwd: project.root, env: slowEnv, timeoutMs: ordinaryRunTimeoutMs });
+      const job = await runCli(cliLayout, ['run', 'any', '--needs', 'playwright', 'echo script-ok'], { cwd: project.root, env: slowEnv, timeoutMs: ordinaryRunTimeoutMs });
       assert.equal(job.exitCode, 0, `${job.stderr}\n${job.stdout}`);
       assert.match(job.stdout, /^script-ok$/m);
       assert.ok(fs.existsSync(scriptOnRunner), 'the script was put there before the job was staged');
@@ -408,21 +411,21 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
 
     it('takes no new job — every pick, a named runner, `--needs`, `exec` and every view say so — while a job it already runs goes on; it takes jobs again when the lid opens', async () => {
       const markerName = 'lid-closed.marker';
-      const running = start([createGatedCommand('lid.gate', { before: 'echo before the lid', after: 'echo after the lid' })]);
+      const running = start(['run', 'any', createGatedCommand('lid.gate', { before: 'echo before the lid', after: 'echo after the lid' })]);
       await waitUntil(() => running.stdout().includes('before the lid\n'), 'the job to be running', ordinaryRunTimeoutMs);
       ioreg.setLid('closed');
       await waitForListedState('lid closed');
-      assert.match((await run(['runners'])).stdout, new RegExp(`^${runnerName} — lid closed · takes no new jobs until its lid is opened \\(a job already running there goes on\\) — as last probed: `, 'm'));
-      const any = await run([`touch ../${markerName}`]);
+      assert.match((await run(['ls'])).stdout, new RegExp(`^${listedTitle} — lid closed · takes no new jobs until its lid is opened \\(a job already running there goes on\\) — as last probed: `, 'm'));
+      const any = await run(['run', 'any', `touch ../${markerName}`]);
       assert.equal(any.exitCode, 125, any.stderr);
       assert.match(any.stderr, new RegExp(`no runner is online \\(lid closed, so not used: ${runnerName}\\)`));
-      const needing = await run(['--needs', 'playwright', '--runner-wait', '0', `touch ../${markerName}`]);
+      const needing = await run(['run', 'any', '--needs', 'playwright', '--runner-wait', '0', `touch ../${markerName}`]);
       assert.equal(needing.exitCode, 125, needing.stderr);
       assert.match(needing.stderr, new RegExp(`no online runner can do "playwright" \\(lid closed, so not used: ${runnerName}\\)`));
-      const named = await run(['--runner', runnerName, `touch ../${markerName}`]);
+      const named = await run(['run', runnerName, `touch ../${markerName}`]);
       assert.equal(named.exitCode, 125, named.stderr);
       assert.match(named.stderr, new RegExp(`runner "${runnerName}" has its lid closed`));
-      assert.equal((await run(['exec', 'cat src/a.txt'])).exitCode, 125, 'exec is a new command too');
+      assert.equal((await run(['exec', runnerShortName, 'cat src/a.txt'])).exitCode, 125, 'exec is a new command too');
       assert.equal(fs.existsSync(path.join(project.runnerDirectory, markerName)), false, 'none of them ran anything');
       // The job that was already there is not touched: its lease holds, the gate opens, it finishes.
       assert.equal(running.child.exitCode, null);
@@ -432,7 +435,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
       // The lid opens: the Mac's next look makes it available.
       ioreg.setLid('open');
       await waitForListedState('online');
-      const again = await run(['echo available again']);
+      const again = await run(['run', 'any', 'echo available again']);
       assert.equal(again.exitCode, 0, again.stderr);
       assert.match(again.stdout, /^available again$/m);
     });
@@ -440,15 +443,15 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
     it('a lid shut with an external display keeping the Mac awake (clamshell mode), or an ioreg that cannot be read, leaves the runner available: only a lid that sleeps the Mac closes it', async () => {
       ioreg.setLid('clamshell');
       await new Promise((resolve) => { setTimeout(resolve, 3000); });
-      assert.equal((await run(['echo clamshell'])).exitCode, 0);
+      assert.equal((await run(['run', 'any', 'echo clamshell'])).exitCode, 0);
       ioreg.setLid('unreadable');
       await new Promise((resolve) => { setTimeout(resolve, 3000); });
-      assert.equal((await run(['echo unreadable'])).exitCode, 0);
-      assert.match(runHubCli(layout, ['runners', 'ls']).stdout, new RegExp(`^${runnerName} — online`, 'm'));
+      assert.equal((await run(['run', 'any', 'echo unreadable'])).exitCode, 0);
+      assert.match(runHubCli(layout, ['runners', 'ls']).stdout, new RegExp(`^${listedTitle} — online`, 'm'));
     });
 
     it('a job that is already queued or running there can be asked about and waited for while the lid is shut: those commands do not pick a runner', async () => {
-      const submitted = await run(['--bg', createGatedCommand('lid-wait.gate', { before: 'echo started', after: 'echo done' })]);
+      const submitted = await run(['run', 'any', '--bg', createGatedCommand('lid-wait.gate', { before: 'echo started', after: 'echo done' })]);
       assert.equal(submitted.exitCode, 0, submitted.stderr);
       const jobId = submitted.stdout.trim();
       ioreg.setLid('closed');
@@ -465,7 +468,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
       const markerName = 'lid-wait.marker';
       ioreg.setLid('closed');
       await waitForListedState('lid closed');
-      const cli = start(['--needs', 'playwright', '--runner-wait', '5m', `touch ../${markerName}; echo the lid opened`]);
+      const cli = start(['run', 'any', '--needs', 'playwright', '--runner-wait', '5m', `touch ../${markerName}; echo the lid opened`]);
       await waitUntil(() => cli.stderr().includes('waiting for a runner with playwright'), 'the wait to begin', ordinaryRunTimeoutMs);
       assert.match(cli.stderr(), new RegExp(`waiting for a runner with playwright \\(${runnerName} has its lid closed\\) — looking again every 1 s, up to 5 min`));
       await new Promise((resolve) => { setTimeout(resolve, 3 * pollMs); });
@@ -495,7 +498,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
       }
       assert.deepEqual([...new Set(sightings)], [true], `every sighting of the link online says the lid is shut: ${sightings.join(',')}`);
       await waitForListedState('lid closed');
-      const blocked = await run(['echo x']);
+      const blocked = await run(['run', 'any', 'echo x']);
       assert.equal(blocked.exitCode, 125, blocked.stderr);
       assert.match(blocked.stderr, /lid closed, so not used/);
     });
@@ -507,7 +510,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
       ioreg.setLid('open');
       runner = startMacRunner();
       await waitForListedState('online');
-      assert.equal((await run(['echo opened while away'])).exitCode, 0);
+      assert.equal((await run(['run', 'any', 'echo opened while away'])).exitCode, 0);
     });
   });
 
@@ -518,7 +521,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
 
     it('--runner-wait 0 fails at once (125) and the view says the runner is not connected', async () => {
       const startedAtMs = Date.now();
-      const result = await run(['--needs', 'playwright', '--runner-wait', '0', 'echo x']);
+      const result = await run(['run', 'any', '--needs', 'playwright', '--runner-wait', '0', 'echo x']);
       assert.equal(result.exitCode, 125);
       assert.match(result.stderr, /no online runner can do "playwright"/);
       assert.match(result.stderr, new RegExp(`${runnerName} — offline \\(the runner is not connected\\)`));
@@ -528,7 +531,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
 
     it('a capability that no runner ever had is not waited for, however long --runner-wait is', async () => {
       const startedAtMs = Date.now();
-      const result = await run(['--needs', 'ios', '--runner-wait', '10m', 'echo x']);
+      const result = await run(['run', 'any', '--needs', 'ios', '--runner-wait', '10m', 'echo x']);
       assert.equal(result.exitCode, 125);
       assert.match(result.stderr, /no online runner can do "ios"/);
       assert.ok(!result.stderr.includes('waiting for a runner'));
@@ -537,7 +540,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
 
     it('the wait gives up when --runner-wait ends, with the reason and how long it waited', async () => {
       const startedAtMs = Date.now();
-      const result = await run(['--needs', 'playwright', '--runner-wait', '3s', 'echo x']);
+      const result = await run(['run', 'any', '--needs', 'playwright', '--runner-wait', '3s', 'echo x']);
       // A smoke check of the whole command, not of the deadline arithmetic (an offline paired runner is found offline at once, so even a
       // loop that ignored the deadline would end soon): the wait really happened — the last look is a second before the end — and ended.
       // Where the deadline is kept (sleeps cut, probes cut at what is left, an answer after the end refused) is `remoteRunRunnerWait.test.ts`.
@@ -550,7 +553,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
     });
 
     it('an interrupt while it waits ends it with 130 and starts no job — in a sleep or in a probe, whichever the signal finds', async () => {
-      const cli = start(['--needs', 'playwright', '--runner-wait', '10m', 'echo x']);
+      const cli = start(['run', 'any', '--needs', 'playwright', '--runner-wait', '10m', 'echo x']);
       await waitUntil(() => cli.stderr().includes('waiting for a runner with playwright'), 'the wait to begin', ordinaryRunTimeoutMs);
       cli.child.kill('SIGINT');
       assert.equal(await waitForExit(cli, afterInterruptTimeoutMs), 130, cli.stderr());
@@ -590,7 +593,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
     for (const [signal, exitCode] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]] as const) {
       it(`${signal} while a probe of the wait is held ends it with ${exitCode} at once — the probe's ssh is stopped, no runner is picked and no job starts`, async () => {
         const markerName = `held-probe-${signal}.marker`;
-        const cli = start(['--needs', 'playwright', '--runner-wait', '10m', `touch ../${markerName}`]);
+        const cli = start(['run', 'any', '--needs', 'playwright', '--runner-wait', '10m', `touch ../${markerName}`]);
         await waitUntil(() => cli.stderr().includes('waiting for a runner with playwright'), 'the wait to begin', ordinaryRunTimeoutMs);
         const link = await holdLinkWithSilentSocket();
         try {
@@ -618,7 +621,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
       fs.rmSync(masterPidFile, { force: true });
       fs.writeFileSync(path.join(decoyDir, 'ssh'), `#!/bin/sh\nsleep 300 &\necho $! > "${masterPidFile}"\nexec sleep 300\n`, { mode: 0o755 });
       const markerName = 'logged-in-probe.marker';
-      const cli = startCli(cliLayout, ['--needs', 'playwright', '--runner-wait', '10m', `touch ../${markerName}`], { cwd: project.root, env: { ...flowEnv, PATH: `${decoyDir}:${process.env.PATH}` } });
+      const cli = startCli(cliLayout, ['run', 'any', '--needs', 'playwright', '--runner-wait', '10m', `touch ../${markerName}`], { cwd: project.root, env: { ...flowEnv, PATH: `${decoyDir}:${process.env.PATH}` } });
       await waitUntil(() => cli.stderr().includes('waiting for a runner with playwright'), 'the wait to begin', ordinaryRunTimeoutMs);
       const link = await holdLinkWithSilentSocket();
       try {
@@ -638,7 +641,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
 
     it('a runner paused from the hub while the command waits is given up on — and runs nothing when it comes back', async () => {
       const markerName = 'paused-wait.marker';
-      const cli = start(['--needs', 'playwright', '--runner-wait', '5m', `touch ../${markerName}`]);
+      const cli = start(['run', 'any', '--needs', 'playwright', '--runner-wait', '5m', `touch ../${markerName}`]);
       await waitUntil(() => cli.stderr().includes('waiting for a runner with playwright'), 'the wait to begin', ordinaryRunTimeoutMs);
       assert.equal(runHubCli(layout, ['runners', 'pause', runnerName]).status, 0);
       try {
@@ -654,7 +657,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
     });
 
     it('the runner coming back lets the waiting job run — the wait is announced once', async () => {
-      const cli = start(['--needs', 'playwright', '--runner-wait', '5m', 'echo it came back']);
+      const cli = start(['run', 'any', '--needs', 'playwright', '--runner-wait', '5m', 'echo it came back']);
       await waitUntil(() => cli.stderr().includes('waiting for a runner with playwright'), 'the wait to begin', ordinaryRunTimeoutMs);
       await startTheRunner();
       assert.equal(await waitForExit(cli, ordinaryRunTimeoutMs), 0, cli.stderr());

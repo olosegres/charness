@@ -18,12 +18,12 @@ import { formatRunnerBlock, parseProbeOutput, type RunnerReport } from '../remot
 import { RemoteRunError, RunnerUnreachableError } from '../remoteRun/remoteRunError';
 import type { RunnerClient } from '../remoteRun/runnerClient';
 import { planRunnerWait } from '../remoteRun/runnerWait';
-import { pickRunner, probeRunner, probeRunners, readLastProbe, readProbeFailure } from '../remoteRun/runners';
+import { pickRunner, probeRunner, probeRunners, readLastProbe } from '../remoteRun/runners';
 import type { RunnerConfig, RunnersConfig } from '../remoteRun/runnersConfig';
 import { getRunnerLinkPaths } from '../runners/hubPaths';
 import { writePairedFile } from '../runners/hubRegistry';
 import { writeLinkState } from '../runners/linkControl';
-import { probeRunnersOverview, readRunnersOverview, refreshStaleSnapshots } from '../runners/runnersOverview';
+import { probeRunnersOverview, readRunnersOverview } from '../runners/runnersOverview';
 import { createPairedRunnerFixture } from './remoteRunPairedKit';
 import { createHubFixture, type HubFixture } from './runnersTestKit';
 
@@ -361,16 +361,5 @@ describe('the bot\'s /runners and the listing: a busy machine stays online', () 
     assert.equal(probed.entries[0].isBusy, true);
     assert.equal(probed.entries[0].probe, overview.entries[0].probe, 'the snapshot the entry held');
     assert.equal(probed.entries[0].probe?.osName, 'macOS');
-  });
-
-  it('a listing\'s refresh that gets no answer from a busy machine remembers the silence (so the next listing does not wait for it again) and leaves its report doubtful — and the machine online', async () => {
-    await pairOneAndPutLinkUp();
-    fs.writeFileSync(path.join(cacheDir, 'mac.probe.json'), JSON.stringify({ seenAtMs: linkStartMs - 1000, text: macProbeText }));
-    const overview = await readRunnersOverview(hub.ctx, cacheDir, seenAtMs);
-    assert.equal(overview.entries[0].isSnapshotStale, true);
-    const refreshed = await withinBound(refreshStaleSnapshots(hub.ctx, overview, cacheDir, seenAtMs, (ctx, entries, dir, now) => probeRunnersOverview(ctx, entries, dir, now, deadlineMs)));
-    assert.equal(refreshed.entries[0].isOnline, true);
-    assert.equal(refreshed.entries[0].isReportDoubtful, true, 'nothing answered');
-    assert.notEqual(readProbeFailure(cacheDir, 'mac'), null, 'the silence is remembered');
   });
 });

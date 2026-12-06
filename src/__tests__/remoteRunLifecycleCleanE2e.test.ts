@@ -43,12 +43,12 @@ describeLifecycleFlowPart('clean', () => {
     /** The copy of this project on the runner: made (again) by a foreground job. */
     async function makeCopy(): Promise<void> {
       writeProjectFile(cleanProject, 'src/a.txt', 'version A\n');
-      assert.equal((await runHere(['true'])).exitCode, 0);
+      assert.equal((await runHere(['run', 'any', 'true'])).exitCode, 0);
       assert.ok(fs.existsSync(path.join(cleanProject.runnerDirectory, 'tree', 'src', 'a.txt')));
     }
     /** A background job that runs on a decoy and is killed: ended (137), its results not fetched by anybody. */
     async function startAndKillBackgroundJob(name: string): Promise<string> {
-      const jobId = readJobId(await runHere(['--bg', createDecoyCommand(name)]));
+      const jobId = readJobId(await runHere(['run', 'any', '--bg', createDecoyCommand(name)]));
       const decoyPid = await waitForPidFile(cleanProject, `${name}.pid`);
       const childPid = await waitForPidFile(cleanProject, `${name}.child`);
       const refused = await runHere(['clean']);
@@ -69,7 +69,7 @@ describeLifecycleFlowPart('clean', () => {
       const again = await runHere(['clean']);
       assert.equal(again.exitCode, 0, again.stderr);
       assert.match(again.stdout, /^box1: no copy of \S+ \(nothing to clean\)$/m);
-      const rerun = await runHere(['cat src/a.txt']);
+      const rerun = await runHere(['run', 'any', 'cat src/a.txt']);
       assert.equal(rerun.exitCode, 0, rerun.stderr);
       assert.match(rerun.stdout, /version A/);
     });
@@ -101,7 +101,7 @@ describeLifecycleFlowPart('clean', () => {
 
     it('is refused while an `exec` runs in the copy, and removes it once the exec has ended', async () => {
       await makeCopy();
-      const cli = startCli(layout, ['exec', createDecoyCommand('decoy-clean-exec')], { cwd: cleanProject.root, env: flowEnv });
+      const cli = startCli(layout, ['exec', 'box1', createDecoyCommand('decoy-clean-exec')], { cwd: cleanProject.root, env: flowEnv });
       const decoyPid = await waitForPidFile(cleanProject, 'decoy-clean-exec.pid');
       const childPid = await waitForPidFile(cleanProject, 'decoy-clean-exec.child');
       const refused = await runHere(['clean']);
@@ -131,21 +131,21 @@ describeLifecycleFlowPart('clean', () => {
     });
 
     it('a job that fails keeps what it built in the runner\'s copy — it is what a person looks at to find out why', async () => {
-      const failed = await runHere([`${buildCommand} && exit 3`]);
+      const failed = await runHere(['run', 'any', `${buildCommand} && exit 3`]);
       assert.equal(failed.exitCode, 3, failed.stderr);
       assert.ok(fs.existsSync(getRunnerPath('build/Intermediates.noindex/o.o')), 'the intermediates of the failed job are still there');
       assert.ok(fs.existsSync(getRunnerPath('build/Products/app.txt')));
     });
 
     it('a job that succeeds leaves the copy without the folder the project named (also what an earlier, failed job left in it) — the rest stays for the next job', async () => {
-      const succeeded = await runHere([buildCommand]);
+      const succeeded = await runHere(['run', 'any', buildCommand]);
       assert.equal(succeeded.exitCode, 0, succeeded.stderr);
       assert.match(succeeded.stderr, /remote-run: clean-after-success: removing what the project names from the copy now/, 'the run says the removal is under way (on stderr, as the runner\'s own lines are); the count, after the result, is in the job\'s log');
       // The job's result is recorded BEFORE the removal starts (a run does not wait for it), so the folder goes a moment after the run has returned.
       await waitUntil('the named folder to be removed', 20_000, () => (fs.existsSync(getRunnerPath('build/Intermediates.noindex')) ? null : true));
       assert.ok(fs.existsSync(getRunnerPath('build/Products/app.txt')), 'the products are not named, so they stay');
       assert.ok(fs.existsSync(getRunnerPath('src/a.txt')), 'and so does the project');
-      const next = await runHere(['cat build/Products/app.txt']);
+      const next = await runHere(['run', 'any', 'cat build/Products/app.txt']);
       assert.equal(next.exitCode, 0, next.stderr);
       assert.match(next.stdout, /^app$/m, 'the next job finds the copy as it was left');
     });

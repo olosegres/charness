@@ -2,16 +2,18 @@ import {
   runCleanCommand,
   runExecCommand,
   runFetchCommand,
+  runJobsCommand,
   runKillCommand,
   runLogsCommand,
-  runLsCommand,
   runRunCommand,
-  runRunnersCommand,
   runStatusCommand,
   runWaitCommand,
   type CommandContext,
 } from './commands';
-import { parseRemoteRunArgs } from './cliArgs';
+import { parseRemoteRunArgs, type JobCommand } from './cliArgs';
+import { createHubContext } from '../runners/hubPaths';
+import { runMachineView } from '../runners/machineView';
+import { probeRunners } from './runners';
 import { remoteRunExitCodes } from './exitCodes';
 import { addInterruptHandlerWithHardStop } from './interrupts';
 import { readRemoteRunLeaseMs } from './leaseTiming';
@@ -35,6 +37,21 @@ import { ensureRemoteRunCacheDir, getRemoteRunCacheDir } from './ssh';
  */
 
 export { createProcessIo };
+
+/** @description What a runner gives a job that runs beside others, and what it must never do (the usage of `charness runners` and of the old form). */
+export const jobsBesideEachOtherText = `Jobs beside each other: a runner may run several jobs at once (the operator sets how many: /runners, \`charness runners jobs-at-once\`), so a job of
+  another project can be running next to yours. Every step of a job gets, besides your -e lines:
+    REMOTE_RUN_PORT_BASE            the first of the 100 ports the job owns: bind from it (+0 … +99), never a fixed 8081 / 8080
+    TMPDIR                          a folder of this project's copy alone (caches such as Metro's are not shared with other projects)
+    REMOTE_RUN_IOS_SIMULATOR_UDID   with --needs ios on a Mac: the job's own booted Simulator (Detox: device { id }); unset when the runner could not make one
+  \`exec\` has none of them. Never \`xcrun simctl shutdown|erase|delete all\` (the runner turns it into your own device, or nothing) and never \`booted\` as a device
+  (it may be another job's: use the id above; \`install|launch|… booted\` are turned into it too), \`killall Simulator\` or
+  \`lsof -ti tcp:<port> | xargs kill\` on a port that is not yours: stop what you started, by its pid. docs/remote-run.md, «Jobs beside each other».
+`;
+
+/** @description The exit codes of the job commands. */
+export const exitCodesText = `Exit codes: the command's own; 125 remote-run failed, 124 timeout, 130/143/129 interrupted (SIGINT/SIGTERM/SIGHUP), 141 stdout closed (| head), 137 job killed, 2 bad usage.
+`;
 
 export const remoteRunUsage = `Usage:
   charness remote-run [--runner <name>] [--needs android|ios|docker|playwright] [--runner-wait <dur>] [--group <g>]
@@ -64,16 +81,7 @@ export const remoteRunUsage = `Usage:
                               myapp-0a1b2c3d4e). The copy is shared by every task run from the folder: clean when the LAST of them is closed.
                               Frees its disk; its jobs' logs and result files go with it. Refused (exit 125) while a job of it runs or waits,
                               an exec runs in it, a job is being submitted, or a job that ended under an hour ago was not fetched (wait / fetch it).
-Jobs beside each other: a runner may run several jobs at once (the operator sets how many: /runners, \`charness runners jobs-at-once\`), so a job of
-  another project can be running next to yours. Every step of a job gets, besides your -e lines:
-    REMOTE_RUN_PORT_BASE            the first of the 100 ports the job owns: bind from it (+0 … +99), never a fixed 8081 / 8080
-    TMPDIR                          a folder of this project's copy alone (caches such as Metro's are not shared with other projects)
-    REMOTE_RUN_IOS_SIMULATOR_UDID   with --needs ios on a Mac: the job's own booted Simulator (Detox: device { id }); unset when the runner could not make one
-  \`exec\` has none of them. Never \`xcrun simctl shutdown|erase|delete all\` (the runner turns it into your own device, or nothing) and never \`booted\` as a device
-  (it may be another job's: use the id above; \`install|launch|… booted\` are turned into it too), \`killall Simulator\` or
-  \`lsof -ti tcp:<port> | xargs kill\` on a port that is not yours: stop what you started, by its pid. docs/remote-run.md, «Jobs beside each other».
-Exit codes: the command's own; 125 remote-run failed, 124 timeout, 130/143/129 interrupted (SIGINT/SIGTERM/SIGHUP), 141 stdout closed (| head), 137 job killed, 2 bad usage.
-Setup: docs/remote-run.md
+${jobsBesideEachOtherText}${exitCodesText}Setup: docs/remote-run.md
 `;
 
 /**
@@ -115,6 +123,38 @@ function createContext(io: CliIo): CommandContext {
   };
 }
 
+/** The head of remote-run's own lines (progress, and a failure of the job machinery): kept in `charness runners` too — the runner script writes it into job logs. */
+const jobMachineryPrefix = 'remote-run';
+
+/**
+ * @description Run one job command — `charness runners run|exec|jobs|status|logs|wait|kill|fetch|clean`, and the old `charness remote-run` form — against
+ * the runners; resolves with the exit code. A usage error (exit 2: a runner word that names none, `exec any`) is one line on stderr headed
+ * `<usagePrefix>:`; any other failure is the job machinery's own and keeps its `remote-run:` head.
+ */
+export async function runJobCommand(command: JobCommand, io: CliIo, usagePrefix: string): Promise<number> {
+  try {
+    const context = createContext(io);
+    switch (command.kind) {
+      case 'run': return await runRunCommand(command, context);
+      case 'jobs': return await runJobsCommand(command, context);
+      case 'status': return await runStatusCommand(command, context);
+      case 'logs': return await runLogsCommand(command, context);
+      case 'wait': return await runWaitCommand(command, context);
+      case 'fetch': return await runFetchCommand(command, context);
+      case 'kill': return await runKillCommand(command, context);
+      case 'exec': return await runExecCommand(command, context);
+      case 'clean': return await runCleanCommand(command, context);
+    }
+  } catch (error) {
+    if (error instanceof RemoteRunError) {
+      io.stderr(`${error.exitCode === remoteRunExitCodes.usage ? usagePrefix : jobMachineryPrefix}: ${error.message}\n`);
+      return error.exitCode;
+    }
+    io.stderr(`${jobMachineryPrefix}: unexpected error: ${error instanceof Error ? error.message : 'unknown'}\n`);
+    return remoteRunExitCodes.failed;
+  }
+}
+
 /** @description Run the command line (the words after `remote-run`); resolves with the exit code. */
 export async function runRemoteRunCli(argv: readonly string[], io: CliIo = createProcessIo()): Promise<number> {
   const parsed = parseRemoteRunArgs(argv);
@@ -132,26 +172,13 @@ export async function runRemoteRunCli(argv: readonly string[], io: CliIo = creat
     io.stdout(remoteRunUsage);
     return 0;
   }
-  try {
-    const context = createContext(io);
-    switch (command.kind) {
-      case 'run': return await runRunCommand(command, context);
-      case 'runners': return await runRunnersCommand(context);
-      case 'ls': return await runLsCommand(command, context);
-      case 'status': return await runStatusCommand(command, context);
-      case 'logs': return await runLogsCommand(command, context);
-      case 'wait': return await runWaitCommand(command, context);
-      case 'fetch': return await runFetchCommand(command, context);
-      case 'kill': return await runKillCommand(command, context);
-      case 'exec': return await runExecCommand(command, context);
-      case 'clean': return await runCleanCommand(command, context);
+  if (command.kind === 'runners') {
+    try {
+      return await runMachineView(io, { ctx: createHubContext({ homeDir: io.homeDir }), cacheDir: getRemoteRunCacheDir(io.env, io.homeDir), probe: probeRunners, probeDeadlineMs: readProbeDeadlineMs(io.env), now: Date.now });
+    } catch (error) {
+      io.stderr(`remote-run: ${error instanceof Error ? error.message : 'unknown error'}\n`);
+      return remoteRunExitCodes.failed;
     }
-  } catch (error) {
-    if (error instanceof RemoteRunError) {
-      io.stderr(`remote-run: ${error.message}\n`);
-      return error.exitCode;
-    }
-    io.stderr(`remote-run: unexpected error: ${error instanceof Error ? error.message : 'unknown'}\n`);
-    return remoteRunExitCodes.failed;
   }
+  return runJobCommand(command, io, 'remote-run');
 }

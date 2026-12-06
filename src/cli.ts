@@ -48,10 +48,11 @@ function printUsage(): void {
       `                              (empty = default), --model <name>, --json,\n` +
       `                              --current <name> [--stopped-by-limit] [--last-run-ended-at <ISO>] for a resumed\n` +
       `                              session; a hand-over (a NEW worker, not a resume) makes --best exit 3\n` +
-      `  charness remote-run       Run a command (tests, builds, e2e) on a runner machine (paired, or reached by ssh):\n` +
-      `                              \`remote-run [--bg] <command…>\`, \`remote-run runners\` (see docs/remote-run.md)\n` +
-      `  charness runners          Pair and manage runner machines, like /runners in Telegram:\n` +
-      `                              \`ls\`, \`pair --host <address>\`, \`remove|pause|resume <name>\`\n` +
+      `  charness runners          Runner machines and their jobs (see docs/remote-run.md):\n` +
+      `                              \`runners run <runner|any> [--bg] <command…>\` runs a command (tests, builds, e2e) on one,\n` +
+      `                              \`runners\` lists them, \`runners jobs\`, \`runners wait <job id>\`; like /runners in Telegram:\n` +
+      `                              \`pair --host <address>\`, \`remove|pause|resume <runner>\`; \`runners --help\`: the rest\n` +
+      `  charness remote-run       The old form of \`charness runners run\` (deprecated: it prints the new one)\n` +
       `  charness-runner           The program a paired machine runs (\`run\`, \`service install\`, \`status\`);\n` +
       `                              the line that installs it comes from /runners\n` +
       `  charness --help, -h       Show this help\n` +
@@ -74,8 +75,8 @@ function printUsage(): void {
  * Branches on `argv[2]`:
  *   - missing          → start the Telegram bot
  *   - `hot`            → hot-reload dev mode
- *   - `remote-run`     → run a command on a runner (`remoteRun/`)
- *   - `runners`        → the paired runners: list, pair, remove, pause, resume (`runners/`)
+ *   - `runners`        → the runner machines and their jobs: run, jobs, wait, …, list, pair, remove, pause, resume (`runners/`, `remoteRun/`)
+ *   - `remote-run`     → the deprecated old form of `runners run` and the job verbs (`remoteRun/`)
  *   - `runner-gate`    → what sshd starts for a runner's key (hidden; `runners/gate.ts`)
  *   - `runner-proxy`   → the ProxyCommand of the ssh calls to a paired runner (hidden; `runners/runnerProxy.ts`)
  *   - `-h | --help | help` → usage
@@ -129,7 +130,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  // The paired runners (`/runners`' headless twin); lazy, and it loads no env file, like remote-run.
+  // The runner machines and their jobs (`/runners`' headless twin, and `run`); lazy, and it loads no env file, like remote-run.
   if (sub === 'runners') {
     const { runRunnersCli } = await import('./runners/runnersCli');
     const { createProcessIo } = await import('./remoteRun/output');

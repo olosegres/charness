@@ -82,7 +82,8 @@ export function formatJobList(entries: readonly JobEntry[], nowMs: number): stri
 }
 
 /** @description The block of `status <id>`. */
-export function formatJobStatus(entry: JobEntry, nowMs: number): string {
+/** `runnerTitle`: how the runner is named in the `runner:` line (`studio-mac (mac)`); the job's own record of its name by default. */
+export function formatJobStatus(entry: JobEntry, nowMs: number, runnerTitle: string = entry.meta.runner): string {
   const runSeconds = getRunSeconds(entry, nowMs);
   const state = describeJobState(entry.outcome);
   const exitText = getExitText(entry.outcome);
@@ -93,7 +94,7 @@ export function formatJobStatus(entry: JobEntry, nowMs: number): string {
   ].filter((part) => part !== null);
   return [
     `job ${entry.meta.id} — ${state}${exitText === '' ? '' : ` (${exitText})`}`,
-    `  runner: ${entry.meta.runner}`,
+    `  runner: ${runnerTitle}`,
     `  project: ${getProjectLabel(entry.meta)}`,
     `  command: ${entry.meta.command}`,
     `  ${times.join(' · ')}`,

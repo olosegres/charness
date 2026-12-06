@@ -71,7 +71,7 @@ describe('running a command', () => {
 
   it('defaults: no options set, the timeout left to the default', () => {
     const command = parseOk(['ls']);
-    assert.equal(command.kind, 'ls');
+    assert.equal(command.kind, 'jobs');
     const run = parseOk(['--bg', '--', 'ls', 'build']);
     assert.equal(run.kind === 'run' && run.command, 'ls build');
     assert.equal(run.kind === 'run' && run.options.timeoutSeconds, null);
@@ -145,8 +145,8 @@ describe('subcommands', () => {
   });
 
   it('ls, ls --all, runners', () => {
-    assert.deepEqual(parseOk(['ls']), { kind: 'ls', isAll: false });
-    assert.deepEqual(parseOk(['ls', '--all']), { kind: 'ls', isAll: true });
+    assert.deepEqual(parseOk(['ls']), { kind: 'jobs', runner: null, isAll: false });
+    assert.deepEqual(parseOk(['ls', '--all']), { kind: 'jobs', runner: null, isAll: true });
     assert.deepEqual(parseOk(['runners']), { kind: 'runners' });
     assert.match(parseError(['ls', '--nope']), /unknown argument for ls/);
     assert.match(parseError(['runners', 'x']), /no arguments/);

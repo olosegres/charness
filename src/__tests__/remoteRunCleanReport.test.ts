@@ -80,13 +80,13 @@ describe('formatCleanLine', () => {
 
   it('for every reason a copy is in use says it, names the job and what to do', () => {
     const busy = (reason: Extract<CleanOutcome, { kind: 'busy' }>['reason'], jobId: string | null): string => formatCleanLine('mac', slug, { kind: 'busy', reason, jobId });
-    assert.equal(busy('running', 'box1-abc234'), 'mac: NOT cleaned — box1-abc234 is running in it — `charness remote-run wait box1-abc234` (or `kill box1-abc234`), then clean again');
-    assert.equal(busy('queued', 'box1-abc234'), 'mac: NOT cleaned — box1-abc234 waits in the queue for it — `charness remote-run kill box1-abc234` (or wait for it), then clean again');
+    assert.equal(busy('running', 'box1-abc234'), 'mac: NOT cleaned — box1-abc234 is running in it — `charness runners wait box1-abc234` (or `charness runners kill box1-abc234`), then clean again');
+    assert.equal(busy('queued', 'box1-abc234'), 'mac: NOT cleaned — box1-abc234 waits in the queue for it — `charness runners kill box1-abc234` (or wait for it), then clean again');
     assert.equal(busy('submitting', 'box1-abc234'), 'mac: NOT cleaned — box1-abc234 is still being submitted — clean again in a minute');
     assert.equal(busy('exec', null), 'mac: NOT cleaned — an `exec` is running in it — clean again when it ends');
     assert.equal(busy('lock', 'box1-abc234'), 'mac: NOT cleaned — its project lock is held by box1-abc234 — clean again when that job ends');
     assert.equal(busy('lock', null), 'mac: NOT cleaned — its project lock is held — clean again when that job ends');
-    assert.equal(busy('results', 'box1-abc234'), 'mac: NOT cleaned — box1-abc234 ended less than an hour ago and its results were not fetched — whoever submitted it fetches them (`charness remote-run wait box1-abc234` or `fetch box1-abc234`); clean again after that');
+    assert.equal(busy('results', 'box1-abc234'), 'mac: NOT cleaned — box1-abc234 ended less than an hour ago and its results were not fetched — whoever submitted it fetches them (`charness runners wait box1-abc234` or `charness runners fetch box1-abc234`); clean again after that');
     assert.match(busy('name', null), /not the name of a copy/);
   });
 

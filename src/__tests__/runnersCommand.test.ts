@@ -292,7 +292,8 @@ describe('/runners over its ports', () => {
       await harness.runCommand('runners');
       const screen = harness.replies.at(-1);
       assert.ok(screen?.text.includes('mac — online'), screen?.text);
-      assert.ok(screen?.text.includes('box1 — offline, never connected'), screen?.text);
+      // A second Mac got the short name «mac2» when it paired: the heading names it beside the name, which it does not for «mac» (the same word).
+      assert.ok(screen?.text.includes('box1 (mac2) — offline, never connected'), screen?.text);
       assert.ok(screen?.text.endsWith('⏳ Checking the machines…'), 'the first draw says it is checking');
       assert.deepEqual(harness.getKeyboardLabels(screen), [['＋ Pair a new runner'], ['mac: Pause', 'mac: Remove'], ['mac: Jobs at once — 1'], ['box1: Pause', 'box1: Remove'], ['box1: Jobs at once — 1'], ['↻ Refresh']]);
 
@@ -375,7 +376,7 @@ describe('/runners over its ports', () => {
       const screen = harness.replies.at(-1);
       await pairMachine('box1');
       await harness.tapButton(screen?.messageId ?? 0, 'rnr_refresh');
-      assert.ok(harness.edits.at(-1)?.text.includes('box1 — offline, never connected'), harness.edits.at(-1)?.text);
+      assert.ok(harness.edits.at(-1)?.text.includes('box1 (mac2) — offline, never connected'), harness.edits.at(-1)?.text);
       assert.equal(harness.edits.at(-1)?.messageId, screen?.messageId);
     });
 
@@ -1145,7 +1146,7 @@ describe('/runners over its ports', () => {
       assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '', 'the tap is answered at once with no toast: what happened is told in a message once it is known');
       // The machine is offline here (no link), so its jobs could not be stopped from the hub: the message says so instead of promising it.
       assert.equal(harness.replies.at(-1)?.text, `✅ mac removed. Its key is deleted. The machine is offline, so its jobs were not stopped from here: it stops them itself once its key has been refused for ${unconfirmedRemovalStopAfterHours} h.`);
-      assert.ok(!harness.edits.at(-1)?.text.includes('mac —') && harness.edits.at(-1)?.text.includes('box1 —'), harness.edits.at(-1)?.text);
+      assert.ok(!harness.edits.at(-1)?.text.includes('mac —') && harness.edits.at(-1)?.text.includes('box1 (mac2) —'), harness.edits.at(-1)?.text);
     });
 
     it('removing a machine that runs as an always-on service tells, in a message of its own, that it keeps running there until an admin removes it — with the commands the HUB made; any other machine gets no such message', async () => {
@@ -1613,7 +1614,7 @@ describe('/runners over its ports', () => {
       const messageId = await openLongList();
       const text = readMessageText(messageId);
       assert.ok(text.length <= maxScreenTextChars, `${text.length} characters`);
-      assert.ok(text.includes('box-0 —') && !text.includes('box-11 —'), 'the first page holds the first machines only');
+      assert.ok(/^box-0( \(\w+\))? — /m.test(text) && !/^box-11( \(\w+\))? — /m.test(text), 'the first page holds the first machines only');
       assert.ok(text.includes(`${'a'.repeat(79)}…`) && !text.includes('a'.repeat(81)), 'a reported detail is clipped');
       assert.ok(text.includes(`${'M'.repeat(79)}…`) && !text.includes('M'.repeat(81)), 'so is the CPU model');
       const labels = harness.getKeyboardLabels(readLastEditOf(messageId)).flat();
@@ -1628,7 +1629,7 @@ describe('/runners over its ports', () => {
         await waitUntilAsync(`page ${pageNumber} to be drawn with the live data`, () => readMessageText(messageId).includes(`Page ${pageNumber} of `) && !readMessageText(messageId).includes('Checking the machines'));
         const text = readMessageText(messageId);
         assert.ok(text.length <= maxScreenTextChars, `page ${pageNumber}: ${text.length} characters`);
-        seen.push(...[...text.matchAll(/^(box-\d+) — /gm)].map((match) => match[1]));
+        seen.push(...[...text.matchAll(/^(box-\d+)(?: \(\w+\))? — /gm)].map((match) => match[1]));
         const lastEdit = readLastEditOf(messageId);
         const nextIndex = harness.getKeyboardLabels(lastEdit).flat().indexOf('Next ›');
         if (nextIndex < 0) break;

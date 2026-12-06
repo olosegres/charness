@@ -105,21 +105,21 @@ describe('runRemoteRunCli', () => {
 
   it('without a runners.json: exit 125, naming where the file belongs', async () => {
     const { io, err } = createTestIo();
-    assert.equal(await runRemoteRunCli(['runners'], io), 125);
+    assert.equal(await runRemoteRunCli(['ls'], io), 125);
     assert.equal(err.join(''), `remote-run: no runners are set up: ${getRunnersConfigPath(homeDir)} does not exist and none is paired (docs/remote-run.md explains how to add one; \`charness runners pair\` pairs one)\n`);
   });
 
   it('an empty list: exit 125 saying so', async () => {
     writeRunnersFile(JSON.stringify({ runners: [] }));
     const { io, err } = createTestIo();
-    assert.equal(await runRemoteRunCli(['runners'], io), 125);
+    assert.equal(await runRemoteRunCli(['ls'], io), 125);
     assert.match(err.join(''), /lists no runners/);
   });
 
   it('an invalid file: exit 125 with every error naming its field and no value', async () => {
     writeRunnersFile(JSON.stringify({ runners: [{ name: 'Bad Name', ssh: 'user@secret-host.example', workDir: 'relative' }] }));
     const { io, err } = createTestIo();
-    assert.equal(await runRemoteRunCli(['runners'], io), 125);
+    assert.equal(await runRemoteRunCli(['ls'], io), 125);
     const text = err.join('');
     assert.match(text, /runners\.json runners\.0\.name:/);
     assert.match(text, /runners\.json runners\.0\.workDir:/);

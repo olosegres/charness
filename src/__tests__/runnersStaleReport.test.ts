@@ -1,6 +1,6 @@
 /**
  * @description A machine's last report is saved under its NAME (`<name>.probe.json`), and a name outlives the machine: a removed runner
- * hands it to the next one that gets it. The report must not travel with the name — `/runners` and `charness runners ls` read it first for
+ * hands it to the next one that gets it. The report must not travel with the name — `/runners` and `charness runners` read it first for
  * «how it is kept running» and «last seen», so an inherited one shows a new «run by hand» machine as an always-on system service that was
  * seen last month. Two guards: removing a runner deletes its report, and a report taken before the machine was paired is not read at all
  * (also when the removal went another way, or a probe wrote the file after it).
@@ -16,7 +16,8 @@ import { readLastProbe } from '../remoteRun/runners';
 import { createPairing, redeemPairing } from '../runners/hubPairing';
 import { removeRunnerAndEndItsWork, type RunnerRemovalDeps } from '../runners/runnerRemoval';
 import { readRunnersOverview } from '../runners/runnersOverview';
-import { formatRunnerList } from '../runners/runnersList';
+import { formatListTimestamp } from '../runners/runnersList';
+import { getCurrentServiceKind, serviceKindLabels } from '../runners/runnerServiceKind';
 import { generateEd25519KeyPair } from '../runners/sshKeys';
 import { createHubFixture, createRedeemFixture, type HubFixture } from './runnersTestKit';
 
@@ -47,10 +48,13 @@ async function pairMachine(nowMs: number): Promise<string> {
   return reply.name;
 }
 
-/** What `charness runners ls` prints: the screen's first step (no ssh) in the list's text. */
+/** What the overview (the screen's first step, no ssh) says of each machine: when it was last seen and how it is kept running, one line each. */
 async function readList(nowMs: number): Promise<string> {
   const overview = await readRunnersOverview(hub.ctx, cacheDir, nowMs);
-  return formatRunnerList(overview.entries, [], nowMs);
+  return overview.entries.map((entry) => {
+    const connection = entry.lastSeenMs === null ? 'offline, never connected' : `offline since ${formatListTimestamp(entry.lastSeenMs)}`;
+    return `${entry.runner.name} — ${connection} · ${entry.runner.os} · ${serviceKindLabels[getCurrentServiceKind(entry.runner, entry.probe)]} ·`;
+  }).join('\n');
 }
 
 function createOfflineRemovalDeps(): RunnerRemovalDeps {

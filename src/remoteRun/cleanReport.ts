@@ -1,3 +1,4 @@
+import { formatRunnersCommand } from './runnersCommandText';
 import { parsePrunedCopies, type PrunedCopy } from './pruneReport';
 import { formatGigabytes } from './probe';
 
@@ -66,12 +67,12 @@ export function checkIsCleanFailure(outcome: CleanOutcome): boolean {
 function describeBusy(reason: CopyBusyKind, jobId: string | null): string {
   const job = jobId ?? 'a job';
   switch (reason) {
-    case 'running': return `${job} is running in it — \`charness remote-run wait ${job}\` (or \`kill ${job}\`), then clean again`;
-    case 'queued': return `${job} waits in the queue for it — \`charness remote-run kill ${job}\` (or wait for it), then clean again`;
+    case 'running': return `${job} is running in it — ${formatRunnersCommand('wait', job)} (or ${formatRunnersCommand('kill', job)}), then clean again`;
+    case 'queued': return `${job} waits in the queue for it — ${formatRunnersCommand('kill', job)} (or wait for it), then clean again`;
     case 'submitting': return `${job} is still being submitted — clean again in a minute`;
     case 'exec': return 'an `exec` is running in it — clean again when it ends';
     case 'lock': return `its project lock is held${jobId === null ? '' : ` by ${jobId}`} — clean again when that job ends`;
-    case 'results': return `${job} ended less than an hour ago and its results were not fetched — whoever submitted it fetches them (\`charness remote-run wait ${job}\` or \`fetch ${job}\`); clean again after that`;
+    case 'results': return `${job} ended less than an hour ago and its results were not fetched — whoever submitted it fetches them (${formatRunnersCommand('wait', job)} or ${formatRunnersCommand('fetch', job)}); clean again after that`;
     case 'name': return 'that is not the name of a copy';
   }
 }

@@ -107,7 +107,7 @@ async function prepareJobPackageManagers(paths: RunnerHomePaths, io: CommandIo):
     return;
   }
   io.stdout(`${formatShimLine(outcomes)}\n`);
-  if (outcomes.some((outcome) => outcome.kind === 'missing')) io.stderr('charness-runner: a job that calls a missing package manager ends with exit 127 — `charness remote-run runners` shows what jobs run with.\n');
+  if (outcomes.some((outcome) => outcome.kind === 'missing')) io.stderr('charness-runner: a job that calls a missing package manager ends with exit 127 — `charness runners` on the hub shows what jobs run with.\n');
 }
 
 /**

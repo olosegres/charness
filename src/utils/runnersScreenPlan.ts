@@ -14,7 +14,7 @@
  */
 
 import type { Translate } from '../i18n';
-import { getJobsAtOnce, jobsAtOnceChoices, pairingJobsAtOnceChoices } from '../remoteRun/runnersConfig';
+import { formatRunnerTitle, getJobsAtOnce, jobsAtOnceChoices, pairingJobsAtOnceChoices } from '../remoteRun/runnersConfig';
 import { checkIsDiskLow, checkIsPueueUnknown, formatGigabytes, formatOlderSimulators, jobToolNone, jobToolUnknown, runnerCapabilities, type RunnerProbe } from '../remoteRun/probe';
 import type { PairedRunner, RunnerServiceKind } from '../runners/hubRegistry';
 import { unconfirmedRemovalStopAfterHours } from '../runners/removalTiming';
@@ -125,6 +125,8 @@ export interface RunnersListScreen extends RunnersScreen {
 /** @name RunnerScreenEntry @description One paired machine and everything known of it right now. */
 export interface RunnerScreenEntry {
   runner: PairedRunner;
+  /** Its short name (what its job ids start with: `runners/shortNames.ts`); absent = it goes by its name. The heading shows it when it differs: `studio-mac (mac)`. */
+  shortName?: string;
   isOnline: boolean;
   /** The last time the hub knew the link alive; `null` = never connected. */
   lastSeenMs: number | null;
@@ -259,7 +261,7 @@ function buildEntryLines(entry: RunnerScreenEntry, t: Translate, formatTime: For
       : t('runners.statusOffline', { time: formatTime(entry.lastSeenMs) });
   const serviceKind = getCurrentServiceKind(runner, probe);
   const heading = [status, ...(runner.isPaused ? [t('runners.pausedMark')] : []), describeSystem(entry), t(serviceKindKeys[serviceKind])].join(' · ');
-  const lines = [`${runner.name} — ${heading}`];
+  const lines = [`${formatRunnerTitle({ name: runner.name, shortName: entry.shortName })} — ${heading}`];
   if (probe === null) return lines;
   // A Mac with its lid shut is not asked, and a busy one did not answer: what is shown is the last snapshot, as for a machine that is offline.
   if (entry.isOnline && entry.isLidClosed !== true && entry.isBusy !== true) {

@@ -144,7 +144,7 @@ describe('remote-run clean', () => {
     const { io, out } = createIo();
     assert.equal(await runRemoteRunCli(['clean'], io), 125);
     assert.deepEqual(out.join('').split('\n').filter((line) => line !== ''), [
-      'box1: NOT cleaned — box1-abc234 is running in it — `charness remote-run wait box1-abc234` (or `kill box1-abc234`), then clean again',
+      'box1: NOT cleaned — box1-abc234 is running in it — `charness runners wait box1-abc234` (or `charness runners kill box1-abc234`), then clean again',
       `box2: removed the project copy ${slug} (freed 2 GB)`,
       `box3: NOT cleaned completely — the copy ${slug} would not go (read-only or in use); clean again later`,
     ]);

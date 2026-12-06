@@ -82,7 +82,7 @@ export const afterLeaseLostTimeoutMs = flowLeaseMs + 40_000;
 
 /** Start a foreground run of the decoy `name` and wait until it is really running on the runner: its pid and its child's pid. */
 export async function startDecoyRun(name: string, options: { isIgnoringTerm?: boolean; args?: string[] } = {}): Promise<{ cli: CliRun; decoyPid: number; childPid: number }> {
-  const cli = startCli(layout, [...(options.args ?? []), createDecoyCommand(name, options)], { cwd: project.root, env: flowEnv });
+  const cli = startCli(layout, ['run', 'any', ...(options.args ?? []), createDecoyCommand(name, options)], { cwd: project.root, env: flowEnv });
   const decoyPid = await waitForPidFile(project, `${name}.pid`);
   const childPid = await waitForPidFile(project, `${name}.child`);
   return { cli, decoyPid, childPid };
@@ -107,7 +107,7 @@ export async function expectNothingLeft(decoyPid: number, childPid: number, time
 
 /** The state word of the newest job in `ls`. */
 export async function readNewestJobState(): Promise<string> {
-  const listed = await run(['ls']);
+  const listed = await run(['jobs']);
   assert.equal(listed.exitCode, 0, listed.stderr);
   return listed.stdout.split('\n')[0];
 }

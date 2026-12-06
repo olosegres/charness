@@ -854,7 +854,7 @@ probe_runner_state() {
 
 cmd_probe() {
   work=$1
-  # $2 = `prune`: the caller is a VIEW of the runners (`remote-run runners`, the bot's /runners) and may start the background prune on a short disk. The probe that picks a runner for a run or an `exec`
+  # $2 = `prune`: the caller is a VIEW of the runners (`charness runners`, the bot's /runners) and may start the background prune on a short disk. The probe that picks a runner for a run or an `exec`
   # never does: that prune has no copy to keep, and the project about to be used is typically the least recently used one — the very one it would take before the job's own `prepare` arrives.
   probe_may_prune=${2:-}
   mkdir -p "$work" 2> /dev/null
@@ -1522,7 +1522,7 @@ refuse_when_disk_is_short() {
   done < <(printf '%s' "$sizes" | sort -rn | head -n "$refusal_copy_count")
   local advice="there is no project copy here to free: the disk is full of other files"
   if [ "$copies" -gt 0 ]; then
-    advice="free space with \`charness remote-run clean <slug>\` on the copies of project folders whose last task is closed (\`charness remote-run runners\` shows what they take)"
+    advice="free space with \`charness runners clean <copy name>\` on the copies of project folders whose last task is closed (\`charness runners\` shows what they take)"
     local listing_notes=
     [ "$unmeasured" -gt 0 ] && listing_notes="and $unmeasured not measured yet"
     [ "$is_listing_cloned" -eq 1 ] && listing_notes="${listing_notes:+$listing_notes; }clones counted in full"

@@ -1,3 +1,4 @@
+import { formatRunnersCommand } from './runnersCommandText';
 import { killGraceSeconds, planInterrupt, remoteRunExitCodes, type InterruptSignal } from './exitCodes';
 import { addInterruptHandler, killCallTimeoutMs, waitForChildEnd } from './interrupts';
 import { fetchJobFiles, markJobFetched, type FetchTarget } from './jobFiles';
@@ -51,7 +52,7 @@ export function describeEnd(outcome: JobOutcome, jobId: string, io: Pick<CliIo, 
   if (outcome.state !== 'done') {
     const runnerSaid = describeRunnerRefusal(runnerStderr, '');
     if (runnerSaid !== '') sayOwn(io, `the runner said: ${runnerSaid}`);
-    sayOwn(io, `the state of job ${jobId} is unknown (${outcome.state}) — see \`charness remote-run status ${jobId}\``);
+    sayOwn(io, `the state of job ${jobId} is unknown (${outcome.state}) — see ${formatRunnersCommand('status', jobId)}`);
     return remoteRunExitCodes.failed;
   }
   if (outcome.reason === 'deps-failed') sayOwn(io, 'the dependencies step failed — its output is above');
@@ -119,7 +120,7 @@ export async function followForeground(params: {
   if (killing !== null) await killing;
 
   if (interrupt !== null) {
-    sayOwn(io, describeInterruptCause(interrupt, `job ${staged.jobId}`, client.runner.name, `\`charness remote-run logs ${staged.jobId} --tail <lines>\``));
+    sayOwn(io, describeInterruptCause(interrupt, `job ${staged.jobId}`, client.runner.name, formatRunnersCommand('logs', staged.jobId, '--tail', '<lines>')));
     return planInterrupt(interrupt).exitCode;
   }
   let result: Awaited<ReturnType<typeof readJobOutcome>>;
