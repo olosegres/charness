@@ -481,18 +481,18 @@ import {
   skipArmedRetryCallbackPrefix,
 } from './utils/autoContinueOnLimit';
 import {
-  type OpenCodeAuthMethod,
   getOpenCodeAuthFilePath,
   parseOAuthCallbackFromReply,
 } from './utils/openCodeAuthLogin';
-import { createAgentLogin, type ClaudeLoginProfile } from './agentLogin/agentLogin';
+import { createAgentLogin, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
 import { createPendingOpenCodeMoves, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
-import { checkIsOpenCodeProfileSignedIn, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeProfile, listOpenCodeProfiles, setOpenCodeAccountLabelReader, type OpenCodeProfile } from './utils/openCodeProfiles';
+import { checkIsOpenCodeProfileSignedIn, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, setOpenCodeAccountLabelReader, type OpenCodeProfile } from './utils/openCodeProfiles';
+import { getOpenCodeProviderName } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
 import { createReminders, type ReminderWizardSession } from './connectors/telegram/commands/reminders';
-import { createModelProviders, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
+import { createModelProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
 import { answerCallbackWithFittedText, answerCallbackWithWholeText } from './connectors/telegram/commands/callbackToast';
 import { createCompaction, type ThreadContextReading } from './connectors/telegram/commands/compaction';
 import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens } from './utils/claudeRuntimeInfo';
@@ -555,6 +555,7 @@ import {
   buildOpenCodeLimitKey,
   buildOpenCodeModelLabel,
   checkIsClaudeProfileMissingFromChain,
+  checkIsOpenCodeAccountMissingFromChain,
   checkIsSameFallbackEntry,
   formatFallbackEntryLabel,
   getClaudeLaunchChainScope,
@@ -3206,7 +3207,28 @@ const {
   onClaudeProfileAuthStatus: (key, profile, status) => claudeProfileAuthStatusSink?.(key, profile, status) ?? Promise.resolve(),
   onClaudeProfileApiKey: (key, profile, apiKey) => claudeProfileApiKeySink?.(key, profile, apiKey) ?? Promise.resolve(t('account.apiKeyNoDirectory', { name: getClaudeProfileLabel(profile.name) })),
   checkIsProfileMissingFromLimitsList: (name) => checkIsClaudeProfileMissingFromChain(state.getFallbackChain(), name),
+  getOpenCodeAccountTitle,
+  getTopicLabel: (key) => {
+    const name = state.getBinding(key)?.topicName;
+    return name === undefined ? `#${key.thread}` : `«${name}»`;
+  },
+  checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => checkIsOpenCodeAccountMissingFromChain(state.getFallbackChain(), providerId, accountId),
 });
+
+/**
+ * @description What sign-in messages call an OpenCode account (`profile` absent = OpenCode's own store): its name and its
+ * provider's name from the default server's catalog (the provider id when the catalog cannot be read).
+ */
+async function getOpenCodeAccountTitle(providerId: string, profile: OpenCodeProfile | undefined): Promise<OpenCodeAccountTitle> {
+  const catalog = await getAdapter(openCodeAdapterName).getProviderCatalog?.().catch((e: unknown) => {
+    console.warn('[connect] the OpenCode provider catalog cannot be read:', e instanceof Error ? e.message : e);
+    return null;
+  }) ?? null;
+  return {
+    name: profile?.label ?? getOpenCodeStoreAccountLabel(state.getOpenCodeDefaultLabels(), providerId),
+    providerName: getOpenCodeProviderName(catalog, providerId),
+  };
+}
 
 /**
  * @description Buffers prompts typed while an agent session is still booting so
@@ -3234,12 +3256,12 @@ const threadSessionLists = new Map<string, string[]>();
 const pendingProviderConnects = new Map<string, PendingProviderConnect>();
 
 /**
- * @description Per-thread snapshot of the last `/connect` method picker: the
- * provider and its auth methods in catalog order. The `connm_<idx>` callback
- * resolves its tapped method here (labels are long / > 64-byte callback_data, so
- * the index is the payload — same trick as `threadSessionLists`/`resume_<idx>`).
+ * @description The sign-in method menus, kept per MESSAGE (`buildMessageSnapshotKey`, bounded): the account each signs
+ * in and its methods in catalog order. The `connm_<idx>` callback resolves its tapped method against its own message's
+ * menu (labels are long / > 64-byte callback_data, so the index is the payload), so an older menu of another account
+ * never signs in a newer one's.
  */
-const connectMethodLists = new Map<string, { providerId: string; methods: OpenCodeAuthMethod[] }>();
+const connectMethodLists = new Map<string, ConnectMethodSnapshot>();
 
 /**
  * @description Snapshots of the bare-`/disconnect` pickers, keyed per picker
@@ -3944,7 +3966,6 @@ function clearInMemoryThreadState(key: SessionKey): void {
   awaitingSessionSelection.delete(k);
   pendingProviderConnects.delete(k);
   void cancelSttInput(key, { isSilent: true }); // teardown → drop an armed /stt step and its timer
-  connectMethodLists.delete(k);
   // Compound (thread + message) keys — drop every picker this thread rendered.
   for (const pickerKey of getDisconnectPickerKeysForThread(disconnectProviderLists.keys(), k)) {
     disconnectProviderLists.delete(pickerKey);
@@ -8798,6 +8819,9 @@ const {
   connectMethodLists,
   disconnectProviderLists,
   startOpenCodeOAuthLogin,
+  getOpenCodeAccountTitle,
+  checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => checkIsOpenCodeAccountMissingFromChain(state.getFallbackChain(), providerId, accountId),
+  getDataDir: resolveDataDir,
   getInstanceSettingsPath: () => getInstanceSettingsPath(),
 });
 
@@ -10827,7 +10851,7 @@ const {
   getTopicRun: (key) => ({ family: getTopicBackendFamily(key), rung: getTopicFallbackPosition(key) }),
   disconnectOpenCodeProvider: applyProviderDisconnect,
   startOpenCodeConnect: showConnectMethodPicker,
-  startOpenCodeProfileLogin: (key, profile) => startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (headless)', profile),
+  showOpenCodeSignInMethods: (key, profile) => showConnectMethodPicker(key, profile.provider, profile),
   pickOpenCodeProfile: async (key, profile) => (await moveOpenCodeAccount(key, profile?.id, null)).text,
   applyAutoSwitch,
   verifyAnthropicApiKey: (apiKey) => verifyAnthropicApiKey(apiKey),
@@ -11802,6 +11826,7 @@ bot.on(message('text'), async (ctx) => {
       pendingProviderConnect.providerId,
       text,
       ctx.message.message_id,
+      pendingProviderConnect.profile,
     );
     return;
   }

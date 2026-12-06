@@ -244,6 +244,14 @@ function getAccountIdentity(provider: string, credential: OpenCodeProviderCreden
   return readChatGptTokenProfile(credential.accessToken) ?? {};
 }
 
+/**
+ * @description The email and plan of the ChatGPT subscription signed in under `dataHome` for `provider`, off its token's claims;
+ * nothing for any other sign-in or an unreadable file. Never logs the token.
+ */
+export function readOpenCodeAccountIdentity(dataHome: string, provider: string): Pick<OpenCodeAccount, 'email' | 'plan'> {
+  return getAccountIdentity(provider, getOpenCodeCredential(dataHome, provider));
+}
+
 function getStoreAccountSource(catalog: OpenCodeProviderCatalog | null, provider: string): OpenCodeAccountSource {
   const source = catalog?.providers.find((entry) => entry.id === provider)?.source;
   if (source === 'env' || source === 'config') return source;
@@ -267,6 +275,11 @@ export interface ListOpenCodeAccountsInput {
   storeLabels: Readonly<Record<string, string>>;
 }
 
+/** @description The name of OpenCode's own store login of `provider`: the one the operator gave it, else the provider id. */
+export function getOpenCodeStoreAccountLabel(storeLabels: Readonly<Record<string, string>>, provider: string): string {
+  return storeLabels[provider] ?? provider;
+}
+
 /**
  * @description Every OpenCode account: OpenCode's own store (each stored sign-in, then each provider the catalog counts as
  * connected without one) and every named login. Sorted the way OpenCode lists providers ({@link compareOpenCodeProviders});
@@ -285,7 +298,7 @@ export function listOpenCodeAccounts(input: ListOpenCodeAccountsInput): OpenCode
       id: openCodeStoreAccountId,
       provider,
       providerName: getOpenCodeProviderName(catalog, provider),
-      label: input.storeLabels[provider] ?? provider,
+      label: getOpenCodeStoreAccountLabel(input.storeLabels, provider),
       source,
       isSignedIn: true,
       authKind: credential?.kind ?? null,

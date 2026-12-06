@@ -41,6 +41,7 @@ import {
   getFallbackChainRevision,
   getFallbackEntryAvailability,
   checkIsClaudeProfileMissingFromChain,
+  checkIsOpenCodeAccountMissingFromChain,
   getClaudeLaunchChainScope,
   getFallbackSwitchTapDecision,
   listOpenCodeModelsOfProvider,
@@ -563,6 +564,16 @@ test('an account is «missing from the list» only when the list names Claude ac
   assert.equal(checkIsClaudeProfileMissingFromChain([claude('default')], 'work'), true, 'the list names another Claude account');
   assert.equal(checkIsClaudeProfileMissingFromChain([claude('default'), claude('work', 'opus')], 'work'), false, 'listed (any model)');
   assert.equal(checkIsClaudeProfileMissingFromChain([claude('default'), { ...claude('work'), disabled: true }], 'work'), false, 'switched off on purpose is not «missing»');
+});
+
+test('an OpenCode login is «missing from the list» only when the list names OpenCode logins and none of that provider on that login', () => {
+  assert.equal(checkIsOpenCodeAccountMissingFromChain([], 'openai', 'second'), false, 'an empty list restricts nothing');
+  assert.equal(checkIsOpenCodeAccountMissingFromChain([claude('default')], 'openai', 'second'), false, 'a list of Claude rungs names no OpenCode login');
+  assert.equal(checkIsOpenCodeAccountMissingFromChain([openCode('openai', 'gpt-5')], 'openai', 'second'), true, 'the store login of the provider is not the named one');
+  assert.equal(checkIsOpenCodeAccountMissingFromChain([openCodeOn('second', 'openai', 'gpt-5')], 'openai', undefined), true, 'nor the other way round');
+  assert.equal(checkIsOpenCodeAccountMissingFromChain([openCodeOn('second', 'openrouter', 'x')], 'openai', 'second'), true, 'another provider of the same folder id is another login');
+  assert.equal(checkIsOpenCodeAccountMissingFromChain([openCode('google', 'gemini'), openCodeOn('second', 'openai', 'gpt-5-mini')], 'openai', 'second'), false, 'listed (any model)');
+  assert.equal(checkIsOpenCodeAccountMissingFromChain([{ ...openCode('openai', 'gpt-5'), disabled: true }], 'openai', undefined), false, 'switched off on purpose is not «missing»');
 });
 
 test('the confirmation buttons of the new-backend question bake the list revision (toggle also its index) and round-trip', () => {

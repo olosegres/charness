@@ -56,12 +56,24 @@ process.stdin.once('data', (line) => { fs.writeFileSync(dir + '/claude.code', li
 const fakeOpenCodeSource = `
 const fs = require('fs');
 const http = require('http');
+const path = require('path');
 const dir = process.env.FAKE_LOGIN_DIR;
 fs.writeFileSync(dir + '/opencode.pid', String(process.pid));
-if (process.env.FAKE_OPENCODE_MODE === 'loopback') {
+fs.writeFileSync(dir + '/opencode.argv', JSON.stringify(process.argv.slice(2)));
+fs.writeFileSync(dir + '/opencode.datahome', process.env.XDG_DATA_HOME || '');
+if (process.env.FAKE_OPENCODE_MODE === 'fail') {
+  process.stdout.write('\\u001b[31m■\\u001b[39m  Failed to authorize: Error: listen EADDRINUSE: address already in use :::1455\\n');
+  setTimeout(() => process.exit(1), 50);
+} else if (process.env.FAKE_OPENCODE_MODE === 'loopback') {
   const server = http.createServer((request, response) => {
     fs.writeFileSync(dir + '/opencode.callback', request.url);
-    response.end('ok', () => process.exit(1));
+    const token = process.env.FAKE_OPENCODE_TOKEN;
+    if (token) {
+      const authDir = path.join(process.env.XDG_DATA_HOME || path.join(process.env.HOME, '.local', 'share'), 'opencode');
+      fs.mkdirSync(authDir, { recursive: true });
+      fs.writeFileSync(path.join(authDir, 'auth.json'), JSON.stringify({ openai: { type: 'oauth', access: token, refresh: 'r', expires: Date.now() + 3600000 } }));
+    }
+    response.end('ok', () => process.exit(token ? 0 : 1));
   });
   server.listen(0, '127.0.0.1', () => {
     const redirect = encodeURIComponent('http://localhost:' + server.address().port + '/auth/callback');
@@ -143,7 +155,7 @@ function readFakeFile(name: string): string {
 describe('agentLogin: the sign-in drivers', () => {
   before(() => {
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-login-'));
-    for (const name of ['CLAUDE_BIN', 'OPENCODE_BIN', 'FAKE_LOGIN_DIR', 'HOME', 'XDG_DATA_HOME']) savedEnv[name] = process.env[name];
+    for (const name of ['CLAUDE_BIN', 'OPENCODE_BIN', 'FAKE_LOGIN_DIR', 'HOME', 'XDG_DATA_HOME', 'FAKE_OPENCODE_MODE', 'FAKE_OPENCODE_TOKEN']) savedEnv[name] = process.env[name];
     process.env.CLAUDE_BIN = writeLauncher('claude', fakeClaudeSource);
     process.env.OPENCODE_BIN = writeLauncher('opencode', fakeOpenCodeSource);
     process.env.FAKE_LOGIN_DIR = workDir;
@@ -458,7 +470,7 @@ describe('agentLogin: the sign-in drivers', () => {
     assert.equal(isCodeConsumed, true);
     assert.deepEqual(recorded.deletedMessageIds, [secretMessageId], 'the code message is a single-use secret');
     assert.ok(recorded.replies.includes(openCodeRelayNotice));
-    await waitUntil('the failure notice', () => recorded.replies.some((reply) => reply.includes('`openai`') && reply.includes("didn't complete")));
+    await waitUntil('the failure notice', () => recorded.replies.some((reply) => reply === '❌ «openai» (openai) was not signed in: the sign-in did not finish. Sign in again from /accounts.'));
 
     assert.equal(readFakeFile('opencode.code'), pastedCode, 'the code reached the CLI');
     assert.equal(login.checkIsOpenCodeOAuthAwaitingReply(key), false, 'the finished flow is forgotten');
@@ -478,7 +490,7 @@ describe('agentLogin: the sign-in drivers', () => {
       assert.deepEqual(recorded.deletedMessageIds, [secretMessageId], 'the code message is a single-use secret');
       await waitUntil('the callback to reach the CLI', () => fs.existsSync(path.join(workDir, 'opencode.callback')));
       assert.equal(readFakeFile('opencode.callback'), `/auth/callback?code=${pastedCode}&state=${loopbackState}`);
-      await waitUntil('the failure notice', () => recorded.replies.some((reply) => reply.includes("didn't complete")));
+      await waitUntil('the failure notice', () => recorded.replies.some((reply) => reply.includes('was not signed in')));
     } finally {
       delete process.env.FAKE_OPENCODE_MODE;
     }
@@ -502,7 +514,87 @@ describe('agentLogin: the sign-in drivers', () => {
       assert.equal(await login.submitOpenCodeOAuthReply(key, callback.href, secretMessageId), true);
       assert.deepEqual(recorded.deletedMessageIds, [secretMessageId]);
       assert.ok(recorded.replies.includes(openCodeRelayNotice));
-      await waitUntil('the failure notice', () => recorded.replies.some((reply) => reply.includes("didn't complete")));
+      await waitUntil('the failure notice', () => recorded.replies.some((reply) => reply.includes('was not signed in')));
+    } finally {
+      login.cancelPendingLogin(key);
+      delete process.env.FAKE_OPENCODE_MODE;
+    }
+  });
+
+  it('OpenCode OAuth of a named login by the browser method: runs in its folder, names the account, finishes on the pasted callback and confirms with the subscription\'s email and plan', async () => {
+    const recorded = createRecordedPorts('{"loggedIn":true}');
+    const askedTitles: Array<string | undefined> = [];
+    const login = createAgentLogin({
+      ...recorded.ports,
+      getOpenCodeAccountTitle: async (providerId, profile) => {
+        askedTitles.push(profile?.id);
+        return { name: profile?.label ?? providerId, providerName: 'OpenAI' };
+      },
+      checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => providerId === 'openai' && accountId === 'second',
+    });
+    const dataHome = path.join(workDir, 'profiles', 'second');
+    const profile = { id: 'second', provider: 'openai', label: 'Second', dataHome };
+    const claims = { 'https://api.openai.com/profile': { email: 'second@example.com' }, 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } };
+    process.env.FAKE_OPENCODE_MODE = 'loopback';
+    process.env.FAKE_OPENCODE_TOKEN = `e30.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.sig`;
+    try {
+      await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)', profile);
+      await waitUntil('the loopback hint', () => recorded.replies.some((reply) => reply.endsWith(escToCancelHint)));
+      assert.deepEqual(JSON.parse(readFakeFile('opencode.argv')), ['auth', 'login', '-p', 'openai', '-m', 'ChatGPT Pro/Plus (browser)'], 'the operator\'s method, never a forced one');
+      assert.equal(readFakeFile('opencode.datahome'), dataHome, 'the sign-in lands in the login\'s own folder');
+      assert.deepEqual(askedTitles, ['second'], 'the account is named once, at the start');
+      assert.match(recorded.replies[0], /^🔓 To sign in «Second» \(OpenAI\): open https:\/\/auth\.example\.test\/authorize\?\S+ and sign in with the account you want here\.$/);
+      assert.ok(recorded.replies[1].includes('localhost') && recorded.replies[1].endsWith(escToCancelHint));
+
+      assert.equal(await login.submitOpenCodeOAuthReply(key, pastedCode, secretMessageId), true);
+      assert.deepEqual(recorded.deletedMessageIds, [secretMessageId]);
+      await waitUntil('the confirmation', () => recorded.replies.some((reply) => reply.startsWith('✅')));
+      const confirmation = recorded.replies.find((reply) => reply.startsWith('✅')) ?? '';
+      assert.equal(confirmation.split('\n')[0], '✅ OpenCode account «Second» signed in: OpenAI · ChatGPT plus, second@example.com.');
+      assert.match(confirmation, /\n💡 Account Second is not in the \/limits_autoswitch list yet/);
+      assert.ok(!confirmation.includes(process.env.FAKE_OPENCODE_TOKEN), 'the token is never echoed');
+    } finally {
+      login.cancelPendingLogin(key);
+      delete process.env.FAKE_OPENCODE_MODE;
+      delete process.env.FAKE_OPENCODE_TOKEN;
+    }
+  });
+
+  it('OpenCode OAuth busy rule: a browser sign-in waiting for its callback in one topic refuses the same provider and method in another, naming that topic; so does the same account by any method', async () => {
+    const recorded = createRecordedPorts('{"loggedIn":true}');
+    const login = createAgentLogin({ ...recorded.ports, getTopicLabel: (topicKey) => (topicKey.thread === key.thread ? '«Research»' : '«Other»') });
+    const otherKey = makeTelegramKey(-1001111111111, 4343);
+    const profile = { id: 'second', provider: 'openai', label: 'Second', dataHome: path.join(workDir, 'profiles', 'second') };
+    process.env.FAKE_OPENCODE_MODE = 'loopback';
+    try {
+      await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)');
+      await waitUntil('the loopback hint', () => login.checkIsOpenCodeOAuthAwaitingReply(key));
+      const firstPid = readFakeFile('opencode.pid');
+
+      await login.startOpenCodeOAuthLogin(otherKey, 'openai', 'ChatGPT Pro/Plus (browser)', profile);
+      assert.equal(recorded.replies.at(-1), '⏳ Another openai sign-in in the browser is waiting (topic «Research»). OpenCode runs one at a time on this machine: finish it or /esc it there, or sign in another way.');
+      assert.equal(readFakeFile('opencode.pid'), firstPid, 'no second sign-in process was started');
+      assert.equal(login.checkIsOpenCodeOAuthAwaitingReply(otherKey), false);
+
+      await login.startOpenCodeOAuthLogin(otherKey, 'openai', 'ChatGPT Pro/Plus (headless)');
+      assert.equal(recorded.replies.at(-1), '⏳ «openai» (openai) is already signing in (topic «Research»): finish it or /esc it there.', 'the store login is signing in already');
+      assert.equal(readFakeFile('opencode.pid'), firstPid);
+      assert.equal(login.checkIsOpenCodeOAuthAwaitingReply(key), true, 'the waiting flow is left alone');
+    } finally {
+      login.cancelPendingLogin(key);
+      login.cancelPendingLogin(otherKey);
+      delete process.env.FAKE_OPENCODE_MODE;
+    }
+  });
+
+  it('OpenCode OAuth: the CLI\'s own failure reason (a busy callback port) reaches the topic', async () => {
+    const recorded = createRecordedPorts('{"loggedIn":true}');
+    const login = createAgentLogin(recorded.ports);
+    process.env.FAKE_OPENCODE_MODE = 'fail';
+    try {
+      await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)');
+      await waitUntil('the failure line', () => recorded.replies.length > 0);
+      assert.deepEqual(recorded.replies, ['❌ «openai» (openai) was not signed in: listen EADDRINUSE: address already in use :::1455. Sign in again from /accounts.']);
     } finally {
       login.cancelPendingLogin(key);
       delete process.env.FAKE_OPENCODE_MODE;

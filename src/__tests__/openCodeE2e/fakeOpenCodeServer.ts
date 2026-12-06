@@ -7,6 +7,7 @@
  *   • `GET /global/event` — the one multiplexed SSE stream: a `server.connected` frame, then a heartbeat;
  *   • `GET /config` (also `?directory=`) — the default model and the plugin list (with the bot's compaction plugin,
  *     so the bot does not recreate the folder's instance); `GET /config/providers` — the models and their variants;
+ *   • `GET /provider/auth` — OpenAI's three sign-in methods; `GET /provider` — the served providers with their names, none connected;
  *   • `GET|POST /mcp?directory=` — the runtime MCP table (the bot registers its `charness` server there); `POST /mcp/:name/disconnect` leaves
  *     an entry `disabled` (`seedMcpServer` gives an instance a server it held before the bot registered anything);
  *   • `POST /session?directory=`, `GET /session/:id`, `GET /session?directory=`, `GET /session/:id/message` (the prompts it received, as stored user messages),
@@ -189,6 +190,16 @@ export interface FakeOpenCodeOptions {
    */
   isAbortedStepAnnounced?: boolean;
 }
+
+/** OpenCode's ChatGPT plugin's sign-in methods, as `GET /provider/auth` lists them. */
+const chatGptAuthMethods = [
+  { type: 'oauth', label: 'ChatGPT Pro/Plus (browser)' },
+  { type: 'oauth', label: 'ChatGPT Pro/Plus (headless)' },
+  { type: 'api', label: 'Manually enter API Key' },
+];
+
+/** The display names `GET /provider` gives the providers the fake knows; any other provider is named by its id. */
+const providerDisplayNames: Readonly<Record<string, string>> = { openai: 'OpenAI', openrouter: 'OpenRouter', google: 'Google', anthropic: 'Anthropic' };
 
 /** What the plugin's `experimental.session.compacting` hook takes and fills, as OpenCode calls it. */
 type CompactingHook = (input: { sessionID: string }, output: { context: string[] }) => Promise<void>;
@@ -687,6 +698,8 @@ export class FakeOpenCodeServer {
     if (method === 'GET' && record.path === '/global/event') return this.openEventStream(response);
     if (method === 'GET' && record.path === '/config') return reply(this.buildConfig());
     if (method === 'GET' && record.path === '/config/providers') return reply(this.buildProviders());
+    if (method === 'GET' && record.path === '/provider/auth') return reply({ openai: chatGptAuthMethods });
+    if (method === 'GET' && record.path === '/provider') return reply(this.buildProviderCatalog());
     if (method === 'GET' && record.path === '/mcp') return reply(this.buildMcpStatus(record.directory));
     if (method === 'POST' && record.path === '/mcp') return reply(this.registerMcp(record));
     const mcpDisconnectMatch = method === 'POST' ? /^\/mcp\/([^/]+)\/disconnect$/.exec(record.path) : null;
@@ -743,6 +756,12 @@ export class FakeOpenCodeServer {
   private buildConfig(): { defaultModel: { providerID: string; modelID: string }; plugin: string[] } {
     const [providerID, ...rest] = this.options.defaultModel.split('/');
     return { defaultModel: { providerID, modelID: rest.join('/') }, plugin: [`file:///fake-opencode/plugins/${loadBuiltOpenCodeCompactPlugin().openCodeCompactPluginFileName}`] };
+  }
+
+  /** `GET /provider`: every provider of the served models with its name; none counts as connected (the sign-ins say who is). */
+  private buildProviderCatalog(): { all: Array<{ id: string; name: string; env: string[] }>; connected: string[] } {
+    const ids = [...new Set(this.options.models.map((label) => label.split('/')[0]))];
+    return { all: ids.map((id) => ({ id, name: providerDisplayNames[id] ?? id, env: [] })), connected: [] };
   }
 
   private buildProviders(): { providers: Array<{ id: string; models: Record<string, { variants: Record<string, object> }> }> } {

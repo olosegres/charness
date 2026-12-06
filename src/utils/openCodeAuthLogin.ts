@@ -21,6 +21,7 @@
  */
 
 import * as path from 'path';
+import { t } from '../i18n';
 
 /** One auth method offered by a provider in the `/provider/auth` catalog. */
 export interface OpenCodeAuthMethod {
@@ -31,6 +32,9 @@ export interface OpenCodeAuthMethod {
   /** Whether the method carries extra `prompts` (multi-step, e.g. an instance URL). */
   hasPrompts: boolean;
 }
+
+/** OpenCode's own label of the one-field API-key method (what `/provider/auth` lists, and what it offers any provider without a plugin). */
+const apiKeyMethodLabel = 'Manually enter API Key';
 
 /**
  * @description Strip ANSI/OSC escape sequences and carriage returns so the
@@ -87,7 +91,7 @@ export function getGenericProviderAuthMethods(raw: unknown, providerId: string):
     return (provider as { id?: unknown }).id === providerId;
   });
   return isAvailable
-    ? [{ type: 'api', label: 'Manually enter API Key', hasPrompts: false }]
+    ? [{ type: 'api', label: apiKeyMethodLabel, hasPrompts: false }]
     : [];
 }
 
@@ -206,14 +210,67 @@ export function checkIsOpenCodeOAuthSucceeded(input: {
 }
 
 /**
- * @description Short button label for a method in the `/connect` picker: a lock
- * for OAuth, a key for API. The catalog label is used verbatim but capped so a
- * long label never blows the inline-button width.
+ * The methods the bot names in its own words: OpenCode's ChatGPT plugin's three (its labels, verbatim from
+ * `/provider/auth`) and OpenCode's ordinary one-field API key, which any provider may offer.
  */
-export function buildConnectMethodButtonLabel(method: OpenCodeAuthMethod): string {
+export type KnownOpenCodeAuthMethod = 'chatGptBrowser' | 'chatGptDevice' | 'apiKey';
+
+const chatGptProviderId = 'openai';
+const chatGptMethodLabels: Readonly<Record<string, KnownOpenCodeAuthMethod>> = {
+  'ChatGPT Pro/Plus (browser)': 'chatGptBrowser',
+  'ChatGPT Pro/Plus (headless)': 'chatGptDevice',
+};
+
+const knownMethodButtonKeys: Readonly<Record<KnownOpenCodeAuthMethod, string>> = {
+  chatGptBrowser: 'connect.method_chatGptBrowser',
+  chatGptDevice: 'connect.method_chatGptDevice',
+  apiKey: 'connect.method_apiKey',
+};
+const knownMethodHintKeys: Readonly<Record<KnownOpenCodeAuthMethod, string>> = {
+  chatGptBrowser: 'connect.methodHint_chatGptBrowser',
+  chatGptDevice: 'connect.methodHint_chatGptDevice',
+  apiKey: 'connect.methodHint_apiKey',
+};
+
+/** @description Which of the bot's own named methods `method` of `providerId` is; `null` for any other (shown with its catalog label). */
+export function getKnownOpenCodeAuthMethod(providerId: string, method: OpenCodeAuthMethod): KnownOpenCodeAuthMethod | null {
+  if (method.type === 'api' && !method.hasPrompts && method.label === apiKeyMethodLabel) return 'apiKey';
+  if (providerId !== chatGptProviderId || method.type !== 'oauth') return null;
+  return chatGptMethodLabels[method.label] ?? null;
+}
+
+/**
+ * @description Short button label for a method in the sign-in method menu: the bot's own words for a known method
+ * (🌐 ChatGPT in the browser · 📟 ChatGPT with a device code · 🔑 API key), else a lock for OAuth, a key for API with the
+ * catalog label verbatim, capped so a long label never blows the inline-button width.
+ */
+export function buildConnectMethodButtonLabel(providerId: string, method: OpenCodeAuthMethod): string {
+  const known = getKnownOpenCodeAuthMethod(providerId, method);
+  if (known !== null) return t(knownMethodButtonKeys[known]);
   const emoji = checkIsOAuthMethod(method) ? '🔓' : '🔑';
   const label = method.label.length > 40 ? `${method.label.slice(0, 39)}…` : method.label;
   return `${emoji} ${label}`;
+}
+
+/** @description The menu's one-line explanation of a known method (what the operator will do); `null` for any other. */
+export function getConnectMethodHint(providerId: string, method: OpenCodeAuthMethod): string | null {
+  const known = getKnownOpenCodeAuthMethod(providerId, method);
+  return known === null ? null : t(knownMethodHintKeys[known]);
+}
+
+const failureReasonMaxLength = 200;
+const failureLineRe = /Failed to authorize(?::[ \t]*([^\n]*))?/g;
+
+/**
+ * @description Why `opencode auth login` failed, in its own words: the reason of its last `Failed to authorize: <reason>`
+ * line (a busy callback port, the 5-minute callback timeout, a refused token exchange), trimmed and capped; `null` when
+ * the output names none. The output never carries the pasted code (it goes to the callback server, not the terminal).
+ */
+export function parseOpenCodeAuthLoginFailure(ptyOutput: string): string | null {
+  const matches = [...stripAnsiForDetection(ptyOutput).matchAll(failureLineRe)];
+  const reason = matches.at(-1)?.[1]?.replace(/^Error:\s*/, '').trim() ?? '';
+  if (reason === '') return null;
+  return reason.length > failureReasonMaxLength ? `${reason.slice(0, failureReasonMaxLength - 1)}…` : reason;
 }
 
 // ── Loopback (browser) OAuth support ─────────────────────────────────────────

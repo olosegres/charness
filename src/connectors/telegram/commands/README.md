@@ -90,6 +90,15 @@ it. A pasted provider key is deleted from the topic as a secret only when it can
 one stays visible and the connect stays armed. The OAuth buttons reach the sign-in driver
 (`../../../agentLogin/`) through the `startOpenCodeOAuthLogin` port.
 
+**The sign-in method menu** (`showConnectMethodPicker(key, provider, profile?)`) serves every OpenCode account: `/connect <provider>`
+and the store rows (no `profile`), and a named login (`profile`). Its methods come from the default server's `/provider/auth` (the same
+plugins serve every login); OpenAI's three and OpenCode's one-field API key get the bot's own words and a line each
+(`utils/openCodeAuthLogin.ts` `buildConnectMethodButtonLabel` / `getConnectMethodHint`), any other method its catalog label; a provider
+with ONE method skips the menu. The menu is kept per MESSAGE (`connectMethodLists`, bounded), so an older menu signs in its own
+account, never a newer menu's. A named login's API key (`pendingProviderConnects` carries its `profile`) goes into that login's own
+`auth.json` (`writeOpenCodeProfileApiKey`, `0600`, atomic) and its server reloads — never into OpenCode's store; a login removed since
+the key was asked gets nothing.
+
 The model level of the picker is drawn by the SHARED model page (`modelPage.ts`, below): `buildModelPageRender` hands it the
 `/model` callbacks (`mdlp_` arrows, `mdl_` picks, `mdlback`) and keeps the numbered list and the header for itself.
 
@@ -511,7 +520,7 @@ the text says how each provider is signed in (`accounts.providerSubscription` fo
 subscription's usage windows under it like an account's (`state.openCodeProviderUsage`, `utils/openCodeUsage.ts`). Typed form: `/accounts use <provider>/<model>`
 (a value with a `/`; never in General). The factory returns `pickClaudeAccount` (the `/accounts` pick, login check included) for the `/limits` board.
 
-**Named OpenAI logins:** the OpenAI add button uses the same name capture and validation as Claude, then starts the OpenCode headless OAuth driver with a separate data home. Signed-in accounts get a named pick button in a topic and a key button to reauthenticate. Only the topic's selected account carries the check mark; the default provider rows still use the default OpenCode server.
+**Named OpenAI logins:** the OpenAI add button uses the same name capture and validation as Claude, then shows the sign-in method menu of `modelProviders.ts` (`showConnectMethodPicker(key, provider, profile)`, through the `showOpenCodeSignInMethods` port) for that login; the OAuth methods run the sign-in driver with the login's own data home, the API key is written into its own `auth.json`. Signed-in accounts get a named pick button in a topic and a key button to reauthenticate. Only the topic's selected account carries the check mark; the default provider rows still use the default OpenCode server.
 
 ## `fallbackChain.ts`
 

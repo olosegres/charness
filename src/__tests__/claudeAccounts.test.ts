@@ -127,7 +127,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
         startedConnects.push({ key, providerId });
       },
       // The setting is `/limits`'s (`fallbackChain.ts`); here a stand-in writes the same state and words it tersely.
-      startOpenCodeProfileLogin: async () => {},
+      showOpenCodeSignInMethods: async () => {},
       pickOpenCodeProfile: async () => '',
       applyAutoSwitch: async (key, isGeneral, enabled) => {
         if (isGeneral) await harness.state.setClaudeAutoSwitchOnLimitGlobalDefault(enabled);

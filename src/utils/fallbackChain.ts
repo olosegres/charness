@@ -268,6 +268,16 @@ export function checkIsClaudeProfileMissingFromChain(chain: readonly FallbackCha
   return getClaudeChainExclusion(name, getClaudeLaunchChainScope(chain)) === 'notListed';
 }
 
+/**
+ * @description Whether the list names OpenCode logins but none of `providerId` on this login (`account` absent = OpenCode's own
+ * store) — the OpenCode twin of {@link checkIsClaudeProfileMissingFromChain}: a sign-in confirmation then tells the operator to
+ * add it. A login listed only with switched-off rungs is not it, nor is any login when the list names no OpenCode rung.
+ */
+export function checkIsOpenCodeAccountMissingFromChain(chain: readonly FallbackChainEntry[], providerId: string, account?: string): boolean {
+  const openCodeRungs = chain.filter((entry) => entry.backend === 'opencode');
+  return openCodeRungs.length > 0 && !openCodeRungs.some((entry) => entry.providerId === providerId && checkIsSameOpenCodeAccount(entry, { account }));
+}
+
 /** Flip the rung at `index` between included and excluded (a NEW chain). */
 export function toggleFallbackEntryDisabled(chain: readonly FallbackChainEntry[], index: number): FallbackChainEditResult {
   if (!Number.isInteger(index) || index < 0 || index >= chain.length) return { ok: false, reason: 'outOfRange' };

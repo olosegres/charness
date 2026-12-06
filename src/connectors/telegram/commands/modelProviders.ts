@@ -3,7 +3,7 @@
  * provider credential flows — with their buttons. See README.md in this folder.
  */
 import { Markup, type Context } from 'telegraf';
-import { getAdapter, getThreadAdapter } from '../../../adapters/createAdapter';
+import { getAdapter, getOpenCodeProfileAdapter, getThreadAdapter } from '../../../adapters/createAdapter';
 import { openCodeAdapterName } from '../../../adapters/adapterNames';
 import type { AgentAdapter, EffortSetOutcome } from '../../../types';
 import type { SessionKey } from '../../../sessionKey';
@@ -52,15 +52,31 @@ import {
   checkIsPlausibleProviderApiKey,
   buildConnectMethodButtonLabel,
   checkIsOAuthMethod,
+  getConnectMethodHint,
 } from '../../../utils/openCodeAuthLogin';
-import { getCallbackMessageId } from './callbackMessage';
+import { getOpenCodeProfile, writeOpenCodeProfileApiKey, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
+import { appendLimitsListNote, formatOpenCodeAccountTitle, type OpenCodeAccountTitle } from '../../../agentLogin/agentLogin';
+import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { buildModelPageButtons, modelPageSize } from './modelPage';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
 import type { BotCore } from './botCore';
 
 export interface PendingProviderConnect {
   providerId: string;
+  /** The named login the key signs in; absent = OpenCode's own store (`PUT /auth`). */
+  profile?: OpenCodeProfile;
 }
+
+/** One sign-in method menu, kept per MESSAGE: the account it signs in and its methods in catalog order (`connm_<index>`). */
+export interface ConnectMethodSnapshot {
+  providerId: string;
+  methods: OpenCodeAuthMethod[];
+  /** Absent = OpenCode's own store. */
+  profile?: OpenCodeProfile;
+}
+
+/** How many method menus are kept; an older menu's buttons answer «expired». */
+const connectMethodSnapshotLimit = 20;
 
 const defaultConnectProviderId = 'openai';
 
@@ -345,9 +361,15 @@ export interface ModelProvidersPorts
   awaitingFolderName: Set<string>;
   threadModelLists: Map<string, string[]>;
   pendingProviderConnects: Map<string, PendingProviderConnect>;
-  connectMethodLists: Map<string, { providerId: string; methods: OpenCodeAuthMethod[] }>;
+  connectMethodLists: Map<string, ConnectMethodSnapshot>;
   disconnectProviderLists: Map<string, string[]>;
-  startOpenCodeOAuthLogin: (key: SessionKey, providerId: string, methodLabel: string) => Promise<void>;
+  startOpenCodeOAuthLogin: (key: SessionKey, providerId: string, methodLabel: string, profile?: OpenCodeProfile) => Promise<void>;
+  /** What the sign-in messages call an OpenCode account (`profile` absent = OpenCode's own store); the same reader the sign-in driver uses. */
+  getOpenCodeAccountTitle: (providerId: string, profile: OpenCodeProfile | undefined) => Promise<OpenCodeAccountTitle>;
+  /** Whether the `/limits_autoswitch` list names OpenCode logins but not this one (`accountId` absent = the store login). */
+  checkIsOpenCodeAccountMissingFromLimitsList: (providerId: string, accountId: string | undefined) => boolean;
+  /** The data directory the named logins live in. */
+  getDataDir: () => string;
   /** Where `settings.json` (the instance default effort `/effort` sets in General) lives. */
   getInstanceSettingsPath: () => string;
 }
@@ -358,7 +380,7 @@ export interface ModelProvidersPorts
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, getInstanceSettingsPath, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, getOpenCodeAccountTitle, checkIsOpenCodeAccountMissingFromLimitsList, getDataDir, getInstanceSettingsPath, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -437,12 +459,38 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     return getRecentModelsInCatalog(getState().getRecentModels(), catalog);
   }
 
-  function armProviderConnect(key: SessionKey, providerId: string): void {
+  function armProviderConnect(key: SessionKey, providerId: string, profile?: OpenCodeProfile): void {
     const keyString = keyToString(key);
     awaitingModelSelection.delete(keyString);
     awaitingSessionSelection.delete(keyString);
     awaitingFolderName.delete(keyString);
-    pendingProviderConnects.set(keyString, { providerId });
+    pendingProviderConnects.set(keyString, profile === undefined ? { providerId } : { providerId, profile });
+  }
+
+  /**
+   * @description A key pasted for a named login (its message already deleted): written into that login's own sign-in file
+   * and its server told to reload — never OpenCode's store. A login removed (or re-created for another provider) since the
+   * key was asked gets nothing. The key is never logged or echoed.
+   */
+  async function saveNamedLoginApiKey(key: SessionKey, asked: OpenCodeProfile, apiKey: string): Promise<void> {
+    const profile = getOpenCodeProfile(getDataDir(), asked.id);
+    if (profile === undefined || profile.provider !== asked.provider) {
+      await replyToThread(key, t('connect.account_gone', { name: asked.label }));
+      return;
+    }
+    const account = await getOpenCodeAccountTitle(profile.provider, profile);
+    try {
+      writeOpenCodeProfileApiKey(profile, apiKey);
+    } catch (e) {
+      console.warn(`[connect] the API key of the OpenCode login ${profile.id} could not be saved:`, e instanceof Error ? e.message : e);
+      await replyToThread(key, t('connect.oauth_failed', { account: formatOpenCodeAccountTitle(account), reason: t('connect.keyNotSaved') }));
+      return;
+    }
+    const adapter = getOpenCodeProfileAdapter(profile);
+    if (adapter.reloadProviderAuth && !(await adapter.reloadProviderAuth())) console.warn(`[connect] the OpenCode login ${profile.id} did not reload its sign-in; its next start reads the key`);
+    console.log(`[connect] an API key was stored for the OpenCode login ${profile.id}`);
+    const confirmation = t('connect.apiKey_success_account', { name: account.name, provider: account.providerName });
+    await replyToThread(key, appendLimitsListNote(confirmation, account.name, checkIsOpenCodeAccountMissingFromLimitsList(profile.provider, profile.id)));
   }
 
   async function handleProviderConnectKey(
@@ -450,10 +498,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     providerId: string,
     apiKey: string,
     secretMessageId: number | null,
+    profile?: OpenCodeProfile,
   ): Promise<void> {
     const trimmedApiKey = apiKey.trim();
     if (!trimmedApiKey) {
-      armProviderConnect(key, providerId);
+      armProviderConnect(key, providerId, profile);
       await replyToThread(key, t('connect.empty_key'));
       return;
     }
@@ -463,13 +512,17 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     // (cryptically) on the next request. An implausible value is NOT a secret, so
     // keep it visible, re-arm, and hint. (live 2026-07-20)
     if (!checkIsPlausibleProviderApiKey(trimmedApiKey)) {
-      armProviderConnect(key, providerId);
+      armProviderConnect(key, providerId, profile);
       await replyToThread(key, t('connect.invalid_key'));
       return;
     }
     // A plausible key IS a single-use secret → delete it from history now.
     if (secretMessageId !== null) {
       await deleteThreadMessage(key, secretMessageId);
+    }
+    if (profile !== undefined) {
+      await saveNamedLoginApiKey(key, profile, trimmedApiKey);
+      return;
     }
 
     const adapter = getAdapter('opencode');
@@ -486,12 +539,13 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   }
 
   /**
-   * @description Show the `/connect <provider>` method picker: one inline button
-   * per auth method from the live catalog — OAuth (subscription/account, driven
-   * out-of-band via `opencode auth login` in a pty) and the API-key method (the
-   * existing key-paste flow). Tapping a button fires the `connm_<idx>` callback.
+   * @description The sign-in method menu of an OpenCode account (`profile` absent = OpenCode's own store; `/connect
+   * <provider>` and every account's «sign in»): one button per method of the default server's catalog (the same plugins
+   * serve every login), the bot's own words and a one-line explanation for the known ones (🌐 browser · 📟 device code ·
+   * 🔑 API key). A provider with ONE method skips the menu. The menu is kept per message, so an older menu (another
+   * account's) can never sign in the account of a newer one.
    */
-  async function showConnectMethodPicker(key: SessionKey, providerId: string): Promise<void> {
+  async function showConnectMethodPicker(key: SessionKey, providerId: string, profile?: OpenCodeProfile): Promise<void> {
     const adapter = getAdapter('opencode');
     if (!adapter.fetchProviderAuthMethods) {
       await replyToThread(key, t('connect.unsupported_backend'));
@@ -509,15 +563,36 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await replyToThread(key, t('connect.no_methods', { provider: providerId }));
       return;
     }
-    connectMethodLists.set(keyToString(key), { providerId, methods });
-    const buttons = methods.map((m, i) =>
-      Markup.button.callback(buildConnectMethodButtonLabel(m), `connm_${i}`),
-    );
-    await replyToThread(
+    const snapshot: ConnectMethodSnapshot = profile === undefined ? { providerId, methods } : { providerId, methods, profile };
+    if (methods.length === 1) {
+      await startConnectMethod(key, snapshot, methods[0]);
+      return;
+    }
+    const account = formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(providerId, profile));
+    const hints = methods.map((method) => getConnectMethodHint(providerId, method)).filter((hint) => hint !== null);
+    const buttons = methods.map((method, index) => Markup.button.callback(buildConnectMethodButtonLabel(providerId, method), `connm_${index}`));
+    const messageId = await replyToThread(
       key,
-      t('connect.pick_method', { provider: providerId }),
+      [t('connect.pick_method', { account }), ...hints].join('\n'),
       Markup.inlineKeyboard(buttons, { columns: 1 }),
     );
+    if (messageId !== null) rememberBoundedSnapshot(connectMethodLists, buildMessageSnapshotKey(key, messageId), snapshot, connectMethodSnapshotLimit);
+  }
+
+  /** A method picked (or the only one): OAuth runs `opencode auth login` out-of-band; the API key arms the key paste. */
+  async function startConnectMethod(key: SessionKey, snapshot: ConnectMethodSnapshot, method: OpenCodeAuthMethod): Promise<void> {
+    const { providerId, profile } = snapshot;
+    if (checkIsOAuthMethod(method)) {
+      await startOpenCodeOAuthLogin(key, providerId, method.label, profile);
+      return;
+    }
+    armProviderConnect(key, providerId, profile);
+    if (profile === undefined) {
+      await replyToThread(key, t('connect.prompt_key', { provider: providerId }));
+      return;
+    }
+    const account = formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(providerId, profile));
+    await replyToThread(key, `${t('connect.prompt_key_account', { account })}\n${t('login.esc_hint')}`);
   }
 
   /**
@@ -1149,19 +1224,12 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     bot.action(/^connm_(\d+)$/, async (ctx) => {
       const key = await authoriseContext(ctx);
       if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-      const entry = connectMethodLists.get(keyToString(key));
-      const idx = Number(ctx.match[1]);
-      const method = entry?.methods[idx];
+      const messageId = getCallbackMessageId(ctx);
+      const entry = messageId === null ? undefined : connectMethodLists.get(buildMessageSnapshotKey(key, messageId));
+      const method = entry?.methods[Number(ctx.match[1])];
       if (!entry || !method) { await ctx.answerCbQuery(t('cb.connect_method_expired')); return; }
       await ctx.answerCbQuery();
-      if (checkIsOAuthMethod(method)) {
-        // OAuth (subscription/account): drive `opencode auth login` out-of-band.
-        await startOpenCodeOAuthLogin(key, entry.providerId, method.label);
-        return;
-      }
-      // API-key method: arm the existing key-paste flow (next message is the key).
-      armProviderConnect(key, entry.providerId);
-      await replyToThread(key, t('connect.prompt_key', { provider: entry.providerId }));
+      await startConnectMethod(key, entry, method);
     });
 
     bot.action(effortLevelCallbackRe, async (ctx) => {

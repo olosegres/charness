@@ -756,8 +756,11 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
       await claudeTopic.tapAndAwaitAnswer(screen, 'acct_addchatgpt');
       await claudeTopic.waitForMessage('the name prompt', (message) => message.message_id > screen.message_id && message.text.includes('Send a name for this ChatGPT account'));
       fakeTelegram.pushOperatorMessage(threadId, label);
-      await claudeTopic.waitForMessage('the device sign-in', (message) => message.message_id > screen.message_id && message.text.includes(`To connect \`${label}\``) && message.text.includes('TEST-1234'));
-      await claudeTopic.waitForMessage('the named login confirmation', (message) => message.message_id > screen.message_id && message.text.includes(`\`${label}\` connected via OAuth`));
+      const menu = await claudeTopic.waitForMessage('the sign-in method menu', (message) => message.message_id > screen.message_id && message.text.startsWith(`🔐 «${label}» (OpenAI) — how to sign in?`));
+      assert.deepEqual(claudeTopic.getKeyboardLabels(menu), [['🌐 ChatGPT in the browser'], ['📟 ChatGPT with a device code'], ['🔑 API key']]);
+      await claudeTopic.tapAndAwaitAnswer(menu, 'connm_1');
+      await claudeTopic.waitForMessage('the device sign-in', (message) => message.message_id > menu.message_id && message.text.includes(`To sign in «${label}» (OpenAI)`) && message.text.includes('TEST-1234'));
+      await claudeTopic.waitForMessage('the named login confirmation', (message) => message.message_id > menu.message_id && message.text.startsWith(`✅ OpenCode account «${label}» signed in: OpenAI.`));
       const auth = path.join(getLayout().dataDir, 'opencode-profiles', id, 'opencode', 'auth.json');
       assert.equal(JSON.parse(fs.readFileSync(auth, 'utf8')).openai.access, id);
     }

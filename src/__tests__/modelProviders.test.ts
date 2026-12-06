@@ -21,13 +21,16 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { createModelProviders, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
+import { createModelProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { getInstanceDefaultEffort, setInstanceDefaultEffortReader } from '../effortLevels';
 import { createInstanceDefaultEffortReader, resetInstanceSettingsCache } from '../instanceSettings';
 import { clearEffortPref, saveEffortPref } from '../adapters/claudeCliAdapter';
 import { ClaudeJsonStreamAdapter } from '../adapters/claudeJsonStreamAdapter';
-import { getThreadAdapter, setThreadAdapter } from '../adapters/createAdapter';
+import { getAdapter, getThreadAdapter, setThreadAdapter } from '../adapters/createAdapter';
+import { createOpenCodeProfile, removeOpenCodeProfile } from '../utils/openCodeProfiles';
+import { getOpenCodeAuthFilePath } from '../utils/openCodeAuthLogin';
+import { buildMessageSnapshotKey } from '../connectors/telegram/commands/callbackMessage';
 import { claudeJsonStreamAdapterName, terminalAdapterName } from '../adapters/adapterNames';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { effortSameCallback } from '../utils/effortPickerPlan';
@@ -68,7 +71,16 @@ interface SignInRequest {
   key: SessionKey;
   providerId: string;
   methodLabel: string;
+  /** The named login it signs in; absent = OpenCode's own store. */
+  profileId?: string;
 }
+
+/** OpenCode's ChatGPT plugin's methods, as `/provider/auth` lists them. */
+const chatGptMethods: OpenCodeAuthMethod[] = [
+  { type: 'oauth', label: 'ChatGPT Pro/Plus (browser)', hasPrompts: false },
+  { type: 'oauth', label: 'ChatGPT Pro/Plus (headless)', hasPrompts: false },
+  { type: 'api', label: 'Manually enter API Key', hasPrompts: false },
+];
 
 let harness: CommandHarness;
 let modelProviders: ReturnType<typeof createModelProviders>;
@@ -78,7 +90,11 @@ const awaitingSessionSelection = new Set<string>();
 const awaitingFolderName = new Set<string>();
 const threadModelLists = new Map<string, string[]>();
 const pendingProviderConnects = new Map<string, PendingProviderConnect>();
-const connectMethodLists = new Map<string, { providerId: string; methods: OpenCodeAuthMethod[] }>();
+const connectMethodLists = new Map<string, ConnectMethodSnapshot>();
+/** The data dir the named logins of the test live in. */
+let dataDir = '';
+/** What the limits-list port answers. */
+let isAccountMissingFromLimitsList = false;
 const disconnectProviderLists = new Map<string, string[]>();
 const signInRequests: SignInRequest[] = [];
 /** The wake port a pick awaits first (`wakeSleepingSession`): nothing to wake, unless a test puts a move behind it. */
@@ -100,6 +116,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     harness = await createCommandHarness();
     keyString = keyToString(harness.key);
     settingsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'effort-settings-'));
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'connect-accounts-'));
     settingsPath = path.join(settingsDir, 'settings.json');
     // The wiring `bot.ts` does at start-up: the instance default effort is read from `settings.json`.
     setInstanceDefaultEffortReader(createInstanceDefaultEffortReader(() => settingsPath, (line) => settingsLogLines.push(line)));
@@ -112,9 +129,12 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       pendingProviderConnects,
       connectMethodLists,
       disconnectProviderLists,
-      startOpenCodeOAuthLogin: async (key, providerId, methodLabel) => {
-        signInRequests.push({ key, providerId, methodLabel });
+      startOpenCodeOAuthLogin: async (key, providerId, methodLabel, profile) => {
+        signInRequests.push({ key, providerId, methodLabel, ...(profile === undefined ? {} : { profileId: profile.id }) });
       },
+      getOpenCodeAccountTitle: async (providerId, profile) => ({ name: profile?.label ?? providerId, providerName: providerId === 'openai' ? 'OpenAI' : providerId }),
+      checkIsOpenCodeAccountMissingFromLimitsList: () => isAccountMissingFromLimitsList,
+      getDataDir: () => dataDir,
       getInstanceSettingsPath: () => settingsPath,
       wakeSleepingSession: (key) => wakeBeforePick(key),
     });
@@ -127,6 +147,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     setInstanceDefaultEffortReader(() => null);
     resetInstanceSettingsCache();
     fs.rmSync(settingsDir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
     await harness.stop();
   });
 
@@ -548,13 +569,90 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     assert.equal(harness.fakeTelegram.callbackAnswers.length, answersBefore + 1);
     assert.deepEqual(signInRequests, [], 'no snapshot, no sign-in');
 
-    connectMethodLists.set(keyString, {
-      providerId: 'openai',
-      methods: [{ type: 'oauth', label: 'ChatGPT Pro/Plus (browser)', hasPrompts: false }],
-    });
+    connectMethodLists.set(buildMessageSnapshotKey(harness.key, message), { providerId: 'openai', methods: chatGptMethods.slice(0, 1) });
     await harness.tapButton(message, 'connm_0');
     assert.deepEqual(signInRequests, [{ key: harness.key, providerId: 'openai', methodLabel: 'ChatGPT Pro/Plus (browser)' }]);
+    signInRequests.length = 0;
   });
+
+  it('every account\'s sign-in menu: OpenAI\'s three methods in the bot\'s words with a line each, kept per message so an older menu signs in its own account', async () => {
+    const adapter = getAdapter('opencode');
+    const realFetch = adapter.fetchProviderAuthMethods;
+    const askedProviders: string[] = [];
+    adapter.fetchProviderAuthMethods = async (providerId) => {
+      askedProviders.push(providerId);
+      return providerId === 'openai' ? chatGptMethods : [chatGptMethods[2]];
+    };
+    const second = createOpenCodeProfile(dataDir, 'second', 'Second', 'openai');
+    try {
+      await modelProviders.showConnectMethodPicker(harness.key, 'openai', second);
+      const namedMenu = harness.replies.at(-1);
+      assert.deepEqual(namedMenu?.text.split('\n'), [
+        '🔐 «Second» (OpenAI) — how to sign in?',
+        '🌐 Browser: sign in with ChatGPT; your browser then fails to open a localhost page — send me that page\'s address.',
+        '📟 Device code: enter a code on OpenAI\'s page. ChatGPT must allow device codes (Settings → Security).',
+        '🔑 API key: paste the provider\'s API key — billed per use.',
+      ]);
+      assert.deepEqual(harness.getKeyboardLabels(namedMenu), [['🌐 ChatGPT in the browser'], ['📟 ChatGPT with a device code'], ['🔑 API key']]);
+      assert.deepEqual(harness.getKeyboardData(namedMenu), [['connm_0'], ['connm_1'], ['connm_2']]);
+
+      await modelProviders.showConnectMethodPicker(harness.key, 'openai');
+      const storeMenu = harness.replies.at(-1);
+      assert.equal(storeMenu?.text.split('\n')[0], '🔐 «openai» (OpenAI) — how to sign in?');
+      assert.deepEqual(askedProviders, ['openai', 'openai'], 'the default server\'s catalog serves every login');
+
+      // The OLDER menu still signs in the named login; the newer one the store.
+      await harness.tapButton(namedMenu?.messageId ?? 0, 'connm_0');
+      await harness.tapButton(storeMenu?.messageId ?? 0, 'connm_1');
+      assert.deepEqual(signInRequests, [
+        { key: harness.key, providerId: 'openai', methodLabel: 'ChatGPT Pro/Plus (browser)', profileId: 'second' },
+        { key: harness.key, providerId: 'openai', methodLabel: 'ChatGPT Pro/Plus (headless)' },
+      ]);
+
+      // A provider with one method skips the menu: its key is asked at once.
+      await modelProviders.showConnectMethodPicker(harness.key, 'openrouter');
+      assert.equal(harness.replies.at(-1)?.text, '🔑 Send the API key for `openrouter` as the next message. I will delete the key message from history.');
+      assert.deepEqual(pendingProviderConnects.get(keyString), { providerId: 'openrouter' });
+    } finally {
+      adapter.fetchProviderAuthMethods = realFetch;
+      pendingProviderConnects.delete(keyString);
+      signInRequests.length = 0;
+      removeOpenCodeProfile(second);
+    }
+  });
+
+  it('a named login\'s API key: asked by the account\'s name, deleted, written into the login\'s own 0600 sign-in file — never the store — and a login removed meanwhile gets nothing', async () => {
+    const team = createOpenCodeProfile(dataDir, 'team', 'Team', 'openrouter');
+    const teamAuth = getOpenCodeAuthFilePath({ XDG_DATA_HOME: team.dataHome });
+    const snapshotMessage = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'team menu');
+    connectMethodLists.set(buildMessageSnapshotKey(harness.key, snapshotMessage), { providerId: 'openrouter', methods: [chatGptMethods[2], chatGptMethods[2]], profile: team });
+    try {
+      await harness.tapButton(snapshotMessage, 'connm_1');
+      assert.equal(harness.replies.at(-1)?.text, '🔑 Send the API key for «Team» (openrouter) as the next message — I delete it right away.\n/esc to cancel');
+      assert.deepEqual(pendingProviderConnects.get(keyString), { providerId: 'openrouter', profile: team });
+      pendingProviderConnects.delete(keyString);
+
+      isAccountMissingFromLimitsList = true;
+      const deletedBefore = harness.deletedMessageIds.length;
+      await modelProviders.handleProviderConnectKey(harness.key, 'openrouter', '  sk-or-test-0123456789  ', secretMessageId, team);
+      assert.deepEqual(harness.deletedMessageIds.slice(deletedBefore), [secretMessageId], 'the key message is a single-use secret');
+      assert.deepEqual(JSON.parse(fs.readFileSync(teamAuth, 'utf8')), { openrouter: { type: 'api', key: 'sk-or-test-0123456789' } });
+      assert.equal(fs.statSync(teamAuth).mode & 0o777, 0o600);
+      const confirmation = harness.replies.at(-1)?.text ?? '';
+      assert.equal(confirmation.split('\n')[0], '✅ OpenCode account «Team» signed in: openrouter · API key.');
+      assert.match(confirmation, /Account Team is not in the \/limits_autoswitch list yet/);
+      assert.ok(!confirmation.includes('sk-or-test'), 'the key is never echoed');
+
+      removeOpenCodeProfile(team);
+      await modelProviders.handleProviderConnectKey(harness.key, 'openrouter', 'sk-or-test-9876543210', secretMessageId, team);
+      assert.equal(harness.replies.at(-1)?.text, '⚠️ The account «Team» was removed meanwhile — the key was not saved.');
+      assert.equal(fs.existsSync(teamAuth), false, 'no sign-in file comes back for a removed login');
+    } finally {
+      isAccountMissingFromLimitsList = false;
+      removeOpenCodeProfile(team);
+    }
+  });
+
 
   // Last in the file: it leaves the thread's adapter named explicitly.
   it('a model or effort pick goes to the agent the topic runs once its wake is over: a move queued ahead of the wake has the topic on another backend, and the pick is that backend\'s to take or refuse (review 24 nit 2)', async () => {

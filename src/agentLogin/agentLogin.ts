@@ -5,7 +5,7 @@
 import { promises as fsp } from 'fs';
 import * as os from 'os';
 import { getAdapter, getOpenCodeProfileAdapter } from '../adapters/createAdapter';
-import { getOpenCodeProfileEnv, type OpenCodeProfile } from '../utils/openCodeProfiles';
+import { getOpenCodeProfileEnv, readOpenCodeAccountIdentity, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
 import { getOpenCodeChildEnv } from '../installManager';
@@ -29,6 +29,7 @@ import {
 } from '../utils/claudeProfiles';
 import {
   getOpenCodeAuthFilePath,
+  getOpenCodeDataHome,
   checkProviderAuthed,
   buildOpenCodeAuthLoginArgs,
   checkIsOAuthInfoReady,
@@ -41,6 +42,7 @@ import {
   buildLoopbackCompletionUrl,
   checkIsOpenCodeOAuthSucceeded,
   checkIsPlausibleOAuthCode,
+  parseOpenCodeAuthLoginFailure,
 } from '../utils/openCodeAuthLogin';
 
 /**
@@ -103,9 +105,13 @@ const authStatusProbeTimeoutMs = 5_000;
 
 interface PendingOpenCodeOAuth {
   readonly pty: IPty;
+  /** The topic the flow talks to (a busy line names it). */
+  readonly key: SessionKey;
   readonly providerId: string;
   readonly methodLabel: string;
   readonly profile?: OpenCodeProfile;
+  /** What the topic calls the account being signed in (its name and its provider's). */
+  readonly account: OpenCodeAccountTitle;
   /** Accumulated pty output (ANSI included) — re-parsed on each chunk. */
   output: string;
   /** The sign-in URL/code has been relayed to the topic. */
@@ -140,15 +146,27 @@ interface PendingOpenCodeOAuth {
  */
 async function readOpenCodeProviderAuthed(providerId: string, profile?: OpenCodeProfile): Promise<boolean | null> {
   try {
-    const authPath = getOpenCodeAuthFilePath({
-      XDG_DATA_HOME: profile?.dataHome ?? process.env.XDG_DATA_HOME,
-      HOME: os.homedir(),
-    });
-    const raw = await fsp.readFile(authPath, 'utf8');
+    const raw = await fsp.readFile(getOpenCodeAuthFilePath({ XDG_DATA_HOME: getOpenCodeLoginDataHome(profile) }), 'utf8');
     return checkProviderAuthed(JSON.parse(raw), providerId, 'oauth');
   } catch {
     return null;
   }
+}
+
+/** The `XDG_DATA_HOME` an OpenCode sign-in writes under: the named login's folder, else OpenCode's own store. */
+function getOpenCodeLoginDataHome(profile?: OpenCodeProfile): string {
+  return profile?.dataHome ?? getOpenCodeDataHome({ XDG_DATA_HOME: process.env.XDG_DATA_HOME, HOME: os.homedir() });
+}
+
+/** What a sign-in calls an OpenCode account: its name (a named login's label, the store login's name) and its provider's name. */
+export interface OpenCodeAccountTitle {
+  name: string;
+  providerName: string;
+}
+
+/** @description `«Second» (OpenAI)` — how every sign-in message names the account. */
+export function formatOpenCodeAccountTitle(account: OpenCodeAccountTitle): string {
+  return t('connect.accountTitle', { name: account.name, provider: account.providerName });
 }
 
 /**
@@ -201,15 +219,25 @@ export interface AgentLoginPorts {
    * add it there (`fallbackChain.ts` `checkIsClaudeProfileMissingFromChain`). Absent: no note.
    */
   checkIsProfileMissingFromLimitsList?: (profileName: string) => boolean;
+  /**
+   * What the sign-in messages call the OpenCode account of `providerId` (`profile` absent = OpenCode's own store). Absent, or
+   * failing: the login's own label / the provider id.
+   */
+  getOpenCodeAccountTitle?: (providerId: string, profile: OpenCodeProfile | undefined) => Promise<OpenCodeAccountTitle>;
+  /** How a busy line names another topic (`«Research»`). Absent: `#<thread>`. */
+  getTopicLabel?: (key: SessionKey) => string;
+  /** The OpenCode twin of {@link AgentLoginPorts.checkIsProfileMissingFromLimitsList}: `accountId` absent = the store login. */
+  checkIsOpenCodeAccountMissingFromLimitsList?: (providerId: string, accountId: string | undefined) => boolean;
 }
 
 /**
  * @description `text` (a sign-in confirmation), with — when the account is missing from the `/limits_autoswitch` list — one more
  * line in prose (never a button) saying to add it there so topics and agents use it. The one place that line is made: the
- * subscription and Console sign-ins here and the pasted API key (`claudeAccounts.ts`) all end in it.
+ * subscription and Console sign-ins, an OpenCode account's sign-in here, and the pasted API keys (`claudeAccounts.ts`,
+ * `modelProviders.ts`) all end in it. `accountName` is what the screens call the account.
  */
-export function appendLimitsListNote(text: string, profileName: string, isMissingFromLimitsList: boolean): string {
-  return isMissingFromLimitsList ? `${text}\n${t('account.limitsListHint', { name: getClaudeProfileLabel(profileName) })}` : text;
+export function appendLimitsListNote(text: string, accountName: string, isMissingFromLimitsList: boolean): string {
+  return isMissingFromLimitsList ? `${text}\n${t('account.limitsListHint', { name: accountName })}` : text;
 }
 
 /**
@@ -218,6 +246,7 @@ export function appendLimitsListNote(text: string, profileName: string, isMissin
  */
 export function createAgentLogin(ports: AgentLoginPorts) {
   const { replyToThread, deleteThreadMessage, clearAuthNotice, execFileAsync, onClaudeProfileAuthStatus, onClaudeProfileApiKey, checkIsProfileMissingFromLimitsList } = ports;
+  const getTopicLabel = ports.getTopicLabel ?? ((key: SessionKey) => `#${key.thread}`);
 
   /** Per-thread in-flight `claude auth login` flows, keyed by `keyToString(key)`. */
   const pendingAuthLogins = new Map<string, PendingAuthLogin>();
@@ -440,7 +469,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     const confirmation = status?.billing === 'api'
       ? t('account.login_success_api', { name: getClaudeProfileLabel(profile.name), email: status.email ?? '?', org: status.orgName ?? '?' })
       : t('account.login_success', { name: getClaudeProfileLabel(profile.name), email: status?.email ?? '?', plan: status?.subscriptionType ?? '?' });
-    return appendLimitsListNote(confirmation, profile.name, checkIsProfileMissingFromLimitsList?.(profile.name) === true);
+    return appendLimitsListNote(confirmation, getClaudeProfileLabel(profile.name), checkIsProfileMissingFromLimitsList?.(profile.name) === true);
   }
 
   /** Per-thread in-flight `opencode auth login` OAuth flows, keyed by `keyToString(key)`. */
@@ -469,11 +498,43 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     }
   }
 
+  /** What the sign-in messages call the account; the login's own label / the provider id when the bot cannot tell. */
+  async function readOpenCodeAccountTitle(providerId: string, profile: OpenCodeProfile | undefined): Promise<OpenCodeAccountTitle> {
+    const fallback = { name: profile?.label ?? providerId, providerName: providerId };
+    try {
+      return (await ports.getOpenCodeAccountTitle?.(providerId, profile)) ?? fallback;
+    } catch (e) {
+      console.warn(`[connect] the name of the OpenCode account ${profile?.id ?? 'default'}/${providerId} cannot be read:`, e instanceof Error ? e.message : e);
+      return fallback;
+    }
+  }
+
   /**
-   * @description Start the out-of-band OAuth flow for `/connect <provider>`: spawn
-   * `opencode auth login -p <id> -m <label>` in a pty, relay the sign-in URL (+ the
-   * device code, for a device flow) once it's fully rendered, and — for a paste
-   * flow — arm the pending-code state. Re-running restarts a pending flow.
+   * @description The line refusing a sign-in that another topic's flow holds: one of the same account (both would write
+   * one sign-in file), or a browser sign-in of the same provider and method waiting for its callback (OpenCode's callback
+   * port is fixed: only one such flow can listen on the machine). `null` when nothing stands in the way. A browser flow
+   * that has not relayed its link yet is not caught here: the second CLI's `listen` fails and that reason is reported.
+   */
+  function getBusySignInLine(k: string, providerId: string, methodLabel: string, profile: OpenCodeProfile | undefined, account: OpenCodeAccountTitle): string | null {
+    for (const [otherKey, other] of pendingOpenCodeOAuth) {
+      if (otherKey === k) continue;
+      const topic = getTopicLabel(other.key);
+      if (other.providerId === providerId && other.profile?.id === profile?.id) {
+        return t('connect.oauth_sameAccountBusy', { account: formatOpenCodeAccountTitle(account), topic });
+      }
+      if (other.providerId === providerId && other.methodLabel === methodLabel && other.isLoopback && other.awaitingReply) {
+        return t('connect.oauth_browserBusy', { provider: account.providerName, topic });
+      }
+    }
+    return null;
+  }
+
+  /**
+   * @description Start the out-of-band OAuth flow of an OpenCode account (`profile` absent = OpenCode's own store): spawn
+   * `opencode auth login -p <id> -m <label>` in a pty (under the named login's folder), relay the sign-in URL (+ the
+   * device code, for a device flow) once it's fully rendered, and — for a paste or browser flow — arm the pending-reply
+   * state. Re-running restarts this topic's pending flow; another topic's flow that holds the account or the browser
+   * callback refuses it ({@link getBusySignInLine}).
    */
   async function startOpenCodeOAuthLogin(
     key: SessionKey,
@@ -483,9 +544,13 @@ export function createAgentLogin(ports: AgentLoginPorts) {
   ): Promise<void> {
     const k = keyToString(key);
     cancelOpenCodeOAuthLogin(key); // clean restart on a repeat
-    const provider = profile?.label ?? providerId;
-    if (profile && [...pendingOpenCodeOAuth.values()].some((pending) => pending.profile?.id === profile.id)) {
-      await replyToThread(key, t('connect.oauth_waiting'));
+    const account = await readOpenCodeAccountTitle(providerId, profile);
+    const accountTitle = formatOpenCodeAccountTitle(account);
+    // From here to the flow's entry nothing awaits: the busy check and the claim are one step.
+    cancelOpenCodeOAuthLogin(key); // a restart typed while the name was read
+    const busyLine = getBusySignInLine(k, providerId, methodLabel, profile, account);
+    if (busyLine !== null) {
+      await replyToThread(key, busyLine);
       return;
     }
 
@@ -506,15 +571,17 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       });
     } catch (e) {
       console.warn(`[connect] ${k} opencode oauth pty spawn failed:`, e);
-      await replyToThread(key, t('connect.oauth_failed', { provider }));
+      await replyToThread(key, t('connect.oauth_failed', { account: accountTitle, reason: t('connect.oauth_failed_unknownReason') }));
       return;
     }
 
     const pending: PendingOpenCodeOAuth = {
+      key,
       pty: child,
       providerId,
       methodLabel,
       profile,
+      account,
       output: '',
       infoRelayed: false,
       awaitingReply: false,
@@ -549,9 +616,9 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       // URL (with state) is fully rendered.
       const isLoopback = !deviceCode && !isPaste && checkIsLoopbackOAuthFlow(current.output);
       if (deviceCode) {
-        void replyToThread(key, t('connect.oauth_device', { provider, url, code: deviceCode }));
+        void replyToThread(key, t('connect.oauth_device', { account: accountTitle, url, code: deviceCode }));
       } else {
-        void replyToThread(key, t('connect.oauth_url_only', { provider, url }));
+        void replyToThread(key, t('connect.oauth_url_only', { account: accountTitle, url }));
       }
       if (isPaste) {
         current.awaitingReply = true;
@@ -630,7 +697,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
         console.warn(`[connect] ${keyToString(key)} loopback callback replay failed:`, e);
         // The pty is still waiting; onExit will report the eventual outcome, but a
         // transport failure here means it likely won't — surface it now.
-        await replyToThread(key, t('connect.oauth_failed', { provider: pending.providerId }));
+        await replyToThread(key, t('connect.oauth_failed', { account: formatOpenCodeAccountTitle(pending.account), reason: t('connect.oauth_failed_unknownReason') }));
       }
       return true;
     }
@@ -648,14 +715,15 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     const pending = pendingOpenCodeOAuth.get(k);
     if (!pending || pending.pty !== child || pending.infoRelayed) return;
     cancelOpenCodeOAuthLogin(key);
-    await replyToThread(key, t('connect.oauth_failed', { provider: pending.providerId }));
+    await replyToThread(key, t('connect.oauth_failed', { account: formatOpenCodeAccountTitle(pending.account), reason: parseOpenCodeAuthLoginFailure(pending.output) ?? t('connect.oauth_failed_noLink') }));
   }
 
   /**
-   * @description The `opencode auth login` process exited. If the thread's flow is
-   * still active, report the outcome: `auth.json` is authoritative (the provider's
-   * entry flips to `oauth`), exit code is the fallback. A cancelled flow already
-   * dropped its entry, so this no-ops for it.
+   * @description The `opencode auth login` process exited. If the thread's flow is still active, report the outcome:
+   * `auth.json` is authoritative (the provider's entry flips to `oauth`), the exit code the fallback for OpenCode's own
+   * store (a named login needs both). Success names the account and, for a ChatGPT subscription, its email and plan, plus
+   * the `/limits_autoswitch` note; failure gives the CLI's own reason. A cancelled flow already dropped its entry, so this
+   * no-ops for it.
    */
   async function onOpenCodeOAuthExit(
     key: SessionKey,
@@ -667,21 +735,20 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     if (!pending || pending.pty !== child) return; // cancelled/replaced → no report
     clearTimeout(pending.timeoutTimer);
     pendingOpenCodeOAuth.delete(k);
-    const authed = await readOpenCodeProviderAuthed(pending.providerId, pending.profile);
-    const provider = pending.profile?.label ?? pending.providerId;
-    if (pending.profile ? exitCode === 0 && authed === true : checkIsOpenCodeOAuthSucceeded({ exitCode, authed })) {
-      const adapter = pending.profile ? getOpenCodeProfileAdapter(pending.profile) : getAdapter('opencode');
-      const isProviderAuthReloaded = adapter.reloadProviderAuth
-        ? await adapter.reloadProviderAuth()
-        : false;
-      if (isProviderAuthReloaded) {
-        await replyToThread(key, t('connect.oauth_success', { provider }));
-      } else {
-        await replyToThread(key, t('connect.oauth_failed', { provider }));
-      }
-    } else {
-      await replyToThread(key, t('connect.oauth_failed', { provider }));
+    const { profile, providerId, account } = pending;
+    const authed = await readOpenCodeProviderAuthed(providerId, profile);
+    const isSignedIn = profile ? exitCode === 0 && authed === true : checkIsOpenCodeOAuthSucceeded({ exitCode, authed });
+    const adapter = profile ? getOpenCodeProfileAdapter(profile) : getAdapter('opencode');
+    const isProviderAuthReloaded = isSignedIn && adapter.reloadProviderAuth ? await adapter.reloadProviderAuth() : false;
+    if (!isProviderAuthReloaded) {
+      const reason = isSignedIn ? t('connect.oauth_failed_notReloaded') : parseOpenCodeAuthLoginFailure(pending.output) ?? t('connect.oauth_failed_unknownReason');
+      await replyToThread(key, t('connect.oauth_failed', { account: formatOpenCodeAccountTitle(account), reason }));
+      return;
     }
+    const identity = readOpenCodeAccountIdentity(getOpenCodeLoginDataHome(profile), providerId);
+    const details = [identity.plan === undefined ? null : t('connect.chatGptPlan', { plan: identity.plan }), identity.email ?? null].filter((part) => part !== null).join(', ');
+    const confirmation = t('connect.oauth_success', { name: account.name, provider: details === '' ? account.providerName : `${account.providerName} · ${details}` });
+    await replyToThread(key, appendLimitsListNote(confirmation, account.name, ports.checkIsOpenCodeAccountMissingFromLimitsList?.(providerId, profile?.id) === true));
   }
 
   /**

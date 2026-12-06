@@ -40,4 +40,14 @@ owned by the bot and relays it through the topic. `bot.ts` wires the ports (`rep
   profile only) and the Console login is stopped; any other credential, or a key in a subscription sign-in, is refused
   and the flow stays armed.
 - The parse and decision helpers are `../utils/claudeAuthLogin.ts` and `../utils/openCodeAuthLogin.ts`.
-- The named ChatGPT button in `/accounts` uses the same OpenCode OAuth driver in headless mode, but gives the CLI the account's own `XDG_DATA_HOME`. Success requires an OAuth record in that directory and never reloads the default server.
+- **An OpenCode sign-in signs in one account** (`startOpenCodeOAuthLogin(key, provider, method, profile?)`; `profile` absent = OpenCode's
+  own store): a named login runs the CLI with its own `XDG_DATA_HOME`, by the method the operator picked (browser, device code, any
+  other); its success requires an OAuth record in that directory AND exit 0, and reloads that login's server only. Every message names
+  the account (`«Second» (OpenAI)`, the optional `getOpenCodeAccountTitle` port); the confirmation carries a ChatGPT subscription's plan
+  and email (read off the token's claims, `readOpenCodeAccountIdentity`) and the `/limits_autoswitch` note through the optional
+  `checkIsOpenCodeAccountMissingFromLimitsList` port; a failure gives the CLI's own reason (`parseOpenCodeAuthLoginFailure`: its last
+  `Failed to authorize: …` line).
+- **Busy rule:** another topic's flow of the SAME account (both would write one sign-in file), or a browser flow of the same provider
+  and method that waits for its callback (OpenCode's callback port is fixed, one per machine), refuses a new sign-in with a line naming
+  that topic (the optional `getTopicLabel` port); the check and the claim of the flow run with no await between them. A browser flow
+  that has not relayed its link yet is not caught: the second CLI's `listen` fails and that reason is reported.

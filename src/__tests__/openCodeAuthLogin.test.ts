@@ -21,6 +21,8 @@ import {
   checkProviderAuthed,
   checkIsOpenCodeOAuthSucceeded,
   buildConnectMethodButtonLabel,
+  getConnectMethodHint,
+  parseOpenCodeAuthLoginFailure,
   parseOAuthAuthorizeDetails,
   checkIsLoopbackOAuthFlow,
   checkIsPlausibleOAuthCode,
@@ -280,12 +282,43 @@ describe('OAuth reply parsing (URL-first, then validated code)', () => {
   });
 });
 
-test('buildConnectMethodButtonLabel marks oauth vs api and caps length', () => {
-  const [browser, , api] = parseProviderAuthMethods(catalog, 'openai');
-  assert.equal(buildConnectMethodButtonLabel(browser), '🔓 ChatGPT Pro/Plus (browser)');
-  assert.equal(buildConnectMethodButtonLabel(api), '🔑 Manually enter API Key');
-  const long = buildConnectMethodButtonLabel({ type: 'oauth', label: 'x'.repeat(60), hasPrompts: false });
+test('buildConnectMethodButtonLabel: the bot\'s own words for OpenAI\'s three methods and the plain API key; any other label marked oauth vs api and capped', () => {
+  const [browser, device, api] = parseProviderAuthMethods(catalog, 'openai');
+  assert.equal(buildConnectMethodButtonLabel('openai', browser), '🌐 ChatGPT in the browser');
+  assert.equal(buildConnectMethodButtonLabel('openai', device), '📟 ChatGPT with a device code');
+  assert.equal(buildConnectMethodButtonLabel('openai', api), '🔑 API key');
+  assert.equal(buildConnectMethodButtonLabel('openrouter', api), '🔑 API key', 'OpenCode\'s one-field key method reads the same for any provider');
+  assert.equal(buildConnectMethodButtonLabel('acme', browser), '🔓 ChatGPT Pro/Plus (browser)', 'the ChatGPT words are OpenAI\'s only');
+  const [copilot] = parseProviderAuthMethods(catalog, 'github-copilot');
+  assert.equal(buildConnectMethodButtonLabel('github-copilot', copilot), '🔓 Login with GitHub Copilot');
+  const [, gitlabToken] = parseProviderAuthMethods(catalog, 'gitlab');
+  assert.equal(buildConnectMethodButtonLabel('gitlab', gitlabToken), '🔑 GitLab Personal Access Token');
+  const long = buildConnectMethodButtonLabel('acme', { type: 'oauth', label: 'x'.repeat(60), hasPrompts: false });
   // '🔓 ' prefix (3 UTF-16 units) + label capped at 40 (39 chars + '…').
   assert.ok(long.length <= 3 + 40, `label too long: ${long.length}`);
+  assert.ok(long.endsWith('…'));
+});
+
+test('getConnectMethodHint explains the known methods only', () => {
+  const [browser, device, api] = parseProviderAuthMethods(catalog, 'openai');
+  assert.match(getConnectMethodHint('openai', browser) ?? '', /^🌐 Browser: .*localhost page/);
+  assert.match(getConnectMethodHint('openai', device) ?? '', /^📟 Device code: .*\(Settings → Security\)/);
+  assert.match(getConnectMethodHint('openai', api) ?? '', /^🔑 API key: /);
+  const [copilot] = parseProviderAuthMethods(catalog, 'github-copilot');
+  assert.equal(getConnectMethodHint('github-copilot', copilot), null);
+});
+
+test('parseOpenCodeAuthLoginFailure: the CLI\'s own reason from its last «Failed to authorize» line, without colours; none when it names none', () => {
+  const busyPort = '\u001b[31m■\u001b[39m  Failed to authorize: Error: listen EADDRINUSE: address already in use :::1455\r\n';
+  assert.equal(parseOpenCodeAuthLoginFailure(`Go to: https://auth.example.test\r\n${busyPort}`), 'listen EADDRINUSE: address already in use :::1455');
+  assert.equal(
+    parseOpenCodeAuthLoginFailure('Failed to authorize: first\nWaiting for authorization...\nFailed to authorize: OAuth callback timeout - authorization took too long\n'),
+    'OAuth callback timeout - authorization took too long',
+    'the last line wins',
+  );
+  assert.equal(parseOpenCodeAuthLoginFailure('◒  Waiting for authorization\n■  Failed to authorize\n'), null, 'the spinner\'s bare stop names no reason');
+  assert.equal(parseOpenCodeAuthLoginFailure('Go to: https://auth.example.test\n'), null);
+  const long = parseOpenCodeAuthLoginFailure(`Failed to authorize: ${'x'.repeat(500)}`) ?? '';
+  assert.equal(long.length, 200);
   assert.ok(long.endsWith('…'));
 });

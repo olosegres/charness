@@ -154,7 +154,8 @@ export interface ClaudeAccountsPorts
   disconnectOpenCodeProvider: (key: SessionKey, providerId: string) => Promise<void>;
   /** Start the `/connect <provider>` flow (the method picker: OAuth or API key), unchanged. */
   startOpenCodeConnect: (key: SessionKey, providerId: string) => Promise<void>;
-  startOpenCodeProfileLogin: (key: SessionKey, profile: OpenCodeProfile) => Promise<void>;
+  /** The sign-in method menu of a named OpenCode login (its provider's methods; one method starts at once). */
+  showOpenCodeSignInMethods: (key: SessionKey, profile: OpenCodeProfile) => Promise<void>;
   pickOpenCodeProfile: (key: SessionKey, profile: OpenCodeProfile | undefined) => Promise<string>;
   /**
    * The «auto switch to a fallback model» setting (`fallbackChain.ts` owns it and its confirmation): the legacy
@@ -403,7 +404,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     console.log(`[account] ${profile.name}: an API key was stored (${check === 'valid' ? 'accepted by the API' : 'not verified'})`);
     return appendLimitsListNote(
       t(check === 'valid' ? 'account.apiKeySaved' : 'account.apiKeySavedUnverified', { name: label }),
-      profile.name,
+      label,
       checkIsProfileMissingFromLimitsList(profile.name),
     );
   }
@@ -859,7 +860,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
         await replyToThread(key, t('account.createFailed', { name: label }));
         return;
       }
-      await ports.startOpenCodeProfileLogin(key, profile);
+      await ports.showOpenCodeSignInMethods(key, profile);
       return;
     }
     const message = await addProfile(key, label, asked?.kind === 'claudeApiName' ? 'api' : 'subscription');
@@ -993,7 +994,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       if (!profile) { await answerCallbackQuerySafely(ctx, t('accounts.stale')); return; }
       await answerCallbackQuerySafely(ctx);
       if (ctx.match[1] === 'login' || !checkIsOpenCodeProfileSignedIn(profile)) {
-        await ports.startOpenCodeProfileLogin(key, profile);
+        await ports.showOpenCodeSignInMethods(key, profile);
       } else if (!isGeneral) {
         await replyToThread(key, await ports.pickOpenCodeProfile(key, profile));
         await rerenderPicker(key, messageId, isGeneral);
