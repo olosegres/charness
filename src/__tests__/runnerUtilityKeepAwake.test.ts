@@ -373,6 +373,18 @@ describe('startKeepAwake with a stand-in holder', () => {
       assert.ok(!written.includes('caffeinate 9002\n'), 'the holder that was never taken over never went on record');
     });
 
+    it('a retry that comes due while a renewal still waits for the list (the holder on record died meanwhile) starts no second attempt: a stop then ends every holder — none is left for its five minutes', async () => {
+      // A renewal's wait can outlast the 30 s retry when the list keeps timing out; two attempts in flight shared one «pending» slot, and the stop missed one of them.
+      isListedAt = (pid) => pid === 9001;
+      const keepAwake = await startKeepAwake(createDeps({ renewMs, retryMs: 10, listLooks: 100, listLookEveryMs: 10 }));
+      await waitUntilThat('the renewal to be looking', () => looksOfPid.get(9002) === 2);
+      holders[0].emit('exit', null, 'SIGKILL');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(holders.length, 2, 'no second holder was started while the renewal was still in flight');
+      keepAwake.stop();
+      assert.deepEqual(holders[1].killed, ['SIGTERM'], 'the stop reached the renewal still waiting for the list — the holder that died needs no stop');
+    });
+
     it('a HAND-OVER while a renewal waits for the list lets both holders go — nothing killed — and the state still names the one on record', async () => {
       isListedAt = (pid) => pid === 9001;
       const keepAwake = await startKeepAwake(createDeps({ renewMs, listLooks: 50, listLookEveryMs: 20 }));

@@ -272,7 +272,7 @@ export async function startKeepAwake(deps: KeepAwakeDeps): Promise<KeepAwake> {
    * would find no handle to end it with) — and the older ones go when the list shows it, in the background.
    * Whatever goes wrong while a holder is still there leaves that holder and its state alone: it lasts for most of its lifetime yet, and the next try comes soon.
    */
-  const attempt = async (): Promise<void> => {
+  const attemptOnce = async (): Promise<void> => {
     const plan = planKeepAwake(deps.platform, deps.holdSeconds, deps.findExecutable);
     if ('reason' in plan) {
       if (holder === null) publish({ method: null, reason: plan.reason });
@@ -317,6 +317,21 @@ export async function startKeepAwake(deps: KeepAwakeDeps): Promise<KeepAwake> {
       return;
     }
     if (listing === null && (leftOver.size > 0 || predecessorPid !== null)) void endOlderOnceListed(plan.method, child, childGeneration, pid);
+  };
+
+  /**
+   * One attempt at a time: a retry that comes due while a renewal still waits for the list (its holder on record died meanwhile, and the list kept timing out) is
+   * skipped, not run beside it — the {@link pending} slot holds one holder, and a stop would miss the other. The attempt in flight ends by scheduling the next one.
+   */
+  let isAttempting = false;
+  const attempt = async (): Promise<void> => {
+    if (isAttempting) return;
+    isAttempting = true;
+    try {
+      await attemptOnce();
+    } finally {
+      isAttempting = false;
+    }
   };
 
   /** In the background: a holder that took over without waiting ends the older ones once the OS lists it — never while the link has ended meanwhile. */
