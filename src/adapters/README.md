@@ -285,7 +285,8 @@ A json-stream / per-turn launch of a conversation with idle compaction on carrie
 file (a file kind of its own, `claudeLaunchSettingsFileNames.*FullCompactWindow`), so the CLI's own early compaction (≈400k on 1M
 models) does not fire before the idle one; the CLI caps the value at the model's window. Not when the user's Claude settings set a window SIZE
 (`utils/claudeAutoCompactWindow.ts`: a number — `"auto"` is the CLI's own default — in user / project / local, also the repository root's
-`settings.local.json`, / managed, top level or `modelSettings`); never as the
+`settings.local.json` by the CLI's own root rules, / managed, top level or `modelSettings`; a managed `"auto"` still wins, managed ranks above
+`--settings`); never as the
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` variable — every process the agent starts would inherit it.
 
 **Lost work.** Pending work that dies with a process anyway — the CLI exits by

@@ -16,8 +16,8 @@ import { execFileSync } from 'child_process';
 import {
   checkHasOwnAutoCompactWindowSize,
   checkShouldLaunchWithFullAutoCompactWindow,
-  getCanonicalGitRootFromRevParse,
-  getClaudeCanonicalGitRoot,
+  getClaudeLocalSettingsRoot,
+  getLocalSettingsRootProbe,
   getClaudeManagedSettingsDir,
   getClaudeSettingsFilePaths,
 } from '../utils/claudeAutoCompactWindow';
@@ -30,7 +30,7 @@ let caseCounter = 0;
 interface SettingsLayout {
   userConfigDir: string;
   workDir: string;
-  canonicalGitRoot: string | null;
+  localSettingsRoot: string | null;
   managedSettingsDir: string;
 }
 
@@ -40,7 +40,7 @@ function createLayout(): SettingsLayout {
   const caseDir = path.join(rootDir, `case-${caseCounter}`);
   const folders = { userConfigDir: path.join(caseDir, 'user'), workDir: path.join(caseDir, 'project'), managedSettingsDir: path.join(caseDir, 'managed') };
   for (const dir of Object.values(folders)) fs.mkdirSync(dir, { recursive: true });
-  return { ...folders, canonicalGitRoot: null };
+  return { ...folders, localSettingsRoot: null };
 }
 
 /** The layout of a folder `packages/app` inside a repository whose root is the layout's `workDir`. */
@@ -48,7 +48,7 @@ function createSubFolderLayout(): SettingsLayout {
   const layout = createLayout();
   const subFolder = path.join(layout.workDir, 'packages', 'app');
   fs.mkdirSync(subFolder, { recursive: true });
-  return { ...layout, workDir: subFolder, canonicalGitRoot: layout.workDir };
+  return { ...layout, workDir: subFolder, localSettingsRoot: layout.workDir };
 }
 
 function checkLaunchCarriesFullWindow(layout: SettingsLayout): boolean {
@@ -90,28 +90,53 @@ describe('checkHasOwnAutoCompactWindowSize', () => {
   });
 });
 
-describe('the canonical git root', () => {
-  it('is the main checkout for a worktree, the top level for a plain checkout or a sub-folder, and the top level for a submodule', () => {
-    assert.equal(getCanonicalGitRootFromRevParse('/repo/packages/app', '/repo\n/repo/.git\n'), '/repo');
-    assert.equal(getCanonicalGitRootFromRevParse('/repo', '/repo\n.git'), '/repo', 'a relative common dir, from the top level');
-    assert.equal(getCanonicalGitRootFromRevParse('/wt/sub', '/wt\n/repo/.git'), '/repo', 'a linked worktree: its main checkout');
-    assert.equal(getCanonicalGitRootFromRevParse('/repo/lib', '/repo/lib\n/repo/.git/modules/lib'), '/repo/lib', 'a submodule: its own top level');
-    assert.equal(getCanonicalGitRootFromRevParse('/repo', ''), null);
-  });
+describe('getClaudeLocalSettingsRoot — the other folder whose settings.local.json Claude Code 2.1.337 reads', () => {
+  /** This process, with a home folder that is none of the test's folders. */
+  const probe = { ...getLocalSettingsRootProbe(), realHomeDir: path.join(rootDir, 'some-home') };
 
-  it('git answers it for a real repository, its sub-folder and its linked worktree; a folder outside a checkout has none', async () => {
-    const repoDir = path.join(rootDir, 'git-repo');
+  /** A fresh repository with one commit and a `packages/app` sub-folder; its real path. */
+  function createRepository(name: string, initArgs: string[] = []): string {
+    const repoDir = path.join(rootDir, name);
     fs.mkdirSync(path.join(repoDir, 'packages', 'app'), { recursive: true });
-    runGit(repoDir, ['init', '-q']);
+    runGit(repoDir, ['init', '-q', ...initArgs]);
     runGit(repoDir, ['commit', '-q', '--allow-empty', '-m', 'first']);
-    const worktreeDir = path.join(rootDir, 'git-worktree');
-    runGit(repoDir, ['worktree', 'add', '-q', worktreeDir]);
-    const realRepoDir = fs.realpathSync(repoDir);
-    assert.equal(await getClaudeCanonicalGitRoot(path.join(repoDir, 'packages', 'app')), realRepoDir);
-    assert.equal(await getClaudeCanonicalGitRoot(worktreeDir), realRepoDir);
+    return fs.realpathSync(repoDir);
+  }
+
+  it('a sub-folder of a checkout: the repository root; the root itself and a folder outside any checkout: none', () => {
+    const repoDir = createRepository('plain');
+    assert.equal(getClaudeLocalSettingsRoot(path.join(repoDir, 'packages', 'app'), probe), repoDir);
+    assert.equal(getClaudeLocalSettingsRoot(repoDir, probe), null);
     const outside = path.join(rootDir, 'not-a-checkout');
     fs.mkdirSync(outside);
-    assert.equal(await getClaudeCanonicalGitRoot(outside), null);
+    assert.equal(getClaudeLocalSettingsRoot(outside, probe), null);
+  });
+
+  it('a real linked worktree: its main checkout', () => {
+    const repoDir = createRepository('main-of-worktree');
+    const worktreeDir = path.join(rootDir, 'linked-worktree');
+    runGit(repoDir, ['worktree', 'add', '-q', worktreeDir]);
+    assert.equal(getClaudeLocalSettingsRoot(worktreeDir, probe), repoDir);
+    fs.mkdirSync(path.join(worktreeDir, 'packages', 'app'), { recursive: true });
+    assert.equal(getClaudeLocalSettingsRoot(path.join(worktreeDir, 'packages', 'app'), probe), repoDir);
+  });
+
+  it('a checkout whose git dir lives elsewhere (--separate-git-dir) is no worktree: its own root, never the git dir\'s parent', () => {
+    const gitStorage = path.join(rootDir, 'git-storage', 'repo', '.git');
+    fs.mkdirSync(path.dirname(gitStorage), { recursive: true });
+    const repoDir = createRepository('separate-git-dir', [`--separate-git-dir=${gitStorage}`]);
+    assert.ok(fs.statSync(path.join(repoDir, '.git')).isFile(), 'the checkout\'s .git is a pointer file');
+    assert.equal(getClaudeLocalSettingsRoot(path.join(repoDir, 'packages', 'app'), probe), repoDir);
+  });
+
+  it('none when the root is the user\'s real home folder (dotfiles in git), or when the process does not own it', () => {
+    const repoDir = createRepository('owned-checks');
+    const appDir = path.join(repoDir, 'packages', 'app');
+    assert.equal(getClaudeLocalSettingsRoot(appDir, { ...probe, realHomeDir: repoDir }), null, 'the home folder');
+    assert.equal(getClaudeLocalSettingsRoot(appDir, { ...probe, effectiveUid: (probe.effectiveUid ?? 0) + 1 }), null, 'another user\'s root');
+    assert.equal(getClaudeLocalSettingsRoot(appDir, { ...probe, effectiveUid: null }), null, 'a platform without uids');
+    fs.mkdirSync(path.join(repoDir, '.claude'));
+    assert.equal(getClaudeLocalSettingsRoot(appDir, probe), repoDir, 'a .claude folder of the process\'s own is fine');
   });
 });
 
@@ -131,12 +156,12 @@ describe('getClaudeSettingsFilePaths', () => {
     ]);
   });
 
-  it('a folder below its repository root also names the root\'s local file; at the root itself it is named once', () => {
+  it('a local settings root adds its settings.local.json, after the folder\'s own', () => {
     const layout = createSubFolderLayout();
-    const rootLocal = path.join(layout.canonicalGitRoot ?? '', '.claude', 'settings.local.json');
-    assert.ok(getClaudeSettingsFilePaths(layout).includes(rootLocal));
-    const atRoot = getClaudeSettingsFilePaths({ ...layout, workDir: layout.canonicalGitRoot ?? '' });
-    assert.equal(atRoot.filter((filePath) => filePath === rootLocal).length, 1);
+    const paths = getClaudeSettingsFilePaths(layout);
+    const rootLocal = path.join(layout.localSettingsRoot ?? '', '.claude', 'settings.local.json');
+    assert.equal(paths.indexOf(rootLocal), paths.indexOf(path.join(layout.workDir, '.claude', 'settings.local.json')) + 1);
+    assert.equal(getClaudeSettingsFilePaths({ ...layout, localSettingsRoot: null }).includes(rootLocal), false);
   });
 
   it('a launch that loads no user settings (a tracker conversation) reads no user file', () => {
@@ -167,7 +192,7 @@ describe('checkShouldLaunchWithFullAutoCompactWindow', () => {
       (layout) => path.join(layout.userConfigDir, 'settings.json'),
       (layout) => path.join(layout.workDir, '.claude', 'settings.json'),
       (layout) => path.join(layout.workDir, '.claude', 'settings.local.json'),
-      (layout) => path.join(layout.canonicalGitRoot ?? '', '.claude', 'settings.local.json'),
+      (layout) => path.join(layout.localSettingsRoot ?? '', '.claude', 'settings.local.json'),
       (layout) => path.join(layout.managedSettingsDir, 'managed-settings.json'),
       (layout) => path.join(layout.managedSettingsDir, 'managed-settings.d', '50-window.json'),
     ];

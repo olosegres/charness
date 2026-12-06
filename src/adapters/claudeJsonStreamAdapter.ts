@@ -39,9 +39,10 @@ import { checkIsBotSkillsEnabled } from '../utils/botSkills';
 import {
   checkIsIdleCompactionEnabled,
   checkShouldLaunchWithFullAutoCompactWindow,
-  getClaudeCanonicalGitRoot,
+  getClaudeLocalSettingsRoot,
   getClaudeManagedSettingsDir,
   getClaudeSettingsFilePaths,
+  getLocalSettingsRootProbe,
 } from '../utils/claudeAutoCompactWindow';
 import { resolveDataDir } from '../state';
 import { readLatestCompactSummaryFromTranscript } from '../utils/claudeCompactSummary';
@@ -784,14 +785,14 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // Overflow-triggered compaction gets the bot's summary guidance (see the module), and every compaction is followed by
     // the skills restore; a profile that holds a pasted API key gets them in its own settings file, beside the
     // `apiKeyHelper` that reads the key. A conversation the bot compacts on idle gets the full auto-compact window there too.
-    // The settings files (and git, for the folder's repository root) are read only for a conversation the bot compacts on idle.
+    // The settings files are read only for a conversation the bot compacts on idle.
     const isIdleCompactionEnabled = checkIsIdleCompactionEnabled(key);
     const isWithFullAutoCompactWindow = isIdleCompactionEnabled && checkShouldLaunchWithFullAutoCompactWindow({
       isIdleCompactionEnabled,
       settingsFilePaths: getClaudeSettingsFilePaths({
         userConfigDir: checkLoadsUserClaudeSettings(key) ? opts.configDir ?? process.env.CLAUDE_CONFIG_DIR ?? resolveHomeClaudeDir() : null,
         workDir,
-        canonicalGitRoot: await getClaudeCanonicalGitRoot(workDir),
+        localSettingsRoot: getClaudeLocalSettingsRoot(workDir, getLocalSettingsRootProbe()),
         managedSettingsDir: getClaudeManagedSettingsDir(),
       }),
     });

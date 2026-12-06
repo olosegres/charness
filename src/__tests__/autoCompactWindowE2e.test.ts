@@ -12,6 +12,7 @@
  *   → the user's own window in the project's Claude settings (a per-model one) is kept: the bot sets none; the same for a
  *     window in the user's own `~/.claude/settings.json` (where Claude Code's `/autocompact` saves it); a per-model `"auto"` there
  *     is the CLI's own default, no window of the user's: the launch still carries the full one
+ *   → a topic bound to a sub-folder of a repository keeps the window set in the repository ROOT's `.claude/settings.local.json`
  *   → General's «off» reaches a topic without a choice of its own; the topic's own «on» brings the window back
  *
  * The rules of which settings files count are pinned in `claudeAutoCompactWindow.test.ts`.
@@ -26,6 +27,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
+import { execFileSync } from 'child_process';
 import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { fakeClaudeLogFileNames, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
@@ -51,12 +53,16 @@ import { claudeFullAutoCompactWindowTokens } from '../utils/claudeAutoCompactWin
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const firstThreadId = 111;
 const secondThreadId = 112;
+const monorepoThreadId = 113;
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
 const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username: 'fake_charness_bot' };
 /** Not a Telegram token: the fake Bot API accepts any `/bot<token>/` path, and the real host is never contacted. */
 const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 const firstFolder = 'first';
 const secondFolder = 'second';
+/** A repository in the work root whose sub-folder a topic is bound to: Claude Code reads the ROOT's local settings too. */
+const monorepoFolder = 'mono';
+const monorepoAppFolder = path.join(monorepoFolder, 'packages', 'app');
 const launchLine = 'Launching Telegraf bot (long polling';
 
 const bootTimeoutMs = 60 * 1000;
@@ -69,6 +75,7 @@ let fakeTelegram: FakeTelegram;
 let general: TopicDriver;
 let first: TopicDriver;
 let second: TopicDriver;
+let monorepoApp: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
 let promptCounter = 0;
 
@@ -138,6 +145,7 @@ describe('The full auto-compact window end to end: built charness, fake Bot API'
     general = new TopicDriver(fakeTelegram, getCharness, generalTopicThreadId, replyTimeoutMs);
     first = new TopicDriver(fakeTelegram, getCharness, firstThreadId, replyTimeoutMs);
     second = new TopicDriver(fakeTelegram, getCharness, secondThreadId, replyTimeoutMs);
+    monorepoApp = new TopicDriver(fakeTelegram, getCharness, monorepoThreadId, replyTimeoutMs);
     const apiRoot = await fakeTelegram.start();
     writeInstanceEnvFile(layout, {
       TELEGRAM_BOT_TOKEN: fakeBotToken,
@@ -223,6 +231,25 @@ describe('The full auto-compact window end to end: built charness, fake Bot API'
     else fs.writeFileSync(userSettingsPath, settingsBefore);
     await restartSession(first);
     assert.equal((await askAgentAndReadLaunch(firstThreadId)).launchSettingsAutoCompactWindow, claudeFullAutoCompactWindowTokens, 'the setting gone, the window is back');
+  });
+
+  it('a topic bound to a sub-folder of a repository: a window in the repository root\'s settings.local.json is kept', async () => {
+    const monorepoDir = path.join(getLayout().workRoot, monorepoFolder);
+    fs.mkdirSync(path.join(getLayout().workRoot, monorepoAppFolder), { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: monorepoDir, stdio: 'ignore', env: { PATH: process.env.PATH ?? '', HOME: getLayout().instanceHome, GIT_CONFIG_NOSYSTEM: '1' } });
+    const rootLocalSettingsPath = path.join(monorepoDir, '.claude', 'settings.local.json');
+    const rootLocalSettings = `${JSON.stringify({ autoCompactWindow: 300_000 })}\n`;
+    fs.mkdirSync(path.dirname(rootLocalSettingsPath), { recursive: true });
+    fs.writeFileSync(rootLocalSettingsPath, rootLocalSettings);
+
+    await monorepoApp.sendAndAwaitReply(`/bind ${monorepoAppFolder}`, `Bound to \`${monorepoAppFolder}\``);
+    await monorepoApp.sendAndAwaitReply('/claude', 'ready in');
+    assert.equal((await askAgentAndReadLaunch(monorepoThreadId)).launchSettingsAutoCompactWindow, null, 'the root\'s window wins');
+    assert.equal(fs.readFileSync(rootLocalSettingsPath, 'utf8'), rootLocalSettings, 'and the file stays as the user left it');
+
+    fs.rmSync(rootLocalSettingsPath);
+    await restartSession(monorepoApp);
+    assert.equal((await askAgentAndReadLaunch(monorepoThreadId)).launchSettingsAutoCompactWindow, claudeFullAutoCompactWindowTokens, 'the setting gone, the window is back');
   });
 
   it('General\'s «off» reaches a topic without a choice of its own; a topic\'s own «on» brings the window back', async () => {

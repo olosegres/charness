@@ -24,18 +24,21 @@
  *    covers a user's per-model `"auto"`. `"auto"` is the CLI's own default — the one that compacts at ~400k — and the CLI's own
  *    notice («Autocompact is on auto…») writes it into the user settings when tapped, so it counts as NO window of the user's:
  *    only a number does (the manager's decision, 2026-12-06);
- *  - the local settings (`.claude/settings.local.json`) are read from the folder's canonical git root — the main checkout of a
- *    worktree — and, when the folder is another one, from the folder too ({@link getClaudeCanonicalGitRoot}).
+ *  - the local settings (`.claude/settings.local.json`) are read from the folder's "local settings root" and, when that is
+ *    another folder, from the folder too ({@link getClaudeLocalSettingsRoot}, which mirrors the CLI's own rules);
+ *  - managed settings come after the `--settings` layer (the merge order `ps` = user, project, local, flag, policy; the resolver
+ *    `Ag` takes `byModel[model]` before `default`): a managed `"auto"` (top level or per model) still selects the CLI's default
+ *    window, and the bot does not try to get round the organization's policy.
  *
  * Why a settings value and not the variable: the variable is inherited by every process the agent starts — measured: a Bash tool
  * call of a session launched with it printed it — so a worker `claude` an orchestrating agent launches from its topic would lose
  * its own early compaction too. The `--settings` file reaches the launched CLI only.
  */
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import type { SessionKey } from '../sessionKey';
 import { checkIsRecord } from './checkIsRecord';
-import { getMainCheckoutDirFromCommonDir, runGitInAgentFolder } from './folderGit';
 
 /**
  * The window the bot hands the CLI: the largest model window Claude Code knows (1M). The CLI caps it at the model's own window,
@@ -57,8 +60,12 @@ const managedSettingsFileName = 'managed-settings.json';
 const managedSettingsDropInDirName = 'managed-settings.d';
 const jsonFileExtension = '.json';
 const localSettingsFileName = 'settings.local.json';
-/** `git rev-parse` answers at once; a launch never waits longer for it. */
-const gitRootQueryTimeoutMs = 5000;
+const claudeDirName = '.claude';
+const gitEntryName = '.git';
+/** A linked worktree's metadata files (`.git`, `commondir`, `gitdir`) hold one path each; a longer file is no such pointer. */
+const gitPointerFileMaxBytes = 4096;
+const gitDirPointerPrefix = 'gitdir:';
+const worktreesDirName = 'worktrees';
 
 /**
  * @name IdleCompactionReader
@@ -91,21 +98,107 @@ export function checkHasOwnAutoCompactWindowSize(settings: unknown): boolean {
   return Object.values(modelSettings).some((perModel) => checkIsRecord(perModel) && typeof perModel[autoCompactWindowSettingKey] === 'number');
 }
 
-/**
- * @description The folder's canonical git root as `git rev-parse --show-toplevel --git-common-dir` prints it (two lines, the
- * common dir relative to the folder or absolute): the main checkout for a worktree (the common dir's parent when it is a
- * `.git` folder), else the folder's own top level (a submodule, a bare layout). `null` for an output that is not two lines.
- */
-export function getCanonicalGitRootFromRevParse(workDir: string, revParseOutput: string): string | null {
-  const [topLevel, commonDir] = revParseOutput.split('\n').map((line) => line.trim());
-  if (!topLevel || !commonDir) return null;
-  return getMainCheckoutDirFromCommonDir(path.resolve(workDir, commonDir)) ?? topLevel;
+/** The text of a small pointer file, trimmed; `null` when it is missing, not a regular file or too big to be a pointer. */
+function readGitPointerFile(filePath: string): string | null {
+  try {
+    const stat = fs.lstatSync(filePath);
+    if (!stat.isFile() || stat.size > gitPointerFileMaxBytes) return null;
+    return fs.readFileSync(filePath, 'utf8').trim();
+  } catch {
+    return null;
+  }
 }
 
-/** @description The canonical git root of `workDir` ({@link getCanonicalGitRootFromRevParse}); `null` outside a checkout or when git fails. */
-export async function getClaudeCanonicalGitRoot(workDir: string): Promise<string | null> {
-  const output = await runGitInAgentFolder(workDir, ['rev-parse', '--show-toplevel', '--git-common-dir'], gitRootQueryTimeoutMs);
-  return output === null ? null : getCanonicalGitRootFromRevParse(workDir, output);
+function getRealPath(filePath: string): string | null {
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @description The git root of `workDir` as Claude Code 2.1.337 finds it (its `SLi`): the nearest folder, from `workDir` up,
+ * whose `.git` entry is a folder or a file; a symlinked `.git` ends the search with none. `null` outside a checkout.
+ */
+export function getClaudeGitRoot(workDir: string): string | null {
+  for (let dir = path.resolve(workDir); ; dir = path.dirname(dir)) {
+    try {
+      const entry = fs.lstatSync(path.join(dir, gitEntryName));
+      return entry.isSymbolicLink() ? null : dir;
+    } catch {
+      // No `.git` here: look one folder up.
+    }
+    if (path.dirname(dir) === dir) return null;
+  }
+}
+
+/**
+ * @description A git root's canonical root as Claude Code 2.1.337 decides it (its `te` / `ee`): the main repository ONLY for a
+ * real linked worktree — `.git` is a `gitdir: <dir>` file, `<dir>/commondir` names the common dir `<common>`, `<dir>` sits
+ * in `<common>/worktrees/`, and `<dir>/gitdir` points back at this root's `.git`; then `<common>`'s parent when `<common>` is a
+ * `.git` folder, else `<common>` itself unless it holds a `.git`. Anything else is the root itself: a plain checkout, a
+ * checkout made with `--separate-git-dir` (its `.git` file points at a git dir with no `commondir`), a submodule.
+ */
+export function getClaudeCanonicalGitRoot(gitRoot: string): string {
+  const gitPointer = readGitPointerFile(path.join(gitRoot, gitEntryName));
+  if (gitPointer === null || !gitPointer.startsWith(gitDirPointerPrefix)) return gitRoot;
+  const worktreeGitDir = path.resolve(gitRoot, gitPointer.slice(gitDirPointerPrefix.length).trim());
+  const commonDirText = readGitPointerFile(path.join(worktreeGitDir, 'commondir'));
+  if (!commonDirText) return gitRoot;
+  const commonDir = path.resolve(worktreeGitDir, commonDirText);
+  if (path.dirname(worktreeGitDir) !== path.join(commonDir, worktreesDirName)) return gitRoot;
+  const backPointer = readGitPointerFile(path.join(worktreeGitDir, 'gitdir'));
+  const realGitRoot = getRealPath(gitRoot);
+  if (!backPointer || realGitRoot === null || getRealPath(path.resolve(worktreeGitDir, backPointer)) !== path.join(realGitRoot, gitEntryName)) return gitRoot;
+  if (path.basename(commonDir) === gitEntryName) return path.dirname(commonDir);
+  return fs.existsSync(path.join(commonDir, gitEntryName)) ? gitRoot : commonDir;
+}
+
+/** @name LocalSettingsRootProbe @description What the CLI checks a local settings root against: the user's real home, the process's uid. */
+export interface LocalSettingsRootProbe {
+  /** The real path of the home folder; `null` when it cannot be resolved (the CLI then keeps the folder). */
+  realHomeDir: string | null;
+  /** The effective uid; `null` on a platform without one (the CLI then keeps the folder). */
+  effectiveUid: number | null;
+}
+
+/** @description The probe of this process: its real home folder and effective uid. */
+export function getLocalSettingsRootProbe(): LocalSettingsRootProbe {
+  return {
+    realHomeDir: getRealPath(os.homedir()),
+    effectiveUid: typeof process.geteuid === 'function' ? process.geteuid() : null,
+  };
+}
+
+/** Whether the root, its `.git` entry and an existing `.claude` entry are all owned by `uid` (the CLI's `gvc` / `Fs`). */
+function checkIsOwnedRoot(root: string, uid: number): boolean {
+  try {
+    if (fs.statSync(root).uid !== uid || fs.lstatSync(path.join(root, gitEntryName)).uid !== uid) return false;
+  } catch {
+    return false;
+  }
+  try {
+    return fs.lstatSync(path.join(root, claudeDirName)).uid === uid;
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'ENOENT'; // no `.claude` entry: nothing to own
+  }
+}
+
+/**
+ * @description The folder whose `.claude/settings.local.json` a launch in `workDir` reads besides the folder's own one — the
+ * other "local settings root" of Claude Code 2.1.337 (its `V2` / `zNi`, with `vo` naming the folder's own file as well) — or
+ * `null` when the CLI keeps only the folder's: the canonical git root ({@link getClaudeGitRoot}, {@link getClaudeCanonicalGitRoot}),
+ * real path, when it is another folder, is not the real home folder, and it, its `.git` entry and an existing `.claude` entry
+ * are owned by the effective uid (POSIX only; elsewhere the CLI keeps the folder).
+ */
+export function getClaudeLocalSettingsRoot(workDir: string, probe: LocalSettingsRootProbe): string | null {
+  const gitRoot = getClaudeGitRoot(workDir);
+  if (gitRoot === null) return null;
+  const root = getRealPath(getClaudeCanonicalGitRoot(gitRoot));
+  if (root === null || root === getRealPath(workDir) || probe.realHomeDir === null || root === probe.realHomeDir) return null;
+  if (probe.effectiveUid === null || !checkIsOwnedRoot(root, probe.effectiveUid)) return null;
+  return root;
 }
 
 /** @description The folder of Claude Code's managed settings on `platform`. */
@@ -116,16 +209,13 @@ export function getClaudeManagedSettingsDir(platform: NodeJS.Platform = process.
 /**
  * @description The Claude Code settings files a launch in `workDir` reads, besides the bot's own `--settings`: the user's
  * (`userConfigDir/settings.json`; `null` for a launch that loads no user settings), the project's and the local one in the
- * folder, the local one of the folder's canonical git root (`canonicalGitRoot`, {@link getClaudeCanonicalGitRoot}; `null`
- * outside a checkout) when that is another folder, and the managed ones (`managed-settings.json` and every `*.json` of
+ * folder, the local one of the folder's other local settings root (`localSettingsRoot`, {@link getClaudeLocalSettingsRoot};
+ * `null` for none), and the managed ones (`managed-settings.json` and every `*.json` of
  * `managed-settings.d/`). Missing files included.
  */
-export function getClaudeSettingsFilePaths(input: { userConfigDir: string | null; workDir: string; canonicalGitRoot: string | null; managedSettingsDir: string }): string[] {
-  const projectSettingsDir = path.join(input.workDir, '.claude');
-  const { canonicalGitRoot } = input;
-  const gitRootLocalSettingsPaths = canonicalGitRoot !== null && path.resolve(canonicalGitRoot) !== path.resolve(input.workDir)
-    ? [path.join(canonicalGitRoot, '.claude', localSettingsFileName)]
-    : [];
+export function getClaudeSettingsFilePaths(input: { userConfigDir: string | null; workDir: string; localSettingsRoot: string | null; managedSettingsDir: string }): string[] {
+  const projectSettingsDir = path.join(input.workDir, claudeDirName);
+  const rootLocalSettingsPaths = input.localSettingsRoot === null ? [] : [path.join(input.localSettingsRoot, claudeDirName, localSettingsFileName)];
   const dropInDir = path.join(input.managedSettingsDir, managedSettingsDropInDirName);
   let dropInFileNames: string[] = [];
   try {
@@ -137,7 +227,7 @@ export function getClaudeSettingsFilePaths(input: { userConfigDir: string | null
     ...(input.userConfigDir === null ? [] : [path.join(input.userConfigDir, 'settings.json')]),
     path.join(projectSettingsDir, 'settings.json'),
     path.join(projectSettingsDir, localSettingsFileName),
-    ...gitRootLocalSettingsPaths,
+    ...rootLocalSettingsPaths,
     path.join(input.managedSettingsDir, managedSettingsFileName),
     ...dropInFileNames.map((name) => path.join(dropInDir, name)),
   ];

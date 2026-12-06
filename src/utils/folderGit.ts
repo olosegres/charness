@@ -1,21 +1,8 @@
 import { execFile } from 'child_process';
-import path from 'path';
 import { promisify } from 'util';
 import { getChildProcessEnvironment } from './agentEnvironment';
 
 const execFileAsync = promisify(execFile);
-
-/** The folder git keeps a checkout's repository in. */
-export const gitDirName = '.git';
-
-/**
- * @description The main checkout's folder from git's common dir (`git rev-parse --git-common-dir`, absolute): the parent of a
- * `…/repo/.git` — the same for the checkout itself and every linked worktree of it; `null` for a common dir that is no `.git`
- * folder (a submodule's `…/modules/repo`, a bare `repo.git`).
- */
-export function getMainCheckoutDirFromCommonDir(commonDir: string): string | null {
-  return path.basename(commonDir) === gitDirName ? path.dirname(commonDir) : null;
-}
 
 /**
  * `core.fsmonitor` names a command `git status` runs, and a repository's own `.git/config` — which the agent working in

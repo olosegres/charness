@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { z } from 'zod';
 import { writeJsonFileAtomically } from '../configDirFile';
-import { getMainCheckoutDirFromCommonDir, gitDirName, runGitInAgentFolder } from '../utils/folderGit';
+import { runGitInAgentFolder } from '../utils/folderGit';
 import { dataDirFs } from '../dataDirFs';
 
 /**
@@ -28,6 +28,7 @@ export const failedRepositoryReadRetryMs = 30 * 1000;
 const gitQuickQueryTimeoutMs = 5000;
 /** `git rev-list --max-parents=0` walks the whole history: a large repository needs longer, once per process. */
 const gitHistoryQueryTimeoutMs = 30 * 1000;
+const gitDirName = '.git';
 const gitDirSuffix = '.git';
 /** The board every Jira conversation of a project without `repos` shares. */
 const sharedJiraBoardKey = 'jira:shared';
@@ -71,9 +72,8 @@ export const runGitInFolder: RunGit = runGitInAgentFolder;
 
 /** @description The repository's own folder name from git's common dir (`…/repo/.git`, a submodule's `…/modules/repo`, a bare `repo.git`). */
 export function getRepositoryNameFromCommonDir(commonDir: string): string {
-  const mainCheckoutDir = getMainCheckoutDirFromCommonDir(commonDir);
-  if (mainCheckoutDir !== null) return path.basename(mainCheckoutDir);
   const baseName = path.basename(commonDir);
+  if (baseName === gitDirName) return path.basename(path.dirname(commonDir));
   return baseName.endsWith(gitDirSuffix) ? baseName.slice(0, -gitDirSuffix.length) : baseName;
 }
 
