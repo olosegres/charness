@@ -32,7 +32,8 @@
  *
  * A json-stream / per-turn launch also carries the skills restore: {@link skillsRestoreSlotCount} `SessionStart` hooks with
  * the matcher `compact`, each printing one part of the skills the session had loaded (`hooks/claudeSkillsRestoreHook.ts`),
- * chained so the parts land by number.
+ * chained so the parts land by number. Such a launch of a conversation the bot compacts on idle also carries the full
+ * `autoCompactWindow`, so the CLI's own early compaction does not cut it short (`utils/claudeAutoCompactWindow.ts`).
  * Measured on Claude Code 2.1.322 (`-p`, stream-json): a `SessionStart` `compact` hook runs after EVERY compaction — the
  * CLI's own mid-turn ones and a `/compact` turn — and what it gives as `additionalContext` is in the very next model request,
  * the same turn's when the agent goes on alone; the CLI stores it in the transcript (`hook_additional_context`), so a
@@ -53,19 +54,32 @@ import { checkHasClaudeProfileApiKey, claudeProfileLaunchSettingsFileName, claud
 import { buildClaudeApiKeyHelperSettings } from './claudeApiKeyHelper';
 import { buildMidTurnInboxHookCommand, getMidTurnInboxDir } from './midTurnInbox';
 import { skillsRestoreSlotCount } from './skillsRestore';
+import { claudeFullAutoCompactWindowTokens } from './claudeAutoCompactWindow';
 import { dataDirFs } from '../dataDirFs';
 
 /**
- * Names of the hook settings files inside `DATA_DIR`, one per kind of launch: ONE file shared by every session of that kind
+ * Names of the launch settings files inside `DATA_DIR`, one per kind of launch: ONE file shared by every session of that kind
  * (its content is the same for all of them, and a session that outlives the bot must never find it deleted under it), and a
  * file per kind, so two sessions starting at once never read each other's hooks. The tmux backend's file keeps its name and
- * content (no skills restore); a json-stream launch takes the one that matches whether it loads the bot's skills.
+ * content (no skills restore); a json-stream launch takes the one that matches whether it loads the bot's skills and whether
+ * it carries the full auto-compact window.
  */
 export const claudeCompactHookSettingsFileName = 'claude-compact-hook.json';
 export const claudeSkillsRestoreHookSettingsFileNames = {
   withBotSkills: 'claude-launch-hooks.json',
   withoutBotSkills: 'claude-launch-hooks-without-bot-skills.json',
+  withBotSkillsFullCompactWindow: 'claude-launch-hooks-full-compact-window.json',
+  withoutBotSkillsFullCompactWindow: 'claude-launch-hooks-without-bot-skills-full-compact-window.json',
 } as const;
+
+/** A kind of json-stream launch settings: with or without the bot's skills, with or without the full auto-compact window. */
+export type ClaudeSkillsRestoreSettingsKind = keyof typeof claudeSkillsRestoreHookSettingsFileNames;
+
+/** @description The kind of a json-stream launch's settings file (one file per kind, {@link claudeSkillsRestoreHookSettingsFileNames}). */
+export function getClaudeSkillsRestoreSettingsKind(input: { isWithBotSkills: boolean; isWithFullAutoCompactWindow: boolean }): ClaudeSkillsRestoreSettingsKind {
+  if (input.isWithFullAutoCompactWindow) return input.isWithBotSkills ? 'withBotSkillsFullCompactWindow' : 'withoutBotSkillsFullCompactWindow';
+  return input.isWithBotSkills ? 'withBotSkills' : 'withoutBotSkills';
+}
 
 /**
  * Where the restore hook is: `dist/hooks/claudeSkillsRestoreHook.js`, beside this module's `dist/utils/`. Run by the bot's own
@@ -181,15 +195,20 @@ export function buildClaudeLaunchHookSettings(commands: { preCompact: string; po
   return { hooks };
 }
 
-/** What a launch's hooks include besides the compaction guidance and the todo inbox. */
-export interface ClaudeLaunchHookOptions {
-  /**
-   * The skills restore (json-stream and per-turn launches) — `null` for none (the tmux backend, frozen). `unavailableSkillsDir`:
-   * the folder of the bot's own skills when this launch does NOT load them (switched off, or a CLI too old for `--plugin-dir`),
-   * so the restore calls them "not available now" instead of handing their text to a session that cannot load them.
-   */
-  skillsRestore: { unavailableSkillsDir: string | null } | null;
-}
+/**
+ * What a launch's settings include besides the compaction guidance and the todo inbox. A json-stream / per-turn launch:
+ *
+ *  - `skillsRestore` — the skills restore. `unavailableSkillsDir`: the folder of the bot's own skills when this launch does NOT
+ *    load them (switched off, or a CLI too old for `--plugin-dir`), so the restore calls them "not available now" instead of
+ *    handing their text to a session that cannot load them;
+ *  - `isWithFullAutoCompactWindow` — `autoCompactWindow` = the full window, so the CLI's own early compaction does not cut short
+ *    a conversation the bot compacts on idle (`utils/claudeAutoCompactWindow.ts`).
+ *
+ * The tmux backend (frozen) gets neither: `skillsRestore: null`.
+ */
+export type ClaudeLaunchHookOptions =
+  | { skillsRestore: null }
+  | { skillsRestore: { unavailableSkillsDir: string | null }; isWithFullAutoCompactWindow: boolean };
 
 /**
  * @description Write the launch settings file and return the `--settings <path>` argument pair for a Claude
@@ -207,6 +226,7 @@ export interface ClaudeLaunchHookOptions {
  */
 export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string | null, options: ClaudeLaunchHookOptions): string[] {
   const { skillsRestore } = options;
+  const isWithFullAutoCompactWindow = options.skillsRestore !== null && options.isWithFullAutoCompactWindow;
   const hookSettings = buildClaudeLaunchHookSettings({
     preCompact: buildPreCompactHookCommand({
       instruction: getHookCompactionInstruction(true),
@@ -225,19 +245,18 @@ export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string
         orderDir: getSkillsRestoreOrderDir(dataDir),
       }),
   });
-  const isWithBotSkills = skillsRestore?.unavailableSkillsDir === null;
+  const launchSettings = isWithFullAutoCompactWindow ? { ...hookSettings, autoCompactWindow: claudeFullAutoCompactWindowTokens } : hookSettings;
+  const settingsKind = skillsRestore === null
+    ? null
+    : getClaudeSkillsRestoreSettingsKind({ isWithBotSkills: skillsRestore.unavailableSkillsDir === null, isWithFullAutoCompactWindow });
   if (configDir !== null && checkHasClaudeProfileApiKey(configDir)) {
-    const settings = { ...hookSettings, ...buildClaudeApiKeyHelperSettings(configDir) };
-    const fileName = skillsRestore === null
-      ? claudeProfileLaunchSettingsFileName
-      : claudeProfileSkillsRestoreSettingsFileNames[isWithBotSkills ? 'withBotSkills' : 'withoutBotSkills'];
+    const settings = { ...launchSettings, ...buildClaudeApiKeyHelperSettings(configDir) };
+    const fileName = settingsKind === null ? claudeProfileLaunchSettingsFileName : claudeProfileSkillsRestoreSettingsFileNames[settingsKind];
     const written = writeLaunchSettingsFile(configDir, path.join(configDir, fileName), settings);
     return ['--settings', written ?? JSON.stringify(settings)];
   }
-  const fileName = skillsRestore === null
-    ? claudeCompactHookSettingsFileName
-    : claudeSkillsRestoreHookSettingsFileNames[isWithBotSkills ? 'withBotSkills' : 'withoutBotSkills'];
-  const written = writeLaunchSettingsFile(dataDir, path.join(dataDir, fileName), hookSettings);
+  const fileName = settingsKind === null ? claudeCompactHookSettingsFileName : claudeSkillsRestoreHookSettingsFileNames[settingsKind];
+  const written = writeLaunchSettingsFile(dataDir, path.join(dataDir, fileName), launchSettings);
   return written === null ? [] : ['--settings', written];
 }
 

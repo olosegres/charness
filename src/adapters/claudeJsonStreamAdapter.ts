@@ -33,9 +33,10 @@ import { checkIsInstalled, installTool } from '../installManager';
 import { prepareMcpFlags, cleanupMcpTempFiles } from '../mcpConfig';
 import { prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
 import type { ClaudeConfigDirApplyResult, ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
-import { getClaudePlatformEnvironment, getClaudePlatformFlags } from './claudePlatformFlags';
+import { checkLoadsUserClaudeSettings, getClaudePlatformEnvironment, getClaudePlatformFlags } from './claudePlatformFlags';
 import { getClaudeAgentPluginFlags, getUnloadedAgentSkillsDir } from '../utils/agentPlugin';
 import { checkIsBotSkillsEnabled } from '../utils/botSkills';
+import { checkIsIdleCompactionEnabled, checkShouldLaunchWithFullAutoCompactWindow, getClaudeManagedSettingsDir, getClaudeSettingsFilePaths } from '../utils/claudeAutoCompactWindow';
 import { resolveDataDir } from '../state';
 import { readLatestCompactSummaryFromTranscript } from '../utils/claudeCompactSummary';
 import { resolveClaudeBinary } from '../utils/resolveBinary';
@@ -119,7 +120,7 @@ import {
   type JsonStreamSessionPaths,
   type StdoutTailState,
 } from '../utils/jsonStreamHost';
-import { checkIsSameClaudeConfigDir } from '../utils/claudeProfiles';
+import { checkIsSameClaudeConfigDir, resolveHomeClaudeDir } from '../utils/claudeProfiles';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName } from './adapterNames';
 import { checkIsClaudeAutoStopSupported } from '../utils/claudeCodeVersion';
 import { getSessionLaunchOptions, type SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
@@ -776,8 +777,19 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     args.push(...mcpFlags);
     // Overflow-triggered compaction gets the bot's summary guidance (see the module), and every compaction is followed by
     // the skills restore; a profile that holds a pasted API key gets them in its own settings file, beside the
-    // `apiKeyHelper` that reads the key.
-    args.push(...prepareClaudeCompactHookFlags(resolveDataDir(), opts.configDir, { skillsRestore: { unavailableSkillsDir: getUnloadedAgentSkillsDir(pluginFlags) } }));
+    // `apiKeyHelper` that reads the key. A conversation the bot compacts on idle gets the full auto-compact window there too.
+    const isWithFullAutoCompactWindow = checkShouldLaunchWithFullAutoCompactWindow({
+      isIdleCompactionEnabled: checkIsIdleCompactionEnabled(key),
+      settingsFilePaths: getClaudeSettingsFilePaths({
+        userConfigDir: checkLoadsUserClaudeSettings(key) ? opts.configDir ?? process.env.CLAUDE_CONFIG_DIR ?? resolveHomeClaudeDir() : null,
+        workDir,
+        managedSettingsDir: getClaudeManagedSettingsDir(),
+      }),
+    });
+    args.push(...prepareClaudeCompactHookFlags(resolveDataDir(), opts.configDir, {
+      skillsRestore: { unavailableSkillsDir: getUnloadedAgentSkillsDir(pluginFlags) },
+      isWithFullAutoCompactWindow,
+    }));
 
     // Subscription billing: the wrapper runs `env -u ANTHROPIC_API_KEY` (a set
     // key would meter the API); a tracker conversation's wrapper starts claude
@@ -789,7 +801,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     const sessionDir = resolveJsonStreamSessionDir(resolveDataDir(), key);
     const paths = getJsonStreamSessionPaths(sessionDir);
     const tmuxName = buildJsonStreamTmuxSessionName(key);
-    console.log(`[ClaudeJson] spawn ${keyToString(key)} session=${sessionId} resume=${isResumable} effort=${opts.effort} model=${opts.model ?? 'default'} configDir=${opts.configDir ?? 'default'} (tmux ${tmuxName})`);
+    console.log(`[ClaudeJson] spawn ${keyToString(key)} session=${sessionId} resume=${isResumable} effort=${opts.effort} model=${opts.model ?? 'default'} configDir=${opts.configDir ?? 'default'} fullCompactWindow=${isWithFullAutoCompactWindow} (tmux ${tmuxName})`);
 
     let pid: number;
     let fifoFd: number;

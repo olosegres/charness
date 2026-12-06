@@ -25,8 +25,13 @@ import { addAgentBinDirToPath, getAgentEnvironment } from '../utils/agentEnviron
  * them would be read as a second tool name.
  */
 export function getClaudePlatformFlags(key: SessionKey): string[] {
-  if (checkIsTelegramKey(key)) return [];
+  if (checkLoadsUserClaudeSettings(key)) return [];
   return ['--setting-sources', 'project,local', '--disallowedTools', 'AskUserQuestion'];
+}
+
+/** @description Whether a session of `key`'s platform loads the user's own Claude settings: only a Telegram topic's (see above). */
+export function checkLoadsUserClaudeSettings(key: SessionKey): boolean {
+  return checkIsTelegramKey(key);
 }
 
 /**

@@ -568,6 +568,8 @@ export const claudeProfileLaunchSettingsFileName = 'charness-settings.json';
 export const claudeProfileSkillsRestoreSettingsFileNames = {
   withBotSkills: 'charness-settings-skills-restore.json',
   withoutBotSkills: 'charness-settings-skills-restore-without-bot-skills.json',
+  withBotSkillsFullCompactWindow: 'charness-settings-skills-restore-full-compact-window.json',
+  withoutBotSkillsFullCompactWindow: 'charness-settings-skills-restore-without-bot-skills-full-compact-window.json',
 } as const;
 
 /** An Anthropic API key: `sk-ant-api03-…` (an admin key `sk-ant-admin…` or an OAuth token `sk-ant-oat…` cannot run Claude Code). */

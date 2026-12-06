@@ -275,7 +275,7 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     const launch = getSessionLaunches(getLayout()).at(-1);
     assert.ok(launch, 'the agent was launched');
     const settingsPath = getFlagValues(launch.argv, '--settings').at(-1);
-    assert.equal(settingsPath, path.join(getLayout().dataDir, claudeSkillsRestoreHookSettingsFileNames.withBotSkills), 'a json-stream launch with the bot\'s skills');
+    assert.equal(settingsPath, path.join(getLayout().dataDir, claudeSkillsRestoreHookSettingsFileNames.withBotSkillsFullCompactWindow), 'a json-stream launch with the bot\'s skills (and idle compaction on, the default)');
     const sessionStart: Array<{ matcher: string; hooks: object[] }> = JSON.parse(fs.readFileSync(settingsPath, 'utf8')).hooks.SessionStart;
     assert.equal(sessionStart[0].matcher, 'compact');
     assert.equal(sessionStart[0].hooks.length, skillsRestoreSlotCount);
