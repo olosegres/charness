@@ -1325,7 +1325,7 @@ export const hiDict: Record<string, string> = {
   'accounts.addProvidersTitle': '➕ OpenCode प्रदाता',
   'accounts.askOpenCodeName': '➕ नए {provider} खाते का नाम — {max} अक्षरों तक: कोई भी भाषा, रिक्त स्थान, @ (जैसे Work या me@company)।\nइसे अगले संदेश में भेजें।',
   'accounts.nameItButton': 'नाम «{name}» रखें',
-  'accounts.keyAsName': '🔐 यह key जैसा लगा, इसलिए संदेश हटा दिया गया। पहले खाते का नाम भेजें; key बाद में पूछी जाएगी।',
+  'accounts.keyAsName': '🔐 यह key जैसा लगा, इसलिए संदेश हटा दिया गया और इस्तेमाल नहीं हुआ। जो पूछा गया था वही भेजें — key केवल साइन-इन के समय पूछी जाती है।',
   'accounts.confirmDisconnectButton': '🔌 हाँ, {provider} को डिस्कनेक्ट करें',
   'limits.listNote': '🪜 बैकअप मॉडल, सबसे ऊपर वाला पहले:',
   'limits.listNoteEmpty': '🪜 अभी कोई बैकअप मॉडल नहीं — केवल साइन-इन किए Claude खाते आज़माए जाते हैं। ➕ जोड़ें या 🔄 जुड़े हुए से भरें।',

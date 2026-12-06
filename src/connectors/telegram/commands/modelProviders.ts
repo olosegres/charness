@@ -471,12 +471,14 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    * key was asked gets nothing. The key is never logged or echoed.
    */
   async function saveNamedLoginApiKey(key: SessionKey, asked: OpenCodeProfile, apiKey: string): Promise<void> {
+    // The name first (it may wait for the shared server); the login is re-read right before the write, with no await between, so a
+    // removal that lands meanwhile from another topic is never written into.
+    const account = await getOpenCodeAccountTitle(asked.provider, asked);
     const profile = rereadOpenCodeProfile(asked);
     if (profile === undefined) {
       await replyToThread(key, t('connect.accountGone', { name: asked.label }));
       return;
     }
-    const account = await getOpenCodeAccountTitle(profile.provider, profile);
     try {
       writeOpenCodeProfileApiKey(profile, apiKey);
     } catch (e) {

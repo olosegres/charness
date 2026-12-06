@@ -1327,7 +1327,7 @@ export const ptDict: Record<string, string> = {
   'accounts.addProvidersTitle': '➕ Fornecedores OpenCode',
   'accounts.askOpenCodeName': '➕ Nome para a nova conta {provider} — até {max} caracteres: qualquer língua, espaços, @ (por ex. Work ou me@company).\nEnvia-o como próxima mensagem.',
   'accounts.nameItButton': 'Chamar-lhe «{name}»',
-  'accounts.keyAsName': '🔐 Isso parecia uma chave, por isso a mensagem foi apagada. Envia primeiro um nome para a conta; a chave é pedida depois.',
+  'accounts.keyAsName': '🔐 Isso parecia uma chave, por isso a mensagem foi apagada e não foi usada. Envia o que foi pedido — a chave só é pedida no início de sessão.',
   'accounts.confirmDisconnectButton': '🔌 Sim, desligar {provider}',
   'limits.listNote': '🪜 Modelos de reserva, o primeiro em cima:',
   'limits.listNoteEmpty': '🪜 Ainda sem modelos de reserva — só se tentam as contas Claude com sessão. ➕ Adicionar ou 🔄 Preencher com o ligado.',

@@ -92,6 +92,8 @@ const threadModelLists = new Map<string, string[]>();
 const pendingProviderConnects = new Map<string, PendingProviderConnect>();
 const connectMethodLists = new Map<string, ConnectMethodSnapshot>();
 /** The data dir the named logins of the test live in. */
+/** Runs while the stand-in reads an account's name: a test removes a login there, as a removal from another topic would. */
+let whileTitleIsRead: (() => void) | null = null;
 let dataDir = '';
 /** What the limits-list port answers. */
 let isAccountMissingFromLimitsList = false;
@@ -132,7 +134,10 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       startOpenCodeOAuthLogin: async (key, providerId, methodLabel, profile) => {
         signInRequests.push({ key, providerId, methodLabel, ...(profile === undefined ? {} : { profileId: profile.id }) });
       },
-      getOpenCodeAccountTitle: async (providerId, profile) => ({ name: profile?.label ?? providerId, providerName: providerId === 'openai' ? 'OpenAI' : providerId }),
+      getOpenCodeAccountTitle: async (providerId, profile) => {
+        whileTitleIsRead?.();
+        return { name: profile?.label ?? providerId, providerName: providerId === 'openai' ? 'OpenAI' : providerId };
+      },
       checkIsOpenCodeAccountMissingFromLimitsList: () => isAccountMissingFromLimitsList,
       getInstanceSettingsPath: () => settingsPath,
       wakeSleepingSession: (key) => wakeBeforePick(key),
@@ -646,7 +651,16 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       await modelProviders.handleProviderConnectKey(harness.key, 'openrouter', 'sk-or-test-9876543210', secretMessageId, team);
       assert.equal(harness.replies.at(-1)?.text, '⚠️ The account «Team» was removed — its sign-in is stopped and nothing was saved.');
       assert.equal(fs.existsSync(teamAuth), false, 'no sign-in file comes back for a removed login');
+
+      // Removed from another topic while the account's name was being read (that read may wait for the shared server).
+      fs.rmSync(team.dataHome, { recursive: true, force: true });
+      const again = createOpenCodeProfile(dataDir, 'team', 'Team', 'openrouter');
+      whileTitleIsRead = () => removeOpenCodeProfile(again);
+      await modelProviders.handleProviderConnectKey(harness.key, 'openrouter', 'sk-or-test-5555555555', secretMessageId, again);
+      assert.equal(harness.replies.at(-1)?.text, '⚠️ The account «Team» was removed — its sign-in is stopped and nothing was saved.');
+      assert.equal(fs.existsSync(teamAuth), false, 'the key never lands in the login removed meanwhile');
     } finally {
+      whileTitleIsRead = null;
       isAccountMissingFromLimitsList = false;
       removeOpenCodeProfile(team);
     }

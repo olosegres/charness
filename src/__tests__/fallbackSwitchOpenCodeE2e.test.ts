@@ -695,7 +695,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
   it('`/accounts` on an OpenCode topic: an account of another provider (one model) switches the model at once — same session, no question; the account the topic runs on carries the ✓', async () => {
     const session = getOpenCodeSessionOf(claudeToOpenCode.folder);
     const sentMessageId = fakeTelegram.pushOperatorMessage(claudeToOpenCode.threadId, '/accounts');
-    const picker = await claudeTopic.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && claudeTopic.getKeyboardData(message).flat().includes('acct_oc_0'));
+    const picker = await claudeTopic.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && claudeTopic.getKeyboardData(message).flat().some((data) => /^acct_oc_\d+_0$/.test(data)));
     assert.match(picker.text, /^👤 This topic runs on: OpenCode «openai» · openai\/gpt-5\n\nClaude Code\n\n/, 'the header says where the topic really runs');
     assert.match(picker.text, /\n\nOpenCode\n\n✓ openai — OpenAI · no sign-in needed · 1 topic\(s\)\n\n• google — Google · no sign-in needed · 1 topic\(s\)\n\n• anthropic — Anthropic · no sign-in needed · 1 topic\(s\)\n\n/, 'the accounts in OpenCode\'s provider order, one block each, with the topics on each');
     const accountRows = claudeTopic.getKeyboardLabels(picker).flat().filter((label) => label.includes('OpenCode · '));

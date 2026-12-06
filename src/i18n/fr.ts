@@ -1326,7 +1326,7 @@ export const frDict: Record<string, string> = {
   'accounts.addProvidersTitle': '➕ Fournisseurs OpenCode',
   'accounts.askOpenCodeName': '➕ Nom du nouveau compte {provider} — jusqu’à {max} caractères : toute langue, espaces, @ (par ex. Work ou me@company).\nEnvoyez-le comme prochain message.',
   'accounts.nameItButton': 'L’appeler «{name}»',
-  'accounts.keyAsName': '🔐 Cela ressemblait à une clé, le message a donc été supprimé. Envoyez d’abord un nom pour le compte ; la clé est demandée ensuite.',
+  'accounts.keyAsName': '🔐 Cela ressemblait à une clé, le message a donc été supprimé et non utilisé. Envoyez ce qui était demandé — une clé n\'est demandée qu\'à la connexion.',
   'accounts.confirmDisconnectButton': '🔌 Oui, déconnecter {provider}',
   'limits.listNote': '🪜 Modèles de secours, le premier en haut :',
   'limits.listNoteEmpty': '🪜 Pas encore de modèle de secours : seuls les comptes Claude connectés sont essayés. ➕ Ajouter ou 🔄 Remplir avec le connecté.',

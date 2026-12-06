@@ -1371,7 +1371,7 @@ export const enDict: Record<string, string> = {
   'accounts.addProvidersTitle': '➕ OpenCode providers',
   'accounts.askOpenCodeName': '➕ Name for the new {provider} account — up to {max} characters: any language, spaces, @ (e.g. Work or me@company).\nSend it as the next message.',
   'accounts.nameItButton': 'Name it «{name}»',
-  'accounts.keyAsName': '🔐 That looked like a key, so the message was deleted. Send a name for the account first; the key is asked for after it.',
+  'accounts.keyAsName': '🔐 That looked like a key, so the message was deleted and not used. Send what was asked for instead — a key is asked for only at the sign-in.',
   'accounts.confirmDisconnectButton': '🔌 Yes, disconnect {provider}',
   'limits.listNote': '🪜 Fallback models, top first:',
   'limits.listNoteEmpty': '🪜 No fallback models yet — only signed-in Claude accounts are tried. ➕ Add or 🔄 Fill from connected.',

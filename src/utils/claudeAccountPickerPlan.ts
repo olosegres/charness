@@ -21,9 +21,6 @@ const nameGroup = '([a-z0-9][a-z0-9_-]{0,31})';
 
 /** Switch the topic (General: the instance default) to the named profile. */
 export const accountUseCallbackRe = new RegExp(`^acct_use_${nameGroup}$`);
-/** Open the sub-picker that chooses a profile to sign in again / to remove. */
-export const accountLoginMenuCallback = 'acct_login_menu';
-export const accountRemoveMenuCallback = 'acct_rm_menu';
 /** Start the sign-in of the named profile. */
 export const accountLoginCallbackRe = new RegExp(`^acct_login_${nameGroup}$`);
 /**
@@ -36,11 +33,6 @@ export const accountSignInCallbackRe = new RegExp(`^acct_signin_${nameGroup}$`);
 export const accountRemoveCallbackRe = new RegExp(`^acct_rm_${nameGroup}$`);
 /** ✏️: ask for the named profile's new display name (the id in the data never changes). */
 export const accountRenameCallbackRe = new RegExp(`^acct_ren_${nameGroup}$`);
-/**
- * «✏️ Rename an account» under the account rows: the choice of the account to rename (one button each, `acct_ren_<id>`). Spelled
- * without the `acct_ren_` prefix, so no account id can be mistaken for it.
- */
-export const accountRenameMenuCallback = 'acct_renmenu';
 export const accountRemoveConfirmCallbackRe = new RegExp(`^acct_rmok_${nameGroup}$`);
 /** Ask for a new profile's name. */
 export const accountAddCallback = 'acct_add';
@@ -48,21 +40,7 @@ export const accountAddCallback = 'acct_add';
 export const accountAddApiCallback = 'acct_addapi';
 /** A topic drops its own pick and follows the instance default again. */
 export const accountFollowDefaultCallback = 'acct_follow';
-/** Arm the OpenCode provider-id capture (the next plain message names the provider to connect). */
-export const accountAddProviderCallback = 'acct_ocadd';
-/**
- * Disconnect an OpenCode provider: the INDEX points into the provider list the screen listed, snapshotted per
- * message (a provider id can be long and the list changes), then the confirmation of the same index.
- */
-export const accountDisconnectCallbackRe = /^acct_dc_(\d{1,2})$/;
-export const accountDisconnectConfirmCallbackRe = /^acct_dcok_(\d{1,2})$/;
-/** Connect an OpenCode provider again (the `/connect <provider>` method picker); same snapshot index. */
-export const accountReconnectCallbackRe = /^acct_dcre_(\d{1,2})$/;
-/**
- * A provider row in a topic: switch the topic to the provider (its model page opens), by the INDEX of the screen's
- * provider list; then a model on the open page (the index into that provider's models) and a page arrow.
- */
-export const accountOpenCodeUseCallbackRe = /^acct_ocuse_(\d{1,2})$/;
+/** An OpenCode account's model page: a model on the open page (the index into its models) and a page arrow. */
 export const accountOpenCodeModelCallbackRe = /^acct_ocm_(\d{1,3})$/;
 export const accountOpenCodePageCallbackRe = /^acct_ocpg_(\d{1,3})$/;
 /** Back to the main picker from a sub-picker. */
@@ -83,28 +61,12 @@ export function buildAccountSignInCallback(name: string): string {
   return `acct_signin_${name}`;
 }
 
-export function buildAccountDisconnectCallback(index: number): string {
-  return `acct_dc_${index}`;
-}
-
-export function buildAccountOpenCodeUseCallback(index: number): string {
-  return `acct_ocuse_${index}`;
-}
-
 export function buildAccountOpenCodeModelCallback(index: number): string {
   return `acct_ocm_${index}`;
 }
 
 export function buildAccountOpenCodePageCallback(page: number): string {
   return `acct_ocpg_${page}`;
-}
-
-export function buildAccountReconnectCallback(index: number): string {
-  return `acct_dcre_${index}`;
-}
-
-export function buildAccountDisconnectConfirmCallback(index: number): string {
-  return `acct_dcok_${index}`;
 }
 
 export function buildAccountRemoveCallback(name: string): string {

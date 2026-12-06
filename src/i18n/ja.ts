@@ -1320,7 +1320,7 @@ export const jaDict: Record<string, string> = {
   'accounts.addProvidersTitle': '➕ OpenCode のプロバイダー',
   'accounts.askOpenCodeName': '➕ 新しい {provider} アカウントの名前 — {max} 文字まで。どの言語でも、空白や @ も可（例: Work、me@company）。\n次のメッセージで送ってください。',
   'accounts.nameItButton': '«{name}» と命名',
-  'accounts.keyAsName': '🔐 キーのように見えたため、メッセージを削除しました。先にアカウント名を送ってください。キーはその後で尋ねます。',
+  'accounts.keyAsName': '🔐 キーのように見えたため、メッセージを削除し、使用しませんでした。求められた内容を送ってください。キーはサインインの時だけ尋ねます。',
   'accounts.confirmDisconnectButton': '🔌 はい、{provider} を切断',
   'limits.listNote': '🪜 予備モデル（上が先）:',
   'limits.listNoteEmpty': '🪜 予備モデルはまだありません — ログイン済みの Claude アカウントのみ使われます。➕ 追加 または 🔄 接続済みから作成。',

@@ -4,7 +4,7 @@
  */
 import { promises as fsp } from 'fs';
 import { getAdapter, getOpenCodeProfileAdapter } from '../adapters/createAdapter';
-import { getOpenCodeProfileEnv, readOpenCodeAccountIdentity, removeOpenCodeProfile, rereadOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
+import { formatChatGptIdentity, getOpenCodeProfileEnv, readOpenCodeAccountIdentity, removeOpenCodeProfile, rereadOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
 import { getOpenCodeChildEnv } from '../installManager';
@@ -760,7 +760,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       return;
     }
     const identity = readOpenCodeAccountIdentity(getOpenCodeLoginDataHome(profile), providerId);
-    const details = [identity.plan === undefined ? null : t('connect.chatGptPlan', { plan: identity.plan }), identity.email ?? null].filter((part) => part !== null).join(', ');
+    const details = formatChatGptIdentity(identity);
     const confirmation = t('connect.oauth_success', { name: account.name, provider: details === '' ? account.providerName : `${account.providerName} · ${details}` });
     await replyToThread(key, appendLimitsListNote(confirmation, account.name, ports.checkIsOpenCodeAccountMissingFromLimitsList?.(providerId, profile?.id) === true));
   }
@@ -789,6 +789,11 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     for (const pending of stopped) await replyToThread(pending.key, t('connect.accountGone', { name: pending.account.name }));
   }
 
+  /** Whether an OpenCode OAuth sign-in of `providerId` is under way in any topic, for the named login `profileId` (absent = the store login). */
+  function checkIsOpenCodeSignInRunning(providerId: string, profileId?: string): boolean {
+    return [...pendingOpenCodeOAuth.values()].some((pending) => pending.providerId === providerId && pending.profile?.id === profileId);
+  }
+
   /** Whether any topic has a sign-in flow in flight — the bot must not restart under it (the updater waits). */
   function checkIsAnyLoginInProgress(): boolean {
     return pendingAuthLogins.size > 0 || pendingOpenCodeOAuth.size > 0;
@@ -804,6 +809,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     checkIsOpenCodeOAuthAwaitingReply,
     cancelOpenCodeOAuthLogin,
     cancelOpenCodeOAuthLoginsOfAccount,
+    checkIsOpenCodeSignInRunning,
     startOpenCodeOAuthLogin,
     submitOpenCodeOAuthReply,
   };

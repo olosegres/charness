@@ -29,6 +29,7 @@ import {
   parseOAuthCallbackFromReply,
   classifyOpenCodeOAuthReply,
   planLoopbackReplay,
+  checkIsProviderKeyShaped,
 } from '../utils/openCodeAuthLogin';
 
 /** The real `/provider/auth` catalog shape (trimmed to the shapes that matter). */
@@ -336,4 +337,13 @@ test('parseOpenCodeAuthLoginFailure: the CLI\'s own reason from its last «Faile
   const long = parseOpenCodeAuthLoginFailure(`Failed to authorize: ${'x'.repeat(500)}`) ?? '';
   assert.equal(long.length, 200);
   assert.ok(long.endsWith('…'));
+});
+
+test('checkIsProviderKeyShaped: a key a name step could take for a name — a known prefix, or a long token of both cases and digits; names stay names', () => {
+  for (const key of [`AIza${'x'.repeat(35)}`, `sk-${'a'.repeat(32)}`, 'gsk_0123456789abcdefghij', `xai-${'b'.repeat(40)}`, 'Qk3vT9pLm2Xr8NsW4yHd7JcB1fGz6EaU', 'sk-or-v1-0123456789abcdef']) {
+    assert.equal(checkIsProviderKeyShaped(key), true, key);
+  }
+  for (const name of ['Work', 'me@company.com', 'Team Router', 'ChatGPT Home', 'sergei-solomatkin-corporate-team', 'openrouter', 'sk', 'Sk-short']) {
+    assert.equal(checkIsProviderKeyShaped(name), false, name);
+  }
 });

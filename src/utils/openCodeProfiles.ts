@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getCaughtErrnoCode, writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFile';
 import { dataDirFs } from '../dataDirFs';
+import { t } from '../i18n';
 import { deriveClaudeProfileId, type ClaudeProfileNameEntry } from './claudeProfileLabels';
 import { checkIsValidClaudeProfileName } from './claudeProfiles';
 import type { ClaudeUsageSnapshot } from './claudeUsage';
@@ -262,6 +263,15 @@ function getAccountIdentity(provider: string, credential: OpenCodeProviderCreden
  */
 export function readOpenCodeAccountIdentity(dataHome: string, provider: string): Pick<OpenCodeAccount, 'email' | 'plan'> {
   return getAccountIdentity(provider, getOpenCodeCredential(dataHome, provider));
+}
+
+/**
+ * @description A ChatGPT login as the screens and the sign-in confirmation word it: `ChatGPT plus, second@example.com`. With no plan read
+ * off the token, `planFallback` stands in its place (none: just the email); `''` when there is nothing to say.
+ */
+export function formatChatGptIdentity(identity: Pick<OpenCodeAccount, 'email' | 'plan'>, planFallback?: string): string {
+  const plan = identity.plan === undefined ? planFallback : t('connect.chatGptPlan', { plan: identity.plan });
+  return [plan, identity.email].filter((part): part is string => part !== undefined).join(', ');
 }
 
 function getStoreAccountSource(catalog: OpenCodeProviderCatalog | null, provider: string): OpenCodeAccountSource {

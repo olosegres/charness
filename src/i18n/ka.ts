@@ -1326,7 +1326,7 @@ export const kaDict: Record<string, string> = {
   'accounts.addProvidersTitle': '➕ OpenCode-ის პროვაიდერები',
   'accounts.askOpenCodeName': '➕ ახალი {provider} ანგარიშის სახელი — {max} სიმბოლომდე: ნებისმიერი ენა, ჰარები, @ (მაგ. Work ან me@company).\nგამოგზავნეთ შემდეგი შეტყობინებით.',
   'accounts.nameItButton': 'დაერქვას «{name}»',
-  'accounts.keyAsName': '🔐 ეს გასაღებს ჰგავდა, ამიტომ შეტყობინება წაიშალა. ჯერ ანგარიშის სახელი გამოგზავნეთ; გასაღებს შემდეგ გკითხავთ.',
+  'accounts.keyAsName': '🔐 ეს გასაღებს ჰგავდა, ამიტომ შეტყობინება წაიშალა და არ გამოიყენება. გამოგზავნეთ ის, რაც გკითხეთ — გასაღებს მხოლოდ შესვლისას გკითხავთ.',
   'accounts.confirmDisconnectButton': '🔌 დიახ, {provider}-ის გათიშვა',
   'limits.listNote': '🪜 სარეზერვო მოდელები, პირველი ზემოთ:',
   'limits.listNoteEmpty': '🪜 სარეზერვო მოდელები ჯერ არ არის — გამოიყენება მხოლოდ შესული Claude ანგარიშები. ➕ დამატება ან 🔄 დაკავშირებულიდან შევსება.',

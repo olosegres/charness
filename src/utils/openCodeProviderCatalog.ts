@@ -59,16 +59,20 @@ export function parseOpenCodeProviderCatalog(raw: unknown): OpenCodeProviderCata
   return { providers, connected };
 }
 
-/** The order OpenCode's own `auth login` lists providers in (`cli/cmd/providers.ts`); any other provider follows, by name. */
-const openCodeProviderRanks: Readonly<Record<string, number>> = {
-  opencode: 0,
-  openai: 1,
-  'github-copilot': 2,
-  google: 3,
-  anthropic: 4,
-  openrouter: 5,
-  vercel: 6,
-};
+/**
+ * The providers OpenCode's own `auth login` features, in its order (`cli/cmd/providers.ts`), with their display names — what ➕ offers
+ * when the server's catalog is not known. Any other provider follows them, by name.
+ */
+export const featuredOpenCodeProviders: readonly { id: string; name: string }[] = [
+  { id: 'opencode', name: 'OpenCode Zen' },
+  { id: 'openai', name: 'OpenAI' },
+  { id: 'github-copilot', name: 'GitHub Copilot' },
+  { id: 'google', name: 'Google' },
+  { id: 'anthropic', name: 'Anthropic' },
+  { id: 'openrouter', name: 'OpenRouter' },
+  { id: 'vercel', name: 'Vercel AI Gateway' },
+];
+const openCodeProviderRanks: Readonly<Record<string, number>> = Object.fromEntries(featuredOpenCodeProviders.map(({ id }, rank) => [id, rank]));
 const unrankedProviderRank = Number.MAX_SAFE_INTEGER;
 
 /** @description Whether OpenCode's own `auth login` features the provider (its short list, ahead of the rest). */

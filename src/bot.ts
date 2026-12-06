@@ -3199,6 +3199,7 @@ const {
   checkIsOpenCodeOAuthAwaitingReply,
   cancelOpenCodeOAuthLogin,
   cancelOpenCodeOAuthLoginsOfAccount,
+  checkIsOpenCodeSignInRunning,
   startOpenCodeOAuthLogin,
   submitOpenCodeOAuthReply,
   checkIsAnyLoginInProgress,
@@ -10590,7 +10591,7 @@ type OpenCodeAccountMoveResult = { status: 'moved' | 'deferred' | 'refused'; tex
  * `pickOpenCodeAccountModel`). While the agent works the move waits for the turn's end (D18) — except after a usage limit
  * (`isAfterLimit`), when the turn is over whatever the flags say. Every call replaces a move still waiting.
  */
-async function moveOpenCodeAccount(key: SessionKey, account: string | undefined, model: string | null, options: { isAfterLimit?: boolean } = {}): Promise<OpenCodeAccountMoveResult> {
+async function moveOpenCodeAccount(key: SessionKey, account: string | undefined, model: string | null, options: OpenCodeAccountMoveOptions = {}): Promise<OpenCodeAccountMoveResult> {
   await pendingOpenCodeMoves.drop(key);
   if (getTopicBackendFamily(key) !== 'opencode') return { status: 'refused', text: t('accounts.openCodeProfileRequiresTopic') };
   const to = await resolveOpenCodeMoveTarget(key, account, model);
@@ -10605,7 +10606,9 @@ async function moveOpenCodeAccount(key: SessionKey, account: string | undefined,
  * @description Remove a named OpenCode login (D21): its sign-ins under way stop first (none may write into it afterwards), each topic that
  * runs on it moves to the provider's store login with its conversation, even mid-turn — its server stops with the login (`moved`); a topic
  * the store login cannot take (no sign-in or no model of that provider) keeps its conversation and meets the provider's sign-in error at
- * its next prompt (`stayed`). Then the login's files go, its server stops and its usage record is dropped.
+ * its next prompt (`stayed`). A topic waiting on a usage limit of the removed login does not keep that wait (D21, agent): it moves the way
+ * an operator's pick does (`switchTopicByOperator` — the limit move: the wait is dropped and the work continues at once). Then the
+ * login's files go, its server stops and its usage record is dropped.
  */
 async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ moved: number; stayed: number }> {
   await cancelOpenCodeOAuthLoginsOfAccount(profile.id);
@@ -10613,13 +10616,20 @@ async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ mov
   let stayed = 0;
   for (const { key } of state.listBindings()) {
     if (state.getAgent(key)?.openCodeProfileId !== profile.id) continue;
-    const result = getTopicBackendFamily(key) === 'opencode' ? await moveOpenCodeAccount(key, undefined, null, { isAfterLimit: true }) : null;
-    if (result?.status === 'moved') moved += 1;
+    const isMoved = getTopicBackendFamily(key) === 'opencode' && await moveTopicOffRemovedOpenCodeLogin(key);
+    if (isMoved) moved += 1;
     else stayed += 1;
   }
   await removeOpenCodeAccount(profile);
   state.deleteOpenCodeAccountUsage(profile.id);
   return { moved, stayed };
+}
+
+/** One topic of {@link removeNamedOpenCodeLogin} onto the store login: the limit move while a usage-limit wait is armed, else a move now. */
+async function moveTopicOffRemovedOpenCodeLogin(key: SessionKey): Promise<boolean> {
+  if (getArmedApiRetry(key)?.kind !== 'usageLimit') return (await moveOpenCodeAccount(key, undefined, null, { isBusyIgnored: true })).status === 'moved';
+  const to = await resolveOpenCodeMoveTarget(key, undefined, null);
+  return to !== null && (await switchTopicByOperator(key, to)).kind === 'switched';
 }
 
 function formatOpenCodeAccountName(account: string | undefined): string {
@@ -10655,12 +10665,21 @@ async function resolveOpenCodeMoveTarget(key: SessionKey, account: string | unde
  * limit), `refused` when the topic runs no OpenCode or the login is gone; on a failed resume onto the new login the topic goes back to
  * where it ran.
  */
-async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget, options: { isAfterLimit?: boolean }): Promise<{ status: 'moved' | 'busy' | 'refused'; text: string }> {
+/**
+ * How a login move treats the topic's state: `isAfterLimit` — the limit move itself (it ignores a working turn and leaves the wait it is
+ * part of to its caller); `isBusyIgnored` — a move that cannot wait for the turn's end (the login it leaves is being removed).
+ */
+interface OpenCodeAccountMoveOptions {
+  isAfterLimit?: boolean;
+  isBusyIgnored?: boolean;
+}
+
+async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget, options: OpenCodeAccountMoveOptions): Promise<{ status: 'moved' | 'busy' | 'refused'; text: string }> {
   return runCommandSessionTransition(key, async () => {
     const refused = (text: string) => ({ status: 'refused' as const, text });
     if (getTopicBackendFamily(key) !== 'opencode') return refused(t('accounts.openCodeProfileRequiresTopic'));
     const current = getThreadAdapter(key);
-    if (options.isAfterLimit !== true && checkIsTurnOrWorkRunning(current, key)) return { status: 'busy', text: '' };
+    if (options.isAfterLimit !== true && options.isBusyIgnored !== true && checkIsTurnOrWorkRunning(current, key)) return { status: 'busy', text: '' };
     const profile = to.account === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), to.account);
     if (to.account !== undefined && !profile) return refused(t('accounts.openCodeProfileUnavailable'));
     const previous = state.getAgent(key)?.openCodeProfileId;
@@ -10915,8 +10934,8 @@ const {
   applyClaudeProfileEverywhere,
   noteClaudeAccountsChanged: () => noteClaudeProfileUsability(),
   switchTopicByOperator,
-  readOpenCodeAccounts: async () => {
-    const catalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
+  readOpenCodeAccounts: async (options) => {
+    const catalog = await readOpenCodeProviderCatalog(options);
     return { catalog, accounts: listOpenCodeAccounts({ dataDir: resolveDataDir(), storeDataHome: getOpenCodeStoreDataHome(), catalog, env: process.env, storeLabels: state.getOpenCodeDefaultLabels() }) };
   },
   listOpenCodeModelsOfAccount: async (account) => (await readOpenCodeLoginModels(account))?.models ?? [],
@@ -10931,6 +10950,8 @@ const {
   startOpenCodeConnect: showConnectMethodPicker,
   showOpenCodeSignInMethods: (key, profile) => showConnectMethodPicker(key, profile.provider, profile),
   pickOpenCodeProfile: async (key, profile) => (await moveOpenCodeAccount(key, profile?.id, null)).text,
+  checkIsOpenCodeStoreSignInRunning: (provider) => checkIsOpenCodeSignInRunning(provider)
+    || [...pendingProviderConnects.values()].some((pending) => pending.providerId === provider && pending.profile === undefined),
   applyAutoSwitch,
   verifyAnthropicApiKey: (apiKey) => verifyAnthropicApiKey(apiKey),
   getProfileUsageView: getClaudeProfileUsageView,

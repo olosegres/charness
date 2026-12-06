@@ -462,13 +462,15 @@ port → `listOpenCodeAccounts`: the store login of each provider OpenCode has, 
 `utils/accountsScreenPlan.ts`. **Main screen:** the header (where the topic runs), the «Claude Code» and «OpenCode» sections — each account a
 block (its line, its usage lines), blocks one blank line apart — three hint lines; one full-width button per account, then `[⚙️ Manage] [➕ Add]`
 (`acct_mgl`, `acct_addmenu`) and, while the topic has its own Claude pick, `acct_follow`. A Claude row is `acct_use_<name>` (signed out:
-`acct_login_<name>`, `🔑 Claude · <name>`); an OpenCode row is `acct_oc_<i>`, an INDEX into the accounts the message was drawn with
-(`screenSnapshots`, per message, the newest 50; every OpenCode button resolves the index anew against the current list — an account gone since,
-another chat's message or a message with no list is «out of date» and a re-render). **⚙️ Manage** edits the message into «Which account?»
+`acct_login_<name>`, `🔑 Claude · <name>`); an OpenCode row is `acct_oc_<rev>_<i>`: the REVISION of the account list the message was drawn
+with (`screenSnapshots`, per message, the newest 50; every drawing of the message stores a new one) and the index in it. A button resolves anew
+against the current accounts, and only while its revision is the message's current one — a second tap on «Yes, remove» after the first redrew the
+screen, an account gone since, another chat's message or a message with no list is «out of date» and a re-render, never an act on whichever
+account took that place. **⚙️ Manage** edits the message into «Which account?»
 (`acct_mg_<name>` / `acct_ocmg_<i>`, ⬅️ `acct_back`) and then the account's own screen: Claude `acct_login_` / `acct_ren_` / `acct_rm_`, OpenCode
-`acct_ocsi_` / `acct_ocrn_` / `acct_ocrm_` (→ `acct_ocrmok_`), ⬅️ `acct_mgl`. **➕ Add** edits it into the service menu (`acct_add`, `acct_addapi`, the
+`acct_ocsi_` / `acct_ocrn_` / `acct_ocrm_` (→ `acct_ocrmok_`), all `<rev>_<i>`, ⬅️ `acct_mgl`. **➕ Add** edits it into the service menu (`acct_add`, `acct_addapi`, the
 featured providers and every page of «More providers…» as `acct_addp_<i>` / `acct_addpg_<p>` into the provider list kept for that message,
-`acct_ocadd` «✍️ Type a provider id»). The buttons of the screen before the redo (`acct_addchatgpt`, `acct_chatgpt_*`, `acct_dc*_`, `acct_ocuse_`,
+`acct_octype` «✍️ Type a provider id»; with OpenCode's server down and no catalog known, the featured providers `featuredOpenCodeProviders`). The buttons of the screen before the redo (`acct_addchatgpt`, `acct_chatgpt_*`, `acct_dc*_`, `acct_ocuse_`, `acct_ocadd`,
 `acct_renmenu`, `acct_login_menu`, `acct_rm_menu`) are registered FIRST under one pattern (`accountRetiredCallbackRe`) and answer «out of date» with a
 re-render. **Names** (`utils/claudeProfileLabels.ts`): every text and button names an account by its DISPLAY NAME (`formatLabel`:
 the record's `label`, `default`'s localised «Main», else the id — a button cuts it to `claudeProfileButtonLabelMaxLength` with `…`); a name is unique
@@ -477,9 +479,13 @@ across Claude and OpenCode accounts (`listAllNameEntries`: an OpenCode account a
 no other account's name or id, case ignored) and derives the id (`pickNewProfileId` → `deriveClaudeProfileId`; a number on a clash with an id,
 `default`, another account's display name or a folder already on disk) unless `/accounts add <name> id:<id>` (`parseAccountAddWords`) types it
 — a refused id names its bad character (`describeClaudeProfileIdProblem`, `account.invalidName`). An OpenCode provider of ➕ (or a typed id, `submitProviderId`)
-arms the `openCodeName` capture with a one-tap «Name it «<provider id>»» (`acct_ocname`, only while that name is free): the provider's FIRST account is its
-store login (its name kept in `state.openCodeDefaultLabels` unless it is the provider id; `startOpenCodeConnect`), a further one a named login
-(`createOpenCodeProfile` → `showOpenCodeSignInMethods`); a name refused as too long that looks like a key (`checkIsPlausibleProviderApiKey`) is deleted, never echoed.
+arms the `openCodeName` capture with a one-tap «Name it «<provider id>»» (`acct_ocname_<provider>`, only while that name is free; refused unless the
+topic still waits for that provider's name): the provider's FIRST account is its store login (its name kept in `state.openCodeDefaultLabels` unless it
+is the provider id; `startOpenCodeConnect`), a further one a named login (`createOpenCodeProfile` → `showOpenCodeSignInMethods`); this choice reads the
+accounts with the server allowed to start (a screen never starts it). A kept store name stays taken only while that provider's store sign-in is under
+way (`checkIsOpenCodeStoreSignInRunning`); otherwise, and after a disconnect, it is released (`releaseUnusedStoreNames`). Any capture's answer shaped like a
+provider's key (`checkIsProviderKeyShaped`: a known prefix, or a long token of both cases and digits — Google's 39-character key included) is deleted and
+never used as a name or a provider id.
 ✏️ of a Claude account turns the screen back into the main one and arms the `rename` capture with the screen's message id: the next plain message is the new display name (same rules, its own name and id allowed — its id
 drops the label), stored by `setClaudeProfileLabel`, and the screen is re-rendered in place; ✏️ of an OpenCode account (`openCodeRename`) rewrites a named
 login's `label` file (`renameOpenCodeProfile`) or the store login's name in `state.json`; `cancelProfileNameCapture` returns the kind it
@@ -522,7 +528,8 @@ is told to bind a folder; a topic that runs OpenCode on the same provider elsewh
 once unless the topic runs on it), whose pick goes through `switchTopicByOperator` with the account in the rung (`refused` keeps the page, `asked` has no toast,
 anything else re-renders the screen so the ✓ follows); the page's models are a second per-message snapshot dropped when the screen re-renders. **Removing**
 a named login (`acct_ocrmok_` or `/accounts remove <name>`) goes through the `removeOpenCodeLogin` port (`bot.ts` `removeNamedOpenCodeLogin`, D21): its sign-ins
-under way stop (`cancelOpenCodeOAuthLoginsOfAccount`), the topics on it move to the store login with their conversation, then its files go and its server stops;
+under way stop (`cancelOpenCodeOAuthLoginsOfAccount`), the topics on it move to the store login with their conversation, even mid-turn (a topic waiting on a
+usage limit of that login takes the operator-pick path instead: the wait is dropped and the work continues at once), then its files go and its server stops;
 the confirmation counts the topics and names where they go. A store login is disconnected (`disconnectOpenCodeProvider`, `/disconnect`'s flow). Typed
 `use|login|remove <name>` find a Claude account first, then an OpenCode one by its name; `/accounts use <provider>/<model>` (a value with a `/`; never in General)
 is the typed model pick. The factory returns `pickClaudeAccount` (the `/accounts` pick, login check included) for the `/limits` board.

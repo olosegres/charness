@@ -1330,7 +1330,7 @@ export const ruDict: Record<string, string> = {
   'accounts.addProvidersTitle': '➕ Провайдеры OpenCode',
   'accounts.askOpenCodeName': '➕ Имя нового аккаунта {provider} — до {max} символов: любой язык, пробелы, @ (например Work или me@company).\nПришли его следующим сообщением.',
   'accounts.nameItButton': 'Назвать «{name}»',
-  'accounts.keyAsName': '🔐 Это похоже на ключ, поэтому сообщение удалено. Сначала пришли имя аккаунта — ключ спросим после.',
+  'accounts.keyAsName': '🔐 Это похоже на ключ, поэтому сообщение удалено и не использовано. Пришли то, что спрашивали, — ключ спрашивается только при входе.',
   'accounts.confirmDisconnectButton': '🔌 Да, отключить {provider}',
   'limits.listNote': '🪜 Запасные модели, сверху вниз:',
   'limits.listNoteEmpty': '🪜 Запасных моделей пока нет — пробуются только аккаунты Claude с выполненным входом. ➕ Добавить или 🔄 Заполнить из подключённых.',

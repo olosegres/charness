@@ -380,6 +380,23 @@ export function checkIsPlausibleOAuthCode(text: string): boolean {
  * request (live 2026-07-20). Deliberately permissive otherwise — it
  * only rules out the impossible, never guesses a provider's key shape.
  */
+/** Prefixes provider API keys start with (OpenAI / DeepSeek / Anthropic `sk-`, Google `AIza`, Groq, xAI, Perplexity, …). */
+const providerKeyPrefixRe = /^(?:sk-|sk_|AIza|gsk_|xai-|pplx-|r8_|hf_|ghp_|gho_|github_pat_|nvapi-|fw_|csk-|tvly-)/;
+/** One unbroken token of key characters, long enough to be a generated key. */
+const keyTokenRe = /^[A-Za-z0-9_-]{24,}$/;
+
+/**
+ * @description Whether an answer where a NAME (or a provider id) was asked is shaped like an API key: one unbroken token that starts
+ * like a provider's key, or a long generated-looking one (letters of both cases and digits). Such a text is a secret, deleted and never
+ * used as a name — short keys (Google's 39, Mistral's 32 characters) fit a name's length.
+ */
+export function checkIsProviderKeyShaped(text: string): boolean {
+  const token = text.trim();
+  if (/\s/.test(token) || token.length < 16) return false;
+  if (providerKeyPrefixRe.test(token)) return true;
+  return keyTokenRe.test(token) && /[0-9]/.test(token) && /[a-z]/.test(token) && /[A-Z]/.test(token);
+}
+
 export function checkIsPlausibleProviderApiKey(text: string): boolean {
   const key = text.trim();
   if (key.length < 8 || key.length > 4096) return false;

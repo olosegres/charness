@@ -12,9 +12,10 @@
  *   - ➕ ADD: the service menu (Claude's two kinds, OpenCode's featured providers in OpenCode's order, `More providers…`, `✍️ Type
  *     a provider id`) and the provider pages (10 per page, by name).
  *
- * A Claude account's button BAKES its id (`claudeAccountPickerPlan.ts`). An OpenCode account and a provider of the add menu are
- * INDEXES into the list the message was drawn with (`openCodeAccounts`, `providers`), which the caller keeps per message: an
- * older keyboard resolves against its own list, never a newer one. Every `callback_data` stays under Telegram's 64 bytes.
+ * A Claude account's button BAKES its id (`claudeAccountPickerPlan.ts`). An OpenCode account's button carries the REVISION of the
+ * list the message was drawn with and an index into it ({@link OpenCodeButtonRef}): a redraw of the same message stores a new
+ * revision, so a button of an older drawing is refused, never resolved against the newer list. A provider of the add menu is an
+ * index into the providers kept for the message. Every `callback_data` stays under Telegram's 64 bytes.
  */
 
 import { t } from '../i18n';
@@ -23,7 +24,6 @@ import {
   accountBackCallback,
   accountAddApiCallback,
   accountAddCallback,
-  accountAddProviderCallback,
   accountFollowDefaultCallback,
   buildAccountLoginCallback,
   buildAccountRemoveCallback,
@@ -32,10 +32,10 @@ import {
   type AccountPickerRow,
 } from './claudeAccountPickerPlan';
 import { chatGptProviderId } from './openCodeUsage';
-import { modelPickerNoopCallback } from './modelPickerPlan';
-import { checkIsFeaturedOpenCodeProvider, compareOpenCodeProviders, type OpenCodeProviderCatalog } from './openCodeProviderCatalog';
+import { checkIsCallbackDataWithinLimit, modelPickerNoopCallback } from './modelPickerPlan';
+import { checkIsFeaturedOpenCodeProvider, compareOpenCodeProviders, featuredOpenCodeProviders, type OpenCodeProviderCatalog } from './openCodeProviderCatalog';
 import { paginateList } from './paginateList';
-import { openCodeStoreAccountId, type OpenCodeAccount } from './openCodeProfiles';
+import { formatChatGptIdentity, openCodeStoreAccountId, type OpenCodeAccount } from './openCodeProfiles';
 
 /** A button as the plan draws it; the screen turns it into the platform's own. */
 export interface ScreenButton {
@@ -57,32 +57,51 @@ export const accountAddMenuCallback = 'acct_addmenu';
 /** ⚙️ → a Claude account's own screen (its id baked, like every Claude button). */
 export const accountManageClaudeCallbackRe = /^acct_mg_([a-z0-9][a-z0-9_-]{0,31})$/;
 /**
- * An OpenCode account by its index in the message's list: a tap on its row (`oc`), its own screen (`ocmg`), sign in again (`ocsi`),
- * rename (`ocrn`), the removal question (`ocrm`) and its «yes» (`ocrmok`).
+ * An OpenCode account by the REVISION of the list the message was drawn with and its index there: a tap on its row (`oc`), its own
+ * screen (`ocmg`), sign in again (`ocsi`), rename (`ocrn`), the removal question (`ocrm`) and its «yes» (`ocrmok`). A redraw of the
+ * same message stores a new revision, so a button of the older drawing — a second tap on «yes» after the first one redrew the screen —
+ * is refused instead of acting on whichever account took that place in the newer list.
  */
-export const accountOpenCodeTapCallbackRe = /^acct_oc_(\d{1,3})$/;
-export const accountOpenCodeManageCallbackRe = /^acct_ocmg_(\d{1,3})$/;
-export const accountOpenCodeSignInCallbackRe = /^acct_ocsi_(\d{1,3})$/;
-export const accountOpenCodeRenameCallbackRe = /^acct_ocrn_(\d{1,3})$/;
-export const accountOpenCodeRemoveCallbackRe = /^acct_ocrm_(\d{1,3})$/;
-export const accountOpenCodeRemoveConfirmCallbackRe = /^acct_ocrmok_(\d{1,3})$/;
+export const accountOpenCodeTapCallbackRe = /^acct_oc_(\d{1,9})_(\d{1,3})$/;
+export const accountOpenCodeManageCallbackRe = /^acct_ocmg_(\d{1,9})_(\d{1,3})$/;
+export const accountOpenCodeSignInCallbackRe = /^acct_ocsi_(\d{1,9})_(\d{1,3})$/;
+export const accountOpenCodeRenameCallbackRe = /^acct_ocrn_(\d{1,9})_(\d{1,3})$/;
+export const accountOpenCodeRemoveCallbackRe = /^acct_ocrm_(\d{1,9})_(\d{1,3})$/;
+export const accountOpenCodeRemoveConfirmCallbackRe = /^acct_ocrmok_(\d{1,9})_(\d{1,3})$/;
 /** ➕: a provider by its index in the message's provider list, and a page of «More providers…». */
 export const accountAddProviderPickCallbackRe = /^acct_addp_(\d{1,3})$/;
 export const accountAddProviderPageCallbackRe = /^acct_addpg_(\d{1,3})$/;
-/** The one-tap «Name it «<provider id>»» under the name prompt of a new OpenCode account. */
-export const accountOpenCodeNameItCallback = 'acct_ocname';
+/** «✍️ Type a provider id» of ➕: the next plain message is the provider id. */
+export const accountTypeProviderCallback = 'acct_octype';
+/**
+ * The one-tap «Name it «<provider id>»» under the name prompt of a new OpenCode account; the provider is baked in, so the button of an
+ * older prompt never names the account of a newer ➕.
+ */
+export const accountOpenCodeNameItCallbackRe = /^acct_ocname_([a-z0-9][a-z0-9._-]*)$/;
 /**
  * Buttons of the screen before the redo: an old message's tap is answered «out of date» and the screen drawn anew. The OpenAI-only
- * account buttons, the provider rows by index, the per-row 🔑 / 🗑 menus and ✏️'s choice.
+ * account buttons, the provider rows by index, «➕ OpenCode provider», the per-row 🔑 / 🗑 menus and ✏️'s choice.
  */
-export const accountRetiredCallbackRe = /^acct_(?:addchatgpt|chatgpt_(?:use|login)_[a-z0-9_-]+|chatgpt_default|dc_\d{1,2}|dcok_\d{1,2}|dcre_\d{1,2}|ocuse_\d{1,2}|renmenu|login_menu|rm_menu)$/;
+export const accountRetiredCallbackRe = /^acct_(?:addchatgpt|chatgpt_(?:use|login)_[a-z0-9_-]+|chatgpt_default|dc_\d{1,2}|dcok_\d{1,2}|dcre_\d{1,2}|ocuse_\d{1,2}|ocadd|renmenu|login_menu|rm_menu)$/;
 
 export function buildAccountManageClaudeCallback(name: string): string {
   return `acct_mg_${name}`;
 }
 
-export function buildAccountOpenCodeCallback(verb: 'oc' | 'ocmg' | 'ocsi' | 'ocrn' | 'ocrm' | 'ocrmok', index: number): string {
-  return `acct_${verb}_${index}`;
+/** Where an OpenCode account's button points: the revision of the message's list and the account's index in it. */
+export interface OpenCodeButtonRef {
+  revision: number;
+  index: number;
+}
+
+export function buildAccountOpenCodeCallback(verb: 'oc' | 'ocmg' | 'ocsi' | 'ocrn' | 'ocrm' | 'ocrmok', ref: OpenCodeButtonRef): string {
+  return `acct_${verb}_${ref.revision}_${ref.index}`;
+}
+
+/** «Name it «<provider id>»»'s data; `null` when the provider id is too long for a button (the prompt then has none). */
+export function buildAccountOpenCodeNameItCallback(provider: string): string | null {
+  const data = `acct_ocname_${provider}`;
+  return checkIsCallbackDataWithinLimit(data) ? data : null;
 }
 
 export function buildAccountAddProviderPickCallback(index: number): string {
@@ -132,8 +151,7 @@ export function formatOpenCodeAccountSignIn(account: OpenCodeAccount): string {
   if (!account.isSignedIn) return t('accounts.oc.notSignedIn');
   if (account.authKind === 'subscription') {
     if (account.provider !== chatGptProviderId) return t('accounts.oc.subscription');
-    const parts = [account.plan === undefined ? t('accounts.providerSubscription') : t('connect.chatGptPlan', { plan: account.plan }), account.email];
-    return parts.filter((part): part is string => part !== undefined).join(', ');
+    return formatChatGptIdentity(account, t('accounts.providerSubscription'));
   }
   if (account.authKind === 'apiKey') return t('accounts.providerApiKey');
   if (account.source === 'env') return account.envVar === undefined ? t('accounts.oc.envKeyUnknown') : t('accounts.oc.envKey', { variable: account.envVar });
@@ -176,6 +194,8 @@ export interface AccountsMainInput {
   current: string;
   claude: readonly ClaudeScreenAccount[];
   openCode: readonly OpenCodeScreenAccount[];
+  /** The revision the message's OpenCode list is stored under: its buttons carry it. */
+  openCodeRevision: number;
   /** The line about the signed-out, hidden `~/.claude` account; `null` when it is listed. */
   removedDefaultNote: string | null;
   /** The account for all topics, while this topic has a Claude pick of its own; `null` otherwise (and in General). */
@@ -202,7 +222,7 @@ export function buildAccountsMainView(input: AccountsMainInput): ScreenView {
     ? { text: formatClaudeButton(row, '🔑 '), data: buildAccountLoginCallback(row.name) }
     : { text: formatClaudeButton(row, row.isActive ? '✓ ' : ''), data: buildAccountUseCallback(row.name) }]);
   input.openCode.forEach(({ account, isActive }, index) => {
-    rows.push([{ text: formatOpenCodeButton(account, account.isSignedIn ? (isActive ? '✓ ' : '') : '🔑 '), data: buildAccountOpenCodeCallback('oc', index) }]);
+    rows.push([{ text: formatOpenCodeButton(account, account.isSignedIn ? (isActive ? '✓ ' : '') : '🔑 '), data: buildAccountOpenCodeCallback('oc', { revision: input.openCodeRevision, index }) }]);
   });
   rows.push([
     { text: t('accounts.manageButton'), data: accountManageCallback },
@@ -217,10 +237,10 @@ export function buildAccountsMainView(input: AccountsMainInput): ScreenView {
 // ── ⚙️ Manage ──
 
 /** «Which account?»: one button per account, in the main screen's order, then ⬅️ back to the main screen. */
-export function buildAccountsManageView(input: { claude: readonly ClaudeScreenAccount[]; openCode: readonly OpenCodeScreenAccount[] }): ScreenView {
+export function buildAccountsManageView(input: { claude: readonly ClaudeScreenAccount[]; openCode: readonly OpenCodeScreenAccount[]; openCodeRevision: number }): ScreenView {
   const rows: ScreenButton[][] = [
     ...input.claude.map(({ row }) => [{ text: formatClaudeButton({ ...row, email: null, billing: row.billing }, ''), data: buildAccountManageClaudeCallback(row.name) }]),
-    ...input.openCode.map(({ account }, index) => [{ text: formatOpenCodeButton(account, ''), data: buildAccountOpenCodeCallback('ocmg', index) }]),
+    ...input.openCode.map(({ account }, index) => [{ text: formatOpenCodeButton(account, ''), data: buildAccountOpenCodeCallback('ocmg', { revision: input.openCodeRevision, index }) }]),
     [{ text: t('account.backButton'), data: accountBackCallback }],
   ];
   return { text: t('accounts.manageTitle'), rows };
@@ -246,10 +266,10 @@ export function buildClaudeAccountView(account: ClaudeScreenAccount): ScreenView
 }
 
 /**
- * An OpenCode account's own screen (`index`: its place in the message's list): its provider and sign-in, the topics on it, its
+ * An OpenCode account's own screen (`ref`: its place in the message's list): its provider and sign-in, the topics on it, its
  * usage; 🔑 · ✏️ · 🗑 (a store login: 🔌 disconnect) · ⬅️ (back to ⚙️'s list).
  */
-export function buildOpenCodeAccountView(account: OpenCodeScreenAccount, index: number): ScreenView {
+export function buildOpenCodeAccountView(account: OpenCodeScreenAccount, ref: OpenCodeButtonRef): ScreenView {
   const isNamed = account.account.id !== openCodeStoreAccountId;
   const text = [
     t('accounts.screen.openCodeTitle', { name: account.account.label }),
@@ -260,9 +280,9 @@ export function buildOpenCodeAccountView(account: OpenCodeScreenAccount, index: 
   return {
     text,
     rows: [
-      [{ text: t('accounts.signInAgainButton'), data: buildAccountOpenCodeCallback('ocsi', index) }],
-      [{ text: t('accounts.renameButton'), data: buildAccountOpenCodeCallback('ocrn', index) }],
-      [{ text: isNamed ? t('account.removeButton') : t('accounts.disconnectStoreButton'), data: buildAccountOpenCodeCallback('ocrm', index) }],
+      [{ text: t('accounts.signInAgainButton'), data: buildAccountOpenCodeCallback('ocsi', ref) }],
+      [{ text: t('accounts.renameButton'), data: buildAccountOpenCodeCallback('ocrn', ref) }],
+      [{ text: isNamed ? t('account.removeButton') : t('accounts.disconnectStoreButton'), data: buildAccountOpenCodeCallback('ocrm', ref) }],
       [{ text: t('account.backButton'), data: accountManageCallback }],
     ],
   };
@@ -273,10 +293,10 @@ export function buildOpenCodeAccountView(account: OpenCodeScreenAccount, index: 
  * provider's login in OpenCode's own store (`storeLabel`) with their conversation — or, with no such login, keep it and meet the
  * provider's sign-in error. A store login: its sign-in leaves OpenCode's own store (`opencode` run by hand uses it too).
  */
-export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount; index: number; storeLabel: string | null }): ScreenView {
+export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount; ref: OpenCodeButtonRef; storeLabel: string | null }): ScreenView {
   const { account, topicCount } = input.account;
-  const back = { text: t('account.backButton'), data: buildAccountOpenCodeCallback('ocmg', input.index) };
-  const confirm = (text: string) => ({ text, data: buildAccountOpenCodeCallback('ocrmok', input.index) });
+  const back = { text: t('account.backButton'), data: buildAccountOpenCodeCallback('ocmg', input.ref) };
+  const confirm = (text: string) => ({ text, data: buildAccountOpenCodeCallback('ocrmok', input.ref) });
   if (account.id === openCodeStoreAccountId) {
     return {
       text: t('accounts.confirmDisconnectStore', { name: account.label, provider: account.providerName }),
@@ -302,10 +322,12 @@ export const addProvidersPageSize = 10;
 
 /**
  * @description The providers the add menu offers, in the order its buttons index: OpenCode's featured ones first (its own `auth
- * login` order), then every other provider of the catalog by name. Empty when the catalog is not known.
+ * login` order), then every other provider of the catalog by name. With no catalog known (OpenCode's server is not running), the
+ * featured ones alone.
  */
 export function listAddMenuProviders(catalog: OpenCodeProviderCatalog | null): { id: string; name: string; isFeatured: boolean }[] {
-  return [...(catalog?.providers ?? [])]
+  if (catalog === null) return featuredOpenCodeProviders.map((provider) => ({ ...provider, isFeatured: true }));
+  return [...catalog.providers]
     .sort(compareOpenCodeProviders)
     .map((provider) => ({ id: provider.id, name: provider.name, isFeatured: checkIsFeaturedOpenCodeProvider(provider.id) }));
 }
@@ -321,7 +343,7 @@ export function buildAddMenuView(providers: readonly { id: string; name: string;
     if (provider.isFeatured) rows.push([{ text: `${openCode} · ${provider.name}`, data: buildAccountAddProviderPickCallback(index) }]);
   });
   if (providers.some((provider) => !provider.isFeatured)) rows.push([{ text: t('accounts.addMoreProviders'), data: buildAccountAddProviderPageCallback(0) }]);
-  rows.push([{ text: t('accounts.addTypeProvider'), data: accountAddProviderCallback }]);
+  rows.push([{ text: t('accounts.addTypeProvider'), data: accountTypeProviderCallback }]);
   rows.push([{ text: t('account.backButton'), data: accountBackCallback }]);
   return { text: t('accounts.addMenuTitle'), rows };
 }
@@ -338,7 +360,7 @@ export function buildAddProvidersPageView(providers: readonly { id: string; name
       { text: '▶', data: page < pageCount - 1 ? buildAccountAddProviderPageCallback(page + 1) : modelPickerNoopCallback },
     ]);
   }
-  rows.push([{ text: t('accounts.addTypeProvider'), data: accountAddProviderCallback }]);
+  rows.push([{ text: t('accounts.addTypeProvider'), data: accountTypeProviderCallback }]);
   rows.push([{ text: t('account.backButton'), data: accountAddMenuCallback }]);
   return { text: t('accounts.addProvidersTitle'), rows };
 }

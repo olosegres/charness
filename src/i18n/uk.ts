@@ -1332,7 +1332,7 @@ export const ukDict: Record<string, string> = {
   'accounts.addProvidersTitle': '➕ Провайдери OpenCode',
   'accounts.askOpenCodeName': '➕ Ім’я нового облікового запису {provider} — до {max} символів: будь-яка мова, пробіли, @ (наприклад Work або me@company).\nНадішли його наступним повідомленням.',
   'accounts.nameItButton': 'Назвати «{name}»',
-  'accounts.keyAsName': '🔐 Це схоже на ключ, тому повідомлення видалено. Спершу надішли ім’я облікового запису — ключ запитаємо після.',
+  'accounts.keyAsName': '🔐 Це схоже на ключ, тому повідомлення видалено й не використано. Надішли те, що питали, — ключ питається лише під час входу.',
   'accounts.confirmDisconnectButton': '🔌 Так, відключити {provider}',
   'limits.listNote': '🪜 Запасні моделі, згори вниз:',
   'limits.listNoteEmpty': '🪜 Запасних моделей поки немає — пробуються лише акаунти Claude з виконаним входом. ➕ Додати або 🔄 Заповнити з підключених.',
