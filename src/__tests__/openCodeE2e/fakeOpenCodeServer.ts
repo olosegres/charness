@@ -7,7 +7,8 @@
  *   • `GET /global/event` — the one multiplexed SSE stream: a `server.connected` frame, then a heartbeat;
  *   • `GET /config` (also `?directory=`) — the default model and the plugin list (with the bot's compaction plugin,
  *     so the bot does not recreate the folder's instance); `GET /config/providers` — the models and their variants;
- *   • `GET /provider/auth` — OpenAI's three sign-in methods; `GET /provider` — the served providers with their names, all connected;
+ *   • `GET /provider/auth` — OpenAI's three sign-in methods; `GET /provider` — the served providers with their names, all connected
+ *     (or, with {@link FakeOpenCodeOptions.store}, those OpenCode's own `auth.json` lists, which `PUT|DELETE /auth/:id` write);
  *   • `GET|POST /mcp?directory=` — the runtime MCP table (the bot registers its `charness` server there); `POST /mcp/:name/disconnect` leaves
  *     an entry `disabled` (`seedMcpServer` gives an instance a server it held before the bot registered anything);
  *   • `POST /session?directory=`, `GET /session/:id`, `GET /session?directory=`, `GET /session/:id/message` (the prompts it received, as stored user messages),
@@ -189,6 +190,12 @@ export interface FakeOpenCodeOptions {
    * by default: the other flows were written against an abort that reported only the error and the idle.
    */
   isAbortedStepAnnounced?: boolean;
+  /**
+   * OpenCode's own sign-in store, modelled: `GET /provider`'s `connected` are the providers this `auth.json` lists (plus
+   * `alwaysConnected`, a provider that needs no sign-in), `GET /config/providers` serves only theirs, and `PUT|DELETE /auth/:id` write the
+   * file the way the real server does. Unset: every provider of {@link models} is connected and `/auth` is not modelled.
+   */
+  store?: { authFile: string; alwaysConnected?: readonly string[] };
 }
 
 /** OpenCode's ChatGPT plugin's sign-in methods, as `GET /provider/auth` lists them. */
@@ -700,6 +707,8 @@ export class FakeOpenCodeServer {
     if (method === 'GET' && record.path === '/config/providers') return reply(this.buildProviders());
     if (method === 'GET' && record.path === '/provider/auth') return reply({ openai: chatGptAuthMethods });
     if (method === 'GET' && record.path === '/provider') return reply(this.buildProviderCatalog());
+    const authMatch = this.options.store && (method === 'PUT' || method === 'DELETE') ? /^\/auth\/([^/]+)$/.exec(record.path) : null;
+    if (authMatch) return reply(this.writeStoreAuth(decodeURIComponent(authMatch[1]), method === 'PUT' ? record.body : null));
     if (method === 'GET' && record.path === '/mcp') return reply(this.buildMcpStatus(record.directory));
     if (method === 'POST' && record.path === '/mcp') return reply(this.registerMcp(record));
     const mcpDisconnectMatch = method === 'POST' ? /^\/mcp\/([^/]+)\/disconnect$/.exec(record.path) : null;
@@ -761,13 +770,39 @@ export class FakeOpenCodeServer {
   /** `GET /provider`: every provider of the served models with its name, each connected — as the real server counts one it serves models for. */
   private buildProviderCatalog(): { all: Array<{ id: string; name: string; env: string[] }>; connected: string[] } {
     const ids = [...new Set(this.options.models.map((label) => label.split('/')[0]))];
-    return { all: ids.map((id) => ({ id, name: providerDisplayNames[id] ?? id, env: [] })), connected: ids };
+    return { all: ids.map((id) => ({ id, name: providerDisplayNames[id] ?? id, env: [] })), connected: ids.filter((id) => this.checkIsConnected(id)) };
+  }
+
+  /** Whether the server serves `providerId`: every provider without {@link FakeOpenCodeOptions.store}, else the store's sign-ins. */
+  private checkIsConnected(providerId: string): boolean {
+    const store = this.options.store;
+    if (!store) return true;
+    return (store.alwaysConnected ?? []).includes(providerId) || providerId in this.readStoreAuth();
+  }
+
+  private readStoreAuth(): Record<string, unknown> {
+    const authFile = this.options.store?.authFile;
+    if (!authFile || !fs.existsSync(authFile)) return {};
+    return JSON.parse(fs.readFileSync(authFile, 'utf8')) as Record<string, unknown>;
+  }
+
+  /** `PUT /auth/:id` (`credential`) or `DELETE /auth/:id` (`null`): OpenCode's own `auth.json` gains or loses the provider. */
+  private writeStoreAuth(providerId: string, credential: unknown): boolean {
+    const authFile = this.options.store?.authFile;
+    if (!authFile) return false;
+    const auth = this.readStoreAuth();
+    if (credential === null) delete auth[providerId];
+    else auth[providerId] = credential;
+    fs.mkdirSync(path.dirname(authFile), { recursive: true });
+    fs.writeFileSync(authFile, JSON.stringify(auth), { mode: 0o600 });
+    return true;
   }
 
   private buildProviders(): { providers: Array<{ id: string; models: Record<string, { variants: Record<string, object> }> }> } {
     const byProvider = new Map<string, Record<string, { variants: Record<string, object> }>>();
     for (const label of this.options.models) {
       const [providerId, ...rest] = label.split('/');
+      if (!this.checkIsConnected(providerId)) continue;
       const models = byProvider.get(providerId) ?? {};
       models[rest.join('/')] = { variants: { low: {}, medium: {}, high: {} } };
       byProvider.set(providerId, models);
