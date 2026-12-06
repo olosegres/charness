@@ -1278,7 +1278,7 @@ export const uzDict: Record<string, string> = {
   'accounts.openCodeDefaultLabel': 'Standart OpenCode hisobi',
   'accounts.openCodeDefaultButton': 'Standart OpenCode hisobidan foydalanish',
   'accounts.openCodeProfileRequiresTopic': 'Avval bog‘langan mavzuda /opencode orqali OpenCode’ni ishga tushiring, so‘ng hisobni o‘sha yerda tanlang.',
-  'accounts.openCodeProfileBusy': 'OpenCode ishlayapti. Tugashini kuting va hisobni qayta bosing.',
+  'accounts.openCodeMoveDeferred': 'Joriy navbat tugagach, «{name}» ga o‘tadi.',
   'accounts.openCodeProfileUnavailable': 'OpenCode hisobini almashtirib bo‘lmadi. Hisobga kirilganini tekshiring va qayta urinib ko‘ring.',
   'accounts.openCodeProfilePicked': 'Bu mavzu uchun OpenCode hisobi: {name}.',
   'accounts.addClaudeApiButton': '➕ Claude API hisobi (Console krediti)',

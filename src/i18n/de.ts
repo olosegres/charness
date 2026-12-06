@@ -1278,7 +1278,7 @@ export const deDict: Record<string, string> = {
   'accounts.openCodeDefaultLabel': 'Standardkonto von OpenCode',
   'accounts.openCodeDefaultButton': 'OpenCode-Standardkonto verwenden',
   'accounts.openCodeProfileRequiresTopic': 'Starte zuerst OpenCode mit /opencode in einem verknüpften Thema und wähle das Konto dort aus.',
-  'accounts.openCodeProfileBusy': 'OpenCode arbeitet noch. Warte, bis es fertig ist, und tippe erneut auf das Konto.',
+  'accounts.openCodeMoveDeferred': 'Wechselt zu «{name}», sobald der aktuelle Durchgang endet.',
   'accounts.openCodeProfileUnavailable': 'Das OpenCode-Konto konnte nicht gewechselt werden. Prüfe die Anmeldung und versuche es erneut.',
   'accounts.openCodeProfilePicked': 'OpenCode-Konto für dieses Thema: {name}.',
   'accounts.addClaudeApiButton': '➕ Claude-API-Konto (Console-Guthaben)',

@@ -22,11 +22,14 @@ export type OperatorSwitchRoute = 'limitMove' | 'sameFamily' | 'askFirst' | 'swi
 
 /**
  * What a screen is told about a pick. `switched` carries the bot's own confirmation line (`text`) and where the topic runs now
- * in words (`label`: `Claude «work» (sonnet)`, `OpenCode openai/gpt-5`), from which a screen words its short toast; `asked` means
+ * in words (`label`: `Claude «work» (sonnet)`, `OpenCode openai/gpt-5`), from which a screen words its short toast; `deferred` the same
+ * for a move that waits for the agent's turn to end (its `text` is the toast); `asked` means
  * the hand-over question is already in the topic and nothing more is to be said; `refused` carries why nothing moved.
  */
 export type OperatorSwitchOutcome =
   | { kind: 'switched'; text: string; label: string }
+  /** The move waits for the agent's turn to end (another OpenCode login, D18); `text` says so. */
+  | { kind: 'deferred'; text: string; label: string }
   | { kind: 'asked' }
   | { kind: 'refused'; text: string };
 

@@ -83,6 +83,7 @@ import { formatLimitSettingSource, formatLimitSettingState, limitSettingIds, rea
 import { buildMessageSnapshotKey, getCallbackMessageId } from './callbackMessage';
 import type { BotCore } from './botCore';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
+import { getOpenCodeAccountLabel } from '../../../utils/openCodeProfiles';
 import { buildModelPageButtons } from './modelPage';
 
 /** One setting's callbacks: the topic button that opens its sub-menu, and the sub-menu's on / off / same-as-General options. */
@@ -160,8 +161,8 @@ export function createFallbackChain(ports: FallbackChainPorts) {
   /** The rung each «add it?» question waits to add; the revision of the list it was asked about rides in its button. */
   const pendingAdds = new Map<string, FallbackChainEntry>();
 
-  function getLabelWords(): { claude: string; openCode: string; topicModel: string; profileLabel: (name: string) => string } {
-    return { claude: t('fallback.backendClaude'), openCode: t('fallback.backendOpenCode'), topicModel: t('fallback.topicModel'), profileLabel: getClaudeProfileLabel };
+  function getLabelWords(): { claude: string; openCode: string; topicModel: string; profileLabel: (name: string) => string; openCodeAccountLabel: (id: string) => string } {
+    return { claude: t('fallback.backendClaude'), openCode: t('fallback.backendOpenCode'), topicModel: t('fallback.topicModel'), profileLabel: getClaudeProfileLabel, openCodeAccountLabel: getOpenCodeAccountLabel };
   }
 
   /** The entry for a row or a button. */
@@ -180,7 +181,7 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     const words = getLabelWords();
     const base = entry.backend === 'claude'
       ? `${words.claude} · ${shortenClaudeProfileLabel(words.profileLabel(entry.profile))}${entry.model === null ? '' : ` · ${entry.model}`}`
-      : `${words.openCode} · ${entry.providerId} · ${entry.modelId}`;
+      : `${words.openCode} · ${entry.account === undefined ? '' : `${shortenClaudeProfileLabel(words.openCodeAccountLabel(entry.account))} · `}${entry.providerId} · ${entry.modelId}`;
     const availability = getFallbackEntryAvailability(entry, detection, nowMs);
     let suffix = '';
     if (availability.status === 'limited') suffix += ` ⛔ ${formatClaudeUsageResetAt(availability.until, getInstanceTimezone(), nowMs)}`;

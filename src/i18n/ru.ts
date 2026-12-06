@@ -1282,7 +1282,7 @@ export const ruDict: Record<string, string> = {
   'accounts.openCodeDefaultLabel': 'Стандартный аккаунт OpenCode',
   'accounts.openCodeDefaultButton': 'Использовать стандартный аккаунт OpenCode',
   'accounts.openCodeProfileRequiresTopic': 'Сначала запусти OpenCode через /opencode в привязанной теме, затем выбери аккаунт там.',
-  'accounts.openCodeProfileBusy': 'OpenCode ещё работает. Дождись окончания и нажми на аккаунт снова.',
+  'accounts.openCodeMoveDeferred': 'Переключится на «{name}», когда закончится текущий ход.',
   'accounts.openCodeProfileUnavailable': 'Не удалось переключить аккаунт OpenCode. Проверь вход в аккаунт и попробуй снова.',
   'accounts.openCodeProfilePicked': 'Аккаунт OpenCode для этой темы: {name}.',
   'accounts.addClaudeApiButton': '➕ API-аккаунт Claude (кредиты Console)',

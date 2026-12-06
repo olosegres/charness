@@ -162,6 +162,23 @@ export function getOpenCodeProfile(dataDir: string, id: string | undefined): Ope
   }
 }
 
+let accountLabelReader: (id: string) => string | undefined = () => undefined;
+
+/** @description Register where {@link getOpenCodeAccountLabel} reads a named login's name from (the bot, once, at start-up). Until then a login shows its id. */
+export function setOpenCodeAccountLabelReader(reader: (id: string) => string | undefined): void {
+  accountLabelReader = reader;
+}
+
+/** @description What a named OpenCode login is called on screens (its `label`); its id when it is gone or cannot be read. */
+export function getOpenCodeAccountLabel(id: string): string {
+  try {
+    return accountLabelReader(id) ?? id;
+  } catch (error) {
+    console.warn(`[accounts] the name of the OpenCode login ${id} cannot be read:`, error instanceof Error ? error.message : error);
+    return id;
+  }
+}
+
 /** The folder's `provider` file; a folder without one is an OpenAI login made before any other provider could be added. `null` when invalid. */
 function readProfileProvider(dataHome: string): string | null {
   try {

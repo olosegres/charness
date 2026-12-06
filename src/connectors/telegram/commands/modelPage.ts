@@ -15,7 +15,7 @@ import type { SessionKey } from '../../../sessionKey';
 import { t } from '../../../i18n';
 import { paginateList } from '../../../utils/paginateList';
 import { getModelShortLabel } from '../../../utils/modelPickerPlan';
-import { formatOpenCodeModelLimitSuffix, getRunningModelOfProvider, type FallbackChainEntry } from '../../../utils/fallbackChain';
+import { formatOpenCodeModelLimitSuffix, getRunningModelOfAccount, type FallbackChainEntry } from '../../../utils/fallbackChain';
 import type { OperatorSwitchOutcome } from '../../../utils/operatorSwitchPlan';
 import { answerCallbackQuerySafely } from './callbackToast';
 
@@ -135,7 +135,7 @@ export function buildOpenCodeProviderPage(input: OpenCodeProviderPageInput): Pro
     providerId: input.providerId,
     models: input.models,
     page: input.page,
-    current: getRunningModelOfProvider(input.rung, input.providerId),
+    current: getRunningModelOfAccount(input.rung, input.providerId),
     callbacks: input.callbacks,
     getSuffix: (modelId) => formatOpenCodeModelLimitSuffix(`${input.providerId}/${modelId}`, input.limits, input.timezone, input.nowMs),
   });
@@ -189,7 +189,7 @@ export interface ProviderTapDeps extends ProviderPickDeps {
 
 /** @description A tap on an OpenCode provider's row, decided by {@link decideProviderTap}. */
 export async function handleProviderTap(deps: ProviderTapDeps): Promise<void> {
-  const decision = decideProviderTap({ models: deps.models, isHere: getRunningModelOfProvider(deps.rung, deps.providerId) !== null });
+  const decision = decideProviderTap({ models: deps.models, isHere: getRunningModelOfAccount(deps.rung, deps.providerId) !== null });
   if (decision === 'stale') { await deps.answerStale(); return; }
   if (decision === 'switchNow') {
     await handleModelPick(deps, { backend: 'opencode', providerId: deps.providerId, modelId: deps.models[0] });

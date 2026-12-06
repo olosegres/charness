@@ -22,6 +22,7 @@ import {
   getBackendSwitchModelToPin,
 } from '../utils/backendSwitchPlan';
 import { setClaudeProfileLabelReader } from '../utils/claudeProfileLabels';
+import { setOpenCodeAccountLabelReader } from '../utils/openCodeProfiles';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, openCodeAdapterName } from '../adapters/adapterNames';
 
 const handoverLine = 'The conversation context will be handed over in compacted form.';
@@ -103,6 +104,17 @@ describe('a target that names a model', () => {
     assert.equal(formatBackendSwitchBridgeLabel(pickedClaude), 'Claude · work · sonnet');
     assert.equal(formatBackendSwitchBridgeLabel(pickedOpenCode), 'OpenCode · openrouter/gpt-5-mini');
     assert.equal(formatBackendSwitchBridgeLabel({ backend: 'claude', profile: 'work', isProfilePicked: true, model: null }), 'Claude · work');
+  });
+
+  it('a named OpenCode login is named in the question by its name and in the bridge by its id', () => {
+    setOpenCodeAccountLabelReader((id) => (id === 'second' ? 'Second' : undefined));
+    try {
+      const onSecond = { ...pickedOpenCode, account: 'second' };
+      assert.equal(formatBackendSwitchTarget(onSecond), 'OpenCode «Second» openrouter/gpt-5-mini');
+      assert.equal(formatBackendSwitchBridgeLabel(onSecond), 'OpenCode · second · openrouter/gpt-5-mini');
+    } finally {
+      setOpenCodeAccountLabelReader(() => undefined);
+    }
   });
 
   it('the switch pins a picked model after the move and leaves a model nobody picked alone', () => {

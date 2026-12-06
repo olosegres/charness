@@ -122,20 +122,15 @@ function loadSavedModel(key: SessionKey): { providerID: string; modelID: string 
 }
 
 /**
- * @description Every `provider/model` label a thread ever picked (`/model`), most recently written last — the
- * «recently used» hint the fallback-chain draft (`utils/fallbackChain.ts`) reads. Legacy numeric-user entries
- * and malformed values are skipped; an unreadable file is an empty list.
+ * @description Every topic's saved `provider/model` pick (`/model`) with the topic's key string (`keyToString`), most recently
+ * written last — the «recently used» hint the fallback-chain draft (`utils/fallbackChain.ts`) reads; the caller pairs each with
+ * the login the topic runs on. Legacy numeric-user entries and malformed values are skipped; an unreadable file is an empty list.
  */
-export function listSavedOpenCodeModelLabels(): string[] {
+export function listSavedOpenCodeModelPicks(): Array<{ keyString: string; label: string }> {
   try {
     if (!fs.existsSync(modelStateFile)) return [];
     const data = JSON.parse(fs.readFileSync(modelStateFile, 'utf-8')) as Record<string, unknown>;
-    const labels: string[] = [];
-    for (const [keyStr, value] of Object.entries(data)) {
-      if (!keyStr.includes(':') || typeof value !== 'string' || value.indexOf('/') <= 0) continue;
-      labels.push(value);
-    }
-    return labels;
+    return Object.entries(data).flatMap(([keyString, label]) => (keyString.includes(':') && typeof label === 'string' && label.indexOf('/') > 0 ? [{ keyString, label }] : []));
   } catch {
     return [];
   }
@@ -1294,6 +1289,8 @@ function validateOpenCodeUrl(raw: string): string {
 let cachedModels: string[] | null = null;
 let modelsCacheTime = 0;
 const modelsCacheTtlMs = 5 * 60 * 1000; // 5 minutes
+/** Each named login's model list, by its id, for as long as the store's: the usage-limit switch reads it on every limit. */
+const profileModelsCache = new Map<string, { models: string[]; time: number }>();
 
 /**
  * @description Cache for `GET /config/providers` (OpenCode 1.15.x). Same
@@ -1676,6 +1673,7 @@ export function buildProviderApiAuthPayload(apiKey: string): Record<string, stri
 export function resetOpenCodeProviderCaches(): void {
   cachedModels = null;
   modelsCacheTime = 0;
+  profileModelsCache.clear();
   cachedProviders = null;
   providersCacheTime = 0;
   cachedProviderCatalog = null;
@@ -1743,6 +1741,8 @@ async function fetchAvailableModels(profile?: OpenCodeProfile): Promise<string[]
   if (!profile && cachedModels && now - modelsCacheTime < modelsCacheTtlMs) {
     return cachedModels;
   }
+  const cachedProfileModels = profile ? profileModelsCache.get(profile.id) : undefined;
+  if (cachedProfileModels && now - cachedProfileModels.time < modelsCacheTtlMs) return cachedProfileModels.models;
   
   try {
     // No shell: a path with spaces (Windows' `C:\\Program Files\\…`) stays one argument; a `.cmd` shim is launched as such.
@@ -1758,6 +1758,7 @@ async function fetchAvailableModels(profile?: OpenCodeProfile): Promise<string[]
       modelsCacheTime = now;
       console.log(`[OpenCode] Fetched ${models.length} models from CLI`);
     }
+    if (profile && models.length > 0) profileModelsCache.set(profile.id, { models, time: now });
     return models;
   } catch (e) {
     console.log(`[OpenCode] Failed to fetch models:`, e instanceof Error ? e.message : e);
@@ -2222,6 +2223,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   private dropServerGenerationState(): void {
     this.profileProvidersCache = undefined;
     this.profileProviderCatalogCache = undefined;
+    if (this.profile) profileModelsCache.delete(this.profile.id);
     this.registeredSchedulerMcpDirs.clear();
     this.configDefinedMcpNames.clear();
   }
@@ -2245,6 +2247,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * Reuses the normal restart + active-session restoration path.
    */
   async reloadProviderAuth(): Promise<boolean> {
+    // A new sign-in may offer other models: the login's list is read again.
+    if (this.profile) profileModelsCache.delete(this.profile.id);
     if (this.profileServer && !this.profileServer.checkIsRunning()) return true;
     return this.restartServer(true);
   }

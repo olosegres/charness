@@ -1272,7 +1272,7 @@ export const zhDict: Record<string, string> = {
   'accounts.openCodeDefaultLabel': '默认 OpenCode 账号',
   'accounts.openCodeDefaultButton': '使用默认 OpenCode 账号',
   'accounts.openCodeProfileRequiresTopic': '请先在已绑定的话题中用 /opencode 启动 OpenCode，然后在该话题中选择账号。',
-  'accounts.openCodeProfileBusy': 'OpenCode 正在工作。请等它完成后再点击账号。',
+  'accounts.openCodeMoveDeferred': '当前回合结束后将切换到「{name}」。',
   'accounts.openCodeProfileUnavailable': '无法切换 OpenCode 账号。请确认账号已登录后重试。',
   'accounts.openCodeProfilePicked': '此话题的 OpenCode 账号：{name}。',
   'accounts.addClaudeApiButton': '➕ Claude API 账号（Console 额度）',

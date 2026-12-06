@@ -1284,7 +1284,7 @@ export const ukDict: Record<string, string> = {
   'accounts.openCodeDefaultLabel': 'Типовий обліковий запис OpenCode',
   'accounts.openCodeDefaultButton': 'Використати типовий обліковий запис OpenCode',
   'accounts.openCodeProfileRequiresTopic': 'Спочатку запусти OpenCode через /opencode у прив’язаній темі, а потім вибери запис у цій темі.',
-  'accounts.openCodeProfileBusy': 'OpenCode ще працює. Дочекайся завершення та натисни на обліковий запис ще раз.',
+  'accounts.openCodeMoveDeferred': 'Перемкнеться на «{name}», коли закінчиться поточний хід.',
   'accounts.openCodeProfileUnavailable': 'Не вдалося змінити обліковий запис OpenCode. Перевір вхід і спробуй ще раз.',
   'accounts.openCodeProfilePicked': 'Обліковий запис OpenCode для цієї теми: {name}.',
   'accounts.addClaudeApiButton': '➕ API-обліковий запис Claude (кредити Console)',

@@ -25,9 +25,10 @@ import {
 } from '../utils/fallbackSwitchNotice';
 import { getFallbackModelToPin, type FallbackChainEntry } from '../utils/fallbackChain';
 import { setClaudeProfileLabelReader } from '../utils/claudeProfileLabels';
+import { setOpenCodeAccountLabelReader } from '../utils/openCodeProfiles';
 
 const claude = (profile: string, model: string | null = null): Extract<FallbackChainEntry, { backend: 'claude' }> => ({ backend: 'claude', profile, model });
-const openCode = (providerId: string, modelId: string): FallbackChainEntry => ({ backend: 'opencode', providerId, modelId });
+const openCode = (providerId: string, modelId: string): Extract<FallbackChainEntry, { backend: 'opencode' }> => ({ backend: 'opencode', providerId, modelId });
 
 const resetTime = '2026-10-18 01:00';
 /** What the running session reports: the full id, not the alias the chain keeps. */
@@ -90,6 +91,22 @@ describe('buildFallbackSwitchedNotice (English)', () => {
       buildFallbackSwitchedNotice({ from: openCode('openai', 'gpt-5'), to: openCode('google', 'gemini-2.5-pro'), resetTime: null, runningModel: null }),
       '🔁 Model openai/gpt-5 hit its usage limit — this topic continues on OpenCode google/gemini-2.5-pro. Switch: /limits',
     );
+  });
+
+  it('between OpenCode logins: a named login is named on either side — it hit the limit, or the topic continues on it', () => {
+    setOpenCodeAccountLabelReader((id) => (id === 'second' ? 'Second' : undefined));
+    try {
+      assert.equal(
+        buildFallbackSwitchedNotice({ from: openCode('openai', 'gpt-5'), to: { ...openCode('openai', 'gpt-5'), account: 'second' }, resetTime: null, runningModel: null }),
+        '🔁 Model openai/gpt-5 hit its usage limit — this topic continues on OpenCode «Second» openai/gpt-5. Switch: /limits',
+      );
+      assert.equal(
+        buildFallbackSwitchedNotice({ from: { ...openCode('openai', 'gpt-5'), account: 'second' }, to: openCode('openai', 'gpt-5'), resetTime: null, runningModel: null }),
+        '🔁 Account «Second» hit its usage limit — this topic continues on OpenCode openai/gpt-5. Switch: /limits',
+      );
+    } finally {
+      setOpenCodeAccountLabelReader(() => undefined);
+    }
   });
 
   it('OpenCode → Claude: with no account on the left the target says Claude, and a pinned model is named', () => {

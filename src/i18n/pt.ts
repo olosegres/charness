@@ -1279,7 +1279,7 @@ export const ptDict: Record<string, string> = {
   'accounts.openCodeDefaultLabel': 'Conta predefinida do OpenCode',
   'accounts.openCodeDefaultButton': 'Usar a conta predefinida do OpenCode',
   'accounts.openCodeProfileRequiresTopic': 'Primeiro inicia o OpenCode com /opencode num tópico vinculado e escolhe a conta nesse tópico.',
-  'accounts.openCodeProfileBusy': 'O OpenCode está a trabalhar. Espera que termine e volta a tocar na conta.',
+  'accounts.openCodeMoveDeferred': 'Muda para «{name}» quando o turno atual terminar.',
   'accounts.openCodeProfileUnavailable': 'Não foi possível mudar a conta do OpenCode. Verifica a sessão da conta e tenta novamente.',
   'accounts.openCodeProfilePicked': 'Conta do OpenCode para este tópico: {name}.',
   'accounts.addClaudeApiButton': '➕ Conta de API do Claude (créditos do Console)',

@@ -22,14 +22,16 @@ import { checkIsValidClaudeProfileName, defaultClaudeProfileName } from './claud
 import { buildClaudeProfilesReport, formatClaudeUsageResetAt, getClaudeChainExclusion, getClaudeUsageBucket, getClaudeUsageBucketAsOf, getRelevantClaudeUsageKinds, type ClaudeLaunchChainScope, type ClaudeProfileUsageView } from './claudeUsage';
 
 /**
- * One rung of the chain. A Claude entry with `model: null` keeps the topic's own model. `disabled: true`
+ * One rung of the chain. A Claude entry with `model: null` keeps the topic's own model. An OpenCode entry's `account` is the id of a
+ * named login (`utils/openCodeProfiles.ts`) of its provider; absent means the provider's login in OpenCode's own store, so every
+ * list saved before named logins existed reads back unchanged. `disabled: true`
  * EXCLUDES the rung from automatic switching and from the limit notice's switch offers (the account / provider
  * stays usable by hand through `/model` and `/accounts`); absent means enabled, so older `state.json` files
  * read back unchanged.
  */
 export type FallbackChainEntry =
   | { backend: 'claude'; profile: string; model: string | null; disabled?: boolean }
-  | { backend: 'opencode'; providerId: string; modelId: string; disabled?: boolean };
+  | { backend: 'opencode'; providerId: string; modelId: string; account?: string; disabled?: boolean };
 
 /** The chain is a short priority list; a longer one is never consulted past the first available entry anyway. */
 export const fallbackChainMaxLength = 12;
@@ -54,7 +56,20 @@ export interface FallbackDetection {
   claudeProfiles: readonly ClaudeProfileUsageView[];
   openCodeModels: readonly string[];
   recentOpenCodeModels: readonly string[];
+  /** The limit marks, keyed by {@link buildOpenCodeLimitKey}. */
   openCodeLimits: Readonly<Record<string, string>>;
+  /** The named OpenCode logins (absent: none known). */
+  openCodeAccounts?: readonly FallbackOpenCodeAccount[];
+  /** The models topics recently picked on a named login, newest first (absent: none). */
+  recentOpenCodeAccountModels?: readonly { account: string; label: string }[];
+}
+
+/** A named OpenCode login as the chain judges it: its provider, whether it is signed in, the `provider/model` labels it offers. */
+export interface FallbackOpenCodeAccount {
+  id: string;
+  provider: string;
+  isSignedIn: boolean;
+  models: readonly string[];
 }
 
 // ── shape ──
@@ -72,51 +87,81 @@ export function buildOpenCodeModelLabel(entry: { providerId: string; modelId: st
   return `${entry.providerId}/${entry.modelId}`;
 }
 
+/**
+ * @description The key an OpenCode rung's limit mark is kept under (`state.json` `openCodeModelLimits`): `provider/model` for the
+ * store login (the keys written before named logins existed), `<account>:provider/model` for a named login — a limit on one login
+ * never marks another login's model.
+ */
+export function buildOpenCodeLimitKey(entry: { providerId: string; modelId: string; account?: string }): string {
+  const label = buildOpenCodeModelLabel(entry);
+  return entry.account === undefined ? label : `${entry.account}:${label}`;
+}
+
+/** Whether two OpenCode rungs are on the same login: the same named account, or both on the store. */
+function checkIsSameOpenCodeAccount(a: { account?: string }, b: { account?: string }): boolean {
+  return (a.account ?? null) === (b.account ?? null);
+}
+
 /** Whether two entries name the same rung (backend, account / provider and model alike). */
 export function checkIsSameFallbackEntry(a: FallbackChainEntry, b: FallbackChainEntry): boolean {
   if (a.backend === 'claude' && b.backend === 'claude') return a.profile === b.profile && a.model === b.model;
-  if (a.backend === 'opencode' && b.backend === 'opencode') return a.providerId === b.providerId && a.modelId === b.modelId;
+  if (a.backend === 'opencode' && b.backend === 'opencode') return a.providerId === b.providerId && a.modelId === b.modelId && checkIsSameOpenCodeAccount(a, b);
   return false;
 }
 
 /**
  * @description Whether two entries share the thing a usage limit exhausts: the Claude ACCOUNT (its windows
- * are per account, whatever the model) or the OpenCode provider+model. A limit on `a` makes every entry
+ * are per account, whatever the model) or the OpenCode login+provider+model. A limit on `a` makes every entry
  * `checkIsSameFallbackAccount(a, b)` just as limited.
  */
 export function checkIsSameFallbackAccount(a: FallbackChainEntry, b: FallbackChainEntry): boolean {
   if (a.backend === 'claude' && b.backend === 'claude') return a.profile === b.profile;
-  if (a.backend === 'opencode' && b.backend === 'opencode') return a.providerId === b.providerId && a.modelId === b.modelId;
+  if (a.backend === 'opencode' && b.backend === 'opencode') return a.providerId === b.providerId && a.modelId === b.modelId && checkIsSameOpenCodeAccount(a, b);
   return false;
 }
 
 /**
- * @description The model the topic runs on `providerId`: the rung's model id when the rung is that OpenCode provider,
- * `null` otherwise. The one rule behind «is this provider the active row, and with which model» on every screen that lists
- * OpenCode providers (the `/limits` board, `/accounts`, a provider's model page).
+ * @description The model the topic runs on one OpenCode login of `providerId` — the store login when `account` is absent, else that
+ * named login: the rung's model id when the rung is that login of that provider, `null` otherwise. The one rule behind «is this
+ * account the active row, and with which model» on every screen that lists OpenCode accounts (the `/limits` board, `/accounts`, a
+ * provider's model page).
  */
-export function getRunningModelOfProvider(rung: FallbackChainEntry | null, providerId: string): string | null {
-  return rung?.backend === 'opencode' && rung.providerId === providerId ? rung.modelId : null;
+export function getRunningModelOfAccount(rung: FallbackChainEntry | null, providerId: string, account?: string): string | null {
+  return rung?.backend === 'opencode' && rung.providerId === providerId && checkIsSameOpenCodeAccount(rung, { account }) ? rung.modelId : null;
 }
 
-/** `claude:work:fable` / `opencode:openai/gpt-5` — the entry as one token (logs, tests, the revision hash). */
+/**
+ * @description The model a topic runs once it moves onto another OpenCode login of `providerId` (`models`: that login's catalog,
+ * `provider/model` labels): the `requested` one when the login offers it (a pick names it), else — with nothing requested — the one
+ * the topic runs now when the login offers it, else the provider's first model there. `null` when the login offers no model of the
+ * provider, or not the requested one.
+ */
+export function pickOpenCodeAccountModel(input: { models: readonly string[]; providerId: string; requested: string | null; running: string | null }): string | null {
+  const offered = input.models.filter((label) => parseOpenCodeModelLabel(label)?.providerId === input.providerId);
+  if (input.requested !== null) return offered.includes(input.requested) ? input.requested : null;
+  if (input.running !== null && offered.includes(input.running)) return input.running;
+  return offered[0] ?? null;
+}
+
+/** `claude:work:fable` / `opencode:openai/gpt-5` / `opencode:second:openai/gpt-5` — the entry as one token (logs, tests, the revision hash). */
 export function formatFallbackEntryKey(entry: FallbackChainEntry): string {
   return entry.backend === 'claude'
     ? `claude:${entry.profile}:${entry.model ?? '-'}`
-    : `opencode:${buildOpenCodeModelLabel(entry)}`;
+    : `opencode:${buildOpenCodeLimitKey(entry)}`;
 }
 
 /**
  * @description The entry for a human: `Claude · Work · fable`, `Claude · Main · <topic's model>`,
- * `OpenCode · openai/gpt-5`. The backend words, the topic-model stand-in and what a Claude account is called (its display name,
- * `utils/claudeProfileLabels.ts`; the id when absent — this module reads no locale) come from the caller.
+ * `OpenCode · openai/gpt-5`, `OpenCode · Second · openai/gpt-5` (a named login). The backend words, the topic-model stand-in and
+ * what an account is called (its display name; the id when absent — this module reads no locale) come from the caller.
  */
 export function formatFallbackEntryLabel(
   entry: FallbackChainEntry,
-  words: { claude: string; openCode: string; topicModel: string; profileLabel?: (name: string) => string },
+  words: { claude: string; openCode: string; topicModel: string; profileLabel?: (name: string) => string; openCodeAccountLabel?: (id: string) => string },
 ): string {
   if (entry.backend === 'claude') return `${words.claude} · ${words.profileLabel?.(entry.profile) ?? entry.profile} · ${entry.model ?? words.topicModel}`;
-  return `${words.openCode} · ${buildOpenCodeModelLabel(entry)}`;
+  const account = entry.account === undefined ? '' : ` · ${words.openCodeAccountLabel?.(entry.account) ?? entry.account}`;
+  return `${words.openCode}${account} · ${buildOpenCodeModelLabel(entry)}`;
 }
 
 /**
@@ -159,7 +204,10 @@ function readFallbackEntry(item: unknown): FallbackChainEntry | null {
   if (record.backend === 'opencode') {
     if (typeof record.providerId !== 'string' || typeof record.modelId !== 'string' || record.modelId === '') return null;
     if (!openCodeProviderIdRe.test(record.providerId)) return null;
-    return withDisabledFlag({ backend: 'opencode', providerId: record.providerId, modelId: record.modelId }, record.disabled);
+    const account = record.account;
+    if (account !== undefined && (typeof account !== 'string' || !checkIsValidClaudeProfileName(account))) return null;
+    const entry: FallbackChainEntry = { backend: 'opencode', providerId: record.providerId, modelId: record.modelId };
+    return withDisabledFlag(account === undefined ? entry : { ...entry, account }, record.disabled);
   }
   return null;
 }
@@ -355,6 +403,19 @@ export function proposeFallbackChain(detection: FallbackDetection, previous: rea
     const modelId = pickPreferredOpenCodeModel(detection.openCodeModels, providerId);
     if (modelId !== null) push({ backend: 'opencode', providerId, modelId });
   }
+  // The named logins after the store's: each one's recent picks it still offers, then its provider's preferred model.
+  const accounts = (detection.openCodeAccounts ?? []).filter((account) => account.isSignedIn);
+  for (const { account, label } of detection.recentOpenCodeAccountModels ?? []) {
+    const known = accounts.find((candidate) => candidate.id === account);
+    const parsed = parseOpenCodeModelLabel(label);
+    if (known && parsed && parsed.providerId === known.provider && known.models.includes(label)) push({ backend: 'opencode', ...parsed, account });
+  }
+  for (const account of accounts) {
+    const modelId = pickPreferredOpenCodeModel(account.models, account.provider);
+    if (modelId !== null && !chain.some((rung) => rung.backend === 'opencode' && rung.account === account.id)) {
+      push({ backend: 'opencode', providerId: account.provider, modelId, account: account.id });
+    }
+  }
   const apiProfiles = new Set(signedIn.filter((profile) => profile.billing === 'api').map((profile) => profile.name));
   for (const name of apiProfiles) push({ backend: 'claude', profile: name, model: null });
   return chain.map((entry) => {
@@ -378,7 +439,7 @@ function checkIsIncludedByPrevious(entry: FallbackChainEntry, previous: readonly
 function checkIsExcludedByPrevious(entry: FallbackChainEntry, previous: readonly FallbackChainEntry[]): boolean {
   const sameOwner = (other: FallbackChainEntry): boolean => (entry.backend === 'claude'
     ? other.backend === 'claude' && other.profile === entry.profile
-    : other.backend === 'opencode' && other.providerId === entry.providerId);
+    : other.backend === 'opencode' && other.providerId === entry.providerId && checkIsSameOpenCodeAccount(other, entry));
   const related = previous.filter(sameOwner);
   return related.length > 0 && related.every(checkIsFallbackEntryDisabled);
 }
@@ -399,7 +460,8 @@ export type FallbackEntryAvailability =
  * @description Whether a rung can take work over NOW. A Claude profile is available when it is known, signed in,
  * not out of API credits, and eligible by the usage report (not marked limited, not at 100 % on the windows its model
  * drains — stale usage is allowed: the chain is the operator's explicit order, not a headroom race). An OpenCode
- * model is available when the live catalog lists it and its limit mark, if any, lies in the past.
+ * model is available when its login's catalog lists it (the store's live catalog, a named login's own) and its limit mark, if any,
+ * lies in the past; a named login that is gone is `missing`, one that is not signed in `signedOut`.
  */
 export function getFallbackEntryAvailability(entry: FallbackChainEntry, detection: FallbackDetection, nowMs: number): FallbackEntryAvailability {
   if (entry.backend === 'claude') {
@@ -413,15 +475,23 @@ export function getFallbackEntryAvailability(entry: FallbackChainEntry, detectio
     return { status: 'available' };
   }
   const label = buildOpenCodeModelLabel(entry);
-  if (!detection.openCodeModels.includes(label)) return { status: 'missing' };
-  const limitedUntil = detection.openCodeLimits[label];
+  if (entry.account === undefined) {
+    if (!detection.openCodeModels.includes(label)) return { status: 'missing' };
+  } else {
+    const account = detection.openCodeAccounts?.find((candidate) => candidate.id === entry.account);
+    if (!account || account.provider !== entry.providerId) return { status: 'missing' };
+    if (!account.isSignedIn) return { status: 'signedOut' };
+    if (!account.models.includes(label)) return { status: 'missing' };
+  }
+  const limitedUntil = detection.openCodeLimits[buildOpenCodeLimitKey(entry)];
   if (limitedUntil !== undefined && Date.parse(limitedUntil) > nowMs) return { status: 'limited', until: limitedUntil };
   return { status: 'available' };
 }
 
 /**
  * @description ` ⛔ 14:00` for an OpenCode model whose limit mark still lies ahead (the reset in `timezone`, the date
- * added when it is not today), `''` for one that is free. Appended to a model's caption wherever models are listed.
+ * added when it is not today), `''` for one that is free. Appended to a model's caption wherever models are listed. `label` is the
+ * mark's key ({@link buildOpenCodeLimitKey}).
  */
 export function formatOpenCodeModelLimitSuffix(label: string, limits: Readonly<Record<string, string>>, timezone: string, nowMs: number): string {
   const limitedUntil = limits[label];

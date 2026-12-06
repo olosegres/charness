@@ -11,7 +11,7 @@ import type { FallbackChainEntry } from '../utils/fallbackChain';
 import { decideOperatorSwitch, type OperatorSwitchInput } from '../utils/operatorSwitchPlan';
 
 const claude = (profile: string, model: string | null = null): FallbackChainEntry => ({ backend: 'claude', profile, model });
-const openCode = (providerId: string, modelId: string): FallbackChainEntry => ({ backend: 'opencode', providerId, modelId });
+const openCode = (providerId: string, modelId: string): Extract<FallbackChainEntry, { backend: 'opencode' }> => ({ backend: 'opencode', providerId, modelId });
 
 /** A pick on a quiet topic that runs Claude on «perf» and holds a conversation. */
 function decide(overrides: Partial<OperatorSwitchInput>): ReturnType<typeof decideOperatorSwitch> {
@@ -57,6 +57,14 @@ describe('decideOperatorSwitch', () => {
     assert.equal(decide({ isUsageLimitWaitArmed: true, to: openCode('openai', 'gpt-5'), hasConversation: true }), 'limitMove', 'across backends too: the question is skipped');
     assert.equal(decide({ isUsageLimitWaitArmed: true, from: openCode('openai', 'gpt-5'), to: openCode('openai', 'gpt-5-mini'), currentFamily: 'opencode' }), 'limitMove', 'another model of the limited OpenCode provider');
     assert.equal(decide({ isUsageLimitWaitArmed: true, from: null, to: openCode('openai', 'gpt-5'), currentFamily: 'opencode' }), 'limitMove', 'an OpenCode topic whose model is unknown');
+  });
+
+  it('another OpenCode login of the same model is another account: with no wait it stays on the backend, with a wait armed it is the limit move', () => {
+    const onSecond: FallbackChainEntry = { ...openCode('openai', 'gpt-5'), account: 'second' };
+    assert.equal(decide({ from: openCode('openai', 'gpt-5'), to: onSecond, currentFamily: 'opencode' }), 'sameFamily');
+    assert.equal(decide({ isUsageLimitWaitArmed: true, from: openCode('openai', 'gpt-5'), to: onSecond, currentFamily: 'opencode' }), 'limitMove');
+    assert.equal(decide({ isUsageLimitWaitArmed: true, from: onSecond, to: openCode('openai', 'gpt-5'), currentFamily: 'opencode' }), 'limitMove');
+    assert.equal(decide({ isUsageLimitWaitArmed: true, from: onSecond, to: onSecond, currentFamily: 'opencode' }), 'sameFamily');
   });
 
   it('a pick that stays on the limited account (another Claude model) or model is not a move even with a wait armed', () => {

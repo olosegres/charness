@@ -24,7 +24,7 @@ import { checkIsClaudeUsabilityMendedBySignIn, getClaudeProfileUsability, type C
 import { shortenClaudeProfileLabel } from './claudeProfileLabels';
 import { formatClaudeProfileUsageLines } from './claudeProfileUsageLines';
 import {
-  getRunningModelOfProvider,
+  getRunningModelOfAccount,
   listOpenCodeProviders,
   type FallbackChainEntry,
   type FallbackDetection,
@@ -111,7 +111,7 @@ export function buildLimitsBoardRows(input: LimitsBoardInput): LimitsBoardRow[] 
       id: providerId,
       name: providerId,
       program: input.words.openCode,
-      isActive: getRunningModelOfProvider(current, providerId) !== null,
+      isActive: getRunningModelOfAccount(current, providerId) !== null,
     }));
   }
   return rows;

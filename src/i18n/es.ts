@@ -1278,7 +1278,7 @@ export const esDict: Record<string, string> = {
   'accounts.openCodeDefaultLabel': 'Cuenta predeterminada de OpenCode',
   'accounts.openCodeDefaultButton': 'Usar la cuenta predeterminada de OpenCode',
   'accounts.openCodeProfileRequiresTopic': 'Primero inicia OpenCode con /opencode en un tema vinculado y elige la cuenta allí.',
-  'accounts.openCodeProfileBusy': 'OpenCode está trabajando. Espera a que termine y vuelve a tocar la cuenta.',
+  'accounts.openCodeMoveDeferred': 'Cambiará a «{name}» cuando termine el turno actual.',
   'accounts.openCodeProfileUnavailable': 'No se pudo cambiar de cuenta de OpenCode. Comprueba el inicio de sesión y vuelve a intentarlo.',
   'accounts.openCodeProfilePicked': 'Cuenta de OpenCode para este tema: {name}.',
   'accounts.addClaudeApiButton': '➕ Cuenta de API de Claude (crédito de Console)',

@@ -12,6 +12,7 @@
 import { t } from '../i18n';
 import { checkIsClaudeBackend, openCodeAdapterName } from '../adapters/adapterNames';
 import { getClaudeProfileLabel } from './claudeProfileLabels';
+import { getOpenCodeAccountLabel } from './openCodeProfiles';
 
 /** The two agent families a topic can hand a conversation between. */
 export type BackendFamily = 'claude' | 'opencode';
@@ -26,7 +27,7 @@ export type BackendFamily = 'claude' | 'opencode';
  */
 export type BackendSwitchTarget =
   | { backend: 'claude'; profile: string; isProfilePicked: boolean; model: string | null }
-  | { backend: 'opencode'; modelLabel: string | null; model: { providerId: string; modelId: string } | null };
+  | { backend: 'opencode'; modelLabel: string | null; model: { providerId: string; modelId: string } | null; account?: string };
 
 /** The family an adapter name belongs to; `null` for a shell or an unknown name (nothing to hand over from or to). */
 export function getBackendFamily(adapterName: string | undefined): BackendFamily | null {
@@ -74,13 +75,15 @@ export function formatBackendSwitchTarget(target: BackendSwitchTarget): string {
     const account = `${t('fallback.backendClaude')} «${getClaudeProfileLabel(target.profile)}»`;
     return target.model === null ? account : `${account} (${target.model})`;
   }
-  return target.modelLabel === null ? t('fallback.backendOpenCode') : `${t('fallback.backendOpenCode')} ${target.modelLabel}`;
+  const program = target.account === undefined ? t('fallback.backendOpenCode') : `${t('fallback.backendOpenCode')} «${getOpenCodeAccountLabel(target.account)}»`;
+  return target.modelLabel === null ? program : `${program} ${target.modelLabel}`;
 }
 
 /** The target as the context bridge names it, the way a chain rung is labelled: `Claude · work`, `OpenCode · openai/gpt-5`. */
 export function formatBackendSwitchBridgeLabel(target: BackendSwitchTarget): string {
   if (target.backend === 'claude') return `${t('fallback.backendClaude')} · ${target.profile}${target.model === null ? '' : ` · ${target.model}`}`;
-  return target.modelLabel === null ? t('fallback.backendOpenCode') : `${t('fallback.backendOpenCode')} · ${target.modelLabel}`;
+  const program = target.account === undefined ? t('fallback.backendOpenCode') : `${t('fallback.backendOpenCode')} · ${target.account}`;
+  return target.modelLabel === null ? program : `${program} · ${target.modelLabel}`;
 }
 
 /** The question: where the topic goes from and to, then the shared line about the hand-over. */

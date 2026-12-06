@@ -1323,7 +1323,7 @@ export const enDict: Record<string, string> = {
   'accounts.openCodeDefaultLabel': 'Default OpenCode account',
   'accounts.openCodeDefaultButton': 'Use default OpenCode account',
   'accounts.openCodeProfileRequiresTopic': 'Start OpenCode with /opencode in a bound topic first, then pick the account there.',
-  'accounts.openCodeProfileBusy': 'OpenCode is working. Wait for it to finish, then tap the account again.',
+  'accounts.openCodeMoveDeferred': 'Switches to «{name}» when the current turn ends.',
   'accounts.openCodeProfileUnavailable': 'Could not switch OpenCode accounts. Check that the account is signed in and try again.',
   'accounts.openCodeProfilePicked': 'OpenCode account for this topic: {name}.',
   'accounts.addClaudeApiButton': '➕ Claude API account (Console credits)',

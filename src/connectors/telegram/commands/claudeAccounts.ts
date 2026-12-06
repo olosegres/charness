@@ -14,7 +14,7 @@ import { t } from '../../../i18n';
 import type { InboundCommand } from '../../../platform/inbound';
 import type { ClaudeConfigDirApplyResult } from '../../../adapters/claudeConfigDir';
 import { appendLimitsListNote, type ClaudeLoginProfile } from '../../../agentLogin/agentLogin';
-import { getRunningModelOfProvider, listOpenCodeModelsOfProvider, parseOpenCodeModelLabel, type FallbackChainEntry } from '../../../utils/fallbackChain';
+import { getRunningModelOfAccount, listOpenCodeModelsOfProvider, parseOpenCodeModelLabel, type FallbackChainEntry } from '../../../utils/fallbackChain';
 import type { BackendFamily } from '../../../utils/backendSwitchPlan';
 import { chatGptProviderId } from '../../../utils/openCodeUsage';
 import { checkIsOpenCodeProfileSignedIn, createOpenCodeProfile, deriveOpenCodeProfileId, listOpenCodeProfiles, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
@@ -481,13 +481,13 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     return providers.map((provider) => {
       const kind = formatProviderAuthKind(provider);
       const usageLines = formatClaudeProfileUsageLines(getState().getOpenCodeProviderUsage(provider), getInstanceTimezone(), nowMs);
-      return `${getRunningModelOfProvider(rung, provider) === null ? '•' : '✓'} ${provider}${kind === '' ? '' : ` — ${kind}`}${usageLines.map((line) => `\n${line}`).join('')}`;
+      return `${getRunningModelOfAccount(rung, provider) === null ? '•' : '✓'} ${provider}${kind === '' ? '' : ` — ${kind}`}${usageLines.map((line) => `\n${line}`).join('')}`;
     }).join('\n');
   }
 
   /** A provider's pick button in a topic: `✓ openai · gpt-5` where the topic runs, the bare provider elsewhere. */
   function formatProviderRowButton(provider: string, rung: FallbackChainEntry | null): string {
-    const runningModel = getRunningModelOfProvider(rung, provider);
+    const runningModel = getRunningModelOfAccount(rung, provider);
     return runningModel === null ? provider : `✓ ${provider} · ${runningModel}`;
   }
 
@@ -502,7 +502,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       isActive: profile.id === activeProfile,
       isSignedIn: checkIsOpenCodeProfileSignedIn(profile),
     }));
-    const providerRung = isGeneral || activeProfile ? null : run.rung;
+    const providerRung = isGeneral ? null : run.rung;
     const title = isGeneral
       ? t('account.titleGeneral', { name: formatLabel(resolveClaudeAccountName(key, true)), list })
       : t('account.title', { current: formatRunLabel(key), list });

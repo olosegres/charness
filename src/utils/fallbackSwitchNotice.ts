@@ -19,6 +19,7 @@
 
 import { t } from '../i18n';
 import { getClaudeProfileLabel } from './claudeProfileLabels';
+import { getOpenCodeAccountLabel } from './openCodeProfiles';
 import { buildOpenCodeModelLabel, getFallbackModelToPin, type FallbackChainEntry } from './fallbackChain';
 
 /** An account as the notices show it: its display name (`utils/claudeProfileLabels.ts`) between guillemets, so `Main` or `work` reads as a name. */
@@ -30,10 +31,13 @@ function quoteName(name: string): string {
  * @description The rung the topic continues on, for the sentence. A Claude account is «name» (`Claude «name»` when the
  * rung the topic left is not a Claude account, so there is no account to compare against) and names its model only
  * when the switch pins one the session is not already running (`getFallbackModelToPin`); an OpenCode rung says its
- * backend and `provider/model` — the model is part of the rung.
+ * backend, its named login's «name» when it has one, and `provider/model` — the model is part of the rung.
  */
 function formatSwitchTarget(from: FallbackChainEntry | null, to: FallbackChainEntry, runningModel: string | null): string {
-  if (to.backend === 'opencode') return `${t('fallback.backendOpenCode')} ${buildOpenCodeModelLabel(to)}`;
+  if (to.backend === 'opencode') {
+    const account = to.account === undefined ? '' : ` «${getOpenCodeAccountLabel(to.account)}»`;
+    return `${t('fallback.backendOpenCode')}${account} ${buildOpenCodeModelLabel(to)}`;
+  }
   const account = from?.backend === 'claude' ? quoteName(to.profile) : `${t('fallback.backendClaude')} ${quoteName(to.profile)}`;
   const pinnedModel = getFallbackModelToPin(to, runningModel);
   return pinnedModel === null ? account : `${account} (${pinnedModel})`;
@@ -78,6 +82,8 @@ export function buildFallbackSwitchedNotice(input: {
     return t('fallback.switchedModel', { from: from.model, to: target, tail });
   }
   if (from.backend === 'claude') return t('fallback.switched', { from: quoteName(from.profile), to: target, tail });
+  // A named OpenCode login's limit is that login's: the account hit it (another login may run the same model on).
+  if (from.account !== undefined) return t('fallback.switched', { from: `«${getOpenCodeAccountLabel(from.account)}»`, to: target, tail });
   return t('fallback.switchedModel', { from: buildOpenCodeModelLabel(from), to: target, tail });
 }
 

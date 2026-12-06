@@ -622,7 +622,7 @@ page pill (only with more than one page) are the page's. What a tap DOES stays t
 
 The module also owns what the two screens that PICK A PROVIDER (`limitsBoard.ts`, `claudeAccounts.ts`) must decide identically, so a rule changes in one place:
 `decideProviderTap` (no model → out of date; exactly one model and the topic is not on that provider → switch at once; else the page), `buildOpenCodeProviderPage` /
-`buildProviderModelPage` (the title «<program> · <provider> — pick the model for this topic:», ✓ on the model the topic runs — `getRunningModelOfProvider`, the one «is this
+`buildProviderModelPage` (the title «<program> · <provider> — pick the model for this topic:», ✓ on the model the topic runs — `getRunningModelOfAccount`, the one «is this
 provider active, with which model» rule — and the ⛔ marks), `handleProviderTap` and `handleModelPick`. A model pick goes through the `switchTopicByOperator` port and is
 answered with the SHORT toast `limits.switched` («✅ This topic runs on <where>») built from the outcome's `label` — never the route's own long line, a refusal with its reason (and the
 page stays), an asked hand-over question with no toast; anything but a refusal returns to the screen. Each screen keeps only its snapshot maps (bounded: `rememberBoundedSnapshot`

@@ -1272,7 +1272,7 @@ export const jaDict: Record<string, string> = {
   'accounts.openCodeDefaultLabel': '既定の OpenCode アカウント',
   'accounts.openCodeDefaultButton': '既定の OpenCode アカウントを使う',
   'accounts.openCodeProfileRequiresTopic': 'フォルダーを紐づけたトピックで先に /opencode を実行し、そのトピックでアカウントを選んでください。',
-  'accounts.openCodeProfileBusy': 'OpenCode は作業中です。終わってからもう一度アカウントをタップしてください。',
+  'accounts.openCodeMoveDeferred': '現在のターンが終わると「{name}」に切り替わります。',
   'accounts.openCodeProfileUnavailable': 'OpenCode のアカウントを切り替えられませんでした。サインインを確認して、もう一度お試しください。',
   'accounts.openCodeProfilePicked': 'このトピックの OpenCode アカウント: {name}。',
   'accounts.addClaudeApiButton': '➕ Claude API アカウント（Console クレジット）',

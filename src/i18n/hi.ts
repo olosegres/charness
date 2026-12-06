@@ -1277,7 +1277,7 @@ export const hiDict: Record<string, string> = {
   'accounts.openCodeDefaultLabel': 'डिफ़ॉल्ट OpenCode खाता',
   'accounts.openCodeDefaultButton': 'डिफ़ॉल्ट OpenCode खाता इस्तेमाल करें',
   'accounts.openCodeProfileRequiresTopic': 'पहले किसी जुड़े हुए विषय में /opencode से OpenCode शुरू करें, फिर वहीं खाता चुनें।',
-  'accounts.openCodeProfileBusy': 'OpenCode काम कर रहा है। काम पूरा होने पर खाते पर फिर टैप करें।',
+  'accounts.openCodeMoveDeferred': 'मौजूदा बारी खत्म होने पर «{name}» पर चला जाएगा।',
   'accounts.openCodeProfileUnavailable': 'OpenCode खाता नहीं बदल सका। साइन-इन जाँचें और फिर कोशिश करें।',
   'accounts.openCodeProfilePicked': 'इस विषय का OpenCode खाता: {name}।',
   'accounts.addClaudeApiButton': '➕ Claude API खाता (Console क्रेडिट)',

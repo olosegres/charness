@@ -674,7 +674,8 @@ export interface StateV1 {
    * The fallback chain (`/fallback`, `utils/fallbackChain.ts`): the instance-wide priority list of backend +
    * account / provider + model a topic continues on when its own hits a usage limit. Validated on read
    * (`normaliseFallbackChain`), so a hand edit never breaks the boot. `openCodeModelLimits` are the limit marks
-   * of OpenCode `provider/model` labels (ISO instants), the twin of `ClaudeProfileRecord.limitedUntil`.
+   * of OpenCode models (ISO instants) by `buildOpenCodeLimitKey` — `provider/model` on the store login, `<login>:provider/model`
+   * on a named one —, the twin of `ClaudeProfileRecord.limitedUntil`.
    * `parkedSessions` keep, per thread, the session id of the backend family the thread LEFT (a cross-backend
    * fallback switch, a `/claude` ↔ `/opencode` change), so a later switch back resumes that conversation; a
    * release (`/new`, `/quit`) drops the parked id with the live ones.
@@ -2854,7 +2855,7 @@ export class StateStore {
     await this.flush();
   }
 
-  /** The limit marks of OpenCode models (`provider/model` → ISO instant), expired ones included. */
+  /** The limit marks of OpenCode models (`buildOpenCodeLimitKey`: `provider/model`, `<login>:provider/model` → ISO instant), expired ones included. */
   getOpenCodeModelLimits(): Readonly<Record<string, string>> {
     return this.state.openCodeModelLimits ?? {};
   }

@@ -26,9 +26,10 @@ import {
   toggleFallbackEntryDisabled,
   buildFallbackMoveUpCallback,
   buildFallbackSwitchCallbackData,
+  buildOpenCodeLimitKey,
   checkIsSameFallbackAccount,
   checkIsSameFallbackEntry,
-  getRunningModelOfProvider,
+  getRunningModelOfAccount,
   decideFallbackSwitch,
   fallbackAddClaudeModelCallbackRe,
   fallbackChainMaxLength,
@@ -51,6 +52,7 @@ import {
   parseOpenCodeModelLabel,
   pickEarliestResetRung,
   pickFallbackCandidates,
+  pickOpenCodeAccountModel,
   pickPreferredOpenCodeModel,
   proposeFallbackChain,
   removeFallbackEntry,
@@ -93,7 +95,9 @@ function buildProfile(name: string, patch: Partial<ClaudeProfileUsageView> = {})
 }
 
 const claude = (profile: string, model: string | null = null): FallbackChainEntry => ({ backend: 'claude', profile, model });
-const openCode = (providerId: string, modelId: string): FallbackChainEntry => ({ backend: 'opencode', providerId, modelId });
+const openCode = (providerId: string, modelId: string): Extract<FallbackChainEntry, { backend: 'opencode' }> => ({ backend: 'opencode', providerId, modelId });
+/** A rung on a named OpenCode login. */
+const openCodeOn = (account: string, providerId: string, modelId: string): Extract<FallbackChainEntry, { backend: 'opencode' }> => ({ backend: 'opencode', providerId, modelId, account });
 
 const catalog = ['openai/gpt-5', 'openai/gpt-5-mini', 'openai/o3-mini', 'google/gemini-2.5-flash', 'google/gemini-2.5-pro', 'openrouter/qwen/qwen3-coder'];
 
@@ -574,9 +578,103 @@ test('the confirmation buttons of the new-backend question bake the list revisio
   assert.equal(fallbackAddConfirmCallbackRe.test('fbk_addok_xyz'), false);
 });
 
-test('getRunningModelOfProvider: the model of the OpenCode rung when it is on that provider, null for another provider, a Claude rung or none', () => {
-  assert.equal(getRunningModelOfProvider({ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }, 'openai'), 'gpt-5');
-  assert.equal(getRunningModelOfProvider({ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }, 'google'), null);
-  assert.equal(getRunningModelOfProvider({ backend: 'claude', profile: 'openai', model: 'opus' }, 'openai'), null, 'a Claude account that happens to share the name is no provider');
-  assert.equal(getRunningModelOfProvider(null, 'openai'), null);
+test('getRunningModelOfAccount: the model of the OpenCode rung when it is on that login of that provider, null for another provider or login, a Claude rung or none', () => {
+  assert.equal(getRunningModelOfAccount({ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }, 'openai'), 'gpt-5');
+  assert.equal(getRunningModelOfAccount(openCodeOn('second', 'openai', 'gpt-5'), 'openai'), null, 'a named login is not the store login of its provider');
+  assert.equal(getRunningModelOfAccount(openCodeOn('second', 'openai', 'gpt-5'), 'openai', 'second'), 'gpt-5');
+  assert.equal(getRunningModelOfAccount(openCodeOn('second', 'openai', 'gpt-5'), 'openai', 'third'), null);
+  assert.equal(getRunningModelOfAccount(openCode('openai', 'gpt-5'), 'openai', 'second'), null);
+  assert.equal(getRunningModelOfAccount({ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }, 'google'), null);
+  assert.equal(getRunningModelOfAccount({ backend: 'claude', profile: 'openai', model: 'opus' }, 'openai'), null, 'a Claude account that happens to share the name is no provider');
+  assert.equal(getRunningModelOfAccount(null, 'openai'), null);
+});
+
+// ── a rung on a named OpenCode login ──
+
+const namedAccounts = [
+  { id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/gpt-5', 'openai/gpt-5-mini'] },
+  { id: 'third', provider: 'openai', isSignedIn: false, models: [] },
+  { id: 'copilot', provider: 'github-copilot', isSignedIn: true, models: ['github-copilot/gpt-5', 'github-copilot/claude-sonnet-4'] },
+];
+
+test('named login: the rung keeps its account through a read, an older rung reads as the store login, a malformed account drops the rung', () => {
+  const chain = normaliseFallbackChain([
+    { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'second' },
+    { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' },
+    { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'second', disabled: true },
+    { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: '../escape' },
+    { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 7 },
+  ]);
+  assert.deepEqual(chain, [openCodeOn('second', 'openai', 'gpt-5'), openCode('openai', 'gpt-5')], 'the same login twice folds; a bad account is no rung');
+  assert.equal('account' in chain[1], false, 'the store rung is written without the field');
+});
+
+test('named login: another login of the same model is another rung and another account; its limit key, entry key and label name the login', () => {
+  assert.equal(checkIsSameFallbackEntry(openCodeOn('second', 'openai', 'gpt-5'), openCode('openai', 'gpt-5')), false);
+  assert.equal(checkIsSameFallbackAccount(openCodeOn('second', 'openai', 'gpt-5'), openCode('openai', 'gpt-5')), false);
+  assert.equal(checkIsSameFallbackAccount(openCodeOn('second', 'openai', 'gpt-5'), openCodeOn('second', 'openai', 'gpt-5')), true);
+  assert.equal(checkIsSameFallbackAccount(openCodeOn('second', 'openai', 'gpt-5'), openCodeOn('third', 'openai', 'gpt-5')), false);
+  assert.equal(buildOpenCodeLimitKey(openCode('openai', 'gpt-5')), 'openai/gpt-5', 'the store keeps the keys written before named logins');
+  assert.equal(buildOpenCodeLimitKey(openCodeOn('second', 'openai', 'gpt-5')), 'second:openai/gpt-5');
+  assert.equal(formatFallbackEntryKey(openCodeOn('second', 'openai', 'gpt-5')), 'opencode:second:openai/gpt-5');
+  assert.equal(formatFallbackEntryLabel(openCodeOn('second', 'openai', 'gpt-5'), { ...words, openCodeAccountLabel: () => 'Second' }), 'OpenCode · Second · openai/gpt-5');
+  assert.equal(formatFallbackEntryLabel(openCodeOn('second', 'openai', 'gpt-5'), words), 'OpenCode · second · openai/gpt-5', 'by id when no name is given (logs, agents)');
+  assert.notEqual(getFallbackChainRevision([openCodeOn('second', 'openai', 'gpt-5')]), getFallbackChainRevision([openCode('openai', 'gpt-5')]));
+});
+
+test('named login: availability reads the login — gone or of another provider is missing, signed out is signed out, its own catalog and its own limit mark', () => {
+  const detection = buildDetection({
+    openCodeAccounts: namedAccounts,
+    openCodeLimits: { 'openai/gpt-5': '2026-10-12T11:00:00.000Z', 'second:openai/gpt-5-mini': '2026-10-12T12:00:00.000Z' },
+  });
+  assert.equal(getFallbackEntryAvailability(openCodeOn('second', 'openai', 'gpt-5'), detection, nowMs).status, 'available', 'the store login\'s limit does not mark the named login');
+  assert.deepEqual(getFallbackEntryAvailability(openCodeOn('second', 'openai', 'gpt-5-mini'), detection, nowMs), { status: 'limited', until: '2026-10-12T12:00:00.000Z' });
+  assert.equal(getFallbackEntryAvailability(openCode('openai', 'gpt-5-mini'), detection, nowMs).status, 'available', 'a named login\'s limit does not mark the store login');
+  assert.equal(getFallbackEntryAvailability(openCodeOn('third', 'openai', 'gpt-5'), detection, nowMs).status, 'signedOut');
+  assert.equal(getFallbackEntryAvailability(openCodeOn('gone', 'openai', 'gpt-5'), detection, nowMs).status, 'missing');
+  assert.equal(getFallbackEntryAvailability(openCodeOn('second', 'google', 'gemini-2.5-pro'), detection, nowMs).status, 'missing', 'the rung names another provider than the login\'s');
+  assert.equal(getFallbackEntryAvailability(openCodeOn('second', 'openai', 'o3-mini'), detection, nowMs).status, 'missing', 'in the store\'s catalog, not in the login\'s');
+  assert.equal(getFallbackEntryAvailability(openCodeOn('copilot', 'github-copilot', 'gpt-5'), detection, nowMs).status, 'available', 'a provider the store does not have');
+  assert.equal(getFallbackEntryAvailability(openCodeOn('second', 'openai', 'gpt-5'), buildDetection(), nowMs).status, 'missing', 'no login known');
+});
+
+test('named login: a limit on one login moves the topic to another login of the same model, never back onto itself', () => {
+  const chain = [openCode('openai', 'gpt-5'), openCodeOn('second', 'openai', 'gpt-5')];
+  const detection = buildDetection({ openCodeAccounts: namedAccounts, openCodeLimits: { 'openai/gpt-5': '2026-10-12T11:00:00.000Z' } });
+  assert.deepEqual(pickFallbackCandidates({ chain, current: openCode('openai', 'gpt-5'), detection, nowMs }), [openCodeOn('second', 'openai', 'gpt-5')]);
+  assert.deepEqual(
+    pickFallbackCandidates({ chain, current: openCodeOn('second', 'openai', 'gpt-5'), detection: buildDetection({ openCodeAccounts: namedAccounts, openCodeLimits: { 'second:openai/gpt-5': '2026-10-12T11:00:00.000Z' } }), nowMs }),
+    [openCode('openai', 'gpt-5')],
+  );
+});
+
+test('named login: the draft adds each signed-in login after the store — its recent picks it still offers, else its preferred model; a rebuild keeps a login left out', () => {
+  const detection = buildDetection({
+    claudeProfiles: [],
+    openCodeModels: ['openai/gpt-5'],
+    openCodeAccounts: namedAccounts,
+    recentOpenCodeAccountModels: [{ account: 'second', label: 'openai/gpt-5-mini' }, { account: 'second', label: 'openai/o3' }, { account: 'third', label: 'openai/gpt-5' }],
+  });
+  assert.deepEqual(proposeFallbackChain(detection), [
+    openCode('openai', 'gpt-5'),
+    openCodeOn('second', 'openai', 'gpt-5-mini'),
+    openCodeOn('copilot', 'github-copilot', 'gpt-5'),
+  ]);
+  const rebuilt = proposeFallbackChain(detection, [{ ...openCodeOn('copilot', 'github-copilot', 'claude-sonnet-4'), disabled: true }, openCode('openai', 'gpt-5')]);
+  assert.deepEqual(rebuilt.map((entry) => checkIsFallbackEntryDisabled(entry)), [false, false, true], 'only the login the operator left out stays out');
+  // Two logins of one provider are two owners: leaving one out leaves the other as it was.
+  const namedOut = proposeFallbackChain(detection, [{ ...openCodeOn('second', 'openai', 'gpt-5'), disabled: true }, openCode('openai', 'gpt-5')]);
+  assert.deepEqual(namedOut.map((entry) => checkIsFallbackEntryDisabled(entry)), [false, true, false]);
+  const storeOut = proposeFallbackChain(detection, [{ ...openCode('openai', 'gpt-5'), disabled: true }, openCodeOn('second', 'openai', 'gpt-5')]);
+  assert.deepEqual(storeOut.map((entry) => checkIsFallbackEntryDisabled(entry)), [true, false, false]);
+});
+
+test('named login: the model a move keeps — the requested one if the login offers it, else the running one, else the provider\'s first', () => {
+  const models = ['openai/gpt-5', 'openai/gpt-5-mini', 'google/gemini-2.5-pro'];
+  assert.equal(pickOpenCodeAccountModel({ models, providerId: 'openai', requested: 'openai/gpt-5-mini', running: 'openai/gpt-5' }), 'openai/gpt-5-mini');
+  assert.equal(pickOpenCodeAccountModel({ models, providerId: 'openai', requested: 'openai/o3', running: 'openai/gpt-5' }), null, 'a requested model the login lacks is refused, not swapped');
+  assert.equal(pickOpenCodeAccountModel({ models, providerId: 'openai', requested: null, running: 'openai/gpt-5-mini' }), 'openai/gpt-5-mini');
+  assert.equal(pickOpenCodeAccountModel({ models, providerId: 'openai', requested: null, running: 'openai/o3' }), 'openai/gpt-5');
+  assert.equal(pickOpenCodeAccountModel({ models, providerId: 'openai', requested: null, running: 'google/gemini-2.5-pro' }), 'openai/gpt-5', 'a model of another provider is not kept');
+  assert.equal(pickOpenCodeAccountModel({ models, providerId: 'anthropic', requested: null, running: null }), null);
 });
