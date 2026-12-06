@@ -26,6 +26,7 @@ import { getHubPackage, openHubPackage } from './hubPackage';
 import { cancelPairing, checkIsPairingOpen, checkIsRunnerPaired, describeRunnerIdentity, redeemPairing, removePairedRunner } from './hubPairing';
 import { parseSshClientSource } from './linkConcern';
 import { cutRunnerLink, readLidState, writeLidState } from './linkControl';
+import { removePairedShortName } from './shortNames';
 
 /**
  * @description `charness runner-gate` — what sshd starts for a runner's key (the forced command of its `authorized_keys` line, via
@@ -137,7 +138,11 @@ async function handleCancel(ctx: HubContext, pairId: string, io: GateIo, now: ()
 
 async function handleUnpair(ctx: HubContext, runnerId: string, io: GateIo, now: () => number): Promise<number> {
   const removed = await removePairedRunner(ctx, runnerId, now());
-  if (removed !== null) cutRunnerLink(ctx.dir, runnerId);
+  if (removed !== null) {
+    cutRunnerLink(ctx.dir, runnerId);
+    // Its short name is free again, as when the hub removes it (`runnerRemoval.ts`). Best effort: an entry left behind names nobody and takes no word.
+    await removePairedShortName(ctx, runnerId).catch((error) => { io.log(`the short name of the unpaired runner could not be dropped (${getCaughtErrnoCode(error)})`); });
+  }
   const reply: UnpairReply = { ok: removed !== null };
   io.stdout.write(formatGateAnswerHead('unpair'));
   io.stdout.write(`${JSON.stringify(reply)}\n`);

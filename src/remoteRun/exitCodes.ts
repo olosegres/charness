@@ -4,7 +4,7 @@
  * (128 + signal) so a caller that already knows those reads them right.
  */
 export const remoteRunExitCodes = {
-  /** A bad command line (`remote-run --nope`): the usage convention of the other subcommands. */
+  /** A bad command line (`charness runners run any --nope`): the usage convention of the other subcommands. */
   usage: 2,
   /** The job ran past its `--timeout` and was killed. */
   timedOut: 124,
@@ -14,7 +14,7 @@ export const remoteRunExitCodes = {
   hangup: 129,
   /** The local run was ended by SIGINT. */
   interrupted: 130,
-  /** The job was killed (`remote-run kill`, a lost lease). */
+  /** The job was killed (`charness runners kill`, a lost lease). */
   killed: 137,
   /** The local run was ended by SIGPIPE, or by its stdout being closed (the reader of a pipe, `| head`, is gone). */
   brokenPipe: 141,

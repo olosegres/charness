@@ -18,6 +18,7 @@ import { getHubFilePaths } from '../runners/hubPaths';
 import { createPairing, redeemPairing, removePairedRunner } from '../runners/hubPairing';
 import { readPairedFile, readPendingFile } from '../runners/hubRegistry';
 import { getRunnerLinkStatus, readLidState, writeLidState } from '../runners/linkControl';
+import { loadShortNames } from '../runners/shortNames';
 import { generateEd25519KeyPair } from '../runners/sshKeys';
 import { createCollector, createHubFixture, createRedeemFixture, type HubFixture } from './runnersTestKit';
 
@@ -297,6 +298,13 @@ describe('gate requests', () => {
     assert.deepEqual(JSON.parse(splitMarker(first.stdout).body.toString('utf8')), { ok: true });
     assert.equal(readPairedFile(fixture.ctx.dir).runners.length, 0);
     assert.deepEqual(JSON.parse(splitMarker((await runGate(gateArgs('runner', runnerId), 'unpair')).stdout).body.toString('utf8')), { ok: false });
+  });
+
+  it('unpair drops the runner\'s short name too: the word is free for the next machine', async () => {
+    const runnerId = await pairRunner();
+    assert.notEqual(loadShortNames(fixture.ctx.dir).config?.paired[runnerId], undefined, 'it got one at pairing');
+    assert.equal((await runGate(gateArgs('runner', runnerId), 'unpair')).code, 0);
+    assert.equal(loadShortNames(fixture.ctx.dir).config?.paired[runnerId], undefined);
   });
 
   describe('lid', () => {

@@ -16,7 +16,7 @@ by `formatRunnersCommand` (`runnersCommandText.ts`).
 
 **The old form** `charness remote-run …` (`runRemoteRunCli` over `cliArgs.ts`'s `parseRemoteRunArgs`, kept for scripts) keeps its grammar and defaults
 (`exec` without `--runner` goes to the runner of the project's last job). `oldForm.ts` prints ONE stderr line per call naming the same call in the new
-form (`formatNewFormCall`), and refuses — exit 2, nothing sent — a subcommand-looking first word with only options or job ids after it, `run` as the
+form (`formatNewFormCall`), and refuses — exit 2, nothing sent — a subcommand-looking first word followed by a job id, or by only options and the values of the CLI's own value options (`checkIsCliCommandTail`), `run` as the
 first word, and a command whose first word is `any` or a runner's name or short name (read right after the catalog loads); `--` lifts all three.
 
 **Job ids** (`jobId.ts`) are `<runner short name>-<n>`: `stageJob` (`submit.ts`) calls `prepare` with `<short>-` and the RUNNER numbers the job

@@ -54,8 +54,13 @@ function parseRunWords(words: readonly string[]): JobArgsParse {
 function parseExecWords(words: readonly string[]): JobArgsParse {
   const [runnerWord, ...rest] = words;
   if (runnerWord === undefined || runnerWord.startsWith('-')) return { ok: false, error: 'exec needs the runner first: charness runners exec <runner> <command…>' };
-  const commandWords = rest[0] === '--' ? rest.slice(1) : rest;
+  const isAfterSeparator = rest[0] === '--';
+  const commandWords = isAfterSeparator ? rest.slice(1) : rest;
   if (commandWords.length === 0) return { ok: false, error: `exec needs a command after the runner: charness runners exec ${runnerWord} <command…>` };
+  // exec takes no options (the run options are run's): a word that looks like one is refused, never sent as the command (`--bg ls`: «command not found»).
+  if (!isAfterSeparator && commandWords[0].startsWith('-')) {
+    return { ok: false, error: `exec takes no options: ${commandWords[0]}; a command that starts with "-" goes after --: charness runners exec ${runnerWord} -- ${commandWords.join(' ')}` };
+  }
   const joined = joinCommandWords(commandWords);
   return { ok: true, command: { kind: 'exec', runner: runnerWord, command: joined.command }, ...(joined.note === null ? {} : { note: joined.note }) };
 }

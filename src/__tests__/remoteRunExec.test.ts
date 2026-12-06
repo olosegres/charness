@@ -10,7 +10,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'child_process';
-import { describeKillResult } from '../remoteRun/commands';
+import { describeExecNeedsRunner, describeKillResult } from '../remoteRun/commands';
 import { describeEnd, runExec } from '../remoteRun/foreground';
 import { createExitMarkerFilter } from '../remoteRun/output';
 import type { CliIo } from '../remoteRun/output';
@@ -157,5 +157,19 @@ describe('describeKillResult', () => {
   it('a job that had finished first is not reported as killed: it says it had already ended, with its code', () => {
     assert.equal(describeKillResult('box1-aaaaa2', 'already-ended 4\n'), 'job box1-aaaaa2 had already ended (exit 4) — nothing to kill');
     assert.equal(describeKillResult('box1-aaaaa2', 'already-ended 0\n'), 'job box1-aaaaa2 had already ended (exit 0) — nothing to kill');
+  });
+});
+
+describe('describeExecNeedsRunner (`exec any` refused)', () => {
+  const config = { runners: [{ name: 'studio-mac', shortName: 'mac', ssh: 'x', workDir: '/w' }] };
+
+  it('names the runner of the project\'s last job and the line to use, the command as ONE quoted word — pasted into a shell, nothing of it runs here', () => {
+    assert.equal(describeExecNeedsRunner(config, 'studio-mac', 'yarn build && yarn test'), "exec runs in one runner's copy as the last job left it, so it needs the runner — this project's last job ran on mac:\ncharness runners exec mac 'yarn build && yarn test'");
+    assert.match(describeExecNeedsRunner(config, 'studio-mac', 'pwd'), /\ncharness runners exec mac pwd$/, 'a plain command stays as it is');
+  });
+
+  it('without a last job (or its runner is gone) it gives the shape', () => {
+    assert.match(describeExecNeedsRunner(config, null, 'ls'), /: charness runners exec <runner> <command…>/);
+    assert.match(describeExecNeedsRunner(config, 'gone', 'ls'), /: charness runners exec <runner> <command…>/);
   });
 });

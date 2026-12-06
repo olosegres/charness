@@ -1,5 +1,6 @@
 import * as os from 'os';
 import { checkIsJobVerb, parseJobVerbArgs } from '../remoteRun/jobCliArgs';
+import { findOtherRunnersJobRecords } from '../remoteRun/jobRecords';
 import type { CliIo } from '../remoteRun/output';
 import { readProbeDeadlineMs } from '../remoteRun/probeTiming';
 import { exitCodesText, jobsBesideEachOtherText, runJobCommand } from '../remoteRun/remoteRunCli';
@@ -313,10 +314,15 @@ function loadRunnersForWords(homeDir: string): RunnersConfig {
   return loadRunnersCatalog(homeDir).config ?? { runners: [] };
 }
 
-/** The NAME of the runner a machine verb's word names — its name or its short name; the word itself when it names none (the verb then says «no runner named»). */
-function resolveMachineWord(homeDir: string, word: string): string {
-  const resolved = resolveRunnerWord(loadRunnersForWords(homeDir), word, { isAnyAllowed: false });
-  return resolved.ok ? resolved.runner.name : word;
+/**
+ * The NAME of the runner a machine verb's word names — its name or its short name — or, when it names none, says so on stderr with every runner there is
+ * (`resolveRunnerWord`'s error) and gives `null`: the verb then ends with exit 1.
+ */
+function resolveMachineWord(io: CliIo, word: string): string | null {
+  const resolved = resolveRunnerWord(loadRunnersForWords(io.homeDir), word, { isAnyAllowed: false });
+  if (resolved.ok) return resolved.runner.name;
+  io.stderr(`runners: ${resolved.error}\n`);
+  return null;
 }
 
 async function runShortNameCommand(args: readonly string[], io: CliIo, deps: RunnersCliDeps): Promise<number> {
@@ -333,6 +339,12 @@ async function runShortNameCommand(args: readonly string[], io: CliIo, deps: Run
   }
   const { runner } = resolved;
   const taken = new Set(config.runners.filter((candidate) => candidate.name !== runner.name).flatMap((candidate) => [candidate.name, getRunnerShortName(candidate)]));
+  // A word that still begins ids of another runner's jobs would let this runner's counter hand one of them out again (`status`/`wait` of it then reach the wrong runner).
+  const others = findOtherRunnersJobRecords(deps.cacheDir, shortName, runner.name, deps.now());
+  if (others.count > 0) {
+    io.stderr(`runners: "${shortName}" still begins the ids of ${others.count} job${others.count === 1 ? '' : 's'} of runner ${others.runnerNames.map((name) => `"${name}"`).join(', ')} that this machine keeps records of: a job of "${runner.name}" could get one of their ids. It is free once their records expire (${formatListTimestamp(others.latestExpiryMs)}) — or choose another short name.\n`);
+    return usageExitCode;
+  }
   const target = runner.paired === undefined ? { kind: 'handMade' as const, name: runner.name } : { kind: 'paired' as const, runnerId: runner.paired.runnerId };
   const result = await setRunnerShortName(deps.ctx, target, shortName, taken);
   if (!result.ok) {
@@ -350,6 +362,8 @@ const verbSynonyms: Readonly<Record<string, readonly string[]>> = {
   cancel: ['kill'], stop: ['kill'], abort: ['kill'],
   show: ['status'], info: ['status'], state: ['status'],
   start: ['run'], submit: ['run'],
+  // `remote-run runners`, the old form's machine view.
+  runners: ['ls'],
   rm: ['remove', 'clean'], delete: ['remove', 'clean'],
 };
 
@@ -388,9 +402,11 @@ export function describeUnknownVerb(words: readonly string[], config: RunnersCon
   const guess = hints.length === 0 ? '' : ` — did you mean ${hints.join(' or ')}?`;
   // The commonest slip is a forgotten `run`: the words as a ready line — on the runner the first word names (`charness runners mac yarn test`), else on any.
   const isRunnerWord = resolveRunnerWord(config, word, { isAnyAllowed: false }).ok;
-  const runLine = isRunnerWord && rest.length > 0
-    ? `To run it on ${word}: charness runners run ${word} ${joinShellWords(rest)}`
-    : `To run it as a command on a runner: charness runners run any ${joinShellWords(words)}`;
+  const runLine = !isRunnerWord
+    ? `To run it as a command on a runner: charness runners run any ${joinShellWords(words)}`
+    : rest.length > 0
+      ? `To run it on ${word}: charness runners run ${word} ${joinShellWords(rest)}`
+      : `The runners: charness runners · to run a command on ${word}: charness runners run ${word} <command…>`;
   return `runners: unknown command "${word}"${guess}\n${runLine}\n`;
 }
 
@@ -429,7 +445,11 @@ export async function runRunnersCli(argv: readonly string[], io: CliIo, deps: Ru
         return await runShortNameCommand(args, io, deps);
       case 'jobs-at-once':
         await ensureShortNamesOrSay(io, deps.ctx);
-        return await runJobsAtOnceCommand(args.length > 0 ? [resolveMachineWord(io.homeDir, args[0]), ...args.slice(1)] : args, io, deps);
+        if (args.length !== 2) return await runJobsAtOnceCommand(args, io, deps);
+        {
+          const name = resolveMachineWord(io, args[0]);
+          return name === null ? failedExitCode : await runJobsAtOnceCommand([name, args[1]], io, deps);
+        }
       default: {
         if (!machineVerbsWithOneRunner.includes(command)) {
           io.stderr(describeUnknownVerb(argv, loadRunnersForWords(io.homeDir)));
@@ -440,7 +460,8 @@ export async function runRunnersCli(argv: readonly string[], io: CliIo, deps: Ru
           return usageExitCode;
         }
         await ensureShortNamesOrSay(io, deps.ctx);
-        const name = resolveMachineWord(io.homeDir, args[0]);
+        const name = resolveMachineWord(io, args[0]);
+        if (name === null) return failedExitCode;
         if (command === 'service-removal') return await runServiceRemovalCommand(name, io, deps);
         return command === 'remove' ? await runRemoveCommand(name, io, deps) : await runPauseCommand(name, command === 'pause', io, deps);
       }

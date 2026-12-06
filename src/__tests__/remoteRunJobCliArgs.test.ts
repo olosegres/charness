@@ -84,6 +84,12 @@ describe('exec <runner> <command…>', () => {
     assert.deepEqual(parseOk('exec', ['mac', '--', '-x']), { kind: 'exec', runner: 'mac', command: '-x' });
   });
 
+  it('an option where the command starts (exec takes none) is refused with the way to run a command that starts with "-"', () => {
+    for (const words of [['mac', '--bg', 'ls'], ['mac', '-e', 'FOO=1', 'ls']]) {
+      assert.match(parseError('exec', words), /^exec takes no options: .* a command that starts with "-" goes after --: charness runners exec mac -- /, words.join(' '));
+    }
+  });
+
   it('no runner, an option in its place, or no command is refused', () => {
     assert.match(parseError('exec', []), /exec needs the runner first/);
     assert.match(parseError('exec', ['--bg', 'mac', 'ls']), /exec needs the runner first/);

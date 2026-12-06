@@ -13,7 +13,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { resolveFetchTarget } from '../remoteRun/jobFiles';
-import { getRecordExpiryMs, readLastRunnerNameOfProject, readLocalJobRecord, writeLocalJobRecord } from '../remoteRun/jobRecords';
+import { findOtherRunnersJobRecords, getRecordExpiryMs, readLastRunnerNameOfProject, readLocalJobRecord, writeLocalJobRecord } from '../remoteRun/jobRecords';
 import { RemoteRunError } from '../remoteRun/remoteRunError';
 
 const jobId = 'box1-abc234';
@@ -171,5 +171,33 @@ describe('resolveFetchTarget', () => {
   it('a project folder that is gone from this machine is refused naming it', () => {
     fs.rmSync(projectRoot, { recursive: true });
     assert.throws(() => resolveFetchTarget({ projectRoot, slug: 's', submittedAtMs: 1 }), (error: Error) => error instanceof RemoteRunError && error.message.includes(projectRoot));
+  });
+});
+
+describe('findOtherRunnersJobRecords', () => {
+  beforeEach(() => {
+    workRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'other-runners-')));
+    cacheDir = path.join(workRoot, 'cache');
+    projectRoot = path.join(workRoot, 'project');
+    fs.mkdirSync(projectRoot);
+  });
+  afterEach(() => {
+    fs.rmSync(workRoot, { recursive: true, force: true });
+  });
+
+  it('counts the live records of a prefix that belong to another runner — by the record\'s runner, or (an earlier build\'s record) by the id\'s own prefix — and when the last expires', () => {
+    const nowMs = Date.UTC(2026, 10, 1);
+    const record = (runnerName?: string, submittedAtMs: number = nowMs) => ({ projectRoot, slug: 's', submittedAtMs, timeoutSeconds: 600, ...(runnerName === undefined ? {} : { runnerName }) });
+    writeLocalJobRecord(cacheDir, 'mac-1', record('studio-mac'), nowMs);
+    writeLocalJobRecord(cacheDir, 'mac-2', record('box1'), nowMs);
+    writeLocalJobRecord(cacheDir, 'mac-abcdef', record(), nowMs);
+    writeLocalJobRecord(cacheDir, 'mac-3', record('studio-mac', nowMs - 10 * dayMs), nowMs - 10 * dayMs);
+    writeLocalJobRecord(cacheDir, 'box1-4', record('studio-mac'), nowMs);
+    const found = findOtherRunnersJobRecords(cacheDir, 'mac', 'box1', nowMs);
+    assert.equal(found.count, 2, 'mac-1 (studio-mac) and mac-abcdef (the runner named mac); not box1\'s own, not the expired mac-3, not another prefix');
+    assert.deepEqual(found.runnerNames.sort(), ['mac', 'studio-mac']);
+    assert.equal(found.latestExpiryMs, getRecordExpiryMs(record('studio-mac')));
+    assert.equal(findOtherRunnersJobRecords(cacheDir, 'mac', 'studio-mac', nowMs).count, 2, 'box1 and the old record');
+    assert.equal(findOtherRunnersJobRecords(path.join(workRoot, 'none'), 'mac', 'box1', nowMs).count, 0, 'no records at all');
   });
 });

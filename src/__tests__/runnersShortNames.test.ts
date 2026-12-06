@@ -15,7 +15,7 @@ import path from 'path';
 import { resetPairedRunnersCache } from '../remoteRun/pairedRunners';
 import { loadRunnersCatalog } from '../remoteRun/runnersCatalog';
 import { getRunnersConfigPath, getRunnerShortName, resetRunnersConfigCache } from '../remoteRun/runnersConfig';
-import { createPairing, pickFreeRunnerName, redeemPairing } from '../runners/hubPairing';
+import { createPairing, pickFreeRunnerName, redeemPairing, removePairedRunner } from '../runners/hubPairing';
 import { createHubContext, getHandMadeRunnersPath, type HubContext } from '../runners/hubPaths';
 import { readPairedFile, writePairedFile } from '../runners/hubRegistry';
 import { ensureRunnerShortNames, getShortNamesPath, loadShortNames, pickDefaultShortName, removePairedShortName, resetShortNamesCache, setRunnerShortName } from '../runners/shortNames';
@@ -116,12 +116,28 @@ describe('short names of paired runners', () => {
     assert.equal(fs.statSync(getShortNamesPath(ctx.dir)).mtimeMs, aged, 'nothing missing: nothing written');
   });
 
-  it('a damaged store is written anew on the next ensure', async () => {
+  it('a damaged store is left as it is — never replaced with defaults, which would drop every short name set by hand; setting one is refused with the way out', async () => {
     writePairedFile(ctx.dir, { rev: 1, runners: [createPairedRunnerFixture()] });
     fs.mkdirSync(ctx.dir, { recursive: true });
     fs.writeFileSync(getShortNamesPath(ctx.dir), '{ not json');
     await ensureRunnerShortNames(ctx);
-    assert.deepEqual(loadShortNames(ctx.dir).config?.paired, { a1b2c3d4e5f6: 'mac' });
+    assert.equal(fs.readFileSync(getShortNamesPath(ctx.dir), 'utf8'), '{ not json');
+    const set = await setRunnerShortName(ctx, { kind: 'paired', runnerId: 'a1b2c3d4e5f6' }, 'mc', new Set());
+    assert.ok(!set.ok && /short-names\.json cannot be used .* fix or remove it by hand/.test(set.error), JSON.stringify(set));
+    assert.equal(fs.readFileSync(getShortNamesPath(ctx.dir), 'utf8'), '{ not json');
+    const runnerId = await pair('macOS 15.1', 'Studio Mac');
+    assert.equal(fs.readFileSync(getShortNamesPath(ctx.dir), 'utf8'), '{ not json', 'a pairing leaves it alone too: the new runner goes by its full name');
+    assert.ok(runnerId.length > 0);
+  });
+
+  it('an entry left by a runner that is no longer paired (removed another way) takes no word: the Mac paired again is `mac` again, and may be named `mac`', async () => {
+    const first = await pair('macOS 15.1', 'Studio Mac');
+    await removePairedRunner(ctx, first, startMs);
+    assert.equal(loadShortNames(ctx.dir).config?.paired[first], 'mac', 'the setup: the entry outlived its runner');
+    const again = await pair('macOS 15.1', 'Studio Mac');
+    assert.equal(loadShortNames(ctx.dir).config?.paired[again], 'mac');
+    const named = await pair('Ubuntu 24.04', 'mac');
+    assert.equal(readPairedFile(ctx.dir).runners.find((runner) => runner.id === named)?.name, 'mac-2', 'the live `mac` still takes the word');
   });
 
   it('a removed runner\'s short name goes: the name is free for the next machine', async () => {

@@ -24,7 +24,7 @@ import { formatRunnersCommand } from './runnersCommandText';
 import { anyRunnerWord, formatRunnerTitle, getRunnerShortName, type RunnersConfig } from './runnersConfig';
 import { defaultRunnerWaitSeconds } from './runnerWaitTiming';
 import { chooseRunnerWithWait, planRunnerWait, type RunnerAttempt } from './runnerWait';
-import { checkIsConnectionLost } from './ssh';
+import { checkIsConnectionLost, quoteShellWord } from './ssh';
 import { getJobOwner, stageJob } from './submit';
 
 import { dataDirFs } from '../dataDirFs';
@@ -404,11 +404,14 @@ export async function runExecCommand(command: Extract<RemoteRunCommand, { kind: 
   return runExec({ client, slug: project.slug, subfolder: project.subfolder, command: command.command, io: context.io, leaseMs: context.leaseMs });
 }
 
-/** Why `exec any` is refused, with the line to use instead when this project's last job names a runner that is still there. */
-function describeExecNeedsRunner(config: RunnersConfig, lastRunnerName: string | null, execCommand: string): string {
+/**
+ * @description Why `exec any` is refused, with the line to use instead when this project's last job names a runner that is still there. The command goes in as ONE
+ * quoted word (it is already the string the runner's `bash -c` reads), so the line pasted into a shell never runs a part of it here (`… && yarn test`).
+ */
+export function describeExecNeedsRunner(config: RunnersConfig, lastRunnerName: string | null, execCommand: string): string {
   const reason = 'exec runs in one runner\'s copy as the last job left it, so it needs the runner';
   const lastRunner = lastRunnerName === null ? undefined : config.runners.find((runner) => runner.name === lastRunnerName);
   if (lastRunner === undefined) return `${reason}: charness runners exec <runner> <command…> (${formatRunnersCommand()} lists them)`;
   const word = getRunnerShortName(lastRunner);
-  return `${reason} — this project's last job ran on ${word}:\ncharness runners exec ${word} ${execCommand}`;
+  return `${reason} — this project's last job ran on ${word}:\ncharness runners exec ${word} ${quoteShellWord(execCommand)}`;
 }

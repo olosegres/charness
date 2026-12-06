@@ -81,6 +81,41 @@ export function readLastRunnerNameOfProject(cacheDir: string, projectRoot: strin
   return newest?.runnerName ?? null;
 }
 
+/** @name OtherRunnersJobs @description The live job records whose id starts with a word, that belong to runners other than one: how many, whose, and when the last one expires. */
+export interface OtherRunnersJobs {
+  count: number;
+  runnerNames: string[];
+  latestExpiryMs: number;
+}
+
+/**
+ * @description The jobs this machine keeps records of whose id starts with `prefix` (`mac-…`) and that belong to a runner other than `runnerName` (the record's
+ * runner, or — a record of an earlier build — the id's own prefix, then a runner's name), skipping records that have expired by `nowMs`. A short name that still
+ * begins such ids must not go to `runnerName`: its counter could hand out one of them, and `status`/`wait` of it would then reach the wrong runner.
+ */
+export function findOtherRunnersJobRecords(cacheDir: string, prefix: string, runnerName: string, nowMs: number): OtherRunnersJobs {
+  let names: string[];
+  try {
+    names = fs.readdirSync(path.join(cacheDir, recordsDirectoryName));
+  } catch {
+    names = [];
+  }
+  const found: OtherRunnersJobs = { count: 0, runnerNames: [], latestExpiryMs: 0 };
+  for (const name of names) {
+    if (!name.endsWith(recordSuffix)) continue;
+    const jobId = name.slice(0, -recordSuffix.length);
+    if (parseJobId(jobId)?.runnerName !== prefix) continue;
+    const record = readLocalJobRecord(cacheDir, jobId);
+    if (record === null || nowMs > getRecordExpiryMs(record)) continue;
+    const owner = record.runnerName ?? prefix;
+    if (owner === runnerName) continue;
+    found.count += 1;
+    if (!found.runnerNames.includes(owner)) found.runnerNames.push(owner);
+    found.latestExpiryMs = Math.max(found.latestExpiryMs, getRecordExpiryMs(record));
+  }
+  return found;
+}
+
 /** @description When a record has no use any more: the job's deadline, then the days the runner keeps a job that ended. */
 export function getRecordExpiryMs(record: LocalJobRecord): number {
   return record.submittedAtMs + (record.timeoutSeconds ?? maxTimeoutSeconds) * 1000 + recordKeepDays * millisecondsPerDay;

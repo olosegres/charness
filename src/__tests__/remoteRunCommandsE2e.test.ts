@@ -93,6 +93,9 @@ describe('charness runners: the job commands against a loopback runner', { skip:
     const forgottenRun = await run(['box1', 'yarn', 'test']);
     assert.equal(forgottenRun.exitCode, 2);
     assert.equal(forgottenRun.stderr, 'runners: unknown command "box1"\nTo run it on box1: charness runners run box1 yarn test\n');
+    const execOption = await run(['exec', 'box1', '--bg', 'ls']);
+    assert.equal(execOption.exitCode, 2);
+    assert.equal(execOption.stderr, 'runners: exec takes no options: --bg; a command that starts with "-" goes after --: charness runners exec box1 -- --bg ls\n');
     assert.equal(readJobCounter(), counter, 'no job was numbered');
     assert.deepEqual(readListedJobIds((await run(['jobs', '--all'])).stdout), listed, 'no job was added');
   });

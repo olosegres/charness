@@ -258,7 +258,11 @@ older build and a new key would make it reject the whole registry during an upgr
 (the `runners.json` schema refuses the name, `pickFreeRunnerName` never gives it). The default (`pickDefaultShortName`) is the OS family — `mac`,
 `linux`, `win` — else the first part of the name, then `2`, `3`…: given at pairing in `redeemPairing`'s lock hold (`assignShortNameLocked`, best
 effort), and to runners paired before short names by `ensureRunnerShortNames` at the start of every `charness runners` call (the lock is taken only when
-one is missing). A store that cannot be written leaves the runner on its full name (always resolvable). `runnerRemoval.ts` drops the entry.
+one is missing). A store that cannot be written leaves the runner on its full name (always resolvable); one that does not read or validate is never replaced
+(`ShortNamesUnusableError`: a rewrite would drop every short name set by hand) — the catalog warns and `short-name` is refused until it is fixed. A removal from
+either side drops the entry (`runnerRemoval.ts`, and the gate's `unpair`); an entry left behind names nobody and takes no word (`getLiveShortNames`).
+`short-name` refuses a word that still begins the ids of ANOTHER runner's jobs this machine keeps records of (`findOtherRunnersJobRecords`): that runner's
+counter could hand one of those ids out again.
 
 `charness runner-gate` and `charness runner-proxy`
 are hidden (named by `authorized_keys` and `ProxyCommand`). `src/cli.ts` is a hot-supervisor file: a deploy that touches it needs a full

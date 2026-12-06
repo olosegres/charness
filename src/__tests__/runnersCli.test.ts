@@ -26,6 +26,7 @@ import { getCurrentServiceKind } from '../runners/runnerServiceKind';
 import { adminLineTrustSentence, describeUnknownVerb, runRunnersCli, type RunnersCliDeps } from '../runners/runnersCli';
 import { formatMachineView } from '../runners/runnersList';
 import { loadShortNames, resetShortNamesCache } from '../runners/shortNames';
+import { writeLocalJobRecord } from '../remoteRun/jobRecords';
 import { generateEd25519KeyPair } from '../runners/sshKeys';
 import { createHubFixture, createRedeemFixture, type HubFixture } from './runnersTestKit';
 
@@ -273,6 +274,17 @@ describe('charness runners', () => {
     assert.match(run.stderr, /runner "mac-mini" is in runners\.json and also paired/);
   });
 
+  it('ls with a damaged short-names store leaves it as it is and says so: the runners go by their full names until it is fixed', async () => {
+    const name = await pairMachine('Mac Mini');
+    fs.writeFileSync(path.join(fixture.ctx.dir, 'short-names.json'), JSON.stringify({ paired: { x: 'Mc' }, handMade: {} }));
+    resetShortNamesCache();
+    const run = await runCli(['ls']);
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stdout, new RegExp(`^${name} — offline`, 'm'), 'its full name');
+    assert.match(run.stdout, /^warning: short-names\.json .* the runners go by their full names until it is fixed$/m);
+    assert.equal(fs.readFileSync(path.join(fixture.ctx.dir, 'short-names.json'), 'utf8'), JSON.stringify({ paired: { x: 'Mc' }, handMade: {} }));
+  });
+
   it('ls gives a runner paired before short names its default, and says a short name that clashes instead of failing', async () => {
     const name = await pairMachine('Mac Mini');
     fs.rmSync(path.join(fixture.ctx.dir, 'short-names.json'));
@@ -455,11 +467,15 @@ describe('charness runners', () => {
     assert.match(usage, /A job that runs is never stopped by a lower number/);
   });
 
-  it('remove, pause and resume of an unknown runner fail; a wrong number of names is a usage error', async () => {
-    for (const command of ['remove', 'pause', 'resume']) {
+  it('remove, pause, resume, service-removal and jobs-at-once of an unknown runner fail naming the runners there are; a wrong number of names is a usage error', async () => {
+    await pairMachine('Mac Mini');
+    for (const command of ['remove', 'pause', 'resume', 'service-removal']) {
       const unknown = await runCli([command, 'nobody']);
       assert.equal(unknown.code, 1, command);
-      assert.match(unknown.stderr, /no runner named "nobody"/);
+      assert.equal(unknown.stderr, 'runners: no runner named "nobody" — the runners: mac (mac-mini)\n', command);
+    }
+    assert.equal((await runCli(['jobs-at-once', 'nobody', '2'])).stderr, 'runners: no runner named "nobody" — the runners: mac (mac-mini)\n');
+    for (const command of ['remove', 'pause', 'resume']) {
       assert.equal((await runCli([command])).code, 2, command);
       assert.equal((await runCli([command, 'a', 'b'])).code, 2, command);
     }
@@ -481,6 +497,21 @@ describe('charness runners', () => {
     assert.match((await runCli(['pause', 'mac'])).stdout, new RegExp(`Runner "${name}" paused`));
     assert.match((await runCli(['resume', 'mac'])).stdout, new RegExp(`Runner "${name}" resumed`));
     assert.match((await runCli(['jobs-at-once', 'mac', '2'])).stdout, new RegExp(`Runner "${name}" runs 2 jobs at once`));
+  });
+
+  it('short-name refuses a word that still begins job ids of ANOTHER runner this machine keeps records of — a new job could get one of their ids — and says when it frees', async () => {
+    await pairMachine('Mac Mini');
+    await pairMachine('Studio');
+    const deps = createDeps();
+    assert.equal((await runCli(['short-name', 'mac-mini', 'mm'], deps)).code, 0, 'mac is free as a word now');
+    const record = { projectRoot: fixture.root, slug: 'app-0123456789', submittedAtMs: nowMs, timeoutSeconds: 600, runnerName: 'mac-mini' };
+    writeLocalJobRecord(deps.cacheDir, 'mac-1', record, nowMs);
+    writeLocalJobRecord(deps.cacheDir, 'mac-2', record, nowMs);
+    const refused = await runCli(['short-name', 'studio', 'mac'], deps);
+    assert.equal(refused.code, 2);
+    assert.match(refused.stderr, /^runners: "mac" still begins the ids of 2 jobs of runner "mac-mini" that this machine keeps records of: a job of "studio" could get one of their ids\. It is free once their records expire \(\d{4}-\d{2}-\d{2} \d{2}:\d{2}\) — or choose another short name\.\n$/);
+    assert.equal(loadShortNames(fixture.ctx.dir).config?.paired[readPairedFile(fixture.ctx.dir).runners[1].id], 'mac2', 'nothing written');
+    assert.equal((await runCli(['short-name', 'mac-mini', 'mac'], deps)).code, 0, 'the runner that owns those jobs may take it back');
   });
 
   it('short-name sets one — the next job ids start with it — and refuses a bad, a taken or the reserved one, and an unknown runner', async () => {
@@ -567,6 +598,7 @@ describe('an unknown word after `charness runners`', () => {
   const named = { runners: [{ name: 'studio-mac', shortName: 'mac', ssh: 'x', workDir: '/w' }] };
 
   it('says what it most likely meant — a synonym, or a verb within two edits (a swapped pair is one) — and the words as a ready `run` line', () => {
+    assert.match(describeUnknownVerb(['runners'], named), /did you mean `charness runners` \(the machines\)\?/, 'the old `remote-run runners`');
     assert.equal(describeUnknownVerb(['list'], named), 'runners: unknown command "list" — did you mean `charness runners jobs` (the jobs) or `charness runners` (the machines)?\nTo run it as a command on a runner: charness runners run any list\n');
     assert.match(describeUnknownVerb(['cancel', 'mac-3'], named), /did you mean `charness runners kill <job id>`\?/);
     assert.match(describeUnknownVerb(['tail'], named), /did you mean `charness runners logs <job id>`\?/);
@@ -576,6 +608,7 @@ describe('an unknown word after `charness runners`', () => {
   });
 
   it('a forgotten `run`: a runner word first puts it after `run`, anything else runs on any', () => {
+    assert.equal(describeUnknownVerb(['mac'], named), 'runners: unknown command "mac"\nThe runners: charness runners · to run a command on mac: charness runners run mac <command…>\n', 'a runner word alone');
     assert.equal(describeUnknownVerb(['mac', 'yarn', 'test'], named), 'runners: unknown command "mac"\nTo run it on mac: charness runners run mac yarn test\n');
     assert.equal(describeUnknownVerb(['studio-mac', 'echo', 'a b'], named).split('\n')[1], "To run it on studio-mac: charness runners run studio-mac echo 'a b'");
     assert.equal(describeUnknownVerb(['yarn', 'test'], named), 'runners: unknown command "yarn"\nTo run it as a command on a runner: charness runners run any yarn test\n');

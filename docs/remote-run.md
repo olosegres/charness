@@ -506,7 +506,7 @@ When a word after the first holds a space, a quote or an operator, the command p
 
   A paired runner (it has only the `default` group) reads `jobs at once: N` where this example reads `groups: …`. An offline runner shows its last snapshot.
   **A runner that is busy is not offline:** a paired runner whose link is up (the host's ssh keepalive was answered within the last minute), or any runner whose ssh answered the check of its script, that does not finish its probe in
-  20 s reads `mac — online, busy · no answer within 20 s (its probe did not finish); it is linked, so it is not offline · details as last probed 2026-11-09 07:00 UTC: …`, with the details of the last probe (marked as old),
+  20 s reads `studio-mac (mac) — online, busy · no answer within 20 s (its probe did not finish); it is linked, so it is not offline · details as last probed 2026-11-09 07:00 UTC: …`, with the details of the last probe (marked as old),
   and the bot's `/runners` says «online, busy — did not answer the probe in time». It is picked as that snapshot allows (Pueue there, not paused, the capability for `--needs`) and never waited for, so a job in flight — or a Mac
   whose iOS Simulators are booting at load 129 — never makes the next submit wait for, or refuse, a machine that is merely busy; one never probed is not picked (nothing to judge it by) but is still not called offline.
   Jobs already running are reached by their own id and were never cut by an offline reading. A busy runner's script was not looked for (the check was cut off, or the upload of a new version was), so the command looks for it —
@@ -532,7 +532,10 @@ Every runner has a **short name** — what its job ids start with, and a second 
 `jobs`, `pause`, …): letters and digits, a letter first, at most 12; `any` is reserved. A paired runner gets one when it pairs — from its OS:
 `mac`, `linux`, `win`, else the first part of its name — with `2`, `3`… when taken; a runner paired before short names gets its default the
 first time `charness runners` runs. A hand-made runner's short name is its name unless set. `charness runners short-name <runner> <short name>`
-sets one (a bad, taken or reserved one is refused). They are kept in `~/.config/charness/runners/short-names.json`.
+sets one (a bad, taken or reserved one is refused, and so is a word that still begins the ids of another runner's jobs this machine keeps records of:
+a job of the new owner could get one of their ids — it is free once those records expire, three days after each job's time limit). They are kept in
+`~/.config/charness/runners/short-names.json`; a file there that does not read is never replaced — the runners go by their full names, `charness runners`
+says so, and you fix or remove it. A runner removed from either side (`remove` here, `charness-runner unpair` there) frees its short name.
 
 A **job id** is the short name and a number: `mac-223`. The RUNNER numbers its jobs (one counter per work folder, from 1), so every charness
 host that shares a runner gets distinct numbers and two submits at the same moment never collide. A job submitted before a short-name change
@@ -545,7 +548,7 @@ keeps its id and is still found from the machine that submitted it; ids of the o
 [options] <command…>`, `remote-run ls`, `remote-run runners`, …): every call prints one line on stderr naming the same call in the new form
 (`remote-run: [deprecated] … the same call now: charness runners run any --bg yarn test`; stdout is untouched, so `--bg` still prints only the
 id). It refuses — exit 2, nothing sent — what it was almost surely not meant to run: a first word that looks like a command (`jobs`, `list`,
-`cancel`, …) when every other word is an option or a job id; `run` as the first word; and a command that starts with `any` or a runner's name.
+`cancel`, …) when a job id follows it (`cancel mac-223`, `log mac-223 --tail 50`) or nothing but options and the values of this CLI's own options (`jobs --runner mac`); `run` as the first word; and a command that starts with `any` or a runner's name.
 `--` before the command sends it anyway: `charness remote-run -- jobs` runs a program called `jobs`.
 
 ### Exit codes

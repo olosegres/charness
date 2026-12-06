@@ -8,7 +8,8 @@ import { joinShellWords } from './ssh';
  * every call naming the same call in the new form (stdout is untouched, so `--bg` still prints only the id). Its grammar let any unknown first word run as a
  * job, so it REFUSES (exit 2, nothing sent) what was almost surely not meant as a command to run:
  *
- *   - a first word that looks like a subcommand (`jobs`, `list`, `cancel`, …) when every other word is an option or a job id (`cancel mac-223` too);
+ *   - a first word that looks like a subcommand (`jobs`, `list`, `cancel`, …) followed by a job id anywhere (`cancel mac-223`, `log mac-223 --tail 50`), or
+ *     by nothing but options and the values of the CLI's own options (`jobs --runner mac`);
  *   - `run` as the first word, whatever follows (the new form half-learned: `remote-run run mac yarn test`);
  *   - a run or `exec` whose first command word is `any` or a runner's name or short name (the new form typed after the old verb).
  *
@@ -88,12 +89,26 @@ export function formatDeprecationLine(newFormCall: string): string {
   return `remote-run: [deprecated] \`charness remote-run\` is the old form — the same call now: ${newFormCall}\n`;
 }
 
-function checkIsOptionOrJobId(word: string): boolean {
-  return word.startsWith('-') || parseJobId(word) !== null;
+/** The options of the CLI's own commands that take a value word (`--tail 50`, `--runner mac`): that word is the option's, not an argument of a program. */
+const cliValueOptions: readonly string[] = ['--runner', '--tail', '--needs', '--group', '--timeout', '--runner-wait', '--send', '-e'];
+
+/**
+ * Do the words after a subcommand-looking first word read as the CLI's own, not as a program's arguments? A job id anywhere (a program's arguments are never one),
+ * or only options and the values of the CLI's own value options (`--tail 50`; `top -b -n 1` is a program's: `-n` is no option of the CLI).
+ */
+function checkIsCliCommandTail(words: readonly string[]): boolean {
+  if (words.some((word) => parseJobId(word) !== null)) return true;
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index];
+    if (!word.startsWith('-')) return false;
+    if (cliValueOptions.includes(word)) index += 1;
+  }
+  return true;
 }
 
 /**
- * @description Why an old-form call is refused from its words alone — a subcommand-looking first word with nothing but options or job ids after it, or
+ * @description Why an old-form call is refused from its words alone — a subcommand-looking first word followed by a job id, or by nothing but options and
+ * the values of the CLI's own options, or
  * `run` as the first word — or `null` when it is not. Only a run whose command came without `--` is ever refused.
  */
 export function getOldFormWordRefusal(argv: readonly string[], command: Exclude<RemoteRunCommand, { kind: 'help' }>): string | null {
@@ -105,7 +120,7 @@ export function getOldFormWordRefusal(argv: readonly string[], command: Exclude<
     return `remote-run: "run" is the verb of the new form, which is not this command: ${['charness runners run', ...rest].join(' ')}\n`
       + `(to run a program called "run": charness remote-run -- run …)\n`;
   }
-  if (first === undefined || !subcommandLookingWords.includes(first) || !rest.every(checkIsOptionOrJobId)) return null;
+  if (first === undefined || !subcommandLookingWords.includes(first) || !checkIsCliCommandTail(rest)) return null;
   return `remote-run: "${first}" is not a command of remote-run, and it was not sent to a runner.\n`
     + `The jobs: charness runners jobs · the machines: charness runners · to run a program called "${first}": charness runners run any ${joinShellWords(words.commandWords)}\n`;
 }

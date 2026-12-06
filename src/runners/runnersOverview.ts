@@ -10,7 +10,6 @@ import type { HubContext } from './hubPaths';
 import { readPairedFile, readPendingFile, type PairedRunner } from './hubRegistry';
 import { getRunnerLinkStatus } from './linkControl';
 
-
 /**
  * @description What the `/runners` screen shows, read in two steps so it can open at once: {@link readRunnersOverview} is the registry,
  * the links (does the socket accept?) and the last snapshot each machine left — no ssh, milliseconds — and

@@ -232,19 +232,14 @@ find_job_dir() {
   return 1
 }
 
-# Take the lock file $1 — made and broken by the project lock's helpers, with no job, a holder older than $3 minutes counting as stale whatever its pid says —
-# waiting for it up to $2 seconds, looking every 0.2 s. Fails when it could not be had in time. The scheduling, index and job-number locks are taken this way.
+# Take the lock file $1 (`try_take_lock`, with no job folders and a holder older than $3 minutes counting as stale whatever its pid says), waiting for it up to $2
+# seconds, trying again every 0.2 s. Fails when it could not be had in time. The scheduling, index and job-number locks are taken this way.
 wait_for_lock_file() {
-  local lock=$1 wait_sec=$2 jobs_dir= job= lock_max_age_min=$3
   local waited_since=$SECONDS
-  while ! create_lock_file "$lock"; do
-    check_lock_is_stale && break_stale_lock && continue
-    [ $((SECONDS - waited_since)) -ge "$wait_sec" ] && return 1
+  until try_take_lock "$1" "" "$3"; do
+    [ $((SECONDS - waited_since)) -ge "$2" ] && return 1
     nap 0.2
   done
-  # The rights to break the lock name holders that are gone and can never hold it again: nothing needs them any more.
-  rm -f "$lock".breaking.* 2> /dev/null
-  return 0
 }
 
 # Sets work, slug, job and every directory derived from them. A slug of "-" means "the project this job id belongs to" (the commands
@@ -1907,10 +1902,7 @@ acquire_sched_lock() {
 }
 
 release_sched_lock() {
-  local holder_pid holder_job
-  read_lock_holder "$1/sched.lock"
-  [ "$holder_pid" = "$$" ] && rm -f "$1/sched.lock"
-  return 0
+  release_own_lock "$1/sched.lock"
 }
 
 # Is any job of the project copy in folder $1 under way - it has a Pueue task, no result, and no process that has died? `active` counts only the jobs Pueue may run (not the stashed ones: those wait for the others), `any` all.
@@ -2958,10 +2950,7 @@ acquire_index_lock() {
 
 # Give the index lock back — only if it is still this process's own.
 release_index_lock() {
-  local holder_pid holder_job
-  read_lock_holder "$1/tmp/index.lock"
-  [ "$holder_pid" = "$$" ] && rm -f "$1/tmp/index.lock"
-  return 0
+  release_own_lock "$1/tmp/index.lock"
 }
 
 # Sets copy_index: the number of this job's project copy (`p/<slug>/index`), given once — the lowest below max_copy_indexes that no other copy under p/ holds (a copy moved aside to `p/.trash-*` is not under p/*:

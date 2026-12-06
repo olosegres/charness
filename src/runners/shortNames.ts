@@ -59,10 +59,22 @@ export function loadShortNames(hubDir: string): ConfigFileLoad<ShortNamesFile> {
   return loader.load(getShortNamesPath(hubDir));
 }
 
-/** @description Every short name stored for a runner (paired and hand-made): words a new runner's NAME must not take either. None when the store cannot be read. */
-export function readStoredShortNames(hubDir: string): string[] {
+/**
+ * The short names of `file` that belong to a runner that is still there — a paired one in `pairedIds`, a hand-made one in `runners.json` beside the registry. An
+ * entry a removed runner left behind (it unpaired itself, or a write failed) names nobody and takes no word.
+ */
+function getLiveShortNames(hubDir: string, file: ShortNamesFile, pairedIds: ReadonlySet<string>): string[] {
+  const handMadeNames = new Set((loadRunnersConfigAt(getHandMadeRunnersPath(hubDir)).config?.runners ?? []).map((runner) => runner.name));
+  return [
+    ...Object.entries(file.paired).filter(([runnerId]) => pairedIds.has(runnerId)).map(([, shortName]) => shortName),
+    ...Object.entries(file.handMade).filter(([name]) => handMadeNames.has(name)).map(([, shortName]) => shortName),
+  ];
+}
+
+/** @description The short names of the runners that are still there (`pairedIds`: the paired runners' ids): words a new runner's NAME must not take either. None when the store cannot be read. */
+export function readStoredShortNames(hubDir: string, pairedIds: ReadonlySet<string>): string[] {
   const load = loadShortNames(hubDir);
-  return load.status === 'invalid' ? [] : [...Object.values(load.config.paired), ...Object.values(load.config.handMade)];
+  return load.status === 'invalid' ? [] : getLiveShortNames(hubDir, load.config, pairedIds);
 }
 
 /** @description Forget the cached loads (tests that swap files under one path). */
@@ -70,10 +82,22 @@ export function resetShortNamesCache(): void {
   loader.resetCache();
 }
 
-/** The content to change: a file that cannot be used is replaced (a short name only shortens job ids; the full name always works). */
+/**
+ * @description A short-names store that does not read or validate. It is never replaced: a rewrite would drop every short name set by hand (and job ids would
+ * start with other words). The catalog warns, the runners go by their full names, and the person fixes or removes the file.
+ */
+export class ShortNamesUnusableError extends Error {
+  constructor(errors: readonly string[]) {
+    super(`${shortNamesFileName} cannot be used (${errors.join('; ')}) — fix or remove it by hand; the runners go by their full names meanwhile`);
+    this.name = 'ShortNamesUnusableError';
+  }
+}
+
+/** The content to change; a store that cannot be used is a {@link ShortNamesUnusableError} (see there). */
 function readShortNamesForWrite(hubDir: string): ShortNamesFile {
   const load = loadShortNames(hubDir);
-  return load.status === 'invalid' ? createEmptyShortNames() : load.config;
+  if (load.status === 'invalid') throw new ShortNamesUnusableError(load.errors);
+  return load.config;
 }
 
 function writeShortNames(hubDir: string, file: ShortNamesFile): void {
@@ -111,12 +135,12 @@ export function pickDefaultShortName(runner: { name: string; os: string | null }
 
 /**
  * Every word a new short name of `runner` must not repeat: the other runners' names — paired and hand-made (a hand-made one's short name is its name
- * unless set) — and every stored short name. Its own name is no obstacle: a runner called `mac` may be short-named `mac`.
+ * unless set) — and the short names of the runners still there. Its own name is no obstacle: a runner called `mac` may be short-named `mac`.
  */
 function getTakenRunnerWords(hubDir: string, runner: PairedRunner, paired: readonly PairedRunner[], file: ShortNamesFile): Set<string> {
   const handMade = loadRunnersConfigAt(getHandMadeRunnersPath(hubDir)).config?.runners ?? [];
   const otherNames = [...paired.filter((candidate) => candidate.id !== runner.id).map((candidate) => candidate.name), ...handMade.map((candidate) => candidate.name)];
-  return new Set([anyRunnerWord, ...otherNames, ...Object.values(file.paired), ...Object.values(file.handMade)]);
+  return new Set([anyRunnerWord, ...otherNames, ...getLiveShortNames(hubDir, file, new Set(paired.map((candidate) => candidate.id)))]);
 }
 
 /**
@@ -130,22 +154,24 @@ export function assignShortNameLocked(ctx: HubContext, runner: PairedRunner, pai
     const shortName = pickDefaultShortName(runner, getTakenRunnerWords(ctx.dir, runner, paired, file));
     writeShortNames(ctx.dir, { ...file, paired: { ...file.paired, [runner.id]: shortName } });
   } catch (error) {
-    ctx.log(`${shortNamesFileName} could not be written (${getCaughtErrnoCode(error)}); runner "${runner.name}" goes by its full name in job ids`);
+    ctx.log(error instanceof ShortNamesUnusableError ? `${error.message}; runner "${runner.name}" gets no short name` : `${shortNamesFileName} could not be written (${getCaughtErrnoCode(error)}); runner "${runner.name}" goes by its full name in job ids`);
   }
 }
 
 /**
  * @description Give every paired runner that has no short name its default one (runners paired before short names existed). The lock is taken only when
- * one is missing; an entry of a runner that is no longer paired is dropped on the way. Throws when the store cannot be written: the caller goes on without.
+ * one is missing; an entry of a runner that is no longer paired is dropped on the way. A store that cannot be used is left as it is (the catalog warns:
+ * {@link ShortNamesUnusableError}). Throws when the registry cannot be read or the store written: the caller goes on without.
  */
 export async function ensureRunnerShortNames(ctx: HubContext): Promise<void> {
   const isMissing = (file: ShortNamesFile, runners: readonly PairedRunner[]): boolean => runners.some((runner) => file.paired[runner.id] === undefined);
   const load = loadShortNames(ctx.dir);
-  if (load.status !== 'invalid' && !isMissing(load.config, readPairedFile(ctx.dir).runners)) return;
+  if (load.status === 'invalid' || !isMissing(load.config, readPairedFile(ctx.dir).runners)) return;
   await withHubLock(ctx.dir, () => {
     const runners = readPairedFile(ctx.dir).runners;
-    const file = readShortNamesForWrite(ctx.dir);
-    if (load.status !== 'invalid' && !isMissing(file, runners)) return;
+    const reread = loadShortNames(ctx.dir);
+    if (reread.status === 'invalid' || !isMissing(reread.config, runners)) return;
+    const file = reread.config;
     const pairedIds = new Set(runners.map((runner) => runner.id));
     const kept: ShortNamesFile = { handMade: file.handMade, paired: Object.fromEntries(Object.entries(file.paired).filter(([runnerId]) => pairedIds.has(runnerId))) };
     for (const runner of runners) {
@@ -159,7 +185,10 @@ export async function ensureRunnerShortNames(ctx: HubContext): Promise<void> {
 /** @description Drop the short name of the paired runner `runnerId` (it was removed: the short name is free again). Best effort, as the removal it follows. */
 export async function removePairedShortName(ctx: HubContext, runnerId: string): Promise<void> {
   await withHubLock(ctx.dir, () => {
-    const file = readShortNamesForWrite(ctx.dir);
+    const load = loadShortNames(ctx.dir);
+    // A store that cannot be used is left as it is (the catalog warns); its entry of the removed runner names nobody anyway.
+    if (load.status === 'invalid') return;
+    const file = load.config;
     if (file.paired[runnerId] === undefined) return;
     const { [runnerId]: removed, ...paired } = file.paired;
     writeShortNames(ctx.dir, { ...file, paired });
@@ -170,18 +199,23 @@ export async function removePairedShortName(ctx: HubContext, runnerId: string): 
 export type ShortNameTarget = { kind: 'paired'; runnerId: string } | { kind: 'handMade'; name: string };
 
 /**
- * @description Set the short name of one runner. `taken` is every OTHER runner's name and short name; a clash, `any` or a bad shape is refused with
- * the reason (nothing written).
+ * @description Set the short name of one runner. `taken` is every OTHER runner's name and short name; a clash, `any`, a bad shape or a store that cannot be
+ * used is refused with the reason (nothing written).
  */
 export async function setRunnerShortName(ctx: HubContext, target: ShortNameTarget, shortName: string, taken: ReadonlySet<string>): Promise<{ ok: true } | { ok: false; error: string }> {
   const problem = getShortNameProblem(shortName, taken);
   if (problem !== null) return { ok: false, error: problem };
-  await withHubLock(ctx.dir, () => {
-    const file = readShortNamesForWrite(ctx.dir);
-    writeShortNames(ctx.dir, target.kind === 'paired'
-      ? { ...file, paired: { ...file.paired, [target.runnerId]: shortName } }
-      : { ...file, handMade: { ...file.handMade, [target.name]: shortName } });
-  });
+  try {
+    await withHubLock(ctx.dir, () => {
+      const file = readShortNamesForWrite(ctx.dir);
+      writeShortNames(ctx.dir, target.kind === 'paired'
+        ? { ...file, paired: { ...file.paired, [target.runnerId]: shortName } }
+        : { ...file, handMade: { ...file.handMade, [target.name]: shortName } });
+    });
+  } catch (error) {
+    if (error instanceof ShortNamesUnusableError) return { ok: false, error: error.message };
+    throw error;
+  }
   return { ok: true };
 }
 
