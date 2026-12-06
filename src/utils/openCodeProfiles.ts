@@ -15,7 +15,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFile';
+import { getCaughtErrnoCode, writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFile';
 import { dataDirFs } from '../dataDirFs';
 import { deriveClaudeProfileId, type ClaudeProfileNameEntry } from './claudeProfileLabels';
 import { checkIsValidClaudeProfileName } from './claudeProfiles';
@@ -99,10 +99,6 @@ function getProfilesRoot(dataDir: string): string {
   return path.join(dataDir, 'opencode-profiles');
 }
 
-function checkIsMissingFileError(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
-}
-
 /** @description Creates a named login's folder with its name and provider. Throws `EEXIST` on a folder that is already there. */
 export function createOpenCodeProfile(dataDir: string, id: string, label: string, provider: string): OpenCodeProfile {
   if (!checkIsValidClaudeProfileName(id)) throw new Error('Invalid OpenCode profile id');
@@ -123,13 +119,32 @@ export function deriveOpenCodeProfileId(dataDir: string, label: string): string 
   return deriveClaudeProfileId(label, (id) => fs.existsSync(path.join(getProfilesRoot(dataDir), id)));
 }
 
-export function listOpenCodeProfiles(dataDir: string): OpenCodeProfile[] {
+/**
+ * @description Every named login on disk. A folder that cannot be read is logged and left out — the others are listed;
+ * `isComplete` says whether every folder was read (a caller that prunes by the list must not prune after a partial one).
+ * Throws only when the folder of all logins cannot be read.
+ */
+export function readOpenCodeProfiles(dataDir: string): { profiles: OpenCodeProfile[]; isComplete: boolean } {
   const root = getProfilesRoot(dataDir);
-  if (!fs.existsSync(root)) return [];
-  return fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
-    const profile = entry.isDirectory() ? getOpenCodeProfile(dataDir, entry.name) : undefined;
-    return profile ? [profile] : [];
+  if (!fs.existsSync(root)) return { profiles: [], isComplete: true };
+  let isComplete = true;
+  const profiles = fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
+    if (!entry.isDirectory()) return [];
+    try {
+      const profile = getOpenCodeProfile(dataDir, entry.name);
+      return profile ? [profile] : [];
+    } catch (error) {
+      isComplete = false;
+      console.warn(`[accounts] Could not read the OpenCode login ${entry.name}:`, getCaughtErrnoCode(error));
+      return [];
+    }
   });
+  return { profiles, isComplete };
+}
+
+/** @description Every named login that can be read ({@link readOpenCodeProfiles}). */
+export function listOpenCodeProfiles(dataDir: string): OpenCodeProfile[] {
+  return readOpenCodeProfiles(dataDir).profiles;
 }
 
 /** @description A named login by its folder id; `undefined` for an unsafe id, a missing folder, a removed login (no `label`) or an unreadable provider. */
@@ -142,7 +157,7 @@ export function getOpenCodeProfile(dataDir: string, id: string | undefined): Ope
     const provider = readProfileProvider(dataHome);
     return provider === null ? undefined : { id, provider, label, dataHome };
   } catch (error) {
-    if (checkIsMissingFileError(error)) return undefined;
+    if (getCaughtErrnoCode(error) === 'ENOENT') return undefined;
     throw error;
   }
 }
@@ -153,7 +168,7 @@ function readProfileProvider(dataHome: string): string | null {
     const provider = fs.readFileSync(path.join(dataHome, providerFileName), 'utf8').trim();
     return checkIsValidProviderId(provider) ? provider : null;
   } catch (error) {
-    if (checkIsMissingFileError(error)) return chatGptProviderId;
+    if (getCaughtErrnoCode(error) === 'ENOENT') return chatGptProviderId;
     throw error;
   }
 }
@@ -176,9 +191,11 @@ export function writeOpenCodeProfileApiKey(profile: OpenCodeProfile, apiKey: str
 }
 
 /**
- * @description Removes a named login: its sign-in (`auth.json`), its name and its provider. The rest of the folder stays —
- * transcripts of detached workers launched on it — and the folder id is never given out again
- * ({@link deriveOpenCodeProfileId}). The caller stops its server first (`releaseOpenCodeProfileAdapter`).
+ * @description Removes a named login's files: its sign-in (`auth.json`), its name and its provider. The rest of the folder
+ * stays — transcripts of detached workers launched on it, and the server's `.server` record, which stops the server
+ * afterwards — and the folder id is never given out again ({@link deriveOpenCodeProfileId}). Called through
+ * `removeOpenCodeAccount` (`adapters/createAdapter.ts`), which stops the server right after: with the files gone no
+ * adapter can start a new one in between.
  */
 export function removeOpenCodeProfile(profile: OpenCodeProfile): void {
   for (const file of [getOpenCodeAuthFilePath({ XDG_DATA_HOME: profile.dataHome }), path.join(profile.dataHome, labelFileName), path.join(profile.dataHome, providerFileName)]) {
@@ -236,7 +253,8 @@ export interface ListOpenCodeAccountsInput {
 /**
  * @description Every OpenCode account: OpenCode's own store (each stored sign-in, then each provider the catalog counts as
  * connected without one) and every named login. Sorted the way OpenCode lists providers ({@link compareOpenCodeProviders});
- * within a provider the store account first, then named logins by name. A file that cannot be read lists nothing of it.
+ * within a provider the store account first, then named logins by name. An unreadable store `auth.json` lists no stored
+ * sign-in; an unreadable named login is left out ({@link readOpenCodeProfiles}).
  */
 export function listOpenCodeAccounts(input: ListOpenCodeAccountsInput): OpenCodeAccount[] {
   const { catalog } = input;
@@ -309,29 +327,38 @@ export function createOpenCodeWorkerAccounts(options: {
   };
   readers?: Readonly<Record<string, OpenCodeUsageReader>>;
 }) {
-  function getNamedProfiles(): OpenCodeProfile[] {
+  /** The named logins that can be read; `isComplete` false when a folder (or all of them) could not be. */
+  function readNamedProfiles(): { profiles: OpenCodeProfile[]; isComplete: boolean } {
     try {
-      return listOpenCodeProfiles(options.getDataDir()).sort((a, b) => a.id.localeCompare(b.id));
+      const read = readOpenCodeProfiles(options.getDataDir());
+      return { profiles: read.profiles.sort((a, b) => a.id.localeCompare(b.id)), isComplete: read.isComplete };
     } catch (error) {
-      console.warn('[accounts] Could not list named OpenCode logins:', error instanceof Error ? error.message : error);
-      return [];
+      console.warn('[accounts] Could not list named OpenCode logins:', getCaughtErrnoCode(error));
+      return { profiles: [], isComplete: false };
     }
   }
 
-  function getNamedLogins() {
-    return getNamedProfiles().map((profile) => {
+  function getNamedLogins(profiles: readonly OpenCodeProfile[]) {
+    return profiles.map((profile) => {
       const credential = getOpenCodeCredential(profile.dataHome, profile.provider);
       const loginKey = credential === undefined ? null : getOpenCodeLoginKey(credential);
       const stored = options.usageStore.getAll()[profile.id];
-      return { profile, credential, loginKey, record: stored !== undefined && stored.loginKey === loginKey ? stored : undefined };
+      // The poller compares records by their JSON: it gets the record without the key, so an unchanged one is not saved again.
+      const record: OpenCodeProviderUsageRecord | undefined = stored !== undefined && stored.loginKey === loginKey
+        ? { authKind: stored.authKind, ...(stored.usage === undefined ? {} : { usage: stored.usage }) }
+        : undefined;
+      return { profile, credential, loginKey, record };
     });
   }
 
+  /** The pollers of the signed-in named logins. A record of a login no longer on disk is dropped — only after a complete listing. */
   function getNamedPollers() {
-    const logins = getNamedLogins();
-    const listedIds = new Set(logins.map(({ profile }) => profile.id));
-    for (const id of Object.keys(options.usageStore.getAll())) if (!listedIds.has(id)) options.usageStore.remove(id);
-    return logins.flatMap(({ profile, credential, loginKey, record }) => credential === undefined || loginKey === null ? [] : [createOpenCodeUsagePoller({
+    const { profiles, isComplete } = readNamedProfiles();
+    if (isComplete) {
+      const listedIds = new Set(profiles.map(({ id }) => id));
+      for (const id of Object.keys(options.usageStore.getAll())) if (!listedIds.has(id)) options.usageStore.remove(id);
+    }
+    return getNamedLogins(profiles).flatMap(({ profile, credential, loginKey, record }) => credential === undefined || loginKey === null ? [] : [createOpenCodeUsagePoller({
       readCredentials: () => ({ [profile.provider]: credential }),
       getRecord: () => record,
       saveRecord: (_provider, next) => { options.usageStore.save(profile.id, { ...next, loginKey }); },
@@ -348,7 +375,7 @@ export function createOpenCodeWorkerAccounts(options: {
       authKind: defaultCredential?.kind ?? null,
       env: { XDG_DATA_HOME: defaultDataHome }, unsetEnv: profileUnsetEnv,
       usage: defaultCredential?.kind === 'subscription' ? options.getDefaultUsage()?.usage ?? null : null,
-    }, ...getNamedLogins().map<OpenCodeWorkerAccount>(({ profile, credential, record }) => ({
+    }, ...getNamedLogins(readNamedProfiles().profiles).map<OpenCodeWorkerAccount>(({ profile, credential, record }) => ({
       id: profile.id, label: profile.label, isDefault: false, provider: profile.provider,
       loggedIn: credential !== undefined, authKind: credential?.kind ?? null,
       env: { XDG_DATA_HOME: profile.dataHome }, unsetEnv: profileUnsetEnv,

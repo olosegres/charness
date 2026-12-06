@@ -2221,6 +2221,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    */
   private dropServerGenerationState(): void {
     this.profileProvidersCache = undefined;
+    this.profileProviderCatalogCache = undefined;
     this.registeredSchedulerMcpDirs.clear();
     this.configDefinedMcpNames.clear();
   }

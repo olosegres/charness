@@ -139,4 +139,24 @@ describe('OpenCodeAdapter.getProviderCatalog', () => {
     await adapter.getProviderCatalog();
     assert.equal(calls.filter((call) => call.urlPath === '/provider').length, 2);
   });
+
+  it('a named login\'s adapter keeps its own catalog and reads it again from a new server generation (a sign-in restarts it)', async () => {
+    resetOpenCodeProviderCaches();
+    const calls: OpenCodeApiRequest[] = [];
+    openCodeServer.answerApiWith((request) => {
+      calls.push(request);
+      if (request.method === 'GET' && request.urlPath === '/provider') return { all: [{ id: 'openrouter', name: 'OpenRouter' }], connected: ['openrouter'] };
+      throw new Error(`unexpected call ${request.method} ${request.urlPath}`);
+    });
+    const named = new OpenCodeAdapter({ id: 'team', provider: 'openrouter', label: 'Team', dataHome: '/nonexistent/team' });
+    named['ensureProviderAuthServerReady'] = async () => {};
+    named['getServerUrl'] = () => 'http://127.0.0.1:1';
+
+    await named.getProviderCatalog();
+    await named.getProviderCatalog();
+    assert.equal(calls.length, 1);
+    named['dropServerGenerationState']();
+    await named.getProviderCatalog();
+    assert.equal(calls.length, 2);
+  });
 });

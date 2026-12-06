@@ -640,11 +640,11 @@ NAMED login in `DATA_DIR/opencode-profiles/<id>/` (its `label`, its `provider` â
 its own `opencode/auth.json`). Named logins use the same adapter against a private loopback server per account. The
 profile's `XDG_DATA_HOME` isolates provider auth; `OPENCODE_DB` keeps the standard OpenCode session database shared. An
 idle topic detaches and resumes the same session ID on the selected server. Account servers run outside the worker tree
-and are re-adopted after a restart; removing an account stops its server for good (`releaseOpenCodeProfileAdapter`)
+and are re-adopted after a restart; removing an account (`removeOpenCodeAccount`) deletes its sign-in, name and provider first, then stops its server for good,
 and keeps the rest of its folder (workers' transcripts); its id is never given out again. The default server's
 lifecycle is unchanged.
 
-Detached `opencode run` workers do not use those servers. The bot's `claude_profiles` tool lists the default and named OpenAI logins in `openCodeAccounts`, with the environment to set and the overrides to unset. A worker's session stays in its own `XDG_DATA_HOME`; reuse that environment for `--session`. The usage reader polls each named login separately and keeps its record in `state.json` (`openCodeAccountUsage`, with a hash of the sign-in it was read for, so a new sign-in in the folder never shows the old figures), separate from the default provider's figures.
+Detached `opencode run` workers do not use those servers. The bot's `claude_profiles` tool lists, in `openCodeAccounts`, the default OpenAI login (not yet the stored logins of other providers) and the named logins of any provider, with the environment to set and the overrides to unset. A worker's session stays in its own `XDG_DATA_HOME`; reuse that environment for `--session`. The usage reader polls each named login separately and keeps its record in `state.json` (`openCodeAccountUsage`, with a hash of the sign-in it was read for, so a new sign-in in the folder never shows the old figures), separate from the default provider's figures.
 
 - **One `/global/event` stream for the whole server**, opened with the first active session anywhere and closed
   with the last. The per-folder `/event?directory=` it replaced goes silent for an aged sole subscriber (only

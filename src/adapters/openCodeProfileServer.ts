@@ -55,6 +55,14 @@ function getHeaders(record: ProfileServerRecord): Record<string, string> {
   return { Authorization: `Basic ${Buffer.from(`${username}:${record.password}`).toString('base64')}` };
 }
 
+/** Kill a server process and wait until it is gone; throws when it outlives the wait. A process already gone is a no-op. */
+async function killServerProcess(record: ProfileServerRecord): Promise<void> {
+  signalExternallyHostedProcess(record, 'SIGKILL');
+  const deadline = Date.now() + healthTimeoutMs;
+  while (Date.now() < deadline && checkIsProcessIdentityCurrent(record)) await sleep(probeIntervalMs);
+  if (checkIsProcessIdentityCurrent(record)) throw new Error('OpenCode account server did not stop');
+}
+
 /** Use the same external process host as the default server, but keep ownership per profile. */
 export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: () => void) {
   const recordFile = path.join(profile.dataHome, '.server');
@@ -129,10 +137,7 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
     const previous = running;
     if (previous) {
       running = null;
-      signalExternallyHostedProcess(previous, 'SIGKILL');
-      const deadline = Date.now() + healthTimeoutMs;
-      while (Date.now() < deadline && checkIsProcessIdentityCurrent(previous)) await sleep(probeIntervalMs);
-      if (checkIsProcessIdentityCurrent(previous)) throw new Error('OpenCode account server did not stop');
+      await killServerProcess(previous);
     }
     await ensure();
   }
@@ -144,12 +149,7 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
     if (startup) await startup.catch(() => undefined);
     const record = running ?? readServerRecord(recordFile);
     running = null;
-    if (record && checkIsProcessIdentityCurrent(record)) {
-      signalExternallyHostedProcess(record, 'SIGKILL');
-      const deadline = Date.now() + healthTimeoutMs;
-      while (Date.now() < deadline && checkIsProcessIdentityCurrent(record)) await sleep(probeIntervalMs);
-      if (checkIsProcessIdentityCurrent(record)) throw new Error('OpenCode account server did not stop');
-    }
+    if (record) await killServerProcess(record);
     dataDirFs.rmSync(recordFile, { force: true });
   }
 

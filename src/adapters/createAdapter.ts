@@ -10,7 +10,7 @@ import { ClaudeJsonStreamAdapter } from './claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, openCodeAdapterName, checkIsClaudeBackend } from './adapterNames';
 import type { SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
 import type { ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
-import type { OpenCodeProfile } from '../utils/openCodeProfiles';
+import { removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 
 // The predicate lives with the names (a reader of a name should not load a backend); callers keep importing it here.
 export { checkIsClaudeBackend };
@@ -360,10 +360,13 @@ export function getOpenCodeProfileAdapter(profile?: OpenCodeProfile): AgentAdapt
 }
 
 /**
- * @description Stops a named OpenCode login's server and forgets its adapter (the account is being removed; its topics have
- * moved off it). A process an earlier bot run left is stopped too, through a throw-away adapter when this run never made one.
+ * @description Removes a named OpenCode login (its topics have moved off it): its files first — from then on
+ * `getOpenCodeProfile` knows no such login, so nothing can start a server for it — then its server is stopped through
+ * its record, a process an earlier bot run left too (through a throw-away adapter when this run never made one), and
+ * its adapter is forgotten.
  */
-export async function releaseOpenCodeProfileAdapter(profile: OpenCodeProfile): Promise<void> {
+export async function removeOpenCodeAccount(profile: OpenCodeProfile): Promise<void> {
+  removeOpenCodeProfile(profile);
   const instanceKey = getAdapterInstanceKey(openCodeAdapterName, profile);
   const adapter = adapterInstances.get(instanceKey);
   adapterInstances.delete(instanceKey);

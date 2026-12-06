@@ -24,6 +24,7 @@ import {
   getOpenCodeProfileEnv,
   listOpenCodeAccounts,
   listOpenCodeProfiles,
+  readOpenCodeProfiles,
   removeOpenCodeProfile,
   renameOpenCodeProfile,
   writeOpenCodeProfileApiKey,
@@ -242,4 +243,54 @@ test('worker account output keeps the default, reports signed-out profiles, and 
   assert.equal(restarted.getAccounts()[3].usage?.isStale, true);
   removeOpenCodeProfile(work);
   assert.deepEqual(restarted.getAccounts().map(({ id }) => id), ['default', 'personal', 'team']);
+});
+
+test('an unreadable named login is left out alone: the others are listed and no stored usage is dropped on a partial listing', async (context) => {
+  const directory = createTempDirectory(context, 'open-code-unreadable-');
+  const storeDataHome = path.join(directory, 'store-xdg');
+  const team = createOpenCodeProfile(directory, 'team', 'Team', 'openrouter');
+  writeOpenCodeProfileApiKey(team, 'sk-team-secret');
+  const broken = createOpenCodeProfile(directory, 'broken', 'Broken', 'openai');
+  // A `label` that cannot be read as a file (EISDIR): not "removed", unreadable.
+  fs.rmSync(path.join(broken.dataHome, 'label'));
+  fs.mkdirSync(path.join(broken.dataHome, 'label'));
+
+  assert.deepEqual(readOpenCodeProfiles(directory), { profiles: [team], isComplete: false });
+  assert.deepEqual(listOpenCodeAccounts({ dataDir: directory, storeDataHome, catalog: null, env: {}, storeLabels: {} }).map(({ id }) => id), ['team']);
+
+  const stored: Record<string, OpenCodeAccountUsageRecord> = { broken: { authKind: 'subscription', loginKey: 'kept' } };
+  const accounts = createOpenCodeWorkerAccounts({
+    getDataDir: () => directory,
+    getDefaultEnv: () => ({ XDG_DATA_HOME: storeDataHome }),
+    getDefaultUsage: () => undefined,
+    usageStore: { getAll: () => stored, save: (id, record) => { stored[id] = record; }, remove: (id) => { delete stored[id]; } },
+    readers: {},
+  });
+  await accounts.refreshAll({});
+  accounts.markAllStale('poll timed out');
+  assert.deepEqual(Object.keys(stored).sort(), ['broken', 'team'], 'the unreadable login keeps its figures');
+  assert.deepEqual(accounts.getAccounts().map(({ id }) => id), ['default', 'team']);
+});
+
+test('an unchanged named login is not written to the state store again on a refresh or a stale mark', async (context) => {
+  const directory = createTempDirectory(context, 'open-code-unchanged-');
+  const team = createOpenCodeProfile(directory, 'team', 'Team', 'openrouter');
+  writeOpenCodeProfileApiKey(team, 'sk-team-secret');
+  const work = createOpenCodeProfile(directory, 'work', 'Work', 'openai');
+  writeAuth(work.dataHome, { openai: { type: 'oauth', access: 'secret-work' } });
+  const stored: Record<string, OpenCodeAccountUsageRecord> = {};
+  const saves: string[] = [];
+  const accounts = createOpenCodeWorkerAccounts({
+    getDataDir: () => directory,
+    getDefaultEnv: () => ({ XDG_DATA_HOME: path.join(directory, 'store-xdg') }),
+    getDefaultUsage: () => undefined,
+    usageStore: { getAll: () => stored, save: (id, record) => { saves.push(id); stored[id] = record; }, remove: (id) => { delete stored[id]; } },
+    readers: { openai: async () => ({ ok: false, error: 'unreachable', isAuthError: false }) },
+  });
+  await accounts.refreshAll({});
+  assert.deepEqual(saves.sort(), ['team', 'work']);
+  saves.length = 0;
+  await accounts.refreshAll({});
+  accounts.markAllStale('unreachable');
+  assert.deepEqual(saves, [], 'no state.json write when nothing changed');
 });
