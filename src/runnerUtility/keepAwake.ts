@@ -210,7 +210,7 @@ export async function startKeepAwake(deps: KeepAwakeDeps): Promise<KeepAwake> {
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      void attempt();
+      void attemptUnlessRunning();
     }, delayMs);
     timer.unref();
   };
@@ -272,7 +272,7 @@ export async function startKeepAwake(deps: KeepAwakeDeps): Promise<KeepAwake> {
    * would find no handle to end it with) — and the older ones go when the list shows it, in the background.
    * Whatever goes wrong while a holder is still there leaves that holder and its state alone: it lasts for most of its lifetime yet, and the next try comes soon.
    */
-  const attemptOnce = async (): Promise<void> => {
+  const runAttempt = async (): Promise<void> => {
     const plan = planKeepAwake(deps.platform, deps.holdSeconds, deps.findExecutable);
     if ('reason' in plan) {
       if (holder === null) publish({ method: null, reason: plan.reason });
@@ -324,11 +324,11 @@ export async function startKeepAwake(deps: KeepAwakeDeps): Promise<KeepAwake> {
    * skipped, not run beside it — the {@link pending} slot holds one holder, and a stop would miss the other. The attempt in flight ends by scheduling the next one.
    */
   let isAttempting = false;
-  const attempt = async (): Promise<void> => {
+  const attemptUnlessRunning = async (): Promise<void> => {
     if (isAttempting) return;
     isAttempting = true;
     try {
-      await attemptOnce();
+      await runAttempt();
     } finally {
       isAttempting = false;
     }
@@ -340,7 +340,7 @@ export async function startKeepAwake(deps: KeepAwakeDeps): Promise<KeepAwake> {
   };
 
   // Resolves once the first holder has settled and taken over: the end of the previous link's holder (once the OS lists this one) goes on in the background.
-  await attempt();
+  await attemptUnlessRunning();
   return {
     getState: () => state,
     stop: () => {

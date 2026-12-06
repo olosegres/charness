@@ -382,7 +382,31 @@ describe('startKeepAwake with a stand-in holder', () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
       assert.equal(holders.length, 2, 'no second holder was started while the renewal was still in flight');
       keepAwake.stop();
-      assert.deepEqual(holders[1].killed, ['SIGTERM'], 'the stop reached the renewal still waiting for the list — the holder that died needs no stop');
+      assert.deepEqual(holders[1].killed, ['SIGTERM'], 'the stop reached the renewal still waiting for the list');
+      assert.deepEqual(holders[0].killed, [], 'the holder that died needs no stop');
+    });
+
+    it('after that skipped retry the link holds again: a renewal the OS lists at last takes over and is renewed in turn; one that dies is followed by a retry that takes over', async () => {
+      // The skip is safe only because the attempt in flight schedules the next one: were the skipped retry lost, the Mac would stay without a holder.
+      for (const isRenewalListed of [true, false]) {
+        holders = [];
+        looksOfPid.clear();
+        isListedAt = (pid) => pid === 9001;
+        const keepAwake = await startKeepAwake(createDeps({ renewMs, retryMs: 10, listLooks: 30, listLookEveryMs: 10 }));
+        await waitUntilThat('the renewal to be looking', () => looksOfPid.get(9002) === 2);
+        holders[0].emit('exit', null, 'SIGKILL');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.equal(holders.length, 2, 'the retry was skipped while the renewal was in flight');
+        if (isRenewalListed) {
+          isListedAt = (pid) => pid !== 9001;
+          await waitUntilThat('the listed renewal to take over', () => keepAwake.getState().method === 'caffeinate' && (keepAwake.getState() as { holderPid: number }).holderPid === 9002);
+          await waitUntilThat('the next renewal within renewMs', () => holders.length === 3, renewMs * 20);
+        } else {
+          holders[1].emit('exit', 1, null);
+          await waitUntilThat('a retry to take over', () => keepAwake.getState().method === 'caffeinate' && (keepAwake.getState() as { holderPid: number }).holderPid === 9003);
+        }
+        keepAwake.stop();
+      }
     });
 
     it('a HAND-OVER while a renewal waits for the list lets both holders go — nothing killed — and the state still names the one on record', async () => {
