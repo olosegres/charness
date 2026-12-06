@@ -27,6 +27,8 @@
  *
  * And for the bot's config folder: `ENV_FILE` names an empty `.env` inside that private config home, because `settings.json` and
  * `stt.json` live beside the env file — with the variable unset, beside the account's own `~/.config/charness/.env`.
+ *
+ * And for the runner script's free-space target: `REMOTE_RUN_MIN_FREE_GB=0`, so no test depends on how much space the machine that runs it has left.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -72,6 +74,11 @@ const testTmuxDir = mkdtempSync(path.join(os.tmpdir(), 'charness-test-tmux-'));
 process.env.TMUX_TMPDIR = testTmuxDir;
 delete process.env.TMUX;
 delete process.env.TMUX_PANE;
+
+// `runner.sh` keeps a free-space target on the disk it works on (the smaller of 60 GB and 15 % of the disk), read from `df` of the REAL disk the test's temp folder is
+// on: below it `prune` and `prepare` go into their low-disk mode, so on a machine that is short of space a test of something else would see copies removed or a job
+// refused. Off for the suite (0 = no target); the disk tests set their own target over a stand-in `df` (`remoteRunRunnerScriptDiskKit.ts` removes this one).
+process.env.REMOTE_RUN_MIN_FREE_GB = '0';
 
 // The dir is private to this process and read by nobody once it is gone; left alone it piles up
 // in the OS temp dir, one per test process, for good. An `exit` listener runs for a drained event

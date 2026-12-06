@@ -63,6 +63,8 @@ export function getEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     PUEUE_BIN: path.join(fakeBinDir, 'pueue'),
     FAKE_WORK: workDir,
     FAKE_DISK_TOTAL_KB: `${fakeDiskGib * kibPerGib}`,
+    // The suite turns the target off (`globalTestSetup.ts`); these tests are about it, over the stand-in `df`: the script's own default, unless a test sets one.
+    REMOTE_RUN_MIN_FREE_GB: undefined,
     ...extra,
   };
 }
