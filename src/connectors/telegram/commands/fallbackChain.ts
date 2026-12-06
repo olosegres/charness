@@ -1,9 +1,11 @@
 /**
  * `/limits_autoswitch` — the setup of automatic switching on a usage limit, on one screen: the instance-wide priority
  * chain of backend + account / provider + model a topic continues on (reorder, include / exclude, remove, add through
- * a two-step sub-picker, rebuild a draft, clear — from EVERY topic, one instance-wide list), the two settings that decide
+ * a two-step sub-picker whose first step lists accounts — each Claude account, each OpenCode provider's store login and every named
+ * login —, rebuild a draft, clear — from EVERY topic, one instance-wide list), the two settings that decide
  * what a limit does (auto switch to a fallback model, wait for the reset and continue — instance defaults in General,
- * on / off / same-as-General overrides in a topic, chosen in a per-setting sub-menu) — and the «🔁 Switch to …»
+ * on / off / same-as-General overrides in a topic, chosen in a per-setting sub-menu), the 🔔 limit reminders to agents (D25:
+ * its own sub-menu of intervals, the `/limits_reminders` value, read and written through the reminders module) — and the «🔁 Switch to …»
  * buttons a usage-limit notice carries. The message text is deliberately short: a title, the topic's position and
  * where its settings come from — the list and the settings' values are on the buttons. `/fallback` and
  * `/auto_continue_limits` are hidden aliases of this screen. `/limits` itself is the switch board
@@ -68,8 +70,8 @@ import {
   formatOpenCodeModelLimitSuffix,
   getFallbackChainRevision,
   getFallbackEntryAvailability,
-  listOpenCodeModelsOfProvider,
-  listOpenCodeProviders,
+  listOpenCodeModelsOfAccount,
+  buildOpenCodeLimitKey,
   moveFallbackEntry,
   parseFallbackEditCallback,
   parseFallbackSwitchCallbackData,
@@ -80,10 +82,21 @@ import {
   type FallbackDetection,
 } from '../../../utils/fallbackChain';
 import { formatLimitSettingSource, formatLimitSettingState, limitSettingIds, readLimitSetting, type LimitSettingId, type LimitSettingValue } from '../../../utils/limitSettings';
-import { buildMessageSnapshotKey, getCallbackMessageId } from './callbackMessage';
+import { buildButtonKeyboard, buildMessageSnapshotKey, getCallbackMessageId } from './callbackMessage';
 import type { BotCore } from './botCore';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
-import { getOpenCodeAccountLabel } from '../../../utils/openCodeProfiles';
+import { getOpenCodeAccountLabel, getOpenCodeAccountName } from '../../../utils/openCodeProfiles';
+import { formatOpenCodeAccountButtonName } from '../../../utils/accountsScreenPlan';
+import { listLimitsBoardOpenCodeAccounts } from '../../../utils/limitsBoardPlan';
+import {
+  buildLimitRemindersMenu,
+  buildLimitRemindersRowLabel,
+  limitRemindersMenuCallbackRe,
+  limitRemindersMenuOpenCallback,
+  parseLimitRemindersCallbackData,
+  type LimitRemindersPick,
+  type LimitRemindersScreenInput,
+} from '../../../utils/limitRemindersScreenPlan';
 import { buildModelPageButtons } from './modelPage';
 
 /** One setting's callbacks: the topic button that opens its sub-menu, and the sub-menu's on / off / same-as-General options. */
@@ -139,12 +152,26 @@ export interface FallbackChainPorts
   applyAutoContinue: (key: SessionKey, isGeneral: boolean, enabled: boolean | null) => Promise<string>;
   /** The fire time of the limit wait armed for the topic, or `null` — the screen then offers «skip once». */
   getArmedLimitRetryFireAt: (key: SessionKey) => number | null;
+  /**
+   * The 🔔 limit reminders (`limitReminders.ts`, the `/limits_reminders` value): what a scope holds now, and a pick applied and worded
+   * (the confirmation, or why `settings.json` could not be written).
+   */
+  reminders: {
+    readScope: (key: SessionKey, isGeneral: boolean) => LimitRemindersScreenInput;
+    applyPickAndWord: (key: SessionKey, isGeneral: boolean, pick: LimitRemindersPick) => Promise<{ isApplied: boolean; text: string }>;
+  };
 }
 
-/** The «add» sub-picker's own snapshot, per picker MESSAGE: the providers it listed and the chosen provider's models. */
+/** An OpenCode account of the «add» step: its provider and its named login (absent = the provider's store login). */
+interface AddAccount {
+  providerId: string;
+  account?: string;
+}
+
+/** The «add» sub-picker's own snapshot, per picker MESSAGE: the OpenCode accounts it listed and the chosen account's models. */
 interface AddSnapshot {
-  providers: string[];
-  providerId: string | null;
+  accounts: AddAccount[];
+  chosen: AddAccount | null;
   models: string[];
 }
 
@@ -152,7 +179,7 @@ interface AddSnapshot {
 export function createFallbackChain(ports: FallbackChainPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
-    getInstanceTimezone, refreshClaudeUsage, detectFallbackOptions, getTopicPosition, takeSwitchOffer, applyAutoContinue, getArmedLimitRetryFireAt,
+    getInstanceTimezone, refreshClaudeUsage, detectFallbackOptions, getTopicPosition, takeSwitchOffer, applyAutoContinue, getArmedLimitRetryFireAt, reminders,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -268,6 +295,13 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     await editThreadMessage(key, messageId, t(settingTextKeys[id].menuTitle), Markup.inlineKeyboard(rows));
   }
 
+  /** The 🔔 sub-menu (D25) in the screen's message: the reminders' intervals, Off, a topic's «As in General», ⬅️ back to the screen. */
+  async function renderRemindersMenu(key: SessionKey, messageId: number | null, isGeneral: boolean): Promise<void> {
+    if (messageId === null) return;
+    const menu = buildLimitRemindersMenu(reminders.readScope(key, isGeneral), fallbackBackCallback);
+    await editThreadMessage(key, messageId, menu.text, buildButtonKeyboard(menu.rows));
+  }
+
   /**
    * The `/limits_autoswitch` screen. Text: its title, what the topic runs on and where its two settings come from
    * (General: just that these are defaults), then the list's heading — the list itself, its marks and the two
@@ -280,15 +314,21 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     const nowMs = Date.now();
     const switchSetting = readSetting('switch', key, isGeneral);
     const waitSetting = readSetting('wait', key, isGeneral);
+    const remindersScope = reminders.readScope(key, isGeneral);
     const parts: string[] = [];
     parts.push(isGeneral
       ? [t('limits.autoswitchTitle'), t('limits.settingsGeneral')].join('\n')
       : [
         t('limits.autoswitchTitle'),
         t('limits.topicRuns', { current: current ? formatEntry(current) : t('fallback.noAgent') }),
-        t('limits.sourceLine', { switch: formatLimitSettingSource(switchSetting), wait: formatLimitSettingSource(waitSetting) }),
+        t('limits.sourceLine', {
+          switch: formatLimitSettingSource(switchSetting),
+          wait: formatLimitSettingSource(waitSetting),
+          reminders: formatLimitSettingSource({ override: remindersScope.ownChoice }),
+        }),
       ].join('\n'));
     parts.push(chain.length === 0 ? t('limits.listNoteEmpty') : t('limits.listNote'));
+    parts.push(t('limits.remindersLine'));
     const rows: ReturnType<typeof Markup.button.callback>[][] = [];
     const revision = getFallbackChainRevision(chain);
     // One full-width button per rung; a tap opens the rung's detail view in the same message.
@@ -303,6 +343,8 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     rows.push(actions);
     rows.push(buildSettingRow('switch', switchSetting, isGeneral));
     rows.push(buildSettingRow('wait', waitSetting, isGeneral));
+    // The third setting: its sub-menu in General too (four choices, no flip).
+    rows.push([Markup.button.callback(buildLimitRemindersRowLabel(remindersScope), limitRemindersMenuOpenCallback)]);
     const armedFireAt = isGeneral ? null : getArmedLimitRetryFireAt(key);
     if (armedFireAt !== null) rows.push([Markup.button.callback(t('autoContinueLimits.skipButton'), buildSkipArmedRetryCallbackData(armedFireAt))]);
     return { text: parts.join('\n\n'), keyboard: Markup.inlineKeyboard(rows) };
@@ -322,7 +364,15 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     return [Markup.button.callback(t('fallback.backButton'), fallbackBackCallback)];
   }
 
-  /** Step 1 of «add»: the signed-in Claude profiles and the OpenCode providers the server is authenticated for. */
+  /** An OpenCode account's name (`account` absent = the provider's store login). */
+  function readOpenCodeAccountName(target: AddAccount): string {
+    return getOpenCodeAccountName(getState().getOpenCodeDefaultLabels(), { provider: target.providerId, account: target.account });
+  }
+
+  /**
+   * Step 1 of «add» (D26): the signed-in Claude profiles, then every OpenCode account a rung can name — each provider's store login and
+   * every signed-in named login that offers a model — in the `/accounts` order and wording (`OpenCode · Second · openai`).
+   */
   async function renderAddAccountStep(key: SessionKey, messageId: number): Promise<void> {
     const detection = await detectFallbackOptions();
     const words = getLabelWords();
@@ -331,15 +381,17 @@ export function createFallbackChain(ports: FallbackChainPorts) {
       if (profile.loggedIn === false) continue;
       rows.push([Markup.button.callback(`${words.claude} · ${shortenClaudeProfileLabel(words.profileLabel(profile.name))}`, buildFallbackAddClaudeCallback(profile.name))]);
     }
-    const providers = listOpenCodeProviders(detection.openCodeModels);
-    providers.forEach((providerId, index) => {
-      rows.push([Markup.button.callback(`${words.openCode} · ${providerId}`, buildFallbackAddProviderCallback(index))]);
+    const accounts = listLimitsBoardOpenCodeAccounts(detection, (target) => readOpenCodeAccountName({ providerId: target.provider, account: target.account }))
+      .filter(({ isSignedIn }) => isSignedIn)
+      .map(({ provider, account, label }) => ({ providerId: provider, ...(account === undefined ? {} : { account }), label }));
+    accounts.forEach(({ providerId, label }, index) => {
+      rows.push([Markup.button.callback(`${words.openCode} · ${formatOpenCodeAccountButtonName({ label, provider: providerId })}`, buildFallbackAddProviderCallback(index))]);
     });
     if (rows.length === 0) {
       await replyToThread(key, t('fallback.nothingDetected'));
       return;
     }
-    addSnapshots.set(buildMessageSnapshotKey(key, messageId), { providers, providerId: null, models: [] });
+    addSnapshots.set(buildMessageSnapshotKey(key, messageId), { accounts: accounts.map(({ providerId, account }) => ({ providerId, ...(account === undefined ? {} : { account }) })), chosen: null, models: [] });
     rows.push(buildBackRow());
     await editThreadMessage(key, messageId, t('fallback.pickAccount'), Markup.inlineKeyboard(rows));
   }
@@ -352,9 +404,10 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     await editThreadMessage(key, messageId, t('fallback.pickModel', { account: `${getLabelWords().claude} · ${getClaudeProfileLabel(profile)}` }), Markup.inlineKeyboard(rows));
   }
 
-  /** Step 2 for an OpenCode provider: one page of its models (absolute indexes into the snapshot), limit marks on the limited ones. */
+  /** Step 2 for an OpenCode account: one page of its models (absolute indexes into the snapshot), limit marks on the limited ones — that login's. */
   async function showAddModelPage(key: SessionKey, messageId: number, snapshot: AddSnapshot, page: number): Promise<void> {
-    const providerId = snapshot.providerId ?? '';
+    const chosen = snapshot.chosen ?? { providerId: '' };
+    const { providerId } = chosen;
     const { openCodeLimits } = await detectFallbackOptions();
     const nowMs = Date.now();
     const { rows } = buildModelPageButtons({
@@ -368,9 +421,10 @@ export function createFallbackChain(ports: FallbackChainPorts) {
         noop: modelPickerNoopCallback,
         back: { label: t('fallback.backButton'), data: fallbackBackCallback },
       },
-      getSuffix: (modelId) => formatOpenCodeModelLimitSuffix(`${providerId}/${modelId}`, openCodeLimits, getInstanceTimezone(), nowMs),
+      getSuffix: (modelId) => formatOpenCodeModelLimitSuffix(buildOpenCodeLimitKey({ providerId, modelId, account: chosen.account }), openCodeLimits, getInstanceTimezone(), nowMs),
     });
-    await editThreadMessage(key, messageId, t('fallback.pickModel', { account: `${getLabelWords().openCode} · ${providerId}` }), Markup.inlineKeyboard(rows));
+    const account = `${getLabelWords().openCode} · ${formatOpenCodeAccountButtonName({ label: readOpenCodeAccountName(chosen), provider: providerId })}`;
+    await editThreadMessage(key, messageId, t('fallback.pickModel', { account }), Markup.inlineKeyboard(rows));
   }
 
   /** Append an entry to the chain and RETURN the confirmation (the one write path behind both add steps). */
@@ -604,23 +658,23 @@ export function createFallbackChain(ports: FallbackChainPorts) {
 
     bot.action(fallbackAddProviderCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       const snapshot = messageId === null ? undefined : addSnapshots.get(buildMessageSnapshotKey(key, messageId));
-      const providerId = snapshot?.providers[Number(ctx.match[1])];
-      if (messageId === null || !snapshot || providerId === undefined) {
+      const chosen = snapshot?.accounts[Number(ctx.match[1])];
+      if (messageId === null || !snapshot || chosen === undefined) {
         await answerCallbackQuerySafely(ctx, t('fallback.stale'));
         await rerenderPicker(key, messageId, isGeneral);
         return;
       }
       await answerCallbackQuerySafely(ctx);
       const detection = await detectFallbackOptions();
-      const models = listOpenCodeModelsOfProvider(detection.openCodeModels, providerId);
-      const next: AddSnapshot = { ...snapshot, providerId, models };
+      const models = listOpenCodeModelsOfAccount(detection, chosen);
+      const next: AddSnapshot = { ...snapshot, chosen, models };
       addSnapshots.set(buildMessageSnapshotKey(key, messageId), next);
       await showAddModelPage(key, messageId, next, 0);
     }));
 
     bot.action(fallbackAddModelPageCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       const snapshot = messageId === null ? undefined : addSnapshots.get(buildMessageSnapshotKey(key, messageId));
-      if (messageId === null || !snapshot || snapshot.providerId === null) {
+      if (messageId === null || !snapshot || snapshot.chosen === null) {
         await answerCallbackQuerySafely(ctx, t('fallback.stale'));
         await rerenderPicker(key, messageId, isGeneral);
         return;
@@ -632,12 +686,13 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     bot.action(fallbackAddModelCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       const snapshot = messageId === null ? undefined : addSnapshots.get(buildMessageSnapshotKey(key, messageId));
       const modelId = snapshot?.models[Number(ctx.match[1])];
-      if (!snapshot || snapshot.providerId === null || modelId === undefined) {
+      if (!snapshot || snapshot.chosen === null || modelId === undefined) {
         await answerCallbackQuerySafely(ctx, t('fallback.stale'));
         await rerenderPicker(key, messageId, isGeneral);
         return;
       }
-      await takeAdd(ctx, key, isGeneral, messageId, { backend: 'opencode', providerId: snapshot.providerId, modelId });
+      const { providerId, account } = snapshot.chosen;
+      await takeAdd(ctx, key, isGeneral, messageId, { backend: 'opencode', providerId, modelId, ...(account === undefined ? {} : { account }) });
     }));
 
     // «✅ Continue» of the question before a rung of a new backend is added: only while the list is the one the
@@ -708,6 +763,21 @@ export function createFallbackChain(ports: FallbackChainPorts) {
         await rerenderPicker(key, messageId, isGeneral);
       }));
     }
+
+    // 🔔: the reminders' sub-menu in the screen's message — in General too (its four choices do not flip). A choice applies through the
+    // reminders module and returns to the screen; a settings file that could not be written says so and leaves the sub-menu open.
+    bot.action(limitRemindersMenuOpenCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      await answerCallbackQuerySafely(ctx);
+      await renderRemindersMenu(key, messageId, isGeneral);
+    }));
+
+    bot.action(limitRemindersMenuCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      const pick = parseLimitRemindersCallbackData(ctx.match[0], true);
+      if (pick === null || (pick === 'general' && isGeneral)) { await answerCallbackQuerySafely(ctx); return; }
+      const outcome = await reminders.applyPickAndWord(key, isGeneral, pick);
+      await answerWithWholeText(ctx, key, outcome.text);
+      if (outcome.isApplied) await rerenderPicker(key, messageId, isGeneral);
+    }));
 
     // «🔁 Switch to <entry>» on a usage-limit notice: a one-shot button — the notice is edited into the
     // confirmation (keyboard dropped); a stale tap (the episode is over) only says so.

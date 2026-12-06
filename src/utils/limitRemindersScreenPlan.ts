@@ -1,7 +1,7 @@
 /**
  * @description The screens of `/limits_reminders` (how often an agent that launches workers is told where the accounts' limits stand,
- * `limitNotes/`) as pure data: the picker of General and of a topic, the line that replaces it after a tap, the label of the row the
- * `/limits` board shows, and the codec of the picker's buttons. The words come from the caller's locale (`t`); what the setting holds
+ * `limitNotes/`) as pure data: the picker of General and of a topic, the line that replaces it after a tap, the 🔔 setting button and
+ * sub-menu of `/limits_autoswitch` (D25), and the codec of their buttons. The words come from the caller's locale (`t`); what the setting holds
  * and which value is in force come from the caller too, so every rule is unit-tested. The command is
  * `connectors/telegram/commands/limitReminders.ts`.
  *
@@ -35,22 +35,30 @@ export interface LimitRemindersScreen {
 }
 
 const callbackPrefix = 'lrm_';
+/** The prefix of the same choices on `/limits_autoswitch`'s 🔔 sub-menu (`fbk_rem_<pick>`): there a choice applies and returns to that screen. */
+const menuCallbackPrefix = 'fbk_rem_';
 /** The data of «as in General»: a topic's own choice is dropped. */
 const generalToken = 'g';
 const minutesPerHour = 60;
 const currentMark = ' ✓';
 
-/** Matches every button of the picker (`lrm_g`, `lrm_0` for Off, `lrm_60`, `lrm_120`, `lrm_240`). */
-export const limitRemindersCallbackRe = new RegExp(`^${callbackPrefix}(${[generalToken, ...limitReminderChoices.map((choice) => choice.toString())].join('|')})$`);
+const pickTokens = `(${[generalToken, ...limitReminderChoices.map((choice) => choice.toString())].join('|')})`;
 
-/** @description The data of the button that picks `pick`. */
-export function buildLimitRemindersCallbackData(pick: LimitRemindersPick): string {
-  return `${callbackPrefix}${pick === 'general' ? generalToken : pick}`;
+/** Matches every button of the picker (`lrm_g`, `lrm_0` for Off, `lrm_60`, `lrm_120`, `lrm_240`). */
+export const limitRemindersCallbackRe = new RegExp(`^${callbackPrefix}${pickTokens}$`);
+/** Matches every choice of `/limits_autoswitch`'s 🔔 sub-menu (`fbk_rem_g`, `fbk_rem_0`, `fbk_rem_60`, …). */
+export const limitRemindersMenuCallbackRe = new RegExp(`^${menuCallbackPrefix}${pickTokens}$`);
+/** `/limits_autoswitch`'s 🔔 setting button: it opens the sub-menu in the screen's message. */
+export const limitRemindersMenuOpenCallback = `${menuCallbackPrefix}open`;
+
+/** @description The data of the button that picks `pick` — on the picker, or (`isMenu`) on `/limits_autoswitch`'s 🔔 sub-menu. */
+export function buildLimitRemindersCallbackData(pick: LimitRemindersPick, isMenu = false): string {
+  return `${isMenu ? menuCallbackPrefix : callbackPrefix}${pick === 'general' ? generalToken : pick}`;
 }
 
-/** @description What `data` picks; `null` for anything that is no button of the picker. */
-export function parseLimitRemindersCallbackData(data: string): LimitRemindersPick | null {
-  const match = limitRemindersCallbackRe.exec(data);
+/** @description What `data` picks (the picker's, or `isMenu` the sub-menu's); `null` for anything that is no such button. */
+export function parseLimitRemindersCallbackData(data: string, isMenu = false): LimitRemindersPick | null {
+  const match = (isMenu ? limitRemindersMenuCallbackRe : limitRemindersCallbackRe).exec(data);
   if (match === null) return null;
   if (match[1] === generalToken) return 'general';
   return limitReminderChoices.find((choice) => choice.toString() === match[1]) ?? null;
@@ -145,7 +153,30 @@ export function buildLimitRemindersConfirmation(input: LimitRemindersScreenInput
   return t(input.pick === 'general' ? 'limitReminders.followGeneralConfirmation' : 'limitReminders.setTopicConfirmation', { value });
 }
 
-/** @description The label of the `/limits` board's row that opens the picker: `🔔 Reminders: every 1 h`. */
+/**
+ * @description `/limits_autoswitch`'s 🔔 sub-menu (D25), in the screen's own message: the title, one line on what the reminders are, then
+ * one full-width button per interval and Off — ✓ on the choice in force (a topic: its own; General: its value, the default while it
+ * chose none) — a topic's «As in General (<value>)» (✓ while it has no choice of its own), and ⬅️ back to the screen (`backData`).
+ */
+export function buildLimitRemindersMenu(input: LimitRemindersScreenInput, backData: string): LimitRemindersScreen {
+  const generalMinutes = getGeneralMinutes(input.generalChoice);
+  const current = input.isGeneral ? (input.generalChoice ?? generalMinutes ?? limitReminderOffMinutes) : input.ownChoice;
+  const choiceLabel = (choice: LimitReminderChoice): string => (choice === limitReminderOffMinutes ? t('limitReminders.offButton') : formatLimitRemindersValue(choice));
+  const rows: LimitRemindersButton[][] = pickerChoices.map((choice) => [{
+    label: `${choiceLabel(choice)}${choice === current ? currentMark : ''}`,
+    data: buildLimitRemindersCallbackData(choice, true),
+  }]);
+  if (!input.isGeneral) {
+    rows.push([{
+      label: `${t('limits.settingSameButton', { state: formatLimitRemindersValue(generalMinutes) })}${input.ownChoice === undefined ? currentMark : ''}`,
+      data: buildLimitRemindersCallbackData('general', true),
+    }]);
+  }
+  rows.push([{ label: t('fallback.backButton'), data: backData }]);
+  return { text: [t(input.isGeneral ? 'limitReminders.titleGeneral' : 'limitReminders.titleTopic'), t('limits.remindersMenuText')].join('\n'), rows };
+}
+
+/** @description The label of `/limits_autoswitch`'s 🔔 setting button: `🔔 Reminders: every 1 h` (the value in force). */
 export function buildLimitRemindersRowLabel(input: Pick<LimitRemindersScreenInput, 'generalChoice' | 'ownChoice'>): string {
   return t('limits.remindersRowLabel', { value: formatLimitRemindersValue(getLimitRemindersEffectiveMinutes(input)) });
 }

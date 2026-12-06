@@ -13,6 +13,7 @@ import { enDict } from '../i18n/en';
 import { limitReminderChoices } from '../limitNotes/reminderChoices';
 import {
   buildLimitRemindersCallbackData,
+  buildLimitRemindersMenu,
   buildLimitRemindersConfirmation,
   buildLimitRemindersRowLabel,
   buildLimitRemindersScreen,
@@ -28,8 +29,19 @@ const dataOf = (screen: ReturnType<typeof buildLimitRemindersScreen>): string[][
 describe('the callback codec', () => {
   it('every pick has its own data: lrm_<minutes>, Off as lrm_0, «as General» as lrm_g — and it is parsed back to the same pick', () => {
     const picks: LimitRemindersPick[] = [60, 120, 240, 0, 'general'];
-    assert.deepEqual(picks.map(buildLimitRemindersCallbackData), ['lrm_60', 'lrm_120', 'lrm_240', 'lrm_0', 'lrm_g']);
+    assert.deepEqual(picks.map((pick) => buildLimitRemindersCallbackData(pick)), ['lrm_60', 'lrm_120', 'lrm_240', 'lrm_0', 'lrm_g']);
     for (const pick of picks) assert.equal(parseLimitRemindersCallbackData(buildLimitRemindersCallbackData(pick)), pick);
+  });
+
+  it('/limits_autoswitch\'s 🔔 sub-menu has its own prefix (fbk_rem_<pick>); neither codec reads the other\'s data', () => {
+    const picks: LimitRemindersPick[] = [60, 120, 240, 0, 'general'];
+    assert.deepEqual(picks.map((pick) => buildLimitRemindersCallbackData(pick, true)), ['fbk_rem_60', 'fbk_rem_120', 'fbk_rem_240', 'fbk_rem_0', 'fbk_rem_g']);
+    for (const pick of picks) {
+      assert.equal(parseLimitRemindersCallbackData(buildLimitRemindersCallbackData(pick, true), true), pick);
+      assert.equal(parseLimitRemindersCallbackData(buildLimitRemindersCallbackData(pick, true)), null);
+      assert.equal(parseLimitRemindersCallbackData(buildLimitRemindersCallbackData(pick), true), null);
+    }
+    assert.equal(parseLimitRemindersCallbackData('fbk_rem_open', true), null, 'the open button is no pick');
   });
 
   it('the pattern matches exactly the buttons the picker offers and nothing a hand-made callback could carry', () => {
@@ -170,5 +182,30 @@ describe('in every locale', () => {
         assert.ok(texts[4].startsWith('🔔'), `${locale}: the row keeps its bell`);
       });
     }
+  });
+});
+
+describe('/limits_autoswitch\'s 🔔 sub-menu (D25)', () => {
+  it('a topic: the title, one line, every interval and Off full-width with ✓ on its own choice, «As in General (value)», Back', () => {
+    const menu = buildLimitRemindersMenu({ isGeneral: false, generalChoice: 240, ownChoice: 120 }, 'fbk_back');
+    assert.equal(menu.text, '🔔 Limit reminders to agents — this topic\nHow often an agent that launches workers is told which account to use next and when each limit resets — only while it works.');
+    assert.deepEqual(menu.rows.map((row) => row.map((button) => [button.label, button.data])), [
+      [['every 1 h', 'fbk_rem_60']],
+      [['every 2 h ✓', 'fbk_rem_120']],
+      [['every 4 h', 'fbk_rem_240']],
+      [['Off', 'fbk_rem_0']],
+      [['As in General (every 4 h)', 'fbk_rem_g']],
+      [['⬅️ Back', 'fbk_back']],
+    ]);
+    const following = buildLimitRemindersMenu({ isGeneral: false, generalChoice: null, ownChoice: undefined }, 'fbk_back');
+    assert.equal(following.rows[4][0].label, 'As in General (every 1 h) ✓', 'no own choice: General\'s value, the default while it chose none');
+    assert.equal(following.rows.flat().filter((button) => button.label.endsWith('✓')).length, 1);
+  });
+
+  it('General: no «As in General»; the ✓ on its value, on the default while it chose none, on Off when it chose Off', () => {
+    const fresh = buildLimitRemindersMenu({ isGeneral: true, generalChoice: null, ownChoice: undefined }, 'fbk_back');
+    assert.equal(fresh.text.split('\n')[0], '🔔 Limit reminders to agents');
+    assert.deepEqual(fresh.rows.map((row) => row[0].label), ['every 1 h ✓', 'every 2 h', 'every 4 h', 'Off', '⬅️ Back']);
+    assert.deepEqual(buildLimitRemindersMenu({ isGeneral: true, generalChoice: 0, ownChoice: undefined }, 'fbk_back').rows.map((row) => row[0].label).slice(0, 4), ['every 1 h', 'every 2 h', 'every 4 h', 'Off ✓']);
   });
 });

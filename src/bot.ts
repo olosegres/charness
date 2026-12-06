@@ -10894,6 +10894,11 @@ const { registerFallbackChainCommands, registerFallbackChainCallbacks, openAutoS
   detectFallbackOptions,
   getTopicPosition: getTopicFallbackPosition,
   takeSwitchOffer: takeFallbackSwitchOffer,
+  // The reminders module is built further down; these run only when a 🔔 button is drawn or tapped, long after both exist.
+  reminders: {
+    readScope: (key, isGeneral) => readLimitRemindersScope(key, isGeneral),
+    applyPickAndWord: (key, isGeneral, pick) => applyLimitRemindersPick(key, isGeneral, pick),
+  },
 });
 
 const { registerTodoCommands, registerTodoCallbacks } = createTodo({
@@ -10907,7 +10912,13 @@ const { registerTodoCommands, registerTodoCallbacks } = createTodo({
 });
 
 // ── The limit reminders (`/limits_reminders`): `connectors/telegram/commands/limitReminders.ts`, `utils/limitRemindersScreenPlan.ts` ──
-const { registerLimitRemindersCommands, registerLimitRemindersCallbacks, openPicker: openLimitRemindersPicker } = createLimitReminders({
+const {
+  registerLimitRemindersCommands,
+  registerLimitRemindersCallbacks,
+  openPicker: openLimitRemindersPicker,
+  readScope: readLimitRemindersScope,
+  applyPickAndWord: applyLimitRemindersPick,
+} = createLimitReminders({
   ...botCore,
   readInstanceLimitReminders: readLimitRemindersSettings,
   getSettingsPath: () => getInstanceSettingsPath(),

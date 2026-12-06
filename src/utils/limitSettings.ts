@@ -52,6 +52,6 @@ export function formatLimitSettingState(isEnabled: boolean): string {
 }
 
 /** Where a topic's setting value comes from: General, or the topic's own override. */
-export function formatLimitSettingSource(setting: LimitSettingValue): string {
+export function formatLimitSettingSource(setting: { override?: unknown }): string {
   return setting.override === undefined ? t('limits.sourceGeneral') : t('limits.sourceTopic');
 }

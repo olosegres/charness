@@ -3,24 +3,25 @@
  * stand (`limitNotes/`): every 1 h (default) / 2 h / 4 h / Off. In General it sets the instance value (`settings.json`
  * `limitReminders.everyMinutes`; a Jira conversation follows it), in a topic that topic's own choice or «as in General»
  * (`state.json`). A ONE-SHOT picker, like `/bot_skills`: a tap writes the choice and edits the picker into its confirmation, dropping
- * the buttons. The screens are `utils/limitRemindersScreenPlan.ts`; the `/limits` board's row opens the same picker. See README.md in
- * this folder.
+ * the buttons. The screens are `utils/limitRemindersScreenPlan.ts`; `/limits_autoswitch`'s 🔔 setting (`fallbackChain.ts`) reads and
+ * writes the same value through {@link createLimitReminders}' `readScope` / `applyPickAndWord`, and an older `/limits` board's row opens
+ * this picker. See README.md in this folder.
  */
-import { Markup, type Context } from 'telegraf';
+import type { Context } from 'telegraf';
 import type { SessionKey } from '../../../sessionKey';
 import { t } from '../../../i18n';
 import { saveInstanceSettingsChange } from '../../../instanceSettings';
 import type { LimitReminderChoice } from '../../../limitNotes/reminderChoices';
 import {
   buildLimitRemindersConfirmation,
-  buildLimitRemindersRowLabel,
   buildLimitRemindersScreen,
   limitRemindersCallbackRe,
   parseLimitRemindersCallbackData,
   type LimitRemindersPick,
+  type LimitRemindersScreenInput,
 } from '../../../utils/limitRemindersScreenPlan';
 import type { BotCore } from './botCore';
-import { getCallbackMessageId } from './callbackMessage';
+import { buildButtonKeyboard, getCallbackMessageId } from './callbackMessage';
 import { answerCallbackWithFittedText } from './callbackToast';
 
 /** What the module needs from the bot: the shared core and what only the composition root knows. */
@@ -32,19 +33,19 @@ export interface LimitRemindersPorts extends Pick<BotCore, 'bot' | 'command' | '
 }
 
 /**
- * @description Build the `/limits_reminders` screen over its ports: the command, its buttons, the opener the `/limits` board's row
- * calls and the label of that row.
+ * @description Build the `/limits_reminders` screen over its ports: the command, its buttons, the opener an older `/limits` board's row
+ * calls, and what `/limits_autoswitch`'s 🔔 setting reads and writes.
  */
 export function createLimitReminders(ports: LimitRemindersPorts) {
   const { bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral, readInstanceLimitReminders, getSettingsPath } = ports;
 
   /** What the screens of `key`'s scope are built from: where it is opened and what is stored now. */
-  function readScope(key: SessionKey, isGeneral: boolean): { isGeneral: boolean; generalChoice: LimitReminderChoice | null; ownChoice: LimitReminderChoice | undefined } {
+  function readScope(key: SessionKey, isGeneral: boolean): LimitRemindersScreenInput {
     return { isGeneral, generalChoice: readInstanceLimitReminders(), ownChoice: isGeneral ? undefined : getState().getLimitRemindersOverride(key) };
   }
 
   function buildKeyboard(rows: ReturnType<typeof buildLimitRemindersScreen>['rows']) {
-    return Markup.inlineKeyboard(rows.map((row) => row.map((button) => Markup.button.callback(button.label, button.data))));
+    return buildButtonKeyboard(rows);
   }
 
   /** The picker as a fresh message in `key`'s topic, worded in its language. */
@@ -53,11 +54,6 @@ export function createLimitReminders(ports: LimitRemindersPorts) {
       const screen = buildLimitRemindersScreen(readScope(key, checkIsGeneral(key)));
       await replyToThread(key, screen.text, buildKeyboard(screen.rows));
     });
-  }
-
-  /** The `/limits` row's label for `key`'s scope: `🔔 Reminders: every 1 h` (the value in force). Read under the topic's locale. */
-  function getRowLabel(key: SessionKey): string {
-    return withThreadLocale(key, () => buildLimitRemindersRowLabel(readScope(key, checkIsGeneral(key))));
   }
 
   /**
@@ -73,19 +69,30 @@ export function createLimitReminders(ports: LimitRemindersPorts) {
     return null;
   }
 
+  /**
+   * @description Apply a pick and word the outcome in the caller's locale: the confirmation (the value now in force and its scope), or —
+   * `isApplied` false — that `settings.json` could not be written (its path and errno). The one write path of the picker and of
+   * `/limits_autoswitch`'s 🔔 sub-menu.
+   */
+  async function applyPickAndWord(key: SessionKey, isGeneral: boolean, pick: LimitRemindersPick): Promise<{ isApplied: boolean; text: string }> {
+    const code = await applyPick(key, isGeneral, pick);
+    if (code !== null) return { isApplied: false, text: t('update.cmd.writeFailed', { path: getSettingsPath(), code }) };
+    return { isApplied: true, text: buildLimitRemindersConfirmation({ ...readScope(key, isGeneral), pick }) };
+  }
+
   /** A tap: apply the pick to the tapped topic (or General), then turn the picker into the confirmation — the keyboard is consumed. */
   async function handleTap(ctx: Context, pick: LimitRemindersPick): Promise<void> {
     const key = await authoriseContext(ctx);
     if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
     const isGeneral = checkIsGeneral(key);
-    const code = await applyPick(key, isGeneral, pick);
-    if (code !== null) {
-      await answerCallbackWithFittedText(ctx, withThreadLocale(key, () => t('update.cmd.writeFailed', { path: getSettingsPath(), code })));
+    const outcome = await withThreadLocale(key, () => applyPickAndWord(key, isGeneral, pick));
+    if (!outcome.isApplied) {
+      await answerCallbackWithFittedText(ctx, outcome.text);
       return;
     }
     await ctx.answerCbQuery();
     await withThreadLocale(key, async () => {
-      const confirmation = buildLimitRemindersConfirmation({ ...readScope(key, isGeneral), pick });
+      const confirmation = outcome.text;
       const messageId = getCallbackMessageId(ctx);
       if (messageId === null) await replyToThread(key, confirmation);
       else if (!(await editThreadMessage(key, messageId, confirmation))) console.warn('[lrm_cb] picker relabel failed');
@@ -108,5 +115,5 @@ export function createLimitReminders(ports: LimitRemindersPorts) {
     });
   }
 
-  return { registerLimitRemindersCommands, registerLimitRemindersCallbacks, openPicker, getRowLabel };
+  return { registerLimitRemindersCommands, registerLimitRemindersCallbacks, openPicker, readScope, applyPickAndWord };
 }

@@ -544,7 +544,10 @@ is the typed model pick. The factory returns `pickClaudeAccount` (the `/accounts
 `fbk_add`, `fbk_addc_<profile>`, `fbk_addcm_<profile>_<model|->`, `fbk_addp_<i>`, `fbk_addpg_<page>`, `fbk_addm_<i>`,
 `fbk_prop`, `fbk_propok`, `fbk_clear`, `fbk_back`, the two settings `fbk_asw_on|off|same` (auto switch to a fallback
 model) and `fbk_wait_on|off|same` (wait for the reset; written through the `applyAutoContinue` port) with `fbk_set_asw` /
-`fbk_set_wait` (a topic's button that opens the setting's sub-menu; the two settings are read through `utils/limitSettings.ts`, which the board shares), plus `fbsw_<episode>_<i>` on a
+`fbk_set_wait` (a topic's button that opens the setting's sub-menu; the two settings are read through `utils/limitSettings.ts`, which the board shares), the third
+setting `fbk_rem_open` (🔔 limit reminders, D25: its sub-menu in General too) with `fbk_rem_<pick>` (the `/limits_reminders` choices, codec and sub-menu in
+`utils/limitRemindersScreenPlan.ts` — `buildLimitRemindersMenu`; read and written through the `reminders` port, `limitReminders.ts`' `readScope` / `applyPickAndWord`:
+a choice answers with its confirmation and re-renders the screen, a `settings.json` that cannot be written says so and leaves the sub-menu open), plus `fbsw_<episode>_<i>` on a
 usage-limit notice: the instance-wide priority chain of backend + account / provider + model a topic continues
 on when its agent hits a usage limit (`utils/fallbackChain.ts`). The list is edited from EVERY topic (one instance-wide list; a topic also gets ✓ on its own position, a
 sub-menu per setting — on / off / as General — for the two settings' overrides, and «skip once» while a limit wait is
@@ -557,7 +560,7 @@ full-width buttons (the topic's own choice marked ✓) and Back. The three optio
 apply the choice and re-render the main screen; three buttons on one row would split the width evenly and cut every label.
 The main screen is one full-width button per rung (`formatRowButtonLabel`, the one place the label is built: `[✓ ]<n>. <program> · <account or provider>[ · <model>]` + the state suffix — an account by its display name, `getClaudeProfileLabel`, cut with `…` to fit a phone; the rung view, the «add» steps and every notice that names a rung (`formatFallbackEntryLabel` with the `profileLabel` word) name it the same way, the log and the agent's context bridge by its id — the ✓ at the start); its message
 text is deliberately SHORT — a title (`limits.autoswitchTitle`), what the topic runs on + where its settings come from (General: a one-line
-note that they are the defaults), and the list's heading — no usage block (the `/limits` board shows usage), no numbered list, no legend, no how-it-works prose (the rung view
+note that they are the defaults; a topic's source line names the 🔔 setting too), the list's heading and the one line on what the reminders are (`limits.remindersLine`) — no usage block (the `/limits` board shows usage), no numbered list, no legend, no how-it-works prose (the rung view
 and this README carry those). The usage snapshots are still refreshed through the `refreshClaudeUsage` port when the screen OPENS (`refreshUsageWithinBudget`: a minute's cache, waited
 for at most `limitsUsageRefreshBudgetMs` — a slower poll lands at the next render) because a rung's availability reads the windows; a tap re-renders off the cache. A tap opens `renderRungDetail` in the same message (⬆️ hidden on
 the first rung, ⬇️ on the last; up / down / toggle re-render the view at the rung's new place, remove returns to the list); a rung with `disabled: true` is skipped by
@@ -565,7 +568,9 @@ the first rung, ⬇️ on the last; up / down / toggle re-render the view at the
 for repeated use and re-renders in place. Every edit button BAKES the chain's content revision (8 hex digits of
 an FNV-1a over the entries): a keyboard posted before a later edit is refused as stale and only re-rendered, so
 an old index can never act on another rung. The two-step «add» keeps a snapshot per picker MESSAGE
-(`addSnapshots`: the providers listed, then the chosen provider's models) that the index buttons resolve
+(`addSnapshots`: the ACCOUNTS listed — `listLimitsBoardOpenCodeAccounts`: each provider's store login and every signed-in named login with a model, in the
+`/accounts` order and wording — then the chosen account's models: the store catalog, or the named login's own; a rung added from a named login carries its
+`account`, its model page's ⛔ marks are that login's) that the index buttons resolve
 against (the models are listed by the shared model page, `modelPage.ts`, with a ⛔ mark on a limited one); a Claude account bakes its name and model in the data. The module owns no detection or switch: it
 asks the bot through ports for what is connected (`detectFallbackOptions` — the profile views, the OpenCode
 catalog, the recent `/model` picks, the limit marks), the topic's current rung (`getTopicPosition`) and the
@@ -623,7 +628,8 @@ choices and `resolveLimitRemindersMinutes` are `limitNotes/reminderChoices.ts`. 
 topic's own choice (`state.json` `limitRemindersOverrides`, `setLimitRemindersOverride`, `null` drops it) with «As General» — the ✓ on its own choice or on «As General».
 A ONE-SHOT picker, like `/bot_skills`: a tap answers and EDITS the picker into the confirmation line (`… (this topic).` / `… (all topics without their own choice).` /
 `… as General — <value> (this topic).`) with no keyboard. The choice is the button's own data, so a keyboard that has gone stale still means exactly what it says;
-`lrm_g` means nothing in General. Not gated on an adapter or a session; admin-only. The module also hands the `/limits` board its two ports: `openPicker` and `getRowLabel`.
+`lrm_g` means nothing in General. Not gated on an adapter or a session; admin-only. The module also hands an older `/limits` board's reminders row `openPicker`, and
+`/limits_autoswitch`'s 🔔 setting `readScope` (what a scope holds now) and `applyPickAndWord` (the one write path: the confirmation, or the unwritable file).
 Nothing is told to the notes after a write: they read the interval at the moment a note is due (`getConversationLimitReminderIntervalMs` in `bot.ts`).
 
 ## `workerRoles.ts`

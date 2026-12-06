@@ -25,7 +25,7 @@ import {
   type WorkerRolesTap,
 } from '../../../utils/workerRolesScreenPlan';
 import type { BotCore } from './botCore';
-import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
+import { buildButtonKeyboard, buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { answerCallbackQuerySafely, answerCallbackWithFittedText } from './callbackToast';
 import { buildModelPageButtons } from './modelPage';
 
@@ -68,7 +68,7 @@ export function createWorkerRoles(ports: WorkerRolesPorts) {
   const snapshots = new Map<string, WorkerRolesSnapshot>();
 
   function buildKeyboard(screen: WorkerRolesScreen) {
-    return Markup.inlineKeyboard(screen.rows.map((row) => row.map((button) => Markup.button.callback(button.label, button.data))));
+    return buildButtonKeyboard(screen.rows);
   }
 
   async function buildOverview(): Promise<WorkerRolesScreen> {

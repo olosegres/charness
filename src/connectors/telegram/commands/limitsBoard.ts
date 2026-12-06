@@ -20,10 +20,10 @@ import { buildSkipArmedRetryCallbackData } from '../../../utils/autoContinueOnLi
 import { buildAccountSignInCallback } from '../../../utils/claudeAccountPickerPlan';
 import { getClaudeProfileLabel } from '../../../utils/claudeProfileLabels';
 import type { ClaudeUsageSnapshot } from '../../../utils/claudeUsage';
-import { getOpenCodeAccountLabel, getOpenCodeStoreAccountLabel } from '../../../utils/openCodeProfiles';
+import { getOpenCodeAccountName } from '../../../utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from '../../../utils/openCodeProviderCatalog';
 import {
-  listOpenCodeModelsOfProvider,
+  listOpenCodeModelsOfAccount,
   type FallbackChainEntry,
   type FallbackDetection,
 } from '../../../utils/fallbackChain';
@@ -160,7 +160,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
 
   /** An OpenCode account's name: a named login's, or the name kept for the provider's store login (else its provider id). */
   function readOpenCodeAccountLabel(account: { provider: string; account?: string }): string {
-    return account.account === undefined ? getOpenCodeStoreAccountLabel(getState().getOpenCodeDefaultLabels(), account.provider) : getOpenCodeAccountLabel(account.account);
+    return getOpenCodeAccountName(getState().getOpenCodeDefaultLabels(), account);
   }
 
   function getProgramWords(): { claude: string; openCode: string } {
@@ -349,8 +349,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
       if (isGeneral) { await answerCallbackQuerySafely(ctx, t('limits.openCodeInTopicOnly')); return; }
       if (!checkIsBound(key)) { await answerWithWholeText(ctx, key, t('thread.bind_required')); return; }
       const detection = await detectFallbackOptions();
-      const catalog = row.account === undefined ? detection.openCodeModels : detection.openCodeAccounts?.find(({ id }) => id === row.account)?.models ?? [];
-      const models = listOpenCodeModelsOfProvider(catalog, row.id);
+      const models = listOpenCodeModelsOfAccount(detection, { providerId: row.id, account: row.account });
       await handleProviderTap({
         ...buildPickDeps(ctx, key, messageId, isGeneral),
         providerId: row.id,

@@ -21,6 +21,7 @@
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
+import { buildLimitRemindersRowLabel } from '../utils/limitRemindersScreenPlan';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
@@ -201,22 +202,22 @@ describe('/limits_reminders, through the module', () => {
     });
   });
 
-  describe('what the /limits board\'s row asks for', () => {
+  describe('what /limits_autoswitch\'s 🔔 setting reads (the scope the module exposes)', () => {
     it('the label is the value in force for the topic: its own, General\'s, the default, Off', async () => {
-      assert.equal(limitReminders.getRowLabel(harness.key), '🔔 Reminders: every 1 h');
+      assert.equal(buildLimitRemindersRowLabel(limitReminders.readScope(harness.key, harness.isGeneral)), '🔔 Reminders: every 1 h');
       fs.writeFileSync(settingsPath, JSON.stringify({ limitReminders: { everyMinutes: 240 } }));
-      assert.equal(limitReminders.getRowLabel(harness.key), '🔔 Reminders: every 4 h', 'General\'s, for a topic that follows it');
+      assert.equal(buildLimitRemindersRowLabel(limitReminders.readScope(harness.key, harness.isGeneral)), '🔔 Reminders: every 4 h', 'General\'s, for a topic that follows it');
       await harness.state.setLimitRemindersOverride(harness.key, 0);
-      assert.equal(limitReminders.getRowLabel(harness.key), '🔔 Reminders: off', 'its own beats General\'s');
+      assert.equal(buildLimitRemindersRowLabel(limitReminders.readScope(harness.key, harness.isGeneral)), '🔔 Reminders: off', 'its own beats General\'s');
       await harness.state.setLimitRemindersOverride(harness.key, 120);
-      assert.equal(limitReminders.getRowLabel(harness.key), '🔔 Reminders: every 2 h');
+      assert.equal(buildLimitRemindersRowLabel(limitReminders.readScope(harness.key, harness.isGeneral)), '🔔 Reminders: every 2 h');
     });
 
     it('in General the label is the instance value', () => {
       harness.isGeneral = true;
-      assert.equal(limitReminders.getRowLabel(harness.key), '🔔 Reminders: every 1 h');
+      assert.equal(buildLimitRemindersRowLabel(limitReminders.readScope(harness.key, harness.isGeneral)), '🔔 Reminders: every 1 h');
       fs.writeFileSync(settingsPath, JSON.stringify({ limitReminders: { everyMinutes: 0 } }));
-      assert.equal(limitReminders.getRowLabel(harness.key), '🔔 Reminders: off');
+      assert.equal(buildLimitRemindersRowLabel(limitReminders.readScope(harness.key, harness.isGeneral)), '🔔 Reminders: off');
     });
 
     it('the opener posts the very picker the command does, as a new message of its own', async () => {

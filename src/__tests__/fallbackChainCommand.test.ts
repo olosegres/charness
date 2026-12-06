@@ -32,7 +32,10 @@ import type { SessionKey } from '../sessionKey';
 import { getFallbackChainRevision, type FallbackChainEntry, type FallbackDetection } from '../utils/fallbackChain';
 import type { ClaudeProfileUsageView } from '../utils/claudeUsage';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
+import type { LimitReminderChoice } from '../limitNotes/reminderChoices';
+import type { LimitRemindersPick } from '../utils/limitRemindersScreenPlan';
 import { setClaudeProfileLabelReader } from '../utils/claudeProfileLabels';
+import { setOpenCodeAccountLabelReader } from '../utils/openCodeProfiles';
 
 let harness: CommandHarness;
 let isGeneralTopic = true;
@@ -43,6 +46,9 @@ let armedFireAt: number | null = null;
 const usageRefreshes: Array<{ maxAgeMs?: number }> = [];
 /** What the usage refresh port does after recording the call (a test swaps in a slow or never-ending one). */
 let runUsageRefresh: () => Promise<void> = async () => {};
+/** The stand-in reminders value: General's (`null` = never chosen), the topic's own, and whether a write fails. */
+const reminders: { general: LimitReminderChoice | null; own: LimitReminderChoice | undefined; isWriteFailing: boolean } = { general: null, own: undefined, isWriteFailing: false };
+const reminderPicks: Array<{ isGeneral: boolean; pick: LimitRemindersPick }> = [];
 
 function buildProfile(name: string, loggedIn: boolean | undefined = true): ClaudeProfileUsageView {
   return { name, configDir: null, loggedIn, email: `${name}@example.com`, subscriptionType: 'max', usage: undefined, limitedUntil: null, billing: null, creditExhaustedAt: null };
@@ -80,6 +86,17 @@ describe('fallbackChain: /limits over its ports', () => {
       takeSwitchOffer: async (key, episodeId, index) => {
         switchTaps.push({ key, episodeId, index });
         return switchOutcome;
+      },
+      // A stand-in of the reminders module: General's value and the topic's own choice in memory, the confirmation worded tersely.
+      reminders: {
+        readScope: (_key, isGeneral) => ({ isGeneral, generalChoice: reminders.general, ownChoice: reminders.own }),
+        applyPickAndWord: async (_key, isGeneral, pick) => {
+          reminderPicks.push({ isGeneral, pick });
+          if (reminders.isWriteFailing) return { isApplied: false, text: 'could not write settings.json' };
+          if (isGeneral) reminders.general = pick === 'general' ? reminders.general : pick;
+          else reminders.own = pick === 'general' ? undefined : pick;
+          return { isApplied: true, text: `reminders: ${String(pick)}` };
+        },
       },
     });
     feature.registerFallbackChainCommands();
@@ -120,6 +137,8 @@ describe('fallbackChain: /limits over its ports', () => {
       'fbk_wait_on',
       'fbk_wait_off',
       'fbk_wait_same',
+      'fbk_rem_open',
+      String(/^fbk_rem_(g|0|60|120|240)$/),
       String(/^fbsw_(\d+)_(\d{1,2})$/),
     ]);
   });
@@ -129,13 +148,13 @@ describe('fallbackChain: /limits over its ports', () => {
     const picker = harness.replies.at(-1);
     assert.equal(
       picker?.text,
-      '🔁 Automatic switching on a usage limit\nDefaults for all topics.\n\n🪜 No fallback models yet — only signed-in Claude accounts are tried. ➕ Add or 🔄 Fill from connected.',
-      'the title, the General note, the empty-list note — nothing else',
+      '🔁 Automatic switching on a usage limit\nDefaults for all topics.\n\n🪜 No fallback models yet — only signed-in Claude accounts are tried. ➕ Add or 🔄 Fill from connected.\n\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset.',
+      'the title, the General note, the empty-list note, the reminders line — nothing else',
     );
     assert.doesNotMatch(picker?.text ?? '', /How it works|Auto switch|Wait for/, 'the settings are on the buttons, not repeated in the text');
     assert.deepEqual(usageRefreshes.at(-1), { maxAgeMs: 60_000 }, 'the usage is refreshed on demand (a minute\'s cache) when the screen opens');
     assert.deepEqual(harness.getKeyboardLabels(picker)[0], ['➕ Add', '🔄 Fill from connected']);
-    assert.deepEqual(harness.getKeyboardData(picker), [['fbk_add', 'fbk_prop'], ['fbk_asw_off'], ['fbk_wait_off']], 'auto switch is ON by default (the button flips it off)');
+    assert.deepEqual(harness.getKeyboardData(picker), [['fbk_add', 'fbk_prop'], ['fbk_asw_off'], ['fbk_wait_off'], ['fbk_rem_open']], 'auto switch is ON by default (the button flips it off); the reminders open their sub-menu');
   });
 
   it('«propose» on an empty chain drafts it from the detection: signed-in profiles, then the recent pick, then each provider\'s best', async () => {
@@ -147,7 +166,7 @@ describe('fallbackChain: /limits over its ports', () => {
     const rerender = harness.edits.at(-1);
     assert.equal(rerender?.messageId, pickerId);
     assert.doesNotMatch(rerender?.text ?? '', /^\d\. /m, 'the list is on the buttons, not in the text');
-    assert.match(rerender?.text ?? '', /🪜 Fallback models, top first:$/);
+    assert.match(rerender?.text ?? '', /🪜 Fallback models, top first:\n\n🔔 Reminders — /);
     const revision = getFallbackChainRevision(harness.state.getFallbackChain());
     const rows = harness.getKeyboardData(rerender);
     const labels = harness.getKeyboardLabels(rerender);
@@ -155,8 +174,8 @@ describe('fallbackChain: /limits over its ports', () => {
     assert.equal(labels[0][0], '1. Claude · Main');
     assert.equal(labels[2][0], '3. OpenCode · openai · gpt-5-mini');
     assert.match(labels[4][0], /^5\. OpenCode · google · gemini-2\.5-pro ⛔ /);
-    assert.deepEqual(rows.at(-3), ['fbk_add', 'fbk_prop', 'fbk_clear']);
-    assert.deepEqual(rows.slice(-2), [['fbk_asw_off'], ['fbk_wait_off']]);
+    assert.deepEqual(rows.at(-4), ['fbk_add', 'fbk_prop', 'fbk_clear']);
+    assert.deepEqual(rows.slice(-3), [['fbk_asw_off'], ['fbk_wait_off'], ['fbk_rem_open']]);
     for (const row of rows) for (const data of row) assert.ok(Buffer.byteLength(data) <= 64, data);
   });
 
@@ -183,13 +202,13 @@ describe('fallbackChain: /limits over its ports', () => {
     await harness.tapButton(pickerId, `fbk_rm_0_${revision}`); // the old revision: the chain moved on
     assert.equal(harness.state.getFallbackChain().length, 5, 'a stale keyboard removes nothing');
     assert.equal(harness.edits.length, editsBefore + 1, 'but the picker is re-rendered');
-    assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:$/, 'as the list');
+    assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:\n\n🔔 Reminders — /, 'as the list');
     await harness.tapButton(pickerId, `fbk_op_0_${revision}`); // a stale open
-    assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:$/);
+    assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:\n\n🔔 Reminders — /);
 
     await harness.tapButton(pickerId, `fbk_rm_4_${fresh}`);
     assert.deepEqual(harness.state.getFallbackChain().at(-1), openCode('openai', 'gpt-5'));
-    assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:$/, 'after a removal: back to the list');
+    assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:\n\n🔔 Reminders — /, 'after a removal: back to the list');
     // The last rung has no «down».
     const last = harness.state.getFallbackChain().length - 1;
     const now = getFallbackChainRevision(harness.state.getFallbackChain());
@@ -290,6 +309,95 @@ describe('fallbackChain: /limits over its ports', () => {
     assert.equal(harness.state.getFallbackChain().length, lengthBefore);
   });
 
+  it('«add» lists ACCOUNTS (D26): each provider\'s store login and every signed-in named login with a model, in the /accounts wording; a named login\'s model page is its own and its limit marks, and the rung names the login', async () => {
+    const savedDetection = detection;
+    const savedChain = harness.state.getFallbackChain();
+    detection = {
+      ...savedDetection,
+      openCodeAccounts: [
+        { id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/o3', 'openai/gpt-5'] },
+        { id: 'off', provider: 'openai', isSignedIn: false, models: [] },
+      ],
+      openCodeLimits: { ...savedDetection.openCodeLimits, 'second:openai/o3': '2999-01-01T00:00:00.000Z' },
+    };
+    setOpenCodeAccountLabelReader((id) => (id === 'second' ? 'Second' : undefined));
+    await harness.state.setFallbackChain([]);
+    try {
+      await harness.runCommand('limits_autoswitch');
+      const pickerId = harness.replies.at(-1)!.messageId!;
+      await harness.tapButton(pickerId, 'fbk_add');
+      const step = harness.edits.at(-1);
+      assert.deepEqual(harness.getKeyboardLabels(step).map((row) => row[0]).filter((label) => label.startsWith('OpenCode')), ['OpenCode · openai', 'OpenCode · Second · openai', 'OpenCode · google'], 'a signed-out login is no rung to add');
+      await harness.tapButton(pickerId, 'fbk_addp_1');
+      const page = harness.edits.at(-1);
+      assert.equal(page?.text, '➕ OpenCode · Second · openai — pick a model:');
+      const labels = harness.getKeyboardLabels(page).map((row) => row[0]);
+      assert.match(labels[0], /^o3 ⛔ /, 'the login\'s own limit mark');
+      assert.equal(labels[1], 'gpt-5', 'the store login\'s limits do not mark another login');
+      await harness.tapButton(pickerId, 'fbk_addm_1');
+      assert.deepEqual(harness.state.getFallbackChain(), [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'second' }]);
+      assert.match(harness.getKeyboardLabels(harness.edits.at(-1))[0][0], /^1\. OpenCode · Second · openai · gpt-5/);
+    } finally {
+      detection = savedDetection;
+      setOpenCodeAccountLabelReader(() => undefined);
+      await harness.state.setFallbackChain(savedChain);
+    }
+  });
+
+  it('🔔 opens the reminders\' sub-menu in the same message (D25): a topic\'s choice applies, says so and returns to the screen, whose button and source line follow; «As in General» drops it; a write that fails says why and stays', async () => {
+    isGeneralTopic = false;
+    reminders.general = 240;
+    reminders.own = undefined;
+    reminderPicks.length = 0;
+    try {
+      await harness.runCommand('limits_autoswitch');
+      const screen = harness.replies.at(-1)!;
+      assert.equal(harness.getKeyboardLabels(screen).at(-1)?.[0], '🔔 Reminders: every 4 h', 'the value in force: General\'s');
+      assert.match(screen.text ?? '', /\n🔁 as in General · ⏳ as in General · 🔔 as in General\n/);
+      await harness.tapButton(screen.messageId!, 'fbk_rem_open');
+      const menu = harness.edits.at(-1)!;
+      assert.equal(menu.messageId, screen.messageId);
+      assert.deepEqual(harness.getKeyboardLabels(menu).map((row) => row[0]), ['every 1 h', 'every 2 h', 'every 4 h', 'Off', 'As in General (every 4 h) ✓', '⬅️ Back']);
+      await harness.tapButton(screen.messageId!, 'fbk_rem_120');
+      assert.deepEqual(reminderPicks, [{ isGeneral: false, pick: 120 }]);
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'reminders: 120');
+      const back = harness.edits.at(-1)!;
+      assert.match(back.text ?? '', /^🔁 Automatic switching on a usage limit\n/, 'back on the screen');
+      assert.equal(harness.getKeyboardLabels(back).at(-1)?.[0], '🔔 Reminders: every 2 h');
+      assert.match(back.text ?? '', /🔔 set for this topic\n/);
+      await harness.tapButton(screen.messageId!, 'fbk_rem_open');
+      await harness.tapButton(screen.messageId!, 'fbk_rem_g');
+      assert.equal(reminders.own, undefined, '«As in General» drops the topic\'s own choice');
+
+      reminders.isWriteFailing = true;
+      await harness.tapButton(screen.messageId!, 'fbk_rem_open');
+      const editsBefore = harness.edits.length;
+      await harness.tapButton(screen.messageId!, 'fbk_rem_0');
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'could not write settings.json');
+      assert.equal(harness.edits.length, editsBefore, 'the sub-menu stays');
+    } finally {
+      reminders.isWriteFailing = false;
+      reminders.general = null;
+      reminders.own = undefined;
+      isGeneralTopic = true;
+    }
+  });
+
+  it('General\'s 🔔 opens the sub-menu too (four choices, no flip), with no «As in General»; that choice tapped there changes nothing', async () => {
+    isGeneralTopic = true;
+    reminderPicks.length = 0;
+    await harness.runCommand('limits_autoswitch');
+    const screen = harness.replies.at(-1)!;
+    await harness.tapButton(screen.messageId!, 'fbk_rem_open');
+    assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).map((row) => row[0]), ['every 1 h ✓', 'every 2 h', 'every 4 h', 'Off', '⬅️ Back']);
+    await harness.tapButton(screen.messageId!, 'fbk_rem_g');
+    assert.deepEqual(reminderPicks, [], 'nothing applied');
+    await harness.tapButton(screen.messageId!, 'fbk_rem_240');
+    assert.deepEqual(reminderPicks, [{ isGeneral: true, pick: 240 }]);
+    assert.equal(harness.getKeyboardLabels(harness.edits.at(-1)).at(-1)?.[0], '🔔 Reminders: every 4 h');
+    reminders.general = null;
+  });
+
   it('the add step\'s model list is the shared model page: ten to a page with the page pill, a limited model carries its ⛔ mark', async () => {
     const savedDetection = detection;
     const manyModels = Array.from({ length: 12 }, (_, index) => `openai/model-${index + 1}`);
@@ -368,7 +476,7 @@ describe('fallbackChain: /limits over its ports', () => {
     assert.equal(harness.state.getClaudeAutoSwitchOnLimitGlobalDefault(), true, 'ON before anyone chose');
     await harness.tapButton(pickerId, 'fbk_asw_off');
     assert.equal(harness.state.getClaudeAutoSwitchOnLimitGlobalDefault(), false);
-    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)).at(-2), ['fbk_asw_on']);
+    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)).at(-3), ['fbk_asw_on']);
     await harness.runCommand('fallback', 'autoswitch on'); // the old alias and verb
     assert.equal(harness.state.getClaudeAutoSwitchOnLimitGlobalDefault(), true);
     await harness.runCommand('fallback', 'autoswitch off');
@@ -386,7 +494,7 @@ describe('fallbackChain: /limits over its ports', () => {
     const pickerId = harness.replies.at(-1)!.messageId!;
     await harness.tapButton(pickerId, 'fbk_wait_off');
     assert.equal(harness.state.getAutoContinueOnLimitGlobalDefault(), false);
-    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)).at(-1), ['fbk_wait_on']);
+    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)).at(-2), ['fbk_wait_on']);
     await harness.tapButton(pickerId, 'fbk_wait_same'); // meaningless in General: nothing changes
     assert.equal(harness.state.getAutoContinueOnLimitGlobalDefault(), false);
     await harness.runCommand('limits_autoswitch', 'wait same');
@@ -403,7 +511,7 @@ describe('fallbackChain: /limits over its ports', () => {
     const picker = harness.replies.at(-1);
     assert.equal(harness.getKeyboardLabels(picker)[0][0], '✓ 1. Claude · work · opus', 'the ✓ opens the label of the rung the topic runs on');
     assert.equal(harness.getKeyboardLabels(picker)[1][0], '2. OpenCode · openai · gpt-5');
-    assert.match(picker?.text ?? '', /^🔁 Automatic switching on a usage limit\nRuns on: Claude · work · claude-opus-4-1\n🔁 as in General · ⏳ as in General\n\n🪜 Fallback models, top first:$/);
+    assert.match(picker?.text ?? '', /^🔁 Automatic switching on a usage limit\nRuns on: Claude · work · claude-opus-4-1\n🔁 as in General · ⏳ as in General · 🔔 as in General\n\n🪜 Fallback models, top first:\n\n🔔 Reminders — /);
     const revision = getFallbackChainRevision(harness.state.getFallbackChain());
     assert.deepEqual(harness.getKeyboardData(picker), [
       [`fbk_op_0_${revision}`],
@@ -411,6 +519,7 @@ describe('fallbackChain: /limits over its ports', () => {
       ['fbk_add', 'fbk_prop', 'fbk_clear'],
       ['fbk_set_asw'],
       ['fbk_set_wait'],
+      ['fbk_rem_open'],
     ], 'the same list and actions as in General, then one full-width button per setting (its sub-menu)');
     await harness.tapButton(picker!.messageId!, `fbk_op_1_${revision}`);
     await harness.tapButton(picker!.messageId!, `fbk_tg_1_${revision}`);
@@ -431,25 +540,25 @@ describe('fallbackChain: /limits over its ports', () => {
     await harness.state.setAutoContinueOnLimitOverride(harness.key, null);
     await harness.runCommand('limits_autoswitch');
     const screen = harness.replies.at(-1);
-    assert.deepEqual(harness.getKeyboardLabels(screen).slice(-2), [
+    assert.deepEqual(harness.getKeyboardLabels(screen).slice(-3, -1), [
       ['🔁 Auto switch: OFF'],
       ['⏳ Wait for reset: ON'],
     ]);
-    for (const [label] of harness.getKeyboardLabels(screen).slice(-2)) assert.ok(label.length <= 30, `${label} fits a phone button`);
-    assert.match(screen?.text ?? '', /\n🔁 as in General · ⏳ as in General\n/, 'only the source is in the text: the buttons already say name and value');
-    assert.deepEqual(harness.getKeyboardData(screen).slice(-2), [['fbk_set_asw'], ['fbk_set_wait']]);
+    for (const [label] of harness.getKeyboardLabels(screen).slice(-3, -1)) assert.ok(label.length <= 30, `${label} fits a phone button`);
+    assert.match(screen?.text ?? '', /\n🔁 as in General · ⏳ as in General · 🔔 as in General\n/, 'only the source is in the text: the buttons already say name and value');
+    assert.deepEqual(harness.getKeyboardData(screen).slice(-3, -1), [['fbk_set_asw'], ['fbk_set_wait']]);
     await harness.state.setClaudeAutoSwitchOnLimitOverride(harness.key, true);
     await harness.runCommand('limits_autoswitch');
-    assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).at(-2), ['🔁 Auto switch: ON']);
-    assert.match(harness.replies.at(-1)?.text ?? '', /\n🔁 set for this topic · ⏳ as in General\n/);
+    assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).at(-3), ['🔁 Auto switch: ON']);
+    assert.match(harness.replies.at(-1)?.text ?? '', /\n🔁 set for this topic · ⏳ as in General · 🔔 as in General\n/);
     await harness.state.setClaudeAutoSwitchOnLimitOverride(harness.key, null);
     isGeneralTopic = true;
     await harness.runCommand('limits_autoswitch');
-    assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).slice(-2), [
+    assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).slice(-3, -1), [
       ['🔁 Auto switch: OFF'],
       ['⏳ Wait for reset: ON'],
     ], 'General: the same shape');
-    assert.deepEqual(harness.getKeyboardData(harness.replies.at(-1)).slice(-2), [['fbk_asw_on'], ['fbk_wait_off']], 'General: a tap flips');
+    assert.deepEqual(harness.getKeyboardData(harness.replies.at(-1)).slice(-3, -1), [['fbk_asw_on'], ['fbk_wait_off']], 'General: a tap flips');
   });
 
   it('a topic\'s setting sub-menu: opens in the same message with ON / OFF / As in General and Back; a choice applies and returns to the screen', async () => {
@@ -475,8 +584,8 @@ describe('fallbackChain: /limits over its ports', () => {
     assert.equal(harness.state.getClaudeAutoSwitchOnLimitGlobalDefault(), false, 'a topic choice never touches the instance default');
     const backOnScreen = harness.edits.at(-1);
     assert.match(backOnScreen?.text ?? '', /🪜 /, 'the choice returns to the main screen');
-    assert.match(backOnScreen?.text ?? '', /\n🔁 set for this topic · ⏳ as in General\n/);
-    assert.deepEqual(harness.getKeyboardLabels(backOnScreen).at(-2), ['🔁 Auto switch: ON']);
+    assert.match(backOnScreen?.text ?? '', /\n🔁 set for this topic · ⏳ as in General · 🔔 as in General\n/);
+    assert.deepEqual(harness.getKeyboardLabels(backOnScreen).at(-3), ['🔁 Auto switch: ON']);
 
     await harness.tapButton(pickerId, 'fbk_set_asw');
     assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)), [['ON ✓'], ['OFF'], ['As in General (OFF)'], ['⬅️ Back']], 'the topic\'s own choice is marked');
@@ -494,7 +603,7 @@ describe('fallbackChain: /limits over its ports', () => {
     await harness.tapButton(pickerId, 'fbk_wait_off');
     assert.equal(harness.state.getAutoContinueOnLimitOverride(harness.key), false);
     assert.equal(harness.state.checkIsAutoContinueOnLimitEnabled(harness.key), false);
-    assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).at(-1), ['⏳ Wait for reset: OFF']);
+    assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).at(-2), ['⏳ Wait for reset: OFF']);
     await harness.tapButton(pickerId, 'fbk_set_wait');
     await harness.tapButton(pickerId, 'fbk_wait_same');
     assert.equal(harness.state.getAutoContinueOnLimitOverride(harness.key), undefined);
@@ -512,7 +621,7 @@ describe('fallbackChain: /limits over its ports', () => {
     assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)), [['ON'], ['OFF ✓'], ['As in General (ON)'], ['⬅️ Back']]);
     await harness.tapButton(pickerId, 'fbk_back');
     assert.match(harness.edits.at(-1)?.text ?? '', /🪜 /);
-    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)).slice(-2), [['fbk_set_asw'], ['fbk_set_wait']]);
+    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)).slice(-3, -1), [['fbk_set_asw'], ['fbk_set_wait']]);
     assert.equal(harness.state.getClaudeAutoSwitchOnLimitOverride(harness.key), false, 'Back applies nothing');
     await harness.state.setClaudeAutoSwitchOnLimitOverride(harness.key, null);
     await harness.state.setClaudeAutoSwitchOnLimitGlobalDefault(false);
@@ -526,7 +635,7 @@ describe('fallbackChain: /limits over its ports', () => {
     await harness.tapButton(pickerId, 'fbk_set_wait');
     const rerender = harness.edits.at(-1);
     assert.match(rerender?.text ?? '', /^Defaults for all topics\./m);
-    assert.deepEqual(harness.getKeyboardData(rerender).slice(-2), [['fbk_asw_on'], ['fbk_wait_off']]);
+    assert.deepEqual(harness.getKeyboardData(rerender).slice(-3, -1), [['fbk_asw_on'], ['fbk_wait_off']]);
   });
 
   it('the screen has no usage block (that is the /limits board\'s): the rows still tell a limited account by its ⛔ mark, and the usage is refreshed when the screen opens', async () => {
@@ -545,7 +654,7 @@ describe('fallbackChain: /limits over its ports', () => {
     try {
       await harness.runCommand('limits_autoswitch');
       const picker = harness.replies.at(-1);
-      assert.equal(picker?.text, '🔁 Automatic switching on a usage limit\nDefaults for all topics.\n\n🪜 Fallback models, top first:', 'a title, the General note, the list heading — no usage block');
+      assert.equal(picker?.text, '🔁 Automatic switching on a usage limit\nDefaults for all topics.\n\n🪜 Fallback models, top first:\n\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset.', 'a title, the General note, the list heading, the reminders line — no usage block');
       assert.doesNotMatch(picker?.text ?? '', /% used|⏱|5h/);
       const labels = harness.getKeyboardLabels(picker);
       assert.equal(labels[0][0], '1. Claude · personal');
@@ -588,7 +697,7 @@ describe('fallbackChain: /limits over its ports', () => {
     assert.deepEqual(harness.getKeyboardData(harness.replies.at(-1)).at(-1), [buildSkipArmedRetryCallbackData(1_800_000_000_000)]);
     armedFireAt = null;
     await harness.runCommand('limits_autoswitch');
-    assert.equal(harness.getKeyboardData(harness.replies.at(-1)).at(-1)?.[0], 'fbk_set_wait', 'without an armed wait the setting button is last');
+    assert.equal(harness.getKeyboardData(harness.replies.at(-1)).at(-1)?.[0], 'fbk_rem_open', 'without an armed wait the reminders\' setting button is last');
     isGeneralTopic = true;
   });
 
@@ -689,7 +798,7 @@ describe('fallbackChain: /limits over its ports', () => {
       assert.deepEqual(harness.state.getFallbackChain(), [claude('default')], 'nothing is added before the answer');
 
       await harness.tapButton(pickerId, 'fbk_back'); // ✖️ Cancel
-      assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:$/, 'the list is back');
+      assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:\n\n🔔 Reminders — /, 'the list is back');
       assert.deepEqual(harness.state.getFallbackChain(), [claude('default')]);
       await harness.tapButton(pickerId, `fbk_addok_${revision}`);
       assert.deepEqual(harness.state.getFallbackChain(), [claude('default')], 'the cancelled question cannot be continued');
@@ -701,7 +810,7 @@ describe('fallbackChain: /limits over its ports', () => {
       const pickerId = await pickOpenAiModel(0);
       await harness.tapButton(pickerId, `fbk_addok_${revision}`);
       assert.deepEqual(harness.state.getFallbackChain(), [claude('default'), openCode('openai', 'gpt-5')]);
-      assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:$/);
+      assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:\n\n🔔 Reminders — /);
       await harness.tapButton(pickerId, `fbk_addok_${revision}`);
       assert.equal(harness.state.getFallbackChain().length, 2);
     });

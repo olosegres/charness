@@ -262,7 +262,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     await startCharness();
     await general.sendAndAwaitReply('/timezone UTC', 'Timezone: UTC');
     const setup = await general.sendAndAwaitReply('/limits_autoswitch', 'Defaults for all topics.');
-    assert.deepEqual(general.getKeyboardLabels(setup).slice(-2), [['🔁 Auto switch: ON'], ['⏳ Wait for reset: ON']], 'ON by default, with one account and no chain');
+    assert.deepEqual(general.getKeyboardLabels(setup).slice(-3), [['🔁 Auto switch: ON'], ['⏳ Wait for reset: ON'], ['🔔 Reminders: every 1 h']], 'ON by default, with one account and no chain; the reminders at their default');
     const board = await openBoard(general, generalTopicThreadId);
     assert.match(board.message.text, /Defaults for all topics: 🔁 Auto switch: ON · ⏳ Wait for reset: ON — \/limits_autoswitch/);
     assert.deepEqual(general.getKeyboardLabels(board.message).flat(), ['✓ Claude · Main'], 'a single signed-in account, and no reminders row');
@@ -585,7 +585,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
       for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;
     });
     const setup = await general.sendAndAwaitReply('/limits_autoswitch', 'Defaults for all topics.');
-    assert.deepEqual(general.getKeyboardLabels(setup).slice(-2), [['🔁 Auto switch: OFF'], ['⏳ Wait for reset: ON']]);
+    assert.deepEqual(general.getKeyboardLabels(setup).slice(-3, -1), [['🔁 Auto switch: OFF'], ['⏳ Wait for reset: ON']]);
 
     const noticesBefore = listSwitchNotices(thirdTopic).length;
     askAgentToHitTheLimit(thirdTopicThreadId, 'LIM-9');

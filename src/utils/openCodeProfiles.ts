@@ -298,6 +298,14 @@ export interface ListOpenCodeAccountsInput {
   storeLabels: Readonly<Record<string, string>>;
 }
 
+/**
+ * @description The name of an OpenCode account by its rung's terms (`account` absent = `provider`'s store login): a named login's name, or
+ * the one kept for the store login ({@link getOpenCodeStoreAccountLabel}).
+ */
+export function getOpenCodeAccountName(storeLabels: Readonly<Record<string, string>>, target: { provider: string; account?: string }): string {
+  return target.account === undefined ? getOpenCodeStoreAccountLabel(storeLabels, target.provider) : getOpenCodeAccountLabel(target.account);
+}
+
 /** @description The name of OpenCode's own store login of `provider`: the one the operator gave it, else the provider id. */
 export function getOpenCodeStoreAccountLabel(storeLabels: Readonly<Record<string, string>>, provider: string): string {
   return storeLabels[provider] ?? provider;

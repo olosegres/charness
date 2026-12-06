@@ -10,7 +10,8 @@
  *     shorten the interval, and Off still stays off)
  *   → a topic's picker: «as General (off)» with ✓ on «As General»; a tap on 1 h is the topic's own choice, `state.json` keeps it, and
  *     THAT topic's next prompt carries the reminder while the topic that follows General's Off still gets none
- *   → the `/limits` board has no reminders row (D24): a topic's own pick and General's go through `/limits_reminders`
+ *   → `/limits_autoswitch`'s 🔔 setting (D25): its button names the value in force, its sub-menu applies a topic's choice and General's
+ *     and returns; the `/limits` board has no reminders row (D24); `/limits_reminders` shows the same value
  *   → a topic's own Off beats General's interval — read from the prompts again; «As General» drops the topic's own choice, says what it
  *     follows now, and the next prompt follows General's 4 h
  *   → the same screens in Russian (the chat's language)
@@ -229,28 +230,35 @@ describe('/limits_reminders end to end: built charness, fake Bot API, fake agent
     assert.doesNotMatch(getPromptText(secondLabel), /\[Accounts/, 'the topic that follows General\'s Off gets none');
   });
 
-  it('the /limits board has no reminders row any more (D24): only the accounts; a topic\'s own pick through /limits_reminders is kept for that topic alone', async () => {
+  it('/limits_autoswitch has the 🔔 setting (D25): its button names the value in force; its sub-menu opens in the same message, a choice applies, says so and returns; the /limits board has no row', async () => {
     const board = await openLimitsBoard(fakeTelegram, second, secondThreadId);
-    const labels = second.getKeyboardLabels(board.message).flat();
-    assert.ok(labels.some((label) => label.includes('Claude · ')), 'the account rows');
-    assert.equal(labels.some((label) => label.startsWith('🔔')), false, 'no reminders row');
-    assert.equal(second.getKeyboardData(board.message).flat().includes('lim_rem'), false);
+    assert.equal(second.getKeyboardLabels(board.message).flat().some((label) => label.startsWith('🔔')), false, 'no reminders row on /limits (D24)');
 
-    const picker = await second.sendAndAwaitReply('/limits_reminders', 'Limit reminders to agents — this topic');
-    assert.ok(picker.text.endsWith('Now: as General (off)'), picker.text);
-    const confirmation = await tapPicker(second, picker, 'lrm_120');
-    assert.equal(confirmation.text, '🔔 Limit reminders: every 2 h (this topic).');
-    await waitForPersistedOverride(secondTopicKey, 120, 'topic B\'s own 2 h');
+    const screen = await second.sendAndAwaitReply('/limits_autoswitch', 'Automatic switching on a usage limit');
+    assert.match(screen.text, /🔁 as in General · ⏳ as in General · 🔔 as in General\n/, 'topic B follows General');
+    assert.match(screen.text, /\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset\.$/);
+    assert.equal(second.getKeyboardLabels(screen).flat().at(-1), '🔔 Reminders: off', 'General\'s Off is in force');
+    await second.tapAndAwaitAnswer(screen, 'fbk_rem_open');
+    await second.waitForMessageText('the 🔔 sub-menu', screen, (text) => text.startsWith('🔔 Limit reminders to agents — this topic\n'));
+    assert.deepEqual(second.getKeyboardLabels(screen).map((row) => row[0]), ['every 1 h', 'every 2 h', 'every 4 h', 'Off', 'As in General (off) ✓', '⬅️ Back']);
+    const toast = await second.tapAndAwaitAnswer(screen, 'fbk_rem_120');
+    assert.equal(toast, '🔔 Limit reminders: every 2 h (this topic).');
+    await second.waitForMessageText('the screen back with the new value', screen, (text) => text.includes('🔔 set for this topic'));
+    assert.equal(second.getKeyboardLabels(screen).flat().at(-1), '🔔 Reminders: every 2 h');
+    await waitForPersistedOverride(secondTopicKey, 120, 'topic B\'s own 2 h, the very value /limits_reminders writes');
   });
 
-  it('General\'s /limits_reminders sets the instance value for every topic without a choice of its own; General\'s board has no reminders row either', async () => {
-    const board = await openLimitsBoard(fakeTelegram, general, generalTopicThreadId);
-    assert.equal(general.getKeyboardLabels(board.message).flat().some((label) => label.startsWith('🔔')), false);
-    const picker = await general.sendAndAwaitReply('/limits_reminders', 'Limit reminders to agents');
-    assert.deepEqual(general.getKeyboardLabels(picker), [['1 h', '2 h', '4 h', 'Off ✓']]);
-    const confirmation = await tapPicker(general, picker, 'lrm_240');
-    assert.equal(confirmation.text, '🔔 Limit reminders: every 4 h (all topics without their own choice).');
+  it('General\'s 🔔 sub-menu sets the instance value for every topic without a choice of its own (no «As in General»); the value is the one /limits_reminders shows', async () => {
+    const screen = await general.sendAndAwaitReply('/limits_autoswitch', 'Automatic switching on a usage limit');
+    await general.tapAndAwaitAnswer(screen, 'fbk_rem_open');
+    await general.waitForMessageText('General\'s 🔔 sub-menu', screen, (text) => text.startsWith('🔔 Limit reminders to agents\n'));
+    assert.deepEqual(general.getKeyboardLabels(screen).map((row) => row[0]), ['every 1 h', 'every 2 h', 'every 4 h', 'Off ✓', '⬅️ Back']);
+    const toast = await general.tapAndAwaitAnswer(screen, 'fbk_rem_240');
+    assert.equal(toast, '🔔 Limit reminders: every 4 h (all topics without their own choice).');
+    await general.waitForMessageText('the screen back', screen, (text) => text.startsWith('🔁 Automatic switching on a usage limit'));
     assert.equal((readSettingsFile().limitReminders as { everyMinutes?: number }).everyMinutes, 240);
+    const picker = await general.sendAndAwaitReply('/limits_reminders', 'Limit reminders to agents');
+    assert.deepEqual(general.getKeyboardLabels(picker), [['1 h', '2 h', '4 h ✓', 'Off']], '/limits_reminders shows the same value');
   });
 
   it('a topic\'s own Off beats General\'s interval, a topic\'s own interval beats it the other way — read from the prompts', async () => {

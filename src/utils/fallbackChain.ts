@@ -364,6 +364,15 @@ export function listOpenCodeProviders(models: readonly string[]): string[] {
   return providers;
 }
 
+/**
+ * @description The model ids an OpenCode ACCOUNT offers for its provider: the store's catalog for the store login (`account` absent), the
+ * named login's own catalog otherwise (none for a login the detection does not know).
+ */
+export function listOpenCodeModelsOfAccount(detection: Pick<FallbackDetection, 'openCodeModels' | 'openCodeAccounts'>, target: { providerId: string; account?: string }): string[] {
+  const catalog = target.account === undefined ? detection.openCodeModels : detection.openCodeAccounts?.find(({ id }) => id === target.account)?.models ?? [];
+  return listOpenCodeModelsOfProvider(catalog, target.providerId);
+}
+
 /** The model ids of one provider, in catalog order. */
 export function listOpenCodeModelsOfProvider(models: readonly string[], providerId: string): string[] {
   const ids: string[] = [];

@@ -3,7 +3,7 @@
  * (on / off, the staleness reminder's interval). The lists are read-only here: an item is changed by telling the
  * agent. See README.md in this folder.
  */
-import { Markup, type Context } from 'telegraf';
+import type { Context } from 'telegraf';
 import { t } from '../../../i18n';
 import { loadInstanceSettingsForUpdate, saveInstanceSettingsChange } from '../../../instanceSettings';
 import { keyToString, tryKeyFromString, type SessionKey } from '../../../sessionKey';
@@ -15,7 +15,7 @@ import type { TodoItem } from '../../../todos/types';
 import { formatLocalClock } from '../../../utils/localClock';
 import { getTopicNameOrFolder } from '../../../utils/topicLabel';
 import type { BotCore } from './botCore';
-import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
+import { buildButtonKeyboard, buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { answerCallbackQuerySafely } from './callbackToast';
 
 /** How many characters of an item's title a Telegram line shows. */
@@ -211,7 +211,7 @@ export function renderTodoProjectPicker(topicLabel: string, project: TodoProject
 
 /** @description A screen's buttons as the inline keyboard. */
 function buildTodoKeyboard(screen: TodoScreen): object {
-  return screen.rows.length === 0 ? {} : Markup.inlineKeyboard(screen.rows.map((row) => row.map((button) => Markup.button.callback(button.label, button.data))));
+  return screen.rows.length === 0 ? {} : buildButtonKeyboard(screen.rows);
 }
 
 /** The picker snapshots kept: one per picker message, the oldest dropped. */

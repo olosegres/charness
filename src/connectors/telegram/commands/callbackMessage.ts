@@ -1,7 +1,7 @@
 /**
  * The message a callback button sits on.
  */
-import type { Context } from 'telegraf';
+import { Markup, type Context } from 'telegraf';
 import type { SessionKey } from '../../../sessionKey';
 
 /**
@@ -40,6 +40,11 @@ export function buildMessageSnapshotKey(key: SessionKey, messageId: number): str
 export function createDrawingRevisions(): { allocate: () => number } {
   let last = 0;
   return { allocate: () => { last += 1; return last; } };
+}
+
+/** @description The inline keyboard of a screen drawn as plain rows of `{ label, data }` buttons (the pure screen plans' shape). */
+export function buildButtonKeyboard(rows: ReadonlyArray<ReadonlyArray<{ label: string; data: string }>>) {
+  return Markup.inlineKeyboard(rows.map((row) => row.map((button) => Markup.button.callback(button.label, button.data))));
 }
 
 /**
