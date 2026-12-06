@@ -11,6 +11,7 @@ import { checkIsShortStatedReset, classifyAgentApiError, usageLimitDefaultMs } f
 import { checkIsInstalled, defaultOpenCodeUrl, installTool, checkIsOpenCodeServerRunning, ensureOpenCodeServer, getOpenCodeChildEnv, getOpenCodeServerAuthHeaders, getOpenCodeServerHealth, getToolCommand, getToolLaunch, onOpenCodeServerExit, readOpenCodeServerExposure, readOpenCodeServerLaunch, restartOpenCodeServer, type OpenCodeServerExposure } from '../installManager';
 import { createOpenCodeProfileServer } from './openCodeProfileServer';
 import { getOpenCodeProfileEnv, type OpenCodeProfile } from '../utils/openCodeProfiles';
+import { checkIsValidProviderId, parseOpenCodeProviderCatalog, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import { resolveDataDir } from '../state';
 import { appendDiagLog } from '../diagLog';
 import { sleep } from '../utils';
@@ -1306,8 +1307,8 @@ const modelsCacheTtlMs = 5 * 60 * 1000; // 5 minutes
 let cachedProviders: ParsedProvidersConfig | null = null;
 let providersCacheTime = 0;
 const providersCacheTtlMs = 5 * 60 * 1000;
-
-const providerIdRe = /^[a-z0-9][a-z0-9._-]*$/;
+/** The default server's `GET /provider` catalog, cached with the providers config (same TTL, same reset). */
+let cachedProviderCatalog: { catalog: OpenCodeProviderCatalog; time: number } | null = null;
 
 /**
  * @description Provider → model configuration map. Keys are provider ids
@@ -1356,10 +1357,6 @@ export function buildPromptBody(
     body.variant = effortLevel;
   }
   return body;
-}
-
-export function checkIsValidProviderId(providerId: string): boolean {
-  return providerIdRe.test(providerId);
 }
 
 function checkIsOpenCodeTokenCount(value: unknown): value is number {
@@ -1681,6 +1678,7 @@ export function resetOpenCodeProviderCaches(): void {
   modelsCacheTime = 0;
   cachedProviders = null;
   providersCacheTime = 0;
+  cachedProviderCatalog = null;
 }
 
 /**
@@ -1904,6 +1902,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   private baseUrl: string;
   private readonly profileServer?: ReturnType<typeof createOpenCodeProfileServer>;
   private profileProvidersCache?: { config: ParsedProvidersConfig; time: number };
+  private profileProviderCatalogCache?: { catalog: OpenCodeProviderCatalog; time: number };
 
   /**
    * Grace period (ms) the fallback rename waits for opencode's native
@@ -2247,6 +2246,14 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   async reloadProviderAuth(): Promise<boolean> {
     if (this.profileServer && !this.profileServer.checkIsRunning()) return true;
     return this.restartServer(true);
+  }
+
+  /**
+   * @description Stop a named login's server for good — the account is being removed and no topic runs on it any more. The
+   * shared server's adapter has nothing to stop.
+   */
+  async stopProfileServer(): Promise<void> {
+    await this.profileServer?.stop();
   }
 
   private getServerUrl(): string {
@@ -3296,6 +3303,22 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       providersCacheTime = now;
     }
     return parsed;
+  }
+
+  /**
+   * @description The server's provider catalog (`GET /provider`: every provider with its name, source and key variables,
+   * and the connected ids), cached like {@link getProvidersConfig}. The body also carries every model of every provider;
+   * only the parsed catalog is kept. Throws on a server/transport error.
+   */
+  async getProviderCatalog(): Promise<OpenCodeProviderCatalog> {
+    const now = Date.now();
+    const cached = this.profileServer ? this.profileProviderCatalogCache : cachedProviderCatalog;
+    if (cached && now - cached.time < providersCacheTtlMs) return cached.catalog;
+    await this.ensureProviderAuthServerReady();
+    const entry = { catalog: parseOpenCodeProviderCatalog(await this.apiRequest<unknown>('GET', '/provider')), time: now };
+    if (this.profileServer) this.profileProviderCatalogCache = entry;
+    else cachedProviderCatalog = entry;
+    return entry.catalog;
   }
 
   /**

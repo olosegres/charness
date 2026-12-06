@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import type { Locale } from './i18n';
 import type { OpenCodeAuthMethod } from './utils/openCodeAuthLogin';
+import type { OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { McpHealOutcome } from './utils/claudeMcpHeal';
 import type { SessionKey } from './sessionKey';
 import type { OutboundHints } from './platform/outbound';
@@ -1342,6 +1343,12 @@ export interface AgentAdapter extends EventEmitter {
    * method for ordinary providers in its full provider catalog.
    */
   fetchProviderAuthMethods?(providerId: string): Promise<OpenCodeAuthMethod[]>;
+
+  /**
+   * The backend's provider catalog: every provider it knows (name, how it is enabled, its key variables) and the ids it
+   * can use now — what lists OpenCode accounts and the providers to add. OpenCode only; throws on a server error.
+   */
+  getProviderCatalog?(): Promise<OpenCodeProviderCatalog>;
 
   /**
    * Reload provider credentials after an out-of-band OAuth login. OpenCode

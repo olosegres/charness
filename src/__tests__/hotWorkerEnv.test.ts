@@ -135,7 +135,8 @@ test('OpenCode OAuth uses the stripped child environment at its spawn boundary',
   const functionEnd = loginSource.indexOf('\n  async function ', functionStart + 1);
   const functionSource = loginSource.slice(functionStart, functionEnd);
   assert.ok(functionStart >= 0);
-  assert.match(functionSource, /const env:[^=]+ = getOpenCodeChildEnv\(\)/);
+  // A named OpenCode login's env is the stripped child env with its own data home over it — never `process.env`.
+  assert.match(functionSource, /const env(?::[^=]+)? = (?:profile \? getOpenCodeProfileEnv\(getOpenCodeChildEnv\(\), profile\) : )?getOpenCodeChildEnv\(\)/);
   assert.doesNotMatch(functionSource, /const env:[^=]+ = \{ \.\.\.process\.env \}/);
   assert.match(functionSource, /spawnPty\([\s\S]*?\{[\s\S]*?\benv,\s*\n\s*\}\)/);
   assert.doesNotMatch(functionSource, /spawnPty\([\s\S]*?env:\s*process\.env/);
@@ -152,7 +153,7 @@ test('OpenCode models uses the stripped child environment at its exec boundary',
   assert.ok(functionStart >= 0);
   assert.match(
     functionSource,
-    /execFileAsync\([\s\S]*?\{[\s\S]*?env:\s*getOpenCodeChildEnv\(\)[\s\S]*?\}\)/,
+    /execFileAsync\([\s\S]*?\{[\s\S]*?env:\s*(?:profile \? getOpenCodeProfileEnv\(getOpenCodeChildEnv\(\), profile\) : )?getOpenCodeChildEnv\(\)[\s\S]*?\}\)/,
   );
   assert.doesNotMatch(functionSource, /execFileAsync\([\s\S]*?env:\s*process\.env/);
 });

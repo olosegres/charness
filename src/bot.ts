@@ -9614,6 +9614,11 @@ const openCodeWorkerAccounts = createOpenCodeWorkerAccounts({
   getDataDir: resolveDataDir,
   getDefaultEnv: () => ({ XDG_DATA_HOME: process.env.XDG_DATA_HOME, HOME: os.homedir() }),
   getDefaultUsage: () => state.getOpenCodeProviderUsage(chatGptProviderId),
+  usageStore: {
+    getAll: () => state.getOpenCodeAccountUsages(),
+    save: (id, record) => state.setOpenCodeAccountUsage(id, record),
+    remove: (id) => state.deleteOpenCodeAccountUsage(id),
+  },
 });
 
 /**

@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { writeJsonFileAtomically } from '../configDirFile';
+import { dataDirFs } from '../dataDirFs';
 import { checkIsProcessIdentityCurrent, getOpenCodeChildEnv, getOpenCodeServeEnv, getToolCommand, getToolLaunch, signalExternallyHostedProcess, startExternallyParentedProcess, type ExternalProcessIdentity } from '../installManager';
 import { sleep } from '../utils';
 import { installOpenCodeCompactPlugin } from '../utils/openCodeCompactPlugin';
@@ -59,6 +60,7 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
   const recordFile = path.join(profile.dataHome, '.server');
   let running: ProfileServerRecord | null = null;
   let startup: Promise<void> | null = null;
+  let isStopped = false;
 
   async function start(): Promise<void> {
     const existing = readServerRecord(recordFile);
@@ -114,6 +116,7 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
   }
 
   function ensure(): Promise<void> {
+    if (isStopped) return Promise.reject(new Error('OpenCode account was removed'));
     if (startup) return startup;
     if (running && checkIsProcessIdentityCurrent(running)) return Promise.resolve();
     running = null;
@@ -134,15 +137,33 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
     await ensure();
   }
 
-  setInterval(() => {
+  /** Ends the process for good (the account is removed): never seen as a crash, the record file removed; one left by an earlier bot run too. */
+  async function stop(): Promise<void> {
+    isStopped = true;
+    clearInterval(crashWatch);
+    if (startup) await startup.catch(() => undefined);
+    const record = running ?? readServerRecord(recordFile);
+    running = null;
+    if (record && checkIsProcessIdentityCurrent(record)) {
+      signalExternallyHostedProcess(record, 'SIGKILL');
+      const deadline = Date.now() + healthTimeoutMs;
+      while (Date.now() < deadline && checkIsProcessIdentityCurrent(record)) await sleep(probeIntervalMs);
+      if (checkIsProcessIdentityCurrent(record)) throw new Error('OpenCode account server did not stop');
+    }
+    dataDirFs.rmSync(recordFile, { force: true });
+  }
+
+  const crashWatch = setInterval(() => {
     if (!running || checkIsProcessIdentityCurrent(running)) return;
     running = null;
     onCrash();
-  }, processCheckIntervalMs).unref();
+  }, processCheckIntervalMs);
+  crashWatch.unref();
 
   return {
     ensure,
     restart,
+    stop,
     checkIsRunning: () => running !== null && checkIsProcessIdentityCurrent(running),
     getEndpoint: () => running ? getEndpoint(running) : '',
     getHeaders: () => running ? getHeaders(running) : {},

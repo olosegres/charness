@@ -255,7 +255,7 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
 
   it('lets the agent discover a named OpenCode login added to the running bot without hiding the default', async () => {
     const profile = writeIntoRunningInstance(getLayout(), () => {
-      const named = createOpenCodeProfile(getLayout().dataDir, 'second', 'Second ChatGPT');
+      const named = createOpenCodeProfile(getLayout().dataDir, 'second', 'Second ChatGPT', 'openai');
       const authFile = getOpenCodeAuthFilePath({ XDG_DATA_HOME: named.dataHome });
       dataDirFs.mkdirSync(path.dirname(authFile));
       dataDirFs.writeFileSync(authFile, JSON.stringify({ openai: { type: 'oauth', access: 'fixture-only', expires: 1 } }));

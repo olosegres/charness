@@ -359,8 +359,23 @@ export function getOpenCodeProfileAdapter(profile?: OpenCodeProfile): AgentAdapt
   return getAdapterInstance(openCodeAdapterName, profile);
 }
 
+/**
+ * @description Stops a named OpenCode login's server and forgets its adapter (the account is being removed; its topics have
+ * moved off it). A process an earlier bot run left is stopped too, through a throw-away adapter when this run never made one.
+ */
+export async function releaseOpenCodeProfileAdapter(profile: OpenCodeProfile): Promise<void> {
+  const instanceKey = getAdapterInstanceKey(openCodeAdapterName, profile);
+  const adapter = adapterInstances.get(instanceKey);
+  adapterInstances.delete(instanceKey);
+  await (adapter instanceof OpenCodeAdapter ? adapter : new OpenCodeAdapter(profile)).stopProfileServer();
+}
+
+function getAdapterInstanceKey(name: string, profile?: OpenCodeProfile): string {
+  return profile ? `${name}:${profile.id}` : name;
+}
+
 function getAdapterInstance(name: string, profile?: OpenCodeProfile): AgentAdapter {
-  const instanceKey = profile ? `${name}:${profile.id}` : name;
+  const instanceKey = getAdapterInstanceKey(name, profile);
   let adapter = adapterInstances.get(instanceKey);
   if (!adapter) {
     const factory = adapterFactories[name];

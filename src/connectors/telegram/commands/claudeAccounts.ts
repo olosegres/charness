@@ -17,7 +17,7 @@ import { appendLimitsListNote, type ClaudeLoginProfile } from '../../../agentLog
 import { getRunningModelOfProvider, listOpenCodeModelsOfProvider, parseOpenCodeModelLabel, type FallbackChainEntry } from '../../../utils/fallbackChain';
 import type { BackendFamily } from '../../../utils/backendSwitchPlan';
 import { chatGptProviderId } from '../../../utils/openCodeUsage';
-import { checkIsOpenCodeProfileSignedIn, createOpenCodeProfile, listOpenCodeProfiles, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
+import { checkIsOpenCodeProfileSignedIn, createOpenCodeProfile, deriveOpenCodeProfileId, listOpenCodeProfiles, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
 import { modelPickerNoopCallback } from '../../../utils/modelPickerPlan';
 import type { OperatorSwitchOutcome } from '../../../utils/operatorSwitchPlan';
 import {
@@ -95,7 +95,7 @@ import {
   parseAccountCallbackName,
   type AccountPickerRow,
 } from '../../../utils/claudeAccountPickerPlan';
-import { checkIsValidProviderId } from '../../../adapters/openCodeAdapter';
+import { checkIsValidProviderId } from '../../../utils/openCodeProviderCatalog';
 import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import type { BotCore } from './botCore';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
@@ -851,10 +851,9 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     }
     awaitingProfileName.delete(keyToString(key));
     if (openCodeEntries) {
-      const id = deriveClaudeProfileId(label, (candidate) => openCodeEntries.some((entry) => entry.name === candidate));
       let profile: OpenCodeProfile;
       try {
-        profile = createOpenCodeProfile(getDataDir(), id, label);
+        profile = createOpenCodeProfile(getDataDir(), deriveOpenCodeProfileId(getDataDir(), label), label, chatGptProviderId);
       } catch (error) {
         console.warn('[accounts] Could not create OpenCode account:', error);
         await replyToThread(key, t('account.createFailed', { name: label }));

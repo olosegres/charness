@@ -10,7 +10,7 @@ import {
   OpenCodeAdapter,
   buildProviderApiAuthPayload,
   buildProviderAuthPath,
-  checkIsValidProviderId,
+  resetOpenCodeProviderCaches,
 } from '../adapters/openCodeAdapter';
 import type { SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -46,17 +46,6 @@ describe('OpenCode provider connect helpers', () => {
       key: 'sk-test-secret',
     });
   });
-
-  it('accepts only provider ids that are safe path segments', () => {
-    assert.equal(checkIsValidProviderId('openai'), true);
-    assert.equal(checkIsValidProviderId('github-copilot'), true);
-    assert.equal(checkIsValidProviderId('cloudflare_workers'), true);
-    assert.equal(checkIsValidProviderId('wafer.ai'), true);
-    assert.equal(checkIsValidProviderId('../openai'), false);
-    assert.equal(checkIsValidProviderId('OpenAI'), false);
-    assert.equal(checkIsValidProviderId(''), false);
-  });
-
 });
 
 describe('OpenCodeAdapter.connectProvider', () => {
@@ -128,5 +117,26 @@ describe('OpenCodeAdapter.connectProvider', () => {
 
     assert.ok(typeof result === 'string' && result.length > 0);
     assert.equal(calls.length, 0);
+  });
+});
+
+describe('OpenCodeAdapter.getProviderCatalog', () => {
+  const key: SessionKey = makeTelegramKey(-100, 4242);
+
+  it('reads `/provider` once while the cache is fresh, and again after a connect changed the sign-ins', async () => {
+    resetOpenCodeProviderCaches();
+    const { adapter, calls } = createConnectAdapter(
+      { openai: [{ type: 'api', label: 'Manually enter API Key' }] },
+      { all: [{ id: 'openrouter', name: 'OpenRouter', source: 'env', env: ['OPENROUTER_API_KEY'], models: {} }], connected: ['openrouter'] },
+    );
+    const expected = { providers: [{ id: 'openrouter', name: 'OpenRouter', source: 'env', env: ['OPENROUTER_API_KEY'] }], connected: ['openrouter'] };
+
+    assert.deepEqual(await adapter.getProviderCatalog(), expected);
+    assert.deepEqual(await adapter.getProviderCatalog(), expected);
+    assert.equal(calls.filter((call) => call.urlPath === '/provider').length, 1);
+
+    assert.equal(await adapter.connectProvider(key, 'openai', 'sk-test-secret'), null);
+    await adapter.getProviderCatalog();
+    assert.equal(calls.filter((call) => call.urlPath === '/provider').length, 2);
   });
 });

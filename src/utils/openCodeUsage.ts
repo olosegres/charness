@@ -15,6 +15,7 @@
  * {@link readOpenCodeCredentials} (one file read) and the injectable fetch.
  */
 
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import { checkIsRecord } from './checkIsRecord';
 import {
@@ -96,17 +97,66 @@ export function readOpenCodeCredentials(authFilePath: string): Record<string, Op
 
 // ── the ChatGPT reader ──
 
-/** The account id inside a ChatGPT access token (a JWT): the claim `chatgpt_account_id` under `https://api.openai.com/auth`. */
-function readAccountIdFromJwt(accessToken: string): string | null {
-  const payload = accessToken.split('.')[1];
+/** The claims of a JWT (its middle part); `null` when the token is not one. Never logs the token. */
+function readJwtClaims(token: string): Record<string, unknown> | null {
+  const payload = token.split('.')[1];
   if (payload === undefined) return null;
   try {
     const claims: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    const auth = checkIsRecord(claims) ? claims['https://api.openai.com/auth'] : null;
-    return checkIsRecord(auth) && typeof auth.chatgpt_account_id === 'string' ? auth.chatgpt_account_id : null;
+    return checkIsRecord(claims) ? claims : null;
   } catch {
     return null;
   }
+}
+
+/** The ChatGPT auth claims of an access token (`https://api.openai.com/auth`): the account id and the plan. */
+function readChatGptAuthClaims(accessToken: string): Record<string, unknown> | null {
+  const auth = readJwtClaims(accessToken)?.['https://api.openai.com/auth'];
+  return checkIsRecord(auth) ? auth : null;
+}
+
+/** The account id inside a ChatGPT access token (a JWT): the claim `chatgpt_account_id` under `https://api.openai.com/auth`. */
+function readAccountIdFromJwt(accessToken: string): string | null {
+  const accountId = readChatGptAuthClaims(accessToken)?.chatgpt_account_id;
+  return typeof accountId === 'string' ? accountId : null;
+}
+
+/** Who a ChatGPT sign-in is: the account's email and its plan (`plus`, `pro`, …), each absent when the token does not say. */
+export interface ChatGptTokenProfile {
+  email?: string;
+  plan?: string;
+}
+
+function readNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+}
+
+/**
+ * @description The email (`https://api.openai.com/profile` → `email`) and the plan (`https://api.openai.com/auth` →
+ * `chatgpt_plan_type`) a ChatGPT access token carries — read locally off its claims, no request; `null` when the token is
+ * not a JWT. The way a Claude account shows its email and plan. Never logs the token.
+ */
+export function readChatGptTokenProfile(accessToken: string): ChatGptTokenProfile | null {
+  const claims = readJwtClaims(accessToken);
+  if (claims === null) return null;
+  const profile = claims['https://api.openai.com/profile'];
+  const email = checkIsRecord(profile) ? readNonEmptyString(profile.email) : undefined;
+  const plan = readNonEmptyString(readChatGptAuthClaims(accessToken)?.chatgpt_plan_type);
+  return { ...(email === undefined ? {} : { email }), ...(plan === undefined ? {} : { plan }) };
+}
+
+/**
+ * @description A key that tells one sign-in of a provider from another and stays the same while OpenCode renews its token:
+ * the account id (on the record, else off a ChatGPT token) with the token's email — two people of one ChatGPT workspace
+ * share its account id —, else a hash of the token, else the credential's kind. A hash only: the token and the ids never
+ * leave the credential.
+ */
+export function getOpenCodeLoginKey(credential: OpenCodeProviderCredential): string {
+  const token = credential.accessToken;
+  const accountId = credential.accountId ?? (token === null ? null : readAccountIdFromJwt(token));
+  if (accountId === null && token === null) return credential.kind;
+  const identity = accountId === null ? [token] : [accountId, token === null ? null : readChatGptTokenProfile(token)?.email ?? null];
+  return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 }
 
 function clampPercent(value: number): number {

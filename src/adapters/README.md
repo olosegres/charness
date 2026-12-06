@@ -633,9 +633,18 @@ text the CLI injects goes into that one module; what makes a poor TITLE (a bare 
 
 ## OpenCode (`openCodeAdapter.ts`)
 
-Named ChatGPT accounts added in `/accounts` use the same adapter against a private loopback server per account. The profile's `XDG_DATA_HOME` isolates provider auth; `OPENCODE_DB` keeps the standard OpenCode session database shared. An idle topic detaches and resumes the same session ID on the selected server. Account servers run outside the worker tree and are re-adopted after a restart; the default server's lifecycle is unchanged.
+OpenCode ACCOUNTS (`utils/openCodeProfiles.ts`) are one sign-in of one provider each: a login in OpenCode's own store
+(`auth.json` under the default `XDG_DATA_HOME`, plus the providers the shared server enables from an environment variable,
+`opencode.json` or nothing — its `GET /provider` catalog, `getProviderCatalog`, cached with the providers config), or a
+NAMED login in `DATA_DIR/opencode-profiles/<id>/` (its `label`, its `provider` — absent = an OpenAI login from before — and
+its own `opencode/auth.json`). Named logins use the same adapter against a private loopback server per account. The
+profile's `XDG_DATA_HOME` isolates provider auth; `OPENCODE_DB` keeps the standard OpenCode session database shared. An
+idle topic detaches and resumes the same session ID on the selected server. Account servers run outside the worker tree
+and are re-adopted after a restart; removing an account stops its server for good (`releaseOpenCodeProfileAdapter`)
+and keeps the rest of its folder (workers' transcripts); its id is never given out again. The default server's
+lifecycle is unchanged.
 
-Detached `opencode run` workers do not use those servers. The bot's `claude_profiles` tool lists the default and named OpenAI logins in `openCodeAccounts`, with the environment to set and the overrides to unset. A worker's session stays in its own `XDG_DATA_HOME`; reuse that environment for `--session`. The ChatGPT reader polls each named login separately and caches its windows in memory, separate from the default provider's figures.
+Detached `opencode run` workers do not use those servers. The bot's `claude_profiles` tool lists the default and named OpenAI logins in `openCodeAccounts`, with the environment to set and the overrides to unset. A worker's session stays in its own `XDG_DATA_HOME`; reuse that environment for `--session`. The usage reader polls each named login separately and keeps its record in `state.json` (`openCodeAccountUsage`, with a hash of the sign-in it was read for, so a new sign-in in the folder never shows the old figures), separate from the default provider's figures.
 
 - **One `/global/event` stream for the whole server**, opened with the first active session anywhere and closed
   with the last. The per-folder `/event?directory=` it replaced goes silent for an aged sole subscriber (only

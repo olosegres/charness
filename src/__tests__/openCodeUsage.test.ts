@@ -18,9 +18,11 @@ import {
   chatGptUsageEndpoint,
   createOpenCodeUsagePoller,
   fetchChatGptUsage,
+  getOpenCodeLoginKey,
   openCodeUsageReaders,
   parseChatGptUsageResponse,
   parseOpenCodeCredentials,
+  readChatGptTokenProfile,
   readOpenCodeCredentials,
   type OpenCodeProviderCredential,
   type OpenCodeProviderUsageRecord,
@@ -344,5 +346,44 @@ describe('createOpenCodeUsagePoller', () => {
     assert.equal(h.reads.length, 1, 'older than the asked age');
     await h.poller.refreshAll();
     assert.equal(h.reads.length, 2, 'the timer poll has no age gate');
+  });
+});
+
+function createFixtureJwt(claims: Record<string, unknown>): string {
+  return `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`;
+}
+
+describe('readChatGptTokenProfile', () => {
+  it('reads the email and the plan off the token\'s claims, and nothing when the token says nothing or is not a JWT', () => {
+    const token = createFixtureJwt({
+      'https://api.openai.com/profile': { email: 'second@example.com' },
+      'https://api.openai.com/auth': { chatgpt_plan_type: 'plus', chatgpt_account_id: 'acc-1' },
+    });
+    assert.deepEqual(readChatGptTokenProfile(token), { email: 'second@example.com', plan: 'plus' });
+    assert.deepEqual(readChatGptTokenProfile(createFixtureJwt({ 'https://api.openai.com/auth': { chatgpt_plan_type: ' ' } })), {});
+    assert.equal(readChatGptTokenProfile(secretToken), null);
+    assert.equal(readChatGptTokenProfile('a.%%%.b'), null);
+  });
+});
+
+describe('getOpenCodeLoginKey', () => {
+  const subscription: OpenCodeProviderCredential = { kind: 'subscription', accessToken: secretToken, expiresAtMs: null, accountId: 'acc-1' };
+
+  it('stays the same when the token is renewed for the same account, and differs for another account or another person of the workspace', () => {
+    const first = createFixtureJwt({ 'https://api.openai.com/profile': { email: 'me@example.com' }, 'https://api.openai.com/auth': { chatgpt_account_id: 'acc-1' }, iat: 1 });
+    const renewed = createFixtureJwt({ 'https://api.openai.com/profile': { email: 'me@example.com' }, 'https://api.openai.com/auth': { chatgpt_account_id: 'acc-1' }, iat: 2 });
+    const colleague = createFixtureJwt({ 'https://api.openai.com/profile': { email: 'colleague@example.com' }, 'https://api.openai.com/auth': { chatgpt_account_id: 'acc-1' } });
+    const key = getOpenCodeLoginKey({ ...subscription, accessToken: first, accountId: null });
+    assert.equal(getOpenCodeLoginKey({ ...subscription, accessToken: renewed, accountId: null }), key);
+    assert.notEqual(getOpenCodeLoginKey({ ...subscription, accessToken: colleague, accountId: null }), key);
+    assert.notEqual(getOpenCodeLoginKey({ ...subscription, accessToken: first, accountId: 'acc-2' }), key);
+  });
+
+  it('a token without an account id is told apart by its hash, a record without a token by its kind; never the token itself', () => {
+    const withoutAccount = getOpenCodeLoginKey({ ...subscription, accountId: null });
+    assert.match(withoutAccount, /^[0-9a-f]{64}$/);
+    assert.notEqual(withoutAccount, getOpenCodeLoginKey({ ...subscription, accessToken: 'another-token', accountId: null }));
+    assert.equal(getOpenCodeLoginKey({ kind: 'apiKey', accessToken: null, expiresAtMs: null, accountId: null }), 'apiKey');
+    assert.doesNotMatch(getOpenCodeLoginKey(subscription), new RegExp(secretToken));
   });
 });

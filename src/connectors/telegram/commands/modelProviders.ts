@@ -8,7 +8,7 @@ import { openCodeAdapterName } from '../../../adapters/adapterNames';
 import type { AgentAdapter, EffortSetOutcome } from '../../../types';
 import type { SessionKey } from '../../../sessionKey';
 import { keyToString } from '../../../sessionKey';
-import { checkIsValidProviderId } from '../../../adapters/openCodeAdapter';
+import { checkIsValidProviderId } from '../../../utils/openCodeProviderCatalog';
 import { t } from '../../../i18n';
 import {
   type ModelCatalog,

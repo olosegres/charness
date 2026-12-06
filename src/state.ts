@@ -35,6 +35,7 @@ import type { ClaudeApiCreditSpend } from './utils/claudeApiCredit';
 import type { ClaudeAuthRefusal, ClaudeAuthRefusalStatusCheckEnd } from './utils/claudeAuthRefusal';
 import type { ClaudeAccountAlertState } from './utils/claudeAccountAlert';
 import type { OpenCodeProviderUsageRecord } from './utils/openCodeUsage';
+import type { OpenCodeAccountUsageRecord } from './utils/openCodeProfiles';
 import { pushRecentModel } from './utils/modelRecentPlan';
 import { checkIsQuestionWaitChoice, type QuestionWaitChoice } from './utils/questionWaitChoices';
 import { checkIsLimitReminderChoice, type LimitReminderChoice } from './limitNotes/reminderChoices';
@@ -692,6 +693,13 @@ export interface StateV1 {
    * `/accounts`. A provider absent here shows nothing beyond its name.
    */
   openCodeProviderUsage?: Record<string, OpenCodeProviderUsageRecord>;
+  /**
+   * The usage of each NAMED OpenCode login (`DATA_DIR/opencode-profiles/<id>/`, `utils/openCodeProfiles.ts`) by its id — the
+   * twin of `openCodeProviderUsage`, with the sign-in the figures were read for.
+   */
+  openCodeAccountUsage?: Record<string, OpenCodeAccountUsageRecord>;
+  /** The operator's names for the accounts in OpenCode's own sign-in store, by provider id; absent = named by the provider id. */
+  openCodeDefaultLabels?: Record<string, string>;
   parkedSessions?: Record<string, ParkedSession>;
   /** The update engine's bookkeeping (`selfUpdate/updateEngine.ts`): check times, first-seen times, failed and announced targets. */
   selfUpdate?: SelfUpdateRecord;
@@ -2880,6 +2888,42 @@ export class StateStore {
   setOpenCodeProviderUsage(providerId: string, record: OpenCodeProviderUsageRecord): void {
     (this.state.openCodeProviderUsage ??= {})[providerId] = record;
     this.scheduleSave();
+  }
+
+  /** The recorded usage of every named OpenCode login (`utils/openCodeProfiles.ts`), by its id. */
+  getOpenCodeAccountUsages(): Readonly<Record<string, OpenCodeAccountUsageRecord>> {
+    return this.state.openCodeAccountUsage ?? {};
+  }
+
+  /** Store a named login's record (debounced, like {@link setOpenCodeProviderUsage}). */
+  setOpenCodeAccountUsage(id: string, record: OpenCodeAccountUsageRecord): void {
+    (this.state.openCodeAccountUsage ??= {})[id] = record;
+    this.scheduleSave();
+  }
+
+  /** Drop a removed named login's record. */
+  deleteOpenCodeAccountUsage(id: string): void {
+    if (!this.state.openCodeAccountUsage?.[id]) return;
+    delete this.state.openCodeAccountUsage[id];
+    if (Object.keys(this.state.openCodeAccountUsage).length === 0) delete this.state.openCodeAccountUsage;
+    this.scheduleSave();
+  }
+
+  /** The operator's names for OpenCode's own sign-in store accounts, by provider id. */
+  getOpenCodeDefaultLabels(): Readonly<Record<string, string>> {
+    return this.state.openCodeDefaultLabels ?? {};
+  }
+
+  /** Name a store account; `null` (or its provider id) gives it back its provider id as its name. Flushed at once: the operator just typed it. */
+  async setOpenCodeDefaultLabel(providerId: string, label: string | null): Promise<void> {
+    if (label === null || label === providerId) {
+      if (!this.state.openCodeDefaultLabels?.[providerId]) return;
+      delete this.state.openCodeDefaultLabels[providerId];
+      if (Object.keys(this.state.openCodeDefaultLabels).length === 0) delete this.state.openCodeDefaultLabels;
+    } else {
+      (this.state.openCodeDefaultLabels ??= {})[providerId] = label;
+    }
+    await this.flush();
   }
 
   // ── Claude account profiles (`/account`) ──

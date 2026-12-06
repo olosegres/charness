@@ -1,3 +1,11 @@
+/**
+ * `utils/openCodeProfiles.ts` — OpenCode accounts: named logins in their own folders (provider file, a folder from before
+ * without one, rename, API-key sign-in, removal that keeps the workers' data, ids never reused), the listing of every
+ * account (OpenCode's own store, providers enabled by the environment / config / nothing, named logins) in OpenCode's
+ * order with ChatGPT email and plan, the name rules across Claude and OpenCode, and the usage of named logins kept in
+ * the state store.
+ */
+
 /** Test case: N/A; Charness has no Jira tracker. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -5,30 +13,102 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { getOpenCodeAuthFilePath } from '../utils/openCodeAuthLogin';
-import { checkIsOpenCodeProfileSignedIn, createOpenCodeProfile, createOpenCodeWorkerAccounts, getOpenCodeProfileEnv, listOpenCodeProfiles } from '../utils/openCodeProfiles';
+import { checkClaudeProfileLabel } from '../utils/claudeProfileLabels';
+import {
+  checkIsOpenCodeProfileSignedIn,
+  createOpenCodeProfile,
+  createOpenCodeWorkerAccounts,
+  deriveOpenCodeProfileId,
+  getOpenCodeAccountNameEntries,
+  getOpenCodeProfile,
+  getOpenCodeProfileEnv,
+  listOpenCodeAccounts,
+  listOpenCodeProfiles,
+  removeOpenCodeProfile,
+  renameOpenCodeProfile,
+  writeOpenCodeProfileApiKey,
+  type OpenCodeAccountUsageRecord,
+} from '../utils/openCodeProfiles';
+import { parseOpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import { mergeClaudeUsageSnapshot } from '../utils/claudeUsage';
 
-test('named OpenCode profiles reject unsafe ids and never reuse a credential directory', (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'open-code-profiles-'));
+function createTempDirectory(context: { after: (fn: () => void) => void }, prefix: string): string {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  assert.deepEqual(listOpenCodeProfiles(directory), []);
-  assert.throws(() => createOpenCodeProfile(directory, '../work', 'Work'), /Invalid/);
-  const work = createOpenCodeProfile(directory, 'work', 'Work');
-  const personal = createOpenCodeProfile(directory, 'personal', 'Personal');
-  assert.throws(() => createOpenCodeProfile(directory, 'work', 'New name'), { code: 'EEXIST' });
-  assert.deepEqual(listOpenCodeProfiles(directory).sort((a, b) => a.id.localeCompare(b.id)), [personal, work]);
+  return directory;
+}
 
-  const workAuth = getOpenCodeAuthFilePath({ XDG_DATA_HOME: work.dataHome });
-  fs.mkdirSync(path.dirname(workAuth));
-  fs.writeFileSync(workAuth, JSON.stringify({ openai: { type: 'api', key: 'fake' } }));
-  assert.equal(checkIsOpenCodeProfileSignedIn(work), false);
-  fs.writeFileSync(workAuth, JSON.stringify({ openai: { type: 'oauth' } }));
+function writeAuth(dataHome: string, auth: Record<string, unknown>): void {
+  const authFile = getOpenCodeAuthFilePath({ XDG_DATA_HOME: dataHome });
+  fs.mkdirSync(path.dirname(authFile), { recursive: true });
+  fs.writeFileSync(authFile, JSON.stringify(auth));
+}
+
+function createFixtureChatGptToken(email: string, plan: string): string {
+  const claims = { 'https://api.openai.com/profile': { email }, 'https://api.openai.com/auth': { chatgpt_plan_type: plan, chatgpt_account_id: `acc-${email}` } };
+  return `fixture.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.secret-signature`;
+}
+
+test('named OpenCode profiles reject unsafe ids and providers and never reuse a credential directory', (context) => {
+  const directory = createTempDirectory(context, 'open-code-profiles-');
+  assert.deepEqual(listOpenCodeProfiles(directory), []);
+  assert.throws(() => createOpenCodeProfile(directory, '../work', 'Work', 'openai'), /Invalid OpenCode profile id/);
+  assert.throws(() => createOpenCodeProfile(directory, 'work', 'Work', '../openai'), /Invalid OpenCode provider id/);
+  const work = createOpenCodeProfile(directory, 'work', 'Work', 'openai');
+  const team = createOpenCodeProfile(directory, 'team', 'Team', 'openrouter');
+  assert.throws(() => createOpenCodeProfile(directory, 'work', 'New name', 'openai'), { code: 'EEXIST' });
+  assert.deepEqual(listOpenCodeProfiles(directory).sort((a, b) => a.id.localeCompare(b.id)), [team, work]);
+  assert.equal(fs.statSync(path.join(team.dataHome, 'provider')).mode & 0o777, 0o600);
+
+  writeAuth(work.dataHome, { openrouter: { type: 'api', key: 'fake' } });
+  assert.equal(checkIsOpenCodeProfileSignedIn(work), false, 'a sign-in of another provider does not sign the login in');
+  writeAuth(work.dataHome, { openai: { type: 'api', key: 'fake' } });
+  assert.equal(checkIsOpenCodeProfileSignedIn(work), true, 'an API key signs it in, as a subscription does');
+  writeAuth(work.dataHome, { openai: { type: 'oauth' } });
   assert.equal(checkIsOpenCodeProfileSignedIn(work), true);
-  assert.equal(checkIsOpenCodeProfileSignedIn(personal), false);
+  assert.equal(checkIsOpenCodeProfileSignedIn(team), false);
+});
+
+test('a folder from before the provider file is an OpenAI login; a folder with an unreadable provider is not listed', (context) => {
+  const directory = createTempDirectory(context, 'open-code-legacy-');
+  const legacy = createOpenCodeProfile(directory, 'second', 'Second', 'openai');
+  fs.rmSync(path.join(legacy.dataHome, 'provider'));
+  assert.deepEqual(getOpenCodeProfile(directory, 'second'), legacy);
+  fs.writeFileSync(path.join(legacy.dataHome, 'provider'), 'Not A Provider');
+  assert.equal(getOpenCodeProfile(directory, 'second'), undefined);
+  assert.deepEqual(listOpenCodeProfiles(directory), []);
+});
+
+test('rename, API-key sign-in and removal of a named login; a removed folder keeps the workers\' data and its id is never given out again', (context) => {
+  const directory = createTempDirectory(context, 'open-code-lifecycle-');
+  const team = createOpenCodeProfile(directory, deriveOpenCodeProfileId(directory, 'Team'), 'Team', 'openrouter');
+  assert.equal(team.id, 'team');
+
+  const renamed = renameOpenCodeProfile(team, 'Team keys');
+  assert.deepEqual(getOpenCodeProfile(directory, 'team'), renamed);
+
+  writeOpenCodeProfileApiKey(renamed, 'sk-or-fixture');
+  const authFile = getOpenCodeAuthFilePath({ XDG_DATA_HOME: team.dataHome });
+  assert.deepEqual(JSON.parse(fs.readFileSync(authFile, 'utf8')), { openrouter: { type: 'api', key: 'sk-or-fixture' } });
+  assert.equal(fs.statSync(authFile).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.dirname(authFile)).mode & 0o777, 0o700);
+  assert.equal(checkIsOpenCodeProfileSignedIn(renamed), true);
+
+  const workerTranscript = path.join(team.dataHome, 'opencode', 'storage', 'session.json');
+  fs.mkdirSync(path.dirname(workerTranscript), { recursive: true });
+  fs.writeFileSync(workerTranscript, '{}');
+  removeOpenCodeProfile(renamed);
+  assert.equal(fs.existsSync(authFile), false);
+  assert.equal(fs.existsSync(path.join(team.dataHome, 'label')), false);
+  assert.equal(fs.existsSync(path.join(team.dataHome, 'provider')), false);
+  assert.equal(fs.existsSync(workerTranscript), true, 'transcripts of detached workers stay');
+  assert.equal(getOpenCodeProfile(directory, 'team'), undefined);
+  assert.deepEqual(listOpenCodeProfiles(directory), []);
+  assert.equal(deriveOpenCodeProfileId(directory, 'Team'), 'team-2', 'the removed login\'s folder id is never reused');
 });
 
 test('OpenCode profile env isolates auth, drops the inherited database override and keeps the config path', () => {
-  const profile = { id: 'work', label: 'Work', dataHome: '/isolated/work' };
+  const profile = { id: 'work', provider: 'openai', label: 'Work', dataHome: '/isolated/work' };
   const base = { HOME: '/home/user', XDG_CONFIG_HOME: '/config', OPENCODE_DB: '/state/custom.db', OPENAI_API_KEY: 'fake', OPENCODE_AUTH_CONTENT: '{}' };
   const env = getOpenCodeProfileEnv(base, profile);
   assert.equal(env.OPENCODE_DB, undefined);
@@ -39,45 +119,127 @@ test('OpenCode profile env isolates auth, drops the inherited database override 
   assert.equal(base.OPENAI_API_KEY, 'fake');
 });
 
-test('worker account output keeps the default, reports signed-out profiles, and attaches only their own usage windows', async (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'open-code-worker-accounts-'));
-  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const defaultDataHome = path.join(directory, 'default-xdg');
-  const work = createOpenCodeProfile(directory, 'work', 'Work ChatGPT');
-  const personal = createOpenCodeProfile(directory, 'personal', 'Personal ChatGPT');
-  function writeLogin(dataHome: string, access: string): void {
-    const authFile = getOpenCodeAuthFilePath({ XDG_DATA_HOME: dataHome });
-    fs.mkdirSync(path.dirname(authFile), { recursive: true });
-    fs.writeFileSync(authFile, JSON.stringify({ openai: { type: 'oauth', access } }));
-  }
-  writeLogin(defaultDataHome, 'secret-default');
-  writeLogin(work.dataHome, 'secret-work');
-  const defaultUsage = mergeClaudeUsageSnapshot(undefined, [{ kind: 'weekly_all', percent: 40, resetsAt: null, scopeModel: null }], 'api', Date.now());
-  const polled: Array<string | null> = [];
-  const accounts = createOpenCodeWorkerAccounts({
-    getDataDir: () => directory,
-    getDefaultEnv: () => ({ XDG_DATA_HOME: defaultDataHome }),
-    getDefaultUsage: () => ({ authKind: 'subscription', usage: defaultUsage }),
-    readers: { openai: async (credential) => {
-      polled.push(credential.accessToken);
-      return { ok: true, buckets: [{ kind: 'weekly_all', percent: credential.accessToken === 'secret-work' ? 73 : 12, resetsAt: null, scopeModel: null }] };
-    } },
+test('every OpenCode account is listed: stored sign-ins, providers enabled without one, named logins — in OpenCode\'s order', (context) => {
+  const directory = createTempDirectory(context, 'open-code-accounts-');
+  const storeDataHome = path.join(directory, 'store-xdg');
+  writeAuth(storeDataHome, {
+    openai: { type: 'oauth', access: createFixtureChatGptToken('me@example.com', 'pro'), accountId: 'acc-me' },
+    openrouter: { type: 'api', key: 'sk-store-secret' },
+    '../bad': { type: 'api', key: 'x' },
   });
+  const second = createOpenCodeProfile(directory, 'second', 'Second', 'openai');
+  writeAuth(second.dataHome, { openai: { type: 'oauth', access: createFixtureChatGptToken('second@example.com', 'plus') } });
+  const team = createOpenCodeProfile(directory, 'team', 'Team', 'openrouter');
+  writeOpenCodeProfileApiKey(team, 'sk-team-secret');
+  createOpenCodeProfile(directory, 'alpha', 'Alpha', 'openrouter');
+  const catalog = parseOpenCodeProviderCatalog({
+    all: [
+      { id: 'opencode', name: 'OpenCode Zen', source: 'custom', env: ['OPENCODE_API_KEY'] },
+      { id: 'openai', name: 'OpenAI', source: 'api', env: ['OPENAI_API_KEY'] },
+      { id: 'anthropic', name: 'Anthropic', source: 'env', env: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'] },
+      { id: 'openrouter', name: 'OpenRouter', source: 'api', env: ['OPENROUTER_API_KEY'] },
+      { id: 'local', name: 'Local LLM', source: 'config', env: [] },
+    ],
+    connected: ['opencode', 'openai', 'anthropic', 'openrouter', 'local'],
+  });
+
+  const accounts = listOpenCodeAccounts({
+    dataDir: directory,
+    storeDataHome,
+    catalog,
+    env: { ANTHROPIC_API_KEY: ' ', ANTHROPIC_AUTH_TOKEN: 'fixture' },
+    storeLabels: { openai: 'Personal' },
+  });
+
+  assert.deepEqual(accounts.map(({ id, provider, label, source, isSignedIn, authKind }) => [id, provider, label, source, isSignedIn, authKind]), [
+    ['default', 'opencode', 'opencode', 'none', true, null],
+    ['default', 'openai', 'Personal', 'store', true, 'subscription'],
+    ['second', 'openai', 'Second', 'named', true, 'subscription'],
+    ['default', 'anthropic', 'anthropic', 'env', true, null],
+    ['default', 'openrouter', 'openrouter', 'store', true, 'apiKey'],
+    ['alpha', 'openrouter', 'Alpha', 'named', false, null],
+    ['team', 'openrouter', 'Team', 'named', true, 'apiKey'],
+    ['default', 'local', 'local', 'config', true, null],
+  ]);
+  const byLabel = new Map(accounts.map((account) => [account.label, account]));
+  assert.equal(byLabel.get('anthropic')?.envVar, 'ANTHROPIC_AUTH_TOKEN', 'the variable that really holds the key is named');
+  assert.equal(byLabel.get('anthropic')?.providerName, 'Anthropic');
+  assert.deepEqual([byLabel.get('Personal')?.email, byLabel.get('Personal')?.plan], ['me@example.com', 'pro']);
+  assert.deepEqual([byLabel.get('Second')?.email, byLabel.get('Second')?.plan], ['second@example.com', 'plus']);
+  assert.equal(byLabel.get('Team')?.email, undefined);
+  assert.equal(byLabel.get('Second')?.dataHome, second.dataHome);
+  assert.equal(byLabel.get('Personal')?.dataHome, storeDataHome);
+  assert.doesNotMatch(JSON.stringify(accounts), /secret/, 'no token or key leaves the sign-in files');
+
+  const withoutCatalog = listOpenCodeAccounts({ dataDir: directory, storeDataHome, catalog: null, env: {}, storeLabels: {} });
+  assert.deepEqual(withoutCatalog.map(({ id, provider }) => `${id}/${provider}`), ['default/openai', 'second/openai', 'default/openrouter', 'alpha/openrouter', 'team/openrouter'],
+    'with the server down the stored sign-ins and the named logins are still listed');
+  assert.equal(withoutCatalog[0].providerName, 'openai');
+});
+
+test('names are unique across Claude and OpenCode accounts, case-insensitively; an account may keep its own name', (context) => {
+  const directory = createTempDirectory(context, 'open-code-names-');
+  const storeDataHome = path.join(directory, 'store-xdg');
+  writeAuth(storeDataHome, { openai: { type: 'oauth' } });
+  createOpenCodeProfile(directory, 'second', 'Second', 'openai');
+  const accounts = listOpenCodeAccounts({ dataDir: directory, storeDataHome, catalog: null, env: {}, storeLabels: {} });
+  const entries = [{ name: 'default', labels: ['Main'] }, { name: 'work', labels: ['Work'] }, ...getOpenCodeAccountNameEntries(accounts)];
+  assert.deepEqual(getOpenCodeAccountNameEntries(accounts).map(({ name }) => name), ['opencode:default/openai', 'opencode:second/openai']);
+
+  assert.deepEqual(checkClaudeProfileLabel({ label: 'second', selfName: null, accounts: entries }), { kind: 'taken', label: 'Second' });
+  assert.deepEqual(checkClaudeProfileLabel({ label: 'OPENAI', selfName: null, accounts: entries }), { kind: 'taken', label: 'openai' }, 'a store login answers to its provider id');
+  assert.deepEqual(checkClaudeProfileLabel({ label: 'work', selfName: 'opencode:second/openai', accounts: entries }), { kind: 'taken', label: 'Work' }, 'an OpenCode rename cannot take a Claude name');
+  assert.equal(checkClaudeProfileLabel({ label: 'Second', selfName: 'opencode:second/openai', accounts: entries }), null);
+  assert.equal(checkClaudeProfileLabel({ label: 'Team', selfName: null, accounts: entries }), null);
+});
+
+test('worker account output keeps the default, reports signed-out profiles, and attaches only their own usage windows, kept across a restart', async (context) => {
+  const directory = createTempDirectory(context, 'open-code-worker-accounts-');
+  const defaultDataHome = path.join(directory, 'default-xdg');
+  const work = createOpenCodeProfile(directory, 'work', 'Work ChatGPT', 'openai');
+  const personal = createOpenCodeProfile(directory, 'personal', 'Personal ChatGPT', 'openai');
+  const team = createOpenCodeProfile(directory, 'team', 'Team', 'openrouter');
+  writeOpenCodeProfileApiKey(team, 'sk-team-secret');
+  writeAuth(defaultDataHome, { openai: { type: 'oauth', access: 'secret-default' } });
+  writeAuth(work.dataHome, { openai: { type: 'oauth', access: 'secret-work' } });
+  const defaultUsage = mergeClaudeUsageSnapshot(undefined, [{ kind: 'weekly_all', percent: 40, resetsAt: null, scopeModel: null }], 'api', Date.now());
+  const stored: Record<string, OpenCodeAccountUsageRecord> = { gone: { authKind: 'subscription', loginKey: 'x' } };
+  const polled: Array<string | null> = [];
+  function createAccounts() {
+    return createOpenCodeWorkerAccounts({
+      getDataDir: () => directory,
+      getDefaultEnv: () => ({ XDG_DATA_HOME: defaultDataHome }),
+      getDefaultUsage: () => ({ authKind: 'subscription', usage: defaultUsage }),
+      usageStore: { getAll: () => stored, save: (id, record) => { stored[id] = record; }, remove: (id) => { delete stored[id]; } },
+      readers: { openai: async (credential) => {
+        polled.push(credential.accessToken);
+        return { ok: true, buckets: [{ kind: 'weekly_all', percent: credential.accessToken === 'secret-work' ? 73 : 12, resetsAt: null, scopeModel: null }] };
+      } },
+    });
+  }
+  const accounts = createAccounts();
   await accounts.refreshAll({});
-  const [defaultAccount, personalAccount, workAccount] = accounts.getAccounts();
+  assert.deepEqual(Object.keys(stored).sort(), ['team', 'work'], 'a removed login\'s record is dropped; each signed-in named login has its own');
+  assert.deepEqual({ ...stored.team, loginKey: undefined }, { authKind: 'apiKey', loginKey: undefined });
+  const [defaultAccount, personalAccount, teamAccount, workAccount] = accounts.getAccounts();
   assert.deepEqual(defaultAccount, { id: 'default', label: 'Default', isDefault: true, provider: 'openai', loggedIn: true, authKind: 'subscription', env: { XDG_DATA_HOME: defaultDataHome }, unsetEnv: ['OPENAI_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], usage: defaultUsage });
   assert.deepEqual(personalAccount, { id: 'personal', label: 'Personal ChatGPT', isDefault: false, provider: 'openai', loggedIn: false, authKind: null, env: { XDG_DATA_HOME: personal.dataHome }, unsetEnv: defaultAccount.unsetEnv, usage: null });
+  assert.deepEqual([teamAccount.provider, teamAccount.loggedIn, teamAccount.authKind, teamAccount.usage], ['openrouter', true, 'apiKey', null]);
   assert.equal(workAccount.env.XDG_DATA_HOME, work.dataHome);
   assert.equal(workAccount.usage?.buckets[0].percent, 73);
-  assert.doesNotMatch(JSON.stringify(accounts.getAccounts()), /secret-/);
-  await accounts.refreshAll({ maxAgeMs: 60_000 });
-  assert.deepEqual(polled, ['secret-work'], 'the fresh snapshot is cached and only the named signed-in account was polled');
-  writeLogin(work.dataHome, 'secret-replacement');
-  assert.equal(accounts.getAccounts()[2].usage, null, 'a different login never receives the prior account’s limits');
-  await accounts.refreshAll({ maxAgeMs: 60_000 });
-  accounts.markAllStale('poll timed out');
-  assert.equal(accounts.getAccounts()[2].usage?.buckets[0].percent, 12);
-  assert.equal(accounts.getAccounts()[2].usage?.isStale, true);
-  fs.rmSync(work.dataHome, { recursive: true });
-  assert.deepEqual(accounts.getAccounts().map(({ id }) => id), ['default', 'personal']);
+  assert.doesNotMatch(JSON.stringify([accounts.getAccounts(), stored]), /secret-/);
+
+  const restarted = createAccounts();
+  assert.equal(restarted.getAccounts()[3].usage?.buckets[0].percent, 73, 'the figures come back after a restart');
+  await restarted.refreshAll({ maxAgeMs: 60_000 });
+  assert.deepEqual(polled, ['secret-work'], 'the fresh snapshot is kept and only the named signed-in subscription was polled');
+
+  writeAuth(work.dataHome, { openai: { type: 'oauth', access: 'secret-replacement' } });
+  assert.equal(restarted.getAccounts()[3].usage, null, 'a different login never receives the prior account’s limits');
+  await restarted.refreshAll({ maxAgeMs: 60_000 });
+  restarted.markAllStale('poll timed out');
+  assert.equal(restarted.getAccounts()[3].usage?.buckets[0].percent, 12);
+  assert.equal(restarted.getAccounts()[3].usage?.isStale, true);
+  removeOpenCodeProfile(work);
+  assert.deepEqual(restarted.getAccounts().map(({ id }) => id), ['default', 'personal', 'team']);
 });

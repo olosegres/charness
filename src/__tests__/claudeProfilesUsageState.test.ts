@@ -205,4 +205,38 @@ describe('StateStore: OpenCode provider usage', () => {
       await removeStoreFolder(dir, [opened]);
     }
   });
+
+  it('a named login\'s usage survives a reload and is dropped with the login; a store account\'s name is kept, and its provider id clears it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-accounts-state-'));
+    const opened = new StateStore(dir, { saveDebounceMs: 5 });
+    const reopened: StateStore[] = [];
+    try {
+      await opened.init();
+      assert.deepEqual([opened.getOpenCodeAccountUsages(), opened.getOpenCodeDefaultLabels()], [{}, {}]);
+      opened.setOpenCodeAccountUsage('second', { authKind: 'subscription', usage: snapshot, loginKey: 'login-a' });
+      opened.setOpenCodeAccountUsage('team', { authKind: 'apiKey', loginKey: 'apiKey' });
+      await opened.setOpenCodeDefaultLabel('openai', 'Personal');
+      await opened.setOpenCodeDefaultLabel('openrouter', 'Shared key');
+      const reloaded = new StateStore(dir);
+      reopened.push(reloaded);
+      await reloaded.init();
+      assert.deepEqual(reloaded.getOpenCodeAccountUsages().second, { authKind: 'subscription', usage: snapshot, loginKey: 'login-a' });
+      assert.deepEqual(reloaded.getOpenCodeDefaultLabels(), { openai: 'Personal', openrouter: 'Shared key' });
+
+      opened.deleteOpenCodeAccountUsage('second');
+      opened.deleteOpenCodeAccountUsage('second');
+      await opened.setOpenCodeDefaultLabel('openai', 'openai');
+      await opened.setOpenCodeDefaultLabel('openrouter', null);
+      opened.deleteOpenCodeAccountUsage('team');
+      await opened.flush();
+      const cleared = new StateStore(dir);
+      reopened.push(cleared);
+      await cleared.init();
+      assert.deepEqual([cleared.getOpenCodeAccountUsages(), cleared.getOpenCodeDefaultLabels()], [{}, {}]);
+      const onDisk = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'));
+      assert.equal('openCodeAccountUsage' in onDisk || 'openCodeDefaultLabels' in onDisk, false, 'empty maps leave no field behind');
+    } finally {
+      await removeStoreFolder(dir, [opened, ...reopened]);
+    }
+  });
 });
