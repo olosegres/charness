@@ -15,7 +15,8 @@ import { RemoteRunError, RunnerUnreachableError } from './remoteRunError';
 import { remoteRunExitCodes } from './exitCodes';
 import { probeAllTimeoutMs } from './probeTiming';
 import { checkIsSshTimeout, describeSshFailure, notConnectedReason, type RunnerClient } from './runnerClient';
-import type { RunnerConfig, RunnersConfig } from './runnersConfig';
+import { parseJobId } from './jobId';
+import { getRunnerShortName, type RunnerConfig, type RunnersConfig } from './runnersConfig';
 import { sshFailureExitCode } from './ssh';
 
 import { dataDirFs } from '../dataDirFs';
@@ -327,9 +328,38 @@ export function chooseExecRunnerName(config: RunnersConfig, named: string | null
   return { runnerName: null, note: `the runner of this project's last job, "${lastRunnerName}", is not a configured runner any more (not in runners.json, not paired) — using the first online runner` };
 }
 
-/** @description The runner of a job id, from the config: an id of a runner that is no longer listed is an error. */
-export function findRunnerOfJob(config: RunnersConfig, runnerName: string): RunnerConfig {
-  const runner = config.runners.find((candidate) => candidate.name === runnerName);
-  if (runner === undefined) throw new RemoteRunError(`the job belongs to runner "${runnerName}", which is not a configured runner any more (not in runners.json, not paired)`);
+/**
+ * @description The runner of job `jobId`: the one this machine's record of the job names (`recordedRunnerName`, the record `stageJob` wrote) — else the
+ * runner whose short name is the id's prefix (`mac-223`), else the one whose NAME it is (an id made before short names, `box1-ab2cde`). A runner
+ * that is no longer listed is an error.
+ */
+export function findRunnerOfJob(config: RunnersConfig, jobId: string, recordedRunnerName: string | null): RunnerConfig {
+  const prefix = parseJobId(jobId)?.runnerName;
+  if (prefix === undefined) throw new RemoteRunError(`"${jobId}" is not a job id`, remoteRunExitCodes.usage);
+  const runner = recordedRunnerName === null
+    ? config.runners.find((candidate) => getRunnerShortName(candidate) === prefix) ?? config.runners.find((candidate) => candidate.name === prefix)
+    : config.runners.find((candidate) => candidate.name === recordedRunnerName);
+  if (runner === undefined) throw new RemoteRunError(`the job belongs to runner "${recordedRunnerName ?? prefix}", which is not a configured runner any more (not in runners.json, not paired)`);
   return runner;
+}
+
+/** @description `mac (studio-mac), box1` — every runner by the word it is best named by: its short name, with its name after it when they differ. */
+export function formatRunnerWords(config: RunnersConfig): string {
+  return config.runners.map((runner) => {
+    const shortName = getRunnerShortName(runner);
+    return shortName === runner.name ? runner.name : `${shortName} (${runner.name})`;
+  }).join(', ');
+}
+
+export type RunnerWordResolution = { ok: true; runner: RunnerConfig } | { ok: false; error: string };
+
+/**
+ * @description The runner a word of the command line names — its name, else its short name. Not one: the error names every runner
+ * (`isAnyAllowed`: and `any`, where the command takes it). The one reader of a runner word: `run`, `exec`, `jobs` and the machine verbs.
+ */
+export function resolveRunnerWord(config: RunnersConfig, word: string, options: { isAnyAllowed: boolean }): RunnerWordResolution {
+  const runner = config.runners.find((candidate) => candidate.name === word) ?? config.runners.find((candidate) => getRunnerShortName(candidate) === word);
+  if (runner !== undefined) return { ok: true, runner };
+  const known = config.runners.length === 0 ? 'there is no runner yet' : `the runners: ${formatRunnerWords(config)}`;
+  return { ok: false, error: `no runner named "${word}" — ${known}${options.isAnyAllowed ? '; or any (the first that fits)' : ''}` };
 }

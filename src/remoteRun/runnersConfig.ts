@@ -66,8 +66,11 @@ const runnerSchema = z.strictObject({
   ...runnerDiskSettingsShape,
 });
 
+/** @description The runner word that means «the first runner that fits» (`charness runners run any …`): no runner may be named or short-named so. */
+export const anyRunnerWord = 'any';
+
 const runnersConfigSchema = z.strictObject({
-  runners: z.array(runnerSchema),
+  runners: z.array(runnerSchema.refine((runner) => runner.name !== anyRunnerWord, { path: ['name'], message: `must not be "${anyRunnerWord}" (it means the first runner that fits)` })),
 }).refine((config) => new Set(config.runners.map((runner) => runner.name)).size === config.runners.length, { path: ['runners'], message: 'runner names must be unique' });
 
 /**
@@ -87,11 +90,26 @@ export interface PairedRunnerLink {
   pairedAtMs: number;
 }
 
-/** @name RunnerConfig @description One runner: an entry of the file, or a paired runner built from the hub's registry. */
-export type RunnerConfig = z.infer<typeof runnerSchema> & { paired?: PairedRunnerLink };
-/** @name RunnersConfig @description Every runner `remote-run` may use (see `runnersCatalog.ts`); the file alone holds only the hand-made ones. */
+/**
+ * @name RunnerConfig @description One runner: an entry of the file, or a paired runner built from the hub's registry. `shortName` is set by the catalog
+ * (`runnersCatalog.ts`: the stored short name, else the name); read it through {@link getRunnerShortName}.
+ */
+export type RunnerConfig = z.infer<typeof runnerSchema> & { paired?: PairedRunnerLink; shortName?: string };
+/** @name RunnersConfig @description Every runner `remote-run` may use (see `runnersCatalog.ts`); the file alone holds only the hand-made ones. `warnings`: what the catalog set aside without failing (a short name that clashes). */
 export interface RunnersConfig {
   runners: RunnerConfig[];
+  warnings?: string[];
+}
+
+/** @description What a runner's job ids start with and the second word it is named by: its short name, else its name. */
+export function getRunnerShortName(runner: Pick<RunnerConfig, 'name' | 'shortName'>): string {
+  return runner.shortName ?? runner.name;
+}
+
+/** @description `studio-mac (mac)`, or the name alone when the short name is the same. */
+export function formatRunnerTitle(runner: Pick<RunnerConfig, 'name' | 'shortName'>): string {
+  const shortName = getRunnerShortName(runner);
+  return shortName === runner.name ? runner.name : `${runner.name} (${shortName})`;
 }
 
 /** @description Where the file lives: beside the user's global charness env file, whatever `ENV_FILE` says (it is per OS user, not per instance). */

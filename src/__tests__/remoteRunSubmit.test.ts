@@ -15,6 +15,7 @@ import os from 'os';
 import path from 'path';
 import type { RemoteRunOptions } from '../remoteRun/cliArgs';
 import { getProjectKey } from '../remoteRun/jobId';
+import { readLocalJobRecord } from '../remoteRun/jobRecords';
 import { getProjectContext } from '../remoteRun/project';
 import { RemoteRunError } from '../remoteRun/remoteRunError';
 import { diskTooLowRunnerExitCode } from '../remoteRun/pruneReport';
@@ -24,6 +25,8 @@ import { getJobOwner, stageJob } from '../remoteRun/submit';
 import { remoteRunExitCodes } from '../remoteRun/exitCodes';
 
 const reachedRunnerMessage = 'the runner was reached';
+/** Where `stage` ends: `prepare` answered a job id and no work dir, so the job's files are written and nothing is sent. */
+const stoppedAfterPrepareMessage = 'runner "box1": prepare did not report its work dir';
 
 let workRoot = '';
 
@@ -57,7 +60,14 @@ function createRecordingClient(): { client: RunnerClient; calls: string[] } {
 const withGitOptions: RemoteRunOptions = { runner: null, needs: null, runnerWaitSeconds: null, group: null, timeoutSeconds: null, isWithGit: true, send: [], env: [], isBackground: false };
 
 async function stage(projectRoot: string, options: RemoteRunOptions): Promise<{ error: Error | null; calls: string[]; cacheEntries: string[]; metaFiles: string[]; metaDirectory: string }> {
-  const { client, calls } = createRecordingClient();
+  const { client: recording, calls } = createRecordingClient();
+  const client: RunnerClient = {
+    ...recording,
+    call: async () => {
+      calls.push('call');
+      return { exitCode: 0, stdout: 'job=box1-1\n', stderr: '', isTimedOut: false };
+    },
+  };
   const metaDirectory = fs.mkdtempSync(path.join(workRoot, 'meta-'));
   let error: Error | null = null;
   try {
@@ -100,7 +110,7 @@ describe('stageJob with --with-git', () => {
     fs.mkdirSync(ordinary);
     git(ordinary, 'init', '-q', '-b', 'main');
     const reached = await stage(ordinary, withGitOptions);
-    assert.equal(reached.error?.message, reachedRunnerMessage);
+    assert.equal(reached.error?.message, stoppedAfterPrepareMessage);
     assert.deepEqual(reached.calls, ['call'], 'prepare is the first thing asked of the runner');
 
     const main = path.join(workRoot, 'main2');
@@ -112,7 +122,7 @@ describe('stageJob with --with-git', () => {
     const linked = path.join(workRoot, 'linked2');
     git(main, 'worktree', 'add', '-q', linked);
     const withoutGit = await stage(linked, { ...withGitOptions, isWithGit: false });
-    assert.equal(withoutGit.error?.message, reachedRunnerMessage);
+    assert.equal(withoutGit.error?.message, stoppedAfterPrepareMessage);
     assert.deepEqual(withoutGit.calls, ['call']);
   });
 });
@@ -180,7 +190,8 @@ describe('stageJob and the repository the runner matches copies on', () => {
       call: async (subcommand, args) => {
         assert.equal(subcommand, 'prepare');
         prepareArgs = args;
-        return { exitCode: 1, stdout: '', stderr: 'stop here', isTimedOut: false };
+        // A job id and no work dir: the job's files are written, and the stage stops before anything is sent.
+        return { exitCode: 0, stdout: 'job=box1-1\n', stderr: '', isTimedOut: false };
       },
     };
     const metaDirectory = fs.mkdtempSync(path.join(workRoot, 'meta-'));
@@ -205,6 +216,40 @@ describe('stageJob and the repository the runner matches copies on', () => {
       assert.equal(fs.readFileSync(path.join(staged.metaDirectory, 'project-key'), 'utf8'), expectedKey);
       assert.equal(staged.prepareArgs[3], expectedKey, 'the 4th argument of prepare');
       assert.equal(staged.prepareArgs[4], fs.readFileSync(path.join(staged.metaDirectory, 'install-key'), 'utf8'), 'the 5th: the install key the job carries');
+    }
+  });
+
+  it('the RUNNER numbers the job: `prepare` is given the short name and a dash, and the id it answers is the one the job, its record and its description carry', async () => {
+    const project = path.join(workRoot, 'project');
+    fs.mkdirSync(project);
+    git(project, 'init', '-q', '-b', 'main');
+    const { client } = createRecordingClient();
+    let prepareArgs: readonly string[] = [];
+    const answering: RunnerClient = {
+      ...client,
+      runner: { ...client.runner, name: 'studio-mac', shortName: 'mac' },
+      call: async (_subcommand, args) => {
+        prepareArgs = args;
+        return { exitCode: 0, stdout: 'job=mac-224\n', stderr: '', isTimedOut: false };
+      },
+    };
+    const metaDirectory = fs.mkdtempSync(path.join(workRoot, 'meta-'));
+    await assert.rejects(stageJob({ client: answering, project: getProjectContext(project), command: 'true', options: { ...withGitOptions, isWithGit: false }, metaDirectory, say: () => undefined }), /did not report its work dir/);
+    assert.equal(prepareArgs[1], 'mac-');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(metaDirectory, 'meta.json'), 'utf8')).id, 'mac-224');
+    assert.deepEqual(readLocalJobRecord(client.cacheDir, 'mac-224')?.runnerName, 'studio-mac', 'the record names the runner, whatever its short name becomes');
+  });
+
+  it('an answer without the job\'s id, or with an id of another prefix or not numbered, is an error before anything is written', async () => {
+    const project = path.join(workRoot, 'project');
+    fs.mkdirSync(project);
+    git(project, 'init', '-q', '-b', 'main');
+    for (const stdout of ['work=/work\n', 'job=box2-3\nwork=/work\n', 'job=box1-abcdef\nwork=/work\n']) {
+      const { client } = createRecordingClient();
+      const answering: RunnerClient = { ...client, call: async () => ({ exitCode: 0, stdout, stderr: '', isTimedOut: false }) };
+      const metaDirectory = fs.mkdtempSync(path.join(workRoot, 'meta-'));
+      await assert.rejects(stageJob({ client: answering, project: getProjectContext(project), command: 'true', options: { ...withGitOptions, isWithGit: false }, metaDirectory, say: () => undefined }), /prepare did not report the job's id/, stdout);
+      assert.deepEqual(fs.readdirSync(metaDirectory), [], stdout);
     }
   });
 
@@ -269,7 +314,7 @@ describe('stageJob and what the runner says to prepare', () => {
 
   it('every removed copy is a line of the submit\'s output, with what it freed and why; a copy that would not go says so (no work dir line is given here, so the stage ends right after prepare)', async () => {
     const { error, said } = await stageWithPrepareAnswer(preparedAnswer({
-      stdout: 'removed=idle-1 freed_kb=2097152 why=idle\nremoved=lru-2 freed_kb= why=space\nstuck=ro-3\n',
+      stdout: 'removed=idle-1 freed_kb=2097152 why=idle\nremoved=lru-2 freed_kb= why=space\nstuck=ro-3\njob=box1-1\n',
     }));
     assert.equal(error?.message, 'runner "box1": prepare did not report its work dir');
     assert.deepEqual(said, [

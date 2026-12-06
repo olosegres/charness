@@ -1,41 +1,31 @@
-import { createHash, randomBytes } from 'crypto';
+import { createHash } from 'crypto';
 import * as path from 'path';
 
 /**
  * @description Job ids and project slugs.
  *
- * A job id is `<runner>-<6 base32>`, made on the main box and stored on the runner as the Pueue label `rr-<id>` (Pueue's own ids
- * restart after a reset, so they never name a job). The project slug names the runner-side copy of a project:
+ * A job id is `<runner short name>-<number>` (`mac-223`): the RUNNER numbers its jobs (`runner.sh` `prepare`, one counter per work folder, from 1), so
+ * every hub that shares a runner gets distinct numbers and two parallel submits never collide. Ids made before short names, `<runner name>-<6 base32>`
+ * (`box1-ab2cde`), are still read. The id is stored on the runner as the Pueue label `rr-<id>` (Pueue's own ids restart after a reset, so they never name a job). The project slug names the runner-side copy of a project:
  * `<basename>-<10 hex of sha256(hostname:uid:absolute root)>` — two main-box users or two checkouts of one project never share a copy.
  * The project KEY says which copies are of one REPOSITORY (any folder name, any worktree) of one main-box user: `<hash of owner and the repository's root commit>`.
  */
 
-const base32Alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
-const jobSuffixLength = 6;
 const slugHashLength = 10;
 const slugBasenameMaxLength = 40;
 const projectKeyHashLength = 32;
-const bitsPerBase32Digit = 5;
-const bitMask = 0b11111;
-const bytesPerSuffix = 4;
 
 export const pueueLabelPrefix = 'rr-';
 
-const jobIdPattern = /^([a-z0-9]+(?:-[a-z0-9]+)*)-([a-z2-7]{6})$/;
+/** `<prefix>-<number from 1>`, or the older `<prefix>-<6 base32>`. */
+const jobIdPattern = /^([a-z0-9]+(?:-[a-z0-9]+)*)-(?:[1-9][0-9]{0,8}|[a-z2-7]{6})$/;
 
-/** @description A fresh id for a job that goes to `runnerName`. `random` is injectable for the tests. */
-export function createJobId(runnerName: string, random: (size: number) => Buffer = randomBytes): string {
-  const bytes = random(bytesPerSuffix);
-  let value = bytes.readUInt32BE(0);
-  let suffix = '';
-  for (let digit = 0; digit < jobSuffixLength; digit += 1) {
-    suffix += base32Alphabet[value & bitMask];
-    value = Math.floor(value / 2 ** bitsPerBase32Digit);
-  }
-  return `${runnerName}-${suffix}`;
+/** @description What `prepare` is given to number a job of `runnerShortName` (`mac-`): the runner answers with `mac-<n>`. */
+export function getJobIdPrefix(runnerShortName: string): string {
+  return `${runnerShortName}-`;
 }
 
-/** @description The runner name inside a job id, or `null` when `text` is not a job id. */
+/** @description The prefix inside a job id (`runnerName`: the runner's short name, or its name in an id made before short names), or `null` when `text` is not a job id. */
 export function parseJobId(text: string): { runnerName: string } | null {
   const match = jobIdPattern.exec(text);
   return match === null ? null : { runnerName: match[1] };

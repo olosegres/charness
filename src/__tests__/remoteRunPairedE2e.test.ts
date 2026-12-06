@@ -37,6 +37,7 @@ import * as fs from 'node:fs';
 import * as net from 'node:net';
 import * as path from 'node:path';
 import type { PairedFile } from '../runners/hubRegistry';
+import { getShortNamesPath, type ShortNamesFile } from '../runners/shortNames';
 import { getRunnerLinkStatus } from '../runners/linkControl';
 import { getRunnerHomePaths, type RunnerHomePaths } from '../runnerUtility/runnerHome';
 import {
@@ -93,6 +94,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
   let runner: ChildProcess | null = null;
   let runnerName = '';
   let runnerId = '';
+  let runnerShortName = '';
   /** The Mac the runner plays: its `ioreg` says what the lid is. */
   let ioreg: IoregStandIn;
 
@@ -123,6 +125,9 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
     const pairedRunner = pairedFile.runners[0];
     runnerName = pairedRunner.name;
     runnerId = pairedRunner.id;
+    // The short name pairing gave it (its job ids start with it): this box is a Linux one.
+    runnerShortName = readJson<ShortNamesFile>(getShortNamesPath(layout.hubDir)).paired[runnerId];
+    assert.match(runnerShortName, /^linux\d*$/);
     ioreg = createIoregStandIn(layout.root);
     // The runner "has Playwright browsers": a folder with a chromium-* entry, named in the runner's own env file (read again for every job).
     const browsersDir = path.join(layout.root, 'browsers');
@@ -223,7 +228,7 @@ describe('remote-run through a paired runner (process level)', { skip: skipReaso
     const submitted = await run(['--bg', 'mkdir -p out && echo built > out/result.txt']);
     assert.equal(submitted.exitCode, 0, submitted.stderr);
     const jobId = submitted.stdout.trim();
-    assert.match(jobId, new RegExp(`^${runnerName}-[a-z2-7]{6}$`));
+    assert.match(jobId, new RegExp(`^${runnerShortName}-[1-9]\\d*$`));
     const waited = await run(['wait', jobId]);
     assert.equal(waited.exitCode, 0, waited.stderr);
     assert.equal(fs.readFileSync(path.join(project.root, 'out', 'result.txt'), 'utf8'), 'built\n');

@@ -25,8 +25,11 @@ const recordFileMode = 0o600;
 const recordsDirectoryMode = 0o700;
 const recordSuffix = '.json';
 
-/** `timeoutSeconds` is absent in a record an earlier build wrote: the longest `--timeout` allowed stands in for it. */
-const recordSchema = z.looseObject({ projectRoot: z.string().min(1), slug: z.string().min(1), submittedAtMs: z.number(), timeoutSeconds: z.number().positive().optional() });
+/**
+ * `timeoutSeconds` is absent in a record an earlier build wrote: the longest `--timeout` allowed stands in for it. `runnerName` (absent in an earlier
+ * build's record): the runner the job went to — what finds it first, whatever its short name became since (`findRunnerOfJob`).
+ */
+const recordSchema = z.looseObject({ projectRoot: z.string().min(1), slug: z.string().min(1), submittedAtMs: z.number(), timeoutSeconds: z.number().positive().optional(), runnerName: z.string().min(1).optional() });
 
 export type LocalJobRecord = z.infer<typeof recordSchema>;
 
@@ -55,7 +58,8 @@ export function readLocalJobRecord(cacheDir: string, jobId: string): LocalJobRec
 
 /**
  * @description The runner that holds the most recent job of the project at `projectRoot` — the one whose copy of it is the latest — from
- * the newest local job record; `null` when this machine has submitted nothing from that project. The runner is the one the job id names.
+ * the newest local job record; `null` when this machine has submitted nothing from that project. The runner is the one the record names, else the
+ * one the job id names (a record of an earlier build: its ids carried the runner's name).
  */
 export function readLastRunnerNameOfProject(cacheDir: string, projectRoot: string): string | null {
   const directory = path.join(cacheDir, recordsDirectoryName);
@@ -69,10 +73,10 @@ export function readLastRunnerNameOfProject(cacheDir: string, projectRoot: strin
   for (const name of names) {
     if (!name.endsWith(recordSuffix)) continue;
     const jobId = name.slice(0, -recordSuffix.length);
-    const runnerName = parseJobId(jobId)?.runnerName;
-    const record = runnerName === undefined ? null : readLocalJobRecord(cacheDir, jobId);
-    if (runnerName === undefined || record === null || record.projectRoot !== projectRoot) continue;
-    if (newest === null || record.submittedAtMs > newest.submittedAtMs) newest = { runnerName, submittedAtMs: record.submittedAtMs };
+    const idRunnerName = parseJobId(jobId)?.runnerName;
+    const record = idRunnerName === undefined ? null : readLocalJobRecord(cacheDir, jobId);
+    if (idRunnerName === undefined || record === null || record.projectRoot !== projectRoot) continue;
+    if (newest === null || record.submittedAtMs > newest.submittedAtMs) newest = { runnerName: record.runnerName ?? idRunnerName, submittedAtMs: record.submittedAtMs };
   }
   return newest?.runnerName ?? null;
 }

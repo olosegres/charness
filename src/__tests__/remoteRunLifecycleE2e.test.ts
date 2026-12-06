@@ -43,7 +43,7 @@ describeLifecycleFlowPart('interrupts and closed streams', () => {
         const { cli, decoyPid, childPid } = await startDecoyRun(`decoy-${signal.toLowerCase()}`);
         cli.child.kill(signal);
         assert.equal(await waitForExit(cli, afterInterruptTimeoutMs), exitCode, cli.stderr());
-        assert.match(cli.stderr(), /interrupted — job box1-[a-z2-7]{6} was stopped on box1/);
+        assert.match(cli.stderr(), /interrupted — job box1-\d+ was stopped on box1/);
         await expectNothingLeft(decoyPid, childPid, 20_000);
         assert.match(await readNewestJobState(), /\bkilled\b/);
       });
@@ -69,7 +69,7 @@ describeLifecycleFlowPart('interrupts and closed streams', () => {
       await waitUntil('the first line of the job to arrive', jobStartTimeoutMs, () => cli.stdout().includes('line\n'));
       cli.child.stdout?.destroy();
       assert.equal(await waitForExit(cli, afterInterruptTimeoutMs), 141, cli.stderr());
-      assert.match(cli.stderr(), /remote-run: stdout was closed \(what reads it, a pipe into `head` for one, is gone\) — job box1-[a-z2-7]{6} was stopped on box1; to read only a part of a long output, start it with --bg and use `charness remote-run logs box1-[a-z2-7]{6} --tail <lines>`/);
+      assert.match(cli.stderr(), /remote-run: stdout was closed \(what reads it, a pipe into `head` for one, is gone\) — job box1-\d+ was stopped on box1; to read only a part of a long output, start it with --bg and use `charness remote-run logs box1-\d+ --tail <lines>`/);
       assert.doesNotMatch(cli.stderr(), /interrupted —|unexpected error|EPIPE/);
       await expectNothingLeft(decoyPid, childPid, 20_000);
       assert.match(await readNewestJobState(), /\bkilled\b/);

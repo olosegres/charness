@@ -5,6 +5,7 @@ import { findPairedRunner, removePairedRunner, setPairedRunnerPaused } from './h
 import type { HubContext } from './hubPaths';
 import { readPairedFile, type PairedRunner } from './hubRegistry';
 import { cutRunnerLink, getRunnerLinkStatus } from './linkControl';
+import { removePairedShortName } from './shortNames';
 
 /**
  * @description Removing a runner from the hub, and ending the work the hub's agents left on it. Pueue outlives any link by design, so
@@ -97,6 +98,9 @@ export async function removeRunnerAndEndItsWork(ctx: HubContext, nameOrId: strin
   }
   const removed = await removePairedRunner(ctx, found.id, nowMs);
   cutRunnerLink(ctx.dir, found.id);
-  if (removed !== null) forgetLastReport(removed, resolvedDeps);
+  if (removed !== null) {
+    forgetLastReport(removed, resolvedDeps);
+    await removePairedShortName(ctx, removed.id).catch((error) => { resolvedDeps.log(`runners: could not drop the short name of "${removed.name}" (${error instanceof Error ? error.message : 'unknown error'}); a new runner never reuses its id`); });
+  }
   return removed === null ? null : { runner: removed, jobs };
 }

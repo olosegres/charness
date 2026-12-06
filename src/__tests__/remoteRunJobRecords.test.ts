@@ -120,6 +120,14 @@ describe('readLastRunnerNameOfProject', () => {
     assert.equal(readLastRunnerNameOfProject(cacheDir, otherRoot), 'box1');
   });
 
+  it('a record that names its runner is believed over the job id\'s prefix (a short name, which can change)', () => {
+    const nowMs = Date.UTC(2026, 10, 1);
+    writeLocalJobRecord(cacheDir, 'box1-aaaaa2', { projectRoot, slug: 's', submittedAtMs: nowMs - 3000 }, nowMs);
+    writeLocalJobRecord(cacheDir, 'mac-12', { projectRoot, slug: 's', submittedAtMs: nowMs - 1000, runnerName: 'studio-mac' }, nowMs);
+    assert.equal(readLastRunnerNameOfProject(cacheDir, projectRoot), 'studio-mac');
+    assert.equal(readLocalJobRecord(cacheDir, 'mac-12')?.runnerName, 'studio-mac');
+  });
+
   it('a runner name that has dashes is read whole, and a damaged record or a file that is not a job id is ignored', () => {
     const nowMs = Date.UTC(2026, 10, 1);
     writeLocalJobRecord(cacheDir, 'build-box-eeeee6', { projectRoot, slug: 's', submittedAtMs: nowMs - 5000 }, nowMs);

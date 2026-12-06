@@ -41,7 +41,7 @@ export const ordinaryRunTimeoutMs = 120_000;
 /** What the project's `.remote-run` says between the steps that edit it; the install step counts its own runs on the runner. */
 export const countingInstall = "install: sh -c 'n=$(cat ../deps-counter 2>/dev/null || echo 0); echo $((n+1)) > ../deps-counter'";
 export const baseRemoteRunConfig = `pull: out test-results\n${countingInstall}\n`;
-export const jobIdPattern = /^box1-[a-z2-7]{6}$/;
+export const jobIdPattern = /^box1-[1-9]\d*$/;
 export const runnerScriptPath = path.resolve(__dirname, '..', '..', '..', 'runner-scripts', 'runner.sh');
 
 /** Set by `setUpFlow`; read through the import by the tests (a live binding). */

@@ -12,7 +12,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { parseProbeOutput, type RunnerReport } from '../remoteRun/probe';
-import { chooseExecRunnerName, findRunnerOfJob, pickRunner, readLastProbe } from '../remoteRun/runners';
+import { chooseExecRunnerName, findRunnerOfJob, pickRunner, readLastProbe, resolveRunnerWord } from '../remoteRun/runners';
 import type { RunnersConfig } from '../remoteRun/runnersConfig';
 import { RemoteRunError } from '../remoteRun/remoteRunError';
 
@@ -210,9 +210,54 @@ describe('chooseExecRunnerName', () => {
 });
 
 describe('findRunnerOfJob', () => {
-  it('the runner a job id names, or an error saying it left the file', () => {
-    assert.equal(findRunnerOfJob(config, 'box2').ssh, 'u@box2.example');
-    assert.throws(() => findRunnerOfJob(config, 'gone'), (error: Error) => error instanceof RemoteRunError && /"gone", which is not a configured runner any more/.test(error.message));
+  const named: RunnersConfig = {
+    runners: [
+      { name: 'studio-mac', shortName: 'mac', ssh: 'u@mac.example', workDir: '/w' },
+      { name: 'box1', shortName: 'box1', ssh: 'u@box1.example', workDir: '/w' },
+      { name: 'mac', shortName: 'oldmac', ssh: 'u@oldmac.example', workDir: '/w' },
+    ],
+  };
+
+  it('the runner this machine\'s record of the job names comes first, whatever its short name is now', () => {
+    assert.equal(findRunnerOfJob(named, 'mc-7', 'studio-mac').ssh, 'u@mac.example');
+  });
+
+  it('without a record: the runner whose short name is the prefix, before one whose name it is', () => {
+    assert.equal(findRunnerOfJob(named, 'mac-223', null).ssh, 'u@mac.example');
+    assert.equal(findRunnerOfJob(named, 'oldmac-3', null).ssh, 'u@oldmac.example');
+  });
+
+  it('an id made before short names names the runner by its name', () => {
+    assert.equal(findRunnerOfJob(named, 'box1-ab2cde', null).ssh, 'u@box1.example');
+    assert.equal(findRunnerOfJob(config, 'box2-ab2cde', null).ssh, 'u@box2.example');
+  });
+
+  it('a runner that left the catalog is an error that names it — a record\'s runner is not swapped for another of the prefix', () => {
+    assert.throws(() => findRunnerOfJob(config, 'gone-ab2cde', null), (error: Error) => error instanceof RemoteRunError && /"gone", which is not a configured runner any more/.test(error.message));
+    assert.throws(() => findRunnerOfJob(named, 'mac-4', 'retired'), (error: Error) => error instanceof RemoteRunError && /"retired", which is not a configured runner any more/.test(error.message));
+  });
+});
+
+describe('resolveRunnerWord', () => {
+  const named: RunnersConfig = {
+    runners: [
+      { name: 'studio-mac', shortName: 'mac', ssh: 'u@mac.example', workDir: '/w' },
+      { name: 'box1', ssh: 'u@box1.example', workDir: '/w' },
+    ],
+  };
+
+  it('a runner\'s name or its short name names it', () => {
+    const byName = resolveRunnerWord(named, 'studio-mac', { isAnyAllowed: true });
+    const byShortName = resolveRunnerWord(named, 'mac', { isAnyAllowed: true });
+    assert.ok(byName.ok && byName.runner.name === 'studio-mac');
+    assert.ok(byShortName.ok && byShortName.runner.name === 'studio-mac');
+  });
+
+  it('another word is an error that lists every runner (short name first), and any where the command takes it', () => {
+    const withAny = resolveRunnerWord(named, 'macc', { isAnyAllowed: true });
+    assert.deepEqual(withAny, { ok: false, error: 'no runner named "macc" — the runners: mac (studio-mac), box1; or any (the first that fits)' });
+    const withoutAny = resolveRunnerWord(named, 'macc', { isAnyAllowed: false });
+    assert.deepEqual(withoutAny, { ok: false, error: 'no runner named "macc" — the runners: mac (studio-mac), box1' });
   });
 });
 

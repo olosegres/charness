@@ -411,7 +411,7 @@ export async function cleanUpOpenJobs(layout: FlowLayout, project: FlowProject, 
   const listed = await runCli(layout, ['ls', '--all'], { cwd: project.root, env, timeoutMs: 60_000 }).catch(() => null);
   if (listed === null) return;
   for (const line of listed.stdout.split('\n')) {
-    const match = /^(box1-[a-z2-7]{6}) +(queued|running)\b/.exec(line);
+    const match = /^(box1-[1-9]\d*) +(queued|running)\b/.exec(line);
     if (match !== null) await runCli(layout, ['kill', match[1]], { cwd: project.root, env, timeoutMs: 60_000 }).catch(() => null);
   }
 }

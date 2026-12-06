@@ -1,5 +1,5 @@
 import * as os from 'os';
-import { getJobsAtOnce, loadRunnersConfigAt } from '../remoteRun/runnersConfig';
+import { anyRunnerWord, getJobsAtOnce, loadRunnersConfigAt } from '../remoteRun/runnersConfig';
 import { assertManagedBlockIntact } from './authorizedKeys';
 import type { RedeemReply, RedeemRequest } from './gateProtocol';
 import { getHandMadeRunnersPath, type HubContext } from './hubPaths';
@@ -20,6 +20,7 @@ import {
 } from './hubRegistry';
 import { encodePairCode, type PairCodePayload } from './pairCode';
 import { pairingLifetimeMs } from './pairingTiming';
+import { assignShortNameLocked } from './shortNames';
 import { createRandomId, generateEd25519KeyPair, getPublicKeyFingerprint } from './sshKeys';
 
 /**
@@ -186,10 +187,10 @@ export function sanitizeRunnerName(suggestedName: string): string {
   return cleaned === '' ? fallbackRunnerName : cleaned;
 }
 
-/** @description `name`, or `name-2`, `name-3`, … — the first that no paired or hand-made runner has. */
+/** @description `name`, or `name-2`, `name-3`, … — the first that no paired or hand-made runner has, and never `any` (the word for the first runner that fits). */
 export function pickFreeRunnerName(suggestedName: string, takenNames: ReadonlySet<string>): string {
   const base = sanitizeRunnerName(suggestedName);
-  if (!takenNames.has(base)) return base;
+  if (!takenNames.has(base) && base !== anyRunnerWord) return base;
   for (let suffix = 2; ; suffix += 1) {
     const candidate = `${base}-${suffix}`;
     if (!takenNames.has(candidate)) return candidate;
@@ -256,6 +257,8 @@ export function redeemPairing(ctx: HubContext, pairId: string, request: RedeemRe
       isPaused: false,
       ...(pairing.jobsAtOnce === undefined ? {} : { jobsAtOnce: pairing.jobsAtOnce }),
     };
+    // Its short name (what its job ids start with), in the same lock hold; a store that cannot be written leaves it to go by its full name.
+    assignShortNameLocked(ctx, runner, state.paired.runners);
     return {
       result: buildRedeemReply(runner, readOrCreateHubKeyLocked(ctx.dir).publicKey, packageId),
       paired: { rev: state.paired.rev + 1, runners: [...state.paired.runners, runner] },

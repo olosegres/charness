@@ -1,5 +1,6 @@
 /**
- * @description `remoteRun/jobId.ts`: the job id codec (`<runner>-<6 base32>`, stored as the Pueue label `rr-<id>`) and the project
+ * @description `remoteRun/jobId.ts`: the job id codec (`<runner short name>-<number>`, numbered by the runner; the older `<runner>-<6 base32>` still
+ * read; stored as the Pueue label `rr-<id>`) and the project
  * slug (a name for the runner-side copy that two users, two hosts or two checkouts of one project never share).
  *
  * Test case: N/A — Charness has no Jira tracker.
@@ -7,29 +8,23 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createJobId, getJobLabel, getProjectKey, getProjectSlug, parseJobId } from '../remoteRun/jobId';
+import { getJobIdPrefix, getJobLabel, getProjectKey, getProjectSlug, parseJobId } from '../remoteRun/jobId';
 
 describe('job ids', () => {
-  it('are the runner name, a dash and six base32 characters', () => {
-    const id = createJobId('box1');
-    assert.match(id, /^box1-[a-z2-7]{6}$/);
+  it('the prefix `prepare` is given to number a job is the short name and a dash', () => {
+    assert.equal(getJobIdPrefix('mac'), 'mac-');
   });
 
-  it('are made from the random bytes: the same bytes give the same id, other bytes another', () => {
-    const fixed = (bytes: number[]) => () => Buffer.from(bytes);
-    assert.equal(createJobId('box1', fixed([0, 0, 0, 0])), 'box1-aaaaaa');
-    assert.equal(createJobId('box1', fixed([0, 0, 0, 1])), 'box1-baaaaa');
-    assert.notEqual(createJobId('box1', fixed([1, 2, 3, 4])), createJobId('box1', fixed([4, 3, 2, 1])));
-  });
-
-  it('parse back to the runner, also for a runner name with dashes', () => {
+  it('parse back to the prefix — a short name and a number, or (made before short names) a runner name and six base32 characters', () => {
+    assert.deepEqual(parseJobId('mac-223'), { runnerName: 'mac' });
+    assert.deepEqual(parseJobId('mac-1'), { runnerName: 'mac' });
+    assert.deepEqual(parseJobId('studio-mac-5'), { runnerName: 'studio-mac' });
     assert.deepEqual(parseJobId('box1-abc234'), { runnerName: 'box1' });
     assert.deepEqual(parseJobId('my-big-box-abc234'), { runnerName: 'my-big-box' });
-    assert.deepEqual(parseJobId(createJobId('lab-mac')), { runnerName: 'lab-mac' });
   });
 
-  it('refuse what is not an id: no suffix, a suffix of the wrong length or alphabet, uppercase, empty', () => {
-    for (const text of ['', 'box1', 'box1-abc23', 'box1-abc2345', 'box1-abc!34', 'Box1-abc234', 'box1_abc234', '-abc234', 'box1-ABC234', 'box1-abc231']) {
+  it('refuse what is not an id: no suffix, a number from 0 or with a leading 0, an old suffix of the wrong length or alphabet, uppercase, empty', () => {
+    for (const text of ['', 'box1', 'mac-0', 'mac-012', 'mac-1234567890', 'mac-', 'box1-abc23', 'box1-abc2345', 'box1-abc!34', 'Box1-abc234', 'box1_abc234', '-abc234', '-12', 'box1-ABC234', 'box1-abc231']) {
       assert.equal(parseJobId(text), null, text);
     }
   });

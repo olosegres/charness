@@ -130,11 +130,11 @@ export async function pickVerifiedRunner(
   }
 }
 
-/** The client of the runner a job id belongs to, with its script in place. */
+/** The client of the runner a job id belongs to (this machine's record of the job first: `findRunnerOfJob`), with its script in place. */
 async function openJobClient(context: CommandContext, jobId: string): Promise<RunnerClient> {
-  const parsed = parseJobId(jobId);
-  if (parsed === null) throw new RemoteRunError(`"${jobId}" is not a job id`, remoteRunExitCodes.usage);
-  const client = createRunnerClient(findRunnerOfJob(context.config, parsed.runnerName), context.cacheDir, context.script);
+  if (parseJobId(jobId) === null) throw new RemoteRunError(`"${jobId}" is not a job id`, remoteRunExitCodes.usage);
+  const runner = findRunnerOfJob(context.config, jobId, readLocalJobRecord(context.cacheDir, jobId)?.runnerName ?? null);
+  const client = createRunnerClient(runner, context.cacheDir, context.script);
   await client.ensureScript();
   return client;
 }

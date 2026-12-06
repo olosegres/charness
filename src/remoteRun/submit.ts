@@ -4,7 +4,7 @@ import * as path from 'path';
 import type { RemoteRunOptions } from './cliArgs';
 import { defaultTimeoutSeconds } from './cliArgs';
 import { computeDepsKey, hashContent, planDepsStep } from './depsPlan';
-import { createJobId, getProjectKey } from './jobId';
+import { getJobIdPrefix, getProjectKey, parseJobId } from './jobId';
 import type { JobMeta } from './jobMeta';
 import { writeLocalJobRecord } from './jobRecords';
 import { recordHeldBackFiles } from './heldBackNotice';
@@ -15,7 +15,7 @@ import { describePrepareTimeout, diskTooLowRunnerExitCode, formatPrunedCopyLine,
 import { runRsync } from './rsync';
 import { readLastProbe } from './runners';
 import { describeCallFailure, describeRunnerRefusal, prepareCallTimeoutMs, type RunnerClient } from './runnerClient';
-import { defaultPueueGroup, formatGroupLimits } from './runnersConfig';
+import { defaultPueueGroup, formatGroupLimits, getRunnerShortName } from './runnersConfig';
 import { buildRsyncGitArgs, buildRsyncMetaArgs, buildRsyncSendArgs, formatHeldBackNotice, formatManifest, formatNulSeparatedList, formatSentOnRequestNotice } from './sendPlan';
 
 import { dataDirFs } from '../dataDirFs';
@@ -48,6 +48,12 @@ function hashKeyFile(filePath: string): string {
   } catch {
     return unreadableKeyFileHash;
   }
+}
+
+/** The value of the `<key>=` line of `prepare`'s answer, or `null` when it has none. */
+function readPreparedLine(stdout: string, key: string): string | null {
+  const line = stdout.split('\n').find((candidate) => candidate.startsWith(`${key}=`));
+  return line === undefined ? null : line.slice(key.length + 1);
 }
 
 function writeJobFiles(directory: string, files: Readonly<Record<string, string>>): void {
@@ -95,7 +101,23 @@ export async function stageJob(params: {
   const rootCommit = await readProjectRootCommit(project.root);
   const projectKey = rootCommit === null ? null : getProjectKey(getJobOwner(), rootCommit);
 
-  const jobId = createJobId(runner.name);
+  // The runner numbers the job (`prepare` is given `<short name>-` and answers `job=<short name>-<n>`): every hub that shares it gets distinct numbers. Its
+  // prune can take minutes and says nothing until it is done: when its probe of a moment ago found the disk short, say what is about to happen; what it removed
+  // is said afterwards, also when it then refuses the job. The repository and the install key go to `prepare` too: its prune must not remove the copy this job's
+  // first run would be seeded from (`runner.sh`, «seeding a new copy»).
+  const headsUp = formatPruneHeadsUp(runner.name, readLastProbe(client.cacheDir, runner.name, runner.paired?.pairedAtMs)?.probe ?? null);
+  if (headsUp !== null) params.say(headsUp);
+  const jobIdPrefix = getJobIdPrefix(getRunnerShortName(runner));
+  const preparing = await client.call('prepare', [project.slug, jobIdPrefix, formatGroupLimits(runner.groups), projectKey ?? '', depsKey ?? ''], { timeoutMs: prepareCallTimeoutMs });
+  for (const removed of parsePrunedCopies(preparing.stdout)) params.say(formatPrunedCopyLine(runner.name, removed));
+  const removalStop = parseRemovalStop(preparing.stdout);
+  if (removalStop !== null) params.say(formatRemovalStopLine(runner.name, removalStop));
+  if (preparing.isTimedOut) throw new RemoteRunError(describePrepareTimeout(runner.name, prepareCallTimeoutMs));
+  if (preparing.exitCode === diskTooLowRunnerExitCode) throw new RemoteRunError(`runner "${runner.name}": ${describeRunnerRefusal(preparing.stderr, 'its disk is too full for a new job')}`);
+  if (preparing.exitCode !== 0) throw describeCallFailure(runner.name, 'prepare', preparing);
+  const jobId = readPreparedLine(preparing.stdout, 'job');
+  if (jobId === null || !jobId.startsWith(jobIdPrefix) || !/^[0-9]+$/.test(jobId.slice(jobIdPrefix.length)) || parseJobId(jobId) === null) throw new RemoteRunError(`runner "${runner.name}": prepare did not report the job's id`);
+
   const timeoutSeconds = options.timeoutSeconds ?? defaultTimeoutSeconds;
   const meta: JobMeta = {
     id: jobId,
@@ -112,8 +134,8 @@ export async function stageJob(params: {
   };
 
   const { metaDirectory } = params;
-  // The main box's own note of where this job came from: `wait` / `fetch` bring the files back there and nowhere else.
-  writeLocalJobRecord(client.cacheDir, jobId, { projectRoot: project.root, slug: project.slug, submittedAtMs: meta.submittedAtMs, timeoutSeconds });
+  // The main box's own note of where this job came from and where it went: `wait` / `fetch` bring the files back there and nowhere else, and the job is found on its runner whatever its short name becomes.
+  writeLocalJobRecord(client.cacheDir, jobId, { projectRoot: project.root, slug: project.slug, submittedAtMs: meta.submittedAtMs, timeoutSeconds, runnerName: runner.name });
   writeJobFiles(metaDirectory, {
     manifest: formatManifest(plan.files),
     cmd: params.command,
@@ -133,22 +155,8 @@ export async function stageJob(params: {
     ...(options.needs === 'ios' ? { 'needs-ios': '' } : {}),
   });
 
-  // The runner prunes before it accepts the job, which can take minutes (a project copy is tens of GB) and says nothing until it is done: when its probe of a moment ago found the disk short, say what is
-  // about to happen; what it removed is said afterwards, also when it then refuses the job.
-  const headsUp = formatPruneHeadsUp(runner.name, readLastProbe(client.cacheDir, runner.name, runner.paired?.pairedAtMs)?.probe ?? null);
-  if (headsUp !== null) params.say(headsUp);
-  // The repository and the install key go to `prepare` too: its prune must not remove the copy this job's first run would be seeded from (`runner.sh`, «seeding a new copy»).
-  const preparing = await client.call('prepare', [project.slug, jobId, formatGroupLimits(runner.groups), projectKey ?? '', depsKey ?? ''], { timeoutMs: prepareCallTimeoutMs });
-  for (const removed of parsePrunedCopies(preparing.stdout)) params.say(formatPrunedCopyLine(runner.name, removed));
-  const removalStop = parseRemovalStop(preparing.stdout);
-  if (removalStop !== null) params.say(formatRemovalStopLine(runner.name, removalStop));
-  if (preparing.isTimedOut) throw new RemoteRunError(describePrepareTimeout(runner.name, prepareCallTimeoutMs));
-  if (preparing.exitCode === diskTooLowRunnerExitCode) throw new RemoteRunError(`runner "${runner.name}": ${describeRunnerRefusal(preparing.stderr, 'its disk is too full for a new job')}`);
-  if (preparing.exitCode !== 0) throw describeCallFailure(runner.name, 'prepare', preparing);
-  const workDirLine = preparing.stdout.split('\n').find((line) => line.startsWith('work='));
-  if (workDirLine === undefined) throw new RemoteRunError(`runner "${runner.name}": prepare did not report its work dir`);
-  const workDir = workDirLine.slice('work='.length);
-
+  const workDir = readPreparedLine(preparing.stdout, 'work');
+  if (workDir === null) throw new RemoteRunError(`runner "${runner.name}": prepare did not report its work dir`);
   const projectDirectory = `${workDir}/p/${project.slug}`;
   const destination = `${runner.ssh}:${projectDirectory}/stage/${jobId}/`;
   const copyDestination = `${projectDirectory}/tree`;

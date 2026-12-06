@@ -1,0 +1,188 @@
+import * as path from 'path';
+import { z } from 'zod';
+import { createConfigFileLoader, getCaughtErrnoCode, writeJsonFileAtomically, type ConfigFileLoad } from '../configDirFile';
+import { anyRunnerWord, loadRunnersConfigAt, runnerNamePattern } from '../remoteRun/runnersConfig';
+import { hubIdSchema } from './hubIds';
+import { withHubLock, ensureHubDir } from './hubLock';
+import { getHandMadeRunnersPath, type HubContext } from './hubPaths';
+import { readPairedFile, type PairedRunner } from './hubRegistry';
+
+/**
+ * @description Runners' SHORT names — what job ids start with (`mac` → `mac-223`) and a second word that names a runner anywhere a runner is named.
+ * `~/.config/charness/runners/short-names.json` = `{ paired: { <runner id>: <short> }, handMade: { <runners.json name>: <short> } }`. A file of
+ * its own: `paired.json` and `runners.json` are strict objects in every older build, and a new key there would make an older bot or CLI on the
+ * same machine reject the whole registry during an upgrade. Written only under the hub lock (`hubLock.ts`), read freely (every write is a rename).
+ *
+ * A paired runner gets one at pairing (`redeemPairing`) or, paired before short names existed, the first time `charness runners` runs
+ * ({@link ensureRunnerShortNames}); a hand-made runner's short name is its name unless set. The catalog (`runnersCatalog.ts`) applies them.
+ */
+
+const shortNamesFileName = 'short-names.json';
+const shortNamesFileMode = 0o600;
+const maxShortNameLength = 12;
+
+/** @description What a short name may be: letters and digits, a letter first, at most 12. */
+export const shortNamePattern = /^[a-z][a-z0-9]{0,11}$/;
+
+const fallbackShortName = 'runner';
+
+const shortNameSchema = z.string().regex(shortNamePattern, 'must be letters and digits, a letter first, at most 12').refine((shortName) => shortName !== anyRunnerWord, `must not be "${anyRunnerWord}"`);
+
+const shortNamesFileSchema = z.strictObject({
+  paired: z.record(hubIdSchema, shortNameSchema),
+  handMade: z.record(z.string().regex(runnerNamePattern, 'is not a runner name'), shortNameSchema),
+});
+
+/** @name ShortNamesFile @description `short-names.json`. */
+export type ShortNamesFile = z.infer<typeof shortNamesFileSchema>;
+
+function createEmptyShortNames(): ShortNamesFile {
+  return { paired: {}, handMade: {} };
+}
+
+const loader = createConfigFileLoader<ShortNamesFile>({
+  fileName: shortNamesFileName,
+  createEmpty: createEmptyShortNames,
+  validate: (parsedJson) => {
+    const parsed = shortNamesFileSchema.safeParse(parsedJson);
+    if (parsed.success) return { ok: true, config: parsed.data };
+    return { ok: false, errors: parsed.error.issues.map((issue) => `${shortNamesFileName} ${issue.path.join('.') || '(root)'}: ${issue.message}`) };
+  },
+});
+
+export function getShortNamesPath(hubDir: string): string {
+  return path.join(hubDir, shortNamesFileName);
+}
+
+/** @description The short names right now (stamp-cached): missing = none set; invalid = its errors and the last good content of this process, if any. */
+export function loadShortNames(hubDir: string): ConfigFileLoad<ShortNamesFile> {
+  return loader.load(getShortNamesPath(hubDir));
+}
+
+/** @description Forget the cached loads (tests that swap files under one path). */
+export function resetShortNamesCache(): void {
+  loader.resetCache();
+}
+
+/** The content to change: a file that cannot be used is replaced (a short name only shortens job ids; the full name always works). */
+function readShortNamesForWrite(hubDir: string): ShortNamesFile {
+  const load = loadShortNames(hubDir);
+  return load.status === 'invalid' ? createEmptyShortNames() : load.config;
+}
+
+function writeShortNames(hubDir: string, file: ShortNamesFile): void {
+  ensureHubDir(hubDir);
+  writeJsonFileAtomically(getShortNamesPath(hubDir), shortNamesFileSchema.parse(file), shortNamesFileMode);
+}
+
+/** The OS family of an OS text a runner reported (`macOS 15.1`, `Ubuntu 24.04`, `Linux`), as a short name; `null` when it says none of them. */
+function getOsShortName(osText: string): string | null {
+  if (/mac\s?os|darwin/i.test(osText)) return 'mac';
+  if (/windows/i.test(osText)) return 'win';
+  if (/linux|ubuntu|debian|fedora|centos|red hat|rocky|alma|arch|alpine|suse|mint|pop!_os|nixos|gentoo|manjaro/i.test(osText)) return 'linux';
+  return null;
+}
+
+/** The first `[a-z0-9]+` part of a runner name with its leading digits dropped (a short name starts with a letter). */
+function getNameShortName(runnerName: string): string {
+  const firstPart = runnerName.split('-').map((part) => part.replace(/^[0-9]+/, '')).find((part) => part !== '');
+  return (firstPart ?? fallbackShortName).slice(0, maxShortNameLength);
+}
+
+/**
+ * @description The short name a runner gets when nobody set one: its OS family (`mac`, `linux`, `win`), else the first part of its name — then
+ * `2`, `3`… when that is taken (`taken` holds every runner's name and short name; `any` is never given).
+ */
+export function pickDefaultShortName(runner: { name: string; os: string | null }, taken: ReadonlySet<string>): string {
+  const base = (runner.os === null ? null : getOsShortName(runner.os)) ?? getNameShortName(runner.name);
+  if (base !== anyRunnerWord && !taken.has(base)) return base;
+  for (let suffix = 2; ; suffix += 1) {
+    const ending = `${suffix}`;
+    const candidate = `${base.slice(0, maxShortNameLength - ending.length)}${ending}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+/**
+ * Every word a new short name of `runner` must not repeat: the other runners' names — paired and hand-made (a hand-made one's short name is its name
+ * unless set) — and every stored short name. Its own name is no obstacle: a runner called `mac` may be short-named `mac`.
+ */
+function getTakenRunnerWords(hubDir: string, runner: PairedRunner, paired: readonly PairedRunner[], file: ShortNamesFile): Set<string> {
+  const handMade = loadRunnersConfigAt(getHandMadeRunnersPath(hubDir)).config?.runners ?? [];
+  const otherNames = [...paired.filter((candidate) => candidate.id !== runner.id).map((candidate) => candidate.name), ...handMade.map((candidate) => candidate.name)];
+  return new Set([anyRunnerWord, ...otherNames, ...Object.values(file.paired), ...Object.values(file.handMade)]);
+}
+
+/**
+ * @description Give `runner` (being paired, not yet in `paired.json`) its default short name; the hub lock must be held (`redeemPairing` calls it in its
+ * own transaction). Best effort: a store that cannot be written leaves the runner without one — it then goes by its full name — and says so through `ctx.log`.
+ */
+export function assignShortNameLocked(ctx: HubContext, runner: PairedRunner, paired: readonly PairedRunner[]): void {
+  try {
+    const file = readShortNamesForWrite(ctx.dir);
+    if (file.paired[runner.id] !== undefined) return;
+    const shortName = pickDefaultShortName(runner, getTakenRunnerWords(ctx.dir, runner, paired, file));
+    writeShortNames(ctx.dir, { ...file, paired: { ...file.paired, [runner.id]: shortName } });
+  } catch (error) {
+    ctx.log(`${shortNamesFileName} could not be written (${getCaughtErrnoCode(error)}); runner "${runner.name}" goes by its full name in job ids`);
+  }
+}
+
+/**
+ * @description Give every paired runner that has no short name its default one (runners paired before short names existed). The lock is taken only when
+ * one is missing; an entry of a runner that is no longer paired is dropped on the way. Throws when the store cannot be written: the caller goes on without.
+ */
+export async function ensureRunnerShortNames(ctx: HubContext): Promise<void> {
+  const isMissing = (file: ShortNamesFile, runners: readonly PairedRunner[]): boolean => runners.some((runner) => file.paired[runner.id] === undefined);
+  const load = loadShortNames(ctx.dir);
+  if (load.status !== 'invalid' && !isMissing(load.config, readPairedFile(ctx.dir).runners)) return;
+  await withHubLock(ctx.dir, () => {
+    const runners = readPairedFile(ctx.dir).runners;
+    const file = readShortNamesForWrite(ctx.dir);
+    if (load.status !== 'invalid' && !isMissing(file, runners)) return;
+    const pairedIds = new Set(runners.map((runner) => runner.id));
+    const kept: ShortNamesFile = { handMade: file.handMade, paired: Object.fromEntries(Object.entries(file.paired).filter(([runnerId]) => pairedIds.has(runnerId))) };
+    for (const runner of runners) {
+      if (kept.paired[runner.id] !== undefined) continue;
+      kept.paired[runner.id] = pickDefaultShortName(runner, getTakenRunnerWords(ctx.dir, runner, runners, kept));
+    }
+    writeShortNames(ctx.dir, kept);
+  });
+}
+
+/** @description Drop the short name of the paired runner `runnerId` (it was removed: the short name is free again). Best effort, as the removal it follows. */
+export async function removePairedShortName(ctx: HubContext, runnerId: string): Promise<void> {
+  await withHubLock(ctx.dir, () => {
+    const file = readShortNamesForWrite(ctx.dir);
+    if (file.paired[runnerId] === undefined) return;
+    const { [runnerId]: removed, ...paired } = file.paired;
+    writeShortNames(ctx.dir, { ...file, paired });
+  });
+}
+
+/** @name ShortNameTarget @description The runner a short name is set for: a paired one by its id, a hand-made one by its name. */
+export type ShortNameTarget = { kind: 'paired'; runnerId: string } | { kind: 'handMade'; name: string };
+
+/**
+ * @description Set the short name of one runner. `taken` is every OTHER runner's name and short name; a clash, `any` or a bad shape is refused with
+ * the reason (nothing written).
+ */
+export async function setRunnerShortName(ctx: HubContext, target: ShortNameTarget, shortName: string, taken: ReadonlySet<string>): Promise<{ ok: true } | { ok: false; error: string }> {
+  const problem = getShortNameProblem(shortName, taken);
+  if (problem !== null) return { ok: false, error: problem };
+  await withHubLock(ctx.dir, () => {
+    const file = readShortNamesForWrite(ctx.dir);
+    writeShortNames(ctx.dir, target.kind === 'paired'
+      ? { ...file, paired: { ...file.paired, [target.runnerId]: shortName } }
+      : { ...file, handMade: { ...file.handMade, [target.name]: shortName } });
+  });
+  return { ok: true };
+}
+
+/** @description Why `shortName` cannot be a short name (`taken`: every other runner's name and short name), or `null` when it can. */
+export function getShortNameProblem(shortName: string, taken: ReadonlySet<string>): string | null {
+  if (shortName === anyRunnerWord) return `"${anyRunnerWord}" is reserved (it means the first runner that fits)`;
+  if (!shortNamePattern.test(shortName)) return `"${shortName}" is not a short name: letters and digits, a letter first, at most ${maxShortNameLength}`;
+  if (taken.has(shortName)) return `"${shortName}" is already another runner's name or short name`;
+  return null;
+}

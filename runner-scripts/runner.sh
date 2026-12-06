@@ -148,6 +148,9 @@ index_lock_max_age_min=2
 # calls; one that cannot be had in sched_lock_wait_sec is believed stale after sched_lock_max_age_min.
 sched_lock_wait_sec=30
 sched_lock_max_age_min=2
+# `prepare` numbers a job under tmp/job-number.lock (`number_job`): a moment's hold, waited for this long at most; a holder older than the age limit (minutes) is stale whatever its pid says.
+job_number_lock_wait_sec=30
+job_number_lock_max_age_min=2
 # A caller that waits for a stashed job looks this often (seconds) whether its predecessor ended without enqueueing it (a job SIGKILLed with its own watchdog); see `wait_for_task`.
 stash_recheck_sec=5
 # The lease watcher's kill of a queued job that Pueue could not answer about is tried again this often (seconds) until Pueue answers; see `kill_job_until_answered`.
@@ -911,11 +914,56 @@ apply_groups() {
 
 # ─────────────────────────── prepare / prune ───────────────────────────
 
+# Is the job id $2 taken in work dir $1 - a folder of that id in any project copy? Ids name jobs across copies (`set_paths` finds a job's copy by its id).
+check_job_id_is_taken() {
+  local found
+  for found in "$1"/p/*/jobs/"$2"; do
+    [ -e "$found" ] && return 0
+  done
+  return 1
+}
+
+# Number a job of the prefix $2 (`mac-`) in work dir $1: sets numbered_job to `<prefix><n>`. One counter per work dir (`<work>/job-number`), so every hub that shares this runner gets distinct numbers; changed
+# under a lock of its own, `tmp/job-number.lock`, made and broken by the project lock's helpers like the scheduling lock (no job, a short age limit), waited for job_number_lock_wait_sec at most. A number whose
+# job folder exists in some copy (a counter that was lost or set back) is skipped.
+number_job() {
+  local work=$1 prefix=$2 lock jobs_dir= job= lock_max_age_min=$job_number_lock_max_age_min n
+  case $prefix in *[!a-z0-9-]* | -*) die "bad job id prefix: $prefix" ;; esac
+  mkdir -p "$work/tmp" || die "cannot create the layout under $work"
+  lock="$work/tmp/job-number.lock"
+  local waited_since=$SECONDS
+  while ! create_lock_file "$lock"; do
+    check_lock_is_stale && break_stale_lock && continue
+    [ $((SECONDS - waited_since)) -ge "$job_number_lock_wait_sec" ] && die "could not number the job: its counter stayed locked"
+    nap 0.2
+  done
+  rm -f "$lock".breaking.* 2> /dev/null
+  n=$(read_file "$work/job-number")
+  case $n in '' | *[!0-9]*) n=0 ;; esac
+  n=$((n + 1))
+  while check_job_id_is_taken "$work" "$prefix$n"; do
+    n=$((n + 1))
+  done
+  # Written before the lock goes: the next one counts from it. The job folder itself is made by `prepare` right after.
+  if ! { printf '%s\n' "$n" > "$work/job-number.tmp" && mv -f "$work/job-number.tmp" "$work/job-number"; }; then
+    release_own_lock "$lock"
+    die "could not number the job: $work/job-number cannot be written"
+  fi
+  release_own_lock "$lock"
+  numbered_job="$prefix$n"
+}
+
+# `prepare <work> <slug> <job> [groups] [project key] [install key]`: <job> ending in `-` (`mac-`) asks this runner to number the job (`number_job`); the answer then carries `job=<id>`. A whole id (an older hub sharing
+# this runner) is taken as it is.
 cmd_prepare() {
-  set_paths "$1" "$2" "$3"
+  local numbered_job=${3:-}
+  case $numbered_job in
+    *-) number_job "$1" "$numbered_job" ;;
+  esac
+  set_paths "$1" "$2" "$numbered_job"
   local groups=${4:-} project_key=${5:-} install_key=${6:-} seed_slug=
-  # Ids are 30 random bits, made on the caller's side: a clash would make two jobs share one folder.
-  if [ -e "$jd/meta.json" ] || [ -e "$jd/task-id" ]; then
+  # A whole id is made on the caller's side: one already used in any copy would make two jobs share one id. A folder of this copy without a description is a retry of this very prepare.
+  if [ -e "$jd/meta.json" ] || [ -e "$jd/task-id" ] || { [ ! -d "$jd" ] && check_job_id_is_taken "$work" "$job"; }; then
     die "job id already in use: $job"
   fi
   mkdir -p "$work/bin" "$tree" "$proj/stage" "$jobs_dir" "$stage" "$jd" || die "cannot create the layout under $work"
@@ -940,6 +988,7 @@ cmd_prepare() {
   # A prune that ran at the same moment may have taken the folder this job was just given (its copy looked unused): say so, never answer with a folder that is gone.
   [ -d "$jd" ] || die "the project copy was being removed while this job was prepared — submit again"
   refuse_when_disk_is_short
+  echo "job=$job"
   echo "work=$(cd "$work" && pwd -P)"
 }
 

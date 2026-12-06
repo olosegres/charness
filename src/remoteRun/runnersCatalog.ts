@@ -1,5 +1,7 @@
 import * as os from 'os';
 import type { ConfigFileLoad } from '../configDirFile';
+import { createHubContext } from '../runners/hubPaths';
+import { loadShortNames, type ShortNamesFile } from '../runners/shortNames';
 import { loadPairedRunners } from './pairedRunners';
 import { loadRunnersConfig, type RunnerConfig, type RunnersConfig } from './runnersConfig';
 
@@ -10,8 +12,30 @@ import { loadRunnersConfig, type RunnerConfig, type RunnersConfig } from './runn
  * only come from a hand edit made afterwards. This is the only place that knows both sources; it is kept apart from `runnersConfig.ts`
  * because the hub registry's schemas import that file.
  *
- * Both loads are stamp-cached, so the bot MCP can read the runners (`runnerSummary.ts`) on every connect for the cost of two `stat` calls.
+ * Every runner gets its `shortName` here (`runners/shortNames.ts`): the stored one, else its name. A stored one that clashes with another runner's name
+ * or short name (a later hand edit of `runners.json` can make it) is set aside for that runner — it goes by its full name — and said in `warnings`,
+ * never as an error: a clash must not block every command.
+ *
+ * The loads are stamp-cached, so the bot MCP can read the runners (`runnerSummary.ts`) on every connect for the cost of a few `stat` calls.
  */
+
+/** The runners with their short names applied (see the description above), and what was set aside. */
+function applyShortNames(runners: readonly RunnerConfig[], file: ShortNamesFile): { runners: RunnerConfig[]; warnings: string[] } {
+  const names = new Set(runners.map((runner) => runner.name));
+  const usedShortNames = new Set<string>();
+  const warnings: string[] = [];
+  const named = runners.map((runner): RunnerConfig => {
+    const stored = runner.paired === undefined ? file.handMade[runner.name] : file.paired[runner.paired.runnerId];
+    if (stored === undefined || stored === runner.name) return { ...runner, shortName: runner.name };
+    if (names.has(stored) || usedShortNames.has(stored)) {
+      warnings.push(`runner "${runner.name}": its short name "${stored}" is another runner's name or short name, so it goes by its full name — set another with \`charness runners short-name ${runner.name} <short name>\``);
+      return { ...runner, shortName: runner.name };
+    }
+    usedShortNames.add(stored);
+    return { ...runner, shortName: stored };
+  });
+  return { runners: named, warnings };
+}
 
 /** @description The runners of the user whose home is `homeDir`. `missing` = neither a `runners.json` nor a paired runner; `invalid` carries every problem and, when there is one, the last good (or best-effort) list. */
 export function loadRunnersCatalog(homeDir: string = os.homedir()): ConfigFileLoad<RunnersConfig> {
@@ -27,7 +51,10 @@ export function loadRunnersCatalog(homeDir: string = os.homedir()): ConfigFileLo
     ...clashes.map((runner) => `runner "${runner.name}" is in runners.json and also paired — rename the runners.json entry (or remove the pairing)`),
   ];
   const clashingNames = new Set(clashes.map((runner) => runner.name));
-  const config: RunnersConfig = { runners: [...handMadeRunners, ...pairedRunners.filter((runner) => !clashingNames.has(runner.name))] };
+  const shortNames = loadShortNames(createHubContext({ homeDir }).dir);
+  const named = applyShortNames([...handMadeRunners, ...pairedRunners.filter((runner) => !clashingNames.has(runner.name))], shortNames.status === 'invalid' ? { paired: {}, handMade: {} } : shortNames.config);
+  const warnings = [...(shortNames.status === 'invalid' ? shortNames.errors.map((error) => `${error} — the runners go by their full names until it is fixed`) : []), ...named.warnings];
+  const config: RunnersConfig = { runners: named.runners, ...(warnings.length === 0 ? {} : { warnings }) };
   if (errors.length > 0) return { status: 'invalid', config: config.runners.length > 0 ? config : null, errors };
   return { status: handMade.status === 'missing' && paired.status === 'missing' ? 'missing' : 'ok', config };
 }
