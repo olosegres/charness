@@ -18,9 +18,10 @@ import { getRunnersConfigPath, getRunnerShortName, resetRunnersConfigCache } fro
 import { createPairing, pickFreeRunnerName, redeemPairing, removePairedRunner } from '../runners/hubPairing';
 import { createHubContext, getHandMadeRunnersPath, type HubContext } from '../runners/hubPaths';
 import { readPairedFile, writePairedFile } from '../runners/hubRegistry';
-import { ensureRunnerShortNames, getShortNamesPath, loadShortNames, pickDefaultShortName, removePairedShortName, resetShortNamesCache, setRunnerShortName } from '../runners/shortNames';
+import { ShortNamesUnusableError, ensureRunnerShortNames, getShortNamesPath, loadShortNames, pickDefaultShortName, removePairedShortName, resetShortNamesCache, setRunnerShortName } from '../runners/shortNames';
 import { generateEd25519KeyPair } from '../runners/sshKeys';
 import { createPairedRunnerFixture } from './remoteRunPairedKit';
+import { writeLocalJobRecord } from '../remoteRun/jobRecords';
 import { createRedeemFixture } from './runnersTestKit';
 
 const startMs = Date.UTC(2026, 10, 1, 12, 0, 0);
@@ -48,7 +49,7 @@ async function pair(os: string, suggestedName: string): Promise<string> {
 
 beforeEach(() => {
   homeDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'short-names-')));
-  ctx = createHubContext({ homeDir, authorizedKeysPath: path.join(homeDir, '.ssh', 'authorized_keys'), log: () => undefined });
+  ctx = createHubContext({ homeDir, authorizedKeysPath: path.join(homeDir, '.ssh', 'authorized_keys'), jobRecordsDir: path.join(homeDir, 'cache'), log: () => undefined });
   resetRunnersConfigCache();
   resetPairedRunnersCache();
   resetShortNamesCache();
@@ -104,6 +105,20 @@ describe('short names of paired runners', () => {
     assert.equal(loadShortNames(ctx.dir).config?.paired[first], 'mac', 'the first keeps its short name');
   });
 
+  it('a pairing never takes a short name that still begins job ids this machine keeps records of for ANOTHER runner (one removed meanwhile too): it gets the next suffix — the same check as `short-name`', async () => {
+    const record = { projectRoot: homeDir, slug: 'app-0123456789', submittedAtMs: Date.now(), timeoutSeconds: 600, runnerName: 'old-mac' };
+    writeLocalJobRecord(ctx.jobRecordsDir, 'mac-1', record);
+    const runnerId = await pair('macOS 15.1', 'Studio Mac');
+    assert.equal(loadShortNames(ctx.dir).config?.paired[runnerId], 'mac2', 'a new mac-1 would be the old runner\'s job');
+  });
+
+  it('… and so does the first `charness runners` giving a runner paired before short names its default', async () => {
+    writePairedFile(ctx.dir, { rev: 1, runners: [createPairedRunnerFixture({ name: 'studio-mac' })] });
+    writeLocalJobRecord(ctx.jobRecordsDir, 'mac-4', { projectRoot: homeDir, slug: 'app-0123456789', submittedAtMs: Date.now(), timeoutSeconds: 600, runnerName: 'old-mac' });
+    await ensureRunnerShortNames(ctx);
+    assert.equal(loadShortNames(ctx.dir).config?.paired.a1b2c3d4e5f6, 'mac2');
+  });
+
   it('runners paired before short names get theirs on the first ensure, an entry of a runner that is gone is dropped, and a store with all of them is not rewritten', async () => {
     writePairedFile(ctx.dir, { rev: 1, runners: [createPairedRunnerFixture({ name: 'studio-mac' }), createPairedRunnerFixture({ id: 'ffffffffffff', name: 'box1', pairId: 'fedcba987654', os: 'Ubuntu 22.04' })] });
     writeShortNames({ paired: { '000000000000': 'old' }, handMade: {} });
@@ -120,7 +135,7 @@ describe('short names of paired runners', () => {
     writePairedFile(ctx.dir, { rev: 1, runners: [createPairedRunnerFixture()] });
     fs.mkdirSync(ctx.dir, { recursive: true });
     fs.writeFileSync(getShortNamesPath(ctx.dir), '{ not json');
-    await ensureRunnerShortNames(ctx);
+    await assert.rejects(ensureRunnerShortNames(ctx), ShortNamesUnusableError, 'said to the caller, which tells the user');
     assert.equal(fs.readFileSync(getShortNamesPath(ctx.dir), 'utf8'), '{ not json');
     const set = await setRunnerShortName(ctx, { kind: 'paired', runnerId: 'a1b2c3d4e5f6' }, 'mc', new Set());
     assert.ok(!set.ok && /short-names\.json cannot be used .* fix or remove it by hand/.test(set.error), JSON.stringify(set));

@@ -315,12 +315,15 @@ function loadRunnersForWords(homeDir: string): RunnersConfig {
 }
 
 /**
- * The NAME of the runner a machine verb's word names — its name or its short name — or, when it names none, says so on stderr with every runner there is
- * (`resolveRunnerWord`'s error) and gives `null`: the verb then ends with exit 1.
+ * The NAME of the runner a machine verb's word names: by the catalog first (its name or its short name), else by the REGISTRY (a paired runner's name or id —
+ * also one the catalog leaves out, whose block in the view says «not used» and which must still be removable). A word that names none is said on stderr
+ * with every runner there is (`resolveRunnerWord`'s error), and gives `null`: the verb then ends with exit 1.
  */
-function resolveMachineWord(io: CliIo, word: string): string | null {
+function resolveMachineWord(io: CliIo, deps: RunnersCliDeps, word: string): string | null {
   const resolved = resolveRunnerWord(loadRunnersForWords(io.homeDir), word, { isAnyAllowed: false });
   if (resolved.ok) return resolved.runner.name;
+  const paired = findPairedRunner(readPairedFile(deps.ctx.dir).runners, word);
+  if (paired !== undefined) return paired.name;
   io.stderr(`runners: ${resolved.error}\n`);
   return null;
 }
@@ -340,9 +343,10 @@ async function runShortNameCommand(args: readonly string[], io: CliIo, deps: Run
   const { runner } = resolved;
   const taken = new Set(config.runners.filter((candidate) => candidate.name !== runner.name).flatMap((candidate) => [candidate.name, getRunnerShortName(candidate)]));
   // A word that still begins ids of another runner's jobs would let this runner's counter hand one of them out again (`status`/`wait` of it then reach the wrong runner).
-  const others = findOtherRunnersJobRecords(deps.cacheDir, shortName, runner.name, deps.now());
+  // The same records `checkIsShortNameHeldByJobs` reads at pairing; here with the figures the refusal names.
+  const others = findOtherRunnersJobRecords(deps.ctx.jobRecordsDir, shortName, runner.name, deps.now());
   if (others.count > 0) {
-    io.stderr(`runners: "${shortName}" still begins the ids of ${others.count} job${others.count === 1 ? '' : 's'} of runner ${others.runnerNames.map((name) => `"${name}"`).join(', ')} that this machine keeps records of: a job of "${runner.name}" could get one of their ids. It is free once their records expire (${formatListTimestamp(others.latestExpiryMs)}) — or choose another short name.\n`);
+    io.stderr(`runners: "${shortName}" still begins the ids of ${others.count} job${others.count === 1 ? '' : 's'} of runner${others.runnerNames.length === 1 ? '' : 's'} ${others.runnerNames.map((name) => `"${name}"`).join(', ')} that this machine keeps records of: a job of "${runner.name}" could get one of their ids. It is free once their records expire (${formatListTimestamp(others.latestExpiryMs)}) — or choose another short name.\n`);
     return usageExitCode;
   }
   const target = runner.paired === undefined ? { kind: 'handMade' as const, name: runner.name } : { kind: 'paired' as const, runnerId: runner.paired.runnerId };
@@ -447,7 +451,7 @@ export async function runRunnersCli(argv: readonly string[], io: CliIo, deps: Ru
         await ensureShortNamesOrSay(io, deps.ctx);
         if (args.length !== 2) return await runJobsAtOnceCommand(args, io, deps);
         {
-          const name = resolveMachineWord(io, args[0]);
+          const name = resolveMachineWord(io, deps, args[0]);
           return name === null ? failedExitCode : await runJobsAtOnceCommand([name, args[1]], io, deps);
         }
       default: {
@@ -460,7 +464,7 @@ export async function runRunnersCli(argv: readonly string[], io: CliIo, deps: Ru
           return usageExitCode;
         }
         await ensureShortNamesOrSay(io, deps.ctx);
-        const name = resolveMachineWord(io, args[0]);
+        const name = resolveMachineWord(io, deps, args[0]);
         if (name === null) return failedExitCode;
         if (command === 'service-removal') return await runServiceRemovalCommand(name, io, deps);
         return command === 'remove' ? await runRemoveCommand(name, io, deps) : await runPauseCommand(name, command === 'pause', io, deps);

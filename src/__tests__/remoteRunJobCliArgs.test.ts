@@ -61,6 +61,7 @@ describe('run <runner|any> [options] <command…>', () => {
 
   it('options before the runner word are refused with the line corrected — never guessed', () => {
     assert.equal(parseError('run', ['--bg', 'mac', 'yarn', 'test']), 'the runner comes right after run: charness runners run mac --bg yarn test');
+    assert.equal(parseError('run', ['--bg', 'mac', 'yarn build && yarn test']), "the runner comes right after run: charness runners run mac --bg 'yarn build && yarn test'", 'a word with an operator stays one quoted word: pasted, nothing runs here');
     assert.equal(parseError('run', ['--timeout', '1h', 'mac', 'yarn']), 'the runner comes right after run: charness runners run mac --timeout 1h yarn');
     assert.equal(parseError('run', ['--bg']), 'the runner comes right after run: charness runners run <runner|any> [options] <command…>');
   });
@@ -86,7 +87,7 @@ describe('exec <runner> <command…>', () => {
 
   it('an option where the command starts (exec takes none) is refused with the way to run a command that starts with "-"', () => {
     for (const words of [['mac', '--bg', 'ls'], ['mac', '-e', 'FOO=1', 'ls']]) {
-      assert.match(parseError('exec', words), /^exec takes no options: .* a command that starts with "-" goes after --: charness runners exec mac -- /, words.join(' '));
+      assert.equal(parseError('exec', words), `exec takes no options (${words[1]}: the options are run's); a command that starts with "-" goes after --: charness runners exec mac -- <command…>`, words.join(' '));
     }
   });
 

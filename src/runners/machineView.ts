@@ -10,7 +10,7 @@ import { sweepExpiredPairings } from './hubPairing';
 import { readPendingFile } from './hubRegistry';
 import { readRunnersOverview, type OverviewEntry } from './runnersOverview';
 import { formatMachineView, type LeftOutRunner, type MachineViewRunner } from './runnersList';
-import { ensureRunnerShortNames } from './shortNames';
+import { ensureRunnerShortNames, ShortNamesUnusableError } from './shortNames';
 
 /**
  * @description `charness runners` (and `ls`): ONE live view of every runner — hand-made (`runners.json`) and paired — each probed under one shared deadline
@@ -29,11 +29,18 @@ export interface MachineViewDeps {
   now: () => number;
 }
 
-/** @description Give the runners paired before short names theirs; a registry or store that cannot be read or written is said once, and they go by their full names meanwhile. */
-export async function ensureShortNamesOrSay(io: Pick<CliIo, 'stderr'>, ctx: HubContext): Promise<void> {
+/**
+ * @description Give the runners paired before short names theirs; a registry or store that cannot be read or written is said once on stderr, and the runners
+ * go by their full names meanwhile. `isUnusableStoreShown`: the caller shows a damaged store itself (the machine view's `warning:` line), so it is not said twice.
+ */
+export async function ensureShortNamesOrSay(io: Pick<CliIo, 'stderr'>, ctx: HubContext, options: { isUnusableStoreShown?: boolean } = {}): Promise<void> {
   try {
     await ensureRunnerShortNames(ctx);
   } catch (error) {
+    if (error instanceof ShortNamesUnusableError) {
+      if (options.isUnusableStoreShown !== true) io.stderr(`runners: ${error.message}\n`);
+      return;
+    }
     io.stderr(`runners: the short names could not be read or saved (${error instanceof Error ? error.message : 'unknown error'}); the runners go by their full names\n`);
   }
 }
@@ -62,7 +69,7 @@ function listLeftOutRunners(ctx: HubContext, runners: readonly RunnerConfig[], e
 /** @description Print the machine view; resolves with the exit code (1 when a runners file is broken: what loads is still shown, the problems go to stderr). */
 export async function runMachineView(io: CliIo, deps: MachineViewDeps): Promise<number> {
   await sweepExpiredPairings(deps.ctx, deps.now());
-  await ensureShortNamesOrSay(io, deps.ctx);
+  await ensureShortNamesOrSay(io, deps.ctx, { isUnusableStoreShown: true });
   const load = loadRunnersCatalog(io.homeDir);
   const runners = load.config?.runners ?? [];
   const overview = await readRunnersOverview(deps.ctx, deps.cacheDir, deps.now());

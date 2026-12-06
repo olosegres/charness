@@ -1,6 +1,7 @@
 import * as os from 'os';
 import * as path from 'path';
 import { getRunnersConfigPath } from '../remoteRun/runnersConfig';
+import { getRemoteRunCacheDir } from '../remoteRun/ssh';
 
 /**
  * @description Where the hub keeps what paired runners need. ONE folder per OS user — `~/.config/charness/runners/`, beside the
@@ -26,6 +27,8 @@ export interface HubContext {
   packageRoot: string;
   /** Where the hub side says that something went wrong which did NOT stop what it was doing (a leftover file it could not clean up). */
   log: (line: string) => void;
+  /** The job commands' local cache (`getRemoteRunCacheDir`): its job records keep a short name from going to a runner that could reissue their ids. */
+  jobRecordsDir: string;
 }
 
 export interface HubFilePaths {
@@ -69,6 +72,7 @@ export function createHubContext(overrides: Partial<HubContext> & { homeDir?: st
     cliPath,
     packageRoot: overrides.packageRoot ?? path.resolve(path.dirname(cliPath), '..'),
     log: overrides.log ?? ((line) => { console.warn(`[runners] ${line}`); }),
+    jobRecordsDir: overrides.jobRecordsDir ?? getRemoteRunCacheDir(process.env, homeDir),
   };
 }
 

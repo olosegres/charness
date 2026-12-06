@@ -285,6 +285,19 @@ describe('charness runners', () => {
     assert.equal(fs.readFileSync(path.join(fixture.ctx.dir, 'short-names.json'), 'utf8'), JSON.stringify({ paired: { x: 'Mc' }, handMade: {} }));
   });
 
+  it('every other verb says a damaged short-names store once on stderr, so an agent whose short name stopped working is told why — the view says it in its own lines only', async () => {
+    const name = await pairMachine('Mac Mini');
+    fs.writeFileSync(path.join(fixture.ctx.dir, 'short-names.json'), '{ not json');
+    resetShortNamesCache();
+    const paused = await runCli(['pause', name]);
+    assert.equal(paused.code, 0, paused.stderr);
+    assert.equal(paused.stderr.split('short-names.json cannot be used').length, 2, paused.stderr);
+    assert.match(paused.stderr, /^runners: short-names\.json cannot be used \(.*\) — fix or remove it by hand; the runners go by their full names meanwhile\n$/);
+    const view = await runCli(['ls']);
+    assert.doesNotMatch(view.stderr, /short-names\.json/);
+    assert.match(view.stdout, /^warning: short-names\.json /m);
+  });
+
   it('ls gives a runner paired before short names its default, and says a short name that clashes instead of failing', async () => {
     const name = await pairMachine('Mac Mini');
     fs.rmSync(path.join(fixture.ctx.dir, 'short-names.json'));
@@ -467,6 +480,18 @@ describe('charness runners', () => {
     assert.match(usage, /A job that runs is never stopped by a lower number/);
   });
 
+  it('the machine verbs reach a paired runner by its id too, and one the catalog leaves out (its name is also in runners.json) — so it can still be paused and removed', async () => {
+    const name = await pairMachine('Mac Mini');
+    const runnerId = readPairedFile(fixture.ctx.dir).runners[0].id;
+    assert.match((await runCli(['pause', runnerId])).stdout, new RegExp(`Runner "${name}" paused`));
+    assert.match((await runCli(['resume', runnerId])).stdout, new RegExp(`Runner "${name}" resumed`));
+    const second = await pairMachine('Studio');
+    fs.writeFileSync(getRunnersConfigPath(fixture.root), JSON.stringify({ runners: [{ name: second, ssh: 'u@studio.example', workDir: '/w' }] }));
+    const removed = await runCli(['remove', second]);
+    assert.equal(removed.code, 0, removed.stderr);
+    assert.deepEqual(readPairedFile(fixture.ctx.dir).runners.map((runner) => runner.name), [name]);
+  });
+
   it('remove, pause, resume, service-removal and jobs-at-once of an unknown runner fail naming the runners there are; a wrong number of names is a usage error', async () => {
     await pairMachine('Mac Mini');
     for (const command of ['remove', 'pause', 'resume', 'service-removal']) {
@@ -512,6 +537,8 @@ describe('charness runners', () => {
     assert.match(refused.stderr, /^runners: "mac" still begins the ids of 2 jobs of runner "mac-mini" that this machine keeps records of: a job of "studio" could get one of their ids\. It is free once their records expire \(\d{4}-\d{2}-\d{2} \d{2}:\d{2}\) — or choose another short name\.\n$/);
     assert.equal(loadShortNames(fixture.ctx.dir).config?.paired[readPairedFile(fixture.ctx.dir).runners[1].id], 'mac2', 'nothing written');
     assert.equal((await runCli(['short-name', 'mac-mini', 'mac'], deps)).code, 0, 'the runner that owns those jobs may take it back');
+    writeLocalJobRecord(deps.cacheDir, 'mac-3', { ...record, runnerName: 'gone-mac' }, nowMs);
+    assert.match((await runCli(['short-name', 'studio', 'mac'], deps)).stderr, / of 3 jobs of runners "mac-mini", "gone-mac" that /, 'several runners: the plural');
   });
 
   it('short-name sets one — the next job ids start with it — and refuses a bad, a taken or the reserved one, and an unknown runner', async () => {

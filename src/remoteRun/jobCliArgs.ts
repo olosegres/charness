@@ -1,4 +1,5 @@
 import { anyRunnerWord } from './runnersConfig';
+import { joinShellWords } from './ssh';
 import {
   joinCommandWords,
   parseCleanArguments,
@@ -39,7 +40,8 @@ function parseRunWords(words: readonly string[]): JobArgsParse {
     // Options before the runner word are never guessed at: the line comes back with the runner moved to its place.
     const read = readRunOptions(words, { isRunnerOptionAllowed: false });
     if (!read.ok || read.isCommandAfterSeparator || read.index >= words.length) return { ok: false, error: `the runner comes right after run: ${runShape}` };
-    const corrected = ['charness runners run', words[read.index], ...words.slice(0, read.index), ...words.slice(read.index + 1)].join(' ');
+    // Quoted as a shell reads them back: a word with an operator pasted unquoted would run part of the command here.
+    const corrected = `charness runners run ${joinShellWords([words[read.index], ...words.slice(0, read.index), ...words.slice(read.index + 1)])}`;
     return { ok: false, error: `the runner comes right after run: ${corrected}` };
   }
   const read = readRunOptions(rest, { isRunnerOptionAllowed: false });
@@ -59,7 +61,7 @@ function parseExecWords(words: readonly string[]): JobArgsParse {
   if (commandWords.length === 0) return { ok: false, error: `exec needs a command after the runner: charness runners exec ${runnerWord} <command…>` };
   // exec takes no options (the run options are run's): a word that looks like one is refused, never sent as the command (`--bg ls`: «command not found»).
   if (!isAfterSeparator && commandWords[0].startsWith('-')) {
-    return { ok: false, error: `exec takes no options: ${commandWords[0]}; a command that starts with "-" goes after --: charness runners exec ${runnerWord} -- ${commandWords.join(' ')}` };
+    return { ok: false, error: `exec takes no options (${commandWords[0]}: the options are run's); a command that starts with "-" goes after --: charness runners exec ${runnerWord} -- <command…>` };
   }
   const joined = joinCommandWords(commandWords);
   return { ok: true, command: { kind: 'exec', runner: runnerWord, command: joined.command }, ...(joined.note === null ? {} : { note: joined.note }) };

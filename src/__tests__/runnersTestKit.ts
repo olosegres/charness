@@ -79,6 +79,8 @@ export function createHubFixture(options: { isHomeLayout?: boolean } = {}): HubF
   fs.writeFileSync(path.join(packageRoot, 'dist', '__tests__', 'skipped.js'), 'module.exports = 2;\n');
   const ctx = createHubContext({
     ...(options.isHomeLayout === true ? { homeDir: root } : { dir: path.join(root, 'r') }),
+    // Never the real cache: its job records would decide which short names a test's pairing gets.
+    jobRecordsDir: path.join(root, 'cache'),
     authorizedKeysPath: path.join(root, 'home', '.ssh', 'authorized_keys'),
     nodePath: process.execPath,
     cliPath: path.join(packageRoot, 'dist', 'cli.js'),

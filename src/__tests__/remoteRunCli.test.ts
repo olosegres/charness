@@ -163,6 +163,7 @@ describe('the old form `charness remote-run`', () => {
       [['tail', 'box1-223', '-n', '50'], /"tail" is not a command of remote-run/],
       [['jobs', '--runner', 'mac'], /"jobs" is not a command of remote-run/],
       [['run', 'mac', 'yarn', 'test'], /^remote-run: "run" is the verb of the new form, which is not this command: charness runners run mac yarn test\n/],
+      [['run', 'mac', 'yarn build && yarn test'], /which is not this command: charness runners run mac 'yarn build && yarn test'\n/],
       [['box1', 'yarn', 'test'], /^remote-run: "box1" is a runner word of the new form, so this was not sent: charness runners run box1 yarn test\n\(to run a program called "box1": charness remote-run -- box1 yarn test\)\n$/],
       [['--bg', 'any', 'yarn', 'test'], /this was not sent: charness runners run any --bg yarn test/],
       [['exec', 'box1', 'ls'], /this was not sent: charness runners exec box1 ls\n\(to run a program called "box1": charness remote-run exec -- box1 ls\)/],
@@ -176,7 +177,7 @@ describe('the old form `charness remote-run`', () => {
   });
 
   it('`--` lifts the refusals, and a word with real arguments is a program to run (the old escape hatch and grammar)', async () => {
-    for (const argv of [['--', 'jobs'], ['--', 'box1', 'x'], ['ps', 'aux'], ['top', '-b', '-n', '1'], ['exec', '--', 'box1']]) {
+    for (const argv of [['--', 'jobs'], ['--', 'box1', 'x'], ['ps', 'aux'], ['top', '-b', '-n', '1'], ['tail', '-n', '100', 'server-output'], ['rm', '-rf', 'dist', 'tmp-1'], ['top', '-e', 'm'], ['exec', '--', 'box1']]) {
       const { io, err } = createTestIo();
       assert.equal(await runRemoteRunCli(argv, io), 125, argv.join(' '));
       assert.match(err[0], /^remote-run: \[deprecated\] /, argv.join(' '));

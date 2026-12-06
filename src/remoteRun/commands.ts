@@ -413,5 +413,5 @@ export function describeExecNeedsRunner(config: RunnersConfig, lastRunnerName: s
   const lastRunner = lastRunnerName === null ? undefined : config.runners.find((runner) => runner.name === lastRunnerName);
   if (lastRunner === undefined) return `${reason}: charness runners exec <runner> <command…> (${formatRunnersCommand()} lists them)`;
   const word = getRunnerShortName(lastRunner);
-  return `${reason} — this project's last job ran on ${word}:\ncharness runners exec ${word} ${quoteShellWord(execCommand)}`;
+  return `${reason} — this project's last job ran on ${word}:\ncharness runners exec ${word} ${execCommand.startsWith('-') ? '-- ' : ''}${quoteShellWord(execCommand)}`;
 }

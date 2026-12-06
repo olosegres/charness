@@ -166,6 +166,7 @@ describe('describeExecNeedsRunner (`exec any` refused)', () => {
   it('names the runner of the project\'s last job and the line to use, the command as ONE quoted word — pasted into a shell, nothing of it runs here', () => {
     assert.equal(describeExecNeedsRunner(config, 'studio-mac', 'yarn build && yarn test'), "exec runs in one runner's copy as the last job left it, so it needs the runner — this project's last job ran on mac:\ncharness runners exec mac 'yarn build && yarn test'");
     assert.match(describeExecNeedsRunner(config, 'studio-mac', 'pwd'), /\ncharness runners exec mac pwd$/, 'a plain command stays as it is');
+    assert.match(describeExecNeedsRunner(config, 'studio-mac', '-x'), /\ncharness runners exec mac -- -x$/, 'a command that starts with "-" goes after --, or exec would refuse the line');
   });
 
   it('without a last job (or its runner is gone) it gives the shape', () => {

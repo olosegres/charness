@@ -259,10 +259,13 @@ older build and a new key would make it reject the whole registry during an upgr
 `linux`, `win` — else the first part of the name, then `2`, `3`…: given at pairing in `redeemPairing`'s lock hold (`assignShortNameLocked`, best
 effort), and to runners paired before short names by `ensureRunnerShortNames` at the start of every `charness runners` call (the lock is taken only when
 one is missing). A store that cannot be written leaves the runner on its full name (always resolvable); one that does not read or validate is never replaced
-(`ShortNamesUnusableError`: a rewrite would drop every short name set by hand) — the catalog warns and `short-name` is refused until it is fixed. A removal from
+(`ShortNamesUnusableError`: a rewrite would drop every short name set by hand) — the view warns in a `warning:` line, every other verb once on stderr
+(`ensureShortNamesOrSay`), and `short-name` is refused until it is fixed. A removal from
 either side drops the entry (`runnerRemoval.ts`, and the gate's `unpair`); an entry left behind names nobody and takes no word (`getLiveShortNames`).
-`short-name` refuses a word that still begins the ids of ANOTHER runner's jobs this machine keeps records of (`findOtherRunnersJobRecords`): that runner's
-counter could hand one of those ids out again.
+A word that still begins the ids of ANOTHER runner's jobs this machine keeps records of (`HubContext.jobRecordsDir`; a removed runner's too) never becomes a
+runner's short name: `short-name` refuses it with the figures, and a pairing's or the first view's default skips it to the next suffix — one check,
+`checkIsShortNameHeldByJobs` over `findOtherRunnersJobRecords`: the new owner's counter could hand one of those ids out again. The machine verbs resolve a
+word by the catalog first, then by the registry (`findPairedRunner`: a paired runner's name or id), so a runner the catalog leaves out stays reachable.
 
 `charness runner-gate` and `charness runner-proxy`
 are hidden (named by `authorized_keys` and `ProxyCommand`). `src/cli.ts` is a hot-supervisor file: a deploy that touches it needs a full

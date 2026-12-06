@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { z } from 'zod';
 import { createConfigFileLoader, getCaughtErrnoCode, writeJsonFileAtomically, type ConfigFileLoad } from '../configDirFile';
+import { findOtherRunnersJobRecords } from '../remoteRun/jobRecords';
 import { anyRunnerWord, loadRunnersConfigAt, runnerNamePattern } from '../remoteRun/runnersConfig';
 import { hubIdSchema } from './hubIds';
 import { withHubLock, ensureHubDir } from './hubLock';
@@ -61,7 +62,8 @@ export function loadShortNames(hubDir: string): ConfigFileLoad<ShortNamesFile> {
 
 /**
  * The short names of `file` that belong to a runner that is still there — a paired one in `pairedIds`, a hand-made one in `runners.json` beside the registry. An
- * entry a removed runner left behind (it unpaired itself, or a write failed) names nobody and takes no word.
+ * entry a removed runner left behind (it unpaired itself, or a write failed) names nobody and takes no word. While `runners.json` does not load, the hand-made
+ * runners' short names count as free too: a pairing may then take one, and the catalog sets the clash aside with a warning once the file is fixed.
  */
 function getLiveShortNames(hubDir: string, file: ShortNamesFile, pairedIds: ReadonlySet<string>): string[] {
   const handMadeNames = new Set((loadRunnersConfigAt(getHandMadeRunnersPath(hubDir)).config?.runners ?? []).map((runner) => runner.name));
@@ -121,16 +123,27 @@ function getNameShortName(runnerName: string): string {
 
 /**
  * @description The short name a runner gets when nobody set one: its OS family (`mac`, `linux`, `win`), else the first part of its name — then
- * `2`, `3`… when that is taken (`taken` holds every runner's name and short name; `any` is never given).
+ * `2`, `3`… when that is taken (`taken` holds every runner's name and short name; `any` is never given) or held by kept job records of another runner
+ * (`isHeldByJobs`: {@link checkIsShortNameHeldByJobs}).
  */
-export function pickDefaultShortName(runner: { name: string; os: string | null }, taken: ReadonlySet<string>): string {
+export function pickDefaultShortName(runner: { name: string; os: string | null }, taken: ReadonlySet<string>, isHeldByJobs: (word: string) => boolean = () => false): string {
+  const isFree = (word: string): boolean => !taken.has(word) && !isHeldByJobs(word);
   const base = (runner.os === null ? null : getOsShortName(runner.os)) ?? getNameShortName(runner.name);
-  if (base !== anyRunnerWord && !taken.has(base)) return base;
+  if (base !== anyRunnerWord && isFree(base)) return base;
   for (let suffix = 2; ; suffix += 1) {
     const ending = `${suffix}`;
     const candidate = `${base.slice(0, maxShortNameLength - ending.length)}${ending}`;
-    if (!taken.has(candidate)) return candidate;
+    if (isFree(candidate)) return candidate;
   }
+}
+
+/**
+ * @description Does `word` still begin the ids of jobs this machine keeps records of for a runner other than `runnerName` (a removed one too)? Such a word
+ * must not become `runnerName`'s short name: its counter could hand one of those ids out again, and `status`/`wait` of it would reach the wrong runner. The ONE
+ * check of the `short-name` verb and of a pairing's default (`findOtherRunnersJobRecords` over `ctx.jobRecordsDir`).
+ */
+export function checkIsShortNameHeldByJobs(ctx: HubContext, word: string, runnerName: string): boolean {
+  return findOtherRunnersJobRecords(ctx.jobRecordsDir, word, runnerName, Date.now()).count > 0;
 }
 
 /**
@@ -151,7 +164,7 @@ export function assignShortNameLocked(ctx: HubContext, runner: PairedRunner, pai
   try {
     const file = readShortNamesForWrite(ctx.dir);
     if (file.paired[runner.id] !== undefined) return;
-    const shortName = pickDefaultShortName(runner, getTakenRunnerWords(ctx.dir, runner, paired, file));
+    const shortName = pickDefaultShortName(runner, getTakenRunnerWords(ctx.dir, runner, paired, file), (word) => checkIsShortNameHeldByJobs(ctx, word, runner.name));
     writeShortNames(ctx.dir, { ...file, paired: { ...file.paired, [runner.id]: shortName } });
   } catch (error) {
     ctx.log(error instanceof ShortNamesUnusableError ? `${error.message}; runner "${runner.name}" gets no short name` : `${shortNamesFileName} could not be written (${getCaughtErrnoCode(error)}); runner "${runner.name}" goes by its full name in job ids`);
@@ -160,13 +173,14 @@ export function assignShortNameLocked(ctx: HubContext, runner: PairedRunner, pai
 
 /**
  * @description Give every paired runner that has no short name its default one (runners paired before short names existed). The lock is taken only when
- * one is missing; an entry of a runner that is no longer paired is dropped on the way. A store that cannot be used is left as it is (the catalog warns:
- * {@link ShortNamesUnusableError}). Throws when the registry cannot be read or the store written: the caller goes on without.
+ * one is missing; an entry of a runner that is no longer paired is dropped on the way. A store that cannot be used is left as it is and is a
+ * {@link ShortNamesUnusableError} (the caller says it). Throws too when the registry cannot be read or the store written: the caller goes on without.
  */
 export async function ensureRunnerShortNames(ctx: HubContext): Promise<void> {
   const isMissing = (file: ShortNamesFile, runners: readonly PairedRunner[]): boolean => runners.some((runner) => file.paired[runner.id] === undefined);
   const load = loadShortNames(ctx.dir);
-  if (load.status === 'invalid' || !isMissing(load.config, readPairedFile(ctx.dir).runners)) return;
+  if (load.status === 'invalid') throw new ShortNamesUnusableError(load.errors);
+  if (!isMissing(load.config, readPairedFile(ctx.dir).runners)) return;
   await withHubLock(ctx.dir, () => {
     const runners = readPairedFile(ctx.dir).runners;
     const reread = loadShortNames(ctx.dir);
@@ -176,7 +190,7 @@ export async function ensureRunnerShortNames(ctx: HubContext): Promise<void> {
     const kept: ShortNamesFile = { handMade: file.handMade, paired: Object.fromEntries(Object.entries(file.paired).filter(([runnerId]) => pairedIds.has(runnerId))) };
     for (const runner of runners) {
       if (kept.paired[runner.id] !== undefined) continue;
-      kept.paired[runner.id] = pickDefaultShortName(runner, getTakenRunnerWords(ctx.dir, runner, runners, kept));
+      kept.paired[runner.id] = pickDefaultShortName(runner, getTakenRunnerWords(ctx.dir, runner, runners, kept), (word) => checkIsShortNameHeldByJobs(ctx, word, runner.name));
     }
     writeShortNames(ctx.dir, kept);
   });
