@@ -36,7 +36,13 @@ import type { ClaudeConfigDirApplyResult, ClaudeConfigDirReader, ClaudeRateLimit
 import { checkLoadsUserClaudeSettings, getClaudePlatformEnvironment, getClaudePlatformFlags } from './claudePlatformFlags';
 import { getClaudeAgentPluginFlags, getUnloadedAgentSkillsDir } from '../utils/agentPlugin';
 import { checkIsBotSkillsEnabled } from '../utils/botSkills';
-import { checkIsIdleCompactionEnabled, checkShouldLaunchWithFullAutoCompactWindow, getClaudeManagedSettingsDir, getClaudeSettingsFilePaths } from '../utils/claudeAutoCompactWindow';
+import {
+  checkIsIdleCompactionEnabled,
+  checkShouldLaunchWithFullAutoCompactWindow,
+  getClaudeCanonicalGitRoot,
+  getClaudeManagedSettingsDir,
+  getClaudeSettingsFilePaths,
+} from '../utils/claudeAutoCompactWindow';
 import { resolveDataDir } from '../state';
 import { readLatestCompactSummaryFromTranscript } from '../utils/claudeCompactSummary';
 import { resolveClaudeBinary } from '../utils/resolveBinary';
@@ -778,11 +784,14 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // Overflow-triggered compaction gets the bot's summary guidance (see the module), and every compaction is followed by
     // the skills restore; a profile that holds a pasted API key gets them in its own settings file, beside the
     // `apiKeyHelper` that reads the key. A conversation the bot compacts on idle gets the full auto-compact window there too.
-    const isWithFullAutoCompactWindow = checkShouldLaunchWithFullAutoCompactWindow({
-      isIdleCompactionEnabled: checkIsIdleCompactionEnabled(key),
+    // The settings files (and git, for the folder's repository root) are read only for a conversation the bot compacts on idle.
+    const isIdleCompactionEnabled = checkIsIdleCompactionEnabled(key);
+    const isWithFullAutoCompactWindow = isIdleCompactionEnabled && checkShouldLaunchWithFullAutoCompactWindow({
+      isIdleCompactionEnabled,
       settingsFilePaths: getClaudeSettingsFilePaths({
         userConfigDir: checkLoadsUserClaudeSettings(key) ? opts.configDir ?? process.env.CLAUDE_CONFIG_DIR ?? resolveHomeClaudeDir() : null,
         workDir,
+        canonicalGitRoot: await getClaudeCanonicalGitRoot(workDir),
         managedSettingsDir: getClaudeManagedSettingsDir(),
       }),
     });

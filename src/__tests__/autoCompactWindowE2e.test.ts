@@ -10,7 +10,8 @@
  *   → a topic's `/compact_on_idle off`: its next start carries no window — the CLI's own early compaction is back — while the
  *     other topic keeps its process and its window
  *   → the user's own window in the project's Claude settings (a per-model one) is kept: the bot sets none; the same for a
- *     window in the user's own `~/.claude/settings.json` (where Claude Code's `/autocompact` saves it)
+ *     window in the user's own `~/.claude/settings.json` (where Claude Code's `/autocompact` saves it); a per-model `"auto"` there
+ *     is the CLI's own default, no window of the user's: the launch still carries the full one
  *   → General's «off» reaches a topic without a choice of its own; the topic's own «on» brings the window back
  *
  * The rules of which settings files count are pinned in `claudeAutoCompactWindow.test.ts`.
@@ -201,7 +202,7 @@ describe('The full auto-compact window end to end: built charness, fake Bot API'
     assert.equal((await askAgentAndReadLaunch(firstThreadId)).launchSettingsAutoCompactWindow, claudeFullAutoCompactWindowTokens, 'the setting gone, the window is back');
   });
 
-  it('the user\'s own window in their Claude user settings ($HOME/.claude/settings.json, where /autocompact saves it) is kept too', async () => {
+  it('the user\'s own window in their Claude user settings ($HOME/.claude/settings.json, where /autocompact saves it) is kept too; their "auto" is not one', async () => {
     const userSettingsPath = getUserClaudeSettingsPath();
     const settingsBefore = fs.existsSync(userSettingsPath) ? fs.readFileSync(userSettingsPath, 'utf8') : null;
     const userSettings = `${JSON.stringify({ autoCompactWindow: 400_000 })}\n`;
@@ -210,6 +211,13 @@ describe('The full auto-compact window end to end: built charness, fake Bot API'
     await restartSession(first);
     assert.equal((await askAgentAndReadLaunch(firstThreadId)).launchSettingsAutoCompactWindow, null);
     assert.equal(fs.readFileSync(userSettingsPath, 'utf8'), userSettings, 'the bot never rewrites the user\'s settings');
+
+    // "auto" — what Claude Code's own «Autocompact is on auto…» notice writes when tapped — is its ~400k default, no window of the user's.
+    const autoSettings = `${JSON.stringify({ modelSettings: { opus: { autoCompactWindow: 'auto' } } })}\n`;
+    fs.writeFileSync(userSettingsPath, autoSettings);
+    await restartSession(first);
+    assert.equal((await askAgentAndReadLaunch(firstThreadId)).launchSettingsAutoCompactWindow, claudeFullAutoCompactWindowTokens, 'a per-model "auto" still gets the full window');
+    assert.equal(fs.readFileSync(userSettingsPath, 'utf8'), autoSettings, 'and the file stays as the user left it');
 
     if (settingsBefore === null) fs.rmSync(userSettingsPath);
     else fs.writeFileSync(userSettingsPath, settingsBefore);

@@ -565,7 +565,7 @@ export const claudeProfileLaunchSettingsFileName = 'charness-settings.json';
  * The same, for a launch that carries the skills restore (json-stream, per-turn; `utils/claudeCompactHook.ts`): a file per
  * kind, so a tmux launch and a json-stream one of the same profile starting together never read each other's hooks.
  */
-export const claudeProfileSkillsRestoreSettingsFileNames = {
+export const claudeProfileLaunchSettingsFileNamesByKind = {
   withBotSkills: 'charness-settings-skills-restore.json',
   withoutBotSkills: 'charness-settings-skills-restore-without-bot-skills.json',
   withBotSkillsFullCompactWindow: 'charness-settings-skills-restore-full-compact-window.json',
@@ -683,7 +683,7 @@ export function writeClaudeProfileApiKey(configDir: string, apiKey: string): voi
 /** Drop a profile's pasted key (and the launch settings that point at it); a missing file is fine. */
 export function removeClaudeProfileApiKey(configDir: string): void {
   dataDirFs.rmSync(resolveClaudeProfileApiKeyFile(configDir), { force: true });
-  for (const fileName of [claudeProfileLaunchSettingsFileName, ...Object.values(claudeProfileSkillsRestoreSettingsFileNames)]) {
+  for (const fileName of [claudeProfileLaunchSettingsFileName, ...Object.values(claudeProfileLaunchSettingsFileNamesByKind)]) {
     dataDirFs.rmSync(path.join(configDir, fileName), { force: true });
   }
 }

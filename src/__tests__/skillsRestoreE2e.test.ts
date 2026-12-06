@@ -64,7 +64,7 @@ import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
 import { enDict } from '../i18n/en';
 import { compactionChecklistSkillsItem, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../utils/compactOnIdle';
-import { claudeSkillsRestoreHookSettingsFileNames, getSkillsRestoreOrderDir } from '../utils/claudeCompactHook';
+import { claudeLaunchSettingsFileNames, getSkillsRestoreOrderDir } from '../utils/claudeCompactHook';
 import { claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars, skillsRestoreSlotCount } from '../utils/skillsRestore';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -275,7 +275,7 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     const launch = getSessionLaunches(getLayout()).at(-1);
     assert.ok(launch, 'the agent was launched');
     const settingsPath = getFlagValues(launch.argv, '--settings').at(-1);
-    assert.equal(settingsPath, path.join(getLayout().dataDir, claudeSkillsRestoreHookSettingsFileNames.withBotSkillsFullCompactWindow), 'a json-stream launch with the bot\'s skills (and idle compaction on, the default)');
+    assert.equal(settingsPath, path.join(getLayout().dataDir, claudeLaunchSettingsFileNames.withBotSkillsFullCompactWindow), 'a json-stream launch with the bot\'s skills (and idle compaction on, the default)');
     const sessionStart: Array<{ matcher: string; hooks: object[] }> = JSON.parse(fs.readFileSync(settingsPath, 'utf8')).hooks.SessionStart;
     assert.equal(sessionStart[0].matcher, 'compact');
     assert.equal(sessionStart[0].hooks.length, skillsRestoreSlotCount);

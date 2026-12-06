@@ -18,7 +18,7 @@ import {
   buildSkillsRestoreHookCommands,
   claudeCompactHookSettingsFileName,
   claudeSkillsRestoreHookPath,
-  claudeSkillsRestoreHookSettingsFileNames,
+  claudeLaunchSettingsFileNames,
   getHookCompactionInstruction,
   getSkillsRestoreOrderDir,
   prepareClaudeCompactHookFlags,
@@ -252,8 +252,8 @@ test('prepareClaudeCompactHookFlags: a json-stream launch gets the restore\'s 24
     const withoutBotSkills = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: '/opt/charness/agent-plugin/skills' }, isWithFullAutoCompactWindow: false });
     assert.deepEqual([tmux[1], withBotSkills[1], withoutBotSkills[1]], [
       path.join(dataDir, claudeCompactHookSettingsFileName),
-      path.join(dataDir, claudeSkillsRestoreHookSettingsFileNames.withBotSkills),
-      path.join(dataDir, claudeSkillsRestoreHookSettingsFileNames.withoutBotSkills),
+      path.join(dataDir, claudeLaunchSettingsFileNames.withBotSkills),
+      path.join(dataDir, claudeLaunchSettingsFileNames.withoutBotSkills),
     ]);
     const readHooks = (settingsPath: string): { SessionStart?: Array<{ matcher: string; hooks: Array<{ command: string }> }>; PreCompact: Array<{ hooks: Array<{ command: string }> }> } => JSON.parse(fs.readFileSync(settingsPath, 'utf-8')).hooks;
     assert.equal(readHooks(tmux[1]).SessionStart, undefined, 'the frozen tmux backend gets no restore');
@@ -281,14 +281,14 @@ test('prepareClaudeCompactHookFlags: a json-stream launch with the full auto-com
     ] as const;
     for (const { kind, options } of launches) {
       const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, options);
-      assert.equal(settingsPath, path.join(dataDir, claudeSkillsRestoreHookSettingsFileNames[kind]));
+      assert.equal(settingsPath, path.join(dataDir, claudeLaunchSettingsFileNames[kind]));
       const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
       assert.equal(settings.autoCompactWindow, options.isWithFullAutoCompactWindow ? claudeFullAutoCompactWindowTokens : undefined, kind);
       assert.equal(settings.hooks.SessionStart[0].hooks.length, skillsRestoreSlotCount, `${kind}: the restore stays`);
     }
     const [, tmuxPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: null });
     assert.equal(JSON.parse(fs.readFileSync(tmuxPath, 'utf-8')).autoCompactWindow, undefined, 'the frozen tmux backend gets no window');
-    assert.equal(new Set(Object.values(claudeSkillsRestoreHookSettingsFileNames)).size, launches.length, 'one file per kind');
+    assert.equal(new Set(Object.values(claudeLaunchSettingsFileNames)).size, launches.length, 'one file per kind');
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
