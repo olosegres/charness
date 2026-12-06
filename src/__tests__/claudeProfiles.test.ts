@@ -219,7 +219,7 @@ describe('account picker plan', () => {
     assert.ok(Buffer.byteLength(buildAccountRenameCallback(longest)) <= 64);
     assert.equal(parseAccountCallbackName(buildAccountRenameCallback('work'), accountRenameCallbackRe, { allowDefault: true }), 'work');
     assert.equal(parseAccountCallbackName('acct_ren_default', accountRenameCallbackRe, { allowDefault: true }), 'default');
-    assert.equal(parseAccountCallbackName('acct_ren_Sergei.Solo', accountRenameCallbackRe, { allowDefault: true }), null, 'a display name is never button data');
+    assert.equal(parseAccountCallbackName('acct_ren_Alex.Example', accountRenameCallbackRe, { allowDefault: true }), null, 'a display name is never button data');
     assert.equal(parseAccountCallbackName('acct_rm_work', accountRenameCallbackRe, { allowDefault: true }), null, '🗑 is another button');
     assert.equal(parseAccountCallbackName('acct_ren_work', accountRemoveCallbackRe, { allowDefault: true }), null);
   });
@@ -243,7 +243,7 @@ describe('account picker plan', () => {
 
   it('rows show what the caller calls each profile; the ids stay the rows\' keys', () => {
     const rows = buildAccountPickerRows({
-      records: { work: { createdAt: '2026-10-01T00:00:00Z', label: 'Sergei.Solo@work' } },
+      records: { work: { createdAt: '2026-10-01T00:00:00Z', label: 'Alex.Example@work' } },
       defaultStatus: { loggedIn: true, email: 'me@example.com', subscriptionType: 'max' },
       activeName: 'work',
       topicCounts: new Map(),

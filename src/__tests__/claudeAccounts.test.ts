@@ -326,7 +326,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.match(harness.replies.at(-1)?.text ?? '', /The account «work» already has that name/);
     await harness.runCommand('account', `add ${'x'.repeat(41)}`);
     assert.match(harness.replies.at(-1)?.text ?? '', /longer than 40 characters/);
-    await harness.runCommand('account', 'add Some Name id:Sergei.Solo');
+    await harness.runCommand('account', 'add Some Name id:Alex.Example');
     assert.match(harness.replies.at(-1)?.text ?? '', /^❌ «\.» cannot be in an account id\. An id is Latin letters a–z, digits, - and _ \(a letter or a digit first\), up to 32 characters; capitals become lowercase\.$/);
     assert.doesNotMatch(harness.replies.at(-1)?.text ?? '', /lowercase letters/, 'capitals are never called forbidden: a typed id is lowercased');
     await harness.runCommand('account', 'add Some Name id:work');
@@ -1497,21 +1497,21 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.equal(accounts.checkIsAwaitingProfileName(harness.key), true);
     const editsBefore = harness.edits.length;
 
-    await accounts.submitProfileName(harness.key, '  Sergei.Solo@work  ');
-    assert.equal(harness.state.getClaudeProfileRecord('work')?.label, 'Sergei.Solo@work');
+    await accounts.submitProfileName(harness.key, '  Alex.Example@work  ');
+    assert.equal(harness.state.getClaudeProfileRecord('work')?.label, 'Alex.Example@work');
     assert.equal(harness.state.getClaudeProfileOverride(harness.key), 'work', 'the topic\'s pick still names the id');
     assert.ok(fs.existsSync(path.join(dataDir, 'claude-profiles', 'work')), 'the folder keeps its name');
     assert.equal(accounts.checkIsAwaitingProfileName(harness.key), false);
-    assert.match(harness.replies.at(-1)?.text ?? '', /^✅ «work» is now called «Sergei\.Solo@work»\.$/);
+    assert.match(harness.replies.at(-1)?.text ?? '', /^✅ «work» is now called «Alex\.Example@work»\.$/);
     const rerendered = harness.edits.at(-1)!;
     assert.equal(harness.edits.length, editsBefore + 1);
     assert.equal(rerendered.messageId, picker.messageId, 'the screen is re-rendered in place');
-    assert.match(rerendered.text ?? '', /^👤 This topic runs on: Claude «Sergei\.Solo@work»\n/);
-    assert.match(rerendered.text ?? '', /\n✓ Sergei\.Solo@work — work@example\.com/);
+    assert.match(rerendered.text ?? '', /^👤 This topic runs on: Claude «Alex\.Example@work»\n/);
+    assert.match(rerendered.text ?? '', /\n✓ Alex\.Example@work — work@example\.com/);
     const rows = harness.getKeyboardData(rerendered);
     const workIndex = rows.findIndex((row) => row[0] === 'acct_use_work');
     assert.ok(workIndex >= 0, 'the button still carries the id');
-    assert.equal(harness.getKeyboardLabels(rerendered)[workIndex][0], '✓ Claude · Sergei.Solo@work · work@example.com');
+    assert.equal(harness.getKeyboardLabels(rerendered)[workIndex][0], '✓ Claude · Alex.Example@work · work@example.com');
   });
 
   it('a renamed name follows the same rules as a new one: another account\'s name or id is refused and the prompt stays armed; an account may go back to its id; a pasted key is deleted', async () => {
@@ -1519,11 +1519,11 @@ describe('claudeAccounts: /accounts over its ports', () => {
     await harness.runCommand('accounts');
     const picker = harness.replies.at(-1)!;
     await harness.tapButton(picker.messageId!, 'acct_ren_spare');
-    await accounts.submitProfileName(harness.key, 'SERGEI.SOLO@WORK');
-    assert.match(harness.replies.at(-1)?.text ?? '', /^❌ The account «Sergei\.Solo@work» already has that name\. Send another one\./);
+    await accounts.submitProfileName(harness.key, 'ALEX.EXAMPLE@WORK');
+    assert.match(harness.replies.at(-1)?.text ?? '', /^❌ The account «Alex\.Example@work» already has that name\. Send another one\./);
     assert.equal(accounts.checkIsAwaitingProfileName(harness.key), true, 'a refused name keeps the prompt armed');
     await accounts.submitProfileName(harness.key, 'Work');
-    assert.match(harness.replies.at(-1)?.text ?? '', /^❌ That is the internal id of the account «Sergei\.Solo@work», so a typed command could not tell the two apart/);
+    assert.match(harness.replies.at(-1)?.text ?? '', /^❌ That is the internal id of the account «Alex\.Example@work», so a typed command could not tell the two apart/);
     await accounts.submitProfileName(harness.key, 'main');
     assert.match(harness.replies.at(-1)?.text ?? '', /The account «Main» already has that name/, '~/.claude is «Main» until renamed: the name is taken');
     const keyMessageId = (await harness.core.replyToThread(harness.key, 'the pasted message'))!;
@@ -1579,7 +1579,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
 
   it('typed commands take a display name or an id, case ignored; an unknown one says so with the name as typed', async () => {
     applyOutcome = 'inactive';
-    await harness.runCommand('accounts', 'use SERGEI.SOLO@work');
+    await harness.runCommand('accounts', 'use ALEX.EXAMPLE@work');
     assert.equal(harness.state.getClaudeProfileOverride(harness.key), 'work');
     assert.match(harness.replies.at(-1)?.text ?? '', /account for this topic: work\./, 'the stand-in switch port words it by id; the bot\'s own words name it: fallback tests');
     await harness.runCommand('accounts', 'use Main');
@@ -1587,7 +1587,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     await harness.runCommand('accounts', 'use WORK');
     assert.equal(harness.state.getClaudeProfileOverride(harness.key), 'work');
     const startedBefore = startedLogins.length;
-    await harness.runCommand('accounts', 'login sergei.solo@work');
+    await harness.runCommand('accounts', 'login alex.example@work');
     assert.equal(startedLogins.at(-1)?.profile.name, 'work');
     await harness.runCommand('accounts', 'login main');
     assert.deepEqual(startedLogins.at(-1)?.profile, { name: 'default', configDir: null });
@@ -1597,6 +1597,14 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.equal(startedLogins.length, startedBefore + 2);
     await harness.runCommand('accounts', 'remove Nobody Here');
     assert.equal(harness.replies.at(-1)?.text, '❌ No profile named Nobody Here. Run /accounts to see the list.');
+    // A key no shape check knows (lower-case hex) is never posted back: one unbroken word of 24+ characters is not echoed.
+    const hexKey = '0123456789abcdef0123456789abcdef';
+    for (const verb of ['use', 'login', 'remove']) {
+      await harness.runCommand('accounts', `${verb} ${hexKey}`);
+      assert.equal(harness.replies.at(-1)?.text, '❌ No account with that name. Run /accounts to see the list.', verb);
+    }
+    await harness.runCommand('accounts', 'use abcdefghijklmnopqrstuvw');
+    assert.equal(harness.replies.at(-1)?.text, '❌ No profile named abcdefghijklmnopqrstuvw. Run /accounts to see the list.', 'a 23-character word is still a name');
   });
 
   it('~/.claude\'s «Main» is taken in every language, whatever the topic\'s own: «Основной» or «Principal» in an English topic is refused', async () => {
@@ -1692,24 +1700,24 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.match(harness.replies.at(-1)?.text ?? '', /Profile Работа created/);
 
     // A folder already on disk (left by hand, no record) is never reused for a derived id.
-    fs.mkdirSync(path.join(dataDir, 'claude-profiles', 'sergei-solo-home'), { recursive: true });
-    await harness.runCommand('accounts', 'add Sergei.Solo@home');
-    assert.equal(harness.state.getClaudeProfileRecord('sergei-solo-home-2')?.label, 'Sergei.Solo@home');
-    fs.rmSync(path.join(dataDir, 'claude-profiles', 'sergei-solo-home'), { recursive: true, force: true });
+    fs.mkdirSync(path.join(dataDir, 'claude-profiles', 'alex-example-home'), { recursive: true });
+    await harness.runCommand('accounts', 'add Alex.Example@home');
+    assert.equal(harness.state.getClaudeProfileRecord('alex-example-home-2')?.label, 'Alex.Example@home');
+    fs.rmSync(path.join(dataDir, 'claude-profiles', 'alex-example-home'), { recursive: true, force: true });
 
     await harness.runCommand('accounts', 'add Ada (worker) id:ADA');
     assert.equal(harness.state.getClaudeProfileRecord('ada')?.label, 'Ada (worker)');
     assert.equal(startedLogins.at(-1)?.profile.name, 'ada', 'a typed id is lowercased');
 
-    const longName = 'Sergei Solomatkin — corporate team seat 2';
+    const longName = 'Alexandra Example — corporate team seat 2';
     assert.equal(Array.from(longName).length, 41);
     await harness.runCommand('accounts', `add ${longName.slice(0, -2)}`);
     await harness.runCommand('accounts');
     const screen = harness.replies.at(-1)!;
-    assert.match(screen.text ?? '', /\n• Sergei Solomatkin — corporate team seat — not signed in/, 'the text shows a long name whole');
-    assert.ok(harness.getKeyboardLabels(screen).some((row) => row[0] === '🔑 Claude · Sergei Solomatkin — cor…'), 'a button cuts it with an ellipsis');
+    assert.match(screen.text ?? '', /\n• Alexandra Example — corporate team seat — not signed in/, 'the text shows a long name whole');
+    assert.ok(harness.getKeyboardLabels(screen).some((row) => row[0] === '🔑 Claude · Alexandra Example — cor…'), 'a button cuts it with an ellipsis');
 
-    for (const name of ['rabota', 'sergei-solo-home-2', 'ada', 'sergei-solomatkin-corporate-team']) await harness.state.removeClaudeProfileRecord(name);
+    for (const name of ['rabota', 'alex-example-home-2', 'ada', 'alexandra-example-corporate-team']) await harness.state.removeClaudeProfileRecord(name);
   });
 
   it('a credentials file that holds only the login is deleted with it; a missing one is a no-op', () => {

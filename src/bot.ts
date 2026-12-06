@@ -488,7 +488,7 @@ import {
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
 import { createPendingOpenCodeMoves, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
-import { checkIsOpenCodeProfileSignedIn, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, readOpenCodeAccounts, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeProfile } from './utils/openCodeProfiles';
+import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, readOpenCodeAccounts, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeProfile } from './utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
@@ -9875,7 +9875,7 @@ function checkIsClaudeProfileBackend(key: SessionKey): boolean {
 
 /** A chain rung for the topic's own language (the picker and the notices name it the same way: an account by its display name). */
 function formatFallbackEntry(entry: FallbackChainEntry): string {
-  return formatFallbackEntryLabel(entry, { claude: t('fallback.backendClaude'), openCode: t('fallback.backendOpenCode'), topicModel: t('fallback.topicModel'), profileLabel: getClaudeProfileLabel, openCodeAccountLabel: getOpenCodeAccountLabel });
+  return formatFallbackEntryLabel(entry, { claude: t('fallback.backendClaude'), openCode: t('fallback.backendOpenCode'), topicModel: t('fallback.topicModel'), profileLabel: getClaudeProfileLabel, openCodeAccountName: (target) => getOpenCodeAccountName(state.getOpenCodeDefaultLabels(), target) });
 }
 
 /**
@@ -9908,14 +9908,42 @@ async function detectFallbackOptions(): Promise<FallbackDetection> {
     if (account === undefined) recentOpenCodeModels.push(label);
     else recentOpenCodeAccountModels.push({ account, label });
   }
+  const metered = await detectMeteredOpenCodeAccounts();
+  const openCodeAccounts = (await detectOpenCodeAccounts()).map((account) => (metered.namedLogins.has(account.id) ? { ...account, isMetered: true } : account));
   return {
     claudeProfiles: getClaudeProfileUsageViews(),
     openCodeModels,
     recentOpenCodeModels,
     openCodeLimits: state.getOpenCodeModelLimits(),
-    openCodeAccounts: await detectOpenCodeAccounts(),
+    openCodeAccounts,
     recentOpenCodeAccountModels,
+    meteredOpenCodeProviders: metered.storeProviders,
   };
+}
+
+/** Every OpenCode account of this instance (`readOpenCodeAccounts`), with the provider catalog read (or peeked) by the caller. */
+function readOpenCodeAccountsOfCatalog(catalog: OpenCodeProviderCatalog | null): ReturnType<typeof readOpenCodeAccounts> {
+  return readOpenCodeAccounts({ dataDir: resolveDataDir(), storeDataHome: getOpenCodeStoreDataHome(), catalog, env: process.env, storeLabels: state.getOpenCodeDefaultLabels() });
+}
+
+/**
+ * The OpenCode accounts billed per use (`checkIsOpenCodeAccountMetered`), for the draft to put them last and off: the store providers and
+ * the named logins. Read without starting the shared server (a key from the environment is known only while its catalog is); nothing
+ * when the accounts cannot be read.
+ */
+async function detectMeteredOpenCodeAccounts(): Promise<{ storeProviders: string[]; namedLogins: ReadonlySet<string> }> {
+  try {
+    const catalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
+    const { accounts } = readOpenCodeAccountsOfCatalog(catalog);
+    const metered = accounts.filter(checkIsOpenCodeAccountMetered);
+    return {
+      storeProviders: metered.filter((account) => account.source !== 'named').map((account) => account.provider),
+      namedLogins: new Set(metered.filter((account) => account.source === 'named').map((account) => account.id)),
+    };
+  } catch (e) {
+    console.warn('[fallback] the OpenCode accounts\' billing cannot be read:', e instanceof Error ? e.message : e);
+    return { storeProviders: [], namedLogins: new Set() };
+  }
 }
 
 /** The named OpenCode logins for {@link detectFallbackOptions}: a login whose folder or catalog cannot be read is left out or offers no model. */
@@ -10234,10 +10262,11 @@ async function switchTopicToFallbackEntry(
 ): Promise<{ isSwitched: boolean; notice: string; isFailed?: boolean }> {
   // The limit decides where the work continues: an OpenCode login move still waiting for the turn's end would race it. It is the
   // target when it could take the work over (`decideLimitSwitch`); a move elsewhere tells the operator their pick is off.
-  const waitingPick = pendingOpenCodeMoves.peek(key);
-  await pendingOpenCodeMoves.drop(key, { isAnnounced: waitingPick !== undefined && !checkIsSameFallbackEntry(waitingPick, to) });
+  // Messages are refused first, ahead of anything the move waits on (review 25 #1).
   const stopRefusingMessages = checkIsFallbackMoveAcrossBackends(key, from, to) ? conversationEndings.refuseMessages(key) : null;
   try {
+    const waitingPick = pendingOpenCodeMoves.peek(key);
+    await pendingOpenCodeMoves.drop(key, { isAnnounced: waitingPick !== undefined && !checkIsSameFallbackEntry(waitingPick, to) });
     return await switchTopicToFallbackEntryNow(key, from, to, options);
   } finally {
     stopRefusingMessages?.();
@@ -10899,6 +10928,7 @@ const { registerFallbackChainCommands, registerFallbackChainCallbacks, openAutoS
     readScope: (key, isGeneral) => readLimitRemindersScope(key, isGeneral),
     applyPickAndWord: (key, isGeneral, pick) => applyLimitRemindersPick(key, isGeneral, pick),
   },
+  peekOpenCodeProviderCatalog: () => readOpenCodeProviderCatalog({ isServerStartAllowed: false }),
 });
 
 const { registerTodoCommands, registerTodoCallbacks } = createTodo({
@@ -10968,7 +10998,7 @@ const {
   switchTopicByOperator,
   readOpenCodeAccounts: async (options) => {
     const catalog = await readOpenCodeProviderCatalog(options);
-    return { catalog, ...readOpenCodeAccounts({ dataDir: resolveDataDir(), storeDataHome: getOpenCodeStoreDataHome(), catalog, env: process.env, storeLabels: state.getOpenCodeDefaultLabels() }) };
+    return { catalog, ...readOpenCodeAccountsOfCatalog(catalog) };
   },
   listOpenCodeModelsOfAccount: async (account) => (await readOpenCodeLoginModels(account))?.models ?? [],
   getOpenCodeAccountUsage: (account) => {
@@ -11303,7 +11333,7 @@ command(['quit', 'q'], async (_ctx, key) => {
   // does NOT go through releaseThreadSession (it stops adapters + clears ids
   // inline), so the cancel is wired here explicitly.
   cancelApiRetry(key);
-  await pendingOpenCodeMoves.drop(key);
+  pendingOpenCodeMoves.forget(key);
   // /quit ends the work: its open requests close, a person whose words the agent never read told (review 26 #2) — read now, while the
   // process is still the one that took them in or not.
   cancelEndingConversationRequests(key);

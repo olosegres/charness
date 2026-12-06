@@ -9,7 +9,7 @@
  * the add screen carries it above the buttons that add, and a typed add (a reply, an @username) goes through a confirmation
  * that carries it and takes effect only on «Add».
  */
-import { Markup, type Context } from 'telegraf';
+import type { Context } from 'telegraf';
 import type { Message, User } from 'telegraf/typings/core/types/typegram';
 import type { SessionKey } from '../../../sessionKey';
 import { keyToString } from '../../../sessionKey';
@@ -42,7 +42,7 @@ import {
 import { getDisplayName, getTelegramReplyTargetId } from '../inbound';
 import { getTelegramThreadId } from '../sessionKeyCodec';
 import type { BotCore } from './botCore';
-import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
+import { buildButtonKeyboard, buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { answerCallbackQuerySafely } from './callbackToast';
 
 /** How many add / confirm screens are remembered at once; an older one is «out of date». */
@@ -129,7 +129,7 @@ export function createTopicAccess(ports: TopicAccessPorts) {
 
   const getScope = (key: SessionKey): AccessScope => (checkIsGeneral(key) ? 'general' : 'topic');
   const toMarkup = (screen: AccessScreen) =>
-    Markup.inlineKeyboard(screen.keyboard.map((row) => row.map((button) => Markup.button.callback(button.label, button.callbackData))));
+    buildButtonKeyboard(screen.keyboard);
 
   /** The topics (other than General) that have talkers of their own, named for General's summary line. */
   function listTopicsWithTalkers(generalKey: SessionKey): { name: string; talkerCount: number }[] {

@@ -312,6 +312,15 @@ export function getOpenCodeStoreAccountLabel(storeLabels: Readonly<Record<string
 }
 
 /**
+ * @description Whether every request on an OpenCode account is billed per use: it signed in with an API key (OpenRouter included), or the
+ * store reads the provider's key from an environment variable. A subscription login (ChatGPT) is not; nor is a provider OpenCode enables
+ * without a key (a local or a free one).
+ */
+export function checkIsOpenCodeAccountMetered(account: Pick<OpenCodeAccount, 'authKind' | 'source'>): boolean {
+  return account.authKind === 'apiKey' || account.source === 'env';
+}
+
+/**
  * @description Every OpenCode account: OpenCode's own store (each stored sign-in, then each provider the catalog counts as
  * connected without one) and every named login. Sorted the way OpenCode lists providers ({@link compareOpenCodeProviders});
  * within a provider the store account first, then named logins by name. An unreadable store `auth.json` lists no stored

@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { getRecvTracePreview, redactedConnectKeyPreview, redactedSttAddressPreview, redactedSttKeyPreview } from '../utils/recvPreviewRedaction';
+import { getRecvTracePreview, redactedConnectKeyPreview, redactedKeyShapedPreview, redactedSttAddressPreview, redactedSttKeyPreview } from '../utils/recvPreviewRedaction';
 import {
   buildSttCallback,
   buildSttScreen,
@@ -413,7 +413,8 @@ test('the recv trace never records a pasted speech-engine key or a custom addres
   assert.equal(redactedSttKeyPreview, '[redacted: speech engine key]');
   assert.equal(getRecvTracePreview('http://me:pw@stt.local/v1', false, 'url'), redactedSttAddressPreview);
   assert.equal(redactedSttAddressPreview, '[redacted: speech engine address]');
-  assert.equal(getRecvTracePreview(sampleKey, false, null), sampleKey, 'unarmed text is recorded as before');
+  assert.equal(getRecvTracePreview('the engine answers slowly', false, null), 'the engine answers slowly', 'unarmed text is recorded as before');
+  assert.equal(getRecvTracePreview(sampleKey, false, null), redactedKeyShapedPreview, 'a key pasted unarmed is still no text to keep');
   assert.equal(getRecvTracePreview('http://stt.local:8000', false), 'http://stt.local:8000');
   assert.equal(getRecvTracePreview('/stt', false, 'key'), '/stt', 'a command cancels the paste, so it is not a secret');
   assert.equal(getRecvTracePreview('/stt', false, 'url'), '/stt');

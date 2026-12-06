@@ -1111,6 +1111,7 @@ export const enDict: Record<string, string> = {
   'account.removed': '✅ Profile {name} removed. {count} topic(s) now use the account for all topics.',
   'account.removeInstanceDefaultRefused': '{name} is the account for all topics. Pick another one in the General topic first.',
   'account.unknown': '❌ No profile named {name}. Run /accounts to see the list.',
+  'account.unknownTyped': '❌ No account with that name. Run /accounts to see the list.',
   'account.notLoggedIn': '⚠️ Profile {name} is not signed in. Run /accounts login {login} first.',
   'accounts.refusal.notSignedIn': 'is signed out: claude auth status finds no login',
   'accounts.refusal.signedOut': 'is signed out: its sign-in expired or was revoked',

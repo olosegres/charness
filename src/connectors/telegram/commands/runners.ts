@@ -76,7 +76,7 @@ import { TELEGRAM_HARD_LIMIT } from '../messageSplit';
 import { addPairingMessage, getPairingMessageId, markPairingMessageFailed, readPairingMessages, removePairingMessages } from '../runnerPairingMessages';
 import type { BotCore } from './botCore';
 import { answerCallbackQuerySafely } from './callbackToast';
-import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
+import { buildButtonKeyboard, buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 
 /** The pairing messages and screens of this many messages are remembered; an older keyboard answers «out of date». */
 const messageSnapshotLimit = 50;
@@ -147,7 +147,7 @@ export const formatRunnersTime: FormatTime = (epochMs) => {
 };
 
 function buildKeyboard(screen: Pick<RunnersScreen, 'rows'>): ReturnType<typeof Markup.inlineKeyboard> {
-  return Markup.inlineKeyboard(screen.rows.map((row) => row.map((button) => Markup.button.callback(button.text, button.data))));
+  return buildButtonKeyboard(screen.rows);
 }
 
 /** The keyboard under a pairing message: the number of jobs at once the new machine will run, `current` marked. */

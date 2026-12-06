@@ -113,7 +113,8 @@ test('a member who leaves the group loses every entry; a re-pair drops the other
 
 test('a talker\'s /esc only interrupts the turn: the admin\'s pending sign-in and name prompts are not cancelled by it', () => {
   const esc = getSourceSlice('command(escapeCommandNames, async (ctx, key) => {', "command('output'");
-  assert.match(esc, /if \(\(await authoriseTopicSpeaker\(ctx\)\)\?\.role !== 'talker'\) \{[^]*cancelProfileNameCapture\(key\)[^]*cancelPendingLogin\(key\)[^]*cancelTopicWizard\(key\)[^]*\}\s*const adapter/);
+  assert.match(esc, /const isAdmin = \(await authoriseTopicSpeaker\(ctx\)\)\?\.role !== 'talker';\s*if \(isAdmin\) \{[^]*cancelProfileNameCapture\(key\)[^]*cancelPendingLogin\(key\)[^]*cancelTopicWizard\(key\)[^]*\}\s*const adapter/);
+  assert.match(esc, /if \(isAdmin\) await pendingOpenCodeMoves\.drop\(key, \{ isAnnounced: true \}\);/, 'only an admin\'s interrupt drops the admin\'s waiting login move');
   assert.match(esc, /\{ isTalkerAllowed: true \}\);\s*$/);
 });
 

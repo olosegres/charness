@@ -156,7 +156,7 @@ describe('renderClaudeAccountAlert (English)', () => {
   });
 
   it('names every account by what the operator calls it — ~/.claude «Main» in the reader\'s language, a renamed one by its name — while the sign-in hint gets the id to word its own way', () => {
-    setClaudeProfileLabelReader(() => ({ work: { label: 'Sergei.Solo@work' } }));
+    setClaudeProfileLabelReader(() => ({ work: { label: 'Alex.Example@work' } }));
     try {
       const hows: string[] = [];
       const text = runWithLocale('ru', () => renderClaudeAccountAlert(
@@ -164,10 +164,10 @@ describe('renderClaudeAccountAlert (English)', () => {
         (name) => { hows.push(name); return `/accounts login ${name}`; },
       ));
       assert.match(text, /«Основной»/);
-      assert.match(text, /«Sergei\.Solo@work»/);
+      assert.match(text, /«Alex\.Example@work»/);
       assert.doesNotMatch(text, /«default»|«work»/);
       assert.deepEqual(hows, ['default'], 'the caller turns the id into its own hint (Telegram: the display name; the host: the folder)');
-      assert.equal(runWithLocale('en', () => renderClaudeAccountSignOutDm('work')).text, '🔑 Claude account «Sergei.Solo@work» is signed out — its sign-in expired. Tap the button to sign it in again.');
+      assert.equal(runWithLocale('en', () => renderClaudeAccountSignOutDm('work')).text, '🔑 Claude account «Alex.Example@work» is signed out — its sign-in expired. Tap the button to sign it in again.');
       assert.equal(renderClaudeAccountSignOutDm('work').callbackData, 'acct_signin_work', 'the button keeps the id');
       // A Markdown channel (the Jira operator issue) formats every name its own way; the sign-in hint is the caller's.
       const forMarkdown = runWithLocale('en', () => renderClaudeAccountAlert(
@@ -175,7 +175,7 @@ describe('renderClaudeAccountAlert (English)', () => {
         (name) => `\`${name}\``,
         { formatLabel: (label) => `<${label}>` },
       ));
-      assert.match(forMarkdown, /«<Sergei\.Solo@work>» is signed out/);
+      assert.match(forMarkdown, /«<Alex\.Example@work>» is signed out/);
       assert.match(forMarkdown, /continue on «<Main>»/);
       assert.match(forMarkdown, /«<Main>» is signed in again/);
       assert.match(forMarkdown, /sign it in again: `work`/);

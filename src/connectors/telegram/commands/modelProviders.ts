@@ -56,7 +56,7 @@ import {
 } from '../../../utils/openCodeAuthLogin';
 import { rereadOpenCodeProfile, writeOpenCodeProfileApiKey, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
 import { appendLimitsListNote, formatOpenCodeAccountTitle, type OpenCodeAccountTitle } from '../../../agentLogin/agentLogin';
-import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
+import { buildButtonKeyboard, buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { buildModelPageButtons, modelPageSize } from './modelPage';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
 import type { BotCore } from './botCore';
@@ -357,7 +357,7 @@ async function editModelPickerMessage(
 
 /** @description The inline keyboard of an `/effort` picker plan (a thin Markup wrapper over its rows). */
 function buildEffortKeyboard(picker: EffortPicker) {
-  return Markup.inlineKeyboard(picker.rows.map((row) => row.map((button) => Markup.button.callback(button.text, button.data))));
+  return buildButtonKeyboard(picker.rows);
 }
 
 /**

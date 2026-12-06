@@ -1067,6 +1067,7 @@ export const frDict: Record<string, string> = {
   'account.removed': '✅ Profil {name} retiré. {count} sujet(s) utilisent désormais le compte de tous les sujets.',
   'account.removeInstanceDefaultRefused': '{name} est le compte de tous les sujets. Choisissez-en d\'abord un autre dans le sujet General.',
   'account.unknown': '❌ Aucun profil nommé {name}. /accounts affiche la liste.',
+  'account.unknownTyped': '❌ Aucun compte de ce nom. /accounts affiche la liste.',
   'account.notLoggedIn': '⚠️ Le profil {name} n’est pas connecté. Lancez d’abord /accounts login {login}.',
   'accounts.refusal.notSignedIn': 'est déconnecté : claude auth status ne trouve aucune connexion',
   'accounts.refusal.signedOut': 'est déconnecté : sa connexion a expiré ou a été révoquée',

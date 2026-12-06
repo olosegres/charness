@@ -35,13 +35,13 @@ import {
 
 const accounts: ClaudeProfileNameEntry[] = [
   { name: 'default', labels: ['Main'] },
-  { name: 'work', labels: ['Sergei.Solo@work'] },
+  { name: 'work', labels: ['Alex.Example@work'] },
   { name: 'ada', labels: ['ada'] },
 ];
 
 describe('claudeProfileLabels: normaliseClaudeProfileLabel', () => {
   it('keeps capitals, dots, @, Cyrillic and emoji; trims and folds every whitespace run (a line break too) into one space', () => {
-    assert.equal(normaliseClaudeProfileLabel('  Sergei.Solo@work  '), 'Sergei.Solo@work');
+    assert.equal(normaliseClaudeProfileLabel('  Alex.Example@work  '), 'Alex.Example@work');
     assert.equal(normaliseClaudeProfileLabel('Работа\n\t 🚀'), 'Работа 🚀');
   });
 
@@ -71,12 +71,12 @@ describe('claudeProfileLabels: checkClaudeProfileLabel', () => {
   });
 
   it('refuses another account\'s display name, case ignored, naming that account as it is shown', () => {
-    assert.deepEqual(checkClaudeProfileLabel({ label: 'sergei.solo@WORK', selfName: null, accounts }), { kind: 'taken', label: 'Sergei.Solo@work' });
+    assert.deepEqual(checkClaudeProfileLabel({ label: 'alex.example@WORK', selfName: null, accounts }), { kind: 'taken', label: 'Alex.Example@work' });
     assert.deepEqual(checkClaudeProfileLabel({ label: 'MAIN', selfName: 'work', accounts }), { kind: 'taken', label: 'Main' });
   });
 
   it('refuses another account\'s id, case ignored — `default` included — so a typed command can never mean two accounts', () => {
-    assert.deepEqual(checkClaudeProfileLabel({ label: 'Work', selfName: 'ada', accounts }), { kind: 'isId', label: 'Sergei.Solo@work' });
+    assert.deepEqual(checkClaudeProfileLabel({ label: 'Work', selfName: 'ada', accounts }), { kind: 'isId', label: 'Alex.Example@work' });
     assert.deepEqual(checkClaudeProfileLabel({ label: 'Default', selfName: 'work', accounts }), { kind: 'isId', label: 'Main' });
   });
 
@@ -85,7 +85,7 @@ describe('claudeProfileLabels: checkClaudeProfileLabel', () => {
   });
 
   it('lets an account keep its own name or go back to its id', () => {
-    assert.equal(checkClaudeProfileLabel({ label: 'sergei.solo@work', selfName: 'work', accounts }), null);
+    assert.equal(checkClaudeProfileLabel({ label: 'alex.example@work', selfName: 'work', accounts }), null);
     assert.equal(checkClaudeProfileLabel({ label: 'work', selfName: 'work', accounts }), null);
   });
 
@@ -109,7 +109,7 @@ describe('claudeProfileLabels: deriveClaudeProfileId', () => {
   const isFree = (): boolean => false;
 
   it('makes a lowercase slug of the display name: dots, @ and spaces become one dash, accents are dropped', () => {
-    assert.equal(deriveClaudeProfileId('Sergei.Solo@work', isFree), 'sergei-solo-work');
+    assert.equal(deriveClaudeProfileId('Alex.Example@work', isFree), 'alex-example-work');
     assert.equal(deriveClaudeProfileId('  Café  Crème ', isFree), 'cafe-creme');
     assert.equal(deriveClaudeProfileId('Straße', isFree), 'strasse');
   });
@@ -162,7 +162,7 @@ describe('claudeProfileLabels: deriveClaudeProfileId', () => {
 describe('claudeProfileLabels: findClaudeProfileByTypedName', () => {
   it('finds an account by its id or its display name, case and spacing ignored', () => {
     assert.equal(findClaudeProfileByTypedName('WORK', accounts), 'work');
-    assert.equal(findClaudeProfileByTypedName(' sergei.solo@work ', accounts), 'work');
+    assert.equal(findClaudeProfileByTypedName(' alex.example@work ', accounts), 'work');
     assert.equal(findClaudeProfileByTypedName('main', accounts), 'default');
     assert.equal(findClaudeProfileByTypedName('default', accounts), 'default');
   });
@@ -189,7 +189,7 @@ describe('claudeProfileLabels: shortenClaudeProfileLabel', () => {
 
 describe('claudeProfileLabels: describeClaudeProfileIdProblem', () => {
   it('names the first character an id cannot hold — never a capital: a typed id is lowercased before', () => {
-    assert.deepEqual(describeClaudeProfileIdProblem('sergei.solo'), { kind: 'character', character: '.' });
+    assert.deepEqual(describeClaudeProfileIdProblem('alex.example'), { kind: 'character', character: '.' });
     assert.deepEqual(describeClaudeProfileIdProblem('my work'), { kind: 'character', character: ' ' });
     assert.deepEqual(describeClaudeProfileIdProblem('работа'), { kind: 'firstCharacter', character: 'р' });
     assert.deepEqual(describeClaudeProfileIdProblem('_work'), { kind: 'firstCharacter', character: '_' });
@@ -222,7 +222,7 @@ describe('claudeProfileLabels: escapeClaudeProfileLabelForMarkdown', () => {
   });
 
   it('leaves a name with no such character as it is (dots, @, spaces, Cyrillic, emoji)', () => {
-    assert.equal(escapeClaudeProfileLabelForMarkdown('Sergei.Solo@work Работа 🚀'), 'Sergei.Solo@work Работа 🚀');
+    assert.equal(escapeClaudeProfileLabelForMarkdown('Alex.Example@work Работа 🚀'), 'Alex.Example@work Работа 🚀');
   });
 });
 
@@ -264,19 +264,19 @@ describe('claudeProfileLabels: what an account is called', () => {
   });
 
   it('a command a message asks for types the shown name only when it finds that very account, else the id', () => {
-    const records = { main: {}, twin: {}, 'twin-2': { label: 'Twin' }, work: { label: 'Sergei.Solo@work' } };
+    const records = { main: {}, twin: {}, 'twin-2': { label: 'Twin' }, work: { label: 'Alex.Example@work' } };
     assert.equal(resolveClaudeProfileCommandName('default', records), 'Main (~/.claude)');
     assert.equal(resolveClaudeProfileCommandName('main', records), 'main');
     assert.equal(resolveClaudeProfileCommandName('twin', records), 'twin');
     assert.equal(resolveClaudeProfileCommandName('twin-2', records), 'twin-2', '«Twin» would find `twin` (an id wins)');
-    assert.equal(resolveClaudeProfileCommandName('work', records), 'Sergei.Solo@work');
+    assert.equal(resolveClaudeProfileCommandName('work', records), 'Alex.Example@work');
     assert.equal(resolveClaudeProfileCommandName('default', {}), 'Main');
   });
 
   it('the screens read the registered registry, and show ids until one is registered', () => {
     assert.equal(getClaudeProfileLabel('work'), 'work');
-    setClaudeProfileLabelReader(() => ({ work: { label: 'Sergei.Solo@work' }, main: {} }));
-    assert.equal(getClaudeProfileLabel('work'), 'Sergei.Solo@work');
+    setClaudeProfileLabelReader(() => ({ work: { label: 'Alex.Example@work' }, main: {} }));
+    assert.equal(getClaudeProfileLabel('work'), 'Alex.Example@work');
     assert.equal(getClaudeProfileLabel('default'), 'Main (~/.claude)');
     assert.equal(getClaudeProfileCommandName('default'), 'Main (~/.claude)');
   });

@@ -7,7 +7,7 @@
  * does are pure (`stt/sttScreenPlan.ts`); this file renders them, reads the host's facts and runs the effects.
  * See README.md in this folder.
  */
-import { Markup, type Context } from 'telegraf';
+import type { Context } from 'telegraf';
 import { t } from '../../../i18n';
 import type { SttAwaitedInputStep } from '../../../utils/recvPreviewRedaction';
 import { keyToString, tryKeyFromString, type SessionKey } from '../../../sessionKey';
@@ -50,7 +50,7 @@ import { getCaughtErrnoCode } from '../../../configDirFile';
 import { saveSttConfig, sttEngineLimit, type ResolvedSttSettings, type SttConfigFile } from '../../../stt/sttSettings';
 import type { SttOwnerContext, SttSidecarOwner } from '../../../stt/sttSidecarOwner';
 import type { BotCore } from './botCore';
-import { getCallbackMessageId } from './callbackMessage';
+import { buildButtonKeyboard, getCallbackMessageId } from './callbackMessage';
 import { createWholeTextAnswerer } from './callbackToast';
 
 /** How long a typed-input step (the address, the key) waits before it is given up and its prompt retired. */
@@ -120,7 +120,7 @@ export function createStt(ports: SttPorts) {
   }
 
   function toMarkup(rows: SttButton[][]) {
-    return Markup.inlineKeyboard(rows.map((row) => row.map((button) => Markup.button.callback(button.text, button.data))));
+    return buildButtonKeyboard(rows);
   }
 
   function formatNotice(notice: SttNotice | undefined): string | undefined {

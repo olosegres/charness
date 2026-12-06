@@ -1067,6 +1067,7 @@ export const esDict: Record<string, string> = {
   'account.removed': '✅ Perfil {name} quitado. {count} tema(s) usan ahora la cuenta de todos los temas.',
   'account.removeInstanceDefaultRefused': '{name} es la cuenta de todos los temas. Elige otra primero en el tema General.',
   'account.unknown': '❌ No hay ningún perfil llamado {name}. /accounts muestra la lista.',
+  'account.unknownTyped': '❌ No hay ninguna cuenta con ese nombre. /accounts muestra la lista.',
   'account.notLoggedIn': '⚠️ El perfil {name} no ha iniciado sesión. Ejecuta antes /accounts login {login}.',
   'accounts.refusal.notSignedIn': 'no tiene sesión iniciada: claude auth status no encuentra ninguna',
   'accounts.refusal.signedOut': 'no tiene sesión iniciada: su inicio de sesión caducó o fue revocado',

@@ -137,8 +137,8 @@ function fitIdBase(base: string, suffix: string): string {
 }
 
 /**
- * @description The id (folder name) a new account with the display name `label` gets: its slug (`Sergei.Solo@work` →
- * `sergei-solo-work`, `Работа` → `rabota`), `account` when nothing of it survives, cut to {@link claudeProfileNameMaxLength}; on a clash
+ * @description The id (folder name) a new account with the display name `label` gets: its slug (`Alex.Example@work` →
+ * `alex-example-work`, `Работа` → `rabota`), `account` when nothing of it survives, cut to {@link claudeProfileNameMaxLength}; on a clash
  * — `isTaken` says so: a known account's id, `default`, another account's display name, a folder already on disk — or on a word the
  * buttons use ({@link claudeProfileButtonWordIds}: «Menu» → `menu-2`) a number is added (`work-2`, `work-3`, …). Always a valid id
  * ({@link checkIsValidClaudeProfileName}).

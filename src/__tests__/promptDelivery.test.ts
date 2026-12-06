@@ -657,7 +657,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('a move onto the other backend, and a start onto another agent or a shell, refuse a person\'s message from their top until the new agent took its first prompt — the bridge, or the start (review 25 #1)', () => {
     const fallback = getBody('async function switchTopicToFallbackEntry(', 'async function switchTopicToFallbackEntryNow(');
-    assert.match(fallback, /\): Promise<\{ isSwitched: boolean; notice: string; isFailed\?: boolean \}> \{\n\s*const stopRefusingMessages = checkIsFallbackMoveAcrossBackends\(key, from, to\) \? conversationEndings\.refuseMessages\(key\) : null;\n\s*try \{\n\s*return await switchTopicToFallbackEntryNow\(key, from, to, options\);\n\s*\} finally \{\n\s*stopRefusingMessages\?\.\(\);\n\s*\}\n\}/, 'the limit move: from its first statement to its very end, the second half\'s first prompt included');
+    assert.match(fallback, /\): Promise<\{ isSwitched: boolean; notice: string; isFailed\?: boolean \}> \{\n(?:\s*\/\/[^\n]*\n)*\s*const stopRefusingMessages = checkIsFallbackMoveAcrossBackends\(key, from, to\) \? conversationEndings\.refuseMessages\(key\) : null;\n\s*try \{\n\s*const waitingPick = pendingOpenCodeMoves\.peek\(key\);\n\s*await pendingOpenCodeMoves\.drop\(key, [^\n]*\);\n\s*return await switchTopicToFallbackEntryNow\(key, from, to, options\);\n\s*\} finally \{\n\s*stopRefusingMessages\?\.\(\);\n\s*\}\n\}/, 'the limit move: from its first statement to its very end, the second half\'s first prompt included');
     const execute = getBody('async function executeBackendSwitch(', 'async function checkIsPickBeyondLimit(');
     assert.match(execute, /\): Promise<void> \{\n(?:\s*\/\/[^\n]*\n)*\s*const stopRefusingMessages = conversationEndings\.refuseMessages\(key\);\n\s*try \{/, 'the operator\'s move: first');
     assert.ok(execute.indexOf('await resumeTopicOnNewSession(') < execute.indexOf('stopRefusingMessages();'), 'until its second half is over');
@@ -764,7 +764,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     ] as const) {
       const readAt = body.indexOf('const promptsReachedOrHeld = requestWakeUpEngine?.readPromptsReachedOrHeld(key);');
       assert.ok(readAt >= 0 && readAt < body.indexOf('await buildFallbackBridge('), `${name}: read before the bridge`);
-      assert.match(body, /await moveTopicToOtherBackend\([^;]*promptsReachedOrHeld \}\);/, `${name}: handed to the move`);
+      assert.match(body, /await moveTopicToOtherBackend\([^;]*promptsReachedOrHeld(?: \}|,\s*openCodeAccount: [^;]*\})\);/, `${name}: handed to the move`);
     }
     assert.match(getBody('async function switchThreadAdapter(', '/**\n * @description The post-start "ready" notice'), /cancelEndingConversationRequests\(key, options\.promptsReachedOrHeld\);/);
   });

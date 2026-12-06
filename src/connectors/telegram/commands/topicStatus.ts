@@ -5,7 +5,7 @@
  * (`state.json`) or «as General». One message, re-rendered in place on every tap (a tap carries the switch and its new value, so a stale
  * keyboard means exactly what it says). See README.md in this folder.
  */
-import { Markup, type Context } from 'telegraf';
+import type { Context } from 'telegraf';
 import type { SessionKey } from '../../../sessionKey';
 import { t } from '../../../i18n';
 import { saveInstanceSettingsChange } from '../../../instanceSettings';
@@ -28,7 +28,7 @@ import {
 import { getTelegramChatId, getTelegramThreadId, makeTelegramKey } from '../sessionKeyCodec';
 import type { TopicIndicatorHealth } from '../topicIndicator';
 import type { BotCore } from './botCore';
-import { getCallbackMessageId } from './callbackMessage';
+import { buildButtonKeyboard, getCallbackMessageId } from './callbackMessage';
 import { answerCallbackWithFittedText } from './callbackToast';
 
 /** What the module needs from the bot: the shared core and what only the composition root knows. */
@@ -93,7 +93,7 @@ export function createTopicStatus(ports: TopicStatusPorts) {
   }
 
   function toExtra(screen: TopicStatusScreen): object {
-    return Markup.inlineKeyboard(screen.keyboard.map((row) => row.map((button) => Markup.button.callback(button.label, button.callbackData))));
+    return buildButtonKeyboard(screen.keyboard);
   }
 
   /**

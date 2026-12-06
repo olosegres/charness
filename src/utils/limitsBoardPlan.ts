@@ -80,6 +80,11 @@ export interface LimitsBoardOpenCodeAccount {
   account?: string;
   label: string;
   isSignedIn: boolean;
+  /**
+   * Whether it offers a model a pick could move to: a store provider always (it is listed for its models); a named login whose catalog
+   * could not be read offers none — the rows and the ➕ Add step skip it while signed in, its usage still has its entry.
+   */
+  hasModels: boolean;
 }
 
 /** What an OpenCode account is called (its named login's name, or the name kept for the provider's store login, else the provider id). */
@@ -98,22 +103,20 @@ export interface LimitsBoardInput {
 
 /**
  * @description The OpenCode accounts the board offers, in the `/accounts` order (OpenCode's provider order; within a provider the store
- * login first, then the named logins by name): each provider the store serves models of, and every named login the detection knows that
- * offers a model or needs its sign-in.
+ * login first, then the named logins by name): each provider the store serves models of, and every named login the detection knows.
  */
 export function listLimitsBoardOpenCodeAccounts(
   detection: FallbackDetection,
   getLabel: OpenCodeAccountLabelReader,
   getProviderName: (provider: string) => string = (provider) => provider,
 ): LimitsBoardOpenCodeAccount[] {
-  const store = listOpenCodeProviders(detection.openCodeModels).map((provider): LimitsBoardOpenCodeAccount => ({ provider, label: getLabel({ provider }), isSignedIn: true }));
-  // A signed-in login that offers no model (its catalog could not be read) has nothing a pick could move to — like a store provider
-  // that serves none, it has no row; a signed-out one stays, as its sign-in.
-  const named = (detection.openCodeAccounts ?? []).filter((login) => !login.isSignedIn || login.models.length > 0).map((login): LimitsBoardOpenCodeAccount => ({
+  const store = listOpenCodeProviders(detection.openCodeModels).map((provider): LimitsBoardOpenCodeAccount => ({ provider, label: getLabel({ provider }), isSignedIn: true, hasModels: true }));
+  const named = (detection.openCodeAccounts ?? []).map((login): LimitsBoardOpenCodeAccount => ({
     provider: login.provider,
     account: login.id,
     label: getLabel({ provider: login.provider, account: login.id }),
     isSignedIn: login.isSignedIn,
+    hasModels: login.models.length > 0,
   }));
   const orderOf = (entry: LimitsBoardOpenCodeAccount) => ({ provider: entry.provider, providerName: getProviderName(entry.provider), isNamed: entry.account !== undefined, label: entry.label, id: entry.account ?? '' });
   return [...store, ...named].sort((a, b) => compareOpenCodeAccounts(orderOf(a), orderOf(b)));
@@ -156,6 +159,9 @@ export function buildLimitsBoardRows(input: LimitsBoardInput): LimitsBoardRow[] 
     }));
   }
   for (const account of listLimitsBoardOpenCodeAccounts(input.detection, input.getOpenCodeAccountLabel, input.getOpenCodeProviderName)) {
+    // A signed-in login that offers no model (its catalog could not be read) has nothing a pick could move to: no row. A signed-out one
+    // stays, as its sign-in.
+    if (account.isSignedIn && !account.hasModels) continue;
     rows.push(buildRow({
       kind: account.isSignedIn ? 'opencode' : 'openCodeSignIn',
       id: account.provider,

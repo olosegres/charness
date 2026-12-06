@@ -343,7 +343,7 @@ test('checkIsProviderKeyShaped: a key a name step could take for a name — a kn
   for (const key of [`AIza${'x'.repeat(35)}`, `sk-${'a'.repeat(32)}`, 'gsk_0123456789abcdefghij', `xai-${'b'.repeat(40)}`, 'Qk3vT9pLm2Xr8NsW4yHd7JcB1fGz6EaU', 'cO9hErE4kEy7aBcD3fGh8iJkL2mNoP5qRsT6uVwX', 'sk-or-v1-0123456789abcdef']) {
     assert.equal(checkIsProviderKeyShaped(key), true, key);
   }
-  for (const name of ['Work', 'me@company.com', 'Team Router', 'ChatGPT Home', 'sergei-solomatkin-corporate-team', 'openrouter', 'sk', 'Sk-short', 'OpenRouter-Team-Account-2', 'ChatGPTPlusPersonal2026x']) {
+  for (const name of ['Work', 'me@company.com', 'Team Router', 'ChatGPT Home', 'alex-example-corporate-team', 'openrouter', 'sk', 'Sk-short', 'OpenRouter-Team-Account-2', 'ChatGPTPlusPersonal2026x']) {
     assert.equal(checkIsProviderKeyShaped(name), false, name);
   }
 });

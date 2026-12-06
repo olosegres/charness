@@ -88,7 +88,7 @@ test('a VOICE reply to a set-aside question is a late answer: its transcript goe
 test('a backend switch closes the set-aside questions only when the operator chose it: an AUTOMATIC usage-limit fallback keeps the conversation, parked and bridged', () => {
   assert.match(getFunctionBody('switchThreadAdapter'), /if\s*\(options\.isConversationKept\s*!==\s*true\)\s*closeSetAsideQuestionsInBackground\(key\)/);
   assert.match(getFunctionBody('moveTopicToOtherBackend'), /switchThreadAdapter\([^;]*,\s*options\)/, 'the flag is handed on');
-  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /moveTopicToOtherBackend\([^;]*\{\s*isConversationKept:\s*options\.isAutomatic\s*===\s*true,\s*promptsReachedOrHeld\s*\}\)/);
+  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /moveTopicToOtherBackend\([^;]*\{\s*isConversationKept:\s*options\.isAutomatic\s*===\s*true,\s*promptsReachedOrHeld,\s*openCodeAccount:[^}]*\}\)/);
   // The automatic callers say so …
   // The retry kick's port, from its key to the next port (it decides first whether the wait's end moves the conversation at all).
   const resumeOnRungStart = botSource.indexOf('resumeOnRung: async (key, rung) => {');

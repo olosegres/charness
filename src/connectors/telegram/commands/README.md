@@ -590,8 +590,9 @@ its text gains the same `handover.note` line.
 ## `limitsBoard.ts`
 
 `/limits` — the SWITCH BOARD — and its buttons `lim_c_<rev>_<i>` (a Claude account row), `lim_o_<rev>_<i>` (an OpenCode ACCOUNT row: a store login or a named login, or a
-named login's sign-in row; a signed-in named login that offers no model has no row), `lim_pg_<p>` /
-`lim_m_<i>` (the open model page's arrow / model) and `lim_back`. The MESSAGE carries every figure; the BUTTONS carry none (they do not fit a phone's
+named login's sign-in row; a signed-in named login that offers no model has no row — its usage entry stays), `lim_pg_<p>` /
+`lim_m_<i>` (the open model page's arrow / model) and `lim_back`; a row of an older build's board (`lim_c_<i>` / `lim_o_<i>`, no revision)
+answers `accounts.stale` and redraws. The MESSAGE carries every figure; the BUTTONS carry none (they do not fit a phone's
 button). Text, joined by blank lines: the usage block (`formatLimitsUsageBlock` in `utils/limitsBoardPlan.ts`: the heading `limits.usageHeading`, then — one blank
 line apart — `<name> — <first usage line>` per signed-in Claude account that has a figure or a limit, then per OpenCode account that reports usage
 (the `getOpenCodeAccountUsage` port: the store's per-provider record, a named login's own) `openai (ChatGPT) — …`, `Second (ChatGPT) — …`; the lines are `formatClaudeProfileUsageLines`, the ONE renderer `/accounts` uses, so the wording — `⏱ 5h … 🔄 in 3h · week …`,

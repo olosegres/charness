@@ -153,18 +153,18 @@ describe('the accounts are named by what the operator calls them (utils/claudePr
   afterEach(() => setClaudeProfileLabelReader(() => ({})));
 
   it('a renamed account by its display name, ~/.claude as «Main» in the reader\'s language — never by the id', () => {
-    setClaudeProfileLabelReader(() => ({ work: { label: 'Sergei.Solo@work' } }));
+    setClaudeProfileLabelReader(() => ({ work: { label: 'Alex.Example@work' } }));
     assert.equal(
       buildFallbackSwitchedNotice({ from: claude('default'), to: claude('work'), resetTime: null, runningModel: null }),
-      '🔁 Account «Main» hit its usage limit — this topic continues on «Sergei.Solo@work». Switch: /limits',
+      '🔁 Account «Main» hit its usage limit — this topic continues on «Alex.Example@work». Switch: /limits',
     );
     assert.equal(
       runWithLocale('ru', () => buildFallbackDeferredNotice(claude('work'), claude('default'), 'signIn')).match(/«[^»]+»/g)?.join(' '),
-      '«Sergei.Solo@work» «Основной»',
+      '«Alex.Example@work» «Основной»',
     );
     assert.equal(
       buildFallbackSwitchedNotice({ from: openCode('openai', 'gpt-5'), to: claude('work'), resetTime: null, runningModel: null }),
-      '🔁 Model openai/gpt-5 hit its usage limit — this topic continues on Claude «Sergei.Solo@work». Switch: /limits',
+      '🔁 Model openai/gpt-5 hit its usage limit — this topic continues on Claude «Alex.Example@work». Switch: /limits',
     );
   });
 });

@@ -1066,6 +1066,7 @@ export const hiDict: Record<string, string> = {
   'account.removed': '✅ प्रोफ़ाइल {name} हटा दी गई। {count} टॉपिक अब सभी टॉपिक वाले खाते का उपयोग करते हैं।',
   'account.removeInstanceDefaultRefused': '{name} सभी टॉपिक वाला खाता है। पहले General टॉपिक में कोई दूसरा चुनें।',
   'account.unknown': '❌ {name} नाम की कोई प्रोफ़ाइल नहीं। सूची के लिए /accounts चलाएँ।',
+  'account.unknownTyped': '❌ इस नाम का कोई खाता नहीं। सूची के लिए /accounts चलाएँ।',
   'account.notLoggedIn': '⚠️ प्रोफ़ाइल {name} साइन इन नहीं है। पहले /accounts login {login} चलाएँ।',
   'accounts.refusal.notSignedIn': 'साइन आउट है: claude auth status को कोई लॉगिन नहीं मिलता',
   'accounts.refusal.signedOut': 'साइन आउट है: इसका साइन-इन समाप्त हो गया या रद्द कर दिया गया',

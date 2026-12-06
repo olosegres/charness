@@ -71,7 +71,7 @@ const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 /** The account whose sign-in expires: its fixed id (folder, buttons, state)… */
 const account = 'work';
 /** …and the display name the operator gives it with ✏️, which every message names it by (short enough for a button: never cut). */
-const accountName = 'Sergei.Solo@team (Work)';
+const accountName = 'Alex.Example@team (Work)';
 const pastedCode = 'fake-claude-code-4711';
 const signInCallback = `acct_signin_${account}`;
 /** The topic whose conversation runs on the account, and its folder (the instance layout makes it). */

@@ -1068,6 +1068,7 @@ export const ptDict: Record<string, string> = {
   'account.removed': '✅ Perfil {name} removido. {count} tópico(s) usam agora a conta de todos os tópicos.',
   'account.removeInstanceDefaultRefused': '{name} é a conta de todos os tópicos. Escolha primeiro outra no tópico General.',
   'account.unknown': '❌ Não há perfil chamado {name}. /accounts mostra a lista.',
+  'account.unknownTyped': '❌ Não há conta com esse nome. /accounts mostra a lista.',
   'account.notLoggedIn': '⚠️ O perfil {name} não tem sessão iniciada. Execute antes /accounts login {login}.',
   'accounts.refusal.notSignedIn': 'está desconectada: claude auth status não encontra login',
   'accounts.refusal.signedOut': 'está desconectada: o seu login expirou ou foi revogado',

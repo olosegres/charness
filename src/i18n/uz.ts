@@ -1067,6 +1067,7 @@ export const uzDict: Record<string, string> = {
   'account.removed': '✅ {name} profili o‘chirildi. {count} ta mavzu endi barcha mavzular hisobidan foydalanadi.',
   'account.removeInstanceDefaultRefused': '{name} — barcha mavzular hisobi. Avval General mavzusida boshqasini tanlang.',
   'account.unknown': '❌ {name} nomli profil yo‘q. Ro‘yxat uchun /accounts ni ishga tushiring.',
+  'account.unknownTyped': '❌ Bunday nomli akkaunt yo‘q. Ro‘yxat uchun /accounts ni ishga tushiring.',
   'account.notLoggedIn': '⚠️ {name} profiliga kirilmagan. Avval /accounts login {login} ni bajaring.',
   'accounts.refusal.notSignedIn': 'tizimdan chiqqan: claude auth status kirishni topa olmayapti',
   'accounts.refusal.signedOut': 'tizimdan chiqqan: uning kirish muddati tugagan yoki bekor qilingan',

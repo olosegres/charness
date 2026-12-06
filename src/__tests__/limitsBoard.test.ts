@@ -148,11 +148,12 @@ describe('limitsBoard: /limits over its ports', () => {
     await harness.stop();
   });
 
-  it('registers /limits and its six buttons', () => {
+  it('registers /limits and its seven buttons', () => {
     assert.deepEqual(harness.registeredCommandNames, ['limits']);
     assert.deepEqual(harness.registeredActionPatterns, [
       String(/^lim_c_(\d{1,9})_(\d{1,3})$/),
       String(/^lim_o_(\d{1,9})_(\d{1,3})$/),
+      String(/^lim_[co]_\d{1,3}$/),
       String(/^lim_pg_(\d{1,3})$/),
       String(/^lim_m_(\d{1,3})$/),
       'lim_back',
@@ -584,6 +585,21 @@ describe('limitsBoard: /limits over its ports', () => {
     await harness.tapButton(board.messageId, 'lim_pg_1');
     assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
     assert.deepEqual(operatorSwitches, []);
+  });
+
+  it('a row of a board drawn before rows carried a revision (`lim_c_<i>`, `lim_o_<i>`) is out of date: the toast, a fresh drawing, no pick and no switch', async () => {
+    position = claudePerf();
+    claudePicks.length = 0;
+    operatorSwitches.length = 0;
+    const board = await openBoard();
+    const editsBefore = harness.edits.length;
+    await harness.tapButton(board.messageId, 'lim_c_0');
+    assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
+    await harness.tapButton(board.messageId, 'lim_o_2');
+    assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
+    assert.deepEqual([claudePicks, operatorSwitches], [[], []]);
+    assert.equal(harness.edits.length, editsBefore + 2, 'each tap redrew the board');
+    assert.match(harness.getKeyboardData(harness.edits.at(-1)).flat()[0], /^lim_c_\d+_0$/, 'the fresh drawing carries revised rows');
   });
 
   it('the board\'s own row callbacks never reach a signed-out account: a lim_c_ tap that lands on its row (an old keyboard) is a stale tap — no pick, no switch', async () => {

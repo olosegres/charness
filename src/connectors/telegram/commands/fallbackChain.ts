@@ -70,6 +70,7 @@ import {
   formatOpenCodeModelLimitSuffix,
   getFallbackChainRevision,
   getFallbackEntryAvailability,
+  getOpenCodeRungAccountName,
   listOpenCodeModelsOfAccount,
   buildOpenCodeLimitKey,
   moveFallbackEntry,
@@ -80,14 +81,16 @@ import {
   toggleFallbackEntryDisabled,
   type FallbackChainEntry,
   type FallbackDetection,
+  type OpenCodeAccountNameReader,
 } from '../../../utils/fallbackChain';
 import { formatLimitSettingSource, formatLimitSettingState, limitSettingIds, readLimitSetting, type LimitSettingId, type LimitSettingValue } from '../../../utils/limitSettings';
 import { buildButtonKeyboard, buildMessageSnapshotKey, getCallbackMessageId } from './callbackMessage';
 import type { BotCore } from './botCore';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
-import { getOpenCodeAccountLabel, getOpenCodeAccountName } from '../../../utils/openCodeProfiles';
+import { getOpenCodeAccountName } from '../../../utils/openCodeProfiles';
 import { formatOpenCodeAccountButtonName } from '../../../utils/accountsScreenPlan';
 import { listLimitsBoardOpenCodeAccounts } from '../../../utils/limitsBoardPlan';
+import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from '../../../utils/openCodeProviderCatalog';
 import {
   buildLimitRemindersMenu,
   buildLimitRemindersRowLabel,
@@ -160,6 +163,8 @@ export interface FallbackChainPorts
     readScope: (key: SessionKey, isGeneral: boolean) => LimitRemindersScreenInput;
     applyPickAndWord: (key: SessionKey, isGeneral: boolean, pick: LimitRemindersPick) => Promise<{ isApplied: boolean; text: string }>;
   };
+  /** The shared OpenCode server's provider catalog when known — never starting the server; `null` otherwise (orders «➕ Add» as `/accounts`). */
+  peekOpenCodeProviderCatalog: () => Promise<OpenCodeProviderCatalog | null>;
 }
 
 /** An OpenCode account of the «add» step: its provider and its named login (absent = the provider's store login). */
@@ -179,7 +184,7 @@ interface AddSnapshot {
 export function createFallbackChain(ports: FallbackChainPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
-    getInstanceTimezone, refreshClaudeUsage, detectFallbackOptions, getTopicPosition, takeSwitchOffer, applyAutoContinue, getArmedLimitRetryFireAt, reminders,
+    getInstanceTimezone, refreshClaudeUsage, detectFallbackOptions, getTopicPosition, takeSwitchOffer, applyAutoContinue, getArmedLimitRetryFireAt, reminders, peekOpenCodeProviderCatalog,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -188,13 +193,25 @@ export function createFallbackChain(ports: FallbackChainPorts) {
   /** The rung each «add it?» question waits to add; the revision of the list it was asked about rides in its button. */
   const pendingAdds = new Map<string, FallbackChainEntry>();
 
-  function getLabelWords(): { claude: string; openCode: string; topicModel: string; profileLabel: (name: string) => string; openCodeAccountLabel: (id: string) => string } {
-    return { claude: t('fallback.backendClaude'), openCode: t('fallback.backendOpenCode'), topicModel: t('fallback.topicModel'), profileLabel: getClaudeProfileLabel, openCodeAccountLabel: getOpenCodeAccountLabel };
+  function getLabelWords(): { claude: string; openCode: string; topicModel: string; profileLabel: (name: string) => string; openCodeAccountName: OpenCodeAccountNameReader } {
+    return {
+      claude: t('fallback.backendClaude'),
+      openCode: t('fallback.backendOpenCode'),
+      topicModel: t('fallback.topicModel'),
+      profileLabel: getClaudeProfileLabel,
+      openCodeAccountName: (target) => getOpenCodeAccountName(getState().getOpenCodeDefaultLabels(), target),
+    };
   }
 
   /** The entry for a row or a button. */
   function formatEntry(entry: FallbackChainEntry): string {
     return formatFallbackEntryLabel(entry, getLabelWords());
+  }
+
+  /** An OpenCode rung's account before its provider on a button, cut to fit a phone: `Second · `, `Team · `; empty for an unnamed store login. */
+  function formatOpenCodeRungAccount(entry: Extract<FallbackChainEntry, { backend: 'opencode' }>, readName: OpenCodeAccountNameReader): string {
+    const name = getOpenCodeRungAccountName(entry, readName);
+    return name === null ? '' : `${shortenClaudeProfileLabel(name)} · `;
   }
 
   /**
@@ -208,7 +225,7 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     const words = getLabelWords();
     const base = entry.backend === 'claude'
       ? `${words.claude} · ${shortenClaudeProfileLabel(words.profileLabel(entry.profile))}${entry.model === null ? '' : ` · ${entry.model}`}`
-      : `${words.openCode} · ${entry.account === undefined ? '' : `${shortenClaudeProfileLabel(words.openCodeAccountLabel(entry.account))} · `}${entry.providerId} · ${entry.modelId}`;
+      : `${words.openCode} · ${formatOpenCodeRungAccount(entry, words.openCodeAccountName)}${entry.providerId} · ${entry.modelId}`;
     const availability = getFallbackEntryAvailability(entry, detection, nowMs);
     let suffix = '';
     if (availability.status === 'limited') suffix += ` ⛔ ${formatClaudeUsageResetAt(availability.until, getInstanceTimezone(), nowMs)}`;
@@ -304,7 +321,7 @@ export function createFallbackChain(ports: FallbackChainPorts) {
 
   /**
    * The `/limits_autoswitch` screen. Text: its title, what the topic runs on and where its two settings come from
-   * (General: just that these are defaults), then the list's heading — the list itself, its marks and the two
+   * (General: just that these are defaults), the 🔔 line, then the list's heading — the list itself, its marks and the two
    * settings' values are on the buttons. A topic also gets «skip once» while a limit wait is armed for it.
    */
   async function buildPicker(key: SessionKey, isGeneral: boolean): Promise<{ text: string; keyboard: ReturnType<typeof Markup.inlineKeyboard> }> {
@@ -327,8 +344,9 @@ export function createFallbackChain(ports: FallbackChainPorts) {
           reminders: formatLimitSettingSource({ override: remindersScope.ownChoice }),
         }),
       ].join('\n'));
-    parts.push(chain.length === 0 ? t('limits.listNoteEmpty') : t('limits.listNote'));
+    // The 🔔 line explains a setting, not the list: it sits above the list's heading, which ends the text right over the rungs.
     parts.push(t('limits.remindersLine'));
+    parts.push(chain.length === 0 ? t('limits.listNoteEmpty') : t('limits.listNote'));
     const rows: ReturnType<typeof Markup.button.callback>[][] = [];
     const revision = getFallbackChainRevision(chain);
     // One full-width button per rung; a tap opens the rung's detail view in the same message.
@@ -366,7 +384,7 @@ export function createFallbackChain(ports: FallbackChainPorts) {
 
   /** An OpenCode account's name (`account` absent = the provider's store login). */
   function readOpenCodeAccountName(target: AddAccount): string {
-    return getOpenCodeAccountName(getState().getOpenCodeDefaultLabels(), { provider: target.providerId, account: target.account });
+    return getLabelWords().openCodeAccountName({ provider: target.providerId, account: target.account });
   }
 
   /**
@@ -374,15 +392,15 @@ export function createFallbackChain(ports: FallbackChainPorts) {
    * every signed-in named login that offers a model — in the `/accounts` order and wording (`OpenCode · Second · openai`).
    */
   async function renderAddAccountStep(key: SessionKey, messageId: number): Promise<void> {
-    const detection = await detectFallbackOptions();
+    const [detection, catalog] = await Promise.all([detectFallbackOptions(), peekOpenCodeProviderCatalog()]);
     const words = getLabelWords();
     const rows: ReturnType<typeof Markup.button.callback>[][] = [];
     for (const profile of detection.claudeProfiles) {
       if (profile.loggedIn === false) continue;
       rows.push([Markup.button.callback(`${words.claude} · ${shortenClaudeProfileLabel(words.profileLabel(profile.name))}`, buildFallbackAddClaudeCallback(profile.name))]);
     }
-    const accounts = listLimitsBoardOpenCodeAccounts(detection, (target) => readOpenCodeAccountName({ providerId: target.provider, account: target.account }))
-      .filter(({ isSignedIn }) => isSignedIn)
+    const accounts = listLimitsBoardOpenCodeAccounts(detection, words.openCodeAccountName, (provider) => getOpenCodeProviderName(catalog, provider))
+      .filter(({ isSignedIn, hasModels }) => isSignedIn && hasModels)
       .map(({ provider, account, label }) => ({ providerId: provider, ...(account === undefined ? {} : { account }), label }));
     accounts.forEach(({ providerId, label }, index) => {
       rows.push([Markup.button.callback(`${words.openCode} · ${formatOpenCodeAccountButtonName({ label, provider: providerId })}`, buildFallbackAddProviderCallback(index))]);

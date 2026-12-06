@@ -1061,6 +1061,7 @@ export const zhDict: Record<string, string> = {
   'account.removed': '✅ 配置 {name} 已删除。{count} 个话题现在使用所有话题的账号。',
   'account.removeInstanceDefaultRefused': '{name} 是所有话题的账号。请先在 General 话题中选择另一个。',
   'account.unknown': '❌ 没有名为 {name} 的配置。运行 /accounts 查看列表。',
+  'account.unknownTyped': '❌ 没有这个名称的账户。运行 /accounts 查看列表。',
   'account.notLoggedIn': '⚠️ 配置 {name} 未登录。请先运行 /accounts login {login}。',
   'accounts.refusal.notSignedIn': '已退出登录：claude auth status 找不到登录',
   'accounts.refusal.signedOut': '已退出登录：其登录已过期或被撤销',

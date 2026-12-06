@@ -72,10 +72,10 @@ describe('StateStore: Claude account profiles', () => {
   });
 
   it('a display name is set and dropped under the fixed id, on disk at once; `default` gets its hidden record; an unknown added name is refused', async () => {
-    assert.equal(await store.setClaudeProfileLabel('work', 'Sergei.Solo@work'), true);
-    assert.equal(store.getClaudeProfileRecord('work')?.label, 'Sergei.Solo@work');
+    assert.equal(await store.setClaudeProfileLabel('work', 'Alex.Example@work'), true);
+    assert.equal(store.getClaudeProfileRecord('work')?.label, 'Alex.Example@work');
     assert.equal(store.getClaudeProfileRecord('work')?.email, 'work@example.com', 'the rest of the record stays');
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')).claudeProfiles.work.label, 'Sergei.Solo@work');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')).claudeProfiles.work.label, 'Alex.Example@work');
     assert.equal(await store.setClaudeProfileLabel('default', 'Personal'), true);
     assert.equal(store.getClaudeProfileInfo('default')?.label, 'Personal');
     assert.equal(store.getClaudeProfileRecord('default'), undefined, '`default` stays out of the added profiles');

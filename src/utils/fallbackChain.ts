@@ -62,6 +62,8 @@ export interface FallbackDetection {
   openCodeAccounts?: readonly FallbackOpenCodeAccount[];
   /** The models topics recently picked on a named login, newest first (absent: none). */
   recentOpenCodeAccountModels?: readonly { account: string; label: string }[];
+  /** The providers whose STORE login is billed per use (an API key, or a key from the environment); absent: none known. */
+  meteredOpenCodeProviders?: readonly string[];
 }
 
 /** A named OpenCode login as the chain judges it: its provider, whether it is signed in, the `provider/model` labels it offers. */
@@ -70,6 +72,8 @@ export interface FallbackOpenCodeAccount {
   provider: string;
   isSignedIn: boolean;
   models: readonly string[];
+  /** Signed in with an API key (OpenRouter included): every request costs money. */
+  isMetered?: boolean;
 }
 
 // ── shape ──
@@ -150,18 +154,32 @@ export function formatFallbackEntryKey(entry: FallbackChainEntry): string {
     : `opencode:${buildOpenCodeLimitKey(entry)}`;
 }
 
+/** What an OpenCode account is called: a named login's name, the name the operator gave a provider's store login, else the provider id. */
+export type OpenCodeAccountNameReader = (target: { provider: string; account?: string }) => string;
+
+/**
+ * @description The account name an OpenCode rung shows before its provider: a named login's name always; the store login's only when the
+ * operator gave it one (`Team`), so a store rung of an unnamed login stays `openrouter/…` — `null` then. The id when no reader is given.
+ */
+export function getOpenCodeRungAccountName(entry: Extract<FallbackChainEntry, { backend: 'opencode' }>, readName?: OpenCodeAccountNameReader): string | null {
+  const target = { provider: entry.providerId, ...(entry.account === undefined ? {} : { account: entry.account }) };
+  const name = readName?.(target) ?? entry.account ?? entry.providerId;
+  return entry.account === undefined && name === entry.providerId ? null : name;
+}
+
 /**
  * @description The entry for a human: `Claude · Work · fable`, `Claude · Main · <topic's model>`,
- * `OpenCode · openai/gpt-5`, `OpenCode · Second · openai/gpt-5` (a named login). The backend words, the topic-model stand-in and
- * what an account is called (its display name; the id when absent — this module reads no locale) come from the caller.
+ * `OpenCode · openai/gpt-5`, `OpenCode · Second · openai/gpt-5` (a named login, or a store login the operator named). The backend words,
+ * the topic-model stand-in and what an account is called (its display name; the id when absent — this module reads no locale) come
+ * from the caller.
  */
 export function formatFallbackEntryLabel(
   entry: FallbackChainEntry,
-  words: { claude: string; openCode: string; topicModel: string; profileLabel?: (name: string) => string; openCodeAccountLabel?: (id: string) => string },
+  words: { claude: string; openCode: string; topicModel: string; profileLabel?: (name: string) => string; openCodeAccountName?: OpenCodeAccountNameReader },
 ): string {
   if (entry.backend === 'claude') return `${words.claude} · ${words.profileLabel?.(entry.profile) ?? entry.profile} · ${entry.model ?? words.topicModel}`;
-  const account = entry.account === undefined ? '' : ` · ${words.openCodeAccountLabel?.(entry.account) ?? entry.account}`;
-  return `${words.openCode}${account} · ${buildOpenCodeModelLabel(entry)}`;
+  const name = getOpenCodeRungAccountName(entry, words.openCodeAccountName);
+  return `${words.openCode}${name === null ? '' : ` · ${name}`} · ${buildOpenCodeModelLabel(entry)}`;
 }
 
 /**
@@ -397,9 +415,9 @@ export function pickPreferredOpenCodeModel(models: readonly string[], providerId
 /**
  * @description The draft the bot PROPOSES from what it detected: the signed-in subscription Claude profiles in their
  * registry order (each keeping the topic's model), then OpenCode — the recently picked models that are still
- * in the catalog, then every other provider's preferred model — and LAST the Claude accounts billed to API credits,
- * left out of automatic switching (🚫): with no windows they never look exhausted, so an automatic switch onto one
- * would spend money unasked; the operator moves a topic there by hand, or includes the rung (which also opens the account to
+ * in the catalog, then every other provider's preferred model — and LAST the paid rungs: the Claude accounts billed to API
+ * credits and the OpenCode accounts billed per use (an API key, OpenRouter included; a ChatGPT subscription is not), left out of
+ * automatic switching (🚫): with no windows they never look exhausted, so an automatic switch onto one would spend money unasked; the operator moves a topic there by hand, or includes the rung (which also opens the account to
  * agents: `getClaudeLaunchChainScope`). Only what is actually
  * available is proposed; a profile never probed counts as signed in (the CLI reports a signed-out one as `false`).
  */
@@ -437,17 +455,33 @@ export function proposeFallbackChain(detection: FallbackDetection, previous: rea
   }
   const apiProfiles = new Set(signedIn.filter((profile) => profile.billing === 'api').map((profile) => profile.name));
   for (const name of apiProfiles) push({ backend: 'claude', profile: name, model: null });
-  return chain.map((entry) => {
-    const isApiRung = entry.backend === 'claude' && apiProfiles.has(entry.profile);
-    // An API rung is left out unless the chain being replaced had it IN automatic switching (the operator's choice).
-    const isExcluded = isApiRung ? !checkIsIncludedByPrevious(entry, previous) : checkIsExcludedByPrevious(entry, previous);
+  const isMeteredRung = (entry: FallbackChainEntry): boolean => checkIsMeteredDraftRung(entry, detection, apiProfiles);
+  // The paid rungs (API-billed Claude accounts and OpenCode accounts billed per use) go last, in the order drafted above.
+  const ordered = [...chain.filter((entry) => !isMeteredRung(entry)), ...chain.filter(isMeteredRung)];
+  return ordered.map((entry) => {
+    // A paid rung is left out unless the chain being replaced had its account IN automatic switching (the operator's choice).
+    const isExcluded = isMeteredRung(entry) ? !checkIsIncludedByPrevious(entry, previous) : checkIsExcludedByPrevious(entry, previous);
     return isExcluded ? { ...entry, disabled: true } : entry;
   });
 }
 
-/** Whether the chain being replaced had a rung of this Claude account in automatic switching (any model). */
+/**
+ * Whether a draft rung spends money on every request: a Claude account billed to API credits, an OpenCode store login of a provider
+ * billed per use, a named OpenCode login signed in with an API key. A subscription (ChatGPT, a Claude plan) is not.
+ */
+function checkIsMeteredDraftRung(entry: FallbackChainEntry, detection: FallbackDetection, apiProfiles: ReadonlySet<string>): boolean {
+  if (entry.backend === 'claude') return apiProfiles.has(entry.profile);
+  if (entry.account === undefined) return detection.meteredOpenCodeProviders?.includes(entry.providerId) ?? false;
+  return detection.openCodeAccounts?.find((account) => account.id === entry.account)?.isMetered ?? false;
+}
+
+/** Whether the chain being replaced had a rung of this account (a Claude account with any model, an OpenCode login of any model) in automatic switching. */
 function checkIsIncludedByPrevious(entry: FallbackChainEntry, previous: readonly FallbackChainEntry[]): boolean {
-  return previous.some((other) => entry.backend === 'claude' && other.backend === 'claude' && other.profile === entry.profile && !checkIsFallbackEntryDisabled(other));
+  return previous.some((other) => {
+    if (checkIsFallbackEntryDisabled(other)) return false;
+    if (entry.backend === 'claude') return other.backend === 'claude' && other.profile === entry.profile;
+    return other.backend === 'opencode' && other.providerId === entry.providerId && checkIsSameOpenCodeAccount(entry, other);
+  });
 }
 
 /**

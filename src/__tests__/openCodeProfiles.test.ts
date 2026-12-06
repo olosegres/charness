@@ -15,6 +15,7 @@ import { test } from 'node:test';
 import { getOpenCodeAuthFilePath } from '../utils/openCodeAuthLogin';
 import { checkClaudeProfileLabel } from '../utils/claudeProfileLabels';
 import {
+  checkIsOpenCodeAccountMetered,
   checkIsOpenCodeProfileSignedIn,
   createOpenCodeProfile,
   createOpenCodeWorkerAccounts,
@@ -309,4 +310,14 @@ test('readOpenCodeAccounts says whether the list is complete: the catalog known,
   const halfWritten = read({ catalog });
   assert.equal(halfWritten.isComplete, false, 'a half-written auth.json is no proof that a sign-in is gone');
   assert.deepEqual(halfWritten.accounts.map(({ provider }) => provider), ['openrouter']);
+});
+
+test('an OpenCode account is billed per use when it signed in with an API key or the store reads its key from the environment; a subscription, a config-enabled or a keyless provider is not', () => {
+  assert.equal(checkIsOpenCodeAccountMetered({ authKind: 'apiKey', source: 'store' }), true);
+  assert.equal(checkIsOpenCodeAccountMetered({ authKind: 'apiKey', source: 'named' }), true);
+  assert.equal(checkIsOpenCodeAccountMetered({ authKind: null, source: 'env' }), true);
+  assert.equal(checkIsOpenCodeAccountMetered({ authKind: 'subscription', source: 'store' }), false);
+  assert.equal(checkIsOpenCodeAccountMetered({ authKind: 'subscription', source: 'named' }), false);
+  assert.equal(checkIsOpenCodeAccountMetered({ authKind: null, source: 'config' }), false);
+  assert.equal(checkIsOpenCodeAccountMetered({ authKind: null, source: 'none' }), false);
 });

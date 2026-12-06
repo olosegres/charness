@@ -38,6 +38,7 @@ import {
   fallbackSwitchMaxOffers,
   formatFallbackEntryKey,
   formatFallbackEntryLabel,
+  getOpenCodeRungAccountName,
   getFallbackChainRevision,
   getFallbackEntryAvailability,
   checkIsClaudeProfileMissingFromChain,
@@ -628,9 +629,19 @@ test('named login: another login of the same model is another rung and another a
   assert.equal(buildOpenCodeLimitKey(openCode('openai', 'gpt-5')), 'openai/gpt-5', 'the store keeps the keys written before named logins');
   assert.equal(buildOpenCodeLimitKey(openCodeOn('second', 'openai', 'gpt-5')), 'second:openai/gpt-5');
   assert.equal(formatFallbackEntryKey(openCodeOn('second', 'openai', 'gpt-5')), 'opencode:second:openai/gpt-5');
-  assert.equal(formatFallbackEntryLabel(openCodeOn('second', 'openai', 'gpt-5'), { ...words, openCodeAccountLabel: () => 'Second' }), 'OpenCode · Second · openai/gpt-5');
+  assert.equal(formatFallbackEntryLabel(openCodeOn('second', 'openai', 'gpt-5'), { ...words, openCodeAccountName: () => 'Second' }), 'OpenCode · Second · openai/gpt-5');
   assert.equal(formatFallbackEntryLabel(openCodeOn('second', 'openai', 'gpt-5'), words), 'OpenCode · second · openai/gpt-5', 'by id when no name is given (logs, agents)');
   assert.notEqual(getFallbackChainRevision([openCodeOn('second', 'openai', 'gpt-5')]), getFallbackChainRevision([openCode('openai', 'gpt-5')]));
+});
+
+test('a store login the operator named carries its name on a rung, `Team · openrouter`; an unnamed store login stays `openrouter/…`', () => {
+  const storeLabels: Record<string, string> = { openrouter: 'Team' };
+  const openCodeAccountName = ({ provider, account }: { provider: string; account?: string }) => (account === undefined ? storeLabels[provider] ?? provider : account);
+  assert.equal(formatFallbackEntryLabel(openCode('openrouter', 'gpt-5-mini'), { ...words, openCodeAccountName }), 'OpenCode · Team · openrouter/gpt-5-mini');
+  assert.equal(formatFallbackEntryLabel(openCode('openai', 'gpt-5'), { ...words, openCodeAccountName }), 'OpenCode · openai/gpt-5');
+  assert.equal(getOpenCodeRungAccountName(openCode('openrouter', 'gpt-5-mini'), openCodeAccountName), 'Team');
+  assert.equal(getOpenCodeRungAccountName(openCode('openai', 'gpt-5'), openCodeAccountName), null);
+  assert.equal(getOpenCodeRungAccountName(openCodeOn('second', 'openai', 'gpt-5'), openCodeAccountName), 'second', 'a named login always shows its name');
 });
 
 test('named login: availability reads the login — gone or of another provider is missing, signed out is signed out, its own catalog and its own limit mark', () => {
@@ -678,6 +689,36 @@ test('named login: the draft adds each signed-in login after the store — its r
   assert.deepEqual(namedOut.map((entry) => checkIsFallbackEntryDisabled(entry)), [false, true, false]);
   const storeOut = proposeFallbackChain(detection, [{ ...openCode('openai', 'gpt-5'), disabled: true }, openCodeOn('second', 'openai', 'gpt-5')]);
   assert.deepEqual(storeOut.map((entry) => checkIsFallbackEntryDisabled(entry)), [true, false, false]);
+});
+
+test('draft: an OpenCode account billed per use (an API key, OpenRouter included) goes last and 🚫, like an API-billed Claude account; a ChatGPT subscription stays where it was; a rebuild keeps one the operator turned on', () => {
+  const detection = buildDetection({
+    claudeProfiles: [buildProfile('default'), buildProfile('console', { billing: 'api' })],
+    openCodeModels: ['openai/gpt-5', 'openrouter/qwen/qwen3-coder', 'google/gemini-2.5-pro'],
+    openCodeAccounts: [
+      { id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/gpt-5'] },
+      { id: 'team', provider: 'openrouter', isSignedIn: true, models: ['openrouter/qwen/qwen3-coder'], isMetered: true },
+    ],
+    meteredOpenCodeProviders: ['openrouter', 'google'],
+  });
+  const off = <T extends FallbackChainEntry>(entry: T): T => ({ ...entry, disabled: true });
+  assert.deepEqual(proposeFallbackChain(detection), [
+    claude('default'),
+    openCode('openai', 'gpt-5'),
+    openCodeOn('second', 'openai', 'gpt-5'),
+    off(openCode('openrouter', 'qwen/qwen3-coder')),
+    off(openCode('google', 'gemini-2.5-pro')),
+    off(openCodeOn('team', 'openrouter', 'qwen/qwen3-coder')),
+    off(claude('console')),
+  ]);
+  // The operator turned the store OpenRouter rung on (another model of it): the rebuild keeps that login in switching, the others stay out.
+  const rebuilt = proposeFallbackChain(detection, [openCode('openrouter', 'some/other-model')]);
+  assert.deepEqual(rebuilt.filter((entry) => !checkIsFallbackEntryDisabled(entry)).map(formatFallbackEntryKey), [
+    'claude:default:-',
+    'opencode:openai/gpt-5',
+    'opencode:second:openai/gpt-5',
+    'opencode:openrouter/qwen/qwen3-coder',
+  ]);
 });
 
 test('named login: the model a move keeps — the requested one if the login offers it, else the running one, else the provider\'s first', () => {

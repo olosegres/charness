@@ -1067,6 +1067,7 @@ export const deDict: Record<string, string> = {
   'account.removed': '✅ Profil {name} entfernt. {count} Thema/Themen verwenden jetzt das Konto für alle Themen.',
   'account.removeInstanceDefaultRefused': '{name} ist das Konto für alle Themen. Wähle zuerst im Thema General ein anderes.',
   'account.unknown': '❌ Kein Profil namens {name}. /accounts zeigt die Liste.',
+  'account.unknownTyped': '❌ Kein Konto mit diesem Namen. /accounts zeigt die Liste.',
   'account.notLoggedIn': '⚠️ Profil {name} ist nicht angemeldet. Zuerst /accounts login {login} ausführen.',
   'accounts.refusal.notSignedIn': 'ist abgemeldet: claude auth status findet keine Anmeldung',
   'accounts.refusal.signedOut': 'ist abgemeldet: seine Anmeldung ist abgelaufen oder wurde widerrufen',

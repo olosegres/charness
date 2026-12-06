@@ -1071,6 +1071,7 @@ export const ruDict: Record<string, string> = {
   'account.removed': '✅ Профиль {name} удалён. {count} топик(ов) теперь работают на аккаунте для всех топиков.',
   'account.removeInstanceDefaultRefused': '{name} — аккаунт для всех топиков. Сначала выберите другой в топике General.',
   'account.unknown': '❌ Профиля {name} нет. Список — /accounts.',
+  'account.unknownTyped': '❌ Аккаунта с таким названием нет. Список — /accounts.',
   'account.notLoggedIn': '⚠️ В профиль {name} не выполнен вход. Сначала /accounts login {login}.',
   'accounts.refusal.notSignedIn': 'не авторизован: claude auth status не находит входа',
   'accounts.refusal.signedOut': 'не авторизован: его вход истёк или был отозван',

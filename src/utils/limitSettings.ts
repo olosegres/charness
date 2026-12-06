@@ -7,6 +7,7 @@
 import type { SessionKey } from '../sessionKey';
 import { t } from '../i18n';
 import type { StateStore } from '../state';
+import type { LimitReminderChoice } from '../limitNotes/reminderChoices';
 
 /** The two settings: the ids the setting rows, the sub-menu and its callbacks are keyed by. */
 export type LimitSettingId = 'switch' | 'wait';
@@ -51,7 +52,7 @@ export function formatLimitSettingState(isEnabled: boolean): string {
   return isEnabled ? t('autoContinueLimits.on') : t('autoContinueLimits.off');
 }
 
-/** Where a topic's setting value comes from: General, or the topic's own override. */
-export function formatLimitSettingSource(setting: { override?: unknown }): string {
+/** Where a topic's setting value comes from: General, or the topic's own override (an on / off setting's, or the reminders' own choice). */
+export function formatLimitSettingSource(setting: Pick<LimitSettingValue, 'override'> | { override: LimitReminderChoice | undefined }): string {
   return setting.override === undefined ? t('limits.sourceGeneral') : t('limits.sourceTopic');
 }

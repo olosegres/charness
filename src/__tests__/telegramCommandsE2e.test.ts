@@ -539,7 +539,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
   it('/limits_autoswitch shows the short screen (the old /auto_continue_limits and /fallback open it too); a setting button opens its sub-menu and «OFF» there turns waiting off for the topic', async () => {
     const sources = '🔁 as in General · ⏳ as in General · 🔔 as in General';
     const screen = await topic.sendAndAwaitReply('/limits_autoswitch', sources);
-    assert.match(screen.text, /^🔁 Automatic switching on a usage limit\nRuns on: .*\n🔁 as in General · ⏳ as in General · 🔔 as in General\n\n🪜 No fallback models yet/);
+    assert.match(screen.text, /^🔁 Automatic switching on a usage limit\nRuns on: .*\n🔁 as in General · ⏳ as in General · 🔔 as in General\n\n🔔 Reminders — [^\n]*\n\n🪜 No fallback models yet/);
     assert.doesNotMatch(screen.text, /How it works|Fallback models —|Wait for the reset and continue/, 'the long prose is gone: the settings are on the buttons');
     assert.ok(screen.text.length < 450, `the screen stays a few lines (${screen.text.length} characters)`);
     assert.deepEqual(topic.getKeyboardData(screen).slice(-3), [['fbk_set_asw'], ['fbk_set_wait'], ['fbk_rem_open']]);

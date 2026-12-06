@@ -236,7 +236,7 @@ describe('/limits_reminders end to end: built charness, fake Bot API, fake agent
 
     const screen = await second.sendAndAwaitReply('/limits_autoswitch', 'Automatic switching on a usage limit');
     assert.match(screen.text, /🔁 as in General · ⏳ as in General · 🔔 as in General\n/, 'topic B follows General');
-    assert.match(screen.text, /\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset\.$/);
+    assert.match(screen.text, /\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset\.\n\n🪜 /);
     assert.equal(second.getKeyboardLabels(screen).flat().at(-1), '🔔 Reminders: off', 'General\'s Off is in force');
     await second.tapAndAwaitAnswer(screen, 'fbk_rem_open');
     await second.waitForMessageText('the 🔔 sub-menu', screen, (text) => text.startsWith('🔔 Limit reminders to agents — this topic\n'));

@@ -37,6 +37,11 @@ export interface PendingOpenCodeMoves {
    * the move itself, and the poll can never make it a second time.
    */
   take: (key: SessionKey) => OpenCodeMoveTarget | undefined;
+  /**
+   * Forget the waiting move without a word, synchronously — so a command that must mark its conversation before its first `await`
+   * (`/quit`) can drop it there. Whether one was waiting.
+   */
+  forget: (key: SessionKey) => boolean;
   /** Forget the waiting move; `isAnnounced` tells the operator it is cancelled. Resolves whether one was waiting. */
   drop: (key: SessionKey, options?: { isAnnounced?: boolean }) => Promise<boolean>;
 }
@@ -84,6 +89,7 @@ export function createPendingOpenCodeMoves(ports: PendingOpenCodeMovesPorts): Pe
       moves.delete(k);
       return move?.to;
     },
+    forget: (key) => moves.delete(keyToString(key)),
     drop: async (key, options = {}) => {
       const k = keyToString(key);
       const move = moves.get(k);

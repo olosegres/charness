@@ -1067,6 +1067,7 @@ export const kaDict: Record<string, string> = {
   'account.removed': '✅ პროფილი {name} წაიშალა. {count} თემა ახლა ყველა თემის ანგარიშს იყენებს.',
   'account.removeInstanceDefaultRefused': '{name} ყველა თემის ანგარიშია. ჯერ General თემაში აირჩიეთ სხვა.',
   'account.unknown': '❌ პროფილი სახელით {name} არ არსებობს. სიისთვის გაუშვით /accounts.',
+  'account.unknownTyped': '❌ ასეთი სახელის ანგარიში არ არსებობს. სიისთვის გაუშვით /accounts.',
   'account.notLoggedIn': '⚠️ პროფილი {name} შესული არ არის. ჯერ გაუშვით /accounts login {login}.',
   'accounts.refusal.notSignedIn': 'გამოსულია: claude auth status შესვლას ვერ პოულობს',
   'accounts.refusal.signedOut': 'გამოსულია: მისი შესვლის ვადა გავიდა ან გაუქმდა',

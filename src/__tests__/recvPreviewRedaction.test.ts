@@ -14,6 +14,7 @@ import {
   getRecvTracePreview,
   redactedConnectCommandPreview,
   redactedConnectKeyPreview,
+  redactedKeyShapedPreview,
 } from '../utils/recvPreviewRedaction';
 
 const pastedApiKey = 'sk-proj-AbCdEf0123456789';
@@ -52,4 +53,20 @@ test('checkIsConnectCommandText matches only the /connect command itself', () =>
   assert.equal(checkIsConnectCommandText('/connect@some_bot'), true);
   assert.equal(checkIsConnectCommandText('/connected'), false);
   assert.equal(checkIsConnectCommandText('tell me about /connect'), false);
+});
+
+test('every key-shaped token is redacted wherever it was typed: /accounts arguments, a bare pasted key, one inside an assignment', () => {
+  const googleKey = `AIza${'Qx7'.repeat(12)}abc`;
+  const openRouterKey = `sk-or-v1-${'0a1b2c3d'.repeat(8)}`;
+  const bareKey = 'cO9hErE4kEy7aBcD3fGh8iJkL2mNoP5qRsT6uVwX';
+  assert.equal(getRecvTracePreview(`/accounts add ${googleKey}`, false), `/accounts add ${redactedKeyShapedPreview}`);
+  assert.equal(getRecvTracePreview(`/accounts use ${openRouterKey}`, false), `/accounts use ${redactedKeyShapedPreview}`);
+  assert.equal(getRecvTracePreview(bareKey, false), redactedKeyShapedPreview);
+  assert.equal(getRecvTracePreview(`here: key=${googleKey}.`, false), `here: key=${redactedKeyShapedPreview}.`);
+});
+
+test('names, ids and words that only look long stay readable in the preview', () => {
+  for (const text of ['/accounts add OpenRouter-Team-Account-2', 'commit 0123456789abcdef0123456789abcdef01234567', '/accounts use ChatGPT Home', 'rename-the-function-getRecvTracePreview']) {
+    assert.equal(getRecvTracePreview(text, false), text);
+  }
 });

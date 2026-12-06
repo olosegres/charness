@@ -36,6 +36,7 @@ import type { LimitReminderChoice } from '../limitNotes/reminderChoices';
 import type { LimitRemindersPick } from '../utils/limitRemindersScreenPlan';
 import { setClaudeProfileLabelReader } from '../utils/claudeProfileLabels';
 import { setOpenCodeAccountLabelReader } from '../utils/openCodeProfiles';
+import type { OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 
 let harness: CommandHarness;
 let isGeneralTopic = true;
@@ -60,6 +61,8 @@ let detection: FallbackDetection = {
   recentOpenCodeModels: ['openai/gpt-5-mini'],
   openCodeLimits: { 'google/gemini-2.5-pro': '2999-01-01T00:00:00.000Z' },
 };
+/** The provider catalog «➕ Add» orders providers by; `null` = the server was not running. */
+let providerCatalog: OpenCodeProviderCatalog | null = null;
 
 const claude = (profile: string, model: string | null = null): FallbackChainEntry => ({ backend: 'claude', profile, model });
 const openCode = (providerId: string, modelId: string): FallbackChainEntry => ({ backend: 'opencode', providerId, modelId });
@@ -87,6 +90,7 @@ describe('fallbackChain: /limits over its ports', () => {
         switchTaps.push({ key, episodeId, index });
         return switchOutcome;
       },
+      peekOpenCodeProviderCatalog: async () => providerCatalog,
       // A stand-in of the reminders module: General's value and the topic's own choice in memory, the confirmation worded tersely.
       reminders: {
         readScope: (_key, isGeneral) => ({ isGeneral, generalChoice: reminders.general, ownChoice: reminders.own }),
@@ -148,7 +152,7 @@ describe('fallbackChain: /limits over its ports', () => {
     const picker = harness.replies.at(-1);
     assert.equal(
       picker?.text,
-      '🔁 Automatic switching on a usage limit\nDefaults for all topics.\n\n🪜 No fallback models yet — only signed-in Claude accounts are tried. ➕ Add or 🔄 Fill from connected.\n\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset.',
+      '🔁 Automatic switching on a usage limit\nDefaults for all topics.\n\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset.\n\n🪜 No fallback models yet — only signed-in Claude accounts are tried. ➕ Add or 🔄 Fill from connected.',
       'the title, the General note, the empty-list note, the reminders line — nothing else',
     );
     assert.doesNotMatch(picker?.text ?? '', /How it works|Auto switch|Wait for/, 'the settings are on the buttons, not repeated in the text');
@@ -166,7 +170,7 @@ describe('fallbackChain: /limits over its ports', () => {
     const rerender = harness.edits.at(-1);
     assert.equal(rerender?.messageId, pickerId);
     assert.doesNotMatch(rerender?.text ?? '', /^\d\. /m, 'the list is on the buttons, not in the text');
-    assert.match(rerender?.text ?? '', /🪜 Fallback models, top first:\n\n🔔 Reminders — /);
+    assert.match(rerender?.text ?? '', /\n\n🔔 Reminders — [^\n]*\n\n🪜 Fallback models, top first:$/);
     const revision = getFallbackChainRevision(harness.state.getFallbackChain());
     const rows = harness.getKeyboardData(rerender);
     const labels = harness.getKeyboardLabels(rerender);
@@ -202,13 +206,13 @@ describe('fallbackChain: /limits over its ports', () => {
     await harness.tapButton(pickerId, `fbk_rm_0_${revision}`); // the old revision: the chain moved on
     assert.equal(harness.state.getFallbackChain().length, 5, 'a stale keyboard removes nothing');
     assert.equal(harness.edits.length, editsBefore + 1, 'but the picker is re-rendered');
-    assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:\n\n🔔 Reminders — /, 'as the list');
+    assert.match(harness.edits.at(-1)?.text ?? '', /\n\n🔔 Reminders — [^\n]*\n\n🪜 Fallback models, top first:$/, 'as the list');
     await harness.tapButton(pickerId, `fbk_op_0_${revision}`); // a stale open
-    assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:\n\n🔔 Reminders — /);
+    assert.match(harness.edits.at(-1)?.text ?? '', /\n\n🔔 Reminders — [^\n]*\n\n🪜 Fallback models, top first:$/);
 
     await harness.tapButton(pickerId, `fbk_rm_4_${fresh}`);
     assert.deepEqual(harness.state.getFallbackChain().at(-1), openCode('openai', 'gpt-5'));
-    assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:\n\n🔔 Reminders — /, 'after a removal: back to the list');
+    assert.match(harness.edits.at(-1)?.text ?? '', /\n\n🔔 Reminders — [^\n]*\n\n🪜 Fallback models, top first:$/, 'after a removal: back to the list');
     // The last rung has no «down».
     const last = harness.state.getFallbackChain().length - 1;
     const now = getFallbackChainRevision(harness.state.getFallbackChain());
@@ -244,23 +248,23 @@ describe('fallbackChain: /limits over its ports', () => {
   });
 
   it('an account is named by what the operator calls it — on its rung, in «add» and on the model step — while every button keeps its id', async () => {
-    setClaudeProfileLabelReader(() => ({ work: { label: 'Sergei.Solo@work' } }));
+    setClaudeProfileLabelReader(() => ({ work: { label: 'Alex.Example@work' } }));
     const savedDetection = detection;
-    detection = { ...savedDetection, claudeProfiles: savedDetection.claudeProfiles.map((view) => (view.name === 'work' ? { ...view, label: 'Sergei.Solo@work' } : view)) };
+    detection = { ...savedDetection, claudeProfiles: savedDetection.claudeProfiles.map((view) => (view.name === 'work' ? { ...view, label: 'Alex.Example@work' } : view)) };
     try {
       const pickerId = harness.replies.at(-1)!.messageId!;
       await harness.tapButton(pickerId, 'fbk_back');
       const list = harness.edits.at(-1);
       const workIndex = harness.state.getFallbackChain().findIndex((entry) => entry.backend === 'claude' && entry.profile === 'work' && entry.model === null);
       assert.ok(workIndex >= 0, 'precondition: the drafted chain holds «work»');
-      assert.equal(harness.getKeyboardLabels(list)[workIndex][0], `${workIndex + 1}. Claude · Sergei.Solo@work`);
+      assert.equal(harness.getKeyboardLabels(list)[workIndex][0], `${workIndex + 1}. Claude · Alex.Example@work`);
       await harness.tapButton(pickerId, `fbk_op_${workIndex}_${getFallbackChainRevision(harness.state.getFallbackChain())}`);
-      assert.match(harness.edits.at(-1)?.text ?? '', new RegExp(`^🪜 ${workIndex + 1} of \\d+: Claude · Sergei\\.Solo@work · topic's model\\n`));
+      assert.match(harness.edits.at(-1)?.text ?? '', new RegExp(`^🪜 ${workIndex + 1} of \\d+: Claude · Alex\\.Example@work · topic's model\\n`));
       await harness.tapButton(pickerId, 'fbk_add');
-      assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).slice(0, 2), [['Claude · Main'], ['Claude · Sergei.Solo@work']]);
+      assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).slice(0, 2), [['Claude · Main'], ['Claude · Alex.Example@work']]);
       assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)).slice(0, 2), [['fbk_addc_default'], ['fbk_addc_work']]);
       await harness.tapButton(pickerId, 'fbk_addc_work');
-      assert.equal(harness.edits.at(-1)?.text, '➕ Claude · Sergei.Solo@work — pick a model:');
+      assert.equal(harness.edits.at(-1)?.text, '➕ Claude · Alex.Example@work — pick a model:');
       await harness.tapButton(pickerId, 'fbk_back');
     } finally {
       detection = savedDetection;
@@ -317,8 +321,9 @@ describe('fallbackChain: /limits over its ports', () => {
       openCodeAccounts: [
         { id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/o3', 'openai/gpt-5'] },
         { id: 'off', provider: 'openai', isSignedIn: false, models: [] },
+        { id: 'broken', provider: 'openai', isSignedIn: true, models: [] },
       ],
-      openCodeLimits: { ...savedDetection.openCodeLimits, 'second:openai/o3': '2999-01-01T00:00:00.000Z' },
+      openCodeLimits: { ...savedDetection.openCodeLimits, 'second:openai/o3': '2999-01-01T00:00:00.000Z', 'openai/gpt-5': '2999-01-01T00:00:00.000Z' },
     };
     setOpenCodeAccountLabelReader((id) => (id === 'second' ? 'Second' : undefined));
     await harness.state.setFallbackChain([]);
@@ -327,7 +332,7 @@ describe('fallbackChain: /limits over its ports', () => {
       const pickerId = harness.replies.at(-1)!.messageId!;
       await harness.tapButton(pickerId, 'fbk_add');
       const step = harness.edits.at(-1);
-      assert.deepEqual(harness.getKeyboardLabels(step).map((row) => row[0]).filter((label) => label.startsWith('OpenCode')), ['OpenCode · openai', 'OpenCode · Second · openai', 'OpenCode · google'], 'a signed-out login is no rung to add');
+      assert.deepEqual(harness.getKeyboardLabels(step).map((row) => row[0]).filter((label) => label.startsWith('OpenCode')), ['OpenCode · openai', 'OpenCode · Second · openai', 'OpenCode · google'], 'a signed-out login, and a signed-in one whose models cannot be read, is no rung to add');
       await harness.tapButton(pickerId, 'fbk_addp_1');
       const page = harness.edits.at(-1);
       assert.equal(page?.text, '➕ OpenCode · Second · openai — pick a model:');
@@ -340,6 +345,50 @@ describe('fallbackChain: /limits over its ports', () => {
     } finally {
       detection = savedDetection;
       setOpenCodeAccountLabelReader(() => undefined);
+      await harness.state.setFallbackChain(savedChain);
+    }
+  });
+
+  it('«add» orders providers outside OpenCode\'s featured ones by their catalog name, as /accounts does', async () => {
+    const savedDetection = detection;
+    detection = { ...savedDetection, openCodeModels: ['aa-prov/x', 'zz-prov/y'], openCodeAccounts: [] };
+    const entry = (id: string, name: string) => ({ id, name, source: 'api' as const, env: [] });
+    try {
+      await harness.runCommand('limits_autoswitch');
+      const pickerId = harness.replies.at(-1)!.messageId!;
+      await harness.tapButton(pickerId, 'fbk_add');
+      const readOpenCodeLabels = () => harness.getKeyboardLabels(harness.edits.at(-1)).map((row) => row[0]).filter((label) => label.startsWith('OpenCode'));
+      assert.deepEqual(readOpenCodeLabels(), ['OpenCode · aa-prov', 'OpenCode · zz-prov'], 'by id while the catalog is unknown');
+      providerCatalog = { providers: [entry('aa-prov', 'Zulu'), entry('zz-prov', 'Alpha')], connected: ['aa-prov', 'zz-prov'] };
+      await harness.tapButton(pickerId, 'fbk_add');
+      assert.deepEqual(readOpenCodeLabels(), ['OpenCode · zz-prov', 'OpenCode · aa-prov'], 'by the catalog\'s names once known');
+    } finally {
+      detection = savedDetection;
+      providerCatalog = null;
+    }
+  });
+
+  it('a store login the operator named («Team») keeps that name after «add»: the confirmation and its row read `OpenCode · Team · openrouter`', async () => {
+    const savedDetection = detection;
+    const savedChain = harness.state.getFallbackChain();
+    detection = { ...savedDetection, openCodeModels: ['openrouter/gpt-5-mini'], openCodeAccounts: [] };
+    await harness.state.setOpenCodeDefaultLabel('openrouter', 'Team');
+    await harness.state.setFallbackChain([]);
+    try {
+      await harness.runCommand('limits_autoswitch');
+      const pickerId = harness.replies.at(-1)!.messageId!;
+      await harness.tapButton(pickerId, 'fbk_add');
+      assert.ok(harness.getKeyboardLabels(harness.edits.at(-1)).some((row) => row[0] === 'OpenCode · Team · openrouter'));
+      const index = harness.getKeyboardLabels(harness.edits.at(-1)).flat().filter((label) => label.startsWith('OpenCode')).indexOf('OpenCode · Team · openrouter');
+      await harness.tapButton(pickerId, `fbk_addp_${index}`);
+      await harness.tapButton(pickerId, 'fbk_addm_0');
+      assert.deepEqual(harness.state.getFallbackChain(), [openCode('openrouter', 'gpt-5-mini')]);
+      const after = harness.edits.at(-1);
+      assert.match(harness.getKeyboardLabels(after)[0][0], /^1\. OpenCode · Team · openrouter · gpt-5-mini/);
+      assert.ok([...harness.fakeTelegram.callbackAnswers, ...harness.replies.map((reply) => reply.text ?? ''), after?.text ?? ''].some((text) => text?.includes('OpenCode · Team · openrouter/gpt-5-mini')), 'the confirmation names the login too');
+    } finally {
+      detection = savedDetection;
+      await harness.state.setOpenCodeDefaultLabel('openrouter', null);
       await harness.state.setFallbackChain(savedChain);
     }
   });
@@ -511,7 +560,7 @@ describe('fallbackChain: /limits over its ports', () => {
     const picker = harness.replies.at(-1);
     assert.equal(harness.getKeyboardLabels(picker)[0][0], '✓ 1. Claude · work · opus', 'the ✓ opens the label of the rung the topic runs on');
     assert.equal(harness.getKeyboardLabels(picker)[1][0], '2. OpenCode · openai · gpt-5');
-    assert.match(picker?.text ?? '', /^🔁 Automatic switching on a usage limit\nRuns on: Claude · work · claude-opus-4-1\n🔁 as in General · ⏳ as in General · 🔔 as in General\n\n🪜 Fallback models, top first:\n\n🔔 Reminders — /);
+    assert.match(picker?.text ?? '', /^🔁 Automatic switching on a usage limit\nRuns on: Claude · work · claude-opus-4-1\n🔁 as in General · ⏳ as in General · 🔔 as in General\n\n🔔 Reminders — [^\n]*\n\n🪜 Fallback models, top first:$/);
     const revision = getFallbackChainRevision(harness.state.getFallbackChain());
     assert.deepEqual(harness.getKeyboardData(picker), [
       [`fbk_op_0_${revision}`],
@@ -654,7 +703,7 @@ describe('fallbackChain: /limits over its ports', () => {
     try {
       await harness.runCommand('limits_autoswitch');
       const picker = harness.replies.at(-1);
-      assert.equal(picker?.text, '🔁 Automatic switching on a usage limit\nDefaults for all topics.\n\n🪜 Fallback models, top first:\n\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset.', 'a title, the General note, the list heading, the reminders line — no usage block');
+      assert.equal(picker?.text, '🔁 Automatic switching on a usage limit\nDefaults for all topics.\n\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset.\n\n🪜 Fallback models, top first:', 'a title, the General note, the reminders line, the list heading — no usage block');
       assert.doesNotMatch(picker?.text ?? '', /% used|⏱|5h/);
       const labels = harness.getKeyboardLabels(picker);
       assert.equal(labels[0][0], '1. Claude · personal');
@@ -798,7 +847,7 @@ describe('fallbackChain: /limits over its ports', () => {
       assert.deepEqual(harness.state.getFallbackChain(), [claude('default')], 'nothing is added before the answer');
 
       await harness.tapButton(pickerId, 'fbk_back'); // ✖️ Cancel
-      assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:\n\n🔔 Reminders — /, 'the list is back');
+      assert.match(harness.edits.at(-1)?.text ?? '', /\n\n🔔 Reminders — [^\n]*\n\n🪜 Fallback models, top first:$/, 'the list is back');
       assert.deepEqual(harness.state.getFallbackChain(), [claude('default')]);
       await harness.tapButton(pickerId, `fbk_addok_${revision}`);
       assert.deepEqual(harness.state.getFallbackChain(), [claude('default')], 'the cancelled question cannot be continued');
@@ -810,7 +859,7 @@ describe('fallbackChain: /limits over its ports', () => {
       const pickerId = await pickOpenAiModel(0);
       await harness.tapButton(pickerId, `fbk_addok_${revision}`);
       assert.deepEqual(harness.state.getFallbackChain(), [claude('default'), openCode('openai', 'gpt-5')]);
-      assert.match(harness.edits.at(-1)?.text ?? '', /🪜 Fallback models, top first:\n\n🔔 Reminders — /);
+      assert.match(harness.edits.at(-1)?.text ?? '', /\n\n🔔 Reminders — [^\n]*\n\n🪜 Fallback models, top first:$/);
       await harness.tapButton(pickerId, `fbk_addok_${revision}`);
       assert.equal(harness.state.getFallbackChain().length, 2);
     });

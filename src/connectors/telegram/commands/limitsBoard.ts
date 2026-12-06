@@ -44,6 +44,8 @@ import type { BotCore } from './botCore';
  */
 const boardClaudeRowCallbackRe = /^lim_c_(\d{1,9})_(\d{1,3})$/;
 const boardOpenCodeRowCallbackRe = /^lim_o_(\d{1,9})_(\d{1,3})$/;
+/** A row of a board drawn before rows carried a revision (`lim_c_<i>` / `lim_o_<i>`): answered as out of date, never resolved. */
+const boardUnrevisedRowCallbackRe = /^lim_[co]_\d{1,3}$/;
 const boardModelPickCallbackRe = /^lim_m_(\d{1,3})$/;
 const boardPageCallbackRe = /^lim_pg_(\d{1,3})$/;
 const boardBackCallback = 'lim_back';
@@ -359,6 +361,11 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
         showPage: () => showModelPage(key, messageId, row, models, 0),
         answerStale: () => answerStale(ctx, key, messageId, isGeneral),
       });
+    }));
+
+    // A row of a board drawn by an older build: the toast and a fresh drawing — its index may point anywhere today.
+    bot.action(boardUnrevisedRowCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      await answerStale(ctx, key, messageId, isGeneral);
     }));
 
     bot.action(boardPageCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {

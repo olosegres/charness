@@ -90,6 +90,17 @@ test('a drop forgets the move: silently, or telling the operator when asked; a d
   assert.deepEqual(harness.applied, [], 'a dropped move is never made');
 });
 
+test('forget drops the move at once, with no await and no word: the move is gone before the caller\'s next statement and never made', async () => {
+  const harness = createHarness();
+  harness.moves.defer(key, second);
+  assert.equal(harness.moves.forget(key), true);
+  assert.equal(harness.moves.peek(key), undefined, 'gone synchronously');
+  assert.equal(harness.moves.forget(key), false, 'nothing waiting any more');
+  harness.setTurn('over');
+  await harness.tick();
+  assert.deepEqual([harness.applied, harness.cancelled], [[], []]);
+});
+
 test('the topic left OpenCode while the move waited: it is cancelled and the operator told, never made', async () => {
   const harness = createHarness();
   harness.moves.defer(key, second);

@@ -296,10 +296,10 @@ test('an account is named by its display name (`label`) when the bot gives one, 
   const report = renderReport('en', {
     account: buildClaudeAccount({
       current: { name: 'default', label: 'Main', email: 'me@example.com', loggedIn: true, limitedUntil: null },
-      pending: { name: 'work', label: 'Sergei.Solo@work', email: 'you@example.com', loggedIn: true, limitedUntil: null },
+      pending: { name: 'work', label: 'Alex.Example@work', email: 'you@example.com', loggedIn: true, limitedUntil: null },
     }),
   });
-  assert.match(report, /^Account: Main · me@example\.com\nSwitch pending: Sergei\.Solo@work · you@example\.com — applies when/m);
+  assert.match(report, /^Account: Main · me@example\.com\nSwitch pending: Alex\.Example@work · you@example\.com — applies when/m);
   const api = renderReport('en', {
     account: buildClaudeAccount({ current: { name: 'console', label: 'Console (team)', email: null, loggedIn: true, limitedUntil: null, billing: 'api', apiSpend: { totalUsd: 1.5, since: '2026-10-14T08:00:00Z', lastTurnUsd: 0.5, lastTurnAt: '2026-10-14T09:00:00Z' } } }),
   });

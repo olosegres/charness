@@ -1,5 +1,6 @@
 import { stripCommandBotMention } from '../utils';
 import { anthropicSecretInTextRe } from './claudeProfiles';
+import { checkIsProviderKeyShaped } from './openCodeAuthLogin';
 
 /** Recorded instead of a pasted provider API key while `/connect` is pending. */
 export const redactedConnectKeyPreview = '[redacted: provider API key]';
@@ -21,6 +22,15 @@ export type SttAwaitedInputStep = 'url' | 'key';
  * account's sign-in takes is pasted as a plain message, and one pasted by mistake elsewhere is no less a secret.
  */
 export const redactedAnthropicSecretPreview = '[redacted: Anthropic key]';
+
+/**
+ * Recorded in place of every other token shaped like a provider's API key ({@link checkIsProviderKeyShaped}), wherever it was typed:
+ * `/accounts add <key>` or a key pasted where a name was asked is deleted from the topic, and the trace keeps no copy either.
+ */
+export const redactedKeyShapedPreview = '[redacted: key]';
+
+/** Runs of key characters long enough to be a key; each is judged whole, so `key=AIza…` is caught as well as a bare token. */
+const keyCharacterRunRe = /[A-Za-z0-9_-]{16,}/g;
 
 /** Recorded instead of a `/connect …` invocation — its arguments may carry the key inline. */
 export const redactedConnectCommandPreview = '/connect <redacted>';
@@ -45,7 +55,8 @@ export function checkIsConnectCommandText(rawText: string): boolean {
  * so it is not a secret). The same holds while `/stt` waits for a speech-engine
  * key or for a custom server's address (it may carry a login). Independently of the pending state, an inline `/connect <key>` carries
  * the key in its arguments → only a fixed command marker is recorded, and any Anthropic credential (`sk-ant-…`) in
- * the text is replaced by {@link redactedAnthropicSecretPreview}. Everything else records unchanged.
+ * the text is replaced by {@link redactedAnthropicSecretPreview}, and every other key-shaped token by {@link redactedKeyShapedPreview}.
+ * Everything else records unchanged.
  */
 export function getRecvTracePreview(
   messageText: string,
@@ -57,5 +68,7 @@ export function getRecvTracePreview(
   if (isThreadPendingProviderConnect && isPlainText) return redactedConnectKeyPreview;
   if (awaitedSttStep === 'key' && isPlainText) return redactedSttKeyPreview;
   if (awaitedSttStep === 'url' && isPlainText) return redactedSttAddressPreview;
-  return messageText.replace(anthropicSecretInTextRe, redactedAnthropicSecretPreview);
+  return messageText
+    .replace(anthropicSecretInTextRe, redactedAnthropicSecretPreview)
+    .replace(keyCharacterRunRe, (run) => (checkIsProviderKeyShaped(run) ? redactedKeyShapedPreview : run));
 }

@@ -195,15 +195,15 @@ describe('buildLimitsBoardRows', () => {
   });
 
   it('an account is named by its display name (its view\'s label), cut with … when a phone would not fit it; the tap still carries the id', () => {
-    const long = 'Sergei Solomatkin — corporate seat';
+    const long = 'Alexandra Example — corporate seat';
     const rows = buildRows({
       current: claudeHere('work'),
-      detection: detectionOf([profile('default', { label: 'Main' }), profile('work', { label: 'Sergei.Solo@work' }), profile('seat', { label: long }), profile('out', { label: 'Old one', loggedIn: false })]),
+      detection: detectionOf([profile('default', { label: 'Main' }), profile('work', { label: 'Alex.Example@work' }), profile('seat', { label: long }), profile('out', { label: 'Old one', loggedIn: false })]),
     });
     assert.deepEqual(rows.map((row) => [row.kind, row.id, row.name, row.label]), [
       ['claude', 'default', 'Main', 'Claude · Main'],
-      ['claude', 'work', 'Sergei.Solo@work', '✓ Claude · Sergei.Solo@work'],
-      ['claude', 'seat', long, 'Claude · Sergei Solomatkin — cor…'],
+      ['claude', 'work', 'Alex.Example@work', '✓ Claude · Alex.Example@work'],
+      ['claude', 'seat', long, 'Claude · Alexandra Example — cor…'],
       ['claudeSignIn', 'out', 'Old one', '🔑 Claude · Old one'],
     ]);
   });
@@ -218,7 +218,7 @@ describe('formatLimitsUsageBlock', () => {
   });
 
   it('names an account by its display name, whole — a long one too — and one that cannot work as well', () => {
-    const long = 'Sergei Solomatkin — corporate seat';
+    const long = 'Alexandra Example — corporate seat';
     assert.equal(
       buildBlock({ detection: detectionOf([profile('work', { label: long, usage: usageOf(14, 3) }), profile('out', { label: 'Old one', ...refused('signedOut') })]) }),
       `Usage (% used)\n\n${long} — ⏱ 5h 14% 🔄 in 3h · week 3% 🔄 in 6d\n\nOld one — 🔑 sign-in expired`,
@@ -338,6 +338,16 @@ describe('formatLimitsUsageBlock', () => {
       },
     });
     assert.deepEqual(readBlockLines(block), ['Usage (% used)', 'google — ⏱ 5h 3% 🔄 in 3h · week — (stale)']);
+  });
+
+  it('a signed-in ChatGPT login whose models cannot be read (its server did not start) keeps its usage entry; only its row goes', () => {
+    const detection: FallbackDetection = {
+      ...detectionOf([], ['openai/gpt-5']),
+      openCodeAccounts: [{ id: 'second', provider: 'openai', isSignedIn: true, models: [] }],
+    };
+    const block = buildBlock({ detection, openCodeUsage: { 'second/openai': usageOf(91, 58) } });
+    assert.deepEqual(readBlockLines(block), ['Usage (% used)', 'Second (ChatGPT) — ⏱ 5h 91% 🔄 in 3h · week 58% 🔄 in 6d']);
+    assert.deepEqual(buildRows({ detection }).map((row) => row.label), ['OpenCode · openai'], 'no row a pick could not use');
   });
 
   it('the OpenCode accounts follow OpenCode\'s provider order, the store login before the named ones', () => {

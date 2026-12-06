@@ -1061,6 +1061,7 @@ export const jaDict: Record<string, string> = {
   'account.removed': '✅ プロファイル {name} を削除しました。{count} トピックが全トピック用のアカウントを使うようになりました。',
   'account.removeInstanceDefaultRefused': '{name} は全トピック用のアカウントです。先に General トピックで別のアカウントを選んでください。',
   'account.unknown': '❌ {name} というプロファイルはありません。/accounts で一覧を表示します。',
+  'account.unknownTyped': '❌ その名前のアカウントはありません。/accounts で一覧を表示します。',
   'account.notLoggedIn': '⚠️ プロファイル {name} はログインしていません。先に /accounts login {login} を実行してください。',
   'accounts.refusal.notSignedIn': 'はサインアウトしています（claude auth status でログインが見つかりません）',
   'accounts.refusal.signedOut': 'はサインアウトしています（サインインの期限切れまたは取り消し）',

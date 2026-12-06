@@ -122,7 +122,7 @@ import {
   countTopicsPerProfile,
   parseAccountCallbackName,
 } from '../../../utils/claudeAccountPickerPlan';
-import { buildMessageSnapshotKey, createDrawingRevisions, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
+import { buildButtonKeyboard, buildMessageSnapshotKey, createDrawingRevisions, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import type { BotCore } from './botCore';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
 import { buildOpenCodeProviderPage, handleModelPick, handleProviderTap } from './modelPage';
@@ -257,6 +257,15 @@ export function parseAccountAddWords(words: readonly string[]): { label: string;
   }
   const isApi = rest.at(-1)?.toLowerCase() === apiBillingWord;
   return { label: (isApi ? rest.slice(0, -1) : rest).join(' ').trim(), isApi, explicitId };
+}
+
+/** A typed word this long with no space may be a key no shape check knows (a hex key): a refusal never posts it back. */
+const echoedTypedWordMaxLength = 23;
+
+/** «No account with that name»: the typed name is echoed unless it is one unbroken word long enough to be a key. */
+function formatUnknownTypedAccount(typed: string): string {
+  const isKeyLength = !/\s/.test(typed) && Array.from(typed).length > echoedTypedWordMaxLength;
+  return isKeyLength ? t('account.unknownTyped') : t('account.unknown', { name: typed });
 }
 
 /**
@@ -589,7 +598,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   }
 
   function toKeyboard(view: ScreenView) {
-    return Markup.inlineKeyboard(view.rows.map((row) => row.map((button) => Markup.button.callback(button.text, button.data))));
+    return buildButtonKeyboard(view.rows);
   }
 
   /** Remember the OpenCode accounts a message's buttons point at, under the drawing's revision (its model page, if one was open, is gone). */
@@ -1184,14 +1193,14 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
           const openCodeAccount = await findTypedOpenCodeAccount(typed);
           if (openCodeAccount !== null) { await replyToThread(key, await applyTypedOpenCodeAccount(key, isGeneral, openCodeAccount)); return; }
           if (typed.includes('/')) { await applyTypedOpenCodePick(key, isGeneral, typed); return; }
-          await replyToThread(key, t('account.unknown', { name: typed }));
+          await replyToThread(key, formatUnknownTypedAccount(typed));
           return;
         }
         case 'login': {
           const profile = typed === '' ? defaultClaudeProfileName : findTypedProfile(typed);
           if (profile === null) {
             const openCodeAccount = await findTypedOpenCodeAccount(typed);
-            if (openCodeAccount === null) await replyToThread(key, t('account.unknown', { name: typed }));
+            if (openCodeAccount === null) await replyToThread(key, formatUnknownTypedAccount(typed));
             else await signInOpenCodeAccount(key, openCodeAccount);
             return;
           }
@@ -1205,7 +1214,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
           const profile = findTypedProfile(typed);
           if (profile !== null) { await replyToThread(key, await removeProfile(profile)); return; }
           const openCodeAccount = await findTypedOpenCodeAccount(typed);
-          if (openCodeAccount === null) { await replyToThread(key, t('account.unknown', { name: typed })); return; }
+          if (openCodeAccount === null) { await replyToThread(key, formatUnknownTypedAccount(typed)); return; }
           const { accounts } = await readOpenCode();
           const store = accounts.find((account) => account.id === openCodeStoreAccountId && account.provider === openCodeAccount.provider);
           const result = await removeOpenCodeAccount(key, openCodeAccount, store?.label ?? null);

@@ -1073,6 +1073,7 @@ export const ukDict: Record<string, string> = {
   'account.removed': '✅ Профіль {name} видалено. {count} топік(ів) тепер працюють на акаунті для всіх топіків.',
   'account.removeInstanceDefaultRefused': '{name} — акаунт для всіх топіків. Спершу оберіть інший у топіку General.',
   'account.unknown': '❌ Профілю {name} немає. Список — /accounts.',
+  'account.unknownTyped': '❌ Акаунта з такою назвою немає. Список — /accounts.',
   'account.notLoggedIn': '⚠️ У профіль {name} не виконано вхід. Спершу /accounts login {login}.',
   'accounts.refusal.notSignedIn': 'не авторизований: claude auth status не знаходить входу',
   'accounts.refusal.signedOut': 'не авторизований: його вхід закінчився або був відкликаний',

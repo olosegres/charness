@@ -4,7 +4,6 @@
  * in any other topic it is the same text without them. See README.md in this folder and `src/selfUpdate/README.md`.
  */
 import type { Context } from 'telegraf';
-import { Markup } from 'telegraf';
 import { t } from '../../../i18n';
 import { saveInstanceSettingsChange, type InstanceSettings } from '../../../instanceSettings';
 import { autoUpdateModes, type AutoUpdateMode } from '../../../selfUpdate/updateModes';
@@ -20,7 +19,7 @@ import {
   updateWhatsNewCallbackPrefix,
 } from '../../../utils/updateScreenPlan';
 import type { BotCore } from './botCore';
-import { getCallbackMessageId } from './callbackMessage';
+import { buildButtonKeyboard, getCallbackMessageId } from './callbackMessage';
 import { answerCallbackQuerySafely } from './callbackToast';
 
 /** What `/update` needs from the bot: the shared core and the engine, which exists only after the boot built it. */
@@ -56,7 +55,7 @@ export function createSelfUpdate(ports: SelfUpdatePorts) {
     if (engine === null) return null;
     return withThreadLocale(key, () => {
       const screen = buildUpdateScreen({ status: engine.getStatus(), isGeneral: checkIsGeneral(key), now: now(), formatClock }, t);
-      const extra = screen.rows.length === 0 ? {} : Markup.inlineKeyboard(screen.rows.map((row) => row.map((button) => Markup.button.callback(button.text, button.data))));
+      const extra = screen.rows.length === 0 ? {} : buildButtonKeyboard(screen.rows);
       return { text: screen.text, extra };
     });
   }

@@ -42,9 +42,18 @@ export function createDrawingRevisions(): { allocate: () => number } {
   return { allocate: () => { last += 1; return last; } };
 }
 
-/** @description The inline keyboard of a screen drawn as plain rows of `{ label, data }` buttons (the pure screen plans' shape). */
-export function buildButtonKeyboard(rows: ReadonlyArray<ReadonlyArray<{ label: string; data: string }>>) {
-  return Markup.inlineKeyboard(rows.map((row) => row.map((button) => Markup.button.callback(button.label, button.data))));
+/**
+ * A button as the pure screen plans draw it: its caption (`label` in some plans, `text` in others) and its callback data (`data`, or
+ * `callbackData` in the older plans).
+ */
+export type PlanButton = { label: string; data: string } | { text: string; data: string } | { label: string; callbackData: string };
+
+/** @description The inline keyboard of a screen drawn as plain rows of buttons (the pure screen plans' shape). */
+export function buildButtonKeyboard(rows: ReadonlyArray<ReadonlyArray<PlanButton>>) {
+  return Markup.inlineKeyboard(rows.map((row) => row.map((button) => Markup.button.callback(
+    'text' in button ? button.text : button.label,
+    'data' in button ? button.data : button.callbackData,
+  ))));
 }
 
 /**
