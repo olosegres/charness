@@ -23,8 +23,11 @@ const threadA: SessionKey = makeTelegramKey(-1001111111111, 11);
 const threadB: SessionKey = makeTelegramKey(-1001111111111, 22);
 const jiraIssue: SessionKey = makeJiraKey('PROJ-7');
 
-/** Long enough for the 20 ms debounced save of the store under test to have landed. */
+/** Long enough for the 20 ms debounced save of the store under test to have landed on a calm machine. */
 const saveSettleMs = 150;
+/** The bound on waiting for a save that must land: a loaded machine can hold the debounced write far past `saveSettleMs`. */
+const saveLandTimeoutMs = 10_000;
+const saveLandPollMs = 10;
 
 const fullRecord: LimitNoteRecord = { lastNoteAt: 1_700_000_000_000, fingerprint: 'rec=work|work:6uo|gpt=4', lastOrchestratedAt: 1_700_000_100_000, lastProfilesCallAt: 1_700_000_050_000 };
 
@@ -43,6 +46,15 @@ describe('StateStore: the accounts notes and the limit reminders', () => {
 
   function readStateFile(): Record<string, unknown> {
     return JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
+  }
+
+  /** Wait, bounded, until `state.json` satisfies `predicate`: a save that must land is waited for, not assumed to land within a fixed pause. */
+  async function waitForStateFile(description: string, predicate: (state: Record<string, unknown>) => boolean): Promise<void> {
+    const deadline = Date.now() + saveLandTimeoutMs;
+    while (!predicate(readStateFile())) {
+      assert.ok(Date.now() < deadline, `${description} within ${saveLandTimeoutMs} ms`);
+      await new Promise((resolve) => setTimeout(resolve, saveLandPollMs));
+    }
   }
 
   /** Edit `state.json` the way a hand edit would, between two stores. */
@@ -192,14 +204,15 @@ describe('StateStore: the accounts notes and the limit reminders', () => {
       assert.equal(fs.statSync(statePath).mtimeMs, stampBefore, 'nothing to clear: the file is not rewritten');
       assert.equal(keyToString(threadA) in (readStateFile().limitNotes as Record<string, unknown>), false, 'and no record was created for the conversation that had none');
 
-      // Control: a clear that DOES change something is saved inside the same wait, so the wait above would have seen a save.
+      // Control: a clear that DOES change something is saved by the same debounced path, so a save the no-op had scheduled would have landed.
+      const readRecordB = (state: Record<string, unknown>): unknown => (state.limitNotes as Record<string, unknown> | undefined)?.[keyToString(threadB)];
       store.setLimitNoteRecord(threadB, { lastNoteAt: 9, fingerprint: 'rec=none' });
-      await new Promise((resolve) => setTimeout(resolve, saveSettleMs));
-      const stampAfterSet = fs.statSync(statePath).mtimeMs;
-      assert.notEqual(stampAfterSet, stampBefore, 'the debounced save of a changed record lands within the wait');
+      await waitForStateFile('the debounced save of a changed record lands', (state) => (readRecordB(state) as LimitNoteRecord | undefined)?.fingerprint === 'rec=none');
       store.clearLimitNoteFingerprint(threadB);
-      await new Promise((resolve) => setTimeout(resolve, saveSettleMs));
-      assert.notEqual(fs.statSync(statePath).mtimeMs, stampAfterSet, 'clearing a fingerprint is saved');
+      await waitForStateFile('clearing a fingerprint is saved', (state) => {
+        const record = readRecordB(state) as LimitNoteRecord | undefined;
+        return record?.lastNoteAt === 9 && record.fingerprint === undefined;
+      });
     });
 
     it('bot.ts clears the fingerprint at both fresh-context boundaries — where the project board is told the same (a session start / stop / /clear, a completed compaction or a lost transcript)', () => {
