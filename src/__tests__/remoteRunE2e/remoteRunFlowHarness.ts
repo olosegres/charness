@@ -25,6 +25,7 @@ import {
   waitForProcessGone,
   writeProjectFile,
   writeRunnersJson,
+  type CliForm,
   type CliRun,
   type FlowLayout,
   type FlowProject,
@@ -63,8 +64,8 @@ export function readJobId(result: { stdout: string }): string {
   return jobId;
 }
 
-export function run(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): ReturnType<typeof runCli> {
-  return runCli(layout, args, { cwd: options.cwd ?? project.root, env: { ...flowEnv, ...options.env }, timeoutMs: options.timeoutMs ?? ordinaryRunTimeoutMs });
+export function run(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; form?: CliForm } = {}): ReturnType<typeof runCli> {
+  return runCli(layout, args, { cwd: options.cwd ?? project.root, env: { ...flowEnv, ...options.env }, timeoutMs: options.timeoutMs ?? ordinaryRunTimeoutMs, form: options.form });
 }
 
 

@@ -295,8 +295,11 @@ export interface CliRun {
   finished: Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>;
 }
 
-/** @description Start the BUILT CLI as `charness runners <args>` in `cwd`, with an environment of its own (the layout's HOME and cache, nothing else of this process's). */
-export function startCli(layout: CliFlowLayout, args: readonly string[], options: { cwd: string; env?: NodeJS.ProcessEnv } = { cwd: layout.projectsDir }): CliRun {
+/** @name CliForm @description Which command of the built CLI a flow call is: `charness runners …`, or its deprecated old form `charness remote-run …`. */
+export type CliForm = 'runners' | 'remote-run';
+
+/** @description Start the BUILT CLI as `charness runners <args>` (or the old form, `form`) in `cwd`, with an environment of its own (the layout's HOME and cache, nothing else of this process's). */
+export function startCli(layout: CliFlowLayout, args: readonly string[], options: { cwd: string; env?: NodeJS.ProcessEnv; form?: CliForm } = { cwd: layout.projectsDir }): CliRun {
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
     HOME: layout.home,
@@ -305,7 +308,7 @@ export function startCli(layout: CliFlowLayout, args: readonly string[], options
     LANG: 'C.UTF-8',
     ...options.env,
   };
-  const child = spawn(process.execPath, [builtCliPath, 'runners', ...args], { cwd: options.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [builtCliPath, options.form ?? 'runners', ...args], { cwd: options.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   layout.cliChildren.add(child);
   const chunks: CliOutputChunk[] = [];
   child.stdout.setEncoding('utf8');
@@ -335,13 +338,13 @@ export interface CliResult {
 }
 
 /** @description Run the CLI to its end, killed (and the test failed) when it runs past `timeoutMs`. */
-export async function runCli(layout: CliFlowLayout, args: readonly string[], options: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<CliResult> {
+export async function runCli(layout: CliFlowLayout, args: readonly string[], options: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; form?: CliForm }): Promise<CliResult> {
   const run = startCli(layout, args, options);
   const timeoutMs = options.timeoutMs ?? 120_000;
   const timer = setTimeout(() => run.child.kill('SIGKILL'), timeoutMs);
   const { exitCode, signal } = await run.finished;
   clearTimeout(timer);
-  if (signal === 'SIGKILL' && exitCode === null) throw new Error(`runners ${args.join(' ')} ran past ${timeoutMs} ms\nstdout: ${run.stdout()}\nstderr: ${run.stderr()}`);
+  if (signal === 'SIGKILL' && exitCode === null) throw new Error(`${options.form ?? 'runners'} ${args.join(' ')} ran past ${timeoutMs} ms\nstdout: ${run.stdout()}\nstderr: ${run.stderr()}`);
   return { exitCode, stdout: run.stdout(), stderr: run.stderr(), chunks: run.chunks };
 }
 

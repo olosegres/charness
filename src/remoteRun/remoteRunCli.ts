@@ -11,6 +11,7 @@ import {
   type CommandContext,
 } from './commands';
 import { parseRemoteRunArgs, type JobCommand } from './cliArgs';
+import { formatDeprecationLine, formatNewFormCall, getOldFormRunnerRefusal, getOldFormWordRefusal } from './oldForm';
 import { createHubContext } from '../runners/hubPaths';
 import { runMachineView } from '../runners/machineView';
 import { probeRunners } from './runners';
@@ -28,9 +29,10 @@ import { readRunnerWaitPollMs } from './runnerWaitTiming';
 import { ensureRemoteRunCacheDir, getRemoteRunCacheDir } from './ssh';
 
 /**
- * @description `charness remote-run …` — send a command to a runner (a machine PAIRED with this charness — `charness runners pair`, the
- * pasted line — or reached by ordinary ssh and listed in `~/.config/charness/runners.json`) and get its output, exit code and declared result files back as if it had run here. The
- * contracts are in `src/remoteRun/README.md`; the user-facing description is `docs/remote-run.md`.
+ * @description The job commands of `charness runners` (`runJobCommand`: send a command to a runner — a machine PAIRED with this charness — `charness runners pair`, the
+ * pasted line — or reached by ordinary ssh and listed in `~/.config/charness/runners.json` — and get its output, exit code and declared result files back as if it had
+ * run here), and `charness remote-run …`, their deprecated old form (`oldForm.ts`). The contracts are in `src/remoteRun/README.md`; the user-facing description is
+ * `docs/remote-run.md`.
  *
  * The CLI loads NO env file (it would read the PROJECT's `.env`: agents run it from project folders) and never touches `DATA_DIR` or
  * the state store: it needs nothing from an instance.
@@ -53,35 +55,15 @@ export const jobsBesideEachOtherText = `Jobs beside each other: a runner may run
 export const exitCodesText = `Exit codes: the command's own; 125 remote-run failed, 124 timeout, 130/143/129 interrupted (SIGINT/SIGTERM/SIGHUP), 141 stdout closed (| head), 137 job killed, 2 bad usage.
 `;
 
-export const remoteRunUsage = `Usage:
-  charness remote-run [--runner <name>] [--needs android|ios|docker|playwright] [--runner-wait <dur>] [--group <g>]
-                      [--timeout <dur>] [--with-git] [--send <path>]… [-e NAME=VALUE]… [--bg] <command…>
-                              run <command> on a runner, in the same folder of a copy of this git project;
-                              output and exit code come back, interrupt or timeout kills the remote job.
-                              --bg prints a job id and returns (long runs).
-                              The words of <command…> are joined with spaces and read again by the runner's shell: pass a whole script as ONE quoted word
-                              (\`bash -c '<script>'\` is quoted for you; a wrapper such as nice, env or timeout, or \`python3 -c\`, is not).
-                              --send <path> sends a held-back secret-looking file (a pattern, relative to the project root) for this call only.
-                              --needs with a paired runner that has it but is offline waits for it up to --runner-wait
-                              (default 15m, 0 = fail at once). An iOS build or a Simulator test always carries --needs ios: an
-                              always-on Mac runs such a job in its login session and refuses it with the reason when there is none.
-                              Options go BEFORE the command; a command that starts with a subcommand name goes after --
-                              (--runner <name> exec … is exec on that runner; other options before a subcommand name are refused)
-  charness remote-run runners                 the runners: online, hardware, load, what each can do
-  charness remote-run ls [--all]              jobs of this project (all projects with --all)
-  charness remote-run status <id>             one job
-  charness remote-run logs <id> [-f] [--tail N]
-  charness remote-run wait <id>               block until the job ends, fetch its files, exit with its code
-  charness remote-run kill <id>
-  charness remote-run fetch <id>              bring a finished job's result files back (again)
-  charness remote-run exec [--runner <name>] <command…>
-                              one-off command in the runner's copy as the last job left it (no sync)
-  charness remote-run clean [<slug>]
-                              remove this project folder's copy from every runner (or the named one: the name a runner's disk message gives,
-                              myapp-0a1b2c3d4e). The copy is shared by every task run from the folder: clean when the LAST of them is closed.
-                              Frees its disk; its jobs' logs and result files go with it. Refused (exit 125) while a job of it runs or waits,
-                              an exec runs in it, a job is being submitted, or a job that ended under an hour ago was not fetched (wait / fetch it).
-${jobsBesideEachOtherText}${exitCodesText}Setup: docs/remote-run.md
+/** @description What `charness remote-run --help` prints: it is the old form, and where the commands are now. */
+export const remoteRunUsage = `Usage: \`charness remote-run …\` is the old form of \`charness runners\`: it still works for now, and every call prints the same call in the new form.
+  charness runners run <runner|any> [options] <command…>   run a command on a runner (the runner word comes right after run)
+  charness runners jobs | status | logs | wait | kill | fetch | exec | clean …
+  charness runners                                         the runners
+  charness runners --help                                  every command and option
+The old form refuses (exit 2, nothing sent) a lone word that looks like a command (\`jobs\`, \`cancel <job id>\`), \`run …\`, and a command that starts
+with a runner's name or \`any\`; \`--\` before the command sends it anyway (\`charness remote-run -- jobs\`).
+Setup: docs/remote-run.md
 `;
 
 /**
@@ -155,7 +137,10 @@ export async function runJobCommand(command: JobCommand, io: CliIo, usagePrefix:
   }
 }
 
-/** @description Run the command line (the words after `remote-run`); resolves with the exit code. */
+/**
+ * @description Run the old form's command line (the words after `remote-run`; see `oldForm.ts`); resolves with the exit code. Its grammar and defaults are kept;
+ * what it was almost surely not meant to run is refused before anything is sent, and every other call says the same call in the new form first.
+ */
 export async function runRemoteRunCli(argv: readonly string[], io: CliIo = createProcessIo()): Promise<number> {
   const parsed = parseRemoteRunArgs(argv);
   if (!parsed.ok) {
@@ -163,6 +148,19 @@ export async function runRemoteRunCli(argv: readonly string[], io: CliIo = creat
     return remoteRunExitCodes.usage;
   }
   const { command } = parsed;
+  if (command.kind !== 'help') {
+    const wordRefusal = getOldFormWordRefusal(argv, command);
+    // The runner words are read right after the runners load, before any of them is called.
+    const runnerRefusal = wordRefusal === null && (command.kind === 'run' || command.kind === 'exec')
+      ? getOldFormRunnerRefusal(argv, command, loadRunnersCatalog(io.homeDir).config ?? { runners: [] })
+      : null;
+    const refusal = wordRefusal ?? runnerRefusal;
+    if (refusal !== null) {
+      io.stderr(refusal);
+      return remoteRunExitCodes.usage;
+    }
+    io.stderr(formatDeprecationLine(formatNewFormCall(argv, command)));
+  }
   if (parsed.note !== undefined) io.stderr(`remote-run: ${parsed.note}\n`);
   if (command.kind === 'help') {
     if (argv.length === 0) {

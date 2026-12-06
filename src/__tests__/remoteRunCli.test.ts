@@ -1,8 +1,9 @@
 /**
- * @description `remoteRun/remoteRunCli.ts` in-process, with its io injected: the usage and the exit codes of a bad command line (2, with
- * the reason and the usage), of `help` (0, stdout) and of no arguments at all (2, stderr); and what a missing, invalid or empty
- * `runners.json` says (125, naming the file and its fields, never a value). Nothing here reaches a runner: the commands that do are the
- * flows `remoteRunE2e.test.ts` and `remoteRunLifecycle*E2e.test.ts`.
+ * @description `remoteRun/remoteRunCli.ts` in-process, with its io injected: the old form `charness remote-run` — the exit codes of a bad command line (2, with
+ * the reason and its short usage), of `help` (0, stdout) and of no arguments at all (2, stderr); the deprecation line every call prints, and the calls it
+ * refuses before anything is sent; what a missing, invalid or empty `runners.json` says (125, naming the file and its fields, never a value); and the
+ * usage of `charness runners` (the words of a command, the exit codes, jobs beside each other). Nothing here reaches a runner: the commands that do are the
+ * flows `remoteRunCommandsE2e.test.ts`, `remoteRunE2e.test.ts` and `remoteRunLifecycle*E2e.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -13,6 +14,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createProcessIo, readCurrentRunners, remoteRunUsage, runRemoteRunCli } from '../remoteRun/remoteRunCli';
+import { runnersUsage } from '../runners/runnersCli';
 import type { CliIo } from '../remoteRun/output';
 import { getRunnersConfigPath, resetRunnersConfigCache } from '../remoteRun/runnersConfig';
 
@@ -72,7 +74,8 @@ describe('runRemoteRunCli', () => {
     const wrapped = createTestIo();
     assert.equal(await runRemoteRunCli(['exec', 'nice', '-n', '19', 'bash', '-c', 'cd a && ls'], wrapped.io), 125);
     const note = 'remote-run: the words are joined with spaces and read again on the runner — pass the whole command as one quoted word\n';
-    assert.equal(wrapped.err[0], note);
+    assert.match(wrapped.err[0], /^remote-run: \[deprecated\] /, 'the old form says the new one first');
+    assert.equal(wrapped.err[1], note);
     assert.equal(wrapped.err.filter((text) => text === note).length, 1);
     const quoted = createTestIo();
     assert.equal(await runRemoteRunCli(['exec', 'bash', '-c', 'cd a && ls'], quoted.io), 125);
@@ -80,19 +83,24 @@ describe('runRemoteRunCli', () => {
   });
 
   it('the usage says how the words of a command are joined, and what is quoted for the user', () => {
-    assert.match(remoteRunUsage, /The words of <command…> are joined with spaces and read again by the runner's shell: pass a whole script as ONE quoted word/);
-    assert.ok(remoteRunUsage.includes("`bash -c '<script>'` is quoted for you"));
+    assert.match(runnersUsage, /The words are joined with spaces and read again by the runner's shell: pass a whole script as ONE quoted word/);
+    assert.ok(runnersUsage.includes("`bash -c '<script>'` is quoted for you"));
   });
 
   it('the usage names every command and the exit codes', () => {
-    for (const word of ['runners', 'ls [--all]', 'status <id>', 'logs <id>', 'wait <id>', 'kill <id>', 'fetch <id>', 'exec', '--bg', '--needs', '--timeout', '--with-git', 'docs/remote-run.md']) {
-      assert.ok(remoteRunUsage.includes(word), word);
+    for (const word of ['charness runners [ls]', 'jobs [<runner>] [--all]', 'status <job id>', 'logs <job id>', 'wait <job id>', 'kill <job id>', 'fetch <job id>', 'exec <runner>', 'clean [<copy name>]', 'short-name <runner>', '--bg', '--needs', '--timeout', '--with-git', 'docs/remote-run.md']) {
+      assert.ok(runnersUsage.includes(word), word);
     }
-    assert.match(remoteRunUsage, /125 remote-run failed, 124 timeout, 130\/143\/129 interrupted/);
+    assert.match(runnersUsage, /125 remote-run failed, 124 timeout, 130\/143\/129 interrupted/);
+  });
+
+  it('the old form\'s usage says it is the old form and points to the new one', () => {
+    assert.match(remoteRunUsage, /^Usage: `charness remote-run …` is the old form of `charness runners`/);
+    assert.ok(remoteRunUsage.includes('charness runners --help'));
   });
 
   it('the usage tells an agent how a job lives beside others: the three variables of a step, that `exec` has none, and what never to do to the others (`simctl … all`, `killall Simulator`, killing by port) - and where the rest is', () => {
-    const section = remoteRunUsage.slice(remoteRunUsage.indexOf('Jobs beside each other:'), remoteRunUsage.indexOf('Exit codes:'));
+    const section = runnersUsage.slice(runnersUsage.indexOf('Jobs beside each other:'), runnersUsage.indexOf('Exit codes:'));
     assert.ok(section.length > 0, 'a section of its own, before the exit codes');
     for (const word of ['REMOTE_RUN_PORT_BASE', 'TMPDIR', 'REMOTE_RUN_IOS_SIMULATOR_UDID', '`exec` has none of them', 'xcrun simctl shutdown|erase|delete all', 'never \`booted\`', 'killall Simulator', 'by its pid', 'docs/remote-run.md, «Jobs beside each other»', 'jobs-at-once']) {
       assert.ok(section.includes(word), word);
@@ -100,13 +108,13 @@ describe('runRemoteRunCli', () => {
   });
 
   it('the usage says an iOS build or a Simulator test always carries --needs ios (an always-on Mac refuses it without a login session, and runs it there with one)', () => {
-    assert.match(remoteRunUsage, /An iOS build or a Simulator test always carries --needs ios: an\s+always-on Mac runs such a job in its login session and refuses it with the reason when there is none/);
+    assert.match(runnersUsage, /An iOS build or a Simulator test always carries --needs ios: an always-on Mac runs such a job in its\s+login session and refuses it with the reason when there is none/);
   });
 
   it('without a runners.json: exit 125, naming where the file belongs', async () => {
     const { io, err } = createTestIo();
     assert.equal(await runRemoteRunCli(['ls'], io), 125);
-    assert.equal(err.join(''), `remote-run: no runners are set up: ${getRunnersConfigPath(homeDir)} does not exist and none is paired (docs/remote-run.md explains how to add one; \`charness runners pair\` pairs one)\n`);
+    assert.equal(err.slice(1).join(''), `remote-run: no runners are set up: ${getRunnersConfigPath(homeDir)} does not exist and none is paired (docs/remote-run.md explains how to add one; \`charness runners pair\` pairs one)\n`);
   });
 
   it('an empty list: exit 125 saying so', async () => {
@@ -124,6 +132,68 @@ describe('runRemoteRunCli', () => {
     assert.match(text, /runners\.json runners\.0\.name:/);
     assert.match(text, /runners\.json runners\.0\.workDir:/);
     assert.ok(!text.includes('secret-host.example'), 'a value of the file is not echoed');
+  });
+});
+
+describe('the old form `charness remote-run`', () => {
+  beforeEach(() => {
+    homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-run-old-'));
+    resetRunnersConfigCache();
+    writeRunnersFile(JSON.stringify({ runners: [{ name: 'box1', ssh: 'user@127.0.0.1', workDir: '/w' }] }));
+  });
+  afterEach(() => {
+    fs.rmSync(homeDir, { recursive: true, force: true });
+  });
+
+  it('every call prints ONE stderr line naming the same call in the new form, then goes on as before (here: the folder is no git project)', async () => {
+    const { io, out, err } = createTestIo();
+    assert.equal(await runRemoteRunCli(['--bg', 'yarn', 'test'], io), 125);
+    assert.deepEqual(out, [], 'stdout is untouched');
+    assert.equal(err[0], 'remote-run: [deprecated] `charness remote-run` is the old form — the same call now: charness runners run any --bg yarn test\n');
+    assert.match(err[1], /^remote-run: .* is not inside a git working tree/);
+  });
+
+  it('the refusals: a lone subcommand-looking word (with job ids or options), `run …`, a runner word — exit 2, nothing loaded past the runners', async () => {
+    const cases: Array<[string[], RegExp]> = [
+      [['jobs'], /^remote-run: "jobs" is not a command of remote-run, and it was not sent to a runner\.\nThe jobs: charness runners jobs · the machines: charness runners · to run a program called "jobs": charness runners run any jobs\n$/],
+      [['cancel', 'box1-12'], /"cancel" is not a command of remote-run/],
+      [['list', '--all'], /"list" is not a command of remote-run/],
+      [['run', 'mac', 'yarn', 'test'], /^remote-run: "run" is the verb of the new form, which is not this command: charness runners run mac yarn test\n/],
+      [['box1', 'yarn', 'test'], /^remote-run: "box1" is a runner word of the new form, so this was not sent: charness runners run box1 yarn test\n\(to run a program called "box1": charness remote-run -- box1 yarn test\)\n$/],
+      [['--bg', 'any', 'yarn', 'test'], /this was not sent: charness runners run any --bg yarn test/],
+      [['exec', 'box1', 'ls'], /this was not sent: charness runners exec box1 ls\n\(to run a program called "box1": charness remote-run exec -- box1 ls\)/],
+    ];
+    for (const [argv, refusal] of cases) {
+      const { io, err } = createTestIo();
+      assert.equal(await runRemoteRunCli(argv, io), 2, argv.join(' '));
+      assert.match(err.join(''), refusal, argv.join(' '));
+      assert.ok(!err.join('').includes('[deprecated]'), 'a refusal is not also a deprecation');
+    }
+  });
+
+  it('`--` lifts the refusals, and a word with real arguments is a program to run (the old escape hatch and grammar)', async () => {
+    for (const argv of [['--', 'jobs'], ['--', 'box1', 'x'], ['ps', 'aux'], ['exec', '--', 'box1']]) {
+      const { io, err } = createTestIo();
+      assert.equal(await runRemoteRunCli(argv, io), 125, argv.join(' '));
+      assert.match(err[0], /^remote-run: \[deprecated\] /, argv.join(' '));
+    }
+  });
+
+  it('the new form of each old command', async () => {
+    const cases: Array<[string[], string]> = [
+      [['ls', '--all'], 'charness runners jobs --all'],
+      [['--runner', 'box1', '--timeout', '1h', 'yarn', 'test'], 'charness runners run box1 --timeout 1h yarn test'],
+      [['--', '-weird'], 'charness runners run any -- -weird'],
+      [['exec', 'ls', '-la'], 'charness runners exec <runner> ls -la'],
+      [['--runner', 'box1', 'exec', 'ls'], 'charness runners exec box1 ls'],
+      [['echo', 'a b'], "charness runners run any echo 'a b'"],
+      [['status', 'box1-12'], 'charness runners status box1-12'],
+    ];
+    for (const [argv, newForm] of cases) {
+      const { io, err } = createTestIo();
+      await runRemoteRunCli(argv, io);
+      assert.equal(err[0], `remote-run: [deprecated] \`charness remote-run\` is the old form — the same call now: ${newForm}\n`, argv.join(' '));
+    }
   });
 });
 
