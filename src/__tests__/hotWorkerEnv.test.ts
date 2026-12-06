@@ -129,14 +129,20 @@ test('the supervisor names the ownership file under both names and unmarks itsel
   assert.equal(env.TELEGRAMCODE_OPENCODE_PROCESS_FILE, '/data/owned-process');
 });
 
+/**
+ * The stripped child environment as the OpenCode spawn sites write it: `getOpenCodeChildEnv()` itself, or — for a named
+ * ChatGPT login — the same environment with that login's data folder laid over it by `getOpenCodeProfileEnv`.
+ */
+const strippedOpenCodeEnvSource = String.raw`(?:profile \? getOpenCodeProfileEnv\(getOpenCodeChildEnv\(\), profile\) : )?getOpenCodeChildEnv\(\)`;
+
 test('OpenCode OAuth uses the stripped child environment at its spawn boundary', () => {
   const loginSource = fs.readFileSync(path.join(__dirname, '..', 'agentLogin', 'agentLogin.ts'), 'utf8');
   const functionStart = loginSource.indexOf('async function startOpenCodeOAuthLogin');
   const functionEnd = loginSource.indexOf('\n  async function ', functionStart + 1);
   const functionSource = loginSource.slice(functionStart, functionEnd);
   assert.ok(functionStart >= 0);
-  assert.match(functionSource, /const env:[^=]+ = getOpenCodeChildEnv\(\)/);
-  assert.doesNotMatch(functionSource, /const env:[^=]+ = \{ \.\.\.process\.env \}/);
+  assert.match(functionSource, new RegExp(String.raw`const env\b[^=]* = ${strippedOpenCodeEnvSource};`));
+  assert.doesNotMatch(functionSource, /const env\b[^=]* = \{ \.\.\.process\.env \}/);
   assert.match(functionSource, /spawnPty\([\s\S]*?\{[\s\S]*?\benv,\s*\n\s*\}\)/);
   assert.doesNotMatch(functionSource, /spawnPty\([\s\S]*?env:\s*process\.env/);
 });
@@ -152,7 +158,7 @@ test('OpenCode models uses the stripped child environment at its exec boundary',
   assert.ok(functionStart >= 0);
   assert.match(
     functionSource,
-    /execFileAsync\([\s\S]*?\{[\s\S]*?env:\s*getOpenCodeChildEnv\(\)[\s\S]*?\}\)/,
+    new RegExp(String.raw`execFileAsync\([\s\S]*?\{[\s\S]*?env:\s*${strippedOpenCodeEnvSource},[\s\S]*?\}\)`),
   );
   assert.doesNotMatch(functionSource, /execFileAsync\([\s\S]*?env:\s*process\.env/);
 });
