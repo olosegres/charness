@@ -202,7 +202,17 @@ function listRenamedTo(threadId: number): string[] {
 }
 
 async function waitForTopicName(threadId: number, name: string, timeoutMs = renameTimeoutMs): Promise<void> {
-  await getCharness().waitFor(`topic ${threadId} to be called «${name}» (it is «${fakeTelegram.getTopicName(threadId)}»)`, timeoutMs, () => fakeTelegram.getTopicName(threadId) === name);
+  try {
+    await getCharness().waitFor(`topic ${threadId} to be called «${name}» (it is «${fakeTelegram.getTopicName(threadId)}»)`, timeoutMs, () => fakeTelegram.getTopicName(threadId) === name);
+  } catch (error) {
+    // Which way the bot stayed silent: a name it does not know (only a candidate), a remembered refusal, or asks that went out and were not kept.
+    const binding = readBinding(threadId);
+    const naming = binding === undefined ? 'no binding' : JSON.stringify({
+      topicName: binding.topicName, topicNameCandidate: binding.topicNameCandidate, indicatorAppliedName: binding.indicatorAppliedName, indicatorRenameRefused: binding.indicatorRenameRefused,
+    });
+    const asks = listRenames(threadId).slice(-3).map((rename) => `«${rename.name}» at ${new Date(rename.atMs).toISOString()}`).join(', ') || 'none';
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\n[flow] the saved naming of topic ${threadId}: ${naming}; its last renames asked: ${asks}; now ${new Date().toISOString()}`);
+  }
 }
 
 /** Let the topic stay as it is for longer than the settle time and the gap, and say whether the bot renamed it meanwhile. */
