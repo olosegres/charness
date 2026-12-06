@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**Retrying the local speech-recognition install right after it failed now starts a new install.**
+Before, a retry that came in the moment the failed install was still finishing could be shown the same failure again without anything being run.
+
 **A provider's API key typed into the topic by mistake is no longer kept in the bot's trace log, and `/accounts` no longer posts a long single word back in its «no such account» answer.**
 Before, a key pasted into `/accounts add …` or where a name was asked was deleted from the topic but stayed in the trace log in plain text, and a key no shape check recognises (lower-case letters and digits) was repeated in the refusal. Now every key-shaped word is replaced in the trace, and an unknown account typed as one word of 24 or more characters is answered without repeating it.
 

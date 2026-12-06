@@ -30,6 +30,12 @@ import { createInstanceLockArguments, getOwnInstanceLock } from '../instanceLock
  */
 
 const pollIntervalMs = 3_000;
+/**
+ * The job writes its last line and then releases its lock: the result is handed on only once the lock is gone (looked at this often, for at
+ * most {@link jobLeaveChecks} looks), so a start right after it launches a fresh job instead of attaching to the one that just ended.
+ */
+const jobLeaveCheckMs = 50;
+const jobLeaveChecks = 100;
 const entryFileName = 'sttInstallEntry.js';
 const forceFlag = '--force';
 /** What a job that left nothing readable behind is reported as. */
@@ -112,6 +118,11 @@ export function createSttInstallJobManager(deps: SttInstallJobDeps): SttInstallJ
     }
   }
 
+  /** The job's lock outlives its last line by a moment; a lock that stays (a stuck process) is left to the next start's stale check. */
+  async function waitForJobLockReleased(): Promise<void> {
+    for (let look = 0; look < jobLeaveChecks && deps.checkIsInstalling(); look++) await deps.sleep(jobLeaveCheckMs);
+  }
+
   async function runJob(reporters: ReadonlySet<SttInstallReporter>, force: boolean): Promise<SttInstallProgress> {
     let launched: ExternalProcessIdentity | null = null;
     if (deps.checkIsInstalling()) {
@@ -131,7 +142,10 @@ export function createSttInstallJobManager(deps: SttInstallJobDeps): SttInstallJ
       const progress = deps.readProgress();
       if (progress) {
         await notify(reporters, progress);
-        if (checkIsTerminal(progress)) return progress;
+        if (checkIsTerminal(progress)) {
+          await waitForJobLockReleased();
+          return progress;
+        }
       }
       const isJobGone = !deps.checkIsInstalling() && (launched === null || !deps.checkIsLaunchedAlive(launched));
       if (!isJobGone) continue;

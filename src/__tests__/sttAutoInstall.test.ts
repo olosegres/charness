@@ -133,6 +133,29 @@ test('a failure is reported once with the error and the log tail, and the job is
   assert.equal(calls.launched.length, 1, 'no retry loop');
 });
 
+test('the result is handed on only once the job released its lock: a start right after a failure launches a fresh job, not the ended one', async () => {
+  const failed: SttInstallProgress = { phase: 'failed', detail: '', bytesDownloaded: 0, error: 'uv venv failed (exit 3)', logTail: [] };
+  let lockLooksLeft = 0;
+  const { deps, calls, state } = createFakeDeps([failed, done]);
+  const readScripted = deps.readProgress;
+  // The job wrote its last line, and its lock is still there for three more looks (the job's `finally` has not run yet).
+  deps.readProgress = () => {
+    const progress = readScripted();
+    if (progress?.phase === 'failed') lockLooksLeft = 3;
+    return progress;
+  };
+  deps.checkIsInstalling = () => {
+    if (lockLooksLeft === 0) return state.isInstalling;
+    lockLooksLeft--;
+    return true;
+  };
+  const manager = createSttInstallJobManager(deps);
+  assert.deepEqual(await manager.start({ reportTo: () => {} }), failed);
+  assert.equal(lockLooksLeft, 0, 'the failure was handed on after the lock went');
+  assert.deepEqual(await manager.start({ reportTo: () => {} }), done, 'the retry ran a job of its own');
+  assert.equal(calls.launched.length, 2, 'the retry launched a fresh job instead of attaching to the ended one');
+});
+
 test('re-attach after a reload: a job already running is not launched again, only polled', async () => {
   const { deps, calls, state } = createFakeDeps([downloading, done]);
   state.isInstalling = true;
