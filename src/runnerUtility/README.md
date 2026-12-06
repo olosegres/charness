@@ -28,7 +28,8 @@ hub's package; `current` is a symlink replaced atomically; the previous copy is 
 `/usr/local/lib/charness-runner/node` the admin line installs into), `npm/` and `corepack/` (what a job's `npm i -g` and Corepack write: `NPM_CONFIG_PREFIX`,
 `COREPACK_HOME`), `env` (the operator's `KEY=VALUE` lines, read again for every job), `work/` (phase 1's work dir), `pueue/`
 (a private Pueue: own directories and unix socket; its daemon is started by `run` if it is not answering — a link restart never touches
-the queue), `logs/`, `build/`.
+the queue), `logs/` (`link.log` and `gui-agent.log`, the services' output: every line of `run` and `gui-agent` starts with the ISO time when it goes to a file — `logTimestamps.ts` —
+so it can be lined up with the machine's own logs such as `pmset -g log`; a terminal run keeps plain lines), `build/`.
 
 ## Contracts
 

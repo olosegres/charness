@@ -25,6 +25,7 @@ import { installAppFromDirectory, restartExitCode } from './appInstall';
 import { checkArchiveHasId, checkIsPackageId } from './packageId';
 import { serviceFollowsFlag, splitServiceFollowsFlag } from './pairArgs';
 import { checkIsTerminal, createStepRunner, stepLabels, stepLinePrefix, type RunStep } from './progress';
+import { createTimestampedWriter } from './logTimestamps';
 import { getRunnerHomePaths } from './runnerHome';
 
 import { dataDirFs } from '../dataDirFs';
@@ -97,7 +98,11 @@ async function runBootstrap(args: BootstrapArgs, runStep: RunStep): Promise<numb
 
 async function main(): Promise<number> {
   const [command = 'status', ...args] = process.argv.slice(2);
-  const runStep = createStepRunner({ write: (text) => { process.stdout.write(text); }, isTerminal: checkIsTerminal(process.stdout), getColumns: () => process.stdout.columns });
+  // A service's log gets the time at each line (`logTimestamps.ts`); a terminal and the one-shot commands keep plain lines.
+  const isStamped = (command === 'run' || command === 'gui-agent') && !checkIsTerminal(process.stdout);
+  const writeOut = isStamped ? createTimestampedWriter((text) => { process.stdout.write(text); }) : (text: string): void => { process.stdout.write(text); };
+  const writeErr = isStamped ? createTimestampedWriter((text) => { process.stderr.write(text); }) : (text: string): void => { process.stderr.write(text); };
+  const runStep = createStepRunner({ write: writeOut, isTerminal: checkIsTerminal(process.stdout), getColumns: () => process.stdout.columns });
   if (command === 'pair' && splitServiceFollowsFlag(args).rest[0] === '--bootstrap') {
     const bootstrapArgs = parseBootstrapArgs(args);
     if (bootstrapArgs === null) {
@@ -106,7 +111,7 @@ async function main(): Promise<number> {
     }
     return runBootstrap(bootstrapArgs, runStep);
   }
-  const io = { stdout: (text: string): void => { process.stdout.write(text); }, stderr: (text: string): void => { process.stderr.write(text); }, runStep };
+  const io = { stdout: writeOut, stderr: writeErr, runStep };
   switch (command) {
     case 'pair': {
       const pairArgs = parsePairArgs(args);

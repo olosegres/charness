@@ -106,7 +106,7 @@ A runner is attached in one of two ways:
 |---|---|
 | `~/.charness-runner/bin/charness-runner run` | holds the link in this terminal (Ctrl-C stops) |
 | `charness-runner service install` | keeps it running in the background, no admin: a systemd user service on Linux (with `loginctl enable-linger`; where polkit asks for an admin, the one `sudo` line is printed), a LaunchAgent on macOS (while that account is logged in) |
-| an admin's fresh admin line (above) | always on — a Mac logged out too, across fast user switching: a LaunchDaemon that runs **as the runner account**, with no extra rights (its output goes to `~/.charness-runner/logs/` written by the account itself, never opened by root). This is the only way to install it: `service install --system` on the runner is refused, because root must not run the account's own program |
+| an admin's fresh admin line (above) | always on — a Mac logged out too, across fast user switching: a LaunchDaemon that runs **as the runner account**, with no extra rights (its output goes to `~/.charness-runner/logs/` written by the account itself, never opened by root; each line of `link.log` and `gui-agent.log` starts with the time, in UTC). This is the only way to install it: `service install --system` on the runner is refused, because root must not run the account's own program |
 | `charness-runner status` | whose charness it serves, the link state, how it is kept running, paused or not, running jobs |
 | `charness-runner pause` / `resume` | takes this machine out of rotation, or back in (the hub has its own pause, set in `/runners`) |
 | `charness-runner unpair` | tells the charness host to forget it, and stops the link and the queue's jobs here (an always-on service is removed first: see below) |

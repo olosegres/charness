@@ -176,9 +176,16 @@ describe('runner link (process level)', { skip: skipReason }, () => {
     assert.match(status.stdout, /link: not running/);
   });
 
-  it('holds the link: plain ssh from the hub runs commands on the machine, with a clean environment', async () => {
+  it('holds the link: plain ssh from the hub runs commands on the machine, with a clean environment — and every line of its log carries the time', async () => {
     runner = startLinkRunner();
+    let output = '';
+    runner.stdout?.on('data', (chunk: Buffer) => { output += chunk.toString(); });
+    runner.stderr?.on('data', (chunk: Buffer) => { output += chunk.toString(); });
     await waitForLink();
+    // The service log (`logs/link.log`) is this output: each of the link's lines starts with the ISO time, so it can be lined up with the machine's own logs (`pmset -g log`).
+    const linkLines = output.split('\n').filter((line) => line.includes('charness-runner:'));
+    assert.ok(linkLines.some((line) => line.includes('keeping this machine awake')), output);
+    for (const line of linkLines) assert.match(line, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z charness-runner: /, line);
     // The runner says «linked» before the hub counts it online (see `waitForHubToSeeLink`): the list is read once the hub sees the link.
     await waitForHubToSeeLink(runnerId);
     assert.match(runHubCli(layout, ['runners', 'ls']).stdout, / — online/);
