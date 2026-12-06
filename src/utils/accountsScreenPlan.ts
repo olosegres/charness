@@ -313,7 +313,7 @@ export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount;
     }
     return {
       text: t('accounts.confirmDisconnectStore', { name: account.label, provider: account.providerName }),
-      rows: [[confirm(t('accounts.confirmDisconnectButton', { provider: shortenClaudeProfileLabel(account.label) }))], [back]],
+      rows: [[confirm(t('accounts.confirmDisconnectButton', { name: shortenClaudeProfileLabel(account.label) }))], [back]],
     };
   }
   const topics = topicCount === 0

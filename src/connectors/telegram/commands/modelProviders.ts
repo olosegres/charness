@@ -94,15 +94,16 @@ export function checkIsConnectMenuWaiting(menus: Iterable<ConnectMethodSnapshot>
 
 /**
  * @description `/esc` at a sign-in method menu: the topic's menus that still wait for a pick and sign in an account `checkIsEnded` names
- * (a login a ➕ Add just created) stop waiting — the sign-in they offered is over, so the account they held is freed. The menus stay
- * usable. Resolves the profiles whose menus ended (none: `/esc` keeps its other meanings).
+ * (a login a ➕ Add just created, or the store login a ➕ Add is giving a provider's first account) stop waiting — the sign-in they
+ * offered is over, so what they held is freed. The menus stay usable. Resolves the menus that ended (none: `/esc` keeps its other
+ * meanings).
  */
-export function endWaitingConnectMenus(menus: Iterable<ConnectMethodSnapshot>, topic: string, checkIsEnded: (profile: OpenCodeProfile) => boolean): OpenCodeProfile[] {
-  const ended: OpenCodeProfile[] = [];
+export function endWaitingConnectMenus(menus: Iterable<ConnectMethodSnapshot>, topic: string, checkIsEnded: (menu: ConnectMethodSnapshot) => boolean): ConnectMethodSnapshot[] {
+  const ended: ConnectMethodSnapshot[] = [];
   for (const menu of menus) {
-    if (menu.topic !== topic || menu.shownAtMs === undefined || menu.profile === undefined || !checkIsEnded(menu.profile)) continue;
+    if (menu.topic !== topic || menu.shownAtMs === undefined || !checkIsEnded(menu)) continue;
     delete menu.shownAtMs;
-    ended.push(menu.profile);
+    ended.push(menu);
   }
   return ended;
 }
@@ -571,7 +572,9 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       return;
     }
     const account = await getOpenCodeAccountTitle(providerId, undefined);
-    await replyToThread(key, t('connect.apiKey_success_account', { name: account.name, provider: account.providerName }));
+    const confirmation = t('connect.apiKey_success_account', { name: account.name, provider: account.providerName });
+    // As for a named login: the hint to add it to the `/limits_autoswitch` list when the list holds OpenCode rungs but none for it.
+    await replyToThread(key, appendLimitsListNote(confirmation, account.name, checkIsOpenCodeAccountMissingFromLimitsList(providerId, undefined)));
   }
 
   /**
@@ -594,11 +597,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       methods = await adapter.fetchProviderAuthMethods(providerId);
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
-      await replyEnding(t('connect.failed', { provider: providerId, reason }));
+      await replyEnding(t('connect.methodsFailed', { account: formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(providerId, profile)), reason }));
       return;
     }
     if (methods.length === 0) {
-      await replyEnding(t('connect.no_methods', { provider: providerId }));
+      await replyEnding(t('connect.no_methods', { account: formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(providerId, profile)) }));
       return;
     }
     const snapshot: ConnectMethodSnapshot = profile === undefined ? { providerId, methods } : { providerId, methods, profile };
@@ -645,8 +648,10 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await replyToThread(key, t('disconnect.unsupported_backend'));
       return;
     }
+    // Named before the sign-in goes: the name the operator gave the store login is released with it.
+    const account = formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(providerId, undefined));
     const notice = await adapter.disconnectProvider(key, providerId);
-    await replyToThread(key, notice ?? t('disconnect.success', { provider: providerId }));
+    await replyToThread(key, notice ?? t('disconnect.success', { account }));
   }
 
   /**

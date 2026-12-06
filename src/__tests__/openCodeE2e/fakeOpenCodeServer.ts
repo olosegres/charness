@@ -716,7 +716,7 @@ export class FakeOpenCodeServer {
     if (method === 'GET' && record.path === '/global/event') return this.openEventStream(response);
     if (method === 'GET' && record.path === '/config') return reply(this.buildConfig());
     if (method === 'GET' && record.path === '/config/providers') return reply(this.buildProviders());
-    if (method === 'GET' && record.path === '/provider/auth') return reply({ openai: chatGptAuthMethods });
+    if (method === 'GET' && record.path === '/provider/auth') return reply({ openai: chatGptAuthMethods, ...Object.fromEntries(this.extraAuthMethods) });
     if (method === 'GET' && record.path === '/provider') return reply(this.buildProviderCatalog());
     const authMatch = this.options.store && (method === 'PUT' || method === 'DELETE') ? /^\/auth\/([^/]+)$/.exec(record.path) : null;
     if (authMatch) return reply(this.writeStoreAuth(decodeURIComponent(authMatch[1]), method === 'PUT' ? record.body : null));
@@ -776,6 +776,14 @@ export class FakeOpenCodeServer {
   private buildConfig(): { defaultModel: { providerID: string; modelID: string }; plugin: string[] } {
     const [providerID, ...rest] = this.options.defaultModel.split('/');
     return { defaultModel: { providerID, modelID: rest.join('/') }, plugin: [`file:///fake-opencode/plugins/${loadBuiltOpenCodeCompactPlugin().openCodeCompactPluginFileName}`] };
+  }
+
+  /** Sign-in methods `GET /provider/auth` lists beside OpenAI's, added by {@link addAuthMethods}. */
+  private readonly extraAuthMethods = new Map<string, Array<{ type: string; label: string }>>();
+
+  /** Give `provider` sign-in methods of its own in `GET /provider/auth` (a plugin's), so its sign-in shows the method menu. */
+  addAuthMethods(provider: string, methods: Array<{ type: string; label: string }>): void {
+    this.extraAuthMethods.set(provider, methods);
   }
 
   /** Providers listed in `GET /provider` beside the served models' ones, added by {@link addCatalogProviders}. */

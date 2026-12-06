@@ -486,7 +486,7 @@ import {
   getOpenCodeStoreDataHome,
   parseOAuthCallbackFromReply,
 } from './utils/openCodeAuthLogin';
-import { createAgentLogin, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
+import { createAgentLogin, formatOpenCodeAccountTitle, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
 import { createPendingOpenCodeMoves, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
 import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, readOpenCodeAccounts, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeProfile } from './utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
@@ -11048,6 +11048,15 @@ function checkIsOpenCodeSignInUnderWay(account: { provider: string; profileId?: 
     || checkIsConnectMenuWaiting(connectMethodLists.values(), account, Date.now());
 }
 
+/**
+ * Whether a ➕ Add is giving `provider` its first account — OpenCode's own store login: the bot keeps the name the operator gave it, and the
+ * store holds no sign-in of the provider yet. (A re-sign-in of an existing store login through `/connect` has its sign-in already.)
+ */
+function checkIsStoreLoginBeingAdded(provider: string): boolean {
+  return state.getOpenCodeDefaultLabels()[provider] !== undefined
+    && readOpenCodeCredentials(getOpenCodeAuthFilePath({ XDG_DATA_HOME: getOpenCodeStoreDataHome() }))?.[provider] === undefined;
+}
+
 /** The named logins a «➕ Add» created that have not signed in yet: removed once their first sign-in is cancelled or never starts. */
 const newOpenCodeLogins = createNewOpenCodeLogins({
   readProfile: (id) => getOpenCodeProfile(resolveDataDir(), id),
@@ -11544,10 +11553,15 @@ command(escapeCommandNames, async (ctx, key) => {
     }
     // A `/topic` wizard is ended at whatever step it waits (it says so itself).
     if (await cancelTopicWizard(key)) return;
-    // The sign-in method menu of a login a ➕ Add just created, not tapped yet: /esc ends that sign-in, and the login goes with it — its
-    // name is free again (final review 3, W1).
-    if (endWaitingConnectMenus(connectMethodLists.values(), keyToString(key), (profile) => newOpenCodeLogins.checkIsNew(profile.id)).length > 0) {
-      await replyToThread(key, t('login.cancelled'));
+    // The sign-in method menu of an account a ➕ Add just created, not tapped yet: /esc ends that sign-in, and the account goes with it — a
+    // named login at once, a provider's first (store) login's name at the next name check — so its name is free again (final review 3 W1,
+    // final review 4 W1).
+    const endedMenus = endWaitingConnectMenus(connectMethodLists.values(), keyToString(key), (menu) => (menu.profile === undefined
+      ? checkIsStoreLoginBeingAdded(menu.providerId)
+      : newOpenCodeLogins.checkIsNew(menu.profile.id)));
+    if (endedMenus.length > 0) {
+      const account = await getOpenCodeAccountTitle(endedMenus[0].providerId, endedMenus[0].profile);
+      await replyToThread(key, t('connect.newAccountCancelled', { account: formatOpenCodeAccountTitle(account) }));
       await newOpenCodeLogins.releaseAbandoned();
       return;
     }

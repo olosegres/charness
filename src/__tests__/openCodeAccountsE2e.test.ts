@@ -26,7 +26,8 @@
  *  10. a new login whose first sign-in is cancelled by /esc — while its browser sign-in waits, or at its method menu — is gone within two
  *      seconds and its name is taken again;
  *  11. ➕ More providers… (10 a page), ✍️ a typed provider id, «Name it «…»»; an environment-key account's 🔌 screen (⬅️ Back only);
- *  12. ⚙️ → a store login → 🔌 Disconnect: the question, «Yes», the sign-in gone from OpenCode's own store and the account from /accounts.
+ *  12. ⚙️ → a store login → 🔌 Disconnect: the question, «Yes», the sign-in gone from OpenCode's own store and the account from /accounts;
+ *  13. /esc at the method menu of a provider's first account (the store login a ➕ is adding) gives its name back.
  *
  * Nothing leaves the machine: every server is on loopback, every agent a fake, and the fake ChatGPT tokens are expired (the usage
  * poller never sends one). Everything the test starts is stopped in `after`.
@@ -699,17 +700,19 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
       return menu;
     };
     /** `/esc`: the cancel line, and the login gone within two seconds of it — at once, not by the minute sweep — and from /accounts. */
-    const cancel = async (after: FakeTelegramMessage): Promise<void> => {
+    /** At the menu the line says the new account was not kept; during a running sign-in it is the sign-in driver's own cancel line. */
+    const cancel = async (after: FakeTelegramMessage, isAtMenu = false): Promise<void> => {
       const fourthId = findLoginIdByLabel('Fourth');
       assert.ok(fourthId, 'the login exists while its sign-in is offered');
       fakeTelegram.pushOperatorMessage(topicC.threadId, '/esc');
-      await driverC.waitForMessage('the cancel line', (message) => message.message_id > after.message_id && message.text === enDict['login.cancelled']);
+      const line = isAtMenu ? enDict['connect.newAccountCancelled'].replace('{account}', '«Fourth» (OpenAI)') : enDict['login.cancelled'];
+      await driverC.waitForMessage('the cancel line', (message) => message.message_id > after.message_id && message.text === line);
       await getCharness().waitFor('the cancelled new login to be removed at once', 2000, () => !fs.existsSync(path.join(getLoginFolder(fourthId), 'label')));
       assert.ok(!(await openAccounts(driverC, topicC.threadId)).text.includes('• Fourth — '), '«Fourth» is gone from /accounts');
     };
     await cancel(await addFourth(true));
     // The same name again — accepted; this time /esc at the menu itself, before any method is tapped (final review 3, W1).
-    await cancel(await addFourth(false));
+    await cancel(await addFourth(false), true);
     // And once more: the name is free after the cancel at the menu too.
     await cancel(await addFourth(true));
   });
@@ -780,16 +783,42 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverA.waitForMessageText('Team\'s own screen', screen, (text) => text.startsWith('🔌 OpenCode account «Team»'));
     await tapButton(driverA, screen, '🔌 Disconnect');
     await driverA.waitForMessageText('the disconnect question', screen, (text) => text === enDict['accounts.confirmDisconnectStore'].replace('{name}', 'Team').replace('{provider}', 'OpenRouter'));
-    assert.deepEqual(driverA.getKeyboardLabels(getCurrent(screen)), [[enDict['accounts.confirmDisconnectButton'].replace('{provider}', 'Team')], ['⬅️ Back']]);
+    assert.deepEqual(driverA.getKeyboardLabels(getCurrent(screen)), [[enDict['accounts.confirmDisconnectButton'].replace('{name}', 'Team')], ['⬅️ Back']]);
     assert.equal(readJson(getStoreAuthFile()).openrouter?.type, 'api', 'the question changes nothing');
 
-    await tapButton(driverA, screen, enDict['accounts.confirmDisconnectButton'].replace('{provider}', 'Team'));
-    await driverA.waitForMessage('the disconnect answer', (message) => message.message_id > screen.message_id && message.text === enDict['disconnect.success'].replace('{provider}', 'openrouter'));
+    await tapButton(driverA, screen, enDict['accounts.confirmDisconnectButton'].replace('{name}', 'Team'));
+    await driverA.waitForMessage('the disconnect answer', (message) => message.message_id > screen.message_id && message.text === enDict['disconnect.success'].replace('{account}', '«Team» (OpenRouter)'));
     assert.equal(readJson(getStoreAuthFile()).openrouter, undefined, 'the sign-in left OpenCode\'s own store');
-    assert.deepEqual(fakeOpenCode.listRequests('DELETE', '/auth/openrouter').length > 0, true, 'through the server (DELETE /auth/openrouter)');
+    assert.ok(fakeOpenCode.listRequests('DELETE', '/auth/openrouter').length > 0, 'through the server (DELETE /auth/openrouter)');
     const after = await openAccounts(driverA, topicA.threadId);
     assert.ok(!after.text.includes('• Team — '), `«Team» left /accounts: ${after.text}`);
     assert.ok(after.text.includes('\n\n• Research — OpenRouter · '), 'the named login of the same provider stays');
     assert.equal((readPersistedState(getLayout()).openCodeDefaultLabels as Record<string, string> | undefined)?.openrouter, undefined, 'its name went with it');
+  });
+  it('/esc at the method menu of a provider\'s FIRST account (OpenCode\'s own store login a ➕ is adding) says the new account was not kept, and its name is taken again (final review 4, W1)', async () => {
+    // acme01 (from the More providers step) has no store login yet, and two sign-in methods of its own: its first account gets a menu.
+    fakeOpenCode.addAuthMethods('acme01', [{ type: 'oauth', label: 'Acme browser' }, { type: 'api', label: 'Manually enter API Key' }]);
+    const addAcmeMain = async (): Promise<FakeTelegramMessage> => {
+      const screen = await openAccounts(driverC, topicC.threadId);
+      await driverC.tapAndAwaitAnswer(screen, 'acct_addmenu');
+      await driverC.waitForMessageText('the ➕ service menu', screen, (text) => text.startsWith('➕ Add an account — which service?'));
+      await tapButton(driverC, screen, enDict['accounts.addMoreProviders']);
+      await driverC.waitForMessageText('the providers page', screen, (text) => text === enDict['accounts.addProvidersTitle']);
+      await tapButton(driverC, screen, 'Acme 01');
+      const prompt = await driverC.waitForMessage('Acme 01\'s name prompt', (message) => message.message_id > screen.message_id && message.text.startsWith('➕ Name for the new Acme 01 account'));
+      fakeTelegram.pushOperatorMessage(topicC.threadId, 'Acme Main');
+      const menu = await driverC.waitForMessage('the first account\'s method menu', (message) => message.message_id > prompt.message_id && message.text.startsWith('🔐 «Acme Main» (Acme 01) — how to sign in?'))
+        .catch((error: Error) => { throw new Error(`${error.message.split('\n')[0]}; the topic's last lines: ${JSON.stringify(driverC.listMessages().slice(-3).map((message) => message.text.slice(0, 120)))}`); });
+      assert.ok(!driverC.listMessages().some((message) => message.message_id > prompt.message_id && message.text.includes('already has that name')), 'the name is free');
+      return menu;
+    };
+    const escAtMenu = async (menu: FakeTelegramMessage): Promise<void> => {
+      fakeTelegram.pushOperatorMessage(topicC.threadId, '/esc');
+      await driverC.waitForMessage('the cancel line', (message) => message.message_id > menu.message_id && message.text === enDict['connect.newAccountCancelled'].replace('{account}', '«Acme Main» (Acme 01)'));
+    };
+    await escAtMenu(await addAcmeMain());
+    // The same name again: accepted — the cancelled first account no longer holds it.
+    await escAtMenu(await addAcmeMain());
+    assert.equal(readJson(getStoreAuthFile()).acme01, undefined, 'nothing was signed in');
   });
 });

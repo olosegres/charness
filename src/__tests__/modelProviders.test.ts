@@ -569,6 +569,27 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     assert.equal(harness.deletedMessageIds.length, deletedBefore, 'an implausible value is kept visible in the topic');
   });
 
+  it('a store login\'s API key: the confirmation names the account, and says to add it to the /limits_autoswitch list when the list holds OpenCode rungs but none for it (final review 4, W2)', async () => {
+    const adapter = getAdapter('opencode');
+    const realConnect = adapter.connectProvider;
+    const connected: string[] = [];
+    adapter.connectProvider = async (_key, providerId) => { connected.push(providerId); return null; };
+    try {
+      isAccountMissingFromLimitsList = true;
+      await modelProviders.handleProviderConnectKey(harness.key, 'openrouter', 'sk-or-test-0123456789', null);
+      assert.deepEqual(connected, ['openrouter']);
+      const confirmation = harness.replies.at(-1)?.text ?? '';
+      assert.equal(confirmation.split('\n')[0], '✅ OpenCode account «openrouter» signed in: openrouter · API key.');
+      assert.match(confirmation, /Account openrouter is not in the \/limits_autoswitch list yet/);
+      isAccountMissingFromLimitsList = false;
+      await modelProviders.handleProviderConnectKey(harness.key, 'openrouter', 'sk-or-test-0123456789', null);
+      assert.equal(harness.replies.at(-1)?.text, '✅ OpenCode account «openrouter» signed in: openrouter · API key.', 'no hint when the list does not need one');
+    } finally {
+      adapter.connectProvider = realConnect;
+      isAccountMissingFromLimitsList = false;
+    }
+  });
+
   it('the method picker\'s OAuth button starts the sign-in driver; an expired snapshot says so', async () => {
     const message = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'method picker');
     const answersBefore = harness.fakeTelegram.callbackAnswers.length;
@@ -636,14 +657,14 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     newLoginIds.add('fresh');
     try {
       await modelProviders.showConnectMethodPicker(harness.key, 'openai', fresh);
-      assert.equal(harness.replies.at(-1)?.text, '⚠️ Failed to connect openai: the server is down\nThe new account was not kept — add it again with ➕ in /accounts.');
+      assert.equal(harness.replies.at(-1)?.text, '⚠️ Could not read how to sign in «Fresh» (OpenAI): the server is down\nThe new account was not kept — add it again with ➕ in /accounts.');
       newLoginIds.delete('fresh');
       await modelProviders.showConnectMethodPicker(harness.key, 'openai', fresh);
-      assert.equal(harness.replies.at(-1)?.text, '⚠️ Failed to connect openai: the server is down', 'an existing login is kept, and its line says nothing of it');
+      assert.equal(harness.replies.at(-1)?.text, '⚠️ Could not read how to sign in «Fresh» (OpenAI): the server is down', 'an existing login is kept, and its line says nothing of it');
       adapter.fetchProviderAuthMethods = async () => [];
       newLoginIds.add('fresh');
       await modelProviders.showConnectMethodPicker(harness.key, 'openai', fresh);
-      assert.equal(harness.replies.at(-1)?.text, '⚠️ No auth methods found for openai.\nThe new account was not kept — add it again with ➕ in /accounts.');
+      assert.equal(harness.replies.at(-1)?.text, '⚠️ OpenCode knows no sign-in method for «Fresh» (OpenAI).\nThe new account was not kept — add it again with ➕ in /accounts.');
     } finally {
       adapter.fetchProviderAuthMethods = realFetch;
       newLoginIds.delete('fresh');
@@ -727,7 +748,7 @@ test('checkIsConnectMenuWaiting: an account\'s method menu posted in the last 15
   assert.equal(checkIsConnectMenuWaiting([menu({ shownAtMs: nowMs, profile: second })], { provider: 'openai', profileId: 'third' }, nowMs), false);
 });
 
-test('endWaitingConnectMenus: /esc ends this topic\'s waiting menus of the accounts it names — they stop waiting and stay usable; another topic\'s, a tapped one, the store login\'s and an account not named are left', () => {
+test('endWaitingConnectMenus: /esc ends this topic\'s waiting menus of the accounts it names — a new named login, or the store login a ➕ is adding — they stop waiting and stay usable; another topic\'s, a tapped one and an account not named are left', () => {
   const nowMs = Date.now();
   const second = { id: 'second', provider: 'openai', label: 'Second', dataHome: '/x' };
   const third = { id: 'third', provider: 'openai', label: 'Third', dataHome: '/y' };
@@ -737,11 +758,14 @@ test('endWaitingConnectMenus: /esc ends this topic\'s waiting menus of the accou
     { providerId: 'openai', methods: [], profile: third, shownAtMs: nowMs, topic: 'A' },
     { providerId: 'openai', methods: [], shownAtMs: nowMs, topic: 'A' },
     { providerId: 'openai', methods: [], profile: second, topic: 'A' },
+    { providerId: 'anthropic', methods: [], shownAtMs: nowMs, topic: 'A' },
   ];
-  assert.deepEqual(endWaitingConnectMenus(menus, 'A', (profile) => profile.id === 'second').map(({ id }) => id), ['second']);
+  // Named: Second; the store login being added: anthropic's (openai's store login is not being added).
+  const checkIsEnded = (menu: ConnectMethodSnapshot): boolean => (menu.profile === undefined ? menu.providerId === 'anthropic' : menu.profile.id === 'second');
+  assert.deepEqual(endWaitingConnectMenus(menus, 'A', checkIsEnded).map((menu) => `${menu.profile?.id ?? 'store'}/${menu.providerId}`), ['second/openai', 'store/anthropic']);
   assert.equal(checkIsConnectMenuWaiting(menus, { provider: 'openai', profileId: 'second' }, nowMs), true, 'topic B\'s menu still waits');
-  assert.equal(menus[0].shownAtMs, undefined, 'A\'s menu of Second no longer waits');
-  assert.deepEqual(menus.slice(1).map((menu) => menu.shownAtMs === undefined), [false, false, false, true], 'the others as they were');
+  assert.equal(checkIsConnectMenuWaiting(menus, { provider: 'anthropic' }, nowMs), false, 'the store login being added no longer holds its name');
+  assert.deepEqual(menus.map((menu) => menu.shownAtMs === undefined), [true, false, false, false, true, true], 'the others as they were');
   assert.equal(menus[0].methods.length, 0, 'the menu itself is kept (an older menu still signs in its own account)');
-  assert.deepEqual(endWaitingConnectMenus(menus, 'A', (profile) => profile.id === 'second'), [], 'a second /esc finds nothing');
+  assert.deepEqual(endWaitingConnectMenus(menus, 'A', checkIsEnded), [], 'a second /esc finds nothing');
 });
