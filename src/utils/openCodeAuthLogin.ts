@@ -20,6 +20,7 @@
  * flips to `type:"oauth"`), with the process exit code as the fallback.
  */
 
+import * as os from 'os';
 import * as path from 'path';
 import { t } from '../i18n';
 
@@ -172,6 +173,11 @@ export function getOpenCodeAuthFilePath(env: {
 
 export function getOpenCodeDataHome(env: { XDG_DATA_HOME?: string; HOME?: string }): string {
   return env.XDG_DATA_HOME?.trim() || path.join(env.HOME || '', '.local', 'share');
+}
+
+/** @description Where OpenCode's own sign-in store lives for the bot's shared server: the bot's `XDG_DATA_HOME`, else `~/.local/share`. */
+export function getOpenCodeStoreDataHome(): string {
+  return getOpenCodeDataHome({ XDG_DATA_HOME: process.env.XDG_DATA_HOME, HOME: os.homedir() });
 }
 
 /**

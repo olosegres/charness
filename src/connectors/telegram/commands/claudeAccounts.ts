@@ -1,10 +1,14 @@
 /**
- * `/accounts` — every account the bot works with, on one screen: the Claude accounts (profiles) with their usage
- * (which one a topic's Claude sessions run on, add / re-login / remove) and the OpenCode providers the server is
- * authenticated for (switch the topic to one through the shared model page / connect / disconnect; a ChatGPT
- * subscription shows its usage like a Claude account). The title and the ✓ say where the topic REALLY runs, OpenCode
- * included. `/account`, `/connect` and `/disconnect` stay as hidden aliases; the OpenCode flows themselves live in
- * `modelProviders.ts` and are only entered from here through ports. See README.md in this folder and
+ * `/accounts` — every account the bot works with, on one screen (`utils/accountsScreenPlan.ts` draws it): the Claude accounts
+ * (profiles) and every OpenCode account (OpenCode's own store login of each provider and the named logins), each a block with its
+ * usage, one full-width button each. Scenarios:
+ *   - in a topic, a tap moves the topic onto the account: a Claude account through the switch path, an OpenCode login of the provider
+ *     the topic runs keeps the conversation (when the turn ends, if the agent works), another account opens its model page;
+ *   - ⚙️ Manage → an account's own screen: sign in again, rename, remove (D21: the topics on a removed login move to the store login);
+ *   - ➕ Add → the service menu: a Claude subscription or API account, or an OpenCode provider → its name → its sign-in;
+ *   - in General a Claude account becomes the account for all topics, an OpenCode account opens its own screen.
+ * The header and the ✓ say where the topic REALLY runs. `/account`, `/connect` and `/disconnect` stay as hidden aliases; the OpenCode
+ * sign-in flows live in `modelProviders.ts` and are entered from here through ports. See README.md in this folder and
  * `utils/claudeProfiles.ts`.
  */
 import { Markup, type Context } from 'telegraf';
@@ -16,9 +20,46 @@ import type { ClaudeConfigDirApplyResult } from '../../../adapters/claudeConfigD
 import { appendLimitsListNote, type ClaudeLoginProfile } from '../../../agentLogin/agentLogin';
 import { getRunningModelOfAccount, listOpenCodeModelsOfProvider, parseOpenCodeModelLabel, type FallbackChainEntry } from '../../../utils/fallbackChain';
 import type { BackendFamily } from '../../../utils/backendSwitchPlan';
-import { chatGptProviderId } from '../../../utils/openCodeUsage';
-import { checkIsOpenCodeProfileSignedIn, createOpenCodeProfile, deriveOpenCodeProfileId, listOpenCodeProfiles, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
+import {
+  createOpenCodeProfile,
+  deriveOpenCodeProfileId,
+  getOpenCodeAccountKey,
+  getOpenCodeAccountNameEntries,
+  openCodeStoreAccountId,
+  renameOpenCodeProfile,
+  rereadOpenCodeProfile,
+  type OpenCodeAccount,
+  type OpenCodeProfile,
+} from '../../../utils/openCodeProfiles';
 import { modelPickerNoopCallback } from '../../../utils/modelPickerPlan';
+import { checkIsValidProviderId, getOpenCodeProviderName, type OpenCodeProviderCatalog } from '../../../utils/openCodeProviderCatalog';
+import { checkIsPlausibleProviderApiKey } from '../../../utils/openCodeAuthLogin';
+import {
+  accountAddMenuCallback,
+  accountAddProviderPageCallbackRe,
+  accountAddProviderPickCallbackRe,
+  accountManageCallback,
+  accountManageClaudeCallbackRe,
+  accountOpenCodeManageCallbackRe,
+  accountOpenCodeNameItCallback,
+  accountOpenCodeRemoveCallbackRe,
+  accountOpenCodeRemoveConfirmCallbackRe,
+  accountOpenCodeRenameCallbackRe,
+  accountOpenCodeSignInCallbackRe,
+  accountOpenCodeTapCallbackRe,
+  accountRetiredCallbackRe,
+  buildAccountsMainView,
+  buildAccountsManageView,
+  buildAddMenuView,
+  buildAddProvidersPageView,
+  buildClaudeAccountView,
+  buildOpenCodeAccountView,
+  buildOpenCodeRemoveView,
+  listAddMenuProviders,
+  type ClaudeScreenAccount,
+  type OpenCodeScreenAccount,
+  type ScreenView,
+} from '../../../utils/accountsScreenPlan';
 import type { OperatorSwitchOutcome } from '../../../utils/operatorSwitchPlan';
 import {
   checkClaudeProfileDirExists,
@@ -52,7 +93,7 @@ import {
   type ClaudeProfileLabelProblem,
   type ClaudeProfileNameEntry,
 } from '../../../utils/claudeProfileLabels';
-import { formatClaudeProfileUsageLines } from '../../../utils/claudeProfileUsageLines';
+import { formatClaudeProfileUsageLines, type ClaudeProfileUsageSource } from '../../../utils/claudeProfileUsageLines';
 import { recordClaudeProfileStatus, type ClaudeProfileSyncResult } from '../../../utils/claudeProfileSync';
 import { refreshUsageWithinBudget } from '../../../utils/usageRefreshBudget';
 import type { ClaudeProfileUsageView } from '../../../utils/claudeUsage';
@@ -63,39 +104,22 @@ import {
   accountAutoSwitchOffCallback,
   accountAutoSwitchOnCallback,
   accountBackCallback,
-  accountDisconnectCallbackRe,
-  accountDisconnectConfirmCallbackRe,
   accountFollowDefaultCallback,
   accountLoginCallbackRe,
-  accountLoginMenuCallback,
   accountSignInCallbackRe,
   accountOpenCodeModelCallbackRe,
   accountOpenCodePageCallbackRe,
-  accountOpenCodeUseCallbackRe,
-  accountReconnectCallbackRe,
   accountRemoveCallbackRe,
   accountRemoveConfirmCallbackRe,
-  accountRemoveMenuCallback,
   accountRenameCallbackRe,
-  accountRenameMenuCallback,
   accountUseCallbackRe,
-  buildAccountLoginCallback,
-  buildAccountDisconnectCallback,
-  buildAccountDisconnectConfirmCallback,
   buildAccountOpenCodeModelCallback,
   buildAccountOpenCodePageCallback,
-  buildAccountOpenCodeUseCallback,
   buildAccountPickerRows,
-  buildAccountReconnectCallback,
-  buildAccountRemoveCallback,
   buildAccountRemoveConfirmCallback,
-  buildAccountRenameCallback,
-  buildAccountUseCallback,
   countTopicsPerProfile,
   parseAccountCallbackName,
-  type AccountPickerRow,
 } from '../../../utils/claudeAccountPickerPlan';
-import { checkIsValidProviderId } from '../../../utils/openCodeProviderCatalog';
 import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import type { BotCore } from './botCore';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
@@ -144,10 +168,17 @@ export interface ClaudeAccountsPorts
    * armed is the limit move. The outcome carries the line to show.
    */
   switchTopicByOperator: (key: SessionKey, to: FallbackChainEntry) => Promise<OperatorSwitchOutcome>;
-  /** The OpenCode providers the server is authenticated for (its live catalog); `[]` when it cannot be read. */
-  detectOpenCodeProviders: () => Promise<string[]>;
-  /** The OpenCode catalog as `provider/model` labels (what a provider's model page lists); `[]` when it cannot be read. */
-  listOpenCodeModels: () => Promise<string[]>;
+  /** Every OpenCode account (`utils/openCodeProfiles.ts` `listOpenCodeAccounts`) and the provider catalog of the shared server (`null`: unknown). */
+  readOpenCodeAccounts: () => Promise<{ accounts: OpenCodeAccount[]; catalog: OpenCodeProviderCatalog | null }>;
+  /** The models an OpenCode account offers, as `provider/model` labels (`account` absent = the store login); `[]` when unknown. */
+  listOpenCodeModelsOfAccount: (account: string | undefined) => Promise<string[]>;
+  /** An OpenCode account's usage as the screens render it (a ChatGPT subscription's windows); `undefined` for none. */
+  getOpenCodeAccountUsage: (account: OpenCodeAccount) => ClaudeProfileUsageSource | undefined;
+  /**
+   * Remove a named OpenCode login (D21): its sign-ins under way stop, the topics on it move to the provider's store login with their
+   * conversation (`moved`; those that cannot keep it and meet the sign-in error: `stayed`), then its files go and its server stops.
+   */
+  removeOpenCodeLogin: (profile: OpenCodeProfile) => Promise<{ moved: number; stayed: number }>;
   /** Where the topic runs: the backend family of its agent (`null`: no agent / a shell) and, when known, its rung. */
   getTopicRun: (key: SessionKey) => { family: BackendFamily | null; rung: FallbackChainEntry | null };
   /** Drop a provider's stored credentials and post the outcome — the `/disconnect <provider>` flow, unchanged. */
@@ -156,6 +187,7 @@ export interface ClaudeAccountsPorts
   startOpenCodeConnect: (key: SessionKey, providerId: string) => Promise<void>;
   /** The sign-in method menu of a named OpenCode login (its provider's methods; one method starts at once). */
   showOpenCodeSignInMethods: (key: SessionKey, profile: OpenCodeProfile) => Promise<void>;
+  /** Move a topic that runs OpenCode onto another login of the same provider (`profile` absent = the store login); the line to show. */
   pickOpenCodeProfile: (key: SessionKey, profile: OpenCodeProfile | undefined) => Promise<string>;
   /**
    * The «auto switch to a fallback model» setting (`fallbackChain.ts` owns it and its confirmation): the legacy
@@ -172,8 +204,8 @@ export interface ClaudeAccountsPorts
   checkIsProfileMissingFromLimitsList: (profileName: string) => boolean;
 }
 
-/** Screens whose provider snapshot is kept (the newest); an older keyboard is refused as expired. */
-const providerSnapshotLimit = 50;
+/** Screens whose snapshot is kept (the newest); an older keyboard is refused as expired. */
+const screenSnapshotLimit = 50;
 
 /**
  * What a topic's next plain message answers: «➕»'s name of a new Claude account (a subscription one, or one billed to the API) or
@@ -183,9 +215,10 @@ const providerSnapshotLimit = 50;
 type ProfileNameCapture =
   | { kind: 'claudeName' }
   | { kind: 'claudeApiName' }
-  | { kind: 'openCodeName' }
+  | { kind: 'openCodeName'; provider: string; providerName: string }
   | { kind: 'providerId' }
-  | { kind: 'rename'; name: string; pickerMessageId: number | null };
+  | { kind: 'rename'; name: string; pickerMessageId: number | null }
+  | { kind: 'openCodeRename'; account: { id: string; provider: string }; pickerMessageId: number | null };
 
 /** What a cancelled capture was: adding an account or a provider, or renaming an account. */
 export type ProfileNameCaptureCancel = 'add' | 'rename';
@@ -195,9 +228,6 @@ const explicitIdPrefix = 'id:';
 
 /** The last word of `/accounts add <name> api`: the account is billed to API credits. */
 const apiBillingWord = 'api';
-const addOpenCodeProfileCallback = 'acct_addchatgpt';
-const openCodeProfileCallbackRe = /^acct_chatgpt_(use|login)_([a-z0-9_-]+)$/;
-const defaultOpenCodeProfileCallback = 'acct_chatgpt_default';
 
 /**
  * @description The words after `/accounts add`: the display name, whether the last word is `api` (an account billed to API credits)
@@ -223,7 +253,8 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getDataDir, getInstanceTimezone, refreshClaudeUsage, syncClaudeProfiles, readClaudeAuthStatus, startClaudeProfileLogin, applyClaudeProfile,
-    applyClaudeProfileEverywhere, switchTopicByOperator, detectOpenCodeProviders, listOpenCodeModels, getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, applyAutoSwitch, getHomeClaudeDir,
+    applyClaudeProfileEverywhere, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, getOpenCodeAccountUsage, removeOpenCodeLogin,
+    getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, applyAutoSwitch, getHomeClaudeDir,
     verifyAnthropicApiKey, getProfileUsageView, checkIsProfileMissingFromLimitsList, noteClaudeAccountsChanged,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
@@ -233,26 +264,13 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
    * `add`, disarmed by a slash command or `/esc`.
    */
   const awaitingProfileName = new Map<string, ProfileNameCapture>();
-  /** The OpenCode providers each screen MESSAGE listed — its disconnect buttons carry an index into this. */
-  /** Per MESSAGE, keyed by chat + message id (`buildMessageSnapshotKey`): a message id is unique only within one chat. */
-  const providerSnapshots = new Map<string, string[]>();
-  /** The provider whose model page a screen MESSAGE shows, with the models its buttons index (dropped when the screen is re-rendered). */
-  const pageSnapshots = new Map<string, { providerId: string; models: string[] }>();
-
-  function rememberProviders(key: SessionKey, messageId: number, providers: string[]): void {
-    const snapshotKey = buildMessageSnapshotKey(key, messageId);
-    pageSnapshots.delete(snapshotKey);
-    rememberBoundedSnapshot(providerSnapshots, snapshotKey, providers, providerSnapshotLimit);
-  }
-
-  async function readOpenCodeProviders(): Promise<string[]> {
-    try {
-      return await detectOpenCodeProviders();
-    } catch (e) {
-      console.warn('[accounts] the OpenCode providers are unavailable:', e instanceof Error ? e.message : e);
-      return [];
-    }
-  }
+  /**
+   * What each screen MESSAGE's buttons index, keyed by chat + message id (`buildMessageSnapshotKey`: a message id is unique only within
+   * one chat): the OpenCode accounts it was drawn with, and the providers of its ➕ menu.
+   */
+  const screenSnapshots = new Map<string, { openCode?: { id: string; provider: string }[]; providers?: { id: string; name: string; isFeatured: boolean }[] }>();
+  /** The account whose model page a screen MESSAGE shows, with the models its buttons index (dropped when the screen is re-rendered). */
+  const pageSnapshots = new Map<string, { providerId: string; account?: string; models: string[] }>();
 
   /** The Claude account a topic's next Claude session takes: its own pick, else the instance default. */
   function resolveClaudeAccountName(key: SessionKey, isGeneral: boolean): string {
@@ -269,15 +287,6 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     const run = getTopicRun(key);
     if (run.family === 'opencode') return null;
     return run.rung?.backend === 'claude' ? run.rung.profile : resolveClaudeAccountName(key, false);
-  }
-
-  /** Where the topic runs, for the title: `Claude «Work»` (the account's display name), `OpenCode openai/gpt-5`, or `OpenCode` while its model is unknown. */
-  function formatRunLabel(key: SessionKey): string {
-    const run = getTopicRun(key);
-    if (run.family === 'opencode') {
-      return run.rung?.backend === 'opencode' ? `${t('fallback.backendOpenCode')} ${run.rung.providerId}/${run.rung.modelId}` : t('fallback.backendOpenCode');
-    }
-    return `${t('fallback.backendClaude')} «${formatLabel(resolveActiveName(key, false) ?? resolveClaudeAccountName(key, false))}»`;
   }
 
   /** The config directory of a profile; `null` for `default`. */
@@ -304,9 +313,26 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     return buildClaudeProfileNameEntries(getState().getAllClaudeProfileInfos());
   }
 
+  /** The name rules' view of every account, OpenCode's included (D5: a name is unique across all of them, so a typed verb finds either kind). */
+  function listAllNameEntries(openCodeAccounts: readonly OpenCodeAccount[]): ClaudeProfileNameEntry[] {
+    // A store login named at ➕ whose sign-in has not landed (yet) keeps its name taken: it shows under that name once it signs in.
+    const listedStores = new Set(openCodeAccounts.filter(({ id }) => id === openCodeStoreAccountId).map(({ provider }) => provider));
+    const namedStores = Object.entries(getState().getOpenCodeDefaultLabels())
+      .filter(([provider]) => !listedStores.has(provider))
+      .map(([provider, label]) => ({ name: getOpenCodeAccountKey({ id: openCodeStoreAccountId, provider }), labels: [label] }));
+    return [...listNameEntries(), ...getOpenCodeAccountNameEntries(openCodeAccounts), ...namedStores];
+  }
+
   /** The account a typed name means — an id or a display name, case ignored — or `null`. */
   function findTypedProfile(typed: string): string | null {
     return findClaudeProfileByTypedName(typed, listNameEntries());
+  }
+
+  /** The OpenCode account a typed name means (its name, case ignored), when no Claude account answers to it; `null` for none. */
+  async function findTypedOpenCodeAccount(typed: string): Promise<OpenCodeAccount | null> {
+    const { accounts } = await readOpenCode();
+    const found = findClaudeProfileByTypedName(typed, getOpenCodeAccountNameEntries(accounts));
+    return accounts.find((account) => getOpenCodeAccountKey(account) === found) ?? null;
   }
 
   /** The refusal of a display name, in the active locale. */
@@ -409,184 +435,168 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     );
   }
 
-  function formatRow(row: AccountPickerRow): string {
-    const marker = row.isActive ? '✓ ' : '• ';
-    const account = row.loggedIn === false || (row.loggedIn === undefined && row.email === null && row.billing !== 'api')
-      ? t('account.row.loggedOut')
-      : formatAccountDetail(row);
-    const users = row.topicCount > 0 ? t('account.row.topics', { count: row.topicCount }) : '';
-    return `${marker}${row.label} — ${account}${users}${formatUsageLines(row.name)}`;
-  }
-
   /**
    * The profile's usage under its row (`utils/claudeProfileUsageLines.ts`, the renderer `/limits` shares), each
    * line on its own row. Nothing for a profile never polled.
    */
-  function formatUsageLines(name: string): string {
-    const lines = formatClaudeProfileUsageLines(getProfileUsageView(name), getInstanceTimezone(), Date.now());
-    return lines.map((line) => `\n${line}`).join('');
+  function readUsageLines(source: ClaudeProfileUsageSource | undefined): string[] {
+    return formatClaudeProfileUsageLines(source, getInstanceTimezone(), Date.now());
   }
 
   /**
-   * What a signed-in account is: `ops@example.com, personal max`; billed to the API `ops@example.com, 💳 API · pay per
-   * use`, or `💳 API key · pay per use` for a pasted key (no email to show).
+   * The Claude rows. `isProbed`: every account's sign-in is probed first and the usage poll runs beside (the main screen);
+   * otherwise the last recorded state is drawn at once (⚙️'s pages, which only name the accounts).
    */
-  function formatAccountDetail(row: AccountPickerRow): string {
-    if (row.billing === 'api') return row.email === null ? t('account.kind.apiKey') : `${row.email}, ${t('account.kind.api')}`;
-    return `${row.email ?? '?'}, ${t(`account.kind.${row.kind}`, { plan: row.subscriptionType ?? '?' })}`;
-  }
-
-  /**
-   * A row's pick button: `✓ Work · work@example.com`, `Work · not signed in`, or the name alone when there is no email to show (a pasted
-   * API key) — the display name cut to fit a phone (the text above shows it whole), never twice.
-   */
-  function formatRowButton(row: AccountPickerRow): string {
-    const marker = row.isActive ? '✓ ' : '';
-    const detail = row.loggedIn === false || (row.loggedIn === undefined && row.email === null && row.billing !== 'api')
-      ? t('account.row.loggedOut')
-      : row.email;
-    return `${marker}${shortenClaudeProfileLabel(row.label)}${detail === null ? '' : ` · ${detail}`}${row.billing === 'api' ? ' 💳' : ''}`;
-  }
-
-  async function buildPickerRows(key: SessionKey, isGeneral: boolean): Promise<AccountPickerRow[]> {
+  async function buildClaudeScreenAccounts(key: SessionKey, isGeneral: boolean, isProbed: boolean): Promise<ClaudeScreenAccount[]> {
     // The usage poll runs beside the status probes; a snapshot younger than a minute is kept, and a slow usage endpoint never holds the screen.
-    const [defaultStatus] = await Promise.all([refreshProfileStatuses(), refreshUsageWithinBudget(refreshClaudeUsage)]);
+    const defaultStatus = isProbed
+      ? (await Promise.all([refreshProfileStatuses(), refreshUsageWithinBudget(refreshClaudeUsage)]))[0]
+      : null;
+    // Read after the probes: a sign-in found there lifts `default`'s «removed» mark.
     const state = getState();
+    const recordedDefault = state.getClaudeProfileInfo(defaultClaudeProfileName);
     const topicCounts = countTopicsPerProfile(state.listBindings().map(({ key: boundKey }) => state.resolveClaudeProfileName(boundKey)));
-    return buildAccountPickerRows({
-      isDefaultRemoved: state.getClaudeProfileInfo(defaultClaudeProfileName)?.isRemoved === true,
+    const rows = buildAccountPickerRows({
+      isDefaultRemoved: recordedDefault?.isRemoved === true,
       getLabel: formatLabel,
       records: state.getClaudeProfileRecords(),
       defaultStatus: {
         // The CLI's refusal of `default` on a turn outweighs a probe that still finds a login there (a revoked one, a switch of the organization's).
-        loggedIn: state.getClaudeProfileInfo(defaultClaudeProfileName)?.authRefusal !== undefined ? false : defaultStatus?.loggedIn,
-        email: defaultStatus?.email ?? null,
-        subscriptionType: defaultStatus?.subscriptionType ?? null,
+        loggedIn: recordedDefault?.authRefusal !== undefined ? false : (defaultStatus?.loggedIn ?? recordedDefault?.loggedIn),
+        email: defaultStatus?.email ?? recordedDefault?.email ?? null,
+        subscriptionType: defaultStatus?.subscriptionType ?? recordedDefault?.subscriptionType ?? null,
         billing: defaultStatus?.billing ?? readBilling(defaultClaudeProfileName),
       },
       activeName: resolveActiveName(key, isGeneral),
       topicCounts,
     });
+    return rows.map((row) => ({ row, usageLines: readUsageLines(getProfileUsageView(row.name)) }));
   }
 
-  /** How a provider is signed in, for its row: «ChatGPT subscription» / «API key»; nothing for a kind we have no word for. */
-  function formatProviderAuthKind(providerId: string): string {
-    const kind = getState().getOpenCodeProviderUsage(providerId)?.authKind;
-    if (kind === 'apiKey') return t('accounts.providerApiKey');
-    return kind === 'subscription' && providerId === chatGptProviderId ? t('accounts.providerSubscription') : '';
+  /** Every OpenCode account and the provider catalog they were read with; none (and no catalog) when they cannot be read. */
+  async function readOpenCode(): Promise<{ accounts: OpenCodeAccount[]; catalog: OpenCodeProviderCatalog | null }> {
+    try {
+      return await readOpenCodeAccounts();
+    } catch (e) {
+      console.warn('[accounts] the OpenCode accounts are unavailable:', e instanceof Error ? e.message : e);
+      return { accounts: [], catalog: null };
+    }
   }
 
-  /** The connected providers as text: `✓ openai — ChatGPT subscription`, its usage windows hanging under it like an account's. */
-  function formatProviderList(providers: string[], rung: FallbackChainEntry | null): string {
-    const nowMs = Date.now();
-    return providers.map((provider) => {
-      const kind = formatProviderAuthKind(provider);
-      const usageLines = formatClaudeProfileUsageLines(getState().getOpenCodeProviderUsage(provider), getInstanceTimezone(), nowMs);
-      return `${getRunningModelOfAccount(rung, provider) === null ? '•' : '✓'} ${provider}${kind === '' ? '' : ` — ${kind}`}${usageLines.map((line) => `\n${line}`).join('')}`;
-    }).join('\n');
+  /** Where each bound topic that runs OpenCode runs, counted per account (`<id>/<provider>`). */
+  function countOpenCodeTopics(): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const { key: boundKey } of getState().listBindings()) {
+      const run = getTopicRun(boundKey);
+      if (run.family !== 'opencode' || run.rung?.backend !== 'opencode') continue;
+      const accountKey = `${run.rung.account ?? openCodeStoreAccountId}/${run.rung.providerId}`;
+      counts.set(accountKey, (counts.get(accountKey) ?? 0) + 1);
+    }
+    return counts;
   }
 
-  /** A provider's pick button in a topic: `✓ openai · gpt-5` where the topic runs, the bare provider elsewhere. */
-  function formatProviderRowButton(provider: string, rung: FallbackChainEntry | null): string {
-    const runningModel = getRunningModelOfAccount(rung, provider);
-    return runningModel === null ? provider : `✓ ${provider} · ${runningModel}`;
-  }
-
-  /** The main screen: text + keyboard, for the topic (or General), and the provider list the keyboard indexes. */
-  async function buildPicker(key: SessionKey, isGeneral: boolean): Promise<{ text: string; keyboard: ReturnType<typeof Markup.inlineKeyboard>; providers: string[] }> {
-    const [rows, providers] = await Promise.all([buildPickerRows(key, isGeneral), readOpenCodeProviders()]);
-    const list = rows.map(formatRow).join('\n');
-    const run = getTopicRun(key);
-    const activeProfile = !isGeneral && run.family === 'opencode' ? getState().getAgent(key)?.openCodeProfileId : undefined;
-    const openCodeProfiles = listOpenCodeProfiles(getDataDir()).map((profile) => ({
-      ...profile,
-      isActive: profile.id === activeProfile,
-      isSignedIn: checkIsOpenCodeProfileSignedIn(profile),
-    }));
-    const providerRung = isGeneral ? null : run.rung;
-    const title = isGeneral
-      ? t('account.titleGeneral', { name: formatLabel(resolveClaudeAccountName(key, true)), list })
-      : t('account.title', { current: formatRunLabel(key), list });
-    const openCodeList = [formatProviderList(providers, providerRung), ...openCodeProfiles.map((profile) =>
-      `${profile.isActive ? '✓' : '•'} ${profile.label} — ${t(profile.isSignedIn ? 'accounts.providerSubscription' : 'account.row.loggedOut')}`),
-    ].filter(Boolean).join('\n');
-    const openCodeSection = openCodeList === ''
-      ? t('accounts.openCodeNone')
-      : t('accounts.openCodeSection', { list: openCodeList });
-    const isDefaultRemoved = getState().getClaudeProfileInfo(defaultClaudeProfileName)?.isRemoved === true;
-    const removedNote = isDefaultRemoved
-      ? `\n\n${t('accounts.defaultRemovedNote', { name: formatLabel(defaultClaudeProfileName), login: formatCommandName(defaultClaudeProfileName) })}`
-      : '';
-    // The usage hint (which says the percentages are USED) follows the account list it explains.
-    const buttonsHint = t(isGeneral ? 'accounts.buttonsHintGeneral' : 'accounts.buttonsHint');
-    const text = `${title}${removedNote}\n\n${t('account.usageHint')}\n\n${openCodeSection}\n\n${buttonsHint}\n\n${t('account.autoSwitchHint')}`;
-    // One row per Claude account: pick it (✓ = where the topic runs), sign it in again, remove it (`default` too: signs it out). Three
-    // buttons, no more: a phone splits a row's width evenly, and the pick must keep room for the account's name.
-    const keyboardRows = rows.map((row) => [
-      Markup.button.callback(formatRowButton(row), buildAccountUseCallback(row.name)),
-      Markup.button.callback('🔑', buildAccountLoginCallback(row.name)),
-      Markup.button.callback('🗑', buildAccountRemoveCallback(row.name)),
-    ]);
-    // ✏️ once under the accounts: it opens the choice of the account to rename (its display name only).
-    if (rows.length > 0) keyboardRows.push([Markup.button.callback(t('account.renameButton'), accountRenameMenuCallback)]);
-    // A provider row mirrors it. In a topic its caption is the pick (the model page follows), 🔑 connects it again and
-    // 🔌 disconnects it; in General a provider can only be connected or disconnected: «🔌 Disconnect X» and 🔑.
-    providers.forEach((provider, index) => {
-      keyboardRows.push(isGeneral
-        ? [
-          Markup.button.callback(t('accounts.disconnectButton', { provider }), buildAccountDisconnectCallback(index)),
-          Markup.button.callback('🔑', buildAccountReconnectCallback(index)),
-        ]
-        : [
-          Markup.button.callback(formatProviderRowButton(provider, providerRung), buildAccountOpenCodeUseCallback(index)),
-          Markup.button.callback('🔑', buildAccountReconnectCallback(index)),
-          Markup.button.callback('🔌', buildAccountDisconnectCallback(index)),
-        ]);
+  /** The OpenCode accounts as the screen shows them: the ✓ (a topic only), the topics on each, the usage under it. */
+  function buildOpenCodeScreenAccounts(key: SessionKey, isGeneral: boolean, accounts: readonly OpenCodeAccount[]): OpenCodeScreenAccount[] {
+    const rung = isGeneral ? null : getTopicRun(key).rung;
+    const topicCounts = countOpenCodeTopics();
+    return accounts.map((account) => {
+      const accountId = account.id === openCodeStoreAccountId ? undefined : account.id;
+      return {
+        account,
+        isActive: getRunningModelOfAccount(rung, account.provider, accountId) !== null,
+        topicCount: topicCounts.get(`${account.id}/${account.provider}`) ?? 0,
+        usageLines: account.isSignedIn ? readUsageLines(getOpenCodeAccountUsage(account)) : [],
+      };
     });
-    for (const profile of openCodeProfiles) {
-      const label = shortenClaudeProfileLabel(profile.label);
-      const signIn = `acct_chatgpt_login_${profile.id}`;
-      keyboardRows.push(!isGeneral && profile.isSignedIn ? [
-        Markup.button.callback(`${profile.isActive ? '✓ ' : ''}${label} · ChatGPT`, `acct_chatgpt_use_${profile.id}`),
-        Markup.button.callback('🔑', signIn),
-      ] : [Markup.button.callback(`🔑 ${label} · ChatGPT`, signIn)]);
-    }
-    if (activeProfile) keyboardRows.push([Markup.button.callback(t('accounts.openCodeDefaultButton'), defaultOpenCodeProfileCallback)]);
-    keyboardRows.push([Markup.button.callback(t('accounts.addOpenCodeProfileButton'), addOpenCodeProfileCallback)]);
-    keyboardRows.push([
-      Markup.button.callback(t('accounts.addClaudeButton'), accountAddCallback),
-      Markup.button.callback(t('accounts.addProviderButton'), accountAddProviderCallback),
-    ]);
-    keyboardRows.push([Markup.button.callback(t('accounts.addClaudeApiButton'), accountAddApiCallback)]);
-    if (!isGeneral && getState().getClaudeProfileOverride(key) !== undefined) {
-      keyboardRows.push([
-        Markup.button.callback(t('account.followButton', { name: shortenClaudeProfileLabel(formatLabel(getState().getClaudeProfileGlobalDefault())) }), accountFollowDefaultCallback),
-      ]);
-    }
-    return { text, keyboard: Markup.inlineKeyboard(keyboardRows), providers };
   }
 
-  /** Post the screen as a new message and remember the provider list its buttons index. */
+  /** Where the topic runs, for the header: `Claude «Work»`, `OpenCode «Second» · openai/gpt-5.5`, or `OpenCode` while its model is unknown. */
+  function formatRunLabel(key: SessionKey, openCode: readonly OpenCodeScreenAccount[]): string {
+    const run = getTopicRun(key);
+    if (run.family === 'opencode') {
+      if (run.rung?.backend !== 'opencode') return t('fallback.backendOpenCode');
+      const active = openCode.find(({ isActive }) => isActive)?.account.label ?? run.rung.account ?? run.rung.providerId;
+      return t('accounts.runOpenCode', { name: active, model: `${run.rung.providerId}/${run.rung.modelId}` });
+    }
+    return `${t('fallback.backendClaude')} «${formatLabel(resolveActiveName(key, false) ?? resolveClaudeAccountName(key, false))}»`;
+  }
+
+  /** Every account of the screen: the Claude rows (probed or as recorded), the OpenCode accounts and the catalog they came with. */
+  async function buildScreenAccounts(key: SessionKey, isGeneral: boolean, isProbed: boolean) {
+    const [claude, openCode] = await Promise.all([buildClaudeScreenAccounts(key, isGeneral, isProbed), readOpenCode()]);
+    return { claude, openCode: buildOpenCodeScreenAccounts(key, isGeneral, openCode.accounts), catalog: openCode.catalog };
+  }
+
+  /** The main screen of a topic (or General), with the OpenCode accounts its buttons index. */
+  async function buildMainView(key: SessionKey, isGeneral: boolean): Promise<{ view: ScreenView; openCode: OpenCodeScreenAccount[] }> {
+    const { claude, openCode } = await buildScreenAccounts(key, isGeneral, true);
+    const isDefaultRemoved = getState().getClaudeProfileInfo(defaultClaudeProfileName)?.isRemoved === true;
+    const view = buildAccountsMainView({
+      isGeneral,
+      current: isGeneral ? formatLabel(resolveClaudeAccountName(key, true)) : formatRunLabel(key, openCode),
+      claude,
+      openCode,
+      removedDefaultNote: isDefaultRemoved
+        ? t('accounts.defaultRemovedNote', { name: formatLabel(defaultClaudeProfileName), login: formatCommandName(defaultClaudeProfileName) })
+        : null,
+      followDefaultName: !isGeneral && getState().getClaudeProfileOverride(key) !== undefined ? formatLabel(getState().getClaudeProfileGlobalDefault()) : null,
+    });
+    return { view, openCode };
+  }
+
+  function toKeyboard(view: ScreenView) {
+    return Markup.inlineKeyboard(view.rows.map((row) => row.map((button) => Markup.button.callback(button.text, button.data))));
+  }
+
+  /** Remember the OpenCode accounts a message's buttons index (its model page, if one was open, is gone). */
+  function rememberOpenCodeAccounts(key: SessionKey, messageId: number, openCode: readonly OpenCodeScreenAccount[]): void {
+    const snapshotKey = buildMessageSnapshotKey(key, messageId);
+    pageSnapshots.delete(snapshotKey);
+    const refs = openCode.map(({ account }) => ({ id: account.id, provider: account.provider }));
+    rememberBoundedSnapshot(screenSnapshots, snapshotKey, { ...screenSnapshots.get(snapshotKey), openCode: refs }, screenSnapshotLimit);
+  }
+
+  /** Post the screen as a new message and remember the accounts its buttons index. */
   async function postPicker(key: SessionKey, isGeneral: boolean): Promise<void> {
-    const picker = await buildPicker(key, isGeneral);
-    const messageId = await replyToThread(key, picker.text, picker.keyboard);
-    if (messageId !== null) rememberProviders(key, messageId, picker.providers);
+    const { view, openCode } = await buildMainView(key, isGeneral);
+    const messageId = await replyToThread(key, view.text, toKeyboard(view));
+    if (messageId !== null) rememberOpenCodeAccounts(key, messageId, openCode);
   }
 
-  /** A sub-picker: one button per profile (`default` included only when `includeDefault`), named as the screen names it, plus «Back». */
-  function buildProfileChoiceKeyboard(buildCallback: (name: string) => string, includeDefault: boolean) {
-    const names = [...(includeDefault ? [defaultClaudeProfileName] : []), ...Object.keys(getState().getClaudeProfileRecords())];
-    const rows = names.map((name) => [Markup.button.callback(shortenClaudeProfileLabel(formatLabel(name)), buildCallback(name))]);
-    rows.push([Markup.button.callback(t('account.backButton'), accountBackCallback)]);
-    return Markup.inlineKeyboard(rows);
-  }
-
-  /** Re-render the picker IN PLACE (it is meant for repeated use, like `/model`); best-effort. */
+  /** Re-render the main screen IN PLACE (it is meant for repeated use, like `/model`); best-effort. */
   async function rerenderPicker(key: SessionKey, messageId: number | null, isGeneral: boolean): Promise<void> {
     if (messageId === null) return;
-    const picker = await buildPicker(key, isGeneral);
-    rememberProviders(key, messageId, picker.providers);
-    await editThreadMessage(key, messageId, picker.text, picker.keyboard);
+    const { view, openCode } = await buildMainView(key, isGeneral);
+    rememberOpenCodeAccounts(key, messageId, openCode);
+    await editThreadMessage(key, messageId, view.text, toKeyboard(view));
+  }
+
+  /** ⚙️: «Which account?» in the screen's message (drawn from the recorded state, no probes). */
+  async function showManageList(key: SessionKey, isGeneral: boolean, messageId: number): Promise<void> {
+    const { claude, openCode } = await buildScreenAccounts(key, isGeneral, false);
+    rememberOpenCodeAccounts(key, messageId, openCode);
+    const view = buildAccountsManageView({ claude, openCode });
+    await editThreadMessage(key, messageId, view.text, toKeyboard(view));
+  }
+
+  /**
+   * The OpenCode account a button of `messageId` points at (`index` into the list the message was drawn with), read anew — `null`
+   * when the message has no such list or the account is gone.
+   */
+  async function resolveOpenCodeAccount(key: SessionKey, isGeneral: boolean, messageId: number | null, index: number): Promise<{ entry: OpenCodeScreenAccount; storeLabel: string | null } | null> {
+    const ref = messageId === null ? undefined : screenSnapshots.get(buildMessageSnapshotKey(key, messageId))?.openCode?.[index];
+    if (ref === undefined) return null;
+    const { accounts } = await readOpenCode();
+    const entry = buildOpenCodeScreenAccounts(key, isGeneral, accounts).find(({ account }) => account.id === ref.id && account.provider === ref.provider);
+    if (entry === undefined) return null;
+    const store = accounts.find((account) => account.id === openCodeStoreAccountId && account.provider === ref.provider);
+    return { entry, storeLabel: store?.label ?? null };
+  }
+
+  /** The named login of an OpenCode account as it is on disk now; `undefined` for a store login or one removed since. */
+  function getNamedLogin(account: OpenCodeAccount): OpenCodeProfile | undefined {
+    if (account.id === openCodeStoreAccountId) return undefined;
+    return rereadOpenCodeProfile({ id: account.id, provider: account.provider, label: account.label, dataHome: account.dataHome });
   }
 
   function describeApplyOutcome(outcome: ClaudeProfileApplyOutcome): string {
@@ -660,7 +670,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
    */
   async function addProfile(key: SessionKey, rawLabel: string, billing: ClaudeProfileBilling = 'subscription', explicitId: string | null = null): Promise<string> {
     const label = normaliseClaudeProfileLabel(rawLabel);
-    const entries = listNameEntries();
+    const entries = listAllNameEntries((await readOpenCode()).accounts);
     const problem = checkClaudeProfileLabel({ label, selfName: null, accounts: entries });
     if (problem !== null) return describeLabelProblem(problem);
     const picked = pickNewProfileId(label, explicitId, entries);
@@ -796,7 +806,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       return;
     }
     const label = normaliseClaudeProfileLabel(text);
-    const problem = checkClaudeProfileLabel({ label, selfName: name, accounts: listNameEntries() });
+    const problem = checkClaudeProfileLabel({ label, selfName: name, accounts: listAllNameEntries((await readOpenCode()).accounts) });
     if (problem !== null) {
       await replyToThread(key, `${describeLabelProblem(problem)}\n${t('login.esc_hint')}`);
       return;
@@ -809,29 +819,114 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     await rerenderPicker(key, capture.pickerMessageId, checkIsGeneral(key));
   }
 
-  /** The captured provider id: start the `/connect` flow for it; a bad id keeps the capture armed. */
+  /** The captured provider id (➕ «✍️ Type a provider id»): the name step of a new account of it; a bad id keeps the capture armed. */
   async function submitProviderId(key: SessionKey, text: string): Promise<void> {
     const providerId = text.trim().toLowerCase();
     if (!checkIsValidProviderId(providerId)) {
       await replyToThread(key, `${t('connect.invalid_provider', { provider: providerId })}\n${t('login.esc_hint')}`);
       return;
     }
-    awaitingProfileName.delete(keyToString(key));
-    await startOpenCodeConnect(key, providerId);
+    const { catalog } = await readOpenCode();
+    await askOpenCodeAccountName(key, providerId, getOpenCodeProviderName(catalog, providerId));
   }
 
   /**
-   * The captured answer of «➕»: a Claude profile name (a subscription or an API account), or an OpenCode provider id,
-   * by what was asked. An API key pasted where the name was asked is a secret: deleted at once (`messageId`), never
-   * echoed, and the name is asked again — the key belongs to the sign-in that follows.
+   * ➕'s name step of a new OpenCode account of `provider` (D12): the prompt, with a one-tap «Name it «<provider id>»» while no account
+   * has that name. The next plain message is the name.
+   */
+  async function askOpenCodeAccountName(key: SessionKey, provider: string, providerName: string): Promise<void> {
+    awaitingProfileName.set(keyToString(key), { kind: 'openCodeName', provider, providerName });
+    const { accounts } = await readOpenCode();
+    const isProviderIdFree = checkClaudeProfileLabel({ label: provider, selfName: null, accounts: listAllNameEntries(accounts) }) === null;
+    const prompt = `${t('accounts.askOpenCodeName', { provider: providerName, max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`;
+    await replyToThread(key, prompt, isProviderIdFree
+      ? Markup.inlineKeyboard([[Markup.button.callback(t('accounts.nameItButton', { name: provider }), accountOpenCodeNameItCallback)]])
+      : undefined);
+  }
+
+  /**
+   * The name of a new OpenCode account (D12): checked against every account's name; then the provider's login in OpenCode's own store
+   * when it has none yet (its name kept in `state.json` unless it is the provider id), else a named login — and its sign-in starts
+   * (the method menu, `modelProviders.ts`). A refused name keeps the prompt armed.
+   */
+  async function submitOpenCodeName(key: SessionKey, capture: Extract<ProfileNameCapture, { kind: 'openCodeName' }>, text: string, messageId?: number): Promise<boolean> {
+    const label = normaliseClaudeProfileLabel(text);
+    const { accounts } = await readOpenCode();
+    const problem = checkClaudeProfileLabel({ label, selfName: null, accounts: listAllNameEntries(accounts) });
+    if (problem !== null) {
+      // A key pasted a step early is longer than any name: it leaves the chat, never echoed back in the refusal.
+      if (problem.kind === 'tooLong' && checkIsPlausibleProviderApiKey(text) && messageId !== undefined) {
+        await deleteThreadMessage(key, messageId);
+        await replyToThread(key, `${t('accounts.keyAsName')}\n${t('login.esc_hint')}`);
+        return false;
+      }
+      await replyToThread(key, `${describeLabelProblem(problem)}\n${t('login.esc_hint')}`);
+      return false;
+    }
+    awaitingProfileName.delete(keyToString(key));
+    const { provider } = capture;
+    if (!accounts.some((account) => account.id === openCodeStoreAccountId && account.provider === provider)) {
+      await getState().setOpenCodeDefaultLabel(provider, label);
+      await startOpenCodeConnect(key, provider);
+      return true;
+    }
+    let profile: OpenCodeProfile;
+    try {
+      profile = createOpenCodeProfile(getDataDir(), deriveOpenCodeProfileId(getDataDir(), label), label, provider);
+    } catch (error) {
+      console.warn('[accounts] Could not create OpenCode account:', error instanceof Error ? error.message : error);
+      await replyToThread(key, t('account.createFailed', { name: label }));
+      return true;
+    }
+    console.log(`[accounts] added the OpenCode login ${profile.id} of ${provider}`);
+    await showOpenCodeSignInMethods(key, profile);
+    return true;
+  }
+
+  /**
+   * ✏️ of an OpenCode account: its new name, by the same rules as every account's. A named login's `label` file is rewritten, a store
+   * login's name kept in `state.json` (its provider id drops it); topics, the `/limits_autoswitch` list and agents keep the account.
+   */
+  async function submitOpenCodeRename(key: SessionKey, capture: Extract<ProfileNameCapture, { kind: 'openCodeRename' }>, text: string): Promise<void> {
+    const { accounts } = await readOpenCode();
+    const account = accounts.find(({ id, provider }) => id === capture.account.id && provider === capture.account.provider);
+    if (account === undefined) {
+      awaitingProfileName.delete(keyToString(key));
+      await replyToThread(key, t('account.unknown', { name: capture.account.id }));
+      return;
+    }
+    const label = normaliseClaudeProfileLabel(text);
+    const problem = checkClaudeProfileLabel({ label, selfName: getOpenCodeAccountKey(account), accounts: listAllNameEntries(accounts) });
+    if (problem !== null) {
+      await replyToThread(key, `${describeLabelProblem(problem)}\n${t('login.esc_hint')}`);
+      return;
+    }
+    awaitingProfileName.delete(keyToString(key));
+    const profile = getNamedLogin(account);
+    if (account.id !== openCodeStoreAccountId && profile === undefined) {
+      await replyToThread(key, t('connect.accountGone', { name: account.label }));
+      return;
+    }
+    if (profile !== undefined) renameOpenCodeProfile(profile, label);
+    else await getState().setOpenCodeDefaultLabel(account.provider, label);
+    console.log(`[accounts] the OpenCode account ${account.id}/${account.provider} was renamed`);
+    await replyToThread(key, t('account.renamed', { old: account.label, name: label }));
+    await rerenderPicker(key, capture.pickerMessageId, checkIsGeneral(key));
+  }
+
+  /**
+   * The captured answer of «➕» / ✏️: a Claude profile name (a subscription or an API account), an OpenCode provider id or account name,
+   * or an account's new name, by what was asked. An API key pasted where the name was asked is a secret: deleted at once (`messageId`),
+   * never echoed, and the name is asked again — the key belongs to the sign-in that follows.
    */
   async function submitProfileName(key: SessionKey, text: string, messageId?: number): Promise<void> {
     const asked = awaitingProfileName.get(keyToString(key));
-    if (asked?.kind === 'providerId') {
+    if (asked === undefined) return;
+    if (asked.kind === 'providerId') {
       await submitProviderId(key, text);
       return;
     }
-    if (asked?.kind === 'rename') {
+    if (asked.kind === 'rename') {
       await submitRename(key, asked, text, messageId);
       return;
     }
@@ -840,39 +935,60 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       await replyToThread(key, `${t('account.apiKeyAsName', { max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
       return;
     }
-    // The name is checked first: a refused one keeps the prompt armed for the next try.
+    if (asked.kind === 'openCodeRename') {
+      await submitOpenCodeRename(key, asked, text);
+      return;
+    }
+    if (asked.kind === 'openCodeName') {
+      await submitOpenCodeName(key, asked, text, messageId);
+      return;
+    }
+    // The name is checked first (in `addProfile`): a refused one keeps the prompt armed for the next try.
     const label = normaliseClaudeProfileLabel(text);
-    const openCodeEntries = asked?.kind === 'openCodeName'
-      ? listOpenCodeProfiles(getDataDir()).map((profile) => ({ name: profile.id, labels: [profile.label] }))
-      : null;
-    const problem = checkClaudeProfileLabel({ label, selfName: null, accounts: openCodeEntries ?? listNameEntries() });
+    const problem = checkClaudeProfileLabel({ label, selfName: null, accounts: listAllNameEntries((await readOpenCode()).accounts) });
     if (problem !== null) {
       await replyToThread(key, `${describeLabelProblem(problem)}\n${t('login.esc_hint')}`);
       return;
     }
     awaitingProfileName.delete(keyToString(key));
-    if (openCodeEntries) {
-      let profile: OpenCodeProfile;
-      try {
-        profile = createOpenCodeProfile(getDataDir(), deriveOpenCodeProfileId(getDataDir(), label), label, chatGptProviderId);
-      } catch (error) {
-        console.warn('[accounts] Could not create OpenCode account:', error);
-        await replyToThread(key, t('account.createFailed', { name: label }));
-        return;
-      }
-      await ports.showOpenCodeSignInMethods(key, profile);
-      return;
-    }
-    const message = await addProfile(key, label, asked?.kind === 'claudeApiName' ? 'api' : 'subscription');
+    const message = await addProfile(key, label, asked.kind === 'claudeApiName' ? 'api' : 'subscription');
     if (message) await replyToThread(key, message);
   }
 
-  // ── a provider as a pick: its model page ──
+  /** Remove an OpenCode account: a named login by {@link removeOpenCodeLogin}, a store login by `/disconnect` (its own line). */
+  async function removeOpenCodeAccount(key: SessionKey, account: OpenCodeAccount, storeLabel: string | null): Promise<string | null> {
+    if (account.id === openCodeStoreAccountId) {
+      await disconnectOpenCodeProvider(key, account.provider);
+      return null;
+    }
+    const profile = getNamedLogin(account);
+    if (profile === undefined) return t('connect.accountGone', { name: account.label });
+    const { moved, stayed } = await removeOpenCodeLogin(profile);
+    console.log(`[accounts] removed the OpenCode login ${profile.id}: ${moved} topic(s) moved, ${stayed} kept`);
+    return [
+      t('accounts.openCodeRemoved', { name: account.label }),
+      ...(moved > 0 ? [t('accounts.openCodeRemovedMoved', { count: moved, store: storeLabel ?? account.provider })] : []),
+      ...(stayed > 0 ? [t('accounts.openCodeRemovedStayed', { count: stayed, provider: account.providerName })] : []),
+    ].join(' ');
+  }
 
-  /** The provider's model page in the screen's message (the shared page builder), and the snapshot its buttons index. */
-  async function showProviderModelPage(key: SessionKey, messageId: number, providerId: string, models: string[], page: number): Promise<void> {
+  /** Sign an OpenCode account in again: a named login by its provider's method menu, a store login by `/connect`. */
+  async function signInOpenCodeAccount(key: SessionKey, account: OpenCodeAccount): Promise<void> {
+    if (account.id === openCodeStoreAccountId) {
+      await startOpenCodeConnect(key, account.provider);
+      return;
+    }
+    const profile = getNamedLogin(account);
+    if (profile === undefined) await replyToThread(key, t('connect.accountGone', { name: account.label }));
+    else await showOpenCodeSignInMethods(key, profile);
+  }
+
+  // ── an OpenCode account as a pick: its model page ──
+
+  /** The model page of an OpenCode account in the screen's message (the shared page builder), and the snapshot its buttons index. */
+  async function showProviderModelPage(key: SessionKey, messageId: number, target: { providerId: string; account?: string }, models: string[], page: number): Promise<void> {
     const shown = buildOpenCodeProviderPage({
-      providerId,
+      ...target,
       models,
       page,
       rung: getTopicRun(key).rung,
@@ -886,7 +1002,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
         back: { label: t('fallback.backButton'), data: accountBackCallback },
       },
     });
-    rememberBoundedSnapshot(pageSnapshots, buildMessageSnapshotKey(key, messageId), { providerId, models }, providerSnapshotLimit);
+    rememberBoundedSnapshot(pageSnapshots, buildMessageSnapshotKey(key, messageId), { ...target, models }, screenSnapshotLimit);
     await editThreadMessage(key, messageId, shown.text, shown.keyboard);
   }
 
@@ -903,6 +1019,60 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     if (getState().getBinding(key) === null) { await replyToThread(key, t('thread.bind_required')); return; }
     const outcome = await switchTopicByOperator(key, { backend: 'opencode', providerId: parsed.providerId, modelId: parsed.modelId });
     if (outcome.kind !== 'asked') await replyToThread(key, outcome.text);
+  }
+
+  /** `/accounts use <OpenCode account>`: the topic that runs OpenCode moves onto it (its model kept where the account offers it). */
+  async function applyTypedOpenCodeAccount(key: SessionKey, isGeneral: boolean, account: OpenCodeAccount): Promise<string> {
+    if (isGeneral) return t('limits.openCodeInTopicOnly');
+    if (getState().getBinding(key) === null) return t('thread.bind_required');
+    const profile = getNamedLogin(account);
+    if (account.id !== openCodeStoreAccountId && profile === undefined) return t('connect.accountGone', { name: account.label });
+    return pickOpenCodeProfile(key, profile);
+  }
+
+  /**
+   * @description A tap on an OpenCode account's row (D17, D19, D20). General: the account's own screen. A named login without its sign-in:
+   * the sign-in. A topic that runs OpenCode on the same provider elsewhere: the conversation moves onto it, model kept (busy: when the
+   * turn ends). Otherwise — another provider, a topic on Claude, or the ✓ row — the account's model page; a pick there moves the topic
+   * (from Claude after the hand-over question).
+   */
+  async function handleOpenCodeTap(ctx: Context, key: SessionKey, isGeneral: boolean, messageId: number, entry: OpenCodeScreenAccount, index: number): Promise<void> {
+    const { account } = entry;
+    if (isGeneral) {
+      await answerCallbackQuerySafely(ctx);
+      await editView(key, messageId, buildOpenCodeAccountView(entry, index));
+      return;
+    }
+    if (!account.isSignedIn) {
+      await answerCallbackQuerySafely(ctx);
+      await signInOpenCodeAccount(key, account);
+      return;
+    }
+    if (getState().getBinding(key) === null) { await answerWithWholeText(ctx, key, t('thread.bind_required')); return; }
+    const accountId = account.id === openCodeStoreAccountId ? undefined : account.id;
+    const run = getTopicRun(key);
+    if (!entry.isActive && run.family === 'opencode' && run.rung?.backend === 'opencode' && run.rung.providerId === account.provider) {
+      await answerWithWholeText(ctx, key, await applyTypedOpenCodeAccount(key, false, account));
+      await rerenderPicker(key, messageId, isGeneral);
+      return;
+    }
+    const models = listOpenCodeModelsOfProvider(await listOpenCodeModelsOfAccount(accountId), account.provider);
+    const target = { providerId: account.provider, ...(accountId === undefined ? {} : { account: accountId }) };
+    await handleProviderTap({
+      ...buildPickDeps(ctx, key, messageId, isGeneral),
+      ...target,
+      models,
+      rung: run.rung,
+      showPage: () => showProviderModelPage(key, messageId, target, models, 0),
+      answerStale: async () => {
+        await answerCallbackQuerySafely(ctx, t('accounts.stale'));
+        await rerenderPicker(key, messageId, isGeneral);
+      },
+    });
+  }
+
+  async function editView(key: SessionKey, messageId: number, view: ScreenView): Promise<void> {
+    await editThreadMessage(key, messageId, view.text, toKeyboard(view));
   }
 
   // ── the command ──
@@ -943,16 +1113,28 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
         }
         case 'use': {
           if (!typed) { await replyToThread(key, t('account.usage')); return; }
-          // An account first: a display name may hold a `/` too.
+          // An account first (Claude, then OpenCode): a display name may hold a `/` too.
           const profile = findTypedProfile(typed);
-          if (profile === null && typed.includes('/')) { await applyTypedOpenCodePick(key, isGeneral, typed); return; }
-          const confirmation = profile === null ? t('account.unknown', { name: typed }) : await applyPick(key, isGeneral, profile);
-          if (confirmation !== null) await replyToThread(key, confirmation);
+          if (profile !== null) {
+            const confirmation = await applyPick(key, isGeneral, profile);
+            if (confirmation !== null) await replyToThread(key, confirmation);
+            return;
+          }
+          const openCodeAccount = await findTypedOpenCodeAccount(typed);
+          if (openCodeAccount !== null) { await replyToThread(key, await applyTypedOpenCodeAccount(key, isGeneral, openCodeAccount)); return; }
+          if (typed.includes('/')) { await applyTypedOpenCodePick(key, isGeneral, typed); return; }
+          await replyToThread(key, t('account.unknown', { name: typed }));
           return;
         }
         case 'login': {
           const profile = typed === '' ? defaultClaudeProfileName : findTypedProfile(typed);
-          const message = profile === null ? t('account.unknown', { name: typed }) : await loginProfile(key, profile);
+          if (profile === null) {
+            const openCodeAccount = await findTypedOpenCodeAccount(typed);
+            if (openCodeAccount === null) await replyToThread(key, t('account.unknown', { name: typed }));
+            else await signInOpenCodeAccount(key, openCodeAccount);
+            return;
+          }
+          const message = await loginProfile(key, profile);
           if (message) await replyToThread(key, message);
           return;
         }
@@ -960,7 +1142,13 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
         case 'rm': {
           if (!typed) { await replyToThread(key, t('account.usage')); return; }
           const profile = findTypedProfile(typed);
-          await replyToThread(key, profile === null ? t('account.unknown', { name: typed }) : await removeProfile(profile));
+          if (profile !== null) { await replyToThread(key, await removeProfile(profile)); return; }
+          const openCodeAccount = await findTypedOpenCodeAccount(typed);
+          if (openCodeAccount === null) { await replyToThread(key, t('account.unknown', { name: typed })); return; }
+          const { accounts } = await readOpenCode();
+          const store = accounts.find((account) => account.id === openCodeStoreAccountId && account.provider === openCodeAccount.provider);
+          const result = await removeOpenCodeAccount(key, openCodeAccount, store?.label ?? null);
+          if (result !== null) await replyToThread(key, result);
           return;
         }
         case 'autoswitch': {
@@ -982,31 +1170,30 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     await withThreadLocale(key, () => run(key, checkIsGeneral(key), getCallbackMessageId(ctx)));
   }
 
+  /** «This screen is out of date»: the toast, and the screen drawn anew in the same message. */
+  async function answerStale(ctx: Context, key: SessionKey, isGeneral: boolean, messageId: number | null): Promise<void> {
+    await answerCallbackQuerySafely(ctx, t('accounts.stale'));
+    await rerenderPicker(key, messageId, isGeneral);
+  }
+
+  /** A tap on a button naming an OpenCode account by its index: resolved anew against the message's list, else «out of date». */
+  function handleOpenCodeAccountTap(run: (ctx: Context, key: SessionKey, isGeneral: boolean, messageId: number, resolved: { entry: OpenCodeScreenAccount; storeLabel: string | null; index: number }) => Promise<void>) {
+    return (ctx: Context & { match: RegExpExecArray }) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      const index = Number(ctx.match[1]);
+      const resolved = await resolveOpenCodeAccount(key, isGeneral, messageId, index);
+      if (messageId === null || resolved === null) { await answerStale(ctx, key, isGeneral, messageId); return; }
+      await run(ctx, key, isGeneral, messageId, { ...resolved, index });
+    });
+  }
+
+  /** The providers of a message's ➕ menu (read anew when it is drawn). */
+  function getAddMenuProviders(key: SessionKey, messageId: number | null) {
+    return messageId === null ? undefined : screenSnapshots.get(buildMessageSnapshotKey(key, messageId))?.providers;
+  }
+
   function registerClaudeAccountCallbacks(): void {
-    bot.action(addOpenCodeProfileCallback, (ctx) => handleTap(ctx, async (key) => {
-      awaitingProfileName.set(keyToString(key), { kind: 'openCodeName' });
-      await answerCallbackQuerySafely(ctx);
-      await replyToThread(key, `${t('accounts.askOpenCodeProfileName', { max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
-    }));
-
-    bot.action(openCodeProfileCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
-      const profile = listOpenCodeProfiles(getDataDir()).find(({ id }) => id === ctx.match[2]);
-      if (!profile) { await answerCallbackQuerySafely(ctx, t('accounts.stale')); return; }
-      await answerCallbackQuerySafely(ctx);
-      if (ctx.match[1] === 'login' || !checkIsOpenCodeProfileSignedIn(profile)) {
-        await ports.showOpenCodeSignInMethods(key, profile);
-      } else if (!isGeneral) {
-        await replyToThread(key, await ports.pickOpenCodeProfile(key, profile));
-        await rerenderPicker(key, messageId, isGeneral);
-      }
-    }));
-
-    bot.action(defaultOpenCodeProfileCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
-      await answerCallbackQuerySafely(ctx);
-      if (isGeneral) return;
-      await replyToThread(key, await ports.pickOpenCodeProfile(key, undefined));
-      await rerenderPicker(key, messageId, isGeneral);
-    }));
+    // A button of the screen before the redo: its message is drawn anew (exact old words are matched before the account-id patterns).
+    bot.action(accountRetiredCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => answerStale(ctx, key, isGeneral, messageId)));
 
     bot.action(accountUseCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       const name = parseAccountCallbackName(ctx.match[0], accountUseCallbackRe, { allowDefault: true });
@@ -1023,121 +1210,128 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       await rerenderPicker(key, messageId, isGeneral);
     }));
 
-    bot.action(accountAddCallback, (ctx) => handleTap(ctx, async (key) => {
-      awaitingProfileName.set(keyToString(key), { kind: 'claudeName' });
+    bot.action(accountOpenCodeTapCallbackRe, handleOpenCodeAccountTap((ctx, key, isGeneral, messageId, { entry, index }) =>
+      handleOpenCodeTap(ctx, key, isGeneral, messageId, entry, index)));
+
+    // ⚙️ → «Which account?» → an account's own screen; ⬅️ on that screen returns here.
+    bot.action(accountManageCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       await answerCallbackQuerySafely(ctx);
-      await replyToThread(key, `${t('account.askName', { max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
+      if (messageId !== null) await showManageList(key, isGeneral, messageId);
     }));
 
-    bot.action(accountAddApiCallback, (ctx) => handleTap(ctx, async (key) => {
-      awaitingProfileName.set(keyToString(key), { kind: 'claudeApiName' });
+    bot.action(accountManageClaudeCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      const name = parseAccountCallbackName(ctx.match[0], accountManageClaudeCallbackRe, { allowDefault: true });
+      const account = name === null ? undefined : (await buildClaudeScreenAccounts(key, isGeneral, false)).find(({ row }) => row.name === name);
+      if (messageId === null || account === undefined) { await answerStale(ctx, key, isGeneral, messageId); return; }
       await answerCallbackQuerySafely(ctx);
-      await replyToThread(key, `${t('account.askNameApi', { max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
+      await editView(key, messageId, buildClaudeAccountView(account));
     }));
 
-    bot.action(accountAddProviderCallback, (ctx) => handleTap(ctx, async (key) => {
-      awaitingProfileName.set(keyToString(key), { kind: 'providerId' });
+    bot.action(accountOpenCodeManageCallbackRe, handleOpenCodeAccountTap(async (ctx, key, _isGeneral, messageId, { entry, index }) => {
       await answerCallbackQuerySafely(ctx);
-      await replyToThread(key, `${t('accounts.askProvider')}\n${t('login.esc_hint')}`);
+      await editView(key, messageId, buildOpenCodeAccountView(entry, index));
     }));
 
-    // A provider's «🔌» row → ask first (a disconnect drops stored credentials), against the snapshot of the
-    // message the button sits on: an older screen can never map its index onto a newer list.
-    bot.action(accountDisconnectCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
-      const provider = messageId === null ? undefined : providerSnapshots.get(buildMessageSnapshotKey(key, messageId))?.[Number(ctx.match[1])];
-      if (messageId === null || provider === undefined) {
-        await answerCallbackQuerySafely(ctx, t('accounts.stale'));
-        await rerenderPicker(key, messageId, isGeneral);
-        return;
-      }
+    bot.action(accountOpenCodeSignInCallbackRe, handleOpenCodeAccountTap(async (ctx, key, isGeneral, messageId, { entry }) => {
       await answerCallbackQuerySafely(ctx);
-      await editThreadMessage(key, messageId, t('accounts.confirmDisconnect', { provider }), Markup.inlineKeyboard([
-        [Markup.button.callback(t('accounts.confirmDisconnectButton', { provider }), buildAccountDisconnectConfirmCallback(Number(ctx.match[1])))],
-        [Markup.button.callback(t('account.backButton'), accountBackCallback)],
-      ]));
+      await rerenderPicker(key, messageId, isGeneral);
+      await signInOpenCodeAccount(key, entry.account);
     }));
 
-    bot.action(accountDisconnectConfirmCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
-      const provider = messageId === null ? undefined : providerSnapshots.get(buildMessageSnapshotKey(key, messageId))?.[Number(ctx.match[1])];
-      if (messageId === null || provider === undefined) {
-        await answerCallbackQuerySafely(ctx, t('accounts.stale'));
-        await rerenderPicker(key, messageId, isGeneral);
-        return;
-      }
+    bot.action(accountOpenCodeRenameCallbackRe, handleOpenCodeAccountTap(async (ctx, key, isGeneral, messageId, { entry }) => {
       await answerCallbackQuerySafely(ctx);
-      await disconnectOpenCodeProvider(key, provider);
+      await rerenderPicker(key, messageId, isGeneral);
+      const { account } = entry;
+      awaitingProfileName.set(keyToString(key), { kind: 'openCodeRename', account: { id: account.id, provider: account.provider }, pickerMessageId: messageId });
+      await replyToThread(key, `${t('account.askRename', { name: account.label, max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
+    }));
+
+    bot.action(accountOpenCodeRemoveCallbackRe, handleOpenCodeAccountTap(async (ctx, key, _isGeneral, messageId, { entry, storeLabel, index }) => {
+      await answerCallbackQuerySafely(ctx);
+      await editView(key, messageId, buildOpenCodeRemoveView({ account: entry, index, storeLabel }));
+    }));
+
+    bot.action(accountOpenCodeRemoveConfirmCallbackRe, handleOpenCodeAccountTap(async (ctx, key, isGeneral, messageId, { entry, storeLabel }) => {
+      const result = await removeOpenCodeAccount(key, entry.account, storeLabel);
+      if (result === null) await answerCallbackQuerySafely(ctx);
+      else await answerWithWholeText(ctx, key, result);
       await rerenderPicker(key, messageId, isGeneral);
     }));
 
-    // A provider's «🔑» → connect it again (the method picker); the screen is re-rendered first.
-    bot.action(accountReconnectCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
-      const provider = messageId === null ? undefined : providerSnapshots.get(buildMessageSnapshotKey(key, messageId))?.[Number(ctx.match[1])];
-      if (messageId === null || provider === undefined) {
-        await answerCallbackQuerySafely(ctx, t('accounts.stale'));
-        await rerenderPicker(key, messageId, isGeneral);
-        return;
-      }
+    // ➕ → the service menu in the screen's message; its providers are read anew and kept for its buttons.
+    bot.action(accountAddMenuCallback, (ctx) => handleTap(ctx, async (key, _isGeneral, messageId) => {
       await answerCallbackQuerySafely(ctx);
-      await startOpenCodeConnect(key, provider);
+      if (messageId === null) return;
+      const providers = listAddMenuProviders((await readOpenCode()).catalog);
+      const snapshotKey = buildMessageSnapshotKey(key, messageId);
+      rememberBoundedSnapshot(screenSnapshots, snapshotKey, { ...screenSnapshots.get(snapshotKey), providers }, screenSnapshotLimit);
+      await editView(key, messageId, buildAddMenuView(providers));
     }));
 
-    // A provider row in a topic → its model page (a provider with one model is picked at once, unless the topic runs on it);
-    // resolved against the snapshot of the message the button sits on, like the disconnect buttons.
-    bot.action(accountOpenCodeUseCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
-      const provider = messageId === null ? undefined : providerSnapshots.get(buildMessageSnapshotKey(key, messageId))?.[Number(ctx.match[1])];
-      const answerStale = async (): Promise<void> => {
-        await answerCallbackQuerySafely(ctx, t('accounts.stale'));
-        await rerenderPicker(key, messageId, isGeneral);
-      };
-      if (messageId === null || provider === undefined) { await answerStale(); return; }
-      if (isGeneral) { await answerCallbackQuerySafely(ctx, t('limits.openCodeInTopicOnly')); return; }
-      if (getState().getBinding(key) === null) { await answerWithWholeText(ctx, key, t('thread.bind_required')); return; }
-      const models = listOpenCodeModelsOfProvider(await listOpenCodeModels(), provider);
-      await handleProviderTap({
-        ...buildPickDeps(ctx, key, messageId, isGeneral),
-        providerId: provider,
-        models,
-        rung: getTopicRun(key).rung,
-        showPage: () => showProviderModelPage(key, messageId, provider, models, 0),
-        answerStale,
-      });
+    bot.action(accountAddProviderPageCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      const providers = getAddMenuProviders(key, messageId);
+      if (messageId === null || providers === undefined) { await answerStale(ctx, key, isGeneral, messageId); return; }
+      await answerCallbackQuerySafely(ctx);
+      await editView(key, messageId, buildAddProvidersPageView(providers, Number(ctx.match[1])));
+    }));
+
+    // A provider of ➕: the name step of its new account (a new message); the screen returns to the main page.
+    bot.action(accountAddProviderPickCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      const provider = getAddMenuProviders(key, messageId)?.[Number(ctx.match[1])];
+      if (provider === undefined) { await answerStale(ctx, key, isGeneral, messageId); return; }
+      await answerCallbackQuerySafely(ctx);
+      await rerenderPicker(key, messageId, isGeneral);
+      await askOpenCodeAccountName(key, provider.id, provider.name);
+    }));
+
+    // «Name it «<provider id>»» under the name prompt: the provider id is the name.
+    bot.action(accountOpenCodeNameItCallback, (ctx) => handleTap(ctx, async (key) => {
+      const capture = awaitingProfileName.get(keyToString(key));
+      if (capture?.kind !== 'openCodeName') { await answerCallbackQuerySafely(ctx, t('accounts.stale')); return; }
+      await answerCallbackQuerySafely(ctx);
+      await submitOpenCodeName(key, capture, capture.provider);
+    }));
+
+    bot.action(accountAddCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      awaitingProfileName.set(keyToString(key), { kind: 'claudeName' });
+      await answerCallbackQuerySafely(ctx);
+      await rerenderPicker(key, messageId, isGeneral);
+      await replyToThread(key, `${t('account.askName', { max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
+    }));
+
+    bot.action(accountAddApiCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      awaitingProfileName.set(keyToString(key), { kind: 'claudeApiName' });
+      await answerCallbackQuerySafely(ctx);
+      await rerenderPicker(key, messageId, isGeneral);
+      await replyToThread(key, `${t('account.askNameApi', { max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
+    }));
+
+    bot.action(accountAddProviderCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      awaitingProfileName.set(keyToString(key), { kind: 'providerId' });
+      await answerCallbackQuerySafely(ctx);
+      await rerenderPicker(key, messageId, isGeneral);
+      await replyToThread(key, `${t('accounts.askProvider')}\n${t('login.esc_hint')}`);
     }));
 
     bot.action(accountOpenCodePageCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       const page = messageId === null ? undefined : pageSnapshots.get(buildMessageSnapshotKey(key, messageId));
-      if (messageId === null || page === undefined) {
-        await answerCallbackQuerySafely(ctx, t('accounts.stale'));
-        await rerenderPicker(key, messageId, isGeneral);
-        return;
-      }
+      if (messageId === null || page === undefined) { await answerStale(ctx, key, isGeneral, messageId); return; }
       await answerCallbackQuerySafely(ctx);
-      await showProviderModelPage(key, messageId, page.providerId, page.models, Number(ctx.match[1]));
+      const { models, ...target } = page;
+      await showProviderModelPage(key, messageId, target, models, Number(ctx.match[1]));
     }));
 
     // A model on the open page: the switch. A refusal stays on the page; anything else returns to the screen, its ✓ moved.
     bot.action(accountOpenCodeModelCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       const page = messageId === null ? undefined : pageSnapshots.get(buildMessageSnapshotKey(key, messageId));
       const modelId = page?.models[Number(ctx.match[1])];
-      if (messageId === null || page === undefined || modelId === undefined) {
-        await answerCallbackQuerySafely(ctx, t('accounts.stale'));
-        await rerenderPicker(key, messageId, isGeneral);
-        return;
-      }
-      await handleModelPick(buildPickDeps(ctx, key, messageId, isGeneral), { backend: 'opencode', providerId: page.providerId, modelId });
-    }));
-
-    bot.action(accountLoginMenuCallback, (ctx) => handleTap(ctx, async (key, _isGeneral, messageId) => {
-      await answerCallbackQuerySafely(ctx);
-      if (messageId !== null) await editThreadMessage(key, messageId, t('account.pickLogin'), buildProfileChoiceKeyboard(buildAccountLoginCallback, true));
-    }));
-
-    bot.action(accountRemoveMenuCallback, (ctx) => handleTap(ctx, async (key, _isGeneral, messageId) => {
-      await answerCallbackQuerySafely(ctx);
-      if (Object.keys(getState().getClaudeProfileRecords()).length === 0) {
-        await replyToThread(key, t('account.nothingToRemove'));
-        return;
-      }
-      if (messageId !== null) await editThreadMessage(key, messageId, t('account.pickRemove'), buildProfileChoiceKeyboard(buildAccountRemoveCallback, false));
+      if (messageId === null || page === undefined || modelId === undefined) { await answerStale(ctx, key, isGeneral, messageId); return; }
+      await handleModelPick(buildPickDeps(ctx, key, messageId, isGeneral), {
+        backend: 'opencode',
+        providerId: page.providerId,
+        modelId,
+        ...(page.account === undefined ? {} : { account: page.account }),
+      });
     }));
 
     bot.action(accountBackCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
@@ -1149,7 +1343,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       const name = parseAccountCallbackName(ctx.match[0], accountLoginCallbackRe, { allowDefault: true });
       if (name === null) { await answerCallbackQuerySafely(ctx); return; }
       await answerCallbackQuerySafely(ctx);
-      await rerenderPicker(key, messageId, isGeneral); // the sub-picker is consumed back into the main picker
+      await rerenderPicker(key, messageId, isGeneral); // an account's own screen returns to the main screen
       const message = await loginProfile(key, name);
       if (message) await replyToThread(key, message);
     }));
@@ -1164,14 +1358,8 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       if (message) await replyToThread(key, message);
     }));
 
-    // «✏️ Rename an account» → the choice of the account, in the screen's own message (Back returns to the screen).
-    bot.action(accountRenameMenuCallback, (ctx) => handleTap(ctx, async (key, _isGeneral, messageId) => {
-      await answerCallbackQuerySafely(ctx);
-      if (messageId !== null) await editThreadMessage(key, messageId, t('account.pickRename'), buildProfileChoiceKeyboard(buildAccountRenameCallback, true));
-    }));
-
-    // An account of the choice (or an older screen's ✏️) → the choice turns back into the screen and the account's new display name is
-    // asked; once it is set the screen is re-rendered with it.
+    // ✏️ of a Claude account's screen → the screen turns back into the main one and the account's new display name is asked; once it is
+    // set the screen is re-rendered with it.
     bot.action(accountRenameCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       const name = parseAccountCallbackName(ctx.match[0], accountRenameCallbackRe, { allowDefault: true });
       if (name === null || !checkIsKnownProfile(name)) { await answerCallbackQuerySafely(ctx, t('account.unknown', { name: name ?? '?' })); return; }

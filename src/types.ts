@@ -1350,6 +1350,9 @@ export interface AgentAdapter extends EventEmitter {
    */
   getProviderCatalog?(): Promise<OpenCodeProviderCatalog>;
 
+  /** {@link getProviderCatalog} that never starts the server: the cached catalog, else one read from a running server, else `null`. */
+  peekProviderCatalog?(): Promise<OpenCodeProviderCatalog | null>;
+
   /**
    * Reload provider credentials after an out-of-band OAuth login. OpenCode
    * caches auth in its live server process, so its adapter performs a

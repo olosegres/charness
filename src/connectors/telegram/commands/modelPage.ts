@@ -15,7 +15,7 @@ import type { SessionKey } from '../../../sessionKey';
 import { t } from '../../../i18n';
 import { paginateList } from '../../../utils/paginateList';
 import { getModelShortLabel } from '../../../utils/modelPickerPlan';
-import { formatOpenCodeModelLimitSuffix, getRunningModelOfAccount, type FallbackChainEntry } from '../../../utils/fallbackChain';
+import { buildOpenCodeLimitKey, formatOpenCodeModelLimitSuffix, getRunningModelOfAccount, type FallbackChainEntry } from '../../../utils/fallbackChain';
 import type { OperatorSwitchOutcome } from '../../../utils/operatorSwitchPlan';
 import { answerCallbackQuerySafely } from './callbackToast';
 
@@ -117,6 +117,8 @@ export function buildProviderModelPage(input: ProviderModelPageInput): ProviderM
 
 export interface OpenCodeProviderPageInput {
   providerId: string;
+  /** The named login whose models the page lists; absent = the store login. */
+  account?: string;
   models: readonly string[];
   page: number;
   /** Where the topic runs: the page marks the rung's model when it is on this provider. */
@@ -135,9 +137,9 @@ export function buildOpenCodeProviderPage(input: OpenCodeProviderPageInput): Pro
     providerId: input.providerId,
     models: input.models,
     page: input.page,
-    current: getRunningModelOfAccount(input.rung, input.providerId),
+    current: getRunningModelOfAccount(input.rung, input.providerId, input.account),
     callbacks: input.callbacks,
-    getSuffix: (modelId) => formatOpenCodeModelLimitSuffix(`${input.providerId}/${modelId}`, input.limits, input.timezone, input.nowMs),
+    getSuffix: (modelId) => formatOpenCodeModelLimitSuffix(buildOpenCodeLimitKey({ providerId: input.providerId, modelId, account: input.account }), input.limits, input.timezone, input.nowMs),
   });
 }
 
@@ -177,6 +179,8 @@ export async function handleModelPick(deps: ProviderPickDeps, to: FallbackChainE
 
 export interface ProviderTapDeps extends ProviderPickDeps {
   providerId: string;
+  /** The named login tapped; absent = the store login (or a provider with no account named). */
+  account?: string;
   /** The provider's models (ids without the provider), `[]` when it lists none any more. */
   models: readonly string[];
   /** Where the topic runs now. */
@@ -189,10 +193,10 @@ export interface ProviderTapDeps extends ProviderPickDeps {
 
 /** @description A tap on an OpenCode provider's row, decided by {@link decideProviderTap}. */
 export async function handleProviderTap(deps: ProviderTapDeps): Promise<void> {
-  const decision = decideProviderTap({ models: deps.models, isHere: getRunningModelOfAccount(deps.rung, deps.providerId) !== null });
+  const decision = decideProviderTap({ models: deps.models, isHere: getRunningModelOfAccount(deps.rung, deps.providerId, deps.account) !== null });
   if (decision === 'stale') { await deps.answerStale(); return; }
   if (decision === 'switchNow') {
-    await handleModelPick(deps, { backend: 'opencode', providerId: deps.providerId, modelId: deps.models[0] });
+    await handleModelPick(deps, { backend: 'opencode', providerId: deps.providerId, modelId: deps.models[0], ...(deps.account === undefined ? {} : { account: deps.account }) });
     return;
   }
   await answerCallbackQuerySafely(deps.ctx);

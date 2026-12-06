@@ -233,7 +233,9 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
 
   it('«➕ Claude API account» creates the account and signs it in to the Claude Console in its own directory; the code message is deleted', async () => {
     const screen = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
-    assert.ok(topic.getKeyboardData(screen).some((row) => row.includes('acct_addapi')), 'the screen offers the API account');
+    await topic.tapAndAwaitAnswer(screen, 'acct_addmenu');
+    await topic.waitForMessageText('the ➕ service menu', screen, (text) => text.startsWith('➕ Add an account — which service?'));
+    assert.ok(topic.getKeyboardData(screen).some((row) => row.includes('acct_addapi')), 'the service menu offers the API account');
     await topic.tapAndAwaitAnswer(screen, 'acct_addapi');
     await topic.waitForMessage('the name question', (message) => message.text.includes('Name for the new API account'));
     await topic.sendAndAwaitReply(consoleAccount, `API account ${consoleAccount} created`);
@@ -261,7 +263,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
 
     const after = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
     assert.match(after.text, new RegExp(`• ${consoleAccount} — ops@example\\.com, 💳 API · pay per use`));
-    assert.ok(topic.getKeyboardLabels(after).flat().includes(`${consoleAccount} · ops@example.com 💳`));
+    assert.ok(topic.getKeyboardLabels(after).flat().includes(`Claude · ${consoleAccount} · ops@example.com 💳`));
   });
 
   it('a tap on the API account moves the topic onto it, same conversation, and says every request is billed', async () => {

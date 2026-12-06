@@ -3,7 +3,6 @@
  * (`/connect` OAuth) in a pty, relayed through the topic. See README.md in this folder.
  */
 import { promises as fsp } from 'fs';
-import * as os from 'os';
 import { getAdapter, getOpenCodeProfileAdapter } from '../adapters/createAdapter';
 import { getOpenCodeProfileEnv, readOpenCodeAccountIdentity, removeOpenCodeProfile, rereadOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import type { SessionKey } from '../sessionKey';
@@ -29,7 +28,7 @@ import {
 } from '../utils/claudeProfiles';
 import {
   getOpenCodeAuthFilePath,
-  getOpenCodeDataHome,
+  getOpenCodeStoreDataHome,
   checkProviderAuthed,
   buildOpenCodeAuthLoginArgs,
   checkIsOAuthInfoReady,
@@ -155,7 +154,7 @@ async function readOpenCodeProviderAuthed(providerId: string, profile?: OpenCode
 
 /** The `XDG_DATA_HOME` an OpenCode sign-in writes under: the named login's folder, else OpenCode's own store. */
 function getOpenCodeLoginDataHome(profile?: OpenCodeProfile): string {
-  return profile?.dataHome ?? getOpenCodeDataHome({ XDG_DATA_HOME: process.env.XDG_DATA_HOME, HOME: os.homedir() });
+  return profile?.dataHome ?? getOpenCodeStoreDataHome();
 }
 
 /** What a sign-in calls an OpenCode account: its name (a named login's label, the store login's name) and its provider's name. */

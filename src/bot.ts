@@ -13,6 +13,7 @@ import {
   getAdapter,
   getOpenCodeProfileAdapter,
   registerOpenCodeProfileReader,
+  removeOpenCodeAccount,
   getThreadAdapter,
   getThreadAdapterNameRaw,
   setThreadAdapter,
@@ -482,12 +483,13 @@ import {
 } from './utils/autoContinueOnLimit';
 import {
   getOpenCodeAuthFilePath,
+  getOpenCodeStoreDataHome,
   parseOAuthCallbackFromReply,
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
 import { createPendingOpenCodeMoves, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
-import { checkIsOpenCodeProfileSignedIn, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, setOpenCodeAccountLabelReader, type OpenCodeProfile } from './utils/openCodeProfiles';
-import { getOpenCodeProviderName } from './utils/openCodeProviderCatalog';
+import { checkIsOpenCodeProfileSignedIn, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeAccounts, listOpenCodeProfiles, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeProfile } from './utils/openCodeProfiles';
+import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
@@ -563,7 +565,6 @@ import {
   getFallbackSwitchTapDecision,
   parseOpenCodeModelLabel,
   pickOpenCodeAccountModel,
-  listOpenCodeProviders,
   checkIsSameFallbackAccount,
   resolveOpenCodeLimitedUntil,
   type FallbackChainEntry,
@@ -3197,6 +3198,7 @@ const {
   submitClaudeAuthLoginCode,
   checkIsOpenCodeOAuthAwaitingReply,
   cancelOpenCodeOAuthLogin,
+  cancelOpenCodeOAuthLoginsOfAccount,
   startOpenCodeOAuthLogin,
   submitOpenCodeOAuthReply,
   checkIsAnyLoginInProgress,
@@ -3217,14 +3219,24 @@ const {
 });
 
 /**
+ * The shared OpenCode server's provider catalog (`GET /provider`, cached by the adapter); `null` when it cannot be read. `isServerStartAllowed`
+ * false (a screen): never start the server for it — `null` while it is down.
+ */
+async function readOpenCodeProviderCatalog(options: { isServerStartAllowed: boolean }): Promise<OpenCodeProviderCatalog | null> {
+  const adapter = getAdapter(openCodeAdapterName);
+  const read = options.isServerStartAllowed ? adapter.getProviderCatalog?.() : adapter.peekProviderCatalog?.();
+  return await read?.catch((e: unknown) => {
+    console.warn('[accounts] the OpenCode provider catalog cannot be read:', e instanceof Error ? e.message : e);
+    return null;
+  }) ?? null;
+}
+
+/**
  * @description What sign-in messages call an OpenCode account (`profile` absent = OpenCode's own store): its name and its
  * provider's name from the default server's catalog (the provider id when the catalog cannot be read).
  */
 async function getOpenCodeAccountTitle(providerId: string, profile: OpenCodeProfile | undefined): Promise<OpenCodeAccountTitle> {
-  const catalog = await getAdapter(openCodeAdapterName).getProviderCatalog?.().catch((e: unknown) => {
-    console.warn('[connect] the OpenCode provider catalog cannot be read:', e instanceof Error ? e.message : e);
-    return null;
-  }) ?? null;
+  const catalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: true });
   return {
     name: profile?.label ?? getOpenCodeStoreAccountLabel(state.getOpenCodeDefaultLabels(), providerId),
     providerName: getOpenCodeProviderName(catalog, providerId),
@@ -9642,13 +9654,13 @@ async function applyClaudeProfileEverywhere(): Promise<void> {
 
 /** The OpenCode providers' usage (`utils/openCodeUsage.ts`): polled with the Claude profiles below, cached in `state.json`. */
 const openCodeUsagePoller = createOpenCodeUsagePoller({
-  readCredentials: () => readOpenCodeCredentials(getOpenCodeAuthFilePath({ XDG_DATA_HOME: process.env.XDG_DATA_HOME, HOME: os.homedir() })),
+  readCredentials: () => readOpenCodeCredentials(getOpenCodeAuthFilePath({ XDG_DATA_HOME: getOpenCodeStoreDataHome() })),
   getRecord: (providerId) => state.getOpenCodeProviderUsage(providerId),
   saveRecord: (providerId, record) => state.setOpenCodeProviderUsage(providerId, record),
 });
 const openCodeWorkerAccounts = createOpenCodeWorkerAccounts({
   getDataDir: resolveDataDir,
-  getDefaultEnv: () => ({ XDG_DATA_HOME: process.env.XDG_DATA_HOME, HOME: os.homedir() }),
+  getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeStoreDataHome() }),
   getDefaultUsage: () => state.getOpenCodeProviderUsage(chatGptProviderId),
   usageStore: {
     getAll: () => state.getOpenCodeAccountUsages(),
@@ -10589,8 +10601,36 @@ async function moveOpenCodeAccount(key: SessionKey, account: string | undefined,
   return { status: 'deferred', text: t('accounts.openCodeMoveDeferred', { name: formatOpenCodeAccountName(account) }) };
 }
 
+/**
+ * @description Remove a named OpenCode login (D21): its sign-ins under way stop first (none may write into it afterwards), each topic that
+ * runs on it moves to the provider's store login with its conversation, even mid-turn — its server stops with the login (`moved`); a topic
+ * the store login cannot take (no sign-in or no model of that provider) keeps its conversation and meets the provider's sign-in error at
+ * its next prompt (`stayed`). Then the login's files go, its server stops and its usage record is dropped.
+ */
+async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ moved: number; stayed: number }> {
+  await cancelOpenCodeOAuthLoginsOfAccount(profile.id);
+  let moved = 0;
+  let stayed = 0;
+  for (const { key } of state.listBindings()) {
+    if (state.getAgent(key)?.openCodeProfileId !== profile.id) continue;
+    const result = getTopicBackendFamily(key) === 'opencode' ? await moveOpenCodeAccount(key, undefined, null, { isAfterLimit: true }) : null;
+    if (result?.status === 'moved') moved += 1;
+    else stayed += 1;
+  }
+  await removeOpenCodeAccount(profile);
+  state.deleteOpenCodeAccountUsage(profile.id);
+  return { moved, stayed };
+}
+
 function formatOpenCodeAccountName(account: string | undefined): string {
   return account === undefined ? t('accounts.openCodeDefaultLabel') : getOpenCodeAccountLabel(account);
+}
+
+/** The named login `account` (absent = the store login) and the models its server offers, as `provider/model` labels; `null` when the login is gone. */
+async function readOpenCodeLoginModels(account: string | undefined): Promise<{ profile: OpenCodeProfile | undefined; models: string[] } | null> {
+  const profile = account === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), account);
+  if (account !== undefined && profile === undefined) return null;
+  return { profile, models: (await getOpenCodeProfileAdapter(profile).getAvailableModels?.()) ?? [] };
 }
 
 /**
@@ -10598,12 +10638,12 @@ function formatOpenCodeAccountName(account: string | undefined): string {
  * gone, the provider cannot be told (the store login with no model known) or the login offers no fitting model.
  */
 async function resolveOpenCodeMoveTarget(key: SessionKey, account: string | undefined, requestedModel: string | null): Promise<OpenCodeMoveTarget | null> {
-  const profile = account === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), account);
-  if (account !== undefined && !profile) return null;
+  const login = await readOpenCodeLoginModels(account);
+  if (login === null) return null;
+  const { profile, models } = login;
   const running = getThreadAdapter(key).getCurrentModel?.(key) ?? null;
   const providerId = profile?.provider ?? parseOpenCodeModelLabel(requestedModel ?? running ?? '')?.providerId;
   if (providerId === undefined) return null;
-  const models = await getOpenCodeProfileAdapter(profile).getAvailableModels?.() ?? [];
   const label = pickOpenCodeAccountModel({ models, providerId, requested: requestedModel, running });
   const parsed = label === null ? null : parseOpenCodeModelLabel(label);
   if (parsed === null) return null;
@@ -10875,8 +10915,17 @@ const {
   applyClaudeProfileEverywhere,
   noteClaudeAccountsChanged: () => noteClaudeProfileUsability(),
   switchTopicByOperator,
-  detectOpenCodeProviders: async () => listOpenCodeProviders((await getAdapter(openCodeAdapterName).getAvailableModels?.()) ?? []),
-  listOpenCodeModels: async () => (await getAdapter(openCodeAdapterName).getAvailableModels?.()) ?? [],
+  readOpenCodeAccounts: async () => {
+    const catalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
+    return { catalog, accounts: listOpenCodeAccounts({ dataDir: resolveDataDir(), storeDataHome: getOpenCodeStoreDataHome(), catalog, env: process.env, storeLabels: state.getOpenCodeDefaultLabels() }) };
+  },
+  listOpenCodeModelsOfAccount: async (account) => (await readOpenCodeLoginModels(account))?.models ?? [],
+  getOpenCodeAccountUsage: (account) => {
+    if (account.id === openCodeStoreAccountId) return state.getOpenCodeProviderUsage(account.provider);
+    const usage = openCodeWorkerAccounts.getAccounts().find(({ id, isDefault }) => !isDefault && id === account.id)?.usage;
+    return usage === null || usage === undefined ? undefined : { usage };
+  },
+  removeOpenCodeLogin: removeNamedOpenCodeLogin,
   getTopicRun: (key) => ({ family: getTopicBackendFamily(key), rung: getTopicFallbackPosition(key) }),
   disconnectOpenCodeProvider: applyProviderDisconnect,
   startOpenCodeConnect: showConnectMethodPicker,

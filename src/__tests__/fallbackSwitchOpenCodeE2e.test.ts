@@ -692,17 +692,18 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     assert.equal(readAgent(claudeToOpenCode.threadId)?.opencodeSessionId, session.id);
   });
 
-  it('`/accounts` on an OpenCode topic: another provider (one model) switches the model at once — same session, no question; the provider the topic runs on carries the ✓ and its model', async () => {
+  it('`/accounts` on an OpenCode topic: an account of another provider (one model) switches the model at once — same session, no question; the account the topic runs on carries the ✓', async () => {
     const session = getOpenCodeSessionOf(claudeToOpenCode.folder);
     const sentMessageId = fakeTelegram.pushOperatorMessage(claudeToOpenCode.threadId, '/accounts');
-    const picker = await claudeTopic.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && claudeTopic.getKeyboardData(message).flat().some((data) => data.startsWith('acct_ocuse_')));
-    assert.match(picker.text, /^👤 This topic runs on: OpenCode openai\/gpt-5\n\n/, 'the title says where the topic really runs');
-    const providerRows = claudeTopic.getKeyboardLabels(picker).filter((row) => row.length === 3 && row[2] === '🔌').map((row) => row[0]);
-    assert.deepEqual(providerRows, ['anthropic', '✓ openai · gpt-5', 'google']);
-    assert.equal(claudeTopic.getKeyboardLabels(picker).flat().some((label) => label.startsWith('✓ Main') || label.startsWith('✓ work')), false, 'no Claude account carries the ✓ while OpenCode runs');
+    const picker = await claudeTopic.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && claudeTopic.getKeyboardData(message).flat().includes('acct_oc_0'));
+    assert.match(picker.text, /^👤 This topic runs on: OpenCode «openai» · openai\/gpt-5\n\nClaude Code\n\n/, 'the header says where the topic really runs');
+    assert.match(picker.text, /\n\nOpenCode\n\n✓ openai — OpenAI · no sign-in needed · 1 topic\(s\)\n\n• google — Google · no sign-in needed · 1 topic\(s\)\n\n• anthropic — Anthropic · no sign-in needed · 1 topic\(s\)\n\n/, 'the accounts in OpenCode\'s provider order, one block each, with the topics on each');
+    const accountRows = claudeTopic.getKeyboardLabels(picker).flat().filter((label) => label.includes('OpenCode · '));
+    assert.deepEqual(accountRows, ['✓ OpenCode · openai', 'OpenCode · google', 'OpenCode · anthropic']);
+    assert.equal(claudeTopic.getKeyboardLabels(picker).flat().some((label) => label.startsWith('✓ Claude')), false, 'no Claude account carries the ✓ while OpenCode runs');
 
     const questionsBefore = claudeTopic.listMessages().filter(checkIsSwitchQuestion).length;
-    const googleData = claudeTopic.getKeyboardData(picker).flat()[claudeTopic.getKeyboardLabels(picker).flat().indexOf('google')];
+    const googleData = claudeTopic.getKeyboardData(picker).flat()[claudeTopic.getKeyboardLabels(picker).flat().indexOf('OpenCode · google')];
     const toast = await claudeTopic.tapAndAwaitAnswer(picker, googleData);
     assert.match(toast, /gemini-2\.5-pro/);
     assert.equal(claudeTopic.listMessages().filter(checkIsSwitchQuestion).length, questionsBefore, 'no question');
@@ -712,7 +713,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     await getCharness().waitFor('the next prompt to reach OpenCode', agentStartTimeoutMs, () => fakeOpenCode.prompts.length > promptsBefore);
     assert.equal(fakeOpenCode.prompts.at(-1)?.sessionId, session.id, 'the same session');
     assert.equal(fakeOpenCode.prompts.at(-1)?.model, chainOpenCodeModelAlternative);
-    await getCharness().waitFor('the picker to show where the topic runs now', replyTimeoutMs, () => picker.text.startsWith(`👤 This topic runs on: OpenCode ${chainOpenCodeModelAlternative}`));
+    await getCharness().waitFor('the picker to show where the topic runs now', replyTimeoutMs, () => picker.text.startsWith(`👤 This topic runs on: OpenCode «google» · ${chainOpenCodeModelAlternative}`));
   });
 
   it('a ChatGPT subscription\'s usage (seeded) shows on the /limits board and in /accounts; an API-key provider says so; the figures survive the screens', async () => {
@@ -737,24 +738,31 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     assert.equal(board.rowLabel('OpenCode · google'), '✓ OpenCode · google');
 
     const sentMessageId = fakeTelegram.pushOperatorMessage(claudeToOpenCode.threadId, '/accounts');
-    const picker = await claudeTopic.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && message.text.includes('OpenCode providers'));
-    assert.match(picker.text, /• openai — ChatGPT subscription\n {4}⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d/);
-    assert.match(picker.text, /✓ google — API key\n/);
+    const picker = await claudeTopic.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && message.text.includes('\n\nOpenCode\n\n'));
+    assert.match(picker.text, /\n\n• openai — OpenAI · no sign-in needed( · \d+ topic\(s\))?\n {4}⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d\n\n/, 'the subscription\'s windows hang under its block');
+    assert.match(picker.text, /\n\n✓ google — Google · no sign-in needed · \d+ topic\(s\)\n\n/, 'the account the topic runs on carries the ✓');
     const usage = readPersistedState(getLayout()).openCodeProviderUsage as Record<string, { usage?: { buckets: unknown[] } }> | undefined;
     assert.equal(usage?.openai?.usage?.buckets.length, 2, 'the poller left the seeded snapshot alone (auth.json lists no such provider)');
   });
 
-  it('adds two named ChatGPT accounts from /accounts and routes the same topic session through each selected login', async () => {
+  it('adds two named ChatGPT accounts through ➕ → OpenCode · OpenAI and routes the same topic session through each selected login', async () => {
     const threadId = claudeToOpenCode.threadId;
     const sessionId = getOpenCodeSessionOf(claudeToOpenCode.folder).id;
-    const openAccounts = () => claudeTopic.sendAndAwaitReply('/accounts', 'OpenCode providers');
+    const openAccounts = () => claudeTopic.sendAndAwaitReply('/accounts', 'This topic runs on');
+    const tapRow = (screen: Awaited<ReturnType<typeof openAccounts>>, label: string) => {
+      const index = claudeTopic.getKeyboardLabels(screen).flat().indexOf(label);
+      assert.ok(index >= 0, `the row «${label}» is on the screen`);
+      return claudeTopic.tapAndAwaitAnswer(screen, claudeTopic.getKeyboardData(screen).flat()[index]);
+    };
     const defaultAuth = path.join(getLayout().instanceHome, '.local', 'share', 'opencode', 'auth.json');
     const defaultAuthBefore = fs.existsSync(defaultAuth) ? fs.readFileSync(defaultAuth, 'utf8') : null;
 
     for (const [label, id] of [['Work ChatGPT', 'work-chatgpt'], ['Personal ChatGPT', 'personal-chatgpt']]) {
       const screen = await openAccounts();
-      await claudeTopic.tapAndAwaitAnswer(screen, 'acct_addchatgpt');
-      await claudeTopic.waitForMessage('the name prompt', (message) => message.message_id > screen.message_id && message.text.includes('Send a name for this ChatGPT account'));
+      await claudeTopic.tapAndAwaitAnswer(screen, 'acct_addmenu');
+      await claudeTopic.waitForMessageText('the ➕ service menu', screen, (text) => text.startsWith('➕ Add an account — which service?'));
+      await tapRow(screen, 'OpenCode · OpenAI');
+      await claudeTopic.waitForMessage('the name prompt', (message) => message.message_id > screen.message_id && message.text.startsWith('➕ Name for the new OpenAI account'));
       fakeTelegram.pushOperatorMessage(threadId, label);
       const menu = await claudeTopic.waitForMessage('the sign-in method menu', (message) => message.message_id > screen.message_id && message.text.startsWith(`🔐 «${label}» (OpenAI) — how to sign in?`));
       assert.deepEqual(claudeTopic.getKeyboardLabels(menu), [['🌐 ChatGPT in the browser'], ['📟 ChatGPT with a device code'], ['🔑 API key']]);
@@ -767,9 +775,16 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     assert.equal(fs.existsSync(defaultAuth) ? fs.readFileSync(defaultAuth, 'utf8') : null, defaultAuthBefore);
 
     let screen = await openAccounts();
-    assert.ok(screen.text.includes('• Work ChatGPT') && screen.text.includes('• Personal ChatGPT'));
+    assert.ok(screen.text.includes('\n\n• Work ChatGPT — OpenAI · ') && screen.text.includes('\n\n• Personal ChatGPT — OpenAI · '));
+    assert.match(screen.text, /^👤 This topic runs on: OpenCode «google» · /, 'the earlier scenario left the topic on Google');
     for (const [label, id] of [['Work ChatGPT', 'work-chatgpt'], ['Personal ChatGPT', 'personal-chatgpt']]) {
-      await claudeTopic.tapAndAwaitAnswer(screen, `acct_chatgpt_use_${id}`);
+      await tapRow(screen, `OpenCode · ${label} · openai`);
+      if (id === 'work-chatgpt') {
+        // From Google the login of another provider opens its own model page; from there on the topic runs OpenAI, and the next
+        // login of the same provider takes the conversation at once, its model kept.
+        await claudeTopic.waitForMessageText('the login\'s model page', screen, (text) => text === 'OpenCode · openai — pick the model for this topic:');
+        await tapRow(screen, 'gpt-5');
+      }
       await getCharness().waitFor('the check mark to follow the selected account', replyTimeoutMs, () => screen.text.includes(`✓ ${label}`));
       const probe = `ACCOUNT-${id}`;
       ask(threadId, probe);
@@ -791,8 +806,8 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     assert.ok(screen.text.includes('✓ Personal ChatGPT'), 'the selected account survived the restart');
     assert.equal(readProfilePid(), profilePid, 'the bot adopted the same profile server instead of starting another');
     assert.equal(readAgent(threadId)?.opencodeSessionId, sessionId);
-    await claudeTopic.tapAndAwaitAnswer(screen, 'acct_chatgpt_default');
-    await getCharness().waitFor('the default provider to get its check mark again', replyTimeoutMs, () => screen.text.includes('✓ openai') && !screen.text.includes('✓ Personal ChatGPT'));
+    await tapRow(screen, 'OpenCode · openai');
+    await getCharness().waitFor('the store login to get its check mark again', replyTimeoutMs, () => screen.text.includes('\n✓ openai — ') && !screen.text.includes('✓ Personal ChatGPT'));
   });
 
   it('an idle Claude account frozen at 100 % — stale, its resets already passed, no token to re-read it — shows a bare 0 % with the stale mark on /limits and /accounts, never «100% 🔄 in 1m»', async () => {

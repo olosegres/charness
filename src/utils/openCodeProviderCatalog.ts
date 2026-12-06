@@ -71,6 +71,11 @@ const openCodeProviderRanks: Readonly<Record<string, number>> = {
 };
 const unrankedProviderRank = Number.MAX_SAFE_INTEGER;
 
+/** @description Whether OpenCode's own `auth login` features the provider (its short list, ahead of the rest). */
+export function checkIsFeaturedOpenCodeProvider(providerId: string): boolean {
+  return openCodeProviderRanks[providerId] !== undefined;
+}
+
 /** @description Sorts providers the way OpenCode lists them: its featured ones first in its order, then the rest by name. */
 export function compareOpenCodeProviders(a: { id: string; name: string }, b: { id: string; name: string }): number {
   const rankDifference = (openCodeProviderRanks[a.id] ?? unrankedProviderRank) - (openCodeProviderRanks[b.id] ?? unrankedProviderRank);

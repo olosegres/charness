@@ -140,6 +140,21 @@ describe('OpenCodeAdapter.getProviderCatalog', () => {
     assert.equal(calls.filter((call) => call.urlPath === '/provider').length, 2);
   });
 
+  it('the peek never starts a server: the cached catalog, else a read only while the server runs, else null', async () => {
+    resetOpenCodeProviderCaches();
+    const { adapter, calls } = createConnectAdapter({}, { all: [{ id: 'openrouter', name: 'OpenRouter' }], connected: ['openrouter'] });
+    let isRunning = false;
+    adapter['ensureProviderAuthServerReady'] = async () => { throw new Error('a peek must never bring the server up'); };
+    adapter['serverRestartOps'] = { ...adapter['serverRestartOps'], checkIsServerRunning: async () => isRunning };
+    assert.equal(await adapter.peekProviderCatalog(), null);
+    assert.equal(calls.length, 0);
+    isRunning = true;
+    assert.deepEqual((await adapter.peekProviderCatalog())?.connected, ['openrouter']);
+    isRunning = false;
+    assert.deepEqual((await adapter.peekProviderCatalog())?.connected, ['openrouter'], 'the cache answers while it is fresh');
+    assert.equal(calls.length, 1);
+  });
+
   it('a named login\'s adapter keeps its own catalog and reads it again from a new server generation (a sign-in restarts it)', async () => {
     resetOpenCodeProviderCaches();
     const calls: OpenCodeApiRequest[] = [];

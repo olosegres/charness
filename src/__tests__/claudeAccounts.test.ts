@@ -28,6 +28,9 @@ import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
 import { signOutDefaultClaudeLogin, type ClaudeAuthStatus } from '../utils/claudeProfiles';
 import { createClaudeProfileSync } from '../utils/claudeProfileSync';
+import { createOpenCodeProfile, removeOpenCodeProfile, type OpenCodeAccount } from '../utils/openCodeProfiles';
+import type { OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
+import type { ClaudeProfileUsageSource } from '../utils/claudeProfileUsageLines';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
 import type { BackendFamily } from '../utils/backendSwitchPlan';
 import type { OperatorSwitchOutcome } from '../utils/operatorSwitchPlan';
@@ -57,7 +60,17 @@ let accountsChangedCalls = 0;
  */
 let operatorSwitchOutcome: OperatorSwitchOutcome | null = null;
 const operatorSwitches: Array<{ key: SessionKey; to: FallbackChainEntry }> = [];
-let openCodeProviders: string[] = [];
+/** The OpenCode accounts the stand-in bot lists (store logins and named ones) and its provider catalog. */
+let openCodeAccounts: OpenCodeAccount[] = [];
+let openCodeCatalog: OpenCodeProviderCatalog | null = null;
+let isOpenCodeUnreadable = false;
+/** The stand-in `/accounts` usage of an OpenCode account (a ChatGPT subscription's windows). */
+const openCodeUsage = new Map<string, ClaudeProfileUsageSource>();
+const removedOpenCodeLogins: string[] = [];
+const openCodeSignIns: Array<{ key: SessionKey; profileId: string }> = [];
+const openCodeMoves: Array<{ key: SessionKey; profileId: string | undefined }> = [];
+/** The accounts the models were asked of (`undefined` = the store login). */
+const modelsAskedOf: Array<string | undefined> = [];
 /** The catalog behind a provider's model page (`provider/model` labels). */
 let openCodeModels: string[] = [];
 /** Where the stand-in bot says the topic runs: `family` null = no agent. */
@@ -72,6 +85,17 @@ let isMissingFromLimitsList = false;
 const checkedApiKeys: string[] = [];
 /** What the stand-in `claude auth status` answers per config dir (`null` key = the default profile). */
 const statusByDir = new Map<string | null, ClaudeAuthStatus | null>();
+
+/** A store login of OpenCode as the accounts reader lists it (an API key unless `extra` says otherwise). */
+function buildStoreAccount(provider: string, extra: Partial<OpenCodeAccount> = {}): OpenCodeAccount {
+  return { id: 'default', provider, providerName: provider, label: provider, source: 'store', isSignedIn: true, authKind: 'apiKey', dataHome: '/nowhere', ...extra };
+}
+
+/** A named OpenCode login on disk; a removed one's folder stays (by design), so an earlier test's folder of the id is cleared first. */
+function createNamedOpenCodeLogin(id: string, label: string, provider: string) {
+  fs.rmSync(path.join(dataDir, 'opencode-profiles', id), { recursive: true, force: true });
+  return createOpenCodeProfile(dataDir, id, label, provider);
+}
 
 function setStatus(configDir: string | null, status: ClaudeAuthStatus | null): void {
   statusByDir.set(configDir, status);
@@ -117,8 +141,21 @@ describe('claudeAccounts: /accounts over its ports', () => {
         appliedKeys.push(key);
         return { kind: 'switched', text: t('account.setThisTopic', { name: to.profile, apply: t(`account.applied.${applyOutcome}`) }), label: `Claude «${to.profile}»` };
       },
-      detectOpenCodeProviders: async () => openCodeProviders,
-      listOpenCodeModels: async () => openCodeModels,
+      readOpenCodeAccounts: async () => {
+        if (isOpenCodeUnreadable) throw new Error('the OpenCode server is down');
+        return { accounts: openCodeAccounts, catalog: openCodeCatalog };
+      },
+      listOpenCodeModelsOfAccount: async (account) => {
+        modelsAskedOf.push(account);
+        return openCodeModels;
+      },
+      getOpenCodeAccountUsage: (account) => openCodeUsage.get(`${account.id}/${account.provider}`),
+      removeOpenCodeLogin: async (profile) => {
+        removedOpenCodeLogins.push(profile.id);
+        removeOpenCodeProfile(profile);
+        openCodeAccounts = openCodeAccounts.filter((account) => account.id !== profile.id);
+        return { moved: 1, stayed: 0 };
+      },
       getTopicRun: () => topicRun,
       disconnectOpenCodeProvider: async (key, providerId) => {
         disconnected.push({ key, providerId });
@@ -127,8 +164,13 @@ describe('claudeAccounts: /accounts over its ports', () => {
         startedConnects.push({ key, providerId });
       },
       // The setting is `/limits`'s (`fallbackChain.ts`); here a stand-in writes the same state and words it tersely.
-      showOpenCodeSignInMethods: async () => {},
-      pickOpenCodeProfile: async () => '',
+      showOpenCodeSignInMethods: async (key, profile) => {
+        openCodeSignIns.push({ key, profileId: profile.id });
+      },
+      pickOpenCodeProfile: async (key, profile) => {
+        openCodeMoves.push({ key, profileId: profile?.id });
+        return `moved to ${profile?.label ?? 'the store login'}`;
+      },
       applyAutoSwitch: async (key, isGeneral, enabled) => {
         if (isGeneral) await harness.state.setClaudeAutoSwitchOnLimitGlobalDefault(enabled);
         else await harness.state.setClaudeAutoSwitchOnLimitOverride(key, enabled);
@@ -156,54 +198,52 @@ describe('claudeAccounts: /accounts over its ports', () => {
   it('registers /account and /accounts (the hidden alias and the menu name) and the buttons', () => {
     assert.deepEqual(harness.registeredCommandNames, ['account', 'accounts']);
     assert.deepEqual(harness.registeredActionPatterns, [
-      'acct_addchatgpt',
-      String(/^acct_chatgpt_(use|login)_([a-z0-9_-]+)$/),
-      'acct_chatgpt_default',
+      String(/^acct_(?:addchatgpt|chatgpt_(?:use|login)_[a-z0-9_-]+|chatgpt_default|dc_\d{1,2}|dcok_\d{1,2}|dcre_\d{1,2}|ocuse_\d{1,2}|renmenu|login_menu|rm_menu)$/),
       String(/^acct_use_([a-z0-9][a-z0-9_-]{0,31})$/),
       'acct_follow',
+      String(/^acct_oc_(\d{1,3})$/),
+      'acct_mgl',
+      String(/^acct_mg_([a-z0-9][a-z0-9_-]{0,31})$/),
+      String(/^acct_ocmg_(\d{1,3})$/),
+      String(/^acct_ocsi_(\d{1,3})$/),
+      String(/^acct_ocrn_(\d{1,3})$/),
+      String(/^acct_ocrm_(\d{1,3})$/),
+      String(/^acct_ocrmok_(\d{1,3})$/),
+      'acct_addmenu',
+      String(/^acct_addpg_(\d{1,3})$/),
+      String(/^acct_addp_(\d{1,3})$/),
+      'acct_ocname',
       'acct_add',
       'acct_addapi',
       'acct_ocadd',
-      String(/^acct_dc_(\d{1,2})$/),
-      String(/^acct_dcok_(\d{1,2})$/),
-      String(/^acct_dcre_(\d{1,2})$/),
-      String(/^acct_ocuse_(\d{1,2})$/),
       String(/^acct_ocpg_(\d{1,3})$/),
       String(/^acct_ocm_(\d{1,3})$/),
-      'acct_login_menu',
-      'acct_rm_menu',
       'acct_back',
       String(/^acct_login_([a-z0-9][a-z0-9_-]{0,31})$/),
       String(/^acct_signin_([a-z0-9][a-z0-9_-]{0,31})$/),
-      'acct_renmenu',
       String(/^acct_ren_([a-z0-9][a-z0-9_-]{0,31})$/),
       String(/^acct_rm_([a-z0-9][a-z0-9_-]{0,31})$/),
       String(/^acct_rmok_([a-z0-9][a-z0-9_-]{0,31})$/),
       'acct_autosw_on',
       'acct_autosw_off',
-    ]);
+    ], 'the retired buttons first: their exact words must win over the account-id patterns');
   });
 
-  it('the bare command renders the picker: ~/.claude alone as «Main», active, with the action row', async () => {
+  it('the bare command renders the screen: «Claude Code» with ~/.claude alone as «Main», active; OpenCode empty; the hints; one full-width row, then ⚙️ Manage and ➕ Add', async () => {
     await harness.runCommand('account');
     const picker = harness.replies.at(-1);
-    assert.match(picker?.text ?? '', /✓ Main — me@example\.com, personal max/);
-    assert.doesNotMatch(picker?.text ?? '', /default/, 'the word «default» names neither ~/.claude nor General\'s pick any more');
-    assert.deepEqual(harness.getKeyboardData(picker), [
-      ['acct_use_default', 'acct_login_default', 'acct_rm_default'],
-      ['acct_renmenu'],
-      ['acct_addchatgpt'],
-      ['acct_add', 'acct_ocadd'],
-      ['acct_addapi'],
-    ], 'Claude rows keep pick, re-login and remove; the add controls include a separate ChatGPT login');
-    assert.deepEqual(harness.getKeyboardLabels(picker).slice(0, 2), [['✓ Main · me@example.com', '🔑', '🗑'], ['✏️ Rename an account']]);
-    assert.match(picker?.text ?? '', /OpenCode providers: none connected yet/);
+    assert.equal(picker?.text, [
+      '👤 This topic runs on: Claude «Main»',
+      'Claude Code\n\n✓ Main — me@example.com, personal max',
+      'OpenCode — none yet. ➕ Add connects a provider.',
+      'Usage: % of each window used, then when it resets (🔄 in 2h = in two hours).\nTap an account to move this topic to it; ⚙️ signs one in again, renames or removes it.\nWhat happens on a usage limit is set in /limits_autoswitch.',
+    ].join('\n\n'));
+    assert.deepEqual(harness.getKeyboardData(picker), [['acct_use_default'], ['acct_mgl', 'acct_addmenu']]);
+    assert.deepEqual(harness.getKeyboardLabels(picker), [['✓ Claude · Main · me@example.com'], ['⚙️ Manage', '➕ Add']]);
     // The default's probe lands on its hidden record (the usage ranking and the CLI twin read it there), never on the registry.
     assert.equal(harness.state.getClaudeProfileInfo('default')?.email, 'me@example.com');
     assert.equal(harness.state.getClaudeProfileRecord('default'), undefined);
     assert.deepEqual(Object.keys(harness.state.getClaudeProfileRecords()), []);
-    assert.match(picker?.text ?? '', /Usage: % of each window used/);
-    assert.match(picker?.text ?? '', /Tap an account or a provider to switch this topic to it .*🔑 .*🗑 .*🔌 disconnects a provider/);
   });
 
   it('the usage refresh is bounded like /limits\'s: the picker is posted when the budget ends even if the usage endpoint never answers, and a normal refresh still asks for the minute\'s cache', async () => {
@@ -245,7 +285,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     const text = harness.replies.at(-1)?.text ?? '';
     assert.match(text, /✓ Main — me@example\.com, personal max\n {4}⏱ 5h 5% 🔄 in 4h · week 20% 🔄 in 5d 8h \(stale\)\n {4}⛔ at its limit until /);
     assert.doesNotMatch(text, /Fable \d|Fable —/, 'no Fable window → nothing about Fable on the line');
-    assert.ok(text.indexOf('Usage: % of each window used') < text.indexOf('OpenCode providers'), 'the usage hint (the percentages are USED) sits right after the account list');
+    assert.ok(text.indexOf('Usage: % of each window used') > text.indexOf('⛔ at its limit'), 'the usage hint (the percentages are USED) closes the screen, under every account');
     harness.state.setClaudeProfileLimitedUntil('default', null);
     await harness.state.upsertClaudeProfileRecord('default', { usage: undefined });
   });
@@ -308,15 +348,12 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.equal(startedLogins.at(-1)?.profile.name, 'team');
   });
 
-  it('the picker now lists both, buttons bake the names, and a logged-out profile says so', async () => {
+  it('the screen lists every account as a block, one blank line apart; a row bakes the id; a signed-out account is its sign-in, 🔑', async () => {
     await harness.runCommand('account');
     const picker = harness.replies.at(-1);
-    assert.match(picker?.text ?? '', /• work — work@example\.com, corporate team/);
-    assert.match(picker?.text ?? '', /• team — not signed in/);
-    assert.deepEqual(harness.getKeyboardData(picker)[0], ['acct_use_default', 'acct_login_default', 'acct_rm_default']);
-    assert.deepEqual(harness.getKeyboardData(picker)[1], ['acct_use_work', 'acct_login_work', 'acct_rm_work']);
-    assert.deepEqual(harness.getKeyboardData(picker)[2], ['acct_use_team', 'acct_login_team', 'acct_rm_team']);
-    assert.deepEqual(harness.getKeyboardData(picker)[3], ['acct_renmenu'], '✏️ once, under the accounts');
+    assert.match(picker?.text ?? '', /\n\n• work — work@example\.com, corporate team\n\n• team — not signed in\n\n/);
+    assert.deepEqual(harness.getKeyboardData(picker).slice(0, 4), [['acct_use_default'], ['acct_use_work'], ['acct_login_team'], ['acct_mgl', 'acct_addmenu']]);
+    assert.deepEqual(harness.getKeyboardLabels(picker).slice(1, 3), [['Claude · work · work@example.com'], ['🔑 Claude · team']]);
   });
 
   it('the sign-in button of a message that is NOT the picker (`acct_signin_<name>`: the private sign-out message, a signed-out /limits row) starts the very sign-in 🔑 starts and leaves its message as it is; 🔑 of the picker turns its message into the picker', async () => {
@@ -493,9 +530,13 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.equal(harness.state.getClaudeProfileOverride(harness.key), 'team');
     await harness.runCommand('account');
     const picker = harness.replies.at(-1);
-    await harness.tapButton(picker!.messageId!, 'acct_rm_menu'); // the old sub-picker still answers
-    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_rm_work'], ['acct_rm_team'], ['acct_back']]);
-    await harness.tapButton(picker!.messageId!, 'acct_rm_team'); // the same data the row's 🗑 sends
+    await harness.tapButton(picker!.messageId!, 'acct_mgl');
+    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_mg_default'], ['acct_mg_work'], ['acct_mg_team'], ['acct_back']]);
+    await harness.tapButton(picker!.messageId!, 'acct_mg_team');
+    // Bound topics are counted; the harness topic picked it but is bound to no folder.
+    assert.match(harness.edits.at(-1)?.text ?? '', /^👤 Claude account «team»\nteam@example\.com, personal pro\n0 topic\(s\) run on it\.$/);
+    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_login_team'], ['acct_ren_team'], ['acct_rm_team'], ['acct_mgl']]);
+    await harness.tapButton(picker!.messageId!, 'acct_rm_team');
     assert.match(harness.edits.at(-1)?.text ?? '', /Remove profile team \(team@example\.com\)\? .* 1 topic/);
     const callsBefore = applyEverywhereCalls;
     await harness.tapButton(picker!.messageId!, 'acct_rmok_team');
@@ -546,59 +587,90 @@ describe('claudeAccounts: /accounts over its ports', () => {
     }
   });
 
-  it('the OpenCode part: a topic\'s provider row is [pick] [🔑] [🔌]; the 🔌 asks first and only the confirmation disconnects', async () => {
-    openCodeProviders = ['openai', 'openrouter'];
-    await harness.runCommand('accounts');
-    const screen = harness.replies.at(-1)!;
-    assert.match(screen.text ?? '', /OpenCode providers \(connected\):\n• openai\n• openrouter/);
-    const rows = harness.getKeyboardData(screen);
-    assert.deepEqual(rows.filter((row) => row[0].startsWith('acct_ocuse_')), [['acct_ocuse_0', 'acct_dcre_0', 'acct_dc_0'], ['acct_ocuse_1', 'acct_dcre_1', 'acct_dc_1']], 'a provider row mirrors an account row: pick, 🔑 connect again, 🔌 disconnect');
-    assert.deepEqual(harness.getKeyboardLabels(screen).find((row) => row.some((label) => label.includes('openrouter'))), ['openrouter', '🔑', '🔌'], 'the pick names the provider; the two icons are the same as an account row\'s');
-    assert.deepEqual(rows.at(-2)?.slice(-2), ['acct_add', 'acct_ocadd']);
-    assert.deepEqual(rows.at(-1), ['acct_addapi']);
-    await harness.tapButton(screen.messageId!, 'acct_dc_1');
-    assert.match(harness.edits.at(-1)?.text ?? '', /Disconnect openrouter\?/);
-    assert.deepEqual(disconnected, [], 'asking disconnects nothing');
-    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_dcok_1'], ['acct_back']]);
-    await harness.tapButton(screen.messageId!, 'acct_dcok_1');
-    assert.deepEqual(disconnected, [{ key: harness.key, providerId: 'openrouter' }]);
-    assert.equal(harness.getKeyboardData(harness.edits.at(-1)).some((row) => row[0] === 'acct_ocuse_0'), true, 'the screen is re-rendered in place');
+  it('the OpenCode section: every account a block, one blank line apart, the provider and how it is signed in; one full-width row each, the provider id only where the name differs', async () => {
+    const second = createNamedOpenCodeLogin('second', 'Second', 'openai');
+    openCodeAccounts = [
+      buildStoreAccount('openai', { providerName: 'OpenAI', authKind: 'subscription', plan: 'pro', email: 'me@example.com' }),
+      { ...buildStoreAccount('openai', { providerName: 'OpenAI', authKind: null, isSignedIn: false }), id: 'second', label: 'Second', source: 'named', dataHome: second.dataHome },
+      buildStoreAccount('openrouter', { providerName: 'OpenRouter', source: 'env', authKind: null, envVar: 'OPENROUTER_API_KEY' }),
+      buildStoreAccount('opencode', { providerName: 'OpenCode Zen', source: 'none', authKind: null }),
+    ];
+    try {
+      await harness.runCommand('accounts');
+      const screen = harness.replies.at(-1)!;
+      assert.match(screen.text ?? '', /\n\nOpenCode\n\n• openai — OpenAI · ChatGPT pro, me@example\.com\n\n• Second — OpenAI · 🔑 not signed in\n\n• openrouter — OpenRouter · key from OPENROUTER_API_KEY\n\n• opencode — OpenCode Zen · no sign-in needed\n\nUsage: /);
+      const rows = harness.getKeyboardData(screen);
+      assert.deepEqual(rows.filter((row) => row[0].startsWith('acct_oc_')), [['acct_oc_0'], ['acct_oc_1'], ['acct_oc_2'], ['acct_oc_3']]);
+      assert.deepEqual(harness.getKeyboardLabels(screen).filter((row) => row[0].includes('OpenCode')).map((row) => row[0]), ['OpenCode · openai', '🔑 OpenCode · Second · openai', 'OpenCode · openrouter', 'OpenCode · opencode']);
+
+      // A named login without its sign-in: the tap is its sign-in (the provider's method menu).
+      await harness.tapButton(screen.messageId!, 'acct_oc_1');
+      assert.deepEqual(openCodeSignIns.at(-1), { key: harness.key, profileId: 'second' });
+    } finally {
+      removeOpenCodeProfile(second);
+      openCodeAccounts = [];
+    }
   });
 
-  it('in General a provider row stays connect / disconnect only: [🔌 Disconnect X] [🔑], no pick', async () => {
-    openCodeProviders = ['openai', 'openrouter'];
+  it('⚙️ Manage lists every account; an OpenCode account\'s screen offers 🔑 · ✏️ · 🔌 (a store login) and ⬅️ to the list; 🔌 asks first and only the confirmation disconnects', async () => {
+    openCodeAccounts = ['openai', 'openrouter'].map((provider) => buildStoreAccount(provider, { providerName: provider === 'openai' ? 'OpenAI' : 'OpenRouter' }));
+    await harness.runCommand('accounts');
+    const screen = harness.replies.at(-1)!;
+    await harness.tapButton(screen.messageId!, 'acct_mgl');
+    const list = harness.edits.at(-1)!;
+    assert.equal(list.text, '⚙️ Which account?');
+    assert.deepEqual(harness.getKeyboardData(list).slice(-3), [['acct_ocmg_0'], ['acct_ocmg_1'], ['acct_back']]);
+    await harness.tapButton(screen.messageId!, 'acct_ocmg_1');
+    assert.equal(harness.edits.at(-1)?.text, '🔌 OpenCode account «openrouter»\nOpenRouter · API key\n0 topic(s) run on it.');
+    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_ocsi_1'], ['acct_ocrn_1'], ['acct_ocrm_1'], ['acct_mgl']]);
+    assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).map((row) => row[0]), ['🔑 Sign in again', '✏️ Rename', '🔌 Disconnect', '⬅️ Back']);
+    await harness.tapButton(screen.messageId!, 'acct_ocrm_1');
+    assert.match(harness.edits.at(-1)?.text ?? '', /^🔌 Disconnect «openrouter» \(OpenRouter\)\? Its sign-in is removed from OpenCode's own store/);
+    assert.deepEqual(disconnected, [], 'asking disconnects nothing');
+    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_ocrmok_1'], ['acct_ocmg_1']]);
+    await harness.tapButton(screen.messageId!, 'acct_ocrmok_1');
+    assert.deepEqual(disconnected, [{ key: harness.key, providerId: 'openrouter' }]);
+    assert.match(harness.edits.at(-1)?.text ?? '', /^👤 This topic runs on:/, 'the screen is re-rendered in place');
+
+    const signInsBefore = startedConnects.length;
+    await harness.tapButton(screen.messageId!, 'acct_ocsi_0');
+    assert.deepEqual(startedConnects.slice(signInsBefore), [{ key: harness.key, providerId: 'openai' }], 'a store login signs in again by /connect');
+  });
+
+  it('in General a Claude row sets the account for all topics and an OpenCode row opens that account\'s own screen — a topic picks its OpenCode account itself', async () => {
+    openCodeAccounts = ['openai'].map((provider) => buildStoreAccount(provider));
     isGeneralTopic = true;
     try {
       await harness.runCommand('accounts');
       const screen = harness.replies.at(-1)!;
-      const rows = harness.getKeyboardData(screen);
-      assert.deepEqual(rows.filter((row) => row[0].startsWith('acct_dc_')), [['acct_dc_0', 'acct_dcre_0'], ['acct_dc_1', 'acct_dcre_1']]);
-      assert.equal(rows.flat().some((data) => data.startsWith('acct_ocuse_')), false);
-      assert.deepEqual(harness.getKeyboardLabels(screen).find((row) => row.some((label) => label.includes('openrouter'))), ['🔌 Disconnect openrouter', '🔑']);
-      assert.match(screen.text ?? '', /Tap an account to use it in all topics\. ✏️ renames an account, 🔑 signs an account or provider in again, 🗑 removes an account, 🔌 disconnects a provider\./);
-      await harness.tapButton(screen.messageId!, 'acct_ocuse_0'); // an old keyboard from a topic
-      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'An OpenCode model is picked inside a topic.');
+      assert.match(screen.text ?? '', /^👤 Claude account for all topics: \S+\n\nClaude Code\n\n/);
+      assert.match(screen.text ?? '', /Tap a Claude account to use it in all topics \(topics with their own pick keep it\)\.\nTap an OpenCode account to manage it/);
+      operatorSwitches.length = 0;
+      await harness.tapButton(screen.messageId!, 'acct_oc_0');
+      assert.match(harness.edits.at(-1)?.text ?? '', /^🔌 OpenCode account «openai»/);
+      assert.deepEqual(operatorSwitches, [], 'nothing moves');
     } finally {
       isGeneralTopic = false;
     }
   });
 
-  it('the title and the ✓ say where the topic REALLY runs: the account its session runs on (not the pick), OpenCode with its model, none while OpenCode\'s model is unknown', async () => {
-    openCodeProviders = [];
+  it('the header and the ✓ say where the topic REALLY runs: the account its session runs on (not the pick), the OpenCode account with its model, none while OpenCode\'s model is unknown', async () => {
+    openCodeAccounts = [];
     const savedOverride = harness.state.getClaudeProfileOverride(harness.key);
     await harness.state.setClaudeProfileOverride(harness.key, 'default');
     try {
       topicRun = { family: 'claude', rung: { backend: 'claude', profile: 'work', model: null } };
       await harness.runCommand('accounts');
       let screen = harness.replies.at(-1)!;
-      assert.match(screen.text ?? '', /^👤 This topic runs on: Claude «work»\n\n• Main — .*\n✓ work — /, 'the session runs on «work» although the pick is «default» (a switch is deferred)');
+      assert.match(screen.text ?? '', /^👤 This topic runs on: Claude «work»\n\nClaude Code\n\n• Main — .*\n\n✓ work — /, 'the session runs on «work» although the pick is «default» (a switch is deferred)');
       assert.deepEqual(harness.getKeyboardLabels(screen).slice(0, 2).map((row) => row[0].startsWith('✓')), [false, true]);
 
-      topicRun = { family: 'opencode', rung: { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' } };
+      openCodeAccounts = [{ ...buildStoreAccount('openai'), id: 'second', label: 'Second', source: 'named' }];
+      topicRun = { family: 'opencode', rung: { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'second' } };
       await harness.runCommand('accounts');
       screen = harness.replies.at(-1)!;
-      assert.match(screen.text ?? '', /^👤 This topic runs on: OpenCode openai\/gpt-5\n\n• Main — /);
-      assert.equal(harness.getKeyboardLabels(screen).flat().some((label) => label.startsWith('✓')), false, 'no Claude account carries the ✓ while OpenCode runs');
+      assert.match(screen.text ?? '', /^👤 This topic runs on: OpenCode «Second» · openai\/gpt-5\n\nClaude Code\n\n• Main — /);
+      assert.deepEqual(harness.getKeyboardLabels(screen).flat().filter((label) => label.startsWith('✓')), ['✓ OpenCode · Second · openai'], 'only the OpenCode account carries the ✓');
 
       topicRun = { family: 'opencode', rung: null };
       await harness.runCommand('accounts');
@@ -606,42 +678,37 @@ describe('claudeAccounts: /accounts over its ports', () => {
 
       topicRun = { family: null, rung: null };
       await harness.runCommand('accounts');
-      assert.match(harness.replies.at(-1)?.text ?? '', /^👤 This topic runs on: Claude «Main»\n\n✓ Main — /, 'with no agent the next start\'s account (the pick) is where it will run');
+      assert.match(harness.replies.at(-1)?.text ?? '', /^👤 This topic runs on: Claude «Main»\n\nClaude Code\n\n✓ Main — /, 'with no agent the next start\'s account (the pick) is where it will run');
     } finally {
       await harness.state.setClaudeProfileOverride(harness.key, savedOverride ?? null);
       topicRun = { family: null, rung: null };
+      openCodeAccounts = [];
     }
   });
 
-  it('a provider signed in through a ChatGPT subscription shows its usage like an account; an API-key provider says so; the provider the topic runs on carries the ✓ and its model', async () => {
-    openCodeProviders = ['openai', 'openrouter', 'google'];
+  it('an OpenCode account\'s usage hangs under its block like a Claude account\'s; the account the topic runs on carries the ✓', async () => {
     const inHours = (hours: number): string => new Date(Date.now() + hours * 3_600_000 + 30_000).toISOString();
-    harness.state.setOpenCodeProviderUsage('openai', {
-      authKind: 'subscription',
+    openCodeAccounts = [
+      buildStoreAccount('openai', { providerName: 'OpenAI', authKind: 'subscription' }),
+      buildStoreAccount('openrouter', { providerName: 'OpenRouter' }),
+    ];
+    openCodeUsage.set('default/openai', {
       usage: { fetchedAt: new Date().toISOString(), source: 'api', buckets: [{ kind: 'session', percent: 12, resetsAt: inHours(3), scopeModel: null }, { kind: 'weekly_all', percent: 40, resetsAt: inHours(100), scopeModel: null }] },
     });
-    harness.state.setOpenCodeProviderUsage('openrouter', { authKind: 'apiKey' });
-    harness.state.setOpenCodeProviderUsage('google', { authKind: 'subscription' });
     topicRun = { family: 'opencode', rung: { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' } };
     try {
       await harness.runCommand('accounts');
       const screen = harness.replies.at(-1)!;
-      assert.match(screen.text ?? '', /🔌 OpenCode providers \(connected\):\n✓ openai — ChatGPT subscription\n {4}⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d \d+h\n• openrouter — API key\n• google\n/);
-      assert.deepEqual(harness.getKeyboardLabels(screen).filter((row) => row.length === 3 && row[1] === '🔑' && row[2] === '🔌').map((row) => row[0]), ['✓ openai · gpt-5', 'openrouter', 'google']);
-      isGeneralTopic = true;
-      await harness.runCommand('accounts');
-      assert.match(harness.replies.at(-1)?.text ?? '', /\n• openai — ChatGPT subscription\n {4}⏱ 5h 12%/, 'General shows the usage too, with no ✓ on a provider');
+      assert.match(screen.text ?? '', /\n\nOpenCode\n\n✓ openai — OpenAI · ChatGPT subscription\n {4}⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d \d+h\n\n• openrouter — OpenRouter · API key\n\n/);
+      assert.deepEqual(harness.getKeyboardLabels(screen).filter((row) => row[0].includes('OpenCode')).map((row) => row[0]), ['✓ OpenCode · openai', 'OpenCode · openrouter']);
     } finally {
-      isGeneralTopic = false;
+      openCodeUsage.clear();
       topicRun = { family: null, rung: null };
-      harness.state.setOpenCodeProviderUsage('openai', { authKind: 'unknown' });
-      harness.state.setOpenCodeProviderUsage('openrouter', { authKind: 'unknown' });
-      harness.state.setOpenCodeProviderUsage('google', { authKind: 'unknown' });
     }
   });
 
-  it('a provider row opens its model page (the shared one: ✓ on the running model, ⛔ on a limited one, Back to /accounts); a pick goes through the switch path and the screen returns', async () => {
-    openCodeProviders = ['openai', 'openrouter'];
+  it('the ✓ account opens its model page (the shared one: ✓ on the running model, ⛔ on a limited one, Back to /accounts); a pick goes through the switch path and the screen returns', async () => {
+    openCodeAccounts = ['openai', 'openrouter'].map((provider) => buildStoreAccount(provider));
     openCodeModels = ['openai/gpt-5', 'openai/gpt-5-mini', 'openrouter/deepseek-chat'];
     topicRun = { family: 'opencode', rung: { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' } };
     await harness.state.setOpenCodeModelLimitedUntil('openai/gpt-5-mini', new Date(Date.now() + 3_600_000 * 2).toISOString());
@@ -650,14 +717,13 @@ describe('claudeAccounts: /accounts over its ports', () => {
     try {
       await harness.runCommand('accounts');
       const screen = harness.replies.at(-1)!;
-      await harness.tapButton(screen.messageId!, 'acct_ocuse_0');
+      await harness.tapButton(screen.messageId!, 'acct_oc_0');
       const page = harness.edits.at(-1)!;
       assert.equal(page.text, 'OpenCode · openai — pick the model for this topic:');
       const labels = harness.getKeyboardLabels(page);
       assert.equal(labels[0][0], 'gpt-5 ✓');
       assert.match(labels[1][0], /^gpt-5-mini ⛔ /);
       assert.deepEqual(harness.getKeyboardData(page), [['acct_ocm_0'], ['acct_ocm_1'], ['acct_back']]);
-      assert.equal(labels.at(-1)?.[0], '⬅️ Back');
 
       await harness.tapButton(screen.messageId!, 'acct_ocm_1');
       assert.deepEqual(operatorSwitches, [{ key: harness.key, to: { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5-mini' } }]);
@@ -665,7 +731,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       assert.match(harness.edits.at(-1)?.text ?? '', /^👤 This topic runs on:/, 'back on the screen');
 
       // «Back» returns to the screen too; a model button of a screen that shows no page is out of date.
-      await harness.tapButton(screen.messageId!, 'acct_ocuse_0');
+      await harness.tapButton(screen.messageId!, 'acct_oc_0');
       await harness.tapButton(screen.messageId!, 'acct_back');
       assert.match(harness.edits.at(-1)?.text ?? '', /^👤 This topic runs on:/);
       const editsBefore = harness.edits.length;
@@ -680,8 +746,43 @@ describe('claudeAccounts: /accounts over its ports', () => {
     }
   });
 
-  it('a provider with ONE model is picked at once (unless the topic runs on it); a refusal keeps the page, an asked question has no toast', async () => {
-    openCodeProviders = ['solo', 'openrouter'];
+  it('a tap on another login of the provider the topic runs moves the conversation onto it; a login of another provider opens ITS model page and the pick carries the account', async () => {
+    const second = createNamedOpenCodeLogin('second', 'Second', 'openai');
+    const team = createNamedOpenCodeLogin('team', 'Team', 'openrouter');
+    openCodeAccounts = [
+      buildStoreAccount('openai'),
+      { ...buildStoreAccount('openai'), id: 'second', label: 'Second', source: 'named', dataHome: second.dataHome },
+      { ...buildStoreAccount('openrouter'), id: 'team', label: 'Team', source: 'named', dataHome: team.dataHome },
+    ];
+    openCodeModels = ['openrouter/a', 'openrouter/b'];
+    topicRun = { family: 'opencode', rung: { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' } };
+    await harness.state.setBinding(harness.key, 'folder');
+    operatorSwitches.length = 0;
+    modelsAskedOf.length = 0;
+    try {
+      await harness.runCommand('accounts');
+      const screen = harness.replies.at(-1)!;
+      await harness.tapButton(screen.messageId!, 'acct_oc_1');
+      assert.deepEqual(openCodeMoves.at(-1), { key: harness.key, profileId: 'second' });
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'moved to Second');
+      assert.deepEqual(operatorSwitches, [], 'the same provider: no model page, no switch path');
+
+      await harness.tapButton(screen.messageId!, 'acct_oc_2');
+      assert.deepEqual(modelsAskedOf, ['team'], 'the models are the login\'s own');
+      assert.equal(harness.edits.at(-1)?.text, 'OpenCode · openrouter — pick the model for this topic:');
+      await harness.tapButton(screen.messageId!, 'acct_ocm_1');
+      assert.deepEqual(operatorSwitches, [{ key: harness.key, to: { backend: 'opencode', providerId: 'openrouter', modelId: 'b', account: 'team' } }]);
+    } finally {
+      removeOpenCodeProfile(second);
+      removeOpenCodeProfile(team);
+      openCodeAccounts = [];
+      await harness.state.removeBinding(harness.key);
+      topicRun = { family: null, rung: null };
+    }
+  });
+
+  it('an account with ONE model is picked at once (unless the topic runs on it); a refusal keeps the page, an asked question has no toast', async () => {
+    openCodeAccounts = ['solo', 'openrouter'].map((provider) => buildStoreAccount(provider));
     openCodeModels = ['solo/only', 'openrouter/a', 'openrouter/b'];
     topicRun = { family: 'claude', rung: { backend: 'claude', profile: 'default', model: null } };
     await harness.state.setBinding(harness.key, 'folder');
@@ -689,16 +790,16 @@ describe('claudeAccounts: /accounts over its ports', () => {
     try {
       await harness.runCommand('accounts');
       const screen = harness.replies.at(-1)!;
-      await harness.tapButton(screen.messageId!, 'acct_ocuse_0');
+      await harness.tapButton(screen.messageId!, 'acct_oc_0');
       assert.deepEqual(operatorSwitches, [{ key: harness.key, to: { backend: 'opencode', providerId: 'solo', modelId: 'only' } }]);
       assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '✅ This topic runs on OpenCode solo/only.');
 
       operatorSwitchOutcome = { kind: 'asked' };
-      await harness.tapButton(screen.messageId!, 'acct_ocuse_0');
+      await harness.tapButton(screen.messageId!, 'acct_oc_0');
       assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '', 'the hand-over question is the answer');
 
       operatorSwitchOutcome = { kind: 'refused', text: '⚠️ no luck' };
-      await harness.tapButton(screen.messageId!, 'acct_ocuse_1');
+      await harness.tapButton(screen.messageId!, 'acct_oc_1');
       await harness.tapButton(screen.messageId!, 'acct_ocm_0');
       assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '⚠️ no luck');
       assert.match(harness.edits.at(-1)?.text ?? '', /pick the model for this topic/, 'a refusal leaves the page');
@@ -707,8 +808,8 @@ describe('claudeAccounts: /accounts over its ports', () => {
       operatorSwitchOutcome = null;
       operatorSwitches.length = 0;
       await harness.runCommand('accounts');
-      await harness.tapButton(harness.replies.at(-1)!.messageId!, 'acct_ocuse_0');
-      assert.deepEqual(operatorSwitches, [], 'the topic runs on the provider already: its page opens instead');
+      await harness.tapButton(harness.replies.at(-1)!.messageId!, 'acct_oc_0');
+      assert.deepEqual(operatorSwitches, [], 'the topic runs on the account already: its page opens instead');
       assert.equal(harness.getKeyboardLabels(harness.edits.at(-1))[0][0], 'only ✓');
     } finally {
       operatorSwitchOutcome = null;
@@ -718,7 +819,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
   });
 
   it('the open model pages are remembered for the newest 50 screens only: a page left far back in the history is out of date and switches nothing', async () => {
-    openCodeProviders = ['openai'];
+    openCodeAccounts = ['openai'].map((provider) => buildStoreAccount(provider));
     openCodeModels = ['openai/gpt-5', 'openai/gpt-5-mini'];
     topicRun = { family: 'claude', rung: { backend: 'claude', profile: 'default', model: null } };
     await harness.state.setBinding(harness.key, 'folder');
@@ -726,11 +827,11 @@ describe('claudeAccounts: /accounts over its ports', () => {
     try {
       await harness.runCommand('accounts');
       const oldest = harness.replies.at(-1)!.messageId!;
-      await harness.tapButton(oldest, 'acct_ocuse_0');
+      await harness.tapButton(oldest, 'acct_oc_0');
       assert.match(harness.edits.at(-1)?.text ?? '', /pick the model for this topic/, 'the page of the first screen is open');
       for (let newer = 0; newer < 50; newer += 1) {
         await harness.runCommand('accounts');
-        await harness.tapButton(harness.replies.at(-1)!.messageId!, 'acct_ocuse_0');
+        await harness.tapButton(harness.replies.at(-1)!.messageId!, 'acct_oc_0');
       }
       await harness.tapButton(oldest, 'acct_ocm_0');
       assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
@@ -741,12 +842,12 @@ describe('claudeAccounts: /accounts over its ports', () => {
     }
   });
 
-  it('an unbound topic is told to bind a folder before it picks a provider', async () => {
-    openCodeProviders = ['openai'];
+  it('an unbound topic is told to bind a folder before it picks an OpenCode account', async () => {
+    openCodeAccounts = ['openai'].map((provider) => buildStoreAccount(provider));
     openCodeModels = ['openai/gpt-5', 'openai/gpt-5-mini'];
     operatorSwitches.length = 0;
     await harness.runCommand('accounts');
-    await harness.tapButton(harness.replies.at(-1)!.messageId!, 'acct_ocuse_0');
+    await harness.tapButton(harness.replies.at(-1)!.messageId!, 'acct_oc_0');
     assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '📁 Bind a folder first: /bind <subdir>. The agent only ever runs inside the bound folder.');
     await harness.runCommand('accounts', 'use openai/gpt-5');
     assert.equal(harness.replies.at(-1)?.text, '📁 Bind a folder first: /bind <subdir>. The agent only ever runs inside the bound folder.');
@@ -782,27 +883,124 @@ describe('claudeAccounts: /accounts over its ports', () => {
     }
   });
 
-  it('the provider snapshot belongs to its CHAT: a disconnect tap from another chat on the same message id resolves no provider', async () => {
-    openCodeProviders = ['openai', 'openrouter'];
+  it('the account snapshot belongs to its CHAT: a tap from another chat on the same message id resolves no account', async () => {
+    openCodeAccounts = ['openai', 'openrouter'].map((provider) => buildStoreAccount(provider));
     await harness.runCommand('accounts');
     const screen = harness.replies.at(-1)!;
     const editsBefore = harness.edits.length;
-    await harness.asForeignChat(() => harness.tapButton(screen.messageId!, 'acct_dc_1'));
+    await harness.asForeignChat(() => harness.tapButton(screen.messageId!, 'acct_ocrm_1'));
     assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
-    assert.ok(!harness.edits.slice(editsBefore).some((edit) => /Disconnect openrouter\?/.test(edit.text)), 'no confirmation for a provider of another chat\'s screen');
-    await harness.tapButton(screen.messageId!, 'acct_dc_1');
-    assert.match(harness.edits.at(-1)?.text ?? '', /Disconnect openrouter\?/, 'this chat\'s own tap still resolves against its snapshot');
+    assert.ok(!harness.edits.slice(editsBefore).some((edit) => /Disconnect «openrouter»/.test(edit.text)), 'no question about an account of another chat\'s screen');
+    await harness.tapButton(screen.messageId!, 'acct_ocrm_1');
+    assert.match(harness.edits.at(-1)?.text ?? '', /Disconnect «openrouter»/, 'this chat\'s own tap still resolves against its snapshot');
   });
 
-  it('a disconnect tap on a message with no provider snapshot (or an index past it) only re-renders', async () => {
+  it('a tap on a message with no account snapshot, an index past it or an account gone since only re-renders; a button of the screen before the redo too', async () => {
     const stray = (await harness.core.replyToThread(harness.key, 'an old screen'))!;
-    const editsBefore = harness.edits.length;
-    await harness.tapButton(stray, 'acct_dcok_0');
-    assert.equal(disconnected.length, 1, 'nothing more was disconnected');
+    const disconnectedBefore = disconnected.length;
+    let editsBefore = harness.edits.length;
+    await harness.tapButton(stray, 'acct_ocrmok_0');
+    assert.equal(disconnected.length, disconnectedBefore, 'nothing was disconnected');
     assert.equal(harness.edits.length, editsBefore + 1);
+
+    openCodeAccounts = ['openai'].map((provider) => buildStoreAccount(provider));
+    await harness.runCommand('accounts');
+    const screen = harness.replies.at(-1)!;
+    openCodeAccounts = [];
+    await harness.tapButton(screen.messageId!, 'acct_ocrmok_0');
+    assert.equal(disconnected.length, disconnectedBefore, 'an account gone since is not acted on');
+    assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
+
+    for (const retired of ['acct_chatgpt_default', 'acct_chatgpt_use_second', 'acct_dc_0', 'acct_ocuse_0', 'acct_rm_menu', 'acct_renmenu', 'acct_addchatgpt']) {
+      editsBefore = harness.edits.length;
+      await harness.tapButton(screen.messageId!, retired);
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.', retired);
+      assert.match(harness.edits.at(-1)?.text ?? '', /^👤 This topic runs on:/, `${retired}: the screen is drawn anew`);
+      assert.equal(harness.edits.length, editsBefore + 1);
+    }
   });
 
-  it('«➕ OpenCode provider» arms a provider-id capture: the next plain message starts the /connect flow for it; a bad id keeps it armed; /esc-style cancel disarms', async () => {
+  it('➕ opens the service menu in place: Claude\'s two kinds, OpenCode\'s featured providers in its order, More providers… (10 a page, by name), ✍️ Type a provider id, ⬅️', async () => {
+    const extra = Array.from({ length: 12 }, (_, index) => ({ id: `p${String(index).padStart(2, '0')}`, name: `Provider ${String(index).padStart(2, '0')}`, source: null, env: [] }));
+    openCodeCatalog = {
+      providers: [
+        { id: 'openrouter', name: 'OpenRouter', source: null, env: [] },
+        ...extra,
+        { id: 'openai', name: 'OpenAI', source: null, env: [] },
+        { id: 'opencode', name: 'OpenCode Zen', source: null, env: [] },
+      ],
+      connected: [],
+    };
+    try {
+      await harness.runCommand('accounts');
+      const screen = harness.replies.at(-1)!;
+      await harness.tapButton(screen.messageId!, 'acct_addmenu');
+      const menu = harness.edits.at(-1)!;
+      assert.match(menu.text, /^➕ Add an account — which service\?\nClaude Code: /);
+      assert.deepEqual(harness.getKeyboardLabels(menu).map((row) => row[0]), [
+        'Claude Code · subscription', 'Claude Code · API credits 💳', 'OpenCode · OpenCode Zen', 'OpenCode · OpenAI', 'OpenCode · OpenRouter', 'OpenCode · More providers…', '✍️ Type a provider id', '⬅️ Back',
+      ]);
+      assert.deepEqual(harness.getKeyboardData(menu).map((row) => row[0]), ['acct_add', 'acct_addapi', 'acct_addp_0', 'acct_addp_1', 'acct_addp_2', 'acct_addpg_0', 'acct_ocadd', 'acct_back']);
+
+      await harness.tapButton(screen.messageId!, 'acct_addpg_0');
+      const page = harness.edits.at(-1)!;
+      assert.equal(page.text, '➕ OpenCode providers');
+      assert.deepEqual(harness.getKeyboardLabels(page).slice(0, 10).map((row) => row[0]), ['OpenAI', 'OpenCode Zen', 'OpenRouter', 'Provider 00', 'Provider 01', 'Provider 02', 'Provider 03', 'Provider 04', 'Provider 05', 'Provider 06']);
+      assert.deepEqual(harness.getKeyboardLabels(page).at(-3), ['◀', '1 / 2', '▶']);
+      assert.deepEqual(harness.getKeyboardData(page).slice(-2), [['acct_ocadd'], ['acct_addmenu']]);
+      await harness.tapButton(screen.messageId!, 'acct_addpg_1');
+      assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).slice(0, 5).map((row) => row[0]), ['Provider 07', 'Provider 08', 'Provider 09', 'Provider 10', 'Provider 11']);
+    } finally {
+      openCodeCatalog = null;
+    }
+  });
+
+  it('a provider of ➕: its name step (Name it «<provider id>» while that name is free); the provider\'s first account is its store login, a further one a named login with the method menu; a taken name is refused; a pasted key is deleted', async () => {
+    openCodeCatalog = { providers: [{ id: 'openrouter', name: 'OpenRouter', source: null, env: [] }], connected: [] };
+    openCodeAccounts = [];
+    try {
+      await harness.runCommand('accounts');
+      const screen = harness.replies.at(-1)!;
+      await harness.tapButton(screen.messageId!, 'acct_addmenu');
+      await harness.tapButton(screen.messageId!, 'acct_addp_0');
+      const prompt = harness.replies.at(-1)!;
+      assert.match(prompt.text ?? '', /^➕ Name for the new OpenRouter account — up to 40 characters: any language, spaces, @ \(e\.g\. Work or me@company\)\.\nSend it as the next message\.\n/);
+      assert.deepEqual(harness.getKeyboardData(prompt), [['acct_ocname']]);
+      assert.deepEqual(harness.getKeyboardLabels(prompt), [['Name it «openrouter»']]);
+      assert.match(harness.edits.at(-1)?.text ?? '', /^👤 This topic runs on:/, 'the screen returned to its main page');
+      const connectsBefore = startedConnects.length;
+      await harness.tapButton(prompt.messageId!, 'acct_ocname');
+      assert.deepEqual(startedConnects.slice(connectsBefore), [{ key: harness.key, providerId: 'openrouter' }], 'no store login yet: the store one signs in');
+      assert.equal(harness.state.getOpenCodeDefaultLabels().openrouter, undefined, 'named by its provider id: no name kept');
+
+      // The store login exists now: a further account is a named login of its own.
+      openCodeAccounts = [buildStoreAccount('openrouter', { providerName: 'OpenRouter' })];
+      await harness.tapButton(screen.messageId!, 'acct_addmenu');
+      await harness.tapButton(screen.messageId!, 'acct_addp_0');
+      assert.equal(harness.getKeyboardData(harness.replies.at(-1)).length, 0, '«openrouter» is taken: no one-tap name');
+      await accounts.submitProfileName(harness.key, 'OPENROUTER');
+      assert.match(harness.replies.at(-1)?.text ?? '', /^❌ The account «openrouter» already has that name\./);
+      await accounts.submitProfileName(harness.key, 'work');
+      assert.match(harness.replies.at(-1)?.text ?? '', /^❌ The account «work» already has that name\./, 'a Claude account\'s name is taken too');
+      const key = `sk-or-v1-${'a'.repeat(48)}`;
+      const pasted = (await harness.core.replyToThread(harness.key, 'the pasted message'))!;
+      await accounts.submitProfileName(harness.key, key, pasted);
+      assert.equal(harness.deletedMessageIds.at(-1), pasted);
+      assert.match(harness.replies.at(-1)?.text ?? '', /^🔐 That looked like a key, so the message was deleted\./);
+      assert.ok(!harness.replies.some((reply) => (reply.text ?? '').includes(key)), 'the key is never echoed');
+      await accounts.submitProfileName(harness.key, 'Team Router');
+      assert.deepEqual(openCodeSignIns.at(-1), { key: harness.key, profileId: 'team-router' });
+      assert.equal(fs.readFileSync(path.join(dataDir, 'opencode-profiles', 'team-router', 'provider'), 'utf8'), 'openrouter');
+      assert.equal(accounts.checkIsAwaitingProfileName(harness.key), false);
+    } finally {
+      openCodeCatalog = null;
+      openCodeAccounts = [];
+      await harness.state.setOpenCodeDefaultLabel('openrouter', null);
+    }
+  });
+
+  it('«✍️ Type a provider id» arms a provider-id capture: a bad id keeps it armed, a good one leads to the name step; /esc-style cancel disarms', async () => {
+    openCodeAccounts = [];
     await harness.runCommand('accounts');
     const screen = harness.replies.at(-1)!;
     await harness.tapButton(screen.messageId!, 'acct_ocadd');
@@ -811,11 +1009,91 @@ describe('claudeAccounts: /accounts over its ports', () => {
     await accounts.submitProfileName(harness.key, 'bad!id');
     assert.match(harness.replies.at(-1)?.text ?? '', /Invalid provider id/);
     assert.equal(accounts.checkIsAwaitingProfileName(harness.key), true);
-    await accounts.submitProfileName(harness.key, ' OpenRouter ');
-    assert.deepEqual(startedConnects, [{ key: harness.key, providerId: 'openrouter' }]);
-    assert.equal(accounts.checkIsAwaitingProfileName(harness.key), false);
+    await accounts.submitProfileName(harness.key, ' MyProxy ');
+    assert.match(harness.replies.at(-1)?.text ?? '', /^➕ Name for the new myproxy account/);
+    const connectsBefore = startedConnects.length;
+    await accounts.submitProfileName(harness.key, 'Proxy');
+    assert.deepEqual(startedConnects.slice(connectsBefore), [{ key: harness.key, providerId: 'myproxy' }]);
+    assert.equal(harness.state.getOpenCodeDefaultLabels().myproxy, 'Proxy', 'the store login keeps the name it was given');
+    await harness.runCommand('accounts', 'add proxy');
+    assert.match(harness.replies.at(-1)?.text ?? '', /^❌ The account «Proxy» already has that name\./, 'taken while its sign-in has not landed');
+    await harness.state.setOpenCodeDefaultLabel('myproxy', null);
     await harness.tapButton(screen.messageId!, 'acct_ocadd');
     assert.equal(accounts.cancelProfileNameCapture(harness.key), 'add');
+  });
+
+  it('✏️ of an OpenCode account: a named login\'s label file, a store login\'s name in state.json; the rules of every name', async () => {
+    const second = createNamedOpenCodeLogin('second', 'Second', 'openai');
+    openCodeAccounts = [buildStoreAccount('openai'), { ...buildStoreAccount('openai'), id: 'second', label: 'Second', source: 'named', dataHome: second.dataHome }];
+    try {
+      await harness.runCommand('accounts');
+      const screen = harness.replies.at(-1)!;
+      await harness.tapButton(screen.messageId!, 'acct_ocrn_1');
+      assert.match(harness.replies.at(-1)?.text ?? '', /^✏️ New name for «Second»/);
+      await accounts.submitProfileName(harness.key, 'Main');
+      assert.match(harness.replies.at(-1)?.text ?? '', /^❌ The account «Main» already has that name\./);
+      await accounts.submitProfileName(harness.key, 'Personal');
+      assert.equal(harness.replies.at(-1)?.text, '✅ «Second» is now called «Personal».');
+      assert.equal(fs.readFileSync(path.join(second.dataHome, 'label'), 'utf8'), 'Personal');
+
+      await harness.tapButton(screen.messageId!, 'acct_ocrn_0');
+      await accounts.submitProfileName(harness.key, 'ChatGPT Home');
+      assert.equal(harness.state.getOpenCodeDefaultLabels().openai, 'ChatGPT Home');
+    } finally {
+      await harness.state.setOpenCodeDefaultLabel('openai', null);
+      removeOpenCodeProfile(second);
+      openCodeAccounts = [];
+    }
+  });
+
+  it('🗑 of a named OpenCode login names the topics on it and where they go; the confirmation removes it through its port (sign-ins stopped, topics moved, files gone)', async () => {
+    const second = createNamedOpenCodeLogin('second', 'Second', 'openai');
+    openCodeAccounts = [
+      buildStoreAccount('openai', { label: 'Home' }),
+      { ...buildStoreAccount('openai', { providerName: 'OpenAI', email: 'second@example.com' }), id: 'second', label: 'Second', source: 'named', dataHome: second.dataHome },
+    ];
+    await harness.state.setBinding(harness.key, 'folder');
+    topicRun = { family: 'opencode', rung: { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'second' } };
+    try {
+      await harness.runCommand('accounts');
+      const screen = harness.replies.at(-1)!;
+      await harness.tapButton(screen.messageId!, 'acct_ocrm_1');
+      assert.equal(harness.edits.at(-1)?.text, '🗑 Remove the OpenCode account «Second» (OpenAI · second@example.com)? Its sign-in is deleted. 1 topic(s) run on it and move to «Home» with their conversation.');
+      assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_ocrmok_1'], ['acct_ocmg_1']]);
+      assert.deepEqual(removedOpenCodeLogins, [], 'asking removes nothing');
+      await harness.tapButton(screen.messageId!, 'acct_ocrmok_1');
+      assert.deepEqual(removedOpenCodeLogins, ['second']);
+      assert.equal(fs.existsSync(path.join(second.dataHome, 'label')), false);
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '✅ OpenCode account «Second» removed. 1 topic(s) moved to «Home».');
+    } finally {
+      removedOpenCodeLogins.length = 0;
+      openCodeAccounts = [];
+      await harness.state.removeBinding(harness.key);
+      topicRun = { family: null, rung: null };
+    }
+  });
+
+  it('typed verbs find an OpenCode account by its name, after the Claude accounts: use moves the topic, login signs it in, remove removes it', async () => {
+    const second = createNamedOpenCodeLogin('second', 'Second', 'openai');
+    openCodeAccounts = [buildStoreAccount('openrouter'), { ...buildStoreAccount('openai'), id: 'second', label: 'Second', source: 'named', dataHome: second.dataHome }];
+    await harness.state.setBinding(harness.key, 'folder');
+    try {
+      await harness.runCommand('accounts', 'use second');
+      assert.deepEqual(openCodeMoves.at(-1), { key: harness.key, profileId: 'second' });
+      assert.equal(harness.replies.at(-1)?.text, 'moved to Second');
+      await harness.runCommand('accounts', 'login SECOND');
+      assert.deepEqual(openCodeSignIns.at(-1), { key: harness.key, profileId: 'second' });
+      const connectsBefore = startedConnects.length;
+      await harness.runCommand('accounts', 'login openrouter');
+      assert.deepEqual(startedConnects.slice(connectsBefore), [{ key: harness.key, providerId: 'openrouter' }]);
+      await harness.runCommand('accounts', 'remove Second');
+      assert.deepEqual(removedOpenCodeLogins, ['second']);
+      assert.match(harness.replies.at(-1)?.text ?? '', /^✅ OpenCode account «Second» removed\./);
+    } finally {
+      removedOpenCodeLogins.length = 0;
+      openCodeAccounts = [];
+      await harness.state.removeBinding(harness.key);
+    }
   });
 
   it('«➕ Claude account» still arms the profile-name capture, not the provider one', async () => {
@@ -916,7 +1194,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     await harness.runCommand('accounts');
     const screen = harness.replies.at(-1)!;
     assert.match(screen.text ?? '', /• console — 💳 API key · pay per use/, 'a pasted key: no email to show');
-    assert.ok(harness.getKeyboardLabels(screen).flat().some((label) => label === 'console 💳'), 'no email to show: the name once');
+    assert.ok(harness.getKeyboardLabels(screen).flat().some((label) => label === 'Claude · console 💳'), 'no email to show: the name once');
 
     await harness.runCommand('accounts', 'login console');
     assert.equal(startedLogins.at(-1)?.profile.billing, 'api', 'the re-login is the Console one');
@@ -1003,10 +1281,14 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.equal(fs.existsSync(dir), false, 'the key goes with the account\'s directory');
   });
 
-  it('a provider list that cannot be read leaves the Claude half of the screen intact', async () => {
-    openCodeProviders = [];
-    await harness.runCommand('accounts');
-    assert.match(harness.replies.at(-1)?.text ?? '', /none connected yet/);
+  it('OpenCode accounts that cannot be read leave the Claude half of the screen intact', async () => {
+    isOpenCodeUnreadable = true;
+    try {
+      await harness.runCommand('accounts');
+      assert.match(harness.replies.at(-1)?.text ?? '', /\n\nClaude Code\n\n. Main — me@example\.com, personal max[\s\S]*\n\nOpenCode — none yet\. ➕ Add connects a provider\.\n\n/);
+    } finally {
+      isOpenCodeUnreadable = false;
+    }
   });
 
   it('in General the toggle sets the instance default', async () => {
@@ -1017,17 +1299,6 @@ describe('claudeAccounts: /accounts over its ports', () => {
     await harness.runCommand('account', 'autoswitch off');
     assert.equal(harness.state.getClaudeAutoSwitchOnLimitGlobalDefault(), false);
     isGeneralTopic = false;
-  });
-
-  it('a «connect again» tap on a provider row starts that provider\'s /connect flow', async () => {
-    openCodeProviders = ['openai'];
-    await harness.runCommand('accounts');
-    const screen = harness.replies.at(-1)!;
-    const before = startedConnects.length;
-    await harness.tapButton(screen.messageId!, 'acct_dcre_0');
-    assert.deepEqual(startedConnects.at(-1), { key: harness.key, providerId: 'openai' });
-    assert.equal(startedConnects.length, before + 1);
-    openCodeProviders = [];
   });
 
   it('removing `default` signs ~/.claude out (only the stored login), asks first, hides the account until it is signed in again', async () => {
@@ -1073,17 +1344,18 @@ describe('claudeAccounts: /accounts over its ports', () => {
 
   // ── display names: ✏️ «Rename», ➕ with a free name, typed commands by name (the rules themselves: claudeProfileLabels.test.ts) ──
 
-  it('✏️ under the accounts opens the account choice; a pick asks for the new name; the next plain message renames it — the id, its buttons and every pick stay — and the screen the ✏️ sat on shows the new name', async () => {
+  it('✏️ of an account\'s own screen (⚙️ Manage) asks for the new name; the next plain message renames it — the id, its buttons and every pick stay — and the screen shows the new name', async () => {
     await harness.state.setClaudeProfileOverride(harness.key, 'work');
     await harness.runCommand('accounts');
     const picker = harness.replies.at(-1)!;
-    await harness.tapButton(picker.messageId!, 'acct_renmenu');
+    await harness.tapButton(picker.messageId!, 'acct_mgl');
     const choice = harness.edits.at(-1)!;
     assert.equal(choice.messageId, picker.messageId, 'the choice opens in the screen\'s own message');
-    assert.equal(choice.text, '✏️ Which account should be renamed?');
     const choiceData = harness.getKeyboardData(choice);
-    assert.deepEqual([choiceData[0], choiceData[1], choiceData.at(-1)], [['acct_ren_default'], ['acct_ren_work'], ['acct_back']], 'every account, ~/.claude included, then Back');
-    assert.deepEqual(harness.getKeyboardLabels(choice)[0], ['Main']);
+    assert.deepEqual([choiceData[0], choiceData[1], choiceData.at(-1)], [['acct_mg_default'], ['acct_mg_work'], ['acct_back']], 'every account, ~/.claude included, then Back');
+    assert.deepEqual(harness.getKeyboardLabels(choice)[0], ['Claude · Main']);
+    await harness.tapButton(picker.messageId!, 'acct_mg_work');
+    assert.equal(harness.getKeyboardData(harness.edits.at(-1))[1][0], 'acct_ren_work');
     await harness.tapButton(picker.messageId!, 'acct_ren_work');
     assert.match(harness.edits.at(-1)?.text ?? '', /^👤 This topic runs on:/, 'the choice is consumed back into the screen');
     assert.match(harness.replies.at(-1)?.text ?? '', /^✏️ New name for «work» — anything up to 40 characters\. Only the name shown changes/);
@@ -1101,9 +1373,10 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.equal(rerendered.messageId, picker.messageId, 'the screen is re-rendered in place');
     assert.match(rerendered.text ?? '', /^👤 This topic runs on: Claude «Sergei\.Solo@work»\n/);
     assert.match(rerendered.text ?? '', /\n✓ Sergei\.Solo@work — work@example\.com/);
-    const workRow = harness.getKeyboardData(rerendered).find((row) => row[0] === 'acct_use_work');
-    assert.deepEqual(workRow, ['acct_use_work', 'acct_login_work', 'acct_rm_work'], 'the buttons still carry the id');
-    assert.match(harness.getKeyboardLabels(rerendered).find((row) => row[1] === '🔑' && row[0].includes('Sergei'))?.[0] ?? '', /^✓ Sergei\.Solo@work · work@example\.com$/);
+    const rows = harness.getKeyboardData(rerendered);
+    const workIndex = rows.findIndex((row) => row[0] === 'acct_use_work');
+    assert.ok(workIndex >= 0, 'the button still carries the id');
+    assert.equal(harness.getKeyboardLabels(rerendered)[workIndex][0], '✓ Claude · Sergei.Solo@work · work@example.com');
   });
 
   it('a renamed name follows the same rules as a new one: another account\'s name or id is refused and the prompt stays armed; an account may go back to its id; a pasted key is deleted', async () => {
@@ -1118,7 +1391,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.match(harness.replies.at(-1)?.text ?? '', /^❌ That is the internal id of the account «Sergei\.Solo@work», so a typed command could not tell the two apart/);
     await accounts.submitProfileName(harness.key, 'main');
     assert.match(harness.replies.at(-1)?.text ?? '', /The account «Main» already has that name/, '~/.claude is «Main» until renamed: the name is taken');
-    const keyMessageId = 9_101;
+    const keyMessageId = (await harness.core.replyToThread(harness.key, 'the pasted message'))!;
     await accounts.submitProfileName(harness.key, `sk-ant-api03-${'r'.repeat(40)}`, keyMessageId);
     assert.ok(harness.deletedMessageIds.includes(keyMessageId), 'the key message is deleted');
     assert.match(harness.replies.at(-1)?.text ?? '', /looked like an Anthropic key[^\n]*new name/);
@@ -1158,7 +1431,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       assert.match(harness.replies.at(-1)?.text ?? '', /^✅ Claude account for all topics: Личный 🏠\./);
       await harness.runCommand('accounts');
       const general = harness.replies.at(-1)?.text ?? '';
-      assert.match(general, /^👤 Claude account for all topics: Личный 🏠\n\n✓ Личный 🏠 — me@example\.com/);
+      assert.match(general, /^👤 Claude account for all topics: Личный 🏠\n\nClaude Code\n\n✓ Личный 🏠 — me@example\.com/);
       assert.doesNotMatch(general, /Main|default/);
     } finally {
       isGeneralTopic = false;
@@ -1242,7 +1515,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       await harness.runCommand('accounts');
       const screen = harness.replies.at(-1)!;
       const row = harness.getKeyboardLabels(screen)[harness.getKeyboardData(screen).findIndex((data) => data[0] === 'acct_use_teamapi')];
-      assert.equal(row?.[0], 'Console billing for the… 💳');
+      assert.equal(row?.[0], 'Claude · Console billing for the… 💳');
       assert.match(screen.text ?? '', new RegExp(`\\n• ${long.replace(/[()]/g, '\\$&')} — 💳 API key · pay per use`), 'the text above still shows it whole');
     } finally {
       await harness.state.removeClaudeProfileRecord('teamapi');
@@ -1299,7 +1572,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     await harness.runCommand('accounts');
     const screen = harness.replies.at(-1)!;
     assert.match(screen.text ?? '', /\n• Sergei Solomatkin — corporate team seat — not signed in/, 'the text shows a long name whole');
-    assert.ok(harness.getKeyboardLabels(screen).some((row) => row[0] === 'Sergei Solomatkin — cor… · not signed in'), 'a button cuts it with an ellipsis');
+    assert.ok(harness.getKeyboardLabels(screen).some((row) => row[0] === '🔑 Claude · Sergei Solomatkin — cor…'), 'a button cuts it with an ellipsis');
 
     for (const name of ['rabota', 'sergei-solo-home-2', 'ada', 'sergei-solomatkin-corporate-team']) await harness.state.removeClaudeProfileRecord(name);
   });

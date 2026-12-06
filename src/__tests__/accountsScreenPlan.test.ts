@@ -1,0 +1,181 @@
+/**
+ * `utils/accountsScreenPlan.ts` — the pure plan of `/accounts`: the main screen's blocks, hints and full-width rows, ⚙️'s list and
+ * an account's own screen, the removal questions, ➕'s service menu and provider pages, the callbacks (under 64 bytes, never taken
+ * by the retired buttons' pattern).
+ */
+
+/** Test case: N/A — Charness has no Jira tracker. */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  accountRetiredCallbackRe,
+  buildAccountsMainView,
+  buildAccountsManageView,
+  buildAddMenuView,
+  buildAddProvidersPageView,
+  buildClaudeAccountView,
+  buildOpenCodeAccountView,
+  buildOpenCodeRemoveView,
+  formatOpenCodeAccountSignIn,
+  listAddMenuProviders,
+  type ClaudeScreenAccount,
+  type OpenCodeScreenAccount,
+  type ScreenView,
+} from '../utils/accountsScreenPlan';
+import type { AccountPickerRow } from '../utils/claudeAccountPickerPlan';
+import type { OpenCodeAccount } from '../utils/openCodeProfiles';
+
+function buildClaudeRow(extra: Partial<AccountPickerRow> = {}): AccountPickerRow {
+  return { name: 'default', label: 'Main', isActive: false, loggedIn: true, email: 'me@example.com', subscriptionType: 'max', kind: 'personal', billing: 'subscription', topicCount: 0, ...extra };
+}
+
+function buildAccount(extra: Partial<OpenCodeAccount> = {}): OpenCodeAccount {
+  return { id: 'default', provider: 'openai', providerName: 'OpenAI', label: 'openai', source: 'store', isSignedIn: true, authKind: 'apiKey', dataHome: '/nowhere', ...extra };
+}
+
+function buildOpenCode(account: OpenCodeAccount, extra: Partial<OpenCodeScreenAccount> = {}): OpenCodeScreenAccount {
+  return { account, isActive: false, topicCount: 0, usageLines: [], ...extra };
+}
+
+const getData = (view: ScreenView): string[][] => view.rows.map((row) => row.map((button) => button.data));
+const getLabels = (view: ScreenView): string[][] => view.rows.map((row) => row.map((button) => button.text));
+
+test('the main screen: the header, «Claude Code» and «OpenCode» with every account a block one blank line apart, the three hints; one full-width row per account, then ⚙️ and ➕', () => {
+  const claude: ClaudeScreenAccount[] = [
+    { row: buildClaudeRow({ topicCount: 3 }), usageLines: ['    ⏱ 5h 5%', '    ⛔ at its limit until Sun 01:00'] },
+    { row: buildClaudeRow({ name: 'console', label: 'Console', email: null, billing: 'api' }), usageLines: [] },
+    { row: buildClaudeRow({ name: 'team', label: 'Team', loggedIn: false, email: null }), usageLines: [] },
+  ];
+  const openCode = [
+    buildOpenCode(buildAccount({ authKind: 'subscription', plan: 'pro', email: 'me@example.com' }), { usageLines: ['    ⏱ 5h 12%'] }),
+    buildOpenCode(buildAccount({ id: 'second', label: 'Second', source: 'named', authKind: 'subscription', plan: 'plus', email: 'second@example.com' }), { isActive: true, topicCount: 1 }),
+    buildOpenCode(buildAccount({ id: 'off', label: 'Off', source: 'named', isSignedIn: false, authKind: null })),
+  ];
+  const view = buildAccountsMainView({ isGeneral: false, current: 'OpenCode «Second» · openai/gpt-5.5', claude, openCode, removedDefaultNote: null, followDefaultName: 'Main' });
+  assert.equal(view.text, [
+    '👤 This topic runs on: OpenCode «Second» · openai/gpt-5.5',
+    'Claude Code',
+    '• Main — me@example.com, personal max · 3 topic(s)\n    ⏱ 5h 5%\n    ⛔ at its limit until Sun 01:00',
+    '• Console — 💳 API key · pay per use',
+    '• Team — not signed in',
+    'OpenCode',
+    '• openai — OpenAI · ChatGPT pro, me@example.com\n    ⏱ 5h 12%',
+    '✓ Second — OpenAI · ChatGPT plus, second@example.com · 1 topic(s)',
+    '• Off — OpenAI · 🔑 not signed in',
+    'Usage: % of each window used, then when it resets (🔄 in 2h = in two hours).\nTap an account to move this topic to it; ⚙️ signs one in again, renames or removes it.\nWhat happens on a usage limit is set in /limits_autoswitch.',
+  ].join('\n\n'));
+  assert.deepEqual(getLabels(view), [
+    ['Claude · Main · me@example.com'],
+    ['Claude · Console 💳'],
+    ['🔑 Claude · Team'],
+    ['OpenCode · openai'],
+    ['✓ OpenCode · Second · openai'],
+    ['🔑 OpenCode · Off · openai'],
+    ['⚙️ Manage', '➕ Add'],
+    ['↩ Use the account for all topics (Main)'],
+  ]);
+  assert.deepEqual(getData(view), [['acct_use_default'], ['acct_use_console'], ['acct_login_team'], ['acct_oc_0'], ['acct_oc_1'], ['acct_oc_2'], ['acct_mgl', 'acct_addmenu'], ['acct_follow']]);
+});
+
+test('General: its own header and hint lines; no OpenCode account at all says so; the signed-out ~/.claude note closes the Claude section', () => {
+  const view = buildAccountsMainView({ isGeneral: true, current: 'Main', claude: [], openCode: [], removedDefaultNote: 'NOTE', followDefaultName: null });
+  assert.equal(view.text, [
+    '👤 Claude account for all topics: Main',
+    'Claude Code\n\nNOTE',
+    'OpenCode — none yet. ➕ Add connects a provider.',
+    'Usage: % of each window used, then when it resets (🔄 in 2h = in two hours).\nTap a Claude account to use it in all topics (topics with their own pick keep it).\nTap an OpenCode account to manage it — a topic picks its OpenCode account itself.\nWhat happens on a usage limit is set in /limits_autoswitch.',
+  ].join('\n\n'));
+  assert.deepEqual(getData(view), [['acct_mgl', 'acct_addmenu']]);
+});
+
+test('how an OpenCode account is signed in: a ChatGPT plan and email, another subscription, a key, a variable, opencode.json, nothing needed, signed out', () => {
+  assert.equal(formatOpenCodeAccountSignIn(buildAccount({ authKind: 'subscription', plan: 'plus', email: 'a@example.com' })), 'ChatGPT plus, a@example.com');
+  assert.equal(formatOpenCodeAccountSignIn(buildAccount({ authKind: 'subscription' })), 'ChatGPT subscription', 'no claims read: the kind alone');
+  assert.equal(formatOpenCodeAccountSignIn(buildAccount({ provider: 'github-copilot', authKind: 'subscription' })), 'subscription');
+  assert.equal(formatOpenCodeAccountSignIn(buildAccount()), 'API key');
+  assert.equal(formatOpenCodeAccountSignIn(buildAccount({ authKind: null, source: 'env', envVar: 'OPENROUTER_API_KEY' })), 'key from OPENROUTER_API_KEY');
+  assert.equal(formatOpenCodeAccountSignIn(buildAccount({ authKind: null, source: 'env' })), 'key from the environment');
+  assert.equal(formatOpenCodeAccountSignIn(buildAccount({ authKind: null, source: 'config' })), 'set in opencode.json');
+  assert.equal(formatOpenCodeAccountSignIn(buildAccount({ authKind: null, source: 'none' })), 'no sign-in needed');
+  assert.equal(formatOpenCodeAccountSignIn(buildAccount({ authKind: 'unknown', source: 'store' })), '', 'a kind with no word: the provider alone');
+  assert.equal(formatOpenCodeAccountSignIn(buildAccount({ source: 'named', isSignedIn: false, authKind: null })), '🔑 not signed in');
+});
+
+test('⚙️: «Which account?», one button per account in the screen\'s order (names only), ⬅️ back to the screen; an account\'s own screen and its ⬅️ back to the list', () => {
+  const claude = [{ row: buildClaudeRow({ topicCount: 2 }), usageLines: ['    ⏱ 5h 5%'] }];
+  const openCode = [buildOpenCode(buildAccount()), buildOpenCode(buildAccount({ id: 'second', label: 'Second', source: 'named', authKind: 'subscription', email: 'second@example.com', plan: 'plus' }), { topicCount: 1, usageLines: ['    ⏱ 5h 91%'] })];
+  const list = buildAccountsManageView({ claude, openCode });
+  assert.equal(list.text, '⚙️ Which account?');
+  assert.deepEqual(getLabels(list), [['Claude · Main'], ['OpenCode · openai'], ['OpenCode · Second · openai'], ['⬅️ Back']]);
+  assert.deepEqual(getData(list), [['acct_mg_default'], ['acct_ocmg_0'], ['acct_ocmg_1'], ['acct_back']]);
+
+  const claudeScreen = buildClaudeAccountView(claude[0]);
+  assert.equal(claudeScreen.text, '👤 Claude account «Main»\nme@example.com, personal max\n2 topic(s) run on it.\n    ⏱ 5h 5%');
+  assert.deepEqual(getData(claudeScreen), [['acct_login_default'], ['acct_ren_default'], ['acct_rm_default'], ['acct_mgl']]);
+
+  const named = buildOpenCodeAccountView(openCode[1], 1);
+  assert.equal(named.text, '🔌 OpenCode account «Second»\nOpenAI · ChatGPT plus, second@example.com\n1 topic(s) run on it.\n    ⏱ 5h 91%');
+  assert.deepEqual(getLabels(named), [['🔑 Sign in again'], ['✏️ Rename'], ['🗑 Remove'], ['⬅️ Back']]);
+  assert.deepEqual(getData(named), [['acct_ocsi_1'], ['acct_ocrn_1'], ['acct_ocrm_1'], ['acct_mgl']]);
+  assert.equal(getLabels(buildOpenCodeAccountView(openCode[0], 0))[2][0], '🔌 Disconnect', 'a store login is disconnected, not removed');
+});
+
+test('the removal question: a named login names its topics and where they go (the store login, or nowhere: they keep the conversation); a store login is a disconnect', () => {
+  const second = buildOpenCode(buildAccount({ id: 'second', label: 'Second', source: 'named', email: 'second@example.com' }), { topicCount: 2 });
+  const moving = buildOpenCodeRemoveView({ account: second, index: 3, storeLabel: 'openai' });
+  assert.equal(moving.text, '🗑 Remove the OpenCode account «Second» (OpenAI · second@example.com)? Its sign-in is deleted. 2 topic(s) run on it and move to «openai» with their conversation.');
+  assert.deepEqual(getData(moving), [['acct_ocrmok_3'], ['acct_ocmg_3']]);
+  assert.deepEqual(getLabels(moving)[0], ['🗑 Yes, remove «Second»']);
+  assert.match(buildOpenCodeRemoveView({ account: second, index: 3, storeLabel: null }).text, /2 topic\(s\) run on it: they keep their conversation, and their next prompt gets the OpenAI sign-in error until you move them\.$/);
+  assert.match(buildOpenCodeRemoveView({ account: { ...second, topicCount: 0 }, index: 3, storeLabel: 'openai' }).text, /deleted\. No topic runs on it\.$/);
+  const store = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount()), index: 0, storeLabel: 'openai' });
+  assert.match(store.text, /^🔌 Disconnect «openai» \(OpenAI\)\? Its sign-in is removed from OpenCode's own store/);
+  assert.deepEqual(getData(store), [['acct_ocrmok_0'], ['acct_ocmg_0']]);
+});
+
+test('➕: the providers in OpenCode\'s order (its featured ones first, the rest by name); the menu shows the featured ones, More providers… only when others exist; pages of 10 by name, clamped, with arrows that stay put at the ends', () => {
+  const providers = listAddMenuProviders({
+    providers: [
+      { id: 'zeta', name: 'Zeta', source: null, env: [] },
+      { id: 'openrouter', name: 'OpenRouter', source: null, env: [] },
+      { id: 'alpha', name: 'Alpha', source: null, env: [] },
+      { id: 'opencode', name: 'OpenCode Zen', source: null, env: [] },
+    ],
+    connected: [],
+  });
+  assert.deepEqual(providers.map(({ id, isFeatured }) => `${id}${isFeatured ? '*' : ''}`), ['opencode*', 'openrouter*', 'alpha', 'zeta']);
+  assert.deepEqual(listAddMenuProviders(null), [], 'no catalog: no providers to offer');
+  const menu = buildAddMenuView(providers);
+  assert.deepEqual(getData(menu), [['acct_add'], ['acct_addapi'], ['acct_addp_0'], ['acct_addp_1'], ['acct_addpg_0'], ['acct_ocadd'], ['acct_back']]);
+  assert.deepEqual(getData(buildAddMenuView(providers.slice(0, 2))).flat().includes('acct_addpg_0'), false);
+
+  const many = Array.from({ length: 23 }, (_, index) => ({ id: `p${index}`, name: `P ${String(index).padStart(2, '0')}` }));
+  const last = buildAddProvidersPageView(many, 9);
+  assert.equal(last.text, '➕ OpenCode providers');
+  assert.deepEqual(getLabels(last).slice(0, 3), [['P 20'], ['P 21'], ['P 22']], 'a page past the end is the last one');
+  assert.deepEqual(getLabels(last)[3], ['◀', '3 / 3', '▶']);
+  assert.deepEqual(getData(last)[3], ['acct_addpg_1', 'mdlnoop', 'mdlnoop']);
+  assert.deepEqual(getData(buildAddProvidersPageView(many, 0))[10], ['mdlnoop', 'mdlnoop', 'acct_addpg_1']);
+  assert.deepEqual(getData(last)[0], ['acct_addp_20'], 'a button keeps the provider\'s index in the message\'s list');
+  assert.deepEqual(getData(buildAddProvidersPageView(many.slice(0, 3), 0)).slice(-2), [['acct_ocadd'], ['acct_addmenu']], 'one page: no arrows');
+});
+
+test('callbacks: every one under Telegram\'s 64 bytes; the retired buttons\' pattern takes the old words only, never a button of the redo', () => {
+  const longId = 'a'.repeat(32);
+  const view = buildAccountsMainView({
+    isGeneral: false,
+    current: 'x',
+    claude: [{ row: buildClaudeRow({ name: longId, label: 'L' }), usageLines: [] }],
+    openCode: Array.from({ length: 120 }, (_, index) => buildOpenCode(buildAccount({ id: `id${index}` }))),
+    removedDefaultNote: null,
+    followDefaultName: null,
+  });
+  for (const data of getData(view).flat()) assert.ok(Buffer.byteLength(data) <= 64, data);
+  for (const data of [...getData(view).flat(), 'acct_ocsi_7', 'acct_ocrm_7', 'acct_ocrmok_7', 'acct_ocmg_7', 'acct_ocrn_7', 'acct_mgl', 'acct_mg_default', 'acct_addmenu', 'acct_addp_1', 'acct_addpg_1', 'acct_ocname', 'acct_ocadd', 'acct_rm_work', 'acct_login_work']) {
+    assert.equal(accountRetiredCallbackRe.test(data), false, data);
+  }
+  for (const retired of ['acct_addchatgpt', 'acct_chatgpt_use_second', 'acct_chatgpt_login_second', 'acct_chatgpt_default', 'acct_dc_1', 'acct_dcok_1', 'acct_dcre_1', 'acct_ocuse_1', 'acct_renmenu', 'acct_login_menu', 'acct_rm_menu']) {
+    assert.equal(accountRetiredCallbackRe.test(retired), true, retired);
+  }
+});

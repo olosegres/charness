@@ -3316,11 +3316,30 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * only the parsed catalog is kept. Throws on a server/transport error.
    */
   async getProviderCatalog(): Promise<OpenCodeProviderCatalog> {
-    const now = Date.now();
-    const cached = this.profileServer ? this.profileProviderCatalogCache : cachedProviderCatalog;
-    if (cached && now - cached.time < providersCacheTtlMs) return cached.catalog;
+    const cached = this.getFreshProviderCatalog();
+    if (cached) return cached;
     await this.ensureProviderAuthServerReady();
-    const entry = { catalog: parseOpenCodeProviderCatalog(await this.apiRequest<unknown>('GET', '/provider')), time: now };
+    return this.fetchProviderCatalog();
+  }
+
+  /**
+   * @description {@link getProviderCatalog} for a screen that must never start (or install) a server just to draw itself: the cached
+   * catalog, else a read from a server that already runs, else `null`. Throws on a server/transport error of that read.
+   */
+  async peekProviderCatalog(): Promise<OpenCodeProviderCatalog | null> {
+    const cached = this.getFreshProviderCatalog();
+    if (cached) return cached;
+    if (!await this.serverRestartOps.checkIsServerRunning()) return null;
+    return this.fetchProviderCatalog();
+  }
+
+  private getFreshProviderCatalog(): OpenCodeProviderCatalog | null {
+    const cached = this.profileServer ? this.profileProviderCatalogCache : cachedProviderCatalog;
+    return cached && Date.now() - cached.time < providersCacheTtlMs ? cached.catalog : null;
+  }
+
+  private async fetchProviderCatalog(): Promise<OpenCodeProviderCatalog> {
+    const entry = { catalog: parseOpenCodeProviderCatalog(await this.apiRequest<unknown>('GET', '/provider')), time: Date.now() };
     if (this.profileServer) this.profileProviderCatalogCache = entry;
     else cachedProviderCatalog = entry;
     return entry.catalog;
