@@ -41,7 +41,7 @@ owned by the bot and relays it through the topic. `bot.ts` wires the ports (`rep
   and the flow stays armed.
 - The parse and decision helpers are `../utils/claudeAuthLogin.ts` and `../utils/openCodeAuthLogin.ts`.
 - **An OpenCode sign-in signs in one account** (`startOpenCodeOAuthLogin(key, provider, method, profile?)`; `profile` absent = OpenCode's
-  own store): a named login runs the CLI with its own `XDG_DATA_HOME`, by the method the operator picked (browser, device code, any
+  own store): a named login runs the CLI with its own `XDG_DATA_HOME` and none of its provider's key variables from the bot's environment (`getOpenCodeProfileEnv`), by the method the operator picked (browser, device code, any
   other); its success requires an OAuth record in that directory AND exit 0, and reloads that login's server only. Every message names
   the account (`«Second» (OpenAI)`, the optional `getOpenCodeAccountTitle` port); the confirmation carries a ChatGPT subscription's plan
   and email (read off the token's claims, `readOpenCodeAccountIdentity`) and the `/limits_autoswitch` note through the optional

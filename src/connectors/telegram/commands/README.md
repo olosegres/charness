@@ -488,7 +488,9 @@ it is released (`releaseUnusedStoreNames`) — but only on a COMPLETE listing (`
 read or missing, every named login read). A list read while the server is down lacks the logins an environment variable, `opencode.json` or nothing enables,
 and a failed read lists nothing: a name the operator gave is never dropped on such a read. Any capture's answer shaped like a provider's key
 (`checkIsProviderKeyShaped`: a known prefix, or a token of 32+ characters of both cases and digits — Google's 39-character key included) is deleted and never used as
-a name or a provider id; the typed `/accounts …` with such a word is deleted with its message (`accounts.keyInCommand`).
+a name or a provider id; the typed `/accounts …` with such a word is deleted with its message (`accounts.keyInCommand`). The trace log never keeps such a
+word either (`getRecvTracePreview` replaces it with `[redacted: key]`), and a typed name the bot does not know is echoed back only when it is not one
+unbroken word of 24+ characters — a key no shape check knows (lower-case hex) is answered with `account.unknownTyped`.
 ✏️ of a Claude account turns the screen back into the main one and arms the `rename` capture with the screen's message id: the next plain message is the new display name (same rules, its own name and id allowed — its id
 drops the label), stored by `setClaudeProfileLabel`, and the screen is re-rendered in place; ✏️ of an OpenCode account (`openCodeRename`) rewrites a named
 login's `label` file (`renameOpenCodeProfile`) or the store login's name in `state.json`; `cancelProfileNameCapture` returns the kind it
@@ -558,9 +560,11 @@ which a phone would cut again): in General a tap flips the value, in a topic it 
 message — the setting's name (`limits.switchMenuTitle` / `limits.waitMenuTitle`), then ON / OFF / «As in General (<General value>)» as
 full-width buttons (the topic's own choice marked ✓) and Back. The three options are the setting's own `fbk_asw_*` / `fbk_wait_*` callbacks, which
 apply the choice and re-render the main screen; three buttons on one row would split the width evenly and cut every label.
-The main screen is one full-width button per rung (`formatRowButtonLabel`, the one place the label is built: `[✓ ]<n>. <program> · <account or provider>[ · <model>]` + the state suffix — an account by its display name, `getClaudeProfileLabel`, cut with `…` to fit a phone; the rung view, the «add» steps and every notice that names a rung (`formatFallbackEntryLabel` with the `profileLabel` word) name it the same way, the log and the agent's context bridge by its id — the ✓ at the start); its message
+The main screen is one full-width button per rung (`formatRowButtonLabel`, the one place the label is built: `[✓ ]<n>. <program> · <account or provider>[ · <model>]` + the state suffix — an account by its display name, `getClaudeProfileLabel`, cut with `…` to fit a phone; the rung view, the «add» steps and every notice that names a rung (`formatFallbackEntryLabel` with the `profileLabel` and `openCodeAccountName` words) name it the same way — an OpenCode rung by its named
+login's name, or by the name the operator gave the provider's store login (`Team · openrouter`, `getOpenCodeRungAccountName`; an unnamed store
+login shows only its provider), the log and the agent's context bridge by its id — the ✓ at the start); its message
 text is deliberately SHORT — a title (`limits.autoswitchTitle`), what the topic runs on + where its settings come from (General: a one-line
-note that they are the defaults; a topic's source line names the 🔔 setting too), the list's heading and the one line on what the reminders are (`limits.remindersLine`) — no usage block (the `/limits` board shows usage), no numbered list, no legend, no how-it-works prose (the rung view
+note that they are the defaults; a topic's source line names the 🔔 setting too), the one line on what the reminders are (`limits.remindersLine`) and the list's heading last, right over the rungs — no usage block (the `/limits` board shows usage), no numbered list, no legend, no how-it-works prose (the rung view
 and this README carry those). The usage snapshots are still refreshed through the `refreshClaudeUsage` port when the screen OPENS (`refreshUsageWithinBudget`: a minute's cache, waited
 for at most `limitsUsageRefreshBudgetMs` — a slower poll lands at the next render) because a rung's availability reads the windows; a tap re-renders off the cache. A tap opens `renderRungDetail` in the same message (⬆️ hidden on
 the first rung, ⬇️ on the last; up / down / toggle re-render the view at the rung's new place, remove returns to the list); a rung with `disabled: true` is skipped by
@@ -569,7 +573,7 @@ for repeated use and re-renders in place. Every edit button BAKES the chain's co
 an FNV-1a over the entries): a keyboard posted before a later edit is refused as stale and only re-rendered, so
 an old index can never act on another rung. The two-step «add» keeps a snapshot per picker MESSAGE
 (`addSnapshots`: the ACCOUNTS listed — `listLimitsBoardOpenCodeAccounts`: each provider's store login and every signed-in named login with a model, in the
-`/accounts` order and wording — then the chosen account's models: the store catalog, or the named login's own; a rung added from a named login carries its
+`/accounts` order (providers by the catalog's names, the `peekOpenCodeProviderCatalog` port) and wording — then the chosen account's models: the store catalog, or the named login's own; a rung added from a named login carries its
 `account`, its model page's ⛔ marks are that login's) that the index buttons resolve
 against (the models are listed by the shared model page, `modelPage.ts`, with a ⛔ mark on a limited one); a Claude account bakes its name and model in the data. The module owns no detection or switch: it
 asks the bot through ports for what is connected (`detectFallbackOptions` — the profile views, the OpenCode
@@ -585,7 +589,10 @@ detail view in the SAME message with `limits.addConfirm` / `limits.enableConfirm
 matches, or on a message with no snapshot, re-renders and adds nothing) and `fbk_tgok_<i>_<rev>` (the toggle's own index +
 revision), Cancel being `fbk_back` / `fbk_op_<i>_<rev>`. A rung of a backend already in the list is added / enabled at
 once. «🔄 Fill from connected» keeps its own confirmation; when the draft holds both backends (`checkIsMixedFallbackChain`)
-its text gains the same `handover.note` line.
+its text gains the same `handover.note` line. The draft (`proposeFallbackChain`) puts the PAID rungs last and 🚫 unless the
+list being replaced had that account in automatic switching: a Claude account billed to API credits, and an OpenCode account billed per use
+(`checkIsOpenCodeAccountMetered`: signed in with an API key — OpenRouter included — or a store login whose key comes from the environment; the
+detection's `meteredOpenCodeProviders` and `openCodeAccounts[].isMetered`). A ChatGPT subscription is drafted like any other rung.
 
 ## `limitsBoard.ts`
 

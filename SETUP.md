@@ -263,8 +263,9 @@ what it has).
 | `DATA_DIR` | `~/.charness` (an existing `~/.telegramCode` is kept while `~/.charness` does not exist) | Per-instance state. **Mandatory** if you run two bots on the same host — otherwise both share `state.json` and `mcp.json` and corrupt each other |
 
 Agent provider/auth setup is normally done inside the agents themselves:
-`claude login` for Claude CLI and `/connect <provider-id>` (for example,
-`/connect openrouter`) or OpenCode's own config/plugins for OpenCode. No provider
+`claude login` for Claude CLI, and for both backends `/accounts` → ➕ Add in a topic
+(any number of Claude and OpenCode accounts; `/connect <provider-id>`, e.g.
+`/connect openrouter`, still works) or OpenCode's own config/plugins for OpenCode. No provider
 API key env var is required by the bot for text sessions. For OpenCode, install
 any third-party provider plugins or authentication resolvers before launch if
 your chosen providers need them.
@@ -453,8 +454,8 @@ TELEGRAM_BOT_TOKEN=123456789:ABCdef...
 
 The bot token lives in this file; the voice-recognition keys live next to it, in
 [`stt.json`](#voice-input). (Agent provider auth is the exception, and lives
-inside the agents themselves: `claude login` for Claude, `/connect` or
-OpenCode's own config for OpenCode — see
+inside the agents themselves: `claude login` for Claude, `/accounts` → ➕ Add for
+both backends, or OpenCode's own config for OpenCode — see
 [Environment Variables](#environment-variables).) The wrapper loads env
 from two locations, in order — a global base and an optional per-project
 override:
@@ -655,7 +656,7 @@ a hand edit applies to the next session start, no restart.
 | `questionWait` | How long an agent's unanswered question waits before the agent is told to go on without it ([Commands](docs/commands.md#the-agents-questions)): `"dontWait"`, `"tenMinutes"`, `"thirtyMinutes"`, `"oneHour"` or `"untilAnswered"` (never: the agent stands still until you answer). The default of every topic that has no `/question_wait` choice of its own; **`/question_wait` in General** writes it (a tap), or set it by hand. Leave it out and `thirtyMinutes` applies |
 | `topicStatus` | The marks written at the end of every topic's name ([Commands](docs/commands.md#topic_status)): `{ "asleep": false, "queued": true }` — only the switches you changed from the defaults (the five marks `question`, `stuck`, `working`, `finished`, `asleep` on; the counts `agents`, `queued` off). Set it from **`/topic_status` in General** (a tap writes the file), or by hand; a topic's own set (`/topic_status` in the topic) is kept in `state.json` |
 | `taskAgents` | The cap on tracker task agents ([Jira setup](#jira-setup)): `{ "maxConcurrent": 5 }` — how many conversations of a connected tracker (Jira issues) may work on a hand-over at once, for the whole bot; an issue over it waits in a queue and starts by itself. `0` = no limit, 100 the most. The default of an instance whose **General** never chose — a Jira-only instance, which has no General, sets it here; **`/task_agents` in General** overrides it for the instance once used (a picker, or any number typed after the command). Leave it out and `5` applies |
-| `limitReminders` | How often an agent that launches workers is told where the accounts' limits stand ([Commands](docs/commands.md#limits_reminders)): `{ "everyMinutes": 60 }` — `60`, `120` or `240` minutes, or `0` for off (the change summary too). The default of every topic that has no `/limits_reminders` choice of its own — a Jira conversation follows it; **`/limits_reminders` in General** writes it (a tap), or set it by hand. Leave it out and `60` applies. Any other number is refused, naming the field |
+| `limitReminders` | How often an agent that launches workers is told where the accounts' limits stand ([Commands](docs/commands.md#limits_reminders)): `{ "everyMinutes": 60 }` — `60`, `120` or `240` minutes, or `0` for off (the change summary too). The default of every topic that has no 🔔 choice of its own — a Jira conversation follows it; the 🔔 setting of **`/limits_autoswitch` in General** writes it (a tap; `/limits_reminders` in General too), or set it by hand. Leave it out and `60` applies. Any other number is refused, naming the field |
 | `workerRoles` | The bot's default CLI, model and effort per worker role an agent launches ([Commands](docs/commands.md#workers)): only the roles you changed, e.g. `{ "builder": { "cli": "claude", "model": "sonnet", "effort": "high" }, "reviewer": { "cli": "opencode", "model": "openai/gpt-5", "effort": "medium" } }` — roles `builder`, `storageBuilder`, `investigator`, `reviewer`, `miniReviewer`, `planner`; a Claude `model` is an alias (`fable`, `opus`, `sonnet`, `haiku`) with an `effort` from `low` to `max`, an OpenCode one is `provider/model` with an optional variant. **`/workers`** writes it (a tap), or set it by hand — the way for a Jira-only instance. Leave a role out and its built-in value (Opus) applies; an invalid field makes every role built-in, naming the field |
 | `todo` | The shared todo lists ([Commands](docs/commands.md#shared-todo-lists)): `{ "isEnabled": true, "reminderMinutes": 60 }`. `isEnabled: false` turns the feature off (agents are not offered the tools); `reminderMinutes` is how long an agent may work without updating its list before it is reminded, `0` = never. Set both from **`/todo` in General → Settings**, or by hand — the way for an instance without a General topic (a Jira-only one). Leave it out and on / 60 apply |
 | `runnerHost` | The address paired runners dial to reach this machine's ssh server: `{ "host": "203.0.113.5", "port": 22 }`. **`/runners` in General** asks for it the first time you pair a machine (proposing this machine's public address when it answers with its own ssh key) and keeps it; it can be edited by hand. Leave it out and `/runners` asks again |
@@ -1017,7 +1018,7 @@ the agents' home folder           ──────▶    /home/charness: their
    container's own loopback. Keep the `--hostname` fixed and unique per instance: the instance lock tells its own
    restarted container from another machine by it.
 4. **Log the agents in once**, with the account the agents should use (a separate one is best):
-   `docker exec -it charness-main claude`, then `/login` (or `/login` in a topic). OpenCode: `/connect` in a
+   `docker exec -it charness-main claude`, then `/login` (or `/login` in a topic). OpenCode: `/accounts` → ➕ Add in a
    topic, or `docker exec -it charness-main opencode auth login`. Never copy your own `~/.claude` login in:
    a second holder of its refresh token can log the first one out. For git, put a `.gitconfig` and an SSH key of
    their own into the agents' home.

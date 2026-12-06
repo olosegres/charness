@@ -32,8 +32,10 @@ No clock, no state, no I/O: the caller hands in the report, the record, the sett
 
 ## The setting and what is kept
 
-`/limits_reminders` (`connectors/telegram/commands/limitReminders.ts` over `utils/limitRemindersScreenPlan.ts`) is the picker; the `/limits` board's
-`🔔 Reminders` row opens it.
+The setting is the 🔔 row of `/limits_autoswitch` (its sub-menu: `limitRemindersScreenPlan.ts` `buildLimitRemindersMenu`, callbacks
+`fbk_rem_<pick>`, written through the reminders module's `applyPickAndWord`) and the stand-alone `/limits_reminders` picker
+(`connectors/telegram/commands/limitReminders.ts` over `utils/limitRemindersScreenPlan.ts`). The `/limits` board has no reminders row any
+more; an older board's `lim_rem` button still opens the picker.
 
 - **Setting (`reminderChoices.ts`, imports nothing — the instance settings and the state store load before any env file).**
   `/limits_reminders`: every 1 h (default) / 2 h / 4 h / Off, stored as minutes (`0` = Off). `resolveLimitRemindersMinutes(general,

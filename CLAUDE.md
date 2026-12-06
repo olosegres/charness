@@ -165,7 +165,12 @@ per-backend controls are optional methods the bot checks before calling.
   (`hooks/claudeSkillsRestoreHook.ts`; json-stream and per-turn, never tmux; chained through markers in
   `DATA_DIR/skills-restore-order/` so the parts land by number), OpenCode through the same plugin's
   `experimental.chat.messages.transform` (one synthetic part on the compaction's own message).
-- **Claude account profiles** (`/accounts` — also the OpenCode providers' switch / connect / disconnect entry; hidden aliases `/account`, `/connect`, `/disconnect`; `utils/claudeProfiles.ts`, `commands/claudeAccounts.ts`). Several
+- **OpenCode accounts** (`utils/openCodeProfiles.ts`, the one reader `readOpenCodeAccounts`): one sign-in of one provider = one account, `(id, provider)` its key.
+  OpenCode's own store login of a provider (`id: 'default'`; its `auth.json` is never rewritten, its name is the bot's — `state.openCodeDefaultLabels`) or a
+  NAMED login in `DATA_DIR/opencode-profiles/<id>/` (`provider`, `label`, its own `auth.json` and OpenCode server; a rung / topic carries `account`).
+  `/accounts` lists Claude and OpenCode accounts in one screen (`utils/accountsScreenPlan.ts`); agents get every one, with the environment to launch a
+  worker on it, in `claude_profiles.openCodeAccounts`.
+- **Claude account profiles** (`/accounts` — also the OpenCode accounts' switch / add / remove entry; hidden aliases `/account`, `/connect`, `/disconnect`; `utils/claudeProfiles.ts`, `commands/claudeAccounts.ts`). Several
   subscription logins kept side by side: a profile is a config directory under `DATA_DIR/claude-profiles/<name>/`
   handed to the CLI through `CLAUDE_CONFIG_DIR` at EVERY spawn (the `ClaudeConfigDirReader` seam in
   `createAdapter.ts`), with `projects/`, settings, skills, plugins and the user memory symlinked back into
@@ -218,16 +223,16 @@ per-backend controls are optional methods the bot checks before calling.
   ~5 min, a bare `RESOURCE_EXHAUSTED`) is `transient`, and the wording alone of Anthropic's "would exceed your account's
   rate limit" is probed first (`apiErrorRetry.ts`).
 - **`/limits` is the switch board** (`commands/limitsBoard.ts`, rows and labels in `utils/limitsBoardPlan.ts`): one name-only button
-  (`[✓ ]Claude · work`) per signed-in Claude account (one that cannot work stays as a `🔑` sign-in row where a sign-in mends it, never a switch target) and connected OpenCode provider, the usage in the MESSAGE (`formatLimitsUsageBlock`: the `/accounts`
-  wording via the one `formatClaudeProfileUsageLines`, plus the ChatGPT subscription) — no figure fits a phone's button; the limit notice ends `Switch: /limits`. EVERY operator pick —
+  (`[✓ ]Claude · work`) per signed-in Claude account (one that cannot work stays as a `🔑` sign-in row where a sign-in mends it, never a switch target) and OpenCode account (`OpenCode · Second · openai`), the usage in the MESSAGE (`formatLimitsUsageBlock`: the `/accounts`
+  wording via the one `formatClaudeProfileUsageLines`, every ChatGPT login its own entry, one blank line apart) — no figure fits a phone's button; the limit notice ends `Switch: /limits`. EVERY operator pick —
   a board or `/accounts` row, a model page, `/accounts use` — takes ONE path, `switchTopicByOperator` (`bot.ts`, the move decided by
   `utils/operatorSwitchPlan.ts`): a wait armed ⇒ the limit move (`switchTopicToFallbackEntry`; also a model of the SAME Claude account that the limit's exhausted
   window does not cover — `checkIsClaudeModelClearOfLimit`; a pick inside the limit only changes the model); the backend the topic runs ⇒ an account change
   or the `/model` apply (a model named for the account it already runs does NOT pin an account pick); the other backend ⇒ the hand-over question
   (`backendSwitch.ts`, naming the model, which `executeBackendSwitch` pins) or the switch at once. The model list is the shared
   `commands/modelPage.ts` (`/model`, the add step, the board and `/accounts` provider pages feed it their own callbacks). OpenCode usage:
-  `utils/openCodeUsage.ts` reads the ChatGPT subscription's windows (an `oauth` record for `openai` in OpenCode's `auth.json`; the token is
-  never refreshed or logged) into `state.openCodeProviderUsage`, polled with the Claude profiles; a failed read is a row without figures,
+  `utils/openCodeUsage.ts` reads a ChatGPT subscription's windows (an `oauth` record for `openai` in an `auth.json`; the token is
+  never refreshed or logged) into `state.openCodeProviderUsage` (the store login) and `state.openCodeAccountUsage` (each named login), polled with the Claude profiles; a failed read is a row without figures,
   never an error report.
 - **Display prefs.** `/thinking`, `/tool_results`, `/subagent` (+ `/verbosity`) are per-topic rendering prefs
   (`minimal|short|full`), never sent to the agent; only the sub-agent mode is read BY the adapters.
