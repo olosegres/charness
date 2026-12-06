@@ -1279,6 +1279,7 @@ export const kaDict: Record<string, string> = {
   'accounts.openCodeDefaultButton': 'OpenCode-ის ნაგულისხმევი ანგარიშის გამოყენება',
   'accounts.openCodeProfileRequiresTopic': 'ჯერ დაკავშირებულ თემაში გაუშვით OpenCode ბრძანებით /opencode, შემდეგ კი იქვე აირჩიეთ ანგარიში.',
   'accounts.openCodeMoveDeferred': 'მიმდინარე სვლის დასრულებისას გადაერთვება «{name}»-ზე.',
+  'accounts.openCodeMoveCancelled': '«{name}»-ზე გადართვა გაუქმდა.',
   'accounts.openCodeProfileUnavailable': 'OpenCode-ის ანგარიში ვერ შეიცვალა. შეამოწმეთ, შესული ხართ თუ არა ანგარიშში, და სცადეთ ხელახლა.',
   'accounts.openCodeProfilePicked': 'ამ თემის OpenCode ანგარიში: {name}.',
   'accounts.addClaudeApiButton': '➕ Claude API ანგარიში (Console კრედიტი)',

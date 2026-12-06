@@ -245,3 +245,25 @@ describe('checkIsLimitSwitchPossible', () => {
     assert.equal(checkIsLimitSwitchPossible(false, openAiRung), false);
   });
 });
+
+describe('decideLimitSwitch: the OpenCode login move the operator picked while the turn ran', () => {
+  const onStore: FallbackChainEntry = { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' };
+  const onNamed: FallbackChainEntry = { ...onStore, account: 'second' };
+  const detection: FallbackDetection = {
+    ...buildDetection([buildProfile('default')], ['openai/gpt-5'], { 'openai/gpt-5': '2026-11-18T13:00:00.000Z' }),
+    openCodeAccounts: [{ id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/gpt-5'] }],
+  };
+  const topic = { isTelegram: true, from: onStore, detection, nowMs };
+
+  it('is where the limit moves the topic when it can take the work over — ahead of the chain, with auto switch OFF too', () => {
+    assert.deepEqual(decideLimitSwitch({ ...topic, chain: [onDefault], isAutoSwitchEnabled: false, waitingPick: onNamed }), { plan: { action: 'auto', to: onNamed }, waitTarget: null });
+  });
+
+  it('is passed over when it cannot (signed out) or is the login that hit the limit: the chain decides as without it', () => {
+    const signedOut: FallbackDetection = { ...detection, openCodeAccounts: [{ id: 'second', provider: 'openai', isSignedIn: false, models: [] }] };
+    assert.deepEqual(decideLimitSwitch({ ...topic, detection: signedOut, chain: [onDefault], isAutoSwitchEnabled: true, waitingPick: onNamed }).plan, { action: 'auto', to: onDefault });
+    // Read before its own limit mark lands: the pick is the very login that hit the limit, so it is no way out.
+    const unmarked: FallbackDetection = { ...detection, openCodeLimits: {} };
+    assert.deepEqual(decideLimitSwitch({ ...topic, detection: unmarked, chain: [onDefault], isAutoSwitchEnabled: true, waitingPick: onStore }).plan, { action: 'auto', to: onDefault });
+  });
+});

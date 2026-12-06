@@ -6,7 +6,7 @@
 
 **The login-code confirmation names OpenCode when you sign in through OpenCode, instead of saying the code was sent to Claude.**
 
-**Add and switch between named ChatGPT accounts for OpenCode in Telegram with `/accounts`.** Each login stays separate, and switching an OpenCode topic keeps its conversation; a switch made while the agent works happens when its turn ends (`/esc` cancels it). The `/limits_autoswitch` list's rebuild proposes these accounts too, and a usage limit on one login marks only that login, so a topic can move on to another login of the same model.
+**Add and switch between named ChatGPT accounts for OpenCode in Telegram with `/accounts`.** Each login stays separate, and switching an OpenCode topic keeps its conversation; a switch made while the agent works happens when its turn ends (`/esc` cancels it), and when that turn ends in a usage limit the topic continues on the account you picked. The `/limits_autoswitch` list's rebuild proposes these accounts too, and a usage limit on one login marks only that login, so a topic can move on to another login of the same model.
 
 **The skills Charness gives its agents no longer assume one particular setup: the fallback delivery loop names a project's role skills, plan folders and test environments by what they do, not by the names of one private rules repository.**
 

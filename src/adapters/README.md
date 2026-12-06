@@ -640,8 +640,9 @@ NAMED login in `DATA_DIR/opencode-profiles/<id>/` (its `label`, its `provider` â
 its own `opencode/auth.json`). Named logins use the same adapter against a private loopback server per account. The
 profile's `XDG_DATA_HOME` isolates provider auth; `OPENCODE_DB` keeps the standard OpenCode session database shared. An
 topic moves between logins keeping its session ID (`moveOpenCodeAccount`, `bot.ts`): an idle one detaches and resumes on the
-selected server at once, a working one when its turn ends (a newer pick, `/esc`, `/quit` or a release drop the waiting move;
-a restart forgets it); the model is kept when the login offers it, else the provider's first there. A fallback rung names the
+selected server at once, a working one when its turn ends (`utils/openCodePendingMoves.ts`: a newer pick, an admin's `/esc`,
+`/quit` or a release drop the waiting move â€” `/esc` and a topic that left OpenCode say so; a restart forgets it; a turn that ends
+in a usage limit makes the waiting pick the limit move's target when it can take the work over); the model is kept when the login offers it, else the provider's first there. A fallback rung names the
 login it runs on (`account`), and a limit marks only that login's model (`buildOpenCodeLimitKey`). Account servers run outside the worker tree
 and are re-adopted after a restart; removing an account (`removeOpenCodeAccount`) deletes its sign-in, name and provider first, then stops its server for good,
 and keeps the rest of its folder (workers' transcripts); its id is never given out again. The default server's

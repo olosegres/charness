@@ -17,7 +17,9 @@
 
 import { pickClaudeLimitSwitchCandidates } from './claudeLimitSwitch';
 import {
+  checkIsSameFallbackAccount,
   decideFallbackSwitch,
+  getFallbackEntryAvailability,
   pickEarliestResetRung,
   pickFallbackCandidates,
   type FallbackChainEntry,
@@ -55,7 +57,8 @@ export interface LimitSwitchDecision {
 
 /**
  * @description What the usage limit of the rung `from` leads to. `chain` is the operator's fallback chain as stored (empty = none);
- * `detection` has the profile views and the catalog, `nowMs` the clock. The limited rung is already marked by the caller.
+ * `detection` has the profile views and the catalog, `nowMs` the clock. The limited rung is already marked by the caller. An
+ * available `waitingPick` wins over everything else.
  */
 export function decideLimitSwitch(input: {
   isTelegram: boolean;
@@ -64,8 +67,16 @@ export function decideLimitSwitch(input: {
   detection: FallbackDetection;
   isAutoSwitchEnabled: boolean;
   nowMs: number;
+  /**
+   * The rung the operator picked while the turn ran and that waits for its end (another OpenCode login): the operator's newest
+   * word, so when it can take the work over now the limit moves the topic there, whatever the chain and the switch say.
+   */
+  waitingPick?: FallbackChainEntry;
 }): LimitSwitchDecision {
-  const { isTelegram, from, detection, nowMs } = input;
+  const { isTelegram, from, detection, nowMs, waitingPick } = input;
+  if (waitingPick && !checkIsSameFallbackAccount(waitingPick, from) && getFallbackEntryAvailability(waitingPick, detection, nowMs).status === 'available') {
+    return { plan: { action: 'auto', to: waitingPick }, waitTarget: null };
+  }
   const explicit = input.chain.filter((entry) => checkIsLimitSwitchPossible(isTelegram, entry));
   // Without a configured chain a Claude conversation falls back to the within-Claude ranking (the soonest weekly reset first).
   const ranked = explicit.length === 0 && from.backend === 'claude'
