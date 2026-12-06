@@ -75,6 +75,8 @@ export interface ConnectMethodSnapshot {
   profile?: OpenCodeProfile;
   /** When the menu was posted; absent for a menu never posted (one method starts at once) and once a method of it was tapped. */
   shownAtMs?: number;
+  /** The topic it was posted in (`keyToString`); set with {@link shownAtMs}. */
+  topic?: string;
 }
 
 /** How long a posted method menu counts as a sign-in under way (it keeps a name given at ➕ reserved): a sign-in times out in 5 minutes. */
@@ -88,6 +90,21 @@ const connectMethodMenuWaitMs = 15 * 60_000;
 export function checkIsConnectMenuWaiting(menus: Iterable<ConnectMethodSnapshot>, account: { provider: string; profileId?: string }, nowMs: number): boolean {
   return [...menus].some((menu) => menu.providerId === account.provider && menu.profile?.id === account.profileId
     && menu.shownAtMs !== undefined && nowMs - menu.shownAtMs < connectMethodMenuWaitMs);
+}
+
+/**
+ * @description `/esc` at a sign-in method menu: the topic's menus that still wait for a pick and sign in an account `checkIsEnded` names
+ * (a login a ➕ Add just created) stop waiting — the sign-in they offered is over, so the account they held is freed. The menus stay
+ * usable. Resolves the profiles whose menus ended (none: `/esc` keeps its other meanings).
+ */
+export function endWaitingConnectMenus(menus: Iterable<ConnectMethodSnapshot>, topic: string, checkIsEnded: (profile: OpenCodeProfile) => boolean): OpenCodeProfile[] {
+  const ended: OpenCodeProfile[] = [];
+  for (const menu of menus) {
+    if (menu.topic !== topic || menu.shownAtMs === undefined || menu.profile === undefined || !checkIsEnded(menu.profile)) continue;
+    delete menu.shownAtMs;
+    ended.push(menu.profile);
+  }
+  return ended;
 }
 
 /** How many method menus are kept; an older menu's buttons answer «expired». */
@@ -381,6 +398,8 @@ export interface ModelProvidersPorts
   startOpenCodeOAuthLogin: (key: SessionKey, providerId: string, methodLabel: string, profile?: OpenCodeProfile) => Promise<void>;
   /** What the sign-in messages call an OpenCode account (`profile` absent = OpenCode's own store); the same reader the sign-in driver uses. */
   getOpenCodeAccountTitle: (providerId: string, profile: OpenCodeProfile | undefined) => Promise<OpenCodeAccountTitle>;
+  /** Whether the named login is one a ➕ Add just created that has never signed in: a line that ends its first sign-in says it is not kept. */
+  checkIsNewOpenCodeLogin?: (profileId: string) => boolean;
   /** Whether the `/limits_autoswitch` list names OpenCode logins but not this one (`accountId` absent = the store login). */
   checkIsOpenCodeAccountMissingFromLimitsList: (providerId: string, accountId: string | undefined) => boolean;
   /** Where `settings.json` (the instance default effort `/effort` sets in General) lives. */
@@ -393,7 +412,7 @@ export interface ModelProvidersPorts
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, getOpenCodeAccountTitle, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -498,7 +517,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       writeOpenCodeProfileApiKey(profile, apiKey);
     } catch (e) {
       console.warn(`[connect] the API key of the OpenCode login ${profile.id} could not be saved:`, e instanceof Error ? e.message : e);
-      await replyToThread(key, t('connect.oauth_failed', { account: formatOpenCodeAccountTitle(account), reason: t('connect.keyNotSaved') }));
+      const isNewLogin = checkIsNewOpenCodeLogin?.(profile.id) === true;
+      await replyToThread(key, t(isNewLogin ? 'connect.oauth_failedNewAccount' : 'connect.oauth_failed', { account: formatOpenCodeAccountTitle(account), reason: t('connect.keyNotSaved') }));
       return;
     }
     const adapter = getOpenCodeProfileAdapter(profile);
@@ -550,7 +570,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await replyToThread(key, connectError);
       return;
     }
-    await replyToThread(key, t('connect.success', { provider: providerId }));
+    const account = await getOpenCodeAccountTitle(providerId, undefined);
+    await replyToThread(key, t('connect.apiKey_success_account', { name: account.name, provider: account.providerName }));
   }
 
   /**
@@ -561,9 +582,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    * account's) can never sign in the account of a newer one.
    */
   async function showConnectMethodPicker(key: SessionKey, providerId: string, profile?: OpenCodeProfile): Promise<void> {
+    // A line that ends the first sign-in of a login a ➕ Add just created says the login is not kept (the caller removes it).
+    const replyEnding = (line: string): Promise<number | null> => replyToThread(key, profile !== undefined && checkIsNewOpenCodeLogin?.(profile.id) === true ? `${line}\n${t('connect.newAccountNotKept')}` : line);
     const adapter = getAdapter('opencode');
     if (!adapter.fetchProviderAuthMethods) {
-      await replyToThread(key, t('connect.unsupported_backend'));
+      await replyEnding(t('connect.unsupported_backend'));
       return;
     }
     let methods: OpenCodeAuthMethod[];
@@ -571,11 +594,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       methods = await adapter.fetchProviderAuthMethods(providerId);
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
-      await replyToThread(key, t('connect.failed', { provider: providerId, reason }));
+      await replyEnding(t('connect.failed', { provider: providerId, reason }));
       return;
     }
     if (methods.length === 0) {
-      await replyToThread(key, t('connect.no_methods', { provider: providerId }));
+      await replyEnding(t('connect.no_methods', { provider: providerId }));
       return;
     }
     const snapshot: ConnectMethodSnapshot = profile === undefined ? { providerId, methods } : { providerId, methods, profile };
@@ -591,7 +614,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       [t('connect.pick_method', { account }), ...hints].join('\n'),
       Markup.inlineKeyboard(buttons, { columns: 1 }),
     );
-    if (messageId !== null) rememberBoundedSnapshot(connectMethodLists, buildMessageSnapshotKey(key, messageId), { ...snapshot, shownAtMs: Date.now() }, connectMethodSnapshotLimit);
+    if (messageId !== null) rememberBoundedSnapshot(connectMethodLists, buildMessageSnapshotKey(key, messageId), { ...snapshot, shownAtMs: Date.now(), topic: keyToString(key) }, connectMethodSnapshotLimit);
   }
 
   /** A method picked (or the only one): OAuth runs `opencode auth login` out-of-band; the API key arms the key paste. */
@@ -602,10 +625,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       return;
     }
     armProviderConnect(key, providerId, profile);
-    if (profile === undefined) {
-      await replyToThread(key, t('connect.prompt_key', { provider: providerId }));
-      return;
-    }
+    // Every account is asked by its name — OpenCode's own store login too (`«Team» (OpenRouter)`, the provider id until named).
     const account = formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(providerId, profile));
     await replyToThread(key, `${t('connect.prompt_key_account', { account })}\n${t('login.esc_hint')}`);
   }

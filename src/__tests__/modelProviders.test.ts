@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { checkIsConnectMenuWaiting, createModelProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
+import { checkIsConnectMenuWaiting, createModelProviders, endWaitingConnectMenus, type ConnectMethodSnapshot, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { getInstanceDefaultEffort, setInstanceDefaultEffortReader } from '../effortLevels';
 import { createInstanceDefaultEffortReader, resetInstanceSettingsCache } from '../instanceSettings';
@@ -84,6 +84,8 @@ const chatGptMethods: OpenCodeAuthMethod[] = [
 
 let harness: CommandHarness;
 let modelProviders: ReturnType<typeof createModelProviders>;
+/** The logins the stand-in tracker counts as just created by ➕ (their first sign-in not over). */
+const newLoginIds = new Set<string>();
 let keyString: string;
 const awaitingModelSelection = new Set<string>();
 const awaitingSessionSelection = new Set<string>();
@@ -134,6 +136,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       startOpenCodeOAuthLogin: async (key, providerId, methodLabel, profile) => {
         signInRequests.push({ key, providerId, methodLabel, ...(profile === undefined ? {} : { profileId: profile.id }) });
       },
+      checkIsNewOpenCodeLogin: (profileId) => newLoginIds.has(profileId),
       getOpenCodeAccountTitle: async (providerId, profile) => {
         whileTitleIsRead?.();
         return { name: profile?.label ?? providerId, providerName: providerId === 'openai' ? 'OpenAI' : providerId };
@@ -615,13 +618,36 @@ describe('modelProviders: the model, effort and provider flows over their ports'
 
       // A provider with one method skips the menu: its key is asked at once.
       await modelProviders.showConnectMethodPicker(harness.key, 'openrouter');
-      assert.equal(harness.replies.at(-1)?.text, '🔑 Send the API key for `openrouter` as the next message. I will delete the key message from history.');
+      assert.equal(harness.replies.at(-1)?.text, '🔑 Send the API key for «openrouter» (openrouter) as the next message — I delete it right away.\n/esc to cancel', 'the store login is asked by its name, with no backticks (final review 3, nit 4)');
       assert.deepEqual(pendingProviderConnects.get(keyString), { providerId: 'openrouter' });
     } finally {
       adapter.fetchProviderAuthMethods = realFetch;
       pendingProviderConnects.delete(keyString);
       signInRequests.length = 0;
       removeOpenCodeProfile(second);
+    }
+  });
+
+  it('a menu that cannot be shown for a login a ➕ Add just created ends its first sign-in: the line says it is not kept; for another login it does not (final review 3, nit 1)', async () => {
+    const adapter = getAdapter('opencode');
+    const realFetch = adapter.fetchProviderAuthMethods;
+    adapter.fetchProviderAuthMethods = async () => { throw new Error('the server is down'); };
+    const fresh = createOpenCodeProfile(dataDir, 'fresh', 'Fresh', 'openai');
+    newLoginIds.add('fresh');
+    try {
+      await modelProviders.showConnectMethodPicker(harness.key, 'openai', fresh);
+      assert.equal(harness.replies.at(-1)?.text, '⚠️ Failed to connect openai: the server is down\nThe new account was not kept — add it again with ➕ in /accounts.');
+      newLoginIds.delete('fresh');
+      await modelProviders.showConnectMethodPicker(harness.key, 'openai', fresh);
+      assert.equal(harness.replies.at(-1)?.text, '⚠️ Failed to connect openai: the server is down', 'an existing login is kept, and its line says nothing of it');
+      adapter.fetchProviderAuthMethods = async () => [];
+      newLoginIds.add('fresh');
+      await modelProviders.showConnectMethodPicker(harness.key, 'openai', fresh);
+      assert.equal(harness.replies.at(-1)?.text, '⚠️ No auth methods found for openai.\nThe new account was not kept — add it again with ➕ in /accounts.');
+    } finally {
+      adapter.fetchProviderAuthMethods = realFetch;
+      newLoginIds.delete('fresh');
+      removeOpenCodeProfile(fresh);
     }
   });
 
@@ -699,4 +725,23 @@ test('checkIsConnectMenuWaiting: an account\'s method menu posted in the last 15
   const second = { id: 'second', provider: 'openai', label: 'Second', dataHome: '/x' };
   assert.equal(checkIsConnectMenuWaiting([menu({ shownAtMs: nowMs, profile: second })], { provider: 'openai', profileId: 'second' }, nowMs), true, 'a named login\'s own menu');
   assert.equal(checkIsConnectMenuWaiting([menu({ shownAtMs: nowMs, profile: second })], { provider: 'openai', profileId: 'third' }, nowMs), false);
+});
+
+test('endWaitingConnectMenus: /esc ends this topic\'s waiting menus of the accounts it names — they stop waiting and stay usable; another topic\'s, a tapped one, the store login\'s and an account not named are left', () => {
+  const nowMs = Date.now();
+  const second = { id: 'second', provider: 'openai', label: 'Second', dataHome: '/x' };
+  const third = { id: 'third', provider: 'openai', label: 'Third', dataHome: '/y' };
+  const menus: ConnectMethodSnapshot[] = [
+    { providerId: 'openai', methods: [], profile: second, shownAtMs: nowMs, topic: 'A' },
+    { providerId: 'openai', methods: [], profile: second, shownAtMs: nowMs, topic: 'B' },
+    { providerId: 'openai', methods: [], profile: third, shownAtMs: nowMs, topic: 'A' },
+    { providerId: 'openai', methods: [], shownAtMs: nowMs, topic: 'A' },
+    { providerId: 'openai', methods: [], profile: second, topic: 'A' },
+  ];
+  assert.deepEqual(endWaitingConnectMenus(menus, 'A', (profile) => profile.id === 'second').map(({ id }) => id), ['second']);
+  assert.equal(checkIsConnectMenuWaiting(menus, { provider: 'openai', profileId: 'second' }, nowMs), true, 'topic B\'s menu still waits');
+  assert.equal(menus[0].shownAtMs, undefined, 'A\'s menu of Second no longer waits');
+  assert.deepEqual(menus.slice(1).map((menu) => menu.shownAtMs === undefined), [false, false, false, true], 'the others as they were');
+  assert.equal(menus[0].methods.length, 0, 'the menu itself is kept (an older menu still signs in its own account)');
+  assert.deepEqual(endWaitingConnectMenus(menus, 'A', (profile) => profile.id === 'second'), [], 'a second /esc finds nothing');
 });

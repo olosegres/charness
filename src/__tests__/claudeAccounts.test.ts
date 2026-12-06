@@ -566,15 +566,22 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.match(harness.edits.at(-1)?.text ?? '', /^👤 Claude account «team»\nteam@example\.com, personal pro\nNo topic runs on it\.$/);
     assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_login_team'], ['acct_ren_team'], ['acct_rm_team'], ['acct_mgl']]);
     await harness.tapButton(picker!.messageId!, 'acct_rm_team');
-    assert.match(harness.edits.at(-1)?.text ?? '', /Remove profile team \(team@example\.com\)\? .* topics that picked it: 1 —/);
+    assert.equal(harness.edits.at(-1)?.text, '🗑 Remove the Claude account «team» (team@example.com)? Its login is deleted. Topics that picked it: 1 — they go back to the account for all topics.');
     const callsBefore = applyEverywhereCalls;
     await harness.tapButton(picker!.messageId!, 'acct_rmok_team');
+    const removedLine = '✅ Claude account «team» removed. Topics moved back to the account for all topics: 1.';
+    assert.ok([harness.fakeTelegram.callbackAnswers.at(-1), ...harness.replies.map((reply) => reply.text)].includes(removedLine), 'the result counts the topics moved back (final review 3, W2)');
     assert.equal(harness.state.getClaudeProfileRecord('team'), undefined);
     assert.equal(harness.state.getClaudeProfileOverride(harness.key), undefined, 'the pick that named it is dropped');
     assert.equal(fs.existsSync(teamDir), false);
     assert.equal(applyEverywhereCalls, callsBefore + 1);
     assert.doesNotMatch(harness.edits.at(-1)?.text ?? '', /team —/, 'the picker re-rendered without it');
     assert.equal(keyToString(appliedKeys[0]), keyToString(harness.key));
+    // An account no topic picked: the question says so, as the OpenCode one does — no «0» (final review 3, W2).
+    await harness.tapButton(picker!.messageId!, 'acct_mgl');
+    await harness.tapButton(picker!.messageId!, 'acct_mg_work');
+    await harness.tapButton(picker!.messageId!, 'acct_rm_work');
+    assert.match(harness.edits.at(-1)?.text ?? '', /^🗑 Remove the Claude account «work» \(.*\)\? Its login is deleted\. No topic picked it\.$/);
   });
 
   it('the auto-switch setting moved to /limits: the picker has no toggle button, only a pointer; the old buttons and the text verb still work', async () => {
@@ -1067,7 +1074,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       const releasesBefore = abandonedReleases;
       await accounts.submitProfileName(harness.key, 'Team Router');
       assert.deepEqual(openCodeSignIns.at(-1), { key: harness.key, profileId: 'team-router' });
-      assert.equal(abandonedReleases, releasesBefore + 1, 'a login an earlier ➕ left unsigned gives its name back before the name is checked');
+      assert.equal(abandonedReleases, releasesBefore + 2, 'a login an earlier ➕ left unsigned gives its name back before the name is checked, and once the menu step is over the new one is looked at (a sign-in that ended inside it)');
       assert.equal(notedNewLogins.at(-1), 'team-router', 'the new named login is remembered until its first sign-in signs it in');
       assert.equal(startedNewLogins.at(-1), 'team-router', 'and told once its method menu is shown: until then it counts as under way');
       assert.equal(fs.readFileSync(path.join(dataDir, 'opencode-profiles', 'team-router', 'provider'), 'utf8'), 'openrouter');

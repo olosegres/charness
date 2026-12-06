@@ -797,7 +797,9 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     }
     const dropped = await getState().removeClaudeProfileRecord(name);
     await applyClaudeProfileEverywhere();
-    return t('account.removed', { name: label, count: dropped.length });
+    // The count is the topics moved back to the default — said only when there were any (final review 3, W2).
+    const removed = t('account.removed', { name: label });
+    return dropped.length === 0 ? removed : `${removed} ${t('account.removedTopicsMoved', { count: dropped.length })}`;
   }
 
   /**
@@ -831,7 +833,8 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       const email = getState().getClaudeProfileInfo(name)?.email ?? t('account.row.loggedOut');
       return { text: t('account.confirmRemoveDefault', { name: label, email }), keyboard };
     }
-    return { text: t('account.confirmRemove', { name: label, email: record?.email ?? t('account.row.loggedOut'), count }), keyboard };
+    const topics = count === 0 ? t('account.removeNoTopicsPicked') : t('account.removeTopicsPicked', { count });
+    return { text: t('account.confirmRemove', { name: label, email: record?.email ?? t('account.row.loggedOut'), topics }), keyboard };
   }
 
   // ── the «Add» name capture and the ✏️ rename ──
@@ -951,6 +954,9 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       await showOpenCodeSignInMethods(key, profile);
     } finally {
       markSignInStarted();
+      // A sign-in that already ended inside the menu step (its one method failed or was refused, or no menu could be shown) frees the
+      // login now: the release it triggered then still counted it as starting (final review 3, nit 1).
+      await releaseAbandonedOpenCodeLogins();
     }
     return true;
   }

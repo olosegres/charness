@@ -494,7 +494,7 @@ import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit,
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
 import { createReminders, type ReminderWizardSession } from './connectors/telegram/commands/reminders';
-import { checkIsConnectMenuWaiting, createModelProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
+import { checkIsConnectMenuWaiting, createModelProviders, endWaitingConnectMenus, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
 import { answerCallbackWithFittedText, answerCallbackWithWholeText } from './connectors/telegram/commands/callbackToast';
 import { createCompaction, type ThreadContextReading } from './connectors/telegram/commands/compaction';
 import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens } from './utils/claudeRuntimeInfo';
@@ -8844,6 +8844,7 @@ const {
   registerModelCallbacks,
 } = createModelProviders({
   ...botCore,
+  checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
   awaitingModelSelection,
   awaitingSessionSelection,
   awaitingFolderName,
@@ -11543,6 +11544,13 @@ command(escapeCommandNames, async (ctx, key) => {
     }
     // A `/topic` wizard is ended at whatever step it waits (it says so itself).
     if (await cancelTopicWizard(key)) return;
+    // The sign-in method menu of a login a ➕ Add just created, not tapped yet: /esc ends that sign-in, and the login goes with it — its
+    // name is free again (final review 3, W1).
+    if (endWaitingConnectMenus(connectMethodLists.values(), keyToString(key), (profile) => newOpenCodeLogins.checkIsNew(profile.id)).length > 0) {
+      await replyToThread(key, t('login.cancelled'));
+      await newOpenCodeLogins.releaseAbandoned();
+      return;
+    }
   }
   const adapter = getThreadAdapter(key);
   if (adapter.sendEscape) {

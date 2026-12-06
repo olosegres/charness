@@ -41,8 +41,11 @@ interface ProfileServerRecord extends ExternalProcessIdentity {
   configDir?: string;
 }
 
-/** Why an adopted server needs replacing (an older binary, another skills folder), `null` when it is current. */
+/** Why a server an earlier bot run left is not what a launch now gives (an older binary, another skills folder), `null` when it is current. */
 export type ProfileServerStaleness = 'version' | 'skills' | null;
+
+/** What an ADOPTED server can still be: one on an older binary is never adopted (it is replaced at once), so only its skills folder. */
+export type AdoptedProfileServerStaleness = Exclude<ProfileServerStaleness, 'version'>;
 
 /** @description Whether an adopted server is still what the bot would launch now: its version, then its skills folder. Pure. */
 export function getProfileServerStaleness(input: { runningVersion: string | null; installedVersion: string | null; launchedConfigDir: string | undefined; currentConfigDir: string }): ProfileServerStaleness {
@@ -95,8 +98,8 @@ async function killServerProcess(record: ProfileServerRecord): Promise<void> {
   if (checkIsProcessIdentityCurrent(record)) throw new Error('OpenCode account server did not stop');
 }
 
-/** Use the same external process host as the default server, but keep ownership per profile. */
 /**
+ * @description A named login's own OpenCode server: the same external process host as the default server, owned per profile.
  * `onStaleAdopted`: a server an earlier bot run left was adopted with another skills setting — the adapter replaces it once idle
  * (`replaceMislaunchedServer`). One on an older OpenCode is never adopted: it is replaced at once, as the shared server is.
  */
@@ -106,7 +109,7 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
   let startup: Promise<void> | null = null;
   let isStopped = false;
   /** Why the server adopted from an earlier bot run is not what a launch now gives; the adapter replaces it once idle. */
-  let staleness: ProfileServerStaleness = null;
+  let staleness: AdoptedProfileServerStaleness = null;
 
   async function start(): Promise<void> {
     const existing = readServerRecord(recordFile);
@@ -224,7 +227,7 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
     stop,
     checkIsRunning: () => running !== null && checkIsProcessIdentityCurrent(running),
     /** Why the adopted server should be replaced; `null` for a current one (and after a restart). */
-    getStaleness: (): ProfileServerStaleness => (running === null ? null : staleness),
+    getStaleness: (): AdoptedProfileServerStaleness => (running === null ? null : staleness),
     getEndpoint: () => running ? getEndpoint(running) : '',
     getHeaders: () => running ? getHeaders(running) : {},
   };

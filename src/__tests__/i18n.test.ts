@@ -73,9 +73,9 @@ test('t puts a value in as it is: a person\'s name with `$` in it is no replacem
 });
 
 test('t substitutes in one pass: a value that holds another placeholder\'s text (a free-text account name) is shown as written, never filled in by a later value', () => {
-  const name = 'x{count} {email} {max}';
+  const name = 'x{topics} {email} {max}';
   for (const locale of localeCodes) {
-    const out = runWithLocale(locale, () => t('account.confirmRemove', { name, email: 'me@example.com', count: 3 }));
+    const out = runWithLocale(locale, () => t('account.confirmRemove', { name, email: 'me@example.com', topics: '3' }));
     assert.ok(out.includes(name), `${locale}: «${out}» must show the name as written`);
     assert.ok(out.includes('me@example.com') && out.includes('3'), `${locale}: the real placeholders are still filled: «${out}»`);
   }
@@ -515,13 +515,13 @@ test('compact.unsupported_backend substitutes the {label}', () => {
 
 test('connect provider-auth keys exist in every locale', () => {
   for (const code of [
-    'connect.prompt_key',
+    'connect.prompt_key_account',
     'connect.empty_key',
     'connect.invalid_provider',
     'connect.unsupported_provider',
     'connect.unsupported_backend',
     'connect.failed',
-    'connect.success',
+    'connect.apiKey_success_account',
     'connect.cancelled',
     'connect.pick_method',
     'connect.no_methods',

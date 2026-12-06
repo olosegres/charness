@@ -4176,16 +4176,16 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   }
 
   /**
-   * @description {@link replaceMislaunchedServer} for a named login's own server: the bot launches it itself, always with a password, so
-   * what can be wrong with one adopted from an earlier bot run is its OpenCode version (the binary was updated since) and its skills folder
-   * (the «Bot skills» switch moved since) — `openCodeProfileServer.ts` `getStaleness`. Replaced by the same controlled restart, only when
-   * no session works; else looked at again later. Best-effort, never rejects.
+   * @description {@link replaceMislaunchedServer} for a named login's own server: the bot launches it itself, always with a password, and
+   * one left on an older OpenCode is replaced when adopted (`openCodeProfileServer.ts`), so what can still be wrong with an adopted one is
+   * its skills folder (the «Bot skills» switch moved since) — `getStaleness`. Replaced by the same controlled restart, only when no session
+   * works; else looked at again later. Called by the boot repairs and when the server is adopted. Best-effort, never rejects.
    */
   private async replaceStaleProfileServer(): Promise<void> {
     try {
       const staleness = this.profileServer?.getStaleness() ?? null;
       if (staleness === null) return;
-      const label = `the server of account ${this.profile?.id ?? '?'} (${staleness === 'version' ? 'an older OpenCode' : 'another skills setting'})`;
+      const label = `the server of account ${this.profile?.id ?? '?'} (another skills setting)`;
       if (!(await this.checkIsEveryActiveSessionIdle())) {
         console.log(`[OpenCode] ${label}: a session is working, looking again in ${Math.round(this.mislaunchedServerRecheckDelayMs / 60_000)} min`);
         this.scheduleMislaunchedServerRecheck();
