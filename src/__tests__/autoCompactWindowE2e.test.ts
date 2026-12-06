@@ -9,7 +9,8 @@
  *   → idle compaction is ON by default: a topic's session launches with the full window (1M, which the CLI caps at the model's own)
  *   → a topic's `/compact_on_idle off`: its next start carries no window — the CLI's own early compaction is back — while the
  *     other topic keeps its process and its window
- *   → the user's own window in the project's Claude settings (a per-model one) is kept: the bot sets none
+ *   → the user's own window in the project's Claude settings (a per-model one) is kept: the bot sets none; the same for a
+ *     window in the user's own `~/.claude/settings.json` (where Claude Code's `/autocompact` saves it)
  *   → General's «off» reaches a topic without a choice of its own; the topic's own «on» brings the window back
  *
  * The rules of which settings files count are pinned in `claudeAutoCompactWindow.test.ts`.
@@ -109,6 +110,14 @@ async function restartSession(driver: TopicDriver): Promise<void> {
   await driver.sendAndAwaitReply('/claude', 'ready in');
 }
 
+/**
+ * The user's Claude settings file of the default account: `~/.claude/settings.json` of the instance's own HOME (the bot and its
+ * agents run with it, and no `CLAUDE_CONFIG_DIR`).
+ */
+function getUserClaudeSettingsPath(): string {
+  return path.join(getLayout().instanceHome, '.claude', 'settings.json');
+}
+
 /** The project's Claude settings file in a bound folder — the user's own, which the bot only reads. */
 function getProjectClaudeSettingsPath(folder: string): string {
   return path.join(getLayout().workRoot, folder, '.claude', 'settings.json');
@@ -167,7 +176,6 @@ describe('The full auto-compact window end to end: built charness, fake Bot API'
     await first.sendAndAwaitReply('/claude', 'ready in');
     const launch = await askAgentAndReadLaunch(firstThreadId);
     assert.equal(launch.launchSettingsAutoCompactWindow, claudeFullAutoCompactWindowTokens);
-    assert.equal(claudeFullAutoCompactWindowTokens, 1_000_000, 'the largest window the CLI knows: it caps it at the model\'s own');
   });
 
   it('a topic\'s «off»: its next start carries no window, while the other topic keeps its process and its window', async () => {
@@ -189,6 +197,22 @@ describe('The full auto-compact window end to end: built charness, fake Bot API'
     assert.equal(fs.readFileSync(getProjectClaudeSettingsPath(firstFolder), 'utf8'), userSettings);
 
     fs.rmSync(path.dirname(getProjectClaudeSettingsPath(firstFolder)), { recursive: true });
+    await restartSession(first);
+    assert.equal((await askAgentAndReadLaunch(firstThreadId)).launchSettingsAutoCompactWindow, claudeFullAutoCompactWindowTokens, 'the setting gone, the window is back');
+  });
+
+  it('the user\'s own window in their Claude user settings ($HOME/.claude/settings.json, where /autocompact saves it) is kept too', async () => {
+    const userSettingsPath = getUserClaudeSettingsPath();
+    const settingsBefore = fs.existsSync(userSettingsPath) ? fs.readFileSync(userSettingsPath, 'utf8') : null;
+    const userSettings = `${JSON.stringify({ autoCompactWindow: 400_000 })}\n`;
+    fs.mkdirSync(path.dirname(userSettingsPath), { recursive: true });
+    fs.writeFileSync(userSettingsPath, userSettings);
+    await restartSession(first);
+    assert.equal((await askAgentAndReadLaunch(firstThreadId)).launchSettingsAutoCompactWindow, null);
+    assert.equal(fs.readFileSync(userSettingsPath, 'utf8'), userSettings, 'the bot never rewrites the user\'s settings');
+
+    if (settingsBefore === null) fs.rmSync(userSettingsPath);
+    else fs.writeFileSync(userSettingsPath, settingsBefore);
     await restartSession(first);
     assert.equal((await askAgentAndReadLaunch(firstThreadId)).launchSettingsAutoCompactWindow, claudeFullAutoCompactWindowTokens, 'the setting gone, the window is back');
   });

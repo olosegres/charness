@@ -28,6 +28,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { SessionKey } from '../sessionKey';
+import { checkIsRecord } from './checkIsRecord';
 
 /**
  * The window the bot hands the CLI: the largest model window Claude Code knows (1M). The CLI caps it at the model's own window,
@@ -68,20 +69,16 @@ export function checkIsIdleCompactionEnabled(key: SessionKey): boolean {
   return idleCompactionReader(key);
 }
 
-function checkIsPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /**
  * @description Whether a parsed Claude Code settings file sets the auto-compact window: `autoCompactWindow` at its top level or
  * under any model of `modelSettings`. Any value counts, `"auto"` too — it is the user's own choice.
  */
 export function checkHasAutoCompactWindowSetting(settings: unknown): boolean {
-  if (!checkIsPlainObject(settings)) return false;
+  if (!checkIsRecord(settings)) return false;
   if (Object.hasOwn(settings, autoCompactWindowSettingKey)) return true;
   const modelSettings = settings[modelSettingsKey];
-  if (!checkIsPlainObject(modelSettings)) return false;
-  return Object.values(modelSettings).some((perModel) => checkIsPlainObject(perModel) && Object.hasOwn(perModel, autoCompactWindowSettingKey));
+  if (!checkIsRecord(modelSettings)) return false;
+  return Object.values(modelSettings).some((perModel) => checkIsRecord(perModel) && Object.hasOwn(perModel, autoCompactWindowSettingKey));
 }
 
 /** @description The folder of Claude Code's managed settings on `platform`. */

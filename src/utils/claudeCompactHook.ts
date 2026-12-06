@@ -73,10 +73,10 @@ export const claudeSkillsRestoreHookSettingsFileNames = {
 } as const;
 
 /** A kind of json-stream launch settings: with or without the bot's skills, with or without the full auto-compact window. */
-export type ClaudeSkillsRestoreSettingsKind = keyof typeof claudeSkillsRestoreHookSettingsFileNames;
+export type ClaudeLaunchSettingsKind = keyof typeof claudeSkillsRestoreHookSettingsFileNames;
 
 /** @description The kind of a json-stream launch's settings file (one file per kind, {@link claudeSkillsRestoreHookSettingsFileNames}). */
-export function getClaudeSkillsRestoreSettingsKind(input: { isWithBotSkills: boolean; isWithFullAutoCompactWindow: boolean }): ClaudeSkillsRestoreSettingsKind {
+export function getClaudeLaunchSettingsKind(input: { isWithBotSkills: boolean; isWithFullAutoCompactWindow: boolean }): ClaudeLaunchSettingsKind {
   if (input.isWithFullAutoCompactWindow) return input.isWithBotSkills ? 'withBotSkillsFullCompactWindow' : 'withoutBotSkillsFullCompactWindow';
   return input.isWithBotSkills ? 'withBotSkills' : 'withoutBotSkills';
 }
@@ -248,7 +248,7 @@ export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string
   const launchSettings = isWithFullAutoCompactWindow ? { ...hookSettings, autoCompactWindow: claudeFullAutoCompactWindowTokens } : hookSettings;
   const settingsKind = skillsRestore === null
     ? null
-    : getClaudeSkillsRestoreSettingsKind({ isWithBotSkills: skillsRestore.unavailableSkillsDir === null, isWithFullAutoCompactWindow });
+    : getClaudeLaunchSettingsKind({ isWithBotSkills: skillsRestore.unavailableSkillsDir === null, isWithFullAutoCompactWindow });
   if (configDir !== null && checkHasClaudeProfileApiKey(configDir)) {
     const settings = { ...launchSettings, ...buildClaudeApiKeyHelperSettings(configDir) };
     const fileName = settingsKind === null ? claudeProfileLaunchSettingsFileName : claudeProfileSkillsRestoreSettingsFileNames[settingsKind];
