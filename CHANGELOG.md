@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**A Mac runner no longer falls asleep under running jobs when its link renews its keep-awake holder on a busy machine.** Each minute the link starts a new `caffeinate` and now ends the old one only once macOS lists the new one's assertion (`pmset -g assertions`; Linux: `systemd-inhibit --list`). On a loaded Mac the new holder could take a second to register, the old one was already gone, and the idle Mac slept with two iOS jobs on it. A holder the list does not show within a few seconds is kept anyway and the old one runs out by itself, so there are briefly two holders, never none.
+
 **Agents can now launch detached OpenCode workers on the ChatGPT accounts added through `/accounts`.** `claude_profiles` lists the default and named logins, their sign-in state, and ChatGPT usage when available. Resume a detached worker with its original account environment; only the bot's topic servers share a transcript database.
 
 **The login-code confirmation names OpenCode when you sign in through OpenCode, instead of saying the code was sent to Claude.**

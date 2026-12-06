@@ -21,6 +21,7 @@ import { describeKeepAwake } from '../runnerUtility/runnerCommands';
 import { keepAwakeHoldSeconds } from '../remoteRun/probe';
 import {
   checkIsHolderCommand,
+  checkIsHolderListed,
   createKeepAwakeDeps,
   findExecutableOnPath,
   formatKeepAwakeState,
@@ -123,6 +124,9 @@ describe('startKeepAwake with a stand-in holder', () => {
   let behave: (holder: FakeHolder, index: number) => void = () => undefined;
   /** The holder the state file names when the link starts: the previous link's, left running by its hand-over. */
   let predecessorPid: number | null = null;
+  /** Does the OS list holder `pid`'s assertion at this look (its `look`-th, from 1)? By default every holder is listed at its first look. */
+  let isListedAt: (pid: number, look: number) => boolean = () => true;
+  const looksOfPid = new Map<number, number>();
   const renewMs = 50;
   const retryMs = 40;
   const settleMs = 30;
@@ -135,7 +139,21 @@ describe('startKeepAwake with a stand-in holder', () => {
     events = [];
     behave = () => undefined;
     predecessorPid = null;
+    isListedAt = () => true;
+    looksOfPid.clear();
   });
+
+  /** What `pmset -g assertions` says of the holders that are listed now: the lines of the real Mac's output (macOS 26). */
+  function readFakeListing(): Promise<string> {
+    const lines = holders.filter((holder) => holder.pid !== undefined).flatMap((holder) => {
+      const pid = holder.pid ?? 0;
+      const look = (looksOfPid.get(pid) ?? 0) + 1;
+      looksOfPid.set(pid, look);
+      return isListedAt(pid, look) ? [`   pid ${pid}(caffeinate): [0x0000e151000183cb] 00:00:00 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  `] : [];
+    });
+    events.push('look');
+    return Promise.resolve(`Listed by owning process:\n${lines.join('\n')}\n`);
+  }
 
   function createDeps(overrides: Partial<KeepAwakeDeps> = {}): KeepAwakeDeps {
     return {
@@ -159,6 +177,9 @@ describe('startKeepAwake with a stand-in holder', () => {
       removeState: () => { removed += 1; events.push('state removed'); },
       readPredecessorPid: () => predecessorPid,
       endPredecessor: (pid) => { events.push(`end predecessor ${pid}`); },
+      readHolderListing: readFakeListing,
+      listLooks: 3,
+      listLookEveryMs: 5,
       ...overrides,
     };
   }
@@ -238,10 +259,10 @@ describe('startKeepAwake with a stand-in holder', () => {
   });
 
   describe('renewal and hand-over: the machine is never left with no holder', () => {
-    it('a renewal starts the NEW holder, writes its pid, and only then ends the old one — in that order, never a moment with none', async () => {
+    it('a renewal starts the NEW holder, sees the OS list its assertion, writes its pid, and only then ends the old one — in that order, never a moment with none', async () => {
       const keepAwake = await startKeepAwake(createDeps({ renewMs }));
       await waitUntilThat('the renewal', () => holders.length >= 2 && holders[0].killed.length === 1);
-      assert.deepEqual(events.slice(0, 5), ['spawn 9001', 'state caffeinate 9001', 'spawn 9002', 'state caffeinate 9002', 'kill 9001']);
+      assert.deepEqual(events.slice(0, 6), ['spawn 9001', 'state caffeinate 9001', 'spawn 9002', 'look', 'state caffeinate 9002', 'kill 9001']);
       assert.deepEqual(keepAwake.getState(), { method: 'caffeinate', holderPid: 9002 });
       assert.deepEqual(holders[0].killed, ['SIGTERM']);
       assert.equal(written.some((line) => line.startsWith('none')), false, 'the old holder being ended by the renewal is not «ended while the link runs»');
@@ -264,6 +285,67 @@ describe('startKeepAwake with a stand-in holder', () => {
       const throwing = await startKeepAwake(createDeps({ renewMs, spawnHolder: (() => { let calls = 0; return (file: string, args: readonly string[]) => { calls += 1; if (calls === 2) throw new Error('EAGAIN'); spawned.push({ file, args }); const holder = createFakeHolder(9100 + calls); holders.push(holder); return holder as unknown as ChildProcess; }; })() }));
       await waitUntilThat('the retry after a spawn that threw', () => { const state = throwing.getState(); return state.method === 'caffeinate' && state.holderPid !== 9101; });
       throwing.stop();
+    });
+
+    it('a renewal whose holder the OS lists only at a later look ends the old one only after that look — a process that is merely alive has not taken its assertion yet', async () => {
+      // What happened on the Mac on 2026-12-06 at 04:27:10: the new caffeinate was alive past the settle time, but powerd dated its assertion a second later.
+      isListedAt = (pid, look) => pid !== 9002 || look >= 3;
+      const keepAwake = await startKeepAwake(createDeps({ renewMs }));
+      await waitUntilThat('the renewal', () => holders.length >= 2 && holders[0].killed.length === 1);
+      const renewal = events.slice(events.indexOf('spawn 9002'));
+      assert.deepEqual(renewal.slice(0, 5), ['spawn 9002', 'look', 'look', 'look', 'state caffeinate 9002']);
+      assert.ok(renewal.indexOf('kill 9001') > renewal.lastIndexOf('look', renewal.indexOf('kill 9001')), 'killed only after the look that listed the new holder');
+      assert.equal(looksOfPid.get(9002), 3);
+      keepAwake.stop();
+    });
+
+    it('a renewal whose holder the OS never lists (after every look) leaves the old one running — two holders for a while, never none — and the newer holder is still the one on record', async () => {
+      isListedAt = (pid) => pid === 9001;
+      const keepAwake = await startKeepAwake(createDeps({ renewMs }));
+      await waitUntilThat('two renewals to be on record', () => written.includes('caffeinate 9003\n'));
+      assert.deepEqual(holders.slice(0, 3).map((holder) => holder.killed), [[], [], []], 'the older holders are left to run out by themselves: the newer ones may not hold yet');
+      assert.deepEqual(keepAwake.getState(), { method: 'caffeinate', holderPid: 9003 });
+      const renewal = events.slice(events.indexOf('spawn 9002'), events.indexOf('state caffeinate 9002'));
+      assert.equal(renewal.filter((event) => event === 'look').length, 3, 'looked the configured number of times');
+      keepAwake.stop();
+      assert.ok(holders.slice(0, 3).every((holder) => holder.killed.length === 1), 'a stop ends every holder this link still has, the ones left over included');
+    });
+
+    it('a holder left over from an unlisted renewal is ended by the next renewal that IS listed', async () => {
+      isListedAt = (pid) => pid !== 9002;
+      const keepAwake = await startKeepAwake(createDeps({ renewMs }));
+      await waitUntilThat('the third holder to be on record', () => written.includes('caffeinate 9003\n'));
+      await waitUntilThat('the two older ones to be ended', () => holders[0].killed.length === 1 && holders[1].killed.length === 1);
+      assert.ok(events.indexOf('kill 9001') > events.indexOf('state caffeinate 9003'), 'the first holder went only once the third was listed');
+      keepAwake.stop();
+    });
+
+    it('a hand-over after an unlisted renewal lets go of the left-over holder too: it runs out by itself, nothing is killed', async () => {
+      isListedAt = (pid) => pid !== 9002;
+      const keepAwake = await startKeepAwake(createDeps({ renewMs }));
+      await waitUntilThat('the renewal to be on record', () => written.includes('caffeinate 9002\n'));
+      keepAwake.handOver();
+      assert.deepEqual(holders.slice(0, 2).map((holder) => [holder.killed.length, holder.isReleased]), [[0, true], [0, true]]);
+    });
+
+    it('a new holder that ends while the link looks for it in the list is a failed renewal: the old one stays, and the next try comes', async () => {
+      isListedAt = (pid) => pid !== 9002;
+      behave = (holder, index) => { if (index === 1) setTimeout(() => holder.emit('exit', 1, null), 40); };
+      const keepAwake = await startKeepAwake(createDeps({ renewMs, settleMs: 30, listLooks: 20, listLookEveryMs: 10 }));
+      await waitUntilThat('the renewal after the failed one', () => written.includes('caffeinate 9003\n'));
+      assert.ok(!written.includes('caffeinate 9002\n'), 'the holder that ended was never on record');
+      assert.equal(written.some((line) => line.startsWith('none')), false);
+      keepAwake.stop();
+    });
+
+    it('the previous link\'s holder is NOT ended while the OS does not list this link\'s — and a stop ends it then', async () => {
+      predecessorPid = 4321;
+      isListedAt = () => false;
+      const keepAwake = await startKeepAwake(createDeps());
+      assert.deepEqual(keepAwake.getState(), { method: 'caffeinate', holderPid: 9001 });
+      assert.ok(!events.some((event) => event.startsWith('end predecessor')), JSON.stringify(events));
+      keepAwake.stop();
+      assert.ok(events.includes('end predecessor 4321'), 'a stop leaves nothing of the previous link');
     });
 
     it('a hand-over does NOT end the holder or remove the state — it runs out by itself — and makes no new holder, however long the link lingers', async () => {
@@ -314,7 +396,7 @@ describe('startKeepAwake with a stand-in holder', () => {
       predecessorPid = 4321;
       const keepAwake = await startKeepAwake(createDeps({ renewMs: 20 }));
       await waitUntilThat('a renewal to be done (its new holder holds and the first is let go)', () => holders.length >= 2 && holders[0].killed.length === 1);
-      assert.deepEqual(events.slice(0, 3), ['spawn 9001', 'state caffeinate 9001', 'end predecessor 4321'], 'the new holder holds and is on record before the old link\'s goes');
+      assert.deepEqual(events.slice(0, 4), ['spawn 9001', 'look', 'state caffeinate 9001', 'end predecessor 4321'], 'the new holder is listed by the OS and on record before the old link\'s goes');
       assert.equal(events.filter((event) => event.startsWith('end predecessor')).length, 1, 'once: a renewal does not end it again');
       keepAwake.stop();
     });
@@ -374,6 +456,52 @@ describe('the previous link\'s holder, from the state file', () => {
       'node /app/dist/runnerUtility/runnerCli.js run',
       '',
     ]) assert.equal(checkIsHolderCommand(command), false, command);
+  });
+});
+
+describe('checkIsHolderListed: does the OS list the assertion of holder <pid>?', () => {
+  /** `pmset -g assertions` of the real Mac (macOS 26.7.3, 2026-12-06): the link's holder 12878, a job's `caffeinate -w` 15125, powerd's and WindowServer's own. */
+  const pmsetListing = [
+    'Listed by owning process:',
+    '   pid 545(powerd): [0x0000e0ff00018329] 00:01:22 PreventUserIdleSystemSleep named: "Powerd - Prevent sleep while display is on"  ',
+    '   pid 604(WindowServer): [0x0000e0ff00098328] 00:00:57 UserIsActive named: "com.apple.iohideventsystem.queue.tickle serviceID:100000b82"  ',
+    '\tTimeout will fire in 543 secs Action=TimeoutActionRelease',
+    '   pid 15125(caffeinate): [0x0000e151000183cb] 00:00:00 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  ',
+    '\tDetails: caffeinate asserting on behalf of Process ID 15123',
+    '   pid 12878(caffeinate): [0x0000e13c000183c7] 00:00:21 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  ',
+    '\tDetails: caffeinate asserting for 300 secs',
+    '   pid 777(caffeinate): [0x0000e13c000183c9] 00:00:02 PreventDisplaySleep named: "caffeinate command-line tool"  ',
+    'Kernel Assertions: 0x100=MAGICWAKE',
+  ].join('\n');
+
+  it('macOS: the holder\'s own `pid <n>(caffeinate)` line with an idle-sleep assertion — not another pid that contains its digits, not another kind of assertion, not another process', () => {
+    assert.equal(checkIsHolderListed('caffeinate', 12878, pmsetListing), true);
+    assert.equal(checkIsHolderListed('caffeinate', 15125, pmsetListing), true);
+    assert.equal(checkIsHolderListed('caffeinate', 1287, pmsetListing), false, 'a prefix of a listed pid');
+    assert.equal(checkIsHolderListed('caffeinate', 2878, pmsetListing), false, 'a suffix of a listed pid');
+    assert.equal(checkIsHolderListed('caffeinate', 777, pmsetListing), false, 'a display-sleep assertion does not keep the Mac from idle sleep');
+    assert.equal(checkIsHolderListed('caffeinate', 545, pmsetListing), false, 'powerd\'s own assertion is not a caffeinate');
+    assert.equal(checkIsHolderListed('caffeinate', 4242, pmsetListing), false);
+    assert.equal(checkIsHolderListed('caffeinate', 12878, ''), false);
+  });
+
+  /** `systemd-inhibit --list --no-pager` (systemd 255): the PID column is the systemd-inhibit process — the holder the link started. */
+  const systemdListing = [
+    'WHO                          UID USER PID     COMM            WHAT     WHY                                                       MODE',
+    'ModemManager                 0   root 1222227 ModemManager    sleep    ModemManager needs to reset devices                       delay',
+    'charness-runner              1000 me  43210   systemd-inhibit idle     the runner link is up                                     block',
+    'charness-runner              1000 me  43299   systemd-inhibit sleep    the runner link is up                                     block',
+    'someone-else                 1000 me  55555   systemd-inhibit idle     another tool                                              block',
+    '',
+    '4 inhibitors listed.',
+  ].join('\n');
+
+  it('Linux: an idle lock of the charness runner held by the holder\'s pid — not another tool\'s, not one that inhibits something else, not a pid that merely contains it', () => {
+    assert.equal(checkIsHolderListed('systemd-inhibit', 43210, systemdListing), true);
+    assert.equal(checkIsHolderListed('systemd-inhibit', 4321, systemdListing), false);
+    assert.equal(checkIsHolderListed('systemd-inhibit', 43299, systemdListing), false, 'a sleep lock is not the idle lock');
+    assert.equal(checkIsHolderListed('systemd-inhibit', 55555, systemdListing), false, 'another tool\'s lock');
+    assert.equal(checkIsHolderListed('systemd-inhibit', 1222227, systemdListing), false);
   });
 });
 
@@ -526,6 +654,21 @@ describe('the real systemd-inhibit', { skip: hasWorkingSystemdInhibit ? false : 
     } finally {
       bystander.kill('SIGKILL');
     }
+  });
+
+  it('the real list: the link\'s own look finds its holder in systemd\'s list, and a renewal ends the old holder only once the new one is there', async () => {
+    const { deps } = createRealDeps({ renewMs: 300 });
+    const keepAwake = await startKeepAwake(deps);
+    const firstHolder = getHolderPid(keepAwake.getState());
+    leftHolders.push(firstHolder);
+    const listing = await deps.readHolderListing('systemd-inhibit');
+    assert.equal(checkIsHolderListed('systemd-inhibit', firstHolder, listing ?? ''), true, listing ?? 'no listing');
+    await waitUntil('a renewal to take over', () => { const state = keepAwake.getState(); return state.method !== null && state.holderPid !== firstHolder; });
+    const secondHolder = getHolderPid(keepAwake.getState());
+    leftHolders.push(secondHolder);
+    await waitUntil('the first holder to be ended', () => !checkIsProcessAlive(firstHolder));
+    assert.equal(listLocksOfHolder(secondHolder).length, 1, 'the holder that replaced it is listed');
+    keepAwake.stop();
   });
 
   it('a lock with the very same text held by ANOTHER process neither hides this holder\'s lock going nor fails the check — it is not ours', async () => {
