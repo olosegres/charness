@@ -45,18 +45,35 @@ function detectionOf(claudeProfiles: ClaudeProfileUsageView[], openCodeModels: s
   return { claudeProfiles, openCodeModels, recentOpenCodeModels: [], openCodeLimits };
 }
 
+/** A named login's name in these tests: its id, capitalised (`second` → `Second`); a store login's: its provider id. */
+const readLabel = ({ provider, account }: { provider: string; account?: string }): string => (account === undefined ? provider : `${account[0].toUpperCase()}${account.slice(1)}`);
+
 function buildRows(overrides: Partial<LimitsBoardInput> = {}): ReturnType<typeof buildLimitsBoardRows> {
-  return buildLimitsBoardRows({ detection: detectionOf([]), current: null, words, ...overrides });
+  return buildLimitsBoardRows({ detection: detectionOf([]), current: null, words, getOpenCodeAccountLabel: readLabel, ...overrides });
 }
 
-function buildBlock(overrides: Partial<LimitsUsageBlockInput> = {}): string {
-  return formatLimitsUsageBlock({ detection: detectionOf([]), openCodeProviderUsage: {}, nowMs, timezone: 'UTC', ...overrides });
+/** `openCodeUsage`: the recorded usage per OpenCode account, keyed `<account or default>/<provider>`. */
+function buildBlock(overrides: Partial<LimitsUsageBlockInput> & { openCodeUsage?: Record<string, ClaudeUsageSnapshot> } = {}): string {
+  const { openCodeUsage = {}, ...rest } = overrides;
+  return formatLimitsUsageBlock({
+    detection: detectionOf([]),
+    getOpenCodeAccountLabel: readLabel,
+    getOpenCodeAccountUsage: ({ provider, account }) => openCodeUsage[`${account ?? 'default'}/${provider}`],
+    nowMs,
+    timezone: 'UTC',
+    ...rest,
+  });
+}
+
+/** The block's lines without the blank lines that part its entries. */
+function readBlockLines(block: string): string[] {
+  return block.split('\n').filter((line) => line !== '');
 }
 
 const claudeHere = (profileName: string, model: string | null = null): FallbackChainEntry => ({ backend: 'claude', profile: profileName, model });
 
 describe('buildLimitsBoardRows', () => {
-  it('lists the Claude accounts in the order given, then the OpenCode providers in catalog order; a signed-out account stays, as a 🔑 sign-in row that is never active', () => {
+  it('lists the Claude accounts in the order given, then the OpenCode accounts in OpenCode\'s provider order; a signed-out account stays, as a 🔑 sign-in row that is never active', () => {
     const rows = buildRows({
       current: claudeHere('out'),
       detection: detectionOf(
@@ -68,9 +85,31 @@ describe('buildLimitsBoardRows', () => {
       ['claude', 'default', 'Claude · default', false],
       ['claudeSignIn', 'out', '🔑 Claude · out', false],
       ['claude', 'work', 'Claude · work', false],
-      ['opencode', 'openrouter', 'OpenCode · openrouter', false],
       ['opencode', 'openai', 'OpenCode · openai', false],
+      ['opencode', 'openrouter', 'OpenCode · openrouter', false],
     ]);
+  });
+
+  it('one row per OpenCode ACCOUNT: the store login, then each named login by name, labelled as /accounts names them; the ✓ on the login the topic runs; a named login without its sign-in is a 🔑 row', () => {
+    const rows = buildRows({
+      current: { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'second' },
+      detection: {
+        ...detectionOf([], ['openrouter/gpt-5-mini', 'openai/gpt-5']),
+        openCodeAccounts: [
+          { id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/gpt-5'] },
+          { id: 'off', provider: 'openai', isSignedIn: false, models: [] },
+          { id: 'team', provider: 'openrouter', isSignedIn: true, models: ['openrouter/gpt-5-mini'] },
+        ],
+      },
+    });
+    assert.deepEqual(rows.map((row) => [row.kind, row.id, row.account ?? null, row.label]), [
+      ['opencode', 'openai', null, 'OpenCode · openai'],
+      ['openCodeSignIn', 'openai', 'off', '🔑 OpenCode · Off · openai'],
+      ['opencode', 'openai', 'second', '✓ OpenCode · Second · openai'],
+      ['opencode', 'openrouter', null, 'OpenCode · openrouter'],
+      ['opencode', 'openrouter', 'team', 'OpenCode · Team · openrouter'],
+    ]);
+    assert.equal(rows.filter((row) => row.isActive).length, 1, 'only the login the topic runs on, never the store login of the same provider');
   });
 
   it('a sign-in row exists where a sign-in mends the account — never signed in, signed out, expired, refused by the API — and not where it does not (its organization turned the use off)', () => {
@@ -131,6 +170,7 @@ describe('buildLimitsBoardRows', () => {
   it('an OpenCode topic: the ✓ is on its provider, the model not named; an OpenCode on the server\'s default model carries no ✓', () => {
     const detection = detectionOf([profile('default')], ['openai/gpt-5', 'openrouter/gpt-5-mini']);
     const here = buildRows({ detection, current: { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' } });
+    // OpenCode's provider order: openai before openrouter, whatever the catalog's.
     assert.deepEqual(here.map((row) => row.label), ['Claude · default', '✓ OpenCode · openai', 'OpenCode · openrouter']);
     assert.equal(buildRows({ detection, current: null }).some((row) => row.isActive), false);
   });
@@ -164,7 +204,7 @@ describe('formatLimitsUsageBlock', () => {
   it('a signed-in account with a figure: the heading and `<name> — <the /accounts usage line>`', () => {
     assert.equal(
       buildBlock({ detection: detectionOf([profile('default', { usage: usageOf(14, 3) })]) }),
-      'Usage (% used)\ndefault — ⏱ 5h 14% 🔄 in 3h · week 3% 🔄 in 6d',
+      'Usage (% used)\n\ndefault — ⏱ 5h 14% 🔄 in 3h · week 3% 🔄 in 6d',
     );
   });
 
@@ -172,14 +212,14 @@ describe('formatLimitsUsageBlock', () => {
     const long = 'Sergei Solomatkin — corporate seat';
     assert.equal(
       buildBlock({ detection: detectionOf([profile('work', { label: long, usage: usageOf(14, 3) }), profile('out', { label: 'Old one', ...refused('signedOut') })]) }),
-      `Usage (% used)\n${long} — ⏱ 5h 14% 🔄 in 3h · week 3% 🔄 in 6d\nOld one — 🔑 sign-in expired`,
+      `Usage (% used)\n\n${long} — ⏱ 5h 14% 🔄 in 3h · week 3% 🔄 in 6d\n\nOld one — 🔑 sign-in expired`,
     );
   });
 
   it('is the very line `/accounts` prints under the row (one renderer): the block adds the name and drops the row indent', () => {
     const source = profile('perf', { limitedUntil: inHours(2), usage: snapshot([bucket('session', 5), bucket('weekly_all', 78), { ...bucket('weekly_scoped', 90), scopeModel: 'fable' }], true) });
     const [first, ...rest] = formatClaudeProfileUsageLines(source, 'UTC', nowMs);
-    assert.deepEqual(buildBlock({ detection: detectionOf([source]) }).split('\n').slice(1), [`perf — ${first.trimStart()}`, ...rest]);
+    assert.deepEqual(readBlockLines(buildBlock({ detection: detectionOf([source]) })).slice(1), [`perf — ${first.trimStart()}`, ...rest]);
   });
 
   it('Fable is shown when the account has that window; the stale marker and the limit mark are the /accounts ones', () => {
@@ -190,7 +230,7 @@ describe('formatLimitsUsageBlock', () => {
         profile('limited', { limitedUntil: inHours(2), usage: usageOf(100, 40) }),
       ]),
     });
-    assert.deepEqual(block.split('\n'), [
+    assert.deepEqual(readBlockLines(block), [
       'Usage (% used)',
       'perf — ⏱ 5h 5% 🔄 in 3h · week 78% 🔄 in 3h · Fable 90% 🔄 in 3h',
       'old — ⏱ 5h 61% 🔄 in 3h · week 20% 🔄 in 3h (stale)',
@@ -201,7 +241,7 @@ describe('formatLimitsUsageBlock', () => {
 
   it('a limited account with no figure has its limit as the line; the date comes with a reset that is not today', () => {
     const block = buildBlock({ detection: detectionOf([profile('today', { limitedUntil: inHours(2) }), profile('later', { limitedUntil: inHours(30) })]) });
-    const [heading, today, later] = block.split('\n');
+    const [heading, today, later] = readBlockLines(block);
     assert.equal(heading, 'Usage (% used)');
     assert.equal(today, 'today — ⛔ at its limit until 12:00');
     assert.match(later, /^later — ⛔ at its limit until [A-Z][a-z]{2} 16:00$/);
@@ -214,7 +254,7 @@ describe('formatLimitsUsageBlock', () => {
 
   it('an account the CLI refused as signed out has the line `<name> — 🔑 sign-in expired` in its place among the accounts, whatever it was last polled at — the board never silently drops it', () => {
     const block = buildBlock({ detection: detectionOf([profile('default', { usage: usageOf(14, 3) }), profile('out', refused('signedOut', { usage: usageOf(1, 2), limitedUntil: inHours(2) })), profile('work', { usage: usageOf(5, 9) })]) });
-    assert.deepEqual(block.split('\n'), [
+    assert.deepEqual(readBlockLines(block), [
       'Usage (% used)',
       'default — ⏱ 5h 14% 🔄 in 3h · week 3% 🔄 in 6d',
       'out — 🔑 sign-in expired',
@@ -231,7 +271,7 @@ describe('formatLimitsUsageBlock', () => {
         profile('org', refused('orgDisabled')),
       ]),
     });
-    assert.deepEqual(block.split('\n'), [
+    assert.deepEqual(readBlockLines(block), [
       'Usage (% used)',
       'fresh — 🔑 not signed in',
       'signed — 🔑 sign-in expired',
@@ -241,7 +281,7 @@ describe('formatLimitsUsageBlock', () => {
   });
 
   it('a lone account that cannot work is the whole block: the heading and its line', () => {
-    assert.deepEqual(buildBlock({ detection: detectionOf([profile('out', refused('signedOut'))]) }).split('\n'), ['Usage (% used)', 'out — 🔑 sign-in expired']);
+    assert.deepEqual(readBlockLines(buildBlock({ detection: detectionOf([profile('out', refused('signedOut'))]) })), ['Usage (% used)', 'out — 🔑 sign-in expired']);
   });
 
   it('an account billed to API credits shows its spend and, with the operator\'s Console figure, the bonus credit estimate — the very lines `/accounts` prints', () => {
@@ -252,7 +292,7 @@ describe('formatLimitsUsageBlock', () => {
       creditAnchor,
       creditSpend: { since: creditAnchor.anchoredAt, usd: 6.51 },
     });
-    assert.deepEqual(buildBlock({ detection: detectionOf([source]) }).split('\n'), [
+    assert.deepEqual(readBlockLines(buildBlock({ detection: detectionOf([source]) })), [
       'Usage (% used)',
       'console — 💳 API · pay per use',
       '    💳 $6.51 spent since 16.10 · last turn $0.25',
@@ -260,42 +300,51 @@ describe('formatLimitsUsageBlock', () => {
     ]);
   });
 
-  it('a connected OpenCode provider that reports usage (the ChatGPT subscription) follows the accounts: `openai (ChatGPT) — …`', () => {
+  it('every ChatGPT login that reports usage follows the Claude accounts with its own entry — the store login and each named one, `<name> (ChatGPT) — …`; one blank line between entries', () => {
     const block = buildBlock({
-      detection: detectionOf([profile('default', { usage: usageOf(14, 3) })], ['openai/gpt-5', 'openrouter/gpt-5-mini']),
-      openCodeProviderUsage: { openai: { authKind: 'subscription', usage: usageOf(12, 40) } },
+      detection: {
+        ...detectionOf([profile('default', { usage: usageOf(14, 3) })], ['openai/gpt-5', 'openrouter/gpt-5-mini']),
+        openCodeAccounts: [{ id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/gpt-5'] }],
+      },
+      openCodeUsage: { 'default/openai': usageOf(12, 40), 'second/openai': usageOf(91, 58) },
     });
-    assert.deepEqual(block.split('\n'), [
+    assert.equal(block, [
       'Usage (% used)',
       'default — ⏱ 5h 14% 🔄 in 3h · week 3% 🔄 in 6d',
       'openai (ChatGPT) — ⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 6d',
-    ]);
+      'Second (ChatGPT) — ⏱ 5h 91% 🔄 in 3h · week 58% 🔄 in 6d',
+    ].join('\n\n'));
   });
 
-  it('a provider without usage (an API key), one that is no longer connected, and a stale one that kept no windows have no line; another provider with usage is named by its id', () => {
+  it('an account without usage (an API key), a signed-out named login and a stale one that kept no windows have no entry; another provider with usage is named by its account\'s name', () => {
     const block = buildBlock({
-      detection: detectionOf([], ['openai/gpt-5', 'openrouter/gpt-5-mini', 'google/gemini-2.5-pro']),
-      openCodeProviderUsage: {
-        openai: { authKind: 'subscription', usage: snapshot([], true) },
-        openrouter: { authKind: 'apiKey' },
-        gone: { authKind: 'subscription', usage: usageOf(1, 2) },
-        google: { authKind: 'subscription', usage: snapshot([bucket('session', 3)], true) },
+      detection: {
+        ...detectionOf([], ['openai/gpt-5', 'openrouter/gpt-5-mini', 'google/gemini-2.5-pro']),
+        openCodeAccounts: [{ id: 'off', provider: 'openai', isSignedIn: false, models: [] }],
+      },
+      openCodeUsage: {
+        'default/openai': snapshot([], true),
+        'off/openai': usageOf(1, 2),
+        'default/google': snapshot([bucket('session', 3)], true),
       },
     });
-    assert.deepEqual(block.split('\n'), ['Usage (% used)', 'google — ⏱ 5h 3% 🔄 in 3h · week — (stale)']);
+    assert.deepEqual(readBlockLines(block), ['Usage (% used)', 'google — ⏱ 5h 3% 🔄 in 3h · week — (stale)']);
   });
 
-  it('the providers follow the catalog order', () => {
+  it('the OpenCode accounts follow OpenCode\'s provider order, the store login before the named ones', () => {
     const block = buildBlock({
-      detection: detectionOf([], ['google/gemini-2.5-pro', 'openai/gpt-5']),
-      openCodeProviderUsage: { openai: { authKind: 'subscription', usage: usageOf(12, 40) }, google: { authKind: 'subscription', usage: usageOf(3, 4) } },
+      detection: {
+        ...detectionOf([], ['google/gemini-2.5-pro', 'openai/gpt-5']),
+        openCodeAccounts: [{ id: 'second', provider: 'openai', isSignedIn: true, models: [] }],
+      },
+      openCodeUsage: { 'default/openai': usageOf(12, 40), 'default/google': usageOf(3, 4), 'second/openai': usageOf(5, 6) },
     });
-    assert.deepEqual(block.split('\n').slice(1).map((line) => line.split(' — ')[0]), ['google', 'openai (ChatGPT)']);
+    assert.deepEqual(readBlockLines(block).slice(1).map((line) => line.split(' — ')[0]), ['openai (ChatGPT)', 'Second (ChatGPT)', 'google']);
   });
 
   it('the words of an account that cannot work come from the active locale too', () => {
     const block = runWithLocale('ru', () => buildBlock({ detection: detectionOf([profile('fresh', { loggedIn: false }), profile('signed', refused('signedOut')), profile('bare', refused('rejected')), profile('org', refused('orgDisabled'))]) }));
-    assert.deepEqual(block.split('\n').slice(1), [
+    assert.deepEqual(readBlockLines(block).slice(1), [
       'fresh — 🔑 не выполнен вход',
       'signed — 🔑 вход истёк',
       'bare — 🔑 отклонён API (401/403)',
@@ -305,8 +354,8 @@ describe('formatLimitsUsageBlock', () => {
 
   it('the heading and the words come from the active locale', () => {
     const block = runWithLocale('ru', () => buildBlock({ detection: detectionOf([profile('perf', { usage: usageOf(5, 78) }), profile('work', { limitedUntil: inHours(2) })]) }));
-    assert.equal(block.split('\n')[0], 'Лимиты (% израсходовано)');
-    assert.match(block.split('\n')[1], /^perf — ⏱ 5ч 5% 🔄 через 3ч · неделя 78% 🔄 через 6д$/);
-    assert.match(block.split('\n')[2], /^work — ⛔ /);
+    assert.equal(readBlockLines(block)[0], 'Лимиты (% израсходовано)');
+    assert.match(readBlockLines(block)[1], /^perf — ⏱ 5ч 5% 🔄 через 3ч · неделя 78% 🔄 через 6д$/);
+    assert.match(readBlockLines(block)[2], /^work — ⛔ /);
   });
 });

@@ -733,7 +733,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     });
     const board = await openLimitsBoard(fakeTelegram, claudeTopic, claudeToOpenCode.threadId);
     assert.equal(board.rowLabel('OpenCode · openai'), 'OpenCode · openai', 'the buttons carry no figure');
-    assert.match(board.message.text, /\nopenai \(ChatGPT\) — ⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d\n/, 'the subscription\'s windows are in the message');
+    assert.match(board.message.text, /\n\nopenai \(ChatGPT\) — ⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d\n\n/, 'the subscription\'s windows are in the message, one blank line from the other entries');
     assert.ok(!/\ngoogle /.test(board.message.text), 'an API-key provider has no usage to show');
     assert.equal(board.rowLabel('OpenCode · google'), '✓ OpenCode · google');
 
@@ -798,6 +798,12 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
       fakeOpenCode.emitSessionIdle(sessionId);
       await claudeTopic.waitForMessage('the selected session to answer', (message) => message.message_id > screen.message_id && message.text.includes(answer));
     }
+    // `/limits` lists every login as its own row (D23), the ✓ on the one the topic runs on.
+    const limitsBoard = await openLimitsBoard(fakeTelegram, claudeTopic, threadId);
+    assert.equal(limitsBoard.rowLabel('OpenCode · openai'), 'OpenCode · openai');
+    assert.equal(limitsBoard.rowLabel('OpenCode · Personal ChatGPT'), '✓ OpenCode · Personal ChatGPT · openai');
+    assert.equal(limitsBoard.rowLabel('OpenCode · Work ChatGPT'), 'OpenCode · Work ChatGPT · openai');
+
     const processFile = path.join(getLayout().dataDir, 'opencode-profiles', 'personal-chatgpt', '.server');
     const readProfilePid = (): number => JSON.parse(fs.readFileSync(processFile, 'utf8')).pid;
     const profilePid = readProfilePid();

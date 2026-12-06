@@ -403,11 +403,11 @@ describe('the usage poller', () => {
 describe('what the screens say', () => {
   it('the /limits board marks the metered account; its usage block says how it pays and when its credits are used up', () => {
     const detection = buildDetection([buildView('default', { usage: undefined }), apiView({ creditExhaustedAt: inHours(-1) })]);
-    const rows = buildLimitsBoardRows({ detection, current: claudeRung('console'), words: { claude: 'Claude', openCode: 'OpenCode' } });
+    const rows = buildLimitsBoardRows({ detection, current: claudeRung('console'), words: { claude: 'Claude', openCode: 'OpenCode' }, getOpenCodeAccountLabel: ({ provider }) => provider });
     assert.deepEqual(rows.map((row) => row.label), ['Claude · default', '✓ Claude · console 💳']);
     assert.equal(
-      formatLimitsUsageBlock({ detection, openCodeProviderUsage: {}, nowMs, timezone: 'UTC' }),
-      'Usage (% used)\nconsole — 💳 API · pay per use\n    🎁 API credit probably used up — top it up, then pick the account again',
+      formatLimitsUsageBlock({ detection, getOpenCodeAccountLabel: ({ provider }) => provider, getOpenCodeAccountUsage: () => undefined, nowMs, timezone: 'UTC' }),
+      'Usage (% used)\n\nconsole — 💳 API · pay per use\n    🎁 API credit probably used up — top it up, then pick the account again',
     );
   });
 

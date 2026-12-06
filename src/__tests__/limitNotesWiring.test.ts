@@ -304,11 +304,11 @@ describe('the `/limits_reminders` command in the bot', () => {
     assert.match(getFunctionBody('getConversationLimitReminderIntervalMs'), /resolveLimitRemindersMinutes\(readLimitRemindersSettings\(\), state\.getLimitRemindersOverride\(key\)\)/);
   });
 
-  it('the `/limits` board is handed the module\'s row label and opener — the module is built BEFORE the board', () => {
+  it('the `/limits` board is handed the module\'s opener (an older board\'s reminders row) — the module is built BEFORE the board', () => {
     const reminders = botSource.indexOf('createLimitReminders({');
     const board = botSource.indexOf('createLimitsBoard({');
     assert.ok(reminders > 0 && board > reminders);
-    assert.match(botSource, /getRemindersRowLabel: getLimitRemindersRowLabel,\n\s*openRemindersPicker: openLimitRemindersPicker,/);
+    assert.match(botSource, /\n\s*openRemindersPicker: openLimitRemindersPicker,/);
   });
 
   it('its command and its buttons are registered, the name and the alias are bot commands (never forwarded to the agent), and the menu lists the command only', () => {

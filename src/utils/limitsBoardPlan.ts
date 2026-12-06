@@ -1,19 +1,22 @@
 /**
  * @description The `/limits` switch board in two pure pieces:
  *
- *   - the ROWS — one per Claude account (in `/accounts` order), then one per connected OpenCode provider (in
- *     catalog order), each labelled `[✓ ]<program> · <account or provider>` (an account by its display name, `utils/claudeProfileLabels.ts`) and nothing else: the buttons carry no usage,
+ *   - the ROWS — one per Claude account (in `/accounts` order), then one per OpenCode ACCOUNT ({@link listLimitsBoardOpenCodeAccounts}:
+ *     each provider's store login, then its named logins, in OpenCode's provider order — the `/accounts` order), each labelled
+ *     `[✓ ]<program> · <account>` (a Claude account by its display name, `utils/claudeProfileLabels.ts`; an OpenCode account as `/accounts`
+ *     names it, `[ · <provider id>]` when the name differs) and nothing else: the buttons carry no usage,
  *     no reset and no model (the figures do not fit a phone's button) — only an account billed to API credits ends in
  *     ` 💳` (a tap on it spends money). The `✓` marks the active row only — where the
  *     topic runs now, in General the default Claude account. An account that CANNOT WORK and that a sign-in mends (signed out, its
  *     login expired, refused by the API) stays on the board as a row that is no switch target — `🔑 <program> · <account>`: a tap
  *     signs it in again (the 🔑 of `/accounts`), it never moves a topic; one its organization turned off has no row (a sign-in does not mend it).
- *   - the USAGE BLOCK of the message above them — `Usage (% used)` and one line per signed-in Claude account that has
+ *     A named OpenCode login without its sign-in is such a row too (`🔑 OpenCode · <name> · <provider>`).
+ *   - the USAGE BLOCK of the message above them — `Usage (% used)` and one entry per signed-in Claude account that has
  *     a figure or a limit (an account billed to API credits always: `console — 💳 API · pay per use`), a line by WHY for one that cannot
  *     work — `<name> — 🔑 not signed in`, `🔑 sign-in expired`, `🔑 refused by the API (401/403)`, `🚫 its organization turned it off` —, then per
- *     connected OpenCode provider that reports usage (the ChatGPT subscription), each
+ *     OpenCode account that reports usage (every ChatGPT login: `Second (ChatGPT) — ⏱ 5h …`), each
  *     `<name> — <first usage line>` in exactly the wording `/accounts` prints under a row
- *     (`formatClaudeProfileUsageLines`, the one renderer both screens share).
+ *     (`formatClaudeProfileUsageLines`, the one renderer both screens share); the heading and the entries one blank line apart.
  *
  * Pure: the clock, the zone, the localised program names and the state's figures come from the caller, so every rule
  * is unit-tested. The screen is `connectors/telegram/commands/limitsBoard.ts`.
@@ -23,13 +26,16 @@ import { t } from '../i18n';
 import { checkIsClaudeUsabilityMendedBySignIn, getClaudeProfileUsability, type ClaudeProfileUsability } from './claudeAuthRefusal';
 import { shortenClaudeProfileLabel } from './claudeProfileLabels';
 import { formatClaudeProfileUsageLines } from './claudeProfileUsageLines';
+import { formatOpenCodeAccountButtonName } from './accountsScreenPlan';
+import type { ClaudeUsageSnapshot } from './claudeUsage';
 import {
   getRunningModelOfAccount,
   listOpenCodeProviders,
   type FallbackChainEntry,
   type FallbackDetection,
 } from './fallbackChain';
-import { chatGptProviderId, type OpenCodeProviderUsageRecord } from './openCodeUsage';
+import { compareOpenCodeAccounts } from './openCodeProfiles';
+import { chatGptProviderId } from './openCodeUsage';
 
 const activeMark = '✓ ';
 /** Before the label of an account's sign-in row, and before the words of an account a sign-in mends: its tap signs the account in again, like the 🔑 of `/accounts`. */
@@ -52,16 +58,32 @@ function formatUnusableMark(usability: Exclude<ClaudeProfileUsability, 'usable'>
 const chatGptBrandName = 'ChatGPT';
 
 export interface LimitsBoardRow {
-  /** `claudeSignIn`: a Claude account that cannot work and that a sign-in mends — its tap starts the sign-in, it is never a switch target. */
-  kind: 'claude' | 'claudeSignIn' | 'opencode';
-  /** The Claude account's fixed id, or the OpenCode provider's id — what a tap acts on. */
+  /**
+   * `claudeSignIn` / `openCodeSignIn`: an account that cannot work and that a sign-in mends — its tap starts the sign-in, it is never a
+   * switch target.
+   */
+  kind: 'claude' | 'claudeSignIn' | 'opencode' | 'openCodeSignIn';
+  /** The Claude account's fixed id, or the OpenCode account's provider id — what a tap acts on. */
   id: string;
-  /** What the row is called: a Claude account's display name (`utils/claudeProfileLabels.ts`), a provider's id. */
+  /** An OpenCode named login's id; absent for the store login and for Claude rows. */
+  account?: string;
+  /** What the row is called: a Claude account's display name (`utils/claudeProfileLabels.ts`), an OpenCode account's name. */
   name: string;
   label: string;
-  /** The topic runs on this account / provider (in General: this is the Claude account for all topics). */
+  /** The topic runs on this account (in General: this is the Claude account for all topics). */
   isActive: boolean;
 }
+
+/** An OpenCode account as the board lists it: its provider, its named login (absent = the store login), its name, whether it can work. */
+export interface LimitsBoardOpenCodeAccount {
+  provider: string;
+  account?: string;
+  label: string;
+  isSignedIn: boolean;
+}
+
+/** What an OpenCode account is called (its named login's name, or the name kept for the provider's store login, else the provider id). */
+export type OpenCodeAccountLabelReader = (account: { provider: string; account?: string }) => string;
 
 export interface LimitsBoardInput {
   detection: FallbackDetection;
@@ -69,6 +91,23 @@ export interface LimitsBoardInput {
   current: FallbackChainEntry | null;
   /** The localised program names (`Claude` / `OpenCode`). */
   words: { claude: string; openCode: string };
+  getOpenCodeAccountLabel: OpenCodeAccountLabelReader;
+}
+
+/**
+ * @description The OpenCode accounts the board offers, in the `/accounts` order (OpenCode's provider order; within a provider the store
+ * login first, then the named logins by name): each provider the store serves models of, and every named login the detection knows.
+ */
+export function listLimitsBoardOpenCodeAccounts(detection: FallbackDetection, getLabel: OpenCodeAccountLabelReader): LimitsBoardOpenCodeAccount[] {
+  const store = listOpenCodeProviders(detection.openCodeModels).map((provider): LimitsBoardOpenCodeAccount => ({ provider, label: getLabel({ provider }), isSignedIn: true }));
+  const named = (detection.openCodeAccounts ?? []).map((login): LimitsBoardOpenCodeAccount => ({
+    provider: login.provider,
+    account: login.id,
+    label: getLabel({ provider: login.provider, account: login.id }),
+    isSignedIn: login.isSignedIn,
+  }));
+  const orderOf = (entry: LimitsBoardOpenCodeAccount) => ({ provider: entry.provider, providerName: entry.provider, isNamed: entry.account !== undefined, label: entry.label, id: entry.account ?? '' });
+  return [...store, ...named].sort((a, b) => compareOpenCodeAccounts(orderOf(a), orderOf(b)));
 }
 
 /** The mark after an account billed to API credits: every request on it costs money. */
@@ -77,8 +116,10 @@ const meteredMark = ' 💳';
 /** A row: its label is `[✓ |🔑 ]<program> · <name>[ 💳]`, an account's name cut to fit a phone (the message above shows it whole). */
 function buildRow(row: Omit<LimitsBoardRow, 'label'> & { program: string; isMetered?: boolean }): LimitsBoardRow {
   const { program, isMetered, ...rest } = row;
-  const mark = row.kind === 'claudeSignIn' ? signInMark : row.isActive ? activeMark : '';
-  const name = row.kind === 'opencode' ? row.name : shortenClaudeProfileLabel(row.name);
+  const mark = row.kind === 'claudeSignIn' || row.kind === 'openCodeSignIn' ? signInMark : row.isActive ? activeMark : '';
+  const name = row.kind === 'opencode' || row.kind === 'openCodeSignIn'
+    ? formatOpenCodeAccountButtonName({ label: row.name, provider: row.id })
+    : shortenClaudeProfileLabel(row.name);
   return { ...rest, label: `${mark}${program} · ${name}${isMetered ? meteredMark : ''}` };
 }
 
@@ -105,13 +146,14 @@ export function buildLimitsBoardRows(input: LimitsBoardInput): LimitsBoardRow[] 
       isMetered: profile.billing === 'api',
     }));
   }
-  for (const providerId of listOpenCodeProviders(input.detection.openCodeModels)) {
+  for (const account of listLimitsBoardOpenCodeAccounts(input.detection, input.getOpenCodeAccountLabel)) {
     rows.push(buildRow({
-      kind: 'opencode',
-      id: providerId,
-      name: providerId,
+      kind: account.isSignedIn ? 'opencode' : 'openCodeSignIn',
+      id: account.provider,
+      ...(account.account === undefined ? {} : { account: account.account }),
+      name: account.label,
       program: input.words.openCode,
-      isActive: getRunningModelOfAccount(current, providerId) !== null,
+      isActive: account.isSignedIn && getRunningModelOfAccount(current, account.provider, account.account) !== null,
     }));
   }
   return rows;
@@ -119,8 +161,9 @@ export function buildLimitsBoardRows(input: LimitsBoardInput): LimitsBoardRow[] 
 
 export interface LimitsUsageBlockInput {
   detection: FallbackDetection;
-  /** What the poller recorded per OpenCode provider (`state.json` `openCodeProviderUsage`). */
-  openCodeProviderUsage: Readonly<Record<string, OpenCodeProviderUsageRecord>>;
+  getOpenCodeAccountLabel: OpenCodeAccountLabelReader;
+  /** What the pollers recorded for an OpenCode account (a ChatGPT subscription's windows); `undefined` for none. */
+  getOpenCodeAccountUsage: (account: { provider: string; account?: string }) => ClaudeUsageSnapshot | undefined;
   nowMs: number;
   /** The instance zone the reset instants are shown in. */
   timezone: string;
@@ -136,16 +179,16 @@ function formatUsageEntry(name: string, usageLines: readonly string[]): string |
   return [`${name} — ${first.trimStart()}`, ...rest].join('\n');
 }
 
-/** The provider's name in the usage block: the ChatGPT subscription carries its brand, any other provider its id. */
-function formatUsageProviderName(providerId: string): string {
-  return providerId === chatGptProviderId ? `${providerId} (${chatGptBrandName})` : providerId;
+/** An OpenCode account's name in the usage block: a ChatGPT login carries the brand (`Second (ChatGPT)`), any other its name alone. */
+function formatUsageAccountName(account: LimitsBoardOpenCodeAccount): string {
+  return account.provider === chatGptProviderId ? `${account.label} (${chatGptBrandName})` : account.label;
 }
 
 /**
- * @description The usage block of the `/limits` message: the heading and the entries — Claude accounts in
- * `/accounts` order (one that cannot work says why, `<name> — 🔑 sign-in expired`, whatever it was last polled at), then connected
- * OpenCode providers with a recorded usage in catalog order. A signed-in account never polled
- * and not limited, and a provider without usage, have no entry; with no entry at all there is no block (`''`, no heading).
+ * @description The usage block of the `/limits` message: the heading and the entries, one blank line apart — Claude accounts in
+ * `/accounts` order (one that cannot work says why, `<name> — 🔑 sign-in expired`, whatever it was last polled at), then the OpenCode
+ * accounts with a recorded usage in the board's order (every ChatGPT login its own entry). A signed-in account never polled
+ * and not limited, and an account without usage, have no entry; with no entry at all there is no block (`''`, no heading).
  */
 export function formatLimitsUsageBlock(input: LimitsUsageBlockInput): string {
   const entries: string[] = [];
@@ -161,11 +204,11 @@ export function formatLimitsUsageBlock(input: LimitsUsageBlockInput): string {
     const entry = formatUsageEntry(name, profile.billing === 'api' ? [t('account.kind.api'), ...usageLines] : usageLines);
     if (entry !== null) entries.push(entry);
   }
-  for (const providerId of listOpenCodeProviders(input.detection.openCodeModels)) {
-    const usage = input.openCodeProviderUsage[providerId]?.usage;
+  for (const account of listLimitsBoardOpenCodeAccounts(input.detection, input.getOpenCodeAccountLabel)) {
+    const usage = account.isSignedIn ? input.getOpenCodeAccountUsage(account) : undefined;
     if (usage === undefined) continue;
-    const entry = formatUsageEntry(formatUsageProviderName(providerId), formatClaudeProfileUsageLines({ usage }, input.timezone, input.nowMs));
+    const entry = formatUsageEntry(formatUsageAccountName(account), formatClaudeProfileUsageLines({ usage }, input.timezone, input.nowMs));
     if (entry !== null) entries.push(entry);
   }
-  return entries.length === 0 ? '' : [t('limits.usageHeading'), ...entries].join('\n');
+  return entries.length === 0 ? '' : [t('limits.usageHeading'), ...entries].join('\n\n');
 }

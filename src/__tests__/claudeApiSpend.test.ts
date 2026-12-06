@@ -134,11 +134,12 @@ describe('as the screens show it', () => {
         claudeProfiles: [{ name: 'console', configDir: '/p/console', loggedIn: true, email: null, subscriptionType: null, usage: undefined, limitedUntil: null, billing: 'api', creditExhaustedAt: null, apiSpend: spend }],
         openCodeModels: [], recentOpenCodeModels: [], openCodeLimits: {},
       },
-      openCodeProviderUsage: {},
+      getOpenCodeAccountLabel: ({ provider }) => provider,
+      getOpenCodeAccountUsage: () => undefined,
       nowMs,
       timezone: 'UTC',
     });
-    assert.equal(block, 'Usage (% used)\nconsole — 💳 API · pay per use\n    💳 $12.35 spent since 20.10 · last turn <$0.01');
+    assert.equal(block, 'Usage (% used)\n\nconsole — 💳 API · pay per use\n    💳 $12.35 spent since 20.10 · last turn <$0.01');
   });
 
   it('/status adds the spend line under an API account — only there', () => {

@@ -203,7 +203,7 @@ export async function waitForSessionRespawn(
   });
 }
 
-/** The `/limits` board a topic shows, found by the callback data of its rows (`lim_*`). */
+/** The `/limits` board a topic shows, found by the callback data of its rows (`lim_*`, or a signed-out account's `acct_signin_*`). */
 export interface OpenedLimitsBoard {
   message: FakeTelegramMessage;
   /** The callback data of the row whose label (without its ✓) starts with `rowName` (`Claude · Main` — an account by its display name —, `OpenCode · openai`). */
@@ -214,11 +214,12 @@ export interface OpenedLimitsBoard {
 
 /**
  * @description The operator types `/limits` in a topic (General included); resolves the board the bot answers with: the
- * newest message after the command that carries `lim_*` rows — not a wait notice that only names the command in passing.
+ * newest message after the command that carries account rows (`lim_*`, or only `acct_signin_*` when every account is signed out) — not a
+ * wait notice that only names the command in passing.
  */
 export async function openLimitsBoard(fakeTelegram: FakeTelegram, driver: TopicDriver, threadId: number): Promise<OpenedLimitsBoard> {
   const sentMessageId = fakeTelegram.pushOperatorMessage(threadId, '/limits');
-  const message = await driver.waitForMessage('the /limits board', (candidate) => candidate.message_id > sentMessageId && driver.getKeyboardData(candidate).flat().some((data) => data.startsWith('lim_')));
+  const message = await driver.waitForMessage('the /limits board', (candidate) => candidate.message_id > sentMessageId && driver.getKeyboardData(candidate).flat().some((data) => data.startsWith('lim_') || data.startsWith('acct_signin_')));
   const labels = driver.getKeyboardLabels(message).flat();
   const data = driver.getKeyboardData(message).flat();
   const indexOf = (rowName: string): number => {

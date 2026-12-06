@@ -581,28 +581,31 @@ its text gains the same `handover.note` line.
 
 ## `limitsBoard.ts`
 
-`/limits` — the SWITCH BOARD — and its five buttons `lim_c_<i>` (a Claude account row), `lim_o_<i>` (an OpenCode provider row), `lim_pg_<p>` /
+`/limits` — the SWITCH BOARD — and its buttons `lim_c_<i>` (a Claude account row), `lim_o_<i>` (an OpenCode ACCOUNT row: a store login or a named login, or a named login's sign-in row), `lim_pg_<p>` /
 `lim_m_<i>` (the open model page's arrow / model) and `lim_back`. The MESSAGE carries every figure; the BUTTONS carry none (they do not fit a phone's
-button). Text, joined by blank lines: the usage block (`formatLimitsUsageBlock` in `utils/limitsBoardPlan.ts`: the heading `limits.usageHeading`, then
-`<name> — <first usage line>` per signed-in Claude account that has a figure or a limit, then per connected OpenCode provider that reports usage
-`openai (ChatGPT) — …`; the lines are `formatClaudeProfileUsageLines`, the ONE renderer `/accounts` uses, so the wording — `⏱ 5h … 🔄 in 3h · week …`,
+button). Text, joined by blank lines: the usage block (`formatLimitsUsageBlock` in `utils/limitsBoardPlan.ts`: the heading `limits.usageHeading`, then — one blank
+line apart — `<name> — <first usage line>` per signed-in Claude account that has a figure or a limit, then per OpenCode account that reports usage
+(the `getOpenCodeAccountUsage` port: the store's per-provider record, a named login's own) `openai (ChatGPT) — …`, `Second (ChatGPT) — …`; the lines are `formatClaudeProfileUsageLines`, the ONE renderer `/accounts` uses, so the wording — `⏱ 5h … 🔄 in 3h · week …`,
 `⛔ at its limit until …`, `(stale)` — is never a second copy; an account that CANNOT WORK has a line by why (`<name> — 🔑 not signed in` = `account.row.loggedOut`, `🔑 sign-in expired`, `🔑 refused by the API (401/403)`, `🚫 its organization turned it off`; `limits.signedOutMark` / `rejectedMark` / `orgDisabledMark`, by `getClaudeProfileUsability`) so it never vanishes from the board; no line at all ⇒ no block and no heading), the two automatic-switching settings (read through
 `utils/limitSettings.ts`, with a link to `/limits_autoswitch`; General prefixes «Defaults for all topics:») and the caption `limits.boardCaption`
 («Choose the active model:»; General `limits.boardCaptionGeneral`, «Choose the default Claude account:»). Every Claude account (in `/accounts` order)
-and every connected OpenCode provider (catalog order) is one full-width button labelled by `buildLimitsBoardRows` as `[✓ ]<program> · <account or provider>` (an account by its view's display name, cut with `…` past 24 characters; the usage block names it whole; a Claude row's model page names it too, `providerName`) — the ✓ on
+and every OpenCode account (`listLimitsBoardOpenCodeAccounts`: each provider the store serves models of and every named login of the detection, in
+OpenCode's provider order, store login first — the `/accounts` order) is one full-width button labelled by `buildLimitsBoardRows` as `[✓ ]<program> · <account>` (an
+OpenCode account as `/accounts` names it, `formatOpenCodeAccountButtonName`; a named login without its sign-in is `🔑 OpenCode · <name> · <provider>`, kind
+`openCodeSignIn`, whose `lim_o_` tap calls the `startOpenCodeAccountSignIn` port) (an account by its view's display name, cut with `…` past 24 characters; the usage block names it whole; a Claude row's model page names it too, `providerName`) — the ✓ on
 the active row only, no model, no usage, no ⛔; an account that cannot work and that a sign-in mends (`checkIsClaudeUsabilityMendedBySignIn`: not an organization's switch) is the row `🔑 <program> · <account>` (kind `claudeSignIn`) whose button is NOT an indexed `lim_c_` one but
 `/accounts`' sign-in callback `acct_signin_<name>` (name baked in, handled by `claudeAccounts.ts`: it starts the same sign-in as 🔑 and leaves the message as it is) — never a switch target. «⏭ Skip once» (the shared `buildSkipArmedRetryCallbackData`) ends the board while a limit wait is armed.
 The usage is refreshed through the `refreshUsage` port when the board OPENS (bounded, `refreshUsageWithinBudget`); a tap re-renders off the cache.
 
 A tap in a topic: an unbound topic is told to bind a folder first; a Claude row goes through the `pickClaudeAccount` port (the `/accounts` pick: login check, then the
 switch path), except the ✓ row, which opens the shared model page of the topic's account (the adapter's aliases, from `listClaudeModels`); an OpenCode row opens
-its provider's page (`handleProviderTap`: a provider with one model is switched at once unless the topic runs on it); a page pick is `handleModelPick` (see `modelPage.ts`: the short toast, `refused` keeps the page, `asked` has no toast, anything else returns to the board with the ✓ moved). In General a Claude row sets the default account (the same pick
+that ACCOUNT's page (its models: the store catalog, or the named login's own from the detection; `handleProviderTap` with the account: one model is
+switched at once unless the topic runs on it; a pick carries the account in its rung); a page pick is `handleModelPick` (see `modelPage.ts`: the short toast, `refused` keeps the page, `asked` has no toast, anything else returns to the board with the ✓ moved). In General a Claude row sets the default account (the same pick
 with `isGeneral`), an OpenCode row only toasts `limits.openCodeInTopicOnly`. Every button indexes a per-MESSAGE snapshot (`buildMessageSnapshotKey`, the newest 50): a tap on a message
 the board knows nothing about — a restart, another chat — answers `accounts.stale`, re-renders and never acts, and a row button on a page (or a page button on the board) is stale too.
 `/limits rebuild|clear|switch|wait …` (the old text forms) go to the `runAutoSwitchCommand` port with the board's own usage text.
-One more row sits under the accounts (and above «skip once»): `lim_rem`, labelled `🔔 Reminders: <value>` by the `getRemindersRowLabel` port (the value in force for the topic,
-read under its locale); a tap answers and calls the `openRemindersPicker` port — the `/limits_reminders` picker as a message of its own, the board neither edited nor
-re-rendered, no account touched. It indexes no snapshot, so an old board's row still works.
+The reminders setting left the board (D24); an older board's `lim_rem` row still answers and calls the `openRemindersPicker` port — the `/limits_reminders`
+picker as a message of its own, the board neither edited nor re-rendered, no account touched.
 
 ## `limitReminders.ts`
 

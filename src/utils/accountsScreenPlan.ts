@@ -166,11 +166,17 @@ export function formatOpenCodeAccountDetail(account: OpenCodeAccount): string {
   return signIn === '' ? account.providerName : `${account.providerName} · ${signIn}`;
 }
 
-/** An OpenCode account's button: `OpenCode · Second · openai` — the provider id only when it differs from the name. */
+/**
+ * @description An OpenCode account as a button names it, after `OpenCode · `: `Second · openai` — its name cut to fit a phone, the provider
+ * id only when it differs from the name. `/accounts` and the `/limits` board both use it.
+ */
+export function formatOpenCodeAccountButtonName(account: { label: string; provider: string }): string {
+  return `${shortenClaudeProfileLabel(account.label)}${account.label === account.provider ? '' : ` · ${account.provider}`}`;
+}
+
+/** An OpenCode account's button: `OpenCode · Second · openai`. */
 function formatOpenCodeButton(account: OpenCodeAccount, marker: string): string {
-  const label = shortenClaudeProfileLabel(account.label);
-  const provider = account.label === account.provider ? '' : ` · ${account.provider}`;
-  return `${marker}${t('fallback.backendOpenCode')} · ${label}${provider}`;
+  return `${marker}${t('fallback.backendOpenCode')} · ${formatOpenCodeAccountButtonName(account)}`;
 }
 
 function formatClaudeButton(row: AccountPickerRow, marker: string): string {

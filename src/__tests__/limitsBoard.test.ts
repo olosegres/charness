@@ -42,8 +42,7 @@ const operatorSwitches: Array<{ key: SessionKey; to: FallbackChainEntry }> = [];
 const longSwitchLine = `Model: stub ${'(the /model reply with the effort note) '.repeat(4)}`;
 let operatorOutcome: OperatorSwitchOutcome = { kind: 'switched', text: longSwitchLine, label: 'stub label' };
 const autoSwitchRuns: Array<{ verb: string; value: string; usageKey: string }> = [];
-/** What the stand-in limit-reminders module answers the board's row with, and the topics it was asked to open its picker in. */
-let remindersRowLabel = '🔔 Reminders: every 1 h';
+/** The topics the stand-in limit-reminders module was asked to open its picker in. */
 const openedReminderPickers: SessionKey[] = [];
 /** What the stand-in bot does after a successful pick: the topic is now where it was sent. */
 let followPicks = true;
@@ -94,6 +93,10 @@ function lastEdit(): { text: string; labels: string[][]; data: string[][] } {
   return { text: edit?.text ?? '', labels: harness.getKeyboardLabels(edit), data: harness.getKeyboardData(edit) };
 }
 
+/** The stand-in usage of an OpenCode account, keyed `<account or default>/<provider>`. */
+const openCodeUsage = new Map<string, ClaudeUsageSnapshot>();
+const openCodeSignIns: Array<{ key: SessionKey; account: string }> = [];
+
 describe('limitsBoard: /limits over its ports', () => {
   before(async () => {
     harness = await createCommandHarness();
@@ -119,8 +122,9 @@ describe('limitsBoard: /limits over its ports', () => {
       listClaudeModels: async () => ['fable', 'opus', 'sonnet', 'haiku'],
       runAutoSwitchCommand: async (_key, verb, value, usageKey) => { autoSwitchRuns.push({ verb, value, usageKey }); },
       getArmedLimitRetryFireAt: () => armedFireAt,
-      getRemindersRowLabel: () => remindersRowLabel,
       openRemindersPicker: async (key) => { openedReminderPickers.push(key); },
+      getOpenCodeAccountUsage: ({ provider, account }) => openCodeUsage.get(`${account ?? 'default'}/${provider}`),
+      startOpenCodeAccountSignIn: async (key, account) => { openCodeSignIns.push({ key, account }); },
     });
     board.registerLimitsBoardCommands();
     board.registerLimitsBoardCallbacks();
@@ -146,16 +150,17 @@ describe('limitsBoard: /limits over its ports', () => {
   it('a topic\'s board: the usage block, the settings with the link to their screen, the caption; one full-width name-only button per account and provider, the ✓ on the row the topic runs on', async () => {
     position = claudePerf();
     const board = await openBoard();
-    const [heading, perfLine, defaultLine, , settingsLine, , caption] = board.text.split('\n');
+    const [heading, perfLine, defaultLine, settingsLine, caption] = board.text.split('\n\n');
     assert.equal(heading, 'Usage (% used)');
     assert.equal(perfLine, 'perf — ⏱ 5h 5% 🔄 in 3h · week 78% 🔄 in 4d');
     assert.match(defaultLine, /^default — ⛔ at its limit until (?:[A-Z][a-z]{2} )?\d{2}:\d{2}$/);
     assert.equal(settingsLine, '🔁 Auto switch: ON (as in General) · ⏳ Wait for reset: ON (as in General) — /limits_autoswitch');
     assert.equal(caption, 'Choose the active model:');
-    assert.equal(board.text.split('\n').length, 7, 'nothing else: no legend, no ⚠️ line');
-    assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).map((row) => row.length), [1, 1, 1, 1, 1, 1], 'one button per row');
-    assert.deepEqual(board.labels, ['✓ Claude · perf', 'Claude · default', 'OpenCode · openai', 'OpenCode · openrouter', 'OpenCode · solo', '🔔 Reminders: every 1 h'], 'the name only: no figure, no reset, no ⛔, no model — and under them the reminders row');
-    assert.deepEqual(board.data, ['lim_c_0', 'lim_c_1', 'lim_o_2', 'lim_o_3', 'lim_o_4', 'lim_rem']);
+    assert.equal(board.text.split('\n\n').length, 5, 'nothing else: no legend, no ⚠️ line; each entry one blank line from the next');
+    assert.equal(board.text.split('\n').length, 9);
+    assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).map((row) => row.length), [1, 1, 1, 1, 1], 'one button per row');
+    assert.deepEqual(board.labels, ['✓ Claude · perf', 'Claude · default', 'OpenCode · openai', 'OpenCode · openrouter', 'OpenCode · solo'], 'the name only: no figure, no reset, no ⛔, no model — and no reminders row');
+    assert.deepEqual(board.data, ['lim_c_0', 'lim_c_1', 'lim_o_2', 'lim_o_3', 'lim_o_4']);
     assert.deepEqual(usageRefreshes.at(-1), { maxAgeMs: 60_000 }, 'the usage is refreshed on demand when the screen opens');
   });
 
@@ -164,7 +169,7 @@ describe('limitsBoard: /limits over its ports', () => {
     position = claudePerf();
     try {
       const topicBoard = await openBoard();
-      assert.deepEqual(topicBoard.text.split('\n').slice(0, 3), ['Usage (% used)', 'perf — ⏱ 5h 5% 🔄 in 3h · week 78% 🔄 in 4d', 'out — 🔑 sign-in expired']);
+      assert.deepEqual(topicBoard.text.split('\n\n').slice(0, 3), ['Usage (% used)', 'perf — ⏱ 5h 5% 🔄 in 3h · week 78% 🔄 in 4d', 'out — 🔑 sign-in expired']);
       assert.deepEqual(topicBoard.labels.slice(0, 3), ['✓ Claude · perf', '🔑 Claude · out', 'Claude · default']);
       assert.deepEqual(topicBoard.data.slice(0, 3), ['lim_c_0', 'acct_signin_out', 'lim_c_2'], 'the signed-out row bakes the name into the sign-in callback; the others keep indexing the snapshot');
       assert.equal(topicBoard.data.every((callbackData) => Buffer.byteLength(callbackData) <= 64), true);
@@ -172,7 +177,7 @@ describe('limitsBoard: /limits over its ports', () => {
       isGeneralTopic = true;
       const generalBoard = await openBoard();
       assert.deepEqual(generalBoard.labels.slice(0, 3), ['Claude · perf', '🔑 Claude · out', '✓ Claude · default'], 'General lists it too (the ✓ is the default account)');
-      assert.equal(generalBoard.text.split('\n')[2], 'out — 🔑 sign-in expired');
+      assert.equal(generalBoard.text.split('\n\n')[2], 'out — 🔑 sign-in expired');
     } finally {
       isGeneralTopic = false;
       resetDetection();
@@ -183,8 +188,8 @@ describe('limitsBoard: /limits over its ports', () => {
     detection = { ...detection, claudeProfiles: [buildProfile('out', signedOutRefusal)], openCodeModels: [] };
     try {
       const board = await openBoard();
-      assert.equal(board.text.split('\n').slice(0, 2).join('\n'), 'Usage (% used)\nout — 🔑 sign-in expired');
-      assert.deepEqual(board.labels, ['🔑 Claude · out', '🔔 Reminders: every 1 h']);
+      assert.equal(board.text.split('\n\n').slice(0, 2).join('\n\n'), 'Usage (% used)\n\nout — 🔑 sign-in expired');
+      assert.deepEqual(board.labels, ['🔑 Claude · out']);
     } finally {
       resetDetection();
     }
@@ -196,27 +201,54 @@ describe('limitsBoard: /limits over its ports', () => {
     position = claudePerf();
     try {
       const board = await openBoard();
-      assert.deepEqual(board.text.split('\n').slice(0, 3), ['Usage (% used)', 'org — 🚫 its organization turned it off', 'bare — 🔑 refused by the API (401/403)']);
-      assert.deepEqual(board.labels, ['✓ Claude · perf', '🔑 Claude · bare', '🔔 Reminders: every 1 h'], 'the organization\'s account has no row at all');
-      assert.deepEqual(board.data, ['lim_c_0', 'acct_signin_bare', 'lim_rem']);
+      assert.deepEqual(board.text.split('\n\n').slice(0, 3), ['Usage (% used)', 'org — 🚫 its organization turned it off', 'bare — 🔑 refused by the API (401/403)']);
+      assert.deepEqual(board.labels, ['✓ Claude · perf', '🔑 Claude · bare'], 'the organization\'s account has no row at all');
+      assert.deepEqual(board.data, ['lim_c_0', 'acct_signin_bare']);
     } finally {
       resetDetection();
     }
   });
 
-  it('the ChatGPT subscription\'s usage follows the accounts\' in the message, and a provider the poller recorded no usage for has no line', async () => {
+  it('every ChatGPT login\'s usage follows the accounts\' in the message, the store login and a named one each its own entry; an account the pollers recorded no usage for has none', async () => {
     position = claudePerf();
-    harness.state.setOpenCodeProviderUsage('openai', { authKind: 'subscription', usage: snapshot(12, 40) });
-    harness.state.setOpenCodeProviderUsage('openrouter', { authKind: 'apiKey' });
+    detection = { ...detection, openCodeAccounts: [{ id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/gpt-5'] }] };
+    openCodeUsage.set('default/openai', snapshot(12, 40));
+    openCodeUsage.set('second/openai', snapshot(91, 58));
     try {
       const board = await openBoard();
-      const lines = board.text.split('\n');
-      assert.equal(lines[3], 'openai (ChatGPT) — ⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d');
-      assert.equal(lines.some((line) => line.startsWith('openrouter')), false);
-      assert.deepEqual(board.labels.slice(2, 5), ['OpenCode · openai', 'OpenCode · openrouter', 'OpenCode · solo'], 'the buttons carry none of it');
+      const entries = board.text.split('\n\n');
+      assert.deepEqual(entries.slice(3, 5), ['openai (ChatGPT) — ⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d', 'second (ChatGPT) — ⏱ 5h 91% 🔄 in 3h · week 58% 🔄 in 4d']);
+      assert.equal(entries.some((entry) => entry.startsWith('openrouter')), false);
+      assert.deepEqual(board.labels.slice(2, 6), ['OpenCode · openai', 'OpenCode · second · openai', 'OpenCode · openrouter', 'OpenCode · solo'], 'the buttons carry none of it');
     } finally {
-      harness.state.setOpenCodeProviderUsage('openai', { authKind: 'unknown' });
-      harness.state.setOpenCodeProviderUsage('openrouter', { authKind: 'unknown' });
+      openCodeUsage.clear();
+      resetDetection();
+    }
+  });
+
+  it('a named login\'s row opens ITS model page (its own catalog), and the pick moves the topic onto that login; a named login without its sign-in is a 🔑 row whose tap signs it in', async () => {
+    position = claudePerf();
+    detection = {
+      ...detection,
+      openCodeAccounts: [
+        { id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/gpt-5', 'openai/o3'] },
+        { id: 'off', provider: 'openai', isSignedIn: false, models: [] },
+      ],
+    };
+    operatorSwitches.length = 0;
+    openCodeSignIns.length = 0;
+    try {
+      const board = await openBoard();
+      assert.deepEqual(board.labels.slice(2, 5), ['OpenCode · openai', '🔑 OpenCode · off · openai', 'OpenCode · second · openai']);
+      await harness.tapButton(board.messageId, 'lim_o_3');
+      assert.deepEqual(openCodeSignIns, [{ key: harness.key, account: 'off' }]);
+      assert.equal(operatorSwitches.length, 0, 'a sign-in row never moves the topic');
+      await harness.tapButton(board.messageId, 'lim_o_4');
+      assert.deepEqual(lastEdit().labels.slice(0, 2).map((row) => row[0]), ['gpt-5', 'o3'], 'the login\'s own models');
+      await harness.tapButton(board.messageId, 'lim_m_1');
+      assert.deepEqual(operatorSwitches.at(-1)?.to, { backend: 'opencode', providerId: 'openai', modelId: 'o3', account: 'second' });
+    } finally {
+      resetDetection();
     }
   });
 
@@ -247,7 +279,7 @@ describe('limitsBoard: /limits over its ports', () => {
   it('usage that is out of date carries the `/accounts` stale marker in the message and nothing on its button; «skip once» only while a limit wait is armed', async () => {
     detection = { ...detection, claudeProfiles: [buildProfile('perf', { usage: snapshot(5, 78, true) }), buildProfile('default')] };
     const unarmed = await openBoard();
-    assert.equal(unarmed.text.split('\n')[1], 'perf — ⏱ 5h 5% 🔄 in 3h · week 78% 🔄 in 4d (stale)');
+    assert.equal(unarmed.text.split('\n\n')[1], 'perf — ⏱ 5h 5% 🔄 in 3h · week 78% 🔄 in 4d (stale)');
     assert.equal(unarmed.data.some((data) => data.startsWith('acl_skip_')), false, 'no skip button while no wait is armed');
     armedFireAt = nowMs + 3_600_000;
     try {
@@ -255,35 +287,25 @@ describe('limitsBoard: /limits over its ports', () => {
       assert.equal(board.labels[0], '✓ Claude · perf', 'no ⚠️ on the button');
       assert.equal(board.data.at(-1), buildSkipArmedRetryCallbackData(armedFireAt), 'the skip button is the last row');
       assert.equal(board.labels.at(-1), '⏭ Skip once');
-      assert.equal(board.labels.at(-2), '🔔 Reminders: every 1 h', 'the reminders row sits above it, under the accounts');
+      assert.equal(board.labels.at(-2), 'OpenCode · solo', 'it sits right under the accounts: no reminders row');
     } finally {
       armedFireAt = null;
       resetDetection();
     }
   });
 
-  it('the reminders row: its label is what the limit-reminders module says for the topic; a tap opens the picker in the topic as a message of its own and leaves the board and the accounts alone — in a topic and in General', async () => {
+  it('the reminders row left the board (its setting lives on /limits_autoswitch); an older board\'s reminders row still opens the picker in the topic and touches nothing else', async () => {
     position = claudePerf();
     claudePicks.length = 0;
     operatorSwitches.length = 0;
-    for (const isGeneral of [false, true]) {
-      isGeneralTopic = isGeneral;
-      remindersRowLabel = isGeneral ? '🔔 Reminders: off' : '🔔 Reminders: every 2 h';
-      openedReminderPickers.length = 0;
-      try {
-        const board = await openBoard();
-        assert.equal(board.labels.at(-1), remindersRowLabel);
-        const messagesBefore = harness.replies.length;
-        await harness.tapButton(board.messageId, 'lim_rem');
-        assert.deepEqual(openedReminderPickers, [harness.key], `${isGeneral ? 'General' : 'topic'}: the picker is asked for in this topic`);
-        assert.equal(harness.replies.length, messagesBefore, 'the module opens the picker; the board sends nothing of its own');
-        assert.deepEqual([claudePicks, operatorSwitches], [[], []], 'no account was touched');
-        assert.equal(harness.edits.some((edit) => edit.messageId === board.messageId && edit.text !== board.text), false, 'the board is not edited by the tap');
-      } finally {
-        isGeneralTopic = false;
-        remindersRowLabel = '🔔 Reminders: every 1 h';
-      }
-    }
+    openedReminderPickers.length = 0;
+    const board = await openBoard();
+    assert.equal(board.data.includes('lim_rem'), false);
+    const messagesBefore = harness.replies.length;
+    await harness.tapButton(board.messageId, 'lim_rem');
+    assert.deepEqual(openedReminderPickers, [harness.key]);
+    assert.equal(harness.replies.length, messagesBefore, 'the module opens the picker; the board sends nothing of its own');
+    assert.deepEqual([claudePicks, operatorSwitches], [[], []], 'no account was touched');
   });
 
   it('a tap on another Claude account is the `/accounts` pick: its line is the toast and the board re-renders with the ✓ moved', async () => {
@@ -411,11 +433,11 @@ describe('limitsBoard: /limits over its ports', () => {
     operatorSwitches.length = 0;
     try {
       const board = await openBoard();
-      const [heading, , , , settingsLine, , caption] = board.text.split('\n');
+      const [heading, , , settingsLine, caption] = board.text.split('\n\n');
       assert.equal(heading, 'Usage (% used)', 'the usage block is on the General board too');
       assert.equal(settingsLine, 'Defaults for all topics: 🔁 Auto switch: ON · ⏳ Wait for reset: ON — /limits_autoswitch');
       assert.equal(caption, 'Choose the Claude account for all topics:');
-      assert.deepEqual(board.labels, ['Claude · perf', '✓ Claude · default', 'OpenCode · openai', 'OpenCode · openrouter', 'OpenCode · solo', '🔔 Reminders: every 1 h'], 'General has the row too');
+      assert.deepEqual(board.labels, ['Claude · perf', '✓ Claude · default', 'OpenCode · openai', 'OpenCode · openrouter', 'OpenCode · solo'], 'General has no reminders row either');
       assert.equal(board.labels[1].startsWith('✓ Claude · default'), true, 'the default account carries the ✓');
       claudePickLine = '✅ Claude account for all topics: perf.';
       await harness.tapButton(board.messageId, 'lim_c_0');

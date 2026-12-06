@@ -343,11 +343,30 @@ export function listOpenCodeAccounts(input: ListOpenCodeAccountsInput): OpenCode
       dataHome: profile.dataHome,
     };
   });
-  return [...storeAccounts, ...namedAccounts].sort((a, b) =>
-    compareOpenCodeProviders({ id: a.provider, name: a.providerName }, { id: b.provider, name: b.providerName })
-    || Number(a.source === 'named') - Number(b.source === 'named')
+  return [...storeAccounts, ...namedAccounts].sort((a, b) => compareOpenCodeAccounts(
+    { provider: a.provider, providerName: a.providerName, isNamed: a.source === 'named', label: a.label, id: a.id },
+    { provider: b.provider, providerName: b.providerName, isNamed: b.source === 'named', label: b.label, id: b.id },
+  ));
+}
+
+/** What orders OpenCode accounts: the provider (and its display name), whether it is a named login, the account's name and id. */
+export interface OpenCodeAccountOrderKey {
+  provider: string;
+  providerName: string;
+  isNamed: boolean;
+  label: string;
+  id: string;
+}
+
+/**
+ * @description The order every screen lists OpenCode accounts in (`/accounts`, the `/limits` board): OpenCode's provider order; within a
+ * provider the store login first, then the named logins by name.
+ */
+export function compareOpenCodeAccounts(a: OpenCodeAccountOrderKey, b: OpenCodeAccountOrderKey): number {
+  return compareOpenCodeProviders({ id: a.provider, name: a.providerName }, { id: b.provider, name: b.providerName })
+    || Number(a.isNamed) - Number(b.isNamed)
     || a.label.localeCompare(b.label)
-    || a.id.localeCompare(b.id));
+    || a.id.localeCompare(b.id);
 }
 
 /** @description The key one account is known by among all accounts, Claude's included: `(id, provider)` names it. */

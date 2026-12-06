@@ -1,5 +1,5 @@
 /**
- * @description `/limits_reminders` and the `/limits` board's row at PROCESS level: the BUILT charness started the way an isolated instance is
+ * @description `/limits_reminders` at PROCESS level: the BUILT charness started the way an isolated instance is
  * (`scripts/run-isolated.sh`) against the fake Bot API of `telegramE2e/fakeTelegram.ts`, with the fake `claude` as the agent. Two topics run
  * on a seeded, signed-in account and both are orchestrating conversations (their note records are seeded while the bot is down), so a note
  * is due at every turn start the setting allows — what the agent's prompt carries is the proof of what the setting says. One flow, in order:
@@ -10,11 +10,10 @@
  *     shorten the interval, and Off still stays off)
  *   → a topic's picker: «as General (off)» with ✓ on «As General»; a tap on 1 h is the topic's own choice, `state.json` keeps it, and
  *     THAT topic's next prompt carries the reminder while the topic that follows General's Off still gets none
- *   → the `/limits` board: a row under the accounts names the value in force (`🔔 Reminders: off`); a tap opens the picker as a new
- *     message and leaves the board alone; a pick there shows on the board's row at its next opening; General's row opens General's picker
+ *   → the `/limits` board has no reminders row (D24): a topic's own pick and General's go through `/limits_reminders`
  *   → a topic's own Off beats General's interval — read from the prompts again; «As General» drops the topic's own choice, says what it
  *     follows now, and the next prompt follows General's 4 h
- *   → the same screens in Russian (the chat's language), picker and board row
+ *   → the same screens in Russian (the chat's language)
  *
  * The strings of all twelve languages are `limitRemindersScreenPlan.test.ts`'s; what a flow cannot reach cheaply — the settings file
  * beside other fields, an unwritable file, a refused tap, a stale or hand-made callback — is the module's own, over a harness:
@@ -230,41 +229,28 @@ describe('/limits_reminders and the /limits row end to end: built charness, fake
     assert.doesNotMatch(getPromptText(secondLabel), /\[Accounts/, 'the topic that follows General\'s Off gets none');
   });
 
-  it('the /limits board: a row under the accounts names the value in force; a tap opens the picker as a NEW message and leaves the board alone; a pick shows on the row at the next opening', async () => {
+  it('the /limits board has no reminders row any more (D24): only the accounts; a topic\'s own pick through /limits_reminders is kept for that topic alone', async () => {
     const board = await openLimitsBoard(fakeTelegram, second, secondThreadId);
     const labels = second.getKeyboardLabels(board.message).flat();
-    assert.equal(labels.at(-1), '🔔 Reminders: off', 'topic B follows General\'s Off');
-    assert.ok(labels.some((label) => label.includes('Claude · ')), 'the account rows are above it');
-    const rowData = board.rowData('🔔 Reminders');
-    assert.equal(rowData, 'lim_rem');
+    assert.ok(labels.some((label) => label.includes('Claude · ')), 'the account rows');
+    assert.equal(labels.some((label) => label.startsWith('🔔')), false, 'no reminders row');
+    assert.equal(second.getKeyboardData(board.message).flat().includes('lim_rem'), false);
 
-    const messagesBefore = second.listMessages().length;
-    const boardTextBefore = board.message.text;
-    fakeTelegram.pushCallback(board.message.message_id, rowData);
-    const picker = await second.waitForMessage('the picker opened from the board', (message) => message.message_id > board.message.message_id && message.text.startsWith('🔔 Limit reminders to agents — this topic'));
+    const picker = await second.sendAndAwaitReply('/limits_reminders', 'Limit reminders to agents — this topic');
     assert.ok(picker.text.endsWith('Now: as General (off)'), picker.text);
-    assert.equal(second.listMessages().length, messagesBefore + 1, 'one new message: the picker');
-    assert.equal(getCurrentMessage(second, board.message).text, boardTextBefore, 'the board message is untouched');
-
     const confirmation = await tapPicker(second, picker, 'lrm_120');
     assert.equal(confirmation.text, '🔔 Limit reminders: every 2 h (this topic).');
-    const reopened = await openLimitsBoard(fakeTelegram, second, secondThreadId);
-    assert.equal(second.getKeyboardLabels(reopened.message).flat().at(-1), '🔔 Reminders: every 2 h');
-    const firstBoard = await openLimitsBoard(fakeTelegram, first, firstThreadId);
-    assert.equal(first.getKeyboardLabels(firstBoard.message).flat().at(-1), '🔔 Reminders: every 1 h', 'topic A\'s own value');
+    await waitForPersistedOverride(secondTopicKey, 120, 'topic B\'s own 2 h');
   });
 
-  it('General\'s board row opens General\'s picker (no «As General»); its tap sets the instance value for every topic without a choice of its own', async () => {
+  it('General\'s /limits_reminders sets the instance value for every topic without a choice of its own; General\'s board has no reminders row either', async () => {
     const board = await openLimitsBoard(fakeTelegram, general, generalTopicThreadId);
-    assert.equal(general.getKeyboardLabels(board.message).flat().at(-1), '🔔 Reminders: off');
-    fakeTelegram.pushCallback(board.message.message_id, board.rowData('🔔 Reminders'));
-    const picker = await general.waitForMessage('General\'s picker opened from the board', (message) => message.message_id > board.message.message_id && message.text.startsWith('🔔 Limit reminders to agents\n\n'));
+    assert.equal(general.getKeyboardLabels(board.message).flat().some((label) => label.startsWith('🔔')), false);
+    const picker = await general.sendAndAwaitReply('/limits_reminders', 'Limit reminders to agents');
     assert.deepEqual(general.getKeyboardLabels(picker), [['1 h', '2 h', '4 h', 'Off ✓']]);
     const confirmation = await tapPicker(general, picker, 'lrm_240');
     assert.equal(confirmation.text, '🔔 Limit reminders: every 4 h (all topics without their own choice).');
     assert.equal((readSettingsFile().limitReminders as { everyMinutes?: number }).everyMinutes, 240);
-    const reopened = await openLimitsBoard(fakeTelegram, general, generalTopicThreadId);
-    assert.equal(general.getKeyboardLabels(reopened.message).flat().at(-1), '🔔 Reminders: every 4 h');
   });
 
   it('a topic\'s own Off beats General\'s interval, a topic\'s own interval beats it the other way — read from the prompts', async () => {
@@ -291,7 +277,7 @@ describe('/limits_reminders and the /limits row end to end: built charness, fake
     assert.match(getPromptText(firstLabel), reminderNoteRe, 'General\'s 4 h applies again: the reminder is due');
   });
 
-  it('in Russian — the chat\'s language — the picker, its confirmation and the board\'s row are worded in it', async () => {
+  it('in Russian — the chat\'s language — the picker and its confirmation are worded in it', async () => {
     charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
       persisted.chatLocaleOverrides = { [group.id.toString()]: 'ru' };
     });
@@ -301,10 +287,8 @@ describe('/limits_reminders and the /limits row end to end: built charness, fake
     assert.deepEqual(first.getKeyboardData(picker), [['lrm_g'], ['lrm_60', 'lrm_120', 'lrm_240', 'lrm_0']], 'the data does not depend on the language');
     const confirmation = await tapPicker(first, picker, 'lrm_120');
     assert.equal(confirmation.text, '🔔 Напоминания о лимитах: каждые 2 ч (этот топик).');
-    const board = await openLimitsBoard(fakeTelegram, first, firstThreadId);
-    assert.equal(first.getKeyboardLabels(board.message).flat().at(-1), '🔔 Напоминания: каждые 2 ч');
 
-    // General's own screen in the same language: the instance value (4 h since the board row's tap above), no «As General».
+    // General's own screen in the same language: the instance value (4 h since General's pick above), no «As General».
     const generalPicker = await general.sendAndAwaitReply('/limits_reminders', 'Напоминания агентам о лимитах');
     assert.ok(generalPicker.text.endsWith('Сейчас: каждые 4 ч'), generalPicker.text);
     assert.deepEqual(general.getKeyboardLabels(generalPicker), [['1 ч', '2 ч', '4 ч ✓', 'Выкл']]);

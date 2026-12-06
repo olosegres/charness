@@ -516,7 +516,7 @@ import { probeRunnersOverview, readRunnersOverview } from './runners/runnersOver
 import { getRemoteRunCacheDir } from './remoteRun/ssh';
 import { createClaudeAccounts, type ClaudeProfileApplyOutcome } from './connectors/telegram/commands/claudeAccounts';
 import { checkIsSameClaudeConfigDir, createClaudeProfileLayout, defaultClaudeProfileName, getClaudeAuthCommandEnvironment, getProcessFailureReason, parseClaudeAuthStatus, readClaudeProfileApiKey, readDefaultClaudeProfileApiKey, readProcessErrorStdout, repairClaudeProfileFolderForLaunch, resolveClaudeProfileDir, resolveClaudeProfilesRoot, type ClaudeAuthStatus } from './utils/claudeProfiles';
-import { checkIsClaudeModelClearOfLimit, checkIsClaudeUsageExhausted, fetchClaudeUsage, readClaudeOAuthToken, type ClaudeLaunchChainScope, type ClaudeProfilesReport, type ClaudeProfileUsageView } from './utils/claudeUsage';
+import { checkIsClaudeModelClearOfLimit, checkIsClaudeUsageExhausted, fetchClaudeUsage, readClaudeOAuthToken, type ClaudeLaunchChainScope, type ClaudeProfilesReport, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './utils/claudeUsage';
 import { claudeLaunchRefreshBudgetMs, claudeUsageOnDemandMaxAgeMs, createClaudeUsageRefresher, refreshClaudeUsageForLaunch } from './utils/claudeUsageRefresher';
 import { buildWorkerRoleReportForQuery, getWorkerRolePickModel, resolveWorkerRole } from './utils/workerRoles';
 import { createClaudeProfileSync, type ClaudeProfileSyncResult } from './utils/claudeProfileSync';
@@ -10602,6 +10602,20 @@ async function moveOpenCodeAccount(key: SessionKey, account: string | undefined,
   return { status: 'deferred', text: t('accounts.openCodeMoveDeferred', { name: formatOpenCodeAccountName(account) }) };
 }
 
+/** The sign-in method menu of a named OpenCode login (its provider's methods; one method starts at once). */
+function showOpenCodeLoginSignInMethods(key: SessionKey, profile: OpenCodeProfile): Promise<void> {
+  return showConnectMethodPicker(key, profile.provider, profile);
+}
+
+/**
+ * What the usage pollers recorded for an OpenCode account (`account` absent = the provider's store login): the store's per-provider
+ * record, or a named login's own (read for the sign-in it holds now). `/accounts` and `/limits` show it.
+ */
+function readOpenCodeAccountUsage(target: { provider: string; account?: string }): ClaudeUsageSnapshot | undefined {
+  if (target.account === undefined) return state.getOpenCodeProviderUsage(target.provider)?.usage;
+  return openCodeWorkerAccounts.getAccounts().find(({ id, isDefault }) => !isDefault && id === target.account)?.usage ?? undefined;
+}
+
 /**
  * @description Remove a named OpenCode login (D21): its sign-ins under way stop first (none may write into it afterwards), each topic that
  * runs on it moves to the provider's store login with its conversation, even mid-turn — its server stops with the login (`moved`); a topic
@@ -10892,7 +10906,7 @@ const { registerTodoCommands, registerTodoCallbacks } = createTodo({
 });
 
 // ── The limit reminders (`/limits_reminders`): `connectors/telegram/commands/limitReminders.ts`, `utils/limitRemindersScreenPlan.ts` ──
-const { registerLimitRemindersCommands, registerLimitRemindersCallbacks, openPicker: openLimitRemindersPicker, getRowLabel: getLimitRemindersRowLabel } = createLimitReminders({
+const { registerLimitRemindersCommands, registerLimitRemindersCallbacks, openPicker: openLimitRemindersPicker } = createLimitReminders({
   ...botCore,
   readInstanceLimitReminders: readLimitRemindersSettings,
   getSettingsPath: () => getInstanceSettingsPath(),
@@ -10909,8 +10923,13 @@ const { registerLimitsBoardCommands, registerLimitsBoardCallbacks } = createLimi
   listClaudeModels: async (key) => (await getThreadAdapter(key).getAvailableModels?.()) ?? [],
   runAutoSwitchCommand,
   getArmedLimitRetryFireAt,
-  getRemindersRowLabel: getLimitRemindersRowLabel,
   openRemindersPicker: openLimitRemindersPicker,
+  getOpenCodeAccountUsage: readOpenCodeAccountUsage,
+  startOpenCodeAccountSignIn: async (key, account) => {
+    const profile = getOpenCodeProfile(resolveDataDir(), account);
+    if (profile === undefined) await replyToThread(key, t('connect.accountGone', { name: getOpenCodeAccountLabel(account) }));
+    else await showOpenCodeLoginSignInMethods(key, profile);
+  },
 });
 
 const {
@@ -10940,15 +10959,14 @@ const {
   },
   listOpenCodeModelsOfAccount: async (account) => (await readOpenCodeLoginModels(account))?.models ?? [],
   getOpenCodeAccountUsage: (account) => {
-    if (account.id === openCodeStoreAccountId) return state.getOpenCodeProviderUsage(account.provider);
-    const usage = openCodeWorkerAccounts.getAccounts().find(({ id, isDefault }) => !isDefault && id === account.id)?.usage;
-    return usage === null || usage === undefined ? undefined : { usage };
+    const usage = readOpenCodeAccountUsage({ provider: account.provider, ...(account.id === openCodeStoreAccountId ? {} : { account: account.id }) });
+    return usage === undefined ? undefined : { usage };
   },
   removeOpenCodeLogin: removeNamedOpenCodeLogin,
   getTopicRun: (key) => ({ family: getTopicBackendFamily(key), rung: getTopicFallbackPosition(key) }),
   disconnectOpenCodeProvider: applyProviderDisconnect,
   startOpenCodeConnect: showConnectMethodPicker,
-  showOpenCodeSignInMethods: (key, profile) => showConnectMethodPicker(key, profile.provider, profile),
+  showOpenCodeSignInMethods: showOpenCodeLoginSignInMethods,
   pickOpenCodeProfile: async (key, profile) => (await moveOpenCodeAccount(key, profile?.id, null)).text,
   checkIsOpenCodeStoreSignInRunning: (provider) => checkIsOpenCodeSignInRunning(provider)
     || [...pendingProviderConnects.values()].some((pending) => pending.providerId === provider && pending.profile === undefined),

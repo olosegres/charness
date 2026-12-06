@@ -1,15 +1,16 @@
 /**
- * `/limits` — the switch board: every Claude account and every connected OpenCode provider on one screen, so a
- * topic moves to another one with a single tap. A signed-out account stays on it as a `🔑` row that signs it in again (never a
- * switch target). The MESSAGE carries the figures — the usage of each account and of the ChatGPT subscription in the `/accounts` wording, the state of the two automatic-switching settings (their screen is
+ * `/limits` — the switch board: every Claude account and every OpenCode account (each provider's store login and every named
+ * login) on one screen, so a topic moves to another one with a single tap. An account a sign-in mends stays on it as a `🔑` row that
+ * signs it in (never a switch target). The MESSAGE carries the figures — the usage of each account, every ChatGPT login its own entry,
+ * one blank line apart, in the `/accounts` wording; the state of the two automatic-switching settings (their screen is
  * `/limits_autoswitch`, `fallbackChain.ts`) and the caption «Choose the active model:»; a row is one full-width button
- * with its name only (`[✓ ]Claude · work`) — the figures do not fit a phone's button. A tap in a topic switches the
- * topic through the one switch path (`switchTopicByOperator`, `bot.ts`): a Claude account changes the account, an OpenCode
- * provider opens the shared model page and a model pick switches, the ✓ row opens the model page of where the topic runs;
- * in General a Claude row sets the instance default and an OpenCode row only says that a model is picked inside a topic.
- * The old text verbs (`rebuild`, `clear`, `switch`, `wait`) are handed to the `/limits_autoswitch` runner. One row under the accounts
- * (`🔔 Reminders: every 1 h`) opens the `/limits_reminders` picker as a message of its own (`limitReminders.ts`). See README.md
- * in this folder and `utils/limitsBoardPlan.ts`.
+ * with its name only (`[✓ ]Claude · work`, `OpenCode · Second · openai`) — the figures do not fit a phone's button. A tap in a topic
+ * switches the topic through the one switch path (`switchTopicByOperator`, `bot.ts`): a Claude account changes the account, an OpenCode
+ * account opens its model page and a model pick moves the topic onto that account, the ✓ row opens the model page of where the topic
+ * runs; in General a Claude row sets the instance default and an OpenCode row only says that a model is picked inside a topic.
+ * The old text verbs (`rebuild`, `clear`, `switch`, `wait`) are handed to the `/limits_autoswitch` runner. The reminders setting is not
+ * on the board (D24); an older board's reminders row still opens the `/limits_reminders` picker. See README.md in this folder and
+ * `utils/limitsBoardPlan.ts`.
  */
 import { Markup, type Context } from 'telegraf';
 import type { SessionKey } from '../../../sessionKey';
@@ -18,6 +19,8 @@ import type { InboundCommand } from '../../../platform/inbound';
 import { buildSkipArmedRetryCallbackData } from '../../../utils/autoContinueOnLimit';
 import { buildAccountSignInCallback } from '../../../utils/claudeAccountPickerPlan';
 import { getClaudeProfileLabel } from '../../../utils/claudeProfileLabels';
+import type { ClaudeUsageSnapshot } from '../../../utils/claudeUsage';
+import { getOpenCodeAccountLabel, getOpenCodeStoreAccountLabel } from '../../../utils/openCodeProfiles';
 import {
   listOpenCodeModelsOfProvider,
   type FallbackChainEntry,
@@ -33,13 +36,13 @@ import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackTo
 import { buildOpenCodeProviderPage, buildProviderModelPage, handleModelPick, handleProviderTap, type ProviderModelPage } from './modelPage';
 import type { BotCore } from './botCore';
 
-/** Claude account row / OpenCode provider row / model on the open page / page arrow / back to the board: each carries an INDEX into the message's snapshot. */
+/** Claude account row / OpenCode account row / model on the open page / page arrow / back to the board: each carries an INDEX into the message's snapshot. */
 const boardClaudeRowCallbackRe = /^lim_c_(\d{1,3})$/;
 const boardOpenCodeRowCallbackRe = /^lim_o_(\d{1,3})$/;
 const boardModelPickCallbackRe = /^lim_m_(\d{1,3})$/;
 const boardPageCallbackRe = /^lim_pg_(\d{1,3})$/;
 const boardBackCallback = 'lim_back';
-/** The row under the accounts that opens the `/limits_reminders` picker: no index, it stands for no account. */
+/** The reminders row of a board from before the row left it (D24): its tap still opens the `/limits_reminders` picker. */
 const boardRemindersCallback = 'lim_rem';
 
 function buildClaudeRowCallback(index: number): string {
@@ -65,6 +68,7 @@ function buildPageCallback(page: number): string {
  */
 function buildRowCallback(row: LimitsBoardRow, index: number): string {
   if (row.kind === 'claudeSignIn') return buildAccountSignInCallback(row.id);
+  // An OpenCode row and a named login's sign-in row share `lim_o_`: the tap reads which one from the snapshot.
   return row.kind === 'claude' ? buildClaudeRowCallback(index) : buildOpenCodeRowCallback(index);
 }
 
@@ -102,14 +106,16 @@ export interface LimitsBoardPorts
   runAutoSwitchCommand: (key: SessionKey, verb: string, value: string, usageKey: 'limits.usage') => Promise<void>;
   /** The fire time of the limit wait armed for the topic, or `null` — the board then offers «skip once». */
   getArmedLimitRetryFireAt: (key: SessionKey) => number | null;
-  /** The label of the reminders row for the topic (`🔔 Reminders: every 1 h`, the value in force), worded in its language. */
-  getRemindersRowLabel: (key: SessionKey) => string;
-  /** Open the `/limits_reminders` picker in the topic as a message of its own. */
+  /** Open the `/limits_reminders` picker in the topic as a message of its own (an older board's reminders row). */
   openRemindersPicker: (key: SessionKey) => Promise<void>;
+  /** What the pollers recorded for an OpenCode account (`account` absent = the store login): a ChatGPT subscription's windows. */
+  getOpenCodeAccountUsage: (account: { provider: string; account?: string }) => ClaudeUsageSnapshot | undefined;
+  /** Start the sign-in of the named OpenCode login `account` (its provider's method menu); says so when the login is gone. */
+  startOpenCodeAccountSignIn: (key: SessionKey, account: string) => Promise<void>;
 }
 
 /** The row a board button stands for, as the message listed it. */
-type BoardRowRef = Pick<LimitsBoardRow, 'kind' | 'id'>;
+type BoardRowRef = Pick<LimitsBoardRow, 'kind' | 'id' | 'account'>;
 
 /** What a message's keyboard indexes into: the board's rows, or the open model page's models. */
 type BoardSnapshot =
@@ -121,7 +127,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getInstanceTimezone, refreshUsage, detectFallbackOptions, getTopicPosition, pickClaudeAccount, switchTopicByOperator,
-    listClaudeModels, runAutoSwitchCommand, getArmedLimitRetryFireAt, getRemindersRowLabel, openRemindersPicker,
+    listClaudeModels, runAutoSwitchCommand, getArmedLimitRetryFireAt, openRemindersPicker, getOpenCodeAccountUsage, startOpenCodeAccountSignIn,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -134,6 +140,11 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
 
   function getSnapshot(key: SessionKey, messageId: number | null): BoardSnapshot | undefined {
     return messageId === null ? undefined : snapshots.get(buildMessageSnapshotKey(key, messageId));
+  }
+
+  /** An OpenCode account's name: a named login's, or the name kept for the provider's store login (else its provider id). */
+  function readOpenCodeAccountLabel(account: { provider: string; account?: string }): string {
+    return account.account === undefined ? getOpenCodeStoreAccountLabel(getState().getOpenCodeDefaultLabels(), account.provider) : getOpenCodeAccountLabel(account.account);
   }
 
   function getProgramWords(): { claude: string; openCode: string } {
@@ -173,10 +184,12 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
       detection,
       current: getCurrentRung(key, isGeneral),
       words: getProgramWords(),
+      getOpenCodeAccountLabel: readOpenCodeAccountLabel,
     });
     const usageBlock = formatLimitsUsageBlock({
       detection,
-      openCodeProviderUsage: getState().getOpenCodeProviderUsages(),
+      getOpenCodeAccountLabel: readOpenCodeAccountLabel,
+      getOpenCodeAccountUsage,
       nowMs: Date.now(),
       timezone: getInstanceTimezone(),
     });
@@ -189,11 +202,9 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     const keyboardRows = rows.map((row, index) => [
       Markup.button.callback(row.label, buildRowCallback(row, index)),
     ]);
-    // One row under the accounts: the limit-reminders setting (its picker is a message of its own).
-    keyboardRows.push([Markup.button.callback(getRemindersRowLabel(key), boardRemindersCallback)]);
     const armedFireAt = isGeneral ? null : getArmedLimitRetryFireAt(key);
     if (armedFireAt !== null) keyboardRows.push([Markup.button.callback(t('autoContinueLimits.skipButton'), buildSkipArmedRetryCallbackData(armedFireAt))]);
-    return { text: parts.join('\n\n'), keyboard: Markup.inlineKeyboard(keyboardRows), rows: rows.map(({ kind, id }) => ({ kind, id })) };
+    return { text: parts.join('\n\n'), keyboard: Markup.inlineKeyboard(keyboardRows), rows: rows.map(({ kind, id, account }) => ({ kind, id, ...(account === undefined ? {} : { account }) })) };
   }
 
   /** Open the board as a fresh message; the usage is refreshed first (bounded: a slow endpoint never holds the screen). */
@@ -231,6 +242,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     const shown: ProviderModelPage = row.kind === 'opencode'
       ? buildOpenCodeProviderPage({
         providerId: row.id,
+        ...(row.account === undefined ? {} : { account: row.account }),
         models,
         page,
         rung,
@@ -304,17 +316,26 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
       await rerenderBoard(key, messageId, isGeneral);
     }));
 
-    // An OpenCode provider's row: its model page (a provider with one model switches at once); never in General.
+    // An OpenCode account's row: its model page (an account with one model switches at once); never in General. A named login
+    // without its sign-in: its sign-in, anywhere.
     bot.action(boardOpenCodeRowCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       const snapshot = getSnapshot(key, messageId);
       const row = snapshot?.kind === 'board' ? snapshot.rows[Number(ctx.match[1])] : undefined;
-      if (messageId === null || row === undefined || row.kind !== 'opencode') { await answerStale(ctx, key, messageId, isGeneral); return; }
+      if (messageId === null || row === undefined || (row.kind !== 'opencode' && row.kind !== 'openCodeSignIn')) { await answerStale(ctx, key, messageId, isGeneral); return; }
+      if (row.kind === 'openCodeSignIn' && row.account !== undefined) {
+        await answerCallbackQuerySafely(ctx);
+        await startOpenCodeAccountSignIn(key, row.account);
+        return;
+      }
       if (isGeneral) { await answerCallbackQuerySafely(ctx, t('limits.openCodeInTopicOnly')); return; }
       if (!checkIsBound(key)) { await answerWithWholeText(ctx, key, t('thread.bind_required')); return; }
-      const models = listOpenCodeModelsOfProvider((await detectFallbackOptions()).openCodeModels, row.id);
+      const detection = await detectFallbackOptions();
+      const catalog = row.account === undefined ? detection.openCodeModels : detection.openCodeAccounts?.find(({ id }) => id === row.account)?.models ?? [];
+      const models = listOpenCodeModelsOfProvider(catalog, row.id);
       await handleProviderTap({
         ...buildPickDeps(ctx, key, messageId, isGeneral),
         providerId: row.id,
+        ...(row.account === undefined ? {} : { account: row.account }),
         models,
         rung: getTopicPosition(key),
         showPage: () => showModelPage(key, messageId, row, models, 0),
@@ -336,7 +357,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
       if (messageId === null || snapshot?.kind !== 'page' || model === undefined) { await answerStale(ctx, key, messageId, isGeneral); return; }
       const to: FallbackChainEntry = snapshot.row.kind === 'claude'
         ? { backend: 'claude', profile: snapshot.row.id, model }
-        : { backend: 'opencode', providerId: snapshot.row.id, modelId: model };
+        : { backend: 'opencode', providerId: snapshot.row.id, modelId: model, ...(snapshot.row.account === undefined ? {} : { account: snapshot.row.account }) };
       await handleModelPick(buildPickDeps(ctx, key, messageId, isGeneral), to);
     }));
 
