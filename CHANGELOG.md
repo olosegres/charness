@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**A runner's service logs (`link.log`, `gui-agent.log`) now start every line with the time.** What the link did can be lined up with the machine's own logs, such as a Mac's `pmset -g log`, when you look into a problem afterwards.
+
+**On an always-on Mac runner every job step keeps the Mac awake again, also when it runs in the login session.** Steps that go through the login session's agent (all of them while the account is logged in, iOS builds included) held no sleep assertion of their own and relied on the link's alone; each such step now holds its own `caffeinate -i -w` until it ends, so a gap in the link's holder can no longer let the Mac sleep under a job.
+
+**A Mac runner no longer falls asleep under running jobs when its link renews its keep-awake holder on a busy machine.** Each minute the link starts a new `caffeinate` and now ends the old one only once macOS lists the new one's assertion (`pmset -g assertions`; Linux: `systemd-inhibit --list`). On a loaded Mac the new holder could take a second to register, the old one was already gone, and the idle Mac slept with two iOS jobs on it. A holder the list does not show within a few seconds is kept anyway and the old one runs out by itself, so there are briefly two holders, never none.
+
 **Agents can now launch detached OpenCode workers on the ChatGPT accounts added through `/accounts`.** `claude_profiles` lists the default and named logins, their sign-in state, and ChatGPT usage when available. Resume a detached worker with its original account environment; only the bot's topic servers share a transcript database.
 
 **The login-code confirmation names OpenCode when you sign in through OpenCode, instead of saying the code was sent to Claude.**

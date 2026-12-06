@@ -187,7 +187,8 @@ export interface GuiAgentDeps {
   killGraceMs: number;
 }
 
-export function createGuiAgentDeps(readEnv: () => NodeJS.ProcessEnv): GuiAgentDeps {
+/** @description The real agent's deps; `reportError` is the command's own error line (`runnerCommands.ts`: the service log, stamped with the time — `logTimestamps.ts`). */
+export function createGuiAgentDeps(readEnv: () => NodeJS.ProcessEnv, reportError: (line: string) => void): GuiAgentDeps {
   return {
     now: Date.now,
     isProcessAlive: checkIsProcessAlive,
@@ -203,7 +204,7 @@ export function createGuiAgentDeps(readEnv: () => NodeJS.ProcessEnv): GuiAgentDe
     isGroupAlive: (pgid) => checkIsProcessAlive(-pgid),
     readProcessStart,
     getBootTimeMs,
-    reportError: (line) => { process.stderr.write(`charness-runner: ${line}\n`); },
+    reportError,
     pid: process.pid,
     uid: os.userInfo().uid,
     account: os.userInfo().username,

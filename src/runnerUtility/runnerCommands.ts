@@ -423,7 +423,7 @@ export async function runGuiAgentCommand(io: CommandIo, homeDir: string = os.hom
   const removeStopSignals = overrides.signal === undefined ? onStopSignals(() => { controller.abort(); }) : null;
   io.stdout(`charness-runner: the login session's agent is up (${os.userInfo().username}); iOS steps run here\n`);
   const names = getServiceNames(paths.root);
-  const result = await runGuiAgent(paths, createGuiAgentDeps(() => readExecEnv(paths)), {
+  const result = await runGuiAgent(paths, createGuiAgentDeps(() => readExecEnv(paths), log), {
     signal: overrides.signal ?? controller.signal,
     getAppId: () => readCurrentAppName(paths),
     onTick: lookAtSimulators,
