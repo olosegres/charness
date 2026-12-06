@@ -54,8 +54,10 @@ const linkTimeoutMs = 90_000;
 const moveTimeoutMs = 150_000;
 /** The linked runner asks the hub for its package every 2 s and a Mac looks at its lid every second (as in every flow); it looks after its Node every 3 s instead of every day. */
 const flowTimings = JSON.stringify({ runnerVersionPollMs: 2000, runnerLidPollMs: 1000, runnerNodeUpkeepMs: 3000 });
-const heldCommandSeconds = 25;
-const pueueTaskSeconds = 25;
+/** A shell command that runs until the test creates `gateFile`: a command or task held for as long as a step needs it, never a fixed time a slow step can outlast. */
+function getHeldUntilCommand(gateFile: string): string {
+  return `until [ -e '${gateFile}' ]; do sleep 0.2; done`;
+}
 const dayMs = 24 * 60 * 60 * 1000;
 const finalRelease = 'v22.102.0';
 const newerRelease = 'v22.100.0';
@@ -211,10 +213,11 @@ describe('a runner on a system Node moves to its own, and keeps up with its line
     fs.symlinkSync(without, mirrorLink);
     await startMovingRunner(mirrorLink);
     await waitForLinkOn(ownNodeOf(newerRelease));
-    const held = startSshThroughLink(layout, runnerId, `sleep ${heldCommandSeconds}`);
+    const heldGate = path.join(layout.root, 'held-command-may-end');
+    const held = startSshThroughLink(layout, runnerId, getHeldUntilCommand(heldGate));
     const heldEnded = new Promise<void>((resolve) => { held.once('exit', () => { resolve(); }); });
     try {
-      await waitUntil(() => spawnSync('ps', ['-axo', 'args='], { encoding: 'utf8' }).stdout.includes(`sleep ${heldCommandSeconds}`), 'the command to run on the runner', linkTimeoutMs);
+      await waitUntil(() => spawnSync('ps', ['-axo', 'args='], { encoding: 'utf8' }).stdout.includes(heldGate), 'the command to run on the runner', linkTimeoutMs);
       const switched = path.join(layout.root, 'mirror-link.next');
       fs.symlinkSync(withNewest, switched);
       fs.renameSync(switched, mirrorLink);
@@ -226,7 +229,7 @@ describe('a runner on a system Node moves to its own, and keeps up with its line
       assert.equal(readStatus()?.pid, pidBefore);
       assert.equal(readLauncherNodePath(paths), ownNodeOf(newestRelease));
     } finally {
-      held.kill('SIGKILL');
+      fs.writeFileSync(heldGate, '');
     }
     await heldEnded;
     await waitForLinkOn(ownNodeOf(newestRelease));
@@ -246,7 +249,8 @@ describe('a runner on a system Node moves to its own, and keeps up with its line
     const readPueueTasks = (): number | null => parsePueueStatus(spawnSync(pueue, ['--config', paths.pueueConfig, 'status', '--json'], { encoding: 'utf8' }).stdout)?.tasks.filter((task) => task.status !== 'Done').length ?? null;
     await waitUntil(() => readPueueTasks() !== null, 'the runner\'s Pueue to answer', linkTimeoutMs);
     // No command runs over the link — only a job the queue holds, which keeps the PATH it was queued with.
-    assert.equal(spawnSync(pueue, ['--config', paths.pueueConfig, 'add', '--', 'sleep', String(pueueTaskSeconds)], { encoding: 'utf8' }).status, 0);
+    const taskGate = path.join(layout.root, 'pueue-task-may-end');
+    assert.equal(spawnSync(pueue, ['--config', paths.pueueConfig, 'add', '--', getHeldUntilCommand(taskGate)], { encoding: 'utf8' }).status, 0);
     const switched = path.join(layout.root, 'pueue-mirror-link.next');
     fs.symlinkSync(withFinal, switched);
     fs.renameSync(switched, mirrorLink);
@@ -258,6 +262,7 @@ describe('a runner on a system Node moves to its own, and keeps up with its line
     assert.equal(readPueueTasks(), 1, 'the Pueue task is still running or queued');
     assert.doesNotMatch(runnerOutput, /nothing is under way \(no command over the link, no update, no Pueue task\): leaving/, 'a Pueue task is under way: the link stays');
     assert.equal(readStatus()?.pid, pidBefore);
+    fs.writeFileSync(taskGate, '');
     await waitForLinkOn(ownNodeOf(finalRelease));
     assert.match(runnerOutput, /nothing is under way \(no command over the link, no update, no Pueue task\): leaving for the launcher's new start/);
     assert.equal(readPueueTasks(), 0, 'the task was over by then');
