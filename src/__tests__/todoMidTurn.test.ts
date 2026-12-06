@@ -100,7 +100,7 @@ describe('the PostToolUse inbox hook', () => {
     assert.deepEqual(JSON.parse(buildMidTurnInboxHookOutput('hello')), { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'hello' } });
     const cut = JSON.parse(buildMidTurnInboxHookOutput('y'.repeat(midTurnInboxMaxChars + 50))).hookSpecificOutput.additionalContext;
     assert.equal([...cut].length, midTurnInboxMaxChars);
-    const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null } });
+    const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: false });
     const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
     assert.equal(settings.hooks.PostToolUse[0].hooks[0].command, buildMidTurnInboxHookCommand(getMidTurnInboxDir(dataDir)));
     assert.equal(settings.hooks.PostToolUse[0].matcher, undefined, 'every tool');
