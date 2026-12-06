@@ -30,7 +30,8 @@
  * Every profile folder it lists is repaired first (the entries Claude Code loads as user config are links into `~/.claude` again; a
  * planted replacement is moved aside) — the one thing this command writes besides `credit`.
  *
- * Without a flag: one human line per profile. `DATA_DIR` comes from the environment the bot itself reads
+ * Without a flag: one human line per profile, one line per OpenCode account (every provider: OpenCode's own login of
+ * each, `default/<provider>`, and every named login),  with the environment a worker on it runs with — `openCodeAccounts` in `--json` —, then the verdict as the last line. `DATA_DIR` comes from the environment the bot itself reads
  * (`~/.config/charness/.env`, `$PWD/.env`, or `ENV_FILE`).
  */
 
@@ -41,6 +42,10 @@ import { runClaudeProfilesCreditCli } from './claudeProfilesCredit';
 import { resolveDataDir } from '../state';
 import { repairClaudeProfileFolderForLaunch } from '../utils/claudeProfiles';
 import { readStateFileObject } from '../stateFile';
+import { checkIsRecord } from '../utils/checkIsRecord';
+import { getOpenCodeStoreDataHome } from '../utils/openCodeAuthLogin';
+import { createOpenCodeWorkerAccounts, type OpenCodeAccountUsageRecord, type OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
+import type { OpenCodeProviderUsageRecord } from '../utils/openCodeUsage';
 import { getClaudeLaunchChainScope, normaliseFallbackChain } from '../utils/fallbackChain';
 import { formatUsd } from '../utils/claudeApiSpend';
 import { readClaudeApiCreditAnchors } from '../utils/claudeApiCredit';
@@ -64,6 +69,7 @@ import {
   formatClaudeUsageBucket,
   getClaudeProfileRecordsFromState,
   type ClaudeProfileReportEntry,
+  type ClaudeUsageBucket,
   type ClaudeUsageBucketKind,
 } from '../utils/claudeUsage';
 
@@ -145,14 +151,63 @@ function formatApiCreditParts(entry: ClaudeProfileReportEntry): string {
   return parts.map((part) => `  ${part}`).join('');
 }
 
+/** The usage windows on one line — `5h 12% 🔄 in 2h · week 40% 🔄 in 2d 1h[ · Fable 3% …][ (stale)]` — or that none was read yet. */
+function formatUsageWindows(buckets: readonly ClaudeUsageBucket[], isStale: boolean, nowMs: number): string {
+  if (buckets.length === 0) return 'usage not read yet';
+  const find = (kind: ClaudeUsageBucketKind) => buckets.find((bucket) => bucket.kind === kind) ?? null;
+  const read = (kind: ClaudeUsageBucketKind) => formatClaudeUsageBucket(find(kind), nowMs, { fallbackBucket: kind === 'session' ? find('weekly_all') : null });
+  return `${[
+    `5h ${read('session')}`,
+    `week ${read('weekly_all')}`,
+    ...(find('weekly_scoped') === null ? [] : [`Fable ${read('weekly_scoped')}`]),
+  ].join(' · ')}${isStale ? ' (stale)' : ''}`;
+}
+
+/**
+ * @description One human line per OpenCode account: `• default/openrouter «Team»  XDG_DATA_HOME=/…  API key  unset OPENROUTER_API_KEY OPENCODE_AUTH_CONTENT OPENCODE_DB`
+ * — `(id, provider)`, the name when it differs from the id, the environment a worker on it runs with, how it is signed in (a ChatGPT
+ * login's plan, email and usage); `✗` for a named login that is not signed in.
+ */
+export function formatOpenCodeAccountCliLine(account: OpenCodeWorkerAccount, nowMs: number): string {
+  const label = account.label === account.id ? '' : ` «${account.label}»`;
+  const signIn = !account.loggedIn
+    ? 'not signed in'
+    : account.authKind === 'subscription'
+      ? [`ChatGPT ${account.plan ?? 'subscription'}`, account.email, formatUsageWindows(account.usage?.buckets ?? [], account.usage?.isStale === true, nowMs)].filter(Boolean).join('  ')
+      : account.authKind === 'apiKey' ? 'API key (pay per use)' : 'enabled by OpenCode';
+  return `${account.loggedIn ? '•' : '✗'} ${account.id}/${account.provider}${label}  XDG_DATA_HOME=${account.env.XDG_DATA_HOME}  ${signIn}  unset ${account.unsetEnv.join(' ')}`;
+}
+
+/** The bot's OpenCode accounts off `state.json` and the disk, as `claude_profiles` lists them (no catalog here: no connection). */
+function readOpenCodeWorkerAccounts(dataDir: string, stateFile: Readonly<Record<string, unknown>>): OpenCodeWorkerAccount[] {
+  const readMap = (value: unknown): Record<string, unknown> => (checkIsRecord(value) ? value : {});
+  const storeLabels = Object.fromEntries(Object.entries(readMap(stateFile.openCodeDefaultLabels)).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+  // The records are the bot's own writes, taken the way `getClaudeProfileRecordsFromState` takes its: one with the shape's key fields.
+  const readUsageRecords = <TRecord>(value: unknown, isKeyed: boolean): Record<string, TRecord> => {
+    const records: Record<string, TRecord> = {};
+    for (const [id, record] of Object.entries(readMap(value))) {
+      if (checkIsRecord(record) && typeof record.authKind === 'string' && (!isKeyed || typeof record.loginKey === 'string')) records[id] = record as unknown as TRecord;
+    }
+    return records;
+  };
+  const storeUsage = readUsageRecords<OpenCodeProviderUsageRecord>(stateFile.openCodeProviderUsage, false);
+  const accountUsage = readUsageRecords<OpenCodeAccountUsageRecord>(stateFile.openCodeAccountUsage, true);
+  return createOpenCodeWorkerAccounts({
+    getDataDir: () => dataDir,
+    getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeStoreDataHome() }),
+    getStoreUsage: (provider) => storeUsage[provider],
+    getStoreLabels: () => storeLabels,
+    getEnv: () => process.env,
+    // Read only: this command never polls, so nothing is saved or dropped.
+    usageStore: { getAll: () => accountUsage, save: () => undefined, remove: () => undefined },
+  }).getAccounts(null);
+}
+
 /**
  * One human line (`✓` marks the account the next process goes to): `✓ work «Work (team)»  /data/…/work  mail@example.com personal max  5h 12% 🔄 in 2h · week 40% 🔄 in 2d 1h · Fable 3% 🔄 in 2d 1h`
  * — the id, then the display name when it differs (no Fable part for an account without that window; an account billed to API credits says so and has no windows).
  */
 export function formatClaudeProfileCliLine(entry: ClaudeProfileReportEntry, nowMs: number, pickedName?: string): string {
-  const find = (kind: ClaudeUsageBucketKind) => entry.buckets.find((bucket) => bucket.kind === kind) ?? null;
-  const weeklyBucket = find('weekly_all');
-  const read = (kind: ClaudeUsageBucketKind) => formatClaudeUsageBucket(find(kind), nowMs, { fallbackBucket: kind === 'session' ? weeklyBucket : null });
   // `pickedName`: where the NEXT process goes when that is not the report's `recommended` (a hand-over's new worker).
   const marker = (pickedName === undefined ? entry.isRecommended : entry.name === pickedName) ? '✓' : entry.isEligible ? '•' : '✗';
   const isApi = entry.billing === 'api';
@@ -165,15 +220,8 @@ export function formatClaudeProfileCliLine(entry: ClaudeProfileReportEntry, nowM
       : entry.loggedIn === null && entry.email === null
         ? 'not probed yet (open /account once)'
         : `${entry.email ?? '?'} ${entry.kind} ${entry.subscriptionType ?? '?'}`;
-  const formatWindows = (): string => (entry.buckets.length === 0
-    ? 'usage not read yet'
-    : `${[
-      `5h ${read('session')}`,
-      `week ${read('weekly_all')}`,
-      ...(find('weekly_scoped') === null ? [] : [`Fable ${read('weekly_scoped')}`]),
-    ].join(' · ')}${entry.isUsageStale ? ' (stale)' : ''}`);
   // An account billed to API credits has no windows; its limit is the balance.
-  const usage = isApi ? `no windows${formatApiCreditParts(entry)}` : formatWindows();
+  const usage = isApi ? `no windows${formatApiCreditParts(entry)}` : formatUsageWindows(entry.buckets, entry.isUsageStale, nowMs);
   const limited = entry.limitedUntil && Date.parse(entry.limitedUntil) > nowMs ? `  LIMITED until ${entry.limitedUntil}` : '';
   const notOffered = entry.chainExclusion === null ? '' : `  NOT OFFERED: ${claudeChainExclusionWords[entry.chainExclusion]}`;
   const label = entry.label === entry.name ? '' : ` «${entry.label}»`;
@@ -217,7 +265,7 @@ export async function runClaudeProfilesCli(
   });
   // No OpenCode catalog here (no connection): an OpenCode role is never called unavailable by the CLI.
   const worker = buildWorkerRoleReportForQuery(workerRoles, args.role, accountReport.profiles, null);
-  const report = worker === null ? accountReport : { ...accountReport, worker };
+  const report = { ...accountReport, ...(worker === null ? {} : { worker }), openCodeAccounts: readOpenCodeWorkerAccounts(dataDir, stateFile) };
   // A worker is started under whichever folder this names (`CLAUDE_CONFIG_DIR="$(charness claude-profiles --best)"`): every folder it
   // lists is put right first — the layout only, anything moved aside is said on stderr (`utils/claudeProfiles.ts`).
   // Agents run this with the running bot's DATA_DIR on purpose: the repair writes with node:fs, past the data-dir guard (`dataDirFs`).
@@ -251,6 +299,9 @@ export async function runClaudeProfilesCli(
   // A hand-over IS the verdict: the `recommended` line would name the old worker's own account (the launch rule's warm pick).
   const pickedName = handOver === null ? undefined : report.resume?.profile;
   stdout(`${report.profiles.map((entry) => formatClaudeProfileCliLine(entry, nowMs, pickedName)).join('\n')}\n`);
+  // Every OpenCode account, for a worker on OpenCode: choose by provider, launch it with that environment. The verdict stays the last line.
+  const openCodeAccounts = report.openCodeAccounts ?? [];
+  if (openCodeAccounts.length > 0) stdout(`OpenCode accounts (choose by provider; --model <provider>/<model>):\n${openCodeAccounts.map((account) => formatOpenCodeAccountCliLine(account, nowMs)).join('\n')}\n`);
   const accountLine = handOver ?? `recommended for ${pickModel ?? 'any model'}: ${report.recommended ?? 'none'} (${outcome})`;
   stdout(`${worker === null ? accountLine : describeWorkerRoleVerdict(worker, accountLine)}\n`);
   return 0;

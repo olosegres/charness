@@ -271,6 +271,14 @@ describe('agent-plugin', () => {
     );
   });
 
+  test('an OpenCode worker\'s account is chosen by provider from `openCodeAccounts`, launched with every `unsetEnv` variable removed, its data home and `--model <provider>/<model>`', () => {
+    const delegate = readSkill('charness-delegate-opencode').replace(/\s+/g, ' ');
+    assert.match(delegate, /Choose the account by provider: a `loggedIn` entry of `openCodeAccounts` in `claude_profiles` \(or `charness claude-profiles`\) whose `provider` serves the model — `\(id, provider\)` names it; `id: default` is OpenCode's own login of that provider\./);
+    assert.match(delegate, /Add `-u <name>` for every `unsetEnv` entry and `XDG_DATA_HOME="<account env\.XDG_DATA_HOME>"` right after `env` below, and pass `--model <provider>\/<model>`\./);
+    assert.doesNotMatch(delegate, /-u OPENAI_API_KEY/, 'no fixed list: a provider\'s own key variables come with the account');
+    assert.match(readSkill('charness-orchestration').replace(/\s+/g, ' '), /Before launching an OpenCode worker \(even one whose model is already named\), pick a signed-in account of the model's provider from `openCodeAccounts`/);
+  });
+
   test('charness-delegate-claude records the session id in <run-dir>/session at launch and resumes only from it or the first run\'s init event — never from memory or a shortened prefix', () => {
     const flat = readSkill('charness-delegate-claude').replace(/\s+/g, ' ');
     assert.match(flat, /echo \$! > "<run-dir>\/pid" printf '%s\\n' "<uuid>" > "<run-dir>\/session"/, 'written beside the pid, in the launch block');

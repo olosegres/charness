@@ -79,20 +79,35 @@ export interface OpenCodeAccountUsageRecord extends OpenCodeProviderUsageRecord 
   loginKey: string;
 }
 
-const profileUnsetEnv = ['OPENAI_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'] as const;
+/** The bot's own OpenCode variables no login's process may inherit (a sign-in passed as content, the shared transcript database). */
+const openCodeProcessUnsetEnv = ['OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'] as const;
 const labelFileName = 'label';
 const providerFileName = 'provider';
 const privateDirectoryMode = 0o700;
 const privateFileMode = 0o600;
 
+/**
+ * An OpenCode account as `claude_profiles` and `charness claude-profiles` hand it to an agent that launches a detached worker on it:
+ * `(id, provider)` names it (`id` {@link openCodeStoreAccountId} for OpenCode's own store login of `provider`). The worker runs with
+ * `env` set and every `unsetEnv` variable removed.
+ */
 export interface OpenCodeWorkerAccount {
   id: string;
   label: string;
   isDefault: boolean;
   provider: string;
+  /** Whether a worker on it can work: a store login always (OpenCode enables it), a named login with its sign-in. */
   loggedIn: boolean;
+  /** `apiKey` also for a store login whose key OpenCode reads from the environment. */
   authKind: OpenCodeAuthKind | null;
+  /** A ChatGPT sign-in's email and plan. */
+  email?: string;
+  plan?: string;
   env: { XDG_DATA_HOME: string };
+  /**
+   * The variables a worker must not inherit: the bot's own OpenCode ones and the provider's key variables — so a named login, signed
+   * in or not, never runs on a key from the agent's environment. A store login that lives on its variable keeps that variable.
+   */
   unsetEnv: readonly string[];
   usage: ClaudeUsageSnapshot | null;
 }
@@ -243,12 +258,30 @@ export function checkIsOpenCodeProfileSignedIn(profile: OpenCodeProfile): boolea
   return getOpenCodeCredential(profile.dataHome, profile.provider) !== undefined;
 }
 
+/**
+ * @description The variables OpenCode may read `provider`'s key from: the catalog's list (`GET /provider` `env`) when known, plus the
+ * usual `<PROVIDER>_API_KEY` name (`openrouter` → `OPENROUTER_API_KEY`), so a key is found without the catalog too.
+ */
+export function listOpenCodeProviderKeyVariables(provider: string, catalog: OpenCodeProviderCatalog | null): string[] {
+  const conventional = `${provider.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_API_KEY`;
+  return [...new Set([...(catalog?.providers.find((entry) => entry.id === provider)?.env ?? []), conventional])];
+}
+
+/**
+ * @description What a process on an OpenCode account must not inherit ({@link OpenCodeWorkerAccount.unsetEnv}): the bot's own OpenCode
+ * variables and, unless the account is a store login that lives on its variable (`isKeyFromEnv`), its provider's key variables.
+ */
+export function listOpenCodeAccountUnsetEnv(provider: string, catalog: OpenCodeProviderCatalog | null, isKeyFromEnv = false): string[] {
+  return [...(isKeyFromEnv ? [] : listOpenCodeProviderKeyVariables(provider, catalog)), ...openCodeProcessUnsetEnv];
+}
+
+/** @description The environment of a named login's own OpenCode process: its data home, and no key of its provider from `env`. */
 export function getOpenCodeProfileEnv(env: NodeJS.ProcessEnv, profile: OpenCodeProfile): NodeJS.ProcessEnv {
   const profileEnv: NodeJS.ProcessEnv = {
     ...env,
     XDG_DATA_HOME: profile.dataHome,
   };
-  for (const name of profileUnsetEnv) delete profileEnv[name];
+  for (const name of listOpenCodeAccountUnsetEnv(profile.provider, null)) delete profileEnv[name];
   return profileEnv;
 }
 
@@ -413,14 +446,21 @@ export function getOpenCodeAccountNameEntries(accounts: readonly OpenCodeAccount
 }
 
 /**
- * @description Usage of every named login, polled with the existing poller and kept in `state.json` through `usageStore`
+ * @description Every OpenCode account as agents see it ({@link OpenCodeWorkerAccount}): OpenCode's own store login of each provider
+ * (OpenAI's always first, signed in or not, so `find(id === 'default')` still means ChatGPT to an older agent), then the named logins.
+ * Usage of every named login is polled with the existing poller and kept in `state.json` through `usageStore`
  * (`openCodeAccountUsage`), so the screens show it after a restart. A record read for another sign-in of the folder is
  * never shown or merged; a removed login's record is dropped on the next refresh.
  */
 export function createOpenCodeWorkerAccounts(options: {
   getDataDir: () => string;
   getDefaultEnv: () => { XDG_DATA_HOME?: string; HOME?: string };
-  getDefaultUsage: () => OpenCodeProviderUsageRecord | undefined;
+  /** What the pollers recorded for a provider's STORE login (`state.json` `openCodeProviderUsage`). */
+  getStoreUsage: (provider: string) => OpenCodeProviderUsageRecord | undefined;
+  /** The bot's names for store logins (`openCodeDefaultLabels`). */
+  getStoreLabels: () => Readonly<Record<string, string>>;
+  /** The shared server's environment: which variable enables a provider (the store login that lives on it keeps it). */
+  getEnv: () => NodeJS.ProcessEnv;
   usageStore: {
     getAll: () => Readonly<Record<string, OpenCodeAccountUsageRecord>>;
     save: (id: string, record: OpenCodeAccountUsageRecord) => void;
@@ -467,21 +507,40 @@ export function createOpenCodeWorkerAccounts(options: {
     })]);
   }
 
-  function getAccounts(): OpenCodeWorkerAccount[] {
-    const defaultDataHome = getOpenCodeDataHome(options.getDefaultEnv());
-    const defaultCredential = getOpenCodeCredential(defaultDataHome, chatGptProviderId);
-    return [{
-      id: openCodeStoreAccountId, label: 'Default', isDefault: true, provider: chatGptProviderId,
-      loggedIn: defaultCredential?.kind === 'subscription' || defaultCredential?.kind === 'apiKey',
-      authKind: defaultCredential?.kind ?? null,
-      env: { XDG_DATA_HOME: defaultDataHome }, unsetEnv: profileUnsetEnv,
-      usage: defaultCredential?.kind === 'subscription' ? options.getDefaultUsage()?.usage ?? null : null,
-    }, ...getNamedLogins(readNamedProfiles().profiles).map<OpenCodeWorkerAccount>(({ profile, credential, record }) => ({
-      id: profile.id, label: profile.label, isDefault: false, provider: profile.provider,
-      loggedIn: credential !== undefined, authKind: credential?.kind ?? null,
-      env: { XDG_DATA_HOME: profile.dataHome }, unsetEnv: profileUnsetEnv,
-      usage: record?.usage ?? null,
-    }))];
+  /**
+   * Every account; `catalog` (`GET /provider`, `null` when not known) adds the providers OpenCode enables without a stored sign-in and
+   * each provider's own key variables.
+   */
+  function getAccounts(catalog: OpenCodeProviderCatalog | null = null): OpenCodeWorkerAccount[] {
+    const storeDataHome = getOpenCodeDataHome(options.getDefaultEnv());
+    const { accounts } = readOpenCodeAccounts({ dataDir: options.getDataDir(), storeDataHome, catalog, env: options.getEnv(), storeLabels: options.getStoreLabels() });
+    const named = new Map(getNamedLogins(readNamedProfiles().profiles).map((login) => [login.profile.id, login]));
+    const toWorkerAccount = (account: OpenCodeAccount): OpenCodeWorkerAccount => {
+      const isStore = account.source !== 'named';
+      const authKind = account.authKind ?? (account.source === 'env' ? 'apiKey' : null);
+      const storeUsage = isStore && account.authKind === 'subscription' ? options.getStoreUsage(account.provider)?.usage : undefined;
+      return {
+        id: account.id,
+        label: account.label,
+        isDefault: isStore,
+        provider: account.provider,
+        loggedIn: account.isSignedIn,
+        authKind,
+        ...(account.email === undefined ? {} : { email: account.email }),
+        ...(account.plan === undefined ? {} : { plan: account.plan }),
+        env: { XDG_DATA_HOME: account.dataHome },
+        unsetEnv: listOpenCodeAccountUnsetEnv(account.provider, catalog, isStore && account.source === 'env'),
+        usage: (isStore ? storeUsage : named.get(account.id)?.record?.usage) ?? null,
+      };
+    };
+    const store = accounts.filter((account) => account.source !== 'named');
+    const chatGpt = store.find((account) => account.provider === chatGptProviderId) ?? {
+      id: openCodeStoreAccountId, provider: chatGptProviderId, providerName: getOpenCodeProviderName(catalog, chatGptProviderId),
+      label: getOpenCodeStoreAccountLabel(options.getStoreLabels(), chatGptProviderId), source: 'none', isSignedIn: false, authKind: null, dataHome: storeDataHome,
+    } satisfies OpenCodeAccount;
+    const otherStore = store.filter((account) => account.provider !== chatGptProviderId);
+    const namedAccounts = accounts.filter((account) => account.source === 'named').sort((a, b) => a.id.localeCompare(b.id));
+    return [chatGpt, ...otherStore, ...namedAccounts].map(toWorkerAccount);
   }
 
   return {

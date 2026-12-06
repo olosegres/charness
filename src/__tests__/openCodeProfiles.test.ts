@@ -120,6 +120,8 @@ test('OpenCode profile env isolates auth, drops the inherited database override 
   assert.equal(env.OPENAI_API_KEY, undefined);
   assert.equal(env.OPENCODE_AUTH_CONTENT, undefined);
   assert.equal(base.OPENAI_API_KEY, 'fake');
+  const router = getOpenCodeProfileEnv({ OPENROUTER_API_KEY: 'fake', OPENAI_API_KEY: 'kept' }, { id: 'team', provider: 'openrouter', label: 'Team', dataHome: '/isolated/team' });
+  assert.deepEqual([router.OPENROUTER_API_KEY, router.OPENAI_API_KEY], [undefined, 'kept'], 'a login of another provider drops ITS provider\'s key');
 });
 
 test('every OpenCode account is listed: stored sign-ins, providers enabled without one, named logins — in OpenCode\'s order', (context) => {
@@ -212,7 +214,9 @@ test('worker account output keeps the default, reports signed-out profiles, and 
     return createOpenCodeWorkerAccounts({
       getDataDir: () => directory,
       getDefaultEnv: () => ({ XDG_DATA_HOME: defaultDataHome }),
-      getDefaultUsage: () => ({ authKind: 'subscription', usage: defaultUsage }),
+      getStoreUsage: (provider) => (provider === 'openai' ? { authKind: 'subscription', usage: defaultUsage } : undefined),
+      getStoreLabels: () => ({}),
+      getEnv: () => ({}),
       usageStore: { getAll: () => stored, save: (id, record) => { stored[id] = record; }, remove: (id) => { delete stored[id]; } },
       readers: { openai: async (credential) => {
         polled.push(credential.accessToken);
@@ -225,8 +229,9 @@ test('worker account output keeps the default, reports signed-out profiles, and 
   assert.deepEqual(Object.keys(stored).sort(), ['team', 'work'], 'a removed login\'s record is dropped; each signed-in named login has its own');
   assert.deepEqual({ ...stored.team, loginKey: undefined }, { authKind: 'apiKey', loginKey: undefined });
   const [defaultAccount, personalAccount, teamAccount, workAccount] = accounts.getAccounts();
-  assert.deepEqual(defaultAccount, { id: 'default', label: 'Default', isDefault: true, provider: 'openai', loggedIn: true, authKind: 'subscription', env: { XDG_DATA_HOME: defaultDataHome }, unsetEnv: ['OPENAI_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], usage: defaultUsage });
+  assert.deepEqual(defaultAccount, { id: 'default', label: 'openai', isDefault: true, provider: 'openai', loggedIn: true, authKind: 'subscription', env: { XDG_DATA_HOME: defaultDataHome }, unsetEnv: ['OPENAI_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], usage: defaultUsage });
   assert.deepEqual(personalAccount, { id: 'personal', label: 'Personal ChatGPT', isDefault: false, provider: 'openai', loggedIn: false, authKind: null, env: { XDG_DATA_HOME: personal.dataHome }, unsetEnv: defaultAccount.unsetEnv, usage: null });
+  assert.deepEqual(teamAccount.unsetEnv, ['OPENROUTER_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], 'a named OpenRouter login never runs on an OpenRouter key from the environment');
   assert.deepEqual([teamAccount.provider, teamAccount.loggedIn, teamAccount.authKind, teamAccount.usage], ['openrouter', true, 'apiKey', null]);
   assert.equal(workAccount.env.XDG_DATA_HOME, work.dataHome);
   assert.equal(workAccount.usage?.buckets[0].percent, 73);
@@ -264,7 +269,9 @@ test('an unreadable named login is left out alone: the others are listed and no 
   const accounts = createOpenCodeWorkerAccounts({
     getDataDir: () => directory,
     getDefaultEnv: () => ({ XDG_DATA_HOME: storeDataHome }),
-    getDefaultUsage: () => undefined,
+    getStoreUsage: () => undefined,
+    getStoreLabels: () => ({}),
+    getEnv: () => ({}),
     usageStore: { getAll: () => stored, save: (id, record) => { stored[id] = record; }, remove: (id) => { delete stored[id]; } },
     readers: {},
   });
@@ -285,7 +292,9 @@ test('an unchanged named login is not written to the state store again on a refr
   const accounts = createOpenCodeWorkerAccounts({
     getDataDir: () => directory,
     getDefaultEnv: () => ({ XDG_DATA_HOME: path.join(directory, 'store-xdg') }),
-    getDefaultUsage: () => undefined,
+    getStoreUsage: () => undefined,
+    getStoreLabels: () => ({}),
+    getEnv: () => ({}),
     usageStore: { getAll: () => stored, save: (id, record) => { saves.push(id); stored[id] = record; }, remove: (id) => { delete stored[id]; } },
     readers: { openai: async () => ({ ok: false, error: 'unreachable', isAuthError: false }) },
   });
@@ -320,4 +329,46 @@ test('an OpenCode account is billed per use when it signed in with an API key or
   assert.equal(checkIsOpenCodeAccountMetered({ authKind: 'subscription', source: 'named' }), false);
   assert.equal(checkIsOpenCodeAccountMetered({ authKind: null, source: 'config' }), false);
   assert.equal(checkIsOpenCodeAccountMetered({ authKind: null, source: 'none' }), false);
+});
+
+test('agents see every OpenCode account of every provider: ChatGPT\'s store login first (signed in or not), every other store login in OpenCode\'s order — one enabled by the environment keeps its key variable — then the named logins, each with its provider\'s key variables to unset', (context) => {
+  const directory = createTempDirectory(context, 'open-code-every-account-');
+  const storeDataHome = path.join(directory, 'store-xdg');
+  writeAuth(storeDataHome, { openrouter: { type: 'api', key: 'sk-or-store-secret' } });
+  const team = createOpenCodeProfile(directory, 'team', 'Team', 'openrouter');
+  const off = createOpenCodeProfile(directory, 'off', 'Off', 'openrouter');
+  writeOpenCodeProfileApiKey(team, 'sk-team-secret');
+  writeAuth(path.join(directory, 'nowhere'), {});
+  const catalog = {
+    providers: [
+      { id: 'openrouter', name: 'OpenRouter', source: 'api' as const, env: ['OPENROUTER_API_KEY'] },
+      { id: 'google', name: 'Google', source: 'env' as const, env: ['GOOGLE_GENERATIVE_AI_API_KEY', 'GEMINI_API_KEY'] },
+    ],
+    connected: ['openrouter', 'google'],
+  };
+  const accounts = createOpenCodeWorkerAccounts({
+    getDataDir: () => directory,
+    getDefaultEnv: () => ({ XDG_DATA_HOME: storeDataHome }),
+    getStoreUsage: () => undefined,
+    getStoreLabels: () => ({ openrouter: 'Router' }),
+    getEnv: () => ({ GEMINI_API_KEY: 'from-env' }),
+    usageStore: { getAll: () => ({}), save: () => undefined, remove: () => undefined },
+    readers: {},
+  });
+  const listed = accounts.getAccounts(catalog);
+  assert.deepEqual(listed.map(({ id, provider, label, loggedIn, authKind }) => ({ id, provider, label, loggedIn, authKind })), [
+    { id: 'default', provider: 'openai', label: 'openai', loggedIn: false, authKind: null },
+    { id: 'default', provider: 'google', label: 'google', loggedIn: true, authKind: 'apiKey' },
+    { id: 'default', provider: 'openrouter', label: 'Router', loggedIn: true, authKind: 'apiKey' },
+    { id: 'off', provider: 'openrouter', label: 'Off', loggedIn: false, authKind: null },
+    { id: 'team', provider: 'openrouter', label: 'Team', loggedIn: true, authKind: 'apiKey' },
+  ]);
+  const [, storeGoogle, storeRouter, offAccount, teamAccount] = listed;
+  assert.deepEqual(storeRouter.unsetEnv, ['OPENROUTER_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], 'its stored key wins over one in the environment');
+  assert.deepEqual(storeGoogle.unsetEnv, ['OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], 'a store login that lives on its variable keeps it');
+  assert.deepEqual(offAccount.unsetEnv, ['OPENROUTER_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], 'a signed-out named login never runs on the environment\'s key');
+  assert.deepEqual([storeRouter.env.XDG_DATA_HOME, teamAccount.env.XDG_DATA_HOME], [storeDataHome, team.dataHome]);
+  assert.equal(off.provider, 'openrouter');
+  assert.doesNotMatch(JSON.stringify(listed), /secret|from-env/, 'no key in the answer');
+  assert.deepEqual(accounts.getAccounts().map(({ id, provider }) => `${id}/${provider}`), ['default/openai', 'default/openrouter', 'off/openrouter', 'team/openrouter'], 'without the catalog: stored sign-ins and named logins');
 });

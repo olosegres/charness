@@ -26,9 +26,10 @@ variant per role); this one wins on the launch, detaching and the watch.
    file and how you verified".
 2. Run it:
 
-For a ChatGPT worker, choose a signed-in `subscription` from `openCodeAccounts` in `claude_profiles` (including `default`).
-Add `-u OPENAI_API_KEY -u OPENCODE_AUTH_CONTENT -u OPENCODE_DB XDG_DATA_HOME="<account env.XDG_DATA_HOME>"`
-right after `env` below. Use that same environment for `opencode models` and `opencode export`.
+Choose the account by provider: a `loggedIn` entry of `openCodeAccounts` in `claude_profiles` (or `charness claude-profiles`)
+whose `provider` serves the model — `(id, provider)` names it; `id: default` is OpenCode's own login of that provider. Add
+`-u <name>` for every `unsetEnv` entry and `XDG_DATA_HOME="<account env.XDG_DATA_HOME>"` right after `env` below, and pass
+`--model <provider>/<model>`. Use that same environment for `opencode models` and `opencode export`.
 
 ```bash
 setsid nohup env OPENCODE_CONFIG_CONTENT='{"permission":{"bash":{"git push*":"deny","git reset --hard*":"deny","git clean*":"deny","git branch -D*":"deny"}}}' \

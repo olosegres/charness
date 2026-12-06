@@ -5,7 +5,7 @@
 **A provider's API key typed into the topic by mistake is no longer kept in the bot's trace log, and `/accounts` no longer posts a long single word back in its «no such account» answer.**
 Before, a key pasted into `/accounts add …` or where a name was asked was deleted from the topic but stayed in the trace log in plain text, and a key no shape check recognises (lower-case letters and digits) was repeated in the refusal. Now every key-shaped word is replaced in the trace, and an unknown account typed as one word of 24 or more characters is answered without repeating it.
 
-**Agents can now launch detached OpenCode workers on the ChatGPT accounts added through `/accounts`.** `claude_profiles` lists the default and named logins, their sign-in state, and ChatGPT usage when available (kept across a bot restart). Resume a detached worker with its original account environment; only the bot's topic servers share a transcript database.
+**Agents can now launch detached OpenCode workers on any OpenCode account added through `/accounts` — every provider, two OpenRouter keys included.** `claude_profiles` and `charness claude-profiles` list OpenCode's own login of each provider and every named login, their sign-in state, a ChatGPT login's email, plan and usage (kept across a bot restart), and the environment a worker on it runs with; a worker on a named login never runs on its provider's key from the agent's environment. Resume a detached worker with its original account environment; only the bot's topic servers share a transcript database.
 
 **The login-code confirmation names OpenCode when you sign in through OpenCode, instead of saying the code was sent to Claude.**
 

@@ -253,22 +253,31 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
     assert.deepEqual(report.worker, { role: 'reviewer', cli: 'opencode', model: 'openai/gpt-6-astra', effort: 'medium', isBuiltIn: false, unavailable: null });
   });
 
-  it('lets the agent discover a named OpenCode login added to the running bot without hiding the default', async () => {
-    const profile = writeIntoRunningInstance(getLayout(), () => {
-      const named = createOpenCodeProfile(getLayout().dataDir, 'second', 'Second ChatGPT', 'openai');
-      const authFile = getOpenCodeAuthFilePath({ XDG_DATA_HOME: named.dataHome });
-      dataDirFs.mkdirSync(path.dirname(authFile));
-      dataDirFs.writeFileSync(authFile, JSON.stringify({ openai: { type: 'oauth', access: 'fixture-only', expires: 1 } }));
-      return named;
+  it('lets the agent discover named OpenCode logins of any provider added to the running bot — a ChatGPT one and an OpenRouter key — without hiding the default, each with its own environment', async () => {
+    const [profile, team] = writeIntoRunningInstance(getLayout(), () => {
+      const writeLogin = (named: ReturnType<typeof createOpenCodeProfile>, auth: Record<string, unknown>) => {
+        const authFile = getOpenCodeAuthFilePath({ XDG_DATA_HOME: named.dataHome });
+        dataDirFs.mkdirSync(path.dirname(authFile));
+        dataDirFs.writeFileSync(authFile, JSON.stringify(auth));
+        return named;
+      };
+      return [
+        writeLogin(createOpenCodeProfile(getLayout().dataDir, 'second', 'Second ChatGPT', 'openai'), { openai: { type: 'oauth', access: 'fixture-only', expires: 1 } }),
+        writeLogin(createOpenCodeProfile(getLayout().dataDir, 'team', 'Team Router', 'openrouter'), { openrouter: { type: 'api', key: 'fixture-router-key' } }),
+      ];
     });
     const { report } = await askProfilesAsAgent({ model: 'openai/gpt-6-astra' });
-    assert.deepEqual(report.openCodeAccounts.map(({ id, label, provider, loggedIn }) => ({ id, label, provider, loggedIn })), [
-      { id: 'default', label: 'Default', provider: 'openai', loggedIn: false },
-      { id: 'second', label: 'Second ChatGPT', provider: 'openai', loggedIn: true },
+    const named = report.openCodeAccounts.filter(({ isDefault }) => !isDefault);
+    assert.deepEqual(report.openCodeAccounts[0], { ...report.openCodeAccounts[0], id: 'default', provider: 'openai', isDefault: true }, 'ChatGPT\'s own login comes first');
+    assert.deepEqual(named.map(({ id, label, provider, loggedIn, authKind }) => ({ id, label, provider, loggedIn, authKind })), [
+      { id: 'second', label: 'Second ChatGPT', provider: 'openai', loggedIn: true, authKind: 'subscription' },
+      { id: 'team', label: 'Team Router', provider: 'openrouter', loggedIn: true, authKind: 'apiKey' },
     ]);
-    assert.equal(report.openCodeAccounts[1].env.XDG_DATA_HOME, profile.dataHome);
-    assert.equal(report.openCodeAccounts[1].usage?.isStale, true);
-    assert.doesNotMatch(JSON.stringify(report), /fixture-only/);
+    assert.equal(named[0].env.XDG_DATA_HOME, profile.dataHome);
+    assert.equal(named[0].usage?.isStale, true);
+    assert.equal(named[1].env.XDG_DATA_HOME, team.dataHome);
+    assert.ok(named[1].unsetEnv.includes('OPENROUTER_API_KEY'), 'a worker on the named login never runs on an OpenRouter key from the agent\'s environment');
+    assert.doesNotMatch(JSON.stringify(report), /fixture-only|fixture-router-key/);
   });
 
   it('the provider disconnects: the overview warns and marks the row, and the agent is told to launch the reviewer on its own model', async () => {
@@ -285,6 +294,11 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
     const lastAnswerBeforeRestart = readJsonLines<FakeClaudeAnswer>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.answers))
       .find((answer) => answer.issueKey === `WR-${turnCounter}`);
     assert.ok(lastAnswerBeforeRestart?.outcome.startsWith('Delivered'), `the agent got the result of its last answer before the restart: ${JSON.stringify(lastAnswerBeforeRestart)}`);
+    // The named logins and the usage the pollers recorded for them are still there after the restart (`openCodeAccountUsage` in state.json).
+    const { report: afterRestart } = await askProfilesAsAgent({ model: 'openai/gpt-6-astra' });
+    const second = afterRestart.openCodeAccounts.find(({ id }) => id === 'second');
+    assert.equal(second?.usage?.isStale, true, 'the ChatGPT login\'s recorded usage survives the restart');
+    assert.ok(afterRestart.openCodeAccounts.some(({ id, provider }) => id === 'team' && provider === 'openrouter'));
     const screen = await general.sendAndAwaitReply('/workers', 'Worker models — for the whole bot');
     assert.ok(screen.text.endsWith('\n\n⚠️ Reviewer: OpenCode «openai» is not connected — agents launch it on their own model until it is.'), screen.text);
     assert.equal(general.getKeyboardLabels(screen)[3][0], '⚠️ Reviewer: OpenCode · gpt-6-astra · medium');

@@ -2020,8 +2020,10 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
         '(`recommended`, `resume` and `nextAvailable` do not apply to it); `worker.unavailable` set → launch the worker on the CLI, ' +
         'model and effort this conversation runs on — on Claude, call this tool again with that model and take its account. A worker you resume keeps its first run\'s ' +
         'model and effort: pass that `model`, not the role. ' +
-        '`openCodeAccounts` lists the default and named OpenCode logins for `openai`, with id, label, on-disk login status ' +
-        'and ChatGPT usage windows when available. Choose the account separately from the Claude recommendation. ' +
+        '`openCodeAccounts` lists every OpenCode account of every provider — OpenCode\'s own login of each provider (`id: "default"`, ' +
+        'ChatGPT\'s first) and every named login; `(id, provider)` names one — with label, `loggedIn`, `authKind`, a ChatGPT login\'s ' +
+        '`email` / `plan` and usage windows when available. Choose separately from the Claude recommendation: by provider, a signed-in ' +
+        'account, then `--model <provider>/<model>`. ' +
         'For a detached `opencode run`, set `env.XDG_DATA_HOME` and remove every variable in `unsetEnv` from the worker environment. ' +
         'Record that environment with the session ID and reuse it for `opencode run --session <id>`: the local session database ' +
         'lives in that data home. Only the bot-managed topic servers set `OPENCODE_DB` to the shared transcript database; do not copy it to a detached worker.',

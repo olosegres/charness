@@ -544,7 +544,7 @@ import {
   type ClaudeAuthRefusal,
   type ClaudeProfileUsability,
 } from './utils/claudeAuthRefusal';
-import { chatGptProviderId, createOpenCodeUsagePoller, readOpenCodeCredentials } from './utils/openCodeUsage';
+import { createOpenCodeUsagePoller, readOpenCodeCredentials } from './utils/openCodeUsage';
 import { refreshUsageWithinBudget } from './utils/usageRefreshBudget';
 import { resolveClaudeLimitedUntil } from './utils/claudeLimitSwitch';
 import { checkIsLimitSwitchPossible, decideAimedWaitEnd, decideLimitSwitch, type LimitWaitTarget } from './utils/limitSwitchPlan';
@@ -9662,7 +9662,9 @@ const openCodeUsagePoller = createOpenCodeUsagePoller({
 const openCodeWorkerAccounts = createOpenCodeWorkerAccounts({
   getDataDir: resolveDataDir,
   getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeStoreDataHome() }),
-  getDefaultUsage: () => state.getOpenCodeProviderUsage(chatGptProviderId),
+  getStoreUsage: (provider) => state.getOpenCodeProviderUsage(provider),
+  getStoreLabels: () => state.getOpenCodeDefaultLabels(),
+  getEnv: () => process.env,
   usageStore: {
     getAll: () => state.getOpenCodeAccountUsages(),
     save: (id, record) => state.setOpenCodeAccountUsage(id, record),
@@ -10891,7 +10893,10 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
     },
   );
   const worker = buildWorkerRoleReportForQuery(workerRoles, query.role, report.profiles, openCodeCatalog);
-  return { ...report, openCodeAccounts: openCodeWorkerAccounts.getAccounts(), ...(worker === null ? {} : { worker }) };
+  // Every OpenCode account of every provider: the provider catalog (peeked — never starting the server) adds the providers OpenCode
+  // enables without a stored sign-in and each provider's key variables.
+  const accountsCatalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
+  return { ...report, openCodeAccounts: openCodeWorkerAccounts.getAccounts(accountsCatalog), ...(worker === null ? {} : { worker }) };
 }
 
 /**

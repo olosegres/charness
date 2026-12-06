@@ -89,8 +89,8 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited"; exit 1; }; [ -n "$(fi
   id) beside the worker's session id; its `label` is what the operator calls the account — use it when you tell the user.
 - `worker.cli: opencode` and `worker.unavailable` null → no account to take: `recommended`, `resume` and `nextAvailable` do not
   apply — launch it with `charness-delegate-opencode`.
-- Before launching a ChatGPT worker (even one whose model is already named), pick a signed-in login from `openCodeAccounts` of
-  `claude_profiles` and keep its environment for every resume, as `charness-delegate-opencode` shows.
+- Before launching an OpenCode worker (even one whose model is already named), pick a signed-in account of the model's provider
+  from `openCodeAccounts` of `claude_profiles` and keep its environment for every resume, as `charness-delegate-opencode` shows.
 - `worker.unavailable` set → the worker runs on this conversation's CLI and model: on Claude, call `claude_profiles` again with that
   model and take `recommended` as for any Claude worker.
 - `resume.verdict: handOver` → do not resume that worker on another account. Give its work to a NEW worker on `resume.profile` (brief:

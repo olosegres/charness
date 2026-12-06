@@ -18,11 +18,15 @@ const hourMs = 3_600_000;
 describe('runClaudeProfilesCli', () => {
   let dataDir = '';
   let previousDataDir: string | undefined;
+  let previousDataHome: string | undefined;
 
   beforeEach(() => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-profiles-cli-'));
     previousDataDir = process.env.DATA_DIR;
     process.env.DATA_DIR = dataDir;
+    // OpenCode's own store of the run's own: never the account's real `~/.local/share/opencode`.
+    previousDataHome = process.env.XDG_DATA_HOME;
+    process.env.XDG_DATA_HOME = path.join(dataDir, 'xdg');
     const resetsAt = new Date(Date.now() + 24 * hourMs).toISOString();
     const record = (percent: number) => ({
       createdAt: '2026-10-01T00:00:00.000Z', loggedIn: true,
@@ -38,6 +42,8 @@ describe('runClaudeProfilesCli', () => {
     mock.restoreAll();
     if (previousDataDir === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = previousDataDir;
+    if (previousDataHome === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = previousDataHome;
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
 
@@ -206,12 +212,15 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
   let dataDir = '';
   let savedDataDir: string | undefined;
   let savedEnvFile: string | undefined;
+  let savedDataHome: string | undefined;
 
   beforeEach(() => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-profiles-report-'));
     savedDataDir = process.env.DATA_DIR;
     savedEnvFile = process.env.ENV_FILE;
+    savedDataHome = process.env.XDG_DATA_HOME;
     process.env.DATA_DIR = dataDir;
+    process.env.XDG_DATA_HOME = path.join(dataDir, 'xdg');
     // An empty env file of its own, as the spawned CLI had with its own HOME: no operator's .env is loaded into the run.
     const envFile = path.join(dataDir, '.env');
     fs.writeFileSync(envFile, '');
@@ -224,6 +233,8 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
     else process.env.DATA_DIR = savedDataDir;
     if (savedEnvFile === undefined) delete process.env.ENV_FILE;
     else process.env.ENV_FILE = savedEnvFile;
+    if (savedDataHome === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = savedDataHome;
     resetInstanceSettingsCache();
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
@@ -418,6 +429,49 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
     const none = await runProfiles(['--best']);
     assert.equal(none.status, 1);
     assert.match(none.stderr, /no usable Claude profile: none usable — no account names a time it frees up \(not offered — not in the \/limits list: default, work\)/);
+  });
+
+  it('claude-profiles lists every OpenCode account before the verdict — OpenCode\'s own login of each provider and every named login, with the environment a worker on it runs with — and --json carries them as `openCodeAccounts`', async () => {
+    writeProfilesState({ default: [], work: [] });
+    const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')) as Record<string, unknown>;
+    fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({
+      ...state,
+      openCodeDefaultLabels: { openrouter: 'Router' },
+      openCodeProviderUsage: { openai: { authKind: 'subscription', usage: { fetchedAt: new Date().toISOString(), source: 'api', buckets: [usageBucket('weekly_all', 40, inHours(30))] } } },
+    }));
+    const writeAuth = (dataHome: string, auth: Record<string, unknown>) => {
+      fs.mkdirSync(path.join(dataHome, 'opencode'), { recursive: true });
+      fs.writeFileSync(path.join(dataHome, 'opencode', 'auth.json'), JSON.stringify(auth));
+    };
+    const storeHome = path.join(dataDir, 'xdg');
+    writeAuth(storeHome, { openai: { type: 'oauth', access: 'not-a-jwt', refresh: 'r', expires: 0 }, openrouter: { type: 'api', key: 'sk-or-store-secret' } });
+    const teamHome = path.join(dataDir, 'opencode-profiles', 'team');
+    fs.mkdirSync(teamHome, { recursive: true });
+    fs.writeFileSync(path.join(teamHome, 'label'), 'Team');
+    fs.writeFileSync(path.join(teamHome, 'provider'), 'openrouter');
+    writeAuth(teamHome, { openrouter: { type: 'api', key: 'sk-or-team-secret' } });
+
+    const human = await runProfiles([]);
+    assert.equal(human.status, 0, human.stderr);
+    const lines = human.stdout.trimEnd().split('\n');
+    const heading = lines.indexOf('OpenCode accounts (choose by provider; --model <provider>/<model>):');
+    assert.ok(heading > 0, human.stdout);
+    assert.match(lines[heading - 1], /^[✓•✗] work /, 'after the Claude accounts');
+    assert.match(lines.at(-1) ?? '', /^recommended for any model: /, 'the verdict stays the last line');
+    assert.deepEqual(lines.slice(heading + 1, -1).map((line) => line.replace(/XDG_DATA_HOME=\S+/, 'XDG_DATA_HOME=…')), [
+      '• default/openai «openai»  XDG_DATA_HOME=…  ChatGPT subscription  5h — · week 40% 🔄 in 1d 6h  unset OPENAI_API_KEY OPENCODE_AUTH_CONTENT OPENCODE_DB',
+      '• default/openrouter «Router»  XDG_DATA_HOME=…  API key (pay per use)  unset OPENROUTER_API_KEY OPENCODE_AUTH_CONTENT OPENCODE_DB',
+      '• team/openrouter «Team»  XDG_DATA_HOME=…  API key (pay per use)  unset OPENROUTER_API_KEY OPENCODE_AUTH_CONTENT OPENCODE_DB',
+    ]);
+    assert.ok(lines.at(-2)?.includes(`XDG_DATA_HOME=${teamHome}`), 'a named login runs under its own folder');
+    assert.doesNotMatch(human.stdout, /secret/, 'no key is printed');
+
+    const json = await runProfiles(['--json']);
+    const report = JSON.parse(json.stdout) as { openCodeAccounts: Array<{ id: string; provider: string; env: { XDG_DATA_HOME: string } }> };
+    assert.deepEqual(report.openCodeAccounts.map(({ id, provider, env }) => [id, provider, env.XDG_DATA_HOME]), [
+      ['default', 'openai', storeHome], ['default', 'openrouter', storeHome], ['team', 'openrouter', teamHome],
+    ]);
+    assert.doesNotMatch(json.stdout, /secret/);
   });
 
   it('claude-profiles with no state file: default is the only profile, with unknown usage, and is recommended', async () => {

@@ -1672,6 +1672,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
         assert.ok(tool, `claude_profiles is offered to a ${scope.kind} scope`);
         assert.match(tool.description ?? '', /CLAUDE_CONFIG_DIR/);
         assert.match(tool.description ?? '', /openCodeAccounts[^]*?XDG_DATA_HOME[^]*?--session[^]*?OPENCODE_DB/);
+        assert.match(tool.description ?? '', /`openCodeAccounts` lists every OpenCode account of every provider[^]*?`\(id, provider\)` names one[^]*?by provider, a signed-in account, then `--model <provider>\/<model>`/);
         const description = tool.description ?? '';
         // The opening is what an agent reads: the list rule comes first, then the order it implies (API credit, then the soonest weekly reset).
         assert.match(
