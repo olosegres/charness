@@ -118,11 +118,6 @@ test('OpenCode profile env isolates auth, drops the inherited database override 
   context.after(() => { delete process.env.CHARNESS_TEST_AMBIENT_MARKER; });
   const env = getOpenCodeProfileEnv(base, profile);
   assert.deepEqual(env, { HOME: '/home/user', XDG_CONFIG_HOME: '/config', XDG_CACHE_HOME: '/nowhere/cache', XDG_DATA_HOME: profile.dataHome }, 'exactly the given environment, stripped: nothing of the bot\'s own (process.env) leaks in');
-  assert.equal(env.OPENCODE_DB, undefined);
-  assert.equal(env.XDG_CONFIG_HOME, '/config');
-  assert.equal(env.XDG_DATA_HOME, profile.dataHome);
-  assert.equal(env.OPENAI_API_KEY, undefined);
-  assert.equal(env.OPENCODE_AUTH_CONTENT, undefined);
   assert.equal(base.OPENAI_API_KEY, 'fake');
   const router = getOpenCodeProfileEnv({ XDG_CACHE_HOME: '/nowhere/cache', OPENROUTER_API_KEY: 'fake', OPENAI_API_KEY: 'kept' }, { id: 'team', provider: 'openrouter', label: 'Team', dataHome: '/isolated/team' });
   assert.deepEqual([router.OPENROUTER_API_KEY, router.OPENAI_API_KEY], [undefined, 'kept'], 'a login of another provider drops ITS provider\'s key');
