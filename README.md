@@ -8,7 +8,7 @@
 
 <h2 align="center">Harness for running Claude Code / OpenCode agents in the cloud or on your laptop, controlled from Telegram or Jira.</h2>
 
-**Charness is a gateway that controls all your Claude Code and OpenCode sessions.** It runs them for you and brings their controls to the entry point you prefer — Telegram and Jira are supported now.
+**Charness is a gateway that controls all your Claude Code and OpenCode sessions.** It runs them for you and brings their controls to the entry point you prefer — Telegram and Jira are supported now. In essence, it is a foundation for any AI cloud factory: agents that work around the clock on your own servers, each with its own project, schedule and accounts, handing work to each other and reporting back to you.
 
 - **In Telegram** you control your agents through a bot or a group, so it becomes a terminal for OpenCode and Claude Code — every thread is like a terminal tab, plus scheduling and voice control.
 - **In Jira** it starts an agent when you assign a ticket to a special user: the agent reads the description, comments and attachments and does the work according to the ticket's status — like a real employee.
