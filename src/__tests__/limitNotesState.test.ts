@@ -23,11 +23,14 @@ const threadA: SessionKey = makeTelegramKey(-1001111111111, 11);
 const threadB: SessionKey = makeTelegramKey(-1001111111111, 22);
 const jiraIssue: SessionKey = makeJiraKey('PROJ-7');
 
-/** Long enough for the 20 ms debounced save of the store under test to have landed on a calm machine. */
-const saveSettleMs = 150;
-/** The bound on waiting for a save that must land: a loaded machine can hold the debounced write far past `saveSettleMs`. */
+/** The bound on waiting for a save that must land: a loaded machine can hold the 20 ms debounced write for seconds. */
 const saveLandTimeoutMs = 10_000;
 const saveLandPollMs = 10;
+
+/** Whether the store has a debounced save scheduled (its private timer), read synchronously. */
+function checkIsSavePending(store: StateStore): boolean {
+  return (store as unknown as { saveTimer: NodeJS.Timeout | null }).saveTimer !== null;
+}
 
 const fullRecord: LimitNoteRecord = { lastNoteAt: 1_700_000_000_000, fingerprint: 'rec=work|work:6uo|gpt=4', lastOrchestratedAt: 1_700_000_100_000, lastProfilesCallAt: 1_700_000_050_000 };
 
@@ -195,18 +198,16 @@ describe('StateStore: the accounts notes and the limit reminders', () => {
       assert.equal(store.getLimitNoteRecord(threadA), undefined);
       store.setLimitNoteRecord(threadB, { lastNoteAt: 9 });
       await store.flush();
-      const statePath = path.join(dataDir, 'state.json');
-      const stampBefore = fs.statSync(statePath).mtimeMs;
-      // The store saves debounced (20 ms here): a save scheduled by the clear would land within the wait.
+      // The store saves debounced: whether the clear scheduled a save is read off its pending timer at once, with no race against the write.
       store.clearLimitNoteFingerprint(threadB);
-      await new Promise((resolve) => setTimeout(resolve, saveSettleMs));
+      assert.equal(checkIsSavePending(store), false, 'nothing to clear: no save is scheduled');
       assert.deepEqual(store.getLimitNoteRecord(threadB), { lastNoteAt: 9 });
-      assert.equal(fs.statSync(statePath).mtimeMs, stampBefore, 'nothing to clear: the file is not rewritten');
       assert.equal(keyToString(threadA) in (readStateFile().limitNotes as Record<string, unknown>), false, 'and no record was created for the conversation that had none');
 
-      // Control: a clear that DOES change something is saved by the same debounced path, so a save the no-op had scheduled would have landed.
+      // Control: a change DOES schedule a save the same probe sees, and a clear that changes something is saved.
       const readRecordB = (state: Record<string, unknown>): unknown => (state.limitNotes as Record<string, unknown> | undefined)?.[keyToString(threadB)];
       store.setLimitNoteRecord(threadB, { lastNoteAt: 9, fingerprint: 'rec=none' });
+      assert.equal(checkIsSavePending(store), true, 'the probe sees a scheduled save');
       await waitForStateFile('the debounced save of a changed record lands', (state) => (readRecordB(state) as LimitNoteRecord | undefined)?.fingerprint === 'rec=none');
       store.clearLimitNoteFingerprint(threadB);
       await waitForStateFile('clearing a fingerprint is saved', (state) => {

@@ -111,10 +111,13 @@ test('rename, API-key sign-in and removal of a named login; a removed folder kee
   assert.equal(deriveOpenCodeProfileId(directory, 'Team'), 'team-2', 'the removed login\'s folder id is never reused');
 });
 
-test('OpenCode profile env isolates auth, drops the inherited database override and keeps the config path', () => {
+test('OpenCode profile env isolates auth, drops the inherited database override and keeps the config path', (context) => {
   const profile = { id: 'work', provider: 'openai', label: 'Work', dataHome: '/isolated/work' };
   const base = { HOME: '/home/user', XDG_CONFIG_HOME: '/config', XDG_CACHE_HOME: '/nowhere/cache', OPENCODE_DB: '/state/custom.db', OPENAI_API_KEY: 'fake', OPENCODE_AUTH_CONTENT: '{}' };
+  process.env.CHARNESS_TEST_AMBIENT_MARKER = 'ambient';
+  context.after(() => { delete process.env.CHARNESS_TEST_AMBIENT_MARKER; });
   const env = getOpenCodeProfileEnv(base, profile);
+  assert.deepEqual(env, { HOME: '/home/user', XDG_CONFIG_HOME: '/config', XDG_CACHE_HOME: '/nowhere/cache', XDG_DATA_HOME: profile.dataHome }, 'exactly the given environment, stripped: nothing of the bot\'s own (process.env) leaks in');
   assert.equal(env.OPENCODE_DB, undefined);
   assert.equal(env.XDG_CONFIG_HOME, '/config');
   assert.equal(env.XDG_DATA_HOME, profile.dataHome);
