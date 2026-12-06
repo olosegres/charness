@@ -143,6 +143,39 @@ export function getAccountConfigDir(layout: IsolatedInstanceLayout, name: string
   return path.join(layout.dataDir, 'claude-profiles', name);
 }
 
+/** How many times a boot whose auth status probe of an account timed out is restarted before the step fails. */
+const slowAuthProbeRestartLimit = 3;
+
+/**
+ * @description Wait until the boot's account scan recorded what `checkIsRecorded` asks. The bot gives `claude auth status` 5 s and asks
+ * an account that gave no answer again only after 5 minutes; the fake `claude` (node + tsx) takes about 1 s on a calm box but can start
+ * slower than 5 s while a full flow run boots several instances at once (seen in two flows: both probes of a boot timed out, and every
+ * later step failed with it). Only that proven case — the bot's own «gave no status: timed out» line for `configDir`, new since the
+ * last boot — restarts the bot (`restart`), logged, at most {@link slowAuthProbeRestartLimit} times: a restart forgets the 5-minute
+ * window and its boot scan probes again. Anything else fails the step as before.
+ */
+export async function waitForBootAuthProbe(options: {
+  description: string;
+  timeoutMs: number;
+  configDir: string;
+  getCharness: () => IsolatedCharness;
+  checkIsRecorded: () => boolean;
+  restart: () => Promise<void>;
+}): Promise<void> {
+  const timedOutLine = `[accounts] the auth status probe under ${options.configDir} gave no status: timed out`;
+  for (let restartCount = 0; ; restartCount += 1) {
+    // The output may accumulate across restarts: only a timed-out line written by THIS boot counts.
+    const output = (): string => options.getCharness().output;
+    const bootOutputStart = output().lastIndexOf('Charness Bot (multi-thread) starting...');
+    const checkIsTimedOutThisBoot = (): boolean => output().indexOf(timedOutLine, bootOutputStart) >= 0;
+    await options.getCharness().waitFor(options.description, options.timeoutMs, () => options.checkIsRecorded() || checkIsTimedOutThisBoot());
+    if (options.checkIsRecorded()) return;
+    if (restartCount >= slowAuthProbeRestartLimit) throw new Error(`the boot's auth status probe under ${options.configDir} timed out on ${restartCount + 1} boots in a row`);
+    console.log(`[flow] the fake claude answered the boot's auth status probe too late (a loaded box): restarting the bot (${restartCount + 1} of ${slowAuthProbeRestartLimit}), its boot scan probes again`);
+    await options.restart();
+  }
+}
+
 /** The instant the fakes say the limit resets: a few days ahead, so the notice and the button carry the date. */
 export function computeResetsAtIso(daysAhead: number): string {
   const now = new Date(Date.now() + daysAhead * msPerDay);

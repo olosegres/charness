@@ -58,7 +58,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { getAccountConfigDir, getSessionLaunches, openLimitsBoard, readPersistedState, startCharnessOnInstance, waitForSessionRespawn } from './e2e/fallbackFlowKit';
+import { getAccountConfigDir, getSessionLaunches, openLimitsBoard, readPersistedState, startCharnessOnInstance, waitForBootAuthProbe, waitForSessionRespawn } from './e2e/fallbackFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -199,7 +199,17 @@ describe('A Claude account whose sign-in expires, end to end: built charness, fa
 
   it('boots with the account signed in: `/limits` lists it as an ordinary row, no alert anywhere; a topic is bound, its agent started and moved onto the account', async () => {
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
-    await getCharness().waitFor(`${account} adopted and signed in`, replyTimeoutMs, () => readPersistedState(getLayout()).claudeProfiles?.[account]?.loggedIn === true);
+    await waitForBootAuthProbe({
+      description: `${account} adopted and signed in`,
+      timeoutMs: replyTimeoutMs,
+      configDir: getAccountConfigDir(getLayout(), account),
+      getCharness,
+      checkIsRecorded: () => readPersistedState(getLayout()).claudeProfiles?.[account]?.loggedIn === true,
+      restart: async () => {
+        await getCharness().stop();
+        charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+      },
+    });
     const board = await openLimitsBoard(fakeTelegram, general, generalTopicThreadId);
     assert.equal(board.rowLabel(`Claude · ${account}`), `Claude · ${account}`, 'an account adopted from a folder shows its id until it is renamed');
     assert.match(board.rowData(`Claude · ${account}`), /^lim_c_\d+_\d+$/, 'a switch row');
