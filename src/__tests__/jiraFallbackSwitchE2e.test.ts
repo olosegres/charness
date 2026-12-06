@@ -358,12 +358,17 @@ describe('The usage-limit switch of a Jira conversation end to end: built charne
   itReachedNoTelegramPath();
 });
 
+/** How many times a boot whose probe of the hand-signed folder timed out is restarted before the step fails. */
+const slowProbeRestartLimit = 3;
+
 /**
  * @description Wait until the boot's scan recorded the hand-signed folder as signed in (and the blank one as not). The bot gives
- * `claude auth status` 5 s and asks a profile that gave no answer again only after 5 minutes; the fake `claude` (node + tsx) can
- * start slower than that on a box loaded by a full flow run (seen once: both probes of the boot timed out, and every later step
- * failed with it). Only that proven case — the bot's own «gave no status: timed out» line for the folder — restarts the bot ONCE,
- * logged: a restart forgets the 5-minute window and its boot scan probes again. Anything else fails the step as before.
+ * `claude auth status` 5 s and asks a profile that gave no answer again only after 5 minutes; the fake `claude` (node + tsx) takes
+ * about 1 s on a calm box but can start slower than 5 s on one loaded by a full flow run (seen twice in a row in one run: both
+ * probes of the boot timed out, then both of the restarted one, and every later step failed with it). Only that proven case — the
+ * bot's own «gave no status: timed out» line for the folder, new since the boot — restarts the bot, logged, at most
+ * {@link slowProbeRestartLimit} times: a restart forgets the 5-minute window and its boot scan probes again. Anything else fails
+ * the step as before.
  */
 async function waitForSignedInFolderProbed(): Promise<void> {
   const checkIsRecorded = (): boolean => {
@@ -371,12 +376,17 @@ async function waitForSignedInFolderProbed(): Promise<void> {
     return profiles?.[handSignedAccount]?.loggedIn === true && profiles[blankAccount]?.loggedIn === false;
   };
   const timedOutLine = `[accounts] the auth status probe under ${getAccountConfigDir(getLayout(), handSignedAccount)} gave no status: timed out`;
-  await waitFor('the signed-in folder adopted and probed', answerTimeoutMs, () => checkIsRecorded() || getCharness().output.includes(timedOutLine));
-  if (checkIsRecorded()) return;
-  console.log('[flow] the fake claude answered the boot\'s auth status probe too late (a loaded box): restarting the bot once, its boot scan probes again');
-  await getCharness().stop();
-  await startCharness();
-  await waitFor('the signed-in folder probed after the restart', answerTimeoutMs, checkIsRecorded);
+  for (let restartCount = 0; ; restartCount += 1) {
+    // The output accumulates across restarts: only a timed-out line written by THIS boot counts.
+    const bootOutputStart = getCharness().output.lastIndexOf('Charness Bot (multi-thread) starting...');
+    const checkIsTimedOutThisBoot = (): boolean => getCharness().output.indexOf(timedOutLine, bootOutputStart) >= 0;
+    await waitFor('the signed-in folder adopted and probed', answerTimeoutMs, () => checkIsRecorded() || checkIsTimedOutThisBoot());
+    if (checkIsRecorded()) return;
+    assert.ok(restartCount < slowProbeRestartLimit, `the boot's auth status probe of the signed-in folder timed out on ${restartCount + 1} boots in a row`);
+    console.log(`[flow] the fake claude answered the boot's auth status probe too late (a loaded box): restarting the bot (${restartCount + 1} of ${slowProbeRestartLimit}), its boot scan probes again`);
+    await getCharness().stop();
+    await startCharness();
+  }
 }
 
 /** The one-shot calls of the fake `claude` (`auth status`, `--version`), with the directory each ran under. */
