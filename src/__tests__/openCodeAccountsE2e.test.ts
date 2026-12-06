@@ -324,7 +324,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
 
     const screen = await openAccounts(driverA, topicA.threadId);
     assert.match(screen.text, new RegExp(`^👤 This topic runs on: OpenCode «openai» · openai/${gpt.replace('.', '\\.')}\\n\\nClaude Code\\n\\n`));
-    assert.ok(screen.text.includes(`\n\nOpenCode\n\n✓ openai — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('store')} · 1 topic(s)\n\n`), screen.text);
+    assert.ok(screen.text.includes(`\n\nOpenCode\n\n✓ openai — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('store')} · topics: 1\n\n`), screen.text);
     assert.ok(screen.text.endsWith(`\n\n${enDict['account.usageHint']}\n${enDict['accounts.tapHint']}\n${enDict['account.autoSwitchHint']}`), 'the three hints close the screen');
     assert.deepEqual(driverA.getKeyboardLabels(screen).at(-1), ['⚙️ Manage', '➕ Add']);
   });
@@ -365,7 +365,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.ok(menu.text.includes(enDict['connect.methodHint_chatGptBrowser']) && menu.text.includes(enDict['connect.methodHint_chatGptDevice']), 'one line per method');
     await tapButton(driverA, menu, '🌐 ChatGPT in the browser');
     const link = await driverA.waitForMessage('the sign-in link', (message) => message.message_id > menu.message_id && message.text.startsWith('🔓 To sign in «Second» (OpenAI): open https://auth.example.test/oauth/authorize?'));
-    await driverA.waitForMessage('the loopback hint', (message) => message.message_id > menu.message_id && message.text.startsWith('🔑 Your browser then opens a `localhost` page'));
+    await driverA.waitForMessage('the loopback hint', (message) => message.message_id > menu.message_id && message.text.startsWith('🔑 Your browser then opens a localhost page'));
     const authorize = new URL(/https:\/\/\S+/.exec(link.text)?.[0] ?? '');
     const redirect = new URL(authorize.searchParams.get('redirect_uri') ?? '');
     const state = authorize.searchParams.get('state') ?? '';
@@ -377,7 +377,8 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     fakeTelegram.pushOperatorMessage(topicB.threadId, 'Third');
     const menuB = await driverB.waitForMessage('the method menu in topic B', (message) => message.message_id > promptB.message_id && message.text.startsWith('🔐 «Third» (OpenAI) — how to sign in?'));
     await tapButton(driverB, menuB, '🌐 ChatGPT in the browser');
-    await driverB.waitForMessage('the busy line', (message) => message.message_id > menuB.message_id && message.text.startsWith('⏳ Another OpenAI sign-in in the browser is waiting (topic '));
+    const busy = await driverB.waitForMessage('the busy line', (message) => message.message_id > menuB.message_id && message.text.startsWith('⏳ Another OpenAI sign-in in the browser is waiting ('));
+    assert.doesNotMatch(busy.text, /#\d/, 'the other topic is named, or «another topic» — never by its thread id');
     assert.equal(listAuthLogins().length, loginsBefore, 'no second `opencode auth login` was started');
 
     // Back in A: the address the browser could not open, pasted — deleted, replayed to the CLI's own callback.
@@ -395,7 +396,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const openCodeSection = screen.text.slice(screen.text.indexOf('\n\nOpenCode\n\n') + 2, screen.text.indexOf(`\n\n${enDict['account.usageHint']}`));
     assert.equal(openCodeSection, [
       'OpenCode',
-      `✓ openai — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('store')} · 1 topic(s)`,
+      `✓ openai — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('store')} · topics: 1`,
       `• Second — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('second')}`,
       `• Third — OpenAI · ${enDict['accounts.oc.notSignedIn']}`,
       '• Team — OpenRouter · API key',
@@ -506,7 +507,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const menu = await driverA.waitForMessage('Third\'s method menu', (message) => message.message_id > board.message.message_id && message.text.startsWith('🔐 «Third» (OpenAI) — how to sign in?'))
       .catch((error: Error) => { throw new Error(`${error.message.split('\n')[0]}; the topic's last lines: ${JSON.stringify(driverA.listMessages().slice(-4).map((message) => message.text.slice(0, 100)))}`); });
     await tapButton(driverA, menu, '📟 ChatGPT with a device code');
-    await driverA.waitForMessage('the device code', (message) => message.message_id > menu.message_id && message.text.startsWith('🔓 To sign in «Third» (OpenAI): open https://auth.example.test/codex/device and enter the code `TEST-1234`.'));
+    await driverA.waitForMessage('the device code', (message) => message.message_id > menu.message_id && message.text.startsWith('🔓 To sign in «Third» (OpenAI): open https://auth.example.test/codex/device and enter the code TEST-1234.'));
     await driverA.waitForMessage('Third signed in', (message) => message.message_id > menu.message_id && message.text.startsWith(`✅ OpenCode account «Third» signed in: OpenAI · ChatGPT plus, ${getFakeChatGptEmail('third')}.`));
     assert.equal(readJson(getLoginAuthFile('third')).openai?.type, 'oauth');
   });
@@ -565,7 +566,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     fakeTelegram.pushOperatorMessage(topicA.threadId, 'Second Plus');
     await getCharness().waitFor('the new name in the login\'s folder', replyTimeoutMs, () => fs.readFileSync(path.join(getLoginFolder('second'), 'label'), 'utf8') === 'Second Plus');
     const after = await openAccounts(driverA, topicA.threadId);
-    assert.ok(after.text.includes(`\n\n✓ Second Plus — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('second')} · 1 topic(s)\n`), after.text);
+    assert.ok(after.text.includes(`\n\n✓ Second Plus — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('second')} · topics: 1\n`), after.text);
     assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, 'second', 'the topic keeps the account');
   });
 

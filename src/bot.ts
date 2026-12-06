@@ -10544,7 +10544,8 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
         : null;
       isStoppingBackground = await moveTopicToOtherBackend(key, ending, target.backend, target.backend === 'claude' && target.isProfilePicked ? target.profile : null, {
         promptsReachedOrHeld,
-        openCodeAccount: target.backend === 'opencode' ? target.account ?? null : undefined,
+        // A picked login (`null`: the store's) wins, and `/opencode` names none: it comes back to the parked session's login.
+        openCodeAccount: target.backend === 'opencode' ? target.account : undefined,
       });
     } finally {
       ending.release();
@@ -10579,7 +10580,7 @@ async function checkIsPickBeyondLimit(from: FallbackChainEntry | null, to: Fallb
 function buildBackendSwitchTargetOfRung(to: FallbackChainEntry): BackendSwitchTarget {
   if (to.backend === 'claude') return { backend: 'claude', profile: to.profile, isProfilePicked: true, model: to.model };
   const target: BackendSwitchTarget = { backend: 'opencode', modelLabel: buildOpenCodeModelLabel(to), model: { providerId: to.providerId, modelId: to.modelId } };
-  return to.account === undefined ? target : { ...target, account: to.account };
+  return { ...target, account: to.account ?? null };
 }
 
 /** Tell the operator the OpenCode login move they picked will not happen. */
@@ -10764,7 +10765,13 @@ async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget,
     const sessionId = current.checkIsActive(key) ? state.getOpenCodeSessionId(key) : null;
     if (current !== target && sessionId) {
       startupPromptBuffer.markStarting(keyToString(key));
-      await current.stopSessionAndWait?.(key);
+      // The conversation goes on under the other login: its stop is no end (an armed retry, the compaction state stay — S5 W2).
+      openCodeAccountMoveStops.add(keyToString(key));
+      try {
+        await current.stopSessionAndWait?.(key);
+      } finally {
+        openCodeAccountMoveStops.delete(keyToString(key));
+      }
     }
     const modelError = await target.setModel?.(key, model);
     if (!modelError) {
@@ -15511,7 +15518,20 @@ function clearGoneProcessFrames(key: SessionKey): void {
   retirePendingQuestionInBackground(key);
 }
 
+/**
+ * The topics whose OpenCode process is being stopped only to move the conversation onto another login of the provider
+ * (`applyOpenCodeAccountMove`): the `stopped` event of that process is no end of the conversation.
+ */
+const openCodeAccountMoveStops = new Set<string>();
+
 function handleAgentStopped(key: SessionKey): void {
+  // An account move stops the old login's process, and the same conversation goes on under the new one: only the gone process's
+  // frames go, as on an idle stop — an armed retry, the thread-context marker and the compaction state stay with the conversation.
+  if (openCodeAccountMoveStops.has(keyToString(key))) {
+    clearGoneProcessFrames(key);
+    updatePinnedStatus(key).catch(() => {});
+    return;
+  }
   // Single convergence point for every `stopSession`-driven stop path —
   // `/quit` (OpenCode/terminal), `/quitall`, `/new`, `/unbind`, and adapter
   // switch all emit `stopped`.

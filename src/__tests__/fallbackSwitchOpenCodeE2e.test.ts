@@ -53,7 +53,9 @@
  *     login's name;
  *   · a usage limit on a named login marks THAT login's model only and auto switch moves the topic onto the next rung — another login of
  *     the same provider — with the same conversation;
- *   · a store login the operator named shows that name on its rung.
+ *   · a store login the operator named shows that name on its rung;
+ *   · a topic on a named login stays on it: `/opencode` answers «already active» and the next prompt goes through that login's server
+ *     only; a round trip through Claude comes back to the same login and session (final review, Critical 1).
  *
  * Nothing leaves the machine: every server is on loopback and every agent is a fake. Everything the test starts is
  * stopped in `after`.
@@ -705,7 +707,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     const sentMessageId = fakeTelegram.pushOperatorMessage(claudeToOpenCode.threadId, '/accounts');
     const picker = await claudeTopic.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && claudeTopic.getKeyboardData(message).flat().some((data) => /^acct_oc_\d+_0$/.test(data)));
     assert.match(picker.text, /^👤 This topic runs on: OpenCode «openai» · openai\/gpt-5\n\nClaude Code\n\n/, 'the header says where the topic really runs');
-    assert.match(picker.text, /\n\nOpenCode\n\n✓ openai — OpenAI · no sign-in needed · 1 topic\(s\)\n\n• google — Google · no sign-in needed · 1 topic\(s\)\n\n• anthropic — Anthropic · no sign-in needed · 1 topic\(s\)\n\n/, 'the accounts in OpenCode\'s provider order, one block each, with the topics on each');
+    assert.match(picker.text, /\n\nOpenCode\n\n✓ openai — OpenAI · no sign-in needed · topics: 1\n\n• google — Google · no sign-in needed · topics: 1\n\n• anthropic — Anthropic · no sign-in needed · topics: 1\n\n/, 'the accounts in OpenCode\'s provider order, one block each, with the topics on each');
     const accountRows = claudeTopic.getKeyboardLabels(picker).flat().filter((label) => label.includes('OpenCode · '));
     assert.deepEqual(accountRows, ['✓ OpenCode · openai', 'OpenCode · google', 'OpenCode · anthropic']);
     assert.equal(claudeTopic.getKeyboardLabels(picker).flat().some((label) => label.startsWith('✓ Claude')), false, 'no Claude account carries the ✓ while OpenCode runs');
@@ -747,8 +749,8 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
 
     const sentMessageId = fakeTelegram.pushOperatorMessage(claudeToOpenCode.threadId, '/accounts');
     const picker = await claudeTopic.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && message.text.includes('\n\nOpenCode\n\n'));
-    assert.match(picker.text, /\n\n• openai — OpenAI · no sign-in needed( · \d+ topic\(s\))?\n {4}⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d\n\n/, 'the subscription\'s windows hang under its block');
-    assert.match(picker.text, /\n\n✓ google — Google · no sign-in needed · \d+ topic\(s\)\n\n/, 'the account the topic runs on carries the ✓');
+    assert.match(picker.text, /\n\n• openai — OpenAI · no sign-in needed( · topics: \d+)?\n {4}⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d\n\n/, 'the subscription\'s windows hang under its block');
+    assert.match(picker.text, /\n\n✓ google — Google · no sign-in needed · topics: \d+\n\n/, 'the account the topic runs on carries the ✓');
     const usage = readPersistedState(getLayout()).openCodeProviderUsage as Record<string, { usage?: { buckets: unknown[] } }> | undefined;
     assert.equal(usage?.openai?.usage?.buckets.length, 2, 'the poller left the seeded snapshot alone (auth.json lists no such provider)');
   });
@@ -1113,7 +1115,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
       { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'work-chatgpt' },
     ], 'the rung carries the login; the store rung beside it does not');
     await getCharness().waitFor('the list drawn again', replyTimeoutMs, () => listRungLabels(screen).length === 2);
-    assert.match(listRungLabels(screen)[1], /^2\. OpenCode · Work ChatGPT · openai · gpt-5/, 'its row reads the login\'s name');
+    assert.match(listRungLabels(screen)[1], /^2\. OpenCode · Work ChatGPT · openai\/gpt-5/, 'its row reads the login\'s name');
   });
 
   it('a usage limit on a named login marks that login\'s model only, and auto switch moves the SAME conversation onto the next rung — another login of the provider', async () => {
@@ -1152,12 +1154,78 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     fakeOpenCode.emitSessionIdle(sessionId);
   });
 
-  it('a store login the operator named shows that name on its rung in the fallback list (after the main builder\'s S6 fix, Warning 3)', async () => {
+  it('a store login the operator named shows that name on its rung in the fallback list (S6 review, Warning 3)', async () => {
     await restartWithState((persisted) => {
       persisted.fallbackChain = [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }];
       persisted.openCodeDefaultLabels = { openai: 'Team GPT' };
     });
     const screen = await openFallbackList();
-    assert.match(listRungLabels(screen)[0] ?? '', /^(✓ )?1\. OpenCode · Team GPT · openai · gpt-5/, listRungLabels(screen).join(' | '));
+    assert.match(listRungLabels(screen)[0] ?? '', /^(✓ )?1\. OpenCode · Team GPT · openai\/gpt-5/, listRungLabels(screen).join(' | '));
+  });
+  it('a topic on a named login stays on it: `/opencode` on the running agent answers «already active», the login is kept, and the next prompt reaches the session through that login\'s server only (final review, Critical 1)', async () => {
+    const threadId = claudeToOpenCode.threadId;
+    const sessionId = getOpenCodeSessionOf(claudeToOpenCode.folder).id;
+    const routes = () => readJsonLines<{ account: string; url: string }>(path.join(getLayout().fakeLogDir, profileRouteLog));
+    const promptRoutes = (from: number) => routes().slice(from).filter((route) => route.url.includes(`/session/${sessionId}/prompt_async`));
+    assert.equal(readAgent(threadId)?.openCodeProfileId, 'work-chatgpt', 'the step before left the topic on «Work ChatGPT»');
+    // The restart before left the conversation asleep: a message wakes it on its login.
+    ask(threadId, 'C1-WAKE');
+    await getCharness().waitFor('the wake prompt', agentStartTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes('C1-WAKE')));
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_c1_wake', 'Awake on Work ChatGPT');
+    fakeOpenCode.emitSessionIdle(sessionId);
+    await claudeTopic.waitForMessage('the wake answer', (message) => message.text.includes('Awake on Work ChatGPT'));
+    assert.equal(routes().at(-1)?.account, 'work-chatgpt');
+
+    const askedAfter = getLatestMessageId(claudeTopic);
+    fakeTelegram.pushOperatorMessage(threadId, '/opencode');
+    await claudeTopic.waitForMessage('the «already active» answer', (message) => message.message_id > askedAfter && message.text.includes('is already running here'));
+    assert.equal(readAgent(threadId)?.openCodeProfileId, 'work-chatgpt', 'the login is kept');
+    assert.equal(readAgent(threadId)?.opencodeSessionId, sessionId);
+
+    const routesBefore = routes().length;
+    const promptsBefore = fakeOpenCode.prompts.length;
+    ask(threadId, 'C1-PROBE');
+    await getCharness().waitFor('the probe prompt', agentStartTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes('C1-PROBE')));
+    const newPrompts = fakeOpenCode.prompts.slice(promptsBefore).filter((prompt) => prompt.sessionId === sessionId);
+    const viaLogin = promptRoutes(routesBefore);
+    assert.ok(viaLogin.length > 0 && viaLogin.every((route) => route.account === 'work-chatgpt'), `the prompt went through «Work ChatGPT»: ${JSON.stringify(viaLogin)}`);
+    assert.equal(newPrompts.length, viaLogin.length, 'every prompt came through the login\'s server — none reached the shared server beside it (one adapter holds the session)');
+    fakeOpenCode.emitSessionIdle(sessionId);
+
+    const screen = await claudeTopic.sendAndAwaitReply('/accounts', 'This topic runs on');
+    assert.ok(screen.text.includes('\n✓ Work ChatGPT — '), screen.text);
+  });
+
+  it('a round trip through Claude comes back to the same named login and the same OpenCode session (final review, Critical 1)', async () => {
+    // The Claude accounts are at their limit from the earlier steps, and a limit there would move the topic onto the list's store rung by
+    // itself: the round trip needs a Claude account with room and no list to fall back on.
+    await restartWithState((persisted) => {
+      for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;
+      persisted.fallbackChain = [];
+    });
+    const threadId = claudeToOpenCode.threadId;
+    const sessionId = getOpenCodeSessionOf(claudeToOpenCode.folder).id;
+    const routes = () => readJsonLines<{ account: string; url: string }>(path.join(getLayout().fakeLogDir, profileRouteLog));
+
+    const toClaudeAfter = getLatestMessageId(claudeTopic);
+    fakeTelegram.pushOperatorMessage(threadId, '/claude');
+    const toClaude = await waitForSwitchQuestion(claudeTopic, toClaudeAfter);
+    await claudeTopic.tapAndAwaitAnswer(toClaude, continueCallback);
+    await getCharness().waitFor('the topic on Claude', agentStartTimeoutMs, () => readAgent(threadId)?.name === claudeJsonStreamAdapterName);
+    await claudeTopic.waitForMessageText('the switch to Claude', toClaude, (text) => text.startsWith('🔁 Switched this topic to Claude'));
+    const parked = readPersistedState(getLayout()).parkedSessions?.[getTopicKey(threadId)];
+    assert.deepEqual([parked?.opencodeSessionId, (parked as { openCodeProfileId?: string } | undefined)?.openCodeProfileId], [sessionId, 'work-chatgpt'], 'the login is parked with the session');
+
+    const routesBefore = routes().length;
+    const toOpenCodeAfter = getLatestMessageId(claudeTopic);
+    fakeTelegram.pushOperatorMessage(threadId, '/opencode');
+    const toOpenCode = await waitForSwitchQuestion(claudeTopic, toOpenCodeAfter);
+    await claudeTopic.tapAndAwaitAnswer(toOpenCode, continueCallback);
+    await getCharness().waitFor('the topic back on OpenCode', agentStartTimeoutMs, () => readAgent(threadId)?.name === openCodeAdapterName);
+    await getCharness().waitFor('back on the same login', replyTimeoutMs, () => readAgent(threadId)?.openCodeProfileId === 'work-chatgpt');
+    assert.equal(readAgent(threadId)?.opencodeSessionId, sessionId, 'the same session');
+    await getCharness().waitFor('the bridge through «Work ChatGPT»', agentStartTimeoutMs, () => routes().slice(routesBefore).some((route) => route.account === 'work-chatgpt' && route.url.includes(`/session/${sessionId}/prompt_async`)));
+    assert.ok(routes().slice(routesBefore).every((route) => route.account === 'work-chatgpt'), 'no other login served it');
+    fakeOpenCode.emitSessionIdle(sessionId);
   });
 });

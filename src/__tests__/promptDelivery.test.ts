@@ -550,6 +550,18 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const switchBody = getBody('async function switchThreadAdapter(', 'function getStartReadyInfoBlock(');
     assert.match(switchBody, /const openCodeAccount = namedOpenCodeAccount === undefined \? switched\.ids\.openCodeProfileId : namedOpenCodeAccount \?\? undefined;/, 'a caller\'s target wins; else the login the topic keeps or gets back with its parked session');
     assert.doesNotMatch(switchBody, /next\.openCodeProfileId = options\./, 'no path writes the login from the options alone');
+    // A hand-over names a login only when one was picked: a store rung as `null`; `/opencode` names none and gets the parked login back.
+    assert.match(getBody('function buildBackendSwitchTargetOfRung(', 'async function announceOpenCodeMoveCancelled('), /return \{ \.\.\.target, account: to\.account \?\? null \};/);
+    assert.match(getBody('async function executeBackendSwitch(', 'async function checkIsPickBeyondLimit('), /openCodeAccount: target\.backend === 'opencode' \? target\.account : undefined,/);
+  });
+
+  it('an account move stops the old login\'s process without ending the conversation: its `stopped` keeps the armed retry and the compaction state (flows review: removal kept no retry)', () => {
+    const move = getBody('async function applyOpenCodeAccountMove(', 'async function switchTopicByOperator(');
+    assert.match(move, /openCodeAccountMoveStops\.add\(keyToString\(key\)\);\n\s*try \{\n\s*await current\.stopSessionAndWait\?\.\(key\);\n\s*\} finally \{\n\s*openCodeAccountMoveStops\.delete\(keyToString\(key\)\);/, 'marked for exactly the stop');
+    const stopped = getBody('function handleAgentStopped(', 'function handleConversationLost(');
+    const early = stopped.indexOf('if (openCodeAccountMoveStops.has(keyToString(key))) {');
+    assert.ok(early > 0 && early < stopped.indexOf('cancelApiRetry(key);') && early < stopped.indexOf('clearThreadCompaction(key);'), 'checked before anything a real end drops');
+    assert.match(stopped.slice(early, stopped.indexOf('return;', early) + 'return;'.length), /clearGoneProcessFrames\(key\);\n\s*updatePinnedStatus\(key\)\.catch\(\(\) => \{\}\);\n\s*return;/);
   });
 
   it('every command that ends or replaces the conversation — /new and a /resume pick among them — marks it from the command until its OWN transition begins: a stop queued ahead drops what it held, and a start or resume queued ahead drops its window instead of replaying it into the conversation they leave — a person told (review 21 nit 4, review 22 nit 3)', () => {
@@ -773,7 +785,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     ] as const) {
       const readAt = body.indexOf('const promptsReachedOrHeld = requestWakeUpEngine?.readPromptsReachedOrHeld(key);');
       assert.ok(readAt >= 0 && readAt < body.indexOf('await buildFallbackBridge('), `${name}: read before the bridge`);
-      assert.match(body, /await moveTopicToOtherBackend\([^;]*promptsReachedOrHeld(?: \}|,\s*openCodeAccount: [^;]*\})\);/, `${name}: handed to the move`);
+      assert.match(body, /await moveTopicToOtherBackend\([^;]*promptsReachedOrHeld(?: \}|,(?:\s*\/\/[^\n]*)*\s*openCodeAccount: [^;]*\})\);/, `${name}: handed to the move`);
     }
     assert.match(getBody('async function switchThreadAdapter(', '/**\n * @description The post-start "ready" notice'), /cancelEndingConversationRequests\(key, options\.promptsReachedOrHeld\);/);
   });

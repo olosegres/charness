@@ -23,11 +23,13 @@ export type BackendFamily = 'claude' | 'opencode';
  * the topic already follows (`/claude`), which the switch leaves to General; `model` is the CLI alias the switch pins
  * (`null`: the session's own model). An OpenCode target carries `modelLabel`, the model the question names (`null` when
  * the server's default cannot be read), and `model`, the model the operator PICKED — the switch pins it after the move;
- * `null` leaves the model alone, so a topic that follows the server's default keeps following it.
+ * `null` leaves the model alone, so a topic that follows the server's default keeps following it. `account` is the OpenCode login the
+ * operator picked — a named login's id, or `null` for the provider's own store login (a picked store rung); absent when none was named
+ * (`/opencode`), so the topic comes back to the login of its parked session.
  */
 export type BackendSwitchTarget =
   | { backend: 'claude'; profile: string; isProfilePicked: boolean; model: string | null }
-  | { backend: 'opencode'; modelLabel: string | null; model: { providerId: string; modelId: string } | null; account?: string };
+  | { backend: 'opencode'; modelLabel: string | null; model: { providerId: string; modelId: string } | null; account?: string | null };
 
 /** The family an adapter name belongs to; `null` for a shell or an unknown name (nothing to hand over from or to). */
 export function getBackendFamily(adapterName: string | undefined): BackendFamily | null {
@@ -75,14 +77,14 @@ export function formatBackendSwitchTarget(target: BackendSwitchTarget): string {
     const account = `${t('fallback.backendClaude')} «${getClaudeProfileLabel(target.profile)}»`;
     return target.model === null ? account : `${account} (${target.model})`;
   }
-  const program = target.account === undefined ? t('fallback.backendOpenCode') : `${t('fallback.backendOpenCode')} «${getOpenCodeAccountLabel(target.account)}»`;
+  const program = typeof target.account !== 'string' ? t('fallback.backendOpenCode') : `${t('fallback.backendOpenCode')} «${getOpenCodeAccountLabel(target.account)}»`;
   return target.modelLabel === null ? program : `${program} ${target.modelLabel}`;
 }
 
 /** The target as the context bridge names it, the way a chain rung is labelled: `Claude · work`, `OpenCode · openai/gpt-5`. */
 export function formatBackendSwitchBridgeLabel(target: BackendSwitchTarget): string {
   if (target.backend === 'claude') return `${t('fallback.backendClaude')} · ${target.profile}${target.model === null ? '' : ` · ${target.model}`}`;
-  const program = target.account === undefined ? t('fallback.backendOpenCode') : `${t('fallback.backendOpenCode')} · ${target.account}`;
+  const program = typeof target.account !== 'string' ? t('fallback.backendOpenCode') : `${t('fallback.backendOpenCode')} · ${target.account}`;
   return target.modelLabel === null ? program : `${program} · ${target.modelLabel}`;
 }
 

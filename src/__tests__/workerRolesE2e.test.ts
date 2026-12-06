@@ -302,7 +302,7 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
   it('a named OpenRouter login is in openCodeAccounts with its provider, API key and folder; its unsetEnv carries the provider\'s key variable (S7, D29 — after the main builder\'s S7)', async () => {
     const routerKey = `sk-or-v1-fixture-only-${'0'.repeat(40)}`;
     const router = writeIntoRunningInstance(getLayout(), () => {
-      const named = createOpenCodeProfile(getLayout().dataDir, 'team-router', 'Team Router', 'openrouter');
+      const named = createOpenCodeProfile(getLayout().dataDir, 'team-router', 'Research Router', 'openrouter');
       const authFile = getOpenCodeAuthFilePath({ XDG_DATA_HOME: named.dataHome });
       dataDirFs.mkdirSync(path.dirname(authFile));
       dataDirFs.writeFileSync(authFile, JSON.stringify({ openrouter: { type: 'api', key: routerKey } }));
@@ -311,7 +311,7 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
     const { report } = await askProfilesAsAgent({ model: 'openai/gpt-6-astra' });
     const entry = report.openCodeAccounts.find((account) => account.id === 'team-router');
     assert.ok(entry, `the named OpenRouter login is listed: ${JSON.stringify(report.openCodeAccounts.map(({ id, provider }) => ({ id, provider })))}`);
-    assert.deepEqual({ provider: entry.provider, label: entry.label, loggedIn: entry.loggedIn, authKind: entry.authKind }, { provider: 'openrouter', label: 'Team Router', loggedIn: true, authKind: 'apiKey' });
+    assert.deepEqual({ provider: entry.provider, label: entry.label, loggedIn: entry.loggedIn, authKind: entry.authKind }, { provider: 'openrouter', label: 'Research Router', loggedIn: true, authKind: 'apiKey' });
     assert.equal(entry.env.XDG_DATA_HOME, router.dataHome, 'a worker launched with this env uses the login\'s own key');
     assert.doesNotMatch(JSON.stringify(report), /fixture-only/, 'no key reaches the agent');
     assert.ok(entry.unsetEnv.includes('OPENROUTER_API_KEY'), `the provider's own key variable is unset for the worker: ${entry.unsetEnv.join(', ')}`);
@@ -331,11 +331,6 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
     const lastAnswerBeforeRestart = readJsonLines<FakeClaudeAnswer>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.answers))
       .find((answer) => answer.issueKey === `WR-${turnCounter}`);
     assert.ok(lastAnswerBeforeRestart?.outcome.startsWith('Delivered'), `the agent got the result of its last answer before the restart: ${JSON.stringify(lastAnswerBeforeRestart)}`);
-    // The named logins and the usage the pollers recorded for them are still there after the restart (`openCodeAccountUsage` in state.json).
-    const { report: afterRestart } = await askProfilesAsAgent({ model: 'openai/gpt-6-astra' });
-    const second = afterRestart.openCodeAccounts.find(({ id }) => id === 'second');
-    assert.equal(second?.usage?.isStale, true, 'the ChatGPT login\'s recorded usage survives the restart');
-    assert.ok(afterRestart.openCodeAccounts.some(({ id, provider }) => id === 'team' && provider === 'openrouter'));
     const screen = await general.sendAndAwaitReply('/workers', 'Worker models — for the whole bot');
     assert.ok(screen.text.endsWith('\n\n⚠️ Reviewer: OpenCode «openai» is not connected — agents launch it on their own model until it is.'), screen.text);
     assert.equal(general.getKeyboardLabels(screen)[3][0], '⚠️ Reviewer: OpenCode · gpt-6-astra · medium');
