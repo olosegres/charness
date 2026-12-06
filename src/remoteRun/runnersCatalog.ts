@@ -1,9 +1,9 @@
 import * as os from 'os';
 import type { ConfigFileLoad } from '../configDirFile';
-import { createHubContext } from '../runners/hubPaths';
+import { createHubContext, getHandMadeRunnersPath } from '../runners/hubPaths';
 import { loadShortNames, type ShortNamesFile } from '../runners/shortNames';
 import { loadPairedRunners } from './pairedRunners';
-import { loadRunnersConfig, type RunnerConfig, type RunnersConfig } from './runnersConfig';
+import { loadRunnersConfig, loadRunnersConfigAt, type RunnerConfig, type RunnersConfig } from './runnersConfig';
 
 /**
  * @description Every runner `remote-run` may use: the hand-made ones of `runners.json` (plain ssh, phase 1) and the paired ones of the
@@ -19,12 +19,18 @@ import { loadRunnersConfig, type RunnerConfig, type RunnersConfig } from './runn
  * The loads are stamp-cached, so the bot MCP can read the runners (`runnerSummary.ts`) on every connect for the cost of a few `stat` calls.
  */
 
+/** @name ShortNameSubject @description What the short-name rule reads of a runner: its name, and — a paired one — its registry id. */
+interface ShortNameSubject {
+  name: string;
+  paired?: { runnerId: string };
+}
+
 /** The runners with their short names applied (see the description above), and what was set aside. */
-function applyShortNames(runners: readonly RunnerConfig[], file: ShortNamesFile): { runners: RunnerConfig[]; warnings: string[] } {
+function applyShortNames<TRunner extends ShortNameSubject>(runners: readonly TRunner[], file: ShortNamesFile): { runners: Array<TRunner & { shortName: string }>; warnings: string[] } {
   const names = new Set(runners.map((runner) => runner.name));
   const usedShortNames = new Set<string>();
   const warnings: string[] = [];
-  const named = runners.map((runner): RunnerConfig => {
+  const named = runners.map((runner): TRunner & { shortName: string } => {
     const stored = runner.paired === undefined ? file.handMade[runner.name] : file.paired[runner.paired.runnerId];
     if (stored === undefined || stored === runner.name) return { ...runner, shortName: runner.name };
     if (names.has(stored) || usedShortNames.has(stored)) {
@@ -35,6 +41,27 @@ function applyShortNames(runners: readonly RunnerConfig[], file: ShortNamesFile)
     return { ...runner, shortName: stored };
   });
   return { runners: named, warnings };
+}
+
+/** The store's content as the rule reads it: a store that cannot be read sets no short name. */
+function readShortNamesForRule(hubDir: string): ShortNamesFile {
+  const load = loadShortNames(hubDir);
+  return load.status === 'invalid' ? { paired: {}, handMade: {} } : load.config;
+}
+
+/**
+ * @description The short name each PAIRED runner goes by, by its registry id — the catalog's own rule (a stored one that clashes with another runner's name or
+ * short name is set aside), for a surface that reads the registry itself (the bot's `/runners`), so it heads a machine the way `charness runners` does.
+ */
+export function getPairedRunnerShortNames(hubDir: string, paired: ReadonlyArray<{ id: string; name: string }>): Map<string, string> {
+  const handMade = loadRunnersConfigAt(getHandMadeRunnersPath(hubDir)).config?.runners ?? [];
+  const handMadeNames = new Set(handMade.map((runner) => runner.name));
+  const subjects: ShortNameSubject[] = [...handMade, ...paired.filter((runner) => !handMadeNames.has(runner.name)).map((runner) => ({ name: runner.name, paired: { runnerId: runner.id } }))];
+  const shortNames = new Map<string, string>();
+  for (const runner of applyShortNames(subjects, readShortNamesForRule(hubDir)).runners) {
+    if (runner.paired !== undefined) shortNames.set(runner.paired.runnerId, runner.shortName);
+  }
+  return shortNames;
 }
 
 /** @description The runners of the user whose home is `homeDir`. `missing` = neither a `runners.json` nor a paired runner; `invalid` carries every problem and, when there is one, the last good (or best-effort) list. */
@@ -51,8 +78,9 @@ export function loadRunnersCatalog(homeDir: string = os.homedir()): ConfigFileLo
     ...clashes.map((runner) => `runner "${runner.name}" is in runners.json and also paired — rename the runners.json entry (or remove the pairing)`),
   ];
   const clashingNames = new Set(clashes.map((runner) => runner.name));
-  const shortNames = loadShortNames(createHubContext({ homeDir }).dir);
-  const named = applyShortNames([...handMadeRunners, ...pairedRunners.filter((runner) => !clashingNames.has(runner.name))], shortNames.status === 'invalid' ? { paired: {}, handMade: {} } : shortNames.config);
+  const hubDir = createHubContext({ homeDir }).dir;
+  const shortNames = loadShortNames(hubDir);
+  const named = applyShortNames([...handMadeRunners, ...pairedRunners.filter((runner) => !clashingNames.has(runner.name))], readShortNamesForRule(hubDir));
   const warnings = [...(shortNames.status === 'invalid' ? shortNames.errors.map((error) => `${error} — the runners go by their full names until it is fixed`) : []), ...named.warnings];
   const config: RunnersConfig = { runners: named.runners, ...(warnings.length === 0 ? {} : { warnings }) };
   if (errors.length > 0) return { status: 'invalid', config: config.runners.length > 0 ? config : null, errors };

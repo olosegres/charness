@@ -11,7 +11,7 @@ export const diskTooLowRunnerExitCode = 28;
 
 const kilobytesPerMegabyte = 1024;
 
-/** Why a copy was removed: unused for days, the disk was short of free space, or its owner asked (`remote-run clean`). */
+/** Why a copy was removed: unused for days, the disk was short of free space, or its owner asked (`charness runners clean`). */
 const prunedCopyReasons = ['idle', 'space', 'clean'] as const;
 export type PrunedCopyReason = (typeof prunedCopyReasons)[number];
 

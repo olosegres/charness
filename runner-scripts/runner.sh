@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# charness remote-run — the script that runs ON a runner (never on the main box).
+# charness runners — the script that runs ON a runner (never on the main box).
 #
-# `charness remote-run` uploads this file to <workDir>/bin/runner-<sha8>.sh and calls it over ssh. Every subcommand takes
+# `charness runners` (its job commands) uploads this file to <workDir>/bin/runner-<sha8>.sh and calls it over ssh. Every subcommand takes
 # the runner's work dir first:   runner.sh <subcommand> <workDir> [arguments…]
 # Pueue is reached through PUEUE_BIN / PUEUE_CONFIG (both optional), set by the caller on every call.
 #
@@ -222,6 +222,31 @@ check_relative_path() {
   return 0
 }
 
+# Sets found_job_dir to the folder of job $2 in work dir $1, in whichever project copy holds it (a job id names its job across the copies); fails when none does.
+find_job_dir() {
+  local candidate
+  found_job_dir=
+  for candidate in "$1"/p/*/jobs/"$2"; do
+    [ -d "$candidate" ] && found_job_dir=$candidate && return 0
+  done
+  return 1
+}
+
+# Take the lock file $1 — made and broken by the project lock's helpers, with no job, a holder older than $3 minutes counting as stale whatever its pid says —
+# waiting for it up to $2 seconds, looking every 0.2 s. Fails when it could not be had in time. The scheduling, index and job-number locks are taken this way.
+wait_for_lock_file() {
+  local lock=$1 wait_sec=$2 jobs_dir= job= lock_max_age_min=$3
+  local waited_since=$SECONDS
+  while ! create_lock_file "$lock"; do
+    check_lock_is_stale && break_stale_lock && continue
+    [ $((SECONDS - waited_since)) -ge "$wait_sec" ] && return 1
+    nap 0.2
+  done
+  # The rights to break the lock name holders that are gone and can never hold it again: nothing needs them any more.
+  rm -f "$lock".breaking.* 2> /dev/null
+  return 0
+}
+
 # Sets work, slug, job and every directory derived from them. A slug of "-" means "the project this job id belongs to" (the commands
 # that take only a job id): found by looking for the job's folder.
 set_paths() {
@@ -229,12 +254,9 @@ set_paths() {
   slug=${2:-}
   job=${3:-}
   if [ "$slug" = "-" ] && [ -n "$job" ]; then
-    slug=
-    local found
-    for found in "$work"/p/*/jobs/"$job"; do
-      [ -d "$found" ] && slug=$(basename "$(dirname "$(dirname "$found")")") && break
-    done
-    [ -n "$slug" ] || die "no such job: $job"
+    local found_job_dir
+    find_job_dir "$work" "$job" || die "no such job: $job"
+    slug=$(basename "$(dirname "$(dirname "$found_job_dir")")")
   fi
   check_name "$slug"
   proj="$work/p/$slug"
@@ -914,34 +936,18 @@ apply_groups() {
 
 # ─────────────────────────── prepare / prune ───────────────────────────
 
-# Is the job id $2 taken in work dir $1 - a folder of that id in any project copy? Ids name jobs across copies (`set_paths` finds a job's copy by its id).
-check_job_id_is_taken() {
-  local found
-  for found in "$1"/p/*/jobs/"$2"; do
-    [ -e "$found" ] && return 0
-  done
-  return 1
-}
-
 # Number a job of the prefix $2 (`mac-`) in work dir $1: sets numbered_job to `<prefix><n>`. One counter per work dir (`<work>/job-number`), so every hub that shares this runner gets distinct numbers; changed
-# under a lock of its own, `tmp/job-number.lock`, made and broken by the project lock's helpers like the scheduling lock (no job, a short age limit), waited for job_number_lock_wait_sec at most. A number whose
-# job folder exists in some copy (a counter that was lost or set back) is skipped.
+# under a lock of its own, `tmp/job-number.lock` (`wait_for_lock_file`, waited for job_number_lock_wait_sec at most). A number whose job folder exists in some copy (a counter that was lost or set back) is skipped.
 number_job() {
-  local work=$1 prefix=$2 lock jobs_dir= job= lock_max_age_min=$job_number_lock_max_age_min n
+  local work=$1 prefix=$2 lock n found_job_dir
   case $prefix in *[!a-z0-9-]* | -*) die "bad job id prefix: $prefix" ;; esac
   mkdir -p "$work/tmp" || die "cannot create the layout under $work"
   lock="$work/tmp/job-number.lock"
-  local waited_since=$SECONDS
-  while ! create_lock_file "$lock"; do
-    check_lock_is_stale && break_stale_lock && continue
-    [ $((SECONDS - waited_since)) -ge "$job_number_lock_wait_sec" ] && die "could not number the job: its counter stayed locked"
-    nap 0.2
-  done
-  rm -f "$lock".breaking.* 2> /dev/null
+  wait_for_lock_file "$lock" "$job_number_lock_wait_sec" "$job_number_lock_max_age_min" || die "could not number the job: its counter stayed locked"
   n=$(read_file "$work/job-number")
   case $n in '' | *[!0-9]*) n=0 ;; esac
   n=$((n + 1))
-  while check_job_id_is_taken "$work" "$prefix$n"; do
+  while find_job_dir "$work" "$prefix$n"; do
     n=$((n + 1))
   done
   # Written before the lock goes: the next one counts from it. The job folder itself is made by `prepare` right after.
@@ -963,7 +969,8 @@ cmd_prepare() {
   set_paths "$1" "$2" "$numbered_job"
   local groups=${4:-} project_key=${5:-} install_key=${6:-} seed_slug=
   # A whole id is made on the caller's side: one already used in any copy would make two jobs share one id. A folder of this copy without a description is a retry of this very prepare.
-  if [ -e "$jd/meta.json" ] || [ -e "$jd/task-id" ] || { [ ! -d "$jd" ] && check_job_id_is_taken "$work" "$job"; }; then
+  local found_job_dir
+  if [ -e "$jd/meta.json" ] || [ -e "$jd/task-id" ] || { [ ! -d "$jd" ] && find_job_dir "$work" "$job"; }; then
     die "job id already in use: $job"
   fi
   mkdir -p "$work/bin" "$tree" "$proj/stage" "$jobs_dir" "$stage" "$jd" || die "cannot create the layout under $work"
@@ -1896,15 +1903,7 @@ quote_word() {
 # The scheduling mutex of the project copy in folder $1: `<copy>/sched.lock`, made and broken by the project lock's helpers like the index lock (no job, a short age limit), waited for sched_lock_wait_sec at most. Fails when it
 # could not be had: a caller then goes on without the scheduling it was to do (a job is queued the old way; an enqueue is left to the next `prepare` or `probe`).
 acquire_sched_lock() {
-  local lock="$1/sched.lock" jobs_dir= job= lock_max_age_min=$sched_lock_max_age_min
-  local waited_since=$SECONDS
-  while ! create_lock_file "$lock"; do
-    check_lock_is_stale && break_stale_lock && continue
-    [ $((SECONDS - waited_since)) -ge "$sched_lock_wait_sec" ] && return 1
-    nap 0.2
-  done
-  rm -f "$lock".breaking.* 2> /dev/null
-  return 0
+  wait_for_lock_file "$1/sched.lock" "$sched_lock_wait_sec" "$sched_lock_max_age_min"
 }
 
 release_sched_lock() {
@@ -2953,16 +2952,8 @@ check_group_is_shared() {
 # The index lock: `tmp/index.lock`, made and broken by the project lock's helpers like the prune lock (`acquire_prune_lock`) — here with no job, a short age limit (it is held for a moment: a holder that has been
 # at it for minutes is gone whatever its pid says), and a wait of index_lock_wait_sec at most. Fails when it could not be had.
 acquire_index_lock() {
-  local lock="$1/tmp/index.lock" jobs_dir= job= lock_max_age_min=$index_lock_max_age_min
-  local waited_since=$SECONDS
   mkdir -p "$1/tmp" 2> /dev/null
-  while ! create_lock_file "$lock"; do
-    check_lock_is_stale && break_stale_lock && continue
-    [ $((SECONDS - waited_since)) -ge "$index_lock_wait_sec" ] && return 1
-    nap 0.2
-  done
-  rm -f "$lock".breaking.* 2> /dev/null
-  return 0
+  wait_for_lock_file "$1/tmp/index.lock" "$index_lock_wait_sec" "$index_lock_max_age_min"
 }
 
 # Give the index lock back — only if it is still this process's own.

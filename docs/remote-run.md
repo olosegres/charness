@@ -484,7 +484,8 @@ When a word after the first holds a space, a quote or an operator, the command p
   a connection lost while it removed — is said so and does not fail the command: its copy stays (or is finished by the runner as far as it can) until you clean again; a copy that is not there is «nothing to clean».
 - **`charness runners`** (or `ls`): ONE view of every runner, hand-made and paired, all probed at once (at most 20 s; a runner that does not answer in time is shown with its last snapshot: **busy** when it is THERE, **offline**
   when nothing says it is — see below). A runner is headed by its name and, when it differs, its short name (`studio-mac (mac)`); a paired one adds when it was paired,
-  the trouble of its link (an address that changed, links that fight) and — never probed — what it reported at pairing; then come the pairing codes still open. A short
+  the trouble of its link (an address that changed, links that fight) and — never probed — what it reported at pairing and its jobs at once; a paired runner that
+  cannot be used (its name is also in `runners.json`, or this machine cannot reach it) is still listed, `name — not used: <why>`; then come the pairing codes still open. A short
   name that clashes with another runner's name (a later hand edit of `runners.json`) is set aside — that runner goes by its full name — with a `warning:` line:
 
   ```

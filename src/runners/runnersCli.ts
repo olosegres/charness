@@ -6,7 +6,7 @@ import { exitCodesText, jobsBesideEachOtherText, runJobCommand } from '../remote
 import { probeRunners, resolveRunnerWord } from '../remoteRun/runners';
 import { loadRunnersCatalog } from '../remoteRun/runnersCatalog';
 import { getJobsAtOnce, getRunnerShortName, jobsAtOnceSchema, maxJobsAtOnce, type RunnersConfig } from '../remoteRun/runnersConfig';
-import { getRemoteRunCacheDir } from '../remoteRun/ssh';
+import { getRemoteRunCacheDir, joinShellWords } from '../remoteRun/ssh';
 import { buildAdminBootstrapLine, checkIsAccountName, defaultRunnerAccount } from './bootstrapLine';
 import { ensureGateWrapper } from './gateWrapper';
 import { checkHubAddress, parseHubAddress, scanHostKey, type HostKeyScanner } from './hubAddress';
@@ -21,6 +21,7 @@ import { formatListTimestamp } from './runnersList';
 import { serviceKindLabels } from './runnerServiceKind';
 import { formatServiceRemovalNote, formatServiceRemovalUnknownNote, readServiceRemovalForRunner } from './serviceRemoval';
 import { setRunnerShortName } from './shortNames';
+import { getEditDistance } from '../utils/editDistance';
 
 /**
  * @description `charness runners …` — ONE namespace for the runner machines and their jobs. The machines: the live view (`[ls]`), `pair`, `remove`, `pause`,
@@ -375,29 +376,22 @@ const verbHints: Readonly<Record<string, string>> = {
 
 const maxTypoDistance = 2;
 
-/** The Levenshtein distance of two short words. */
-function getEditDistance(left: string, right: string): number {
-  let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
-  for (let row = 1; row <= left.length; row += 1) {
-    const current = [row];
-    for (let column = 1; column <= right.length; column += 1) {
-      current.push(Math.min(previous[column] + 1, current[column - 1] + 1, previous[column - 1] + (left[row - 1] === right[column - 1] ? 0 : 1)));
-    }
-    previous = current;
-  }
-  return previous[right.length];
-}
-
 /**
- * @description What `charness runners <word>` says for a word that is no verb: a «did you mean» from the synonyms and the verbs within two edits, and always how
- * to run a command — the word is never sent as a job.
+ * @description What `charness runners <words…>` says when the first word is no verb: a «did you mean» from the synonyms and the verbs within two edits (a swapped
+ * pair counts as one), and always the words as a ready `run` line — they are never sent as a job.
  */
-export function describeUnknownVerb(word: string): string {
+export function describeUnknownVerb(words: readonly string[], config: RunnersConfig): string {
+  const [word = '', ...rest] = words;
   const synonyms = verbSynonyms[word] ?? [];
   const typos = synonyms.length > 0 ? [] : Object.keys(verbHints).filter((verb) => getEditDistance(word, verb) <= maxTypoDistance);
   const hints = [...synonyms, ...typos].map((verb) => verbHints[verb]);
   const guess = hints.length === 0 ? '' : ` — did you mean ${hints.join(' or ')}?`;
-  return `runners: unknown command "${word}"${guess}\nTo run a command on a runner: charness runners run <runner|any> <command…>\n`;
+  // The commonest slip is a forgotten `run`: the words as a ready line — on the runner the first word names (`charness runners mac yarn test`), else on any.
+  const isRunnerWord = resolveRunnerWord(config, word, { isAnyAllowed: false }).ok;
+  const runLine = isRunnerWord && rest.length > 0
+    ? `To run it on ${word}: charness runners run ${word} ${joinShellWords(rest)}`
+    : `To run it as a command on a runner: charness runners run any ${joinShellWords(words)}`;
+  return `runners: unknown command "${word}"${guess}\n${runLine}\n`;
 }
 
 const machineVerbsWithOneRunner: readonly string[] = ['service-removal', 'remove', 'pause', 'resume'];
@@ -438,7 +432,7 @@ export async function runRunnersCli(argv: readonly string[], io: CliIo, deps: Ru
         return await runJobsAtOnceCommand(args.length > 0 ? [resolveMachineWord(io.homeDir, args[0]), ...args.slice(1)] : args, io, deps);
       default: {
         if (!machineVerbsWithOneRunner.includes(command)) {
-          io.stderr(describeUnknownVerb(command));
+          io.stderr(describeUnknownVerb(argv, loadRunnersForWords(io.homeDir)));
           return usageExitCode;
         }
         if (args.length !== 1) {

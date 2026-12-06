@@ -246,8 +246,11 @@ surface itself stays the owner's alone.
 
 `charness runners` / `ls` (`machineView.ts`) is ONE live view: every runner of the catalog — hand-made and paired — probed under one shared deadline
 (`probeRunners` with `isPruneAllowed`, 20 s; `probeTiming.ts`), each block headed `name (short)` (`formatMachineView`, `runnersList.ts`), a paired one with
-when it was paired, its link's concern and — never probed — what it reported at pairing (the registry's OS, service and version); then the pairing codes
-still open, and the catalog's `warnings` (a short name that clashes). "How it is kept running" is what the machine last reported (`getCurrentServiceKind`).
+when it was paired, its link's concern and — never probed — what it reported at pairing (the registry's OS, service and version) and its jobs-at-once
+setting. No registry entry drops out: a paired runner the catalog does not offer (its name is also a `runners.json` entry, or this machine's paths cannot be
+put on its ssh line) is a block of its own, `name — not used: <why>` (`listLeftOutRunners`). Then the pairing codes still open, and the catalog's `warnings`
+(a short name that clashes). `/runners` reads the short names by the catalog's rule too (`getPairedRunnerShortNames`), so both surfaces head a machine alike.
+A new machine is never paired under a word that is already another runner's short name (`getTakenRunnerNames` holds the stored short names). "How it is kept running" is what the machine last reported (`getCurrentServiceKind`).
 
 **Short names** (`shortNames.ts`): `short-names.json` beside the registry = `{ paired: { <runner id>: <short> }, handMade: { <name>: <short> } }`
 (strict, 0600, written under the hub lock, stamp-cached read) — a file of its own because `paired.json` and `runners.json` are strict objects in every

@@ -9,7 +9,8 @@
  *     exit 2 and the way to say it — and nothing reached the runner (its job counter did not move, the job list is the same)
  *   → `jobs` lists this project's jobs, `jobs box1` the runner's, `jobs --all` every project's; outside a git project it says how to list them all
  *   → a job of the old id form (`box1-ab2cde`, made before short names) still answers `status`, `logs`, `fetch`, `wait` and `kill`
- *   → `short-name box1 b1`: the next job is `b1-<n>`, a job started before keeps its id and still answers, a taken or reserved short name is refused
+ *   → `short-name box1 b1`: the next job is `b1-<n>`, a job started before keeps its id and still answers, the reserved `any` is refused (a bad or taken one:
+ *     `runnersCli.test.ts` › «short-name sets one…», `runnersShortNames.test.ts` › «setRunnerShortName»)
  *   → the old form `charness remote-run` still runs (one stderr line names the same call in the new form; stdout is the id alone), and refuses, with exit 2 and
  *     nothing sent, `remote-run jobs`, `remote-run cancel <id>`, `remote-run run box1 …` and `remote-run box1 …`; `remote-run -- jobs` sends
  *
@@ -81,14 +82,17 @@ describe('charness runners: the job commands against a loopback runner', { skip:
     assert.equal(optionsFirst.stderr, 'runners: the runner comes right after run: charness runners run box1 --bg yarn test\n');
     const list = await run(['list']);
     assert.equal(list.exitCode, 2);
-    assert.equal(list.stderr, 'runners: unknown command "list" — did you mean `charness runners jobs` (the jobs) or `charness runners` (the machines)?\nTo run a command on a runner: charness runners run <runner|any> <command…>\n');
+    assert.equal(list.stderr, 'runners: unknown command "list" — did you mean `charness runners jobs` (the jobs) or `charness runners` (the machines)?\nTo run it as a command on a runner: charness runners run any list\n');
     assert.match((await run(['ps'])).stderr, /did you mean `charness runners jobs` \(the jobs\)/);
     const cancel = await run(['cancel', firstJobId]);
     assert.equal(cancel.exitCode, 2);
     assert.match(cancel.stderr, /did you mean `charness runners kill <job id>`/);
     const program = await run(['yarn', 'test']);
     assert.equal(program.exitCode, 2);
-    assert.match(program.stderr, /^runners: unknown command "yarn"\nTo run a command on a runner: charness runners run <runner\|any> <command…>\n$/);
+    assert.equal(program.stderr, 'runners: unknown command "yarn"\nTo run it as a command on a runner: charness runners run any yarn test\n');
+    const forgottenRun = await run(['box1', 'yarn', 'test']);
+    assert.equal(forgottenRun.exitCode, 2);
+    assert.equal(forgottenRun.stderr, 'runners: unknown command "box1"\nTo run it on box1: charness runners run box1 yarn test\n');
     assert.equal(readJobCounter(), counter, 'no job was numbered');
     assert.deepEqual(readListedJobIds((await run(['jobs', '--all'])).stdout), listed, 'no job was added');
   });
@@ -138,7 +142,7 @@ describe('charness runners: the job commands against a loopback runner', { skip:
     assert.match(killed.stderr, new RegExp(`job ${oldFormJobId} had already ended \\(exit 0\\) — nothing to kill`));
   });
 
-  it('`short-name box1 b1`: the next job is b1-<n>, a job started before keeps its id and still answers; a taken or reserved one is refused', async () => {
+  it('`short-name box1 b1`: the next job is b1-<n>, a job started before keeps its id and still answers; the reserved `any` is refused', async () => {
     const set = await run(['short-name', 'box1', 'b1']);
     assert.equal(set.exitCode, 0, set.stderr);
     assert.equal(set.stdout, 'Runner "box1" now has the short name "b1": new job ids look like b1-<number> (jobs started before keep their ids).\n');

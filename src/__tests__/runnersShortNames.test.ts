@@ -95,6 +95,15 @@ describe('short names of paired runners', () => {
     assert.equal(loadShortNames(ctx.dir).config?.paired[runnerId], 'mac2');
   });
 
+  it('a machine whose name would be an existing runner\'s short name is paired as `<name>-2`: a short name keeps naming ONE runner', async () => {
+    const first = await pair('macOS 15.1', 'Studio Mac');
+    assert.equal(loadShortNames(ctx.dir).config?.paired[first], 'mac');
+    const second = await pair('Ubuntu 24.04', 'mac');
+    const runner = readPairedFile(ctx.dir).runners.find((candidate) => candidate.id === second);
+    assert.equal(runner?.name, 'mac-2');
+    assert.equal(loadShortNames(ctx.dir).config?.paired[first], 'mac', 'the first keeps its short name');
+  });
+
   it('runners paired before short names get theirs on the first ensure, an entry of a runner that is gone is dropped, and a store with all of them is not rewritten', async () => {
     writePairedFile(ctx.dir, { rev: 1, runners: [createPairedRunnerFixture({ name: 'studio-mac' }), createPairedRunnerFixture({ id: 'ffffffffffff', name: 'box1', pairId: 'fedcba987654', os: 'Ubuntu 22.04' })] });
     writeShortNames({ paired: { '000000000000': 'old' }, handMade: {} });

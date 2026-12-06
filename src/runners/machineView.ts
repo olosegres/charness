@@ -1,13 +1,15 @@
 import type { CliIo } from '../remoteRun/output';
 import { createRunnerClient, readRunnerScript } from '../remoteRun/runnerClient';
 import { probeRunners } from '../remoteRun/runners';
+import { buildPairedRunnerConfig, PairedRunnerSetupError } from '../remoteRun/pairedRunners';
 import { loadRunnersCatalog } from '../remoteRun/runnersCatalog';
+import type { RunnerConfig } from '../remoteRun/runnersConfig';
 import { ensureRemoteRunCacheDir } from '../remoteRun/ssh';
 import type { HubContext } from './hubPaths';
 import { sweepExpiredPairings } from './hubPairing';
 import { readPendingFile } from './hubRegistry';
-import { readRunnersOverview } from './runnersOverview';
-import { formatMachineView, type MachineViewRunner } from './runnersList';
+import { readRunnersOverview, type OverviewEntry } from './runnersOverview';
+import { formatMachineView, type LeftOutRunner, type MachineViewRunner } from './runnersList';
 import { ensureRunnerShortNames } from './shortNames';
 
 /**
@@ -27,13 +29,34 @@ export interface MachineViewDeps {
   now: () => number;
 }
 
-/** @description Give the runners paired before short names theirs; a store that cannot be written is said once, and they go by their full names meanwhile. */
+/** @description Give the runners paired before short names theirs; a registry or store that cannot be read or written is said once, and they go by their full names meanwhile. */
 export async function ensureShortNamesOrSay(io: Pick<CliIo, 'stderr'>, ctx: HubContext): Promise<void> {
   try {
     await ensureRunnerShortNames(ctx);
   } catch (error) {
-    io.stderr(`runners: the short names could not be saved (${error instanceof Error ? error.message : 'unknown error'}); the runners go by their full names\n`);
+    io.stderr(`runners: the short names could not be read or saved (${error instanceof Error ? error.message : 'unknown error'}); the runners go by their full names\n`);
   }
+}
+
+/**
+ * The paired runners of the registry the catalog does not offer, with why: a name that is also a `runners.json` entry (the hand-made one wins), or paths of this
+ * machine that ssh cannot be given (`buildPairedRunnerConfig` refuses them), or — no catalog loaded at all — the runners files that could not be read.
+ */
+function listLeftOutRunners(ctx: HubContext, runners: readonly RunnerConfig[], entries: readonly OverviewEntry[], isCatalogLoaded: boolean): LeftOutRunner[] {
+  const offeredIds = new Set(runners.flatMap((runner) => (runner.paired === undefined ? [] : [runner.paired.runnerId])));
+  const handMadeNames = new Set(runners.filter((runner) => runner.paired === undefined).map((runner) => runner.name));
+  const hub = { hubDir: ctx.dir, nodePath: ctx.nodePath, cliPath: ctx.cliPath };
+  return entries.filter((entry) => !offeredIds.has(entry.runner.id)).map((entry): LeftOutRunner => {
+    if (handMadeNames.has(entry.runner.name)) return { entry, reason: 'its name is also an entry of runners.json, which is used instead — rename that entry (or remove the pairing)' };
+    if (!isCatalogLoaded) return { entry, reason: 'the runners could not be loaded (the problems are below)' };
+    try {
+      buildPairedRunnerConfig(entry.runner, hub);
+    } catch (error) {
+      if (error instanceof PairedRunnerSetupError) return { entry, reason: `this machine cannot reach it: ${error.message}` };
+      throw error;
+    }
+    return { entry, reason: 'the runners could not be loaded (the problems are below)' };
+  });
 }
 
 /** @description Print the machine view; resolves with the exit code (1 when a runners file is broken: what loads is still shown, the problems go to stderr). */
@@ -55,7 +78,8 @@ export async function runMachineView(io: CliIo, deps: MachineViewDeps): Promise<
       return [{ runner, report, paired }];
     });
   }
-  io.stdout(formatMachineView({ runners: machines, pending: readPendingFile(deps.ctx.dir).pending, warnings: load.config?.warnings ?? [], nowMs: deps.now() }));
+  const leftOut = listLeftOutRunners(deps.ctx, runners, overview.entries, load.config !== null);
+  io.stdout(formatMachineView({ runners: machines, leftOut, pending: readPendingFile(deps.ctx.dir).pending, warnings: load.config?.warnings ?? [], nowMs: deps.now() }));
   if (load.status !== 'invalid') return 0;
   io.stderr(`${load.errors.map((error) => `runners: ${error}`).join('\n')}\n`);
   return 1;

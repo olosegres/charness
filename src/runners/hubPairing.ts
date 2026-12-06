@@ -20,7 +20,7 @@ import {
 } from './hubRegistry';
 import { encodePairCode, type PairCodePayload } from './pairCode';
 import { pairingLifetimeMs } from './pairingTiming';
-import { assignShortNameLocked } from './shortNames';
+import { assignShortNameLocked, readStoredShortNames } from './shortNames';
 import { createRandomId, generateEd25519KeyPair, getPublicKeyFingerprint } from './sshKeys';
 
 /**
@@ -197,9 +197,10 @@ export function pickFreeRunnerName(suggestedName: string, takenNames: ReadonlySe
   }
 }
 
+/** Every word a new runner's name must not be: the names of the paired and hand-made runners, and every stored short name (a name equal to another runner's short name would take that word from it). */
 function getTakenRunnerNames(ctx: HubContext, paired: readonly PairedRunner[]): Set<string> {
   const handMade = loadRunnersConfigAt(getHandMadeRunnersPath(ctx.dir)).config?.runners ?? [];
-  return new Set([...paired.map((runner) => runner.name), ...handMade.map((runner) => runner.name)]);
+  return new Set([...paired.map((runner) => runner.name), ...handMade.map((runner) => runner.name), ...readStoredShortNames(ctx.dir)]);
 }
 
 function buildRedeemReply(runner: PairedRunner, hubPublicKey: string, packageId: string | null): RedeemReply {

@@ -309,13 +309,13 @@ describe('/runners end to end: built charness, fake Bot API, loopback sshd, a ru
     return names;
   }
 
-  /** The names of the machines a list message shows, in order (the heading line of each block starts with the name). */
   /** How `/runners` heads a paired machine: `name (short)`, the name alone when its short name is the same or it has none. */
   function readRunnerTitle(id: string, name: string): string {
     const shortName = readJson<ShortNamesFile>(getShortNamesPath(getRegistryDir())).paired[id];
     return shortName === undefined || shortName === name ? name : `${name} (${shortName})`;
   }
 
+  /** The names of the machines a list message shows, in order (the heading line of each block starts with the name, then the short name when it differs). */
   function readListedNames(text: string): string[] {
     return [...text.matchAll(/^([a-z0-9-]+)(?: \([a-z0-9]+\))? — /gm)].map((match) => match[1]);
   }

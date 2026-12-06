@@ -10,7 +10,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { getRunnerLinkPaths } from '../runners/hubPaths';
+import { getHandMadeRunnersPath, getRunnerLinkPaths } from '../runners/hubPaths';
+import { resetRunnersConfigCache } from '../remoteRun/runnersConfig';
 import { writePairedFile } from '../runners/hubRegistry';
 import { writeLidState, writeLinkState } from '../runners/linkControl';
 import { formatMachineView } from '../runners/runnersList';
@@ -82,6 +83,7 @@ describe('where a machine\'s link comes from', () => {
     const offline = (name: string) => ({ name, status: 'offline' as const, reason: 'not connected', lastSeenAtMs: null, lastProbe: null, groupLimits: {}, isPausedByHub: false });
     const text = formatMachineView({
       runners: overview.entries.map((entry) => ({ runner: { name: entry.runner.name, ssh: 'x', workDir: '/w' }, report: offline(entry.runner.name), paired: entry })),
+      leftOut: [],
       pending: [],
       warnings: [],
       nowMs,
@@ -127,11 +129,19 @@ describe('a machine whose Mac has its lid closed', () => {
 });
 
 describe('a machine\'s short name', () => {
-  it('the overview carries the short name its job ids start with; a machine without one, or a store that cannot be read, has none', async () => {
+  it('the overview carries the short name its job ids start with — its name when it has none, or the store cannot be read', async () => {
     pairBoth();
     fs.writeFileSync(getShortNamesPath(hub.ctx.dir), JSON.stringify({ paired: { a1b2c3d4e5f6: 'mc' }, handMade: {} }));
-    assert.deepEqual((await readRunnersOverview(hub.ctx, cacheDir, nowMs)).entries.map((entry) => entry.shortName), ['mc', undefined]);
+    assert.deepEqual((await readRunnersOverview(hub.ctx, cacheDir, nowMs)).entries.map((entry) => entry.shortName), ['mc', 'box']);
     fs.writeFileSync(getShortNamesPath(hub.ctx.dir), '{ not json');
-    assert.deepEqual((await readRunnersOverview(hub.ctx, cacheDir, nowMs)).entries.map((entry) => entry.shortName), [undefined, undefined]);
+    assert.deepEqual((await readRunnersOverview(hub.ctx, cacheDir, nowMs)).entries.map((entry) => entry.shortName), ['mac', 'box']);
+  });
+
+  it('by the catalog\'s rule: a stored short name that is another runner\'s name is set aside, as `charness runners` does — the screen never heads two machines with one word', async () => {
+    pairBoth();
+    fs.writeFileSync(getShortNamesPath(hub.ctx.dir), JSON.stringify({ paired: { a1b2c3d4e5f6: 'ci' }, handMade: {} }));
+    fs.writeFileSync(getHandMadeRunnersPath(hub.ctx.dir), JSON.stringify({ runners: [{ name: 'ci', ssh: 'u@ci.example', workDir: '/w' }] }));
+    resetRunnersConfigCache();
+    assert.deepEqual((await readRunnersOverview(hub.ctx, cacheDir, nowMs)).entries.map((entry) => entry.shortName), ['mac', 'box']);
   });
 });

@@ -59,6 +59,12 @@ export function loadShortNames(hubDir: string): ConfigFileLoad<ShortNamesFile> {
   return loader.load(getShortNamesPath(hubDir));
 }
 
+/** @description Every short name stored for a runner (paired and hand-made): words a new runner's NAME must not take either. None when the store cannot be read. */
+export function readStoredShortNames(hubDir: string): string[] {
+  const load = loadShortNames(hubDir);
+  return load.status === 'invalid' ? [] : [...Object.values(load.config.paired), ...Object.values(load.config.handMade)];
+}
+
 /** @description Forget the cached loads (tests that swap files under one path). */
 export function resetShortNamesCache(): void {
   loader.resetCache();

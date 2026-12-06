@@ -1,5 +1,5 @@
 /**
- * @description `charness remote-run clean` through the real CLI entry (`runRemoteRunCli`) with a fake `ssh` on the PATH that records every remote command line and answers a canned text per runner: the copy of the
+ * @description `charness runners clean` through the real CLI entry (`runRunnersCli`) with a fake `ssh` on the PATH that records every remote command line and answers a canned text per runner: the copy of the
  * project this is run in (no word) or the named one is asked for on EVERY runner, in parallel; each runner has its line on stdout in the order of the catalog; the exit code is 125 only when a copy is still there
  * although it was asked to go (in use, would not go, timed out, failed) and 0 for «nothing to clean» and for a runner that could not be reached; a paired runner whose link is down, or whose Mac has the lid shut, is
  * not called at all. The script side of `clean` is proven against the real script in `remoteRunRunnerScriptDiskCopies.test.ts`.
@@ -16,7 +16,7 @@ import path from 'path';
 import { cleanOnRunner } from '../remoteRun/commands';
 import { markJobFetched } from '../remoteRun/jobFiles';
 import { lidClosedReason } from '../remoteRun/runners';
-import { runRemoteRunCli } from '../remoteRun/remoteRunCli';
+import { runRunnersCli } from '../runners/runnersCli';
 import { RemoteRunError, RunnerUnreachableError } from '../remoteRun/remoteRunError';
 import { prepareCallTimeoutMs, shortCallTimeoutMs, type RunnerClient } from '../remoteRun/runnerClient';
 import type { SshRunResult } from '../remoteRun/ssh';
@@ -97,14 +97,14 @@ afterEach(async () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-describe('remote-run clean', () => {
+describe('charness runners clean', () => {
   it('names the project copy of the folder it is run in (no word) on EVERY runner and prints one line per runner, in the catalog\'s order, with what each freed', async () => {
     writeRunners(['box1', 'box2']);
     const { slug } = getProjectContext(projectDir);
     answer('box1.example', `removed=${slug} freed_kb=${41 * 1024 * 1024} why=clean\n`);
     answer('box2.example', `absent=${slug}\n`);
     const { io, out, err } = createIo();
-    assert.equal(await runRemoteRunCli(['clean'], io), 0);
+    assert.equal(await runRunnersCli(['clean'], io), 0);
     assert.deepEqual(out.join('').split('\n').filter((line) => line !== ''), [`box1: removed the project copy ${slug} (freed 41 GB)`, `box2: no copy of ${slug} (nothing to clean)`]);
     assert.match(err.join(''), new RegExp(`^remote-run: cleaning ${slug} on box1, box2 \\(removing a big copy can take minutes\\)`));
     const cleanCalls = readCalls().filter((call) => call.includes(' clean '));
@@ -119,7 +119,7 @@ describe('remote-run clean', () => {
     answer('box1.example', 'removed=other-0123456789 freed_kb=1048576 why=clean\n');
     const { io, out } = createIo();
     io.cwd = outside;
-    assert.equal(await runRemoteRunCli(['clean', 'other-0123456789'], io), 0);
+    assert.equal(await runRunnersCli(['clean', 'other-0123456789'], io), 0);
     assert.equal(out.join(''), 'box1: removed the project copy other-0123456789 (freed 1 GB)\n');
     assert.ok(readCalls().some((call) => call.endsWith(' clean /w other-0123456789')));
   });
@@ -130,7 +130,7 @@ describe('remote-run clean', () => {
     fs.mkdirSync(outside);
     const { io, err } = createIo();
     io.cwd = outside;
-    assert.equal(await runRemoteRunCli(['clean'], io), 125);
+    assert.equal(await runRunnersCli(['clean'], io), 125);
     assert.match(err.join(''), /is not inside a git working tree/);
     assert.deepEqual(readCalls(), []);
   });
@@ -142,7 +142,7 @@ describe('remote-run clean', () => {
     answer('box2.example', `removed=${slug} freed_kb=2097152 why=clean\n`);
     answer('box3.example', `stuck=${slug}\n`);
     const { io, out } = createIo();
-    assert.equal(await runRemoteRunCli(['clean'], io), 125);
+    assert.equal(await runRunnersCli(['clean'], io), 125);
     assert.deepEqual(out.join('').split('\n').filter((line) => line !== ''), [
       'box1: NOT cleaned — box1-abc234 is running in it — `charness runners wait box1-abc234` (or `charness runners kill box1-abc234`), then clean again',
       `box2: removed the project copy ${slug} (freed 2 GB)`,
@@ -155,7 +155,7 @@ describe('remote-run clean', () => {
     const { slug } = getProjectContext(projectDir);
     fs.writeFileSync(path.join(root, 'answers', 'box1.example.exit'), '125');
     let { io, out } = createIo();
-    assert.equal(await runRemoteRunCli(['clean'], io), 125);
+    assert.equal(await runRunnersCli(['clean'], io), 125);
     assert.equal(out.join(''), 'box1: NOT cleaned — it broke\n');
 
     // A paired runner nobody listens for: offline without any ssh call.
@@ -167,7 +167,7 @@ describe('remote-run clean', () => {
     writePairedFile(hubDir, { rev: 1, runners: [createPairedRunnerFixture({ name: 'mac' })] });
     const callsBefore = readCalls().length;
     ({ io, out } = createIo());
-    assert.equal(await runRemoteRunCli(['clean'], io), 0);
+    assert.equal(await runRunnersCli(['clean'], io), 0);
     assert.equal(out.join(''), `mac: not reached (the runner is not connected) — its copy of ${slug}, if any, stays; clean again when it is back\n`);
     assert.equal(readCalls().length, callsBefore, 'it was not called');
   });
@@ -177,7 +177,7 @@ describe('remote-run clean', () => {
     const { slug } = getProjectContext(projectDir);
     fs.writeFileSync(path.join(root, 'answers', 'box1.example.exit'), '255');
     const { io, out } = createIo();
-    assert.equal(await runRemoteRunCli(['clean'], io), 0);
+    assert.equal(await runRunnersCli(['clean'], io), 0);
     assert.match(out.join(''), new RegExp(`^box1: not reached \\(.+\\) — its copy of ${slug}, if any, stays; clean again when it is back\n$`));
   });
 
@@ -194,7 +194,7 @@ describe('remote-run clean', () => {
     writeLinkState(hubDir, runner.id, { pid: process.pid, sinceMs: nowMs - 1000, lastBeatMs: nowMs, endedAtMs: null });
     writeLidState(hubDir, runner.id, { isClosed: true, reportedAtMs: nowMs });
     const { io, out } = createIo();
-    assert.equal(await runRemoteRunCli(['clean', 'myapp-0123456789'], io), 0);
+    assert.equal(await runRunnersCli(['clean', 'myapp-0123456789'], io), 0);
     assert.match(out.join(''), /^mac: not reached \(its Mac has the lid closed\)/);
     assert.equal(lidClosedReason, 'its Mac has the lid closed', 'the one wording, shared with the probe\'s gate');
     assert.deepEqual(readCalls(), []);
@@ -202,10 +202,10 @@ describe('remote-run clean', () => {
 
   it('the usage names the command and what refuses it', async () => {
     const { io, out } = createIo();
-    assert.equal(await runRemoteRunCli(['--help'], io), 0);
+    assert.equal(await runRunnersCli(['--help'], io), 0);
     const usage = out.join('');
-    assert.match(usage, /charness remote-run clean \[<slug>\]/);
-    const clean = usage.slice(usage.indexOf('charness remote-run clean'), usage.indexOf('Exit codes:')).replace(/\s+/g, ' ');
+    assert.match(usage, /charness runners clean \[<copy name>\]/);
+    const clean = usage.slice(usage.indexOf('charness runners clean'), usage.indexOf('  Machines')).replace(/\s+/g, ' ');
     assert.match(clean, /remove this project folder's copy from every runner/);
     assert.match(clean, /shared by every task run from the folder: clean when the LAST of them is closed/);
     assert.match(clean, /Refused \(exit 125\) while a job of it runs or waits, an exec runs in it, a job is being submitted, or a job that ended under an hour ago was not fetched \(wait \/ fetch it\)/);

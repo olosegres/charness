@@ -81,8 +81,7 @@ export function formatJobList(entries: readonly JobEntry[], nowMs: number): stri
   return rows.map((row) => row.map((cell, column) => (column === row.length - 1 ? cell : cell.padEnd(widths[column]))).join('  ').trimEnd());
 }
 
-/** @description The block of `status <id>`. */
-/** `runnerTitle`: how the runner is named in the `runner:` line (`studio-mac (mac)`); the job's own record of its name by default. */
+/** @description The block of `status <job id>`. `runnerTitle`: how the runner is named in the `runner:` line (`studio-mac (mac)`); the job's own record of its name by default. */
 export function formatJobStatus(entry: JobEntry, nowMs: number, runnerTitle: string = entry.meta.runner): string {
   const runSeconds = getRunSeconds(entry, nowMs);
   const state = describeJobState(entry.outcome);

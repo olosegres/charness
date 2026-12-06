@@ -1,6 +1,7 @@
 import { buildPairedRunnerConfig, PairedRunnerSetupError } from '../remoteRun/pairedRunners';
 import { probeAllTimeoutMs } from '../remoteRun/probeTiming';
 import { probeRunners, readLastProbe } from '../remoteRun/runners';
+import { getPairedRunnerShortNames } from '../remoteRun/runnersCatalog';
 import { createRunnerClient } from '../remoteRun/runnerClient';
 import { ensureRemoteRunCacheDir } from '../remoteRun/ssh';
 import type { RunnerReport } from '../remoteRun/probe';
@@ -8,7 +9,7 @@ import type { RunnerScreenEntry } from '../utils/runnersScreenPlan';
 import type { HubContext } from './hubPaths';
 import { readPairedFile, readPendingFile, type PairedRunner } from './hubRegistry';
 import { getRunnerLinkStatus } from './linkControl';
-import { loadShortNames } from './shortNames';
+
 
 /**
  * @description What the `/runners` screen shows, read in two steps so it can open at once: {@link readRunnersOverview} is the registry,
@@ -28,11 +29,11 @@ export interface RunnersOverview {
   openPairingExpiries: number[];
 }
 
-async function readEntry(ctx: HubContext, runner: PairedRunner, cacheDir: string, shortNames: Readonly<Record<string, string>>): Promise<OverviewEntry> {
+async function readEntry(ctx: HubContext, runner: PairedRunner, cacheDir: string, shortNames: ReadonlyMap<string, string>): Promise<OverviewEntry> {
   const status = await getRunnerLinkStatus(ctx.dir, runner.id);
   // Only a report taken since this machine was paired is its own: its name may have belonged to a machine that was removed.
   const snapshot = readLastProbe(cacheDir, runner.name, runner.pairedAtMs);
-  const shortName = shortNames[runner.id];
+  const shortName = shortNames.get(runner.id);
   return {
     runner,
     ...(shortName === undefined ? {} : { shortName }),
@@ -47,8 +48,8 @@ async function readEntry(ctx: HubContext, runner: PairedRunner, cacheDir: string
 /** @description The overview without any ssh call: the registry, which links are up, the last snapshots. */
 export async function readRunnersOverview(ctx: HubContext, cacheDir: string, nowMs: number): Promise<RunnersOverview> {
   const paired = readPairedFile(ctx.dir);
-  const shortNames = loadShortNames(ctx.dir);
-  const pairedShortNames = shortNames.status === 'invalid' ? {} : shortNames.config.paired;
+  // Read by the catalog's rule, so `/runners` heads a machine as `charness runners` does (a stored short name that clashes is set aside there too).
+  const pairedShortNames = getPairedRunnerShortNames(ctx.dir, paired.runners);
   return {
     revision: paired.rev,
     entries: await Promise.all(paired.runners.map((runner) => readEntry(ctx, runner, cacheDir, pairedShortNames))),

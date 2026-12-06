@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
+import { getEditDistance } from '../utils/editDistance';
 
 /**
  * @description The input of a bot MCP tool: an object that REFUSES a key it does not list. A plain raw shape handed to
@@ -31,34 +32,6 @@ function normalizeKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-/** Edit distance where a swapped adjacent pair (`coutn`) costs one edit, the commonest typo; keys are short, so the full table is cheap. */
-function getEditDistance(left: string, right: string): number {
-  const table = Array.from({ length: left.length + 1 }, (_, leftIndex) => {
-    const row = new Array<number>(right.length + 1).fill(0);
-    row[0] = leftIndex;
-    return row;
-  });
-  for (let rightIndex = 0; rightIndex <= right.length; rightIndex += 1) table[0][rightIndex] = rightIndex;
-  for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
-    for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
-      const substitutionCost = left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1;
-      table[leftIndex][rightIndex] = Math.min(
-        table[leftIndex - 1][rightIndex] + 1,
-        table[leftIndex][rightIndex - 1] + 1,
-        table[leftIndex - 1][rightIndex - 1] + substitutionCost,
-      );
-      const isSwappedPair =
-        leftIndex > 1 &&
-        rightIndex > 1 &&
-        left[leftIndex - 1] === right[rightIndex - 2] &&
-        left[leftIndex - 2] === right[rightIndex - 1];
-      if (isSwappedPair) {
-        table[leftIndex][rightIndex] = Math.min(table[leftIndex][rightIndex], table[leftIndex - 2][rightIndex - 2] + 1);
-      }
-    }
-  }
-  return table[left.length][right.length];
-}
 
 /** How near `allowedKey` is to `unknownKey` — lower is nearer; `null` = not a near match. Kinds do not mix: any exact beats any held beats any typo. */
 function getKeyDistance(unknownKey: string, allowedKey: string): number | null {

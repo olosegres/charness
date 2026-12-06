@@ -229,7 +229,7 @@ describe('charness runners', () => {
     await runCli(['pair', '--host', 'host.example']);
     const run = await runCli(['ls']);
     assert.equal(run.code, 0, run.stderr);
-    assert.match(run.stdout, /^mac-mini \(mac\) — offline \(the runner is not connected\) · never seen\n {2}macOS 15\.1 \(arm64\) · run by hand · charness-runner 3\.7\.0 \(as it reported at pairing\)\n {2}paired \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/m);
+    assert.match(run.stdout, /^mac-mini \(mac\) — offline \(the runner is not connected\) · never seen\n {2}macOS 15\.1 \(arm64\) · run by hand · charness-runner 3\.7\.0 \(as it reported at pairing\) · jobs at once: 1\n {2}paired \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/m);
     assert.match(run.stdout, /\n\nPairing code open until .* \(host\.example:22\)\n$/);
   });
 
@@ -259,6 +259,18 @@ describe('charness runners', () => {
     assert.match(run.stdout, /^box1 — online · Ubuntu 24\.04/m);
     assert.match(run.stdout, /^mac-mini \(mac\) — online · Ubuntu 24\.04/m);
     assert.match(run.stdout, /^ {2}paired \d{4}-/m);
+  });
+
+  it('ls keeps every registry entry: a paired runner whose name is also in runners.json is listed with why it is not used, and the jobs at once it would run', async () => {
+    await pairMachine('Mac Mini');
+    await runCli(['jobs-at-once', 'mac-mini', '3']);
+    fs.writeFileSync(getRunnersConfigPath(fixture.root), JSON.stringify({ runners: [{ name: 'mac-mini', ssh: 'u@mini.example', workDir: '/w' }] }));
+    const offline: RunnersCliDeps['probe'] = async (clients) => clients.map((client): RunnerReport => ({ name: client.runner.name, status: 'offline', reason: 'test', lastSeenAtMs: null, lastProbe: null, groupLimits: {}, isPausedByHub: false }));
+    const run = await runCli(['ls'], createDeps({ probe: offline }));
+    assert.equal(run.code, 1, 'the clash is an error of the catalog');
+    assert.match(run.stdout, /^mac-mini — offline \(test\)/m, 'the runners.json entry, as probed');
+    assert.match(run.stdout, /^mac-mini — not used: its name is also an entry of runners\.json, which is used instead — rename that entry \(or remove the pairing\)\n {2}macOS 15\.1 \(arm64\) · run by hand · charness-runner 3\.7\.0 \(as it reported at pairing\) · jobs at once: 3\n {2}paired /m);
+    assert.match(run.stderr, /runner "mac-mini" is in runners\.json and also paired/);
   });
 
   it('ls gives a runner paired before short names its default, and says a short name that clashes instead of failing', async () => {
@@ -456,7 +468,7 @@ describe('charness runners', () => {
   it('an unknown word is a usage error that says how to run a command — never a job; help prints the usage', async () => {
     const unknown = await runCli(['frobnicate']);
     assert.equal(unknown.code, 2);
-    assert.equal(unknown.stderr, 'runners: unknown command "frobnicate"\nTo run a command on a runner: charness runners run <runner|any> <command…>\n');
+    assert.equal(unknown.stderr, 'runners: unknown command "frobnicate"\nTo run it as a command on a runner: charness runners run any frobnicate\n');
     const help = await runCli(['help']);
     assert.equal(help.code, 0);
     assert.match(help.stdout, /charness runners pair --host/);
@@ -518,16 +530,16 @@ describe('the machine view text', () => {
 
   it('a paired runner\'s block carries its link\'s trouble under it — and nothing when the link is as it was', () => {
     const base = { runner, isOnline: true, lastSeenMs: startMs, probe: null };
-    const changed = formatMachineView({ runners: [{ runner: catalogEntry, report: neverSeen, paired: { ...base, linkConcern: { kind: 'sourceChanged', fromSource: '198.51.100.7', toSource: '203.0.113.9', atMs: startMs, isLiveReplacement: false } } }], pending: [], warnings: [], nowMs: startMs });
+    const changed = formatMachineView({ runners: [{ runner: catalogEntry, report: neverSeen, paired: { ...base, linkConcern: { kind: 'sourceChanged', fromSource: '198.51.100.7', toSource: '203.0.113.9', atMs: startMs, isLiveReplacement: false } } }], leftOut: [], pending: [], warnings: [], nowMs: startMs });
     assert.match(changed, /^box1 \(linux\) — offline/);
     assert.match(changed, /\n {2}\(its link now comes from 203\.0\.113\.9, before from 198\.51\.100\.7, \d{4}-\d{2}-\d{2} \d{2}:\d{2}\)\n$/);
-    const fight = formatMachineView({ runners: [{ runner: catalogEntry, report: neverSeen, paired: { ...base, linkConcern: { kind: 'fighting', sources: ['198.51.100.7', '203.0.113.9'], changeCount: 3, atMs: startMs } } }], pending: [], warnings: [], nowMs: startMs });
+    const fight = formatMachineView({ runners: [{ runner: catalogEntry, report: neverSeen, paired: { ...base, linkConcern: { kind: 'fighting', sources: ['198.51.100.7', '203.0.113.9'], changeCount: 3, atMs: startMs } } }], leftOut: [], pending: [], warnings: [], nowMs: startMs });
     assert.match(fight, / {2}\(links from 198\.51\.100\.7, 203\.0\.113\.9 keep replacing each other: 3 switches in 10 minutes — two machines may be using this runner's key;/);
-    assert.ok(!formatMachineView({ runners: [{ runner: catalogEntry, report: neverSeen, paired: base }], pending: [], warnings: [], nowMs: startMs }).includes('(its link'), 'nothing to say');
+    assert.ok(!formatMachineView({ runners: [{ runner: catalogEntry, report: neverSeen, paired: base }], leftOut: [], pending: [], warnings: [], nowMs: startMs }).includes('(its link'), 'nothing to say');
   });
 
   it('a hand-made runner has no pairing lines, and its heading is its name alone when its short name is the same', () => {
-    const text = formatMachineView({ runners: [{ runner: { ...catalogEntry, shortName: 'box1' }, report: neverSeen, paired: null }], pending: [], warnings: [], nowMs: startMs });
+    const text = formatMachineView({ runners: [{ runner: { ...catalogEntry, shortName: 'box1' }, report: neverSeen, paired: null }], leftOut: [], pending: [], warnings: [], nowMs: startMs });
     assert.equal(text, 'box1 — offline (not connected) · never seen\n');
   });
 
@@ -539,20 +551,33 @@ describe('the machine view text', () => {
     assert.equal(getCurrentServiceKind(registryByHand, null), 'foreground', 'never probed');
   });
 
+  it('a paired runner the catalog does not offer is still a block, with why, under the others', () => {
+    const text = formatMachineView({ runners: [], leftOut: [{ entry: { runner, isOnline: false, lastSeenMs: null, probe: null }, reason: 'this machine cannot reach it: the path of the hub key holds a quote' }], pending: [], warnings: [], nowMs: startMs });
+    assert.match(text, /^box1 — not used: this machine cannot reach it: the path of the hub key holds a quote\n {2}Ubuntu 24\.04 \(x86_64\) · system service · charness-runner 3\.7\.0 \(as it reported at pairing\) · jobs at once: 1\n {2}paired /);
+  });
+
   it('lists only the codes that are still open', () => {
     const open = { pairId: 'a', publicKey: runner.publicKey, keyFingerprint: 'x', expiresAtMs: startMs + 1000, host: 'host.example', port: 22, label: 'l', messageRef: null };
-    const text = formatMachineView({ runners: [], pending: [open, { ...open, expiresAtMs: startMs - 1 }], warnings: [], nowMs: startMs });
+    const text = formatMachineView({ runners: [], leftOut: [], pending: [open, { ...open, expiresAtMs: startMs - 1 }], warnings: [], nowMs: startMs });
     assert.equal(text.match(/Pairing code open/g)?.length, 1);
   });
 });
 
 describe('an unknown word after `charness runners`', () => {
-  it('says what it most likely meant — a synonym, or a verb within two edits — and always how to run a command', () => {
-    assert.equal(describeUnknownVerb('list'), 'runners: unknown command "list" — did you mean `charness runners jobs` (the jobs) or `charness runners` (the machines)?\nTo run a command on a runner: charness runners run <runner|any> <command…>\n');
-    assert.match(describeUnknownVerb('cancel'), /did you mean `charness runners kill <job id>`\?/);
-    assert.match(describeUnknownVerb('tail'), /did you mean `charness runners logs <job id>`\?/);
-    assert.match(describeUnknownVerb('stauts'), /did you mean `charness runners status <job id>`\?/);
-    assert.match(describeUnknownVerb('rm'), /`charness runners remove <runner>` \(a runner\) or `charness runners clean` \(a project's copy\)/);
-    assert.equal(describeUnknownVerb('yarn').split('\n')[0], 'runners: unknown command "yarn"');
+  const named = { runners: [{ name: 'studio-mac', shortName: 'mac', ssh: 'x', workDir: '/w' }] };
+
+  it('says what it most likely meant — a synonym, or a verb within two edits (a swapped pair is one) — and the words as a ready `run` line', () => {
+    assert.equal(describeUnknownVerb(['list'], named), 'runners: unknown command "list" — did you mean `charness runners jobs` (the jobs) or `charness runners` (the machines)?\nTo run it as a command on a runner: charness runners run any list\n');
+    assert.match(describeUnknownVerb(['cancel', 'mac-3'], named), /did you mean `charness runners kill <job id>`\?/);
+    assert.match(describeUnknownVerb(['tail'], named), /did you mean `charness runners logs <job id>`\?/);
+    assert.match(describeUnknownVerb(['stauts'], named), /did you mean `charness runners status <job id>`\?/);
+    assert.match(describeUnknownVerb(['jbos'], named), /did you mean `charness runners jobs` \(the jobs\)\?/);
+    assert.match(describeUnknownVerb(['rm'], named), /`charness runners remove <runner>` \(a runner\) or `charness runners clean` \(a project's copy\)/);
+  });
+
+  it('a forgotten `run`: a runner word first puts it after `run`, anything else runs on any', () => {
+    assert.equal(describeUnknownVerb(['mac', 'yarn', 'test'], named), 'runners: unknown command "mac"\nTo run it on mac: charness runners run mac yarn test\n');
+    assert.equal(describeUnknownVerb(['studio-mac', 'echo', 'a b'], named).split('\n')[1], "To run it on studio-mac: charness runners run studio-mac echo 'a b'");
+    assert.equal(describeUnknownVerb(['yarn', 'test'], named), 'runners: unknown command "yarn"\nTo run it as a command on a runner: charness runners run any yarn test\n');
   });
 });
