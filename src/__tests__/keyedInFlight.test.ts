@@ -1,6 +1,6 @@
 /**
  * @description The per-key count of what is in flight: a mark stands until EVERY handling of the key has ended, an end counts once
- * however often it is called, and other keys are not touched.
+ * however often it is called, other keys are not touched, and `onCleared` runs when the last handling of a key ends.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -45,5 +45,32 @@ describe('KeyedInFlight', () => {
     const endA = inFlight.begin('a');
     assert.equal(inFlight.has('b'), false);
     endA();
+  });
+
+  it('runs onCleared when the last handling of the key ends, already cleared, and not before', () => {
+    const inFlight = new KeyedInFlight();
+    const cleared: boolean[] = [];
+    const endFirst = inFlight.begin('a', () => cleared.push(inFlight.has('a')));
+    const endSecond = inFlight.begin('a', () => cleared.push(inFlight.has('a')));
+    endFirst();
+    assert.deepEqual(cleared, [], 'the second handling still runs');
+    endSecond();
+    assert.deepEqual(cleared, [false], 'the key is cleared when the callback runs');
+  });
+
+  it('runs onCleared once however often its end is called, and never for an end that leaves another handling', () => {
+    const inFlight = new KeyedInFlight();
+    let clearedCount = 0;
+    const endFirst = inFlight.begin('a', () => { clearedCount += 1; });
+    const endSecond = inFlight.begin('a');
+    endFirst();
+    endFirst();
+    assert.equal(clearedCount, 0, 'the second handling is still in flight');
+    endSecond();
+    assert.equal(clearedCount, 0, 'the callback belongs to the handling that did not clear the key');
+    const endThird = inFlight.begin('a', () => { clearedCount += 1; });
+    endThird();
+    endThird();
+    assert.equal(clearedCount, 1);
   });
 });

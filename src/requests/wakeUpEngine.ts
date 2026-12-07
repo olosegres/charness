@@ -1,4 +1,5 @@
 import { keyToString, type SessionKey } from '../sessionKey';
+import { KeyedInFlight } from '../utils/keyedInFlight';
 import type { RequestLedger } from './requestLedger';
 import { checkIsHeldBetweenTurns, pickRequestToArmUnder, type RequestScheduleWait } from './scheduleWait';
 import type { OpenRequestState, RequestAlertReason, RequestAnswerKind, RequestWakeUpReason } from './types';
@@ -210,8 +211,8 @@ export class RequestWakeUpEngine {
   private readonly answerTails = new Map<string, WatchedAnswerTail>();
   /** The request whose tail was last reminded and how often, by serialized conversation key (the reminder cap). */
   private readonly answerTailReminders = new Map<string, { requestId: string; count: number }>();
-  /** How many posts are on their way to their write, by serialized conversation key ({@link notePostInFlight}). */
-  private readonly postsInFlight = new Map<string, number>();
+  /** The posts on their way to their write, by serialized conversation key ({@link notePostInFlight}). */
+  private readonly postsInFlight = new KeyedInFlight();
   /** The wake-up deliveries handed to a post in flight, by serialized conversation key, in the order they were decided. */
   private readonly wakesHandedToPost = new Map<string, Array<() => Promise<void>>>();
   private pollTimer: NodeJS.Timeout | null = null;
@@ -727,22 +728,19 @@ export class RequestWakeUpEngine {
    * ({@link settleEndedTurnsForPost}) and delivers it after its own write, so the prompt that waited for the turn starts the next one and
    * the reminder joins it (written first, the reminder would start that turn and the reminded request would read as its starter). The
    * release delivers what is still handed over once the last post in flight is done: one that never took it (held over a limit wait,
-   * an ensure that failed) or a wake decided after its settle. It never rejects, and a second call does nothing.
+   * an ensure that failed) or a wake decided after its settle. It never rejects; a second call ends nothing again and starts no delivery.
    */
   notePostInFlight(key: SessionKey): () => Promise<void> {
     const conversationKey = keyToString(key);
-    this.postsInFlight.set(conversationKey, (this.postsInFlight.get(conversationKey) ?? 0) + 1);
-    let isReleased = false;
+    // The last post's end takes the handed wakes and starts their delivery in the same synchronous step that clears the mark, as it
+    // always did; the release awaits it.
+    let delivery: Promise<void> = Promise.resolve();
+    const end = this.postsInFlight.begin(conversationKey, () => {
+      delivery = this.takeWakesHandedToPost(conversationKey)();
+    });
     return async () => {
-      if (isReleased) return;
-      isReleased = true;
-      const count = (this.postsInFlight.get(conversationKey) ?? 1) - 1;
-      if (count > 0) {
-        this.postsInFlight.set(conversationKey, count);
-        return;
-      }
-      this.postsInFlight.delete(conversationKey);
-      await this.takeWakesHandedToPost(conversationKey)();
+      end();
+      await delivery;
     };
   }
 

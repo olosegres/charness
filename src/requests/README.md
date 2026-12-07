@@ -759,10 +759,14 @@ match a process the prompt was not written to:
   answer, or another comment of the bot's, is delivered: then the next one is delivered anew); the account-moved and
   no-account notices carry none. It replaces the plain notice, is
   deduplicated per request and per wait, and a request opened mid-wait is told by the ledger's
-  `onRequestCreated` hook — but not while the limit is still being DECIDED (`limitDecisionsInProgress`, set for the whole of
-  `announceUsageLimitOrSwitch`): the wait is armed from the error on, yet a move to another account cancels it, so it is no fact to
-  tell before that decision. A request opened in that time hears nothing from the hook; the decision tells every request open when
-  it ends, that one included, only if the wait stands (`jiraFallbackNoticeE2e.test.ts`).
+  `onRequestCreated` hook — but not while the limit is still being DECIDED (`LimitWaitDecisions`, `limitWaitDecisions.ts`: one mark per
+  conversation AND wait, set for the whole of `announceUsageLimitOrSwitch`): the wait is armed from the error on, yet a move to another
+  account cancels it, so it is no fact to tell before that decision. A request opened in that time hears nothing from the hook; the
+  decision tells every request open when it ends, that one included, and only while the wait still stands
+  (`checkIsLimitWaitStanding`: the conversation is in that very wait — a move that failed after it cancelled the wait, `/quit`, `/new`, an
+  operator's message or a later limit's wait leave nothing to tell). The mark is released right before that announcement, so a request is
+  told by the hook or by the decision, never by neither or both; it belongs to one wait, so a decision still finishing a move does not
+  silence the wait a later limit armed (`limitWaitDecisions.test.ts`, `jiraFallbackNoticeE2e.test.ts`).
 - When the retry's "continue" nudge is forwarded, `trackContinuationTurn` watches its turn afresh and, after a
   LIMIT wait, restarts the counters. A wait that will not end by itself (auto-resume off, «Skip once»,
   the retry giving up) calls `stopWakingForLimitWait` — no alert; a later limit resume lifts it, otherwise the

@@ -19,6 +19,7 @@ import { RequestWakeUpEngine } from '../requests/wakeUpEngine';
 import {
   answerOpenRequestForLimitWait,
   answerOpenRequestsWithBotNotice,
+  checkIsLimitWaitStanding,
   getLimitWaitForNewRequest,
   getUsageLimitWaitIdentity,
   usageLimitWaitRepeatKey,
@@ -225,6 +226,36 @@ describe('getLimitWaitForNewRequest', () => {
     const offEpisode: LimitEpisodeState = { ...idle, isAutoResumeOffNoticed: true, isAutoResumeOn: false };
     assert.deepEqual(getLimitWaitForNewRequest(offEpisode), { kind: 'autoResumeOff' });
     assert.equal(getLimitWaitForNewRequest({ ...offEpisode, isAutoResumeOn: true }), null);
+  });
+});
+
+describe('checkIsLimitWaitStanding', () => {
+  const idle: LimitEpisodeState = { armedLimitWait: null, isAutoResumeOffNoticed: false, isAutoResumeOn: true };
+  const armedWait: UsageLimitWait = { kind: 'afterReset', resetAt, fireAt: resetAt + 1000 };
+
+  it('an armed wait stands while the conversation is in that very wait — also when it was re-armed from disk with its instant alone', () => {
+    assert.equal(checkIsLimitWaitStanding(armedWait, { ...idle, armedLimitWait: { fireAt: armedWait.fireAt, wait: armedWait } }), true);
+    assert.equal(checkIsLimitWaitStanding(armedWait, { ...idle, armedLimitWait: { fireAt: armedWait.fireAt } }), true);
+  });
+
+  it('an armed wait does not stand once it was cancelled — by the move that then failed, or by /quit, /new, the operator\'s message — or replaced by a later limit\'s', () => {
+    assert.equal(checkIsLimitWaitStanding(armedWait, idle), false);
+    const laterWait: UsageLimitWait = { kind: 'afterReset', resetAt: resetAt + 5000, fireAt: resetAt + 6000 };
+    assert.equal(checkIsLimitWaitStanding(armedWait, { ...idle, armedLimitWait: { fireAt: laterWait.fireAt, wait: laterWait } }), false);
+  });
+
+  it('the auto-resume-off wait stands while the notice of its episode does — not after a cancel clears it, nor once auto-resume is back on', () => {
+    const off: UsageLimitWait = { kind: 'autoResumeOff' };
+    const offEpisode: LimitEpisodeState = { ...idle, isAutoResumeOffNoticed: true, isAutoResumeOn: false };
+    assert.equal(checkIsLimitWaitStanding(off, offEpisode), true);
+    assert.equal(checkIsLimitWaitStanding(off, idle), false);
+    assert.equal(checkIsLimitWaitStanding(off, { ...offEpisode, isAutoResumeOn: true }), false);
+  });
+
+  it('a wait of one kind is not the other kind\'s', () => {
+    const off: UsageLimitWait = { kind: 'autoResumeOff' };
+    assert.equal(checkIsLimitWaitStanding(off, { ...idle, armedLimitWait: { fireAt: armedWait.fireAt, wait: armedWait } }), false);
+    assert.equal(checkIsLimitWaitStanding(armedWait, { ...idle, isAutoResumeOffNoticed: true, isAutoResumeOn: false }), false);
   });
 });
 

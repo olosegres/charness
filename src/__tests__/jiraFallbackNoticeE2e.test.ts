@@ -8,11 +8,18 @@
  *   → a person's @-mention on an issue not handed to the AI: its agent hits the usage limit and the conversation is being moved to the
  *     other account (the move's re-spawn is slowed to a few seconds), and a SECOND person's mention arrives meanwhile. The wait of the
  *     limit is armed until the move has cancelled it, and the second mention opens its request in that time: neither request is told
- *     «🚧 Usage limit reached — the answer will come after …» (the work did not wait), and the agent on the other account answers
+ *     «🚧 Usage limit reached — the answer will come after …» (the work did not wait), and the agent on the other account answers. The
+ *     bot's log proves the order the step is about: the limit's plan, the second request, the move
+ *   → the move cannot be made (the other account's launch is refused after a few seconds) while a second person's mention arrives: the
+ *     wait stands after all, so it is told to BOTH requests, the one opened meanwhile included — none missed, none doubled — and to
+ *     neither of them before the decision is made
+ *   → the move is made and cancels the wait, and then fails (the re-spawn that pins the rung's model is refused): no wait is left, so
+ *     nothing is told of one
  *   → the launches never touched Telegram
  *
- * Only when no account can take the work over is the wait announced: `jiraFallbackSwitchE2e.test.ts` covers that (auto switch OFF, no
- * account free); `limitWaitAnswer.test.ts` the choice of the announced wait per request.
+ * Which wait is told when, per request: `limitWaitAnswer.test.ts`; the marks of a decision under way, the exactly-once, the two limits in a
+ * row: `limitWaitDecisions.test.ts`. A decision that ends in a wait for want of any account (auto switch OFF, none free) is
+ * `jiraFallbackSwitchE2e.test.ts`.
  *
  * Nothing leaves the machine: Jira and the bot MCP are on loopback, the agent is the fake. Everything the test starts is stopped in
  * `after`.
@@ -26,14 +33,23 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { getPolledDecisions } from './jiraE2e/charnessLog';
-import { fakeClaudeApiErrorOnceFileName, fakeClaudeLaunchDelayFileName, fakeClaudeLoginFileName, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
+import {
+  fakeClaudeApiErrorOnceFileName,
+  fakeClaudeLaunchDelayFileName,
+  fakeClaudeLaunchRefusalDelayFileName,
+  fakeClaudeLoginFileName,
+  fakeClaudeRefuseLaunchFileName,
+  getLaunchSessionId,
+} from './jiraE2e/fakeClaudeContract';
 import {
   checkHasTurnOnLaunch,
   computeResetsAtIso,
   getAccountConfigDir,
   getLaunchOfTurn,
+  getSessionLaunches,
   getStatePath,
   readPersistedState,
+  waitForSessionRespawn,
   type PersistedState,
 } from './e2e/fallbackFlowKit';
 import {
@@ -59,7 +75,14 @@ import {
 
 /** The account an operator signed in by hand: nothing but a folder and a login on disk. */
 const adoptedAccount = 'second';
+const jiraProjectKey = 'PROJ';
 const movingIssueKey = 'PROJ-60';
+/** The issue whose move cannot be made at all: the launch on the other account is refused. */
+const refusedMoveIssueKey = 'PROJ-61';
+/** The issue whose move is made and then fails: the re-spawn that pins the rung's model is refused. */
+const pinnedMoveIssueKey = 'PROJ-62';
+/** A model the conversation does not run (the fake's launches run `opus`), so the move pins it with a re-spawn of its own. */
+const pinnedModel = 'sonnet';
 /** The first line of the wait a requester is told when no account can take the work over. */
 const limitNoticeRe = /Usage limit reached/;
 /**
@@ -67,6 +90,13 @@ const limitNoticeRe = /Usage limit reached/;
  * long, the window the second mention must land in (its poll, a second or so, is far shorter).
  */
 const respawnDelayMs = 8_000;
+/**
+ * How long the fake CLI waits before it refuses a launch: the decision of a move that is going to fail is under way that long. The
+ * second mention's poll (a second or so) and {@link quietWindowMs} fit well inside it.
+ */
+const refusalDelayMs = 6_000;
+/** How long a step watches for a comment that must NOT come: short against {@link refusalDelayMs}, long against a comment's delivery (tens of ms). */
+const quietWindowMs = 2_000;
 
 /** What the next turn of the fake agent ends on: the limit of an account, resetting a few days ahead. */
 const usageLimitErrorText = `You've hit your session limit · resets ${computeResetsAtIso(2)}`;
@@ -105,6 +135,51 @@ function listMentionDecisionsOf(issueKey: string): Array<{ issueKey: string; dec
   return getPolledDecisions(getCharness().output).filter((entry) => entry.issueKey.startsWith(`${issueKey}#mention:`));
 }
 
+/** The bot's `[fallback]` log line of `issueKey`'s conversation (`<connector>:<project>:<issue>`) whose text after the prefix matches `textPattern`. */
+function createFallbackLogPattern(issueKey: string, textPattern: string): RegExp {
+  return new RegExp(`\\[fallback\\] jira:${jiraProjectKey}:${issueKey}: ${textPattern}`);
+}
+
+/** The poll's log line that opened a request for the mention `mentionId` of `issueKey` (`[jira] poll: KEY#mention:<id> request`, among the poll's other entries). */
+function createRequestPollPattern(issueKey: string, mentionId: string | number): RegExp {
+  return new RegExp(`\\[jira\\] poll: .*${issueKey}#mention:${mentionId} request`);
+}
+
+/**
+ * Assert that `output` holds a line for each pattern, in this order — the order a step is about, read off the bot's own log instead of
+ * assumed from the steps' timing.
+ */
+function assertLogOrder(output: string, expected: Array<{ description: string; pattern: RegExp }>): void {
+  const positions = expected.map(({ description, pattern }) => {
+    const match = pattern.exec(output);
+    assert.ok(match, `the log has no line for: ${description}`);
+    return { description, index: match.index };
+  });
+  for (let position = 1; position < positions.length; position += 1) {
+    assert.ok(
+      positions[position - 1].index < positions[position].index,
+      `expected "${positions[position - 1].description}" before "${positions[position].description}" in the bot's log`,
+    );
+  }
+}
+
+/** Mention the AI on `issueKey` as `person` and wait until its agent answered (`[fake:answer]` issues): the conversation is up. */
+async function mentionAndAwaitAnswer(issueKey: string, person: typeof requester, text: string): Promise<void> {
+  fakeJira.addComment(issueKey, person, text, { mentions: [aiAccount] });
+  await waitFor(`${issueKey}: answered`, answerTimeoutMs, () =>
+    getCommentTexts(fakeJira.getIssue(issueKey)).some((comment) => comment.includes(`Fake final answer for ${issueKey}`)));
+}
+
+/** The comments of `issueKey` that tell a wait (a usage-limit notice). */
+function listLimitNotices(issueKey: string): string[] {
+  return getCommentTexts(fakeJira.getIssue(issueKey)).filter((text) => limitNoticeRe.test(text));
+}
+
+/** Hold for `ms`: the one way to watch a comment that must not come. */
+function holdFor(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 describe('The usage-limit notice of a Jira conversation that moves to another account end to end: built charness serving Jira only, fake Jira, fake claude', () => {
   registerJiraFlowHooks({
     layoutPrefix: 'charness-j-fbnotice-',
@@ -132,6 +207,7 @@ describe('The usage-limit notice of a Jira conversation that moves to another ac
   it('a mention hits the limit and a second person mentions the AI while the conversation is being moved: the wait the move cancels is told to neither request', async () => {
     const delayPath = path.join(getLayout().fakeStateDir, fakeClaudeLaunchDelayFileName);
     fs.writeFileSync(delayPath, respawnDelayMs.toString());
+    const outputStart = getCharness().output.length;
     try {
       createMentionIssue(movingIssueKey);
       const issue = fakeJira.getIssue(movingIssueKey);
@@ -150,7 +226,97 @@ describe('The usage-limit notice of a Jira conversation that moves to another ac
         checkHasWorkedOnAdoptedAccount(movingIssueKey) && getCommentTexts(issue).some((text) => text.includes(`Fake final answer for ${movingIssueKey}`)));
       const comments = getCommentTexts(issue);
       assert.ok(comments.every((text) => !limitNoticeRe.test(text)), `a request opened during the move was told of a wait that never was: ${comments.join(' | ')}`);
+
+      // The precondition from the bot's own log: the limit was decided (a move planned), THEN the second request opened, THEN the move
+      // went through — the order in which the second request meets a wait the move is about to cancel.
+      assertLogOrder(getCharness().output.slice(outputStart), [
+        { description: 'the limit plans the move to the other account', pattern: createFallbackLogPattern(movingIssueKey, 'usage limit on .*switch plan: auto') },
+        { description: 'the second mention opens its request', pattern: createRequestPollPattern(movingIssueKey, secondMentionId) },
+        { description: 'the conversation is switched and resumes', pattern: createFallbackLogPattern(movingIssueKey, 'switched from .*; resuming') },
+      ]);
     } finally {
+      fs.rmSync(delayPath, { force: true });
+    }
+  });
+
+  it('the move cannot be made while a second person mentions the AI: the wait stands after all, and both requests are told once — none before the decision, none missed', async () => {
+    const refusePath = path.join(getLayout().fakeStateDir, fakeClaudeRefuseLaunchFileName);
+    const refusalDelayPath = path.join(getLayout().fakeStateDir, fakeClaudeLaunchRefusalDelayFileName);
+    const issueKey = refusedMoveIssueKey;
+    createMentionIssue(issueKey);
+    // The conversation is up first: only its RE-SPAWN onto the other account is refused, after the delay.
+    await mentionAndAwaitAnswer(issueKey, requester, 'first question');
+    const outputStart = getCharness().output.length;
+    fs.writeFileSync(refusePath, '');
+    fs.writeFileSync(refusalDelayPath, refusalDelayMs.toString());
+    try {
+      armUsageLimit();
+      fakeJira.addComment(issueKey, requester, 'second question', { mentions: [aiAccount] });
+      await waitFor(`${issueKey}: the second turn under way, ended on the limit`, answerTimeoutMs, () => getTurns(issueKey).length >= 2);
+      const colleagueMentionId = fakeJira.addComment(issueKey, colleague, 'me too', { mentions: [aiAccount] });
+      await waitFor(`${issueKey}: the colleague's mention opened its request`, answerTimeoutMs, () =>
+        listMentionDecisionsOf(issueKey).some((entry) => entry.issueKey === `${issueKey}#mention:${colleagueMentionId}` && entry.decision === 'request'));
+
+      // The decision is under way (the move's launch is still being refused): the wait may yet be cancelled, so nobody is told of it.
+      await holdFor(quietWindowMs);
+      const failedMovePattern = createFallbackLogPattern(issueKey, 'the auto-switch to .* failed');
+      assert.ok(!failedMovePattern.test(getCharness().output.slice(outputStart)), 'precondition: the colleague\'s request was opened while the move was still being made');
+      assert.deepEqual(listLimitNotices(issueKey), [], 'a request was told of a wait while its limit was still being decided');
+
+      // The move failed before it cancelled anything: the wait stands, and every request open now is told of it, once.
+      await waitFor(`${issueKey}: both requests told of the wait`, answerTimeoutMs, () => listLimitNotices(issueKey).length >= 2);
+      await holdFor(quietWindowMs);
+      const notices = listLimitNotices(issueKey);
+      assert.equal(notices.length, 2, `each of the two requests is told once: ${notices.join(' | ')}`);
+      assert.equal(notices.filter((text) => text.startsWith(`@${requester.displayName}`)).length, 1, 'the first requester is told once');
+      assert.equal(notices.filter((text) => text.startsWith(`@${colleague.displayName}`)).length, 1, 'the colleague, whose request opened mid-decision, is told once');
+
+      assertLogOrder(getCharness().output.slice(outputStart), [
+        { description: 'the limit plans the move to the other account', pattern: createFallbackLogPattern(issueKey, 'usage limit on .*switch plan: auto') },
+        { description: 'the colleague\'s mention opens its request', pattern: createRequestPollPattern(issueKey, colleagueMentionId) },
+        { description: 'the move fails', pattern: failedMovePattern },
+      ]);
+    } finally {
+      fs.rmSync(refusePath, { force: true });
+      fs.rmSync(refusalDelayPath, { force: true });
+    }
+  });
+
+  it('the move is made and cancels the wait, and then fails: no wait is left, so no request is told of one', async () => {
+    // A rung that names a model the conversation does not run: after the account's re-spawn the move pins it with a re-spawn of its own.
+    await restartWithState((persisted) => {
+      persisted.fallbackChain = [{ backend: 'claude', profile: adoptedAccount, model: pinnedModel }];
+    });
+    const refusePath = path.join(getLayout().fakeStateDir, fakeClaudeRefuseLaunchFileName);
+    const delayPath = path.join(getLayout().fakeStateDir, fakeClaudeLaunchDelayFileName);
+    const issueKey = pinnedMoveIssueKey;
+    createMentionIssue(issueKey);
+    await mentionAndAwaitAnswer(issueKey, requester, 'first question');
+    const sessionId = getLaunchSessionId(getLaunchOfTurn(getLayout(), issueKey, 0).argv) ?? '';
+    const outputStart = getCharness().output.length;
+    const launchesBefore = getSessionLaunches(getLayout()).length;
+    // The account's re-spawn waits out its delay AFTER its start check: the refusal, set while it waits, meets only the re-spawn that follows.
+    fs.writeFileSync(delayPath, respawnDelayMs.toString());
+    try {
+      armUsageLimit();
+      fakeJira.addComment(issueKey, requester, 'second question', { mentions: [aiAccount] });
+      await waitForSessionRespawn(getCharness(), getLayout(), `${issueKey}: the re-spawn onto the other account started`, getAccountConfigDir(getLayout(), adoptedAccount), sessionId, launchesBefore);
+      fs.writeFileSync(refusePath, '');
+
+      const failedMovePattern = createFallbackLogPattern(issueKey, 'the auto-switch to .* failed');
+      await waitFor(`${issueKey}: the move failed`, resumeTimeoutMs, () => failedMovePattern.test(getCharness().output.slice(outputStart)));
+      // What the decision would tell if it did not look: a wait announced to the request open at the time.
+      await holdFor(quietWindowMs);
+      assert.deepEqual(listLimitNotices(issueKey), [], 'the wait was cancelled by the move, so a failed move left none to announce');
+
+      assertLogOrder(getCharness().output.slice(outputStart), [
+        { description: 'the limit plans the move to the other account', pattern: createFallbackLogPattern(issueKey, 'usage limit on .*switch plan: auto') },
+        { description: 'the move cancels the wait', pattern: createFallbackLogPattern(issueKey, 'switched from .*; resuming') },
+        { description: 'the move fails after it', pattern: failedMovePattern },
+        { description: 'the decision finds no wait to announce', pattern: createFallbackLogPattern(issueKey, 'the limit wait is gone') },
+      ]);
+    } finally {
+      fs.rmSync(refusePath, { force: true });
       fs.rmSync(delayPath, { force: true });
     }
   });

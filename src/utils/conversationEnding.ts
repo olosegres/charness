@@ -1,3 +1,5 @@
+import { KeyedInFlight } from './keyedInFlight';
+
 /**
  * @name ConversationEnding
  * @description A command's hold on a conversation it is about to END or REPLACE — a release, `/new`, a `/resume` pick, a move or a start
@@ -30,8 +32,8 @@ export interface ConversationEndingsPorts<TKey> {
  * its transition settled, and a move of its own from its top until its first prompt reached the other backend ({@link refuseMessages}).
  */
 export class ConversationEndings<TKey> {
-  private readonly holdCounts = new Map<string, number>();
-  private readonly refusalCounts = new Map<string, number>();
+  private readonly holds = new KeyedInFlight();
+  private readonly refusals = new KeyedInFlight();
   /** How many refusals each conversation has ever taken ({@link readRefusalSerial}): one number per conversation the bot has refused. */
   private readonly refusalSerials = new Map<string, number>();
   /** The posts waiting for a conversation to take messages again ({@link waitForMessagesAccepted}), woken when its last refusal ends. */
@@ -41,7 +43,7 @@ export class ConversationEndings<TKey> {
 
   /** Whether a command holds the conversation as ending: what a transition queued ahead of it would write into it is dropped. */
   checkIsEnding(conversationKey: string): boolean {
-    return (this.holdCounts.get(conversationKey) ?? 0) > 0;
+    return this.holds.has(conversationKey);
   }
 
   /**
@@ -50,7 +52,7 @@ export class ConversationEndings<TKey> {
    * first prompt to the other backend (`requests/README.md` § Turn starts, review 25 #1, #2).
    */
   checkIsRefusingMessages(conversationKey: string): boolean {
-    return (this.refusalCounts.get(conversationKey) ?? 0) > 0;
+    return this.refusals.has(conversationKey);
   }
 
   /**
@@ -81,7 +83,7 @@ export class ConversationEndings<TKey> {
   /** Hold `key`'s conversation as ending from now on, refusing a person's message until the command's transition settled. */
   hold(key: TKey): ConversationEnding {
     const conversationKey = this.ports.toConversationKey(key);
-    const endHold = this.takeCount(this.holdCounts, conversationKey);
+    const endHold = this.holds.begin(conversationKey);
     const endRefusal = this.takeRefusal(conversationKey);
     const release = (): void => {
       endHold();
@@ -112,30 +114,10 @@ export class ConversationEndings<TKey> {
   /** One more refusal of `conversationKey`'s messages; its end wakes the posts waiting for the conversation once none is left. */
   private takeRefusal(conversationKey: string): () => void {
     this.refusalSerials.set(conversationKey, this.readRefusalSerial(conversationKey) + 1);
-    return this.takeCount(this.refusalCounts, conversationKey, () => {
+    return this.refusals.begin(conversationKey, () => {
       const waiters = this.acceptedWaiters.get(conversationKey) ?? [];
       this.acceptedWaiters.delete(conversationKey);
       for (const wake of waiters) wake();
     });
-  }
-
-  /**
-   * Count one more in `counts` for `conversationKey`; the returned end counts it off once, and does nothing after that. `onCleared` runs
-   * when the end leaves none.
-   */
-  private takeCount(counts: Map<string, number>, conversationKey: string, onCleared?: () => void): () => void {
-    counts.set(conversationKey, (counts.get(conversationKey) ?? 0) + 1);
-    let isTaken = true;
-    return () => {
-      if (!isTaken) return;
-      isTaken = false;
-      const count = (counts.get(conversationKey) ?? 1) - 1;
-      if (count > 0) {
-        counts.set(conversationKey, count);
-        return;
-      }
-      counts.delete(conversationKey);
-      onCleared?.();
-    };
   }
 }

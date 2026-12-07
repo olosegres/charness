@@ -449,11 +449,13 @@ import { createSessionTurnProbe } from './requests/sessionTurnProbe';
 import {
   answerOpenRequestForLimitWait,
   answerOpenRequestsWithBotNotice,
-  getLimitWaitForNewRequest,
+  checkIsLimitWaitStanding,
+  type LimitEpisodeState,
   type LimitWaitAnswerDeps,
   type LimitWaitAnswerOutcome,
   type UsageLimitWait,
 } from './requests/limitWaitAnswer';
+import { LimitWaitDecisions } from './requests/limitWaitDecisions';
 import { formatLocalClockWithDateIfNotToday } from './utils/localClock';
 import { RequestWakeUpEngine } from './requests/wakeUpEngine';
 import { getRequestScheduleWait, pickRequestToArmUnder } from './requests/scheduleWait';
@@ -2337,9 +2339,13 @@ const apiRetryKicksInFlight = new Set<string>();
  * is history, not something to skip.
  */
 function getArmedLimitRetryFireAt(key: SessionKey): number | null {
+  return getArmedUsageLimit(key)?.fireAt ?? null;
+}
+
+/** The thread's usage-limit wait while it is still ARMED, else `null` ({@link getArmedApiRetry} of the `usageLimit` class). */
+function getArmedUsageLimit(key: SessionKey): ApiRetryTimerEntry | null {
   const entry = getArmedApiRetry(key);
-  if (!entry || entry.kind !== 'usageLimit') return null;
-  return entry.fireAt;
+  return entry?.kind === 'usageLimit' ? entry : null;
 }
 
 /**
@@ -2405,12 +2411,12 @@ function holdTurnEndWhileHandlingApiError(key: SessionKey, handling: Promise<voi
 }
 
 /**
- * Conversations whose usage limit is being DECIDED — from the error until `announceUsageLimitOrSwitch` knows whether the work moves to
- * another account or waits for a reset. The wait is armed from the error on, but a move cancels it, so until the decision is made it is
- * no fact a requester may be told: a request opened in that time hears nothing from `announceLimitWaitToNewRequest`, and the decision
- * tells every request open when it ends — that one included — only if the wait stands.
+ * The usage-limit waits being DECIDED — from the error until `announceUsageLimitOrSwitch` knows whether the work moves to another account
+ * or waits for a reset. The wait is armed from the error on, but a move cancels it, so until the decision is made it is no fact a
+ * requester may be told: a request opened in that time hears nothing from `announceLimitWaitToNewRequest`, and the decision tells every
+ * request open when it ends — that one included — only if the wait still stands (`requests/limitWaitDecisions.ts`).
  */
-const limitDecisionsInProgress = new KeyedInFlight();
+const limitWaitDecisions = new LimitWaitDecisions();
 
 /** @description Where an {@link handleApiError} call comes from, when it is not a live `apiError`. */
 interface HandleApiErrorOptions {
@@ -2771,8 +2777,9 @@ async function announceLimitWait(
  * over, auto-switch ON moves the topic there at once and the wait is never announced (the work continues — one
  * line says so); OFF puts «switch to …» buttons on the wait notice (on a line of their own when an open request's
  * answer replaced the notice). No rung available, or a backend without accounts: the wait is announced as before.
- * Nothing is announced before the decision is made ({@link limitDecisionsInProgress}): a request that opens while the move is under way
- * is told nothing of the wait the move cancels.
+ * Nothing is announced before the decision is made ({@link limitWaitDecisions}): a request that opens while the move is under way
+ * is told nothing of the wait the move cancels. And a wait is announced only while it stands: a move that failed after it cancelled the wait
+ * (or a wait cancelled while the plan was made — `/quit`, `/new`, a message of the operator, the process gone) leaves nothing to tell.
  */
 async function announceUsageLimitOrSwitch(
   key: SessionKey,
@@ -2782,7 +2789,7 @@ async function announceUsageLimitOrSwitch(
   attempt: number,
   isPlainNoticeDue: boolean,
 ): Promise<void> {
-  const endDecision = limitDecisionsInProgress.begin(keyToString(key));
+  const endDecision = limitWaitDecisions.begin(keyToString(key), initialWait);
   try {
     let wait = initialWait;
     let plan: Awaited<ReturnType<typeof planFallbackSwitch>> = { action: 'none', from: null, earliest: null };
@@ -2798,6 +2805,10 @@ async function announceUsageLimitOrSwitch(
         return { isSwitched: false };
       });
       if (outcome.isSwitched) return;
+    }
+    if (!checkIsLimitWaitStanding(initialWait, getLimitEpisode(key))) {
+      console.log(`[fallback] ${keyToString(key)}: the limit wait is gone (cancelled, or replaced by another) — nothing to announce`);
+      return;
     }
     // Every rung is limited and another one comes back before this one: the wait (armed for this rung's reset)
     // is re-targeted to that rung — the resume moves the topic there first.
@@ -2952,19 +2963,23 @@ async function rearmLimitWaitForOwnReset(key: SessionKey, untilMs: number): Prom
  * would be woken straight into the limit and end in a false alert.
  */
 function announceLimitWaitToNewRequest(key: SessionKey): void {
-  // The limit is being decided: the move that may follow cancels this wait. If it stands, the decision tells this request too.
-  if (limitDecisionsInProgress.has(keyToString(key))) return;
-  const armed = getArmedApiRetry(key);
-  const armedLimit = armed?.kind === 'usageLimit' ? armed : null;
-  const wait = getLimitWaitForNewRequest({
-    armedLimitWait: armedLimit ? { fireAt: armedLimit.fireAt, wait: armedLimit.limitWait } : null,
-    isAutoResumeOffNoticed: autoContinueOffNoticedThreads.has(keyToString(key)),
-    isAutoResumeOn: state.checkIsAutoContinueOnLimitEnabled(key),
-  });
+  // A wait whose limit is still being decided is told by that decision, if it stands then (`limitWaitDecisions`).
+  const wait = limitWaitDecisions.getWaitForNewRequest(keyToString(key), getLimitEpisode(key));
   if (!wait) return;
+  const armedLimit = getArmedUsageLimit(key);
   void withThreadLocale(key, () =>
     announceLimitWait(key, wait, getLimitWaitTexts(key, wait, armedLimit?.attempt ?? 0, armedLimit?.resumeOn), false),
   );
+}
+
+/** The usage-limit situation of `key` as the create hook and the limit decision read it: the armed wait, and the auto-resume-off notice. */
+function getLimitEpisode(key: SessionKey): LimitEpisodeState {
+  const armedLimit = getArmedUsageLimit(key);
+  return {
+    armedLimitWait: armedLimit ? { fireAt: armedLimit.fireAt, wait: armedLimit.limitWait } : null,
+    isAutoResumeOffNoticed: autoContinueOffNoticedThreads.has(keyToString(key)),
+    isAutoResumeOn: state.checkIsAutoContinueOnLimitEnabled(key),
+  };
 }
 
 /** The two texts a usage-limit wait is told with: the topic's plain notice and the request's answer. */
