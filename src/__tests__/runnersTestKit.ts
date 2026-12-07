@@ -77,10 +77,12 @@ export function createHubFixture(options: { isHomeLayout?: boolean } = {}): HubF
   fs.writeFileSync(path.join(packageRoot, 'dist', 'runners', 'example.d.ts'), 'export {};\n');
   fs.writeFileSync(path.join(packageRoot, 'dist', 'runners', 'example.js.map'), '{}\n');
   fs.writeFileSync(path.join(packageRoot, 'dist', '__tests__', 'skipped.js'), 'module.exports = 2;\n');
+  // Always a home of the test's own (never `$HOME`): the temp folder itself in the home layout, else a folder in it — with the registry at a short path.
   const ctx = createHubContext({
-    ...(options.isHomeLayout === true ? { homeDir: root } : { dir: path.join(root, 'r') }),
+    homeDir: options.isHomeLayout === true ? root : path.join(root, 'home'),
+    ...(options.isHomeLayout === true ? {} : { dir: path.join(root, 'r') }),
     // Never the real cache: its job records would decide which short names a test's pairing gets.
-    jobRecordsDir: path.join(root, 'cache'),
+    cacheDir: path.join(root, 'cache'),
     authorizedKeysPath: path.join(root, 'home', '.ssh', 'authorized_keys'),
     nodePath: process.execPath,
     cliPath: path.join(packageRoot, 'dist', 'cli.js'),

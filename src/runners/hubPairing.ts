@@ -259,7 +259,7 @@ export function redeemPairing(ctx: HubContext, pairId: string, request: RedeemRe
       ...(pairing.jobsAtOnce === undefined ? {} : { jobsAtOnce: pairing.jobsAtOnce }),
     };
     // Its short name (what its job ids start with), in the same lock hold; a store that cannot be written leaves it to go by its full name.
-    assignShortNameLocked(ctx, runner, state.paired.runners);
+    assignShortNameLocked(ctx, runner, state.paired.runners, nowMs);
     return {
       result: buildRedeemReply(runner, readOrCreateHubKeyLocked(ctx.dir).publicKey, packageId),
       paired: { rev: state.paired.rev + 1, runners: [...state.paired.runners, runner] },

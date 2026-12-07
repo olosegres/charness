@@ -7,7 +7,7 @@ import { exitCodesText, jobsBesideEachOtherText, runJobCommand } from '../remote
 import { probeRunners, resolveRunnerWord } from '../remoteRun/runners';
 import { loadRunnersCatalog } from '../remoteRun/runnersCatalog';
 import { getJobsAtOnce, getRunnerShortName, jobsAtOnceSchema, maxJobsAtOnce, type RunnersConfig } from '../remoteRun/runnersConfig';
-import { getRemoteRunCacheDir, joinShellWords } from '../remoteRun/ssh';
+import { joinShellWords } from '../remoteRun/ssh';
 import { buildAdminBootstrapLine, checkIsAccountName, defaultRunnerAccount } from './bootstrapLine';
 import { ensureGateWrapper } from './gateWrapper';
 import { checkHubAddress, parseHubAddress, scanHostKey, type HostKeyScanner } from './hubAddress';
@@ -98,8 +98,6 @@ Setup: docs/remote-run.md
 /** @description What the CLI needs from outside; tests replace the scanner, the clock and the wait. */
 export interface RunnersCliDeps {
   ctx: HubContext;
-  /** Where remote-run keeps the last probe snapshot of each machine (an offline one is shown as it was). */
-  cacheDir: string;
   /** Asks every runner what it is like now, for the machine view (default: the live probe; a test's own). */
   probe: typeof probeRunners;
   /** How long the machine view waits for the runners' answers in all. */
@@ -114,8 +112,8 @@ export interface RunnersCliDeps {
 
 export function createRunnersCliDeps(io: Pick<CliIo, 'homeDir' | 'env'>): RunnersCliDeps {
   return {
-    ctx: createHubContext({ homeDir: io.homeDir }),
-    cacheDir: getRemoteRunCacheDir(io.env, io.homeDir),
+    // The cache from the CLI's own environment, as its job commands place it: the records they write are the ones the machine verbs read.
+    ctx: createHubContext({ homeDir: io.homeDir, env: io.env }),
     probe: probeRunners,
     probeDeadlineMs: readProbeDeadlineMs(io.env),
     scanHostKey,
@@ -235,7 +233,7 @@ async function waitForPairing(pairId: string, io: CliIo, deps: RunnersCliDeps): 
 }
 
 async function runServiceRemovalCommand(name: string, io: CliIo, deps: RunnersCliDeps): Promise<number> {
-  const found = readServiceRemovalForRunner(deps.ctx, deps.cacheDir, name);
+  const found = readServiceRemovalForRunner(deps.ctx, deps.ctx.cacheDir, name);
   if (found === null) {
     io.stderr(`runners: no runner named "${name}"\n`);
     return failedExitCode;
@@ -250,7 +248,7 @@ async function runServiceRemovalCommand(name: string, io: CliIo, deps: RunnersCl
 
 async function runRemoveCommand(name: string, io: CliIo, deps: RunnersCliDeps): Promise<number> {
   // Read BEFORE the removal: it deletes the runner's last report, which says how the machine is kept running.
-  const serviceRemoval = readServiceRemovalForRunner(deps.ctx, deps.cacheDir, name);
+  const serviceRemoval = readServiceRemovalForRunner(deps.ctx, deps.ctx.cacheDir, name);
   const removal = await removeRunnerAndEndItsWork(deps.ctx, name, deps.now());
   if (removal === null) {
     io.stderr(`runners: no runner named "${name}"\n`);
@@ -293,7 +291,7 @@ async function runJobsAtOnceCommand(args: readonly string[], io: CliIo, deps: Ru
     io.stderr(`runners: no runner named "${name}"\n`);
     return failedExitCode;
   }
-  const outcome = await deps.applyGroups(deps.ctx, updated, deps.cacheDir);
+  const outcome = await deps.applyGroups(deps.ctx, updated, deps.ctx.cacheDir);
   io.stdout(`Runner "${updated.name}" runs ${getJobsAtOnce(updated)} job${getJobsAtOnce(updated) === 1 ? '' : 's'} at once (${jobsAtOnceOutcomeNotes[outcome]}). A job that runs is never stopped by a lower number.\n`);
   return 0;
 }
@@ -343,8 +341,9 @@ async function runShortNameCommand(args: readonly string[], io: CliIo, deps: Run
   const { runner } = resolved;
   const taken = new Set(config.runners.filter((candidate) => candidate.name !== runner.name).flatMap((candidate) => [candidate.name, getRunnerShortName(candidate)]));
   // A word that still begins ids of another runner's jobs would let this runner's counter hand one of them out again (`status`/`wait` of it then reach the wrong runner).
-  // The same records `checkIsShortNameHeldByJobs` reads at pairing; here with the figures the refusal names.
-  const others = findOtherRunnersJobRecords(deps.ctx.jobRecordsDir, shortName, runner.name, deps.now());
+  // The rule `checkIsShortNameHeldByJobs` asks for the defaults, here with the figures the refusal names; a record of this runner's name from before its pairing is another's.
+  const asker = { runnerName: runner.name, pairedAtMs: runner.paired?.pairedAtMs ?? null };
+  const others = findOtherRunnersJobRecords(deps.ctx.cacheDir, shortName, asker, deps.now());
   if (others.count > 0) {
     io.stderr(`runners: "${shortName}" still begins the ids of ${others.count} job${others.count === 1 ? '' : 's'} of runner${others.runnerNames.length === 1 ? '' : 's'} ${others.runnerNames.map((name) => `"${name}"`).join(', ')} that this machine keeps records of: a job of "${runner.name}" could get one of their ids. It is free once their records expire (${formatListTimestamp(others.latestExpiryMs)}) — or choose another short name.\n`);
     return usageExitCode;
@@ -430,7 +429,7 @@ export async function runRunnersCli(argv: readonly string[], io: CliIo, deps: Ru
       return usageExitCode;
     }
     if (parsed.note !== undefined) io.stderr(`runners: ${parsed.note}\n`);
-    await ensureShortNamesOrSay(io, deps.ctx);
+    await ensureShortNamesOrSay(io, deps.ctx, deps.now());
     return runJobCommand(parsed.command, io, 'runners');
   }
   try {
@@ -440,15 +439,16 @@ export async function runRunnersCli(argv: readonly string[], io: CliIo, deps: Ru
           io.stderr(`runners: ls takes no arguments (the jobs: charness runners jobs)\n`);
           return usageExitCode;
         }
-        return await runMachineView(io, { ctx: deps.ctx, cacheDir: deps.cacheDir, probe: deps.probe, probeDeadlineMs: deps.probeDeadlineMs, now: deps.now });
+        return await runMachineView(io, { ctx: deps.ctx, probe: deps.probe, probeDeadlineMs: deps.probeDeadlineMs, now: deps.now });
       case 'pair':
-        await ensureShortNamesOrSay(io, deps.ctx);
+        await ensureShortNamesOrSay(io, deps.ctx, deps.now());
         return await runPairCommand(args, io, deps);
       case 'short-name':
-        await ensureShortNamesOrSay(io, deps.ctx);
+        // A damaged store is said by the verb's own refusal (`setRunnerShortName`), so not here too.
+        await ensureShortNamesOrSay(io, deps.ctx, deps.now(), { isUnusableStoreShown: true });
         return await runShortNameCommand(args, io, deps);
       case 'jobs-at-once':
-        await ensureShortNamesOrSay(io, deps.ctx);
+        await ensureShortNamesOrSay(io, deps.ctx, deps.now());
         if (args.length !== 2) return await runJobsAtOnceCommand(args, io, deps);
         {
           const name = resolveMachineWord(io, deps, args[0]);
@@ -463,7 +463,7 @@ export async function runRunnersCli(argv: readonly string[], io: CliIo, deps: Ru
           io.stderr(`runners: ${command} needs exactly one runner (its name or short name)\n\n${runnersUsage}`);
           return usageExitCode;
         }
-        await ensureShortNamesOrSay(io, deps.ctx);
+        await ensureShortNamesOrSay(io, deps.ctx, deps.now());
         const name = resolveMachineWord(io, deps, args[0]);
         if (name === null) return failedExitCode;
         if (command === 'service-removal') return await runServiceRemovalCommand(name, io, deps);

@@ -537,7 +537,10 @@ a job of the new owner could get one of their ids — it is free once those reco
 `~/.config/charness/runners/short-names.json`; a file there that does not read is never replaced — the runners go by their full names, every
 `charness runners` command says so (the machine view in a `warning:` line, the others once on stderr), and you fix or remove it. A runner removed from either
 side (`remove` here, `charness-runner unpair` there) frees its short name for runner NAMES at once; as a short name it stays held while this machine keeps
-records of the removed runner's jobs. The machine verbs (`remove`, `pause`, …) take a paired runner's id too.
+records of the removed runner's jobs — also from a new machine paired under the removed one's name (a replacement of the same model): a record from before
+a runner's pairing is never its own. The pairing is answered by a process sshd starts, with an environment of its own: it finds those records where the
+job commands last noted their cache folder (`cache-dir` in `~/.config/charness/runners/`, written when a job goes to a paired runner), else by its own
+`XDG_CACHE_HOME`. The machine verbs (`remove`, `pause`, …) take a paired runner's id too.
 
 A **job id** is the short name and a number: `mac-223`. The RUNNER numbers its jobs (one counter per work folder, from 1), so every charness
 host that shares a runner gets distinct numbers and two submits at the same moment never collide. A job submitted before a short-name change

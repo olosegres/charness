@@ -1,7 +1,7 @@
 import * as path from 'path';
 import { z } from 'zod';
 import { createConfigFileLoader, getCaughtErrnoCode, writeJsonFileAtomically, type ConfigFileLoad } from '../configDirFile';
-import { findOtherRunnersJobRecords } from '../remoteRun/jobRecords';
+import { findOtherRunnersJobRecords, type JobRecordsAsker } from '../remoteRun/jobRecords';
 import { anyRunnerWord, loadRunnersConfigAt, runnerNamePattern } from '../remoteRun/runnersConfig';
 import { hubIdSchema } from './hubIds';
 import { withHubLock, ensureHubDir } from './hubLock';
@@ -138,12 +138,13 @@ export function pickDefaultShortName(runner: { name: string; os: string | null }
 }
 
 /**
- * @description Does `word` still begin the ids of jobs this machine keeps records of for a runner other than `runnerName` (a removed one too)? Such a word
- * must not become `runnerName`'s short name: its counter could hand one of those ids out again, and `status`/`wait` of it would reach the wrong runner. The ONE
- * check of the `short-name` verb and of a pairing's default (`findOtherRunnersJobRecords` over `ctx.jobRecordsDir`).
+ * @description Does `word` still begin the ids of jobs this machine keeps records of, live at `nowMs`, for a runner other than `asker` (a removed one too;
+ * `null`: a runner being paired, for which every record counts)? Such a word must not become the asker's short name: its counter could hand one of those ids
+ * out again, and `status`/`wait` of it would reach the wrong runner. The defaults' form (a pairing's, the first view's) of `findOtherRunnersJobRecords`, the
+ * one rule the `short-name` verb also asks, with the figures its refusal names.
  */
-export function checkIsShortNameHeldByJobs(ctx: HubContext, word: string, runnerName: string): boolean {
-  return findOtherRunnersJobRecords(ctx.jobRecordsDir, word, runnerName, Date.now()).count > 0;
+export function checkIsShortNameHeldByJobs(ctx: HubContext, word: string, asker: JobRecordsAsker | null, nowMs: number): boolean {
+  return findOtherRunnersJobRecords(ctx.cacheDir, word, asker, nowMs).count > 0;
 }
 
 /**
@@ -160,11 +161,12 @@ function getTakenRunnerWords(hubDir: string, runner: PairedRunner, paired: reado
  * @description Give `runner` (being paired, not yet in `paired.json`) its default short name; the hub lock must be held (`redeemPairing` calls it in its
  * own transaction). Best effort: a store that cannot be written leaves the runner without one — it then goes by its full name — and says so through `ctx.log`.
  */
-export function assignShortNameLocked(ctx: HubContext, runner: PairedRunner, paired: readonly PairedRunner[]): void {
+export function assignShortNameLocked(ctx: HubContext, runner: PairedRunner, paired: readonly PairedRunner[], nowMs: number): void {
   try {
     const file = readShortNamesForWrite(ctx.dir);
     if (file.paired[runner.id] !== undefined) return;
-    const shortName = pickDefaultShortName(runner, getTakenRunnerWords(ctx.dir, runner, paired, file), (word) => checkIsShortNameHeldByJobs(ctx, word, runner.name));
+    // A runner being paired has no jobs yet: every live record holds its word — also one of a removed runner whose name this one got again.
+    const shortName = pickDefaultShortName(runner, getTakenRunnerWords(ctx.dir, runner, paired, file), (word) => checkIsShortNameHeldByJobs(ctx, word, null, nowMs));
     writeShortNames(ctx.dir, { ...file, paired: { ...file.paired, [runner.id]: shortName } });
   } catch (error) {
     ctx.log(error instanceof ShortNamesUnusableError ? `${error.message}; runner "${runner.name}" gets no short name` : `${shortNamesFileName} could not be written (${getCaughtErrnoCode(error)}); runner "${runner.name}" goes by its full name in job ids`);
@@ -176,7 +178,7 @@ export function assignShortNameLocked(ctx: HubContext, runner: PairedRunner, pai
  * one is missing; an entry of a runner that is no longer paired is dropped on the way. A store that cannot be used is left as it is and is a
  * {@link ShortNamesUnusableError} (the caller says it). Throws too when the registry cannot be read or the store written: the caller goes on without.
  */
-export async function ensureRunnerShortNames(ctx: HubContext): Promise<void> {
+export async function ensureRunnerShortNames(ctx: HubContext, nowMs: number): Promise<void> {
   const isMissing = (file: ShortNamesFile, runners: readonly PairedRunner[]): boolean => runners.some((runner) => file.paired[runner.id] === undefined);
   const load = loadShortNames(ctx.dir);
   if (load.status === 'invalid') throw new ShortNamesUnusableError(load.errors);
@@ -190,7 +192,8 @@ export async function ensureRunnerShortNames(ctx: HubContext): Promise<void> {
     const kept: ShortNamesFile = { handMade: file.handMade, paired: Object.fromEntries(Object.entries(file.paired).filter(([runnerId]) => pairedIds.has(runnerId))) };
     for (const runner of runners) {
       if (kept.paired[runner.id] !== undefined) continue;
-      kept.paired[runner.id] = pickDefaultShortName(runner, getTakenRunnerWords(ctx.dir, runner, runners, kept), (word) => checkIsShortNameHeldByJobs(ctx, word, runner.name));
+      const asker = { runnerName: runner.name, pairedAtMs: runner.pairedAtMs };
+      kept.paired[runner.id] = pickDefaultShortName(runner, getTakenRunnerWords(ctx.dir, runner, runners, kept), (word) => checkIsShortNameHeldByJobs(ctx, word, asker, nowMs));
     }
     writeShortNames(ctx.dir, kept);
   });

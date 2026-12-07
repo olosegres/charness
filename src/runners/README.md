@@ -262,9 +262,14 @@ one is missing). A store that cannot be written leaves the runner on its full na
 (`ShortNamesUnusableError`: a rewrite would drop every short name set by hand) — the view warns in a `warning:` line, every other verb once on stderr
 (`ensureShortNamesOrSay`), and `short-name` is refused until it is fixed. A removal from
 either side drops the entry (`runnerRemoval.ts`, and the gate's `unpair`); an entry left behind names nobody and takes no word (`getLiveShortNames`).
-A word that still begins the ids of ANOTHER runner's jobs this machine keeps records of (`HubContext.jobRecordsDir`; a removed runner's too) never becomes a
-runner's short name: `short-name` refuses it with the figures, and a pairing's or the first view's default skips it to the next suffix — one check,
-`checkIsShortNameHeldByJobs` over `findOtherRunnersJobRecords`: the new owner's counter could hand one of those ids out again. The machine verbs resolve a
+A word that still begins the ids of ANOTHER runner's jobs this machine keeps records of (`HubContext.cacheDir`; a removed runner's too) never becomes a
+runner's short name: `short-name` refuses it with the figures, and a pairing's or the first view's default skips it to the next suffix — one rule,
+`findOtherRunnersJobRecords` (`checkIsShortNameHeldByJobs` is its yes/no form for the defaults): the new owner's counter could hand one of those ids out
+again. A pairing counts EVERY live record (the runner has no jobs yet — a removed runner whose name it got again included); the first view and `short-name`
+count a record of the runner's own name as another's when it is older than its `pairedAtMs` (a hand-made runner: by name only). The gate runs in sshd's
+environment, so it reads the records where the job commands noted their cache (`noteCacheDir` → `cache-dir` in the registry folder, written by a submit to
+a paired runner when it changes; `readNotedCacheDir`), else where its own `XDG_CACHE_HOME` puts them. `HubContext.cacheDir` is the CLI's one source of
+that folder (from the CLI's own env), for the job records and the last probes alike. `short-name` says a damaged store once, in its own refusal. The machine verbs resolve a
 word by the catalog first, then by the registry (`findPairedRunner`: a paired runner's name or id), so a runner the catalog leaves out stays reachable.
 
 `charness runner-gate` and `charness runner-proxy`

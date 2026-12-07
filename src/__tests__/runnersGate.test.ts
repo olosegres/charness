@@ -9,12 +9,14 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
+import path from 'path';
 import { Readable } from 'stream';
 import { gunzipSync } from 'zlib';
 import { parseGateArgs, routeGateRequest, runRunnerGate, type GateInvocation } from '../runners/gate';
 import { ensureGateWrapper, renderGateWrapper } from '../runners/gateWrapper';
 import { cancelReplySchema, formatLinkCommand, gateMarker, lidReplySchema, maxGateRequestBytes, parseGateMarkerLine, parseLidReportBody, parseLinkLidArgument, redeemReplySchema, type GateMarker } from '../runners/gateProtocol';
-import { getHubFilePaths } from '../runners/hubPaths';
+import { getHubFilePaths, noteCacheDir, readNotedCacheDir, type HubContext } from '../runners/hubPaths';
+import { writeLocalJobRecord } from '../remoteRun/jobRecords';
 import { createPairing, redeemPairing, removePairedRunner } from '../runners/hubPairing';
 import { readPairedFile, readPendingFile } from '../runners/hubRegistry';
 import { getRunnerLinkStatus, readLidState, writeLidState } from '../runners/linkControl';
@@ -34,14 +36,15 @@ interface GateRun {
   log: string[];
 }
 
-async function runGate(invocation: string[], command: string | undefined, stdin: Buffer | string = ''): Promise<GateRun> {
+/** `context`: what the gate is given of the machine — by default the fixture's cache, never the real one (its job records would decide a pairing's short name). */
+async function runGate(invocation: string[], command: string | undefined, stdin: Buffer | string = '', context: Partial<HubContext> = { packageRoot: fixture.ctx.packageRoot, cacheDir: fixture.ctx.cacheDir }): Promise<GateRun> {
   const output = createCollector();
   const log: string[] = [];
   const code = await runRunnerGate(
     invocation,
     command === undefined ? {} : { SSH_ORIGINAL_COMMAND: command },
     { stdin: Readable.from(stdin === '' ? [] : [Buffer.from(stdin)]), stdout: output.stream, log: (line) => log.push(line) },
-    { context: { packageRoot: fixture.ctx.packageRoot }, now: () => startMs + 1000 },
+    { context, now: () => startMs + 1000 },
   );
   return { code, stdout: output.getBuffer(), log };
 }
@@ -211,6 +214,31 @@ describe('gate requests', () => {
     assert.equal(reply.ok, true);
     assert.match(reply.ok ? (reply.packageId ?? '') : '', /^[0-9a-f]{16}$/, 'the reply tells the hub\'s current package');
     assert.deepEqual(readPairedFile(fixture.ctx.dir).runners.map((runner) => runner.publicKey), [request.publicKey]);
+  });
+
+  it('redeem reads the job records where the job commands NOTED their cache — sshd starts the gate in an environment of its own, maybe without the user\'s XDG_CACHE_HOME', async () => {
+    const notedCache = path.join(fixture.root, 'noted-cache');
+    writeLocalJobRecord(notedCache, 'mac-1', { projectRoot: fixture.root, slug: 'app-0123456789', submittedAtMs: startMs, timeoutSeconds: 600, runnerName: 'old-mac' }, startMs);
+    const pairId = await createOpenPairing();
+    noteCacheDir(fixture.ctx.dir, notedCache);
+    assert.equal(readNotedCacheDir(fixture.ctx.dir), notedCache);
+    const run = await runGate(gateArgs('redeem', pairId), 'redeem', JSON.stringify(createRedeemFixture().request), { packageRoot: fixture.ctx.packageRoot });
+    assert.equal(run.code, 0, run.log.join('\n'));
+    const runnerId = readPairedFile(fixture.ctx.dir).runners[0].id;
+    assert.equal(loadShortNames(fixture.ctx.dir).config?.paired[runnerId], 'mac2', 'mac-1 is still the old runner\'s job');
+  });
+
+  it('a note of the cache is written only into a registry folder that exists, rewritten when it changes, and a note that is no absolute path is not read', () => {
+    const missing = path.join(fixture.root, 'no-registry');
+    noteCacheDir(missing, '/cache/a');
+    assert.equal(fs.existsSync(missing), false);
+    fs.mkdirSync(fixture.ctx.dir, { recursive: true });
+    noteCacheDir(fixture.ctx.dir, '/cache/a');
+    assert.equal(readNotedCacheDir(fixture.ctx.dir), '/cache/a');
+    noteCacheDir(fixture.ctx.dir, '/cache/b');
+    assert.equal(readNotedCacheDir(fixture.ctx.dir), '/cache/b');
+    fs.writeFileSync(path.join(fixture.ctx.dir, 'cache-dir'), 'relative/cache\n');
+    assert.equal(readNotedCacheDir(fixture.ctx.dir), null);
   });
 
   it('redeem answers a code that is gone with a refusal and a non-zero exit', async () => {

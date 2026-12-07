@@ -7,6 +7,7 @@ import { computeDepsKey, hashContent, planDepsStep } from './depsPlan';
 import { getJobIdPrefix, getProjectKey, parseJobId } from './jobId';
 import type { JobMeta } from './jobMeta';
 import { writeLocalJobRecord } from './jobRecords';
+import { noteCacheDir } from '../runners/hubPaths';
 import { recordHeldBackFiles } from './heldBackNotice';
 import { compilePathPatterns, createPathMatcher, getPathPatternSearchRoots } from './pathPatterns';
 import { planProjectSend, readProjectRootCommit, type ProjectContext } from './project';
@@ -136,6 +137,8 @@ export async function stageJob(params: {
   const { metaDirectory } = params;
   // The main box's own note of where this job came from and where it went: `wait` / `fetch` bring the files back there and nowhere else, and the job is found on its runner whatever its short name becomes.
   writeLocalJobRecord(client.cacheDir, jobId, { projectRoot: project.root, slug: project.slug, submittedAtMs: meta.submittedAtMs, timeoutSeconds, runnerName: runner.name });
+  // …and, beside a paired runner's registry, where those records are: the pairing gate, which sshd starts in an environment of its own, reads them there.
+  if (runner.paired !== undefined) noteCacheDir(runner.paired.hubDir, client.cacheDir);
   writeJobFiles(metaDirectory, {
     manifest: formatManifest(plan.files),
     cmd: params.command,

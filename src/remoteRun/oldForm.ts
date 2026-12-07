@@ -1,7 +1,7 @@
 import { readOptionValue, readRunOptions, runValueOptions, type RemoteRunCommand } from './cliArgs';
 import { parseJobId } from './jobId';
 import { anyRunnerWord, getRunnerShortName, type RunnersConfig } from './runnersConfig';
-import { joinShellWords } from './ssh';
+import { joinShellWords, quoteShellWord } from './ssh';
 
 /**
  * @description `charness remote-run …`, the old form of `charness runners` — kept working (a public package: scripts must not break), with ONE stderr line on
@@ -60,10 +60,18 @@ function readCommandWords(argv: readonly string[], command: Extract<RemoteRunCom
   return { commandWords: afterExec.slice(isAfterSeparator ? index + 1 : index), optionWords: [], runner: command.runner, isAfterSeparator };
 }
 
-/** `charness runners run <runner|any> [options] <command…>` — the command words quoted as a shell reads them back, `--` before one that starts with "-". */
+/** A ready line from its parts: the empty ones (no options, no command) left out, so it never ends in a space. */
+function joinLineParts(parts: readonly string[]): string {
+  return parts.filter((part) => part !== '').join(' ');
+}
+
+/**
+ * `charness runners run <runner|any> [options] <command…>` — every word quoted as a shell reads it back (an option value too: `-e 'A=a && b'`), `--` before a
+ * command that starts with "-".
+ */
 function formatNewRunLine(words: OldFormCommandWords): string {
-  const separator = words.commandWords[0]?.startsWith('-') === true ? ['--'] : [];
-  return ['charness runners run', words.runner ?? anyRunnerWord, ...words.optionWords, ...separator, joinShellWords(words.commandWords)].join(' ');
+  const separator = words.commandWords[0]?.startsWith('-') === true ? '--' : '';
+  return joinLineParts(['charness runners run', quoteShellWord(words.runner ?? anyRunnerWord), joinShellWords(words.optionWords), separator, joinShellWords(words.commandWords)]);
 }
 
 /** @description The same call in the new form, for the deprecation line. */
@@ -73,14 +81,14 @@ export function formatNewFormCall(argv: readonly string[], command: Exclude<Remo
       return formatNewRunLine(readCommandWords(argv, command));
     case 'exec': {
       const words = readCommandWords(argv, command);
-      return `charness runners exec ${command.runner ?? '<runner>'} ${joinShellWords(words.commandWords)}`;
+      return joinLineParts(['charness runners exec', command.runner === null ? '<runner>' : quoteShellWord(command.runner), joinShellWords(words.commandWords)]);
     }
     case 'jobs':
       return `charness runners jobs${command.isAll ? ' --all' : ''}`;
     case 'runners':
       return 'charness runners';
     default:
-      return ['charness runners', ...argv].join(' ');
+      return joinLineParts(['charness runners', joinShellWords(argv)]);
   }
 }
 
@@ -120,7 +128,12 @@ export function getOldFormWordRefusal(argv: readonly string[], command: Exclude<
   if (words.isAfterSeparator) return null;
   const [first, ...rest] = words.commandWords;
   if (first === runVerb) {
-    return `remote-run: "run" is the verb of the new form, which is not this command: charness runners run ${joinShellWords(rest)}\n`
+    // The words after `run` are the new form's own (`<runner> [options] <command…>`); old-form options typed before `run` join them after the runner.
+    const [runner, ...afterRunner] = rest;
+    const newForm = runner === undefined
+      ? 'charness runners run <runner|any> <command…>'
+      : joinLineParts(['charness runners run', quoteShellWord(runner), joinShellWords(words.optionWords), joinShellWords(afterRunner)]);
+    return `remote-run: "run" is the verb of the new form, which is not this command: ${newForm}\n`
       + `(to run a program called "run": charness remote-run -- run …)\n`;
   }
   if (first === undefined || !subcommandLookingWords.includes(first) || !checkIsCliCommandTail(rest)) return null;
@@ -138,7 +151,7 @@ export function getOldFormRunnerRefusal(argv: readonly string[], command: Extrac
   if (words.isAfterSeparator || first === undefined) return null;
   const isRunnerWord = first === anyRunnerWord || config.runners.some((runner) => runner.name === first || getRunnerShortName(runner) === first);
   if (!isRunnerWord) return null;
-  const newForm = command.kind === 'exec' ? `charness runners exec ${joinShellWords(words.commandWords)}` : formatNewRunLine({ ...words, runner: first, commandWords: rest });
+  const newForm = command.kind === 'exec' ? joinLineParts(['charness runners exec', joinShellWords(words.commandWords)]) : formatNewRunLine({ ...words, runner: first, commandWords: rest });
   return `remote-run: "${first}" is a runner word of the new form, so this was not sent: ${newForm}\n`
     + `(to run a program called "${first}": charness remote-run ${command.kind === 'exec' ? 'exec ' : ''}-- ${joinShellWords(words.commandWords)})\n`;
 }

@@ -23,7 +23,8 @@ import type { RunnerGroupsOutcome } from '../runners/runnerGroups';
 import { pairingLifetimeMs } from '../runners/pairingTiming';
 import { readPairedFile, readPendingFile, type PairedRunner } from '../runners/hubRegistry';
 import { getCurrentServiceKind } from '../runners/runnerServiceKind';
-import { adminLineTrustSentence, describeUnknownVerb, runRunnersCli, type RunnersCliDeps } from '../runners/runnersCli';
+import { adminLineTrustSentence, createRunnersCliDeps, describeUnknownVerb, runRunnersCli, type RunnersCliDeps } from '../runners/runnersCli';
+import { getRemoteRunCacheDir } from '../remoteRun/ssh';
 import { formatMachineView } from '../runners/runnersList';
 import { loadShortNames, resetShortNamesCache } from '../runners/shortNames';
 import { writeLocalJobRecord } from '../remoteRun/jobRecords';
@@ -48,7 +49,6 @@ interface CliRun {
 function createDeps(overrides: Partial<RunnersCliDeps> = {}): RunnersCliDeps {
   return {
     ctx: fixture.ctx,
-    cacheDir: path.join(fixture.root, 'cache'),
     // The real probe: a paired runner whose link is down is reported offline from its link alone, with no ssh call.
     probe: probeRunners,
     probeDeadlineMs: 5000,
@@ -237,8 +237,8 @@ describe('charness runners', () => {
   it('ls says how a runner is kept running as the machine last reported it — its last snapshot — and, for a machine that is not online, makes no ssh call', async () => {
     const name = await pairMachine('Mac Mini');
     const deps = createDeps();
-    fs.mkdirSync(deps.cacheDir, { recursive: true });
-    fs.writeFileSync(path.join(deps.cacheDir, `${name}.probe.json`), JSON.stringify({ seenAtMs: nowMs + 1, text: 'os_name=macOS\nos_version=15.1\npueue=4.0.4\nrunner_version=3.7.0\nservice=user-service' }));
+    fs.mkdirSync(deps.ctx.cacheDir, { recursive: true });
+    fs.writeFileSync(path.join(deps.ctx.cacheDir, `${name}.probe.json`), JSON.stringify({ seenAtMs: nowMs + 1, text: 'os_name=macOS\nos_version=15.1\npueue=4.0.4\nrunner_version=3.7.0\nservice=user-service' }));
     const run = await runCli(['ls'], deps);
     assert.match(run.stdout, /^mac-mini \(mac\) — offline \(the runner is not connected\) · last seen [\d-]+ [\d:]+ UTC — as it was then: macOS 15\.1/m);
     assert.match(run.stdout, /^ {2}charness-runner 3\.7\.0 · user service$/m);
@@ -293,6 +293,9 @@ describe('charness runners', () => {
     assert.equal(paused.code, 0, paused.stderr);
     assert.equal(paused.stderr.split('short-names.json cannot be used').length, 2, paused.stderr);
     assert.match(paused.stderr, /^runners: short-names\.json cannot be used \(.*\) — fix or remove it by hand; the runners go by their full names meanwhile\n$/);
+    const shortName = await runCli(['short-name', name, 'mm']);
+    assert.equal(shortName.code, 2);
+    assert.equal(shortName.stderr.split('short-names.json cannot be used').length, 2, `short-name says it in its own refusal, once: ${shortName.stderr}`);
     const view = await runCli(['ls']);
     assert.doesNotMatch(view.stderr, /short-names\.json/);
     assert.match(view.stdout, /^warning: short-names\.json /m);
@@ -366,8 +369,8 @@ describe('charness runners', () => {
     it('`remove` goes by what the machine last REPORTED: «run by hand» in the registry, an always-on service in its last report', async () => {
       const name = await pairWith({ serviceKind: 'foreground' });
       const deps = createDeps();
-      fs.mkdirSync(deps.cacheDir, { recursive: true });
-      fs.writeFileSync(path.join(deps.cacheDir, `${name}.probe.json`), JSON.stringify({ seenAtMs: nowMs, text: 'os_name=macOS\nservice=system-service' }));
+      fs.mkdirSync(deps.ctx.cacheDir, { recursive: true });
+      fs.writeFileSync(path.join(deps.ctx.cacheDir, `${name}.probe.json`), JSON.stringify({ seenAtMs: nowMs, text: 'os_name=macOS\nservice=system-service' }));
       const removed = await runCli(['remove', name], deps);
       assert.match(removed.stdout, /runs as an always-on service on that machine/);
     });
@@ -480,7 +483,7 @@ describe('charness runners', () => {
     assert.match(usage, /A job that runs is never stopped by a lower number/);
   });
 
-  it('the machine verbs reach a paired runner by its id too, and one the catalog leaves out (its name is also in runners.json) — so it can still be paused and removed', async () => {
+  it('the machine verbs reach a paired runner by its id too (the registry, when the catalog knows no such word) — and one whose name is also in runners.json by that name', async () => {
     const name = await pairMachine('Mac Mini');
     const runnerId = readPairedFile(fixture.ctx.dir).runners[0].id;
     assert.match((await runCli(['pause', runnerId])).stdout, new RegExp(`Runner "${name}" paused`));
@@ -530,15 +533,30 @@ describe('charness runners', () => {
     const deps = createDeps();
     assert.equal((await runCli(['short-name', 'mac-mini', 'mm'], deps)).code, 0, 'mac is free as a word now');
     const record = { projectRoot: fixture.root, slug: 'app-0123456789', submittedAtMs: nowMs, timeoutSeconds: 600, runnerName: 'mac-mini' };
-    writeLocalJobRecord(deps.cacheDir, 'mac-1', record, nowMs);
-    writeLocalJobRecord(deps.cacheDir, 'mac-2', record, nowMs);
+    writeLocalJobRecord(deps.ctx.cacheDir, 'mac-1', record, nowMs);
+    writeLocalJobRecord(deps.ctx.cacheDir, 'mac-2', record, nowMs);
     const refused = await runCli(['short-name', 'studio', 'mac'], deps);
     assert.equal(refused.code, 2);
     assert.match(refused.stderr, /^runners: "mac" still begins the ids of 2 jobs of runner "mac-mini" that this machine keeps records of: a job of "studio" could get one of their ids\. It is free once their records expire \(\d{4}-\d{2}-\d{2} \d{2}:\d{2}\) — or choose another short name\.\n$/);
     assert.equal(loadShortNames(fixture.ctx.dir).config?.paired[readPairedFile(fixture.ctx.dir).runners[1].id], 'mac2', 'nothing written');
     assert.equal((await runCli(['short-name', 'mac-mini', 'mac'], deps)).code, 0, 'the runner that owns those jobs may take it back');
-    writeLocalJobRecord(deps.cacheDir, 'mac-3', { ...record, runnerName: 'gone-mac' }, nowMs);
+    writeLocalJobRecord(deps.ctx.cacheDir, 'mac-3', { ...record, runnerName: 'gone-mac' }, nowMs);
     assert.match((await runCli(['short-name', 'studio', 'mac'], deps)).stderr, / of 3 jobs of runners "mac-mini", "gone-mac" that /, 'several runners: the plural');
+  });
+
+  it('short-name counts a record of the runner\'s own NAME from before its pairing as another runner\'s (a removed one whose name it got again)', async () => {
+    const name = await pairMachine('Mac Mini');
+    const deps = createDeps();
+    writeLocalJobRecord(deps.ctx.cacheDir, 'old-1', { projectRoot: fixture.root, slug: 'app-0123456789', submittedAtMs: nowMs - 60_000, timeoutSeconds: 600, runnerName: name }, nowMs);
+    const refused = await runCli(['short-name', name, 'old'], deps);
+    assert.equal(refused.code, 2, refused.stdout);
+    assert.match(refused.stderr, /"old" still begins the ids of 1 job of runner "mac-mini"/);
+  });
+
+  it('createRunnersCliDeps places the cache by the CLI\'s own environment, as its job commands do — one source for the records they write and the machine verbs read', () => {
+    const deps = createRunnersCliDeps({ homeDir: fixture.root, env: { XDG_CACHE_HOME: path.join(fixture.root, 'xdg-cache') } });
+    assert.equal(deps.ctx.cacheDir, getRemoteRunCacheDir({ XDG_CACHE_HOME: path.join(fixture.root, 'xdg-cache') }, fixture.root));
+    assert.equal(deps.ctx.cacheDir, path.join(fixture.root, 'xdg-cache', 'charness', 'remote-run'));
   });
 
   it('short-name sets one — the next job ids start with it — and refuses a bad, a taken or the reserved one, and an unknown runner', async () => {

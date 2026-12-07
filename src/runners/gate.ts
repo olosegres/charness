@@ -20,7 +20,7 @@ import {
   type UnpairReply,
 } from './gateProtocol';
 import { hubIdPattern } from './hubIds';
-import { createHubContext, type HubContext } from './hubPaths';
+import { createHubContext, readNotedCacheDir, type HubContext } from './hubPaths';
 import { HubRegistryError } from './hubRegistry';
 import { getHubPackage, openHubPackage } from './hubPackage';
 import { cancelPairing, checkIsPairingOpen, checkIsRunnerPaired, describeRunnerIdentity, redeemPairing, removePairedRunner } from './hubPairing';
@@ -211,7 +211,9 @@ export async function runRunnerGate(argv: readonly string[], env: NodeJS.Process
     io.log('refused: this key may only be used by charness-runner');
     return refusedExitCode;
   }
-  const ctx = createHubContext({ ...options.context, dir: invocation.dir, authorizedKeysPath: invocation.keysPath });
+  // The job records are where the job commands noted their cache: sshd started this process with an environment of its own, maybe without the user's XDG_CACHE_HOME.
+  const notedCacheDir = options.context?.cacheDir ?? readNotedCacheDir(invocation.dir);
+  const ctx = createHubContext({ ...options.context, dir: invocation.dir, authorizedKeysPath: invocation.keysPath, ...(notedCacheDir === null ? {} : { cacheDir: notedCacheDir }) });
   const now = options.now ?? Date.now;
   try {
     if (invocation.role === 'temporary') {

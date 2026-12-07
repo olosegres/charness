@@ -21,8 +21,6 @@ import { ensureRunnerShortNames, ShortNamesUnusableError } from './shortNames';
 /** @name MachineViewDeps @description What the view needs from outside; tests replace the probe and the clock. */
 export interface MachineViewDeps {
   ctx: HubContext;
-  /** Where remote-run keeps each runner's last report (an offline runner is shown as it was). */
-  cacheDir: string;
   probe: typeof probeRunners;
   /** How long the view waits for the runners' answers in all (`probeTiming.ts`). */
   probeDeadlineMs: number;
@@ -33,9 +31,9 @@ export interface MachineViewDeps {
  * @description Give the runners paired before short names theirs; a registry or store that cannot be read or written is said once on stderr, and the runners
  * go by their full names meanwhile. `isUnusableStoreShown`: the caller shows a damaged store itself (the machine view's `warning:` line), so it is not said twice.
  */
-export async function ensureShortNamesOrSay(io: Pick<CliIo, 'stderr'>, ctx: HubContext, options: { isUnusableStoreShown?: boolean } = {}): Promise<void> {
+export async function ensureShortNamesOrSay(io: Pick<CliIo, 'stderr'>, ctx: HubContext, nowMs: number, options: { isUnusableStoreShown?: boolean } = {}): Promise<void> {
   try {
-    await ensureRunnerShortNames(ctx);
+    await ensureRunnerShortNames(ctx, nowMs);
   } catch (error) {
     if (error instanceof ShortNamesUnusableError) {
       if (options.isUnusableStoreShown !== true) io.stderr(`runners: ${error.message}\n`);
@@ -69,15 +67,15 @@ function listLeftOutRunners(ctx: HubContext, runners: readonly RunnerConfig[], e
 /** @description Print the machine view; resolves with the exit code (1 when a runners file is broken: what loads is still shown, the problems go to stderr). */
 export async function runMachineView(io: CliIo, deps: MachineViewDeps): Promise<number> {
   await sweepExpiredPairings(deps.ctx, deps.now());
-  await ensureShortNamesOrSay(io, deps.ctx, { isUnusableStoreShown: true });
+  await ensureShortNamesOrSay(io, deps.ctx, deps.now(), { isUnusableStoreShown: true });
   const load = loadRunnersCatalog(io.homeDir);
   const runners = load.config?.runners ?? [];
-  const overview = await readRunnersOverview(deps.ctx, deps.cacheDir, deps.now());
+  const overview = await readRunnersOverview(deps.ctx, deps.ctx.cacheDir, deps.now());
   let machines: MachineViewRunner[] = [];
   if (runners.length > 0) {
-    ensureRemoteRunCacheDir(deps.cacheDir);
+    ensureRemoteRunCacheDir(deps.ctx.cacheDir);
     const script = readRunnerScript();
-    const reports = await deps.probe(runners.map((runner) => createRunnerClient(runner, deps.cacheDir, script)), deps.now(), deps.probeDeadlineMs, undefined, { isPruneAllowed: true });
+    const reports = await deps.probe(runners.map((runner) => createRunnerClient(runner, deps.ctx.cacheDir, script)), deps.now(), deps.probeDeadlineMs, undefined, { isPruneAllowed: true });
     machines = runners.flatMap((runner) => {
       const report = reports.find((candidate) => candidate.name === runner.name);
       if (report === undefined) return [];

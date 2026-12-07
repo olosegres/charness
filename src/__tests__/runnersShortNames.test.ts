@@ -49,7 +49,7 @@ async function pair(os: string, suggestedName: string): Promise<string> {
 
 beforeEach(() => {
   homeDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'short-names-')));
-  ctx = createHubContext({ homeDir, authorizedKeysPath: path.join(homeDir, '.ssh', 'authorized_keys'), jobRecordsDir: path.join(homeDir, 'cache'), log: () => undefined });
+  ctx = createHubContext({ homeDir, authorizedKeysPath: path.join(homeDir, '.ssh', 'authorized_keys'), cacheDir: path.join(homeDir, 'cache'), log: () => undefined });
   resetRunnersConfigCache();
   resetPairedRunnersCache();
   resetShortNamesCache();
@@ -107,27 +107,46 @@ describe('short names of paired runners', () => {
 
   it('a pairing never takes a short name that still begins job ids this machine keeps records of for ANOTHER runner (one removed meanwhile too): it gets the next suffix — the same check as `short-name`', async () => {
     const record = { projectRoot: homeDir, slug: 'app-0123456789', submittedAtMs: Date.now(), timeoutSeconds: 600, runnerName: 'old-mac' };
-    writeLocalJobRecord(ctx.jobRecordsDir, 'mac-1', record);
+    writeLocalJobRecord(ctx.cacheDir, 'mac-1', record);
     const runnerId = await pair('macOS 15.1', 'Studio Mac');
     assert.equal(loadShortNames(ctx.dir).config?.paired[runnerId], 'mac2', 'a new mac-1 would be the old runner\'s job');
   });
 
+  it('… also when the new runner gets the removed runner\'s NAME again (a machine of the same model): its counter starts from 1, and mac-1 is still the old runner\'s', async () => {
+    const removedId = await pair('macOS 15.1', 'Mac Mini');
+    assert.equal(loadShortNames(ctx.dir).config?.paired[removedId], 'mac');
+    writeLocalJobRecord(ctx.cacheDir, 'mac-1', { projectRoot: homeDir, slug: 'app-0123456789', submittedAtMs: Date.now(), timeoutSeconds: 600, runnerName: 'mac-mini' });
+    await removePairedRunner(ctx, removedId, startMs);
+    await removePairedShortName(ctx, removedId);
+    const successorId = await pair('macOS 15.2', 'Mac Mini');
+    assert.equal(readPairedFile(ctx.dir).runners.find((runner) => runner.id === successorId)?.name, 'mac-mini', 'the removed name is free again');
+    assert.equal(loadShortNames(ctx.dir).config?.paired[successorId], 'mac2');
+  });
+
+  it('… and the first `charness runners` giving a runner paired before short names its default counts a record of its own name from before its pairing as another\'s', async () => {
+    const pairedAtMs = Date.now();
+    writePairedFile(ctx.dir, { rev: 1, runners: [createPairedRunnerFixture({ name: 'mac-mini', pairedAtMs })] });
+    writeLocalJobRecord(ctx.cacheDir, 'mac-1', { projectRoot: homeDir, slug: 'app-0123456789', submittedAtMs: pairedAtMs - 60_000, timeoutSeconds: 600, runnerName: 'mac-mini' });
+    await ensureRunnerShortNames(ctx, Date.now());
+    assert.equal(loadShortNames(ctx.dir).config?.paired.a1b2c3d4e5f6, 'mac2');
+  });
+
   it('… and so does the first `charness runners` giving a runner paired before short names its default', async () => {
     writePairedFile(ctx.dir, { rev: 1, runners: [createPairedRunnerFixture({ name: 'studio-mac' })] });
-    writeLocalJobRecord(ctx.jobRecordsDir, 'mac-4', { projectRoot: homeDir, slug: 'app-0123456789', submittedAtMs: Date.now(), timeoutSeconds: 600, runnerName: 'old-mac' });
-    await ensureRunnerShortNames(ctx);
+    writeLocalJobRecord(ctx.cacheDir, 'mac-4', { projectRoot: homeDir, slug: 'app-0123456789', submittedAtMs: Date.now(), timeoutSeconds: 600, runnerName: 'old-mac' });
+    await ensureRunnerShortNames(ctx, Date.now());
     assert.equal(loadShortNames(ctx.dir).config?.paired.a1b2c3d4e5f6, 'mac2');
   });
 
   it('runners paired before short names get theirs on the first ensure, an entry of a runner that is gone is dropped, and a store with all of them is not rewritten', async () => {
     writePairedFile(ctx.dir, { rev: 1, runners: [createPairedRunnerFixture({ name: 'studio-mac' }), createPairedRunnerFixture({ id: 'ffffffffffff', name: 'box1', pairId: 'fedcba987654', os: 'Ubuntu 22.04' })] });
     writeShortNames({ paired: { '000000000000': 'old' }, handMade: {} });
-    await ensureRunnerShortNames(ctx);
+    await ensureRunnerShortNames(ctx, Date.now());
     assert.deepEqual(loadShortNames(ctx.dir).config?.paired, { a1b2c3d4e5f6: 'mac', ffffffffffff: 'linux' });
     const before = fs.statSync(getShortNamesPath(ctx.dir)).mtimeMs;
     fs.utimesSync(getShortNamesPath(ctx.dir), new Date(before - 60_000), new Date(before - 60_000));
     const aged = fs.statSync(getShortNamesPath(ctx.dir)).mtimeMs;
-    await ensureRunnerShortNames(ctx);
+    await ensureRunnerShortNames(ctx, Date.now());
     assert.equal(fs.statSync(getShortNamesPath(ctx.dir)).mtimeMs, aged, 'nothing missing: nothing written');
   });
 
@@ -135,7 +154,7 @@ describe('short names of paired runners', () => {
     writePairedFile(ctx.dir, { rev: 1, runners: [createPairedRunnerFixture()] });
     fs.mkdirSync(ctx.dir, { recursive: true });
     fs.writeFileSync(getShortNamesPath(ctx.dir), '{ not json');
-    await assert.rejects(ensureRunnerShortNames(ctx), ShortNamesUnusableError, 'said to the caller, which tells the user');
+    await assert.rejects(ensureRunnerShortNames(ctx, Date.now()), ShortNamesUnusableError, 'said to the caller, which tells the user');
     assert.equal(fs.readFileSync(getShortNamesPath(ctx.dir), 'utf8'), '{ not json');
     const set = await setRunnerShortName(ctx, { kind: 'paired', runnerId: 'a1b2c3d4e5f6' }, 'mc', new Set());
     assert.ok(!set.ok && /short-names\.json cannot be used .* fix or remove it by hand/.test(set.error), JSON.stringify(set));

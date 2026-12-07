@@ -89,11 +89,22 @@ export interface OtherRunnersJobs {
 }
 
 /**
- * @description The jobs this machine keeps records of whose id starts with `prefix` (`mac-…`) and that belong to a runner other than `runnerName` (the record's
- * runner, or — a record of an earlier build — the id's own prefix, then a runner's name), skipping records that have expired by `nowMs`. A short name that still
- * begins such ids must not go to `runnerName`: its counter could hand out one of them, and `status`/`wait` of it would then reach the wrong runner.
+ * @name JobRecordsAsker @description The runner whose short name is checked against the job records: its name, and — a paired one — when it was paired. A
+ * record of its name submitted BEFORE that is another runner's: a removed one whose name the new pairing got again (`pickFreeRunnerName` gives a free name
+ * back), whose ids the new machine's counter, starting from 1, would hand out again.
  */
-export function findOtherRunnersJobRecords(cacheDir: string, prefix: string, runnerName: string, nowMs: number): OtherRunnersJobs {
+export interface JobRecordsAsker {
+  runnerName: string;
+  pairedAtMs: number | null;
+}
+
+/**
+ * @description The jobs this machine keeps records of whose id starts with `prefix` (`mac-…`) and that belong to a runner other than `asker` (the record's
+ * runner, or — a record of an earlier build — the id's own prefix, then a runner's name; a record of the asker's name from before its pairing is another's),
+ * skipping records that have expired by `nowMs`. `asker` `null`: a runner being paired, which has no jobs yet — every live record counts. A short name that still
+ * begins such ids must not go to the asker: its counter could hand out one of them, and `status`/`wait` of it would then reach the wrong runner.
+ */
+export function findOtherRunnersJobRecords(cacheDir: string, prefix: string, asker: JobRecordsAsker | null, nowMs: number): OtherRunnersJobs {
   let names: string[];
   try {
     names = fs.readdirSync(path.join(cacheDir, recordsDirectoryName));
@@ -108,7 +119,8 @@ export function findOtherRunnersJobRecords(cacheDir: string, prefix: string, run
     const record = readLocalJobRecord(cacheDir, jobId);
     if (record === null || nowMs > getRecordExpiryMs(record)) continue;
     const owner = record.runnerName ?? prefix;
-    if (owner === runnerName) continue;
+    const isAskersOwn = asker !== null && owner === asker.runnerName && (asker.pairedAtMs === null || record.submittedAtMs >= asker.pairedAtMs);
+    if (isAskersOwn) continue;
     found.count += 1;
     if (!found.runnerNames.includes(owner)) found.runnerNames.push(owner);
     found.latestExpiryMs = Math.max(found.latestExpiryMs, getRecordExpiryMs(record));

@@ -193,11 +193,21 @@ describe('findOtherRunnersJobRecords', () => {
     writeLocalJobRecord(cacheDir, 'mac-abcdef', record(), nowMs);
     writeLocalJobRecord(cacheDir, 'mac-3', record('studio-mac', nowMs - 10 * dayMs), nowMs - 10 * dayMs);
     writeLocalJobRecord(cacheDir, 'box1-4', record('studio-mac'), nowMs);
-    const found = findOtherRunnersJobRecords(cacheDir, 'mac', 'box1', nowMs);
+    const found = findOtherRunnersJobRecords(cacheDir, 'mac', { runnerName: 'box1', pairedAtMs: null }, nowMs);
     assert.equal(found.count, 2, 'mac-1 (studio-mac) and mac-abcdef (the runner named mac); not box1\'s own, not the expired mac-3, not another prefix');
     assert.deepEqual(found.runnerNames.sort(), ['mac', 'studio-mac']);
     assert.equal(found.latestExpiryMs, getRecordExpiryMs(record('studio-mac')));
-    assert.equal(findOtherRunnersJobRecords(cacheDir, 'mac', 'studio-mac', nowMs).count, 2, 'box1 and the old record');
-    assert.equal(findOtherRunnersJobRecords(path.join(workRoot, 'none'), 'mac', 'box1', nowMs).count, 0, 'no records at all');
+    assert.equal(findOtherRunnersJobRecords(cacheDir, 'mac', { runnerName: 'studio-mac', pairedAtMs: null }, nowMs).count, 2, 'box1 and the old record');
+    assert.equal(findOtherRunnersJobRecords(path.join(workRoot, 'none'), 'mac', { runnerName: 'box1', pairedAtMs: null }, nowMs).count, 0, 'no records at all');
+  });
+
+  it('a record of the asker\'s NAME from before its pairing is another runner\'s (a removed one whose name it got again); none asking (a pairing) counts every live record', () => {
+    const nowMs = Date.UTC(2026, 10, 1);
+    const record = (submittedAtMs: number) => ({ projectRoot, slug: 's', submittedAtMs, timeoutSeconds: 600, runnerName: 'mac-mini' });
+    writeLocalJobRecord(cacheDir, 'mac-1', record(nowMs - dayMs), nowMs);
+    writeLocalJobRecord(cacheDir, 'mac-2', record(nowMs), nowMs);
+    assert.equal(findOtherRunnersJobRecords(cacheDir, 'mac', { runnerName: 'mac-mini', pairedAtMs: nowMs - 1000 }, nowMs).count, 1, 'mac-1 is the removed mac-mini\'s; mac-2 its own');
+    assert.equal(findOtherRunnersJobRecords(cacheDir, 'mac', { runnerName: 'mac-mini', pairedAtMs: null }, nowMs).count, 0, 'a hand-made runner keeps the name test');
+    assert.equal(findOtherRunnersJobRecords(cacheDir, 'mac', null, nowMs).count, 2, 'a runner being paired has no jobs yet');
   });
 });

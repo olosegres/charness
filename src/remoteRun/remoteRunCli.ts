@@ -172,7 +172,7 @@ export async function runRemoteRunCli(argv: readonly string[], io: CliIo = creat
   }
   if (command.kind === 'runners') {
     try {
-      return await runMachineView(io, { ctx: createHubContext({ homeDir: io.homeDir }), cacheDir: getRemoteRunCacheDir(io.env, io.homeDir), probe: probeRunners, probeDeadlineMs: readProbeDeadlineMs(io.env), now: Date.now });
+      return await runMachineView(io, { ctx: createHubContext({ homeDir: io.homeDir, env: io.env }), probe: probeRunners, probeDeadlineMs: readProbeDeadlineMs(io.env), now: Date.now });
     } catch (error) {
       io.stderr(`remote-run: ${error instanceof Error ? error.message : 'unknown error'}\n`);
       return remoteRunExitCodes.failed;

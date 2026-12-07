@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { formatNewFormCall } from '../remoteRun/oldForm';
 import { createProcessIo, readCurrentRunners, remoteRunUsage, runRemoteRunCli } from '../remoteRun/remoteRunCli';
 import { runnersUsage } from '../runners/runnersCli';
 import type { CliIo } from '../remoteRun/output';
@@ -164,6 +165,10 @@ describe('the old form `charness remote-run`', () => {
       [['jobs', '--runner', 'mac'], /"jobs" is not a command of remote-run/],
       [['run', 'mac', 'yarn', 'test'], /^remote-run: "run" is the verb of the new form, which is not this command: charness runners run mac yarn test\n/],
       [['run', 'mac', 'yarn build && yarn test'], /which is not this command: charness runners run mac 'yarn build && yarn test'\n/],
+      // Old-form options typed before `run` join the new line after the runner; a bare `run` gets the usage, never a line ending in a space.
+      [['--bg', '-e', 'A=a && b', 'run', 'mac', 'yarn', 'test'], /which is not this command: charness runners run mac --bg -e 'A=a && b' yarn test\n/],
+      [['run'], /which is not this command: charness runners run <runner\|any> <command…>\n/],
+      [['-e', 'A=a && b', 'box1', 'yarn', 'test'], /this was not sent: charness runners run box1 -e 'A=a && b' yarn test\n/],
       [['box1', 'yarn', 'test'], /^remote-run: "box1" is a runner word of the new form, so this was not sent: charness runners run box1 yarn test\n\(to run a program called "box1": charness remote-run -- box1 yarn test\)\n$/],
       [['--bg', 'any', 'yarn', 'test'], /this was not sent: charness runners run any --bg yarn test/],
       [['exec', 'box1', 'ls'], /this was not sent: charness runners exec box1 ls\n\(to run a program called "box1": charness remote-run exec -- box1 ls\)/],
@@ -193,12 +198,22 @@ describe('the old form `charness remote-run`', () => {
       [['--runner', 'box1', 'exec', 'ls'], 'charness runners exec box1 ls'],
       [['echo', 'a b'], "charness runners run any echo 'a b'"],
       [['status', 'box1-12'], 'charness runners status box1-12'],
+      // Option values are quoted as the command is: pasted, `&&` in a value must not end the line's command, nor a space split a path.
+      [['-e', 'GREETING=a && b', 'yarn', 'test'], "charness runners run any -e 'GREETING=a && b' yarn test"],
+      [['--send', 'my notes.txt', '--runner', 'box1', 'yarn', 'test'], "charness runners run box1 --send 'my notes.txt' yarn test"],
     ];
     for (const [argv, newForm] of cases) {
       const { io, err } = createTestIo();
       await runRemoteRunCli(argv, io);
       assert.equal(err[0], `remote-run: [deprecated] \`charness remote-run\` is the old form — the same call now: ${newForm}\n`, argv.join(' '));
     }
+  });
+});
+
+describe('formatNewFormCall', () => {
+  it('a job command\'s line quotes its words too (the lines are made to be pasted)', () => {
+    assert.equal(formatNewFormCall(['fetch', 'box1-12 x'], { kind: 'fetch', jobId: 'box1-12 x' }), "charness runners fetch 'box1-12 x'");
+    assert.equal(formatNewFormCall(['exec', '--runner', 'a b', 'ls'], { kind: 'exec', runner: 'a b', command: 'ls' }), "charness runners exec 'a b' ls");
   });
 });
 

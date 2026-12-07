@@ -101,8 +101,8 @@ describe('the probe asks for the background prune only when a view of the runner
     fs.writeFileSync(getRunnersConfigPath(root), JSON.stringify(runnerConfig));
     resetRunnersConfigCache();
     const io = { stdout: () => undefined, stderr: () => undefined, cwd: root, env: {}, homeDir: root };
-    const ctx = createHubContext({ homeDir: root, log: () => undefined });
-    assert.equal(await runMachineView(io, { ctx, cacheDir: path.join(root, 'cache'), probe: probeRunners, probeDeadlineMs: 20_000, now: Date.now }), 0);
+    const ctx = createHubContext({ homeDir: root, cacheDir: path.join(root, 'cache'), log: () => undefined });
+    assert.equal(await runMachineView(io, { ctx, probe: probeRunners, probeDeadlineMs: 20_000, now: Date.now }), 0);
     assert.deepEqual(readProbeCalls(), ['probe /w prune']);
   });
 

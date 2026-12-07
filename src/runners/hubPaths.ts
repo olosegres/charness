@@ -1,5 +1,7 @@
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { dataDirFs } from '../dataDirFs';
 import { getRunnersConfigPath } from '../remoteRun/runnersConfig';
 import { getRemoteRunCacheDir } from '../remoteRun/ssh';
 
@@ -27,8 +29,11 @@ export interface HubContext {
   packageRoot: string;
   /** Where the hub side says that something went wrong which did NOT stop what it was doing (a leftover file it could not clean up). */
   log: (line: string) => void;
-  /** The job commands' local cache (`getRemoteRunCacheDir`): its job records keep a short name from going to a runner that could reissue their ids. */
-  jobRecordsDir: string;
+  /**
+   * The job commands' local cache (`getRemoteRunCacheDir`) — the ONE source of it for the machine verbs: each runner's last report (an offline one is shown as
+   * it was), and the job records that keep a short name from going to a runner that could reissue their ids.
+   */
+  cacheDir: string;
 }
 
 export interface HubFilePaths {
@@ -61,8 +66,8 @@ function getOwnCliPath(): string {
   return path.resolve(__dirname, '..', cliFileName);
 }
 
-/** @description The context of the real machine for `homeDir`; every field can be overridden. */
-export function createHubContext(overrides: Partial<HubContext> & { homeDir?: string } = {}): HubContext {
+/** @description The context of the real machine for `homeDir` (and `env`, which places the cache; default: this process's); every field can be overridden. */
+export function createHubContext(overrides: Partial<HubContext> & { homeDir?: string; env?: NodeJS.ProcessEnv } = {}): HubContext {
   const homeDir = overrides.homeDir ?? os.homedir();
   const cliPath = overrides.cliPath ?? getOwnCliPath();
   return {
@@ -72,8 +77,39 @@ export function createHubContext(overrides: Partial<HubContext> & { homeDir?: st
     cliPath,
     packageRoot: overrides.packageRoot ?? path.resolve(path.dirname(cliPath), '..'),
     log: overrides.log ?? ((line) => { console.warn(`[runners] ${line}`); }),
-    jobRecordsDir: overrides.jobRecordsDir ?? getRemoteRunCacheDir(process.env, homeDir),
+    cacheDir: overrides.cacheDir ?? getRemoteRunCacheDir(overrides.env ?? process.env, homeDir),
   };
+}
+
+const cacheNoteFileName = 'cache-dir';
+const cacheNoteFileMode = 0o600;
+
+/**
+ * @description Note in the registry folder `dir` where the job commands keep their cache (`cacheDir`): the gate, which sshd starts with ITS environment, reads
+ * the job records there ({@link readNotedCacheDir}), not under an `XDG_CACHE_HOME` only a login shell sets. Written by the process that writes a job record,
+ * only when the note changes and only into a registry folder that exists (nothing paired yet: no gate reads it). Best effort — a note that cannot be written
+ * never stops a job; the gate then places the cache by its own environment.
+ */
+export function noteCacheDir(dir: string, cacheDir: string): void {
+  const notePath = path.join(dir, cacheNoteFileName);
+  try {
+    if (!fs.statSync(dir).isDirectory() || readNotedCacheDir(dir) === cacheDir) return;
+    const temporaryPath = `${notePath}.${process.pid}.tmp`;
+    dataDirFs.writeFileSync(temporaryPath, `${cacheDir}\n`, { mode: cacheNoteFileMode });
+    dataDirFs.renameSync(temporaryPath, notePath);
+  } catch {
+    /* best effort: see above */
+  }
+}
+
+/** @description The job commands' cache folder as {@link noteCacheDir} last noted it in `dir`, or `null` (no note, or not an absolute path). */
+export function readNotedCacheDir(dir: string): string | null {
+  try {
+    const noted = fs.readFileSync(path.join(dir, cacheNoteFileName), 'utf8').trim();
+    return path.isAbsolute(noted) ? noted : null;
+  } catch {
+    return null;
+  }
 }
 
 export function getHubFilePaths(dir: string): HubFilePaths {
