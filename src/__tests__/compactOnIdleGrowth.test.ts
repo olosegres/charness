@@ -143,6 +143,7 @@ describe('the idle compaction waits for the context to grow, through the compact
   const modules: Array<ReturnType<typeof createCompaction>> = [];
   const pendingQuestions = new Map<string, PendingQuestionState>();
   const originalLog = console.log;
+  const originalWarn = console.warn;
 
   function createModule(): ReturnType<typeof createCompaction> {
     const module = createCompaction({
@@ -196,6 +197,8 @@ describe('the idle compaction waits for the context to grow, through the compact
     steps = [];
     logs = [];
     console.log = (...args: unknown[]) => { logs.push(args.map(String).join(' ')); };
+    // A failed compaction is a warning: kept with the log lines, so an assertion can say why nothing was compacted.
+    console.warn = (...args: unknown[]) => { logs.push(args.map(String).join(' ')); };
     module.markThreadTurnProducedOutput(key);
     if (figures) noteFigures(figures.baseline, figures.last);
     harness.state.noteCompactIdleActivity(key, Date.now() - idleWindowMs + windowLeftMs);
@@ -209,11 +212,13 @@ describe('the idle compaction waits for the context to grow, through the compact
 
   after(async () => {
     console.log = originalLog;
+    console.warn = originalWarn;
     await harness.stop();
   });
 
   afterEach(async () => {
     console.log = originalLog;
+    console.warn = originalWarn;
     for (const module of modules.splice(0)) module.clearThreadCompaction(key);
     await harness.state.clearCompactIdleTracking(key);
     forwardedPrompts = [];
@@ -335,7 +340,8 @@ describe('the idle compaction waits for the context to grow, through the compact
     armTopicAfterTurn(module, { baseline: baselineTokens, last: bigFirstTurnEndTokens });
 
     await waitUntil('the compaction and the stop', () => steps.includes('stop'));
-    assert.equal(growthAdapter().compactions, 1, 'compacted before the sleep');
+    // The fire logs why it skipped a compaction: a failure says it, rather than only «0 !== 1».
+    assert.equal(growthAdapter().compactions, 1, `compacted before the sleep; the fire's log: ${logs.join(' | ')}`);
     assert.equal(getTracking().baselineContextTokens, null, 'the compaction dropped the baseline: the next turn that ends reads it again');
     assert.equal(getTracking().lastContextTokens, null);
   });
