@@ -136,20 +136,20 @@ describe('the one reading behind every place that tells how to remove a service'
 
   it('finds a runner by name or id and says how it is kept running and what the admin runs — by the registry\'s word, or by its last report when it has one', async () => {
     const name = await pairMachine({ suggestedName: 'Mac', serviceKind: 'system-service' });
-    const found = readServiceRemovalForRunner(fixture.ctx, cacheDir, name);
+    const found = readServiceRemovalForRunner(fixture.ctx, name);
     assert.equal(found?.runner.name, name);
     assert.equal(found?.kind, 'system-service');
     assert.equal(found?.commands.length, 3);
-    assert.equal(readServiceRemovalForRunner(fixture.ctx, cacheDir, found?.runner.id ?? '')?.runner.name, name, 'by id too');
+    assert.equal(readServiceRemovalForRunner(fixture.ctx, found?.runner.id ?? '')?.runner.name, name, 'by id too');
     fs.writeFileSync(path.join(cacheDir, `${name}.probe.json`), JSON.stringify({ seenAtMs: 2000, text: 'os_name=macOS\nservice=user-service' }));
-    const reported = readServiceRemovalForRunner(fixture.ctx, cacheDir, name);
+    const reported = readServiceRemovalForRunner(fixture.ctx, name);
     assert.deepEqual([reported?.kind, reported?.commands], ['user-service', []], 'the report is newer than the registry\'s word');
   });
 
   it('is nothing for a runner that is not paired — and needs nothing but the registry\'s list and the last report: a damaged pairing list or a missing cache folder is no obstacle', async () => {
     const name = await pairMachine({ suggestedName: 'Mac', serviceKind: 'system-service' });
-    assert.equal(readServiceRemovalForRunner(fixture.ctx, cacheDir, 'nobody'), null);
+    assert.equal(readServiceRemovalForRunner(fixture.ctx, 'nobody'), null);
     fs.writeFileSync(path.join(fixture.ctx.dir, 'pending.json'), '{ not json');
-    assert.equal(readServiceRemovalForRunner(fixture.ctx, path.join(fixture.root, 'no-such-cache'), name)?.commands.length, 3);
+    assert.equal(readServiceRemovalForRunner({ ...fixture.ctx, cacheDir: path.join(fixture.root, 'no-such-cache') }, name)?.commands.length, 3);
   });
 });

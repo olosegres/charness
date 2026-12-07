@@ -57,14 +57,14 @@ export interface ServiceRemovalFacts {
 
 /**
  * @description The ONE reading behind every place that tells an admin how to remove a runner's always-on service (`charness runners remove` and
- * `service-removal`, the Remove button of `/runners`): the registry's runner `nameOrId` and its last report, nothing else — no link probe, no pairing
+ * `service-removal`, the Remove button of `/runners`): the registry's runner `nameOrId` and its last report (in the hub's cache, `ctx.cacheDir`, where the removal deletes it), nothing else — no link probe, no pairing
  * codes, so a slow or damaged part of the hub cannot get in the way of the removal it accompanies. `null` when no runner is paired by that name or id.
  * Read BEFORE the removal, which deletes the runner's last report.
  */
-export function readServiceRemovalForRunner(ctx: HubContext, cacheDir: string, nameOrId: string): ServiceRemovalFacts | null {
+export function readServiceRemovalForRunner(ctx: HubContext, nameOrId: string): ServiceRemovalFacts | null {
   const runner = findPairedRunner(readPairedFile(ctx.dir).runners, nameOrId);
   if (runner === undefined) return null;
-  const probe = readLastProbe(cacheDir, runner.name, runner.pairedAtMs)?.probe ?? null;
+  const probe = readLastProbe(ctx.cacheDir, runner.name, runner.pairedAtMs)?.probe ?? null;
   return { runner, kind: getCurrentServiceKind(runner, probe), commands: getServiceRemovalLines(runner, probe) };
 }
 

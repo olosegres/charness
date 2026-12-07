@@ -296,7 +296,7 @@ describe('charness runners', () => {
     const shortName = await runCli(['short-name', name, 'mm']);
     assert.equal(shortName.code, 2);
     assert.equal(shortName.stderr.split('short-names.json cannot be used').length, 2, `short-name says it in its own refusal, once: ${shortName.stderr}`);
-    // …also when another refusal would have come first (an unknown runner, a word held by job records, a wrong count of words).
+    // …also when another refusal would have come first (an unknown runner, a wrong count of words).
     for (const argv of [['short-name', 'nobody', 'mm'], ['short-name', name]]) {
       const refused = await runCli(argv);
       assert.equal(refused.code, 2, argv.join(' '));

@@ -144,7 +144,6 @@ function buildPorts(): Parameters<typeof createRunners>[0] {
     authorisePairingTap: async () => (harness.isAuthorised ? pairingTapKey ?? harness.foreignChatKey ?? harness.key : null),
     pairingMessagesPath,
     linkNoticesPath,
-    cacheDir,
     getGeneralKey: () => generalKey,
     pinMessage: async (_key, messageId) => {
       pinnedMessageIds.push(messageId);

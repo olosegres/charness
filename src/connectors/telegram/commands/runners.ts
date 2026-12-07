@@ -108,8 +108,6 @@ export interface RunnersPorts extends Pick<BotCore, 'bot' | 'command' | 'replyTo
   getBotLabel: () => string;
   /** The file this instance keeps its unsettled pairing messages in (`DATA_DIR/runner-pairing-messages.json`). */
   pairingMessagesPath: string;
-  /** Where remote-run keeps the last report of each machine (`remoteRun/ssh.ts`): what says how a machine is kept running when its removal is told. */
-  cacheDir: string;
   /** The file this instance keeps what it has told about the runners' links in (`DATA_DIR/runner-link-notices.json`). */
   linkNoticesPath: string;
   /** The key of the operator's General topic, where a runner's link that changed address is said; `null` when there is none to post in. */
@@ -512,7 +510,7 @@ export function createRunners(ports: RunnersPorts) {
         try {
           // Read BEFORE the removal, which deletes the machine's last report: the always-on service stays on the machine, and the commands that
           // remove it are made here, by the hub — not by the machine's own program, which the agents can change.
-          const serviceCommands = readServiceRemovalForRunner(hub, ports.cacheDir, runner.id)?.commands ?? [];
+          const serviceCommands = readServiceRemovalForRunner(hub, runner.id)?.commands ?? [];
           const removal = await removeRunnerAndEndItsWork(hub, runner.id, now());
           if (removal !== null) {
             await replyToThread(key, buildRemovalOutcomeText(removal.runner.name, removal.jobs, t));

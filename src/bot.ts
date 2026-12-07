@@ -9176,8 +9176,6 @@ registerTaskAgentsCommands();
 
 // ── Paired runners (`/runners`): `connectors/telegram/commands/runners.ts`, the hub in `runners/` ──
 const runnersHub = createHubContext();
-// The hub's one cache folder: the machine view, the removal and the pairing check read the same one.
-const runnersCacheDir = runnersHub.cacheDir;
 const { registerRunnersCommands, registerRunnersCallbacks, handleRunnersAddressText, cancelRunnersAddressWait, startRunnersWatcher } = createRunners({
   ...botCore,
   hub: runnersHub,
@@ -9185,18 +9183,17 @@ const { registerRunnersCommands, registerRunnersCallbacks, handleRunnersAddressT
   pairingMessagesPath: path.join(resolveDataDir(), 'runner-pairing-messages.json'),
   // What this instance has told about where the runners' links come from: once per new concern, pinned in General.
   linkNoticesPath: path.join(resolveDataDir(), 'runner-link-notices.json'),
-  cacheDir: runnersCacheDir,
   authorisePairingTap,
   getGeneralKey: () => getOperatorGeneralKey(),
   pinMessage: (key, messageId) => pinMessageQuiet(key, messageId, { disableNotification: false }),
   sweepExpiredCodes: async (nowMs) => { await sweepExpiredPairings(runnersHub, nowMs); },
-  applyGroups: (runner) => applyRunnerGroups(runnersHub, runner, runnersCacheDir),
+  applyGroups: (runner) => applyRunnerGroups(runnersHub, runner, runnersHub.cacheDir),
   readRunnerHost: createRunnerHostReader(() => getInstanceSettingsPath(), (line) => console.error(line)),
   saveRunnerHost: (address) => saveInstanceSettingsChange(getInstanceSettingsPath(), { runnerHost: address }),
   getBotLabel,
-  readOverview: (nowMs) => readRunnersOverview(runnersHub, runnersCacheDir, nowMs),
+  readOverview: (nowMs) => readRunnersOverview(runnersHub, runnersHub.cacheDir, nowMs),
   // The 20 s deadline of the live probe, which the test seam may shorten (a flow that must see a BUSY machine cannot wait it out).
-  probeOverview: (overview, nowMs) => probeRunnersOverview(runnersHub, overview, runnersCacheDir, nowMs, ENV.testTimings.remoteRunProbeDeadlineMs),
+  probeOverview: (overview, nowMs) => probeRunnersOverview(runnersHub, overview, runnersHub.cacheDir, nowMs, ENV.testTimings.remoteRunProbeDeadlineMs),
   listAddressCandidates: () => listPublicAddressCandidates(),
   scanHostKey,
   ensureGateWrapper: () => { ensureGateWrapper(runnersHub); },

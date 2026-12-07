@@ -27,19 +27,24 @@ export interface MachineViewDeps {
   now: () => number;
 }
 
+/** @name ShortNamesState @description What {@link ensureShortNamesOrSay} found: all well; a store that cannot be used (left as it is); the registry or store not read or saved. */
+export type ShortNamesState = 'ok' | 'unusable' | 'failed';
+
 /**
  * @description Give the runners paired before short names theirs; a registry or store that cannot be read or written is said once on stderr, and the runners
  * go by their full names meanwhile. `isUnusableStoreShown`: the caller shows a damaged store itself (the machine view's `warning:` line), so it is not said twice.
  */
-export async function ensureShortNamesOrSay(io: Pick<CliIo, 'stderr'>, ctx: HubContext, nowMs: number, options: { isUnusableStoreShown?: boolean } = {}): Promise<void> {
+export async function ensureShortNamesOrSay(io: Pick<CliIo, 'stderr'>, ctx: HubContext, nowMs: number, options: { isUnusableStoreShown?: boolean } = {}): Promise<ShortNamesState> {
   try {
     await ensureRunnerShortNames(ctx, nowMs);
+    return 'ok';
   } catch (error) {
     if (error instanceof ShortNamesUnusableError) {
       if (options.isUnusableStoreShown !== true) io.stderr(`runners: ${error.message}\n`);
-      return;
+      return 'unusable';
     }
     io.stderr(`runners: the short names could not be read or saved (${error instanceof Error ? error.message : 'unknown error'}); the runners go by their full names\n`);
+    return 'failed';
   }
 }
 

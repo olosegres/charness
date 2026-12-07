@@ -21,7 +21,7 @@ import { ensureShortNamesOrSay, runMachineView } from './machineView';
 import { formatListTimestamp } from './runnersList';
 import { serviceKindLabels } from './runnerServiceKind';
 import { formatServiceRemovalNote, formatServiceRemovalUnknownNote, readServiceRemovalForRunner } from './serviceRemoval';
-import { loadShortNames, setRunnerShortName, ShortNamesUnusableError } from './shortNames';
+import { setRunnerShortName } from './shortNames';
 import { getEditDistance } from '../utils/editDistance';
 
 /**
@@ -233,7 +233,7 @@ async function waitForPairing(pairId: string, io: CliIo, deps: RunnersCliDeps): 
 }
 
 async function runServiceRemovalCommand(name: string, io: CliIo, deps: RunnersCliDeps): Promise<number> {
-  const found = readServiceRemovalForRunner(deps.ctx, deps.ctx.cacheDir, name);
+  const found = readServiceRemovalForRunner(deps.ctx, name);
   if (found === null) {
     io.stderr(`runners: no runner named "${name}"\n`);
     return failedExitCode;
@@ -248,7 +248,7 @@ async function runServiceRemovalCommand(name: string, io: CliIo, deps: RunnersCl
 
 async function runRemoveCommand(name: string, io: CliIo, deps: RunnersCliDeps): Promise<number> {
   // Read BEFORE the removal: it deletes the runner's last report, which says how the machine is kept running.
-  const serviceRemoval = readServiceRemovalForRunner(deps.ctx, deps.ctx.cacheDir, name);
+  const serviceRemoval = readServiceRemovalForRunner(deps.ctx, name);
   const removal = await removeRunnerAndEndItsWork(deps.ctx, name, deps.now());
   if (removal === null) {
     io.stderr(`runners: no runner named "${name}"\n`);
@@ -327,12 +327,6 @@ function resolveMachineWord(io: CliIo, deps: RunnersCliDeps, word: string): stri
 }
 
 async function runShortNameCommand(args: readonly string[], io: CliIo, deps: RunnersCliDeps): Promise<number> {
-  // A damaged store is said here, once, whatever refusal would come first (the verb's `ensureShortNamesOrSay` leaves it to the verb).
-  const store = loadShortNames(deps.ctx.dir);
-  if (store.status === 'invalid') {
-    io.stderr(`runners: ${new ShortNamesUnusableError(store.errors).message}\n`);
-    return usageExitCode;
-  }
   const [word, shortName, ...extra] = args;
   if (word === undefined || shortName === undefined || extra.length > 0) {
     io.stderr('runners: short-name needs a runner and the short name: charness runners short-name <runner> <short name>\n');
@@ -454,8 +448,8 @@ export async function runRunnersCli(argv: readonly string[], io: CliIo, deps: Ru
         await ensureShortNamesOrSay(io, deps.ctx, deps.now());
         return await runPairCommand(args, io, deps);
       case 'short-name':
-        // A damaged store is said by the verb itself, first, so not here too.
-        await ensureShortNamesOrSay(io, deps.ctx, deps.now(), { isUnusableStoreShown: true });
+        // A store that cannot be used is said (once) before any other refusal, and nothing can be set in it.
+        if (await ensureShortNamesOrSay(io, deps.ctx, deps.now()) === 'unusable') return usageExitCode;
         return await runShortNameCommand(args, io, deps);
       case 'jobs-at-once':
         await ensureShortNamesOrSay(io, deps.ctx, deps.now());

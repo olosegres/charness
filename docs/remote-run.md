@@ -554,8 +554,8 @@ keeps its id and is still found from the machine that submitted it; ids of the o
 (`remote-run: [deprecated] … the same call now: charness runners run any --bg yarn test`; stdout is untouched, so `--bg` still prints only the
 id). It refuses — exit 2, nothing sent — what it was almost surely not meant to run: a first word that looks like a command (`jobs`, `list`,
 `cancel`, …) whose first argument is a job id (`cancel mac-223`, `log mac-223 --tail 50`) or that has nothing after it but options and the values of this CLI's own options (`jobs --runner mac`); `run` as the first word; and a command that starts with `any` or a runner's name.
-`--` before the command sends it anyway: `charness remote-run -- jobs` runs a program called `jobs`. Each refusal names both ways out as ready lines that
-keep the call's runner and options, quoted: `charness remote-run --runner studio -e A=1 box1 yarn test` is refused with the new-form line
+`--` before the command sends it anyway: `charness remote-run -- jobs` runs a program called `jobs`. Each refusal names both ways out as ready lines, quoted,
+that keep the call's options (the escape keeps its `--runner` too; in the new-form line the runner word wins): `charness remote-run --runner studio -e A=1 box1 yarn test` is refused with the new-form line
 `charness runners run box1 -e A=1 yarn test` and the escape `charness remote-run --runner studio -e A=1 -- box1 yarn test`.
 
 ### Exit codes
