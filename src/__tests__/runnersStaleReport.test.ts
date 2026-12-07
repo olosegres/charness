@@ -61,7 +61,6 @@ function createOfflineRemovalDeps(): RunnerRemovalDeps {
   return {
     isLinkOnline: async () => false,
     runSsh: async () => { throw new Error('an offline machine is not called'); },
-    cacheDir,
     log: (line) => { logged.push(line); },
   };
 }
@@ -93,6 +92,14 @@ describe('the saved report of a machine whose name is handed on', () => {
     const name = await pairMachine(firstPairingMs);
     saveReport(name, oldReportMs);
     await removeRunnerAndEndItsWork(hub.ctx, name, removalMs, createOfflineRemovalDeps());
+    assert.equal(fs.existsSync(getReportPath(name)), false);
+  });
+
+  it('the removal deletes the report from the hub\'s own cache — where the machine view reads it — also with its default dependencies', async () => {
+    const name = await pairMachine(firstPairingMs);
+    saveReport(name, oldReportMs);
+    assert.equal(cacheDir, hub.ctx.cacheDir);
+    await removeRunnerAndEndItsWork(hub.ctx, name, removalMs);
     assert.equal(fs.existsSync(getReportPath(name)), false);
   });
 

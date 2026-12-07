@@ -1,5 +1,5 @@
 import { buildPairedRunnerConfig } from '../remoteRun/pairedRunners';
-import { ensureRemoteRunCacheDir, getRemoteRunCacheDir, joinShellWords, runSshCommand } from '../remoteRun/ssh';
+import { ensureRemoteRunCacheDir, joinShellWords, runSshCommand } from '../remoteRun/ssh';
 import { removeLastProbe } from '../remoteRun/runners';
 import { findPairedRunner, removePairedRunner, setPairedRunnerPaused } from './hubPairing';
 import type { HubContext } from './hubPaths';
@@ -27,7 +27,6 @@ export type RunnerJobsStop = 'stopped' | 'failed' | 'offline';
 export interface RunnerRemovalDeps {
   isLinkOnline: (ctx: HubContext, runnerId: string) => Promise<boolean>;
   runSsh: typeof runSshCommand;
-  cacheDir: string;
   log: (line: string) => void;
 }
 
@@ -35,7 +34,6 @@ function createRemovalDeps(): RunnerRemovalDeps {
   return {
     isLinkOnline: async (ctx, runnerId) => (await getRunnerLinkStatus(ctx.dir, runnerId)).isOnline,
     runSsh: runSshCommand,
-    cacheDir: getRemoteRunCacheDir(),
     log: (line) => { console.error(line); },
   };
 }
@@ -58,10 +56,10 @@ async function resetQueueOverLink(ctx: HubContext, runner: PairedRunner, deps: R
       deps.log(`runners: cannot stop the jobs of "${runner.name}" from here: its work folder does not follow the runner utility's layout`);
       return 'failed';
     }
-    ensureRemoteRunCacheDir(deps.cacheDir);
+    ensureRemoteRunCacheDir(ctx.cacheDir);
     // No shared connection: this one call must not leave a master behind for the link that is about to be cut.
     const noMaster = { ...config, sshOptions: ['-o', 'ControlMaster=no', ...(config.sshOptions ?? [])] };
-    const result = await deps.runSsh({ runner: noMaster, cacheDir: deps.cacheDir, remoteCommand: joinShellWords([config.pueue.bin, '--config', config.pueue.config, 'reset', '--force']), timeoutMs: stopJobsTimeoutMs });
+    const result = await deps.runSsh({ runner: noMaster, cacheDir: ctx.cacheDir, remoteCommand: joinShellWords([config.pueue.bin, '--config', config.pueue.config, 'reset', '--force']), timeoutMs: stopJobsTimeoutMs });
     if (result.exitCode === 0) return 'stopped';
     deps.log(`runners: the jobs of "${runner.name}" were not stopped (${result.isTimedOut ? 'no answer in time' : `exit ${result.exitCode ?? 'none'}`})`);
     return 'failed';
@@ -71,10 +69,13 @@ async function resetQueueOverLink(ctx: HubContext, runner: PairedRunner, deps: R
   }
 }
 
-/** The removed runner's last saved report goes with it: the name is free again, and the next machine to get it must not start with this one's report. Never fails the removal. */
-function forgetLastReport(runner: PairedRunner, deps: RunnerRemovalDeps): void {
+/**
+ * The removed runner's last saved report goes with it — from the hub's cache (`ctx.cacheDir`, where the machine view reads it): the name is free again, and
+ * the next machine to get it must not start with this one's report. Never fails the removal.
+ */
+function forgetLastReport(ctx: HubContext, runner: PairedRunner, deps: RunnerRemovalDeps): void {
   try {
-    removeLastProbe(deps.cacheDir, runner.name);
+    removeLastProbe(ctx.cacheDir, runner.name);
   } catch (error) {
     deps.log(`runners: could not delete the saved report of "${runner.name}" (${error instanceof Error ? error.message : 'unknown error'}); a machine paired under that name later ignores it anyway`);
   }
@@ -99,7 +100,7 @@ export async function removeRunnerAndEndItsWork(ctx: HubContext, nameOrId: strin
   const removed = await removePairedRunner(ctx, found.id, nowMs);
   cutRunnerLink(ctx.dir, found.id);
   if (removed !== null) {
-    forgetLastReport(removed, resolvedDeps);
+    forgetLastReport(ctx, removed, resolvedDeps);
     await removePairedShortName(ctx, removed.id).catch((error) => { resolvedDeps.log(`runners: could not drop the short name of "${removed.name}" (${error instanceof Error ? error.message : 'unknown error'}); a new runner never reuses its id`); });
   }
   return removed === null ? null : { runner: removed, jobs };

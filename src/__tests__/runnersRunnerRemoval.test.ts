@@ -50,7 +50,6 @@ function createDeps(options: { isOnline: boolean; exitCode?: number | null; sshE
       if (options.sshError !== undefined) throw options.sshError;
       return { exitCode: options.exitCode ?? 0, stdout: '', stderr: '', isTimedOut: false };
     },
-    cacheDir: path.join(hub.root, 'cache'),
     log: (line) => { logged.push(line); },
   };
 }

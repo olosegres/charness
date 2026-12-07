@@ -268,8 +268,9 @@ runner's short name: `short-name` refuses it with the figures, and a pairing's o
 again. A pairing counts EVERY live record (the runner has no jobs yet — a removed runner whose name it got again included); the first view and `short-name`
 count a record of the runner's own name as another's when it is older than its `pairedAtMs` (a hand-made runner: by name only). The gate runs in sshd's
 environment, so it reads the records where the job commands noted their cache (`noteCacheDir` → `cache-dir` in the registry folder, written by a submit to
-a paired runner when it changes; `readNotedCacheDir`), else where its own `XDG_CACHE_HOME` puts them. `HubContext.cacheDir` is the CLI's one source of
-that folder (from the CLI's own env), for the job records and the last probes alike. `short-name` says a damaged store once, in its own refusal. The machine verbs resolve a
+a paired runner when it changes; `readNotedCacheDir`), else where its own `XDG_CACHE_HOME` puts them. `HubContext.cacheDir` is the one source of
+that folder for the CLI (from its own env), the bot and the removal (`runnerRemoval.ts` deletes the last probe there), for the job records and the last
+probes alike. `short-name` says a damaged store once, first, before any other refusal; a refusal for an earlier runner of the same name says so. The machine verbs resolve a
 word by the catalog first, then by the registry (`findPairedRunner`: a paired runner's name or id), so a runner the catalog leaves out stays reachable.
 
 `charness runner-gate` and `charness runner-proxy`

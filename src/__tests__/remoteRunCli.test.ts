@@ -169,6 +169,12 @@ describe('the old form `charness remote-run`', () => {
       [['--bg', '-e', 'A=a && b', 'run', 'mac', 'yarn', 'test'], /which is not this command: charness runners run mac --bg -e 'A=a && b' yarn test\n/],
       [['run'], /which is not this command: charness runners run <runner\|any> <command…>\n/],
       [['-e', 'A=a && b', 'box1', 'yarn', 'test'], /this was not sent: charness runners run box1 -e 'A=a && b' yarn test\n/],
+      // The escape lines keep the runner and the options too: pasted, the call goes where it meant to, with what it meant to send.
+      [['--runner', 'studio', '-e', 'A=1', 'box1', 'yarn', 'test'], /\(to run a program called "box1": charness remote-run --runner studio -e A=1 -- box1 yarn test\)\n$/],
+      [['exec', '--runner', 'studio', 'box1', 'ls'], /\(to run a program called "box1": charness remote-run exec --runner studio -- box1 ls\)\n$/],
+      [['--runner', 'studio', 'exec', 'box1', 'ls'], /\(to run a program called "box1": charness remote-run exec --runner studio -- box1 ls\)\n$/],
+      [['--runner', 'studio', '--send', 'x y.txt', 'top', '-b'], /to run a program called "top": charness runners run studio --send 'x y\.txt' top -b\n$/],
+      [['--bg', 'run', 'mac', 'yarn', 'test'], /\(to run a program called "run": charness remote-run --bg -- run mac yarn test\)\n$/],
       [['box1', 'yarn', 'test'], /^remote-run: "box1" is a runner word of the new form, so this was not sent: charness runners run box1 yarn test\n\(to run a program called "box1": charness remote-run -- box1 yarn test\)\n$/],
       [['--bg', 'any', 'yarn', 'test'], /this was not sent: charness runners run any --bg yarn test/],
       [['exec', 'box1', 'ls'], /this was not sent: charness runners exec box1 ls\n\(to run a program called "box1": charness remote-run exec -- box1 ls\)/],

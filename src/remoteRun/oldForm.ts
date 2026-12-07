@@ -74,6 +74,15 @@ function formatNewRunLine(words: OldFormCommandWords): string {
   return joinLineParts(['charness runners run', quoteShellWord(words.runner ?? anyRunnerWord), joinShellWords(words.optionWords), separator, joinShellWords(words.commandWords)]);
 }
 
+/**
+ * The old form's escape hatch for a refused call: `charness remote-run [exec] [--runner <name>] [options] -- <command…>` — the call as typed, every word
+ * kept (the runner and the options too: pasted, it must go where the refused call meant to, with what it meant to send) and quoted, `--` before the command.
+ */
+function formatOldFormEscapeLine(words: OldFormCommandWords, kind: 'run' | 'exec'): string {
+  const runnerOption = words.runner === null ? '' : `--runner ${quoteShellWord(words.runner)}`;
+  return joinLineParts(['charness remote-run', kind === 'exec' ? 'exec' : '', runnerOption, joinShellWords(words.optionWords), '--', joinShellWords(words.commandWords)]);
+}
+
 /** @description The same call in the new form, for the deprecation line. */
 export function formatNewFormCall(argv: readonly string[], command: Exclude<RemoteRunCommand, { kind: 'help' }>): string {
   switch (command.kind) {
@@ -134,11 +143,11 @@ export function getOldFormWordRefusal(argv: readonly string[], command: Exclude<
       ? 'charness runners run <runner|any> <command…>'
       : joinLineParts(['charness runners run', quoteShellWord(runner), joinShellWords(words.optionWords), joinShellWords(afterRunner)]);
     return `remote-run: "run" is the verb of the new form, which is not this command: ${newForm}\n`
-      + `(to run a program called "run": charness remote-run -- run …)\n`;
+      + `(to run a program called "run": ${formatOldFormEscapeLine(words, 'run')})\n`;
   }
   if (first === undefined || !subcommandLookingWords.includes(first) || !checkIsCliCommandTail(rest)) return null;
   return `remote-run: "${first}" is not a command of remote-run, and it was not sent to a runner.\n`
-    + `The jobs: charness runners jobs · the machines: charness runners · to run a program called "${first}": charness runners run any ${joinShellWords(words.commandWords)}\n`;
+    + `The jobs: charness runners jobs · the machines: charness runners · to run a program called "${first}": ${formatNewRunLine(words)}\n`;
 }
 
 /**
@@ -153,5 +162,5 @@ export function getOldFormRunnerRefusal(argv: readonly string[], command: Extrac
   if (!isRunnerWord) return null;
   const newForm = command.kind === 'exec' ? joinLineParts(['charness runners exec', joinShellWords(words.commandWords)]) : formatNewRunLine({ ...words, runner: first, commandWords: rest });
   return `remote-run: "${first}" is a runner word of the new form, so this was not sent: ${newForm}\n`
-    + `(to run a program called "${first}": charness remote-run ${command.kind === 'exec' ? 'exec ' : ''}-- ${joinShellWords(words.commandWords)})\n`;
+    + `(to run a program called "${first}": ${formatOldFormEscapeLine(words, command.kind)})\n`;
 }

@@ -241,6 +241,13 @@ describe('gate requests', () => {
     assert.equal(readNotedCacheDir(fixture.ctx.dir), null);
   });
 
+  it('a note that cannot be put in place leaves no temp file behind (each failed attempt would add one)', () => {
+    fs.mkdirSync(path.join(fixture.ctx.dir, 'cache-dir', 'occupied'), { recursive: true });
+    noteCacheDir(fixture.ctx.dir, '/cache/a');
+    noteCacheDir(fixture.ctx.dir, '/cache/b');
+    assert.deepEqual(fs.readdirSync(fixture.ctx.dir).filter((name) => name.endsWith('.tmp')), []);
+  });
+
   it('redeem answers a code that is gone with a refusal and a non-zero exit', async () => {
     const run = await runGate(gateArgs('redeem', knownId), 'redeem', JSON.stringify(createRedeemFixture().request));
     assert.equal(run.code, 1);

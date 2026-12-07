@@ -21,7 +21,7 @@ import { ensureShortNamesOrSay, runMachineView } from './machineView';
 import { formatListTimestamp } from './runnersList';
 import { serviceKindLabels } from './runnerServiceKind';
 import { formatServiceRemovalNote, formatServiceRemovalUnknownNote, readServiceRemovalForRunner } from './serviceRemoval';
-import { setRunnerShortName } from './shortNames';
+import { loadShortNames, setRunnerShortName, ShortNamesUnusableError } from './shortNames';
 import { getEditDistance } from '../utils/editDistance';
 
 /**
@@ -327,6 +327,12 @@ function resolveMachineWord(io: CliIo, deps: RunnersCliDeps, word: string): stri
 }
 
 async function runShortNameCommand(args: readonly string[], io: CliIo, deps: RunnersCliDeps): Promise<number> {
+  // A damaged store is said here, once, whatever refusal would come first (the verb's `ensureShortNamesOrSay` leaves it to the verb).
+  const store = loadShortNames(deps.ctx.dir);
+  if (store.status === 'invalid') {
+    io.stderr(`runners: ${new ShortNamesUnusableError(store.errors).message}\n`);
+    return usageExitCode;
+  }
   const [word, shortName, ...extra] = args;
   if (word === undefined || shortName === undefined || extra.length > 0) {
     io.stderr('runners: short-name needs a runner and the short name: charness runners short-name <runner> <short name>\n');
@@ -345,7 +351,11 @@ async function runShortNameCommand(args: readonly string[], io: CliIo, deps: Run
   const asker = { runnerName: runner.name, pairedAtMs: runner.paired?.pairedAtMs ?? null };
   const others = findOtherRunnersJobRecords(deps.ctx.cacheDir, shortName, asker, deps.now());
   if (others.count > 0) {
-    io.stderr(`runners: "${shortName}" still begins the ids of ${others.count} job${others.count === 1 ? '' : 's'} of runner${others.runnerNames.length === 1 ? '' : 's'} ${others.runnerNames.map((name) => `"${name}"`).join(', ')} that this machine keeps records of: a job of "${runner.name}" could get one of their ids. It is free once their records expire (${formatListTimestamp(others.latestExpiryMs)}) — or choose another short name.\n`);
+    const owners = [
+      ...(others.runnerNames.length === 0 ? [] : [`runner${others.runnerNames.length === 1 ? '' : 's'} ${others.runnerNames.map((name) => `"${name}"`).join(', ')}`]),
+      ...(others.isEarlierRunnerOfAskersName ? [`an earlier runner also named "${runner.name}" (removed before this one was paired)`] : []),
+    ].join(' and ');
+    io.stderr(`runners: "${shortName}" still begins the ids of ${others.count} job${others.count === 1 ? '' : 's'} of ${owners} that this machine keeps records of: a job of "${runner.name}" could get one of their ids. It is free once their records expire (${formatListTimestamp(others.latestExpiryMs)}) — or choose another short name.\n`);
     return usageExitCode;
   }
   const target = runner.paired === undefined ? { kind: 'handMade' as const, name: runner.name } : { kind: 'paired' as const, runnerId: runner.paired.runnerId };
@@ -444,7 +454,7 @@ export async function runRunnersCli(argv: readonly string[], io: CliIo, deps: Ru
         await ensureShortNamesOrSay(io, deps.ctx, deps.now());
         return await runPairCommand(args, io, deps);
       case 'short-name':
-        // A damaged store is said by the verb's own refusal (`setRunnerShortName`), so not here too.
+        // A damaged store is said by the verb itself, first, so not here too.
         await ensureShortNamesOrSay(io, deps.ctx, deps.now(), { isUnusableStoreShown: true });
         return await runShortNameCommand(args, io, deps);
       case 'jobs-at-once':

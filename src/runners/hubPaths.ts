@@ -92,13 +92,18 @@ const cacheNoteFileMode = 0o600;
  */
 export function noteCacheDir(dir: string, cacheDir: string): void {
   const notePath = path.join(dir, cacheNoteFileName);
+  const temporaryPath = `${notePath}.${process.pid}.tmp`;
   try {
     if (!fs.statSync(dir).isDirectory() || readNotedCacheDir(dir) === cacheDir) return;
-    const temporaryPath = `${notePath}.${process.pid}.tmp`;
     dataDirFs.writeFileSync(temporaryPath, `${cacheDir}\n`, { mode: cacheNoteFileMode });
     dataDirFs.renameSync(temporaryPath, notePath);
   } catch {
-    /* best effort: see above */
+    // Best effort (see above) — but never a temp file left behind for each failed attempt.
+    try {
+      dataDirFs.rmSync(temporaryPath, { force: true });
+    } catch {
+      /* nothing more to do */
+    }
   }
 }
 

@@ -16,6 +16,7 @@ import path from 'path';
 import type { RemoteRunOptions } from '../remoteRun/cliArgs';
 import { getProjectKey } from '../remoteRun/jobId';
 import { readLocalJobRecord } from '../remoteRun/jobRecords';
+import { readNotedCacheDir } from '../runners/hubPaths';
 import { getProjectContext } from '../remoteRun/project';
 import { RemoteRunError } from '../remoteRun/remoteRunError';
 import { diskTooLowRunnerExitCode } from '../remoteRun/pruneReport';
@@ -238,6 +239,26 @@ describe('stageJob and the repository the runner matches copies on', () => {
     assert.equal(prepareArgs[1], 'mac-');
     assert.equal(JSON.parse(fs.readFileSync(path.join(metaDirectory, 'meta.json'), 'utf8')).id, 'mac-224');
     assert.deepEqual(readLocalJobRecord(client.cacheDir, 'mac-224')?.runnerName, 'studio-mac', 'the record names the runner, whatever its short name becomes');
+  });
+
+  it('a job for a PAIRED runner notes where its record went beside that runner\'s registry (the pairing gate, started by sshd, reads the records there); a registry that is not there is not made', async () => {
+    const project = path.join(workRoot, 'project');
+    fs.mkdirSync(project);
+    git(project, 'init', '-q', '-b', 'main');
+    const stageOn = async (runner: RunnerClient['runner']): Promise<void> => {
+      const { client } = createRecordingClient();
+      const answering: RunnerClient = { ...client, runner, call: async () => ({ exitCode: 0, stdout: 'job=mac-1\n', stderr: '', isTimedOut: false }) };
+      await assert.rejects(stageJob({ client: answering, project: getProjectContext(project), command: 'true', options: { ...withGitOptions, isWithGit: false }, metaDirectory: fs.mkdtempSync(path.join(workRoot, 'meta-')), say: () => undefined }), /did not report its work dir/);
+    };
+    const handMade = createRecordingClient().client.runner;
+    const paired = (hubDir: string): RunnerClient['runner'] => ({ ...handMade, name: 'studio-mac', shortName: 'mac', paired: { runnerId: 'a1b2c3d4e5f6', hubDir, isPausedByHub: false, os: 'macOS 15.1', pairedAtMs: 1 } });
+    const registry = path.join(workRoot, 'registry');
+    fs.mkdirSync(registry);
+    await stageOn(paired(registry));
+    assert.equal(readNotedCacheDir(registry), path.join(workRoot, 'cache'), 'the client\'s cache, noted in the runner\'s own registry');
+    const missing = path.join(workRoot, 'no-registry');
+    await stageOn(paired(missing));
+    assert.equal(fs.existsSync(missing), false);
   });
 
   it('an answer without the job\'s id, or with an id of another prefix or not numbered, is an error before anything is written', async () => {

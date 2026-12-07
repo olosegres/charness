@@ -296,6 +296,12 @@ describe('charness runners', () => {
     const shortName = await runCli(['short-name', name, 'mm']);
     assert.equal(shortName.code, 2);
     assert.equal(shortName.stderr.split('short-names.json cannot be used').length, 2, `short-name says it in its own refusal, once: ${shortName.stderr}`);
+    // …also when another refusal would have come first (an unknown runner, a word held by job records, a wrong count of words).
+    for (const argv of [['short-name', 'nobody', 'mm'], ['short-name', name]]) {
+      const refused = await runCli(argv);
+      assert.equal(refused.code, 2, argv.join(' '));
+      assert.equal(refused.stderr.split('short-names.json cannot be used').length, 2, `${argv.join(' ')}: ${refused.stderr}`);
+    }
     const view = await runCli(['ls']);
     assert.doesNotMatch(view.stderr, /short-names\.json/);
     assert.match(view.stdout, /^warning: short-names\.json /m);
@@ -550,7 +556,9 @@ describe('charness runners', () => {
     writeLocalJobRecord(deps.ctx.cacheDir, 'old-1', { projectRoot: fixture.root, slug: 'app-0123456789', submittedAtMs: nowMs - 60_000, timeoutSeconds: 600, runnerName: name }, nowMs);
     const refused = await runCli(['short-name', name, 'old'], deps);
     assert.equal(refused.code, 2, refused.stdout);
-    assert.match(refused.stderr, /"old" still begins the ids of 1 job of runner "mac-mini"/);
+    assert.match(refused.stderr, /^runners: "old" still begins the ids of 1 job of an earlier runner also named "mac-mini" \(removed before this one was paired\) that this machine keeps records of: a job of "mac-mini" could get one of their ids\./);
+    writeLocalJobRecord(deps.ctx.cacheDir, 'old-2', { projectRoot: fixture.root, slug: 'app-0123456789', submittedAtMs: nowMs, timeoutSeconds: 600, runnerName: 'gone-mac' }, nowMs);
+    assert.match((await runCli(['short-name', name, 'old'], deps)).stderr, / of 2 jobs of runner "gone-mac" and an earlier runner also named "mac-mini" \(removed before this one was paired\) that /, 'both kinds of owner');
   });
 
   it('createRunnersCliDeps places the cache by the CLI\'s own environment, as its job commands do — one source for the records they write and the machine verbs read', () => {

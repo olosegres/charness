@@ -206,7 +206,11 @@ describe('findOtherRunnersJobRecords', () => {
     const record = (submittedAtMs: number) => ({ projectRoot, slug: 's', submittedAtMs, timeoutSeconds: 600, runnerName: 'mac-mini' });
     writeLocalJobRecord(cacheDir, 'mac-1', record(nowMs - dayMs), nowMs);
     writeLocalJobRecord(cacheDir, 'mac-2', record(nowMs), nowMs);
-    assert.equal(findOtherRunnersJobRecords(cacheDir, 'mac', { runnerName: 'mac-mini', pairedAtMs: nowMs - 1000 }, nowMs).count, 1, 'mac-1 is the removed mac-mini\'s; mac-2 its own');
+    const earlier = findOtherRunnersJobRecords(cacheDir, 'mac', { runnerName: 'mac-mini', pairedAtMs: nowMs - 1000 }, nowMs);
+    assert.equal(earlier.count, 1, 'mac-1 is the removed mac-mini\'s; mac-2 its own');
+    assert.equal(earlier.isEarlierRunnerOfAskersName, true);
+    assert.deepEqual(earlier.runnerNames, [], 'the asker\'s own name is never listed as another runner\'s');
+    assert.deepEqual(findOtherRunnersJobRecords(cacheDir, 'mac', null, nowMs).runnerNames, ['mac-mini'], 'none asking: an owner like any other');
     assert.equal(findOtherRunnersJobRecords(cacheDir, 'mac', { runnerName: 'mac-mini', pairedAtMs: null }, nowMs).count, 0, 'a hand-made runner keeps the name test');
     assert.equal(findOtherRunnersJobRecords(cacheDir, 'mac', null, nowMs).count, 2, 'a runner being paired has no jobs yet');
   });

@@ -81,10 +81,15 @@ export function readLastRunnerNameOfProject(cacheDir: string, projectRoot: strin
   return newest?.runnerName ?? null;
 }
 
-/** @name OtherRunnersJobs @description The live job records whose id starts with a word, that belong to runners other than one: how many, whose, and when the last one expires. */
+/**
+ * @name OtherRunnersJobs @description The live job records whose id starts with a word, that belong to runners other than one: how many, whose, and when the
+ * last one expires. `runnerNames`: the other runners' names; `isEarlierRunnerOfAskersName`: some are of an earlier runner that had the asker's own name (one
+ * removed before the asker was paired) — its name is not in `runnerNames`, so a refusal never reads as the asker being refused its own jobs.
+ */
 export interface OtherRunnersJobs {
   count: number;
   runnerNames: string[];
+  isEarlierRunnerOfAskersName: boolean;
   latestExpiryMs: number;
 }
 
@@ -111,7 +116,7 @@ export function findOtherRunnersJobRecords(cacheDir: string, prefix: string, ask
   } catch {
     names = [];
   }
-  const found: OtherRunnersJobs = { count: 0, runnerNames: [], latestExpiryMs: 0 };
+  const found: OtherRunnersJobs = { count: 0, runnerNames: [], isEarlierRunnerOfAskersName: false, latestExpiryMs: 0 };
   for (const name of names) {
     if (!name.endsWith(recordSuffix)) continue;
     const jobId = name.slice(0, -recordSuffix.length);
@@ -122,7 +127,8 @@ export function findOtherRunnersJobRecords(cacheDir: string, prefix: string, ask
     const isAskersOwn = asker !== null && owner === asker.runnerName && (asker.pairedAtMs === null || record.submittedAtMs >= asker.pairedAtMs);
     if (isAskersOwn) continue;
     found.count += 1;
-    if (!found.runnerNames.includes(owner)) found.runnerNames.push(owner);
+    if (asker !== null && owner === asker.runnerName) found.isEarlierRunnerOfAskersName = true;
+    else if (!found.runnerNames.includes(owner)) found.runnerNames.push(owner);
     found.latestExpiryMs = Math.max(found.latestExpiryMs, getRecordExpiryMs(record));
   }
   return found;
