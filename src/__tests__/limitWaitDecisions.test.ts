@@ -1,9 +1,11 @@
 /**
- * @description What a request opened while a usage limit is being DECIDED is told (`requests/limitWaitDecisions.ts`), over a REAL request
- * ledger whose create hook is wired the way the bot wires it (`announceLimitWaitToNewRequest`): the hook asks `getWaitForNewRequest`, and
- * the decision that ends in a wait tells every open request through `answerOpenRequestForLimitWait`. The process-level flow
- * (`jiraFallbackNoticeE2e.test.ts`) covers the decision that MOVES the conversation; a decision that ends in a wait cannot be raced there
- * (its window is the plan's usage read, tens of milliseconds), so the "none missed, none doubled" half is pinned here.
+ * @description The marks of a usage-limit wait that is being DECIDED (`requests/limitWaitDecisions.ts`): what the ledger's create hook
+ * tells a request opened while the decision runs and after it ended, and whose wait a mark is. The hook is wired the way the bot wires it
+ * (`announceLimitWaitToNewRequest`: it asks `getWaitForNewRequest` and tells through `answerOpenRequestForLimitWait`) over a REAL request
+ * ledger. What the process-level flow reaches is NOT repeated here: `jiraFallbackNoticeE2e.test.ts` (the step «the move cannot be made …»)
+ * has a decision end in a wait while a second person's request opens, and asserts both requests are told exactly once — the one opened
+ * mid-decision included — and none before the decision. Here is what no flow reaches: the hook after the decision ended, and the
+ * identity of a mark (two limits in a row, with the wait armed or with «wait for reset» off).
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -24,11 +26,17 @@ import type { AnswerSink, RequestAnswerDelivery } from '../platform/answerSink';
 import { RotatingJsonlFile } from '../utils/rotatingJsonlFile';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
-const issueKey: SessionKey = makeTelegramKey(-1001234567890, 42);
-const otherIssueKey: SessionKey = makeTelegramKey(-1001234567890, 43);
+const conversationKey: SessionKey = makeTelegramKey(-1001234567890, 42);
+const otherConversationKey: SessionKey = makeTelegramKey(-1001234567890, 43);
 const answerBody = 'Usage limit reached — the answer will come after 22:50.';
 const resetAt = 1_700_000_000_000;
 const idle: LimitEpisodeState = { armedLimitWait: null, isAutoResumeOffNoticed: false, isAutoResumeOn: true };
+/** What the episode reads while a limit was hit with «wait for reset» off and the operator has not written since. */
+const offEpisode: LimitEpisodeState = { ...idle, isAutoResumeOffNoticed: true, isAutoResumeOn: false };
+const autoResumeOffWait: UsageLimitWait = { kind: 'autoResumeOff' };
+/** The episode ids of two decisions of one conversation, in the order the limits came (the bot passes `Date.now()` for a wait-off decision). */
+const firstEpisodeId = 1_700_000_100_000;
+const secondEpisodeId = 1_700_000_200_000;
 
 type ArmedWait = Extract<UsageLimitWait, { kind: 'afterReset' }>;
 
@@ -59,44 +67,23 @@ afterEach(async () => {
   await removeStoreFolder(fakeHome, openStores);
 });
 
-describe('LimitWaitDecisions: the create hook while the wait is being decided', () => {
-  it('a request opened while the wait is being decided hears nothing from the hook, and exactly once from the decision that ends in a wait — none missed, none doubled', async () => {
-    const decisions = new LimitWaitDecisions();
-    const wait = createArmedWait(resetAt + 1000);
-    let episode: LimitEpisodeState = idle;
-    const { ledger, hookAnnouncements, deps } = await createWiredLedger((key) => decisions.getWaitForNewRequest(keyToString(key), episode));
-
-    // A person's request is open when the limit hits: the hook finds no wait yet.
-    const first = await ledger.createRequest(issueKey, { kind: 'message', attributes: { requester: 'first' } });
-    // The limit is hit: the decision begins, and the wait is armed (the bot arms it right after calling the decision).
-    const endDecision = decisions.begin(keyToString(issueKey), wait);
-    episode = createArmedEpisode(wait);
-
-    // A second person's request opens while the decision is under way (the move's re-spawn, the plan's usage read).
-    const second = await ledger.createRequest(issueKey, { kind: 'message', attributes: { requester: 'second' } });
-    await Promise.all(hookAnnouncements);
-    assert.equal(deliveries.length, 0, 'the wait may still be cancelled by a move: it is no fact to tell yet');
-
-    // The decision ends in a wait: the mark goes first, then every open request is told.
-    endDecision();
-    assert.equal(await answerOpenRequestForLimitWait(deps, issueKey, wait, answerBody), 'answered');
-    assert.deepEqual(deliveries.map((delivery) => delivery.requestId).sort(), [first.id, second.id].sort(), 'both requests, the one opened mid-decision included');
-
-    // A request opened after the decision is told by the hook, and nobody is told twice.
-    const third = await ledger.createRequest(issueKey, { kind: 'message', attributes: { requester: 'third' } });
-    await Promise.all(hookAnnouncements);
-    assert.deepEqual(deliveries.map((delivery) => delivery.requestId).sort(), [first.id, second.id, third.id].sort());
-    assert.equal(await answerOpenRequestForLimitWait(deps, issueKey, wait, answerBody), 'alreadyAnswered');
-    assert.equal(deliveries.length, 3, 'each request heard the wait once');
-  });
-
-  it('without a decision under way the hook tells a request opened in an armed wait at once (the mark is what keeps it quiet)', async () => {
+describe('LimitWaitDecisions: the create hook around a decision', () => {
+  it('the hook stays quiet while the wait is being decided, and tells a request opened after the decision ended', async () => {
     const decisions = new LimitWaitDecisions();
     const wait = createArmedWait(resetAt + 1000);
     const { ledger, hookAnnouncements } = await createWiredLedger((key) => decisions.getWaitForNewRequest(keyToString(key), createArmedEpisode(wait)));
-    const request = await ledger.createRequest(issueKey, { kind: 'message', attributes: { requester: 'person' } });
+    const endDecision = decisions.begin(keyToString(conversationKey), wait, wait.fireAt);
+
+    // The wait may still be cancelled by a move: it is no fact to tell yet.
+    await ledger.createRequest(conversationKey, { kind: 'message', attributes: { requester: 'during' } });
     await Promise.all(hookAnnouncements);
-    assert.deepEqual(deliveries.map((delivery) => delivery.requestId), [request.id]);
+    assert.equal(deliveries.length, 0, 'a request opened mid-decision was told by the hook');
+
+    // The decision tells the requests open when it ends; one opened from then on is told by the hook, once.
+    endDecision();
+    const after = await ledger.createRequest(conversationKey, { kind: 'message', attributes: { requester: 'after' } });
+    await Promise.all(hookAnnouncements);
+    assert.equal(deliveries.filter((delivery) => delivery.requestId === after.id).length, 1, 'a request opened after the decision is told once');
   });
 });
 
@@ -105,35 +92,57 @@ describe('LimitWaitDecisions: a mark belongs to one wait of one conversation', (
     const decisions = new LimitWaitDecisions();
     const earlier = createArmedWait(resetAt + 1000);
     const later = createArmedWait(resetAt + 9000);
-    decisions.begin(keyToString(issueKey), earlier);
+    decisions.begin(keyToString(conversationKey), earlier, earlier.fireAt);
 
-    assert.equal(decisions.getWaitForNewRequest(keyToString(issueKey), createArmedEpisode(earlier)), null, 'the earlier wait is under decision');
-    assert.deepEqual(decisions.getWaitForNewRequest(keyToString(issueKey), createArmedEpisode(later)), later, 'the later one has no decision left to tell it: the hook does');
+    assert.equal(decisions.getWaitForNewRequest(keyToString(conversationKey), createArmedEpisode(earlier)), null, 'the earlier wait is under decision');
+    assert.deepEqual(decisions.getWaitForNewRequest(keyToString(conversationKey), createArmedEpisode(later)), later, 'the later one has no decision left to tell it: the hook does');
   });
 
   it('the auto-resume-off wait is held back while its decision runs, and told once it ended', () => {
     const decisions = new LimitWaitDecisions();
-    const off: UsageLimitWait = { kind: 'autoResumeOff' };
-    const offEpisode: LimitEpisodeState = { ...idle, isAutoResumeOffNoticed: true, isAutoResumeOn: false };
-    const endDecision = decisions.begin(keyToString(issueKey), off);
+    const endDecision = decisions.begin(keyToString(conversationKey), autoResumeOffWait, firstEpisodeId);
 
-    assert.equal(decisions.getWaitForNewRequest(keyToString(issueKey), offEpisode), null);
+    assert.equal(decisions.getWaitForNewRequest(keyToString(conversationKey), offEpisode), null);
     endDecision();
-    assert.deepEqual(decisions.getWaitForNewRequest(keyToString(issueKey), offEpisode), off);
+    assert.deepEqual(decisions.getWaitForNewRequest(keyToString(conversationKey), offEpisode), autoResumeOffWait);
+  });
+
+  it('with «wait for reset» off, a decision still finishing a move does not silence the wait a later limit left (two limits in a row)', () => {
+    const decisions = new LimitWaitDecisions();
+    // The first limit's decision moves the conversation and is still resuming it; the other account hits ITS limit at once, and the second
+    // decision ends in a wait. A request opened after that has no decision left to tell it but the hook.
+    const endFirst = decisions.begin(keyToString(conversationKey), autoResumeOffWait, firstEpisodeId);
+    const endSecond = decisions.begin(keyToString(conversationKey), autoResumeOffWait, secondEpisodeId);
+    endSecond();
+
+    assert.deepEqual(decisions.getWaitForNewRequest(keyToString(conversationKey), offEpisode), autoResumeOffWait, 'the wait of the second limit is the hook\'s to tell');
+    endFirst();
+    assert.deepEqual(decisions.getWaitForNewRequest(keyToString(conversationKey), offEpisode), autoResumeOffWait);
+  });
+
+  it('with «wait for reset» off, the newest decision keeps the wait quiet until it ended, whichever of two overlapping decisions ended first', () => {
+    const decisions = new LimitWaitDecisions();
+    const endFirst = decisions.begin(keyToString(conversationKey), autoResumeOffWait, firstEpisodeId);
+    const endRepeat = decisions.begin(keyToString(conversationKey), autoResumeOffWait, secondEpisodeId);
+
+    endFirst();
+    assert.equal(decisions.getWaitForNewRequest(keyToString(conversationKey), offEpisode), null, 'the newer decision still runs');
+    endRepeat();
+    assert.deepEqual(decisions.getWaitForNewRequest(keyToString(conversationKey), offEpisode), autoResumeOffWait);
   });
 
   it('another conversation\'s wait is not held back, and a wait stays held until every decision of it has ended', () => {
     const decisions = new LimitWaitDecisions();
     const wait = createArmedWait(resetAt + 1000);
-    const endFirst = decisions.begin(keyToString(issueKey), wait);
-    const endSecond = decisions.begin(keyToString(issueKey), wait);
+    const endFirst = decisions.begin(keyToString(conversationKey), wait, wait.fireAt);
+    const endSecond = decisions.begin(keyToString(conversationKey), wait, wait.fireAt);
 
-    assert.deepEqual(decisions.getWaitForNewRequest(keyToString(otherIssueKey), createArmedEpisode(wait)), wait);
+    assert.deepEqual(decisions.getWaitForNewRequest(keyToString(otherConversationKey), createArmedEpisode(wait)), wait);
     endFirst();
     endFirst();
-    assert.equal(decisions.getWaitForNewRequest(keyToString(issueKey), createArmedEpisode(wait)), null, 'the second decision still runs');
+    assert.equal(decisions.getWaitForNewRequest(keyToString(conversationKey), createArmedEpisode(wait)), null, 'the second decision still runs');
     endSecond();
-    assert.deepEqual(decisions.getWaitForNewRequest(keyToString(issueKey), createArmedEpisode(wait)), wait);
+    assert.deepEqual(decisions.getWaitForNewRequest(keyToString(conversationKey), createArmedEpisode(wait)), wait);
   });
 });
 
@@ -143,7 +152,7 @@ describe('LimitWaitDecisions: a mark belongs to one wait of one conversation', (
  */
 async function createWiredLedger(
   getWaitToTell: (key: SessionKey) => UsageLimitWait | null,
-): Promise<{ ledger: RequestLedger; hookAnnouncements: Array<Promise<unknown>>; deps: LimitWaitAnswerDeps }> {
+): Promise<{ ledger: RequestLedger; hookAnnouncements: Array<Promise<unknown>> }> {
   const dataDir = path.join(fakeHome, 'data');
   const store = new StateStore(dataDir, { saveDebounceMs: 5 });
   openStores.push(store);
@@ -171,5 +180,5 @@ async function createWiredLedger(
     engine: { stopWakingForLimitWait: async () => {} },
     answerSinks: new Map([['telegram', sink]]),
   };
-  return { ledger, hookAnnouncements, deps };
+  return { ledger, hookAnnouncements };
 }

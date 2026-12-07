@@ -1,3 +1,4 @@
+import { KeyedInFlight } from './utils/keyedInFlight';
 import type { PromptDeliveryOptions } from './utils/promptDelivery';
 
 /**
@@ -76,7 +77,7 @@ export class StartupPromptBuffer {
    *  ack once per startup window rather than on every buffered prompt. */
   private ackedThreads = new Set<string>();
   /** Threads whose buffered prompts are being written, by how many replays run (one at a time in practice). */
-  private replayingThreads = new Map<string, number>();
+  private replayingThreads = new KeyedInFlight();
 
   /** Mark a thread as mid-startup; inbound text should now be buffered. */
   markStarting(threadId: string): void {
@@ -151,7 +152,7 @@ export class StartupPromptBuffer {
   async replayPrompts(threadId: string, options: ReplayPromptsOptions): Promise<void> {
     // Marked replaying BEFORE the window closes, and until the last write and the after-step: the turn probe sees no gap between the
     // start and the replay.
-    this.replayingThreads.set(threadId, (this.replayingThreads.get(threadId) ?? 0) + 1);
+    const endReplay = this.replayingThreads.begin(threadId);
     try {
       const prompts = this.takePrompts(threadId);
       if (!options.isSessionActive) {
@@ -171,9 +172,7 @@ export class StartupPromptBuffer {
       }
       await options.afterReplay?.();
     } finally {
-      const count = (this.replayingThreads.get(threadId) ?? 1) - 1;
-      if (count > 0) this.replayingThreads.set(threadId, count);
-      else this.replayingThreads.delete(threadId);
+      endReplay();
     }
   }
 

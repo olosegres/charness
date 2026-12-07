@@ -8,16 +8,30 @@ import { getLimitWaitForNewRequest, getUsageLimitWaitIdentity, type LimitEpisode
  * that time is therefore not told by the ledger's create hook ({@link getWaitForNewRequest}); the decision tells every request open
  * when it ends, that one included, and only if the wait stands ({@link checkIsLimitWaitStanding}).
  *
- * A mark belongs to ONE wait — the conversation's key and the wait's identity (an armed wait by its resume instant, the auto-resume-off
- * wait by its kind; `getUsageLimitWaitIdentity`) — not to the conversation: a decision still finishing a move that already cancelled its
- * wait must not silence the wait a LATER limit armed, which no other decision is left to tell (two limits in a row).
+ * A mark belongs to ONE wait of one conversation, not to the conversation: a decision still finishing a move that already cancelled its
+ * wait must not silence the wait a LATER limit left, which no other decision is left to tell (two limits in a row).
+ * - An armed wait is told apart by its resume instant (`getUsageLimitWaitIdentity`): the decision of an earlier arming never marks a later one.
+ * - The auto-resume-off wait has no instant — every one of a conversation has the same identity — so the decision's own `episodeId` tells
+ *   them apart, and the NEWEST decision of the conversation stands for the wait: while it runs the hook is quiet, and once it ended an
+ *   older decision still running (a move finishing) does not keep the hook quiet.
  */
 export class LimitWaitDecisions {
   private readonly underDecision = new KeyedInFlight();
+  /** The episode of each conversation's newest auto-resume-off decision, until that decision ended ({@link begin}). */
+  private readonly newestOffEpisodes = new Map<string, number>();
 
-  /** `wait` of `conversationKey` is under decision from now on; call the result once the decision is made. It ends once, however often it is called. */
-  begin(conversationKey: string, wait: UsageLimitWait): () => void {
-    return this.underDecision.begin(buildDecisionKey(conversationKey, wait));
+  /**
+   * `wait` of `conversationKey` is under decision from now on, in the episode `episodeId` (the id the decision runs under: of a wait-off
+   * decision it is what tells it from the others of the conversation; an armed wait carries its own identity). Call the result once the
+   * decision is made; it ends once, however often it is called.
+   */
+  begin(conversationKey: string, wait: UsageLimitWait, episodeId: number): () => void {
+    if (wait.kind !== 'autoResumeOff') return this.underDecision.begin(buildArmedDecisionKey(conversationKey, wait));
+    this.newestOffEpisodes.set(conversationKey, episodeId);
+    return this.underDecision.begin(buildOffDecisionKey(conversationKey, episodeId), () => {
+      // Only the newest decision's end clears the entry: an older one that ended later must not erase the newer one's.
+      if (this.newestOffEpisodes.get(conversationKey) === episodeId) this.newestOffEpisodes.delete(conversationKey);
+    });
   }
 
   /**
@@ -26,11 +40,22 @@ export class LimitWaitDecisions {
    */
   getWaitForNewRequest(conversationKey: string, episode: LimitEpisodeState): UsageLimitWait | null {
     const wait = getLimitWaitForNewRequest(episode);
-    return wait !== null && !this.underDecision.has(buildDecisionKey(conversationKey, wait)) ? wait : null;
+    return wait !== null && !this.checkIsUnderDecision(conversationKey, wait) ? wait : null;
+  }
+
+  private checkIsUnderDecision(conversationKey: string, wait: UsageLimitWait): boolean {
+    if (wait.kind !== 'autoResumeOff') return this.underDecision.has(buildArmedDecisionKey(conversationKey, wait));
+    const newestEpisodeId = this.newestOffEpisodes.get(conversationKey);
+    return newestEpisodeId !== undefined && this.underDecision.has(buildOffDecisionKey(conversationKey, newestEpisodeId));
   }
 }
 
-/** The mark of one wait of one conversation: no key contains a newline. */
-function buildDecisionKey(conversationKey: string, wait: UsageLimitWait): string {
+/** The mark of one armed wait of one conversation: no key contains a newline. */
+function buildArmedDecisionKey(conversationKey: string, wait: UsageLimitWait): string {
   return `${conversationKey}\n${getUsageLimitWaitIdentity(wait)}`;
+}
+
+/** The mark of one auto-resume-off decision of one conversation. */
+function buildOffDecisionKey(conversationKey: string, episodeId: number): string {
+  return `${conversationKey}\n${getUsageLimitWaitIdentity({ kind: 'autoResumeOff' })}\n${episodeId}`;
 }

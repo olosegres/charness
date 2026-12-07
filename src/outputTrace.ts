@@ -4,6 +4,7 @@ import path from 'node:path';
 import { resolveDataDir } from './state';
 import { getHourBucketPath, pruneExpiredBuckets, retentionMs } from './utils/rotatingLogFile';
 import { cutTextSurrogateSafe } from './utils/surrogateSafeCut';
+import { KeyedInFlight } from './utils/keyedInFlight';
 import { GENERAL_THREAD_ID } from './threadRouting';
 import type { SessionKey } from './sessionKey';
 import { keyToString } from './sessionKey';
@@ -422,7 +423,7 @@ function getBooleanField(source: Record<string, unknown>, field: string): boolea
 /** What the trace keeps of a message that holds a secret: nothing of the text, only its length. */
 const secretTextPreview = '[secret — text not recorded]';
 /** The texts of the secret messages being sent right now, each with how many sends of it are in flight. */
-const secretOutboundTexts = new Map<string, number>();
+const secretOutboundTexts = new KeyedInFlight();
 
 /**
  * @description Mark `text` as a secret while it is being sent (a pairing line is a credential): the `sendTry` / `sendOk` /
@@ -430,12 +431,7 @@ const secretOutboundTexts = new Map<string, number>();
  * place a sent text could be quoted, and it is written to disk. Returns the release to call once the send settled.
  */
 export function markOutboundTextSecret(text: string): () => void {
-  secretOutboundTexts.set(text, (secretOutboundTexts.get(text) ?? 0) + 1);
-  return () => {
-    const remaining = (secretOutboundTexts.get(text) ?? 1) - 1;
-    if (remaining > 0) secretOutboundTexts.set(text, remaining);
-    else secretOutboundTexts.delete(text);
-  };
+  return secretOutboundTexts.begin(text);
 }
 
 /**

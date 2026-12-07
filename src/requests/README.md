@@ -766,7 +766,8 @@ match a process the prompt was not written to:
   (`checkIsLimitWaitStanding`: the conversation is in that very wait — a move that failed after it cancelled the wait, `/quit`, `/new`, an
   operator's message or a later limit's wait leave nothing to tell). The mark is released right before that announcement, so a request is
   told by the hook or by the decision, never by neither or both; it belongs to one wait, so a decision still finishing a move does not
-  silence the wait a later limit armed (`limitWaitDecisions.test.ts`, `jiraFallbackNoticeE2e.test.ts`).
+  silence the wait a later limit left — an armed wait by its resume instant, the auto-resume-off wait (one identity for all) by the
+  decision's own episode id, the newest decision standing for it (`limitWaitDecisions.test.ts`, `jiraFallbackNoticeE2e.test.ts`).
 - When the retry's "continue" nudge is forwarded, `trackContinuationTurn` watches its turn afresh and, after a
   LIMIT wait, restarts the counters. A wait that will not end by itself (auto-resume off, «Skip once»,
   the retry giving up) calls `stopWakingForLimitWait` — no alert; a later limit resume lifts it, otherwise the

@@ -722,6 +722,24 @@ describe('markOutboundTextSecret — a credential in a sent text never reaches t
 
     assert.ok(!fake.written.includes('SECRET-CODE-VALUE'));
   });
+
+  it('a release called twice ends its own mark once: the text stays withheld for the send still in flight', async () => {
+    const fake = createFakeWriter();
+    restoreWriter = configureTraceWriterForTests(fake.deps);
+    const host: CallApiHost = { callApi: async () => ({ message_id: 10 }) };
+    installCallApiTrace(host);
+
+    const releaseFirst = markOutboundTextSecret(secretText);
+    const releaseSecond = markOutboundTextSecret(secretText);
+    releaseFirst();
+    releaseFirst();
+    await host.callApi('sendMessage', { chat_id: -100123, message_thread_id: 7, text: secretText });
+    releaseSecond();
+    fake.fireFlushTimer();
+    await fake.settle();
+
+    assert.ok(!fake.written.includes('SECRET-CODE-VALUE'), 'the second send\'s mark outlived the first one\'s repeated release');
+  });
 });
 
 describe('markOutboundTextsSecret — a secret withheld from the trace under every form it can be sent in', () => {

@@ -2789,7 +2789,7 @@ async function announceUsageLimitOrSwitch(
   attempt: number,
   isPlainNoticeDue: boolean,
 ): Promise<void> {
-  const endDecision = limitWaitDecisions.begin(keyToString(key), initialWait);
+  const endDecision = limitWaitDecisions.begin(keyToString(key), initialWait, episodeId);
   try {
     let wait = initialWait;
     let plan: Awaited<ReturnType<typeof planFallbackSwitch>> = { action: 'none', from: null, earliest: null };
