@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.6.0 — 2026-12-07
+
 **A Jira requester is no longer told «🚧 Usage limit reached — the answer will come after …» while the AI's work moves to another Claude account, nor for a wait that is already gone.**
 Before, a mention that opened a request while the bot was moving the conversation to the account with room (the move re-spawns the agent, which takes seconds) was told that the answer would come after the reset — and so was the request already open — although the move cancelled that wait a moment later and the work went on. A move that failed after it had cancelled the wait, or a wait cancelled while the bot was still deciding, ended in the same notice for a wait that no longer existed. Now nothing is said about a wait until the bot has decided that no account can take the work over, and then only while that wait still stands; the notice goes to every open request, as before.
 
