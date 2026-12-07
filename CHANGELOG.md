@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.5.0 — 2026-12-07
+
 **Retrying the local speech-recognition install right after it failed now starts a new install.**
 Before, a retry that came in the moment the failed install was still finishing could be shown the same failure again without anything being run.
 
