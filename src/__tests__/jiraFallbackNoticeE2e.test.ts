@@ -61,7 +61,6 @@ import {
   getCharness,
   getCommentTexts,
   getLayout,
-  getTurns,
   itHoldsIsolationBeforeBoot,
   itReachedNoTelegramPath,
   registerJiraFlowHooks,
@@ -213,7 +212,11 @@ describe('The usage-limit notice of a Jira conversation that moves to another ac
       const issue = fakeJira.getIssue(movingIssueKey);
       armUsageLimit();
       fakeJira.addComment(movingIssueKey, requester, 'please look at this', { mentions: [aiAccount] });
-      await waitFor(`${movingIssueKey}: the first turn under way, ended on the limit`, answerTimeoutMs, () => getTurns(movingIssueKey).length >= 1);
+      // The second mention must come while the conversation is being MOVED: after the bot decided the limit and planned the move, read
+      // off its own log. The fake's turn record comes before its error result, so a mention posted on the record alone can be polled
+      // before the limit is even read — a request opened ahead of the limit, which is another case than this step's.
+      const limitPlanPattern = createFallbackLogPattern(movingIssueKey, 'usage limit on .*switch plan: auto');
+      await waitFor(`${movingIssueKey}: the limit read and the move planned`, answerTimeoutMs, () => limitPlanPattern.test(getCharness().output.slice(outputStart)));
 
       const secondMentionId = fakeJira.addComment(movingIssueKey, colleague, 'me too: what is the state of it?', { mentions: [aiAccount] });
       await waitFor(`${movingIssueKey}: the second mention opened its request`, answerTimeoutMs, () =>
@@ -230,7 +233,7 @@ describe('The usage-limit notice of a Jira conversation that moves to another ac
       // The precondition from the bot's own log: the limit was decided (a move planned), THEN the second request opened, THEN the move
       // went through — the order in which the second request meets a wait the move is about to cancel.
       assertLogOrder(getCharness().output.slice(outputStart), [
-        { description: 'the limit plans the move to the other account', pattern: createFallbackLogPattern(movingIssueKey, 'usage limit on .*switch plan: auto') },
+        { description: 'the limit plans the move to the other account', pattern: limitPlanPattern },
         { description: 'the second mention opens its request', pattern: createRequestPollPattern(movingIssueKey, secondMentionId) },
         { description: 'the conversation is switched and resumes', pattern: createFallbackLogPattern(movingIssueKey, 'switched from .*; resuming') },
       ]);
@@ -252,7 +255,9 @@ describe('The usage-limit notice of a Jira conversation that moves to another ac
     try {
       armUsageLimit();
       fakeJira.addComment(issueKey, requester, 'second question', { mentions: [aiAccount] });
-      await waitFor(`${issueKey}: the second turn under way, ended on the limit`, answerTimeoutMs, () => getTurns(issueKey).length >= 2);
+      // As in the step above: the colleague's mention comes once the limit is decided and the move planned, never on the turn record alone.
+      const limitPlanPattern = createFallbackLogPattern(issueKey, 'usage limit on .*switch plan: auto');
+      await waitFor(`${issueKey}: the limit read and the move planned`, answerTimeoutMs, () => limitPlanPattern.test(getCharness().output.slice(outputStart)));
       const colleagueMentionId = fakeJira.addComment(issueKey, colleague, 'me too', { mentions: [aiAccount] });
       await waitFor(`${issueKey}: the colleague's mention opened its request`, answerTimeoutMs, () =>
         listMentionDecisionsOf(issueKey).some((entry) => entry.issueKey === `${issueKey}#mention:${colleagueMentionId}` && entry.decision === 'request'));
@@ -272,7 +277,7 @@ describe('The usage-limit notice of a Jira conversation that moves to another ac
       assert.equal(notices.filter((text) => text.startsWith(`@${colleague.displayName}`)).length, 1, 'the colleague, whose request opened mid-decision, is told once');
 
       assertLogOrder(getCharness().output.slice(outputStart), [
-        { description: 'the limit plans the move to the other account', pattern: createFallbackLogPattern(issueKey, 'usage limit on .*switch plan: auto') },
+        { description: 'the limit plans the move to the other account', pattern: limitPlanPattern },
         { description: 'the colleague\'s mention opens its request', pattern: createRequestPollPattern(issueKey, colleagueMentionId) },
         { description: 'the move fails', pattern: failedMovePattern },
       ]);
