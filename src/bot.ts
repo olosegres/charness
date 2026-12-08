@@ -11776,6 +11776,9 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
   } catch (e) {
     const error = e instanceof Error ? e.message : 'unknown error';
     console.error(`[sleep] ${kStr}: putting the topic to sleep failed after the first sweep: ${error}`);
+    // The note already holds the first sweep: it must not tell the agent its process was stopped.
+    const untold = state.getSleepNote(key);
+    if (untold !== undefined) await state.setSleepNote(key, { ...untold, stopFailure: error });
     topicIndicator.requestRefresh(key);
     return getSleepOutcome([firstSweep], { lostWork: null, isLimitWaitCancelled, failure: error, isMessageWaiting: false });
   }

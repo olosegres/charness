@@ -360,6 +360,20 @@ describe('the note the agent reads when it wakes', () => {
     assert.doesNotMatch(text, /took with it|removed \(arm|Workers/);
   });
 
+  it('a sleep that stopped short does not tell the agent its process was stopped: it says why, and that only what it lists was done', () => {
+    const text = buildSleepNote({ ...note, stopFailure: 'the process did not stop' }, null, 'English');
+    const [firstLine] = text.split('\n');
+    assert.match(firstLine, /^\[charness\] The operator ran \/sleep at .+, but it stopped short \(the process did not stop\): your process may not have been stopped, and only what is listed below was removed or stopped\.$/);
+    assert.doesNotMatch(text, /your process was stopped/);
+    assert.match(text, /- "check the deploy" — every hour at :00; prompt: look at the deploy/, 'what it did remove is still listed');
+  });
+
+  it('the newer sleep\'s end stands: one that went through after a failed one clears the failure, a failed one after a good one sets it', () => {
+    const newer: SleepNoteRecord = { at: nowMs, removedJobs: [], stoppedWorkers: [], quietWorkers: [] };
+    assert.equal(mergeSleepNotes({ ...note, stopFailure: 'x' }, newer).stopFailure, undefined);
+    assert.equal(mergeSleepNotes(note, { ...newer, stopFailure: 'y' }).stopFailure, 'y');
+  });
+
   it('a second sleep before the agent woke adds to the first: the newer time, every job and worker of both', () => {
     const newer: SleepNoteRecord = { at: nowMs, removedJobs: [{ name: 'new job', scheduleText: 'once', prompt: 'p' }], stoppedWorkers: [], quietWorkers: [] };
     assert.deepEqual(mergeSleepNotes(note, newer), { at: nowMs, removedJobs: [...note.removedJobs, ...newer.removedJobs], stoppedWorkers: note.stoppedWorkers, quietWorkers: note.quietWorkers });

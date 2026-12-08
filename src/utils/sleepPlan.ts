@@ -438,6 +438,11 @@ export interface SleepNoteRecord {
   removedJobs: SleepNoteJob[];
   stoppedWorkers: SleepNoteWorker[];
   quietWorkers: SleepNoteWorker[];
+  /**
+   * Why the sleep stopped short after its first sweep (`SleepOutcome.failure`): the process may still run and the rest was not done,
+   * so the note must not say it was stopped. Absent when the sleep went through — a later `/sleep` that did clears it.
+   */
+  stopFailure?: string;
 }
 
 /** @description A worker as the agent's note keeps it. */
@@ -456,6 +461,8 @@ export function mergeSleepNotes(untold: SleepNoteRecord | undefined, newer: Slee
     removedJobs: [...untold.removedJobs, ...newer.removedJobs],
     stoppedWorkers: [...untold.stoppedWorkers, ...newer.stoppedWorkers],
     quietWorkers: [...untold.quietWorkers, ...newer.quietWorkers],
+    // The newer sleep's end is what stands: one that went through says nothing of an older one's failure.
+    ...(newer.stopFailure === undefined ? {} : { stopFailure: newer.stopFailure }),
   };
 }
 
@@ -474,7 +481,10 @@ function formatWorkerForAgent(worker: SleepNoteWorker): string {
  * lost-work note is merged in, never a second block). English with the baked reply-language directive, like every agent-facing text.
  */
 export function buildSleepNote(record: SleepNoteRecord, lostWork: LostWork | null, replyLanguage: string): string {
-  const lines = [`[charness] The operator put this topic to sleep with /sleep at ${formatLocalDateAndClock(record.at)}: your process was stopped and everything that would have woken you was removed.`];
+  const time = formatLocalDateAndClock(record.at);
+  const lines = [record.stopFailure === undefined
+    ? `[charness] The operator put this topic to sleep with /sleep at ${time}: your process was stopped and everything that would have woken you was removed.`
+    : `[charness] The operator ran /sleep at ${time}, but it stopped short (${record.stopFailure}): your process may not have been stopped, and only what is listed below was removed or stopped.`];
   const lostText = lostWork === null ? '' : describeLostWorkForAgent(lostWork);
   if (lostText !== '') lines.push(`Your process took with it: ${lostText}. No notification will ever arrive for that.`);
   if (record.removedJobs.length > 0) {
