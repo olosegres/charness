@@ -42,6 +42,7 @@ import { checkTimeoutSecondsDescription, getScheduleToolWording, type ScheduleTo
 import { describePhrasedSchedule, describeSchedule, validateScheduleSpec } from './recurrence';
 import { createStrictToolInput, getUnknownKeysMessageOfUnion, runWithRefusalLogging, type StrictToolInput } from './strictToolInput';
 import { createScheduleForThread } from './store';
+import { removeScheduleCompletely } from './scheduleRemoval';
 import { checkIsWorkerWatch, getWorkerWatchRunDir, workerWatchStatusEveryMinutes } from './workerWatch';
 import type { ScheduleRecord, ScheduleSpec } from './types';
 import { formatDeprecation, warnLegacyNameOnce } from '../legacyNames';
@@ -1264,21 +1265,13 @@ function registerSchedulerTools(server: ToolRegistrar, deps: SchedulerMcpDeps, s
       return errorResult(wording.getCancelNotFoundText(args.id));
     }
 
-    await deps.store.removeSchedule(args.id);
-    deps.disarmJob(args.id);
+    // The job goes with what it left in the topic: the alert pins an earlier version recorded, its status line.
+    const removal = await removeScheduleCompletely(deps, args.id);
     const cleanedUp: string[] = [];
-    // Nothing pins a check alert any more, but a job made by an earlier version may still carry the ids of the ones it pinned.
-    const alertPins = record.alertPinMessageIds ?? [];
-    if (alertPins.length > 0) {
-      const stillPinned = await deps.unpinMessages(record.threadKey, alertPins);
-      const unpinnedCount = alertPins.length - stillPinned.length;
-      if (unpinnedCount > 0) cleanedUp.push(`its ${unpinnedCount} pinned alert(s) unpinned`);
-      if (stillPinned.length > 0) cleanedUp.push(`${stillPinned.length} pinned alert(s) could not be unpinned (Telegram did not answer — unpin by hand)`);
-    }
-    // A "⏳ works …" line left under a cancelled watch would be wrong: the watch no longer says anything.
-    if (record.statusMessageId !== undefined) {
-      await deps.deleteMessage(record.threadKey, record.statusMessageId);
-      cleanedUp.push('its status line deleted');
+    if (removal !== null) {
+      if (removal.unpinnedAlertCount > 0) cleanedUp.push(`its ${removal.unpinnedAlertCount} pinned alert(s) unpinned`);
+      if (removal.stillPinnedAlertCount > 0) cleanedUp.push(`${removal.stillPinnedAlertCount} pinned alert(s) could not be unpinned (Telegram did not answer — unpin by hand)`);
+      if (removal.isStatusLineDeleted) cleanedUp.push('its status line deleted');
     }
     const cleanupNote = cleanedUp.length > 0 ? `; ${cleanedUp.join('; ')}` : '';
     return textResult(`Cancelled "${record.name}" (id: ${record.id})${cleanupNote}.`);

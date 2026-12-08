@@ -411,7 +411,8 @@ import {
   readFileByteRange,
 } from './utils/jsonStreamHost';
 import { RunLedger } from './scheduler/runLedger';
-import { clearCheckStatusLine, createScheduleDelivery, ScheduledRunTargetClosedError, unboundDeliveryError, type ScheduleDeliveryDeps } from './scheduler/delivery';
+import { removeScheduleCompletely, type ScheduleRemovalPorts } from './scheduler/scheduleRemoval';
+import { createScheduleDelivery, ScheduledRunTargetClosedError, unboundDeliveryError, type ScheduleDeliveryDeps } from './scheduler/delivery';
 import { readWorkerProcesses, stopWorkerProcess } from './scheduler/workerStop';
 import { buildSleepNote, getSleepNoteWorker, getSleepRemovedJob, getSleepSchedulePlan, getSleepWorker, getSleepWorkerPids, mergeSleepNotes, type SleepSchedulePlan, type SleepOutcome, type SleepRemovedJob, type SleepTopicAgent, type SleepTopicReading, type SleepWorker } from './utils/sleepPlan';
 import { createSleep } from './connectors/telegram/commands/sleep';
@@ -11597,11 +11598,31 @@ async function readSleepTopic(key: SessionKey): Promise<SleepTopicReading> {
   };
 }
 
-/** @description Remove a job `/sleep` drops: its status line deleted (a «works …» line under a removed watch would be false), its timer disarmed. */
+/** @description The scheduler's unpin port: the ids that are worth another try come back, so a pin Telegram did not answer for is not forgotten. */
+async function unpinThreadMessages(threadKeyStr: string, messageIds: readonly number[]): Promise<number[]> {
+  const key = keyFromString(threadKeyStr);
+  if (!checkIsTelegramPrimitiveKey(key, 'unpinMessage')) return [];
+  return unpinMessagesReportingRetryable(
+    messageIds,
+    (messageId) => sendUnpin(key, messageId),
+    (messageId, error) => console.warn(`[scheduler] unpin ${keyToString(key)} msg ${messageId} failed: ${describeSendError(error)}`),
+  );
+}
+
+/**
+ * The ports of the ONE schedule removal (`scheduler/scheduleRemoval.ts`) for the bot's own removers — `/sleep` and the end of a quiet
+ * worker watch; `schedule_cancel` passes the MCP surface's deps, which are the same.
+ */
+const scheduleRemovalPorts: ScheduleRemovalPorts = {
+  store: state,
+  disarmJob: (jobId) => schedulerEngine?.disarmJob(jobId),
+  unpinMessages: unpinThreadMessages,
+  deleteMessage: checkStatusLinePorts.deleteMessage,
+};
+
+/** @description Remove a job `/sleep` drops, with its status line and any alert pins an earlier version left (`removeScheduleCompletely`). */
 async function removeScheduleForSleep(record: ScheduleRecord): Promise<void> {
-  await clearCheckStatusLine(checkStatusLinePorts, record);
-  await state.removeSchedule(record.id);
-  schedulerEngine?.disarmJob(record.id);
+  await removeScheduleCompletely(scheduleRemovalPorts, record.id);
 }
 
 /** @description Make a worker watch quiet: its end posts its line and wakes nobody (`ScheduleRecord.isWakeQuiet`). */
@@ -17408,16 +17429,6 @@ async function forwardTopicSchedulerRequestRun(conversationKey: string, text: st
 function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
   const { jiraConnector } = wiring;
   const ledger = new RunLedger();
-  // The scheduler's unpin port: the ids that are worth another try come back, so a pin Telegram did not answer for is not forgotten.
-  const unpinThreadMessages = async (threadKeyStr: string, messageIds: readonly number[]): Promise<number[]> => {
-    const key = keyFromString(threadKeyStr);
-    if (!checkIsTelegramPrimitiveKey(key, 'unpinMessage')) return [];
-    return unpinMessagesReportingRetryable(
-      messageIds,
-      (messageId) => sendUnpin(key, messageId),
-      (messageId, error) => console.warn(`[scheduler] unpin ${keyToString(key)} msg ${messageId} failed: ${describeSendError(error)}`),
-    );
-  };
   const delivery = createScheduleDelivery({
     ...createSessionPostDeps(),
     ...checkStatusLinePorts,
@@ -17454,9 +17465,7 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
     },
     clearAlertPins: (jobId, releasedMessageIds) => clearCheckAlertPins(state, jobId, releasedMessageIds),
     removeJob: async (jobId) => {
-      await state.removeSchedule(jobId);
-      schedulerEngine?.disarmJob(jobId);
-      await state.flush();
+      await removeScheduleCompletely(scheduleRemovalPorts, jobId);
     },
     checkIsStatusShown: (threadKeyStr) => {
       const key = keyFromString(threadKeyStr);

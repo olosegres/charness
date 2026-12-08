@@ -228,8 +228,9 @@ the scheduler's would owe an answer nobody asked for.
   forgotten — but only the ones that are released: the `unpinMessages` port (`connectors/telegram/unpinMessages.ts`) answers
   with the ids Telegram did not answer for (the network failed, a rate limit, a 5xx), and those stay on the job to be tried again. An
   answer that is final (message gone, never pinned, no right to unpin) counts as released — and so does an error that is neither the
-  network's nor a Bot API answer (a bug of ours: `checkIsNetworkError`), which would otherwise repeat at every run for ever. `schedule_cancel` unpins whatever is
-  left and says how many could not be. The `schedule_create` description carries the full recipe; the Telegram instructions point at the
+  network's nor a Bot API answer (a bug of ours: `checkIsNetworkError`), which would otherwise repeat at every run for ever. A removal for good —
+  `schedule_cancel`, `/sleep`, the end of a quiet watch — goes through the ONE `removeScheduleCompletely` (`scheduleRemoval.ts`): the record (flushed),
+  the timer, whatever alert pins are left and the status line; `schedule_cancel` says how many pins could not be unpinned. The `schedule_create` description carries the full recipe; the Telegram instructions point at the
   `charness-orchestration` skill (`agent-plugin/`, which carries it verbatim — `agentPluginSkills.test.ts` holds them equal)
   and at that description; the tracker instructions only at the skill. With the scope's «Bot skills» switch off
   (`utils/botSkills.ts`) the pointer at the skill is dropped — a Telegram bullet keeps the recipe, a tracker bullet goes
@@ -272,6 +273,6 @@ the scheduler's would owe an answer nobody asked for.
     The answers-only view and a tracker conversation (Jira) get nothing — a line present when the topic turns
     answers-only is deleted at the next run, and the lines resume when it turns back.
   - **Stop.** The first failure (the worker finished or hung — the alert and the agent wake take over), the job's final run,
-    `schedule_cancel` and the topic leaving its folder (`/unbind`: `pauseSchedulesOnUnbind` parks the job BEFORE any run, so
-    the pause itself deletes the line) delete the last line; a run that finds the topic unbound without an `/unbind` does
-    too. All of them go through the one `clearCheckStatusLine`.
+    a removal for good (`removeScheduleCompletely`: `schedule_cancel`, `/sleep`) and the topic leaving its folder (`/unbind`:
+    `pauseSchedulesOnUnbind` parks the job BEFORE any run, so the pause itself deletes the line) delete the last line; a run that finds
+    the topic unbound without an `/unbind` does too. The runs and the pause go through the one `clearCheckStatusLine`.
