@@ -1121,7 +1121,7 @@ export const kaDict: Record<string, string> = {
   'account.createdApi': '✅ API ანგარიში {name} შეიქმნა (იხდის Claude Console-ის ორგანიზაციის API კრედიტიდან). იწყება შესვლა…',
   'account.login_url_api': '🔐 შედი Claude Console-ში API ანგარიშისთვის {name}. გახსენი ეს ბმული, შედი იმ Console ორგანიზაციაში, რომლის API კრედიტიც უნდა გამოიყენოს (Claude Code იქ შექმნის API გასაღებს და მხოლოდ ამ ანგარიშისთვის შეინახავს) და ჩასვი კოდი აქ. ან ნაცვლად ამისა ჩასვი არსებული API გასაღები (sk-ant-api…) — შეტყობინება მაშინვე წაიშლება:\n{url}',
   'account.login_success_api': '✅ API ანგარიში {name} შესულია: {email} — Claude Console-ის ორგანიზაცია {org}. ყოველი მოთხოვნა იხდის ამ ორგანიზაციის API კრედიტიდან.',
-  'account.becameApiNote': '💳 ამიერიდან «{name}»-ზე ყოველი თემა და აგენტი ყოველ მოთხოვნას იხდის API კრედიტებიდან და არა გამოწერიდან.',
+  'account.becameApiNote': '💳 {name} აღარ არის გამოწერა: მასზე ყოველი თემა და აგენტი ახლა ყოველ მოთხოვნაში იხდის.',
   'account.apiKeyNotApiAccount': '🔐 ეს Anthropic-ის გასაღებს ჰგავდა, ამიტომ შეტყობინება წაიშალა. ეს შესვლა Claude-ის გამოწერისთვისაა — API გასაღებისთვის დაამატე API ანგარიში: /accounts add <name> api.',
   'account.apiKeyInvalidShape': '🔐 წაიშალა: ეს Claude-ის API გასაღები არ არის (ის იწყება sk-ant-api…-ით). ჩასვი შესვლის გვერდის კოდი ან API გასაღები.',
   'account.apiKeyAsName': '🔐 ეს Anthropic-ის გასაღებს ჰგავდა, ამიტომ შეტყობინება წაიშალა. ჯერ ანგარიშის სახელი გამოგზავნეთ ({max} სიმბოლომდე); გასაღები ჩასვით, როცა შესვლის ბმული მოვა.',

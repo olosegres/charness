@@ -1165,7 +1165,7 @@ export const enDict: Record<string, string> = {
   'account.createdApi': '✅ API account {name} created (billed to a Claude Console organization\'s API credits). Starting its sign-in…',
   'account.login_url_api': '🔐 Sign in to the Claude Console for API account {name}. Open this link, sign in to the Console organization whose API credits it should use (Claude Code then creates an API key there and keeps it for this account only), and paste the code back here. Or paste an existing API key (sk-ant-api…) instead — the message is deleted at once:\n{url}',
   'account.login_success_api': '✅ API account {name} signed in: {email} — Claude Console organization {org}. Every request is billed to that organization\'s API credits.',
-  'account.becameApiNote': '💳 From now on, every topic and agent on «{name}» pays per request from its API credits, not from a subscription.',
+  'account.becameApiNote': '💳 {name} is no longer a subscription: every topic and agent on it now pays per request.',
   'account.apiKeyNotApiAccount': '🔐 That looked like an Anthropic key, so the message was deleted. This sign-in is for a Claude subscription — to use an API key, add an API account: /accounts add <name> api.',
   'account.apiKeyInvalidShape': '🔐 Deleted: that is not a Claude API key (one starts with sk-ant-api…). Paste the code from the sign-in page, or an API key.',
   'account.apiKeyAsName': '🔐 That looked like an Anthropic key, so the message was deleted. Send a name for the account first (up to {max} characters); paste the key once its sign-in link arrives.',

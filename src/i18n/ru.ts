@@ -1125,7 +1125,7 @@ export const ruDict: Record<string, string> = {
   'account.createdApi': '✅ API-аккаунт {name} создан (оплачивается из API-кредитов организации в Claude Console). Запускаю вход…',
   'account.login_url_api': '🔐 Войди в Claude Console для API-аккаунта {name}. Открой ссылку, войди в организацию Console, чьи API-кредиты он должен тратить (Claude Code создаст там API-ключ и будет хранить его только для этого аккаунта), и пришли сюда код. Или вместо этого пришли готовый API-ключ (sk-ant-api…) — сообщение сразу удаляется:\n{url}',
   'account.login_success_api': '✅ API-аккаунт {name} вошёл: {email} — организация Claude Console {org}. Каждый запрос оплачивается из API-кредитов этой организации.',
-  'account.becameApiNote': '💳 Теперь каждый топик и агент на «{name}» платит за каждый запрос из API-кредитов, а не из подписки.',
+  'account.becameApiNote': '💳 {name} больше не подписка: каждый топик и агент на нём теперь платит за каждый запрос.',
   'account.apiKeyNotApiAccount': '🔐 Это похоже на ключ Anthropic, поэтому сообщение удалено. Этот вход — для подписки Claude; чтобы использовать API-ключ, добавь API-аккаунт: /accounts add <имя> api.',
   'account.apiKeyInvalidShape': '🔐 Удалено: это не API-ключ Claude (он начинается с sk-ant-api…). Пришли код со страницы входа или API-ключ.',
   'account.apiKeyAsName': '🔐 Это похоже на ключ Anthropic, поэтому сообщение удалено. Сначала пришлите имя аккаунта (до {max} символов); ключ вставьте, когда придёт ссылка для входа.',

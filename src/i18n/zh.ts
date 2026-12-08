@@ -1115,7 +1115,7 @@ export const zhDict: Record<string, string> = {
   'account.createdApi': '✅ API 账号 {name} 已创建（费用记在 Claude Console 组织的 API 额度上）。正在开始登录…',
   'account.login_url_api': '🔐 为 API 账号 {name} 登录 Claude Console。打开此链接，登录要使用其 API 额度的 Console 组织（Claude Code 会在那里创建一个 API 密钥，只给这个账号使用），然后把代码粘贴回这里。也可以直接粘贴一个现有的 API 密钥（sk-ant-api…）— 消息会立即删除:\n{url}',
   'account.login_success_api': '✅ API 账号 {name} 已登录：{email} — Claude Console 组织 {org}。每个请求都从该组织的 API 额度中扣费。',
-  'account.becameApiNote': '💳 从现在起，«{name}» 上的每个话题和代理都按请求从其 API 额度付费，而不是从订阅中扣除。',
+  'account.becameApiNote': '💳 {name} 不再是订阅：其上的每个话题和代理现在都按请求付费。',
   'account.apiKeyNotApiAccount': '🔐 这看起来像 Anthropic 密钥，所以消息已删除。此登录用于 Claude 订阅 — 要使用 API 密钥，请添加 API 账号：/accounts add <name> api。',
   'account.apiKeyInvalidShape': '🔐 已删除：这不是 Claude API 密钥（API 密钥以 sk-ant-api… 开头）。请粘贴登录页面上的代码，或一个 API 密钥。',
   'account.apiKeyAsName': '🔐 这看起来像 Anthropic 密钥，因此消息已删除。请先发送账号名称（最多 {max} 个字符）；登录链接到达后再粘贴密钥。',

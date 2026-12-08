@@ -498,7 +498,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
 
     fakeTelegram.pushOperatorMessage(topicThreadId, pastedCode);
     const converted = await topic.waitForMessage('the Console sign-in confirmation', (message) => message.text.startsWith(`✅ API account ${misfiledLabel} signed in`));
-    assert.ok(converted.text.includes(`💳 From now on, every topic and agent on «${misfiledLabel}» pays per request from its API credits, not from a subscription.`), `the confirmation says what changed: ${converted.text}`);
+    assert.ok(converted.text.includes(`💳 ${misfiledLabel} is no longer a subscription: every topic and agent on it now pays per request.`), `the confirmation says what changed: ${converted.text}`);
     assert.equal(readPersistedState(getLayout()).claudeProfiles?.[misfiledAccount]?.billing, 'api', 'the account is an API account now');
     const after = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
     assert.match(after.text, new RegExp(`• ${misfiledLabel} — ops@example\\.com, 💳 API · pay per use`));

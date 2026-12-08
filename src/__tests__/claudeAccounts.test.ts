@@ -1338,7 +1338,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     const stored = await accounts.onClaudeProfileApiKey(harness.key, { name: 'console', configDir: dir, billing: 'api' }, apiKey);
     assert.equal(accountsChangedCalls, changedBefore + 1, 'a stored key runs the accounts\' round at once');
     assert.match(stored, /API key stored for account console \(the API accepted it\)/);
-    assert.ok(!stored.includes('From now on'), 'an API account all along: no «from now on» line');
+    assert.ok(!stored.includes('is no longer a subscription'), 'an API account all along: no such line');
     assert.ok(!stored.includes(apiKey), 'the key is never echoed');
     assert.equal(fs.readFileSync(path.join(dir, 'charness-api-key'), 'utf8').trim(), apiKey);
     assert.equal(fs.statSync(path.join(dir, 'charness-api-key')).mode & 0o777, 0o600);
@@ -1349,7 +1349,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.ok(!JSON.stringify(harness.state.getAllClaudeProfileInfos()).includes(apiKey), 'never in state');
     assert.equal(applyEverywhereCalls, callsBefore + 1);
     const converted = await accounts.onClaudeProfileApiKey(harness.key, { name: 'console', configDir: dir, billing: 'api', isBecomingApi: true }, apiKey);
-    assert.match(converted, /\n💳 From now on, every topic and agent on «console» pays per request from its API credits, not from a subscription\./, 'a key pasted into the 💳 sign-in says what changed');
+    assert.match(converted, /\n💳 console is no longer a subscription: every topic and agent on it now pays per request\./, 'a key pasted into the 💳 sign-in says what changed');
 
     // The list names Claude accounts but not this one: the confirmation ends with the one step left (prose, no button) — also for an unverified key.
     assert.doesNotMatch(stored, /limits_autoswitch/, 'a list that holds the account (or names none) adds nothing');

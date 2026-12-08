@@ -1121,7 +1121,7 @@ export const frDict: Record<string, string> = {
   'account.createdApi': '✅ Compte API {name} créé (facturé sur les crédits API d\'une organisation Claude Console). Lancement de la connexion…',
   'account.login_url_api': '🔐 Connecte-toi à la Claude Console pour le compte API {name}. Ouvre ce lien, connecte-toi à l\'organisation Console dont il doit utiliser les crédits API (Claude Code y crée une clé d\'API et la garde pour ce seul compte), puis colle le code ici. Ou colle plutôt une clé d\'API existante (sk-ant-api…) — le message est supprimé aussitôt :\n{url}',
   'account.login_success_api': '✅ Compte API {name} connecté : {email} — organisation Claude Console {org}. Chaque requête est facturée sur les crédits API de cette organisation.',
-  'account.becameApiNote': '💳 Désormais, chaque sujet et chaque agent sur « {name} » paie chaque requête sur ses crédits API, et non sur un abonnement.',
+  'account.becameApiNote': '💳 {name} n\'est plus un abonnement : chaque sujet et chaque agent dessus paie désormais à la requête.',
   'account.apiKeyNotApiAccount': '🔐 Cela ressemblait à une clé Anthropic, le message a donc été supprimé. Cette connexion est pour un abonnement Claude — pour utiliser une clé d\'API, ajoute un compte API : /accounts add <nom> api.',
   'account.apiKeyInvalidShape': '🔐 Supprimé : ce n\'est pas une clé d\'API Claude (elle commence par sk-ant-api…). Colle le code de la page de connexion, ou une clé d\'API.',
   'account.apiKeyAsName': '🔐 Cela ressemblait à une clé Anthropic, le message a donc été supprimé. Envoyez d\'abord un nom pour le compte ({max} caractères au plus) ; collez la clé quand son lien de connexion arrive.',
