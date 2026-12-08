@@ -617,19 +617,21 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
   });
 
   it('a usage-limit wait with no account to switch to is ❗️, and the mark leaves it when the wait ends by itself and the agent goes on', async () => {
-    const resetAt = new Date(Date.now() + usageLimitResetAheadMs).toISOString();
-    fakeTelegram.pushOperatorMessage(topicThreadId, `LIMIT-1 [fake:usage-limit-once] [limit-resets:${resetAt}] hit the limit`);
-    await waitForTopicName(topicThreadId, `${deployBase} ❗️`, usageLimitTimeoutMs);
-    const wasStuckUntilMs = Date.now();
-    assert.ok(Object.keys(readPersistedState(getLayout()).apiRetries ?? {}).length === 1, 'a usage-limit wait is armed: nothing to switch to');
     // The resume starts a per-turn process, slowly — as on a loaded machine. The topic is no longer stuck the moment the wait ends, so
     // the per-turn topic reads 🟢 while the bot is still starting the process for its «continue»: the saved wait is cleared only once
     // that resume has run its course (a restart in between resumes again). So the test waits for the resumed turn and for the record —
-    // a single read at the first 🟢 raced the start (red once on a loaded machine).
-    const promptsWhenStuck = countAgentPrompts();
+    // a single read at the first 🟢 raced the start (red once on a loaded machine). The slow start is armed BEFORE the limit is hit, so
+    // no kick can come before it and every run takes the slow path; the turn that hits the limit starts slowly too, so the reset is
+    // that much further ahead.
     const launchDelayPath = path.join(getLayout().fakeStateDir, fakeClaudeLaunchDelayFileName);
     fs.writeFileSync(launchDelayPath, resumeLaunchDelayMs.toString());
     try {
+      const resetAt = new Date(Date.now() + usageLimitResetAheadMs + resumeLaunchDelayMs).toISOString();
+      fakeTelegram.pushOperatorMessage(topicThreadId, `LIMIT-1 [fake:usage-limit-once] [limit-resets:${resetAt}] hit the limit`);
+      await waitForTopicName(topicThreadId, `${deployBase} ❗️`, usageLimitTimeoutMs + resumeLaunchDelayMs);
+      const wasStuckUntilMs = Date.now();
+      assert.ok(Object.keys(readPersistedState(getLayout()).apiRetries ?? {}).length === 1, 'a usage-limit wait is armed: nothing to switch to');
+      const promptsWhenStuck = countAgentPrompts();
       // The window resets, the bot nudges the agent by itself, the agent goes on: no longer stuck, the topic is finished again.
       await getCharness().waitFor('the topic to leave ❗️', usageLimitTimeoutMs, () => fakeTelegram.getTopicName(topicThreadId) !== `${deployBase} ❗️`);
       await getCharness().waitFor('the bot\'s «continue» to reach the agent', usageLimitTimeoutMs + resumeLaunchDelayMs, () => countAgentPrompts() > promptsWhenStuck);
