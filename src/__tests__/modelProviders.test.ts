@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { checkIsConnectMenuWaiting, createModelProviders, endWaitingConnectMenus, type ConnectMethodSnapshot, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
+import { checkIsConnectMenuWaiting, createModelProviders, endWaitingConnectMenus, getWaitingStoreMenuProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { getInstanceDefaultEffort, setInstanceDefaultEffortReader } from '../effortLevels';
 import { createInstanceDefaultEffortReader, resetInstanceSettingsCache } from '../instanceSettings';
@@ -746,6 +746,20 @@ test('checkIsConnectMenuWaiting: an account\'s method menu posted in the last 15
   const second = { id: 'second', provider: 'openai', label: 'Second', dataHome: '/x' };
   assert.equal(checkIsConnectMenuWaiting([menu({ shownAtMs: nowMs, profile: second })], { provider: 'openai', profileId: 'second' }, nowMs), true, 'a named login\'s own menu');
   assert.equal(checkIsConnectMenuWaiting([menu({ shownAtMs: nowMs, profile: second })], { provider: 'openai', profileId: 'third' }, nowMs), false);
+});
+
+test('getWaitingStoreMenuProviders: only THIS topic\'s store-login menus that still wait — so an /esc with none of them never reads the OpenCode catalog (review 1, Critical 1)', () => {
+  const nowMs = Date.now();
+  const second = { id: 'second', provider: 'openai', label: 'Second', dataHome: '/x' };
+  const menus: ConnectMethodSnapshot[] = [
+    { providerId: 'openai', methods: [], topic: 'A' }, // tapped: no longer waits
+    { providerId: 'anthropic', methods: [], shownAtMs: nowMs, topic: 'B' }, // another topic's
+    { providerId: 'openai', methods: [], profile: second, shownAtMs: nowMs, topic: 'A' }, // a named login's
+    { providerId: 'acme', methods: [], shownAtMs: nowMs, topic: 'A' },
+    { providerId: 'acme', methods: [], shownAtMs: nowMs, topic: 'A' },
+  ];
+  assert.deepEqual(getWaitingStoreMenuProviders(menus, 'A'), ['acme'], 'once per provider');
+  assert.deepEqual(getWaitingStoreMenuProviders(menus.slice(0, 3), 'A'), [], 'a tapped store menu, another topic\'s and a named login\'s: none');
 });
 
 test('endWaitingConnectMenus: /esc ends this topic\'s waiting menus of the accounts it names — a new named login, or the store login a ➕ is adding — they stop waiting and stay usable; another topic\'s, a tapped one and an account not named are left', () => {

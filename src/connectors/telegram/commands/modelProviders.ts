@@ -93,6 +93,19 @@ export function checkIsConnectMenuWaiting(menus: Iterable<ConnectMethodSnapshot>
 }
 
 /**
+ * @description The providers of `topic`'s STORE-login method menus that still wait for a pick — the only menus whose «is a ➕ adding this
+ * provider's first account» question `/esc` must answer ({@link endWaitingConnectMenus} skips every other). Empty: `/esc` needs no account
+ * list (and no OpenCode catalog read) to go on.
+ */
+export function getWaitingStoreMenuProviders(menus: Iterable<ConnectMethodSnapshot>, topic: string): string[] {
+  const providers = new Set<string>();
+  for (const menu of menus) {
+    if (menu.topic === topic && menu.shownAtMs !== undefined && menu.profile === undefined) providers.add(menu.providerId);
+  }
+  return [...providers];
+}
+
+/**
  * @description `/esc` at a sign-in method menu: the topic's menus that still wait for a pick and sign in an account `checkIsEnded` names
  * (a login a ➕ Add just created, or the store login a ➕ Add is giving a provider's first account) stop waiting — the sign-in they
  * offered is over, so what they held is freed. The menus stay usable. Resolves the menus that ended (none: `/esc` keeps its other

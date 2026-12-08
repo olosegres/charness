@@ -498,7 +498,7 @@ import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit,
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
 import { createReminders, type ReminderWizardSession } from './connectors/telegram/commands/reminders';
-import { checkIsConnectMenuWaiting, createModelProviders, endWaitingConnectMenus, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
+import { checkIsConnectMenuWaiting, createModelProviders, endWaitingConnectMenus, getWaitingStoreMenuProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
 import { answerCallbackWithFittedText, answerCallbackWithWholeText } from './connectors/telegram/commands/callbackToast';
 import { createCompaction, type ThreadContextReading } from './connectors/telegram/commands/compaction';
 import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens } from './utils/claudeRuntimeInfo';
@@ -11076,11 +11076,12 @@ function checkIsOpenCodeSignInUnderWay(account: { provider: string; profileId?: 
 
 /**
  * The providers among `providers` whose FIRST account — OpenCode's own store login — a ➕ Add is giving them (`checkIsOpenCodeStoreLoginBeingAdded`
- * over the accounts as listed now, environment-key logins included). Read only while a menu of a store login is kept: it asks the running
- * OpenCode server for its provider catalog (never starts one).
+ * over the accounts as listed now, environment-key logins included). `/esc` passes only its own topic's store-login menus that still wait
+ * (`getWaitingStoreMenuProviders`), so the running OpenCode server's catalog (never a server start) is asked only then — every other
+ * `/esc` reaches the agent without it.
  */
 async function getStoreLoginsBeingAdded(providers: readonly string[]): Promise<Set<string>> {
-  if (providers.length === 0) return new Set(); // no store login's menu kept: no catalog read
+  if (providers.length === 0) return new Set(); // no waiting store-login menu here: no catalog read
   const read = readOpenCodeAccountsOfCatalog(await readOpenCodeProviderCatalog({ isServerStartAllowed: false }));
   const storeLabels = state.getOpenCodeDefaultLabels();
   return new Set(providers.filter((provider) => checkIsOpenCodeStoreLoginBeingAdded({ provider, storeLabels, read })));
@@ -11585,7 +11586,7 @@ command(escapeCommandNames, async (ctx, key) => {
     // The sign-in method menu of an account a ➕ Add just created, not tapped yet: /esc ends that sign-in, and the account goes with it — a
     // named login at once, a provider's first (store) login's name at the next name check — so its name is free again (final review 3 W1,
     // final review 4 W1).
-    const storeLoginsBeingAdded = await getStoreLoginsBeingAdded([...connectMethodLists.values()].flatMap((menu) => (menu.profile === undefined ? [menu.providerId] : [])));
+    const storeLoginsBeingAdded = await getStoreLoginsBeingAdded(getWaitingStoreMenuProviders(connectMethodLists.values(), keyToString(key)));
     const endedMenus = endWaitingConnectMenus(connectMethodLists.values(), keyToString(key), (menu) => (menu.profile === undefined
       ? storeLoginsBeingAdded.has(menu.providerId)
       : newOpenCodeLogins.checkIsNew(menu.profile.id)));
