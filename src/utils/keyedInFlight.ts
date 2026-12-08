@@ -5,6 +5,8 @@
  */
 export class KeyedInFlight {
   private readonly counts = new Map<string, number>();
+  /** Who waits for a key to have nothing in flight ({@link whenCleared}). */
+  private readonly clearedWaiters = new Map<string, Array<() => void>>();
 
   /**
    * Count one more thing in flight for `key`; call the result when it is over. `onCleared` runs, synchronously inside that call, when
@@ -23,7 +25,18 @@ export class KeyedInFlight {
       }
       this.counts.delete(key);
       onCleared?.();
+      const waiters = this.clearedWaiters.get(key) ?? [];
+      this.clearedWaiters.delete(key);
+      for (const resolve of waiters) resolve();
     };
+  }
+
+  /** Resolves once nothing of `key` is in flight: at once when nothing is now, else when its last handling ends. */
+  whenCleared(key: string): Promise<void> {
+    if (!this.counts.has(key)) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.clearedWaiters.set(key, [...(this.clearedWaiters.get(key) ?? []), resolve]);
+    });
   }
 
   /** Whether anything of `key` is still in flight. */

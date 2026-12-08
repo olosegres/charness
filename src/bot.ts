@@ -456,7 +456,7 @@ import {
   type LimitWaitAnswerOutcome,
   type UsageLimitWait,
 } from './requests/limitWaitAnswer';
-import { LimitWaitDecisions } from './requests/limitWaitDecisions';
+import { LimitWaitDecisions, limitDecisionWaitCapMs } from './requests/limitWaitDecisions';
 import { formatLocalClockWithDateIfNotToday } from './utils/localClock';
 import { RequestWakeUpEngine } from './requests/wakeUpEngine';
 import { getRequestScheduleWait, pickRequestToArmUnder } from './requests/scheduleWait';
@@ -2742,6 +2742,10 @@ const apiRetryKickDeps: ApiRetryKickDeps = {
     if (from !== null && checkIsSameFallbackAccount(from, rung)) return 'notMoved'; // already there
     const outcome = await switchTopicToFallbackEntry(key, from, rung, { isAnnounced: true, isAutomatic: true });
     return outcome.isSwitched ? 'moved' : 'notMoved';
+  },
+  waitForLimitDecision: async (key, wait) => {
+    const outcome = await limitWaitDecisions.whenDecided(keyToString(key), wait, limitDecisionWaitCapMs);
+    if (outcome === 'capped') console.warn(`[apiRetry] ${keyToString(key)}: the limit's switch decision still runs after ${limitDecisionWaitCapMs} ms — resuming anyway`);
   },
   clearSavedRetry: clearSavedApiRetry,
   saveFiredLimitProbe: (key, firedAt) => {

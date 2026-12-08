@@ -105,6 +105,11 @@ export interface ApiRetryKickDeps {
    * rung whose reset turned out wrong takes the move all the same: its refusal is a new limit, planned afresh.
    */
   resumeOnRung?: (key: SessionKey, rung: FallbackChainEntry) => Promise<ResumeOnRungOutcome>;
+  /**
+   * Resolves once the switch decision about the limit wait `wait` has ended ({@link LimitWaitDecisions.whenDecided}): the kick of a usage
+   * limit waits for it before it resumes anything. Absent: no decision to wait for.
+   */
+  waitForLimitDecision?: (key: SessionKey, wait: UsageLimitWait) => Promise<void>;
   /** Drop the retry's saved twin (`state.json`). */
   clearSavedRetry: (key: SessionKey) => void;
   /** Save when a limit probe ({@link ApiRetryTimerEntry.isLimitProbe}) fired: its saved twin goes, the memory must not. */
@@ -147,6 +152,14 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
   const k = keyToString(key);
   const entry = deps.entries.get(k);
   if (!entry) return;
+  // A usage limit whose switch decision still runs (it reads the usage, maybe moves the conversation to another account): the resume
+  // waits for it. A wait whose reset is already past fires at once, and a resume that ended the wait first left the decision nothing to
+  // announce — the live limit error went untold — and raced its move. The wait stays armed meanwhile, so the decision can tell it; a wait
+  // the decision ended (a move, a cancel, a newer limit's record) resumes nothing here.
+  if (entry.kind === 'usageLimit' && entry.limitWait && deps.waitForLimitDecision) {
+    await deps.waitForLimitDecision(key, entry.limitWait);
+    if (deps.entries.get(k) !== entry || entry.timer === null) return;
+  }
   // Claimed in the same tick the retry stops being armed (see `kicksInFlight`).
   deps.kicksInFlight.add(k);
   entry.timer = null;

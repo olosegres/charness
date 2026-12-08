@@ -42,6 +42,8 @@ import {
   type ResumeOnRungOutcome,
 } from '../apiRetryKick';
 import type { ApiRetryState } from '../types';
+import type { UsageLimitWait } from '../requests/limitWaitAnswer';
+import { LimitWaitDecisions, limitDecisionWaitCapMs } from '../requests/limitWaitDecisions';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
 import { maxTimeoutMs } from '../scheduler/engine';
 
@@ -837,5 +839,74 @@ describe('a limit wait aimed at another rung (the one that resets first)', () =>
     assert.deepEqual(world.notices, []);
     assert.deepEqual(world.saved, { [keyToString(issueKey)]: { kind: 'usageLimit', attempt: 1, fireAt: rearmedFireAt } }, 'the kick that ran its course does not clear the newer record');
     assert.equal(world.kicksInFlight.size, 0);
+  });
+});
+
+describe('a usage limit\'s kick waits for the switch decision about its wait', () => {
+  /** A wait whose reset is already past: it fires at once, while the decision may still read the usage or move the topic. */
+  const wait: UsageLimitWait = { kind: 'afterReset', resetAt: fireAtInThePast, fireAt: fireAtInThePast };
+
+  /** An armed entry of that wait (its timer set), and a kick whose decision port is a real {@link LimitWaitDecisions}. */
+  function startKick(decisions: LimitWaitDecisions): { entry: ApiRetryTimerEntry; kick: Promise<void> } {
+    const entry: ApiRetryTimerEntry = {
+      timer: setTimeout(() => {}, maxTimeoutMs), attempt: 1, attemptsByKind: { usageLimit: 1 }, kind: 'usageLimit', firedAt: null, fireAt: fireAtInThePast, limitWait: wait,
+    };
+    world.entries.set(keyToString(topicKey), entry);
+    const deps: ApiRetryKickDeps = {
+      ...createKickDeps(),
+      waitForLimitDecision: async (key, limitWait) => { await decisions.whenDecided(keyToString(key), limitWait, limitDecisionWaitCapMs); },
+    };
+    return { entry, kick: runApiRetryKick(deps, topicKey) };
+  }
+
+  async function letPendingWorkRun(): Promise<void> {
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+  }
+
+  it('resumes nothing while the decision runs — the wait stays armed, so the decision can still tell it — and resumes once it ended', async () => {
+    const decisions = new LimitWaitDecisions();
+    const endDecision = decisions.begin(keyToString(topicKey), wait, 1);
+    const { entry, kick } = startKick(decisions);
+    await letPendingWorkRun();
+    assert.deepEqual(world.sessionSteps, [], 'no session is ensured mid-decision');
+    assert.deepEqual(world.nudges, []);
+    assert.notEqual(entry.timer, null, 'still armed: the decision reads the wait as standing');
+    assert.equal(world.kicksInFlight.size, 0, 'the kick has not claimed the retry yet');
+    endDecision();
+    await kick;
+    assert.deepEqual(world.nudges, [{ key: keyToString(topicKey), text: continueNudge }]);
+    assert.equal(entry.timer, null);
+  });
+
+  it('a wait the decision ended — the topic moved to another account, which cancels the retry — resumes nothing here', async () => {
+    const decisions = new LimitWaitDecisions();
+    const endDecision = decisions.begin(keyToString(topicKey), wait, 1);
+    const { kick } = startKick(decisions);
+    await letPendingWorkRun();
+    world.entries.delete(keyToString(topicKey)); // `switchTopicToFallbackEntry` → `cancelApiRetry`
+    endDecision();
+    await kick;
+    assert.deepEqual(world.sessionSteps, []);
+    assert.deepEqual(world.nudges, [], 'the move delivered its own prompt; no second one');
+    assert.deepEqual(world.notices, []);
+  });
+
+  it('no decision running: the kick resumes at once', async () => {
+    const { kick } = startKick(new LimitWaitDecisions());
+    await kick;
+    assert.deepEqual(world.nudges, [{ key: keyToString(topicKey), text: continueNudge }]);
+  });
+
+  it('a decision that never ends holds the resume only up to the cap', async () => {
+    const decisions = new LimitWaitDecisions();
+    decisions.begin(keyToString(topicKey), wait, 1);
+    const { kick } = startKick(decisions);
+    await letPendingWorkRun();
+    mock.timers.tick(limitDecisionWaitCapMs - 1);
+    await letPendingWorkRun();
+    assert.deepEqual(world.nudges, [], 'not before the cap');
+    mock.timers.tick(1);
+    await kick;
+    assert.deepEqual(world.nudges, [{ key: keyToString(topicKey), text: continueNudge }]);
   });
 });

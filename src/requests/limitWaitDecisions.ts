@@ -15,6 +15,13 @@ import { getLimitWaitForNewRequest, getUsageLimitWaitIdentity, type LimitEpisode
  *   them apart, and the NEWEST decision of the conversation stands for the wait: while it runs the hook is quiet, and once it ended an
  *   older decision still running (a move finishing) does not keep the hook quiet.
  */
+/**
+ * The longest a limit's retry kick waits for the switch decision about its wait ({@link LimitWaitDecisions.whenDecided}): a decision reads
+ * the usage and may move the conversation, re-spawning its agent — seconds, a minute on a loaded box; one that never ends must not hold
+ * the resume for ever.
+ */
+export const limitDecisionWaitCapMs = 2 * 60 * 1000;
+
 export class LimitWaitDecisions {
   private readonly underDecision = new KeyedInFlight();
   /** The episode of each conversation's newest auto-resume-off decision, until that decision ended ({@link begin}). */
@@ -41,6 +48,23 @@ export class LimitWaitDecisions {
   getWaitForNewRequest(conversationKey: string, episode: LimitEpisodeState): UsageLimitWait | null {
     const wait = getLimitWaitForNewRequest(episode);
     return wait !== null && !this.checkIsUnderDecision(conversationKey, wait) ? wait : null;
+  }
+
+  /**
+   * Resolves once the decision about the armed `wait` of `conversationKey` has ended — at once when none runs —, or after `capMs` at the
+   * latest (a decision that never ends must not hold the resume for ever). The retry kick of a wait waits for it: a resume that ran while
+   * the decision still read the usage or moved the conversation would end the wait before the decision could tell it, and race the move.
+   * An auto-resume-off wait has no kick: it resolves at once.
+   */
+  async whenDecided(conversationKey: string, wait: UsageLimitWait, capMs: number): Promise<'decided' | 'capped'> {
+    if (wait.kind === 'autoResumeOff') return 'decided';
+    let capTimer: NodeJS.Timeout | undefined;
+    const capped = new Promise<'capped'>((resolve) => { capTimer = setTimeout(() => resolve('capped'), capMs); });
+    try {
+      return await Promise.race([this.underDecision.whenCleared(buildArmedDecisionKey(conversationKey, wait)).then(() => 'decided' as const), capped]);
+    } finally {
+      clearTimeout(capTimer);
+    }
   }
 
   private checkIsUnderDecision(conversationKey: string, wait: UsageLimitWait): boolean {

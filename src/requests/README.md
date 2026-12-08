@@ -430,6 +430,11 @@ in, its words ride the bridge's recent turns; never taken in, its request closes
 drop prompts also where the plan keeps the backend — another account of it, or the wait — where they stay in the conversation that goes
 on.
 
+**The limit's retry kick waits for that plan** (`LimitWaitDecisions.whenDecided`, at most `limitDecisionWaitCapMs`, 2 min): a wait whose
+reset is already past fires within seconds, and a resume that ran while the plan still read the usage ended the wait before the decision
+could tell it — the live limit error went unannounced on a loaded box — and raced the move. The wait stays armed meanwhile, so the
+decision tells it; a wait the decision ended (a move, a cancel, a newer limit's record) resumes nothing in the kick.
+
 | Transition | Where | In the queue | Waits for a re-spawn | Its window, and what it releases |
 |---|---|---|---|---|
 | a start or resume an ensure makes: a post, an engine wake, a person's prompt that found the conversation asleep, a kick, a move's second half | `ensureAgentSession` → `ensureAgentSessionNow` | yes | yes | opens one; its replay writes what it holds — or drops it while a command ends or replaces the conversation (review 22 nit 3): a command holding the conversation when the replay begins. The replay's writes follow one another at once — a post's wait for a command is its own routing's, never stored with a buffered prompt —, so a command that begins during it finds them written, and reads them as any written prompt (mini-review of round 28, #1). It plans on whether the process takes input (`checkIsAcceptingInput`), so a process the adapter is stopping by itself is resumed, the resume joining that stop (review 25 nit 4). A person's prompt's wake (`wakeSleepingSessionForPrompt`) decides inside it whether there is a conversation to wake: a release ahead leaves none, and nothing is started (review 25 #2). The wake a `/model`, `/effort` or `/compact` makes first (`wakeSleepingSession`) goes through it and decides INSIDE it whether there is a conversation to wake: a stop under way is waited for and the conversation resumed after it (review 23 nit 3), a release queued ahead leaves nothing to wake (no fresh agent for the pick), and the pick then reads the adapter the topic runs after a move (review 24 nit 2) |
