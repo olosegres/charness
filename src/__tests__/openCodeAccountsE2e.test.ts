@@ -774,7 +774,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.deepEqual(driverC.getKeyboardLabels(getCurrent(screen)), [['⬅️ Back']], 'nothing to remove: no «Yes» that would change nothing');
     assert.ok(!driverC.listMessages().some((message) => message.text.includes('fixture-gemini-key')), 'the key is never shown');
   });
-  it('⚙️ → a store login → 🗑 Remove, as on every account\'s screen: the disconnect question names it and its provider, «🔌 Yes, disconnect …» removes its sign-in from OpenCode\'s own store, the answer says so, and it leaves /accounts with its name (final review 3, Critical 1)', async () => {
+  it('⚙️ → a store login → 🗑 Remove, as on every account\'s screen: the removal question names it and its provider in the words of every account\'s removal, «🗑 Yes, remove …» removes its sign-in from OpenCode\'s own store, the answer says so, and it leaves /accounts with its name (final review 3, Critical 1)', async () => {
     assert.equal(readJson(getStoreAuthFile()).openrouter?.type, 'api', 'step 2 left «Team» signed in in the store');
     const screen = await openAccounts(driverA, topicA.threadId);
     assert.ok(screen.text.includes('\n\n• Team — OpenRouter · '), screen.text);
@@ -784,11 +784,11 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverA.waitForMessageText('Team\'s own screen', screen, (text) => text.startsWith('🔌 OpenCode account «Team»'));
     assert.deepEqual(driverA.getKeyboardLabels(getCurrent(screen)), [['🔑 Sign in again'], ['✏️ Rename'], ['🗑 Remove'], ['⬅️ Back']], 'the store login\'s screen has the 🗑 Remove of every account');
     await tapButton(driverA, screen, '🗑 Remove');
-    await driverA.waitForMessageText('the disconnect question', screen, (text) => text === enDict['accounts.confirmDisconnectStore'].replace('{name}', 'Team').replace('{provider}', 'OpenRouter'));
-    assert.deepEqual(driverA.getKeyboardLabels(getCurrent(screen)), [[enDict['accounts.confirmDisconnectButton'].replace('{name}', 'Team')], ['⬅️ Back']]);
+    await driverA.waitForMessageText('the removal question', screen, (text) => text === '🗑 Remove «Team» (OpenRouter)? Its sign-in is removed from OpenCode\'s own store (also used by opencode run by hand).');
+    assert.deepEqual(driverA.getKeyboardLabels(getCurrent(screen)), [['🗑 Yes, remove Team'], ['⬅️ Back']], 'the «Yes» speaks as the 🗑 tapped, never «🔌 Disconnect»');
     assert.equal(readJson(getStoreAuthFile()).openrouter?.type, 'api', 'the question changes nothing');
 
-    await tapButton(driverA, screen, enDict['accounts.confirmDisconnectButton'].replace('{name}', 'Team'));
+    await tapButton(driverA, screen, '🗑 Yes, remove Team');
     await driverA.waitForMessage('the disconnect answer', (message) => message.message_id > screen.message_id && message.text === enDict['disconnect.success'].replace('{account}', '«Team» (OpenRouter)'));
     assert.equal(readJson(getStoreAuthFile()).openrouter, undefined, 'the sign-in left OpenCode\'s own store');
     assert.ok(fakeOpenCode.listRequests('DELETE', '/auth/openrouter').length > 0, 'through the server (DELETE /auth/openrouter)');

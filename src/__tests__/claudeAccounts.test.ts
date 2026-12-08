@@ -649,7 +649,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     }
   });
 
-  it('⚙️ Manage lists every account; an OpenCode account\'s screen offers 🔑 · ✏️ · 🔌 (a store login) and ⬅️ to the list; 🔌 asks first and only the confirmation disconnects', async () => {
+  it('⚙️ Manage lists every account; an OpenCode account\'s screen offers 🔑 · ✏️ · 🗑 (a store login too) and ⬅️ to the list; 🗑 asks first and only the confirmation removes its sign-in', async () => {
     openCodeAccounts = ['openai', 'openrouter'].map((provider) => buildStoreAccount(provider, { providerName: provider === 'openai' ? 'OpenAI' : 'OpenRouter' }));
     await harness.runCommand('accounts');
     const screen = harness.replies.at(-1)!;
@@ -662,7 +662,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [[oc(screen.messageId!, 'ocsi', 1)], [oc(screen.messageId!, 'ocrn', 1)], [oc(screen.messageId!, 'ocrm', 1)], ['acct_mgl']]);
     assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).map((row) => row[0]), ['🔑 Sign in again', '✏️ Rename', '🗑 Remove', '⬅️ Back']);
     await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrm', 1));
-    assert.match(harness.edits.at(-1)?.text ?? '', /^🔌 Disconnect «openrouter» \(OpenRouter\)\? Its sign-in is removed from OpenCode's own store/);
+    assert.match(harness.edits.at(-1)?.text ?? '', /^🗑 Remove «openrouter» \(OpenRouter\)\? Its sign-in is removed from OpenCode's own store/);
     assert.deepEqual(disconnected, [], 'asking disconnects nothing');
     assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [[oc(screen.messageId!, 'ocrmok', 1)], [oc(screen.messageId!, 'ocmg', 1)]]);
     await harness.state.setOpenCodeDefaultLabel('openrouter', 'Router');
@@ -943,9 +943,9 @@ describe('claudeAccounts: /accounts over its ports', () => {
     const ownRemove = oc(screen.messageId!, 'ocrm', 1);
     await harness.asForeignChat(() => harness.tapButton(screen.messageId!, ownRemove));
     assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
-    assert.ok(!harness.edits.slice(editsBefore).some((edit) => /Disconnect «openrouter»/.test(edit.text)), 'no question about an account of another chat\'s screen');
+    assert.ok(!harness.edits.slice(editsBefore).some((edit) => /Remove «openrouter»/.test(edit.text)), 'no question about an account of another chat\'s screen');
     await harness.tapButton(screen.messageId!, ownRemove);
-    assert.match(harness.edits.at(-1)?.text ?? '', /Disconnect «openrouter»/, 'this chat\'s own tap still resolves against its snapshot');
+    assert.match(harness.edits.at(-1)?.text ?? '', /Remove «openrouter»/, 'this chat\'s own tap still resolves against its snapshot');
   });
 
   it('a tap on a message with no account snapshot, an index past it or an account gone since only re-renders; a button of the screen before the redo too', async () => {

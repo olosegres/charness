@@ -307,14 +307,14 @@ export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount;
   const back = { text: t('account.backButton'), data: buildAccountOpenCodeCallback('ocmg', input.ref) };
   const confirm = (text: string) => ({ text, data: buildAccountOpenCodeCallback('ocrmok', input.ref) });
   if (account.id === openCodeStoreAccountId) {
-    // One OpenCode enables from an environment variable holds nothing a disconnect could remove: the screen says how it is dropped,
+    // One OpenCode enables from an environment variable holds nothing a removal could take away: the screen says how it is dropped,
     // with no «Yes» that would change nothing (final review 2, nit 4).
     if (account.source === 'env') {
       return { text: t('accounts.envAccountStaysActive', { name: account.label, provider: account.providerName, variable: account.envVar ?? t('accounts.envVariableUnknown') }), rows: [[back]] };
     }
     return {
-      text: t('accounts.confirmDisconnectStore', { name: account.label, provider: account.providerName }),
-      rows: [[confirm(t('accounts.confirmDisconnectButton', { name: shortenClaudeProfileLabel(account.label) }))], [back]],
+      text: t('accounts.confirmRemoveStore', { name: account.label, provider: account.providerName }),
+      rows: [[confirm(t('accounts.confirmRemoveStoreButton', { name: shortenClaudeProfileLabel(account.label) }))], [back]],
     };
   }
   const topics = topicCount === 0
