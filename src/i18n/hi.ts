@@ -886,7 +886,7 @@ export const hiDict: Record<string, string> = {
     '⏰ निर्धारित: {name} · {schedule}{missedNote}',
   'schedule.missedNote': ' — {time} पर छूटा, पकड़ रहा हूँ',
   'schedule.checkFired': '🔔 जाँच «{name}» सक्रिय हुई — एजेंट को जगा रहा हूँ।',
-  'schedule.workerFinished': '✅ वर्कर «{name}» पूरा हुआ ({elapsed})। नतीजा पढ़ रहा हूँ।',
+  'schedule.workerFinished': '✅ वर्कर «{name}» पूरा हुआ ({elapsed})।',
   'schedule.workerSilent': '⚠️ वर्कर «{name}» {minutes} मिनट से शांत है। देख रहा हूँ कि कहीं अटक तो नहीं गया।',
   'schedule.workerUnreported': '⚠️ वर्कर «{name}» बिना रिपोर्ट के {elapsed} से चल रहा है। देख रहा हूँ।',
   'schedule.checkRecovered': '✅ जाँच «{name}» फिर से सामान्य है।',

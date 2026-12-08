@@ -209,7 +209,7 @@ the scheduler's would owe an answer nobody asked for.
   then passes at its next run and watches on; `find -mmin`, since a macOS `ps` may lack `etimes`. A run dir without the file fails at the
   first run with a code of its own, 4 — never as a signal that silently does not exist, and never as the «2 h 30 min» sentence: exit 4 is
   not a worker end, so the topic gets the ordinary «Check fired» with the recipe's line folded under it), a normal finish fires it too, so the topic gets ONE silent sentence
-  («Worker "builder S2" finished (2 h 5 min). Reading the result.» for exit 1, «… has been silent for 45 min. Checking whether it hung.»
+  («Worker "builder S2" finished (2 h 5 min).» for exit 1, «… has been silent for 45 min. Checking whether it hung.»
   for exit 2, «… has been running 2 h 30 min without a report. Checking on it.» for exit 3 — `getWorkerWatchEnd` reads the recipe's own
   exit codes back, for a check with a `statusWorkerRunDir`), never the command and never
   a pin; a worker watch that passes again says «Worker "builder S2" is working again.», any other check «… is back to normal».

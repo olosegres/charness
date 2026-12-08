@@ -886,7 +886,7 @@ export const kaDict: Record<string, string> = {
     '⏰ დაგეგმილი: {name} · {schedule}{missedNote}',
   'schedule.missedNote': ' — გამოტოვებულია {time}-ზე, მიწევს',
   'schedule.checkFired': '🔔 შემოწმება «{name}» ამოქმედდა — ვაღვიძებ აგენტს.',
-  'schedule.workerFinished': '✅ ვორკერი «{name}» დასრულდა ({elapsed}). ვკითხულობ შედეგს.',
+  'schedule.workerFinished': '✅ ვორკერი «{name}» დასრულდა ({elapsed}).',
   'schedule.workerSilent': '⚠️ ვორკერი «{name}» {minutes} წუთია ჩუმადაა. ვამოწმებ, ხომ არ გაჭედა.',
   'schedule.workerUnreported': '⚠️ ვორკერი «{name}» ანგარიშის გარეშე მუშაობს უკვე {elapsed}. ვამოწმებ.',
   'schedule.checkRecovered': '✅ შემოწმება «{name}» ისევ რიგზეა.',

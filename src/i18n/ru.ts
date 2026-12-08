@@ -890,7 +890,7 @@ export const ruDict: Record<string, string> = {
     '⏰ По расписанию: {name} · {schedule}{missedNote}',
   'schedule.missedNote': ' — пропущено в {time}, догоняю',
   'schedule.checkFired': '🔔 Сработала проверка «{name}» — бужу агента.',
-  'schedule.workerFinished': '✅ Воркер «{name}» завершил работу ({elapsed}). Разбираю результат.',
+  'schedule.workerFinished': '✅ Воркер «{name}» завершил работу ({elapsed}).',
   'schedule.workerSilent': '⚠️ Воркер «{name}» молчит уже {minutes} мин. Проверяю, не завис ли он.',
   'schedule.workerUnreported': '⚠️ Воркер «{name}» работает уже {elapsed} без отчёта. Смотрю, что с ним.',
   'schedule.checkRecovered': '✅ Проверка «{name}» снова в порядке.',

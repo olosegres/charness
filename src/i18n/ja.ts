@@ -886,7 +886,7 @@ export const jaDict: Record<string, string> = {
     '⏰ スケジュール実行: {name} · {schedule}{missedNote}',
   'schedule.missedNote': ' — {time} に見逃し、追従中',
   'schedule.checkFired': '🔔 チェック「{name}」が作動しました — エージェントを起こします。',
-  'schedule.workerFinished': '✅ ワーカー「{name}」が完了しました（{elapsed}）。結果を読んでいます。',
+  'schedule.workerFinished': '✅ ワーカー「{name}」が完了しました（{elapsed}）。',
   'schedule.workerSilent': '⚠️ ワーカー「{name}」は {minutes} 分間応答がありません。止まっていないか確認します。',
   'schedule.workerUnreported': '⚠️ ワーカー「{name}」は報告のないまま {elapsed} 動いています。状況を確認します。',
   'schedule.checkRecovered': '✅ チェック「{name}」は正常に戻りました。',

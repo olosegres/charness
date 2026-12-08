@@ -1040,7 +1040,7 @@ test('worker watch: a worker whose process is gone is announced as finished, wit
   await runWithLocale('en', () => createScheduleDelivery(deps)(makeWorkerWatch(), onTime));
 
   const alert = getAnnounced(callLog);
-  assert.equal(alert.text, '✅ Worker "builder S2" finished (2 h 5 min). Reading the result.', 'the recipe\'s «watch » is not the worker\'s name');
+  assert.equal(alert.text, '✅ Worker "builder S2" finished (2 h 5 min).', 'the recipe\'s «watch » is not the worker\'s name');
   assert.equal(alert.options?.isSilent, true);
   assert.equal(alert.options?.foldedDetail, undefined, 'one sentence says it all');
   assert.ok(!callLog.some((entry) => entry.step === 'pin'), 'a finished worker rings nobody and pins nothing');
@@ -1114,7 +1114,7 @@ test('worker watch: a failure that is none of the recipe\'s three signals says �
 test('worker watch: the sentences exist in a non-English locale too', async () => {
   const { deps, callLog } = createHarness({ checkResult: workerGoneRun, startMs: jobCreatedAtMs + 30 * minuteMs });
   await runWithLocale('ru', () => createScheduleDelivery(deps)(makeWorkerWatch(), onTime));
-  assert.equal(getAnnounced(callLog).text, '✅ Воркер «builder S2» завершил работу (30 мин). Разбираю результат.');
+  assert.equal(getAnnounced(callLog).text, '✅ Воркер «builder S2» завершил работу (30 мин).');
 });
 
 // ─── alert pins an earlier version left on a check ───────────────────

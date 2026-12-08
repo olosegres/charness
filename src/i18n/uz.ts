@@ -886,7 +886,7 @@ export const uzDict: Record<string, string> = {
     '⏰ Rejalashtirilgan: {name} · {schedule}{missedNote}',
   'schedule.missedNote': ' — {time} da o‘tkazib yuborildi, qazib olinmoqda',
   'schedule.checkFired': '🔔 «{name}» tekshiruvi ishga tushdi — agentni uyg‘otyapman.',
-  'schedule.workerFinished': '✅ «{name}» workeri tugadi ({elapsed}). Natijani o‘qiyapman.',
+  'schedule.workerFinished': '✅ «{name}» workeri tugadi ({elapsed}).',
   'schedule.workerSilent': '⚠️ «{name}» workeri {minutes} daqiqadan beri jim. Qotib qolmaganini tekshiryapman.',
   'schedule.workerUnreported': '⚠️ «{name}» workeri hisobotsiz {elapsed} ishlayapti. Tekshiryapman.',
   'schedule.checkRecovered': '✅ «{name}» tekshiruvi yana joyida.',

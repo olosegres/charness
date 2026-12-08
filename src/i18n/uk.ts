@@ -892,7 +892,7 @@ export const ukDict: Record<string, string> = {
     '⏰ За розкладом: {name} · {schedule}{missedNote}',
   'schedule.missedNote': ' — пропущено о {time}, надолужую',
   'schedule.checkFired': '🔔 Спрацювала перевірка «{name}» — бужу агента.',
-  'schedule.workerFinished': '✅ Воркер «{name}» завершив роботу ({elapsed}). Розбираю результат.',
+  'schedule.workerFinished': '✅ Воркер «{name}» завершив роботу ({elapsed}).',
   'schedule.workerSilent': '⚠️ Воркер «{name}» мовчить уже {minutes} хв. Перевіряю, чи не завис.',
   'schedule.workerUnreported': '⚠️ Воркер «{name}» працює вже {elapsed} без звіту. Дивлюся, що з ним.',
   'schedule.checkRecovered': '✅ Перевірка «{name}» знову в порядку.',

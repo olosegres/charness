@@ -899,7 +899,7 @@ export const enDict: Record<string, string> = {
     '⏰ Scheduled: {name} · {schedule}{missedNote}',
   'schedule.missedNote': ' — missed at {time}, catching up',
   'schedule.checkFired': '🔔 Check "{name}" fired — waking the agent.',
-  'schedule.workerFinished': '✅ Worker "{name}" finished ({elapsed}). Reading the result.',
+  'schedule.workerFinished': '✅ Worker "{name}" finished ({elapsed}).',
   'schedule.workerSilent': '⚠️ Worker "{name}" has been silent for {minutes} min. Checking whether it hung.',
   'schedule.workerUnreported': '⚠️ Worker "{name}" has been running {elapsed} without a report. Checking on it.',
   'schedule.checkRecovered': '✅ Check "{name}" is back to normal.',

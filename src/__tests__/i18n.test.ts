@@ -1543,8 +1543,14 @@ test('the schedule sentences are typographically sound: German quotes are paired
     assert.ok(!/worker/i.test(chinese), `zh ${key} must not leave a Latin word in the sentence: "${chinese}"`);
   }
   // The topic hears one voice — the bot's and the agent's — so the wording that says what happens next is in the first person.
-  assert.equal(runWithLocale('en', () => t('schedule.workerFinished', { name: 'N1', elapsed: 'E1' })), '✅ Worker "N1" finished (E1). Reading the result.');
-  assert.equal(runWithLocale('ru', () => t('schedule.workerFinished', { name: 'N1', elapsed: 'E1' })), '✅ Воркер «N1» завершил работу (E1). Разбираю результат.');
+  assert.equal(runWithLocale('en', () => t('schedule.workerFinished', { name: 'N1', elapsed: 'E1' })), '✅ Worker "N1" finished (E1).');
+  assert.equal(runWithLocale('ru', () => t('schedule.workerFinished', { name: 'N1', elapsed: 'E1' })), '✅ Воркер «N1» завершил работу (E1).');
+  // The finished notice says who and how long, nothing after it (the owner dropped «Reading the result.»): only the closing bracket and a full stop follow the time.
+  for (const locale of localeCodes) {
+    const finished = runWithLocale(locale, () => t('schedule.workerFinished', { name: 'N1', elapsed: 'E1' }));
+    const tail = finished.slice(finished.indexOf('E1') + 'E1'.length);
+    assert.ok(tail.length <= 2, `${locale} schedule.workerFinished ends at the time: "${finished}"`);
+  }
   assert.equal(runWithLocale('en', () => t('schedule.workerUnreported', { name: 'N1', elapsed: 'E1' })), '⚠️ Worker "N1" has been running E1 without a report. Checking on it.');
   assert.equal(runWithLocale('ru', () => t('schedule.workerUnreported', { name: 'N1', elapsed: 'E1' })), '⚠️ Воркер «N1» работает уже E1 без отчёта. Смотрю, что с ним.');
 });

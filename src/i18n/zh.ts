@@ -886,7 +886,7 @@ export const zhDict: Record<string, string> = {
     '⏰ 定时执行：{name} · {schedule}{missedNote}',
   'schedule.missedNote': ' — 在 {time} 错过，正在追赶',
   'schedule.checkFired': '🔔 检查「{name}」已触发 — 正在唤醒代理。',
-  'schedule.workerFinished': '✅ 工作进程「{name}」已完成（{elapsed}）。正在读取结果。',
+  'schedule.workerFinished': '✅ 工作进程「{name}」已完成（{elapsed}）。',
   'schedule.workerSilent': '⚠️ 工作进程「{name}」已沉默 {minutes} 分钟。正在检查它是否卡住。',
   'schedule.workerUnreported': '⚠️ 工作进程「{name}」已运行 {elapsed}，仍未汇报。正在查看。',
   'schedule.checkRecovered': '✅ 检查「{name}」已恢复正常。',

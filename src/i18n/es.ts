@@ -886,7 +886,7 @@ export const esDict: Record<string, string> = {
     '⏰ Programado: {name} · {schedule}{missedNote}',
   'schedule.missedNote': ' — perdido a las {time}, recuperando',
   'schedule.checkFired': '🔔 La comprobación «{name}» se activó — despertando al agente.',
-  'schedule.workerFinished': '✅ El worker «{name}» terminó ({elapsed}). Leyendo el resultado.',
+  'schedule.workerFinished': '✅ El worker «{name}» terminó ({elapsed}).',
   'schedule.workerSilent': '⚠️ El worker «{name}» lleva {minutes} min en silencio. Comprobando si se colgó.',
   'schedule.workerUnreported': '⚠️ El worker «{name}» lleva {elapsed} en marcha sin informe. Lo reviso.',
   'schedule.checkRecovered': '✅ La comprobación «{name}» vuelve a estar bien.',

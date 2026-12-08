@@ -886,7 +886,7 @@ export const deDict: Record<string, string> = {
     '⏰ Geplant: {name} · {schedule}{missedNote}',
   'schedule.missedNote': ' — verpasst um {time}, hole nach',
   'schedule.checkFired': '🔔 Prüfung „{name}“ ausgelöst — der Agent wird geweckt.',
-  'schedule.workerFinished': '✅ Worker „{name}“ ist fertig ({elapsed}). Ich lese das Ergebnis.',
+  'schedule.workerFinished': '✅ Worker „{name}“ ist fertig ({elapsed}).',
   'schedule.workerSilent': '⚠️ Worker „{name}“ ist seit {minutes} Min. still. Ich prüfe, ob er hängt.',
   'schedule.workerUnreported': '⚠️ Worker „{name}“ läuft seit {elapsed} ohne Bericht. Ich sehe nach.',
   'schedule.checkRecovered': '✅ Prüfung „{name}“ ist wieder in Ordnung.',

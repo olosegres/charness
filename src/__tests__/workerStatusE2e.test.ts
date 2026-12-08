@@ -412,7 +412,7 @@ describe('A worker watch status line end to end: built charness, fake Bot API, a
     assert.ok(alert);
     alertMessageId = alert.message_id;
     assert.equal(alert.isSilent, true, 'a finished worker must not ring the muted operator');
-    assert.match(alert.text, new RegExp(`^✅ Worker "${shownWatchName}" finished \\(\\d+ min\\)\\. Reading the result\\.$`), 'a plain sentence: who, how long, what happens next — no fold, no markup');
+    assert.match(alert.text, new RegExp(`^✅ Worker "${shownWatchName}" finished \\(\\d+ min\\)\\.$`), 'a plain sentence: who and how long — no fold, no markup, no «Reading the result.»');
     assert.equal(alert.parseMode, undefined, 'one sentence needs no HTML');
     assert.doesNotMatch(alert.text, /kill -0|worker \d+ exited|\$ /, 'neither the command nor its output');
     assert.ok(

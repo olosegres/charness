@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**A worker watch's «finished» line now ends at how long the worker ran.** It reads «✅ Worker "builder S2" finished (2 h 5 min).» — the trailing «Reading the result.» is gone in every language.
+
 ## 4.6.1 — 2026-12-08
 
 **A Jira issue the AI account assigns to itself — or creates already assigned to itself — now starts the AI's work like any other hand-over.**
