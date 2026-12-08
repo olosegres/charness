@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert';
+import { runWithLocale } from '../i18n';
 import { formatPinnedStatus } from '../pinnedStatus';
 import type { BindingData } from '../state';
 
@@ -121,4 +122,11 @@ test('formatPinnedStatus: an idle agent whose watched workers run says so after 
   assert.strictEqual(formatPinnedStatus({ ...inputs, workerCount: 2 }), '📁 overview · Claude Code · opus · ⚪ idle · ⏳ workers: 2');
   assert.strictEqual(formatPinnedStatus({ ...inputs, workerCount: 0 }), '📁 overview · Claude Code · opus · ⚪ idle');
   assert.strictEqual(formatPinnedStatus({ ...inputs, binding: { ...baseBinding, closed: true }, workerCount: 2 }), '📁 overview · Claude Code · opus · 🔒 closed');
+});
+
+test('formatPinnedStatus: the worker part is English like the rest of the banner, whatever locale the refresh runs under', () => {
+  const inputs = { binding: baseBinding, agentLabel: 'Claude Code', model: null, isActive: false, workerCount: 2 };
+  const english = runWithLocale('en', () => formatPinnedStatus(inputs));
+  assert.strictEqual(english, '📁 overview · Claude Code · ⚪ idle · ⏳ workers: 2');
+  assert.strictEqual(runWithLocale('ru', () => formatPinnedStatus(inputs)), english);
 });

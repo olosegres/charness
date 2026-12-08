@@ -1,4 +1,3 @@
-import { t } from './i18n';
 import type { BindingData } from './state';
 
 /**
@@ -75,7 +74,8 @@ export function formatPinnedStatus(inputs: PinnedStatusInputs): string {
   } else {
     parts.push(inputs.isActive ? '🟢 running' : '⚪ idle');
     const workerCount = inputs.workerCount ?? 0;
-    if (workerCount > 0) parts.push(t('status.workersBadge', { count: workerCount }));
+    // English like every other part of the banner: it is refreshed from places with no sender's locale (a watch run, the idle stop).
+    if (workerCount > 0) parts.push(`⏳ workers: ${workerCount}`);
   }
 
   return parts.join(' · ');
