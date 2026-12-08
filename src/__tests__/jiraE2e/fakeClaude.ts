@@ -100,6 +100,8 @@ import {
   getFakeDigestMessageText,
   getFakeStreamTextEnd,
   fakeNarrateToken,
+  fakeCronCreateToken,
+  fakeCronJobId,
   fakeNarrationText,
   type FakeClaudeMcpServer,
   type FakeCheckSpec,
@@ -1083,7 +1085,16 @@ function emitTurnActivity(sessionId: string, issueKey: string, content: string =
     parent_tool_use_id: null,
     session_id: sessionId,
   });
+  if (content.includes(fakeCronCreateToken)) emitCronCreate(sessionId);
   writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: buildStreamText(issueKey, content) } } });
+}
+
+/** A `[fake:cron-create]` turn's `CronCreate` call and its result, in the real CLI's wording of a recurring job (probed on 2.1.310). */
+function emitCronCreate(sessionId: string): void {
+  const toolUseId = `toolu_${randomUUID()}`;
+  writeStdout({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: 'CronCreate', input: { cron: '7 * * * *', prompt: 'look at the deploy', recurring: true } }] }, parent_tool_use_id: null, session_id: sessionId });
+  const result = `Scheduled recurring job ${fakeCronJobId} (Every hour at :07). Session-only (not written to disk, dies when Claude exits). Auto-expires after 7 days.`;
+  writeStdout({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: result }] }, parent_tool_use_id: null, session_id: sessionId });
 }
 
 /** The text a turn streams: `Working on <label>.`, padded out to a `[text-chars:<n>]` token's length and ended by {@link getFakeStreamTextEnd}. */
@@ -1398,14 +1409,24 @@ function endTurnAfterSetAsideQuestion(sessionId: string): void {
  * later, whether the turn waits on a question or has long ended.
  */
 const scheduleOnceRe = /\[fake:schedule-once (\d+) ([^\]]+)\]/;
+/** `[fake:schedule-hourly <label>]` (see `fakeScheduleHourlyToken`): an hourly prompt schedule, armed where a one-shot is. */
+const scheduleHourlyRe = /\[fake:schedule-hourly ([^\]]+)\]/;
+const hourlyCron = '0 * * * *';
 
 async function armScheduledPrompt(argv: readonly string[], content: string, issueKey: string): Promise<void> {
-  const token = scheduleOnceRe.exec(content);
-  if (!token) return;
+  const onceToken = scheduleOnceRe.exec(content);
+  const hourlyToken = scheduleHourlyRe.exec(content);
+  if (!onceToken && !hourlyToken) return;
   const server = getBotMcpServer(argv);
-  if (!server) throw new Error('schedule-once needs the bot MCP server in --mcp-config');
-  const args = { name: `queued ${token[2]}`, onceAt: new Date(Date.now() + Number(token[1]) * 1000).toISOString(), prompt: `${token[2]} [fake:answer] scheduled` };
-  appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: 'schedule_create', args, outcome: await callBotTool(server, 'schedule_create', args) });
+  if (!server) throw new Error('schedule-once and schedule-hourly need the bot MCP server in --mcp-config');
+  if (onceToken) {
+    const args = { name: `queued ${onceToken[2]}`, onceAt: new Date(Date.now() + Number(onceToken[1]) * 1000).toISOString(), prompt: `${onceToken[2]} [fake:answer] scheduled` };
+    appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: 'schedule_create', args, outcome: await callBotTool(server, 'schedule_create', args) });
+  }
+  if (hourlyToken) {
+    const args = { name: hourlyToken[1], cron: hourlyCron, prompt: `${hourlyToken[1]} [fake:answer] scheduled` };
+    appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: 'schedule_create', args, outcome: await callBotTool(server, 'schedule_create', args) });
+  }
 }
 
 /**

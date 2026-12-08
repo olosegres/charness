@@ -359,6 +359,18 @@ export const fakeAskSetAsideTurnText = 'Went on without the answer.';
  * wakes the conversation like any other message — nothing in the idle compaction depends on who woke it.
  */
 export const fakeScheduleOnceToken = (seconds: number, label: string): string => `[fake:schedule-once ${seconds} ${label}]`;
+/**
+ * `[fake:schedule-hourly <label>]` in a prompt: like {@link fakeScheduleOnceToken}, an hourly prompt schedule (`0 * * * *`) named
+ * `<label>` with the prompt `<label> [fake:answer] scheduled` — the kind of job an agent arms to look at something every hour.
+ */
+export const fakeScheduleHourlyToken = (label: string): string => `[fake:schedule-hourly ${label}]`;
+/**
+ * `[fake:cron-create]` in a prompt: the turn's activity is a `CronCreate` call whose result is the real CLI's wording of a recurring job
+ * (`utils/claudeScheduledJobs.ts`) — a session-only job the process holds, which the bot counts as the agent's own pending work.
+ */
+export const fakeCronCreateToken = '[fake:cron-create]';
+/** The id of the job a {@link fakeCronCreateToken} turn creates. */
+export const fakeCronJobId = 'c7a1b2d3';
 
 /**
  * `[fake:question-variant <n>]` in a prompt: the question an `ask` turn puts reads `<question> (<n>)` instead of {@link fakeAskQuestion}'s
