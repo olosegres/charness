@@ -247,7 +247,7 @@ describe('prepareJiraConnector', () => {
     connector?.start({
       bindConversation: async () => {},
       createRequest: async () => ({ id: 'req_1' }),
-      listOpenRequests: () => [],
+      listOpenRequests: () => [], listRequestWindows: () => [],
       postUpdate: async () => {},
       slots: unlimitedSlots,
       postRequest: async (_key, _requestId, prompt) => {
@@ -263,7 +263,7 @@ describe('prepareJiraConnector', () => {
     connector?.start({
       bindConversation: async () => {},
       createRequest: async () => ({ id: 'req_1' }),
-      listOpenRequests: () => [],
+      listOpenRequests: () => [], listRequestWindows: () => [],
       postUpdate: async () => {},
       slots: unlimitedSlots,
       postRequest: async (_key, _requestId, prompt) => resolve(prompt.buildText({ isFresh: true })),
@@ -281,7 +281,7 @@ describe('prepareJiraConnector', () => {
           assert.equal(`${keyToString(key)} ${folder}`, 'jira:PROJ:PROJ-1 proj-work');
         },
         createRequest: async () => ({ id: 'req_1' }),
-        listOpenRequests: () => [],
+        listOpenRequests: () => [], listRequestWindows: () => [],
         postUpdate: async () => {},
         slots: unlimitedSlots,
         postRequest: async (key, requestId, prompt) => resolve(`${keyToString(key)} ${requestId} ${prompt.fullText.split('\n')[0]}`),
@@ -496,7 +496,7 @@ describe('prepareJiraConnector', () => {
         warnings.mock.restore();
       }
       const isPosted = new Promise<boolean>((resolve) => {
-        connector?.start({ bindConversation: async () => {}, createRequest: async () => ({ id: 'req_1' }), listOpenRequests: () => [], postUpdate: async () => {}, slots: unlimitedSlots, postRequest: async () => resolve(true) });
+        connector?.start({ bindConversation: async () => {}, createRequest: async () => ({ id: 'req_1' }), listOpenRequests: () => [], listRequestWindows: () => [], postUpdate: async () => {}, slots: unlimitedSlots, postRequest: async () => resolve(true) });
         setTimeout(() => {
           groupMemberStatus = 200;
         }, 50);
@@ -809,7 +809,7 @@ describe('prepareJiraConnector', () => {
         // Meanwhile the group is deleted: the next check reaches Jira and comes back refused.
         siteGroups = [];
         groupMemberStatus = 200;
-        connector.start({ bindConversation: async () => {}, createRequest: async () => ({ id: 'req_1' }), listOpenRequests: () => [], postUpdate: async () => {}, slots: unlimitedSlots, postRequest: async () => {} });
+        connector.start({ bindConversation: async () => {}, createRequest: async () => ({ id: 'req_1' }), listOpenRequests: () => [], listRequestWindows: () => [], postUpdate: async () => {}, slots: unlimitedSlots, postRequest: async () => {} });
         await waitUntil(() => errors.mock.calls.some((call) => String(call.arguments[0]).startsWith('[jira] polling NOT started:')));
         const refusedReason = 'jira.json trustedGroup: the site has no group named "ai-trusted"';
         assert.deepEqual(errors.mock.calls.map((call) => String(call.arguments[0])), [`[jira] polling NOT started: ${refusedReason}`]);
@@ -859,7 +859,7 @@ describe('prepareJiraConnector', () => {
         const errors = mock.method(console, 'error', () => {});
         try {
           let isPosted = false;
-          connector.start({ bindConversation: async () => {}, createRequest: async () => ({ id: 'req_1' }), listOpenRequests: () => [], postUpdate: async () => {}, slots: unlimitedSlots, postRequest: async () => { isPosted = true; } });
+          connector.start({ bindConversation: async () => {}, createRequest: async () => ({ id: 'req_1' }), listOpenRequests: () => [], listRequestWindows: () => [], postUpdate: async () => {}, slots: unlimitedSlots, postRequest: async () => { isPosted = true; } });
           await new Promise((resolve) => setTimeout(resolve, 150));
           assert.deepEqual(errors.mock.calls.map((call) => String(call.arguments[0])), [
             '[jira] polling STOPPED: the trusted group "ai-trusted" no longer exists on the site',
@@ -882,7 +882,7 @@ describe('prepareJiraConnector', () => {
         groupMemberStatus = 503;
         const warnings = mock.method(console, 'warn', () => {});
         try {
-          connector.start({ bindConversation: async () => {}, createRequest: async () => ({ id: 'req_1' }), listOpenRequests: () => [], postUpdate: async () => {}, slots: unlimitedSlots, postRequest: async () => {} });
+          connector.start({ bindConversation: async () => {}, createRequest: async () => ({ id: 'req_1' }), listOpenRequests: () => [], listRequestWindows: () => [], postUpdate: async () => {}, slots: unlimitedSlots, postRequest: async () => {} });
           await new Promise((resolve) => setTimeout(resolve, 200));
           assert.ok(warnings.mock.calls.some((call) => String(call.arguments[0]).startsWith('[jira] poll failed (1 in a row)')));
           assert.ok(!requestPaths.includes('POST /rest/api/3/search/jql'), 'nothing was searched on the stale list');
@@ -928,7 +928,7 @@ describe('prepareJiraConnector', () => {
       connector?.start({
         bindConversation: async () => {},
         createRequest: async () => ({ id: 'req_1' }),
-        listOpenRequests: () => [],
+        listOpenRequests: () => [], listRequestWindows: () => [],
         postUpdate: async () => {},
         slots: unlimitedSlots,
         postRequest: async () => resolve(true),
@@ -1010,6 +1010,11 @@ describe('bot.ts wires the Jira connector (J5)', () => {
   it('a mention is judged against the ledger: the connector lists the open requests of an issue\'s conversation from it', () => {
     const deps = botSource.slice(botSource.indexOf('function createJiraSessionDeps('), botSource.indexOf('export async function startBot('));
     assert.ok(deps.includes('listOpenRequests: (key) => requestLedger.listOpenRequestsOf(key),'));
+  });
+
+  it('the AI account\'s own change is placed in the issue\'s requests by time: the connector lists their time spans from the ledger', () => {
+    const deps = botSource.slice(botSource.indexOf('function createJiraSessionDeps('), botSource.indexOf('export async function startBot('));
+    assert.ok(deps.includes('listRequestWindows: (key) => requestLedger.listRequestWindowsOf(key),'));
   });
 
   it('D10: one TaskAgentSlots over the loaded ledger serves the connector; a closed request wakes it; a connector no longer served loses its places', () => {

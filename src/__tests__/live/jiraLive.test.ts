@@ -46,8 +46,8 @@
  *     the ports, the working folder — checked before anything starts
  *   → boot: Jira-only, nothing but run-isolated.sh's variables; the poll's JQL
  *     names only the allowlisted project
- *   → the requester assigns five issues to the AI; the AI assigns one to itself (a request like any other: answered, handed
- *     back to its reporter)
+ *   → the requester assigns five issues to the AI; once `final` has freed its task-agent slot, the AI assigns one issue to itself:
+ *     a request like any other, answered and handed back to its reporter
  *   → R34: the requester hands an issue over twice while its agent still works
  *     (Claude Code reads the second prompt only after the running turn ends):
  *     the first request superseded and answered in full, the second — whose
@@ -799,7 +799,7 @@ describe('Jira connector live run (J8)', { skip: liveEnvFile ? false : 'set JIRA
     report(`poll JQL projects: ${JSON.stringify(getPollJqlProjectKeys(charnessOutput))}`);
   });
 
-  it('the requester assigns five issues to the AI and the AI assigns one to itself: a request each, none for the probe issue', async () => {
+  it('the requester assigns five issues to the AI: a request each, none for the self-assigned and the probe issue yet', async () => {
     const runMarker = path.basename(runLogPath, '.log');
     for (const scenario of [...sessionScenarios, 'self', 'probe'] as const) {
       const text = scenario === 'self' || scenario === 'probe' ? scenarioTexts.idle : scenarioTexts[scenario];
@@ -807,23 +807,14 @@ describe('Jira connector live run (J8)', { skip: liveEnvFile ? false : 'set JIRA
     }
     report(`created: ${[...issueKeys].map(([scenario, issueKey]) => `${scenario}=${issueKey}`).join(', ')}`);
     for (const scenario of answeredScenarios) await getRequester().assignIssue(getIssueKey(scenario), config.accountId);
-    await aiClient.assignIssue(getIssueKey('self'), config.accountId);
 
     const answeredKeys = answeredScenarios.map(getIssueKey);
-    const requestedKeys = [...answeredKeys, getIssueKey('self')];
-    await waitFor('a request for every assigned issue and the self-assigned one', answerTimeoutMs, () => {
+    await waitFor('a request for every assigned issue', answerTimeoutMs, () => {
       const decisions = getPolledDecisions(charnessOutput);
-      return requestedKeys.every((issueKey) => decisions.some((entry) => entry.issueKey === issueKey && entry.decision === 'request'));
+      return answeredKeys.every((issueKey) => decisions.some((entry) => entry.issueKey === issueKey && entry.decision === 'request'));
     });
     const requestKeys = getPolledDecisions(charnessOutput).filter((entry) => entry.decision === 'request').map((entry) => entry.issueKey);
-    assert.deepEqual([...requestKeys].sort(), [...requestedKeys].sort(), 'one request each, none for the probe issue');
-  });
-
-  it('the self-assigned issue is a request like any other: the agent answers by a comment, and the issue goes back to its reporter — the requester — not to the AI', async () => {
-    const issueKey = getIssueKey('self');
-    const state = await waitForHandBack(issueKey, answerTimeoutMs, (comments) => comments.length > 0);
-    assert.equal(state.assigneeAccountId, getRequester().accountId, 'handed back to the reporter');
-    report(`self ${issueKey}: ${getAiComments(state).length} comment(s)`);
+    assert.deepEqual([...requestKeys].sort(), [...answeredKeys].sort(), 'one request each, none for the self-assigned and the probe issue');
   });
 
   it('the agents and the private tmux server hold no instance variable (R32)', async () => {
@@ -865,6 +856,17 @@ describe('Jira connector live run (J8)', { skip: liveEnvFile ? false : 'set JIRA
     await waitFor('the request in the closed history', answerTimeoutMs, () => getClosedRequests(issueKey).length > 0);
     assert.deepEqual(getClosedRequests(issueKey).map((record) => record.closeReason), ['final']);
     report(`final ${issueKey}: comment ${getAiComments(state)[0].id} "${getAiComments(state)[0].text}"`);
+  });
+
+  it('the AI assigns an issue to itself: a request like any other — answered by a comment and handed back to its reporter, the requester, not to the AI', async () => {
+    // Only now: the five answered scenarios hold a task-agent slot each (the default cap is five) and `final` has just freed
+    // its own, so the self hand-over starts at once instead of queuing — and never queues a scenario that asserts one comment.
+    await aiClient.assignIssue(getIssueKey('self'), config.accountId);
+    const issueKey = getIssueKey('self');
+    const state = await waitForHandBack(issueKey, answerTimeoutMs, (comments) => comments.length > 0);
+    assert.equal(state.assigneeAccountId, getRequester().accountId, 'handed back to the reporter');
+    assert.ok(getPolledDecisions(charnessOutput).some((entry) => entry.issueKey === issueKey && entry.decision === 'request'), 'its own request');
+    report(`self ${issueKey}: ${getAiComments(state).length} comment(s)`);
   });
 
   it('progress: the progress note is a comment and the issue stays with the AI; the final answer then hands it back', async () => {

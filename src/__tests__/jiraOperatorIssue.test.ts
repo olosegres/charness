@@ -253,6 +253,7 @@ describe('the operator issue of a prepared connector', () => {
         return { id: 'req_1', supersededRequestIds: [] };
       },
       listOpenRequests: () => [],
+      listRequestWindows: () => [],
       postUpdate: async () => {},
       postRequest: async () => {},
       slots: createUnlimitedSlots(),

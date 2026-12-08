@@ -41,7 +41,7 @@ export class JiraConnectorStartError extends Error {
 }
 
 /** What the connector needs from the core to open and post requests. */
-export type JiraConnectorSessionDeps = Pick<JiraInboundDeps, 'bindConversation' | 'createRequest' | 'postRequest' | 'postUpdate' | 'listOpenRequests' | 'slots'>;
+export type JiraConnectorSessionDeps = Pick<JiraInboundDeps, 'bindConversation' | 'createRequest' | 'postRequest' | 'postUpdate' | 'listOpenRequests' | 'listRequestWindows' | 'slots'>;
 
 export interface JiraConnector {
   /** The backend Jira sessions run on (D16, R14). */

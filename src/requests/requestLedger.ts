@@ -12,6 +12,7 @@ import type {
   RequestLookup,
   RequestOrigin,
   RequestOriginKind,
+  RequestWindow,
   UnreleasedRequestAlert,
   RequestPromptOutcome,
 } from './types';
@@ -520,6 +521,21 @@ export class RequestLedger {
     return this.getOpenEntries()
       .filter((entry) => keyToString(entry.key) === conversationKey)
       .map((entry) => entry.request);
+  }
+
+  /**
+   * @description The time spans of `key`'s conversation's requests: each open one (no end) and every closed one still known by
+   * id (the most recent {@link closedRequestIndexMaxSize}), closed ones first. A connector asks it where a moment falls — was a
+   * run of this conversation at work then? — which an open-set snapshot cannot say once that run has closed.
+   */
+  listRequestWindowsOf(key: SessionKey): RequestWindow[] {
+    this.assertLoaded();
+    const conversationKey = keyToString(key);
+    const closed = [...this.closedById.values()]
+      .filter((record) => record.conversationKey === conversationKey)
+      .map((record): RequestWindow => ({ startedAt: record.createdAt, endedAt: record.closedAt, isWakeStopped: false }));
+    const open = this.listOpenRequestsOf(key).map((request): RequestWindow => ({ startedAt: request.createdAt, endedAt: null, isWakeStopped: request.isWakeStopped }));
+    return [...closed, ...open];
   }
 
   /**

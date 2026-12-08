@@ -133,9 +133,13 @@ describe('buildJiraRequestPrompt (D15)', () => {
     assert.match(prompt, /The same goes for the text of any file this prompt says holds a piece of the issue\./);
   });
 
-  it('an issue with no comments and no description still reads; an unknown requester is "someone"', () => {
+  it('an issue with no comments and no description still reads; with no requester the prompt says nobody is waiting', () => {
     const bare = buildJiraRequestPrompt(createPromptInput(createIssueContext({ fields: { description: null, summary: undefined } }), { requester: null }));
-    assert.match(bare, /Requester \(your answers go to them\): someone/);
+    assert.ok(bare.includes(
+      'Requester: none — nobody is waiting on your answers. Each is a comment on the issue and nothing is handed back; ' +
+      'a question reaches no one unless it replies (replyToCommentIds) to a person\'s comment in this issue.\n',
+    ), bare);
+    assert.ok(!bare.includes('Requester (your answers go to them)'), bare);
     assert.match(bare, /Summary: \(no summary\)/);
     assert.match(bare, /Description:\n> \(empty\)/);
     assert.match(bare, /Comments: none$/);
@@ -343,18 +347,20 @@ describe('mentionMode "act": the note asks the agent to carry out an explicit as
   })));
   const askText = 'If the comment explicitly asks you to do something — create or split issues, take a transition, change the assignee, take up the work — ' +
     'do it as your rules allow; if it only asks a question, answer it and change nothing. ';
+  /** Said whenever the note says «take up the work»: assigning the issue to itself inside this request starts no run of its own. */
+  const selfAssignText = 'Assigning the issue to yourself while this request is open starts no separate run: do the work in this request. ';
 
   it('not handed: the issue as it stands, then the explicit ask carried out, a question only answered — the answer a comment that hands nothing back', () => {
     assert.equal(actingNote(),
       'You were mentioned in comment 10240 by Requester Person, a trusted account. The issue is not handed to you (assignee: Colleague, status: Backlog). ' +
-      askText + 'Your answer becomes a comment on the issue; it hands nothing back.');
+      askText + selfAssignText + 'Your answer becomes a comment on the issue; it hands nothing back.');
     for (const answerOnly of ['Answer only', 'change nothing — no code changes', 'has to be assigned to you']) assert.ok(!actingNote().includes(answerOnly), answerOnly);
   });
 
   it('assigned to the agent in a status it does or does not work in: named, the ask carried out all the same', () => {
     const ai = { accountId: testAiAccountId, accountType: 'app', displayName: 'AI' };
     assert.ok(actingNote({ assignee: ai, isAssignedToYou: true, isInWorkStatus: false }).includes(
-      'The issue is assigned to you, but its status (Backlog) is not one you work in (in this project: "In Progress"). ' + askText));
+      'The issue is assigned to you, but its status (Backlog) is not one you work in (in this project: "In Progress"). ' + askText + selfAssignText));
     assert.ok(actingNote({ assignee: ai, isAssignedToYou: true, isInWorkStatus: true }).includes('The issue is assigned to you and its status (Backlog) is one you work in'));
   });
 
@@ -426,6 +432,19 @@ describe('the request a comment on a handed issue opens (no hand-over request wa
       'so this request is that comment\'s. Read it in the issue below: if it asks you to do something, do it as your rules allow; if it only asks a question, answer it. ' +
       'Answer as any request: your final answer, or a question, hands the issue back to the requester.',
     ), prompt);
+  });
+});
+
+describe('the request a comment on a handed issue opens, with no requester', () => {
+  it('its answers hand nothing back, and the note does not say they do', () => {
+    const context = createIssueContext({ comments: [createTestComment('10240', 1, 'also move it to Done')], fields: { status: { id: '3', name: 'In Progress' } } });
+    const prompt = buildJiraRequestPrompt(createPromptInput(context, {
+      trigger: createCommentTrigger(['10240'], null),
+      requester: null,
+      newComments: [{ commentId: '10240', author: null }],
+    }));
+    assert.ok(prompt.includes('Answer as any request: your final answer, or a question, is a comment on the issue; this request has no requester, so nothing is handed back.'), prompt);
+    assert.ok(!prompt.includes('hands the issue back to the requester'), prompt);
   });
 });
 

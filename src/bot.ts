@@ -17618,6 +17618,7 @@ function createJiraSessionDeps(requestLedger: RequestLedger, slots: TaskAgentSlo
     },
     createRequest: (key, origin, createPrompt) => requestLedger.createRequest(key, origin, { createPrompt }),
     listOpenRequests: (key) => requestLedger.listOpenRequestsOf(key),
+    listRequestWindows: (key) => requestLedger.listRequestWindowsOf(key),
     // A request is the issue's "user message" (L-D5): posting it restarts the idle countdown, like a topic's message does. An issue
     // update (a comment for an open hand-over request) opens no request: the turn it starts is that request's.
     ...createTrackerTurnPoster({

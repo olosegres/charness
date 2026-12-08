@@ -46,6 +46,10 @@ const aiAccountId = 'ai-account';
 const requester: JiraAccount = { accountId: 'requester-account', accountType: 'atlassian', displayName: 'Requester' };
 const reporter: JiraAccount = { accountId: 'reporter-account', accountType: 'atlassian' };
 const nowMs = Date.parse('2026-10-03T12:00:00Z');
+/** The minute `minute` past 09:00 on the day of the changelog fixtures (`createHistory`). */
+const getMinuteMs = (minute: number): number => Date.parse(`2026-10-03T09:${String(minute).padStart(2, '0')}:00.000Z`);
+/** When a test's open request began unless it says otherwise: before every changelog fixture entry. */
+const openRequestStartedAtMs = getMinuteMs(0) - 1;
 /** Lets a post that was not awaited settle and record its trigger. */
 const flushPosts = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 /** The two reads of an issue's context that a poll-loop test has no use for. */
@@ -126,6 +130,8 @@ describe('JiraInbound', () => {
   let recentComments: Map<string, JiraComment[]>;
   /** The open requests the ledger lists for each conversation (D9). */
   let openRequestOrigins: Map<string, RequestOrigin[]>;
+  /** The requests of each conversation that closed, as the ledger's history knows them: when each began and ended. */
+  let closedRequestWindows: Map<string, Array<{ startedAt: number; endedAt: number }>>;
 
   beforeEach(async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jira-inbound-'));
@@ -139,6 +145,7 @@ describe('JiraInbound', () => {
     isNextSessionFresh = false;
     recentComments = new Map();
     openRequestOrigins = new Map();
+    closedRequestWindows = new Map();
   });
   afterEach(() => {
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -258,6 +265,14 @@ describe('JiraInbound', () => {
         if (isPostFailing) throw new Error('session start failed');
       },
       listOpenRequests: (key) => (openRequestOrigins.get(key.thread) ?? []).map((origin, index) => ({ id: origin.attributes.testRequestId ?? `req_open_${index + 1}`, origin, isWakeStopped: origin.attributes.testWakeStopped === 'true' })),
+      listRequestWindows: (key) => [
+        ...(closedRequestWindows.get(key.thread) ?? []).map((window) => ({ ...window, isWakeStopped: false })),
+        ...(openRequestOrigins.get(key.thread) ?? []).map((origin) => ({
+          startedAt: Number(origin.attributes.testCreatedAt ?? openRequestStartedAtMs),
+          endedAt: null,
+          isWakeStopped: origin.attributes.testWakeStopped === 'true',
+        })),
+      ],
       parkMention: async (issueKey, threadRootId) => {
         recorded.calls.push(`parkMention ${issueKey}`);
         recorded.mentionParked.push(issueKey);
@@ -390,15 +405,6 @@ describe('JiraInbound', () => {
       assert.equal(recorded.origins[0].attributes.requester, 'reporter-account');
     });
 
-    it('an issue the AI account created assigned to itself has nobody to answer to: a request with no requester — the AI account is never its own requester', async () => {
-      searchPages = [{ issues: [createSelfCreated('PROJ-14')] }];
-      assert.deepEqual([...await createInbound().pollOnce()], [['PROJ-14', 'request']]);
-      await flushPosts();
-      assert.equal(recorded.origins[0].attributes.triggerId, createdTriggerId);
-      assert.equal(recorded.origins[0].attributes.requester, emptyRequester);
-      assert.match(recorded.prompts[0], /^\[Request req_1 · from: PROJ-14 created assigned to you by AI\]/);
-    });
-
     it('the trigger is decided once: the next poll finds it seen', async () => {
       const selfHanded = createSelfHanded('PROJ-13');
       searchPages = [{ issues: [selfHanded] }, { issues: [selfHanded] }];
@@ -424,6 +430,132 @@ describe('JiraInbound', () => {
       assert.deepEqual(recorded.parked, [{ issueKey: 'PROJ-13', requester: reporter }]);
       assert.equal(requestCount, 0);
       assert.equal(triggerLog.checkIsSeen('PROJ-13', '200'), true);
+    });
+
+    /** A client over `issue`: the poll finds it, a read of it answers with it, the changelog is the issue's own, any other search finds nothing. */
+    const createClientOver = (issue: JiraIssue): JiraInboundDeps['client'] => {
+      const histories = issue.changelog?.histories ?? [];
+      return {
+        searchIssues: async (search) => (search.jql.startsWith('project in') ? { issues: [issue], isLast: true } : { issues: [], isLast: true }),
+        getChangelogPage: async (_issueKey, startAt) => ({ startAt, maxResults: 100, total: histories.length, isLast: true, values: histories.slice(startAt) }),
+        getIssue: async (_issueKey, fields) => pickIssueFields(issue, fields),
+        ...emptyIssueContext,
+      };
+    };
+    /** `issue` with the issue references of its parent and links (the far ends, in that order). */
+    const withReferences = (issue: JiraIssue, references: { parentKey?: string; linkedKeys?: readonly string[] }): JiraIssue => ({
+      ...issue,
+      fields: {
+        ...issue.fields,
+        ...(references.parentKey === undefined ? {} : { parent: { key: references.parentKey } }),
+        issuelinks: (references.linkedKeys ?? []).map((linkedKey) => ({ type: { inward: 'relates to', outward: 'relates to' }, inwardIssue: { key: linkedKey } })),
+      },
+    });
+    /** The request the run on `issueKey` holds, a hand-over or a mention that may act, for `requesterAccountId`. */
+    const openRunOn = (issueKey: string, requesterAccountId: string, requestId = 'req_run'): void => {
+      openRequestOrigins.set(issueKey, [{ kind: 'trackerEvent', attributes: { issueKey, triggerId: '300', requester: requesterAccountId, testRequestId: requestId } }]);
+    };
+
+    describe('the requester of an issue the AI account created or took up in a run is the requester of that run — found through the issue\'s parent and links', () => {
+      it('created under the issue the run works on: that run\'s requester is the requester — handed back to them in the end', async () => {
+        openRunOn('PROJ-12', colleagueAccount.accountId);
+        const created = withReferences(createSelfCreated('PROJ-14'), { parentKey: 'PROJ-12' });
+        assert.deepEqual([...await createInbound({ client: createClientOver(created) }).pollOnce()], [['PROJ-14', 'request']]);
+        await flushPosts();
+        assert.equal(recorded.origins[0].attributes.requester, colleagueAccount.accountId);
+        assert.match(recorded.prompts[0], /Requester \(your answers go to them\): someone\n/, 'named only when the issue\'s own data names them');
+      });
+
+      it('linked to the issue the run works on, by either end of an issue link', async () => {
+        openRunOn('PROJ-12', colleagueAccount.accountId);
+        const created = withReferences(createSelfCreated('PROJ-14'), { linkedKeys: ['PROJ-12'] });
+        await createInbound({ client: createClientOver(created) }).pollOnce();
+        assert.equal(recorded.origins[0].attributes.requester, colleagueAccount.accountId);
+      });
+
+      it('an issue the AI account took up (assigned to itself) after a person edited it keeps that person: the run is looked for only when the changelog names none and the reporter is the AI account', async () => {
+        openRunOn('PROJ-12', colleagueAccount.accountId);
+        const takenUp = withReferences(createSelfHanded('PROJ-13', [createHistory('100', 0, [{ field: 'labels', fieldId: 'labels' }], requester)]), { linkedKeys: ['PROJ-12'] });
+        await createInbound({ client: createClientOver(takenUp) }).pollOnce();
+        assert.equal(recorded.origins[0].attributes.requester, requester.accountId);
+      });
+
+      it('two linked runs at work: the one on the issue the AI account linked or set as parent wins; with no such tie, the first', async () => {
+        openRunOn('PROJ-29', colleagueAccount.accountId, 'req_first');
+        openRunOn('PROJ-31', reporter.accountId, 'req_tied');
+        const created = withReferences({ ...createSelfCreated('PROJ-14'), changelog: undefined }, { linkedKeys: ['PROJ-29', 'PROJ-31'] });
+        const trusting: JiraTrust = { groupName: 'ai-trusted', refreshIfStale: async () => {}, checkIsTrusted: () => true };
+        // A person linked it to PROJ-29, the AI account to PROJ-31: the changelog (read with the context when a group is set) says which.
+        const tied = [createHistory('160', 45, [{ field: 'Link', to: 'PROJ-29' }], colleagueAccount), createHistory('161', 46, [{ field: 'Link', to: 'PROJ-31' }], aiAccount)];
+        await createInbound({ client: createClientOver({ ...created, changelog: { startAt: 0, maxResults: 100, total: tied.length, histories: tied } }), trust: trusting }).pollOnce();
+        assert.equal(recorded.origins[0].attributes.requester, reporter.accountId, 'the AI account\'s own link');
+        const noTie = [createHistory('160', 45, [{ field: 'Link', to: 'PROJ-29' }], colleagueAccount)];
+        searchPages = [];
+        await createInbound({ client: createClientOver({ ...created, key: 'PROJ-15', changelog: { startAt: 0, maxResults: 100, total: noTie.length, histories: noTie } }), trust: trusting }).pollOnce();
+        assert.equal(recorded.origins[1].attributes.requester, colleagueAccount.accountId, 'no tie by the AI account: the first');
+      });
+
+      it('a run that has no requester, a request that only answers, a run of a project outside the allowlist and the issue\'s own request are no source', async () => {
+        openRequestOrigins.set('PROJ-12', [{ kind: 'trackerEvent', attributes: { issueKey: 'PROJ-12', triggerId: '300', requester: emptyRequester } }]);
+        openRequestOrigins.set('PROJ-16', [{ kind: 'trackerMention', attributes: { issueKey: 'PROJ-16', triggerId: 'mention:1', requester: colleagueAccount.accountId } }]);
+        openRunOn('OTHER-5', colleagueAccount.accountId);
+        const created = withReferences(createSelfCreated('PROJ-14'), { parentKey: 'PROJ-12', linkedKeys: ['PROJ-16', 'OTHER-5', 'PROJ-14'] });
+        await createInbound({ client: createClientOver(created) }).pollOnce();
+        assert.equal(recorded.origins[0].attributes.requester, emptyRequester);
+      });
+
+      it('no run to be found: a request with no requester, and its prompt says nobody is waiting — a question reaches no one, nothing is handed back', async () => {
+        searchPages = [{ issues: [createSelfCreated('PROJ-14')] }];
+        assert.deepEqual([...await createInbound().pollOnce()], [['PROJ-14', 'request']]);
+        await flushPosts();
+        assert.equal(recorded.origins[0].attributes.triggerId, createdTriggerId);
+        assert.equal(recorded.origins[0].attributes.requester, emptyRequester);
+        assert.match(recorded.prompts[0], /^\[Request req_1 · from: PROJ-14 created assigned to you by AI\]/);
+        assert.ok(recorded.prompts[0].includes('Requester: none — nobody is waiting on your answers.'), recorded.prompts[0]);
+        assert.ok(!recorded.prompts[0].includes('Requester (your answers go to them)'), recorded.prompts[0]);
+      });
+    });
+
+    describe('whether the AI account\'s own change is covered is decided by WHEN it was made against the issue\'s requests — not by when a poll runs', () => {
+      const selfChangeAt = 30;
+
+      it('made while a request of the issue ran, polled after that request closed: covered — the run\'s last edit before its answer starts no second run', async () => {
+        closedRequestWindows.set('PROJ-13', [{ startedAt: getMinuteMs(0), endedAt: getMinuteMs(selfChangeAt + 10) }]);
+        searchPages = [{ issues: [createSelfHanded('PROJ-13')] }];
+        assert.deepEqual([...await createInbound().pollOnce()], [['PROJ-13', 'covered']]);
+        assert.equal(requestCount, 0);
+        assert.equal(triggerLog.checkIsSeen('PROJ-13', '200'), true);
+      });
+
+      it('made after the last request closed: a hand-over — a run of its own, whatever else ran before', async () => {
+        closedRequestWindows.set('PROJ-13', [{ startedAt: getMinuteMs(0), endedAt: getMinuteMs(selfChangeAt - 10) }]);
+        searchPages = [{ issues: [createSelfHanded('PROJ-13')] }];
+        assert.deepEqual([...await createInbound().pollOnce()], [['PROJ-13', 'request']]);
+      });
+
+      it('a clock a few seconds apart does not matter at the end of a window, a longer gap does', async () => {
+        closedRequestWindows.set('PROJ-13', [{ startedAt: getMinuteMs(0), endedAt: getMinuteMs(selfChangeAt) - 3_000 }]);
+        searchPages = [{ issues: [createSelfHanded('PROJ-13')] }];
+        assert.deepEqual([...await createInbound().pollOnce()], [['PROJ-13', 'covered']]);
+        closedRequestWindows.set('PROJ-13', [{ startedAt: getMinuteMs(0), endedAt: getMinuteMs(selfChangeAt) - 10_000 }]);
+        searchPages = [{ issues: [createSelfHanded('PROJ-13', [], '210')] }];
+        assert.deepEqual([...await createInbound().pollOnce()], [['PROJ-13', 'request']]);
+      });
+
+      it('made before the request that is open now began (a restart before its post settled left the trigger unrecorded): a fresh request that replaces it, as the restart rule says', async () => {
+        openOwnRequest('PROJ-13', { testCreatedAt: getMinuteMs(selfChangeAt + 1).toString() });
+        searchPages = [{ issues: [createSelfHanded('PROJ-13')] }];
+        assert.deepEqual([...await createInbound().pollOnce()], [['PROJ-13', 'request']]);
+        await flushPosts();
+        assert.equal(requestCount, 1);
+        assert.equal(triggerLog.checkIsSeen('PROJ-13', '200'), true);
+      });
+
+      it('an issue created by the AI account has no change time to place in a run: its creation is a hand-over', async () => {
+        openOwnRequest('PROJ-14');
+        searchPages = [{ issues: [createSelfCreated('PROJ-14')] }];
+        assert.deepEqual([...await createInbound().pollOnce()], [['PROJ-14', 'request']]);
+      });
     });
 
     describe('no second request while one of the SAME issue is open — the run that assigns its own issue to itself never starts a parallel run of itself', () => {
@@ -860,17 +992,30 @@ describe('JiraInbound', () => {
       assert.equal(getChangelogCalls().length, 3, 'read back until the person was found');
     });
 
-    it('the AI account\'s own hand-over of a long-lived issue reads back the same way: the nearest earlier person is its requester, not the reporter', async () => {
+    it('the AI account\'s own hand-over of a long-lived issue reads only the page that holds it: the nearest person on that page is the requester, an older page is not paged for', async () => {
       const earlierPerson: JiraAccount = { accountId: 'earlier-person', accountType: 'atlassian' };
+      const ai: JiraAccount = { accountId: aiAccountId, accountType: 'atlassian' };
+      const hand = { author: ai, items: [{ field: 'assignee', to: aiAccountId }] };
       const all = createLongChangelog(new Map<number, Partial<JiraChangelogHistory>>([
         [40, { author: earlierPerson, items: [{ field: 'summary' }] }],
-        [220, { author: { accountId: aiAccountId, accountType: 'atlassian' }, items: [{ field: 'assignee', to: aiAccountId }] }],
+        [200, { author: earlierPerson, items: [{ field: 'summary' }] }],
+        [220, hand],
       ]));
       changelogPages.set('PROJ-22', all);
       searchPages = [{ issues: [truncated('PROJ-22', all)] }];
       assert.deepEqual([...await createInbound().pollOnce()], [['PROJ-22', 'request']]);
       assert.equal(recorded.origins[0].attributes.triggerId, '1220');
-      assert.equal(recorded.origins[0].attributes.requester, 'earlier-person');
+      assert.equal(recorded.origins[0].attributes.requester, 'earlier-person', 'the person on the trigger\'s own page');
+      assert.deepEqual(getChangelogCalls(), ['changelog PROJ-22 150+100'], 'one page');
+
+      // No person on that page: the reporter — older pages hold the nearest person of an automation\'s change, never of the AI account\'s own.
+      const onlyOlder = createLongChangelog(new Map<number, Partial<JiraChangelogHistory>>([[40, { author: earlierPerson, items: [{ field: 'summary' }] }], [220, hand]]));
+      changelogPages.set('PROJ-23', onlyOlder);
+      searchPages = [{ issues: [truncated('PROJ-23', onlyOlder)] }];
+      recorded.calls.length = 0;
+      await createInbound().pollOnce();
+      assert.equal(recorded.origins[1].attributes.requester, 'reporter-account');
+      assert.deepEqual(getChangelogCalls(), ['changelog PROJ-23 150+100'], 'still one page');
     });
   });
 
@@ -2753,7 +2898,9 @@ describe('JiraInbound', () => {
         assert.ok(prompt.includes(
           'You were mentioned in comment 10240 by Member, a trusted account. The issue is not handed to you (assignee: Owner, status: Backlog). ' +
           'If the comment explicitly asks you to do something — create or split issues, take a transition, change the assignee, take up the work — do it as your rules allow; ' +
-          'if it only asks a question, answer it and change nothing. Your answer becomes a comment on the issue; it hands nothing back.',
+          'if it only asks a question, answer it and change nothing. ' +
+          'Assigning the issue to yourself while this request is open starts no separate run: do the work in this request. ' +
+          'Your answer becomes a comment on the issue; it hands nothing back.',
         ), prompt);
         assert.ok(!prompt.includes('Answer only'), prompt);
       });

@@ -51,7 +51,7 @@ Operator-facing setup steps: the public `SETUP.md` § "Jira setup".
 2. Per issue: allowlist re-checked on what Jira returned → still assigned to the AI account and in a trigger
    status → trigger detected (`trigger.ts`: the NEWEST changelog entry that assigned the issue or moved it into
    a trigger status, else the creation; changelog pages are read newest first, only as far as needed) →
-   already seen? (`triggerLog.ts`) → the AI account's own change while the issue's own request is open? (`covered`, see «An issue
+   already seen? (`triggerLog.ts`) → the AI account's own change made while a request of the issue ran? (`covered`, see «An issue
    the AI account hands to itself» below) → with `trustedGroup`: is the HAND-OVER backed by the group?
    (see below; if not, `untrusted`: a fixed notice, the issue handed back, no request) → run budget (over it the
    issue is `parked` with a notice and handed back) → a task-agent slot (see "The cap on task agents" below; an issue
@@ -85,25 +85,42 @@ Operator-facing setup steps: the public `SETUP.md` § "Jira setup".
    account, which the trusted group always trusts, so it passes the gate as a trusted account, and it goes through the run
    budget (counted), the task-agent slot and its queue, and the issue's own request, exactly like a person's; the request's origin
    is `trackerEvent`, the header says «assigned to you by <the AI account's name>». The AI account is never its own
-   requester: the requester is found as for an automation's change (step 4) — the nearest earlier person in the changelog, else the
-   issue's reporter — and an issue the AI account reported itself, which has neither, gets a request with NO requester: its answer
-   is a comment and nothing is handed back (the issue stays the AI's; a person's comment on it opens a request of its own).
-   Two protections keep that from looping or doubling a run: (1) **no second request while one of the SAME issue is open** — the
-   AI account's own change (an assignment to itself again, a move into a trigger status) while the issue's own request is open
-   (not one the wake-up engine gave up on; a mention request counts too) is the run's own edit: it is recorded `covered`, no request
-   is opened, nothing is posted and the next poll finds it seen — the run that assigns its own issue to itself never starts a
-   parallel run of itself, which would replace the first one; another issue's request covers nothing. (2) **No endless
+   requester. The requester is found as for an automation's change (step 4) — the nearest earlier person on the changelog page
+   that holds the change (an older page is not read for the AI account's own change), else the issue's reporter — and, when that
+   names nobody (an issue the AI account reported itself, which no person touched), **the requester of the run that created it or took
+   it up**: the open request holding a task-agent slot on the issue's parent or on an issue it links to (a sub-task or child, either end
+   of an issue link) in an allowlisted project, one that names a requester (a run that does not, a request that only answers and an issue
+   of another project are no source). With several such runs the one on an issue the AI account tied the issue to wins (a link it made, or
+   the parent it set — read from the changelog, which the context carries with a `trustedGroup`), else the first; one log line names the
+   choice. That person gets the hand-back and the notice, and the issue's own data names them when it can (else the prompt says
+   «someone»). With no such run either, the request has NO requester, and its prompt says so («Requester: none — nobody is waiting on
+   your answers …»): the answer is a comment, a question reaches no one unless it replies to a person's comment, and nothing is handed
+   back (the issue stays the AI's; a person's comment on it opens a request of its own).
+   Two protections keep that from looping or doubling a run: (1) **no second request for a change made inside a run of the SAME
+   issue.** Whether the AI account's own change (an assignment to itself again, a move into a trigger status) belongs to a run is
+   decided by **when it was made**, not by when a poll comes: it is `covered` when its changelog time falls between the creation of one
+   of the issue's requests and its close (open still and not given up by the wake-up engine; or closed since, with
+   `jiraOwnChangeClockSkewMs` (5 s) to spare for Jira's clock against the bot's — the ledger's `listRequestWindowsOf`, which knows the
+   most recent closed requests). A covered change is recorded, opens no request, posts nothing, and the next poll finds it seen: the
+   run that assigns its own issue to itself, or moves it on in the last seconds before its answer, never starts a parallel or a
+   following run of itself. A change made after the last request closed is a hand-over, and so is an issue created already assigned
+   (it has no change time, and no run of it can come before it). An acting mention's «take up the work» — the mention run assigning the
+   issue to itself — is covered too, which is why the note of an acting mention says that assigning the issue to yourself while the
+   request is open starts no separate run: the work is done in that request. Another issue's request covers nothing. (2) **No endless
    re-trigger from the AI account's own edits**: every change is decided ONCE (the trigger log, after a restart too), the changes
-   a run makes while its request is open start nothing, and a loop of self hand-overs of one issue that go on after the request
-   closed is bounded by the run budget — past `runBudgetPer24h` each is `parked` with its notice, once. Comments on such an issue
+   a run makes inside it start nothing (1), and a loop of self hand-overs of one issue that go on after its request closed is bounded
+   by the run budget — past `runBudgetPer24h` each is `parked` with its notice, once. Comments on such an issue
    reach its own request as on any handed issue (below). A `selfAuthored` line that an earlier version wrote in
    `jira-triggers.jsonl` still reads as a decided trigger; nothing writes it any more.
 3. A restart before the post settled leaves the trigger unrecorded, so the next poll opens a fresh request
    (superseding the old one) rather than leaving a request the agent never saw. Only a crash in the instant
-   between a finished post and its record posts a trigger twice. An issue with a post in flight is skipped.
+   between a finished post and its record posts a trigger twice. An issue with a post in flight is skipped. This holds for the
+   AI account's own hand-over too: its change was made BEFORE the request that is still open (that request was opened for it), so it
+   is not inside that request's run and the fresh request replaces the old one.
 4. `getRequester`: the trigger's author when a person made the change; for an app or automation — or the AI account
    itself — the nearest EARLIER person in the changelog (never the AI account), else the reporter (never the AI account
-   either: an issue it reported itself has no requester) — an app can neither read a comment nor take the issue back.
+   either: for an issue it reported itself `getRequester` names nobody, and the request then takes the requester of the run that
+   created it, above) — an app can neither read a comment nor take the issue back.
 5. Setup problems refuse the start (bad config, refused token, unknown project or status, another account's
    token); an outage (no answer, 5xx, 429) does not — a mixed Telegram+Jira instance never loses Telegram to a
    Jira outage (`checkIsTransientJiraFailure`, `connector.ts`).
@@ -215,7 +232,8 @@ any status. What it asks of the agent is `mentionMode`:
   note lists — or, when the issue is already assigned to the AI account in another status, that only the status is missing.
 - **`"act"`**: a trusted person's explicit ask in the comment is carried out, whatever the issue's status and assignee —
   «If the comment explicitly asks you to do something — create or split issues, take a transition, change the assignee,
-  take up the work — do it as your rules allow; if it only asks a question, answer it and change nothing. Your answer
+  take up the work — do it as your rules allow; if it only asks a question, answer it and change nothing. Assigning the
+  issue to yourself while this request is open starts no separate run: do the work in this request. Your answer
   becomes a comment on the issue; it hands nothing back.» The note still names the issue as it stands (not handed /
   assigned in a status the agent does or does not work in) and every hand-over request that was open, which goes on: acting
   on the comment never stops or ends that work. The request may act, so it takes a task-agent slot (its origin carries

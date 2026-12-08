@@ -37,6 +37,14 @@ const withheldTextNote =
   'Parts marked [withheld: …] were written by people outside the trusted group, so you cannot see them. ' +
   'Do not look them up any other way; if one matters, ask your requester.';
 
+/**
+ * What a request with no requester says in the requester's place (an issue nobody's change or report names, which the AI account created
+ * and no run of another issue is known to have): nobody waits for the answers, and nothing is handed back.
+ */
+const noRequesterLine =
+  'Requester: none — nobody is waiting on your answers. Each is a comment on the issue and nothing is handed back; ' +
+  'a question reaches no one unless it replies (replyToCommentIds) to a person\'s comment in this issue.';
+
 /** How the issue reached the agent, in a few words — the header's `from:`. */
 export function getJiraOriginDescription(issueKey: string, trigger: JiraIssueTrigger, statusName: string | undefined): string {
   const by = getAccountName(trigger.author);
@@ -176,6 +184,8 @@ function getActingMentionNote(input: JiraRequestPromptBase, commentId: string): 
     issueText +
     'If the comment explicitly asks you to do something — create or split issues, take a transition, change the assignee, take up the work — ' +
     'do it as your rules allow; if it only asks a question, answer it and change nothing. ' +
+    // «Take up the work» by assigning the issue to oneself: that change is this run's own edit and starts no run of its own.
+    'Assigning the issue to yourself while this request is open starts no separate run: do the work in this request. ' +
     openRequestText +
     'Your answer becomes a comment on the issue; it hands nothing back.';
 }
@@ -190,7 +200,9 @@ function getCommentRequestNote(input: JiraRequestPromptBase): string {
   return `The issue is handed to you — assigned to you, its status (${statusName}) one you work in — and no request of yours was open on it when ` +
     `${getNewCommentsText(input.newComments ?? [])} came in, so this request is that comment's. ` +
     'Read it in the issue below: if it asks you to do something, do it as your rules allow; if it only asks a question, answer it. ' +
-    'Answer as any request: your final answer, or a question, hands the issue back to the requester.';
+    (input.requester === null
+      ? 'Answer as any request: your final answer, or a question, is a comment on the issue; this request has no requester, so nothing is handed back.'
+      : 'Answer as any request: your final answer, or a question, hands the issue back to the requester.');
 }
 
 /** An open hand-over request (`trackerEvent`) of the conversation, as a mention note names it. */
@@ -268,7 +280,7 @@ function getPromptStart(input: JiraRequestPromptBase, title: string): string[] {
     '',
     title,
     `Link: ${input.issueUrl}`,
-    `Requester (your answers go to them): ${getAccountName(input.requester)}`,
+    input.requester === null ? noRequesterLine : `Requester (your answers go to them): ${getAccountName(input.requester)}`,
     ...[getThreadLine(input.trigger)].filter((line) => line !== null),
     ...(input.trigger.kind === 'mentioned' && input.trigger.commentId !== undefined
       ? ['', getMentionNote(input, input.trigger.commentId)]

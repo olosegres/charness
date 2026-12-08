@@ -28,8 +28,8 @@ export const jiraHeldMentionKeepMs = 2 * msPerDay;
  * `untrusted` — the hand-over (or the mention, or the comment) was made by someone the trusted
  * group does not back; `covered` — the issue's own open request already has the agent on it: with
  * `wakeOnComment` off, a mention by the requester of an open hand-over request of the issue, and
- * always a change the AI account made itself while its own request is open — recorded and not
- * delivered (it opens no request and counts for nothing); `update` — a comment that reached the agent inside an open hand-over
+ * always a change the AI account made itself while a request of the issue ran (open still, or
+ * closed since) — recorded and not delivered (it opens no request and counts for nothing); `update` — a comment that reached the agent inside an open hand-over
  * request (an issue update), or alongside a newer comment's request of the same poll (it opens
  * no request and counts for nothing); `selfAuthored` — no longer written: older versions recorded
  * with it a change the AI account made itself and opened no request for it (now such a hand-over is

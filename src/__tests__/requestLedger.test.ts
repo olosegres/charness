@@ -246,6 +246,33 @@ describe('RequestLedger requests', () => {
     assert.equal(newest?.supersededRequestIds?.length, supersededRequestIdsMaxLength);
   });
 
+  it('the time spans of a conversation\'s requests: the open ones with no end, the closed ones with theirs — only this conversation\'s, and after a restart too', async () => {
+    let clockMs = 1_000;
+    const store = await createStore();
+    const ledger = await createLoadedLedger(store, () => clockMs);
+    const answered = await ledger.createRequest(topicKey, operatorOrigin);
+    await ledger.createRequest(otherTopicKey, operatorOrigin);
+    clockMs = 5_000;
+    await ledger.closeRequest(answered.id, 'final');
+    clockMs = 6_000;
+    const colleague = await ledger.createRequest(topicKey, colleagueOrigin);
+    clockMs = 7_000;
+    const replacing = await ledger.createRequest(topicKey, colleagueOrigin);
+    assert.deepEqual(ledger.listRequestWindowsOf(topicKey), [
+      { startedAt: 1_000, endedAt: 5_000, isWakeStopped: false },
+      { startedAt: 6_000, endedAt: 7_000, isWakeStopped: false },
+      { startedAt: 7_000, endedAt: null, isWakeStopped: false },
+    ], `${colleague.id} was replaced by ${replacing.id}`);
+    assert.deepEqual(ledger.listRequestWindowsOf(makeTelegramKey(-1001234567890, 7)), [], 'a conversation with no request');
+
+    await ledger.updateOpenRequest(replacing.id, { isWakeStopped: true });
+    assert.equal(ledger.listRequestWindowsOf(topicKey).at(-1)?.isWakeStopped, true, 'an open request the wake-up engine gave up on says so');
+
+    await store.flush();
+    const reloaded = await createLoadedLedger(await createStore(), () => clockMs);
+    assert.deepEqual(reloaded.listRequestWindowsOf(topicKey).map((window) => [window.startedAt, window.endedAt]), [[1_000, 5_000], [6_000, 7_000], [7_000, null]]);
+  });
+
   it('requests without a requester share one group — the rule the ledger had before requesters', async () => {
     const store = await createStore();
     const ledger = await createLoadedLedger(store);

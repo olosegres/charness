@@ -171,6 +171,18 @@ export interface ClosedRequestRecord extends OpenRequestState {
 }
 
 /**
+ * @name RequestWindow
+ * @description The time span one request of a conversation occupied: `startedAt` (epoch ms, its creation) to `endedAt`
+ * (its close), `null` while it is open — and then `isWakeStopped` says the wake-up engine gave up on it (it works on nothing
+ * any more). A closed request is never wake-stopped in this view: it ended.
+ */
+export interface RequestWindow {
+  startedAt: number;
+  endedAt: number | null;
+  isWakeStopped: boolean;
+}
+
+/**
  * @name RequestLookup
  * @description A request found by id, open or closed. A closed request is still
  * known so an answer to it can be delivered without changing any request.

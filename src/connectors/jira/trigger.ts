@@ -42,6 +42,8 @@ export const jiraReplyThreadAttribute = 'threadCommentId';
  * is the comment's author. `commentId` is set for a `mentioned` and a `commented` trigger only (for a `commented` one, the
  * newest of its `commentIds`, oldest first: one request carries every new comment a poll found). `parentId` is set when
  * that comment is a reply: the id of its thread's top-level comment, where the answers and notices of the trigger go.
+ * `changedAt` (epoch ms) is when the changelog entry was made — set for a changelog trigger only, never for a creation
+ * (no entry), a mention or a comment.
  */
 export interface JiraIssueTrigger {
   /** The changelog history id, {@link createdTriggerId}, or {@link mentionTriggerIdPrefix} / {@link commentTriggerIdPrefix} and a comment id. */
@@ -51,6 +53,7 @@ export interface JiraIssueTrigger {
   commentId?: string;
   commentIds?: readonly string[];
   parentId?: string;
+  changedAt?: number;
 }
 
 /** @description The trigger of the comment `commentId`, written by `author`, that mentions the AI account; `parentId` when it is a reply. */
@@ -117,7 +120,8 @@ function compareHistoriesNewestFirst(left: JiraChangelogHistory, right: JiraChan
 export function findNewestTrigger(histories: readonly JiraChangelogHistory[], match: JiraTriggerMatch): JiraIssueTrigger | null {
   for (const history of [...histories].sort(compareHistoriesNewestFirst)) {
     const kind = getHistoryKind(history, match);
-    if (kind) return { triggerId: history.id, kind, author: history.author ?? null };
+    const changedAt = Date.parse(history.created);
+    if (kind) return { triggerId: history.id, kind, author: history.author ?? null, ...(Number.isFinite(changedAt) ? { changedAt } : {}) };
   }
   return null;
 }

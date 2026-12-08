@@ -9,7 +9,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkIsPersonAccount, createdTriggerId, findEarlierPerson, getIssueTrigger, getRequester } from '../connectors/jira/trigger';
+import { checkIsPersonAccount, createdTriggerId, findEarlierPerson, findNewestTrigger, getIssueTrigger, getRequester } from '../connectors/jira/trigger';
 import type { JiraAccount, JiraChangelogHistory } from '../connectors/jira/client';
 
 const aiAccountId = 'ai-account';
@@ -28,11 +28,11 @@ const unrelatedEdit = createHistory('102', '2026-10-03T09:10:00.000+0000', [{ fi
 
 describe('getIssueTrigger', () => {
   it('an assignment to the AI account is the trigger, with its author', () => {
-    assert.deepEqual(getIssueTrigger([assignedToAi, unrelatedEdit], match, reporter), { triggerId: '100', kind: 'assigned', author: requester });
+    assert.deepEqual(getIssueTrigger([assignedToAi, unrelatedEdit], match, reporter), { triggerId: '100', kind: 'assigned', author: requester, changedAt: Date.parse(assignedToAi.created) });
   });
 
   it('the NEWEST matching entry wins, whatever order the changelog came in; unrelated edits never trigger', () => {
-    const newest = { triggerId: '101', kind: 'statusChanged', author: requester };
+    const newest = { triggerId: '101', kind: 'statusChanged', author: requester, changedAt: Date.parse(movedToTrigger.created) };
     // Jira lists a changelog oldest first; the order must not matter either way.
     assert.deepEqual(getIssueTrigger([assignedToAi, movedToTrigger, unrelatedEdit], match, reporter), newest);
     assert.deepEqual(getIssueTrigger([unrelatedEdit, movedToTrigger, assignedToAi], match, reporter), newest);
@@ -48,6 +48,12 @@ describe('getIssueTrigger', () => {
     const toDone = createHistory('201', '2026-10-03T10:01:00.000+0000', [{ field: 'status', to: '3' }]);
     assert.deepEqual(getIssueTrigger([toOther, toDone], match, reporter), { triggerId: createdTriggerId, kind: 'created', author: reporter });
     assert.deepEqual(getIssueTrigger([], match, null), { triggerId: createdTriggerId, kind: 'created', author: null });
+  });
+
+  it('a changelog trigger carries the time of its entry; a creation, which has no entry, carries none', () => {
+    assert.equal(getIssueTrigger([assignedToAi], match, reporter).changedAt, Date.parse('2026-10-03T09:00:00.000+0000'));
+    assert.equal(getIssueTrigger([unrelatedEdit], match, reporter).changedAt, undefined);
+    assert.equal(findNewestTrigger([{ ...assignedToAi, created: 'not a time' }], match)?.changedAt, undefined, 'an entry with an unreadable time has none either');
   });
 
   it('an entry Jira records without an author has a null author', () => {
