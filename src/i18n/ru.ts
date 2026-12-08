@@ -64,7 +64,7 @@ export const ruDict: Record<string, string> = {
   'list.header': '🧵 Привязки тредов ({count}):',
   'list.empty': '🧵 Привязок ещё нет. Создай тред и напиши /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
-  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
+  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 закрыт',
   'new.general_hint':
     '/new работает внутри привязанного треда — открой тред и выполни /new, чтобы перезапустить сессию агента.',
 
@@ -220,6 +220,9 @@ export const ruDict: Record<string, string> = {
   'status.thread_running': 'работает',
   'status.thread_stopped': 'остановлена',
   'status.thread_sleeping': 'спит — продолжится со следующим сообщением',
+  'status.row_running': '🟢 работает',
+  'status.row_stopped': '⚪ остановлен',
+  'status.row_closed': '🔒 закрыт',
   'status.workersBadge': '⏳ исполнители: {count}',
   'status.thread_workers': 'Работают исполнители: {count}',
   'status.thread_worker_line': '  · {name} — {elapsed}',

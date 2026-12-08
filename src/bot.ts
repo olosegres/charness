@@ -315,7 +315,7 @@ import { createSendFilesToThread } from './utils/fileSendService';
 import { createSendMessagesToThread, MessageDeliveryUnknownError } from './utils/messageSendService';
 import { createTelegramFileSendGateway } from './connectors/telegram/fileSendGateway';
 import { getStatusFlushAction } from './utils/statusFlushDecision';
-import { getThreadStatusModel, getThreadStatusReport, type ThreadStatusAccount, type ThreadStatusAccountSource } from './utils/threadStatusReport';
+import { formatBindingRowState, getThreadStatusModel, getThreadStatusReport, type ThreadStatusAccount, type ThreadStatusAccountSource } from './utils/threadStatusReport';
 import { createIdenticalOutputGuard } from './utils/identicalOutputGuard';
 import { getTransientFrameIds, deleteTransientMessages, sweepTransientMessages, type TransientSweepThread } from './utils/transientFrames';
 import {
@@ -8179,11 +8179,8 @@ function collectBindingRows(): BindingRow[] {
   });
 }
 
-/** A General row's state: `🔒 closed`, or the process state with the running workers after it (`⚪ stopped · ⏳ workers: 2`). */
 function formatBindingStatus(row: BindingRow): string {
-  if (row.closed) return '🔒 closed';
-  const processState = row.isActive ? '🟢 running' : '⚪ stopped';
-  return row.workerCount > 0 ? `${processState} · ${t('status.workersBadge', { count: row.workerCount })}` : processState;
+  return formatBindingRowState({ isClosed: row.closed, isActive: row.isActive, workerCount: row.workerCount });
 }
 
 command('list', async (_ctx, key) => {

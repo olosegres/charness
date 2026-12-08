@@ -66,7 +66,7 @@ export const ukDict: Record<string, string> = {
   'list.header': '🧵 Прив\'язки тредів ({count}):',
   'list.empty': '🧵 Прив\'язок ще немає. Створи тред і виконай /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
-  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
+  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 закритий',
   'new.general_hint':
     '/new працює всередині прив\'язаного треда — відкрий тред і виконай /new, щоб перезапустити сесію агента.',
 
@@ -222,6 +222,9 @@ export const ukDict: Record<string, string> = {
   'status.thread_running': 'працює',
   'status.thread_stopped': 'зупинено',
   'status.thread_sleeping': 'спить — продовжиться з наступним повідомленням',
+  'status.row_running': '🟢 працює',
+  'status.row_stopped': '⚪ зупинений',
+  'status.row_closed': '🔒 закритий',
   'status.workersBadge': '⏳ виконавці: {count}',
   'status.thread_workers': 'Працюють виконавці: {count}',
   'status.thread_worker_line': '  · {name} — {elapsed}',

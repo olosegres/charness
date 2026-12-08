@@ -60,7 +60,7 @@ export const frDict: Record<string, string> = {
   'list.header': '🧵 Liens de fils ({count}) :',
   'list.empty': '🧵 Aucun lien pour l\'instant. Créez un fil et lancez /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
-  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
+  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 fermé',
   'new.general_hint':
     '/new fonctionne dans un fil lié — ouvrez un fil et lancez /new pour redémarrer sa session d\'agent.',
 
@@ -216,6 +216,9 @@ export const frDict: Record<string, string> = {
   'status.thread_running': 'en cours',
   'status.thread_stopped': 'arrêté',
   'status.thread_sleeping': 'en veille — reprend au prochain message',
+  'status.row_running': '🟢 en cours',
+  'status.row_stopped': '⚪ arrêté',
+  'status.row_closed': '🔒 fermé',
   'status.workersBadge': '⏳ workers : {count}',
   'status.thread_workers': 'Workers en cours : {count}',
   'status.thread_worker_line': '  · {name} — {elapsed}',

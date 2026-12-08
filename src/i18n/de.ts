@@ -60,7 +60,7 @@ export const deDict: Record<string, string> = {
   'list.header': '🧵 Thread-Verknüpfungen ({count}):',
   'list.empty': '🧵 Noch keine Verknüpfungen. Erstelle einen Thread und führe /bind aus.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
-  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
+  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 geschlossen',
   'new.general_hint':
     '/new funktioniert innerhalb eines verknüpften Threads — öffne einen Thread und führe /new aus, um die Agent-Session neu zu starten.',
 
@@ -216,6 +216,9 @@ export const deDict: Record<string, string> = {
   'status.thread_running': 'läuft',
   'status.thread_stopped': 'gestoppt',
   'status.thread_sleeping': 'schläft — wird mit der nächsten Nachricht fortgesetzt',
+  'status.row_running': '🟢 läuft',
+  'status.row_stopped': '⚪ gestoppt',
+  'status.row_closed': '🔒 geschlossen',
   'status.workersBadge': '⏳ Worker: {count}',
   'status.thread_workers': 'Laufende Worker: {count}',
   'status.thread_worker_line': '  · {name} — {elapsed}',

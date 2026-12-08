@@ -60,7 +60,7 @@ export const hiDict: Record<string, string> = {
   'list.header': '🧵 थ्रेड बाइंडिंग ({count}):',
   'list.empty': '🧵 अभी तक कोई बाइंडिंग नहीं। एक थ्रेड बनाएँ और /bind चलाएँ।',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
-  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
+  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 बंद',
   'new.general_hint':
     '/new एक बाउंड टॉपिक के अंदर काम करता है — एक थ्रेड खोलें और उसके एजेंट सत्र को पुनः प्रारंभ करने के लिए /new चलाएँ।',
 
@@ -216,6 +216,9 @@ export const hiDict: Record<string, string> = {
   'status.thread_running': 'चल रहा है',
   'status.thread_stopped': 'रुका हुआ',
   'status.thread_sleeping': 'सो रहा है — अगले संदेश पर फिर से शुरू होगा',
+  'status.row_running': '🟢 चल रहा है',
+  'status.row_stopped': '⚪ रुका हुआ',
+  'status.row_closed': '🔒 बंद',
   'status.workersBadge': '⏳ वर्कर: {count}',
   'status.thread_workers': 'चल रहे वर्कर: {count}',
   'status.thread_worker_line': '  · {name} — {elapsed}',

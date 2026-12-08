@@ -60,7 +60,7 @@ export const uzDict: Record<string, string> = {
   'list.header': '🧵 Mavzu bog‘lanishlari ({count}):',
   'list.empty': '🧵 Hali bog‘lanishlar yo‘q. Mavzu yarating va /bind ni ishga tushiring.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
-  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
+  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 yopiq',
   'new.general_hint':
     '/new bog‘langan mavzu ichida ishlaydi — mavzuni oching va uning agent seansini qayta boshlash uchun /new ni ishga tushiring.',
 
@@ -216,6 +216,9 @@ export const uzDict: Record<string, string> = {
   'status.thread_running': 'ishlamoqda',
   'status.thread_stopped': 'to‘xtatilgan',
   'status.thread_sleeping': 'uxlamoqda — keyingi xabar bilan davom etadi',
+  'status.row_running': '🟢 ishlamoqda',
+  'status.row_stopped': '⚪ to‘xtatilgan',
+  'status.row_closed': '🔒 yopiq',
   'status.workersBadge': '⏳ ijrochilar: {count}',
   'status.thread_workers': 'Ishlayotgan ijrochilar: {count}',
   'status.thread_worker_line': '  · {name} — {elapsed}',

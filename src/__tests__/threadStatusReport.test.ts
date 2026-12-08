@@ -40,6 +40,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
   getThreadStatusModel,
+  formatBindingRowState,
   getThreadStatusReport,
   type ThreadStatusAccount,
   type ThreadStatusReportInput,
@@ -391,4 +392,12 @@ test('/status resolves an account only for a topic whose agent is Claude', () =>
   const statusCommand = botSource.slice(statusCommandStart, botSource.indexOf('\nfunction getLanguageCommandArg', statusCommandStart));
   assert.match(statusCommand, /adapterName\s*&&\s*checkIsClaudeProfileBackend\(key\)/);
   assert.doesNotMatch(statusCommand, /openCodeAdapterName/);
+});
+
+test('a General /status or /list row says its state in ONE language: the state word with the workers badge, closed included', () => {
+  const sleepingWithWorkers = { isClosed: false, isActive: false, workerCount: 1 };
+  assert.equal(runWithLocale('en', () => formatBindingRowState(sleepingWithWorkers)), '⚪ stopped · ⏳ workers: 1');
+  assert.equal(runWithLocale('ru', () => formatBindingRowState(sleepingWithWorkers)), '⚪ остановлен · ⏳ исполнители: 1');
+  assert.equal(runWithLocale('ru', () => formatBindingRowState({ isClosed: false, isActive: true, workerCount: 0 })), '🟢 работает');
+  assert.equal(runWithLocale('ru', () => formatBindingRowState({ isClosed: true, isActive: true, workerCount: 2 })), '🔒 закрыт');
 });

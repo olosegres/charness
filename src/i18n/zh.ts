@@ -60,7 +60,7 @@ export const zhDict: Record<string, string> = {
   'list.header': '🧵 话题绑定（{count}）：',
   'list.empty': '🧵 暂无绑定。创建话题并运行 /bind。',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
-  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
+  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 已关闭',
   'new.general_hint':
     '/new 在已绑定的话题内使用 — 打开话题并运行 /new 以重启其代理会话。',
 
@@ -216,6 +216,9 @@ export const zhDict: Record<string, string> = {
   'status.thread_running': '运行中',
   'status.thread_stopped': '已停止',
   'status.thread_sleeping': '休眠中——下一条消息时恢复',
+  'status.row_running': '🟢 运行中',
+  'status.row_stopped': '⚪ 已停止',
+  'status.row_closed': '🔒 已关闭',
   'status.workersBadge': '⏳ 工作进程：{count}',
   'status.thread_workers': '运行中的工作进程：{count}',
   'status.thread_worker_line': '  · {name} — {elapsed}',

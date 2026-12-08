@@ -60,7 +60,7 @@ export const esDict: Record<string, string> = {
   'list.header': '🧵 Vínculos de hilos ({count}):',
   'list.empty': '🧵 Aún no hay vínculos. Crea un hilo y ejecuta /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
-  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
+  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 cerrado',
   'new.general_hint':
     '/new funciona dentro de un hilo vinculado — abre un hilo y ejecuta /new para reiniciar su sesión de agente.',
 
@@ -216,6 +216,9 @@ export const esDict: Record<string, string> = {
   'status.thread_running': 'en ejecución',
   'status.thread_stopped': 'detenido',
   'status.thread_sleeping': 'dormida — se reanuda con el próximo mensaje',
+  'status.row_running': '🟢 en marcha',
+  'status.row_stopped': '⚪ detenido',
+  'status.row_closed': '🔒 cerrado',
   'status.workersBadge': '⏳ trabajadores: {count}',
   'status.thread_workers': 'Trabajadores en marcha: {count}',
   'status.thread_worker_line': '  · {name} — {elapsed}',

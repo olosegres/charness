@@ -12,7 +12,8 @@
  *     pinned banner nor `/status` names a worker
  *   → the agent arms a worker watch the OLD way — the recipe without its status arguments — on a live worker, and ends its turn: the bot
  *     takes the run directory from the command; the idle stop leaves the name at ⏳ (the worker works on), the banner reads
- *     `⚪ idle · ⏳ workers: 1`, `/status` in the topic lists the worker, `/status` and `/list` in General read `⚪ stopped · ⏳ workers: 1`,
+ *     `⚪ idle · ⏳ workers: 1`, `/status` in the topic lists the worker, `/status` and `/list` in General read `⚪ stopped · ⏳ workers: 1`
+ *     (in Russian the whole row is Russian: `⚪ остановлен · ⏳ исполнители: 1`),
  *     and the bot's status line comes — the watchdog beside it never counted
  *   → the worker exits: the watch's next run says it finished, the woken agent cancels the watch, and no surface names a worker any more
  *
@@ -91,6 +92,8 @@ const watchdog: FakeCheckSpec = { name: 'disk space', cron: '* * * * *', checkCo
 /** What the topic shows of the worker watch's name: the recipe's own leading «watch » is dropped. */
 const shownWatchName = fakeWatchJobName.replace(/^watch /, '');
 const workerBadge = '⏳ workers: 1';
+/** Longer than the settle time and the gap together: a rename that was going to come has come by then. */
+const quietWatchMs = settleMs + gapMs + 2000;
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -129,6 +132,18 @@ function readPersistedSchedules(): ScheduleRecord[] {
 /** The runs of one check that have finished, from the run ledger. */
 function countFinishedRuns(jobId: string): number {
   return readJsonLines<ScheduleRunRecord>(path.join(getLayout().dataDir, 'scheduler-runs.jsonl')).filter((run) => run.jobId === jobId && run.deliveredAt !== undefined).length;
+}
+
+/** The runs of one check that started after `sinceMs` and have finished, from the run ledger. */
+function countFinishedRunsSince(jobId: string, sinceMs: number): number {
+  return readJsonLines<ScheduleRunRecord>(path.join(getLayout().dataDir, 'scheduler-runs.jsonl')).filter((run) => run.jobId === jobId && run.deliveredAt !== undefined && run.firedAt > sinceMs).length;
+}
+
+/** Let the topic stay as it is for longer than the settle time and the gap; the names the bot wrote meanwhile. */
+async function watchForRenames(): Promise<string[]> {
+  const renamesBefore = listRenamedTo().length;
+  await new Promise((resolve) => setTimeout(resolve, quietWatchMs));
+  return listRenamedTo().slice(renamesBefore);
 }
 
 /** How many times the bot has stopped an idle agent so far. */
@@ -258,7 +273,11 @@ describe('The idle stop shows as 💤 in the topic name, end to end: built charn
 
     await getCharness().waitFor('the next idle stop', idleStopTimeoutMs, () => countIdleStops() > stopsBefore);
     await waitForTopicName(`${deployBase} 💤`);
-    assert.ok(!listRenamedTo().some((name) => name.includes('⏳')), 'the watchdog never made the topic work');
+    // A run of the watchdog while the agent sleeps changes nothing: a counted watch would make the name ⏳ again.
+    const asleepSinceMs = Date.now();
+    await getCharness().waitFor('a run of the watchdog while the agent sleeps', checkRunTimeoutMs, () => countFinishedRunsSince(watchdogId, asleepSinceMs) >= 1);
+    assert.deepEqual(await watchForRenames(), [], 'no rename after the watchdog ran: the topic stays asleep');
+    assert.equal(fakeTelegram.getTopicName(topicThreadId), `${deployBase} 💤`);
     await getCharness().waitFor('the banner to read idle', replyTimeoutMs, () => getBanner().text.includes('⚪ idle'));
     assert.doesNotMatch(getBanner().text, /⏳/, getBanner().text);
     const report = await topic.sendAndAwaitReply('/status', 'Status:');
@@ -296,6 +315,14 @@ describe('The idle stop shows as 💤 in the topic name, end to end: built charn
     assert.ok(generalStatus.text.includes(`⚪ stopped · ${workerBadge}`), generalStatus.text);
     const list = await general.sendAndAwaitReply('/list', 'Thread bindings');
     assert.ok(list.text.includes(`⚪ stopped · ${workerBadge}`), list.text);
+    // In another language the whole row is in that language — the state word with the badge.
+    await general.sendAndAwaitReply('/language ru', 'Язык для этого чата');
+    const russianStatus = await general.sendAndAwaitReply('/status', '📊');
+    assert.ok(russianStatus.text.includes('⚪ остановлен · ⏳ исполнители: 1'), russianStatus.text);
+    const russianList = await general.sendAndAwaitReply('/list', '🧵');
+    assert.ok(russianList.text.includes('⚪ остановлен · ⏳ исполнители: 1'), russianList.text);
+    await general.sendAndAwaitReply('/language auto', '✅');
+    await getCharness().waitFor('the banner to stay English', replyTimeoutMs, () => getBanner().text.endsWith(`· ⚪ idle · ${workerBadge}`));
 
     const statusLine = await waitForCheckMessage('the status line of the inferred run directory', (message) => message.text.startsWith(`⏳ ${shownWatchName} · works `));
     assert.match(statusLine.text, /· now: Bash: Run the unit tests$/, statusLine.text);

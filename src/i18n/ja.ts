@@ -60,7 +60,7 @@ export const jaDict: Record<string, string> = {
   'list.header': '🧵 スレッドバインド ({count}):',
   'list.empty': '🧵 バインドがまだありません。スレッドを作成して /bind を実行してください。',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
-  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
+  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 クローズ済み',
   'new.general_hint':
     '/new はバインドされたトピック内で動作します — スレッドを開いて /new を実行し、エージェントセッションを再起動してください。',
 
@@ -216,6 +216,9 @@ export const jaDict: Record<string, string> = {
   'status.thread_running': '実行中',
   'status.thread_stopped': '停止',
   'status.thread_sleeping': '休止中 — 次のメッセージで再開',
+  'status.row_running': '🟢 実行中',
+  'status.row_stopped': '⚪ 停止',
+  'status.row_closed': '🔒 クローズ済み',
   'status.workersBadge': '⏳ ワーカー: {count}',
   'status.thread_workers': '実行中のワーカー: {count}',
   'status.thread_worker_line': '  · {name} — {elapsed}',

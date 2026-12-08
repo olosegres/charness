@@ -60,7 +60,7 @@ export const kaDict: Record<string, string> = {
   'list.header': '🧵 თემების კავშირები ({count}):',
   'list.empty': '🧵 ჯერ კავშირები არ არის. შექმენით თემა და გაუშვით /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
-  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
+  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 დახურულია',
   'new.general_hint':
     '/new მუშაობს დაკავშირებულ თემაში — გახსენით თემა და გაუშვით /new მისი აგენტის სესიის გადასატვირთად.',
 
@@ -216,6 +216,9 @@ export const kaDict: Record<string, string> = {
   'status.thread_running': 'მუშაობს',
   'status.thread_stopped': 'გაჩერებული',
   'status.thread_sleeping': 'სძინავს — შემდეგი შეტყობინებით განახლდება',
+  'status.row_running': '🟢 მუშაობს',
+  'status.row_stopped': '⚪ გაჩერებულია',
+  'status.row_closed': '🔒 დახურულია',
   'status.workersBadge': '⏳ შემსრულებლები: {count}',
   'status.thread_workers': 'მუშაობს შემსრულებელი: {count}',
   'status.thread_worker_line': '  · {name} — {elapsed}',

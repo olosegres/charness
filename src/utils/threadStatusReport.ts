@@ -139,6 +139,24 @@ export function formatThreadStatusWorkerLines({ count, watches }: TopicWorkers, 
   ];
 }
 
+/** What a General `/status` or `/list` row says of a topic's state. */
+export interface BindingRowState {
+  isClosed: boolean;
+  isActive: boolean;
+  /** The workers the topic's agent watches that still run. */
+  workerCount: number;
+}
+
+/**
+ * @description A General `/status` / `/list` row's state, in ONE language: `🔒 closed`, or the process state with the running workers
+ * after it (`⚪ stopped · ⏳ workers: 2`).
+ */
+export function formatBindingRowState({ isClosed, isActive, workerCount }: BindingRowState): string {
+  if (isClosed) return t('status.row_closed');
+  const processState = isActive ? t('status.row_running') : t('status.row_stopped');
+  return workerCount > 0 ? `${processState} · ${t('status.workersBadge', { count: workerCount })}` : processState;
+}
+
 /**
  * @description `name · email` like an `/accounts` row — the account's display name — (`name · not signed in` once a probe said so, the name
  * alone when never probed), `· 💳 API` for an account billed to the API, `· 💸 credits used up` while that mark holds,

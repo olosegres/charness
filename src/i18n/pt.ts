@@ -60,7 +60,7 @@ export const ptDict: Record<string, string> = {
   'list.header': '🧵 Vínculos de tópicos ({count}):',
   'list.empty': '🧵 Ainda sem vínculos. Cria um tópico e executa /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
-  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
+  'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 fechado',
   'new.general_hint':
     '/new funciona dentro de um tópico vinculado — abre um tópico e executa /new para reiniciar a sessão do agente.',
 
@@ -216,6 +216,9 @@ export const ptDict: Record<string, string> = {
   'status.thread_running': 'em execução',
   'status.thread_stopped': 'parado',
   'status.thread_sleeping': 'adormecida — retoma na próxima mensagem',
+  'status.row_running': '🟢 em execução',
+  'status.row_stopped': '⚪ parado',
+  'status.row_closed': '🔒 fechado',
   'status.workersBadge': '⏳ trabalhadores: {count}',
   'status.thread_workers': 'Trabalhadores em execução: {count}',
   'status.thread_worker_line': '  · {name} — {elapsed}',
