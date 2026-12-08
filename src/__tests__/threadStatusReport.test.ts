@@ -306,6 +306,21 @@ test('an account is named by its display name (`label`) when the bot gives one, 
   assert.match(api, /^💳 API spend on Console \(team\): /m);
 });
 
+test('a sleeping topic whose agent watches running workers names them under the header: shown name and how long ago each was armed', () => {
+  const nowMs = Date.parse('2026-10-14T12:00:00Z');
+  const workers = {
+    count: 2,
+    watches: [
+      { name: 'watch builder S2', armedAtMs: nowMs - 80 * 60 * 1000 },
+      { name: 'reviewer', armedAtMs: nowMs - 12 * 60 * 1000 },
+    ],
+  };
+  const report = renderReport('en', { isActive: false, isSleeping: true, workers, nowMs });
+  assert.match(report, /Session: sleeping — resumes on the next message\nWorkers running: 2\n {2}· builder S2 — 1 h 20 min\n {2}· reviewer — 12 min\n/);
+  assert.match(renderReport('ru', { isActive: false, isSleeping: true, workers, nowMs }), /^Работают исполнители: 2$/m);
+  assert.doesNotMatch(renderReport('en', { isActive: false, workers: { count: 0, watches: [] }, nowMs }), /Workers/);
+});
+
 test('a stopped Claude topic still names the profile its next start uses', () => {
   const report = renderReport('en', { isActive: false, account: buildClaudeAccount() });
   assert.match(report, /Session: stopped/);

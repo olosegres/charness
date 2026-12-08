@@ -14,7 +14,8 @@
  *     («Release 🟢») is dropped from the base and told once by the picker; a plain name takes the mark back; a name cut to the limit
  *     saved unchanged keeps the whole stored base
  *   → counts off by default; `/topic_status` switches them on: `📋N` follows the published todo list, and a worker the agent watches
- *     makes the topic work (`⚙️1`) while its own agent rests, until the worker is gone
+ *     makes the topic work (`⚙️1`) while its own agent rests, until the worker is gone; one watch over two workers (two `kill -0`
+ *     tests, no status source) counts two (`⚙️2`)
  *   → the per-turn backend: the process stops after every turn by design and the topic keeps its 🟢 until the next turn (⏳ while it
  *     runs, never 💤); a short reply that wakes it writes nothing (no ⏳ or 🟢 on the way)
  *   → the agent is logged out: ❗️ until it works again; a usage-limit wait with nowhere to switch to: ❗️, leaving it when the wait ends
@@ -55,7 +56,9 @@ import {
   fakeClaudeApiErrorOnceFileName,
   fakeClaudeCrashOnPromptFileName,
   fakeClaudeLogFileNames,
+  fakeCheckSpecFileName,
   fakeStatusWatchTargetFileName,
+  type FakeCheckSpec,
   type FakeClaudePrompt,
   type FakeStatusWatchTarget,
 } from './jiraE2e/fakeClaudeContract';
@@ -155,6 +158,8 @@ let topicThreadId = 0;
 let secondTopic: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
 let worker: ChildProcess | null = null;
+/** The two reviewers one watch covers (the `⚙️2` case): real processes, killed when the flow ends. */
+let reviewers: ChildProcess[] = [];
 /** Write the instance's env file with the boot wave's window set: a restart shortens it to make the wave come before the polling does. */
 let writeEnvironment: (bootWaveDelay: number) => void = () => { throw new Error('the instance is not set up yet'); };
 
@@ -168,8 +173,19 @@ function getCharness(): IsolatedCharness {
   return charness;
 }
 
+/** Start a real process that stands for a detached worker: it lives until it is killed. */
+async function startStandInWorker(): Promise<ChildProcess> {
+  const started = spawn('sleep', ['3600'], { stdio: 'ignore' });
+  await new Promise<void>((resolve, reject) => {
+    started.once('spawn', resolve);
+    started.once('error', reject);
+  });
+  return started;
+}
+
 function removeInstanceSync(): void {
   worker?.kill('SIGKILL');
+  for (const reviewer of reviewers) reviewer.kill('SIGKILL');
   removeIsolatedInstanceSync(layout, charness);
 }
 
@@ -352,6 +368,7 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
 
   after(async () => {
     worker?.kill('SIGKILL');
+    for (const reviewer of reviewers) reviewer.kill('SIGKILL');
     await charness?.stop();
     removeInstanceSync();
     await fakeTelegram?.stop();
@@ -518,6 +535,22 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
     });
     await waitForTopicName(topicThreadId, `${deployBase} 🟢`, checkRunTimeoutMs + renameTimeoutMs);
     worker = null;
+  });
+
+  it('one watch over two workers (two `kill -0` tests, no status source) counts two: ⏳ ⚙️2, until a worker is gone', async () => {
+    reviewers = [await startStandInWorker(), await startStandInWorker()];
+    const [firstPid, secondPid] = reviewers.map((reviewer) => reviewer.pid ?? 0);
+    assert.ok(firstPid > 0 && secondPid > 0, 'both reviewers have a process id');
+    const spec: FakeCheckSpec = { name: 'watch reviewers', cron: '* * * * *', checkCommand: `kill -0 ${firstPid} && kill -0 ${secondPid} || exit 1` };
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeCheckSpecFileName), JSON.stringify(spec));
+    fakeTelegram.pushOperatorMessage(topicThreadId, 'WATCH-2 [fake:arm-check] watch the two reviewers you just launched');
+    await waitForTopicName(topicThreadId, `${deployBase} ⏳ ⚙️2`);
+
+    // One reviewer ends: the watch's next run fails — the watch's work is over — and the woken agent cancels it.
+    reviewers[0].kill('SIGKILL');
+    await waitForTopicName(topicThreadId, `${deployBase} 🟢`, checkRunTimeoutMs + renameTimeoutMs);
+    for (const reviewer of reviewers) reviewer.kill('SIGKILL');
+    reviewers = [];
   });
 
   it('the counts are switched off again from the picker: the defaults are back', async () => {

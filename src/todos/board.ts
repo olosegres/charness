@@ -33,6 +33,16 @@ const hoursPerDay = 24;
  */
 export type TodoSessionActivity = 'working' | 'idle' | 'asleep';
 
+/**
+ * @name TodoPeerActivity
+ * @description How a peer stands: its session, and the detached workers its agent watches that still run — an asleep agent with
+ * workers running is a busy project all the same.
+ */
+export interface TodoPeerActivity {
+  session: TodoSessionActivity;
+  workerCount: number;
+}
+
 /** @name TodoBoardDeps @description The store, the project grouping and how the bot names and sees conversations. */
 export interface TodoBoardDeps {
   store: TodoStore;
@@ -45,7 +55,7 @@ export interface TodoBoardDeps {
   peekProjectOf: (key: SessionKey) => TodoProject | null | undefined;
   /** How a peer is named on a board: `#topic (folder)`, `PROJ-123 «summary»`. */
   getPeerLabel: (conversationKey: string) => string;
-  getSessionActivity: (conversationKey: string) => TodoSessionActivity;
+  getPeerActivity: (conversationKey: string) => TodoPeerActivity;
   getNowMs: () => number;
 }
 
@@ -93,20 +103,23 @@ export function formatTodoAge(ageMs: number): string {
   return hours < hoursPerDay ? `${hours} h ago` : `${Math.floor(hours / hoursPerDay)} d ago`;
 }
 
-/** @description What a peer's line says about its session and how old its list is. */
-function formatPeerActivity(file: TodoTopicFile, activity: TodoSessionActivity, nowMs: number): string {
+/** @description What a peer's line says about its session, its running workers and how old its list is. */
+function formatPeerActivity(file: TodoTopicFile, activity: TodoPeerActivity, nowMs: number): string {
   const lastTurnEndAt = file.lastTurnEndAt;
-  const sessionText = activity === 'working'
+  const stateText = activity.session === 'working'
     ? 'working now'
-    : activity === 'idle'
+    : activity.session === 'idle'
       ? `active ${lastTurnEndAt === undefined ? 'recently' : formatTodoAge(nowMs - lastTurnEndAt)}`
       : `asleep${lastTurnEndAt === undefined ? '' : ` since ${formatLocalClock(lastTurnEndAt)}`}`;
+  const sessionText = activity.workerCount > 0
+    ? `${stateText} · ${activity.workerCount} ${activity.workerCount === 1 ? 'worker' : 'workers'} running`
+    : stateText;
   const isListOld = file.lastUpdateAt !== undefined && nowMs - file.lastUpdateAt > listAgeShownAfterMs;
   return isListOld ? `${sessionText}, list ${formatTodoAge(nowMs - (file.lastUpdateAt ?? nowMs)).replace(' ago', '')} old` : sessionText;
 }
 
 /** @description One peer's block (D17, D18 per-peer caps). */
-export function formatTodoBoardPeerBlock(label: string, file: TodoTopicFile, activity: TodoSessionActivity, nowMs: number): string {
+export function formatTodoBoardPeerBlock(label: string, file: TodoTopicFile, activity: TodoPeerActivity, nowMs: number): string {
   const view = getTodoListView(file.items, nowMs);
   const title = (text: string): string => getTrimmedTodoTitle(text, boardTitleMaxLength);
   const lines = [`${label} — ${formatPeerActivity(file, activity, nowMs)}`];
@@ -150,7 +163,7 @@ export function formatTodoBoardBlocks(header: string, blocks: ReadonlyArray<{ te
 }
 
 export function createTodoBoard(deps: TodoBoardDeps): TodoBoard {
-  const { store, getProjectOf, peekProjectOf, getPeerLabel, getSessionActivity, getNowMs } = deps;
+  const { store, getProjectOf, peekProjectOf, getPeerLabel, getPeerActivity, getNowMs } = deps;
 
   /** What `project` shows `key`: its peers with a list to show (a peer that never published is left out, not listed empty), and their revisions now. */
   function locatePeers(key: SessionKey, project: TodoProject): { projectName: string; peers: Array<{ conversationKey: string; file: TodoTopicFile }> } {
@@ -179,7 +192,7 @@ export function createTodoBoard(deps: TodoBoardDeps): TodoBoard {
 
   function renderBlocks(peers: ReadonlyArray<{ conversationKey: string; file: TodoTopicFile }>, nowMs: number) {
     return peers.map(({ conversationKey, file }) => ({
-      text: formatTodoBoardPeerBlock(getPeerLabel(conversationKey), file, getSessionActivity(conversationKey), nowMs),
+      text: formatTodoBoardPeerBlock(getPeerLabel(conversationKey), file, getPeerActivity(conversationKey), nowMs),
       lastActivityAt: Math.max(file.lastTurnEndAt ?? 0, file.changedAt ?? 0),
     }));
   }

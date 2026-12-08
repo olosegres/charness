@@ -10,6 +10,7 @@ import { keyToString, tryKeyFromString, type SessionKey } from '../../../session
 import { checkIsTodoListViewEmpty, getTodoListView, getTrimmedTodoTitle, type TodoListView } from '../../../todos/format';
 import { todoReminderMinuteOptions, todoReminderOffMinutes, type TodoReminderSettings } from '../../../todos/nag';
 import type { TodoProject, TodoProjectOverride } from '../../../todos/projects';
+import type { TodoPeerActivity } from '../../../todos/board';
 import type { TodoRegistry } from '../../../todos/registry';
 import type { TodoItem } from '../../../todos/types';
 import { formatLocalClock } from '../../../utils/localClock';
@@ -96,12 +97,14 @@ export function renderTodoSettingsScreen(settings: TodoReminderSettings): TodoSc
 
 /**
  * @name TodoBoardMember
- * @description One conversation on the General board: its label, whether it sleeps, what it has in work and how
- * long its queue is.
+ * @description One conversation on the General board: its label, whether it sleeps, how many of its workers run, what it
+ * has in work and how long its queue is.
  */
 export interface TodoBoardMember {
   label: string;
   isAsleep: boolean;
+  /** The workers its agent watches that still run. */
+  workerCount: number;
   inWorkTitles: string[];
   queueCount: number;
 }
@@ -115,11 +118,12 @@ export interface TodoBoardProject {
 /** How many characters of an in-work title a General board line shows. */
 const generalBoardTitleMaxLength = 60;
 
-/** @description One member's line on the General board: `#docs   asleep · ▶ README · queue 2`. */
+/** @description One member's line on the General board: `#docs   asleep · ⏳ workers: 2 · ▶ README · queue 2`. */
 function formatTodoBoardMemberLine(member: TodoBoardMember): string {
   const [firstInWork, ...otherInWork] = member.inWorkTitles;
   const parts = [
     ...(member.isAsleep ? [t('todo.generalAsleep')] : []),
+    ...(member.workerCount > 0 ? [t('status.workersBadge', { count: member.workerCount })] : []),
     firstInWork === undefined
       ? t('todo.generalNothingInWork')
       : `▶ ${getTrimmedTodoTitle(firstInWork, generalBoardTitleMaxLength)}${otherInWork.length > 0 ? ` (+${otherInWork.length})` : ''}`,
@@ -225,14 +229,14 @@ type TodoPorts = Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' 
   listTodoProjects: () => Promise<TodoProject[]>;
   /** How a conversation is named on a board and in the picker. */
   getConversationLabel: (conversationKey: string) => string;
-  /** Whether a conversation's session sleeps (no live process). */
-  checkIsConversationAsleep: (conversationKey: string) => boolean;
+  /** How a conversation stands: its session (asleep = no live process) and the workers its agent watches that still run. */
+  getConversationActivity: (conversationKey: string) => TodoPeerActivity;
 };
 
 export function createTodo(ports: TodoPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
-    getTodoRegistry, readTodoSettings, getSettingsPath, listTodoProjects, getConversationLabel, checkIsConversationAsleep,
+    getTodoRegistry, readTodoSettings, getSettingsPath, listTodoProjects, getConversationLabel, getConversationActivity,
   } = ports;
   /** Per picker message: the join candidates its indexes point at (the topic list changes under an old keyboard). */
   const pickerSnapshots = new Map<string, string[]>();
@@ -283,7 +287,8 @@ export function createTodo(ports: TodoPorts) {
           const memberSessionKey = tryKeyFromString(memberKey);
           if (memberSessionKey === null) return [];
           const view = getTodoListView(getTodoRegistry().getTopic(memberSessionKey).items, Date.now());
-          return [{ label: getConversationLabel(memberKey), isAsleep: checkIsConversationAsleep(memberKey), inWorkTitles: view.inWork.map((item) => item.title), queueCount: view.queue.length }];
+          const activity = getConversationActivity(memberKey);
+          return [{ label: getConversationLabel(memberKey), isAsleep: activity.session === 'asleep', workerCount: activity.workerCount, inWorkTitles: view.inWork.map((item) => item.title), queueCount: view.queue.length }];
         }),
       }))
       .sort((left, right) => left.name.localeCompare(right.name));

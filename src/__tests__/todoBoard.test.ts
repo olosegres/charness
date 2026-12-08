@@ -28,7 +28,7 @@ import {
   type TodoProject,
   type TodoProjectMember,
 } from '../todos/projects';
-import { boardMaxChars, createTodoBoard, formatTodoAge, formatTodoBoardBlocks, formatTodoBoardPeerBlock, type TodoSessionActivity } from '../todos/board';
+import { boardMaxChars, createTodoBoard, formatTodoAge, formatTodoBoardBlocks, formatTodoBoardPeerBlock, type TodoPeerActivity } from '../todos/board';
 import { TodoStore, createEmptyTodoTopicFile } from '../todos/store';
 import { createTodoRegistry } from '../todos/registry';
 import { createTodoTools } from '../todos/tools';
@@ -339,14 +339,20 @@ describe('the board lines (D17, D18)', () => {
       { title: 'Fix leak', status: 'done' },
     ]), lastTurnEndAt: nowMs - 2 * minuteMs };
     assert.equal(
-      formatTodoBoardPeerBlock('#flows (charness)', file, 'idle', nowMs),
+      formatTodoBoardPeerBlock('#flows (charness)', file, { session: 'idle', workerCount: 0 }, nowMs),
       '#flows (charness) — active 2 min ago, list 2 h old\n' +
         '  ▶ Speed up limits flow tests — since 10:00\n' +
         '  ▷ queue: 1. Queued 1 · 2. Queued 2 · 3. Queued 3 · 4. Queued 4 · 5. Queued 5 (+2 more)\n' +
         '  ✓ 2026-10-24: Fix leak (10:00)',
     );
-    assert.match(formatTodoBoardPeerBlock('PROJ-1 «Export»', { ...file, lastTurnEndAt: nowMs - 60 * minuteMs }, 'asleep', nowMs), /^PROJ-1 «Export» — asleep since 11:00, list 2 h old/);
-    assert.match(formatTodoBoardPeerBlock('x', { ...createFile(), lastUpdateAt: nowMs }, 'working', nowMs), /^x — working now\n {2}nothing in work, nothing queued$/);
+    assert.match(formatTodoBoardPeerBlock('PROJ-1 «Export»', { ...file, lastTurnEndAt: nowMs - 60 * minuteMs }, { session: 'asleep', workerCount: 0 }, nowMs), /^PROJ-1 «Export» — asleep since 11:00, list 2 h old/);
+    assert.match(formatTodoBoardPeerBlock('x', { ...createFile(), lastUpdateAt: nowMs }, { session: 'working', workerCount: 0 }, nowMs), /^x — working now\n {2}nothing in work, nothing queued$/);
+  });
+
+  it('a peer whose agent sleeps while its workers run says so: the project is busy all the same', () => {
+    const file = { ...createFile(topicA, [{ title: 'build S2', status: 'inWork' }]), lastTurnEndAt: nowMs - 60 * minuteMs };
+    assert.match(formatTodoBoardPeerBlock('#myproject (myproject)', file, { session: 'asleep', workerCount: 2 }, nowMs), /^#myproject \(myproject\) — asleep since 11:00 · 2 workers running, list 2 h old\n {2}▶ build S2/);
+    assert.match(formatTodoBoardPeerBlock('#myproject (myproject)', file, { session: 'idle', workerCount: 1 }, nowMs), /^#myproject \(myproject\) — active 1 h ago · 1 worker running,/);
   });
 
   it('the block stays within the cap: the most recently active first, the rest named for todo_read', () => {
@@ -364,7 +370,7 @@ describe('what each agent has seen (D19, D20) and the todo_* results (D4)', () =
   let dataDir: string;
   let clockMs: number;
   let project: TodoProject | null;
-  const activities = new Map<string, TodoSessionActivity>();
+  const activities = new Map<string, TodoPeerActivity>();
   let boardShownKeys: string[] = [];
   let isGroupingKnown: boolean;
   /** Which reads the board made: `knownOnly` (a peek, never waiting for git) or `wait`. */
@@ -393,7 +399,7 @@ describe('what each agent has seen (D19, D20) and the todo_* results (D4)', () =
         return isGroupingKnown ? project : undefined;
       },
       getPeerLabel: (conversationKey) => (conversationKey === keyToString(issue1) ? 'PROJ-1 «Export to PDF»' : `#${conversationKey.split(':')[1]}`),
-      getSessionActivity: (conversationKey) => activities.get(conversationKey) ?? 'idle',
+      getPeerActivity: (conversationKey) => activities.get(conversationKey) ?? { session: 'idle', workerCount: 0 },
       getNowMs: () => clockMs,
     });
     return { registry, board, tools: createTodoTools({ registry, board, onBoardShown: (key) => boardShownKeys.push(keyToString(key)) }) };
@@ -498,16 +504,16 @@ describe('the Telegram picker and General screens', () => {
     assert.equal(formatTodoProjectLine({ name: 'notes', memberCount: 1, override: { kind: 'own' }, candidates: [] }), 'Project: notes · topics: 1 (own project)');
   });
 
-  it('General: every project with its topics — asleep, in work, the queue', () => {
+  it('General: every project with its topics — asleep, its running workers, in work, the queue', () => {
     const screen = renderTodoGeneralScreen({ isEnabled: true, reminderMinutes: 60 }, [{
       name: 'charness',
       members: [
-        { label: '#flows', isAsleep: false, inWorkTitles: ['Speed up limits flow tests'], queueCount: 2 },
-        { label: '#docs', isAsleep: true, inWorkTitles: ['README', 'Changelog'], queueCount: 0 },
-        { label: '#release', isAsleep: false, inWorkTitles: [], queueCount: 1 },
+        { label: '#flows', isAsleep: false, workerCount: 0, inWorkTitles: ['Speed up limits flow tests'], queueCount: 2 },
+        { label: '#docs', isAsleep: true, workerCount: 2, inWorkTitles: ['README', 'Changelog'], queueCount: 0 },
+        { label: '#release', isAsleep: false, workerCount: 0, inWorkTitles: [], queueCount: 1 },
       ],
     }]);
-    assert.equal(screen.text, '📋 Todo — all projects\n\ncharness · topics: 3\n   #flows   ▶ Speed up limits flow tests · queue 2\n   #docs   asleep · ▶ README (+1)\n   #release   nothing in work · queue 1');
+    assert.equal(screen.text, '📋 Todo — all projects\n\ncharness · topics: 3\n   #flows   ▶ Speed up limits flow tests · queue 2\n   #docs   asleep · ⏳ workers: 2 · ▶ README (+1)\n   #release   nothing in work · queue 1');
     assert.match(renderTodoGeneralScreen({ isEnabled: true, reminderMinutes: 60 }, []).text, /No topic is bound to a folder yet\.$/);
   });
 });

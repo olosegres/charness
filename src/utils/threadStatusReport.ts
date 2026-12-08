@@ -1,5 +1,7 @@
 import { t } from '../i18n';
 import type { AgentRuntimeInfo } from '../types';
+import { getCheckShownName, getCheckStatusElapsedText } from '../scheduler/checkStatus';
+import type { TopicWorkers } from '../scheduler/workerWatch';
 import { formatClaudeUsageResetAt } from './claudeUsage';
 import type { ClaudeProfileBilling } from './claudeProfiles';
 import type { ClaudeApiSpend } from './claudeApiSpend';
@@ -50,6 +52,10 @@ export interface ThreadStatusReportInput {
    * (an OpenCode model label already names its provider).
    */
   account?: ThreadStatusAccount | null;
+  /** The workers the topic's agent watches that still run; the `Workers` block is left out with none. */
+  workers?: TopicWorkers;
+  /** Now, for each watch's age. */
+  nowMs?: number;
   /** The topic's view, already localized (`verbosity.view.*`). */
   view: string;
   /** Instance timezone, already resolved (stored pick, else the host zone). */
@@ -80,6 +86,8 @@ export function getThreadStatusReport({
   startedAt,
   runtime,
   account,
+  workers,
+  nowMs,
   view,
   timezone,
   timezoneNow,
@@ -91,6 +99,8 @@ export function getThreadStatusReport({
       session: isActive ? t('status.thread_running') : isSleeping ? t('status.thread_sleeping') : t('status.thread_stopped'),
     }),
   ];
+  // Work goes on while the agent rests: a stopped topic still names the workers it watches.
+  if (workers !== undefined && nowMs !== undefined) lines.push(...formatThreadStatusWorkerLines(workers, nowMs));
   // A topic property like the folder: a stopped Claude topic still names the profile its next start uses.
   if (account) lines.push(...formatThreadStatusAccountLines(account, timezone));
   if (workDir !== null) lines.push(t('status.thread_workdir', { workDir }));
@@ -114,6 +124,19 @@ export function getThreadStatusReport({
   }));
 
   return lines.join('\n');
+}
+
+/**
+ * @description The `Workers` block of the `/status` report: how many run, then each running watch by its shown name (the
+ * recipe's leading `watch ` dropped) and how long ago it was armed — the clock the status line's «works …» uses. Nothing with
+ * no worker.
+ */
+export function formatThreadStatusWorkerLines({ count, watches }: TopicWorkers, nowMs: number): string[] {
+  if (count === 0) return [];
+  return [
+    t('status.thread_workers', { count }),
+    ...watches.map((watch) => t('status.thread_worker_line', { name: getCheckShownName(watch.name), elapsed: getCheckStatusElapsedText(nowMs - watch.armedAtMs) })),
+  ];
 }
 
 /**

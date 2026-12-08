@@ -8,6 +8,13 @@
  *     name takes 💤 — the idle stop is what «asleep» means (the per-turn backend's stop after every turn is not: see `topicStatusE2e`)
  *   → a short reply that wakes it: the process comes back, takes the turn and stays up — the name goes back to 🟢 and no ⏳ is ever
  *     written for a turn that ended inside the settle time
+ *   → the agent arms a GENERIC watchdog (no `kill -0`, no run directory): it runs and passes, the idle stop still reads 💤, and neither the
+ *     pinned banner nor `/status` names a worker
+ *   → the agent arms a worker watch the OLD way — the recipe without its status arguments — on a live worker, and ends its turn: the bot
+ *     takes the run directory from the command; the idle stop leaves the name at ⏳ (the worker works on), the banner reads
+ *     `⚪ idle · ⏳ workers: 1`, `/status` in the topic lists the worker, `/status` and `/list` in General read `⚪ stopped · ⏳ workers: 1`,
+ *     and the bot's status line comes — the watchdog beside it never counted
+ *   → the worker exits: the watch's next run says it finished, the woken agent cancels the watch, and no surface names a worker any more
  *
  * Nothing leaves the machine: the Bot API is on loopback and the agent is a fake. Everything the test starts is stopped in `after`.
  */
@@ -16,8 +23,10 @@
 
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
-import { FakeTelegram } from './telegramE2e/fakeTelegram';
+import * as path from 'path';
+import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import {
   builtCliPath,
@@ -28,6 +37,7 @@ import {
   getUnservedPort,
   IsolatedCharness,
   listTmuxSessions,
+  readJsonLines,
   removeIsolatedInstanceSync,
   writeFakeClaudeLauncher,
   writeInstanceEnvFile,
@@ -35,6 +45,17 @@ import {
 } from './e2e/isolatedCharness';
 import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
+import {
+  fakeCheckSpecFileName,
+  fakeClaudeLogFileNames,
+  fakeStatusWatchTargetFileName,
+  fakeWatchJobName,
+  type FakeCheckSpec,
+  type FakeClaudeToolCall,
+  type FakeStatusWatchTarget,
+} from './jiraE2e/fakeClaudeContract';
+import type { ScheduleRunRecord } from '../scheduler/runLedger';
+import type { ScheduleRecord } from '../scheduler/types';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
@@ -59,13 +80,27 @@ const idleStopTimeoutMs = 120 * 1000;
 const renameTimeoutMs = gapMs + settleMs + 15 * 1000;
 /** The line the bot logs once the idle fire has stopped the agent's process (the conversation then sleeps). */
 const idleStopLine = 'process stopped; the session sleeps';
+/** The checks run every minute (the production minimum is five); the bot's status line of a worker comes every minute too (15 in production). */
+const checkCronIntervalMs = 60 * 1000;
+const statusLineIntervalMs = 60 * 1000;
+/** A check run: the next tick, plus the time a loaded machine needs to run it. */
+const checkRunTimeoutMs = 2 * 60 * 1000;
+const agentTimeoutMs = 60 * 1000;
+/** A generic watchdog: it watches no worker, so it never makes the topic look at work. */
+const watchdog: FakeCheckSpec = { name: 'disk space', cron: '* * * * *', checkCommand: 'test -d .' };
+/** What the topic shows of the worker watch's name: the recipe's own leading «watch » is dropped. */
+const shownWatchName = fakeWatchJobName.replace(/^watch /, '');
+const workerBadge = '⏳ workers: 1';
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
 let fakeTelegram: FakeTelegram;
 let topic: TopicDriver;
 let topicThreadId = 0;
+let general: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
+/** The live worker the old-recipe watch is armed on: a real process, killed when the flow ends. */
+let worker: ChildProcess | null = null;
 
 function getLayout(): IsolatedInstanceLayout {
   if (!layout) throw new Error('the instance layout is not created yet');
@@ -78,7 +113,54 @@ function getCharness(): IsolatedCharness {
 }
 
 function removeInstanceSync(): void {
+  worker?.kill('SIGKILL');
   removeIsolatedInstanceSync(layout, charness);
+}
+
+function getToolCalls(tool: string): FakeClaudeToolCall[] {
+  return readJsonLines<FakeClaudeToolCall>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.toolCalls)).filter((call) => call.tool === tool);
+}
+
+function readPersistedSchedules(): ScheduleRecord[] {
+  const persisted: { schedules?: Record<string, ScheduleRecord> } = JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8'));
+  return Object.values(persisted.schedules ?? {});
+}
+
+/** The runs of one check that have finished, from the run ledger. */
+function countFinishedRuns(jobId: string): number {
+  return readJsonLines<ScheduleRunRecord>(path.join(getLayout().dataDir, 'scheduler-runs.jsonl')).filter((run) => run.jobId === jobId && run.deliveredAt !== undefined).length;
+}
+
+/** How many times the bot has stopped an idle agent so far. */
+function countIdleStops(): number {
+  return getCharness().output.split(idleStopLine).length - 1;
+}
+
+/** The topic's pinned status banner as it reads now. */
+function getBanner(): FakeTelegramMessage {
+  const banner = fakeTelegram.listPinnedMessageIds()
+    .map((messageId) => fakeTelegram.getMessage(messageId))
+    .find((message) => message?.message_thread_id === topicThreadId && message.text.startsWith(`📁 ${projectFolder} · `));
+  if (!banner) throw new Error('the topic has no pinned status banner');
+  return banner;
+}
+
+/** Wait for a bot message in the topic that `check` accepts, as long as a check run may take. */
+async function waitForCheckMessage(description: string, check: (message: FakeTelegramMessage) => boolean): Promise<FakeTelegramMessage> {
+  await getCharness().waitFor(description, checkRunTimeoutMs + statusLineIntervalMs, () => topic.listMessages().some(check));
+  const found = topic.listMessages().find(check);
+  if (!found) throw new Error(`no message for ${description}`);
+  return found;
+}
+
+/** The agent arms a check of its own and ends its turn: resolves the bot's answer to `schedule_create`. */
+async function armCheck(prompt: string): Promise<FakeClaudeToolCall> {
+  const createsBefore = getToolCalls('schedule_create').length;
+  fakeTelegram.pushOperatorMessage(topicThreadId, prompt);
+  await getCharness().waitFor('the agent to arm the check', agentTimeoutMs, () => getToolCalls('schedule_create').length === createsBefore + 1);
+  const created = getToolCalls('schedule_create')[createsBefore];
+  assert.doesNotMatch(created.outcome, /^error:/, created.outcome);
+  return created;
 }
 
 /** The names the bot gave the topic, in order. */
@@ -117,6 +199,8 @@ describe('The idle stop shows as 💤 in the topic name, end to end: built charn
       OPENCODE_URL: `http://127.0.0.1:${await getUnservedPort()}`,
       SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
       ...getTelegramFlowTestTimingsEnv({
+        scheduleMinFireIntervalMs: checkCronIntervalMs,
+        checkStatusIntervalMs: statusLineIntervalMs,
         topicIndicatorSettleMs: settleMs,
         topicIndicatorMinRenameGapMs: gapMs,
         topicIndicatorSweepMs: sweepMs,
@@ -126,6 +210,7 @@ describe('The idle stop shows as 💤 in the topic name, end to end: built charn
   });
 
   after(async () => {
+    worker?.kill('SIGKILL');
     await charness?.stop();
     removeInstanceSync();
     await fakeTelegram?.stop();
@@ -139,6 +224,7 @@ describe('The idle stop shows as 💤 in the topic name, end to end: built charn
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
     topicThreadId = fakeTelegram.pushTopicCreated(deployBase);
     topic = new TopicDriver(fakeTelegram, getCharness, topicThreadId, replyTimeoutMs);
+    general = new TopicDriver(fakeTelegram, getCharness, generalTopicThreadId, replyTimeoutMs);
     await topic.waitForMessage('the welcome of the new topic', () => true);
     await topic.sendAndAwaitReply(`/bind ${projectFolder}`, `Bound to \`${projectFolder}\``);
     await topic.sendAndAwaitReply('/claude', 'ready in');
@@ -158,5 +244,76 @@ describe('The idle stop shows as 💤 in the topic name, end to end: built charn
     await topic.waitForMessage('the answer of the woken agent', (message) => message.message_id > wakeMessageId && message.text.includes('WAKE-1'));
     await waitForTopicName(`${deployBase} 🟢`);
     assert.deepEqual(listRenamedTo().slice(renamesBefore), [`${deployBase} 🟢`], 'straight from 💤 to 🟢, nothing on the way');
+  });
+
+  it('a GENERIC watchdog (no `kill -0`, no run directory) runs and passes, yet the idle stop still reads 💤 and no surface names a worker', async () => {
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeCheckSpecFileName), JSON.stringify(watchdog));
+    const stopsBefore = countIdleStops();
+    const created = await armCheck('C-1 [fake:arm-check] keep an eye on the disk');
+    assert.doesNotMatch(created.outcome, /statusWorkerRunDir was set/, 'no worker, no run directory');
+    await getCharness().waitFor('the watchdog to be persisted', replyTimeoutMs, () => readPersistedSchedules().some((record) => record.name === watchdog.name));
+    const watchdogId = readPersistedSchedules().find((record) => record.name === watchdog.name)?.id ?? '';
+    await getCharness().waitFor('a run of the watchdog to finish', checkRunTimeoutMs, () => countFinishedRuns(watchdogId) >= 1);
+    assert.notEqual(readPersistedSchedules().find((record) => record.id === watchdogId)?.isCheckFailing, true, 'the watchdog passes');
+
+    await getCharness().waitFor('the next idle stop', idleStopTimeoutMs, () => countIdleStops() > stopsBefore);
+    await waitForTopicName(`${deployBase} 💤`);
+    assert.ok(!listRenamedTo().some((name) => name.includes('⏳')), 'the watchdog never made the topic work');
+    await getCharness().waitFor('the banner to read idle', replyTimeoutMs, () => getBanner().text.includes('⚪ idle'));
+    assert.doesNotMatch(getBanner().text, /⏳/, getBanner().text);
+    const report = await topic.sendAndAwaitReply('/status', 'Status:');
+    assert.match(report.text, /Session: sleeping — resumes on the next message/);
+    assert.doesNotMatch(report.text, /Workers/, report.text);
+  });
+
+  it('a worker watch armed the OLD way (no status arguments) on a live worker: the idle stop leaves ⏳, and the banner, /status, General\'s /status and /list and the status line all say a worker runs', async () => {
+    const startedWorker = spawn('sleep', ['3600'], { stdio: 'ignore' });
+    worker = startedWorker;
+    await new Promise<void>((resolve, reject) => {
+      startedWorker.once('spawn', resolve);
+      startedWorker.once('error', reject);
+    });
+    const runDir = path.join(getLayout().testRoot, 'worker-run');
+    fs.mkdirSync(runDir);
+    fs.writeFileSync(path.join(runDir, 'events.jsonl'), `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'yarn test', description: 'Run the unit tests' } }] } })}\n`);
+    const target: FakeStatusWatchTarget = { pid: startedWorker.pid ?? 0, runDir };
+    assert.ok(target.pid > 0, 'the worker has a process id');
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeStatusWatchTargetFileName), JSON.stringify(target));
+
+    const stopsBefore = countIdleStops();
+    const renamesBefore = listRenamedTo().length;
+    const created = await armCheck('W-1 [fake:arm-watch] watch the builder you just launched');
+    assert.equal(created.args.statusWorkerRunDir, undefined, 'the agent passed no status source');
+    assert.match(created.outcome, new RegExp(`statusWorkerRunDir was set to "${runDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`), created.outcome);
+    await waitForTopicName(`${deployBase} ⏳`);
+
+    await getCharness().waitFor('the idle stop with the worker running', idleStopTimeoutMs, () => countIdleStops() > stopsBefore);
+    await getCharness().waitFor('the banner to name the worker', replyTimeoutMs, () => getBanner().text.endsWith(`· ⚪ idle · ${workerBadge}`));
+    const report = await topic.sendAndAwaitReply('/status', 'Status:');
+    assert.match(report.text, new RegExp(`Session: sleeping — resumes on the next message\\nWorkers running: 1\\n {2}· ${shownWatchName} — \\d+ min\\n`), report.text);
+    assert.doesNotMatch(report.text, /disk space/, 'the watchdog is no worker');
+    const generalStatus = await general.sendAndAwaitReply('/status', 'All threads');
+    assert.ok(generalStatus.text.includes(`⚪ stopped · ${workerBadge}`), generalStatus.text);
+    const list = await general.sendAndAwaitReply('/list', 'Thread bindings');
+    assert.ok(list.text.includes(`⚪ stopped · ${workerBadge}`), list.text);
+
+    const statusLine = await waitForCheckMessage('the status line of the inferred run directory', (message) => message.text.startsWith(`⏳ ${shownWatchName} · works `));
+    assert.match(statusLine.text, /· now: Bash: Run the unit tests$/, statusLine.text);
+    assert.equal(fakeTelegram.getTopicName(topicThreadId), `${deployBase} ⏳`, 'the agent sleeps, the topic works');
+    assert.ok(!listRenamedTo().slice(renamesBefore).some((name) => name.includes('💤')), 'never asleep while its worker runs');
+  });
+
+  it('the worker exits: the next run says it finished, the woken agent cancels the watch, and no surface names a worker any more', async () => {
+    const cancelsBefore = getToolCalls('schedule_cancel').length;
+    worker?.kill('SIGKILL');
+    await waitForCheckMessage('the worker-finished line', (message) => message.text.startsWith(`✅ Worker "${shownWatchName}" finished (`));
+    await getCharness().waitFor('the woken agent to cancel the watch', agentTimeoutMs, () => getToolCalls('schedule_cancel').length > cancelsBefore);
+    worker = null;
+    await getCharness().waitFor('the banner to drop the worker', replyTimeoutMs, () => !getBanner().text.includes('⏳'));
+    await getCharness().waitFor('the name to leave ⏳', renameTimeoutMs, () => !(fakeTelegram.getTopicName(topicThreadId) ?? '').includes('⏳'));
+    const report = await topic.sendAndAwaitReply('/status', 'Status:');
+    assert.doesNotMatch(report.text, /Workers/, report.text);
+    const generalStatus = await general.sendAndAwaitReply('/status', 'All threads');
+    assert.ok(!generalStatus.text.includes('⏳'), generalStatus.text);
   });
 });

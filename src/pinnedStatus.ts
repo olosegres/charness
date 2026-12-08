@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import type { BindingData } from './state';
 
 /**
@@ -38,6 +39,8 @@ export interface PinnedStatusInputs {
   effortNextStart?: string | null;
   /** True if the adapter reports an active session right now. */
   isActive: boolean;
+  /** The workers the topic's agent watches that still run (`scheduler/workerWatch.ts`); shown after the state when ≥ 1. */
+  workerCount?: number;
 }
 
 /**
@@ -45,7 +48,10 @@ export interface PinnedStatusInputs {
  *
  * Layout (dot-separated, single line so the Telegram pin stays compact):
  *
- *   📁 <subdir> · <agentLabel|no agent> [· <model>] · <state>
+ *   📁 <subdir> · <agentLabel|no agent> [· <model>] · <state> [· ⏳ workers: <n>]
+ *
+ * The worker part says the topic is at work while its agent rests and its detached workers run (a stopped process reads
+ * `⚪ idle` then); it is left out with no worker and on a closed topic.
  *
  * The state segment is mutually exclusive: a closed topic always shows
  * `🔒 closed` and suppresses the running/idle dot — once the topic is
@@ -68,6 +74,8 @@ export function formatPinnedStatus(inputs: PinnedStatusInputs): string {
     parts.push('🔒 closed');
   } else {
     parts.push(inputs.isActive ? '🟢 running' : '⚪ idle');
+    const workerCount = inputs.workerCount ?? 0;
+    if (workerCount > 0) parts.push(t('status.workersBadge', { count: workerCount }));
   }
 
   return parts.join(' · ');

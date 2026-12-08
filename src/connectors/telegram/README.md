@@ -182,7 +182,7 @@ is the pure plan (which status holds, `composeIndicatorName` — `<base> <status
 `utils/topicIndicatorSources.ts` turns what `bot.ts` reads (adapter, question maps, schedules, retry timers, todos) into the facts; this module keeps, per topic, the name it last
 wrote (`binding.indicatorAppliedName`, persisted) and since when the wanted name has been wanted, and writes it with `editForumTopic` — **the name only, the icon is the owner's**,
 through the one send gate (`enqueueSend`). `bot.ts` asks `requestRefresh(key)` at every change signal (`updatePinnedStatus` at the agent's start / stop / suspend / close, a turn's first output
-and end, a question asked / answered / set aside, a retry armed or cancelled, the logged-out notice, a watched worker created / paused / failing — `StateStore.setStatusSourceChangeListener` —,
+and end, a question asked / answered / set aside, a retry armed or cancelled, the logged-out notice, a watched worker created / paused / failing — `StateStore.setStatusSourceChangeListener`, which also refreshes the pinned banner's worker part (`scheduler/workerWatch.ts` is the one reading of a worker watch) —,
 a todo list change), a 5-minute sweep covers what no event announces, and the boot's wave looks at every topic once the updates that waited while the bot was down are handled (an
 owner's rename made meanwhile is learned first). That wait is the **boot gate** — EVERY look (not only the wave) waits until the waiting updates are handled, capped at 30 s from `start()`: a boot signal such as a dropped question or the
 pinned-status refresh wave would otherwise write the old base before the owner's offline rename was learned. `firstUpdateBatchNote.ts` decides «handled»: the first `getUpdates` was answered and the dispatcher is

@@ -115,3 +115,10 @@ test('formatPinnedStatus: parts are separated by " · " consistently', () => {
   const segments = out.split(' · ');
   assert.deepStrictEqual(segments, ['📁 overview', 'X', 'Y', '🟢 running']);
 });
+
+test('formatPinnedStatus: an idle agent whose watched workers run says so after its state; none, or a closed topic, adds nothing', () => {
+  const inputs = { binding: baseBinding, agentLabel: 'Claude Code', model: 'opus', isActive: false };
+  assert.strictEqual(formatPinnedStatus({ ...inputs, workerCount: 2 }), '📁 overview · Claude Code · opus · ⚪ idle · ⏳ workers: 2');
+  assert.strictEqual(formatPinnedStatus({ ...inputs, workerCount: 0 }), '📁 overview · Claude Code · opus · ⚪ idle');
+  assert.strictEqual(formatPinnedStatus({ ...inputs, binding: { ...baseBinding, closed: true }, workerCount: 2 }), '📁 overview · Claude Code · opus · 🔒 closed');
+});

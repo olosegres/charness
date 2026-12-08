@@ -683,7 +683,7 @@ End the current session and start a fresh one (same adapter). A message the agen
 
 ### `/status`
 
-This thread's status: agent, bound folder, the Claude account it runs on and the resolved workdir; a live session also shows the model it is actually running, the effort it runs (when the default moved on under it: «xhigh (medium from the next start)»), start time, runtime version and context use (anything the backend cannot report renders as unknown). On a Claude topic the account is its profile (name · email as in `/accounts`, `· 💳 API` for an account billed to API credits — with a line of what it spent through the bot — marked ⛔ while it is at its limit, with a second row for a switch still pending); an OpenCode topic's model already names its provider. In General: a global view of all topics and the active agents.
+This thread's status: agent, bound folder, the Claude account it runs on and the resolved workdir; a live session also shows the model it is actually running, the effort it runs (when the default moved on under it: «xhigh (medium from the next start)»), start time, runtime version and context use (anything the backend cannot report renders as unknown). On a Claude topic the account is its profile (name · email as in `/accounts`, `· 💳 API` for an account billed to API credits — with a line of what it spent through the bot — marked ⛔ while it is at its limit, with a second row for a switch still pending); an OpenCode topic's model already names its provider. While workers the agent watches run (see [`/topic_status`](#topic_status)), a `Workers running: 2` block names each with how long ago its watch was armed — also when the agent itself sleeps; the pinned banner then reads `⚪ idle · ⏳ workers: 2`. In General: a global view of all topics and the active agents, a topic with running workers marked `⚪ stopped · ⏳ workers: 2`.
 
 ### `/output`
 
@@ -973,13 +973,13 @@ A mark at the **end of a topic's name** that says, in the group's topic list, wh
 |---|---|
 | ❓ | a question of the agent is open — waiting for you or [set aside](#the-agents-questions), however many |
 | ❗️ | the agent cannot go on by itself: logged out, a usage-limit wait with nowhere to switch to, or it crashed / lost its conversation (until its next turn) |
-| ⏳ | its turn runs (background tasks and a compaction included), or a worker it watches runs |
+| ⏳ | its turn runs (background tasks and a compaction included), or a worker it watches runs — a check the agent armed with a worker's run directory or one that tests a worker's process (`kill -0 <pid>`); a generic watchdog (free disk space, a login keep-alive) is no worker |
 | 🟢 | the turn ended — the answer is there to read; it stays until the next turn, also on the per-turn backend, whose process the bot stops after every turn |
 | 💤 | the bot stopped the idle process (the quiet period ran out); the conversation is kept and wakes on your next message |
 
 The marks are ones **Telegram keeps** in a topic name: it silently drops a ✅ (and ☑️, ✔️) — at the end of the name or in the middle — so a rename to `Deploy ✅` is answered «ok» or «not modified» and the topic reads `Deploy`; «finished» is a green circle for that reason. The other marks and both counts (`⚙️N`, `📋N`) are kept. The bot does not believe a name Telegram did not keep. When Telegram answers «not modified» for a mark it does not keep, the bot does not take the mark for shown. When it answers «ok» but the name on the «renamed» line the bot gets back (and deletes) is not the one it asked for, the bot takes that stored name for what the topic shows. Either way it logs one line for the topic and does not ask for that mark again until the status or the name changes (or you touch a switch of this picker, which asks once more).
 
-No mark: no agent yet, a closed topic, the terminal backend, or a name the bot does not know (below). Two **counts** can follow the mark, **off by default**: `⚙️N` agents at work (the topic's own agent while it works, plus each worker it watches) and `📋N` tasks the agent queued in its [todo list](#shared-todo-lists) — `Deploy ⏳ ⚙️3 📋5`; a count of 0 shows nothing.
+No mark: no agent yet, a closed topic, the terminal backend, or a name the bot does not know (below). Two **counts** can follow the mark, **off by default**: `⚙️N` agents at work (the topic's own agent while it works, plus each worker it watches — one watch over two workers counts two) and `📋N` tasks the agent queued in its [todo list](#shared-todo-lists) — `Deploy ⏳ ⚙️3 📋5`; a count of 0 shows nothing.
 
 **No flashing:** a name has to be the wanted one for 20 seconds before it is written (a short reply goes straight to 🟢, a sleeping topic that wakes for a prompt goes straight to ⏳ — never a 🟢 on the way) and two renames of a topic are at least a minute apart, the latest state winning. Only ❓ appearing or going, and a switch you tap, show at once. A long name is cut at its end to fit Telegram's 128 characters — the mark is never cut; on a phone the topic list cuts a long name too, so the picker says when a name is long enough to hide its mark.
 
@@ -1161,7 +1161,7 @@ List the project subfolders of the folder the bot was launched from.
 
 ### `/list`
 
-List existing topics and their bindings.
+List existing topics and their bindings; a topic whose agent's workers run is marked `⏳ workers: N` after its state.
 
 ### `/doctor`
 

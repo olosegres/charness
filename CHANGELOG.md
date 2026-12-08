@@ -10,6 +10,9 @@
 
 **A worker watch's «finished» line now ends at how long the worker ran.** It reads «✅ Worker "builder S2" finished (2 h 5 min).» — the trailing «Reading the result.» is gone in every language.
 
+**While the agent sleeps and its workers run, the pinned banner, `/status` and `/list` say so.**
+The banner reads `⚪ idle · ⏳ workers: 2`, `/status` in the topic lists each worker with how long it has run, and `/status` and `/list` in General mark the topic `⚪ stopped · ⏳ workers: 2` — before, all of them read as if the agent had finished. `/todo` in General marks such a topic too, and the agents of the same project see that its workers run.
+
 **A worker watch armed without its status arguments now gets the bot's status line too.**
 When an agent watches a worker the way older instructions said — the watch's command without the run folder for the status line — the bot now takes that folder from the command itself, so the silent «⏳ builder · works 30 min · now: …» line comes every 15 minutes, and the end of the watch says «Worker … finished» instead of «Check … fired».
 

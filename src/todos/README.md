@@ -107,6 +107,9 @@ Jira: the platform-specific parts (the `/todo` view, a topic's name) are injecte
   left out. A peer change never starts a turn (D21).
 - D18 caps: per peer 5 in work, the first 5 queued (+N), 5 done of the last two local days by date, titles 120
   characters; the block ≤ 3000 characters, the most recently active peers first, the rest named for `todo_read`.
+- A peer's line says how its session stands — `working now` (its turn or, on json-stream, its own background work: what the topic's name mark
+  reads), `active … ago`, `asleep since …` — and `· N workers running` while workers its agent watches run (`getRunningWorkerWatches`): an
+  asleep agent whose workers run is a busy project. `/todo` in General marks such a topic `⏳ workers: N`.
 - Labels (D55): a topic `#<topic name> (<folder>)`; a Jira peer `<KEY> «<summary>»`, the summary the connector last
   showed that issue's agent (memory only; `null` = withheld by the trusted group, then the key alone).
 

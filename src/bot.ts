@@ -439,7 +439,7 @@ import type { TodoUpdateArgs } from './todos/merge';
 import { getTodoReminderIntervalMs } from './todos/nag';
 import { TodoReminderEngine } from './todos/reminderEngine';
 import { createRepositoryIdentityReader, createRepositoryRootCommitFile, groupTodoProjects, runGitInFolder, type RepositoryIdentityReader, type TodoProject, type TodoProjectMember } from './todos/projects';
-import { createTodoBoard, type TodoBoard, type TodoSessionActivity } from './todos/board';
+import { createTodoBoard, type TodoBoard, type TodoPeerActivity } from './todos/board';
 import { createTodoTools, type TodoTools } from './todos/tools';
 import { createTodoMidTurn, type TodoMidTurn } from './todos/midTurn';
 import { createMidTurnInbox, getMidTurnInboxDir, type MidTurnInbox } from './utils/midTurnInbox';
@@ -1608,12 +1608,17 @@ function getTodoConversationLabel(conversationKey: string): string {
   return `#${binding?.topicName ?? `topic ${key.thread}`}${binding ? ` (${binding.subdir})` : ''}`;
 }
 
-function getTodoSessionActivity(conversationKey: string): TodoSessionActivity {
+/**
+ * How a conversation stands for the project board and `/todo`: its session (working as the topic's name mark reads it —
+ * `checkIsAdapterWorking`, so a json-stream agent's own background work counts) and the workers its agent watches.
+ */
+function getTodoPeerActivity(conversationKey: string): TodoPeerActivity {
   const key = tryKeyFromString(conversationKey);
-  if (key === null) return 'asleep';
+  if (key === null) return { session: 'asleep', workerCount: 0 };
   const adapter = getThreadAdapter(key);
-  if (!adapter.checkIsActive(key)) return 'asleep';
-  return adapter.checkIsBusy?.(key) ? 'working' : 'idle';
+  const workerCount = getTopicWorkers(key).count;
+  if (!adapter.checkIsActive(key)) return { session: 'asleep', workerCount };
+  return { session: checkIsAdapterWorking(adapter, key) ? 'working' : 'idle', workerCount };
 }
 
 let todoBoard: TodoBoard | null = null;
@@ -1625,7 +1630,7 @@ function getTodoBoard(): TodoBoard {
     getProjectOf: getTodoProjectOf,
     peekProjectOf: peekTodoProjectOf,
     getPeerLabel: getTodoConversationLabel,
-    getSessionActivity: getTodoSessionActivity,
+    getPeerActivity: getTodoPeerActivity,
     getNowMs: Date.now,
   });
   return todoBoard;
@@ -4170,7 +4175,7 @@ function computePinnedStatusText(key: SessionKey): string | null {
     }
   }
 
-  return formatPinnedStatus({ binding, agentLabel, model, effort: effortView?.level ?? null, effortNextStart: effortView?.nextStartLevel ?? null, isActive });
+  return formatPinnedStatus({ binding, agentLabel, model, effort: effortView?.level ?? null, effortNextStart: effortView?.nextStartLevel ?? null, isActive, workerCount: getTopicWorkers(key).count });
 }
 
 /**
@@ -4229,7 +4234,12 @@ function readTopicAgent(key: SessionKey): TopicAgentReading | null {
   }
   const adapter = getAdapter(adapterName, key);
   const isActive = adapter.checkIsActive(key);
-  return { adapterName, isActive, isTurnRunning: isActive && (adapter.checkIsWorking ? adapter.checkIsWorking(key) : adapter.checkIsBusy?.(key) === true) };
+  return { adapterName, isActive, isTurnRunning: isActive && checkIsAdapterWorking(adapter, key) };
+}
+
+/** Whether the agent of `key` works now: its turn, or its own background work where the backend tells (`checkIsWorking`), else `checkIsBusy`. */
+function checkIsAdapterWorking(adapter: AgentAdapter, key: SessionKey): boolean {
+  return adapter.checkIsWorking ? adapter.checkIsWorking(key) : adapter.checkIsBusy?.(key) === true;
 }
 
 /**
@@ -7501,6 +7511,8 @@ command('status', async (_ctx, key) => {
   }
   await replyToThread(key, getThreadStatusReport({
     agentLine, subdir, isActive, isSleeping: !isActive && getResumableSessionId(key) !== null, workDir, model, effort: effortView?.level ?? null, effortNextStart: effortView?.nextStartLevel ?? null, startedAt, runtime, account,
+    workers: getTopicWorkers(key),
+    nowMs,
     view: formatTopicView(state.getDisplayPrefs(key).view),
     timezone,
     timezoneNow: formatZoneNow(timezone, nowMs),
@@ -8136,6 +8148,8 @@ interface BindingRow {
   closed: boolean;
   agentLabel: string;
   isActive: boolean;
+  /** The workers the topic's agent watches that still run (`getTopicWorkers`). */
+  workerCount: number;
 }
 
 function collectBindingRows(): BindingRow[] {
@@ -8160,13 +8174,16 @@ function collectBindingRows(): BindingRow[] {
       closed: data.closed === true,
       agentLabel,
       isActive,
+      workerCount: getTopicWorkers(k).count,
     };
   });
 }
 
+/** A General row's state: `🔒 closed`, or the process state with the running workers after it (`⚪ stopped · ⏳ workers: 2`). */
 function formatBindingStatus(row: BindingRow): string {
   if (row.closed) return '🔒 closed';
-  return row.isActive ? '🟢 running' : '⚪ stopped';
+  const processState = row.isActive ? '🟢 running' : '⚪ stopped';
+  return row.workerCount > 0 ? `${processState} · ${t('status.workersBadge', { count: row.workerCount })}` : processState;
 }
 
 command('list', async (_ctx, key) => {
@@ -11030,7 +11047,7 @@ const { registerTodoCommands, registerTodoCallbacks } = createTodo({
   getSettingsPath: () => getInstanceSettingsPath(),
   listTodoProjects,
   getConversationLabel: getTodoConversationLabel,
-  checkIsConversationAsleep: (conversationKey) => getTodoSessionActivity(conversationKey) === 'asleep',
+  getConversationActivity: getTodoPeerActivity,
 });
 
 // ── The limit reminders (`/limits_reminders`): `connectors/telegram/commands/limitReminders.ts`, `utils/limitRemindersScreenPlan.ts` ──
@@ -17651,8 +17668,14 @@ export async function startBot(): Promise<void> {
   // docs/troubleshooting.md's two-instances section tells the operator to compare this
   // exact line across instances.
   state = await getStateStore({ saveDebounceMs: ENV.testTimings.stateSaveDebounceMs });
-  // A watched worker created, ended or paused, a question set aside or closed: the topic's name follows.
-  state.setStatusSourceChangeListener((key) => topicIndicator.requestRefresh(key));
+  // A watched worker created, ended or paused, a question set aside or closed: the topic's name follows, and the banner's worker part
+  // with it (the banner skips an unchanged text).
+  state.setStatusSourceChangeListener((key) => {
+    topicIndicator.requestRefresh(key);
+    if (ENV.isTelegramServed && checkIsTelegramKey(key)) {
+      updatePinnedStatus(key).catch((error) => console.warn(`[pinned] refresh after a schedule change in ${keyToString(key)} failed:`, error));
+    }
+  });
   console.log(`[startup] DATA_DIR=${path.dirname(state.stateFilePath)}`);
   // R13: before anything reads, rewrites or acts on the state, it must hold only
   // conversations of the platforms this instance serves.
