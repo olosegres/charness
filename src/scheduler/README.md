@@ -244,8 +244,8 @@ the scheduler's would owe an answer nobody asked for.
   the running watches (a watch with none counts one) plus the watches with their arming time. A watch that FAILS has ended: the
   worker exited, went silent or ran too long unreported.
   - **Run directory inferred.** `schedule_create` given a recipe-shaped `checkCommand` (`kill -0 <pid>` and a folder handed to
-    `find`) and NO status source fills `statusWorkerRunDir` from the first `find` folder (quoted or bare) and `statusEveryMinutes:
-    15`, and its answer says so — an agent following an older copy of the recipe still gets the status line and the worker
+    `find`) and NO status source fills `statusWorkerRunDir` from the first `find` folder (quoted or bare; never one the
+    shell would expand — `$`, a backtick, a leading `~`: the bot reads it as written) and `statusEveryMinutes: 15`, and its answer says so — an agent following an older copy of the recipe still gets the status line and the worker
     wording. Records made before are not migrated (`kill -0` alone already counts them as worker watches).
 - **The status line of a passing check** (`checkStatus.ts`, `workerActivity.ts`, `updateCheckStatus` in `delivery.ts`). A
   check with a status source — `statusWorkerRunDir` (a worker's run directory) XOR `statusCommand` — makes the BOT post one

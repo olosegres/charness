@@ -106,14 +106,23 @@ export function getWorkerWatchPids(command: string): number[] {
 const findFolderPattern = /(?:^|[\s;&|({`])find\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|()"'`-][^\s;&|()"'`]*))/;
 
 /**
+ * A folder the shell expands before `find` sees it — a variable or a command substitution (`$`, a backtick) or a home `~` at
+ * its start: the bot reads the folder as written, so such a one would be a folder that does not exist.
+ */
+const shellExpandedFolderPattern = /[$`]|^~/;
+
+/**
  * @description The run directory of a check command shaped like the worker-watch recipe — it tests a worker's process
- * (`kill -0 <pid>`) AND hands a folder to `find` — read from its first `find`; `null` for any other command. A watch armed
+ * (`kill -0 <pid>`) AND hands a folder to `find` — read from its first `find`; `null` for any other command and for a folder
+ * the shell would expand (it still counts as a worker watch through its `kill -0`). A watch armed
  * without status arguments (an older recipe) gets its status line from it (`schedule_create`).
  */
 export function getWorkerWatchRunDir(command: string): string | null {
   if (getWorkerWatchPids(command).length === 0) return null;
   const match = findFolderPattern.exec(command);
-  return match === null ? null : (match[1] ?? match[2] ?? match[3]);
+  if (match === null) return null;
+  const folder = match[1] ?? match[2] ?? match[3];
+  return shellExpandedFolderPattern.test(folder) ? null : folder;
 }
 
 /**
