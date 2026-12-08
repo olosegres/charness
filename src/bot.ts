@@ -235,7 +235,7 @@ import { waitForAdoptedReplay } from './utils/adoptReplayGate';
 import { createTopicRequestSettler } from './requests/topicRequestSettle';
 import { createTrackerTurnPoster } from './requests/trackerTurnPoster';
 import { bufferedPromptDroppedError, createBufferedOutcome, deliverLatePrompt, deliverPromptOrBuffer as deliverPromptWithDeps, deliverPromptToSession, noSessionForPostError, waitForPromptInSession, type LatePromptOutcome, type LateWakeResult, type PromptDelivery, type PromptDeliveryDeps, type PromptDeliveryOptions } from './utils/promptDelivery';
-import { restoreApiRetryTimers, restoreFiredLimitProbes, runApiRetryKick, type ApiRetryKickDeps, type ApiRetryTimerEntry } from './apiRetryKick';
+import { restoreApiRetryTimers, restoreFiredLimitProbes, retargetArmedLimitWait, runApiRetryKick, type ApiRetryKickDeps, type ApiRetryTimerEntry } from './apiRetryKick';
 import { LimitHeldPromptQueue } from './utils/limitHeldPromptQueue';
 import type { JiraConnector } from './connectors/jira/connector';
 import {
@@ -2926,25 +2926,16 @@ async function handleBalanceExhausted(key: SessionKey, cls: AgentApiErrorClass):
 }
 
 /**
- * @description Re-aim the ARMED usage-limit wait of `key` at the rung that comes back first: the timer moves to
- * that rung's reset (+ the usual buffer), and the persisted retry record carries the rung (`resumeOn`), so the
- * resume — also after a restart — moves the topic there before the continue nudge. `null` (nothing changed)
- * when the wait the episode armed is gone or was replaced meanwhile.
+ * @description Re-aim the ARMED usage-limit wait of `key` at the rung that comes back first (`retargetArmedLimitWait`), and save
+ * it: the persisted retry record carries the rung (`resumeOn`), so the resume — also after a restart — moves the topic there before
+ * the continue nudge. `null` (nothing changed) when the wait the episode armed is gone or was replaced meanwhile.
  */
 function retargetLimitWait(key: SessionKey, episodeId: number, earliest: LimitWaitTarget): UsageLimitWait | null {
-  const k = keyToString(key);
-  const entry = apiRetryTimers.get(k);
-  if (!entry || entry.timer === null || entry.fireAt !== episodeId || entry.kind !== 'usageLimit') return null;
-  const fireAt = earliest.untilMs + resetBufferMs;
-  clearTimeout(entry.timer);
-  entry.timer = setTimeout(() => { void fireApiRetry(key); }, Math.min(Math.max(fireAt - Date.now(), 0), maxTimeoutMs));
-  entry.timer.unref?.();
-  entry.fireAt = fireAt;
-  entry.resumeOn = earliest.entry;
-  const wait: UsageLimitWait = { kind: 'afterReset', resetAt: earliest.untilMs, fireAt };
-  entry.limitWait = wait;
+  const wait = retargetArmedLimitWait(apiRetryTimers, key, episodeId, earliest, { nowMs: Date.now(), fire: (target) => { void fireApiRetry(target); } });
+  const entry = apiRetryTimers.get(keyToString(key));
+  if (!wait || !entry) return null;
   void state
-    .setApiRetry(key, { kind: 'usageLimit', attempt: entry.attempt, fireAt, resumeOn: earliest.entry })
+    .setApiRetry(key, { kind: 'usageLimit', attempt: entry.attempt, fireAt: entry.fireAt, resumeOn: earliest.entry })
     .catch((e) => console.error('[apiRetry] persist failed:', e));
   return wait;
 }

@@ -433,7 +433,9 @@ on.
 **The limit's retry kick waits for that plan** (`LimitWaitDecisions.whenDecided`, at most `limitDecisionWaitCapMs`, 2 min): a wait whose
 reset is already past fires within seconds, and a resume that ran while the plan still read the usage ended the wait before the decision
 could tell it — the live limit error went unannounced on a loaded box — and raced the move. The wait stays armed meanwhile, so the
-decision tells it; a wait the decision ended (a move, a cancel, a newer limit's record) resumes nothing in the kick.
+decision tells it; a wait the decision ended (a move, a cancel, a newer limit's record) resumes nothing in the kick, and neither does a
+wait it RE-AIMED in place at the rung that comes back first (`retargetArmedLimitWait`: the same retry, a new wait and its own timer) —
+that timer resumes it at that rung's reset; a kick that went on would move the conversation at once onto a rung still limited.
 
 | Transition | Where | In the queue | Waits for a re-spawn | Its window, and what it releases |
 |---|---|---|---|---|

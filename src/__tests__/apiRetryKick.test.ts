@@ -34,6 +34,7 @@ import {
   apiRetryCatchUpDelayMs,
   restoreApiRetryTimers,
   restoreFiredLimitProbes,
+  retargetArmedLimitWait,
   runApiRetryKick,
   type ApiRetryEnsureOutcome,
   type ApiRetryKickDeps,
@@ -46,6 +47,7 @@ import type { UsageLimitWait } from '../requests/limitWaitAnswer';
 import { LimitWaitDecisions, limitDecisionWaitCapMs } from '../requests/limitWaitDecisions';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
 import { maxTimeoutMs } from '../scheduler/engine';
+import { resetBufferMs } from '../apiErrorRetry';
 
 const topicKey: SessionKey = makeTelegramKey(-1001234567890, 42);
 const issueKey: SessionKey = makeJiraKey('PROJ-7');
@@ -889,6 +891,42 @@ describe('a usage limit\'s kick waits for the switch decision about its wait', (
     assert.deepEqual(world.sessionSteps, []);
     assert.deepEqual(world.nudges, [], 'the move delivered its own prompt; no second one');
     assert.deepEqual(world.notices, []);
+  });
+
+  it('a wait the decision RE-AIMED at another rung resumes nothing here: its new timer is left armed and kicks it once, onto that rung', async () => {
+    // The commit's own past-reset case with two accounts, both limited: the decision finds the other one resets first and re-aims the
+    // wait that already fired — the same entry, a new wait, a new timer — and announces «waiting until <that reset>».
+    // Unit level only: in a process-level flow the decision reads no remote usage, ends before the zero-delay timer fires, and its
+    // re-aim clears that timer, so no kick ever waits for it there. The re-aim's own wiring (the persisted target, the notice) runs in
+    // src/__tests__/jiraFallbackSwitchE2e.test.ts › «with no account free the wait ends when the account back FIRST is back».
+    const otherRung: FallbackChainEntry = { backend: 'claude', profile: 'work', model: null };
+    const otherRungResetMs = clockMs + 10 * 60 * 1000;
+    const decisions = new LimitWaitDecisions();
+    const endDecision = decisions.begin(keyToString(topicKey), wait, 1);
+    const { entry, kick } = startKick(decisions);
+    await letPendingWorkRun();
+    const retargeted = retargetArmedLimitWait(world.entries, topicKey, fireAtInThePast, { entry: otherRung, untilMs: otherRungResetMs }, {
+      nowMs: clockMs,
+      fire: (key) => { world.kicks.push(runApiRetryKick(createKickDeps(), key)); },
+    });
+    assert.ok(retargeted, 'the decision re-aimed the armed wait');
+    const retargetedTimer = entry.timer;
+    endDecision();
+    await kick;
+    assert.deepEqual(world.resumes, [], 'not moved onto a rung still limited, right under the notice that says it waits for it');
+    assert.deepEqual(world.sessionSteps, []);
+    assert.equal(world.nudges.length, 0);
+    assert.deepEqual(world.notices, []);
+    assert.equal(entry.timer, retargetedTimer, 'the re-aimed wait keeps its own timer');
+    assert.deepEqual(world.clears, [], 'its saved record still means armed');
+    assert.equal(world.kicksInFlight.size, 0);
+
+    mock.timers.tick(otherRungResetMs + resetBufferMs - clockMs);
+    await Promise.all(world.kicks);
+    assert.equal(world.kicks.length, 1, 'exactly one kick at the new reset');
+    assert.deepEqual(world.resumes, [{ key: keyToString(topicKey), rung: otherRung }]);
+    assert.deepEqual(world.nudges.map((nudge) => nudge.text), ['bridge-or-continue-on-the-new-rung'], 'one prompt only');
+    assert.deepEqual(world.notices, [{ key: keyToString(topicKey), notice: { kind: 'resuming', retryKind: 'usageLimit' } }], 'one «resuming»');
   });
 
   it('no decision running: the kick resumes at once', async () => {

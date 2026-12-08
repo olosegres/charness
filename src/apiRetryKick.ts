@@ -5,9 +5,9 @@ import type { UsageLimitWait } from './requests/limitWaitAnswer';
 import type { BufferedPromptSettled } from './startupPromptBuffer';
 import type { PromptDelivery } from './utils/promptDelivery';
 import type { AgentApiErrorClass, ApiRetryState } from './types';
-import type { RetryAttemptsByKind } from './apiErrorRetry';
+import { resetBufferMs, type RetryAttemptsByKind } from './apiErrorRetry';
 import { normaliseFallbackChain, type FallbackChainEntry } from './utils/fallbackChain';
-import { checkIsLimitSwitchPossible } from './utils/limitSwitchPlan';
+import { checkIsLimitSwitchPossible, type LimitWaitTarget } from './utils/limitSwitchPlan';
 
 /**
  * The retry kick and the boot restore of the API-error auto-retry (plan S4–S6),
@@ -156,9 +156,16 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
   // waits for it. A wait whose reset is already past fires at once, and a resume that ended the wait first left the decision nothing to
   // announce — the live limit error went untold — and raced its move. The wait stays armed meanwhile, so the decision can tell it; a wait
   // the decision ended (a move, a cancel, a newer limit's record) resumes nothing here.
+  // A wait the decision RE-AIMED in place (`retargetArmedLimitWait`: the same entry, a new wait and its own timer) is not this kick's
+  // either: its timer resumes it at the new rung's reset.
   if (entry.kind === 'usageLimit' && entry.limitWait && deps.waitForLimitDecision) {
-    await deps.waitForLimitDecision(key, entry.limitWait);
+    const firedWait = entry.limitWait;
+    await deps.waitForLimitDecision(key, firedWait);
     if (deps.entries.get(k) !== entry || entry.timer === null) return;
+    if (entry.limitWait !== firedWait) {
+      console.log(`[apiRetry] ${k}: the switch decision re-aimed the wait that fired — its own timer resumes it`);
+      return;
+    }
   }
   // Claimed in the same tick the retry stops being armed (see `kicksInFlight`).
   deps.kicksInFlight.add(k);
@@ -235,6 +242,33 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
     // A buffered nudge keeps the record: the buffer's settle callback clears it.
     if (!isNudgeBuffered) clearSavedRetryIfLive();
   }
+}
+
+/**
+ * @description Re-aim the ARMED usage-limit wait of `key` at the rung that comes back first, in place: the entry's timer moves to that
+ * rung's reset (+ the usual buffer) and `fire` runs when it is due; the entry carries the rung (`resumeOn`), so its kick moves the
+ * conversation there before the continue nudge, and a NEW wait object, so a kick of the old wait still waiting for the switch decision
+ * resumes nothing ({@link runApiRetryKick}). `null` (nothing changed) when the wait the episode `episodeId` armed is gone, fired or
+ * replaced meanwhile. The caller saves the record.
+ */
+export function retargetArmedLimitWait(
+  entries: Map<string, ApiRetryTimerEntry>,
+  key: SessionKey,
+  episodeId: number,
+  target: LimitWaitTarget,
+  options: { nowMs: number; fire: (key: SessionKey) => void },
+): UsageLimitWait | null {
+  const entry = entries.get(keyToString(key));
+  if (!entry || entry.timer === null || entry.fireAt !== episodeId || entry.kind !== 'usageLimit') return null;
+  const fireAt = target.untilMs + resetBufferMs;
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => { options.fire(key); }, Math.min(Math.max(fireAt - options.nowMs, 0), maxTimeoutMs));
+  entry.timer.unref?.();
+  entry.fireAt = fireAt;
+  entry.resumeOn = target.entry;
+  const wait: UsageLimitWait = { kind: 'afterReset', resetAt: target.untilMs, fireAt };
+  entry.limitWait = wait;
+  return wait;
 }
 
 /**
