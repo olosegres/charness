@@ -249,7 +249,6 @@ describe('claudeAccounts: /accounts over its ports', () => {
       String(/^acct_ocm_(\d{1,3})$/),
       'acct_back',
       String(/^acct_login_([a-z0-9][a-z0-9_-]{0,31})$/),
-      String(/^acct_loginapi_([a-z0-9][a-z0-9_-]{0,31})$/),
       String(/^acct_signin_([a-z0-9][a-z0-9_-]{0,31})$/),
       String(/^acct_ren_([a-z0-9][a-z0-9_-]{0,31})$/),
       String(/^acct_rm_([a-z0-9][a-z0-9_-]{0,31})$/),
@@ -404,14 +403,6 @@ describe('claudeAccounts: /accounts over its ports', () => {
 
     await harness.tapButton(picker!.messageId!, 'acct_signin_default');
     assert.deepEqual(startedLogins.at(-1), { key: harness.key, profile: { name: 'default', configDir: null } }, '`default` is the plain ~/.claude sign-in');
-
-    // «💳 Sign in again as an API account» of an account's own screen: the Console sign-in of an account recorded as a subscription.
-    await harness.tapButton(picker!.messageId!, 'acct_loginapi_team');
-    assert.deepEqual(startedLogins.at(-1), { key: harness.key, profile: { name: 'team', configDir: teamDir, billing: 'api', isBecomingApi: true } }, 'the API account\'s sign-in, marked as a change of kind');
-    assert.equal(harness.edits.length, editsBefore + 2, 'the account\'s screen returns to the picker');
-    const startedBeforeDefault = startedLogins.length;
-    await harness.tapButton(picker!.messageId!, 'acct_loginapi_default');
-    assert.equal(startedLogins.length, startedBeforeDefault, '`~/.claude` is never turned into an API account from a button');
   });
 
   it('the sign-in button of an account that does not exist starts nothing and says so', async () => {
@@ -573,7 +564,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     await harness.tapButton(picker!.messageId!, 'acct_mg_team');
     // Bound topics are counted; the harness topic picked it but is bound to no folder.
     assert.match(harness.edits.at(-1)?.text ?? '', /^👤 Claude account «team»\nteam@example\.com, personal pro\nNo topic runs on it\.$/);
-    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_login_team'], ['acct_loginapi_team'], ['acct_ren_team'], ['acct_rm_team'], ['acct_mgl']]);
+    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['acct_login_team'], ['acct_ren_team'], ['acct_rm_team'], ['acct_mgl']]);
     await harness.tapButton(picker!.messageId!, 'acct_rm_team');
     assert.equal(harness.edits.at(-1)?.text, '🗑 Remove the Claude account «team» (team@example.com)? Its login is deleted. Topics that picked it: 1 — they go back to the account for all topics.');
     const callsBefore = applyEverywhereCalls;
@@ -1338,7 +1329,6 @@ describe('claudeAccounts: /accounts over its ports', () => {
     const stored = await accounts.onClaudeProfileApiKey(harness.key, { name: 'console', configDir: dir, billing: 'api' }, apiKey);
     assert.equal(accountsChangedCalls, changedBefore + 1, 'a stored key runs the accounts\' round at once');
     assert.match(stored, /API key stored for account console \(the API accepted it\)/);
-    assert.ok(!stored.includes('is no longer a subscription'), 'an API account all along: no such line');
     assert.ok(!stored.includes(apiKey), 'the key is never echoed');
     assert.equal(fs.readFileSync(path.join(dir, 'charness-api-key'), 'utf8').trim(), apiKey);
     assert.equal(fs.statSync(path.join(dir, 'charness-api-key')).mode & 0o777, 0o600);
@@ -1348,8 +1338,6 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.equal(record?.billing, 'api');
     assert.ok(!JSON.stringify(harness.state.getAllClaudeProfileInfos()).includes(apiKey), 'never in state');
     assert.equal(applyEverywhereCalls, callsBefore + 1);
-    const converted = await accounts.onClaudeProfileApiKey(harness.key, { name: 'console', configDir: dir, billing: 'api', isBecomingApi: true }, apiKey);
-    assert.match(converted, /\n💳 console is no longer a subscription: every topic and agent on it now pays per request\./, 'a key pasted into the 💳 sign-in says what changed');
 
     // The list names Claude accounts but not this one: the confirmation ends with the one step left (prose, no button) — also for an unverified key.
     assert.doesNotMatch(stored, /limits_autoswitch/, 'a list that holds the account (or names none) adds nothing');
@@ -1533,7 +1521,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.deepEqual([choiceData[0], choiceData[1], choiceData.at(-1)], [['acct_mg_default'], ['acct_mg_work'], ['acct_back']], 'every account, ~/.claude included, then Back');
     assert.deepEqual(harness.getKeyboardLabels(choice)[0], ['Claude · Main']);
     await harness.tapButton(picker.messageId!, 'acct_mg_work');
-    assert.equal(harness.getKeyboardData(harness.edits.at(-1))[2][0], 'acct_ren_work');
+    assert.equal(harness.getKeyboardData(harness.edits.at(-1))[1][0], 'acct_ren_work');
     await harness.tapButton(picker.messageId!, 'acct_ren_work');
     assert.match(harness.edits.at(-1)?.text ?? '', /^👤 This topic runs on:/, 'the choice is consumed back into the screen');
     assert.match(harness.replies.at(-1)?.text ?? '', /^✏️ New name for «work» — anything up to 40 characters\. Only the name shown changes/);

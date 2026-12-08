@@ -30,8 +30,7 @@
  *     and resumes on the subscription (the armed wait names it), never on the exhausted account
  *   → requests on, the credits run out on the operator's request, then a scheduled run hits the same balance: no second
  *     notice in the topic, and the run's request is answered too and no longer woken
- *   → an account added through «➕ Claude account» (a subscription) by mistake: its own screen (⚙️ → the account) signs it in again
- *     as an API account — `claude auth login --console` in its directory, the Console link's wording — and it is 💳 after it
+ *   → an API account's own screen has the one 🔑 of every account, and it is the Console sign-in again
  *   → a sign-in whose `claude auth status` answers in 8 s (a loaded host) still ends signed in at once: the bot waits 20 s for it
  *
  * What the unit tests cover instead: the key paste in the sign-in (`agentLogin.test.ts`), its check and storage
@@ -95,9 +94,6 @@ const folder = 'api-billed';
 /** The account signed in through the (fake) Console login, and the one seeded with a pasted key. */
 const consoleAccount = 'console';
 const keyAccount = 'credits';
-/** An account added through «➕ Claude account» (a subscription) and then signed in again as an API account from its own screen. */
-const misfiledLabel = 'Misfiled';
-const misfiledAccount = 'misfiled';
 /** An account whose sign-in ends while `claude auth status` answers slowly. */
 const slowLabel = 'Slow';
 const slowAccount = 'slow';
@@ -473,35 +469,26 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     assert.equal(countNotices(), noticesBefore, 'no second notice in the topic');
   });
 
-  it('an account added as a subscription by mistake is signed in again as an API account from its own screen: the Console login and its link, and the account is 💳 after it', async () => {
-    // The owner's case: «➕ Claude account» (not the API one) took an account meant for API credits, and its 🔑 then offered only the
-    // claude.ai link. The account's own screen offers the Console sign-in instead.
-    await topic.sendAndAwaitReply(`/accounts add ${misfiledLabel}`, `Profile ${misfiledLabel} created`);
-    await topic.waitForMessage('the subscription sign-in link', (message) => message.text.includes(`${fakeClaudeLoginUrl}&method=claudeai`));
-    fakeTelegram.pushOperatorMessage(topicThreadId, pastedCode);
-    await topic.waitForMessage('the subscription sign-in confirmation', (message) => message.text.startsWith(`✅ Profile ${misfiledLabel} signed in`));
-    assert.equal(readPersistedState(getLayout()).claudeProfiles?.[misfiledAccount]?.billing, 'subscription', 'the CLI said subscription');
-
+  it('an API account\'s own screen has the one 🔑 of every account, and it signs the account in to the Claude Console again, never the subscription', async () => {
     const screen = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
     await topic.tapAndAwaitAnswer(screen, 'acct_mgl');
     await topic.waitForMessageText('the account choice', screen, (text) => text === '⚙️ Which account?');
-    await topic.tapAndAwaitAnswer(screen, `acct_mg_${misfiledAccount}`);
-    await topic.waitForMessageText('the account\'s own screen', screen, (text) => text.startsWith(`👤 Claude account «${misfiledLabel}»`));
-    assert.ok(topic.getKeyboardLabels(screen).flat().includes('💳 Sign in again as an API account'), 'the screen offers the Console sign-in');
+    await topic.tapAndAwaitAnswer(screen, `acct_mg_${consoleAccount}`);
+    await topic.waitForMessageText('the account\'s own screen', screen, (text) => text.startsWith(`👤 Claude account «${consoleAccount}»`));
+    assert.deepEqual(topic.getKeyboardData(screen), [[`acct_login_${consoleAccount}`], [`acct_ren_${consoleAccount}`], [`acct_rm_${consoleAccount}`], ['acct_mgl']], 'one 🔑, no second sign-in button');
     const loginsBefore = getAllLaunches(getLayout()).filter((launch) => launch.argv.includes('login')).length;
-    await topic.tapAndAwaitAnswer(screen, `acct_loginapi_${misfiledAccount}`);
-    const link = await topic.waitForMessage('the Console sign-in link', (message) => message.text.includes(`${fakeClaudeLoginUrl}&method=console`) && message.text.includes(misfiledLabel));
-    assert.match(link.text, new RegExp(`Claude Console for API account ${misfiledLabel}`), 'the API account\'s wording, never the subscription one');
+    const lastMessageId = Math.max(0, ...topic.listMessages().map((message) => message.message_id));
+    await topic.tapAndAwaitAnswer(screen, `acct_login_${consoleAccount}`);
+    const link = await topic.waitForMessage('the Console sign-in link', (message) => message.message_id > lastMessageId && message.text.includes(`${fakeClaudeLoginUrl}&method=console`) && message.text.includes(`API account ${consoleAccount}`));
+    assert.match(link.text, new RegExp(`Claude Console for API account ${consoleAccount}`), 'the API account\'s wording, never the subscription one');
     const login = getAllLaunches(getLayout()).filter((launch) => launch.argv.includes('login'))[loginsBefore];
     assert.deepEqual(login?.argv, ['auth', 'login', '--console'], 'the Console login, never the subscription');
-    assert.equal(login?.claudeConfigDir, getAccountConfigDir(getLayout(), misfiledAccount), 'into the account\'s own directory');
-
+    assert.equal(login?.claudeConfigDir, getAccountConfigDir(getLayout(), consoleAccount), 'into the account\'s own directory');
+    const countConfirmations = (): number => topic.listMessages().filter((message) => message.text.startsWith(`✅ API account ${consoleAccount} signed in`)).length;
+    const confirmationsBefore = countConfirmations();
     fakeTelegram.pushOperatorMessage(topicThreadId, pastedCode);
-    const converted = await topic.waitForMessage('the Console sign-in confirmation', (message) => message.text.startsWith(`✅ API account ${misfiledLabel} signed in`));
-    assert.ok(converted.text.includes(`💳 ${misfiledLabel} is no longer a subscription: every topic and agent on it now pays per request.`), `the confirmation says what changed: ${converted.text}`);
-    assert.equal(readPersistedState(getLayout()).claudeProfiles?.[misfiledAccount]?.billing, 'api', 'the account is an API account now');
-    const after = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
-    assert.match(after.text, new RegExp(`• ${misfiledLabel} — ops@example\\.com, 💳 API · pay per use`));
+    await getCharness().waitFor('the Console sign-in confirmation', replyTimeoutMs, () => countConfirmations() > confirmationsBefore);
+    assert.equal(readPersistedState(getLayout()).claudeProfiles?.[consoleAccount]?.billing, 'api', 'still an API account');
   });
 
   it('a sign-in whose `claude auth status` answers slowly (a loaded host: 8 s) still ends with the account signed in at once — the bot waits 20 s for it, not 5', async () => {

@@ -113,15 +113,6 @@ test('⚙️: «Which account?», one button per account in the screen\'s order 
   const claudeScreen = buildClaudeAccountView(claude[0]);
   assert.equal(claudeScreen.text, '👤 Claude account «Main»\nme@example.com, personal max\nTopics on it: 2.\n    ⏱ 5h 5%');
   assert.deepEqual(getData(claudeScreen), [['acct_login_default'], ['acct_ren_default'], ['acct_rm_default'], ['acct_mgl']]);
-  // An added subscription account can be signed in again as an API account (the owner's account added through «➕ Claude account» by
-  // mistake); an API account and `~/.claude` («Main») cannot.
-  const subscription = buildClaudeAccountView({ row: buildClaudeRow({ name: 'work', label: 'Work' }), usageLines: [] });
-  assert.deepEqual(getLabels(subscription), [['🔑 Sign in again'], ['💳 Sign in again as an API account'], ['✏️ Rename'], ['🗑 Remove'], ['⬅️ Back']]);
-  assert.deepEqual(getData(subscription), [['acct_login_work'], ['acct_loginapi_work'], ['acct_ren_work'], ['acct_rm_work'], ['acct_mgl']]);
-  const signedOut = buildClaudeAccountView({ row: buildClaudeRow({ name: 'work', label: 'Work', loggedIn: false, email: null, billing: null }), usageLines: [] });
-  assert.equal(getData(signedOut)[1][0], 'acct_loginapi_work', 'a signed-out account of an unknown kind is offered it too');
-  const api = buildClaudeAccountView({ row: buildClaudeRow({ name: 'console', label: 'Console', billing: 'api' }), usageLines: [] });
-  assert.deepEqual(getData(api), [['acct_login_console'], ['acct_ren_console'], ['acct_rm_console'], ['acct_mgl']]);
 
   const named = buildOpenCodeAccountView(openCode[1], { revision: 7, index: 1 });
   assert.equal(named.text, '🔌 OpenCode account «Second»\nOpenAI · ChatGPT plus, second@example.com\nTopics on it: 1.\n    ⏱ 5h 91%');

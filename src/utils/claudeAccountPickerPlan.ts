@@ -29,11 +29,6 @@ export const accountLoginCallbackRe = new RegExp(`^acct_login_${nameGroup}$`);
  * `acct_login_` turns it into the picker.
  */
 export const accountSignInCallbackRe = new RegExp(`^acct_signin_${nameGroup}$`);
-/**
- * Start the sign-in of the named profile as an API account (`claude auth login --console`) whatever kind it was recorded as: an account
- * added through «➕ Claude account» by mistake becomes one billed to a Claude Console organization's API credits.
- */
-export const accountLoginApiCallbackRe = new RegExp(`^acct_loginapi_${nameGroup}$`);
 /** Ask to confirm the removal of the named profile, then remove it. */
 export const accountRemoveCallbackRe = new RegExp(`^acct_rm_${nameGroup}$`);
 /** ✏️: ask for the named profile's new display name (the id in the data never changes). */
@@ -60,10 +55,6 @@ export function buildAccountUseCallback(name: string): string {
 
 export function buildAccountLoginCallback(name: string): string {
   return `acct_login_${name}`;
-}
-
-export function buildAccountLoginApiCallback(name: string): string {
-  return `acct_loginapi_${name}`;
 }
 
 export function buildAccountSignInCallback(name: string): string {

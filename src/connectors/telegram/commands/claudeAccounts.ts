@@ -17,7 +17,7 @@ import { keyToString } from '../../../sessionKey';
 import { t } from '../../../i18n';
 import type { InboundCommand } from '../../../platform/inbound';
 import type { ClaudeConfigDirApplyResult } from '../../../adapters/claudeConfigDir';
-import { appendBecameApiNote, appendLimitsListNote, type ClaudeLoginProfile } from '../../../agentLogin/agentLogin';
+import { appendLimitsListNote, type ClaudeLoginProfile } from '../../../agentLogin/agentLogin';
 import { getRunningModelOfAccount, listOpenCodeModelsOfProvider, parseOpenCodeModelLabel, type FallbackChainEntry } from '../../../utils/fallbackChain';
 import type { BackendFamily } from '../../../utils/backendSwitchPlan';
 import {
@@ -107,7 +107,6 @@ import {
   accountAutoSwitchOnCallback,
   accountBackCallback,
   accountFollowDefaultCallback,
-  accountLoginApiCallbackRe,
   accountLoginCallbackRe,
   accountSignInCallbackRe,
   accountOpenCodeModelCallbackRe,
@@ -486,7 +485,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     if (status?.loggedIn) await applyClaudeProfileEverywhere();
     console.log(`[account] ${profile.name}: an API key was stored (${check === 'valid' ? 'accepted by the API' : 'not verified'})`);
     return appendLimitsListNote(
-      appendBecameApiNote(t(check === 'valid' ? 'account.apiKeySaved' : 'account.apiKeySavedUnverified', { name: label }), profile),
+      t(check === 'valid' ? 'account.apiKeySaved' : 'account.apiKeySavedUnverified', { name: label }),
       label,
       checkIsProfileMissingFromLimitsList(profile.name),
     );
@@ -764,21 +763,16 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     return '';
   }
 
-  /**
-   * Sign a known profile in (again); `default` is the plain `~/.claude` login. `billing` `api` signs it in as an API account whatever it
-   * was recorded as (its own screen's «💳 Sign in again as an API account»; the probe at the end records the kind the CLI then reports);
-   * absent, the account signs in as the kind it is recorded as.
-   */
-  async function loginProfile(key: SessionKey, name: string, billing: ClaudeProfileBilling | null = readBilling(name)): Promise<string> {
+  /** Sign a known profile in (again); `default` is the plain `~/.claude` login. */
+  async function loginProfile(key: SessionKey, name: string): Promise<string> {
     if (!checkIsKnownProfile(name)) return t('account.unknown', { name });
     if (name !== defaultClaudeProfileName) {
       // The directory may be gone (a hand-cleaned DATA_DIR): recreate the layout so the login has a home.
       createClaudeProfileLayout({ dataDir: getDataDir(), name });
     }
-    // An API account signs in to the Claude Console again (or takes a pasted key), never the subscription; one that was not an API account
-    // until now is marked so, and its confirmation says that its topics and agents now pay per request.
-    const isBecomingApi = billing === 'api' && readBilling(name) !== 'api';
-    await startClaudeProfileLogin(key, { name, configDir: resolveDir(name), ...(billing === 'api' ? { billing } : {}), ...(isBecomingApi ? { isBecomingApi } : {}) });
+    // An API account signs in to the Claude Console again (or takes a pasted key), never the subscription.
+    const billing = readBilling(name);
+    await startClaudeProfileLogin(key, { name, configDir: resolveDir(name), ...(billing === 'api' ? { billing } : {}) });
     return '';
   }
 
@@ -1447,16 +1441,6 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       await answerCallbackQuerySafely(ctx);
       await rerenderPicker(key, messageId, isGeneral); // an account's own screen returns to the main screen
       const message = await loginProfile(key, name);
-      if (message) await replyToThread(key, message);
-    }));
-
-    // «💳 Sign in again as an API account» of an account's own screen (never `default`, the machine's own login): the Console sign-in.
-    bot.action(accountLoginApiCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
-      const name = parseAccountCallbackName(ctx.match[0], accountLoginApiCallbackRe, { allowDefault: false });
-      await answerCallbackQuerySafely(ctx);
-      if (name === null) return;
-      await rerenderPicker(key, messageId, isGeneral); // an account's own screen returns to the main screen
-      const message = await loginProfile(key, name, 'api');
       if (message) await replyToThread(key, message);
     }));
 

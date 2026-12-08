@@ -6,9 +6,8 @@
  *     «OpenCode» sections — every account one block (its line, the usage lines under it), blocks one blank line apart — and three
  *     hint lines; one full-width button per account (Claude first, then OpenCode in OpenCode's provider order), `⚙️ Manage` and
  *     `➕ Add`, and the «use the account for all topics» row while a topic has its own Claude pick;
- *   - ⚙️ MANAGE: «Which account?» and one button per account, then the ACCOUNT screen: 🔑 sign in again (an added Claude account that
- *     is not an API account: also 💳 sign in again as an API account) · ✏️ rename · 🗑 remove (a store login of OpenCode: 🔌 disconnect)
- *     · ⬅️ back;
+ *   - ⚙️ MANAGE: «Which account?» and one button per account, then the ACCOUNT screen: 🔑 sign in again · ✏️ rename · 🗑 remove
+ *     (a store login of OpenCode: 🔌 disconnect) · ⬅️ back;
  *   - the REMOVAL question of a named OpenCode login (how many topics run on it and where they go) and of a store login;
  *   - ➕ ADD: the service menu (Claude's two kinds, OpenCode's featured providers in OpenCode's order, `More providers…`, `✍️ Type
  *     a provider id`) and the provider pages (10 per page, by name).
@@ -26,7 +25,6 @@ import {
   accountAddApiCallback,
   accountAddCallback,
   accountFollowDefaultCallback,
-  buildAccountLoginApiCallback,
   buildAccountLoginCallback,
   buildAccountRemoveCallback,
   buildAccountRenameCallback,
@@ -38,7 +36,6 @@ import { checkIsCallbackDataWithinLimit, modelPickerNoopCallback } from './model
 import { checkIsFeaturedOpenCodeProvider, compareOpenCodeProviders, featuredOpenCodeProviders, type OpenCodeProviderCatalog } from './openCodeProviderCatalog';
 import { paginateList } from './paginateList';
 import { formatChatGptIdentity, openCodeStoreAccountId, type OpenCodeAccount } from './openCodeProfiles';
-import { defaultClaudeProfileName } from './claudeProfiles';
 
 /** A button as the plan draws it; the screen turns it into the platform's own. */
 export interface ScreenButton {
@@ -259,20 +256,14 @@ function formatTopicsLine(count: number): string {
   return count === 0 ? t('accounts.removeNoTopics') : t('accounts.screen.topics', { count });
 }
 
-/**
- * A Claude account's own screen: its name, email and plan, the topics on it, its usage; 🔑 · ✏️ · 🗑 · ⬅️ (back to ⚙️'s list). An added
- * account that is not an API account also gets «💳 Sign in again as an API account»: one added through «➕ Claude account» by mistake is
- * otherwise only ever offered the subscription sign-in. `~/.claude` («Main») is the machine's own login and is not offered it.
- */
+/** A Claude account's own screen: its name, email and plan, the topics on it, its usage; 🔑 · ✏️ · 🗑 · ⬅️ (back to ⚙️'s list). */
 export function buildClaudeAccountView(account: ClaudeScreenAccount): ScreenView {
   const { row, usageLines } = account;
   const text = [t('accounts.screen.claudeTitle', { name: row.label }), formatClaudeAccountDetail(row), formatTopicsLine(row.topicCount), ...usageLines].join('\n');
-  const isApiSignInOffered = row.name !== defaultClaudeProfileName && row.billing !== 'api';
   return {
     text,
     rows: [
       [{ text: t('accounts.signInAgainButton'), data: buildAccountLoginCallback(row.name) }],
-      ...(isApiSignInOffered ? [[{ text: t('accounts.signInAsApiButton'), data: buildAccountLoginApiCallback(row.name) }]] : []),
       [{ text: t('accounts.renameButton'), data: buildAccountRenameCallback(row.name) }],
       [{ text: t('account.removeButton'), data: buildAccountRemoveCallback(row.name) }],
       [{ text: t('account.backButton'), data: accountManageCallback }],

@@ -181,11 +181,6 @@ export interface ClaudeLoginProfile {
    * code. Absent: the subscription login (`--claudeai`).
    */
   billing?: ClaudeProfileBilling;
-  /**
-   * The account was not an API account until this sign-in (its own screen's «💳 Sign in again as an API account»): a successful one adds
-   * a line that its topics and agents now pay per request (`account.becameApiNote`). Absent: an account that already was one.
-   */
-  isBecomingApi?: boolean;
 }
 
 /**
@@ -249,15 +244,6 @@ export interface AgentLoginPorts {
  */
 export function appendLimitsListNote(text: string, accountName: string, isMissingFromLimitsList: boolean): string {
   return isMissingFromLimitsList ? `${text}\n${t('account.limitsListHint', { name: accountName })}` : text;
-}
-
-/**
- * @description `text` (an API account's sign-in confirmation: the Console login or a pasted key), with — when this sign-in turned an account
- * that was not an API account into one ({@link ClaudeLoginProfile.isBecomingApi}) — one more line saying that its topics and agents now pay
- * per request: one tap changed where the money comes from, and an account the `/limits_autoswitch` list holds is now offered to agents first.
- */
-export function appendBecameApiNote(text: string, profile: ClaudeLoginProfile): string {
-  return profile.isBecomingApi === true ? `${text}\n${t('account.becameApiNote', { name: getClaudeProfileLabel(profile.name) })}` : text;
 }
 
 /**
@@ -502,7 +488,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
    */
   function formatProfileLoginSuccess(profile: ClaudeLoginProfile, status: ClaudeAuthStatus | null): string {
     const confirmation = status?.billing === 'api'
-      ? appendBecameApiNote(t('account.login_success_api', { name: getClaudeProfileLabel(profile.name), email: status.email ?? '?', org: status.orgName ?? '?' }), profile)
+      ? t('account.login_success_api', { name: getClaudeProfileLabel(profile.name), email: status.email ?? '?', org: status.orgName ?? '?' })
       : t('account.login_success', { name: getClaudeProfileLabel(profile.name), email: status?.email ?? '?', plan: status?.subscriptionType ?? '?' });
     return appendLimitsListNote(confirmation, getClaudeProfileLabel(profile.name), checkIsProfileMissingFromLimitsList?.(profile.name) === true);
   }
