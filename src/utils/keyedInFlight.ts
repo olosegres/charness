@@ -31,16 +31,33 @@ export class KeyedInFlight {
     };
   }
 
-  /** Resolves once nothing of `key` is in flight: at once when nothing is now, else when its last handling ends. */
-  whenCleared(key: string): Promise<void> {
-    if (!this.counts.has(key)) return Promise.resolve();
+  /**
+   * Resolves `cleared` once nothing of `key` is in flight — at once when nothing is now, else when its last handling ends —, or
+   * `timedOut` after `timeoutMs`, which also drops this waiter: a key whose handling never ends keeps no waiter of a wait given up.
+   */
+  whenCleared(key: string, timeoutMs: number): Promise<'cleared' | 'timedOut'> {
+    if (!this.counts.has(key)) return Promise.resolve('cleared');
     return new Promise((resolve) => {
-      this.clearedWaiters.set(key, [...(this.clearedWaiters.get(key) ?? []), resolve]);
+      const handleCleared = (): void => {
+        clearTimeout(timeout);
+        resolve('cleared');
+      };
+      const timeout = setTimeout(() => {
+        this.removeClearedWaiter(key, handleCleared);
+        resolve('timedOut');
+      }, timeoutMs);
+      this.clearedWaiters.set(key, [...(this.clearedWaiters.get(key) ?? []), handleCleared]);
     });
   }
 
   /** Whether anything of `key` is still in flight. */
   has(key: string): boolean {
     return this.counts.has(key);
+  }
+
+  private removeClearedWaiter(key: string, waiter: () => void): void {
+    const remaining = (this.clearedWaiters.get(key) ?? []).filter((candidate) => candidate !== waiter);
+    if (remaining.length > 0) this.clearedWaiters.set(key, remaining);
+    else this.clearedWaiters.delete(key);
   }
 }

@@ -1,13 +1,17 @@
 /**
  * @description The per-key count of what is in flight: a mark stands until EVERY handling of the key has ended, an end counts once
- * however often it is called, other keys are not touched, and `onCleared` runs when the last handling of a key ends.
+ * however often it is called, other keys are not touched, `onCleared` runs when the last handling of a key ends, and a wait for that
+ * end gives up after its timeout without leaving its waiter behind.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
 
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { KeyedInFlight } from '../utils/keyedInFlight';
+
+/** Far longer than any of these tests waits for real: only the timeout case ticks its clock to it. */
+const waitTimeoutMs = 60_000;
 
 describe('KeyedInFlight', () => {
   it('holds a key from begin until the function begin returned is called', () => {
@@ -76,11 +80,11 @@ describe('KeyedInFlight', () => {
 
   it('whenCleared resolves at once for a key with nothing in flight, else only when its LAST handling ends', async () => {
     const inFlight = new KeyedInFlight();
-    await inFlight.whenCleared('a');
+    assert.equal(await inFlight.whenCleared('a', waitTimeoutMs), 'cleared');
     const endFirst = inFlight.begin('a');
     const endSecond = inFlight.begin('a');
     let isCleared = false;
-    const cleared = inFlight.whenCleared('a').then(() => { isCleared = true; });
+    const cleared = inFlight.whenCleared('a', waitTimeoutMs).then((outcome) => { isCleared = outcome === 'cleared'; });
     endFirst();
     await Promise.resolve();
     assert.equal(isCleared, false, 'the second handling still runs');
@@ -90,5 +94,24 @@ describe('KeyedInFlight', () => {
     endSecond();
     await cleared;
     assert.equal(isCleared, true);
+  });
+
+  it('a whenCleared that times out says so and keeps no waiter on a key whose handling never ends; a waiter still in time is kept', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const inFlight = new KeyedInFlight();
+      inFlight.begin('a');
+      const givenUp = inFlight.whenCleared('a', waitTimeoutMs);
+      const longer = inFlight.whenCleared('a', waitTimeoutMs * 2);
+      mock.timers.tick(waitTimeoutMs);
+      assert.equal(await givenUp, 'timedOut');
+      // The leak is internal state: read the waiters through the class's own private field.
+      assert.equal(inFlight['clearedWaiters'].get('a')?.length, 1, 'only the waiter still in time is left');
+      mock.timers.tick(waitTimeoutMs);
+      assert.equal(await longer, 'timedOut');
+      assert.equal(inFlight['clearedWaiters'].has('a'), false, 'nothing is kept for a key nobody waits for');
+    } finally {
+      mock.timers.reset();
+    }
   });
 });

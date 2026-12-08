@@ -58,13 +58,8 @@ export class LimitWaitDecisions {
    */
   async whenDecided(conversationKey: string, wait: UsageLimitWait, capMs: number): Promise<'decided' | 'capped'> {
     if (wait.kind === 'autoResumeOff') return 'decided';
-    let capTimer: NodeJS.Timeout | undefined;
-    const capped = new Promise<'capped'>((resolve) => { capTimer = setTimeout(() => resolve('capped'), capMs); });
-    try {
-      return await Promise.race([this.underDecision.whenCleared(buildArmedDecisionKey(conversationKey, wait)).then(() => 'decided' as const), capped]);
-    } finally {
-      clearTimeout(capTimer);
-    }
+    const outcome = await this.underDecision.whenCleared(buildArmedDecisionKey(conversationKey, wait), capMs);
+    return outcome === 'cleared' ? 'decided' : 'capped';
   }
 
   private checkIsUnderDecision(conversationKey: string, wait: UsageLimitWait): boolean {
