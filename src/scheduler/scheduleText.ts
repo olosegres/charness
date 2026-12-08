@@ -9,7 +9,7 @@ import type { ScheduleSpec } from './types';
  * @description The schedule as the TOPIC says it, in the topic's language — never a raw cron expression, never a foreign
  * word in the middle of a sentence. The ladder, first fit wins:
  *  1. the wording a reminder shows for the shape (daily, weekdays, weekly, monthly, once) — the same words as its list row;
- *  2. a fixed step («every 5 min», «every 6 h at :00»);
+ *  2. a fixed step («every 5 min», «every hour at :00», «every 6 h at :00»);
  *  3. anything else (`0 9,18 * * *`): the NEXT RUN as a local date and time, which a person can use where the expression
  *     is a command line — or «the last run» when the run that fires is the last one (a time that will never come would be a
  *     false promise: the engine counts the budget down only AFTER the delivery, so it is still 1 here).
@@ -33,7 +33,8 @@ function getPhrasedShapeText(spec: ScheduleSpec): string | null {
   const interval = spec.kind === 'cron' ? getCronInterval(spec.cronExpr) : null;
   if (interval?.kind === 'minutes') return t('schedule.everyMinutes', { count: interval.step });
   if (interval?.kind === 'hours') {
-    return t('schedule.everyHours', { count: interval.step, minute: interval.minute.toString().padStart(minuteDigits, '0') });
+    const minute = interval.minute.toString().padStart(minuteDigits, '0');
+    return interval.step === 1 ? t('schedule.everyHour', { minute }) : t('schedule.everyHours', { count: interval.step, minute });
   }
   return null;
 }

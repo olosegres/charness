@@ -264,16 +264,19 @@ describe('the screens', () => {
     }));
     assert.equal(text, [
       '💤 Asleep. Your next message wakes the agent.',
-      `Removed: ${hourly.shownScheduleText} · check the deploy; check · free disk.`,
+      'Removed:',
+      '  · every hour at :00 · check the deploy',
+      '  · check · free disk',
       'Stopped inside the agent: background tasks: 1, its own scheduled jobs: 1.',
-      'Workers stopped: builder S2 (run folder /runs/s2, worktree /repo/wt).',
+      'Workers stopped:',
+      '  · builder S2 (run folder /runs/s2, worktree /repo/wt)',
       '⏳ Workers still running: 1 — their end will be noted here, the agent is not woken.',
       'The wait for the usage limit\'s reset is cancelled.',
       'Kept:',
       `  · ${asked.shownScheduleText} · nightly run`,
       'Your reminders stay: 2.',
     ].join('\n'));
-    assert.doesNotMatch(hourly.shownScheduleText, /\*/, 'the topic\'s words, never a cron expression');
+    assert.equal(hourly.shownScheduleText, 'every hour at :00', 'a repeating job reads as one, in the topic\'s words — never its next run, never a cron expression');
     const bare = runWithLocale('en', () => buildSleepResultText(emptyOutcome));
     assert.equal(bare, '💤 Asleep. Your next message wakes the agent.');
   });
@@ -285,8 +288,10 @@ describe('the screens', () => {
     assert.equal(text, [
       '⚠️ Could not put the topic to sleep: the process did not stop',
       'Done before that:',
-      `Removed: ${hourly.shownScheduleText} · check the deploy.`,
-      'Workers stopped: builder S2 (run folder /runs/s2).',
+      'Removed:',
+      '  · every hour at :00 · check the deploy',
+      'Workers stopped:',
+      '  · builder S2 (run folder /runs/s2)',
     ].join('\n'));
     const nothingDone = runWithLocale('en', () => buildSleepResultText({ ...emptyOutcome, failure: 'the process did not stop' }));
     assert.equal(nothingDone, '⚠️ Could not put the topic to sleep: the process did not stop', 'nothing was done: no empty «Done before that»');

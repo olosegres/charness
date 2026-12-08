@@ -18,6 +18,10 @@
 
 **A worker watch's «finished» line now ends at how long the worker ran.** It reads «✅ Worker "builder S2" finished (2 h 5 min).» — the trailing «Reading the result.» is gone in every language.
 
+**A job that runs every hour is named «every hour at :00» in the topic, not by its next run.** A scheduled job or check on the
+`0 * * * *` shape (any fixed minute) used to read «next: 2026-12-08 23:00» in its fire line and in `/sleep`'s list, which looked like a
+one-time job; it now reads as the repeating job it is, in every language.
+
 **`/sleep` puts a topic's agent to sleep now and removes everything that would wake it — your next message wakes it again.**
 It stops the agent as its idle mark would (compacting first when the context grew enough), keeps the conversation, and removes every
 job and watchdog check the agent scheduled for its own work, the agent's own in-process loops and background tasks and a wait for a

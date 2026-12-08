@@ -382,14 +382,14 @@ export function buildSleepResultText(outcome: SleepOutcome): string {
 /** @description The result's lines under its title: what was removed, stopped and kept. */
 function buildSleepResultDetailLines(outcome: SleepOutcome): string[] {
   const lines: string[] = [];
-  if (outcome.removedJobs.length > 0) lines.push(t('sleep.resultRemovedText', { list: outcome.removedJobs.map(formatJobForTopic).join('; ') }));
+  lines.push(...formatSleepList(t('sleep.removedHeaderText'), outcome.removedJobs.map(formatJobForTopic)));
   const insideParts = [
     outcome.lostWork && outcome.lostWork.backgroundTasks.length > 0 ? t('sleep.resultInsideTasksText', { count: outcome.lostWork.backgroundTasks.length }) : null,
     outcome.lostWork && outcome.lostWork.scheduledJobCount > 0 ? t('sleep.resultInsideJobsText', { count: outcome.lostWork.scheduledJobCount }) : null,
   ].filter((part): part is string => part !== null);
   if (insideParts.length > 0) lines.push(t('sleep.resultInsideText', { list: insideParts.join(', ') }));
-  if (outcome.stoppedWorkers.length > 0) lines.push(t('sleep.resultWorkersStoppedText', { list: outcome.stoppedWorkers.map(formatWorkerForTopic).join('; ') }));
-  if (outcome.unstoppedWorkers.length > 0) lines.push(t('sleep.resultWorkersUnstoppedText', { list: outcome.unstoppedWorkers.map(formatWorkerForTopic).join('; ') }));
+  lines.push(...formatSleepList(t('sleep.workersStoppedHeaderText'), outcome.stoppedWorkers.map(formatWorkerForTopic)));
+  lines.push(...formatSleepList(t('sleep.workersUnstoppedHeaderText'), outcome.unstoppedWorkers.map(formatWorkerForTopic)));
   if (outcome.quietWorkerCount > 0) lines.push(t('sleep.resultWorkersQuietText', { count: outcome.quietWorkerCount }));
   if (outcome.isLimitWaitCancelled) lines.push(t('sleep.resultLimitWaitText'));
   lines.push(...formatKeptLines(outcome.keptJobs, outcome.reminderCount));

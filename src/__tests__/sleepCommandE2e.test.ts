@@ -379,13 +379,17 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
   it('the result: every job removed (in the topic\'s words), the agent\'s own job stopped inside it, the `claude` worker stopped with its places, the plain one running — and the processes and the persisted state agree', async () => {
     const lines = sleepResult.split('\n');
     assert.equal(lines[0], asleepTitle);
-    assert.match(lines[1], /^Removed: /);
-    for (const removed of [`· ${hourlyJobName}`, `· queued ${quarterlyLabel}`, `check · ${disk.name}`]) assert.ok(lines[1].includes(removed), `${removed} in ${lines[1]}`);
-    assert.doesNotMatch(lines[1], /\* \* \*|watch/, 'no cron expression; the watches are workers, not jobs');
-    assert.equal(lines[2], 'Stopped inside the agent: its own scheduled jobs: 1.');
-    assert.equal(lines[3], `Workers stopped: ${shownWatchName} (run folder ${agentWorkerRunDir}, worktree ${agentWorkerFolder}).`);
-    assert.equal(lines[4], '⏳ Workers still running: 1 — their end will be noted here, the agent is not woken.');
-    assert.equal(lines.length, 5, sleepResult);
+    assert.equal(lines[1], 'Removed:');
+    // One job per line, a repeating one by its rhythm (never its next run, never a cron expression); the watches are workers, not jobs.
+    const removedLines = lines.slice(2, 5);
+    assert.ok(removedLines.includes(`  · every hour at :00 · ${hourlyJobName}`), sleepResult);
+    assert.ok(removedLines.includes(`  · check · ${disk.name}`), sleepResult);
+    assert.ok(removedLines.some((line) => new RegExp(`^ {2}· \\d{4}-\\d{2}-\\d{2} at \\d{2}:\\d{2} · queued ${quarterlyLabel}$`).test(line)), `a one-shot by its date and time: ${sleepResult}`);
+    assert.equal(lines[5], 'Stopped inside the agent: its own scheduled jobs: 1.');
+    assert.equal(lines[6], 'Workers stopped:');
+    assert.equal(lines[7], `  · ${shownWatchName} (run folder ${agentWorkerRunDir}, worktree ${agentWorkerFolder})`);
+    assert.equal(lines[8], '⏳ Workers still running: 1 — their end will be noted here, the agent is not woken.');
+    assert.equal(lines.length, 9, sleepResult);
 
     assert.equal(await agentWorkerExit, 'SIGTERM', 'the `claude` worker\'s process group got SIGTERM');
     agentWorker = null;

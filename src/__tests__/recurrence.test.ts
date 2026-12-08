@@ -169,6 +169,8 @@ describe('describeSchedule', () => {
 
   it('describes every-2h-at-minute', () => {
     assert.equal(describeSchedule({ kind: 'cron', cronExpr: '15 */2 * * *' }), 'every 2h at :15');
+    assert.equal(describeSchedule({ kind: 'cron', cronExpr: '5 * * * *' }), 'every hour at :05');
+    assert.equal(describeSchedule({ kind: 'cron', cronExpr: '0 */1 * * *' }), 'every hour at :00');
   });
 
   it('describes every-N-minutes', () => {
@@ -215,6 +217,8 @@ describe('getCronInterval', () => {
     assert.deepEqual(getCronInterval('*/10 * * * *'), { kind: 'minutes', step: 10 });
     assert.deepEqual(getCronInterval('15 */2 * * *'), { kind: 'hours', step: 2, minute: 15 });
     assert.deepEqual(getCronInterval(' 0 */6 * * * '), { kind: 'hours', step: 6, minute: 0 });
+    assert.deepEqual(getCronInterval('0 * * * *'), { kind: 'hours', step: 1, minute: 0 }, 'a `*` hour is every hour');
+    assert.deepEqual(getCronInterval('30 * * * *'), { kind: 'hours', step: 1, minute: 30 });
   });
 
   it('refuses a step that does not divide the period (it would fire unevenly), and every other shape', () => {

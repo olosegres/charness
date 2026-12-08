@@ -167,7 +167,7 @@ function padTwo(value: number): string {
 export type CronInterval = { kind: 'minutes'; step: number } | { kind: 'hours'; step: number; minute: number };
 
 /**
- * @description The fixed-step shape of a cron (`*​/N * * * *`, `m *​/N * * *`), or `null` for any other. "Every N" is only
+ * @description The fixed-step shape of a cron (`*​/N * * * *`, `m *​/N * * *`, `m * * * *` — every hour), or `null` for any other. "Every N" is only
  * truthful when the step divides the field's period — `*​/40 * * * *` actually fires at :00 and :40 (gaps 40m/20m
  * alternating, the step resets each hour) — so a non-divisor step is no interval, and callers fall back instead of lying.
  * The one source of the shape for the English description below and the localized one in the topic (`scheduleText.ts`).
@@ -184,12 +184,13 @@ export function getCronInterval(cronExpr: string): CronInterval | null {
     return minutesPerHour % stepMinutes === 0 ? { kind: 'minutes', step: stepMinutes } : null;
   }
 
+  if (!/^\d+$/.test(minute)) return null;
+  // `m * * * *` fires every hour at :m — the step of 1 a `*` hour means.
+  if (hour === '*') return { kind: 'hours', step: 1, minute: Number(minute) };
   const everyHourMatch = hour.match(/^\*\/(\d+)$/);
-  if (everyHourMatch && /^\d+$/.test(minute)) {
-    const stepHours = Number(everyHourMatch[1]);
-    return hoursPerDay % stepHours === 0 ? { kind: 'hours', step: stepHours, minute: Number(minute) } : null;
-  }
-  return null;
+  if (!everyHourMatch) return null;
+  const stepHours = Number(everyHourMatch[1]);
+  return hoursPerDay % stepHours === 0 ? { kind: 'hours', step: stepHours, minute: Number(minute) } : null;
 }
 
 /**
@@ -200,6 +201,7 @@ export function getCronInterval(cronExpr: string): CronInterval | null {
  * Recognised shapes (5-field `min hour dom mon dow`):
  *  - daily at HH:MM            (`m h * * *`)
  *  - every Nh at :MM           (`m  *​/N * * *`)
+ *  - every hour at :MM         (`m * * * *`)
  *  - every Nm                  (`*​/N * * * *`)
  *  - weekly on <weekday> HH:MM (`m h * * d`, single dow)
  *  - weekdays at HH:MM         (`m h * * 1-5`)
@@ -212,7 +214,8 @@ function describeCron(cronExpr: string): string | null {
 
   const interval = getCronInterval(cronExpr);
   if (interval) {
-    return interval.kind === 'minutes' ? `every ${interval.step}m` : `every ${interval.step}h at :${padTwo(interval.minute)}`;
+    if (interval.kind === 'minutes') return `every ${interval.step}m`;
+    return interval.step === 1 ? `every hour at :${padTwo(interval.minute)}` : `every ${interval.step}h at :${padTwo(interval.minute)}`;
   }
 
   // The remaining shapes all need fixed minute + hour.

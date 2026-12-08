@@ -219,11 +219,13 @@ describe('/sleep keeps what the person asked for, end to end: built charness, fa
     assert.equal(result.reply_markup, undefined, 'nothing ran: no question');
     const lines = result.text.split('\n');
     assert.equal(lines[0], asleepTitle);
-    const removedLine = lines.find((line) => line.startsWith('Removed: ')) ?? '';
-    for (const removed of [`· ${hourlyJobName}`, `· ${legacySoonName}`, `check · ${watchdogName}`]) assert.ok(removedLine.includes(removed), `${removed} in ${removedLine}`);
-    assert.ok(!removedLine.includes(askedLabel) && !removedLine.includes(legacyLaterName), removedLine);
+    const removedAt = lines.indexOf('Removed:');
     const keptAt = lines.indexOf('Kept:');
-    assert.ok(keptAt > 0, result.text);
+    assert.ok(removedAt > 0 && keptAt > removedAt, result.text);
+    const removedLines = lines.slice(removedAt + 1, keptAt);
+    assert.deepEqual(removedLines.map((line) => line.replace(/^ {2}· .+ · /, '')).sort(), [hourlyJobName, legacySoonName, watchdogName].sort(), result.text);
+    assert.ok(removedLines.includes(`  · every hour at :00 · ${hourlyJobName}`), 'a repeating job by its rhythm');
+    assert.ok(removedLines.includes(`  · check · ${watchdogName}`));
     assert.deepEqual(lines.slice(keptAt + 1).map((line) => line.replace(/^ {2}· .+ · /, '')).sort(), [askedJobName, legacyLaterName, 'Your reminders stay: 1.'].sort(), result.text);
     for (const keptLine of lines.slice(keptAt + 1, keptAt + 3)) assert.match(keptLine, /^ {2}· \d{4}-\d{2}-\d{2} at \d{2}:\d{2} · /, 'a kept one-shot reads with its date and time');
     assert.equal(lines.at(-1), 'Your reminders stay: 1.');

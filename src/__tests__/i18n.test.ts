@@ -852,6 +852,7 @@ test('scheduler fire and check keys exist in every locale, and the retired check
     'schedule.workerResumed',
     'schedule.checkRecovered',
     'schedule.everyMinutes',
+    'schedule.everyHour',
     'schedule.everyHours',
     'schedule.runsLeftSuffix',
     'schedule.nextRunText',

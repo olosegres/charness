@@ -35,6 +35,7 @@ test('a shape a reminder can say is said in the reminder\'s words, in the topic\
 test('a fixed step is said as a step, in the topic\'s language — minutes, and hours at a minute', () => {
   assert.equal(getAnnouncedScheduleText({ kind: 'cron', cronExpr: '*/5 * * * *' }, nowMs), 'every 5 min');
   assert.equal(getAnnouncedScheduleText({ kind: 'cron', cronExpr: '5 */6 * * *' }, nowMs), 'every 6 h at :05');
+  assert.equal(getAnnouncedScheduleText({ kind: 'cron', cronExpr: '0 * * * *' }, nowMs), 'every hour at :00', 'an hourly job reads as one, not as its next run');
   assert.equal(runWithLocale('ru', () => getAnnouncedScheduleText({ kind: 'cron', cronExpr: '*/5 * * * *' }, nowMs)), 'каждые 5 мин');
   assert.equal(runWithLocale('de', () => getAnnouncedScheduleText({ kind: 'cron', cronExpr: '0 */2 * * *' }, nowMs)), 'alle 2 Std., bei :00');
 });
@@ -96,6 +97,8 @@ test('every locale has every word of the ladder, with its placeholders', () => {
       assert.ok(t('schedule.everyMinutes', { count: 5 }).includes('5'), `${locale} everyMinutes`);
       const hours = t('schedule.everyHours', { count: 6, minute: '05' });
       assert.ok(hours.includes('6') && hours.includes('05'), `${locale} everyHours: ${hours}`);
+      const hourly = t('schedule.everyHour', { minute: '05' });
+      assert.ok(hourly.includes('05') && !/[{}]/.test(hourly), `${locale} everyHour: ${hourly}`);
       assert.ok(t('schedule.runsLeftSuffix', { count: 3 }).includes('3'), `${locale} runsLeftSuffix`);
       assert.ok(t('schedule.nextRunText', { time: 'T1' }).includes('T1'), `${locale} nextRunText`);
       assert.ok(t('schedule.lastRunText').length > 0 && !t('schedule.lastRunText').includes('{'), `${locale} lastRunText`);
