@@ -397,6 +397,16 @@ export interface AgentApiErrorClass {
 }
 
 /**
+ * @name LimitWaitNoticeRecord
+ * @description The messages that told of a usage-limit wait and promise its resume, and the text `/sleep` rewrites them into when it
+ * cancels the wait (the same limit, its reset and account kept: `state.json` `limitWaitNotices`).
+ */
+export interface LimitWaitNoticeRecord {
+  messageIds: number[];
+  cancelledText: string;
+}
+
+/**
  * @description The bot's per-thread record of an armed auto-retry after a
  * provider-side API error: the error {@link AgentApiErrorClass.kind} that armed
  * it, the 1-based attempt already scheduled, and the epoch-ms `fireAt` when the
@@ -412,16 +422,6 @@ export interface AgentApiErrorClass {
  * has not run its course: the buffer is in memory, so the record stays until the
  * buffer replays or drops it.
  */
-/**
- * @name LimitWaitNoticeRecord
- * @description The messages that told of a usage-limit wait and promise its resume, and the text `/sleep` rewrites them into when it
- * cancels the wait (the same limit, its reset and account kept: `state.json` `limitWaitNotices`).
- */
-export interface LimitWaitNoticeRecord {
-  messageIds: number[];
-  cancelledText: string;
-}
-
 export interface ApiRetryState {
   kind: AgentApiErrorClass['kind'];
   /** 1-based attempt already scheduled. */
