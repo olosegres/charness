@@ -475,7 +475,7 @@ export const uzDict: Record<string, string> = {
   'disconnect.no_providers': 'Uziladigan provayder yo\'q.',
   'disconnect.pick_provider': 'Uzish uchun provayderni tanlang — uning saqlangan hisob ma\'lumotlari o\'chiriladi:',
   'disconnect.provider_button': '🔌 {provider}',
-  'disconnect.success': '✅ {account} uzildi — uning kirishi OpenCode’ning o‘z omboridan o‘chirildi.',
+  'disconnect.success': '✅ {account} o‘chirildi — uning kirishi endi OpenCode’ning o‘z omborida yo‘q.',
   'disconnect.still_active_env': '⚠️ {provider} uchun saqlangan hisob ma\'lumotlari o\'chirildi, lekin u hali ham faol: OpenCode uni muhit o\'zgaruvchisi orqali yoqadi. O\'sha o\'zgaruvchini olib tashlang va OpenCode ni qayta ishga tushiring yoki /model orqali ro\'yxatdan yashiring.',
   'disconnect.failed': '⚠️ {provider} ni uzib bo\'lmadi: {reason}',
 
@@ -1345,7 +1345,6 @@ export const uzDict: Record<string, string> = {
   'accounts.nameItButton': '«{name}» deb nomlash',
   'accounts.keyAsName': '🔐 Bu kalitga o‘xshadi, shuning uchun xabar o‘chirildi va ishlatilmadi. So‘ralgan narsani yuboring — kalit faqat kirishda so‘raladi.',
   'accounts.keyInCommand': '🔐 Buyruqda kalit bor edi, shuning uchun xabar o‘chirildi va ishlatilmadi. Kalit hech qachon buyruqqa yozilmaydi — u hisobga kirishda so‘raladi.',
-  'accounts.confirmRemoveStoreButton': '🗑 Ha, {name} o‘chirilsin',
   'limits.listNote': '🪜 Zaxira modellar, birinchisi tepada:',
   'limits.listNoteEmpty': '🪜 Zaxira modellar hali yo‘q — faqat kirilgan Claude hisoblari sinab ko‘riladi. ➕ Qo\'shish yoki 🔄 Ulanganlardan to‘ldirish.',
   'apiRetry.usageLimitResetOnRungNotice': '🚧 Foydalanish chegarasiga yetdi — barcha zaxira modellar limitda. Mavzu {model} tiklangach (~{time}) shu modelda davom etadi.',

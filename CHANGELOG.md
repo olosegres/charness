@@ -4,7 +4,7 @@
 
 **A usage limit whose reset time has already passed is announced again on a busy machine.** When the bot took a while to decide whether to move the work to another account, the agent resumed first and the topic never heard about the limit; the resume now waits for that decision (at most two minutes).
 
-**Every account's own screen in `/accounts` has the same 🗑 Remove.** OpenCode's own sign-in of a provider showed «🔌 Disconnect» there instead; it now has 🗑 Remove like every other account, and its question and «Yes» speak as every account's removal does («🗑 Remove … ?», «🗑 Yes, remove …»), saying that the sign-in leaves OpenCode's own store.
+**Every account's own screen in `/accounts` has the same 🗑 Remove.** OpenCode's own sign-in of a provider showed «🔌 Disconnect» there instead; it now has 🗑 Remove like every other account, and its question, «Yes» and answer speak as every account's removal does («🗑 Remove … ?», «🗑 Yes, remove …», «✅ … removed»), saying that the sign-in leaves OpenCode's own store.
 
 **`/accounts` ends with «Choose active account:» right above the account buttons.** The line stands on its own after an empty line, so it is clear that the buttons below it pick the account.
 

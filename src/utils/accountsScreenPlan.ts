@@ -314,7 +314,7 @@ export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount;
     }
     return {
       text: t('accounts.confirmRemoveStore', { name: account.label, provider: account.providerName }),
-      rows: [[confirm(t('accounts.confirmRemoveStoreButton', { name: shortenClaudeProfileLabel(account.label) }))], [back]],
+      rows: [[confirm(t('account.confirmRemoveButton', { name: shortenClaudeProfileLabel(account.label) }))], [back]],
     };
   }
   const topics = topicCount === 0

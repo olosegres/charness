@@ -475,7 +475,7 @@ export const kaDict: Record<string, string> = {
   'disconnect.no_providers': 'გასათიში პროვაიდერი არ არის.',
   'disconnect.pick_provider': 'აირჩიეთ გასათიში პროვაიდერი — მისი შენახული სერთიფიკატები წაიშლება:',
   'disconnect.provider_button': '🔌 {provider}',
-  'disconnect.success': '✅ {account} გაითიშა — მისი შესვლა OpenCode-ის საკუთარი საცავიდან წაიშალა.',
+  'disconnect.success': '✅ {account} წაიშალა — მისი შესვლა აღარ არის OpenCode-ის საკუთარ საცავში.',
   'disconnect.still_active_env': '⚠️ {provider}-ის შენახული სერთიფიკატები წაიშალა, მაგრამ ის კვლავ აქტიურია: OpenCode მას გარემოს ცვლადით რთავს. წაშალეთ ეს ცვლადი და გადატვირთეთ OpenCode, ან დამალეთ იგი /model-ით.',
   'disconnect.failed': '⚠️ {provider}-ის გათიშვა ვერ მოხერხდა: {reason}',
 
@@ -1345,7 +1345,6 @@ export const kaDict: Record<string, string> = {
   'accounts.nameItButton': 'დაერქვას «{name}»',
   'accounts.keyAsName': '🔐 ეს გასაღებს ჰგავდა, ამიტომ შეტყობინება წაიშალა და არ გამოიყენება. გამოგზავნეთ ის, რაც გკითხეთ — გასაღებს მხოლოდ შესვლისას გკითხავთ.',
   'accounts.keyInCommand': '🔐 ბრძანებაში გასაღები იყო, ამიტომ შეტყობინება წაიშალა და არ გამოიყენება. გასაღები ბრძანებაში არასოდეს იწერება — მას ანგარიშში შესვლისას გკითხავთ.',
-  'accounts.confirmRemoveStoreButton': '🗑 დიახ, წაიშალოს {name}',
   'limits.listNote': '🪜 სარეზერვო მოდელები, პირველი ზემოთ:',
   'limits.listNoteEmpty': '🪜 სარეზერვო მოდელები ჯერ არ არის — გამოიყენება მხოლოდ შესული Claude ანგარიშები. ➕ დამატება ან 🔄 დაკავშირებულიდან შევსება.',
   'apiRetry.usageLimitResetOnRungNotice': '🚧 გამოყენების ზღვარს მიაღწია — ყველა სარეზერვო მოდელი შეზღუდულია. თემა გააგრძელებს {model}-ზე მისი გადატვირთვის შემდეგ (~{time}).',

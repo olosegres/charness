@@ -479,7 +479,7 @@ export const ruDict: Record<string, string> = {
   'disconnect.no_providers': 'Нет провайдеров для отключения.',
   'disconnect.pick_provider': 'Выбери провайдера для отключения — сохранённые учётные данные будут удалены:',
   'disconnect.provider_button': '🔌 {provider}',
-  'disconnect.success': '✅ {account} отключён — его вход удалён из собственного хранилища OpenCode.',
+  'disconnect.success': '✅ {account} удалён — его входа больше нет в собственном хранилище OpenCode.',
   'disconnect.still_active_env': '⚠️ Сохранённые учётные данные {provider} удалены, но провайдер всё ещё активен: OpenCode включает его через переменную окружения. Убери эту переменную и перезапусти OpenCode, либо скрой провайдера в /model.',
   'disconnect.failed': '⚠️ Не удалось отключить {provider}: {reason}',
 
@@ -1349,7 +1349,6 @@ export const ruDict: Record<string, string> = {
   'accounts.nameItButton': 'Назвать «{name}»',
   'accounts.keyAsName': '🔐 Это похоже на ключ, поэтому сообщение удалено и не использовано. Пришли то, что спрашивали, — ключ спрашивается только при входе.',
   'accounts.keyInCommand': '🔐 В команде был ключ, поэтому сообщение удалено и не использовано. Ключ никогда не пишут в команде — его спросят при входе в аккаунт.',
-  'accounts.confirmRemoveStoreButton': '🗑 Да, удалить {name}',
   'limits.listNote': '🪜 Запасные модели, сверху вниз:',
   'limits.listNoteEmpty': '🪜 Запасных моделей пока нет — пробуются только аккаунты Claude с выполненным входом. ➕ Добавить или 🔄 Заполнить из подключённых.',
   'apiRetry.usageLimitResetOnRungNotice': '🚧 Лимит исчерпан — все запасные модели в лимите. Топик продолжит на {model} после её сброса (~{time}).',

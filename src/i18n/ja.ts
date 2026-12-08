@@ -475,7 +475,7 @@ export const jaDict: Record<string, string> = {
   'disconnect.no_providers': '切断できるプロバイダーがありません。',
   'disconnect.pick_provider': '切断するプロバイダーを選んでください — 保存済みの認証情報が削除されます:',
   'disconnect.provider_button': '🔌 {provider}',
-  'disconnect.success': '✅ {account} を切断しました — サインインは OpenCode 自身の保存先から削除されました。',
+  'disconnect.success': '✅ {account} を削除しました — サインインは OpenCode 自身の保存先から消去されました。',
   'disconnect.still_active_env': '⚠️ {provider} の保存済み認証情報は削除しましたが、まだ有効です: OpenCode が環境変数から有効化しています。その変数を解除して OpenCode を再起動するか、/model で一覧から非表示にしてください。',
   'disconnect.failed': '⚠️ {provider} の切断に失敗しました: {reason}',
 
@@ -1339,7 +1339,6 @@ export const jaDict: Record<string, string> = {
   'accounts.nameItButton': '«{name}» と命名',
   'accounts.keyAsName': '🔐 キーのように見えたため、メッセージを削除し、使用しませんでした。求められた内容を送ってください。キーはサインインの時だけ尋ねます。',
   'accounts.keyInCommand': '🔐 コマンドにキーが含まれていたため、メッセージを削除し、使用しませんでした。キーはコマンドに書かないでください。アカウントのサインイン時に尋ねます。',
-  'accounts.confirmRemoveStoreButton': '🗑 はい、{name} を削除',
   'limits.listNote': '🪜 予備モデル（上が先）:',
   'limits.listNoteEmpty': '🪜 予備モデルはまだありません — ログイン済みの Claude アカウントのみ使われます。➕ 追加 または 🔄 接続済みから作成。',
   'apiRetry.usageLimitResetOnRungNotice': '🚧 利用量制限に到達 — すべての予備モデルが制限中です。このトピックはリセット後（~{time}）に {model} で続行します。',

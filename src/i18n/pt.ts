@@ -475,7 +475,7 @@ export const ptDict: Record<string, string> = {
   'disconnect.no_providers': 'Nenhum provedor para desconectar.',
   'disconnect.pick_provider': 'Escolha um provedor para desconectar — as credenciais salvas serão removidas:',
   'disconnect.provider_button': '🔌 {provider}',
-  'disconnect.success': '✅ {account} desligada — o seu início de sessão saiu do armazenamento próprio do OpenCode.',
+  'disconnect.success': '✅ {account} removida — o seu início de sessão saiu do armazenamento próprio do OpenCode.',
   'disconnect.still_active_env': '⚠️ As credenciais salvas de {provider} foram removidas, mas ele continua ativo: o OpenCode o habilita por uma variável de ambiente. Remova essa variável e reinicie o OpenCode, ou oculte-o do seletor via /model.',
   'disconnect.failed': '⚠️ Falha ao desconectar {provider}: {reason}',
 
@@ -1346,7 +1346,6 @@ export const ptDict: Record<string, string> = {
   'accounts.nameItButton': 'Chamar-lhe «{name}»',
   'accounts.keyAsName': '🔐 Isso parecia uma chave, por isso a mensagem foi apagada e não foi usada. Envia o que foi pedido — a chave só é pedida no início de sessão.',
   'accounts.keyInCommand': '🔐 O comando trazia uma chave, por isso a mensagem foi apagada e não foi usada. Uma chave nunca vai no comando: é pedida no início de sessão da conta.',
-  'accounts.confirmRemoveStoreButton': '🗑 Sim, remover {name}',
   'limits.listNote': '🪜 Modelos de reserva, o primeiro em cima:',
   'limits.listNoteEmpty': '🪜 Ainda sem modelos de reserva — só se tentam as contas Claude com sessão. ➕ Adicionar ou 🔄 Preencher com o ligado.',
   'apiRetry.usageLimitResetOnRungNotice': '🚧 Limite de uso atingido — todos os modelos de reserva estão limitados. Este tópico continuará em {model} após o seu reinício (~{time}).',

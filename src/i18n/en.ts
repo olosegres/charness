@@ -479,7 +479,7 @@ export const enDict: Record<string, string> = {
   'disconnect.no_providers': 'No providers to disconnect.',
   'disconnect.pick_provider': 'Pick a provider to disconnect — its stored credentials will be removed:',
   'disconnect.provider_button': '🔌 {provider}',
-  'disconnect.success': '✅ {account} disconnected — its sign-in left OpenCode’s own store.',
+  'disconnect.success': '✅ {account} removed — its sign-in left OpenCode’s own store.',
   'disconnect.still_active_env': '⚠️ Stored credentials for {provider} were removed, but it is still active: OpenCode enables it from an environment variable. Unset that variable and restart OpenCode to drop it, or hide it from the picker via /model.',
   'disconnect.failed': '⚠️ Failed to disconnect {provider}: {reason}',
 
@@ -1390,7 +1390,6 @@ export const enDict: Record<string, string> = {
   'accounts.nameItButton': 'Name it «{name}»',
   'accounts.keyAsName': '🔐 That looked like a key, so the message was deleted and not used. Send what was asked for instead — a key is asked for only at the sign-in.',
   'accounts.keyInCommand': '🔐 That command carried a key, so the message was deleted and not used. A key never goes on the command line: it is asked for at the account\'s sign-in.',
-  'accounts.confirmRemoveStoreButton': '🗑 Yes, remove {name}',
   'limits.listNote': '🪜 Fallback models, top first:',
   'limits.listNoteEmpty': '🪜 No fallback models yet — only signed-in Claude accounts are tried. ➕ Add or 🔄 Fill from connected.',
   'apiRetry.usageLimitResetOnRungNotice': '🚧 Usage limit reached — every fallback model is limited. This topic will continue on {model} after its reset (~{time}).',

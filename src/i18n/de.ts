@@ -475,7 +475,7 @@ export const deDict: Record<string, string> = {
   'disconnect.no_providers': 'Keine Anbieter zum Trennen.',
   'disconnect.pick_provider': 'Wähle einen Anbieter zum Trennen — seine gespeicherten Zugangsdaten werden entfernt:',
   'disconnect.provider_button': '🔌 {provider}',
-  'disconnect.success': '✅ {account} getrennt — seine Anmeldung wurde aus OpenCodes eigenem Speicher entfernt.',
+  'disconnect.success': '✅ {account} entfernt — seine Anmeldung ist aus OpenCodes eigenem Speicher gelöscht.',
   'disconnect.still_active_env': '⚠️ Die gespeicherten Zugangsdaten für {provider} wurden entfernt, der Anbieter ist aber weiterhin aktiv: OpenCode aktiviert ihn über eine Umgebungsvariable. Entferne diese Variable und starte OpenCode neu, oder blende den Anbieter über /model aus.',
   'disconnect.failed': '⚠️ {provider} konnte nicht getrennt werden: {reason}',
 
@@ -1345,7 +1345,6 @@ export const deDict: Record<string, string> = {
   'accounts.nameItButton': '«{name}» nennen',
   'accounts.keyAsName': '🔐 Das sah nach einem Key aus, darum wurde die Nachricht gelöscht und nicht verwendet. Schick, was gefragt war — ein Key wird erst bei der Anmeldung abgefragt.',
   'accounts.keyInCommand': '🔐 Der Befehl enthielt einen Key, darum wurde die Nachricht gelöscht und nicht verwendet. Ein Key gehört nie in den Befehl: Er wird bei der Anmeldung des Kontos abgefragt.',
-  'accounts.confirmRemoveStoreButton': '🗑 Ja, {name} entfernen',
   'limits.listNote': '🪜 Ersatzmodelle, oben zuerst:',
   'limits.listNoteEmpty': '🪜 Noch keine Ersatzmodelle — es werden nur angemeldete Claude-Konten genutzt. ➕ Hinzufügen oder 🔄 Aus Verbundenem füllen.',
   'apiRetry.usageLimitResetOnRungNotice': '🚧 Nutzungslimit erreicht — alle Ersatzmodelle sind limitiert. Dieses Thema läuft nach dem Reset (~{time}) auf {model} weiter.',

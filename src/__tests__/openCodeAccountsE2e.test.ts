@@ -774,7 +774,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.deepEqual(driverC.getKeyboardLabels(getCurrent(screen)), [['⬅️ Back']], 'nothing to remove: no «Yes» that would change nothing');
     assert.ok(!driverC.listMessages().some((message) => message.text.includes('fixture-gemini-key')), 'the key is never shown');
   });
-  it('⚙️ → a store login → 🗑 Remove, as on every account\'s screen: the removal question names it and its provider in the words of every account\'s removal, «🗑 Yes, remove …» removes its sign-in from OpenCode\'s own store, the answer says so, and it leaves /accounts with its name (final review 3, Critical 1)', async () => {
+  it('⚙️ → a store login → 🗑 Remove, as on every account\'s screen: the removal question names it and its provider in the words of every account\'s removal, «🗑 Yes, remove …» removes its sign-in from OpenCode\'s own store, the answer says it was removed, and it leaves /accounts with its name (final review 3, Critical 1)', async () => {
     assert.equal(readJson(getStoreAuthFile()).openrouter?.type, 'api', 'step 2 left «Team» signed in in the store');
     const screen = await openAccounts(driverA, topicA.threadId);
     assert.ok(screen.text.includes('\n\n• Team — OpenRouter · '), screen.text);
@@ -789,7 +789,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.equal(readJson(getStoreAuthFile()).openrouter?.type, 'api', 'the question changes nothing');
 
     await tapButton(driverA, screen, '🗑 Yes, remove Team');
-    await driverA.waitForMessage('the disconnect answer', (message) => message.message_id > screen.message_id && message.text === enDict['disconnect.success'].replace('{account}', '«Team» (OpenRouter)'));
+    await driverA.waitForMessage('the removal answer', (message) => message.message_id > screen.message_id && message.text === '✅ «Team» (OpenRouter) removed — its sign-in left OpenCode’s own store.');
     assert.equal(readJson(getStoreAuthFile()).openrouter, undefined, 'the sign-in left OpenCode\'s own store');
     assert.ok(fakeOpenCode.listRequests('DELETE', '/auth/openrouter').length > 0, 'through the server (DELETE /auth/openrouter)');
     const after = await openAccounts(driverA, topicA.threadId);

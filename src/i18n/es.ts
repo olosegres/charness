@@ -475,7 +475,7 @@ export const esDict: Record<string, string> = {
   'disconnect.no_providers': 'No hay proveedores que desconectar.',
   'disconnect.pick_provider': 'Elige un proveedor para desconectar — se eliminarán sus credenciales guardadas:',
   'disconnect.provider_button': '🔌 {provider}',
-  'disconnect.success': '✅ {account} desconectada — su inicio de sesión salió del almacén propio de OpenCode.',
+  'disconnect.success': '✅ {account} eliminada — su inicio de sesión salió del almacén propio de OpenCode.',
   'disconnect.still_active_env': '⚠️ Se eliminaron las credenciales guardadas de {provider}, pero sigue activo: OpenCode lo habilita desde una variable de entorno. Elimina esa variable y reinicia OpenCode, u ocúltalo del selector con /model.',
   'disconnect.failed': '⚠️ No se pudo desconectar {provider}: {reason}',
 
@@ -1345,7 +1345,6 @@ export const esDict: Record<string, string> = {
   'accounts.nameItButton': 'Llamarla «{name}»',
   'accounts.keyAsName': '🔐 Eso parecía una clave, así que el mensaje se borró y no se usó. Envía lo que se pidió: la clave solo se pide al iniciar sesión.',
   'accounts.keyInCommand': '🔐 El comando llevaba una clave, así que el mensaje se borró y no se usó. Una clave nunca va en el comando: se pide al iniciar sesión en la cuenta.',
-  'accounts.confirmRemoveStoreButton': '🗑 Sí, eliminar {name}',
   'limits.listNote': '🪜 Modelos de respaldo, el primero arriba:',
   'limits.listNoteEmpty': '🪜 Aún sin modelos de respaldo: solo se prueban las cuentas de Claude con sesión. ➕ Añadir o 🔄 Rellenar con lo conectado.',
   'apiRetry.usageLimitResetOnRungNotice': '🚧 Límite de uso alcanzado — todos los modelos de respaldo están limitados. Este tema continuará en {model} tras su reinicio (~{time}).',

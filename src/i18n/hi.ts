@@ -475,7 +475,7 @@ export const hiDict: Record<string, string> = {
   'disconnect.no_providers': 'डिस्कनेक्ट करने के लिए कोई प्रदाता नहीं।',
   'disconnect.pick_provider': 'डिस्कनेक्ट करने के लिए प्रदाता चुनें — उसके सहेजे गए क्रेडेंशियल हटा दिए जाएँगे:',
   'disconnect.provider_button': '🔌 {provider}',
-  'disconnect.success': '✅ {account} डिस्कनेक्ट हुआ — उसका साइन-इन OpenCode के अपने स्टोर से हट गया।',
+  'disconnect.success': '✅ {account} हटा दिया गया — उसका साइन-इन OpenCode के अपने स्टोर से हट गया।',
   'disconnect.still_active_env': '⚠️ {provider} के सहेजे गए क्रेडेंशियल हटा दिए गए, लेकिन वह अब भी सक्रिय है: OpenCode उसे एक एनवायरनमेंट वेरिएबल से सक्षम करता है। उस वेरिएबल को हटाकर OpenCode पुनः आरंभ करें, या /model से उसे सूची में छिपा दें।',
   'disconnect.failed': '⚠️ {provider} डिस्कनेक्ट नहीं हो सका: {reason}',
 
@@ -1344,7 +1344,6 @@ export const hiDict: Record<string, string> = {
   'accounts.nameItButton': 'नाम «{name}» रखें',
   'accounts.keyAsName': '🔐 यह key जैसा लगा, इसलिए संदेश हटा दिया गया और इस्तेमाल नहीं हुआ। जो पूछा गया था वही भेजें — key केवल साइन-इन के समय पूछी जाती है।',
   'accounts.keyInCommand': '🔐 कमांड में key थी, इसलिए संदेश हटा दिया गया और इस्तेमाल नहीं हुआ। key कभी कमांड में नहीं लिखी जाती — खाते के साइन-इन के समय पूछी जाती है।',
-  'accounts.confirmRemoveStoreButton': '🗑 हाँ, {name} हटाएँ',
   'limits.listNote': '🪜 बैकअप मॉडल, सबसे ऊपर वाला पहले:',
   'limits.listNoteEmpty': '🪜 अभी कोई बैकअप मॉडल नहीं — केवल साइन-इन किए Claude खाते आज़माए जाते हैं। ➕ जोड़ें या 🔄 जुड़े हुए से भरें।',
   'apiRetry.usageLimitResetOnRungNotice': '🚧 उपयोग सीमा पहुँची — सभी बैकअप मॉडल सीमित हैं। यह टॉपिक उसके रीसेट (~{time}) के बाद {model} पर जारी रहेगा।',

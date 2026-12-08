@@ -475,7 +475,7 @@ export const zhDict: Record<string, string> = {
   'disconnect.no_providers': '没有可断开的提供商。',
   'disconnect.pick_provider': '选择要断开的提供商 — 其已保存的凭据将被删除：',
   'disconnect.provider_button': '🔌 {provider}',
-  'disconnect.success': '✅ {account} 已断开 — 它的登录已从 OpenCode 自己的存储中移除。',
+  'disconnect.success': '✅ {account} 已删除 — 它的登录已从 OpenCode 自己的存储中移除。',
   'disconnect.still_active_env': '⚠️ {provider} 的已保存凭据已删除，但它仍处于启用状态：OpenCode 通过环境变量启用它。请取消该变量并重启 OpenCode，或通过 /model 将其从列表中隐藏。',
   'disconnect.failed': '⚠️ 断开 {provider} 失败：{reason}',
 
@@ -1339,7 +1339,6 @@ export const zhDict: Record<string, string> = {
   'accounts.nameItButton': '命名为 «{name}»',
   'accounts.keyAsName': '🔐 这看起来像密钥，所以消息已删除且未被使用。请发送所要求的内容——密钥只在登录时才会询问。',
   'accounts.keyInCommand': '🔐 该命令中含有密钥，因此消息已删除且未被使用。密钥绝不应写在命令里——账号登录时才会询问。',
-  'accounts.confirmRemoveStoreButton': '🗑 是，删除 {name}',
   'limits.listNote': '🪜 备用模型，最靠上的优先：',
   'limits.listNoteEmpty': '🪜 暂无备用模型 — 只会尝试已登录的 Claude 账号。➕ 添加 或 🔄 用已连接项填充。',
   'apiRetry.usageLimitResetOnRungNotice': '🚧 已达到用量限制 — 所有备用模型都受限。此话题将在 {model} 重置后（~{time}）在该模型上继续。',

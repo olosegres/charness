@@ -481,7 +481,7 @@ export const ukDict: Record<string, string> = {
   'disconnect.no_providers': 'Немає провайдерів для відключення.',
   'disconnect.pick_provider': 'Обери провайдера для відключення — збережені облікові дані буде видалено:',
   'disconnect.provider_button': '🔌 {provider}',
-  'disconnect.success': '✅ {account} відключено — його вхід видалено з власного сховища OpenCode.',
+  'disconnect.success': '✅ {account} видалено — його входу більше немає у власному сховищі OpenCode.',
   'disconnect.still_active_env': '⚠️ Збережені облікові дані {provider} видалено, але провайдер усе ще активний: OpenCode вмикає його через змінну середовища. Прибери цю змінну та перезапусти OpenCode, або сховай провайдера в /model.',
   'disconnect.failed': '⚠️ Не вдалося відключити {provider}: {reason}',
 
@@ -1351,7 +1351,6 @@ export const ukDict: Record<string, string> = {
   'accounts.nameItButton': 'Назвати «{name}»',
   'accounts.keyAsName': '🔐 Це схоже на ключ, тому повідомлення видалено й не використано. Надішли те, що питали, — ключ питається лише під час входу.',
   'accounts.keyInCommand': '🔐 У команді був ключ, тому повідомлення видалено й не використано. Ключ ніколи не пишуть у команді — його запитають під час входу в обліковий запис.',
-  'accounts.confirmRemoveStoreButton': '🗑 Так, видалити {name}',
   'limits.listNote': '🪜 Запасні моделі, згори вниз:',
   'limits.listNoteEmpty': '🪜 Запасних моделей поки немає — пробуються лише акаунти Claude з виконаним входом. ➕ Додати або 🔄 Заповнити з підключених.',
   'apiRetry.usageLimitResetOnRungNotice': '🚧 Ліміт вичерпано — усі запасні моделі в ліміті. Топік продовжить на {model} після її скидання (~{time}).',

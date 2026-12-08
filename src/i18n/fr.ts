@@ -475,7 +475,7 @@ export const frDict: Record<string, string> = {
   'disconnect.no_providers': 'Aucun fournisseur à déconnecter.',
   'disconnect.pick_provider': 'Choisis un fournisseur à déconnecter — ses identifiants enregistrés seront supprimés :',
   'disconnect.provider_button': '🔌 {provider}',
-  'disconnect.success': '✅ {account} déconnecté — sa connexion a quitté le stockage propre d’OpenCode.',
+  'disconnect.success': '✅ {account} supprimé — sa connexion a quitté le stockage propre d’OpenCode.',
   'disconnect.still_active_env': '⚠️ Les identifiants enregistrés pour {provider} ont été supprimés, mais le fournisseur reste actif : OpenCode l\'active via une variable d\'environnement. Supprime cette variable et redémarre OpenCode, ou masque le fournisseur via /model.',
   'disconnect.failed': '⚠️ Échec de la déconnexion de {provider} : {reason}',
 
@@ -1345,7 +1345,6 @@ export const frDict: Record<string, string> = {
   'accounts.nameItButton': 'L’appeler «{name}»',
   'accounts.keyAsName': '🔐 Cela ressemblait à une clé, le message a donc été supprimé et non utilisé. Envoyez ce qui était demandé — une clé n\'est demandée qu\'à la connexion.',
   'accounts.keyInCommand': '🔐 La commande contenait une clé, le message a donc été supprimé et non utilisé. Une clé ne va jamais dans la commande : elle est demandée à la connexion du compte.',
-  'accounts.confirmRemoveStoreButton': '🗑 Oui, supprimer {name}',
   'limits.listNote': '🪜 Modèles de secours, le premier en haut :',
   'limits.listNoteEmpty': '🪜 Pas encore de modèle de secours : seuls les comptes Claude connectés sont essayés. ➕ Ajouter ou 🔄 Remplir avec le connecté.',
   'apiRetry.usageLimitResetOnRungNotice': '🚧 Limite d’usage atteinte — tous les modèles de secours sont limités. Ce sujet continuera sur {model} après sa réinitialisation (~{time}).',
