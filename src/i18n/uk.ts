@@ -102,6 +102,7 @@ export const ukDict: Record<string, string> = {
     '/effort — рівень reasoning-effort\n' +
     '/verbosity — деталізація виводу і що показує топік (потік / відповіді)\n' +
     '/quit /status /output — контроль\n' +
+    '/sleep — приспати агента зараз: зупинити й прибрати все, що його будить\n' +
     '/compact — стиснути контекст агента\n' +
     '/compact_on_idle — авто-стиснення після простою (перемикач)\n' +
     '/compact_self_review — самоаналіз агента під час стиснення (перемикач)\n' +
@@ -903,6 +904,39 @@ export const ukDict: Record<string, string> = {
   'schedule.workerUnreported': '⚠️ Воркер «{name}» працює вже {elapsed} без звіту. Дивлюся, що з ним.',
   'schedule.checkRecovered': '✅ Перевірка «{name}» знову в порядку.',
   'schedule.workerResumed': '✅ Воркер «{name}» знову працює.',
+  'schedule.workerFinishedQuiet': '✅ Воркер «{name}» завершився ({elapsed}). Агент спить, будити його через це не буду.',
+  'schedule.workerSilentQuiet': '⚠️ Воркер «{name}» мовчить уже {minutes} хв. Агент спить, будити його через це не буду.',
+  'schedule.workerUnreportedQuiet': '⚠️ Воркер «{name}» працює {elapsed} без звіту. Агент спить, будити його через це не буду.',
+  'schedule.checkFiredQuiet': '🔔 Перевірка «{name}» спрацювала. Агент спить, будити його через це не буду.',
+
+  'sleep.generalOnlyText': '💤 Надішли /sleep у топіку: він приспить агента цього топіка.',
+  'sleep.nothingHereText': '💤 Тут нічого приспати.',
+  'sleep.tmuxRefusedText': '💤 /sleep не працює в режимі Claude через tmux (застарілий). Спершу перемкни топік на інший режим Claude: /claude\\_mode.',
+  'sleep.alreadyAsleepText': '💤 Уже спить — розбудить лише повідомлення.',
+  'sleep.confirmTitleText': '💤 Приспати цей топік зараз?',
+  'sleep.confirmTurnText': 'Агент зараз працює: його хід буде перервано.',
+  'sleep.confirmWorkersText': 'Буде зупинено воркерів ({count}):',
+  'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmFooterText': 'Усе інше, що розбудило б агента, теж видаляється; твої нагадування лишаються. Твоє наступне повідомлення розбудить його.',
+  'sleep.sleepButtonLabel': '💤 Приспати',
+  'sleep.cancelButtonLabel': 'Скасувати',
+  'sleep.cancelledText': 'Скасовано — топік не спить.',
+  'sleep.staleText': 'Застаріло — надішли /sleep ще раз.',
+  'sleep.failedText': '⚠️ Не вдалося приспати топік: {error}',
+  'sleep.resultTitleText': '💤 Спить. Твоє наступне повідомлення розбудить агента.',
+  'sleep.resultRemovedText': 'Видалено: {list}.',
+  'sleep.removedJobLabel': '{schedule} · {name}',
+  'sleep.removedCheckLabel': 'перевірка · {name}',
+  'sleep.resultInsideText': 'Зупинено всередині агента: {list}.',
+  'sleep.resultInsideTasksText': 'фонові задачі: {count}',
+  'sleep.resultInsideJobsText': 'його власні завдання за розкладом: {count}',
+  'sleep.resultWorkersStoppedText': 'Зупинено воркерів: {list}.',
+  'sleep.resultWorkersUnstoppedText': '⚠️ Не зупинилися воркери: {list}. Про їх завершення напишу тут.',
+  'sleep.workerRunDirText': 'тека запуску {path}',
+  'sleep.workerFolderText': 'робоча тека {path}',
+  'sleep.resultWorkersQuietText': '⏳ Воркерів ще працює: {count} — про їх завершення напишу тут, агента не будитиму.',
+  'sleep.resultLimitWaitText': 'Очікування скидання ліміту скасовано.',
+  'sleep.resultRemindersText': 'Твої нагадування лишаються: {count}.',
   'schedule.everyMinutes': 'кожні {count} хв',
   'schedule.everyHours': 'кожні {count} год, о :{minute}',
   'schedule.runsLeftSuffix': ' · залишилось запусків: {count}',

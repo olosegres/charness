@@ -136,6 +136,12 @@ export interface ScheduleRecord {
    * view never has one — and on every job created before this field existed (no migration).
    */
   requestId?: string;
+  /**
+   * A worker watch `/sleep` left running because it could not prove the worker is an agent's (`utils/sleepPlan.ts`): its end posts
+   * the usual line and removes the watch, and wakes NOBODY. Cleared on every quiet watch of the topic once a prompt reaches its agent
+   * again — from then on the watch wakes it as before. Optional: absent on every other job (no migration).
+   */
+  isWakeQuiet?: boolean;
 }
 
 /**

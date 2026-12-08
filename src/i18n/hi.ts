@@ -96,6 +96,7 @@ export const hiDict: Record<string, string> = {
     '/effort — reasoning effort स्तर\n' +
     '/verbosity — आउटपुट विस्तार और टॉपिक क्या दिखाता है (स्ट्रीम / उत्तर)\n' +
     '/quit /status /output — नियंत्रण\n' +
+    '/sleep — एजेंट को अभी सुलाएँ: उसे रोकें और जो उसे जगाए वह हटाएँ\n' +
     '/compact — एजेंट संदर्भ संक्षिप्त करें\n' +
     '/compact_on_idle — निष्क्रियता के बाद स्वतः संक्षेपण (टॉगल)\n' +
     '/compact_self_review — संक्षेपण पर एजेंट का आत्म-विश्लेषण (टॉगल)\n' +
@@ -897,6 +898,39 @@ export const hiDict: Record<string, string> = {
   'schedule.workerUnreported': '⚠️ वर्कर «{name}» बिना रिपोर्ट के {elapsed} से चल रहा है। देख रहा हूँ।',
   'schedule.checkRecovered': '✅ जाँच «{name}» फिर से सामान्य है।',
   'schedule.workerResumed': '✅ वर्कर «{name}» फिर से काम कर रहा है।',
+  'schedule.workerFinishedQuiet': '✅ वर्कर «{name}» पूरा हुआ ({elapsed})। एजेंट सो रहा है और इसके लिए नहीं जगाया जाएगा।',
+  'schedule.workerSilentQuiet': '⚠️ वर्कर «{name}» {minutes} मिनट से चुप है। एजेंट सो रहा है और इसके लिए नहीं जगाया जाएगा।',
+  'schedule.workerUnreportedQuiet': '⚠️ वर्कर «{name}» बिना रिपोर्ट के {elapsed} से चल रहा है। एजेंट सो रहा है और इसके लिए नहीं जगाया जाएगा।',
+  'schedule.checkFiredQuiet': '🔔 जाँच «{name}» चली। एजेंट सो रहा है और इसके लिए नहीं जगाया जाएगा।',
+
+  'sleep.generalOnlyText': '💤 किसी टॉपिक में /sleep भेजें: यह उस टॉपिक के एजेंट को सुला देता है।',
+  'sleep.nothingHereText': '💤 यहाँ सुलाने के लिए कुछ नहीं है।',
+  'sleep.tmuxRefusedText': '💤 /sleep tmux वाले Claude मोड (अप्रचलित) में काम नहीं करता। पहले इस टॉपिक को दूसरे Claude मोड पर बदलें: /claude\\_mode।',
+  'sleep.alreadyAsleepText': '💤 पहले से सो रहा है — केवल एक संदेश इसे जगाता है।',
+  'sleep.confirmTitleText': '💤 इस टॉपिक को अभी सुलाएँ?',
+  'sleep.confirmTurnText': 'एजेंट अभी काम कर रहा है: उसकी बारी रोक दी जाएगी।',
+  'sleep.confirmWorkersText': 'रोके जाने वाले वर्कर ({count}):',
+  'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmFooterText': 'एजेंट को जगाने वाली बाकी सब चीज़ें भी हटा दी जाती हैं; आपके रिमाइंडर बने रहते हैं। आपका अगला संदेश इसे जगाएगा।',
+  'sleep.sleepButtonLabel': '💤 सुलाएँ',
+  'sleep.cancelButtonLabel': 'रद्द करें',
+  'sleep.cancelledText': 'रद्द किया — टॉपिक जागा रहता है।',
+  'sleep.staleText': 'पुराना हो गया — /sleep फिर से भेजें।',
+  'sleep.failedText': '⚠️ टॉपिक को सुलाया नहीं जा सका: {error}',
+  'sleep.resultTitleText': '💤 सो गया। आपका अगला संदेश एजेंट को जगाएगा।',
+  'sleep.resultRemovedText': 'हटाया गया: {list}।',
+  'sleep.removedJobLabel': '{schedule} · {name}',
+  'sleep.removedCheckLabel': 'जाँच · {name}',
+  'sleep.resultInsideText': 'एजेंट के अंदर रोका गया: {list}।',
+  'sleep.resultInsideTasksText': 'बैकग्राउंड कार्य: {count}',
+  'sleep.resultInsideJobsText': 'उसके अपने निर्धारित जॉब: {count}',
+  'sleep.resultWorkersStoppedText': 'रोके गए वर्कर: {list}।',
+  'sleep.resultWorkersUnstoppedText': '⚠️ जो वर्कर नहीं रुके: {list}। उनका अंत यहाँ बताया जाएगा।',
+  'sleep.workerRunDirText': 'रन फ़ोल्डर {path}',
+  'sleep.workerFolderText': 'कार्य फ़ोल्डर {path}',
+  'sleep.resultWorkersQuietText': '⏳ अभी चल रहे वर्कर: {count} — उनका अंत यहाँ बताया जाएगा, एजेंट को नहीं जगाया जाएगा।',
+  'sleep.resultLimitWaitText': 'उपयोग सीमा रीसेट की प्रतीक्षा रद्द की गई।',
+  'sleep.resultRemindersText': 'आपके रिमाइंडर बने रहते हैं: {count}।',
   'schedule.everyMinutes': 'हर {count} मिनट',
   'schedule.everyHours': 'हर {count} घंटे, :{minute} पर',
   'schedule.runsLeftSuffix': ' · शेष रन: {count}',

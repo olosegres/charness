@@ -100,6 +100,7 @@ export const ruDict: Record<string, string> = {
     '/effort — уровень reasoning effort\n' +
     '/verbosity — детализация вывода и что показывает топик (поток / ответы)\n' +
     '/quit /status /output — контроль\n' +
+    '/sleep — усыпить агента сейчас: остановить и убрать всё, что его будит\n' +
     '/compact — сжать контекст агента\n' +
     '/compact_on_idle — авто-сжатие после простоя (переключатель)\n' +
     '/compact_self_review — самоанализ агента при сжатии (переключатель)\n' +
@@ -901,6 +902,39 @@ export const ruDict: Record<string, string> = {
   'schedule.workerUnreported': '⚠️ Воркер «{name}» работает уже {elapsed} без отчёта. Смотрю, что с ним.',
   'schedule.checkRecovered': '✅ Проверка «{name}» снова в порядке.',
   'schedule.workerResumed': '✅ Воркер «{name}» снова работает.',
+  'schedule.workerFinishedQuiet': '✅ Воркер «{name}» завершился ({elapsed}). Агент спит, будить его ради этого не буду.',
+  'schedule.workerSilentQuiet': '⚠️ Воркер «{name}» молчит уже {minutes} мин. Агент спит, будить его ради этого не буду.',
+  'schedule.workerUnreportedQuiet': '⚠️ Воркер «{name}» работает {elapsed} без отчёта. Агент спит, будить его ради этого не буду.',
+  'schedule.checkFiredQuiet': '🔔 Проверка «{name}» сработала. Агент спит, будить его ради этого не буду.',
+
+  'sleep.generalOnlyText': '💤 Отправь /sleep в топике: он усыпит агента этого топика.',
+  'sleep.nothingHereText': '💤 Здесь нечего усыплять.',
+  'sleep.tmuxRefusedText': '💤 /sleep не работает в режиме Claude через tmux (устаревший). Сначала переключи топик на другой режим Claude: /claude\\_mode.',
+  'sleep.alreadyAsleepText': '💤 Уже спит — разбудит только сообщение.',
+  'sleep.confirmTitleText': '💤 Усыпить этот топик сейчас?',
+  'sleep.confirmTurnText': 'Агент сейчас работает: его ход будет прерван.',
+  'sleep.confirmWorkersText': 'Будут остановлены воркеры ({count}):',
+  'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmFooterText': 'Всё остальное, что разбудило бы агента, тоже удаляется; твои напоминания остаются. Твоё следующее сообщение разбудит его.',
+  'sleep.sleepButtonLabel': '💤 Усыпить',
+  'sleep.cancelButtonLabel': 'Отмена',
+  'sleep.cancelledText': 'Отменено — топик не спит.',
+  'sleep.staleText': 'Устарело — отправь /sleep ещё раз.',
+  'sleep.failedText': '⚠️ Не удалось усыпить топик: {error}',
+  'sleep.resultTitleText': '💤 Спит. Твоё следующее сообщение разбудит агента.',
+  'sleep.resultRemovedText': 'Удалено: {list}.',
+  'sleep.removedJobLabel': '{schedule} · {name}',
+  'sleep.removedCheckLabel': 'проверка · {name}',
+  'sleep.resultInsideText': 'Остановлено внутри агента: {list}.',
+  'sleep.resultInsideTasksText': 'фоновые задачи: {count}',
+  'sleep.resultInsideJobsText': 'его собственные задания по расписанию: {count}',
+  'sleep.resultWorkersStoppedText': 'Остановлены воркеры: {list}.',
+  'sleep.resultWorkersUnstoppedText': '⚠️ Не остановились воркеры: {list}. Об их завершении напишу здесь.',
+  'sleep.workerRunDirText': 'папка запуска {path}',
+  'sleep.workerFolderText': 'рабочая папка {path}',
+  'sleep.resultWorkersQuietText': '⏳ Воркеров ещё работает: {count} — об их завершении напишу здесь, агента не разбужу.',
+  'sleep.resultLimitWaitText': 'Ожидание сброса лимита отменено.',
+  'sleep.resultRemindersText': 'Твои напоминания остаются: {count}.',
   'schedule.everyMinutes': 'каждые {count} мин',
   'schedule.everyHours': 'каждые {count} ч, в :{minute}',
   'schedule.runsLeftSuffix': ' · осталось запусков: {count}',

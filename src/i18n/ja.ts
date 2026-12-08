@@ -96,6 +96,7 @@ export const jaDict: Record<string, string> = {
     '/effort — reasoning effort レベル\n' +
     '/verbosity — 出力の詳細度とトピックに表示するもの（ストリーム / 回答）\n' +
     '/quit /status /output — 制御\n' +
+    '/sleep — エージェントを今すぐ眠らせる：停止し、起こすものを取り除く\n' +
     '/compact — エージェントのコンテキストを圧縮\n' +
     '/compact_on_idle — アイドル後に自動圧縮（切り替え）\n' +
     '/compact_self_review — 圧縮時のエージェントの自己分析（切り替え）\n' +
@@ -897,6 +898,39 @@ export const jaDict: Record<string, string> = {
   'schedule.workerUnreported': '⚠️ ワーカー「{name}」は報告のないまま {elapsed} 動いています。状況を確認します。',
   'schedule.checkRecovered': '✅ チェック「{name}」は正常に戻りました。',
   'schedule.workerResumed': '✅ ワーカー「{name}」が再び動いています。',
+  'schedule.workerFinishedQuiet': '✅ ワーカー「{name}」が終了しました（{elapsed}）。エージェントは眠っているので起こしません。',
+  'schedule.workerSilentQuiet': '⚠️ ワーカー「{name}」が {minutes} 分間無音です。エージェントは眠っているので起こしません。',
+  'schedule.workerUnreportedQuiet': '⚠️ ワーカー「{name}」が報告なしで {elapsed} 動いています。エージェントは眠っているので起こしません。',
+  'schedule.checkFiredQuiet': '🔔 チェック「{name}」が発火しました。エージェントは眠っているので起こしません。',
+
+  'sleep.generalOnlyText': '💤 トピック内で /sleep を送ってください：そのトピックのエージェントを眠らせます。',
+  'sleep.nothingHereText': '💤 ここには眠らせるものがありません。',
+  'sleep.tmuxRefusedText': '💤 /sleep は tmux 版 Claude モード（非推奨）では使えません。先にこのトピックを別の Claude モードに切り替えてください：/claude\\_mode。',
+  'sleep.alreadyAsleepText': '💤 すでに眠っています — メッセージでのみ起きます。',
+  'sleep.confirmTitleText': '💤 このトピックを今すぐ眠らせますか？',
+  'sleep.confirmTurnText': 'エージェントは作業中です：そのターンは中断されます。',
+  'sleep.confirmWorkersText': '停止するワーカー（{count}）：',
+  'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmFooterText': 'エージェントを起こすその他のものもすべて削除されます。あなたのリマインダーは残ります。次のメッセージで起きます。',
+  'sleep.sleepButtonLabel': '💤 眠らせる',
+  'sleep.cancelButtonLabel': 'キャンセル',
+  'sleep.cancelledText': 'キャンセルしました — トピックは起きたままです。',
+  'sleep.staleText': '古い画面です — もう一度 /sleep を送ってください。',
+  'sleep.failedText': '⚠️ トピックを眠らせられませんでした：{error}',
+  'sleep.resultTitleText': '💤 眠りました。次のメッセージでエージェントが起きます。',
+  'sleep.resultRemovedText': '削除：{list}。',
+  'sleep.removedJobLabel': '{schedule} · {name}',
+  'sleep.removedCheckLabel': 'チェック · {name}',
+  'sleep.resultInsideText': 'エージェント内で停止：{list}。',
+  'sleep.resultInsideTasksText': 'バックグラウンドタスク：{count}',
+  'sleep.resultInsideJobsText': '自身のスケジュール済みジョブ：{count}',
+  'sleep.resultWorkersStoppedText': '停止したワーカー：{list}。',
+  'sleep.resultWorkersUnstoppedText': '⚠️ 停止しなかったワーカー：{list}。終了したらここに書きます。',
+  'sleep.workerRunDirText': '実行フォルダー {path}',
+  'sleep.workerFolderText': '作業フォルダー {path}',
+  'sleep.resultWorkersQuietText': '⏳ まだ動いているワーカー：{count} — 終了したらここに書きます。エージェントは起こしません。',
+  'sleep.resultLimitWaitText': '利用上限のリセット待ちをキャンセルしました。',
+  'sleep.resultRemindersText': 'あなたのリマインダーは残ります：{count}。',
   'schedule.everyMinutes': '{count} 分ごと',
   'schedule.everyHours': '{count} 時間ごと（:{minute}）',
   'schedule.runsLeftSuffix': ' · 残り {count} 回',

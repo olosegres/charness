@@ -96,6 +96,7 @@ export const uzDict: Record<string, string> = {
     '/effort — reasoning effort darajasi\n' +
     "/verbosity — chiqish batafsilligi va mavzu nimani ko'rsatadi (oqim / javoblar)\n" +
     '/quit /status /output — boshqaruv\n' +
+    '/sleep — agentni hozir uxlatish: to‘xtatish va uni uyg‘otadigan narsalarni olib tashlash\n' +
     '/compact — agent kontekstini siqish\n' +
     '/compact_on_idle — bo‘sh turgandan keyin avtosiqish (almashtirgich)\n' +
     '/compact_self_review — siqishda agentning o‘z-o‘zini tahlili (almashtirgich)\n' +
@@ -897,6 +898,39 @@ export const uzDict: Record<string, string> = {
   'schedule.workerUnreported': '⚠️ «{name}» workeri hisobotsiz {elapsed} ishlayapti. Tekshiryapman.',
   'schedule.checkRecovered': '✅ «{name}» tekshiruvi yana joyida.',
   'schedule.workerResumed': '✅ «{name}» workeri yana ishlayapti.',
+  'schedule.workerFinishedQuiet': '✅ «{name}» workeri tugadi ({elapsed}). Agent uxlayapti va buning uchun uyg‘otilmaydi.',
+  'schedule.workerSilentQuiet': '⚠️ «{name}» workeri {minutes} daqiqadan beri jim. Agent uxlayapti va buning uchun uyg‘otilmaydi.',
+  'schedule.workerUnreportedQuiet': '⚠️ «{name}» workeri {elapsed} davomida hisobotsiz ishlayapti. Agent uxlayapti va buning uchun uyg‘otilmaydi.',
+  'schedule.checkFiredQuiet': '🔔 «{name}» tekshiruvi ishga tushdi. Agent uxlayapti va buning uchun uyg‘otilmaydi.',
+
+  'sleep.generalOnlyText': '💤 /sleep ni mavzu ichida yuboring: u o‘sha mavzu agentini uxlatadi.',
+  'sleep.nothingHereText': '💤 Bu yerda uxlatadigan narsa yo‘q.',
+  'sleep.tmuxRefusedText': '💤 /sleep Claude’ning tmux rejimida (eskirgan) ishlamaydi. Avval bu mavzuni boshqa Claude rejimiga o‘tkazing: /claude\\_mode.',
+  'sleep.alreadyAsleepText': '💤 Allaqachon uxlayapti — faqat xabar uyg‘otadi.',
+  'sleep.confirmTitleText': '💤 Bu mavzuni hozir uxlataymi?',
+  'sleep.confirmTurnText': 'Agent hozir ishlayapti: uning navbati to‘xtatiladi.',
+  'sleep.confirmWorkersText': 'To‘xtatiladigan workerlar ({count}):',
+  'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmFooterText': 'Agentni uyg‘otadigan boshqa hamma narsa ham o‘chiriladi; eslatmalaringiz qoladi. Keyingi xabaringiz uni uyg‘otadi.',
+  'sleep.sleepButtonLabel': '💤 Uxlatish',
+  'sleep.cancelButtonLabel': 'Bekor qilish',
+  'sleep.cancelledText': 'Bekor qilindi — mavzu uyg‘oq qoladi.',
+  'sleep.staleText': 'Eskirgan — /sleep ni qayta yuboring.',
+  'sleep.failedText': '⚠️ Mavzuni uxlatib bo‘lmadi: {error}',
+  'sleep.resultTitleText': '💤 Uxlayapti. Keyingi xabaringiz agentni uyg‘otadi.',
+  'sleep.resultRemovedText': 'O‘chirildi: {list}.',
+  'sleep.removedJobLabel': '{schedule} · {name}',
+  'sleep.removedCheckLabel': 'tekshiruv · {name}',
+  'sleep.resultInsideText': 'Agent ichida to‘xtatildi: {list}.',
+  'sleep.resultInsideTasksText': 'fon vazifalari: {count}',
+  'sleep.resultInsideJobsText': 'o‘zining rejalashtirilgan ishlari: {count}',
+  'sleep.resultWorkersStoppedText': 'To‘xtatilgan workerlar: {list}.',
+  'sleep.resultWorkersUnstoppedText': '⚠️ To‘xtamagan workerlar: {list}. Ularning tugashi shu yerda aytiladi.',
+  'sleep.workerRunDirText': 'ishga tushirish papkasi {path}',
+  'sleep.workerFolderText': 'ish papkasi {path}',
+  'sleep.resultWorkersQuietText': '⏳ Hali ishlayotgan workerlar: {count} — tugashi shu yerda aytiladi, agent uyg‘otilmaydi.',
+  'sleep.resultLimitWaitText': 'Limit tiklanishini kutish bekor qilindi.',
+  'sleep.resultRemindersText': 'Eslatmalaringiz qoladi: {count}.',
   'schedule.everyMinutes': 'har {count} daqiqada',
   'schedule.everyHours': 'har {count} soatda, :{minute} da',
   'schedule.runsLeftSuffix': ' · qolgan ishga tushirishlar: {count}',

@@ -96,6 +96,7 @@ export const kaDict: Record<string, string> = {
     '/effort — reasoning effort დონე\n' +
     '/verbosity — გამოტანის დეტალურობა და რას აჩვენებს თემა (ნაკადი / პასუხები)\n' +
     '/quit /status /output — კონტროლი\n' +
+    '/sleep — დააძინე აგენტი ახლავე: გააჩერე და მოაშორე ყველაფერი, რაც მას აღვიძებს\n' +
     '/compact — აგენტის კონტექსტის შეკუმშვა\n' +
     '/compact_on_idle — უმოქმედობის შემდეგ ავტო-შეკუმშვა (გადამრთველი)\n' +
     '/compact_self_review — აგენტის თვითანალიზი შეკუმშვისას (გადამრთველი)\n' +
@@ -897,6 +898,39 @@ export const kaDict: Record<string, string> = {
   'schedule.workerUnreported': '⚠️ ვორკერი «{name}» ანგარიშის გარეშე მუშაობს უკვე {elapsed}. ვამოწმებ.',
   'schedule.checkRecovered': '✅ შემოწმება «{name}» ისევ რიგზეა.',
   'schedule.workerResumed': '✅ ვორკერი «{name}» ისევ მუშაობს.',
+  'schedule.workerFinishedQuiet': '✅ ვორკერი «{name}» დასრულდა ({elapsed}). აგენტს სძინავს და ამისთვის არ გაიღვიძებს.',
+  'schedule.workerSilentQuiet': '⚠️ ვორკერი «{name}» {minutes} წუთია დუმს. აგენტს სძინავს და ამისთვის არ გაიღვიძებს.',
+  'schedule.workerUnreportedQuiet': '⚠️ ვორკერი «{name}» {elapsed} მუშაობს ანგარიშის გარეშე. აგენტს სძინავს და ამისთვის არ გაიღვიძებს.',
+  'schedule.checkFiredQuiet': '🔔 შემოწმება «{name}» ამოქმედდა. აგენტს სძინავს და ამისთვის არ გაიღვიძებს.',
+
+  'sleep.generalOnlyText': '💤 გაგზავნე /sleep თემაში: ის ამ თემის აგენტს დააძინებს.',
+  'sleep.nothingHereText': '💤 აქ დასაძინებელი არაფერია.',
+  'sleep.tmuxRefusedText': '💤 /sleep არ მუშაობს Claude-ის tmux რეჟიმში (მოძველებული). ჯერ გადართე ეს თემა Claude-ის სხვა რეჟიმზე: /claude\\_mode.',
+  'sleep.alreadyAsleepText': '💤 უკვე სძინავს — მხოლოდ შეტყობინება გააღვიძებს.',
+  'sleep.confirmTitleText': '💤 დავაძინო ეს თემა ახლავე?',
+  'sleep.confirmTurnText': 'აგენტი ახლა მუშაობს: მისი სვლა შეწყდება.',
+  'sleep.confirmWorkersText': 'გაჩერდება ვორკერები ({count}):',
+  'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmFooterText': 'ყველაფერი დანარჩენი, რაც აგენტს გააღვიძებდა, ასევე წაიშლება; შენი შეხსენებები რჩება. შენი შემდეგი შეტყობინება გააღვიძებს.',
+  'sleep.sleepButtonLabel': '💤 დაძინება',
+  'sleep.cancelButtonLabel': 'გაუქმება',
+  'sleep.cancelledText': 'გაუქმდა — თემა ფხიზლად რჩება.',
+  'sleep.staleText': 'მოძველდა — გაგზავნე /sleep ხელახლა.',
+  'sleep.failedText': '⚠️ თემის დაძინება ვერ მოხერხდა: {error}',
+  'sleep.resultTitleText': '💤 სძინავს. შენი შემდეგი შეტყობინება აგენტს გააღვიძებს.',
+  'sleep.resultRemovedText': 'წაიშალა: {list}.',
+  'sleep.removedJobLabel': '{schedule} · {name}',
+  'sleep.removedCheckLabel': 'შემოწმება · {name}',
+  'sleep.resultInsideText': 'აგენტის შიგნით გაჩერდა: {list}.',
+  'sleep.resultInsideTasksText': 'ფონური დავალებები: {count}',
+  'sleep.resultInsideJobsText': 'მისი საკუთარი დაგეგმილი სამუშაოები: {count}',
+  'sleep.resultWorkersStoppedText': 'გაჩერებული ვორკერები: {list}.',
+  'sleep.resultWorkersUnstoppedText': '⚠️ ვორკერები, რომლებიც არ გაჩერდნენ: {list}. მათ დასრულებას აქ აღვნიშნავ.',
+  'sleep.workerRunDirText': 'გაშვების საქაღალდე {path}',
+  'sleep.workerFolderText': 'სამუშაო საქაღალდე {path}',
+  'sleep.resultWorkersQuietText': '⏳ ჯერ კიდევ მომუშავე ვორკერები: {count} — მათ დასრულებას აქ აღვნიშნავ, აგენტს არ გავაღვიძებ.',
+  'sleep.resultLimitWaitText': 'ლიმიტის განულების მოლოდინი გაუქმდა.',
+  'sleep.resultRemindersText': 'შენი შეხსენებები რჩება: {count}.',
   'schedule.everyMinutes': 'ყოველ {count} წუთში',
   'schedule.everyHours': 'ყოველ {count} საათში, :{minute}-ზე',
   'schedule.runsLeftSuffix': ' · დარჩენილი გაშვებები: {count}',

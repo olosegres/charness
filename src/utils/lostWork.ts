@@ -33,9 +33,10 @@ export interface LostWork {
  *  - `foundDead` — the process was gone when the bot came back (a host reboot, a killed tmux server);
  *  - `restarted` — the bot re-spawned it for a model, effort or account change;
  *  - `holdExpired` — the idle stop after the pending-work hold ran out (no turn for that long);
- *  - `switched` — the conversation moved to another backend (a usage-limit fallback, the operator's switch).
+ *  - `switched` — the conversation moved to another backend (a usage-limit fallback, the operator's switch);
+ *  - `slept` — the operator put the topic to sleep (`/sleep`): never resumed for it, the note rides the next prompt with the sleep's own.
  */
-export type LostWorkReason = 'exited' | 'foundDead' | 'restarted' | 'holdExpired' | 'switched';
+export type LostWorkReason = 'exited' | 'foundDead' | 'restarted' | 'holdExpired' | 'switched' | 'slept';
 
 /** @name LostWorkRecord @description A loss the agent has not been told about yet (persisted in `state.json`). */
 export interface LostWorkRecord extends LostWork {
@@ -111,6 +112,12 @@ export interface LostWorkPlan {
 }
 
 /**
+ * The reasons a loss never resumes the conversation by itself: a spent hold (nobody heard from the work for hours), a backend switch
+ * (its own first prompt carries the note) and `/sleep` (the operator stopped the agent on purpose: only a message wakes it).
+ */
+const lostWorkHeldReasons: ReadonlySet<LostWorkReason> = new Set(['holdExpired', 'switched', 'slept']);
+
+/**
  * @description What the bot does about a loss. A spent hold means nobody heard from the work for hours: the agent is
  * told on the next message, not woken (it would only re-arm the same forgotten task). An armed usage-limit wait has
  * its own resume, whose nudge carries the note. A loss right after an automatic resume waits for a person. A
@@ -126,7 +133,7 @@ export function getLostWorkPlan(input: {
   hasOpenRequest: boolean;
 }): LostWorkPlan {
   const isInCooldown = input.msSinceLastAutoResume !== null && input.msSinceLastAutoResume < lostWorkResumeCooldownMs;
-  const isResumeDue = input.reason !== 'holdExpired' && input.reason !== 'switched' && !input.isLimitWaitArmed && !isInCooldown;
+  const isResumeDue = !lostWorkHeldReasons.has(input.reason) && !input.isLimitWaitArmed && !isInCooldown;
   if (isResumeDue && !input.isRequestRequired) return { isAutoResume: true, isResumedByNextMessage: false, isRequestWake: false };
   return { ...getHeldLostWorkPlan(input), isRequestWake: isResumeDue && input.isRequestRequired && input.hasOpenRequest };
 }
@@ -148,10 +155,11 @@ const lostWorkReasonTexts: Record<LostWorkReason, string> = {
   restarted: 'the bot restarted it for a model, effort or account change',
   holdExpired: 'the bot stopped it after a long time without a turn',
   switched: 'the conversation moved to another backend',
+  slept: 'the operator put the topic to sleep with /sleep',
 };
 
 /** @description What was lost, as the agent reads it: the tasks by id and description, the jobs, the unread result. */
-function describeLostWorkForAgent(lostWork: LostWork): string {
+export function describeLostWorkForAgent(lostWork: LostWork): string {
   const parts: string[] = [];
   if (lostWork.backgroundTasks.length > 0) {
     const tasks = lostWork.backgroundTasks.map((task) => (task.description ? `${task.taskId} «${task.description}»` : task.taskId));

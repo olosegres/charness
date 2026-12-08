@@ -96,6 +96,7 @@ export const esDict: Record<string, string> = {
     '/effort — nivel de reasoning effort\n' +
     '/verbosity — detalle de salida y qué muestra el tema (stream / respuestas)\n' +
     '/quit /status /output — control\n' +
+    '/sleep — dormir al agente ahora: detenerlo y quitar lo que lo despertaría\n' +
     '/compact — compactar el contexto del agente\n' +
     '/compact_on_idle — compactar automáticamente tras inactividad (conmutador)\n' +
     '/compact_self_review — el autoanálisis del agente en la compactación (conmutador)\n' +
@@ -897,6 +898,39 @@ export const esDict: Record<string, string> = {
   'schedule.workerUnreported': '⚠️ El worker «{name}» lleva {elapsed} en marcha sin informe. Lo reviso.',
   'schedule.checkRecovered': '✅ La comprobación «{name}» vuelve a estar bien.',
   'schedule.workerResumed': '✅ El worker «{name}» vuelve a trabajar.',
+  'schedule.workerFinishedQuiet': '✅ El worker «{name}» terminó ({elapsed}). El agente duerme y no se le despierta por ello.',
+  'schedule.workerSilentQuiet': '⚠️ El worker «{name}» lleva {minutes} min en silencio. El agente duerme y no se le despierta por ello.',
+  'schedule.workerUnreportedQuiet': '⚠️ El worker «{name}» lleva {elapsed} sin informe. El agente duerme y no se le despierta por ello.',
+  'schedule.checkFiredQuiet': '🔔 La comprobación «{name}» se activó. El agente duerme y no se le despierta por ello.',
+
+  'sleep.generalOnlyText': '💤 Envía /sleep en un tema: duerme al agente de ese tema.',
+  'sleep.nothingHereText': '💤 Aquí no hay nada que dormir.',
+  'sleep.tmuxRefusedText': '💤 /sleep no funciona en el modo tmux de Claude (obsoleto). Cambia primero este tema a otro modo de Claude: /claude\\_mode.',
+  'sleep.alreadyAsleepText': '💤 Ya duerme — solo un mensaje lo despierta.',
+  'sleep.confirmTitleText': '💤 ¿Dormir este tema ahora?',
+  'sleep.confirmTurnText': 'El agente está trabajando: su turno se interrumpirá.',
+  'sleep.confirmWorkersText': 'Workers que se detendrán ({count}):',
+  'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmFooterText': 'Todo lo demás que despertaría al agente también se elimina; tus recordatorios se quedan. Tu próximo mensaje lo despierta.',
+  'sleep.sleepButtonLabel': '💤 Dormir',
+  'sleep.cancelButtonLabel': 'Cancelar',
+  'sleep.cancelledText': 'Cancelado — el tema sigue despierto.',
+  'sleep.staleText': 'Desactualizado — envía /sleep otra vez.',
+  'sleep.failedText': '⚠️ No se pudo dormir el tema: {error}',
+  'sleep.resultTitleText': '💤 Dormido. Tu próximo mensaje despierta al agente.',
+  'sleep.resultRemovedText': 'Eliminado: {list}.',
+  'sleep.removedJobLabel': '{schedule} · {name}',
+  'sleep.removedCheckLabel': 'comprobación · {name}',
+  'sleep.resultInsideText': 'Detenido dentro del agente: {list}.',
+  'sleep.resultInsideTasksText': 'tareas en segundo plano: {count}',
+  'sleep.resultInsideJobsText': 'sus propias tareas programadas: {count}',
+  'sleep.resultWorkersStoppedText': 'Workers detenidos: {list}.',
+  'sleep.resultWorkersUnstoppedText': '⚠️ Workers que no se detuvieron: {list}. Su final se anotará aquí.',
+  'sleep.workerRunDirText': 'carpeta de ejecución {path}',
+  'sleep.workerFolderText': 'carpeta de trabajo {path}',
+  'sleep.resultWorkersQuietText': '⏳ Workers aún en marcha: {count} — su final se anotará aquí, el agente no se despierta.',
+  'sleep.resultLimitWaitText': 'La espera del reinicio del límite se ha cancelado.',
+  'sleep.resultRemindersText': 'Tus recordatorios se quedan: {count}.',
   'schedule.everyMinutes': 'cada {count} min',
   'schedule.everyHours': 'cada {count} h, en el minuto :{minute}',
   'schedule.runsLeftSuffix': ' · ejecuciones restantes: {count}',

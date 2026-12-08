@@ -94,6 +94,13 @@ describe('lostWork', () => {
     assert.deepEqual(planFor('holdExpired'), { isAutoResume: false, isResumedByNextMessage: true, isRequestWake: false }, 'a forgotten task is not woken');
   });
 
+  it('a loss /sleep made (`slept`) never resumes the conversation, not even a tracker\'s request: the person\'s next message wakes it and carries the note', () => {
+    assert.deepEqual(planFor('slept'), { isAutoResume: false, isResumedByNextMessage: true, isRequestWake: false });
+    assert.equal(planFor('slept', { isRequestRequired: true, hasOpenRequest: true }).isRequestWake, false);
+    assert.deepEqual(getHeldLostWorkPlan({ reason: 'slept', isLimitWaitArmed: false }), { isAutoResume: false, isResumedByNextMessage: true, isRequestWake: false });
+    assert.ok(buildLostWorkNote({ ...record, reason: 'slept' }, 'English').includes('the operator put the topic to sleep with /sleep'));
+  });
+
   it('the plan for a process that is still alive (a re-spawn, a switch): resumed at once unless held, and never "your next message resumes it"', () => {
     assert.deepEqual(planFor('restarted'), { isAutoResume: true, isResumedByNextMessage: false, isRequestWake: false });
     assert.deepEqual(planFor('restarted', { msSinceLastAutoResume: 1 }), { isAutoResume: false, isResumedByNextMessage: false, isRequestWake: false });

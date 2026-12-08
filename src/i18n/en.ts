@@ -100,6 +100,7 @@ export const enDict: Record<string, string> = {
     '/effort — reasoning-effort level\n' +
     '/verbosity — output detail and what the topic shows (stream / answers)\n' +
     '/quit /status /output — control\n' +
+    '/sleep — put the agent to sleep now: stop it and drop what would wake it\n' +
     '/compact — compact agent context\n' +
     '/compact_on_idle — auto-compact after idle (toggle)\n' +
     '/compact_self_review — the agent\'s self-review on compaction (toggle)\n' +
@@ -910,6 +911,39 @@ export const enDict: Record<string, string> = {
   'schedule.workerUnreported': '⚠️ Worker "{name}" has been running {elapsed} without a report. Checking on it.',
   'schedule.checkRecovered': '✅ Check "{name}" is back to normal.',
   'schedule.workerResumed': '✅ Worker "{name}" is working again.',
+  'schedule.workerFinishedQuiet': '✅ Worker "{name}" finished ({elapsed}). The agent sleeps and is not woken for it.',
+  'schedule.workerSilentQuiet': '⚠️ Worker "{name}" has been silent for {minutes} min. The agent sleeps and is not woken for it.',
+  'schedule.workerUnreportedQuiet': '⚠️ Worker "{name}" has been running {elapsed} without a report. The agent sleeps and is not woken for it.',
+  'schedule.checkFiredQuiet': '🔔 Check "{name}" fired. The agent sleeps and is not woken for it.',
+
+  'sleep.generalOnlyText': '💤 Send /sleep in a topic: it puts that topic\'s agent to sleep.',
+  'sleep.nothingHereText': '💤 Nothing to put to sleep here.',
+  'sleep.tmuxRefusedText': '💤 /sleep does not work in the tmux Claude mode (deprecated). Switch this topic to another Claude mode first: /claude\\_mode.',
+  'sleep.alreadyAsleepText': '💤 Already asleep — only a message wakes it.',
+  'sleep.confirmTitleText': '💤 Put this topic to sleep now?',
+  'sleep.confirmTurnText': 'The agent is working now: its turn will be interrupted.',
+  'sleep.confirmWorkersText': 'Workers that will be stopped ({count}):',
+  'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmFooterText': 'Everything else that would wake the agent is removed too; your reminders stay. Your next message wakes it.',
+  'sleep.sleepButtonLabel': '💤 Sleep',
+  'sleep.cancelButtonLabel': 'Cancel',
+  'sleep.cancelledText': 'Cancelled — the topic stays awake.',
+  'sleep.staleText': 'Out of date — send /sleep again.',
+  'sleep.failedText': '⚠️ Could not put the topic to sleep: {error}',
+  'sleep.resultTitleText': '💤 Asleep. Your next message wakes the agent.',
+  'sleep.resultRemovedText': 'Removed: {list}.',
+  'sleep.removedJobLabel': '{schedule} · {name}',
+  'sleep.removedCheckLabel': 'check · {name}',
+  'sleep.resultInsideText': 'Stopped inside the agent: {list}.',
+  'sleep.resultInsideTasksText': 'background tasks: {count}',
+  'sleep.resultInsideJobsText': 'its own scheduled jobs: {count}',
+  'sleep.resultWorkersStoppedText': 'Workers stopped: {list}.',
+  'sleep.resultWorkersUnstoppedText': '⚠️ Workers that did not stop: {list}. Their end will be noted here.',
+  'sleep.workerRunDirText': 'run folder {path}',
+  'sleep.workerFolderText': 'worktree {path}',
+  'sleep.resultWorkersQuietText': '⏳ Workers still running: {count} — their end will be noted here, the agent is not woken.',
+  'sleep.resultLimitWaitText': 'The wait for the usage limit\'s reset is cancelled.',
+  'sleep.resultRemindersText': 'Your reminders stay: {count}.',
   'schedule.everyMinutes': 'every {count} min',
   'schedule.everyHours': 'every {count} h at :{minute}',
   'schedule.runsLeftSuffix': ' · runs left: {count}',

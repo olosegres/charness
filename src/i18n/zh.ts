@@ -96,6 +96,7 @@ export const zhDict: Record<string, string> = {
     '/effort — reasoning effort 级别\n' +
     '/verbosity — 输出详细度及话题显示的内容（流 / 回答）\n' +
     '/quit /status /output — 控制\n' +
+    '/sleep — 立即让代理休眠：停止它并移除会唤醒它的一切\n' +
     '/compact — 压缩代理上下文\n' +
     '/compact_on_idle — 空闲后自动压缩（开关）\n' +
     '/compact_self_review — 压缩时的智能体自我复盘（开关）\n' +
@@ -897,6 +898,39 @@ export const zhDict: Record<string, string> = {
   'schedule.workerUnreported': '⚠️ 工作进程「{name}」已运行 {elapsed}，仍未汇报。正在查看。',
   'schedule.checkRecovered': '✅ 检查「{name}」已恢复正常。',
   'schedule.workerResumed': '✅ 工作进程「{name}」又开始工作了。',
+  'schedule.workerFinishedQuiet': '✅ 工作进程「{name}」已结束（{elapsed}）。代理在休眠，不会为此唤醒它。',
+  'schedule.workerSilentQuiet': '⚠️ 工作进程「{name}」已静默 {minutes} 分钟。代理在休眠，不会为此唤醒它。',
+  'schedule.workerUnreportedQuiet': '⚠️ 工作进程「{name}」已运行 {elapsed} 未报告。代理在休眠，不会为此唤醒它。',
+  'schedule.checkFiredQuiet': '🔔 检查「{name}」已触发。代理在休眠，不会为此唤醒它。',
+
+  'sleep.generalOnlyText': '💤 请在话题中发送 /sleep：它会让该话题的代理休眠。',
+  'sleep.nothingHereText': '💤 这里没有可休眠的内容。',
+  'sleep.tmuxRefusedText': '💤 /sleep 不支持 tmux 版 Claude 模式（已弃用）。请先把本话题切换到其他 Claude 模式：/claude\\_mode。',
+  'sleep.alreadyAsleepText': '💤 已在休眠 — 只有消息能唤醒它。',
+  'sleep.confirmTitleText': '💤 现在让此话题休眠？',
+  'sleep.confirmTurnText': '代理正在工作：它的回合将被中断。',
+  'sleep.confirmWorkersText': '将停止的工作进程（{count}）：',
+  'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmFooterText': '其他所有会唤醒代理的东西也会被删除；你的提醒会保留。你的下一条消息会唤醒它。',
+  'sleep.sleepButtonLabel': '💤 休眠',
+  'sleep.cancelButtonLabel': '取消',
+  'sleep.cancelledText': '已取消 — 话题保持唤醒。',
+  'sleep.staleText': '已过期 — 请重新发送 /sleep。',
+  'sleep.failedText': '⚠️ 无法让话题休眠：{error}',
+  'sleep.resultTitleText': '💤 已休眠。你的下一条消息会唤醒代理。',
+  'sleep.resultRemovedText': '已删除：{list}。',
+  'sleep.removedJobLabel': '{schedule} · {name}',
+  'sleep.removedCheckLabel': '检查 · {name}',
+  'sleep.resultInsideText': '已在代理内部停止：{list}。',
+  'sleep.resultInsideTasksText': '后台任务：{count}',
+  'sleep.resultInsideJobsText': '它自己的计划任务：{count}',
+  'sleep.resultWorkersStoppedText': '已停止的工作进程：{list}。',
+  'sleep.resultWorkersUnstoppedText': '⚠️ 未停止的工作进程：{list}。它们结束时会在这里说明。',
+  'sleep.workerRunDirText': '运行目录 {path}',
+  'sleep.workerFolderText': '工作目录 {path}',
+  'sleep.resultWorkersQuietText': '⏳ 仍在运行的工作进程：{count} — 结束时会在这里说明，不会唤醒代理。',
+  'sleep.resultLimitWaitText': '等待用量限制重置已取消。',
+  'sleep.resultRemindersText': '你的提醒保留：{count}。',
   'schedule.everyMinutes': '每 {count} 分钟',
   'schedule.everyHours': '每 {count} 小时，第 :{minute} 分',
   'schedule.runsLeftSuffix': ' · 剩余 {count} 次',
