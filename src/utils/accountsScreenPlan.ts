@@ -3,9 +3,9 @@
  * buttons it carries, on every page of its one message —
  *
  *   - the MAIN screen: the header (where the topic runs; in General the Claude account for all topics), the «Claude Code» and
- *     «OpenCode» sections — every account one block (its line, the usage lines under it), blocks one blank line apart — and three
- *     hint lines; one full-width button per account (Claude first, then OpenCode in OpenCode's provider order), `⚙️ Manage` and
- *     `➕ Add`, and the «use the account for all topics» row while a topic has its own Claude pick;
+ *     «OpenCode» sections — every account one block (its line, the usage lines under it), blocks one blank line apart — three
+ *     hint lines, then «Choose active account:»; one full-width button per account (Claude first, then OpenCode in OpenCode's
+ *     provider order), `⚙️ Manage` and `➕ Add`, and the «use the account for all topics» row while a topic has its own Claude pick;
  *   - ⚙️ MANAGE: «Which account?» and one button per account, then the ACCOUNT screen: 🔑 sign in again · ✏️ rename · 🗑 remove
  *     (a store login of OpenCode: 🔌 disconnect) · ⬅️ back;
  *   - the REMOVAL question of a named OpenCode login (how many topics run on it and where they go) and of a store login;
@@ -210,7 +210,7 @@ export interface AccountsMainInput {
 
 /**
  * @description The main screen: the header, the two sections (every account a block, blocks one blank line apart), the three
- * hints; one full-width button per account — a Claude account that cannot work is `🔑 Claude · <name>` (its sign-in), a named
+ * hints and «Choose active account:» (after an empty line, right above the buttons); one full-width button per account — a Claude account that cannot work is `🔑 Claude · <name>` (its sign-in), a named
  * OpenCode login without its sign-in `🔑 OpenCode · <name>` — then `⚙️ Manage` beside `➕ Add`.
  */
 export function buildAccountsMainView(input: AccountsMainInput): ScreenView {
@@ -222,7 +222,8 @@ export function buildAccountsMainView(input: AccountsMainInput): ScreenView {
   const claudeSection = [t('accounts.claudeSection'), ...claudeBlocks, ...(input.removedDefaultNote === null ? [] : [input.removedDefaultNote])].join('\n\n');
   const openCodeSection = openCodeBlocks.length === 0 ? t('accounts.openCodeNoneYet') : [t('fallback.backendOpenCode'), ...openCodeBlocks].join('\n\n');
   const hints = [t('account.usageHint'), t(input.isGeneral ? 'accounts.tapHintGeneral' : 'accounts.tapHint'), t('account.autoSwitchHint')].join('\n');
-  const text = [header, claudeSection, openCodeSection, hints].join('\n\n');
+  // The last line, on its own after an empty line, sits right above the account buttons it introduces.
+  const text = [header, claudeSection, openCodeSection, hints, t('accounts.chooseActive')].join('\n\n');
 
   const rows: ScreenButton[][] = input.claude.map(({ row }) => [checkIsClaudeRowSignedOut(row)
     ? { text: formatClaudeButton(row, '🔑 '), data: buildAccountLoginCallback(row.name) }

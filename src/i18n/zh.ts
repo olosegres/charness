@@ -1303,6 +1303,7 @@ export const zhDict: Record<string, string> = {
   'accounts.openCodeNoneYet': 'OpenCode — 暂无。➕ 添加 可连接提供商。',
   'accounts.tapHint': '点按账号即可把本话题移到该账号；⚙️ 可重新登录、重命名或删除账号。',
   'accounts.tapHintGeneral': '点按 Claude 账号即可在所有话题中使用（已自行选择的话题保持不变）。\n点按 OpenCode 账号可管理它——OpenCode 账号由各话题自行选择。',
+  'accounts.chooseActive': '选择当前账号：',
   'accounts.oc.notSignedIn': '🔑 未登录',
   'accounts.oc.subscription': '订阅',
   'accounts.oc.envKey': '密钥来自 {variable}',

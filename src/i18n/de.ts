@@ -1309,6 +1309,7 @@ export const deDict: Record<string, string> = {
   'accounts.openCodeNoneYet': 'OpenCode — noch keins. ➕ Hinzufügen verbindet einen Anbieter.',
   'accounts.tapHint': 'Tippe auf ein Konto, um dieses Thema dorthin zu verschieben; ⚙️ meldet eines neu an, benennt es um oder entfernt es.',
   'accounts.tapHintGeneral': 'Tippe auf ein Claude-Konto, um es in allen Themen zu nutzen (Themen mit eigener Wahl behalten sie).\nTippe auf ein OpenCode-Konto, um es zu verwalten — ein Thema wählt sein OpenCode-Konto selbst.',
+  'accounts.chooseActive': 'Aktives Konto wählen:',
   'accounts.oc.notSignedIn': '🔑 nicht angemeldet',
   'accounts.oc.subscription': 'Abo',
   'accounts.oc.envKey': 'Key aus {variable}',

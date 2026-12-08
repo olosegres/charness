@@ -5,7 +5,7 @@
  * `openCodeE2e/fakeOpenCodeLogins.ts` (the sign-ins, each login's models and each named login's own server, a relay that logs which login a
  * prompt came through). OpenCode's own store starts with one ChatGPT sign-in (`openai`). One flow, in order:
  *
- *   1. boot; topic A runs OpenCode on the store login; `/accounts` lists it in the «OpenCode» section, the hints close the screen;
+ *   1. boot; topic A runs OpenCode on the store login; `/accounts` lists it in the «OpenCode» section, the hints, then «Choose active account:» close the screen;
  *   2. ➕ → OpenCode · OpenRouter → «Team» → the key: the provider's FIRST account goes into OpenCode's own store under that name;
  *   3. ➕ → OpenCode · OpenRouter → «Research» → the key: a second one becomes a named login with its own sign-in file;
  *   4. ➕ → OpenCode · OpenAI → «Second» → 🌐 the browser method: the link is relayed; meanwhile another topic's browser sign-in («Third»)
@@ -342,7 +342,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const screen = await openAccounts(driverA, topicA.threadId);
     assert.match(screen.text, new RegExp(`^👤 This topic runs on: OpenCode «openai» · openai/${gpt.replace('.', '\\.')}\\n\\nClaude Code\\n\\n`));
     assert.ok(screen.text.includes(`\n\nOpenCode\n\n✓ openai — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('store')} · topics: 1\n\n`), screen.text);
-    assert.ok(screen.text.endsWith(`\n\n${enDict['account.usageHint']}\n${enDict['accounts.tapHint']}\n${enDict['account.autoSwitchHint']}`), 'the three hints close the screen');
+    assert.ok(screen.text.endsWith(`\n\n${enDict['account.usageHint']}\n${enDict['accounts.tapHint']}\n${enDict['account.autoSwitchHint']}\n\nChoose active account:`), 'the three hints, then «Choose active account:» on its own after an empty line, right above the account buttons');
     assert.deepEqual(driverA.getKeyboardLabels(screen).at(-1), ['⚙️ Manage', '➕ Add']);
   });
 

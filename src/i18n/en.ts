@@ -1354,6 +1354,7 @@ export const enDict: Record<string, string> = {
   'accounts.openCodeNoneYet': 'OpenCode — none yet. ➕ Add connects a provider.',
   'accounts.tapHint': 'Tap an account to move this topic to it; ⚙️ signs one in again, renames or removes it.',
   'accounts.tapHintGeneral': 'Tap a Claude account to use it in all topics (topics with their own pick keep it).\nTap an OpenCode account to manage it — a topic picks its OpenCode account itself.',
+  'accounts.chooseActive': 'Choose active account:',
   'accounts.oc.notSignedIn': '🔑 not signed in',
   'accounts.oc.subscription': 'subscription',
   'accounts.oc.envKey': 'key from {variable}',

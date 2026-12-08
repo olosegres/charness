@@ -1309,6 +1309,7 @@ export const kaDict: Record<string, string> = {
   'accounts.openCodeNoneYet': 'OpenCode — ჯერ არცერთი. ➕ დამატება აკავშირებს პროვაიდერს.',
   'accounts.tapHint': 'შეეხეთ ანგარიშს, რომ ეს თემა მასზე გადაიტანოთ; ⚙️ — ხელახლა შესვლა, გადარქმევა ან წაშლა.',
   'accounts.tapHintGeneral': 'შეეხეთ Claude-ის ანგარიშს, რომ ყველა თემაში გამოიყენოთ (საკუთარი არჩევანის მქონე თემები მას ინარჩუნებენ).\nშეეხეთ OpenCode-ის ანგარიშს მის სამართავად — OpenCode-ის ანგარიშს თემა თავად ირჩევს.',
+  'accounts.chooseActive': 'აირჩიეთ აქტიური ანგარიში:',
   'accounts.oc.notSignedIn': '🔑 შესული არ არის',
   'accounts.oc.subscription': 'გამოწერა',
   'accounts.oc.envKey': 'გასაღები {variable}-დან',

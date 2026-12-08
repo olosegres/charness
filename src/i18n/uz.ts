@@ -1309,6 +1309,7 @@ export const uzDict: Record<string, string> = {
   'accounts.openCodeNoneYet': 'OpenCode — hozircha yo‘q. ➕ Qo‘shish provayderni ulaydi.',
   'accounts.tapHint': 'Bu mavzuni hisobga o‘tkazish uchun unga bosing; ⚙️ — qayta kirish, nomini o‘zgartirish yoki o‘chirish.',
   'accounts.tapHintGeneral': 'Claude hisobini barcha mavzularda ishlatish uchun unga bosing (o‘z tanlovi bor mavzular uni saqlaydi).\nOpenCode hisobini boshqarish uchun unga bosing — OpenCode hisobini mavzu o‘zi tanlaydi.',
+  'accounts.chooseActive': 'Faol hisobni tanlang:',
   'accounts.oc.notSignedIn': '🔑 kirilmagan',
   'accounts.oc.subscription': 'obuna',
   'accounts.oc.envKey': '{variable} dan kalit',

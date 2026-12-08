@@ -266,6 +266,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       'Claude Code\n\n✓ Main — me@example.com, personal max',
       'OpenCode — none yet. ➕ Add connects a provider.',
       'Usage: % of each window used, then when it resets (🔄 in 2h = in two hours).\nTap an account to move this topic to it; ⚙️ signs one in again, renames or removes it.\nWhat happens on a usage limit is set in /limits_autoswitch.',
+      'Choose active account:',
     ].join('\n\n'));
     assert.deepEqual(harness.getKeyboardData(picker), [['acct_use_default'], ['acct_mgl', 'acct_addmenu']]);
     assert.deepEqual(harness.getKeyboardLabels(picker), [['✓ Claude · Main · me@example.com'], ['⚙️ Manage', '➕ Add']]);

@@ -1315,6 +1315,7 @@ export const ukDict: Record<string, string> = {
   'accounts.openCodeNoneYet': 'OpenCode — поки немає. ➕ Додати підключає провайдера.',
   'accounts.tapHint': 'Натисни на обліковий запис, щоб перенести на нього цей топік; ⚙️ — увійти знову, перейменувати чи видалити.',
   'accounts.tapHintGeneral': 'Натисни на обліковий запис Claude, щоб використовувати його в усіх топіках (топіки з власним вибором його зберігають).\nНатисни на обліковий запис OpenCode, щоб керувати ним — обліковий запис OpenCode топік обирає сам.',
+  'accounts.chooseActive': 'Обери активний обліковий запис:',
   'accounts.oc.notSignedIn': '🔑 вхід не виконано',
   'accounts.oc.subscription': 'підписка',
   'accounts.oc.envKey': 'ключ із {variable}',

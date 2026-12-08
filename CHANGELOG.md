@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**`/accounts` ends with «Choose active account:» right above the account buttons.** The line stands on its own after an empty line, so it is clear that the buttons below it pick the account.
+
 **A Claude account you just signed in shows as signed in at once on a busy machine too.** The bot now waits up to 20 seconds (it was 5) for Claude Code's answer about the sign-in; before, a slow answer was dropped, the confirmation read «signed in: ? (?)» and the account looked signed out until the next check about five minutes later.
 
 **`/esc` at the sign-in menu of an OpenCode account that runs on an environment key no longer says «the new account … was not kept».** After such an account was renamed in `/accounts`, cancelling its sign-in again claimed the account was dropped, while it stayed with its name. Now that line comes only for a provider's first account a ➕ Add is creating.

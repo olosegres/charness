@@ -1313,6 +1313,7 @@ export const ruDict: Record<string, string> = {
   'accounts.openCodeNoneYet': 'OpenCode — пока нет. ➕ Добавить подключает провайдера.',
   'accounts.tapHint': 'Нажми на аккаунт, чтобы перенести на него этот топик; ⚙️ — войти заново, переименовать или удалить.',
   'accounts.tapHintGeneral': 'Нажми на аккаунт Claude, чтобы использовать его во всех топиках (топики со своим выбором его сохраняют).\nНажми на аккаунт OpenCode, чтобы управлять им — аккаунт OpenCode топик выбирает сам.',
+  'accounts.chooseActive': 'Выбери активный аккаунт:',
   'accounts.oc.notSignedIn': '🔑 вход не выполнен',
   'accounts.oc.subscription': 'подписка',
   'accounts.oc.envKey': 'ключ из {variable}',

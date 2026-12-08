@@ -460,7 +460,7 @@ the «Switching…» edit and hands the hold to the switch, so a stop under way 
 registered by `modelProviders.ts`): every Claude account profile (`utils/claudeProfiles.ts`) and every OpenCode account (`readOpenCodeAccounts`
 port → `listOpenCodeAccounts`: the store login of each provider OpenCode has, and the named logins) on one screen, drawn by the pure
 `utils/accountsScreenPlan.ts`. **Main screen:** the header (where the topic runs), the «Claude Code» and «OpenCode» sections — each account a
-block (its line, its usage lines), blocks one blank line apart — three hint lines; one full-width button per account, then `[⚙️ Manage] [➕ Add]`
+block (its line, its usage lines), blocks one blank line apart — three hint lines, then «Choose active account:» (`accounts.chooseActive`) after an empty line, right above the buttons; one full-width button per account, then `[⚙️ Manage] [➕ Add]`
 (`acct_mgl`, `acct_addmenu`) and, while the topic has its own Claude pick, `acct_follow`. A Claude row is `acct_use_<name>` (signed out:
 `acct_login_<name>`, `🔑 Claude · <name>`); an OpenCode row is `acct_oc_<rev>_<i>`: the REVISION of the account list the message was drawn
 with (`screenSnapshots`, per message, the newest 50; every drawing of the message stores a new one) and the index in it. A button resolves anew
@@ -517,7 +517,7 @@ Under each row the picker prints the profile's usage windows (`utils/claudeProfi
 weekly — percent USED, a space, a relative reset `5h 5% 🔄 in 4h` (`formatClaudeUsageBucket`; no arrow; an unknown 5h reset shows the weekly one, no
 reset at all the bare percent; the Fable part is written only when the snapshot has that window — `account.row.usageFable`)); an OpenCode account's
 usage comes from the `getOpenCodeAccountUsage` port (the store's `openCodeProviderUsage`, a named login's persisted record). The usage hint
-(`account.usageHint`, which says the percentages are used) is the first of the three hint lines that close the screen; the `/limits` board carries the same figures on its buttons and says what they mean in its legend. The lines are read off the record's snapshot
+(`account.usageHint`, which says the percentages are used) is the first of the three hint lines above the closing «Choose active account:»; the `/limits` board carries the same figures on its buttons and says what they mean in its legend. The lines are read off the record's snapshot
 after `refreshClaudeUsage({ maxAgeMs })` ran beside the status probes; the default profile's probe result
 goes to its hidden record too, so the usage ranking and the CLI twin know whether it is signed in. The auto-switch-on-limit toggle left the picker for `/limits_autoswitch` (a pointer line stays); `/account autoswitch
 on|off` and the old `acct_autosw_on` / `acct_autosw_off` buttons still work and write the same setting through the

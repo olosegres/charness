@@ -64,6 +64,7 @@ test('the main screen: the header, «Claude Code» and «OpenCode» with every a
     '✓ Second — OpenAI · ChatGPT plus, second@example.com · topics: 1',
     '• Off — OpenAI · 🔑 not signed in',
     'Usage: % of each window used, then when it resets (🔄 in 2h = in two hours).\nTap an account to move this topic to it; ⚙️ signs one in again, renames or removes it.\nWhat happens on a usage limit is set in /limits_autoswitch.',
+    'Choose active account:',
   ].join('\n\n'));
   assert.deepEqual(getLabels(view), [
     ['Claude · Main · me@example.com'],
@@ -85,6 +86,7 @@ test('General: its own header and hint lines; no OpenCode account at all says so
     'Claude Code\n\nNOTE',
     'OpenCode — none yet. ➕ Add connects a provider.',
     'Usage: % of each window used, then when it resets (🔄 in 2h = in two hours).\nTap a Claude account to use it in all topics (topics with their own pick keep it).\nTap an OpenCode account to manage it — a topic picks its OpenCode account itself.\nWhat happens on a usage limit is set in /limits_autoswitch.',
+    'Choose active account:',
   ].join('\n\n'));
   assert.deepEqual(getData(view), [['acct_mgl', 'acct_addmenu']]);
 });

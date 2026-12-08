@@ -1310,6 +1310,7 @@ export const ptDict: Record<string, string> = {
   'accounts.openCodeNoneYet': 'OpenCode — nenhuma ainda. ➕ Adicionar liga um fornecedor.',
   'accounts.tapHint': 'Toca numa conta para mover este tópico para ela; ⚙️ volta a iniciar sessão, muda o nome ou remove-a.',
   'accounts.tapHintGeneral': 'Toca numa conta Claude para a usar em todos os tópicos (os tópicos com escolha própria mantêm-na).\nToca numa conta OpenCode para a gerir — cada tópico escolhe a sua conta OpenCode.',
+  'accounts.chooseActive': 'Escolhe a conta ativa:',
   'accounts.oc.notSignedIn': '🔑 sem sessão iniciada',
   'accounts.oc.subscription': 'subscrição',
   'accounts.oc.envKey': 'chave de {variable}',
