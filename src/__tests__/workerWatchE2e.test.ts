@@ -214,7 +214,7 @@ describe('A worker watch end to end: built charness, fake Bot API, a fake orches
     assert.ok(alert);
     alertMessageId = alert.message_id;
     assert.equal(alert.isSilent, true);
-    assert.match(alert.text, new RegExp(`^✅ Worker "${shownWatchName}" finished \\(\\d+ min\\)\\. Reading the result\\.$`), alert.text);
+    assert.match(alert.text, new RegExp(`^✅ Worker "${shownWatchName}" finished \\(\\d+ min\\)\\.$`), `who and how long, nothing after it: ${alert.text}`);
     assert.doesNotMatch(alert.text, new RegExp(`kill -0|find |${fakeGoneWorkerPid}`), 'the command and its output stay out of the topic');
     await getCharness().waitFor('the agent woken by the check to list its schedules', agentTimeoutMs, () => getToolCalls('schedule_list').length === 1);
     assert.ok(!fakeTelegram.pinEvents.some((event) => event.messageId === alertMessageId), 'the alert has no pin event of any kind');
