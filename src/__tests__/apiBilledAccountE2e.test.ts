@@ -32,6 +32,7 @@
  *     notice in the topic, and the run's request is answered too and no longer woken
  *   → an account added through «➕ Claude account» (a subscription) by mistake: its own screen (⚙️ → the account) signs it in again
  *     as an API account — `claude auth login --console` in its directory, the Console link's wording — and it is 💳 after it
+ *   → a sign-in whose `claude auth status` answers in 8 s (a loaded host) still ends signed in at once: the bot waits 20 s for it
  *
  * What the unit tests cover instead: the key paste in the sign-in (`agentLogin.test.ts`), its check and storage
  * (`claudeAccounts.test.ts`, `claudeApiAccount.test.ts`), the trace redaction (`claudeApiAccount.test.ts`).
@@ -48,7 +49,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeClaudeApiErrorOnceFileName, fakeClaudeExitFlushDelayFileName, fakeClaudeLoginUrl, fakeTurnCostUsd, getFlagValues, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeApiErrorOnceFileName, fakeClaudeAuthStatusDelayFileName, fakeClaudeExitFlushDelayFileName, fakeClaudeLoginUrl, fakeTurnCostUsd, getFlagValues, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -97,6 +98,11 @@ const keyAccount = 'credits';
 /** An account added through «➕ Claude account» (a subscription) and then signed in again as an API account from its own screen. */
 const misfiledLabel = 'Misfiled';
 const misfiledAccount = 'misfiled';
+/** An account whose sign-in ends while `claude auth status` answers slowly. */
+const slowLabel = 'Slow';
+const slowAccount = 'slow';
+/** Over the old 5 s probe wait, well under the 20 s one. */
+const slowAuthStatusDelayMs = 8_000;
 /** A key of the bot's OWN environment: it must reach no session and no sign-in. Never a real key. */
 const botEnvApiKey = `sk-ant-api03-${'b'.repeat(40)}`;
 /** The key the seeded account holds. Never a real key. */
@@ -495,5 +501,25 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     assert.equal(readPersistedState(getLayout()).claudeProfiles?.[misfiledAccount]?.billing, 'api', 'the account is an API account now');
     const after = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
     assert.match(after.text, new RegExp(`• ${misfiledLabel} — ops@example\\.com, 💳 API · pay per use`));
+  });
+
+  it('a sign-in whose `claude auth status` answers slowly (a loaded host: 8 s) still ends with the account signed in at once — the bot waits 20 s for it, not 5', async () => {
+    const delayFile = path.join(getLayout().fakeStateDir, fakeClaudeAuthStatusDelayFileName);
+    fs.writeFileSync(delayFile, slowAuthStatusDelayMs.toString());
+    try {
+      await topic.sendAndAwaitReply(`/accounts add ${slowLabel} api`, `API account ${slowLabel} created`);
+      await topic.waitForMessage('the Console sign-in link', (message) => message.text.includes(`${fakeClaudeLoginUrl}&method=console`) && message.text.includes(slowLabel));
+      fakeTelegram.pushOperatorMessage(topicThreadId, pastedCode);
+      const findConfirmation = (): string | undefined => topic.listMessages()
+        .find((message) => message.text.startsWith(`✅ API account ${slowLabel} signed in`) || message.text.startsWith(`✅ Profile ${slowLabel} signed in`))?.text;
+      await getCharness().waitFor('the sign-in confirmation', slowAuthStatusDelayMs + replyTimeoutMs, () => findConfirmation() !== undefined);
+      const confirmation = findConfirmation() ?? '';
+      assert.match(confirmation, /ops@example\.com — Claude Console organization Example Org/, `the probe's answer was read: ${confirmation}`);
+      const record = readPersistedState(getLayout()).claudeProfiles?.[slowAccount];
+      assert.equal(record?.loggedIn, true, 'signed in at once, not at the next scan five minutes later');
+      assert.equal(record?.billing, 'api');
+    } finally {
+      fs.rmSync(delayFile, { force: true });
+    }
   });
 });

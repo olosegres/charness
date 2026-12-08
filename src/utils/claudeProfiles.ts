@@ -546,6 +546,13 @@ export function parseClaudeAuthStatus(statusJson: string): ClaudeAuthStatus | nu
   };
 }
 
+/**
+ * How long the bot waits for one `claude auth status` (the sign-in's own probe, the account scans). The CLI answers in about a second on a
+ * calm host but can take several on a loaded one; a probe that times out records nothing, so a just signed-in account showed as not
+ * signed in until the next scan five minutes later. 20 s (the owner's choice, 2026-12-08; it was 5 s).
+ */
+export const claudeAuthStatusProbeTimeoutMs = 20_000;
+
 /** The `apiKeySource` of a key a `claude auth login --console` created and stored in the profile's own `.claude.json`. */
 export const claudeConsoleLoginKeySource = '/login managed key';
 

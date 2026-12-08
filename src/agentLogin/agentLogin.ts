@@ -19,6 +19,7 @@ import {
 } from '../utils/claudeAuthLogin';
 import {
   checkIsAnthropicSecretLike,
+  claudeAuthStatusProbeTimeoutMs,
   extractAnthropicApiKey,
   getClaudeAuthCommandEnvironment,
   parseClaudeAuthStatus,
@@ -92,7 +93,6 @@ interface PendingAuthLogin {
 const authLoginUrlTimeoutMs = 120_000;
 const authLoginPtyCols = 100;
 const authLoginPtyRows = 40;
-const authStatusProbeTimeoutMs = 5_000;
 
 // ── OpenCode `/connect` OAuth (subscription) — out-of-band pty flow ───────────
 // Mirrors the Claude `/login` driver above but drives `opencode auth login
@@ -303,7 +303,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       const { stdout } = await execFileAsync(
         resolveClaudeBinary(),
         ['auth', 'status', '--json'],
-        { timeout: authStatusProbeTimeoutMs, env: getClaudeAuthCommandEnvironment(configDir) },
+        { timeout: claudeAuthStatusProbeTimeoutMs, env: getClaudeAuthCommandEnvironment(configDir) },
       );
       return parseClaudeAuthStatus(stdout);
     } catch (e) {

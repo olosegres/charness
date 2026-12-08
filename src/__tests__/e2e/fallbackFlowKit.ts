@@ -147,9 +147,10 @@ export function getAccountConfigDir(layout: IsolatedInstanceLayout, name: string
 const slowAuthProbeRestartLimit = 3;
 
 /**
- * @description Wait until the boot's account scan recorded what `checkIsRecorded` asks. The bot gives `claude auth status` 5 s and asks
- * an account that gave no answer again only after 5 minutes; the fake `claude` (node + tsx) takes about 1 s on a calm box but can start
- * slower than 5 s while a full flow run boots several instances at once (seen in two flows: both probes of a boot timed out, and every
+ * @description Wait until the boot's account scan recorded what `checkIsRecorded` asks. The bot gives `claude auth status` 20 s
+ * (`claudeAuthStatusProbeTimeoutMs`; it was 5 s) and asks an account that gave no answer again only after 5 minutes; the fake `claude`
+ * (node + tsx) takes about 1 s on a calm box but started slower than the old 5 s while a full flow run booted several instances at once
+ * (seen in two flows: both probes of a boot timed out, and every
  * later step failed with it). Only that proven case — the bot's own «gave no status: timed out» line for `configDir`, new since the
  * last boot — restarts the bot (`restart`), logged, at most {@link slowAuthProbeRestartLimit} times: a restart forgets the 5-minute
  * window and its boot scan probes again. Anything else fails the step as before.

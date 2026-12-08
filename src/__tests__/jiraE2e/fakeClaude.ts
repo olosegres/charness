@@ -59,6 +59,7 @@ import {
   fakeClaudeRefuseLaunchFileName,
   fakeClaudeLaunchRefusalDelayFileName,
   fakeClaudeLaunchDelayFileName,
+  fakeClaudeAuthStatusDelayFileName,
   getFakeClaudeTranscriptPath,
   getFakeClaudeUnrestorableConversationFileName,
   getFlagValues,
@@ -1891,7 +1892,9 @@ async function main(): Promise<void> {
     }
     // `claude auth status` of a directory with a key or a login the fake knows: what the real CLI answers (exit 0).
     // Every other call gets the version line it always got (a status the bot cannot parse is "unknown", never "signed out").
-    const status = argv.includes('auth') && argv.includes('status') ? getFakeAuthStatus(apiKey.source) : null;
+    const isAuthStatus = argv.includes('auth') && argv.includes('status');
+    if (isAuthStatus) await waitForDelayFile(fakeClaudeAuthStatusDelayFileName);
+    const status = isAuthStatus ? getFakeAuthStatus(apiKey.source) : null;
     process.stdout.write(status === null ? `${fakeClaudeVersion}\n` : `${JSON.stringify(status)}\n`);
     // The real CLI exits 1 for a directory that is not signed in, its JSON still on stdout.
     if (status?.loggedIn === false) process.exitCode = 1;

@@ -67,6 +67,11 @@ export const fakeClaudeLaunchRefusalDelayFileName = 'launch-refusal-delay-ms';
  * command inside the wake a message makes.
  */
 export const fakeClaudeLaunchDelayFileName = 'launch-delay-ms';
+/**
+ * A file in the fake's state dir whose content (ms) makes every `claude auth status` wait that long before it answers — a CLI slow to
+ * start on a loaded host. A flow checks the bot still reads the answer (its probe waits 20 s).
+ */
+export const fakeClaudeAuthStatusDelayFileName = 'auth-status-delay-ms';
 /** The CLI version the fake reports on `system/init` — the first one whose stream carries the background-task list (L-D10). */
 export const fakeClaudeCodeVersion = '2.1.287';
 export const fakeClaudeVersion = `${fakeClaudeCodeVersion} (Claude Code)`;
