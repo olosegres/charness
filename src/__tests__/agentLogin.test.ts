@@ -312,7 +312,22 @@ describe('agentLogin: the sign-in drivers', () => {
     await login.submitClaudeAuthLoginCode(key, pastedCode, secretMessageId);
     await waitUntil('the sign-in outcome', () => recorded.replies.some((reply) => reply.includes('ops@example.com')));
     assert.match(recorded.replies.at(-1) ?? '', /API account console signed in: ops@example\.com — Claude Console organization Example Org/);
+    assert.ok(!(recorded.replies.at(-1) ?? '').includes('From now on'), 'an account that always was an API account gets no «from now on» line');
     assert.equal(recorded.profileReports[0]?.status?.billing, 'api');
+  });
+
+  it('a subscription account signed in again as an API account (💳): the confirmation adds that its topics and agents now pay per request', async () => {
+    const profileDir = path.join(workDir, 'claude-profiles', 'converted');
+    fs.mkdirSync(profileDir, { recursive: true });
+    const recorded = createRecordedPorts(JSON.stringify({
+      loggedIn: true, authMethod: 'api_key', apiKeySource: '/login managed key', email: 'ops@example.com', orgName: 'Example Org',
+    }));
+    const login = createAgentLogin(recorded.ports);
+    await login.startClaudeAuthLogin(key, { name: 'converted', configDir: profileDir, billing: 'api', isBecomingApi: true });
+    await waitUntil('the sign-in link', () => recorded.replies.some((reply) => reply.includes(claudeLoginUrl)));
+    await login.submitClaudeAuthLoginCode(key, pastedCode, secretMessageId);
+    await waitUntil('the sign-in outcome', () => recorded.replies.some((reply) => reply.includes('ops@example.com')));
+    assert.match(recorded.replies.at(-1) ?? '', /^✅ API account converted signed in: [^\n]*\n💳 From now on, every topic and agent on «converted» pays per request from its API credits, not from a subscription\.$/);
   });
 
   it('a key pasted into an API account\'s sign-in is deleted, never typed into the CLI, stops the Console login and goes to the bot', async () => {

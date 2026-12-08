@@ -1121,6 +1121,7 @@ export const esDict: Record<string, string> = {
   'account.createdApi': '✅ Cuenta de API {name} creada (se cobra del crédito de API de una organización de Claude Console). Iniciando su sesión…',
   'account.login_url_api': '🔐 Inicia sesión en Claude Console para la cuenta de API {name}. Abre este enlace, entra en la organización de Console cuyo crédito de API debe usar (Claude Code crea allí una clave de API y la guarda solo para esta cuenta) y pega aquí el código. O pega en su lugar una clave de API existente (sk-ant-api…): el mensaje se borra al instante:\n{url}',
   'account.login_success_api': '✅ Cuenta de API {name} conectada: {email} — organización de Claude Console {org}. Cada petición se cobra del crédito de API de esa organización.',
+  'account.becameApiNote': '💳 A partir de ahora, cada tema y agente en «{name}» paga cada solicitud con sus créditos de API, no con una suscripción.',
   'account.apiKeyNotApiAccount': '🔐 Parecía una clave de Anthropic, así que el mensaje se borró. Este inicio de sesión es para una suscripción de Claude; para usar una clave de API, añade una cuenta de API: /accounts add <nombre> api.',
   'account.apiKeyInvalidShape': '🔐 Borrado: no es una clave de API de Claude (empieza por sk-ant-api…). Pega el código de la página de inicio de sesión o una clave de API.',
   'account.apiKeyAsName': '🔐 Parecía una clave de Anthropic, así que el mensaje se borró. Envía primero un nombre para la cuenta (hasta {max} caracteres); pega la clave cuando llegue su enlace de inicio de sesión.',

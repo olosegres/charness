@@ -17,7 +17,7 @@ import { keyToString } from '../../../sessionKey';
 import { t } from '../../../i18n';
 import type { InboundCommand } from '../../../platform/inbound';
 import type { ClaudeConfigDirApplyResult } from '../../../adapters/claudeConfigDir';
-import { appendLimitsListNote, type ClaudeLoginProfile } from '../../../agentLogin/agentLogin';
+import { appendBecameApiNote, appendLimitsListNote, type ClaudeLoginProfile } from '../../../agentLogin/agentLogin';
 import { getRunningModelOfAccount, listOpenCodeModelsOfProvider, parseOpenCodeModelLabel, type FallbackChainEntry } from '../../../utils/fallbackChain';
 import type { BackendFamily } from '../../../utils/backendSwitchPlan';
 import {
@@ -486,7 +486,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     if (status?.loggedIn) await applyClaudeProfileEverywhere();
     console.log(`[account] ${profile.name}: an API key was stored (${check === 'valid' ? 'accepted by the API' : 'not verified'})`);
     return appendLimitsListNote(
-      t(check === 'valid' ? 'account.apiKeySaved' : 'account.apiKeySavedUnverified', { name: label }),
+      appendBecameApiNote(t(check === 'valid' ? 'account.apiKeySaved' : 'account.apiKeySavedUnverified', { name: label }), profile),
       label,
       checkIsProfileMissingFromLimitsList(profile.name),
     );
@@ -775,8 +775,10 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       // The directory may be gone (a hand-cleaned DATA_DIR): recreate the layout so the login has a home.
       createClaudeProfileLayout({ dataDir: getDataDir(), name });
     }
-    // An API account signs in to the Claude Console again (or takes a pasted key), never the subscription.
-    await startClaudeProfileLogin(key, { name, configDir: resolveDir(name), ...(billing === 'api' ? { billing } : {}) });
+    // An API account signs in to the Claude Console again (or takes a pasted key), never the subscription; one that was not an API account
+    // until now is marked so, and its confirmation says that its topics and agents now pay per request.
+    const isBecomingApi = billing === 'api' && readBilling(name) !== 'api';
+    await startClaudeProfileLogin(key, { name, configDir: resolveDir(name), ...(billing === 'api' ? { billing } : {}), ...(isBecomingApi ? { isBecomingApi } : {}) });
     return '';
   }
 

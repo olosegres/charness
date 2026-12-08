@@ -6,7 +6,7 @@
 
 **`/esc` at the sign-in menu of an OpenCode account that runs on an environment key no longer says «the new account … was not kept».** After such an account was renamed in `/accounts`, cancelling its sign-in again claimed the account was dropped, while it stayed with its name. Now that line comes only for a provider's first account a ➕ Add is creating.
 
-**A Claude account added as a subscription by mistake can be signed in again as an API account.** Its own screen in `/accounts` (⚙️ Manage → the account) has a new «💳 Sign in again as an API account» button: it opens the Claude Console sign-in (or takes a pasted API key) instead of the claude.ai link, and the account is billed to the Console organization's API credits after it. Before, 🔑 of such an account only ever offered the subscription link.
+**A Claude account added as a subscription by mistake can be signed in again as an API account.** Its own screen in `/accounts` (⚙️ Manage → the account) has a new «💳 Sign in again as an API account» button: it opens the Claude Console sign-in (or takes a pasted API key) instead of the claude.ai link, and the account is billed to the Console organization's API credits after it — its confirmation says so: from then on every topic and agent on it pays per request. Before, 🔑 of such an account only ever offered the subscription link.
 
 **A worker watch's «finished» line now ends at how long the worker ran.** It reads «✅ Worker "builder S2" finished (2 h 5 min).» — the trailing «Reading the result.» is gone in every language.
 
