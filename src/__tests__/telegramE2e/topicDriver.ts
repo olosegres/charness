@@ -26,10 +26,13 @@ export class TopicDriver {
     return this.fakeTelegram.listBotMessages(this.threadId);
   }
 
-  /** @description Wait for a bot message `check` accepts, newest first; resolves it. */
-  async waitForMessage(description: string, check: (message: FakeTelegramMessage) => boolean): Promise<FakeTelegramMessage> {
+  /**
+   * @description Wait for a bot message `check` accepts, newest first; resolves it. `timeoutMs`: a reply the bot gives only after a wait
+   * of its own (a probe it allows a set time) waits that much longer than the driver's usual reply time.
+   */
+  async waitForMessage(description: string, check: (message: FakeTelegramMessage) => boolean, timeoutMs: number = this.replyTimeoutMs): Promise<FakeTelegramMessage> {
     let found: FakeTelegramMessage | undefined;
-    await this.getCharness().waitFor(description, this.replyTimeoutMs, () => {
+    await this.getCharness().waitFor(description, timeoutMs, () => {
       found = [...this.listMessages()].reverse().find(check);
       return found !== undefined;
     });

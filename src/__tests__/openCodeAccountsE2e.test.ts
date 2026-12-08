@@ -72,6 +72,7 @@ import {
 import { computeResetsAtIso, listSwitchNotices, openLimitsBoard, readPersistedState, restartCharnessWithState, startCharnessOnInstance, type PersistedState } from './e2e/fallbackFlowKit';
 import { getOpenCodeLoginKey, parseOpenCodeCredentials } from '../utils/openCodeUsage';
 import { enDict } from '../i18n/en';
+import { claudeAuthStatusProbeTimeoutMs } from '../utils/claudeProfiles';
 import { openCodeAdapterName } from '../adapters/adapterNames';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -97,6 +98,11 @@ const teamKey = `sk-or-v1-${'1a2b3c4d'.repeat(8)}`;
 const researchKey = `sk-or-v1-${'9f8e7d6c'.repeat(8)}`;
 
 const replyTimeoutMs = 20 * 1000;
+/**
+ * The main `/accounts` screen is drawn only after every Claude account's `claude auth status`, which the bot allows
+ * `claudeAuthStatusProbeTimeoutMs` (the fake CLI answers late on a loaded box): a wait of the usual reply time alone gave up first.
+ */
+const accountsScreenTimeoutMs = claudeAuthStatusProbeTimeoutMs + replyTimeoutMs;
 const agentStartTimeoutMs = 60 * 1000;
 /** One send pacer interval and a margin: a line already on its way is in the topic after it. */
 const pacerSettleMs = 5000;
@@ -206,7 +212,7 @@ async function tapButton(driver: TopicDriver, screen: FakeTelegramMessage, label
 
 async function openAccounts(driver: TopicDriver, threadId: number): Promise<FakeTelegramMessage> {
   const sentMessageId = fakeTelegram.pushOperatorMessage(threadId, '/accounts');
-  return driver.waitForMessage('the /accounts screen', (message) => message.message_id > sentMessageId && driver.getKeyboardData(message).flat().includes('acct_addmenu'));
+  return driver.waitForMessage('the /accounts screen', (message) => message.message_id > sentMessageId && driver.getKeyboardData(message).flat().includes('acct_addmenu'), accountsScreenTimeoutMs);
 }
 
 /** ➕ → the service menu → `service` → the name prompt (a new message); resolves it. */
