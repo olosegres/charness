@@ -911,7 +911,7 @@ export const kaDict: Record<string, string> = {
   'sleep.confirmTurnText': 'აგენტი ახლა მუშაობს: მისი სვლა შეწყდება.',
   'sleep.confirmWorkersText': 'გაჩერდება ვორკერები ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
-  'sleep.confirmFooterText': 'ყველაფერი დანარჩენი, რაც აგენტს გააღვიძებდა, ასევე წაიშლება; შენი შეხსენებები რჩება. შენი შემდეგი შეტყობინება გააღვიძებს.',
+  'sleep.confirmFooterText': 'ყველაფერი დანარჩენი, რაც აგენტს გააღვიძებდა, ასევე წაიშლება. შენი შემდეგი შეტყობინება გააღვიძებს.',
   'sleep.sleepButtonLabel': '💤 დაძინება',
   'sleep.cancelButtonLabel': 'გაუქმება',
   'sleep.cancelledText': 'გაუქმდა — თემა ფხიზლად რჩება.',
@@ -919,8 +919,8 @@ export const kaDict: Record<string, string> = {
   'sleep.failedText': '⚠️ თემის დაძინება ვერ მოხერხდა: {error}',
   'sleep.resultTitleText': '💤 სძინავს. შენი შემდეგი შეტყობინება აგენტს გააღვიძებს.',
   'sleep.resultRemovedText': 'წაიშალა: {list}.',
-  'sleep.removedJobLabel': '{schedule} · {name}',
-  'sleep.removedCheckLabel': 'შემოწმება · {name}',
+  'sleep.jobLabel': '{schedule} · {name}',
+  'sleep.checkLabel': 'შემოწმება · {name}',
   'sleep.resultInsideText': 'აგენტის შიგნით გაჩერდა: {list}.',
   'sleep.resultInsideTasksText': 'ფონური დავალებები: {count}',
   'sleep.resultInsideJobsText': 'მისი საკუთარი დაგეგმილი სამუშაოები: {count}',
@@ -931,6 +931,8 @@ export const kaDict: Record<string, string> = {
   'sleep.resultWorkersQuietText': '⏳ ჯერ კიდევ მომუშავე ვორკერები: {count} — მათ დასრულებას აქ აღვნიშნავ, აგენტს არ გავაღვიძებ.',
   'sleep.resultLimitWaitText': 'ლიმიტის განულების მოლოდინი გაუქმდა.',
   'sleep.resultRemindersText': 'შენი შეხსენებები რჩება: {count}.',
+  'sleep.keptHeaderText': 'რჩება:',
+  'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'ყოველ {count} წუთში',
   'schedule.everyHours': 'ყოველ {count} საათში, :{minute}-ზე',
   'schedule.runsLeftSuffix': ' · დარჩენილი გაშვებები: {count}',
@@ -948,9 +950,9 @@ export const kaDict: Record<string, string> = {
   'schedule.currentTimeNote':
     'Current time is {now} in timezone {zone}. Resolve every relative time phrasing ("tomorrow", "in 2 hours", "9am") against THAT clock — the schedule fires in the same timezone.',
   'schedule.forwardPromptTemplate':
-    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run), translating any time phrasing into the right schedule, then confirm to the user IN GEORGIAN what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
+    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run; pass isUserRequested: true — the user asked for this job), translating any time phrasing into the right schedule, then confirm to the user IN GEORGIAN what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
   'schedule.interviewPromptTemplate':
-    'The user invoked /schedule with no details. Ask them IN GEORGIAN what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool and confirm IN GEORGIAN what you scheduled.\n\n{timeNote}',
+    'The user invoked /schedule with no details. Ask them IN GEORGIAN what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool (isUserRequested: true) and confirm IN GEORGIAN what you scheduled.\n\n{timeNote}',
 
   // ── /reminders (bot-local reminders: buttons only, no agent involved) ──
   'reminders.fired': '🔔 {text}\n\n📅 {schedule}{missedNote}',

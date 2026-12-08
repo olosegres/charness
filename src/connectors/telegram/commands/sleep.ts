@@ -87,7 +87,7 @@ export function createSleep(ports: SleepPorts) {
       Markup.button.callback(t('sleep.sleepButtonLabel'), buildSleepCallbackData(drawing, true)),
       Markup.button.callback(t('sleep.cancelButtonLabel'), buildSleepCallbackData(drawing, false)),
     ]]);
-    const text = buildSleepConfirmText({ isTurnRunning: reading.isTurnRunning, workerStops: reading.schedules.workerStops, nowMs: Date.now() });
+    const text = buildSleepConfirmText({ isTurnRunning: reading.isTurnRunning, schedules: reading.schedules, nowMs: Date.now() });
     const messageId = await replyToThread(key, text, keyboard);
     if (messageId === null) return;
     rememberConfirmation(buildMessageSnapshotKey(key, messageId), { topicKey: keyToString(key), drawing });

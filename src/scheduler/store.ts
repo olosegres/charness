@@ -101,6 +101,8 @@ export interface CreateScheduleArgs {
   statusEveryMinutes?: number;
   /** The request the agent was working on when it armed the job (`ScheduleRecord.requestId`, picked by `pickRequestToArmUnder`). */
   requestId?: string;
+  /** Whether the person asked for the job (`ScheduleRecord.isUserRequested`); omit for a job no agent created (a `/reminders` one). */
+  isUserRequested?: boolean;
 }
 
 /**
@@ -133,6 +135,7 @@ export function createScheduleRecord(args: CreateScheduleArgs): ScheduleRecord {
   if (args.statusCommand !== undefined) record.statusCommand = args.statusCommand;
   if (args.statusEveryMinutes !== undefined) record.statusEveryMinutes = args.statusEveryMinutes;
   if (args.requestId !== undefined) record.requestId = args.requestId;
+  if (args.isUserRequested !== undefined) record.isUserRequested = args.isUserRequested;
   return record;
 }
 

@@ -911,7 +911,7 @@ export const frDict: Record<string, string> = {
   'sleep.confirmTurnText': 'L’agent travaille en ce moment : son tour sera interrompu.',
   'sleep.confirmWorkersText': 'Workers qui seront arrêtés ({count}) :',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
-  'sleep.confirmFooterText': 'Tout le reste qui réveillerait l’agent est aussi supprimé ; tes rappels restent. Ton prochain message le réveille.',
+  'sleep.confirmFooterText': 'Tout le reste qui réveillerait l’agent est aussi supprimé. Ton prochain message le réveille.',
   'sleep.sleepButtonLabel': '💤 Endormir',
   'sleep.cancelButtonLabel': 'Annuler',
   'sleep.cancelledText': 'Annulé — le sujet reste éveillé.',
@@ -919,8 +919,8 @@ export const frDict: Record<string, string> = {
   'sleep.failedText': '⚠️ Impossible d’endormir le sujet : {error}',
   'sleep.resultTitleText': '💤 Endormi. Ton prochain message réveille l’agent.',
   'sleep.resultRemovedText': 'Supprimé : {list}.',
-  'sleep.removedJobLabel': '{schedule} · {name}',
-  'sleep.removedCheckLabel': 'vérification · {name}',
+  'sleep.jobLabel': '{schedule} · {name}',
+  'sleep.checkLabel': 'vérification · {name}',
   'sleep.resultInsideText': 'Arrêté dans l’agent : {list}.',
   'sleep.resultInsideTasksText': 'tâches de fond : {count}',
   'sleep.resultInsideJobsText': 'ses propres tâches planifiées : {count}',
@@ -931,6 +931,8 @@ export const frDict: Record<string, string> = {
   'sleep.resultWorkersQuietText': '⏳ Workers encore en cours : {count} — leur fin sera notée ici, l’agent n’est pas réveillé.',
   'sleep.resultLimitWaitText': 'L’attente de la réinitialisation de la limite est annulée.',
   'sleep.resultRemindersText': 'Tes rappels restent : {count}.',
+  'sleep.keptHeaderText': 'Reste :',
+  'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'toutes les {count} min',
   'schedule.everyHours': 'toutes les {count} h, à :{minute}',
   'schedule.runsLeftSuffix': ' · exécutions restantes : {count}',
@@ -948,9 +950,9 @@ export const frDict: Record<string, string> = {
   'schedule.currentTimeNote':
     'Current time is {now} in timezone {zone}. Resolve every relative time phrasing ("tomorrow", "in 2 hours", "9am") against THAT clock — the schedule fires in the same timezone.',
   'schedule.forwardPromptTemplate':
-    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run), translating any time phrasing into the right schedule, then confirm to the user IN FRENCH what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
+    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run; pass isUserRequested: true — the user asked for this job), translating any time phrasing into the right schedule, then confirm to the user IN FRENCH what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
   'schedule.interviewPromptTemplate':
-    'The user invoked /schedule with no details. Ask them IN FRENCH what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool and confirm IN FRENCH what you scheduled.\n\n{timeNote}',
+    'The user invoked /schedule with no details. Ask them IN FRENCH what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool (isUserRequested: true) and confirm IN FRENCH what you scheduled.\n\n{timeNote}',
 
   // ── /reminders (bot-local reminders: buttons only, no agent involved) ──
   'reminders.fired': '🔔 {text}\n\n📅 {schedule}{missedNote}',

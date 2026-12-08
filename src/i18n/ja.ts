@@ -911,7 +911,7 @@ export const jaDict: Record<string, string> = {
   'sleep.confirmTurnText': 'エージェントは作業中です：そのターンは中断されます。',
   'sleep.confirmWorkersText': '停止するワーカー（{count}）：',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
-  'sleep.confirmFooterText': 'エージェントを起こすその他のものもすべて削除されます。あなたのリマインダーは残ります。次のメッセージで起きます。',
+  'sleep.confirmFooterText': 'エージェントを起こすその他のものもすべて削除されます。次のメッセージで起きます。',
   'sleep.sleepButtonLabel': '💤 眠らせる',
   'sleep.cancelButtonLabel': 'キャンセル',
   'sleep.cancelledText': 'キャンセルしました — トピックは起きたままです。',
@@ -919,8 +919,8 @@ export const jaDict: Record<string, string> = {
   'sleep.failedText': '⚠️ トピックを眠らせられませんでした：{error}',
   'sleep.resultTitleText': '💤 眠りました。次のメッセージでエージェントが起きます。',
   'sleep.resultRemovedText': '削除：{list}。',
-  'sleep.removedJobLabel': '{schedule} · {name}',
-  'sleep.removedCheckLabel': 'チェック · {name}',
+  'sleep.jobLabel': '{schedule} · {name}',
+  'sleep.checkLabel': 'チェック · {name}',
   'sleep.resultInsideText': 'エージェント内で停止：{list}。',
   'sleep.resultInsideTasksText': 'バックグラウンドタスク：{count}',
   'sleep.resultInsideJobsText': '自身のスケジュール済みジョブ：{count}',
@@ -931,6 +931,8 @@ export const jaDict: Record<string, string> = {
   'sleep.resultWorkersQuietText': '⏳ まだ動いているワーカー：{count} — 終了したらここに書きます。エージェントは起こしません。',
   'sleep.resultLimitWaitText': '利用上限のリセット待ちをキャンセルしました。',
   'sleep.resultRemindersText': 'あなたのリマインダーは残ります：{count}。',
+  'sleep.keptHeaderText': '残るもの：',
+  'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': '{count} 分ごと',
   'schedule.everyHours': '{count} 時間ごと（:{minute}）',
   'schedule.runsLeftSuffix': ' · 残り {count} 回',
@@ -948,9 +950,9 @@ export const jaDict: Record<string, string> = {
   'schedule.currentTimeNote':
     'Current time is {now} in timezone {zone}. Resolve every relative time phrasing ("tomorrow", "in 2 hours", "9am") against THAT clock — the schedule fires in the same timezone.',
   'schedule.forwardPromptTemplate':
-    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run), translating any time phrasing into the right schedule, then confirm to the user IN JAPANESE what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
+    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run; pass isUserRequested: true — the user asked for this job), translating any time phrasing into the right schedule, then confirm to the user IN JAPANESE what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
   'schedule.interviewPromptTemplate':
-    'The user invoked /schedule with no details. Ask them IN JAPANESE what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool and confirm IN JAPANESE what you scheduled.\n\n{timeNote}',
+    'The user invoked /schedule with no details. Ask them IN JAPANESE what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool (isUserRequested: true) and confirm IN JAPANESE what you scheduled.\n\n{timeNote}',
 
   // ── /reminders (bot-local reminders: buttons only, no agent involved) ──
   'reminders.fired': '🔔 {text}\n\n📅 {schedule}{missedNote}',

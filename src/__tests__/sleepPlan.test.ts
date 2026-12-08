@@ -17,7 +17,8 @@ import {
   checkIsAgentWorkerCommandLine,
   checkIsStoppableWorker,
   getSleepEntry,
-  getSleepRemovedJob,
+  checkIsKeptAgentJob,
+  getSleepJob,
   getSleepSchedulePlan,
   getWorkerStopTarget,
   mergeSleepNotes,
@@ -113,13 +114,21 @@ describe('which processes /sleep may stop', () => {
   });
 });
 
-describe('what /sleep does with the topic\'s schedules (the owner\'s decisions: only the operator\'s reminders survive)', () => {
+describe('what /sleep does with the topic\'s schedules (the owner\'s decisions: only what the person asked for survives)', () => {
+  const inThreeMonths = { spec: { kind: 'once', onceAtIso: '2027-03-08T09:00:00.000Z' }, nextRunAt: Date.parse('2027-03-08T09:00:00.000Z') } as const;
+  const inTwoHours = { spec: { kind: 'once', onceAtIso: new Date(nowMs + 2 * 60 * 60_000).toISOString() }, nextRunAt: nowMs + 2 * 60 * 60_000 } as const;
+  const disk = { deliveryKind: 'check', checkCommand: 'test $(df --output=pcent / | tail -1 | tr -dc 0-9) -lt 90' } as const;
   const reminder = createRecord('reminder', { deliveryKind: 'reminder', createdBy: 'user' });
-  const hourlyJob = createRecord('hourly job');
-  const laterJob = createRecord('in three months', { spec: { kind: 'once', onceAtIso: '2027-03-08T09:00:00.000Z' }, nextRunAt: Date.parse('2027-03-08T09:00:00.000Z') });
-  const ownerJob = createRecord('job the owner asked for', { createdBy: 'user', spec: { kind: 'cron', cronExpr: '0 5 * * *' } });
-  const pausedJob = createRecord('paused job', { isPaused: true, pauseReason: 'unbound' });
-  const watchdog = createRecord('disk space', { deliveryKind: 'check', checkCommand: 'test $(df --output=pcent / | tail -1 | tr -dc 0-9) -lt 90' });
+  const hourlyJob = createRecord('hourly job', { isUserRequested: false });
+  const laterJob = createRecord('in three months', { ...inThreeMonths, isUserRequested: false });
+  const askedJob = createRecord('nightly run the owner asked for', { spec: { kind: 'cron', cronExpr: '0 5 * * *' }, isUserRequested: true });
+  const askedCheck = createRecord('watchdog the owner asked for', { ...disk, isUserRequested: true });
+  const legacyLaterJob = createRecord('old reminder in three months', inThreeMonths);
+  const legacySoonJob = createRecord('old continuation in two hours', inTwoHours);
+  const legacyCronJob = createRecord('old daily job', { createdBy: 'user', spec: { kind: 'cron', cronExpr: '0 5 * * *' } });
+  const legacyLaterCheck = createRecord('old check in three months', { ...disk, ...inThreeMonths });
+  const pausedJob = createRecord('paused job', { isPaused: true, pauseReason: 'unbound', isUserRequested: false });
+  const watchdog = createRecord('disk space', { ...disk, isUserRequested: false });
   const stoppableWatch = createWatch('builder S2', 101);
   const failedWatch = createWatch('reviewer', 102, { isCheckFailing: true });
   const goneWatch = createWatch('gone', 103);
@@ -127,6 +136,7 @@ describe('what /sleep does with the topic\'s schedules (the owner\'s decisions: 
   const unprovenWatch = createWatch('script', 105);
   const pidlessWatch = createWatch('no pid', 106, { checkCommand: 'test -n "$(find /home/user/runs/x -mmin -45 -print -quit)"' });
   const quietWatch = createWatch('already quiet', 107, { isWakeQuiet: true });
+  const askedWatch = createWatch('asked', 108, { isUserRequested: true, isCheckFailing: true });
   const processes = new Map<number, WorkerProcess>([
     [101, createProcess(101)],
     [104, createProcess(104, { startedAtMs: armedAtMs + 30 * 60_000 })],
@@ -134,12 +144,23 @@ describe('what /sleep does with the topic\'s schedules (the owner\'s decisions: 
     [107, createProcess(107, { commandLine: 'python3 train.py' })],
   ]);
   const plan = getSleepSchedulePlan(
-    [reminder, hourlyJob, laterJob, ownerJob, pausedJob, watchdog, stoppableWatch, failedWatch, goneWatch, recycledWatch, unprovenWatch, pidlessWatch, quietWatch],
+    [
+      reminder, hourlyJob, laterJob, askedJob, askedCheck, legacyLaterJob, legacySoonJob, legacyCronJob, legacyLaterCheck, pausedJob, watchdog,
+      stoppableWatch, failedWatch, goneWatch, recycledWatch, unprovenWatch, pidlessWatch, quietWatch, askedWatch,
+    ],
     (pid) => processes.get(pid) ?? null,
+    nowMs,
   );
 
-  it('removed: every prompt job (frequent or months ahead, the agent\'s or the owner\'s, paused too), every watchdog, every watch whose worker ended', () => {
-    assert.deepEqual(getIds(plan.removed), [hourlyJob.id, laterJob.id, ownerJob.id, pausedJob.id, watchdog.id, failedWatch.id, goneWatch.id, recycledWatch.id]);
+  it('kept: the jobs the person asked for, a check included; of the jobs made before that mark, a one-shot more than a day ahead', () => {
+    assert.deepEqual(getIds(plan.kept), [askedJob.id, askedCheck.id, legacyLaterJob.id]);
+  });
+
+  it('removed: every other prompt job (frequent or months ahead, paused too), every watchdog, every watch whose worker ended', () => {
+    assert.deepEqual(getIds(plan.removed), [
+      hourlyJob.id, laterJob.id, legacySoonJob.id, legacyCronJob.id, legacyLaterCheck.id, pausedJob.id, watchdog.id,
+      failedWatch.id, goneWatch.id, recycledWatch.id, askedWatch.id,
+    ]);
   });
 
   it('stopped: the worker a watch can prove is an agent worker — its processes, name, run directory and folder', () => {
@@ -154,13 +175,18 @@ describe('what /sleep does with the topic\'s schedules (the owner\'s decisions: 
     assert.deepEqual(getIds(plan.quietWatches), [unprovenWatch.id, pidlessWatch.id]);
   });
 
-  it('kept: the operator\'s reminders, counted', () => {
+  it('the `/reminders` reminders stay, counted', () => {
     assert.equal(plan.reminderCount, 1);
+  });
+
+  it('the day-ahead rule of the jobs made before the mark is measured from now: the same one-shot goes once it is due within a day', () => {
+    assert.equal(checkIsKeptAgentJob(legacyLaterJob, nowMs), true);
+    assert.equal(checkIsKeptAgentJob(legacyLaterJob, inThreeMonths.nextRunAt - 60 * 60_000), false);
   });
 });
 
 describe('what /sleep answers', () => {
-  const emptySchedules: SleepSchedulePlan = { removed: [], workerStops: [], quietWatches: [], reminderCount: 2 };
+  const emptySchedules: SleepSchedulePlan = { kept: [createRecord('asked', { isUserRequested: true })], removed: [], workerStops: [], quietWatches: [], reminderCount: 2 };
   const awake: SleepTopicReading = { isGeneral: false, agent: 'sleepable', isProcessActive: true, hasConversation: true, isTurnRunning: false, isRetryArmed: false, schedules: emptySchedules };
   const workerStop = { watch: createWatch('w', 1), worker: { name: 'w', pids: [1], runDir: null, workDir: null, armedAtMs }, processes: [createProcess(1)] };
 
@@ -189,29 +215,41 @@ describe('what /sleep answers', () => {
 });
 
 describe('the screens', () => {
-  it('the confirmation says what runs and will be stopped, and what follows', () => {
+  it('the confirmation says what runs and will be stopped, what stays, and what follows', () => {
     const workerStops = [
       { watch: createWatch('a', 1), worker: { name: 'builder S2', pids: [1], runDir: null, workDir: null, armedAtMs }, processes: [] },
       { watch: createWatch('b', 2), worker: { name: 'reviewer', pids: [2], runDir: null, workDir: null, armedAtMs: nowMs - 12 * 60_000 }, processes: [] },
     ];
-    const text = runWithLocale('en', () => buildSleepConfirmText({ isTurnRunning: true, workerStops, nowMs }));
+    const asked = createRecord('domain renewal', { spec: { kind: 'once', onceAtIso: '2027-03-25T09:00:00.000Z' }, nextRunAt: Date.parse('2027-03-25T09:00:00.000Z'), isUserRequested: true });
+    const schedules: SleepSchedulePlan = { kept: [asked], removed: [], workerStops, quietWatches: [], reminderCount: 2 };
+    const text = runWithLocale('en', () => buildSleepConfirmText({ isTurnRunning: true, schedules, nowMs }));
+    const askedText = runWithLocale('en', () => getSleepJob(asked, nowMs).shownScheduleText);
     assert.equal(text, [
       '💤 Put this topic to sleep now?',
       'The agent is working now: its turn will be interrupted.',
       'Workers that will be stopped (2):',
       '  · builder S2 — 1 h 20 min',
       '  · reviewer — 12 min',
-      'Everything else that would wake the agent is removed too; your reminders stay. Your next message wakes it.',
+      'Kept:',
+      `  · ${askedText} · domain renewal`,
+      'Your reminders stay: 2.',
+      'Everything else that would wake the agent is removed too. Your next message wakes it.',
     ].join('\n'));
-    const turnOnly = runWithLocale('en', () => buildSleepConfirmText({ isTurnRunning: true, workerStops: [], nowMs }));
-    assert.doesNotMatch(turnOnly, /Workers/);
+    const turnOnly = runWithLocale('en', () => buildSleepConfirmText({ isTurnRunning: true, schedules: { ...schedules, kept: [], workerStops: [], reminderCount: 0 }, nowMs }));
+    assert.equal(turnOnly, [
+      '💤 Put this topic to sleep now?',
+      'The agent is working now: its turn will be interrupted.',
+      'Everything else that would wake the agent is removed too. Your next message wakes it.',
+    ].join('\n'), 'nothing kept: no promise that anything stays');
   });
 
   it('the result lists what was removed, stopped inside the agent, stopped as workers and kept — and leaves out what did not happen', () => {
-    const hourly = runWithLocale('en', () => getSleepRemovedJob(createRecord('check the deploy'), nowMs));
-    const check = runWithLocale('en', () => getSleepRemovedJob(createRecord('free disk', { deliveryKind: 'check', checkCommand: 'true' }), nowMs));
+    const hourly = runWithLocale('en', () => getSleepJob(createRecord('check the deploy'), nowMs));
+    const check = runWithLocale('en', () => getSleepJob(createRecord('free disk', { deliveryKind: 'check', checkCommand: 'true' }), nowMs));
+    const asked = runWithLocale('en', () => getSleepJob(createRecord('nightly run', { spec: { kind: 'cron', cronExpr: '0 5 * * *' }, isUserRequested: true }), nowMs));
     const text = runWithLocale('en', () => buildSleepResultText({
       removedJobs: [hourly, check],
+      keptJobs: [asked],
       stoppedWorkers: [{ name: 'builder S2', pids: [1], runDir: '/runs/s2', workDir: '/repo/wt', armedAtMs }],
       unstoppedWorkers: [],
       quietWorkerCount: 1,
@@ -226,10 +264,12 @@ describe('the screens', () => {
       'Workers stopped: builder S2 (run folder /runs/s2, worktree /repo/wt).',
       '⏳ Workers still running: 1 — their end will be noted here, the agent is not woken.',
       'The wait for the usage limit\'s reset is cancelled.',
+      'Kept:',
+      `  · ${asked.shownScheduleText} · nightly run`,
       'Your reminders stay: 2.',
     ].join('\n'));
     assert.doesNotMatch(hourly.shownScheduleText, /\*/, 'the topic\'s words, never a cron expression');
-    const bare = runWithLocale('en', () => buildSleepResultText({ removedJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkerCount: 0, reminderCount: 0, lostWork: null, isLimitWaitCancelled: false }));
+    const bare = runWithLocale('en', () => buildSleepResultText({ removedJobs: [], keptJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkerCount: 0, reminderCount: 0, lostWork: null, isLimitWaitCancelled: false }));
     assert.equal(bare, '💤 Asleep. Your next message wakes the agent.');
   });
 });

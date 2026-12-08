@@ -924,7 +924,7 @@ export const enDict: Record<string, string> = {
   'sleep.confirmTurnText': 'The agent is working now: its turn will be interrupted.',
   'sleep.confirmWorkersText': 'Workers that will be stopped ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
-  'sleep.confirmFooterText': 'Everything else that would wake the agent is removed too; your reminders stay. Your next message wakes it.',
+  'sleep.confirmFooterText': 'Everything else that would wake the agent is removed too. Your next message wakes it.',
   'sleep.sleepButtonLabel': '💤 Sleep',
   'sleep.cancelButtonLabel': 'Cancel',
   'sleep.cancelledText': 'Cancelled — the topic stays awake.',
@@ -932,8 +932,8 @@ export const enDict: Record<string, string> = {
   'sleep.failedText': '⚠️ Could not put the topic to sleep: {error}',
   'sleep.resultTitleText': '💤 Asleep. Your next message wakes the agent.',
   'sleep.resultRemovedText': 'Removed: {list}.',
-  'sleep.removedJobLabel': '{schedule} · {name}',
-  'sleep.removedCheckLabel': 'check · {name}',
+  'sleep.jobLabel': '{schedule} · {name}',
+  'sleep.checkLabel': 'check · {name}',
   'sleep.resultInsideText': 'Stopped inside the agent: {list}.',
   'sleep.resultInsideTasksText': 'background tasks: {count}',
   'sleep.resultInsideJobsText': 'its own scheduled jobs: {count}',
@@ -944,6 +944,8 @@ export const enDict: Record<string, string> = {
   'sleep.resultWorkersQuietText': '⏳ Workers still running: {count} — their end will be noted here, the agent is not woken.',
   'sleep.resultLimitWaitText': 'The wait for the usage limit\'s reset is cancelled.',
   'sleep.resultRemindersText': 'Your reminders stay: {count}.',
+  'sleep.keptHeaderText': 'Kept:',
+  'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'every {count} min',
   'schedule.everyHours': 'every {count} h at :{minute}',
   'schedule.runsLeftSuffix': ' · runs left: {count}',
@@ -961,9 +963,9 @@ export const enDict: Record<string, string> = {
   'schedule.currentTimeNote':
     'Current time is {now} in timezone {zone}. Resolve every relative time phrasing ("tomorrow", "in 2 hours", "9am") against THAT clock — the schedule fires in the same timezone.',
   'schedule.forwardPromptTemplate':
-    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run), translating any time phrasing into the right schedule, then confirm to the user IN ENGLISH what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
+    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run; pass isUserRequested: true — the user asked for this job), translating any time phrasing into the right schedule, then confirm to the user IN ENGLISH what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
   'schedule.interviewPromptTemplate':
-    'The user invoked /schedule with no details. Ask them IN ENGLISH what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool and confirm IN ENGLISH what you scheduled.\n\n{timeNote}',
+    'The user invoked /schedule with no details. Ask them IN ENGLISH what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool (isUserRequested: true) and confirm IN ENGLISH what you scheduled.\n\n{timeNote}',
 
   // ── /reminders (bot-local reminders: buttons only, no agent involved) ──
   // A fired reminder LEADS with its own text: this message gets pinned, and the

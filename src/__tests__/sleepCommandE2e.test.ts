@@ -357,7 +357,7 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
   it('/sleep asks first, naming the worker it will stop; «Cancel» changes nothing; an older question is out of date; «💤 Sleep» puts it to sleep', async () => {
     const schedulesBefore = readPersistedSchedules().map((record) => record.id).sort();
     const first = await askToSleep();
-    assert.match(first.text, new RegExp(`^💤 Put this topic to sleep now\\?\\nWorkers that will be stopped \\(1\\):\\n {2}· ${shownWatchName} — \\d+ min\\nEverything else that would wake the agent is removed too; your reminders stay\\. Your next message wakes it\\.$`), first.text);
+    assert.match(first.text, new RegExp(`^💤 Put this topic to sleep now\\?\\nWorkers that will be stopped \\(1\\):\\n {2}· ${shownWatchName} — \\d+ min\\nEverything else that would wake the agent is removed too\\. Your next message wakes it\\.$`), first.text);
     assert.deepEqual(topic.getKeyboardLabels(first), [['💤 Sleep', 'Cancel']], 'two buttons, no choices to tick');
     await topic.tapAndAwaitAnswer(first, topic.getButtonData(first, 'Cancel'));
     await topic.waitForMessageText('the cancelled question', first, (text) => text === 'Cancelled — the topic stays awake.');
@@ -444,7 +444,7 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
     assert.equal(confirmation.text, [
       '💤 Put this topic to sleep now?',
       'The agent is working now: its turn will be interrupted.',
-      'Everything else that would wake the agent is removed too; your reminders stay. Your next message wakes it.',
+      'Everything else that would wake the agent is removed too. Your next message wakes it.',
     ].join('\n'));
     const result = await confirmSleep(confirmation);
     assert.equal(result, asleepTitle);

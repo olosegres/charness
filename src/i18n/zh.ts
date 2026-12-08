@@ -911,7 +911,7 @@ export const zhDict: Record<string, string> = {
   'sleep.confirmTurnText': '代理正在工作：它的回合将被中断。',
   'sleep.confirmWorkersText': '将停止的工作进程（{count}）：',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
-  'sleep.confirmFooterText': '其他所有会唤醒代理的东西也会被删除；你的提醒会保留。你的下一条消息会唤醒它。',
+  'sleep.confirmFooterText': '其他所有会唤醒代理的东西也会被删除。你的下一条消息会唤醒它。',
   'sleep.sleepButtonLabel': '💤 休眠',
   'sleep.cancelButtonLabel': '取消',
   'sleep.cancelledText': '已取消 — 话题保持唤醒。',
@@ -919,8 +919,8 @@ export const zhDict: Record<string, string> = {
   'sleep.failedText': '⚠️ 无法让话题休眠：{error}',
   'sleep.resultTitleText': '💤 已休眠。你的下一条消息会唤醒代理。',
   'sleep.resultRemovedText': '已删除：{list}。',
-  'sleep.removedJobLabel': '{schedule} · {name}',
-  'sleep.removedCheckLabel': '检查 · {name}',
+  'sleep.jobLabel': '{schedule} · {name}',
+  'sleep.checkLabel': '检查 · {name}',
   'sleep.resultInsideText': '已在代理内部停止：{list}。',
   'sleep.resultInsideTasksText': '后台任务：{count}',
   'sleep.resultInsideJobsText': '它自己的计划任务：{count}',
@@ -931,6 +931,8 @@ export const zhDict: Record<string, string> = {
   'sleep.resultWorkersQuietText': '⏳ 仍在运行的工作进程：{count} — 结束时会在这里说明，不会唤醒代理。',
   'sleep.resultLimitWaitText': '等待用量限制重置已取消。',
   'sleep.resultRemindersText': '你的提醒保留：{count}。',
+  'sleep.keptHeaderText': '保留：',
+  'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': '每 {count} 分钟',
   'schedule.everyHours': '每 {count} 小时，第 :{minute} 分',
   'schedule.runsLeftSuffix': ' · 剩余 {count} 次',
@@ -948,9 +950,9 @@ export const zhDict: Record<string, string> = {
   'schedule.currentTimeNote':
     'Current time is {now} in timezone {zone}. Resolve every relative time phrasing ("tomorrow", "in 2 hours", "9am") against THAT clock — the schedule fires in the same timezone.',
   'schedule.forwardPromptTemplate':
-    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run), translating any time phrasing into the right schedule, then confirm to the user IN CHINESE what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
+    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run; pass isUserRequested: true — the user asked for this job), translating any time phrasing into the right schedule, then confirm to the user IN CHINESE what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
   'schedule.interviewPromptTemplate':
-    'The user invoked /schedule with no details. Ask them IN CHINESE what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool and confirm IN CHINESE what you scheduled.\n\n{timeNote}',
+    'The user invoked /schedule with no details. Ask them IN CHINESE what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool (isUserRequested: true) and confirm IN CHINESE what you scheduled.\n\n{timeNote}',
 
   // ── /reminders (bot-local reminders: buttons only, no agent involved) ──
   'reminders.fired': '🔔 {text}\n\n📅 {schedule}{missedNote}',

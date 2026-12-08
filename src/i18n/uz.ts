@@ -911,7 +911,7 @@ export const uzDict: Record<string, string> = {
   'sleep.confirmTurnText': 'Agent hozir ishlayapti: uning navbati to‘xtatiladi.',
   'sleep.confirmWorkersText': 'To‘xtatiladigan workerlar ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
-  'sleep.confirmFooterText': 'Agentni uyg‘otadigan boshqa hamma narsa ham o‘chiriladi; eslatmalaringiz qoladi. Keyingi xabaringiz uni uyg‘otadi.',
+  'sleep.confirmFooterText': 'Agentni uyg‘otadigan boshqa hamma narsa ham o‘chiriladi. Keyingi xabaringiz uni uyg‘otadi.',
   'sleep.sleepButtonLabel': '💤 Uxlatish',
   'sleep.cancelButtonLabel': 'Bekor qilish',
   'sleep.cancelledText': 'Bekor qilindi — mavzu uyg‘oq qoladi.',
@@ -919,8 +919,8 @@ export const uzDict: Record<string, string> = {
   'sleep.failedText': '⚠️ Mavzuni uxlatib bo‘lmadi: {error}',
   'sleep.resultTitleText': '💤 Uxlayapti. Keyingi xabaringiz agentni uyg‘otadi.',
   'sleep.resultRemovedText': 'O‘chirildi: {list}.',
-  'sleep.removedJobLabel': '{schedule} · {name}',
-  'sleep.removedCheckLabel': 'tekshiruv · {name}',
+  'sleep.jobLabel': '{schedule} · {name}',
+  'sleep.checkLabel': 'tekshiruv · {name}',
   'sleep.resultInsideText': 'Agent ichida to‘xtatildi: {list}.',
   'sleep.resultInsideTasksText': 'fon vazifalari: {count}',
   'sleep.resultInsideJobsText': 'o‘zining rejalashtirilgan ishlari: {count}',
@@ -931,6 +931,8 @@ export const uzDict: Record<string, string> = {
   'sleep.resultWorkersQuietText': '⏳ Hali ishlayotgan workerlar: {count} — tugashi shu yerda aytiladi, agent uyg‘otilmaydi.',
   'sleep.resultLimitWaitText': 'Limit tiklanishini kutish bekor qilindi.',
   'sleep.resultRemindersText': 'Eslatmalaringiz qoladi: {count}.',
+  'sleep.keptHeaderText': 'Qoladi:',
+  'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'har {count} daqiqada',
   'schedule.everyHours': 'har {count} soatda, :{minute} da',
   'schedule.runsLeftSuffix': ' · qolgan ishga tushirishlar: {count}',
@@ -948,9 +950,9 @@ export const uzDict: Record<string, string> = {
   'schedule.currentTimeNote':
     'Current time is {now} in timezone {zone}. Resolve every relative time phrasing ("tomorrow", "in 2 hours", "9am") against THAT clock — the schedule fires in the same timezone.',
   'schedule.forwardPromptTemplate':
-    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run), translating any time phrasing into the right schedule, then confirm to the user IN UZBEK what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
+    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run; pass isUserRequested: true — the user asked for this job), translating any time phrasing into the right schedule, then confirm to the user IN UZBEK what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
   'schedule.interviewPromptTemplate':
-    'The user invoked /schedule with no details. Ask them IN UZBEK what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool and confirm IN UZBEK what you scheduled.\n\n{timeNote}',
+    'The user invoked /schedule with no details. Ask them IN UZBEK what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool (isUserRequested: true) and confirm IN UZBEK what you scheduled.\n\n{timeNote}',
 
   // ── /reminders (bot-local reminders: buttons only, no agent involved) ──
   'reminders.fired': '🔔 {text}\n\n📅 {schedule}{missedNote}',

@@ -365,6 +365,11 @@ export const fakeScheduleOnceToken = (seconds: number, label: string): string =>
  */
 export const fakeScheduleHourlyToken = (label: string): string => `[fake:schedule-hourly ${label}]`;
 /**
+ * `[fake:schedule-asked <seconds> <label>]` in a prompt: like {@link fakeScheduleOnceToken}, a one-shot prompt schedule named
+ * `asked <label>`, but one the person asked for (`isUserRequested: true`) — the job `/sleep` keeps.
+ */
+export const fakeScheduleAskedToken = (seconds: number, label: string): string => `[fake:schedule-asked ${seconds} ${label}]`;
+/**
  * `[fake:cron-create]` in a prompt: the turn's activity is a `CronCreate` call whose result is the real CLI's wording of a recurring job
  * (`utils/claudeScheduledJobs.ts`) — a session-only job the process holds, which the bot counts as the agent's own pending work.
  */

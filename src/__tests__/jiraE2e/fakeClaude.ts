@@ -1412,19 +1412,26 @@ const scheduleOnceRe = /\[fake:schedule-once (\d+) ([^\]]+)\]/;
 /** `[fake:schedule-hourly <label>]` (see `fakeScheduleHourlyToken`): an hourly prompt schedule, armed where a one-shot is. */
 const scheduleHourlyRe = /\[fake:schedule-hourly ([^\]]+)\]/;
 const hourlyCron = '0 * * * *';
+/** `[fake:schedule-asked <seconds> <label>]` (see `fakeScheduleAskedToken`): a one-shot the person asked for, armed where a one-shot is. */
+const scheduleAskedRe = /\[fake:schedule-asked (\d+) ([^\]]+)\]/;
 
 async function armScheduledPrompt(argv: readonly string[], content: string, issueKey: string): Promise<void> {
   const onceToken = scheduleOnceRe.exec(content);
   const hourlyToken = scheduleHourlyRe.exec(content);
-  if (!onceToken && !hourlyToken) return;
+  const askedToken = scheduleAskedRe.exec(content);
+  if (!onceToken && !hourlyToken && !askedToken) return;
   const server = getBotMcpServer(argv);
-  if (!server) throw new Error('schedule-once and schedule-hourly need the bot MCP server in --mcp-config');
+  if (!server) throw new Error('schedule-once, schedule-hourly and schedule-asked need the bot MCP server in --mcp-config');
   if (onceToken) {
     const args = { name: `queued ${onceToken[2]}`, onceAt: new Date(Date.now() + Number(onceToken[1]) * 1000).toISOString(), prompt: `${onceToken[2]} [fake:answer] scheduled` };
     appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: 'schedule_create', args, outcome: await callBotTool(server, 'schedule_create', args) });
   }
   if (hourlyToken) {
     const args = { name: hourlyToken[1], cron: hourlyCron, prompt: `${hourlyToken[1]} [fake:answer] scheduled` };
+    appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: 'schedule_create', args, outcome: await callBotTool(server, 'schedule_create', args) });
+  }
+  if (askedToken) {
+    const args = { name: `asked ${askedToken[2]}`, onceAt: new Date(Date.now() + Number(askedToken[1]) * 1000).toISOString(), prompt: `${askedToken[2]} [fake:answer] scheduled`, isUserRequested: true };
     appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: 'schedule_create', args, outcome: await callBotTool(server, 'schedule_create', args) });
   }
 }

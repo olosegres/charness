@@ -414,7 +414,7 @@ import { RunLedger } from './scheduler/runLedger';
 import { removeScheduleCompletely, type ScheduleRemovalPorts } from './scheduler/scheduleRemoval';
 import { createScheduleDelivery, ScheduledRunTargetClosedError, unboundDeliveryError, type ScheduleDeliveryDeps } from './scheduler/delivery';
 import { readWorkerProcesses, stopWorkerProcess } from './scheduler/workerStop';
-import { buildSleepNote, getSleepNoteWorker, getSleepRemovedJob, getSleepSchedulePlan, getSleepWorker, getSleepWorkerPids, mergeSleepNotes, type SleepSchedulePlan, type SleepOutcome, type SleepRemovedJob, type SleepTopicAgent, type SleepTopicReading, type SleepWorker } from './utils/sleepPlan';
+import { buildSleepNote, getSleepJob, getSleepNoteWorker, getSleepSchedulePlan, getSleepWorker, getSleepWorkerPids, mergeSleepNotes, type SleepSchedulePlan, type SleepOutcome, type SleepJob, type SleepTopicAgent, type SleepTopicReading, type SleepWorker } from './utils/sleepPlan';
 import { createSleep } from './connectors/telegram/commands/sleep';
 import type { RiddenRequest } from './scheduler/scheduledRunTarget';
 import { runCheckCommand } from './scheduler/checkRun';
@@ -11575,12 +11575,12 @@ function getSleepTopicAgent(key: SessionKey): SleepTopicAgent {
 async function readSleepSchedulePlan(key: SessionKey): Promise<SleepSchedulePlan> {
   const records = state.getThreadSchedules(key);
   const processes = await readWorkerProcesses(getSleepWorkerPids(records));
-  return getSleepSchedulePlan(records, (pid) => processes.get(pid) ?? null);
+  return getSleepSchedulePlan(records, (pid) => processes.get(pid) ?? null, Date.now());
 }
 
 /** @description What `/sleep` reads of a topic before it decides (`getSleepEntry`); General reads nothing more. */
 async function readSleepTopic(key: SessionKey): Promise<SleepTopicReading> {
-  const emptySchedules = { removed: [], workerStops: [], quietWatches: [], reminderCount: 0 };
+  const emptySchedules = { kept: [], removed: [], workerStops: [], quietWatches: [], reminderCount: 0 };
   if (checkIsGeneral(key)) {
     return { isGeneral: true, agent: 'none', isProcessActive: false, hasConversation: false, isTurnRunning: false, isRetryArmed: false, schedules: emptySchedules };
   }
@@ -11610,19 +11610,17 @@ async function unpinThreadMessages(threadKeyStr: string, messageIds: readonly nu
 }
 
 /**
- * The ports of the ONE schedule removal (`scheduler/scheduleRemoval.ts`) for the bot's own removers — `/sleep` and the end of a quiet
+ * @description The ports of the ONE schedule removal (`scheduler/scheduleRemoval.ts`) for the bot's own removers — `/sleep` and the end of a quiet
  * worker watch; `schedule_cancel` passes the MCP surface's deps, which are the same.
  */
-const scheduleRemovalPorts: ScheduleRemovalPorts = {
-  store: state,
-  disarmJob: (jobId) => schedulerEngine?.disarmJob(jobId),
-  unpinMessages: unpinThreadMessages,
-  deleteMessage: checkStatusLinePorts.deleteMessage,
-};
+function getScheduleRemovalPorts(): ScheduleRemovalPorts {
+  // Built at the call: the state store exists only once the bot started.
+  return { store: state, disarmJob: (jobId) => schedulerEngine?.disarmJob(jobId), unpinMessages: unpinThreadMessages, deleteMessage: checkStatusLinePorts.deleteMessage };
+}
 
 /** @description Remove a job `/sleep` drops, with its status line and any alert pins an earlier version left (`removeScheduleCompletely`). */
 async function removeScheduleForSleep(record: ScheduleRecord): Promise<void> {
-  await removeScheduleCompletely(scheduleRemovalPorts, record.id);
+  await removeScheduleCompletely(getScheduleRemovalPorts(), record.id);
 }
 
 /** @description Make a worker watch quiet: its end posts its line and wakes nobody (`ScheduleRecord.isWakeQuiet`). */
@@ -11632,7 +11630,8 @@ async function setWorkerWatchQuiet(record: ScheduleRecord): Promise<void> {
 
 /** What one pass over the topic's schedules did. */
 interface SleepScheduleSweep {
-  removedJobs: SleepRemovedJob[];
+  removedJobs: SleepJob[];
+  keptJobs: SleepJob[];
   stoppedWorkers: SleepWorker[];
   unstoppedWorkers: SleepWorker[];
   quietWorkers: SleepWorker[];
@@ -11648,10 +11647,17 @@ interface SleepScheduleSweep {
 async function sweepSchedulesForSleep(key: SessionKey): Promise<SleepScheduleSweep> {
   const plan = await readSleepSchedulePlan(key);
   const now = Date.now();
-  const sweep: SleepScheduleSweep = { removedJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkers: [], reminderCount: plan.reminderCount };
+  const sweep: SleepScheduleSweep = {
+    removedJobs: [],
+    keptJobs: plan.kept.map((record) => getSleepJob(record, now)),
+    stoppedWorkers: [],
+    unstoppedWorkers: [],
+    quietWorkers: [],
+    reminderCount: plan.reminderCount,
+  };
   for (const record of plan.removed) {
     await removeScheduleForSleep(record);
-    sweep.removedJobs.push(getSleepRemovedJob(record, now));
+    sweep.removedJobs.push(getSleepJob(record, now));
   }
   for (const workerStop of plan.workerStops) {
     const outcomes = await Promise.all(workerStop.processes.map(stopWorkerProcess));
@@ -11690,7 +11696,7 @@ async function interruptTurnForSleep(key: SessionKey, adapter: AgentAdapter): Pr
 
 /**
  * @description `/sleep` itself: the topic's agent stops now, as at its idle mark, and nothing it set up wakes it again — only a
- * person's message, or one of the operator's own reminders (`utils/sleepPlan.ts`). In order: the armed retry or limit wait and the
+ * person's message, or a job the person asked for (`utils/sleepPlan.ts`). In order: the armed retry or limit wait and the
  * open requests go (a person whose words the agent never read is told, as `/quit` does); the schedules are swept (jobs removed,
  * workers stopped or their watches made quiet); a running turn is interrupted; the idle mark's compaction runs when it is due
  * (json-stream); the process stops, the conversation kept — despite the agent's own pending work, which is told to it with the note;
@@ -11721,6 +11727,8 @@ async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
   const sweeps = [firstSweep, secondSweep];
   const outcome: SleepOutcome = {
     removedJobs: sweeps.flatMap((sweep) => sweep.removedJobs),
+    // Kept by both sweeps alike: the last one's reading is what stays.
+    keptJobs: secondSweep.keptJobs,
     stoppedWorkers: sweeps.flatMap((sweep) => sweep.stoppedWorkers),
     unstoppedWorkers: sweeps.flatMap((sweep) => sweep.unstoppedWorkers),
     quietWorkerCount: sweeps.reduce((count, sweep) => count + sweep.quietWorkers.length, 0),
@@ -11736,7 +11744,7 @@ async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
     quietWorkers: [...outcome.unstoppedWorkers, ...sweeps.flatMap((sweep) => sweep.quietWorkers)].map(getSleepNoteWorker),
   }));
   if (outcome.lostWork !== null) await foldLostWorkIntoNextPrompt(key, { ...outcome.lostWork, reason: 'slept', lostAt: now });
-  console.log(`[sleep] ${kStr}: asleep — ${outcome.removedJobs.length} job(s) removed, ${outcome.stoppedWorkers.length} worker(s) stopped, ${outcome.quietWorkerCount} left running under a quiet watch, ${outcome.reminderCount} reminder(s) kept`);
+  console.log(`[sleep] ${kStr}: asleep — ${outcome.removedJobs.length} job(s) removed, ${outcome.stoppedWorkers.length} worker(s) stopped, ${outcome.quietWorkerCount} left running under a quiet watch, ${outcome.keptJobs.length} job(s) and ${outcome.reminderCount} reminder(s) kept`);
   topicIndicator.requestRefresh(key);
   await updatePinnedStatus(key).catch(() => {});
   return outcome;
@@ -17465,7 +17473,7 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
     },
     clearAlertPins: (jobId, releasedMessageIds) => clearCheckAlertPins(state, jobId, releasedMessageIds),
     removeJob: async (jobId) => {
-      await removeScheduleCompletely(scheduleRemovalPorts, jobId);
+      await removeScheduleCompletely(getScheduleRemovalPorts(), jobId);
     },
     checkIsStatusShown: (threadKeyStr) => {
       const key = keyFromString(threadKeyStr);

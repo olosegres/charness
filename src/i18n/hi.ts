@@ -911,7 +911,7 @@ export const hiDict: Record<string, string> = {
   'sleep.confirmTurnText': 'एजेंट अभी काम कर रहा है: उसकी बारी रोक दी जाएगी।',
   'sleep.confirmWorkersText': 'रोके जाने वाले वर्कर ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
-  'sleep.confirmFooterText': 'एजेंट को जगाने वाली बाकी सब चीज़ें भी हटा दी जाती हैं; आपके रिमाइंडर बने रहते हैं। आपका अगला संदेश इसे जगाएगा।',
+  'sleep.confirmFooterText': 'एजेंट को जगाने वाली बाकी सब चीज़ें भी हटा दी जाती हैं। आपका अगला संदेश इसे जगाएगा।',
   'sleep.sleepButtonLabel': '💤 सुलाएँ',
   'sleep.cancelButtonLabel': 'रद्द करें',
   'sleep.cancelledText': 'रद्द किया — टॉपिक जागा रहता है।',
@@ -919,8 +919,8 @@ export const hiDict: Record<string, string> = {
   'sleep.failedText': '⚠️ टॉपिक को सुलाया नहीं जा सका: {error}',
   'sleep.resultTitleText': '💤 सो गया। आपका अगला संदेश एजेंट को जगाएगा।',
   'sleep.resultRemovedText': 'हटाया गया: {list}।',
-  'sleep.removedJobLabel': '{schedule} · {name}',
-  'sleep.removedCheckLabel': 'जाँच · {name}',
+  'sleep.jobLabel': '{schedule} · {name}',
+  'sleep.checkLabel': 'जाँच · {name}',
   'sleep.resultInsideText': 'एजेंट के अंदर रोका गया: {list}।',
   'sleep.resultInsideTasksText': 'बैकग्राउंड कार्य: {count}',
   'sleep.resultInsideJobsText': 'उसके अपने निर्धारित जॉब: {count}',
@@ -931,6 +931,8 @@ export const hiDict: Record<string, string> = {
   'sleep.resultWorkersQuietText': '⏳ अभी चल रहे वर्कर: {count} — उनका अंत यहाँ बताया जाएगा, एजेंट को नहीं जगाया जाएगा।',
   'sleep.resultLimitWaitText': 'उपयोग सीमा रीसेट की प्रतीक्षा रद्द की गई।',
   'sleep.resultRemindersText': 'आपके रिमाइंडर बने रहते हैं: {count}।',
+  'sleep.keptHeaderText': 'बने रहते हैं:',
+  'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'हर {count} मिनट',
   'schedule.everyHours': 'हर {count} घंटे, :{minute} पर',
   'schedule.runsLeftSuffix': ' · शेष रन: {count}',
@@ -948,9 +950,9 @@ export const hiDict: Record<string, string> = {
   'schedule.currentTimeNote':
     'Current time is {now} in timezone {zone}. Resolve every relative time phrasing ("tomorrow", "in 2 hours", "9am") against THAT clock — the schedule fires in the same timezone.',
   'schedule.forwardPromptTemplate':
-    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run), translating any time phrasing into the right schedule, then confirm to the user IN HINDI what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
+    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run; pass isUserRequested: true — the user asked for this job), translating any time phrasing into the right schedule, then confirm to the user IN HINDI what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
   'schedule.interviewPromptTemplate':
-    'The user invoked /schedule with no details. Ask them IN HINDI what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool and confirm IN HINDI what you scheduled.\n\n{timeNote}',
+    'The user invoked /schedule with no details. Ask them IN HINDI what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool (isUserRequested: true) and confirm IN HINDI what you scheduled.\n\n{timeNote}',
 
   // ── /reminders (bot-local reminders: buttons only, no agent involved) ──
   'reminders.fired': '🔔 {text}\n\n📅 {schedule}{missedNote}',

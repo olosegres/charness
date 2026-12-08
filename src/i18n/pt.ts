@@ -911,7 +911,7 @@ export const ptDict: Record<string, string> = {
   'sleep.confirmTurnText': 'O agente está a trabalhar: o seu turno será interrompido.',
   'sleep.confirmWorkersText': 'Workers que serão parados ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
-  'sleep.confirmFooterText': 'Tudo o resto que acordaria o agente também é removido; os teus lembretes ficam. A tua próxima mensagem acorda-o.',
+  'sleep.confirmFooterText': 'Tudo o resto que acordaria o agente também é removido. A tua próxima mensagem acorda-o.',
   'sleep.sleepButtonLabel': '💤 Dormir',
   'sleep.cancelButtonLabel': 'Cancelar',
   'sleep.cancelledText': 'Cancelado — o tópico continua acordado.',
@@ -919,8 +919,8 @@ export const ptDict: Record<string, string> = {
   'sleep.failedText': '⚠️ Não foi possível pôr o tópico a dormir: {error}',
   'sleep.resultTitleText': '💤 A dormir. A tua próxima mensagem acorda o agente.',
   'sleep.resultRemovedText': 'Removido: {list}.',
-  'sleep.removedJobLabel': '{schedule} · {name}',
-  'sleep.removedCheckLabel': 'verificação · {name}',
+  'sleep.jobLabel': '{schedule} · {name}',
+  'sleep.checkLabel': 'verificação · {name}',
   'sleep.resultInsideText': 'Parado dentro do agente: {list}.',
   'sleep.resultInsideTasksText': 'tarefas em segundo plano: {count}',
   'sleep.resultInsideJobsText': 'as suas próprias tarefas agendadas: {count}',
@@ -931,6 +931,8 @@ export const ptDict: Record<string, string> = {
   'sleep.resultWorkersQuietText': '⏳ Workers ainda a correr: {count} — o seu fim será anotado aqui, o agente não é acordado.',
   'sleep.resultLimitWaitText': 'A espera pela reposição do limite foi cancelada.',
   'sleep.resultRemindersText': 'Os teus lembretes ficam: {count}.',
+  'sleep.keptHeaderText': 'Fica:',
+  'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'a cada {count} min',
   'schedule.everyHours': 'a cada {count} h, ao minuto :{minute}',
   'schedule.runsLeftSuffix': ' · execuções restantes: {count}',
@@ -948,9 +950,9 @@ export const ptDict: Record<string, string> = {
   'schedule.currentTimeNote':
     'Current time is {now} in timezone {zone}. Resolve every relative time phrasing ("tomorrow", "in 2 hours", "9am") against THAT clock — the schedule fires in the same timezone.',
   'schedule.forwardPromptTemplate':
-    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run), translating any time phrasing into the right schedule, then confirm to the user IN PORTUGUESE what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
+    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run; pass isUserRequested: true — the user asked for this job), translating any time phrasing into the right schedule, then confirm to the user IN PORTUGUESE what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
   'schedule.interviewPromptTemplate':
-    'The user invoked /schedule with no details. Ask them IN PORTUGUESE what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool and confirm IN PORTUGUESE what you scheduled.\n\n{timeNote}',
+    'The user invoked /schedule with no details. Ask them IN PORTUGUESE what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool (isUserRequested: true) and confirm IN PORTUGUESE what you scheduled.\n\n{timeNote}',
 
   // ── /reminders (bot-local reminders: buttons only, no agent involved) ──
   'reminders.fired': '🔔 {text}\n\n📅 {schedule}{missedNote}',

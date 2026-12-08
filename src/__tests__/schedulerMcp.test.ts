@@ -3062,6 +3062,26 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     await client.close();
   });
 
+  it('a job the user asked for carries the mark /sleep keeps it by; one the agent arms for itself is marked `false`, so only a job made before the mark has none', async () => {
+    const token = buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey });
+    const client = await buildClient(fixture.handle.port, token);
+    const onceIso = new Date(Date.now() + 90 * 24 * 60 * 60_000).toISOString();
+    const asked = await client.callTool({ name: 'schedule_create', arguments: { name: 'Domain renewal', onceAt: onceIso, prompt: 'Remind the user to renew the domain.', isUserRequested: true } });
+    assert.notEqual(asked.isError, true, firstText(asked));
+    await client.callTool({ name: 'schedule_create', arguments: { name: 'Resume the e2e run', onceAt: onceIso, prompt: 'p' } });
+    const records = Object.values(fixture.store.getSchedules());
+    assert.equal(records.find((record) => record.name === 'Domain renewal')?.isUserRequested, true);
+    assert.equal(records.find((record) => record.name === 'Resume the e2e run')?.isUserRequested, false);
+    const listed = firstText(await client.callTool({ name: 'schedule_list', arguments: {} }));
+    assert.match(listed, /Domain renewal \(id: [^)]+\) — once at [^;]+; asked for by the user; next run: /);
+    assert.doesNotMatch(listed.split('\n').find((line) => line.includes('Resume the e2e run')) ?? '', /asked for by the user/);
+    const scheduleCreate = (await client.listTools()).tools.find((tool) => tool.name === 'schedule_create');
+    const markProperty = (scheduleCreate?.inputSchema.properties ?? {}).isUserRequested;
+    assert.ok(markProperty && typeof markProperty === 'object' && 'description' in markProperty);
+    assert.match(String(markProperty.description), /^true whenever the USER asked for this job .*\/sleep.* keeps such a job/);
+    await client.close();
+  });
+
   it('a one-shot is confirmed in the same one-line shape', async () => {
     const token = buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey });
     const client = await buildClient(fixture.handle.port, token);

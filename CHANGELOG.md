@@ -20,8 +20,9 @@
 
 **`/sleep` puts a topic's agent to sleep now and removes everything that would wake it — your next message wakes it again.**
 It stops the agent as its idle mark would (compacting first when the context grew enough), keeps the conversation, and removes every
-job the agent scheduled, every watchdog check, the agent's own in-process loops and background tasks and a wait for a usage limit's
-reset; your reminders stay. Workers the agent launched are stopped when the bot can prove they are Claude Code or OpenCode processes;
+job and watchdog check the agent scheduled for its own work, the agent's own in-process loops and background tasks and a wait for a
+usage limit's reset; your `/reminders` reminders and the jobs the agent created because you asked for them stay (of older jobs, a
+one-time job more than a day ahead stays), and the reply lists them under «Kept:». Workers the agent launched are stopped when the bot can prove they are Claude Code or OpenCode processes;
 any other keeps running, and its end is posted without waking the agent. It asks first only when a turn or workers run. When the agent
 wakes, it is told what was removed and stopped, so it can set up again only what still matters.
 

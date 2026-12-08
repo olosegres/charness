@@ -29,6 +29,10 @@ constants in the code; this README keeps what the code cannot say.
 - **Caps are counted PER KIND** (`maxSchedulesPerThread`, `maxRemindersPerThread`): storage is shared, counters
   are not. One shared counter starved the operator's reminders behind 30 agent jobs, and made the agent read
   "maximum of 30" beside a list of 5 and cancel everything it could see.
+- **Asked for by the person** (`ScheduleRecord.isUserRequested`, `schedule_create`'s argument of the same name): the agent marks a job the
+  person asked for (a reminder in chat, a run for later, `/schedule`); every job it creates carries the field (`false` when not passed), so
+  a record without it was made before the mark existed. `schedule_list` says «asked for by the user»; `/sleep` keeps such a job
+  (`utils/sleepPlan.ts` `checkIsKeptAgentJob`).
 - Reminders are filtered out of the agent-facing `schedule_list`, and `schedule_cancel` of a reminder id
   answers the plain "no schedule with this id" — an agent must not see or delete what the operator created
   with buttons.

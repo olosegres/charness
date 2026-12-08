@@ -285,7 +285,7 @@ function buildTelegramInstructions(isTodoToolOffered: boolean, remoteRunInstruct
   return `This MCP lets the agent act on its own Telegram topic.
 
 When to use it:
-• The user asks to run/finish a plan or task LATER ("in 2h", "tomorrow 9am", "every weekday") → schedule_create. Put the work in \`prompt\`; the future run is a fresh session with no memory of this chat. Not CronCreate / ScheduleWakeup for anything that must happen: they die with your process, which the bot stops when idle. Review / remove jobs → schedule_list / schedule_cancel.
+• The user asks to run/finish a plan or task LATER ("in 2h", "tomorrow 9am", "every weekday") or to be reminded → schedule_create with \`isUserRequested: true\`. Put the work in \`prompt\`; the future run is a fresh session with no memory of this chat. Not CronCreate / ScheduleWakeup for anything that must happen: they die with your process, which the bot stops when idle. Review / remove jobs → schedule_list / schedule_cancel.
 • You produced a file/chart/screenshot/video to deliver → send_file_to_user (images over ${telegramPhotoMaxSidePx} px go as a file). Videos MUST be H.264 .mp4, never as_file/document/.webm/.mov (else a GIF or no playback).
 • You deliver SEVERAL discrete messages (e.g. one per item), or answer a mid-turn user message with no [Request] header (plain text may get lost) → send_messages_to_user (an item may attach ONE file, its text the caption); asking a question with buttons in that step → repeat the answer briefly in its text.
 ${compactConversationInstruction}
@@ -853,6 +853,7 @@ function buildScheduleCreateCommonShape(wording: ScheduleToolWording) {
       .max(maxCheckStatusEveryMinutes)
       .optional()
       .describe(wording.statusEveryMinutesDescription),
+    isUserRequested: z.boolean().optional().describe(wording.isUserRequestedDescription),
   };
 }
 
@@ -1111,7 +1112,8 @@ function summarizeRecord(record: ScheduleRecord): string {
     : '';
   const hasStatusSource = record.statusWorkerRunDir !== undefined || record.statusCommand !== undefined;
   const statusNote = hasStatusSource ? `; status every ${record.statusEveryMinutes ?? defaultCheckStatusEveryMinutes} min` : '';
-  return `${record.name} (id: ${record.id}) — ${describeSchedule(record.spec)}${checkNote}${statusNote}; next run: ${next}${pausedNote}`;
+  const userNote = record.isUserRequested === true ? '; asked for by the user' : '';
+  return `${record.name} (id: ${record.id}) — ${describeSchedule(record.spec)}${checkNote}${statusNote}${userNote}; next run: ${next}${pausedNote}`;
 }
 
 /**
@@ -1201,6 +1203,8 @@ function registerSchedulerTools(server: ToolRegistrar, deps: SchedulerMcpDeps, s
         : {}),
       ...(isStatusKept ? { statusWorkerRunDir, statusCommand, statusEveryMinutes } : {}),
       ...(requestId === undefined ? {} : { requestId }),
+      // Written on every job the agent creates, so a job without it is one made before the mark existed (`ScheduleRecord.isUserRequested`).
+      isUserRequested: args.isUserRequested === true,
     });
     if (!created.ok) {
       // The cap counts only the agent-prompt jobs `schedule_list` shows, so the

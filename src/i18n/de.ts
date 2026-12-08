@@ -911,7 +911,7 @@ export const deDict: Record<string, string> = {
   'sleep.confirmTurnText': 'Der Agent arbeitet gerade: sein Zug wird abgebrochen.',
   'sleep.confirmWorkersText': 'Diese Worker werden gestoppt ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
-  'sleep.confirmFooterText': 'Alles andere, was den Agenten wecken würde, wird ebenfalls entfernt; deine Erinnerungen bleiben. Deine nächste Nachricht weckt ihn.',
+  'sleep.confirmFooterText': 'Alles andere, was den Agenten wecken würde, wird ebenfalls entfernt. Deine nächste Nachricht weckt ihn.',
   'sleep.sleepButtonLabel': '💤 Schlafen',
   'sleep.cancelButtonLabel': 'Abbrechen',
   'sleep.cancelledText': 'Abgebrochen — das Thema bleibt wach.',
@@ -919,8 +919,8 @@ export const deDict: Record<string, string> = {
   'sleep.failedText': '⚠️ Das Thema konnte nicht schlafen gelegt werden: {error}',
   'sleep.resultTitleText': '💤 Schläft. Deine nächste Nachricht weckt den Agenten.',
   'sleep.resultRemovedText': 'Entfernt: {list}.',
-  'sleep.removedJobLabel': '{schedule} · {name}',
-  'sleep.removedCheckLabel': 'Prüfung · {name}',
+  'sleep.jobLabel': '{schedule} · {name}',
+  'sleep.checkLabel': 'Prüfung · {name}',
   'sleep.resultInsideText': 'Im Agenten gestoppt: {list}.',
   'sleep.resultInsideTasksText': 'Hintergrundaufgaben: {count}',
   'sleep.resultInsideJobsText': 'eigene geplante Jobs: {count}',
@@ -931,6 +931,8 @@ export const deDict: Record<string, string> = {
   'sleep.resultWorkersQuietText': '⏳ Noch laufende Worker: {count} — ihr Ende wird hier vermerkt, der Agent wird nicht geweckt.',
   'sleep.resultLimitWaitText': 'Das Warten auf das Zurücksetzen des Limits ist abgebrochen.',
   'sleep.resultRemindersText': 'Deine Erinnerungen bleiben: {count}.',
+  'sleep.keptHeaderText': 'Bleibt:',
+  'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'alle {count} Min.',
   'schedule.everyHours': 'alle {count} Std., bei :{minute}',
   'schedule.runsLeftSuffix': ' · verbleibende Läufe: {count}',
@@ -948,9 +950,9 @@ export const deDict: Record<string, string> = {
   'schedule.currentTimeNote':
     'Current time is {now} in timezone {zone}. Resolve every relative time phrasing ("tomorrow", "in 2 hours", "9am") against THAT clock — the schedule fires in the same timezone.',
   'schedule.forwardPromptTemplate':
-    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run), translating any time phrasing into the right schedule, then confirm to the user IN GERMAN what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
+    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run; pass isUserRequested: true — the user asked for this job), translating any time phrasing into the right schedule, then confirm to the user IN GERMAN what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
   'schedule.interviewPromptTemplate':
-    'The user invoked /schedule with no details. Ask them IN GERMAN what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool and confirm IN GERMAN what you scheduled.\n\n{timeNote}',
+    'The user invoked /schedule with no details. Ask them IN GERMAN what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool (isUserRequested: true) and confirm IN GERMAN what you scheduled.\n\n{timeNote}',
 
   // ── /reminders (bot-local reminders: buttons only, no agent involved) ──
   'reminders.fired': '🔔 {text}\n\n📅 {schedule}{missedNote}',

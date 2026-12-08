@@ -65,7 +65,8 @@ store before the call returns.
 ## `sleep.ts`
 
 `/sleep` and its one `slp_*` pattern (`slp_<drawing>_go` / `slp_<drawing>_no`). Admins only (no `isTalkerAllowed`; every tap asks
-`authoriseContext`). Pure half: `utils/sleepPlan.ts` — which schedules go, which workers are stopped (a `claude` / `opencode` process
+`authoriseContext`). Pure half: `utils/sleepPlan.ts` — which schedules go and which stay (`/reminders`, a job the person asked
+for — `ScheduleRecord.isUserRequested` — and, of the jobs made before that mark, a one-shot more than a day ahead), which workers are stopped (a `claude` / `opencode` process
 a watch of the topic names, started before the watch: never a recycled pid) and which keep a quiet watch, the entry (`getSleepEntry`:
 refuse, already asleep, ask, or sleep at once), the texts, the codec and the agent's wake note. No choices on the screen (the owner,
 2026-12-08): it asks only when a turn or workers run, with «💤 Sleep» / «Cancel»; the module keeps ONE confirmation per topic, per

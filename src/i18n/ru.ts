@@ -915,7 +915,7 @@ export const ruDict: Record<string, string> = {
   'sleep.confirmTurnText': 'Агент сейчас работает: его ход будет прерван.',
   'sleep.confirmWorkersText': 'Будут остановлены воркеры ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
-  'sleep.confirmFooterText': 'Всё остальное, что разбудило бы агента, тоже удаляется; твои напоминания остаются. Твоё следующее сообщение разбудит его.',
+  'sleep.confirmFooterText': 'Всё остальное, что разбудило бы агента, тоже удаляется. Твоё следующее сообщение разбудит его.',
   'sleep.sleepButtonLabel': '💤 Усыпить',
   'sleep.cancelButtonLabel': 'Отмена',
   'sleep.cancelledText': 'Отменено — топик не спит.',
@@ -923,8 +923,8 @@ export const ruDict: Record<string, string> = {
   'sleep.failedText': '⚠️ Не удалось усыпить топик: {error}',
   'sleep.resultTitleText': '💤 Спит. Твоё следующее сообщение разбудит агента.',
   'sleep.resultRemovedText': 'Удалено: {list}.',
-  'sleep.removedJobLabel': '{schedule} · {name}',
-  'sleep.removedCheckLabel': 'проверка · {name}',
+  'sleep.jobLabel': '{schedule} · {name}',
+  'sleep.checkLabel': 'проверка · {name}',
   'sleep.resultInsideText': 'Остановлено внутри агента: {list}.',
   'sleep.resultInsideTasksText': 'фоновые задачи: {count}',
   'sleep.resultInsideJobsText': 'его собственные задания по расписанию: {count}',
@@ -935,6 +935,8 @@ export const ruDict: Record<string, string> = {
   'sleep.resultWorkersQuietText': '⏳ Воркеров ещё работает: {count} — об их завершении напишу здесь, агента не разбужу.',
   'sleep.resultLimitWaitText': 'Ожидание сброса лимита отменено.',
   'sleep.resultRemindersText': 'Твои напоминания остаются: {count}.',
+  'sleep.keptHeaderText': 'Остаётся:',
+  'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'каждые {count} мин',
   'schedule.everyHours': 'каждые {count} ч, в :{minute}',
   'schedule.runsLeftSuffix': ' · осталось запусков: {count}',
@@ -952,9 +954,9 @@ export const ruDict: Record<string, string> = {
   'schedule.currentTimeNote':
     'Current time is {now} in timezone {zone}. Resolve every relative time phrasing ("tomorrow", "in 2 hours", "9am") against THAT clock — the schedule fires in the same timezone.',
   'schedule.forwardPromptTemplate':
-    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run), translating any time phrasing into the right schedule, then confirm to the user IN RUSSIAN what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
+    'The user wants to schedule the following. Use the schedule_create / schedule_list / schedule_cancel MCP tools (cron for repeats, one-shot for a single run; pass isUserRequested: true — the user asked for this job), translating any time phrasing into the right schedule, then confirm to the user IN RUSSIAN what you scheduled.\n\n{timeNote}\n\nRequest: {text}',
   'schedule.interviewPromptTemplate':
-    'The user invoked /schedule with no details. Ask them IN RUSSIAN what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool and confirm IN RUSSIAN what you scheduled.\n\n{timeNote}',
+    'The user invoked /schedule with no details. Ask them IN RUSSIAN what prompt they want scheduled and WHEN (one-time or repeating). Once you have both, create it with the schedule_create MCP tool (isUserRequested: true) and confirm IN RUSSIAN what you scheduled.\n\n{timeNote}',
 
   // ── /reminders (bot-local reminders: buttons only, no agent involved) ──
   'reminders.fired': '🔔 {text}\n\n📅 {schedule}{missedNote}',

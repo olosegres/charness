@@ -36,6 +36,7 @@ export interface ScheduleToolWording {
   statusWorkerRunDirDescription: string;
   statusCommandDescription: string;
   statusEveryMinutesDescription: string;
+  isUserRequestedDescription: string;
   listDescription: string;
   listEmptyText: string;
   cancelDescription: string;
@@ -114,6 +115,10 @@ const telegramWording: ScheduleToolWording = {
   statusEveryMinutesDescription:
     `Minutes between two status lines (${minCheckStatusEveryMinutes}-${maxCheckStatusEveryMinutes}, default ${defaultCheckStatusEveryMinutes}). ` +
     'Only with a status source.',
+  isUserRequestedDescription:
+    'true whenever the USER asked for this job — asked to be reminded, ordered a run for later or a repeating one, used /schedule. ' +
+    'The operator\'s /sleep, which silences the topic and removes every job that would wake you, keeps such a job. Leave it out for a ' +
+    'job you arm for your own work (a continuation, a check-in, a worker watch, a loop).',
   listDescription: 'List the scheduled prompts for this topic (id, name, schedule, next run, paused flag).',
   listEmptyText: 'No schedules for this topic.',
   cancelDescription:
@@ -166,6 +171,9 @@ const jiraWording: ScheduleToolWording = {
   statusEveryMinutesDescription:
     `Minutes between two status lines (${minCheckStatusEveryMinutes}-${maxCheckStatusEveryMinutes}, default ${defaultCheckStatusEveryMinutes}). ` +
     `Accepted so the one recipe works everywhere, but ${trackerNoStatusLineText}. Only with a status source.`,
+  isUserRequestedDescription:
+    'true whenever the REQUESTER asked for this job (to be reminded, a run later or a repeating one); leave it out for a job you arm ' +
+    'for your own work (a continuation, a check-in, a worker watch, a loop).',
   listDescription: 'List the scheduled prompts of this issue\'s conversation (id, name, schedule, next run, paused flag).',
   listEmptyText: 'No schedules for this issue.',
   cancelDescription:

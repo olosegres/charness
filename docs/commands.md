@@ -681,9 +681,12 @@ End the session — Claude: graceful double Ctrl+C; OpenCode/terminal: `stopSess
 ### `/sleep`
 
 Put the topic's agent to sleep now, as if it had sat idle until its idle mark, and remove everything that would wake it again: every
-job the agent scheduled (including the ones you asked it for in chat — hourly checks, one-shot runs months ahead), every watchdog check,
-the agent's own in-process loops (`CronCreate`, `ScheduleWakeup`) and background tasks, an armed wait for a usage limit's reset, the
-idle compaction. Only your own reminders (`/reminders`) stay. The conversation is kept: your next message wakes the agent, and the
+job and watchdog check the agent scheduled for its own work (continuations, hourly check-ins, worker watches), the agent's own
+in-process loops (`CronCreate`, `ScheduleWakeup`) and background tasks, an armed wait for a usage limit's reset, the idle compaction.
+What you asked for stays: your `/reminders` reminders, and every job the agent created because you asked for it — a reminder you asked
+for in chat, a run you ordered, `/schedule` (the agent marks such a job when it creates it); of the jobs made before that mark existed,
+a one-time job more than a day ahead stays (the likeliest shape of a reminder you asked for), the rest go. The reply lists what was
+removed and, under «Kept:», what stays. The conversation is kept: your next message wakes the agent, and the
 first thing it reads is a note of what `/sleep` did — when, each removed job with its schedule and prompt (so it can set up again what
 still matters), each worker stopped with its run folder and worktree, and what its process lost.
 
@@ -694,8 +697,8 @@ still matters), each worker stopped with its run folder and worktree, and what i
   woken, and its watch is then gone.
 - **When it asks.** `/sleep` asks first only when something runs that it stops: a turn in progress («The agent is working now: its turn
   will be interrupted.») or workers («Workers that will be stopped (2):» with each one's name and how long it has run). «💤 Sleep» goes
-  ahead, «Cancel» changes nothing; a question an older `/sleep` left answers «Out of date — send /sleep again.». Otherwise it sleeps at
-  once and replies with what was removed, stopped and kept.
+  ahead, «Cancel» changes nothing; a question an older `/sleep` left answers «Out of date — send /sleep again.». The question lists
+  what stays as well. Otherwise it sleeps at once and replies with what was removed, stopped and kept.
 - **Compaction.** On Claude json-stream the conversation is compacted first when the idle mark would compact it (the context grew by
   the `/compact_on_idle` threshold): the prompt cache is warmest now.
 - **Backends.** Claude json-stream and per-turn and OpenCode (its session is stopped, the next message resumes the same one). A `/terminal`

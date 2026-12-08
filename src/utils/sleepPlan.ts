@@ -1,12 +1,14 @@
 /**
  * @description `/sleep` — the operator puts a topic to sleep NOW, as if its idle mark had come, and nothing the agent set up wakes it
- * again: only a person's message (or a reminder of the operator's own). The pure half: which of the topic's schedules go and which
+ * again: only a person's message, or a job the person asked for. The pure half: which of the topic's schedules go and which
  * stay, which workers are stopped, whether the operator is asked first, the texts of the confirmation and of the result, the
  * `slp_*` button codec, and the note the agent reads with the prompt that wakes it. `connectors/telegram/commands/sleep.ts` draws
  * the screens; `bot.ts` reads the topic and performs the sleep.
  *
- * What survives a sleep (the owner's decisions of 2026-12-08): the operator's own reminders, nothing else. Every agent prompt job
- * and every other check (a watchdog) is removed. A worker watch's worker is STOPPED — its process group terminated — but only for a
+ * What survives a sleep (the owner's decisions of 2026-12-08: «the user's own reminders always stay»): the `/reminders` reminders, the
+ * jobs the agent created because the person asked for them (`ScheduleRecord.isUserRequested`), and — for a job made before that mark
+ * existed — a one-shot more than a day ahead (the likeliest shape of a person's reminder). Every other agent prompt job and every other
+ * check (a watchdog) is removed. A worker watch's worker is STOPPED — its process group terminated — but only for a
  * process id found by that watch whose command line is a `claude` / `opencode` process that started before the watch was armed (a
  * recycled pid is never signalled); the watch goes with it. A worker that cannot be proven to be one keeps running under a QUIET watch
  * (`ScheduleRecord.isWakeQuiet`): its end posts the usual line, removes the watch and wakes nobody. A watch whose worker is already
@@ -14,7 +16,7 @@
  */
 
 import { t } from '../i18n';
-import { checkIsReminderSchedule } from '../scheduler/deliveryKind';
+import { checkIsCheckSchedule, checkIsReminderSchedule } from '../scheduler/deliveryKind';
 import { describeSchedule } from '../scheduler/recurrence';
 import { getAnnouncedScheduleText } from '../scheduler/scheduleText';
 import { getCheckShownName, getCheckStatusElapsedText } from '../scheduler/checkStatus';
@@ -35,6 +37,9 @@ export interface WorkerProcess {
   startedAtMs: number;
   workDir: string | null;
 }
+
+/** A one-shot made before the person's mark existed is kept when it is due further ahead than this: likely a reminder the person asked for. */
+const legacyKeptOneShotLeadMs = 24 * 60 * 60 * 1000;
 
 /** How late after its watch was armed a worker's process may read as started: `ps` gives whole seconds. */
 const workerStartToleranceMs = 2000;
@@ -124,12 +129,13 @@ export interface SleepWorkerStop {
 
 /**
  * @name SleepSchedulePlan
- * @description What `/sleep` does with the topic's schedules: `removed` (every agent prompt job, every check that is not a live
- * worker's watch, every watch whose worker is gone), `workerStops` (a worker it can prove is an agent worker: stopped, its watch
- * removed), `quietWatches` (a live worker it cannot prove: its watch made quiet; one already quiet is not listed), and how many of
- * the operator's reminders stay.
+ * @description What `/sleep` does with the topic's schedules: `kept` (the agent jobs the person asked for — {@link checkIsKeptAgentJob}),
+ * `removed` (every other agent prompt job, every check that is not a live worker's watch, every watch whose worker is gone),
+ * `workerStops` (a worker it can prove is an agent worker: stopped, its watch removed), `quietWatches` (a live worker it cannot prove:
+ * its watch made quiet; one already quiet is not listed), and how many `/reminders` reminders stay.
  */
 export interface SleepSchedulePlan {
+  kept: ScheduleRecord[];
   removed: ScheduleRecord[];
   workerStops: SleepWorkerStop[];
   quietWatches: ScheduleRecord[];
@@ -153,14 +159,29 @@ export function getSleepWorkerPids(records: readonly ScheduleRecord[]): number[]
 }
 
 /**
- * @description Sort the topic's schedules for `/sleep` (see {@link SleepSchedulePlan}). `readProcess` gives a live process by pid
- * (read beforehand: {@link getSleepWorkerPids}), `null` when it is gone.
+ * @description Whether `/sleep` keeps an agent's job (not a `/reminders` reminder — those always stay): the person asked for it
+ * (`isUserRequested`); or, on a job made before that mark existed, a one-shot (not a check) more than a day ahead at `nowMs`. A worker
+ * watch never is: it is the agent's own.
  */
-export function getSleepSchedulePlan(records: readonly ScheduleRecord[], readProcess: (pid: number) => WorkerProcess | null): SleepSchedulePlan {
-  const plan: SleepSchedulePlan = { removed: [], workerStops: [], quietWatches: [], reminderCount: 0 };
+export function checkIsKeptAgentJob(record: ScheduleRecord, nowMs: number): boolean {
+  if (checkIsWorkerWatch(record)) return false;
+  if (record.isUserRequested !== undefined) return record.isUserRequested;
+  return record.spec.kind === 'once' && !checkIsCheckSchedule(record) && record.nextRunAt !== null && record.nextRunAt - nowMs > legacyKeptOneShotLeadMs;
+}
+
+/**
+ * @description Sort the topic's schedules for `/sleep` at `nowMs` (see {@link SleepSchedulePlan}). `readProcess` gives a live process
+ * by pid (read beforehand: {@link getSleepWorkerPids}), `null` when it is gone.
+ */
+export function getSleepSchedulePlan(records: readonly ScheduleRecord[], readProcess: (pid: number) => WorkerProcess | null, nowMs: number): SleepSchedulePlan {
+  const plan: SleepSchedulePlan = { kept: [], removed: [], workerStops: [], quietWatches: [], reminderCount: 0 };
   for (const record of records) {
     if (checkIsReminderSchedule(record)) {
       plan.reminderCount += 1;
+      continue;
+    }
+    if (checkIsKeptAgentJob(record, nowMs)) {
+      plan.kept.push(record);
       continue;
     }
     if (!checkIsWorkerWatch(record) || !checkIsWorkerWatchRunning(record)) {
@@ -234,16 +255,30 @@ export function getSleepEntry(reading: SleepTopicReading): SleepEntry {
   return reading.isTurnRunning || reading.schedules.workerStops.length > 0 ? 'confirm' : 'sleepNow';
 }
 
-/** @description The confirmation's text: what runs and will be stopped, and what follows. */
-export function buildSleepConfirmText(input: { isTurnRunning: boolean; workerStops: readonly SleepWorkerStop[]; nowMs: number }): string {
+/** @description A list under its header, one item per row: a phone shows a long list as a wall of text otherwise. */
+function formatSleepList(header: string, items: readonly string[]): string[] {
+  return items.length > 0 ? [header, ...items.map((item) => t('sleep.listRowText', { item }))] : [];
+}
+
+/** @description What stays: the agent jobs kept, each by its schedule and name, and the count of `/reminders` reminders. */
+function formatKeptLines(keptJobs: readonly SleepJob[], reminderCount: number): string[] {
+  const lines = formatSleepList(t('sleep.keptHeaderText'), keptJobs.map(formatJobForTopic));
+  if (reminderCount > 0) lines.push(t('sleep.resultRemindersText', { count: reminderCount }));
+  return lines;
+}
+
+/** @description The confirmation's text: what runs and will be stopped, what stays, and what follows. */
+export function buildSleepConfirmText(input: { isTurnRunning: boolean; schedules: SleepSchedulePlan; nowMs: number }): string {
   const lines = [t('sleep.confirmTitleText')];
   if (input.isTurnRunning) lines.push(t('sleep.confirmTurnText'));
-  if (input.workerStops.length > 0) {
-    lines.push(t('sleep.confirmWorkersText', { count: input.workerStops.length }));
-    for (const { worker } of input.workerStops) {
+  const { workerStops } = input.schedules;
+  if (workerStops.length > 0) {
+    lines.push(t('sleep.confirmWorkersText', { count: workerStops.length }));
+    for (const { worker } of workerStops) {
       lines.push(t('sleep.confirmWorkerRowText', { name: worker.name, elapsed: getCheckStatusElapsedText(input.nowMs - worker.armedAtMs) }));
     }
   }
+  lines.push(...formatKeptLines(input.schedules.kept.map((record) => getSleepJob(record, input.nowMs)), input.schedules.reminderCount));
   lines.push(t('sleep.confirmFooterText'));
   return lines.join('\n');
 }
@@ -268,8 +303,8 @@ export function parseSleepCallbackData(data: string): SleepTap | null {
   return match ? { drawing: Number.parseInt(match[1], 10), isConfirmed: match[2] === 'go' } : null;
 }
 
-/** @name SleepRemovedJob @description A removed job as the topic and the agent are told of it. */
-export interface SleepRemovedJob {
+/** @name SleepJob @description A job removed or kept, as the topic and the agent are told of it. */
+export interface SleepJob {
   name: string;
   /** The schedule in the topic's words (`scheduleText.ts`). */
   shownScheduleText: string;
@@ -279,8 +314,8 @@ export interface SleepRemovedJob {
   isCheck: boolean;
 }
 
-/** @description A removed job as the result and the agent's note name it. */
-export function getSleepRemovedJob(record: ScheduleRecord, nowMs: number): SleepRemovedJob {
+/** @description A job as the result and the agent's note name it. */
+export function getSleepJob(record: ScheduleRecord, nowMs: number): SleepJob {
   return {
     name: record.name,
     shownScheduleText: getAnnouncedScheduleText(record.spec, nowMs),
@@ -296,7 +331,9 @@ export function getSleepRemovedJob(record: ScheduleRecord, nowMs: number): Sleep
  * (its background tasks and own scheduled jobs).
  */
 export interface SleepOutcome {
-  removedJobs: SleepRemovedJob[];
+  removedJobs: SleepJob[];
+  /** The agent jobs kept: the person asked for them ({@link checkIsKeptAgentJob}). */
+  keptJobs: SleepJob[];
   stoppedWorkers: SleepWorker[];
   /** Workers that did not stop when signalled: still running, their watches kept quiet. */
   unstoppedWorkers: SleepWorker[];
@@ -315,15 +352,15 @@ function formatWorkerForTopic(worker: SleepWorker): string {
   return places.length > 0 ? `${worker.name} (${places.join(', ')})` : worker.name;
 }
 
-/** @description A removed job as the result lists it: a check by its name, a prompt job by its schedule and name. */
-function formatRemovedJobForTopic(job: SleepRemovedJob): string {
-  return job.isCheck ? t('sleep.removedCheckLabel', { name: job.name }) : t('sleep.removedJobLabel', { schedule: job.shownScheduleText, name: job.name });
+/** @description A job as the topic lists it: a check by its name, a prompt job by its schedule and name. */
+function formatJobForTopic(job: SleepJob): string {
+  return job.isCheck ? t('sleep.checkLabel', { name: job.name }) : t('sleep.jobLabel', { schedule: job.shownScheduleText, name: job.name });
 }
 
 /** @description The result the confirmation (or the reply) becomes: what was removed, stopped and kept. */
 export function buildSleepResultText(outcome: SleepOutcome): string {
   const lines = [t('sleep.resultTitleText')];
-  if (outcome.removedJobs.length > 0) lines.push(t('sleep.resultRemovedText', { list: outcome.removedJobs.map(formatRemovedJobForTopic).join('; ') }));
+  if (outcome.removedJobs.length > 0) lines.push(t('sleep.resultRemovedText', { list: outcome.removedJobs.map(formatJobForTopic).join('; ') }));
   const insideParts = [
     outcome.lostWork && outcome.lostWork.backgroundTasks.length > 0 ? t('sleep.resultInsideTasksText', { count: outcome.lostWork.backgroundTasks.length }) : null,
     outcome.lostWork && outcome.lostWork.scheduledJobCount > 0 ? t('sleep.resultInsideJobsText', { count: outcome.lostWork.scheduledJobCount }) : null,
@@ -333,7 +370,7 @@ export function buildSleepResultText(outcome: SleepOutcome): string {
   if (outcome.unstoppedWorkers.length > 0) lines.push(t('sleep.resultWorkersUnstoppedText', { list: outcome.unstoppedWorkers.map(formatWorkerForTopic).join('; ') }));
   if (outcome.quietWorkerCount > 0) lines.push(t('sleep.resultWorkersQuietText', { count: outcome.quietWorkerCount }));
   if (outcome.isLimitWaitCancelled) lines.push(t('sleep.resultLimitWaitText'));
-  if (outcome.reminderCount > 0) lines.push(t('sleep.resultRemindersText', { count: outcome.reminderCount }));
+  lines.push(...formatKeptLines(outcome.keptJobs, outcome.reminderCount));
   return lines.join('\n');
 }
 

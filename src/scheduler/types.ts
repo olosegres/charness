@@ -142,6 +142,13 @@ export interface ScheduleRecord {
    * again — from then on the watch wakes it as before. Optional: absent on every other job (no migration).
    */
   isWakeQuiet?: boolean;
+  /**
+   * An agent prompt job (or check) the PERSON asked for — a reminder they wanted, a run they ordered, `/schedule` — as opposed to one
+   * the agent armed for its own work (a continuation, a watch, a loop): `schedule_create`'s `isUserRequested`, written on EVERY job the
+   * agent creates (`false` when it did not pass it). `/sleep` keeps a `true` one (`utils/sleepPlan.ts`). ABSENT only on a job made
+   * before the mark existed: `/sleep` then keeps a one-shot more than a day ahead, the likeliest shape of a person's reminder.
+   */
+  isUserRequested?: boolean;
 }
 
 /**
