@@ -79,7 +79,8 @@ import { getOwnerRenameOutcome, indicatorBootWaveDelayMs, indicatorMinRenameGapM
 import { createTopicIndicator } from './connectors/telegram/topicIndicator';
 import { installFirstUpdateBatchNote } from './connectors/telegram/firstUpdateBatchNote';
 import { readWaitingTopicRenames } from './connectors/telegram/waitingTopicRenames';
-import { checkIsWatchedWorkerRunning, getTopicStatusInputs } from './utils/topicIndicatorSources';
+import { getTopicStatusInputs } from './utils/topicIndicatorSources';
+import { getRunningWorkerWatches, type TopicWorkers } from './scheduler/workerWatch';
 import {
   enqueueSend,
   sendUnpaced,
@@ -4193,9 +4194,12 @@ function checkIsTopicStuck(key: SessionKey): boolean {
   );
 }
 
-/** The workers the agent of `key`'s topic watches that still run (`checkIsWatchedWorkerRunning`). */
-function getWatchedWorkerCount(key: SessionKey): number {
-  return state.getThreadSchedules(key).filter(checkIsWatchedWorkerRunning).length;
+/**
+ * The workers the agent of `key`'s topic watches that still run (`getRunningWorkerWatches`): the one source of the name mark, the
+ * pinned banner, `/status`, `/list` and the project board.
+ */
+function getTopicWorkers(key: SessionKey): TopicWorkers {
+  return getRunningWorkerWatches(state.getThreadSchedules(key));
 }
 
 /** What the bot reads of a topic's agent in one go: which backend it runs, whether its process is up and whether its turn runs. */
@@ -4241,7 +4245,7 @@ function getTopicIndicatorInputs(key: SessionKey): TopicStatusInputs {
     isActive: agent?.isActive ?? false,
     isTurnRunning: agent?.isTurnRunning ?? false,
     isPerTurnBackend: agent?.adapterName === claudePerTurnAdapterName,
-    watchedWorkerCount: getWatchedWorkerCount(key),
+    watchedWorkerCount: getTopicWorkers(key).count,
     hasOpenQuestion: pendingQuestions.has(k) || (state.getSetAsideQuestions()[k]?.length ?? 0) > 0,
     isStuck: checkIsTopicStuck(key),
     hasResumableSession: getResumableSessionId(key) !== null,
@@ -4250,7 +4254,7 @@ function getTopicIndicatorInputs(key: SessionKey): TopicStatusInputs {
 
 /** The agents at work in `key`'s topic: its own while it works, plus each worker it watches. */
 function getTopicIndicatorAgentsCount(key: SessionKey): number {
-  return (readTopicAgent(key)?.isTurnRunning ? 1 : 0) + getWatchedWorkerCount(key);
+  return (readTopicAgent(key)?.isTurnRunning ? 1 : 0) + getTopicWorkers(key).count;
 }
 
 /** The tasks the topic's agent published as queued (`todo_update`); `inWork` ones are being done and show as working. */

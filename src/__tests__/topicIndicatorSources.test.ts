@@ -1,6 +1,6 @@
 /**
  * @description The rules that turn what the bot knows of a topic's agent into the facts its status mark is chosen from
- * (`utils/topicIndicatorSources.ts`): which schedules are a watched worker that still runs, and how a process that is up or stopped, a
+ * (`utils/topicIndicatorSources.ts`): how a process that is up or stopped, a
  * turn at work, an open question and a stuck agent become working, finished, asleep, ❓ and ❗️.
  */
 
@@ -8,27 +8,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ScheduleRecord } from '../scheduler/types';
-import { checkIsWatchedWorkerRunning, getTopicStatusInputs, type TopicAgentFacts } from '../utils/topicIndicatorSources';
-
-/** A check that watches a worker's run directory, armed and passing — the recipe of `scheduler/workerWatch.ts`. */
-function createWorkerWatch(overrides: Partial<ScheduleRecord> = {}): ScheduleRecord {
-  return {
-    id: 'watch-1',
-    threadKey: 'telegram:-1001234567890:11',
-    name: 'builder',
-    spec: { kind: 'cron', cronExpr: '*/5 * * * *' },
-    prompt: 'the builder ended',
-    createdBy: 'agent',
-    createdAt: '2026-11-18T10:00:00.000Z',
-    updatedAt: '2026-11-18T10:00:00.000Z',
-    nextRunAt: 1_800_000_000_000,
-    deliveryKind: 'check',
-    checkCommand: 'kill -0 123',
-    statusWorkerRunDir: '/tmp/run',
-    ...overrides,
-  };
-}
+import { getTopicStatusInputs, type TopicAgentFacts } from '../utils/topicIndicatorSources';
 
 const idleAgent: TopicAgentFacts = {
   hasAgent: true,
@@ -40,24 +20,6 @@ const idleAgent: TopicAgentFacts = {
   isStuck: false,
   hasResumableSession: false,
 };
-
-describe('checkIsWatchedWorkerRunning', () => {
-  it('is a passing, armed check with a worker\'s run directory', () => {
-    assert.equal(checkIsWatchedWorkerRunning(createWorkerWatch()), true);
-  });
-
-  it('is not a check without a worker\'s run directory, a prompt job, or a reminder', () => {
-    assert.equal(checkIsWatchedWorkerRunning(createWorkerWatch({ statusWorkerRunDir: undefined })), false);
-    assert.equal(checkIsWatchedWorkerRunning(createWorkerWatch({ deliveryKind: undefined })), false);
-    assert.equal(checkIsWatchedWorkerRunning(createWorkerWatch({ deliveryKind: 'reminder' })), false);
-  });
-
-  it('stops being one when it is parked, has no next run, or is failing (a failing check IS the worker\'s end)', () => {
-    assert.equal(checkIsWatchedWorkerRunning(createWorkerWatch({ isPaused: true })), false);
-    assert.equal(checkIsWatchedWorkerRunning(createWorkerWatch({ nextRunAt: null })), false);
-    assert.equal(checkIsWatchedWorkerRunning(createWorkerWatch({ isCheckFailing: true })), false);
-  });
-});
 
 describe('getTopicStatusInputs', () => {
   it('a topic with no agent has none of the facts, whatever else is set', () => {

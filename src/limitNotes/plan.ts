@@ -116,7 +116,7 @@ export function getLimitNoteRecordAfterProfilesCall(record: LimitNoteRecord | un
   return { ...record, lastProfilesCallAt: input.atMs, lastOrchestratedAt: input.atMs, fingerprint: input.fingerprint };
 }
 
-/** @description `record` after the agent armed a worker watch (`schedule_create` with `statusWorkerRunDir`): it orchestrates workers; nothing else moves. */
+/** @description `record` after the agent armed a worker watch (`scheduler/workerWatch.ts` `checkIsWorkerWatch`): it orchestrates workers; nothing else moves. */
 export function getLimitNoteRecordAfterWorkerWatch(record: LimitNoteRecord | undefined, atMs: number): LimitNoteRecord {
   return { ...record, lastOrchestratedAt: atMs };
 }

@@ -2,7 +2,7 @@
  * The accounts note on the bot MCP server, over the REAL server (HTTP + the SDK client, the way an agent calls it): the result of
  * `send_messages_to_user`, `send_file_to_user` (a topic's and a Jira issue's) and `answer_request` carries the note as its LAST block
  * when the bot has one due for the conversation, and nothing otherwise; `claude_profiles` and a worker watch
- * (`schedule_create` with `statusWorkerRunDir`) tell the bot the conversation orchestrates workers, resolved like the send tools.
+ * (`schedule_create` of a check `checkIsWorkerWatch` reads as one: a worker's run directory, or `kill -0 <pid>`) tell the bot the conversation orchestrates workers, resolved like the send tools.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -226,6 +226,16 @@ describe('the two calls that make a conversation count as orchestrating workers'
     const ignored = await callTool(client, 'schedule_create', { name: 'no check', cron: '0 10 * * *', prompt: 'p', statusWorkerRunDir: '/runs/x' });
     assert.equal(ignored.isError, false, ignored.text);
     assert.deepEqual(workerWatchCalls, [keyToString(topicKey)], 'only the worker watch');
+  });
+
+  it('a watch armed WITHOUT a status source whose command tests a worker\'s process (`kill -0 <pid>`, an older recipe) is recorded too; a generic watchdog is not', async () => {
+    const client = await connectAgent(topicScope);
+    const generic = await callTool(client, 'schedule_create', { name: 'disk', cron: '*/5 * * * *', prompt: 'Free some space.', checkCommand: 'test "$(df --output=avail / | tail -1)" -gt 1000000' });
+    assert.equal(generic.isError, false, generic.text);
+    assert.deepEqual(workerWatchCalls, [], 'a generic watchdog orchestrates nothing');
+    const oldRecipe = await callTool(client, 'schedule_create', { name: 'watch reviewer', cron: '*/10 * * * *', prompt: 'Read the review.', checkCommand: 'kill -0 4243 || exit 1' });
+    assert.equal(oldRecipe.isError, false, oldRecipe.text);
+    assert.deepEqual(workerWatchCalls, [keyToString(topicKey)]);
   });
 
   it('a schedule that was refused arms no watch and records nothing', async () => {

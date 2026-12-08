@@ -42,6 +42,7 @@ import { checkTimeoutSecondsDescription, getScheduleToolWording, type ScheduleTo
 import { describePhrasedSchedule, describeSchedule, validateScheduleSpec } from './recurrence';
 import { createStrictToolInput, getUnknownKeysMessageOfUnion, runWithRefusalLogging, type StrictToolInput } from './strictToolInput';
 import { createScheduleForThread } from './store';
+import { checkIsWorkerWatch } from './workerWatch';
 import type { ScheduleRecord, ScheduleSpec } from './types';
 import { formatDeprecation, warnLegacyNameOnce } from '../legacyNames';
 import {
@@ -568,7 +569,7 @@ export interface SchedulerMcpDeps {
   takeLimitNoteForSend?: (threadKey: string) => string | null;
   /** The agent of the conversation `threadKey` called `claude_profiles` (it looked, and it orchestrates workers). */
   noteLimitProfilesCall?: (threadKey: string) => void;
-  /** The agent of the conversation `threadKey` armed a worker watch (`schedule_create` with `statusWorkerRunDir`): it orchestrates workers. */
+  /** The agent of the conversation `threadKey` armed a worker watch (`schedule_create` of a check `checkIsWorkerWatch` reads as one): it orchestrates workers. */
   noteLimitWorkerWatch?: (threadKey: string) => void;
   /**
    * The id of the request a job armed now is armed under in the conversation `threadKey` — the one its agent works on
@@ -1203,7 +1204,7 @@ function registerSchedulerTools(server: ToolRegistrar, deps: SchedulerMcpDeps, s
     const record = created.record;
     deps.armJob(record);
     // A worker watch is what an agent that launches detached workers arms: the conversation orchestrates them (`limitNotes/`).
-    if (isStatusKept && statusWorkerRunDir !== undefined) deps.noteLimitWorkerWatch?.(resolved.threadKey);
+    if (checkIsWorkerWatch(record)) deps.noteLimitWorkerWatch?.(resolved.threadKey);
     const noteSuffix = notes.map((note) => `\n\nℹ️ ${note}`).join('');
     return textResult(`${summarizeCreated(record)}${noteSuffix}`);
   };

@@ -1,4 +1,6 @@
 import type { CheckRunResult } from './checkRun';
+import { checkIsCheckSchedule } from './deliveryKind';
+import type { ScheduleRecord } from './types';
 
 /**
  * @description The one recipe for watching a detached worker (an agent process an orchestrating agent launched) with a
@@ -83,4 +85,69 @@ export function getWorkerWatchEnd(result: CheckRunResult): WorkerWatchEnd | null
   if (result.exitCode === workerWatchExitCode.runDirSilent) return 'silent';
   if (result.exitCode === workerWatchExitCode.unreported) return 'unreported';
   return null;
+}
+
+/** A process test of the recipe (and of every older recipe since 2026-10-24): `kill -0 <pid>` with a literal process id. */
+const killZeroPidPattern = /\bkill\s+-0\s+(\d+)\b/g;
+
+/**
+ * @description The distinct process ids a check command tests with `kill -0 <pid>`, in order of first appearance: one watch
+ * over two parallel reviewers tests two. A pid given through a variable (`kill -0 $PID`) is not read.
+ */
+export function getWorkerWatchPids(command: string): number[] {
+  const pids = [...command.matchAll(killZeroPidPattern)].map((match) => Number.parseInt(match[1], 10));
+  return [...new Set(pids)];
+}
+
+/**
+ * @description Whether `record` watches a detached worker: a check with a worker's run directory (the recipe's status source),
+ * OR whose command tests a worker's process with `kill -0 <pid>` — an older recipe armed without status arguments. A
+ * generic watchdog (free disk space, a login keep-alive) is neither, so it never makes its topic look at work.
+ */
+export function checkIsWorkerWatch(record: ScheduleRecord): boolean {
+  if (!checkIsCheckSchedule(record)) return false;
+  return record.statusWorkerRunDir !== undefined || getWorkerWatchPids(record.checkCommand ?? '').length > 0;
+}
+
+/**
+ * @description Whether `record` is a worker watch ({@link checkIsWorkerWatch}) whose worker still runs: not parked, with a
+ * next run, and not failing — a failing watch IS the worker's end (it exited, went silent or ran too long unreported).
+ */
+export function checkIsWorkerWatchRunning(record: ScheduleRecord): boolean {
+  return checkIsWorkerWatch(record) && record.isPaused !== true && record.nextRunAt !== null && record.isCheckFailing !== true;
+}
+
+/** One running worker watch as the topic's surfaces name it. */
+export interface TopicWorkerWatch {
+  /** The watch's own name (a surface drops the recipe's leading `watch `). */
+  name: string;
+  /** When the watch was armed (`createdAt`): the clock the status line's «works …» counts from. */
+  armedAtMs: number;
+}
+
+/** The workers a topic's agent watches that still run, for every surface that says the topic is at work. */
+export interface TopicWorkers {
+  /** Distinct process ids over the running watches; a watch with no pid to read counts one. */
+  count: number;
+  /** The running watches, oldest first. */
+  watches: TopicWorkerWatch[];
+}
+
+/**
+ * @description The running worker watches among a topic's schedules ({@link checkIsWorkerWatchRunning}) and how many workers
+ * they watch: the one reading behind the name mark, the pinned banner, `/status`, `/list` and the project board.
+ */
+export function getRunningWorkerWatches(records: readonly ScheduleRecord[]): TopicWorkers {
+  const running = records.filter(checkIsWorkerWatchRunning);
+  const pids = new Set<number>();
+  let watchesWithoutPid = 0;
+  for (const record of running) {
+    const recordPids = getWorkerWatchPids(record.checkCommand ?? '');
+    if (recordPids.length === 0) watchesWithoutPid += 1;
+    for (const pid of recordPids) pids.add(pid);
+  }
+  const watches = running
+    .map((record) => ({ name: record.name, armedAtMs: Date.parse(record.createdAt) }))
+    .sort((left, right) => left.armedAtMs - right.armedAtMs);
+  return { count: pids.size + watchesWithoutPid, watches };
 }

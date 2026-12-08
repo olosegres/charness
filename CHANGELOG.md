@@ -10,6 +10,9 @@
 
 **A worker watch's «finished» line now ends at how long the worker ran.** It reads «✅ Worker "builder S2" finished (2 h 5 min).» — the trailing «Reading the result.» is gone in every language.
 
+**A topic whose agent watches its workers with an older watch now shows ⏳ in its name while they run.**
+Before, only a watch armed with the worker's run directory counted: a watch that only tested the worker's process (an agent that followed an older copy of the instructions) left the name at 🟢 or 💤 while two workers ran. A generic watchdog (free disk space, a login keep-alive) still does not count.
+
 ## 4.6.1 — 2026-12-08
 
 **A Jira issue the AI account assigns to itself — or creates already assigned to itself — now starts the AI's work like any other hand-over.**

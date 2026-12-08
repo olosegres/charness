@@ -1,20 +1,9 @@
 /**
- * @description What a topic's status mark is built from, reduced to pure rules over facts the bot reads live: which schedules are a
- * watched worker that still runs, and how the agent's facts (a process up or not, a turn at work, an open question, a stuck agent, a
+ * @description What a topic's status mark is built from, reduced to pure rules over facts the bot reads live: how the agent's facts (a process up or not, a turn at work, an open question, a stuck agent, a
  * conversation to resume) become the inputs `resolveTopicStatus` chooses from. The reading itself (adapters, maps, the schedule store)
  * stays in `bot.ts`; the rules live here, where a test can reach them.
  */
-import type { ScheduleRecord } from '../scheduler/types';
-import { checkIsCheckSchedule } from '../scheduler/deliveryKind';
 import type { TopicStatusInputs } from './topicIndicatorPlan';
-
-/**
- * @description Whether `record` is a watched worker that still runs: a check with a worker's run directory (the recipe of
- * `scheduler/workerWatch.ts`) that is not parked, not ended and not failing — a failing check IS the worker's end.
- */
-export function checkIsWatchedWorkerRunning(record: ScheduleRecord): boolean {
-  return checkIsCheckSchedule(record) && record.statusWorkerRunDir !== undefined && record.isPaused !== true && record.nextRunAt !== null && record.isCheckFailing !== true;
-}
 
 /** What the bot knows of a topic's agent right now. */
 export interface TopicAgentFacts {
@@ -26,7 +15,7 @@ export interface TopicAgentFacts {
   isTurnRunning: boolean;
   /** Its backend stops the process after EVERY turn (`claude-per-turn`): a stopped process is its normal state between turns, not an idle stop. */
   isPerTurnBackend: boolean;
-  /** The workers the agent watches that still run. */
+  /** The workers the agent watches that still run (`scheduler/workerWatch.ts` `getRunningWorkerWatches`). */
   watchedWorkerCount: number;
   /** A question of the agent is open: waiting or set aside. */
   hasOpenQuestion: boolean;
