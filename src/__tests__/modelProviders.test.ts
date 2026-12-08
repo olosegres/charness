@@ -758,8 +758,14 @@ test('getWaitingStoreMenuProviders: only THIS topic\'s store-login menus that st
     { providerId: 'acme', methods: [], shownAtMs: nowMs, topic: 'A' },
     { providerId: 'acme', methods: [], shownAtMs: nowMs, topic: 'A' },
   ];
-  assert.deepEqual(getWaitingStoreMenuProviders(menus, 'A'), ['acme'], 'once per provider');
-  assert.deepEqual(getWaitingStoreMenuProviders(menus.slice(0, 3), 'A'), [], 'a tapped store menu, another topic\'s and a named login\'s: none');
+  assert.deepEqual(getWaitingStoreMenuProviders(menus, 'A', nowMs), ['acme'], 'once per provider');
+  assert.deepEqual(getWaitingStoreMenuProviders(menus.slice(0, 3), 'A', nowMs), [], 'a tapped store menu, another topic\'s and a named login\'s: none');
+  // An untapped menu older than the wait checkIsConnectMenuWaiting uses no longer holds anything an /esc could end (mini-review 1, W1).
+  const fifteenMinutesMs = 15 * 60_000;
+  const old: ConnectMethodSnapshot[] = [{ providerId: 'openai', methods: [], shownAtMs: nowMs - fifteenMinutesMs, topic: 'A' }];
+  assert.deepEqual(getWaitingStoreMenuProviders(old, 'A', nowMs), [], 'an untapped menu past its 15 minutes: none');
+  assert.equal(checkIsConnectMenuWaiting(old, { provider: 'openai' }, nowMs), false, 'the same window as the name hold');
+  assert.deepEqual(getWaitingStoreMenuProviders(old, 'A', nowMs - 1), ['openai'], 'just inside it: still asked');
 });
 
 test('endWaitingConnectMenus: /esc ends this topic\'s waiting menus of the accounts it names — a new named login, or the store login a ➕ is adding — they stop waiting and stay usable; another topic\'s, a tapped one and an account not named are left', () => {

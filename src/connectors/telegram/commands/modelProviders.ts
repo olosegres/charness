@@ -93,14 +93,16 @@ export function checkIsConnectMenuWaiting(menus: Iterable<ConnectMethodSnapshot>
 }
 
 /**
- * @description The providers of `topic`'s STORE-login method menus that still wait for a pick — the only menus whose «is a ➕ adding this
- * provider's first account» question `/esc` must answer ({@link endWaitingConnectMenus} skips every other). Empty: `/esc` needs no account
+ * @description The providers of `topic`'s STORE-login method menus that still wait for a pick — untapped and posted within
+ * {@link connectMethodMenuWaitMs}, the window {@link checkIsConnectMenuWaiting} holds a name for — the only menus whose «is a ➕ adding
+ * this provider's first account» question `/esc` must answer: an older one holds nothing `/esc` could end. Empty: `/esc` needs no account
  * list (and no OpenCode catalog read) to go on.
  */
-export function getWaitingStoreMenuProviders(menus: Iterable<ConnectMethodSnapshot>, topic: string): string[] {
+export function getWaitingStoreMenuProviders(menus: Iterable<ConnectMethodSnapshot>, topic: string, nowMs: number): string[] {
   const providers = new Set<string>();
   for (const menu of menus) {
-    if (menu.topic === topic && menu.shownAtMs !== undefined && menu.profile === undefined) providers.add(menu.providerId);
+    if (menu.topic !== topic || menu.profile !== undefined || menu.shownAtMs === undefined) continue;
+    if (nowMs - menu.shownAtMs < connectMethodMenuWaitMs) providers.add(menu.providerId);
   }
   return [...providers];
 }

@@ -11586,7 +11586,7 @@ command(escapeCommandNames, async (ctx, key) => {
     // The sign-in method menu of an account a ➕ Add just created, not tapped yet: /esc ends that sign-in, and the account goes with it — a
     // named login at once, a provider's first (store) login's name at the next name check — so its name is free again (final review 3 W1,
     // final review 4 W1).
-    const storeLoginsBeingAdded = await getStoreLoginsBeingAdded(getWaitingStoreMenuProviders(connectMethodLists.values(), keyToString(key)));
+    const storeLoginsBeingAdded = await getStoreLoginsBeingAdded(getWaitingStoreMenuProviders(connectMethodLists.values(), keyToString(key), Date.now()));
     const endedMenus = endWaitingConnectMenus(connectMethodLists.values(), keyToString(key), (menu) => (menu.profile === undefined
       ? storeLoginsBeingAdded.has(menu.providerId)
       : newOpenCodeLogins.checkIsNew(menu.profile.id)));
