@@ -107,7 +107,8 @@ const findFolderPattern = /(?:^|[\s;&|({`])find\s+(?:"([^"]+)"|'([^']+)'|([^\s;&
 
 /**
  * A folder the shell expands before `find` sees it — a variable or a command substitution (`$`, a backtick), a glob (`*`, `?`,
- * `[`) or a home `~` at its start: the bot reads the folder as written, so such a one would be a folder that does not exist.
+ * `[`) or a home `~` at its start: the bot reads the folder as written, so such a one would be a folder that does not exist. A glob
+ * character inside double quotes is literal to the shell, yet skipped all the same (conservatively: it only costs the «now» part).
  */
 const shellExpandedFolderPattern = /[$`*?[]|^~/;
 

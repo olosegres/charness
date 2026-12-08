@@ -62,7 +62,9 @@ describe('getWorkerWatchRunDir', () => {
     assert.equal(getWorkerWatchRunDir('kill -0 1; find ~/runs/x -mmin -45'), null);
     assert.equal(getWorkerWatchRunDir('kill -0 1; find /runs/*/x -mmin -45'), null, 'a `*` glob');
     assert.equal(getWorkerWatchRunDir('kill -0 1; find /runs/run-? -mmin -45'), null, 'a `?` glob');
-    assert.equal(getWorkerWatchRunDir('kill -0 1; find "/runs/[ab]" -mmin -45'), null, 'a `[` glob');
+    assert.equal(getWorkerWatchRunDir('kill -0 1; find /runs/[ab] -mmin -45'), null, 'a `[` glob');
+    // Inside double quotes a glob is literal to the shell; it is skipped all the same, conservatively: all it costs is the «now» part.
+    assert.equal(getWorkerWatchRunDir('kill -0 1; find "/runs/[ab]" -mmin -45'), null, 'a quoted glob character, skipped conservatively');
     assert.equal(getWorkerWatchRunDir('kill -0 1; find "/runs/a~b" -mmin -45'), '/runs/a~b', 'a tilde inside a name is literal');
   });
 
