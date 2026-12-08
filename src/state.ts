@@ -47,6 +47,7 @@ import type { ScheduleRecord } from './scheduler/types';
 import type { OpenRequestState, UnreleasedRequestAlert } from './requests/types';
 import type { TaskAgentWaitEntry } from './trackers/types';
 import type { LostWorkRecord } from './utils/lostWork';
+import type { SleepNoteRecord } from './utils/sleepPlan';
 import { requestGroupKeyToString, type RequestGroupKey } from './requests/requestGroup';
 import type { Locale } from './i18n';
 import type { LimitHeldPrompt } from './utils/limitHeldPrompts';
@@ -834,6 +835,11 @@ export interface StateV1 {
    */
   lostWorkResumedAt?: Record<string, number>;
   /**
+   * What `/sleep` did, per {@link SessionKey} string, until the agent is told with the prompt that wakes it (`utils/sleepPlan.ts`):
+   * when, the jobs removed, the workers stopped and those left running. Optional — absent when empty.
+   */
+  sleepNotes?: Record<string, SleepNoteRecord>;
+  /**
    * Prompts held during an armed usage-limit wait (Jira plan R23), keyed by
    * {@link SessionKey} string, oldest first. Kept apart from `apiRetries`: the
    * wait can end without its resume (the operator writes, skips or disables it,
@@ -932,7 +938,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'lostWork' | 'lostWorkResumedAt' | 'openRequests';
+type OptionalConversationMapField = 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'lostWork' | 'lostWorkResumedAt' | 'openRequests' | 'sleepNotes';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -1712,6 +1718,7 @@ export class StateStore {
       this.dropParkedSession(k);
       this.dropOptionalMapEntry('lostWork', k);
       this.dropOptionalMapEntry('lostWorkResumedAt', k);
+      this.dropOptionalMapEntry('sleepNotes', k);
       this.scheduleSave();
     });
   }
@@ -3771,6 +3778,27 @@ export class StateStore {
   async clearLostWork(key: SessionKey): Promise<void> {
     await this.withLock(key, async () => {
       if (this.dropOptionalMapEntry('lostWork', keyToString(key))) this.scheduleSave();
+    });
+  }
+
+  /** @description What `/sleep` did in `key`'s topic, until its agent is told ({@link StateV1.sleepNotes}). */
+  getSleepNote(key: SessionKey): SleepNoteRecord | undefined {
+    return this.state.sleepNotes?.[keyToString(key)];
+  }
+
+  /** @description Keep what `/sleep` did for the prompt that wakes `key`'s agent (replacing an older note: the caller merges). Flushed. */
+  async setSleepNote(key: SessionKey, record: SleepNoteRecord): Promise<void> {
+    await this.withLock(key, async () => {
+      (this.state.sleepNotes ??= {})[keyToString(key)] = record;
+      this.scheduleSave();
+    });
+    await this.flush();
+  }
+
+  /** @description Drop `key`'s sleep note once the agent was told, or its conversation released. No-op (no save) when absent. */
+  async clearSleepNote(key: SessionKey): Promise<void> {
+    await this.withLock(key, async () => {
+      if (this.dropOptionalMapEntry('sleepNotes', keyToString(key))) this.scheduleSave();
     });
   }
 

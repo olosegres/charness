@@ -108,6 +108,7 @@ describe('the idle mark of a held process: told once, compacted never later', ()
         if (adapter.isBusy) module.rearmThreadIdleTimer(suspendedKey);
       },
       readSleepingContext: async () => null,
+      checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => false,
       getThreadAdapter: () => adapter,
       deliverLabel: async () => null,

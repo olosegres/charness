@@ -163,6 +163,7 @@ describe('pausing a topic\'s schedules on /unbind', () => {
       deleteMessage: async (_threadKey, messageId) => {
         deletedMessageIds.push(messageId);
       },
+      removeJob: async () => {},
     };
 
     const outcome = await createScheduleDelivery(runDeps)(store.getSchedules()[watch.id], { kind: 'on-time' });

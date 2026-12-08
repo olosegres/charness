@@ -79,6 +79,7 @@ describe('compaction: the compaction flow over its ports', () => {
       checkIsLimitWaitArmed: () => false,
       suspendThreadSession: async () => {},
       readSleepingContext: async () => null,
+      checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => false,
       getThreadAdapter,
       deliverLabel: async () => 'forwarded',

@@ -62,6 +62,19 @@ grant takes effect:** on the add screen, and in the confirmation every typed add
 moment of «Add» (the person may have become an admin or been added since). A grant, a revoke and an invitation are flushed by the
 store before the call returns.
 
+## `sleep.ts`
+
+`/sleep` and its one `slp_*` pattern (`slp_<drawing>_go` / `slp_<drawing>_no`). Admins only (no `isTalkerAllowed`; every tap asks
+`authoriseContext`). Pure half: `utils/sleepPlan.ts` — which schedules go, which workers are stopped (a `claude` / `opencode` process
+a watch of the topic names, started before the watch: never a recycled pid) and which keep a quiet watch, the entry (`getSleepEntry`:
+refuse, already asleep, ask, or sleep at once), the texts, the codec and the agent's wake note. No choices on the screen (the owner,
+2026-12-08): it asks only when a turn or workers run, with «💤 Sleep» / «Cancel»; the module keeps ONE confirmation per topic, per
+MESSAGE (chat + message id) and by drawing, so an older or another drawing's button answers «Out of date» and is consumed. A tap reads the
+topic again (`readSleepTopic`) before it sleeps. The sleep itself is `bot.ts` `putTopicToSleep`: the armed retry and the open requests
+go, the schedules are swept, a running turn is interrupted, the json-stream compaction runs when due (`compactBeforeSleep` of
+`compaction.ts`), the process stops through `suspendThreadSession(key, { isForced: true })` (OpenCode: `stopSessionAndWait`, ids kept),
+the schedules are swept again, and the note is kept in `state.json` (`sleepNotes`) until `forwardPromptToAgent` carries it.
+
 ## `reminders.ts`
 
 `/reminders` and its seven buttons (add, hub, close, list page, card, delete, the wizard's own). A reminder is

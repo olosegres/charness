@@ -152,6 +152,7 @@ describe('the self-review section of a compaction summary, through the compactio
       // The last step of the idle fire (after the compaction and the posts): the stop of the conversation.
       suspendThreadSession: async () => { idleFireFinished.resolve(); },
       readSleepingContext: async () => null,
+      checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => false,
       getThreadAdapter: () => adapter,
       deliverLabel: async () => 'forwarded',

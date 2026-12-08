@@ -124,6 +124,7 @@ function createHarness(options: HarnessOptions = {}) {
     deleteMessage: async () => {},
     readWorkerActivity: async () => null,
     recordStatusLine: async () => true,
+    removeJob: async () => {},
     topicRun,
     ...(options.onSettle ? { settleEndedTurns: async () => { options.onSettle?.(); return async () => {}; } } : {}),
     now: () => firedAtMs,

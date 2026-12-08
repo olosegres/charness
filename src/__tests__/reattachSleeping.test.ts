@@ -53,7 +53,8 @@ describe('reattach: json-stream (L4)', () => {
   it('every automatic stop reads what the process wrote up to now before its last look', () => {
     const suspend = botSource.slice(botSource.indexOf('async function suspendThreadSession('), botSource.indexOf('const autoStopUnsupportedLoggedKeys'));
     const refreshAt = suspend.indexOf('adapter.refreshWorkingState?.(key);');
-    const lookAt = suspend.indexOf('if (!adapter.checkIsActive(key) || adapter.checkIsWorking?.(key)) return;');
+    // `/sleep`'s forced stop skips only the working check, never the fresh read before it.
+    const lookAt = suspend.indexOf('if (!adapter.checkIsActive(key) || (!isForced && adapter.checkIsWorking?.(key))) return;');
     assert.ok(refreshAt > 0 && lookAt > refreshAt, 'the fresh read precedes the working check inside the transition');
   });
 

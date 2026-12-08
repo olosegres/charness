@@ -163,6 +163,7 @@ describe('the idle compaction waits for the context to grow, through the compact
         if (adapter instanceof GrowthStubAdapter) adapter.isActive = false;
       },
       readSleepingContext: async (_key, isBaselineNeeded) => readSleepingContext(isBaselineNeeded),
+      checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => {
         steps.push('resume');
         if (adapter instanceof GrowthStubAdapter) adapter.isActive = true;

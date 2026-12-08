@@ -18,6 +18,13 @@
 
 **A worker watch's «finished» line now ends at how long the worker ran.** It reads «✅ Worker "builder S2" finished (2 h 5 min).» — the trailing «Reading the result.» is gone in every language.
 
+**`/sleep` puts a topic's agent to sleep now and removes everything that would wake it — your next message wakes it again.**
+It stops the agent as its idle mark would (compacting first when the context grew enough), keeps the conversation, and removes every
+job the agent scheduled, every watchdog check, the agent's own in-process loops and background tasks and a wait for a usage limit's
+reset; your reminders stay. Workers the agent launched are stopped when the bot can prove they are Claude Code or OpenCode processes;
+any other keeps running, and its end is posted without waking the agent. It asks first only when a turn or workers run. When the agent
+wakes, it is told what was removed and stopped, so it can set up again only what still matters.
+
 **While the agent sleeps and its workers run, the pinned banner, `/status` and `/list` say so.**
 The banner reads `⚪ idle · ⏳ workers: 2`, `/status` in the topic lists each worker with how long it has run, and `/status` and `/list` in General mark the topic `⚪ stopped · ⏳ workers: 2` — before, all of them read as if the agent had finished. `/todo` in General marks such a topic too, and the agents of the same project see that its workers run.
 

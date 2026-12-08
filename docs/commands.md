@@ -20,6 +20,7 @@ them. How the agents run (the Claude Code backends, OpenCode, restarts, the bot'
   - [`/sessions`](#sessions)
   - [`/rename_session`](#rename_session)
   - [`/quit`, `/q`](#quit-q)
+  - [`/sleep`](#sleep)
   - [`/new`](#new)
   - [`/status`](#status)
   - [`/output`](#output)
@@ -676,6 +677,34 @@ Rename the current live session (OpenCode; Claude transcripts have no title).
 ### `/quit`, `/q`
 
 End the session — Claude: graceful double Ctrl+C; OpenCode/terminal: `stopSession`. Releases the persisted session id, so a bot restart won't auto-reattach it (resume later via `/sessions`). A topic whose agent process is gone but whose session is kept (it "sleeps": the next message, file, voice note, `/compact`, `/model` or `/effort` resumes it by itself) is released the same way. After it, `/claude` or `/opencode` starts a fresh session. A message sent to the topic while `/quit`, `/quitall`, `/new`, leaving the folder or a switch to the other backend is ending or replacing the conversation is not delivered and starts nothing: the topic says it did not reach the agent, so you can send it again once that is done. A message the agent had not read yet when you quit — written behind a turn it was still working on — is said not to have reached the agent, so you can send it again; one it had read is not.
+
+### `/sleep`
+
+Put the topic's agent to sleep now, as if it had sat idle until its idle mark, and remove everything that would wake it again: every
+job the agent scheduled (including the ones you asked it for in chat — hourly checks, one-shot runs months ahead), every watchdog check,
+the agent's own in-process loops (`CronCreate`, `ScheduleWakeup`) and background tasks, an armed wait for a usage limit's reset, the
+idle compaction. Only your own reminders (`/reminders`) stay. The conversation is kept: your next message wakes the agent, and the
+first thing it reads is a note of what `/sleep` did — when, each removed job with its schedule and prompt (so it can set up again what
+still matters), each worker stopped with its run folder and worktree, and what its process lost.
+
+- **Workers.** A worker the agent launched and watches is stopped (its process group gets SIGTERM, a kill after 10 s) when the bot can
+  prove it is an agent's: the watch names its process, the process is a `claude` or `opencode` one, and it started before the watch was
+  armed (a process id reused by another program is never signalled). Its watch is removed. A worker the bot cannot prove — any other
+  program — keeps running: the topic name keeps ⏳ and its status line goes on, its end is posted as one line that says the agent is not
+  woken, and its watch is then gone.
+- **When it asks.** `/sleep` asks first only when something runs that it stops: a turn in progress («The agent is working now: its turn
+  will be interrupted.») or workers («Workers that will be stopped (2):» with each one's name and how long it has run). «💤 Sleep» goes
+  ahead, «Cancel» changes nothing; a question an older `/sleep` left answers «Out of date — send /sleep again.». Otherwise it sleeps at
+  once and replies with what was removed, stopped and kept.
+- **Compaction.** On Claude json-stream the conversation is compacted first when the idle mark would compact it (the context grew by
+  the `/compact_on_idle` threshold): the prompt cache is warmest now.
+- **Backends.** Claude json-stream and per-turn and OpenCode (its session is stopped, the next message resumes the same one). A `/terminal`
+  topic or one without an agent answers «Nothing to put to sleep here.»; a topic on the deprecated tmux Claude mode is refused (switch it
+  with `/claude_mode` first). In General it says to send it in a topic. A topic already asleep with nothing left to remove answers
+  «Already asleep — only a message wakes it.». Admins only.
+
+Unlike `/quit`, `/sleep` keeps the conversation; open requests close as with `/quit` (a message the agent had not read yet is said not to
+have reached it).
 
 ### `/new`
 

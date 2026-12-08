@@ -1,7 +1,7 @@
 import { Markup, type Context } from 'telegraf';
 // Decides whether the D3 summary guidance rides the compaction instruction: OpenCode bakes it into its fork
 // compaction prompt (covering auto/overflow compaction too), the Claude backends need it every time.
-import { checkIsJsonStreamBackend, claudePerTurnAdapterName, openCodeAdapterName } from '../../../adapters/adapterNames';
+import { checkIsJsonStreamBackend, claudeJsonStreamAdapterName, claudePerTurnAdapterName, openCodeAdapterName } from '../../../adapters/adapterNames';
 import type { AgentAdapter, PendingQuestionState, OpenCodeQuestion, ReAskedQuestionRecord } from '../../../types';
 import type { SessionKey } from '../../../sessionKey';
 import { keyToString } from '../../../sessionKey';
@@ -260,6 +260,11 @@ export interface CompactionPorts
   suspendThreadSession: (key: SessionKey) => Promise<void>;
   /** Wake a SLEEPING per-turn session for its idle compaction (L-D7): a resume only; `true` when it is live. */
   resumeSleepingSessionForCompaction: (key: SessionKey) => Promise<boolean>;
+  /**
+   * Whether the operator put the topic to sleep (`/sleep`) and no prompt has woken it since: its stopped session is never woken for
+   * an idle compaction (L-D7) — `/sleep` removes everything that would wake the agent.
+   */
+  checkIsPutToSleep: (key: SessionKey) => boolean;
   /** The adapter that runs the topic's conversation (the one a topic with no pick of its own answers to). */
   getThreadAdapter: (key: SessionKey) => AgentAdapter;
   /**
@@ -291,7 +296,7 @@ export interface CompactionPorts
  * state the typing loop and the request probe read, and the `register…()` calls.
  */
 export function createCompaction(ports: CompactionPorts) {
-  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, suspendThreadSession, resumeSleepingSessionForCompaction, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
+  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, suspendThreadSession, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
 
   /**
    * @description Resolve the `/compact` route for a thread's current backend — the
@@ -631,8 +636,8 @@ export function createCompaction(ports: CompactionPorts) {
     const isSuspendable = typeof adapter.suspendSession === 'function';
     if (!isSuspendable && !getState().checkIsCompactOnIdleEnabled(key)) return;
     // L-D7: a SLEEPING per-turn session keeps its countdown while a compaction is due — the fire wakes it,
-    // compacts it, and stops it again; every other sleeping or idle-less session has no timer.
-    if (!adapter.checkIsActive(key) && !(adapter.name === claudePerTurnAdapterName && checkIsCompactionPending(key))) return;
+    // compacts it, and stops it again; every other sleeping or idle-less session has no timer, nor one the operator put to sleep.
+    if (!adapter.checkIsActive(key) && !(adapter.name === claudePerTurnAdapterName && checkIsCompactionPending(key) && !checkIsPutToSleep(key))) return;
     const now = Date.now();
     // Stamp AFTER the enabled/active guards: a disabled or session-less topic has no countdown to measure.
     if (opts.isRealActivity) getState().noteCompactIdleActivity(key, now);
@@ -774,6 +779,42 @@ export function createCompaction(ports: CompactionPorts) {
     if (pollTimer) clearTimeout(pollTimer);
     deferredCompactionPollTimers.delete(kStr);
     closeReAskedQuestion(key);
+  }
+
+  /**
+   * @description `/sleep` stops the process: the idle countdown and an agent-armed compaction go with it, the conversation's compaction
+   * record stays (unlike {@link clearThreadCompaction}: the conversation lives on, and its next process counts on from it).
+   */
+  function clearThreadIdleWork(key: SessionKey): void {
+    const kStr = keyToString(key);
+    clearIdleFireTimer(kStr);
+    deferredCompactionArmed.delete(kStr);
+    const pollTimer = deferredCompactionPollTimers.get(kStr);
+    if (pollTimer) clearTimeout(pollTimer);
+    deferredCompactionPollTimers.delete(kStr);
+  }
+
+  /**
+   * @description `/sleep` on a json-stream conversation: the compaction its idle mark would run, run NOW, while the prompt cache is
+   * warmest — only when the mark would (enabled, a turn since the last compaction, the context grown by the threshold:
+   * {@link checkIsCompactionDue}) and the process is idle: a turn, a waiting question or the agent's own background work keeps it
+   * out (the stop that follows ends that work, and a compaction beside it could interleave a task's turn). Never the per-turn
+   * backend (its process is down between turns) nor OpenCode (no idle stop). Resolves whether it compacted.
+   */
+  async function compactBeforeSleep(key: SessionKey): Promise<boolean> {
+    const kStr = keyToString(key);
+    const adapter = getThreadAdapter(key);
+    if (adapter.name !== claudeJsonStreamAdapterName || !adapter.checkIsActive(key) || threadsCompacting.has(kStr) || pendingQuestions.has(kStr)) return false;
+    if (getThreadWorkingSignals(key, adapter).length > 0 || !checkIsCompactionPending(key)) return false;
+    await sampleThreadContext(key);
+    if (!checkIsCompactionDue(key)) {
+      console.log(`[sleep] ${kStr} no compaction before the stop: the context has not grown enough since the last one`);
+      return false;
+    }
+    clearIdleFireTimer(kStr);
+    console.log(`[sleep] ${kStr} compacting before the stop`);
+    await runIdleCompaction(key, adapter);
+    return true;
   }
 
   /**
@@ -1924,6 +1965,8 @@ export function createCompaction(ports: CompactionPorts) {
     syncAllCompactSelfReviewFlags,
     routeStreamedCompactionSummaryTail,
     clearThreadCompaction,
+    clearThreadIdleWork,
+    compactBeforeSleep,
     rearmThreadIdleTimer,
     armDeferredCompaction,
     checkIsDeferredCompactionArmed,

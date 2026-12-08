@@ -411,7 +411,10 @@ import {
   readFileByteRange,
 } from './utils/jsonStreamHost';
 import { RunLedger } from './scheduler/runLedger';
-import { createScheduleDelivery, ScheduledRunTargetClosedError, unboundDeliveryError, type ScheduleDeliveryDeps } from './scheduler/delivery';
+import { clearCheckStatusLine, createScheduleDelivery, ScheduledRunTargetClosedError, unboundDeliveryError, type ScheduleDeliveryDeps } from './scheduler/delivery';
+import { readWorkerProcesses, stopWorkerProcess } from './scheduler/workerStop';
+import { buildSleepNote, getSleepNoteWorker, getSleepRemovedJob, getSleepSchedulePlan, getSleepWorker, getSleepWorkerPids, mergeSleepNotes, type SleepSchedulePlan, type SleepOutcome, type SleepRemovedJob, type SleepTopicAgent, type SleepTopicReading, type SleepWorker } from './utils/sleepPlan';
+import { createSleep } from './connectors/telegram/commands/sleep';
 import type { RiddenRequest } from './scheduler/scheduledRunTarget';
 import { runCheckCommand } from './scheduler/checkRun';
 import { getChildProcessEnvironment } from './utils/agentEnvironment';
@@ -6421,13 +6424,16 @@ function wakeSleepingSession(key: SessionKey): Promise<string | null> {
  * "working" check is repeated inside the transition: a turn may have started
  * while the fire waited its turn in the queue.
  */
-async function suspendThreadSession(key: SessionKey): Promise<void> {
+async function suspendThreadSession(key: SessionKey, options: { isForced?: boolean } = {}): Promise<void> {
   const adapter = getThreadAdapter(key);
-  if (!adapter.suspendSession) return;
+  const isForced = options.isForced === true;
+  const stopProcess = getSuspendStop(adapter, isForced);
+  if (stopProcess === null) return;
   const kStr = keyToString(key);
+  const logTag = isForced ? '[sleep]' : '[compact-on-idle]';
   // L-D10: a CLI that does not report its background tasks is never auto-stopped — a stop could kill
-  // work the bot cannot see. One line per session, not per fire.
-  if (!(adapter.checkIsAutoStopSupported?.(key) ?? false)) {
+  // work the bot cannot see. One line per session, not per fire. `/sleep` is the operator's own stop, whatever the work.
+  if (!isForced && !(adapter.checkIsAutoStopSupported?.(key) ?? false)) {
     if (!autoStopUnsupportedLoggedKeys.has(kStr)) {
       autoStopUnsupportedLoggedKeys.add(kStr);
       console.log(`[lifecycle] ${kStr} is not auto-stopped: Claude Code ${minAutoStopClaudeCodeVersion} or newer is needed (the version is unknown until the process reports it)`);
@@ -6443,12 +6449,12 @@ async function suspendThreadSession(key: SessionKey): Promise<void> {
       await waitForPendingRespawn(key);
       // Decide on what the process wrote up to now, not on the last tail poll: a background task's turn may have just begun.
       adapter.refreshWorkingState?.(key);
-      if (!adapter.checkIsActive(key) || adapter.checkIsWorking?.(key)) return;
+      if (!adapter.checkIsActive(key) || (!isForced && adapter.checkIsWorking?.(key))) return;
       startupPromptBuffer.markStarting(kStr);
-      console.log(`[compact-on-idle] ${kStr} stopping the idle process; a prompt that comes meanwhile is held`);
+      console.log(`${logTag} ${kStr} stopping the ${isForced ? '' : 'idle '}process; a prompt that comes meanwhile is held`);
       try {
-        await adapter.suspendSession!(key);
-        console.log(`[compact-on-idle] ${kStr} process stopped; the session sleeps and resumes on the next message`);
+        await stopProcess(key);
+        console.log(`${logTag} ${kStr} process stopped; the session sleeps and resumes on the next message`);
       } finally {
         startupPromptBuffer.closeWindow(kStr);
         // Still the stop's transition, also when the stop threw: a start or resume a command makes (`/new`, …) waits for it in the
@@ -6460,6 +6466,17 @@ async function suspendThreadSession(key: SessionKey): Promise<void> {
     // A sleeping per-turn session with a compaction due gets its idle timer from the persisted stamps (L-D7).
     rearmThreadIdleTimer(key);
   }
+}
+
+/**
+ * @description How a stop that keeps the conversation ends the process: the adapter's own suspend (json-stream, both lifecycles); for
+ * `/sleep` (`isForced`) also an adapter's plain stop that keeps the persisted session id (OpenCode: the next message resumes the same
+ * session). `null`: this adapter is never stopped that way.
+ */
+function getSuspendStop(adapter: AgentAdapter, isForced: boolean): ((key: SessionKey) => Promise<void>) | null {
+  if (adapter.suspendSession) return adapter.suspendSession.bind(adapter);
+  if (isForced && adapter.stopSessionAndWait) return adapter.stopSessionAndWait.bind(adapter);
+  return null;
 }
 
 /**
@@ -6831,9 +6848,13 @@ async function forwardPromptToLiveAgent(
   // request's reminder included: the wake of a tracker request whose process a restart left behind is how its agent hears.
   const isLostWorkNoteCarried = (isReplayable || options.isRequestReminder === true) && adapter.name !== 'terminal';
   const lostWorkRecord = isLostWorkNoteCarried ? state.getLostWork(key) : undefined;
-  const body = lostWorkRecord
-    ? `${buildLostWorkNote(lostWorkRecord, getLocaleEndonym(getActiveLang()), { telling: options.lostWorkTelling ?? 'plain' })}\n\n${messageBody}`
-    : messageBody;
+  // What `/sleep` did rides the prompt that wakes the agent the same way, ONE block with the loss of its process merged in.
+  const sleepNote = isLostWorkNoteCarried ? state.getSleepNote(key) : undefined;
+  const replyLanguage = getLocaleEndonym(getActiveLang());
+  let wakeNote: string | null = null;
+  if (sleepNote) wakeNote = buildSleepNote(sleepNote, lostWorkRecord ?? null, replyLanguage);
+  else if (lostWorkRecord) wakeNote = buildLostWorkNote(lostWorkRecord, replyLanguage, { telling: options.lostWorkTelling ?? 'plain' });
+  const body = wakeNote === null ? messageBody : `${wakeNote}\n\n${messageBody}`;
   // Cache the (reply-folded) prompt so a wedged OpenCode session can be recovered
   // by restarting fresh and replaying it — replaying WITH the quote is correct.
   // A genuine new prompt also opens a fresh recovery episode (clears the guard).
@@ -6925,6 +6946,8 @@ async function forwardPromptToLiveAgent(
   // Told only once the prompt carrying the note reached a live session: a forward that failed keeps it for the next.
   const noteToldIfDelivered = (): void => {
     if (lostWorkRecord && adapter.checkIsActive(key)) void state.clearLostWork(key);
+    // The agent is awake and told: the watches `/sleep` made quiet wake it again from here.
+    if (sleepNote && adapter.checkIsActive(key)) void endTopicSleep(key);
     // The note is in flight until here: recorded when the session got the prompt, given back when it was gone.
     if (accountsNote !== null) {
       if (adapter.checkIsActive(key)) accountsNote.markDelivered();
@@ -7160,6 +7183,8 @@ const {
   postOwnCompactionInstructionGaps,
   routeStreamedCompactionSummaryTail,
   clearThreadCompaction,
+  clearThreadIdleWork,
+  compactBeforeSleep,
   rearmThreadIdleTimer,
   armDeferredCompaction,
   checkIsDeferredCompactionArmed,
@@ -7187,6 +7212,7 @@ const {
   suspendThreadSession,
   // L-D7: a sleeping per-turn session is woken for its idle compaction — a resume only, never a fresh start.
   resumeSleepingSessionForCompaction: async (key) => (await ensureAgentSession(key, { isResumeOnly: true })).ok && getThreadAdapter(key).checkIsActive(key),
+  checkIsPutToSleep: (key) => state.getSleepNote(key) !== undefined,
   readSleepingContext: readSleepingConversationContext,
   getThreadAdapter,
   // An answer to the agent's own question is never a request (S7), even delivered as a prompt.
@@ -11523,6 +11549,200 @@ command(['quit', 'q'], async (_ctx, key) => {
   await replyToThread(key, reply);
 });
 
+// ── /sleep — put the topic to sleep now (`utils/sleepPlan.ts`, `connectors/telegram/commands/sleep.ts`) ──
+
+/**
+ * Topics `/sleep` is stopping right now: the stop's `suspended` / `stopped` event leaves the lost work and the conversation's state
+ * to it — no lost-work line, no automatic resume, no release of the compaction record.
+ */
+const topicsBeingPutToSleep = new Set<string>();
+
+/** How long `/sleep` waits for an interrupted turn to end before it stops the process all the same (the stop ends the turn too). */
+const sleepInterruptWaitMs = 10_000;
+const sleepInterruptPollMs = 200;
+
+/** @description The topic's agent as `/sleep` sees it: the backend picked or persisted (`none` for no agent at all). */
+function getSleepTopicAgent(key: SessionKey): SleepTopicAgent {
+  const adapterName = getThreadAdapterNameRaw(key) ?? state.getAgent(key)?.name;
+  if (adapterName === undefined) return 'none';
+  if (adapterName === terminalAdapterName) return 'terminal';
+  if (adapterName === claudeTmuxAdapterName) return 'tmuxClaude';
+  return 'sleepable';
+}
+
+/** @description How `/sleep` would handle the topic's schedules now, the processes of its running worker watches read first. */
+async function readSleepSchedulePlan(key: SessionKey): Promise<SleepSchedulePlan> {
+  const records = state.getThreadSchedules(key);
+  const processes = await readWorkerProcesses(getSleepWorkerPids(records));
+  return getSleepSchedulePlan(records, (pid) => processes.get(pid) ?? null);
+}
+
+/** @description What `/sleep` reads of a topic before it decides (`getSleepEntry`); General reads nothing more. */
+async function readSleepTopic(key: SessionKey): Promise<SleepTopicReading> {
+  const emptySchedules = { removed: [], workerStops: [], quietWatches: [], reminderCount: 0 };
+  if (checkIsGeneral(key)) {
+    return { isGeneral: true, agent: 'none', isProcessActive: false, hasConversation: false, isTurnRunning: false, isRetryArmed: false, schedules: emptySchedules };
+  }
+  const schedules = await readSleepSchedulePlan(key);
+  const adapter = getThreadAdapter(key);
+  const isProcessActive = adapter.checkIsActive(key);
+  return {
+    isGeneral: false,
+    agent: getSleepTopicAgent(key),
+    isProcessActive,
+    hasConversation: getResumableSessionId(key) !== null,
+    isTurnRunning: isProcessActive && adapter.checkIsBusy?.(key) === true,
+    isRetryArmed: getArmedApiRetry(key) !== null,
+    schedules,
+  };
+}
+
+/** @description Remove a job `/sleep` drops: its status line deleted (a «works …» line under a removed watch would be false), its timer disarmed. */
+async function removeScheduleForSleep(record: ScheduleRecord): Promise<void> {
+  await clearCheckStatusLine(checkStatusLinePorts, record);
+  await state.removeSchedule(record.id);
+  schedulerEngine?.disarmJob(record.id);
+}
+
+/** @description Make a worker watch quiet: its end posts its line and wakes nobody (`ScheduleRecord.isWakeQuiet`). */
+async function setWorkerWatchQuiet(record: ScheduleRecord): Promise<void> {
+  await state.updateScheduleIfPresent(record.id, (current) => ({ ...current, isWakeQuiet: true, updatedAt: new Date().toISOString() }));
+}
+
+/** What one pass over the topic's schedules did. */
+interface SleepScheduleSweep {
+  removedJobs: SleepRemovedJob[];
+  stoppedWorkers: SleepWorker[];
+  unstoppedWorkers: SleepWorker[];
+  quietWorkers: SleepWorker[];
+  reminderCount: number;
+}
+
+/**
+ * @description One pass of `/sleep` over the topic's schedules (`getSleepSchedulePlan`): remove what would wake the agent, stop the
+ * workers it may stop (their watches removed once they are gone; one that would not stop keeps a quiet watch), make the other live
+ * workers' watches quiet. Run before the agent is stopped — nothing fires meanwhile — and again after, for a job the stopping turn
+ * created.
+ */
+async function sweepSchedulesForSleep(key: SessionKey): Promise<SleepScheduleSweep> {
+  const plan = await readSleepSchedulePlan(key);
+  const now = Date.now();
+  const sweep: SleepScheduleSweep = { removedJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkers: [], reminderCount: plan.reminderCount };
+  for (const record of plan.removed) {
+    await removeScheduleForSleep(record);
+    sweep.removedJobs.push(getSleepRemovedJob(record, now));
+  }
+  for (const workerStop of plan.workerStops) {
+    const outcomes = await Promise.all(workerStop.processes.map(stopWorkerProcess));
+    const pids = workerStop.processes.map((workerProcess) => workerProcess.pid).join(', ');
+    if (outcomes.includes('stuck')) {
+      console.warn(`[sleep] ${keyToString(key)}: worker "${workerStop.worker.name}" (pid ${pids}) did not stop; its watch is kept quiet`);
+      await setWorkerWatchQuiet(workerStop.watch);
+      sweep.unstoppedWorkers.push(workerStop.worker);
+      continue;
+    }
+    console.log(`[sleep] ${keyToString(key)}: worker "${workerStop.worker.name}" (pid ${pids}) stopped (${outcomes.join(', ')}); its watch is removed`);
+    await removeScheduleForSleep(workerStop.watch);
+    sweep.stoppedWorkers.push(workerStop.worker);
+  }
+  for (const watch of plan.quietWatches) {
+    await setWorkerWatchQuiet(watch);
+    sweep.quietWorkers.push(getSleepWorker(watch, []));
+  }
+  return sweep;
+}
+
+/**
+ * @description The running turn ends before the stop, the way `/esc` ends it: a question it waits on is denied and retired, the
+ * turn interrupted; then a bounded wait for its end, so a compaction that is due can still run. A turn that will not end is ended by
+ * the stop.
+ */
+async function interruptTurnForSleep(key: SessionKey, adapter: AgentAdapter): Promise<void> {
+  markNeedsNewMessage(key);
+  adapter.rejectQuestion?.(key);
+  adapter.sendEscape?.(key);
+  if (pendingQuestions.has(keyToString(key))) await retirePendingQuestion(key);
+  for (let waitedMs = 0; adapter.checkIsBusy?.(key) === true && waitedMs < sleepInterruptWaitMs; waitedMs += sleepInterruptPollMs) {
+    await new Promise((resolve) => setTimeout(resolve, sleepInterruptPollMs));
+  }
+}
+
+/**
+ * @description `/sleep` itself: the topic's agent stops now, as at its idle mark, and nothing it set up wakes it again — only a
+ * person's message, or one of the operator's own reminders (`utils/sleepPlan.ts`). In order: the armed retry or limit wait and the
+ * open requests go (a person whose words the agent never read is told, as `/quit` does); the schedules are swept (jobs removed,
+ * workers stopped or their watches made quiet); a running turn is interrupted; the idle mark's compaction runs when it is due
+ * (json-stream); the process stops, the conversation kept — despite the agent's own pending work, which is told to it with the note;
+ * the idle countdown and an armed compaction go; the schedules are swept once more. The note waits for the prompt that wakes it.
+ */
+async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
+  const kStr = keyToString(key);
+  const adapter = getThreadAdapter(key);
+  const isLimitWaitCancelled = getArmedApiRetry(key)?.kind === 'usageLimit';
+  cancelApiRetry(key);
+  // Read now, while the process is still the one that took the requests' words in or not.
+  cancelEndingConversationRequests(key);
+  const firstSweep = await sweepSchedulesForSleep(key);
+  if (adapter.checkIsActive(key) && adapter.checkIsBusy?.(key) === true) await interruptTurnForSleep(key, adapter);
+  await compactBeforeSleep(key);
+  topicsBeingPutToSleep.add(kStr);
+  let lostWork: LostWork | null = null;
+  try {
+    await suspendThreadSession(key, { isForced: true });
+    lostWork = takeLostWorkOf(key, adapter);
+  } finally {
+    topicsBeingPutToSleep.delete(kStr);
+  }
+  clearThreadIdleWork(key);
+  // A retry the interrupted turn's error armed meanwhile would resume the agent all the same.
+  cancelApiRetry(key);
+  const secondSweep = await sweepSchedulesForSleep(key);
+  const sweeps = [firstSweep, secondSweep];
+  const outcome: SleepOutcome = {
+    removedJobs: sweeps.flatMap((sweep) => sweep.removedJobs),
+    stoppedWorkers: sweeps.flatMap((sweep) => sweep.stoppedWorkers),
+    unstoppedWorkers: sweeps.flatMap((sweep) => sweep.unstoppedWorkers),
+    quietWorkerCount: sweeps.reduce((count, sweep) => count + sweep.quietWorkers.length, 0),
+    reminderCount: secondSweep.reminderCount,
+    lostWork: lostWork !== null && checkHasLostWork(lostWork) ? lostWork : null,
+    isLimitWaitCancelled,
+  };
+  const now = Date.now();
+  await state.setSleepNote(key, mergeSleepNotes(state.getSleepNote(key), {
+    at: now,
+    removedJobs: outcome.removedJobs.map((job) => ({ name: job.name, scheduleText: job.agentScheduleText, prompt: job.prompt })),
+    stoppedWorkers: outcome.stoppedWorkers.map(getSleepNoteWorker),
+    quietWorkers: [...outcome.unstoppedWorkers, ...sweeps.flatMap((sweep) => sweep.quietWorkers)].map(getSleepNoteWorker),
+  }));
+  if (outcome.lostWork !== null) await foldLostWorkIntoNextPrompt(key, { ...outcome.lostWork, reason: 'slept', lostAt: now });
+  console.log(`[sleep] ${kStr}: asleep — ${outcome.removedJobs.length} job(s) removed, ${outcome.stoppedWorkers.length} worker(s) stopped, ${outcome.quietWorkerCount} left running under a quiet watch, ${outcome.reminderCount} reminder(s) kept`);
+  topicIndicator.requestRefresh(key);
+  await updatePinnedStatus(key).catch(() => {});
+  return outcome;
+}
+
+/**
+ * @description The topic's agent got a prompt after `/sleep` and was told what it did: the note goes, and the watches `/sleep` made
+ * quiet wake the agent again from here.
+ */
+async function endTopicSleep(key: SessionKey): Promise<void> {
+  await state.clearSleepNote(key);
+  for (const record of state.getThreadSchedules(key)) {
+    if (record.isWakeQuiet !== true) continue;
+    await state.updateScheduleIfPresent(record.id, (current) => {
+      const { isWakeQuiet: _isWakeQuiet, ...rest } = current;
+      return { ...rest, updatedAt: new Date().toISOString() };
+    });
+  }
+}
+
+const { registerSleepCommand, registerSleepCallbacks } = createSleep({
+  ...botCore,
+  readSleepTopic,
+  putTopicToSleep,
+});
+registerSleepCommand();
+
 // ── tmux-style controls (Claude CLI) ──
 
 command('c', async (_ctx, key) => {
@@ -11921,7 +12141,7 @@ const botCommands = new Set([
   'disconnect', 'stop', 'stopall', 'stop-all', 'quit-all', 'status', 'c', 'y', 'n', 'enter', 'up', 'down', 'tab', 'esc', 'escape', 'interrupt', 'output', 'clear_messages',
   'bind', 'topic', 'unbind', 'where', 'ls', 'list', 'new', 'whoami', 'version', 'help', 'language', 'lang',
   'doctor', 'mcp', 'rename_session', 'compact', 'compact_on_idle', 'compact_summary', 'compact_self_review', 'bot_skills', 'workers', 'worker_models', 'question_wait', 'topic_status', 'task_agents', 'runners', 'auto_continue_limits', 'limits', 'limits_autoswitch', 'limits_reminders', 'limit_reminders', 'trace', 'timestamps', 'timezone', 'schedule', 'reminders', 'todo', 'thinking', 'tool_results',
-  'subagent', 'claude_mode', 'effort', 'verbosity', 'quit', 'q', 'quitall', 'pair', 'account', 'accounts', 'fallback', 'stt', 'voice', 'speech', 'update', 'access',
+  'subagent', 'claude_mode', 'effort', 'verbosity', 'quit', 'q', 'quitall', 'sleep', 'pair', 'account', 'accounts', 'fallback', 'stt', 'voice', 'speech', 'update', 'access',
 ]);
 
 /**
@@ -13458,6 +13678,7 @@ registerTopicAccessCallbacks();
 registerTaskAgentsCallbacks();
 registerRunnersCallbacks();
 registerBackendSwitchCallbacks();
+registerSleepCallbacks();
 registerClaudeAccountCallbacks();
 registerFallbackChainCallbacks();
 registerLimitsBoardCallbacks();
@@ -15616,7 +15837,8 @@ const openCodeAccountMoveStops = new Set<string>();
 function handleAgentStopped(key: SessionKey): void {
   // An account move stops the old login's process, and the same conversation goes on under the new one: only the gone process's
   // frames go, as on an idle stop — an armed retry, the thread-context marker and the compaction state stay with the conversation.
-  if (openCodeAccountMoveStops.has(keyToString(key))) {
+  // `/sleep` stops an OpenCode session the same way: the conversation sleeps, the next message resumes it.
+  if (openCodeAccountMoveStops.has(keyToString(key)) || topicsBeingPutToSleep.has(keyToString(key))) {
     clearGoneProcessFrames(key);
     updatePinnedStatus(key).catch(() => {});
     return;
@@ -15674,6 +15896,8 @@ function handleAgentSuspended(key: SessionKey): void {
   withdrawAccountsInbox(key);
   clearGoneProcessFrames(key);
   updatePinnedStatus(key).catch(() => {});
+  // `/sleep` takes what the process held itself and tells the agent with its own note (`putTopicToSleep`).
+  if (topicsBeingPutToSleep.has(keyToString(key))) return;
   // An idle stop takes pending work with it only once the hold ran out.
   scheduleLostWorkNote(key, takeLostWorkOf(key), 'holdExpired');
 }
@@ -15705,6 +15929,7 @@ export const COMMANDS_MENU = [
   { command: 'resume', description: '📋 Resume a previous session' },
   { command: 'rename_session', description: '✏️ Rename the current session (OpenCode)' },
   { command: 'quit', description: '🚪 Quit agent (alias /q)' },
+  { command: 'sleep', description: '💤 Put the agent to sleep now: stop it, drop what would wake it' },
   { command: 'quitall', description: '🚪 Quit ALL agents (General-only)' },
   { command: 'compact', description: '🧹 Compact agent context' },
   { command: 'compact_on_idle', description: '🧹 Auto-compact after idle (toggle)' },
@@ -17228,6 +17453,11 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
       await state.flush();
     },
     clearAlertPins: (jobId, releasedMessageIds) => clearCheckAlertPins(state, jobId, releasedMessageIds),
+    removeJob: async (jobId) => {
+      await state.removeSchedule(jobId);
+      schedulerEngine?.disarmJob(jobId);
+      await state.flush();
+    },
     checkIsStatusShown: (threadKeyStr) => {
       const key = keyFromString(threadKeyStr);
       return checkIsCheckStatusShown({ isTelegram: checkIsTelegramKey(key), view: state.getDisplayPrefs(key).view });

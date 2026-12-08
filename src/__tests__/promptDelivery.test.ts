@@ -562,11 +562,11 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(getBody('async function executeBackendSwitch(', 'async function checkIsPickBeyondLimit('), /openCodeAccount: target\.backend === 'opencode' \? target\.account : undefined,/);
   });
 
-  it('an account move stops the old login\'s process without ending the conversation: its `stopped` keeps the armed retry and the compaction state (flows review: removal kept no retry)', () => {
+  it('an account move — and /sleep — stops the old login\'s process without ending the conversation: its `stopped` keeps the armed retry and the compaction state (flows review: removal kept no retry)', () => {
     const move = getBody('async function applyOpenCodeAccountMove(', 'async function switchTopicByOperator(');
     assert.match(move, /openCodeAccountMoveStops\.add\(keyToString\(key\)\);\n\s*try \{\n\s*await current\.stopSessionAndWait\?\.\(key\);\n\s*\} finally \{\n\s*openCodeAccountMoveStops\.delete\(keyToString\(key\)\);/, 'marked for exactly the stop');
     const stopped = getBody('function handleAgentStopped(', 'function handleConversationLost(');
-    const early = stopped.indexOf('if (openCodeAccountMoveStops.has(keyToString(key))) {');
+    const early = stopped.indexOf('if (openCodeAccountMoveStops.has(keyToString(key)) || topicsBeingPutToSleep.has(keyToString(key))) {');
     assert.ok(early > 0 && early < stopped.indexOf('cancelApiRetry(key);') && early < stopped.indexOf('clearThreadCompaction(key);'), 'checked before anything a real end drops');
     assert.match(stopped.slice(early, stopped.indexOf('return;', early) + 'return;'.length), /clearGoneProcessFrames\(key\);\n\s*updatePinnedStatus\(key\)\.catch\(\(\) => \{\}\);\n\s*return;/);
   });
@@ -715,7 +715,9 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const pick = getBody('async function resumePickedSession(', "command(['sessions', 'resume']");
     assert.ok(pick.indexOf('const promptsReachedOrHeld = requestWakeUpEngine?.readPromptsReachedOrHeld(key);') < pick.indexOf('await adapter.resumeSession('), 'the /resume pick reads the old process before the resume replaces it');
     assert.ok(pick.indexOf('cancelEndingConversationRequests(key, promptsReachedOrHeld);') > pick.indexOf('await adapter.resumeSession('), 'and closes the requests only once the pick came up (decision 70)');
-    assert.equal(botSource.match(/cancelEndingConversationRequests\(/g)?.length, 7, 'those six commands, and the definition');
+    const sleep = getBody('async function putTopicToSleep(', 'async function endTopicSleep(');
+    assert.ok(sleep.indexOf('cancelEndingConversationRequests(key);') >= 0 && sleep.indexOf('cancelEndingConversationRequests(key);') < sleep.indexOf('await suspendThreadSession(key, { isForced: true });'), '/sleep, ahead of its stop (it keeps the conversation, but nothing may wake the agent to answer)');
+    assert.equal(botSource.match(/cancelEndingConversationRequests\(/g)?.length, 8, 'those seven commands, and the definition');
     // The interrupts keep the silent close: the conversation goes on.
     assert.equal(botSource.match(/^\s*cancelConversationRequest\(key\);/gm)?.length, 2, '`/c` and `/esc`');
     const onEnding = getBody('function cancelEndingConversationRequests(', '/**\n * @name SchedulerWiringDeps');

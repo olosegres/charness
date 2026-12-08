@@ -125,6 +125,7 @@ function createHarness(options: HarnessOptions = {}) {
     deleteMessage: async () => { calls.push({ step: 'deleteMessage' }); },
     readWorkerActivity: async () => { calls.push({ step: 'readWorkerActivity' }); return 'did something'; },
     recordStatusLine: async () => { calls.push({ step: 'recordStatusLine' }); return true; },
+    removeJob: async () => {},
     trackerRun,
     now: () => firedAtMs,
     sleep: async () => {},

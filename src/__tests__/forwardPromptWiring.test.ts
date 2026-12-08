@@ -103,7 +103,9 @@ test('only a person\'s own prompts are marked as such: the text, voice and label
 
 test('the lost-work wake of a request a passing watch holds tells the requester only if they must know: the wake message\'s flag reaches the note the prompt carries', () => {
   assert.match(getFunctionBody('forwardRequestWakeUp'), /lostWorkTelling: message\.isAnswerOptional === true \? 'watchHeld' : 'plain',/);
-  assert.match(getFunctionBody('forwardPromptToLiveAgent'), /buildLostWorkNote\(lostWorkRecord, getLocaleEndonym\(getActiveLang\(\)\), \{ telling: options\.lostWorkTelling \?\? 'plain' \}\)/);
+  assert.match(getFunctionBody('forwardPromptToLiveAgent'), /buildLostWorkNote\(lostWorkRecord, replyLanguage, \{ telling: options\.lostWorkTelling \?\? 'plain' \}\)/);
+  // After `/sleep` the loss rides the sleep's own note instead: ONE block (`utils/sleepPlan.ts` `buildSleepNote`).
+  assert.match(getFunctionBody('forwardPromptToLiveAgent'), /if \(sleepNote\) wakeNote = buildSleepNote\(sleepNote, lostWorkRecord \?\? null, replyLanguage\);\n\s*else if \(lostWorkRecord\) wakeNote = buildLostWorkNote\(/);
 });
 
 test('a tracker fire whose ridden request owes nothing, or with no request open, asks for the lost-work note\'s optional wording — the fire\'s header already says to answer only if the requester must know (review 14 #3)', () => {

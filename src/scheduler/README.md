@@ -247,6 +247,12 @@ the scheduler's would owe an answer nobody asked for.
     `find`) and NO status source fills `statusWorkerRunDir` from the first `find` folder (quoted or bare; never one the
     shell would expand — `$`, a backtick, a glob `*` / `?` / `[`, a leading `~`: the bot reads it as written) and `statusEveryMinutes: 15`, and its answer says so — an agent following an older copy of the recipe still gets the status line and the worker
     wording. Records made before are not migrated (`kill -0` alone already counts them as worker watches).
+  - **Quiet watch** (`isWakeQuiet`, set by `/sleep` — `utils/sleepPlan.ts`). A running watch whose worker `/sleep` could not prove to be
+    an agent's (no `claude` / `opencode` command line, no pid to read) keeps running with its status line and ⏳, but its FIRST failure
+    wakes nobody: the record is removed first (a restart never repeats the line), then the topic gets the usual sentence ending «The
+    agent sleeps and is not woken for it.» (`deliverCheck`). The flag is dropped from every watch of the topic once a prompt reaches its
+    agent again (`endTopicSleep` in `bot.ts`, at `forwardPromptToAgent`): from then on the watch wakes it as before. A worker `/sleep`
+    CAN prove is an agent's is stopped (SIGTERM to its process group — `scheduler/workerStop.ts`) and its watch removed.
 - **The status line of a passing check** (`checkStatus.ts`, `workerActivity.ts`, `updateCheckStatus` in `delivery.ts`). A
   check with a status source — `statusWorkerRunDir` (a worker's run directory) XOR `statusCommand` — makes the BOT post one
   short silent line into the topic («⏳ builder S2 · works 30 min · now: Bash: Run the unit tests») every

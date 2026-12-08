@@ -71,7 +71,9 @@ import {
  * folds the output under "fired") and then wakes the agent through steps 3–4 with
  * the command, the failure details and the output ahead of the job's prompt. An
  * unbound topic fails with the same distinct error as a prompt job, so it is
- * paused the same way.
+ * paused the same way. A QUIET watch (`isWakeQuiet`, left by `/sleep`) wakes
+ * nobody: its first failure removes it and posts its sentence, ending «the agent
+ * sleeps and is not woken for it».
  *
  * A TRACKER conversation (a Jira issue, `ScheduleDeliveryDeps.trackerRun`) has no feed the bot may post into — a comment
  * always notifies the requester and the issue's watchers — so the scheduler posts NOTHING there: no announcement, no
@@ -167,6 +169,8 @@ export interface ScheduleDeliveryDeps extends PostToSessionDeps {
    * exists (it was cancelled while the line was being posted), so the caller can delete the line it just posted.
    */
   recordStatusLine: (jobId: string, line: CheckStatusLine | null) => Promise<boolean>;
+  /** Remove a job and disarm its timer: the end of a QUIET worker watch (`ScheduleRecord.isWakeQuiet`), which wakes nobody. */
+  removeJob: (jobId: string) => Promise<void>;
   /** Test seam (`CHARNESS_TEST_TIMINGS`): the status interval in place of the job's `statusEveryMinutes`. */
   statusIntervalOverrideMs?: number;
   /** What a TRACKER conversation's fires need; absent: every conversation is a topic the bot posts into. */
@@ -283,20 +287,24 @@ export interface CheckFailedAnnouncementInput {
  */
 export function buildCheckFailedAnnouncement(input: CheckFailedAnnouncementInput): ScheduleAnnouncement {
   const { job, result, failure } = input;
+  // A quiet watch (`/sleep`) wakes nobody: its sentence says so instead of what the agent now does.
+  const isQuiet = job.isWakeQuiet === true;
   if (job.statusWorkerRunDir !== undefined) {
     const workerEnd = getWorkerWatchEnd(result);
     const name = getCheckShownName(job.name);
     if (workerEnd === 'finished') {
-      return { text: t('schedule.workerFinished', { name, elapsed: getCheckStatusElapsedText(input.nowMs - Date.parse(job.createdAt)) }) };
+      const elapsed = getCheckStatusElapsedText(input.nowMs - Date.parse(job.createdAt));
+      return { text: t(isQuiet ? 'schedule.workerFinishedQuiet' : 'schedule.workerFinished', { name, elapsed }) };
     }
-    if (workerEnd === 'silent') return { text: t('schedule.workerSilent', { name, minutes: workerWatchSilenceMinutes }) };
+    if (workerEnd === 'silent') return { text: t(isQuiet ? 'schedule.workerSilentQuiet' : 'schedule.workerSilent', { name, minutes: workerWatchSilenceMinutes }) };
     if (workerEnd === 'unreported') {
-      return { text: t('schedule.workerUnreported', { name, elapsed: getCheckStatusElapsedText(workerWatchUnreportedMinutes * msPerMinute) }) };
+      const elapsed = getCheckStatusElapsedText(workerWatchUnreportedMinutes * msPerMinute);
+      return { text: t(isQuiet ? 'schedule.workerUnreportedQuiet' : 'schedule.workerUnreported', { name, elapsed }) };
     }
   }
   const outputTail = getOutputTail(result.output.trim(), checkAlertOutputMaxChars);
   return {
-    text: t('schedule.checkFired', { name: job.name }),
+    text: t(isQuiet ? 'schedule.checkFiredQuiet' : 'schedule.checkFired', { name: job.name }),
     foldedDetail: outputTail === '' ? failure : `${failure}\n\n${outputTail}`,
   };
 }
@@ -607,8 +615,18 @@ async function deliverCheck(deps: ScheduleDeliveryDeps, job: ScheduleRecord, tra
 
   // The failure is the worker's end (or hang): its status line would now be a lie under the alert.
   await clearCheckStatusLine(deps, job);
-  await deps.setCheckFailing(job.id, true);
   const failure = describeCheckFailure(result, timeoutSec);
+  if (job.isWakeQuiet === true) {
+    // A watch `/sleep` made quiet: the topic is told, the watch ends with it, the sleeping agent is not woken (it hears of the
+    // workers left running with the prompt that wakes it). Removed first, so a restart can never repeat the line.
+    await deps.removeJob(job.id);
+    if (trackerLabel === null) {
+      const alert = buildCheckFailedAnnouncement({ job, result, failure, nowMs: deps.now() });
+      await deps.announce(job.threadKey, alert.text, { isSilent: true, foldedDetail: alert.foldedDetail });
+    }
+    return { status: 'delivered' };
+  }
+  await deps.setCheckFailing(job.id, true);
   if (trackerLabel === null) {
     const alert = buildCheckFailedAnnouncement({ job, result, failure, nowMs: deps.now() });
     await deps.announce(job.threadKey, alert.text, { isSilent: true, foldedDetail: alert.foldedDetail });

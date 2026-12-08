@@ -84,7 +84,8 @@ interface CallLogEntry {
     | 'readWorkerActivity'
     | 'postStatus'
     | 'recordStatusLine'
-    | 'deleteMessage';
+    | 'deleteMessage'
+    | 'removeJob';
   detail?: unknown;
 }
 
@@ -193,6 +194,9 @@ function createHarness(options: {
       callLog.push({ step: 'recordStatusLine', detail: { jobId, line } });
       if (options.failing?.includes('recordStatusLine')) throw new Error('record boom');
       return options.isJobGoneWhenRecording !== true;
+    },
+    removeJob: async (jobId) => {
+      callLog.push({ step: 'removeJob', detail: { jobId } });
     },
     statusIntervalOverrideMs: options.statusIntervalOverrideMs,
     now: () => nowMs,
@@ -1186,4 +1190,46 @@ test('recovery: any other check keeps the check wording and its own name', async
   const { deps, callLog } = createHarness();
   await runWithLocale('en', () => createScheduleDelivery(deps)(makeCheck({ name: 'watch something', isCheckFailing: true }), onTime));
   assert.equal(getAnnounced(callLog).text, '✅ Check "watch something" is back to normal.');
+});
+
+// ─── a watch /sleep made quiet (`ScheduleRecord.isWakeQuiet`) ─────────────
+
+test('quiet watch: its worker\'s end is told in one silent line that says the agent is not woken, the watch is removed BEFORE the line, and nothing wakes the agent', async () => {
+  const { deps, callLog } = createHarness({ checkResult: workerGoneRun, startMs: jobCreatedAtMs + (2 * 60 + 5) * minuteMs });
+  const outcome = await runWithLocale('en', () => createScheduleDelivery(deps)(makeWorkerWatch({ isWakeQuiet: true, statusMessageId: 77 }), onTime));
+
+  assert.deepEqual(outcome, { status: 'delivered' });
+  const alert = getAnnounced(callLog);
+  assert.equal(alert.text, '✅ Worker "builder S2" finished (2 h 5 min). The agent sleeps and is not woken for it.');
+  assert.equal(alert.options?.isSilent, true);
+  const steps = callLog.map((entry) => entry.step);
+  assert.ok(steps.includes('deleteMessage'), 'its status line goes, as with any end');
+  assert.ok(steps.indexOf('removeJob') >= 0 && steps.indexOf('removeJob') < steps.indexOf('announce'), 'removed first: a restart never repeats the line');
+  assert.ok(!steps.includes('forward') && !steps.includes('ensureSession'), 'the sleeping agent is not woken');
+  assert.ok(!steps.includes('setCheckFailing'), 'nothing is left to fail');
+});
+
+test('quiet watch: its other ends say the same — silent, too long unreported, or a check of its own that fired', async () => {
+  const silent = createHarness({ checkResult: workerSilentRun });
+  await runWithLocale('en', () => createScheduleDelivery(silent.deps)(makeWorkerWatch({ isWakeQuiet: true }), onTime));
+  assert.equal(getAnnounced(silent.callLog).text, '⚠️ Worker "builder S2" has been silent for 45 min. The agent sleeps and is not woken for it.');
+
+  const unreported = createHarness({ checkResult: workerUnreportedRun });
+  await runWithLocale('en', () => createScheduleDelivery(unreported.deps)(makeWorkerWatch({ isWakeQuiet: true }), onTime));
+  assert.equal(getAnnounced(unreported.callLog).text, '⚠️ Worker "builder S2" has been running 2 h 30 min without a report. The agent sleeps and is not woken for it.');
+
+  const fired = createHarness({ checkResult: workerMarkerMissingRun });
+  await runWithLocale('en', () => createScheduleDelivery(fired.deps)(makeWorkerWatch({ isWakeQuiet: true }), onTime));
+  assert.match(getAnnounced(fired.callLog).text, /^🔔 Check "watch builder S2" fired\. The agent sleeps and is not woken for it\.$/);
+  for (const harness of [silent, unreported, fired]) {
+    assert.ok(harness.callLog.some((entry) => entry.step === 'removeJob'));
+    assert.ok(!harness.callLog.some((entry) => entry.step === 'forward'));
+  }
+});
+
+test('quiet watch: a passing run is an ordinary passing run — its status line goes on, nothing is removed', async () => {
+  const { deps, callLog } = createHarness({ startMs: jobCreatedAtMs + 20 * minuteMs });
+  await runWithLocale('en', () => createScheduleDelivery(deps)(makeWorkerWatch({ isWakeQuiet: true }), onTime));
+  assert.ok(callLog.some((entry) => entry.step === 'postStatus'), 'the topic still sees the worker at work');
+  assert.ok(!callLog.some((entry) => entry.step === 'removeJob'));
 });
