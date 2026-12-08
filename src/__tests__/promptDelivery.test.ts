@@ -479,6 +479,13 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(sleep.indexOf('startupPromptBuffer.markStarting(kStr);') >= 0 && sleep.indexOf('startupPromptBuffer.markStarting(kStr);') < sleep.indexOf('await runTopicSleep(key, isWindowOwned);'), '/sleep opens the window before its first step');
     assert.match(sleep, /\} finally \{[^]*startupPromptBuffer\.closeWindow\(kStr\);[^]*void sessionTransitions\.run\(kStr, \(\) => resumeForHeldPrompts\(key\)\)/, 'and replays after its last, in a transition of its own (not nested: `/sleep` runs in none)');
     assert.match(getBody('async function runTopicSleep(', '/** @description What the sweeps of one `/sleep` did'), /await suspendThreadSession\(key, \{ isForced: true, isPromptWindowHeld \}\);/, 'its stop leaves the window to it');
+    // A start or resume under way is over before `/sleep` reads the topic and again before it opens its window, so the window is its own and a
+    // turn the start's replay began reads as running (mini-review 2, warning 1).
+    assert.ok(sleep.indexOf('await waitForQueuedSessionTransitions(key);') >= 0 && sleep.indexOf('await waitForQueuedSessionTransitions(key);') < sleep.indexOf('startupPromptBuffer.markStarting(kStr);'), '/sleep waits out the queued transitions before its window');
+    const read = getBody('async function readSleepTopic(', 'async function removeScheduleForSleep(');
+    assert.ok(read.indexOf('await waitForQueuedSessionTransitions(key);') >= 0 && read.indexOf('await waitForQueuedSessionTransitions(key);') < read.indexOf('const adapter = getThreadAdapter(key);'), 'and before it reads the topic');
+    assert.match(read, /\|\| startupPromptBuffer\.checkIsReplaying\(keyToString\(key\)\)/, 'a replay still writing counts as a running turn');
+    assert.match(getBody('function waitForQueuedSessionTransitions(', '/** Topics a `/sleep` runs in'), /return sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\}\);/);
     assert.match(suspend, /\} finally \{\n(?:\s*\/\/[^\n]*\n)*\s*rearmThreadIdleTimer\(key\);\n\s*\}\n\}/);
     const resume = getBody('async function resumeForHeldPrompts(', 'const autoStopUnsupportedLoggedKeys');
     assert.match(resume, /if \(!startupPromptBuffer\.checkHasPrompts\(kStr\)\) return;\n\s*if \(conversationEndings\.checkIsEnding\(kStr\) \|\| getResumableSessionId\(key\) === null\) \{\n[^]*?startupPromptBuffer\.discardPrompts\(kStr\);\n\s*return;\n\s*\}\n\s*const ensured = await ensureAgentSessionNow\(key, \{\}\);/, 'the transition\'s own ensure: the queued one would wait for itself');

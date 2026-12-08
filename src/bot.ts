@@ -11595,6 +11595,14 @@ command(['quit', 'q'], async (_ctx, key) => {
  */
 const topicsBeingPutToSleep = new Set<string>();
 
+/**
+ * @description Resolves once the transitions queued for the conversation (a start, a resume and the replay of what its window held, a
+ * stop) are over. Never call it from inside a transition: the queue would wait for itself.
+ */
+function waitForQueuedSessionTransitions(key: SessionKey): Promise<void> {
+  return sessionTransitions.run(keyToString(key), async () => {});
+}
+
 /** Topics a `/sleep` runs in, from its first step to its last: the prompts that come meanwhile are held, and told so in its words. */
 const sleepsHoldingPrompts = new Set<string>();
 
@@ -11624,6 +11632,9 @@ async function readSleepTopic(key: SessionKey): Promise<SleepTopicReading> {
   if (checkIsGeneral(key)) {
     return { isGeneral: true, agent: 'none', isProcessActive: false, hasConversation: false, isTurnRunning: false, isRetryArmed: false, isIdleWorkArmed: false, schedules: emptySchedules };
   }
+  // A start or resume under way (a kept job's fire, a voice message) is over first: what it replays has reached the conversation, and a
+  // turn it started reads as running — `/sleep` then asks before it interrupts it.
+  await waitForQueuedSessionTransitions(key);
   const schedules = await readSleepSchedulePlan(key);
   const adapter = getThreadAdapter(key);
   const isProcessActive = adapter.checkIsActive(key);
@@ -11632,7 +11643,8 @@ async function readSleepTopic(key: SessionKey): Promise<SleepTopicReading> {
     agent: getSleepTopicAgent(key),
     isProcessActive,
     hasConversation: getResumableSessionId(key) !== null,
-    isTurnRunning: isProcessActive && adapter.checkIsBusy?.(key) === true,
+    // A start's replay still writing what its window held is a turn about to run: `/sleep` asks before it would cut it off.
+    isTurnRunning: (isProcessActive && adapter.checkIsBusy?.(key) === true) || startupPromptBuffer.checkIsReplaying(keyToString(key)),
     isRetryArmed: getArmedApiRetry(key) !== null,
     isIdleWorkArmed: checkIsIdleWorkArmed(key),
     schedules,
@@ -11747,12 +11759,16 @@ async function interruptTurnForSleep(key: SessionKey, adapter: AgentAdapter): Pr
  */
 async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
   const kStr = keyToString(key);
+  // Again, right before the window opens: a start queued since the topic was read is over too, so the window is `/sleep`'s own.
+  await waitForQueuedSessionTransitions(key);
   // A prompt that comes during `/sleep` — a kept job's fire, a voice note transcribed meanwhile, a request's wake-up; a text typed in the
   // topic waits in the topic's update queue behind the command anyway — is held for ALL of it, from the first sweep to the end of the
   // second: written into the process now, it would take the note (and with it the quiet of the watches) and start a turn the stop then
-  // cuts off. A window a start already opened is that start's: it replays its own prompts.
+  // cuts off. After the wait above no start holds a window; one that still does (begun in the same tick) is that start's: it replays its
+  // own prompts, and the stop opens its own window.
   const isWindowOwned = !startupPromptBuffer.checkIsStarting(kStr);
   if (isWindowOwned) startupPromptBuffer.markStarting(kStr);
+  else console.warn(`[sleep] ${kStr}: a start's window is still open — the sleep holds no window of its own`);
   sleepsHoldingPrompts.add(kStr);
   let outcome: SleepOutcome | null = null;
   try {
