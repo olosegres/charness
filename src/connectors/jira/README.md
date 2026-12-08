@@ -88,14 +88,21 @@ Operator-facing setup steps: the public `SETUP.md` § "Jira setup".
    requester. The requester is found as for an automation's change (step 4) — the nearest earlier person on the changelog page
    that holds the change (an older page is not read for the AI account's own change), else the issue's reporter — and, when that
    names nobody (an issue the AI account reported itself, which no person touched), **the requester of the run that created it or took
-   it up**: the open request holding a task-agent slot on the issue's parent or on an issue it links to (a sub-task or child, either end
-   of an issue link) in an allowlisted project, one that names a requester (a run that does not, a request that only answers and an issue
-   of another project are no source). With several such runs the one on an issue the AI account tied the issue to wins (a link it made, or
-   the parent it set — read from the changelog, which the context carries with a `trustedGroup`), else the first; one log line names the
-   choice. That person gets the hand-back and the notice, and the issue's own data names them when it can (else the prompt says
-   «someone»). With no such run either, the request has NO requester, and its prompt says so («Requester: none — nobody is waiting on
-   your answers …»): the answer is a comment, a question reaches no one unless it replies to a person's comment, and nothing is handed
-   back (the issue stays the AI's; a person's comment on it opens a request of its own).
+   it up**. That run is found by WHEN the AI account handed the issue to itself (the changelog entry's time; for an issue created already
+   assigned, its creation time, which is why the search reads `created`) — not by what is open now: the run usually answered before the
+   issue is decided (a poll's delay, a place in the slot queue), so it is the request's time span from the ledger's
+   `listRequestWindowsOf`, open or closed since, that counts. A request qualifies when it holds a task-agent slot (a hand-over, or a mention
+   that may act), names a requester, was at work on the issue's parent or on an issue it links to (a sub-task or child, either end of an
+   issue link; allowlisted projects) at that moment and was not given up by the wake-up engine; a request that only answers, a run with no
+   requester, one that closed before or began after, and an issue of another project are no source. With several such runs the one on an issue the AI
+   account tied the issue to wins (a link it made, or the parent it set — read from the changelog, which the context carries with a
+   `trustedGroup`), else the first; one log line names the choice. The person is named from the issue's own data, else from the run's
+   issue (its assignee, reporter or creator, one small read) when the id matches, else known by their id alone, which is all the hand-back
+   needs (the prompt then says «someone»). The over-budget notice of such an issue uses the same lookup (by a light read of the issue's
+   parent and links, before its context is read), so it is handed back to the same person the request would be; an issue that waits for a
+   slot is looked up when it starts, and finds the same run, however late. With no such run, the request has NO requester, and its prompt
+   says so («Requester: none — nobody is waiting on your answers …»): the answer is a comment, a question reaches no one unless it replies
+   to a person's comment, and nothing is handed back (the issue stays the AI's; a person's comment on it opens a request of its own).
    Two protections keep that from looping or doubling a run: (1) **no second request for a change made inside a run of the SAME
    issue.** Whether the AI account's own change (an assignment to itself again, a move into a trigger status) belongs to a run is
    decided by **when it was made**, not by when a poll comes: it is `covered` when its changelog time falls between the creation of one
@@ -104,7 +111,7 @@ Operator-facing setup steps: the public `SETUP.md` § "Jira setup".
    most recent closed requests). A covered change is recorded, opens no request, posts nothing, and the next poll finds it seen: the
    run that assigns its own issue to itself, or moves it on in the last seconds before its answer, never starts a parallel or a
    following run of itself. A change made after the last request closed is a hand-over, and so is an issue created already assigned
-   (it has no change time, and no run of it can come before it). An acting mention's «take up the work» — the mention run assigning the
+   (it is dated by its creation, and no run of the issue can contain that). An acting mention's «take up the work» — the mention run assigning the
    issue to itself — is covered too, which is why the note of an acting mention says that assigning the issue to yourself while the
    request is open starts no separate run: the work is done in that request. Another issue's request covers nothing. (2) **No endless
    re-trigger from the AI account's own edits**: every change is decided ONCE (the trigger log, after a restart too), the changes

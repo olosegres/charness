@@ -246,7 +246,7 @@ describe('RequestLedger requests', () => {
     assert.equal(newest?.supersededRequestIds?.length, supersededRequestIdsMaxLength);
   });
 
-  it('the time spans of a conversation\'s requests: the open ones with no end, the closed ones with theirs — only this conversation\'s, and after a restart too', async () => {
+  it('the time spans of a conversation\'s requests, with each one\'s origin: the open ones with no end, the closed ones with theirs — only this conversation\'s, and after a restart too', async () => {
     let clockMs = 1_000;
     const store = await createStore();
     const ledger = await createLoadedLedger(store, () => clockMs);
@@ -259,9 +259,9 @@ describe('RequestLedger requests', () => {
     clockMs = 7_000;
     const replacing = await ledger.createRequest(topicKey, colleagueOrigin);
     assert.deepEqual(ledger.listRequestWindowsOf(topicKey), [
-      { startedAt: 1_000, endedAt: 5_000, isWakeStopped: false },
-      { startedAt: 6_000, endedAt: 7_000, isWakeStopped: false },
-      { startedAt: 7_000, endedAt: null, isWakeStopped: false },
+      { startedAt: 1_000, endedAt: 5_000, isWakeStopped: false, origin: operatorOrigin },
+      { startedAt: 6_000, endedAt: 7_000, isWakeStopped: false, origin: colleagueOrigin },
+      { startedAt: 7_000, endedAt: null, isWakeStopped: false, origin: colleagueOrigin },
     ], `${colleague.id} was replaced by ${replacing.id}`);
     assert.deepEqual(ledger.listRequestWindowsOf(makeTelegramKey(-1001234567890, 7)), [], 'a conversation with no request');
 

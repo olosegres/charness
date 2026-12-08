@@ -51,10 +51,11 @@ Numeric bounds are named constants in the files below; this README says only wha
   during a limit wait is not held apart from its request: the ledger keeps it and the resume posts it from there.
   Jira's mention note is the one user (`connectors/jira/README.md`).
 - Closed ids stay known only up to `closedRequestIndexMaxSize`; an older one reads as unknown.
-- **`listRequestWindowsOf(key)`** answers WHEN a conversation had a request at work: the time span of each open request (no end;
-  `isWakeStopped` says the wake-up engine gave up on it) and of every closed one still known by id. A connector uses it to place a
-  moment — a change somebody made — in or outside a run, which the open set cannot say once the run has closed (Jira: whether the AI
-  account's own change of an issue was its own run's edit, `connectors/jira/README.md`).
+- **`listRequestWindowsOf(key)`** answers WHEN a conversation had a request at work, and for whom: the time span of each open request
+  (no end; `isWakeStopped` says the wake-up engine gave up on it) and of every closed one still known by id, each with its origin. A
+  connector uses it to place a moment — a change somebody made — in or outside a run, which the open set cannot say once the run has
+  closed (Jira: whether the AI account's own change of an issue was its own run's edit, and which run created an issue it handed to itself —
+  `connectors/jira/README.md`).
 - **`onRequestClosed`** reports every request that leaves the open set (an answer, a cancel, a supersede), from inside the close — a
   listener only schedules. The task-agent slots (`trackers/`) read the open set for their count and use the report to wake a
   connector's poll when somebody waits for a slot. **`onRequestWakeStopped`** reports once when the wake-up rules give up on an open

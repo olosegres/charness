@@ -118,8 +118,11 @@ const mentionDecisionKeySeparator = '#';
 export function getJiraRetryDelayMs(baseMs: number, failureCount: number): number {
   return Math.min(baseMs * 2 ** failureCount, Math.max(baseMs, jiraRetryBackoffCapMs));
 }
-/** `updated` tells the mention scan whether an issue changed at all since it last read its comments. */
-export const jiraSearchFields = ['status', 'assignee', 'reporter', 'creator', 'updated'];
+/**
+ * `updated` tells the mention scan whether an issue changed at all since it last read its comments; `created` is the time of an
+ * issue made already assigned to the AI account, which has no changelog entry to date it by.
+ */
+export const jiraSearchFields = ['status', 'assignee', 'reporter', 'creator', 'created', 'updated'];
 
 /**
  * @description D12: the window in which a mention is looked for — `max(5 min, 2 × poll interval)`, so a slow poll
@@ -262,6 +265,21 @@ export function buildJiraTriggerJql(projects: ReadonlyMap<string, JiraProjectTri
 
 /** What {@link getNewestCommentId} says of an issue with no comment yet: below every real id, so any later comment is newer. */
 const noCommentId = '0';
+
+/** What the lookup of the run that handed an issue to the AI account (`findLinkedRunRequester`) is given. */
+interface JiraRunLookup {
+  issueKey: string;
+  /** What the issue points at. */
+  fields: Pick<JiraIssue['fields'], 'parent' | 'issuelinks' | 'subtasks'>;
+  /** The issue's children (an epic's): known only with its whole context. */
+  childKeys: readonly string[];
+  /** The issues the AI account tied the issue to, by its changelog: known only with its whole context. */
+  tiedKeys: ReadonlySet<string>;
+  /** When the AI account handed the issue to itself (epoch ms). */
+  atMs: number;
+  /** The issue's whole context, to name the requester from; `null` for the light lookup. */
+  context: JiraIssueContext | null;
+}
 
 /** A request an issue update can belong to: who asked (as the issue's data names them, and by account id), and whether it is a mention's. */
 interface JiraUpdateTarget {
@@ -484,16 +502,28 @@ export class JiraInbound {
   }
 
   /**
-   * The change `trigger` stands for was made while a request of the issue's conversation was at work: between its creation and its
-   * close (open still, and not given up by the wake-up engine; or closed since, with {@link jiraOwnChangeClockSkewMs} to spare). It is
-   * the change's own time that decides — not the poll's: a poll that comes after the run closed finds the same answer. A change with no
-   * time (an issue created already assigned) was made before any run of the issue.
+   * When the change `trigger` stands for was made: its changelog entry's time, or — for an issue created already assigned, which has
+   * no entry — the issue's creation; `null` when neither is known.
    */
-  private checkIsChangeInRequestWindow(issueKey: string, trigger: JiraIssueTrigger): boolean {
-    const { changedAt } = trigger;
-    if (changedAt === undefined) return false;
-    return this.deps.listRequestWindows(makeJiraKey(issueKey)).some((window) =>
-      !window.isWakeStopped && changedAt >= window.startedAt && (window.endedAt === null || changedAt <= window.endedAt + jiraOwnChangeClockSkewMs));
+  private getChangeTimeMs(issue: JiraIssue, trigger: JiraIssueTrigger): number | null {
+    if (trigger.changedAt !== undefined) return trigger.changedAt;
+    const createdAt = Date.parse(issue.fields.created ?? '');
+    return Number.isFinite(createdAt) ? createdAt : null;
+  }
+
+  /**
+   * A request of a conversation was at work at `atMs`: between its creation and its close — open still, and not given up by the wake-up
+   * engine; or closed since, with {@link jiraOwnChangeClockSkewMs} to spare. Where a moment falls is judged by the moment's own time,
+   * never by the poll's: a poll that comes after a run closed finds the same answer.
+   */
+  private checkIsAtWork(window: RequestWindow, atMs: number): boolean {
+    return !window.isWakeStopped && atMs >= window.startedAt && (window.endedAt === null || atMs <= window.endedAt + jiraOwnChangeClockSkewMs);
+  }
+
+  /** The change `trigger` stands for was made while a request of the issue's conversation was at work — its own run's edit. */
+  private checkIsChangeInRequestWindow(issue: JiraIssue, trigger: JiraIssueTrigger): boolean {
+    const changedAt = this.getChangeTimeMs(issue, trigger);
+    return changedAt !== null && this.deps.listRequestWindows(makeJiraKey(issue.key)).some((window) => this.checkIsAtWork(window, changedAt));
   }
 
   /**
@@ -715,7 +745,7 @@ export class JiraInbound {
     // anyone's, and goes on through the gates below. Not when it was made while a request of the issue ran: that run was already
     // working on it, and this change is its own edit (it moved the issue on, or assigned it to itself again) — a request of the same
     // issue would be a second run of it, replacing the first.
-    if (trigger.author?.accountId === deps.aiAccountId && this.checkIsChangeInRequestWindow(issue.key, trigger)) {
+    if (trigger.author?.accountId === deps.aiAccountId && this.checkIsChangeInRequestWindow(issue, trigger)) {
       return this.recordOrWarn({ issueKey: issue.key, triggerId: trigger.triggerId, outcome: 'covered', at }) ? 'covered' : 'failed';
     }
     // The HAND-OVER decides: the account that made the change — a trusted app or automation (`trustedApps`: every app
@@ -731,7 +761,7 @@ export class JiraInbound {
     if (deps.triggerLog.getRequestCountLastDay(issue.key, at) >= deps.runBudgetPer24h) {
       // Recorded first: a failed notice is not repeated on every poll (at most one per trigger).
       if (!this.recordOrWarn({ issueKey: issue.key, triggerId: trigger.triggerId, outcome: 'parked', at })) return 'failed';
-      await deps.parkIssue(issue.key, requester, null);
+      await deps.parkIssue(issue.key, requester ?? await this.findRunRequesterByLightRead(issue, trigger), null);
       return 'parked';
     }
     // D10: one cap on the task agents of the whole bot. Past it the issue waits — its trigger stays unrecorded, so every poll
@@ -1254,34 +1284,59 @@ export class JiraInbound {
   };
 
   /**
-   * The requester of the run that created `context`'s issue or took it up: the requester of the open request holding a task-agent slot (a
-   * hand-over, or a mention that may act) on its parent or on an issue linked to it — a sub-task or child, either end of an issue link — in
-   * an allowlisted project, one that names a requester. When several do, the one on an issue the AI account tied the issue to (it linked
-   * them, or set the parent), else the first; the choice is logged. `null` when no such run is found. The issue's own data names them when
-   * it can; else the account is known by its id alone, which is all a hand-back needs.
+   * The requester of the run that created the issue of `lookup` or took it up — found by WHEN the AI account handed the issue to itself,
+   * not by what is open now: the request holding a task-agent slot (a hand-over, or a mention that may act), open or closed since, that
+   * was at work on the issue's parent or on an issue linked to it (a sub-task or child, either end of an issue link; allowlisted
+   * projects) at that moment and names a requester. The run usually answered before the issue is decided — a poll's delay, a place in the
+   * slot queue — so it is its time span that counts, from the ledger's windows. When several such runs were at work, the one on an issue
+   * the AI account tied the issue to (it linked them, or set the parent) wins, else the first; the choice is logged. `null` when there is
+   * none. The person is named from the issue's own data, else from the run's issue (its assignee, reporter or creator) when the id
+   * matches, else known by id alone — all a hand-back needs.
    */
-  private findLinkedRunRequester(context: JiraIssueContext): JiraAccount | null {
+  private async findLinkedRunRequester(lookup: JiraRunLookup): Promise<JiraAccount | null> {
     const { deps } = this;
-    const { fields, key } = context.issue;
+    const { issueKey, fields, atMs, context } = lookup;
     const linkedKeys = [
       fields.parent?.key,
       ...(fields.issuelinks ?? []).flatMap((link) => [link.outwardIssue?.key, link.inwardIssue?.key]),
       ...(fields.subtasks ?? []).map((subtask) => subtask.key),
-      ...context.children.map((child) => child.key),
-    ].filter((linkedKey): linkedKey is string => linkedKey !== undefined && linkedKey !== key && deps.projects.has(getJiraIssueProjectKey(linkedKey) ?? ''));
+      ...lookup.childKeys,
+    ].filter((linkedKey): linkedKey is string => linkedKey !== undefined && linkedKey !== issueKey && deps.projects.has(getJiraIssueProjectKey(linkedKey) ?? ''));
     const working = [...new Set(linkedKeys)].flatMap((linkedKey) => {
-      const request = deps.listOpenRequests(makeJiraKey(linkedKey))
-        .find((open) => checkIsSlotHoldingOrigin(open.origin) && !open.isWakeStopped && getRequestRequester(open.origin) !== emptyRequester);
-      return request ? [{ linkedKey, requesterAccountId: getRequestRequester(request.origin) }] : [];
+      const run = deps.listRequestWindows(makeJiraKey(linkedKey))
+        .filter((window) => this.checkIsAtWork(window, atMs) && checkIsSlotHoldingOrigin(window.origin) && getRequestRequester(window.origin) !== emptyRequester)
+        .sort((left, right) => right.startedAt - left.startedAt)[0];
+      return run ? [{ linkedKey, requesterAccountId: getRequestRequester(run.origin) }] : [];
     });
     if (working.length === 0) return null;
-    const tiedKeys = working.length > 1 ? listIssueKeysTiedByAi(context, deps.aiAccountId) : new Set<string>();
-    const picked = working.find(({ linkedKey }) => tiedKeys.has(linkedKey)) ?? working[0];
+    const picked = working.find(({ linkedKey }) => lookup.tiedKeys.has(linkedKey)) ?? working[0];
     if (working.length > 1) {
-      const why = tiedKeys.has(picked.linkedKey) ? 'the AI account tied the issue to it' : 'the first: the changelog shows no tie the AI account made';
-      console.log(`[jira] ${key}: linked issues ${working.map(({ linkedKey }) => linkedKey).join(', ')} each have a run at work; its requester is the one of ${picked.linkedKey}'s (${why})`);
+      const why = lookup.tiedKeys.has(picked.linkedKey) ? 'the AI account tied the issue to it' : 'the first: the changelog shows no tie the AI account made';
+      console.log(`[jira] ${issueKey}: linked issues ${working.map(({ linkedKey }) => linkedKey).join(', ')} each had a run at work; its requester is the one of ${picked.linkedKey}'s (${why})`);
     }
-    return findAccountInContext(context, picked.requesterAccountId) ?? { accountId: picked.requesterAccountId };
+    const named = (context ? findAccountInContext(context, picked.requesterAccountId) : null) ?? await this.findAccountOfRunIssue(picked.linkedKey, picked.requesterAccountId);
+    return named ?? { accountId: picked.requesterAccountId };
+  }
+
+  /** The account `accountId` as the issue of a run names it — its assignee, reporter or creator; `null` when none does or the issue could not be read. */
+  private async findAccountOfRunIssue(issueKey: string, accountId: string): Promise<JiraAccount | null> {
+    const run = await this.runOrWarn(issueKey, 'the requester\'s name could not be read from this issue: ', () => this.deps.client.getIssue(issueKey, ['assignee', 'reporter', 'creator']), null);
+    if (!run) return null;
+    const { assignee, reporter, creator } = run.fields;
+    return [assignee, reporter, creator].find((account) => account?.accountId === accountId && account.displayName) ?? null;
+  }
+
+  /**
+   * The same lookup without the issue's context — the over-budget notice is posted before the context is read: the issue's parent and
+   * links by a light read of them (its children and the changelog's ties are left to the request that starts, which reads them anyway).
+   * Only for the AI account's own change; `null` for any other.
+   */
+  private async findRunRequesterByLightRead(issue: JiraIssue, trigger: JiraIssueTrigger): Promise<JiraAccount | null> {
+    const { deps } = this;
+    if (trigger.author?.accountId !== deps.aiAccountId) return null;
+    const read = await this.runOrWarn(issue.key, 'its parent and links could not be read to find the run that created it: ', () => deps.client.getIssue(issue.key, ['parent', 'issuelinks', 'subtasks']), null);
+    if (!read) return null;
+    return this.findLinkedRunRequester({ issueKey: issue.key, fields: read.fields, childKeys: [], tiedKeys: new Set(), atMs: this.getChangeTimeMs(issue, trigger) ?? deps.now(), context: null });
   }
 
   /**
@@ -1302,7 +1357,14 @@ export class JiraInbound {
     // only with a trusted group — it says who wrote each field — and once per request, never per poll.
     const context = await fetchJiraIssueContext(deps.client, issue.key, project.extraFields.map((extraField) => extraField.id), trust !== null);
     // The AI account handing an issue to itself that no person's change or report names (it created it) answers to the person the run that did it works for.
-    const requester = knownRequester ?? (trigger.author?.accountId === deps.aiAccountId ? this.findLinkedRunRequester(context) : null);
+    const requester = knownRequester ?? (trigger.author?.accountId === deps.aiAccountId ? await this.findLinkedRunRequester({
+      issueKey: issue.key,
+      fields: context.issue.fields,
+      childKeys: context.children.map((child) => child.key),
+      tiedKeys: listIssueKeysTiedByAi(context, deps.aiAccountId),
+      atMs: this.getChangeTimeMs(issue, trigger) ?? deps.now(),
+      context,
+    }) : null);
     const blockTrust: JiraBlockTrust | null = trust && {
       checkIsTrusted: (account) => trust.checkIsTrusted(account),
       allowlistedProjectKeys: new Set(deps.projects.keys()),

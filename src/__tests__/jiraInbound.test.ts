@@ -131,7 +131,7 @@ describe('JiraInbound', () => {
   /** The open requests the ledger lists for each conversation (D9). */
   let openRequestOrigins: Map<string, RequestOrigin[]>;
   /** The requests of each conversation that closed, as the ledger's history knows them: when each began and ended. */
-  let closedRequestWindows: Map<string, Array<{ startedAt: number; endedAt: number }>>;
+  let closedRequestWindows: Map<string, Array<{ startedAt: number; endedAt: number; origin?: RequestOrigin }>>;
 
   beforeEach(async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jira-inbound-'));
@@ -266,8 +266,9 @@ describe('JiraInbound', () => {
       },
       listOpenRequests: (key) => (openRequestOrigins.get(key.thread) ?? []).map((origin, index) => ({ id: origin.attributes.testRequestId ?? `req_open_${index + 1}`, origin, isWakeStopped: origin.attributes.testWakeStopped === 'true' })),
       listRequestWindows: (key) => [
-        ...(closedRequestWindows.get(key.thread) ?? []).map((window) => ({ ...window, isWakeStopped: false })),
+        ...(closedRequestWindows.get(key.thread) ?? []).map((window) => ({ origin: { kind: 'trackerEvent' as const, attributes: {} }, ...window, isWakeStopped: false })),
         ...(openRequestOrigins.get(key.thread) ?? []).map((origin) => ({
+          origin,
           startedAt: Number(origin.attributes.testCreatedAt ?? openRequestStartedAtMs),
           endedAt: null,
           isWakeStopped: origin.attributes.testWakeStopped === 'true',
@@ -379,9 +380,9 @@ describe('JiraInbound', () => {
     const createSelfHanded = (issueKey: string, earlier: JiraChangelogHistory[] = [], handOverId = '200'): JiraIssue =>
       createIssue(issueKey, { histories: [...earlier, createHistory(handOverId, 30, [{ field: 'assignee', to: aiAccountId }], aiAccount)] });
     /** An issue the AI account created already assigned to itself: no changelog entry, it is its own reporter and creator. */
-    const createSelfCreated = (issueKey: string): JiraIssue => {
+    const createSelfCreated = (issueKey: string, createdAtMs?: number): JiraIssue => {
       const base = createIssue(issueKey, { histories: [] });
-      return { ...base, fields: { ...base.fields, reporter: aiAccount, creator: aiAccount } };
+      return { ...base, fields: { ...base.fields, reporter: aiAccount, creator: aiAccount, ...(createdAtMs === undefined ? {} : { created: new Date(createdAtMs).toISOString() }) } };
     };
     /** The request the issue's own earlier run holds open. */
     const openOwnRequest = (issueKey: string, attributes: Record<string, string> = {}, kind: RequestOrigin['kind'] = 'trackerEvent'): void => {
@@ -513,6 +514,76 @@ describe('JiraInbound', () => {
         assert.match(recorded.prompts[0], /^\[Request req_1 · from: PROJ-14 created assigned to you by AI\]/);
         assert.ok(recorded.prompts[0].includes('Requester: none — nobody is waiting on your answers.'), recorded.prompts[0]);
         assert.ok(!recorded.prompts[0].includes('Requester (your answers go to them)'), recorded.prompts[0]);
+      });
+
+      it('the run that created it has ANSWERED before the issue is decided: its requester is still the requester — the run is found by when the issue was created, not by being open now', async () => {
+        // The run on PROJ-12 for the colleague began at 09:00, created PROJ-14 at 09:30 and closed with its answer at 09:40; the poll is at 12:00.
+        closedRequestWindows.set('PROJ-12', [{ startedAt: getMinuteMs(0), endedAt: getMinuteMs(40), origin: { kind: 'trackerEvent', attributes: { issueKey: 'PROJ-12', triggerId: '300', requester: colleagueAccount.accountId } } }]);
+        const created = withReferences(createSelfCreated('PROJ-14', getMinuteMs(30)), { parentKey: 'PROJ-12' });
+        assert.deepEqual([...await createInbound({ client: createClientOver(created) }).pollOnce()], [['PROJ-14', 'request']]);
+        assert.equal(recorded.origins[0].attributes.requester, colleagueAccount.accountId);
+      });
+
+      it('a changelog change is placed by its own time too: the AI account took the issue up at 09:30 in a run that closed at 09:40', async () => {
+        closedRequestWindows.set('PROJ-12', [{ startedAt: getMinuteMs(0), endedAt: getMinuteMs(40), origin: { kind: 'trackerEvent', attributes: { issueKey: 'PROJ-12', triggerId: '300', requester: colleagueAccount.accountId } } }]);
+        const base = createSelfHanded('PROJ-13');
+        const takenUp = withReferences({ ...base, fields: { ...base.fields, reporter: aiAccount, creator: aiAccount } }, { linkedKeys: ['PROJ-12'] });
+        await createInbound({ client: createClientOver(takenUp) }).pollOnce();
+        assert.equal(recorded.origins[0].attributes.requester, colleagueAccount.accountId);
+      });
+
+      it('a run that was not at work when the issue was created is no source — closed before, or begun after', async () => {
+        const origin: RequestOrigin = { kind: 'trackerEvent', attributes: { issueKey: 'PROJ-12', triggerId: '300', requester: colleagueAccount.accountId } };
+        const created = withReferences(createSelfCreated('PROJ-14', getMinuteMs(30)), { parentKey: 'PROJ-12' });
+        closedRequestWindows.set('PROJ-12', [{ startedAt: getMinuteMs(0), endedAt: getMinuteMs(20), origin }, { startedAt: getMinuteMs(31), endedAt: getMinuteMs(50), origin }]);
+        await createInbound({ client: createClientOver(created) }).pollOnce();
+        assert.equal(recorded.origins[0].attributes.requester, emptyRequester);
+      });
+
+      it('a closed run that only answered, and one the wake-up engine gave up on, are no source either', async () => {
+        const created = withReferences(createSelfCreated('PROJ-14', getMinuteMs(30)), { linkedKeys: ['PROJ-16', 'PROJ-12'] });
+        closedRequestWindows.set('PROJ-16', [{ startedAt: getMinuteMs(0), endedAt: getMinuteMs(40), origin: { kind: 'trackerMention', attributes: { issueKey: 'PROJ-16', triggerId: 'mention:1', requester: colleagueAccount.accountId } } }]);
+        openRequestOrigins.set('PROJ-12', [{ kind: 'trackerEvent', attributes: { issueKey: 'PROJ-12', triggerId: '300', requester: colleagueAccount.accountId, testWakeStopped: 'true' } }]);
+        await createInbound({ client: createClientOver(created) }).pollOnce();
+        assert.equal(recorded.origins[0].attributes.requester, emptyRequester);
+      });
+
+      it('the over-budget notice of such an issue is handed back to the same person: the run is looked for before the park, with a light read of the issue\'s references', async () => {
+        closedRequestWindows.set('PROJ-12', [{ startedAt: getMinuteMs(0), endedAt: getMinuteMs(40), origin: { kind: 'trackerEvent', attributes: { issueKey: 'PROJ-12', triggerId: '300', requester: colleagueAccount.accountId } } }]);
+        triggerLog.record({ issueKey: 'PROJ-14', triggerId: 'a', outcome: 'request', at: nowMs - 2 * 60 * 60 * 1000 });
+        triggerLog.record({ issueKey: 'PROJ-14', triggerId: 'b', outcome: 'request', at: nowMs - 60 * 60 * 1000 });
+        const created = withReferences(createSelfCreated('PROJ-14', getMinuteMs(30)), { parentKey: 'PROJ-12' });
+        assert.deepEqual([...await createInbound({ client: createClientOver(created) }).pollOnce()], [['PROJ-14', 'parked']]);
+        assert.deepEqual(recorded.parked.map((parked) => parked.requester?.accountId), [colleagueAccount.accountId]);
+        assert.equal(requestCount, 0);
+      });
+
+      it('the agent is told who it works for: the person is named from the run\'s issue (its assignee, reporter or creator) when the id matches — «someone» only when nothing names them', async () => {
+        const origin: RequestOrigin = { kind: 'trackerEvent', attributes: { issueKey: 'PROJ-12', triggerId: '300', requester: colleagueAccount.accountId } };
+        closedRequestWindows.set('PROJ-12', [{ startedAt: getMinuteMs(0), endedAt: getMinuteMs(40), origin }]);
+        const created = withReferences(createSelfCreated('PROJ-14', getMinuteMs(30)), { parentKey: 'PROJ-12' });
+        const runIssue: JiraIssue = { ...createIssue('PROJ-12'), fields: { ...createIssue('PROJ-12').fields, assignee: colleagueAccount, reporter } };
+        const client = { ...createClientOver(created), getIssue: async (issueKey: string, fields: string[]): Promise<JiraIssue> => pickIssueFields(issueKey === 'PROJ-12' ? runIssue : created, fields) };
+        await createInbound({ client }).pollOnce();
+        await flushPosts();
+        assert.ok(recorded.prompts[0].includes('Requester (your answers go to them): Colleague\n'), recorded.prompts[0]);
+
+        // Nobody on that issue has the id: the id alone is the requester, shown as «someone»; a failing read does not stop the request.
+        searchPages = [];
+        const unnamed = withReferences(createSelfCreated('PROJ-15', getMinuteMs(30)), { parentKey: 'PROJ-12' });
+        const failing = { ...createClientOver(unnamed), getIssue: async (issueKey: string, fields: string[]): Promise<JiraIssue> => {
+          if (issueKey === 'PROJ-12') throw new Error('Jira 503');
+          return pickIssueFields(unnamed, fields);
+        } };
+        const warn = mock.method(console, 'warn', () => {});
+        try {
+          await createInbound({ client: failing }).pollOnce();
+        } finally {
+          warn.mock.restore();
+        }
+        await flushPosts();
+        assert.equal(recorded.origins[1].attributes.requester, colleagueAccount.accountId);
+        assert.ok(recorded.prompts[1].includes('Requester (your answers go to them): someone\n'), recorded.prompts[1]);
       });
     });
 
@@ -3046,6 +3117,35 @@ describe('JiraInbound', () => {
       assert.deepEqual(kit.getWaitList(), []);
       assert.equal(triggerLog.checkIsSeen('PROJ-2', '100'), true);
       assert.equal(recorded.queued.length, 1, 'it was told it waited, never again');
+    });
+
+    it('an issue the AI account created waits behind the cap and the run that created it answers meanwhile: it still starts with that run\'s requester — decided by when the issue was made, not by when the slot frees', async () => {
+      const aiAccount: JiraAccount = { accountId: aiAccountId, accountType: 'atlassian', displayName: 'AI' };
+      const colleagueAccountId = 'colleague-account';
+      const base = createIssue('PROJ-14', { histories: [] });
+      const created: JiraIssue = {
+        ...base,
+        fields: { ...base.fields, reporter: aiAccount, creator: aiAccount, created: new Date(getMinuteMs(30)).toISOString(), parent: { key: 'PROJ-12' }, issuelinks: [] },
+      };
+      const client: JiraInboundDeps['client'] = {
+        searchIssues: async (search) => (search.jql.startsWith('project in') ? { issues: [createIssue('PROJ-1'), created], isLast: true } : { issues: [], isLast: true }),
+        getChangelogPage: async () => ({ startAt: 0, maxResults: 0, total: 0, values: [] }),
+        getIssue: async (issueKey, fields) => pickIssueFields(issueKey === 'PROJ-14' ? created : createIssue(issueKey), fields),
+        ...emptyIssueContext,
+      };
+      // The run on PROJ-12 is at work (it created PROJ-14 at 09:30) while PROJ-1 holds the one slot: PROJ-14 queues.
+      openRequestOrigins.set('PROJ-12', [{ kind: 'trackerEvent', attributes: { issueKey: 'PROJ-12', triggerId: '300', requester: colleagueAccountId, testCreatedAt: getMinuteMs(0).toString() } }]);
+      const inbound = createCappedInbound({ client });
+      assert.deepEqual([...await inbound.pollOnce()], [['PROJ-1', 'request'], ['PROJ-14', 'queued']]);
+      await flushPosts();
+      // The run answers and its request closes; only then does PROJ-1 hand back and free the slot.
+      openRequestOrigins.delete('PROJ-12');
+      closedRequestWindows.set('PROJ-12', [{ startedAt: getMinuteMs(0), endedAt: getMinuteMs(40), origin: { kind: 'trackerEvent', attributes: { issueKey: 'PROJ-12', triggerId: '300', requester: colleagueAccountId } } }]);
+      closeHandOver('PROJ-1');
+      searchPages = [];
+      assert.deepEqual([...await inbound.pollOnce()], [['PROJ-1', 'seen'], ['PROJ-14', 'request']]);
+      await flushPosts();
+      assert.equal(recorded.origins.at(-1)?.attributes.requester, colleagueAccountId);
     });
 
     it('FIFO: of two waiting issues the one that queued first starts first, although the search returns the other first', async () => {

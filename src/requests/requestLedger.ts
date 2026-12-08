@@ -524,17 +524,17 @@ export class RequestLedger {
   }
 
   /**
-   * @description The time spans of `key`'s conversation's requests: each open one (no end) and every closed one still known by
-   * id (the most recent {@link closedRequestIndexMaxSize}), closed ones first. A connector asks it where a moment falls — was a
-   * run of this conversation at work then? — which an open-set snapshot cannot say once that run has closed.
+   * @description The time spans of `key`'s conversation's requests, each with its origin: each open one (no end) and every closed
+   * one still known by id (the most recent {@link closedRequestIndexMaxSize}), closed ones first. A connector asks it where a moment
+   * falls — was a run of this conversation at work then, and for whom? — which an open-set snapshot cannot say once that run has closed.
    */
   listRequestWindowsOf(key: SessionKey): RequestWindow[] {
     this.assertLoaded();
     const conversationKey = keyToString(key);
     const closed = [...this.closedById.values()]
       .filter((record) => record.conversationKey === conversationKey)
-      .map((record): RequestWindow => ({ startedAt: record.createdAt, endedAt: record.closedAt, isWakeStopped: false }));
-    const open = this.listOpenRequestsOf(key).map((request): RequestWindow => ({ startedAt: request.createdAt, endedAt: null, isWakeStopped: request.isWakeStopped }));
+      .map((record): RequestWindow => ({ startedAt: record.createdAt, endedAt: record.closedAt, isWakeStopped: false, origin: record.origin }));
+    const open = this.listOpenRequestsOf(key).map((request): RequestWindow => ({ startedAt: request.createdAt, endedAt: null, isWakeStopped: request.isWakeStopped, origin: request.origin }));
     return [...closed, ...open];
   }
 
