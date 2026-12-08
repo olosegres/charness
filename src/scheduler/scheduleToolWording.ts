@@ -72,6 +72,14 @@ const workerWatchRecipeHead =
   'so do not arm a second one; a run dir without the file fails at once with exit 4), so the first failure is also the "worker finished" ' +
   'signal ';
 
+/**
+ * What `schedule_create` does with a worker-watch recipe armed without a status source: it takes the run directory from the
+ * command (`getWorkerWatchRunDir`), so the agent knows why its answer names one.
+ */
+const inferredRunDirText =
+  'Left out on a check shaped like the worker-watch recipe (`kill -0 <pid>` and `find "<run-dir>"`), the bot takes the run ' +
+  `directory from the command's first \`find\` and statusEveryMinutes ${workerWatchStatusEveryMinutes}, and says so in its answer.`;
+
 const telegramWording: ScheduleToolWording = {
   createDescription:
     'Schedule a prompt to be delivered to this topic later. At fire time the bot posts a short silent line ' +
@@ -97,7 +105,8 @@ const telegramWording: ScheduleToolWording = {
     'check passes, the BOT itself posts a short silent status line into the topic every statusEveryMinutes — how long the ' +
     'worker has run and what it did last (its last text or tool call, read from the newest events*.jsonl there) — and ' +
     'deletes the previous one. No agent wake, no tokens. Only with checkCommand; not together with statusCommand. ' +
-    'A topic on the answers-only view, and a tracker issue, get no line.',
+    'A topic on the answers-only view, and a tracker issue, get no line. ' +
+    inferredRunDirText,
   statusCommandDescription:
     'A check\'s STATUS SOURCE for anything else: a shell command (run in the bound folder, at most ' +
     `${checkStatusCommandTimeoutSec} s) whose first output line is the «now» of the same bot-posted status line ` +
@@ -148,7 +157,8 @@ const jiraWording: ScheduleToolWording = {
   statusWorkerRunDirDescription:
     'A check\'s STATUS SOURCE for a detached worker: its run directory (absolute, or relative to the bound folder). Part of the ' +
     `worker-watch recipe, accepted so the one recipe works everywhere — but ${trackerNoStatusLineText}; it only marks the check ` +
-    'as a worker watch. Only with checkCommand; not together with statusCommand.',
+    'as a worker watch. Only with checkCommand; not together with statusCommand. ' +
+    inferredRunDirText,
   statusCommandDescription:
     'A check\'s STATUS SOURCE for anything else: a shell command (run in the bound folder, at most ' +
     `${checkStatusCommandTimeoutSec} s). Accepted so the one recipe works everywhere, but ${trackerNoStatusLineText}. ` +

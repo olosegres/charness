@@ -10,6 +10,9 @@
 
 **A worker watch's «finished» line now ends at how long the worker ran.** It reads «✅ Worker "builder S2" finished (2 h 5 min).» — the trailing «Reading the result.» is gone in every language.
 
+**A worker watch armed without its status arguments now gets the bot's status line too.**
+When an agent watches a worker the way older instructions said — the watch's command without the run folder for the status line — the bot now takes that folder from the command itself, so the silent «⏳ builder · works 30 min · now: …» line comes every 15 minutes, and the end of the watch says «Worker … finished» instead of «Check … fired».
+
 **A topic whose agent watches its workers with an older watch now shows ⏳ in its name while they run.**
 Before, only a watch armed with the worker's run directory counted: a watch that only tested the worker's process (an agent that followed an older copy of the instructions) left the name at 🟢 or 💤 while two workers ran. A generic watchdog (free disk space, a login keep-alive) still does not count.
 

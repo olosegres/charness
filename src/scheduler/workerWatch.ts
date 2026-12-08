@@ -100,6 +100,23 @@ export function getWorkerWatchPids(command: string): number[] {
 }
 
 /**
+ * The first folder a check command hands to `find`: double-quoted, single-quoted or bare. The recipe's silence test is
+ * `find "<run-dir>" -mmin …`; an option (`find -L …`) is no folder.
+ */
+const findFolderPattern = /(?:^|[\s;&|({`])find\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|()"'`-][^\s;&|()"'`]*))/;
+
+/**
+ * @description The run directory of a check command shaped like the worker-watch recipe — it tests a worker's process
+ * (`kill -0 <pid>`) AND hands a folder to `find` — read from its first `find`; `null` for any other command. A watch armed
+ * without status arguments (an older recipe) gets its status line from it (`schedule_create`).
+ */
+export function getWorkerWatchRunDir(command: string): string | null {
+  if (getWorkerWatchPids(command).length === 0) return null;
+  const match = findFolderPattern.exec(command);
+  return match === null ? null : (match[1] ?? match[2] ?? match[3]);
+}
+
+/**
  * @description Whether `record` watches a detached worker: a check with a worker's run directory (the recipe's status source),
  * OR whose command tests a worker's process with `kill -0 <pid>` — an older recipe armed without status arguments. A
  * generic watchdog (free disk space, a login keep-alive) is neither, so it never makes its topic look at work.

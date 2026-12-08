@@ -42,7 +42,7 @@ import { checkTimeoutSecondsDescription, getScheduleToolWording, type ScheduleTo
 import { describePhrasedSchedule, describeSchedule, validateScheduleSpec } from './recurrence';
 import { createStrictToolInput, getUnknownKeysMessageOfUnion, runWithRefusalLogging, type StrictToolInput } from './strictToolInput';
 import { createScheduleForThread } from './store';
-import { checkIsWorkerWatch } from './workerWatch';
+import { checkIsWorkerWatch, getWorkerWatchRunDir, workerWatchStatusEveryMinutes } from './workerWatch';
 import type { ScheduleRecord, ScheduleSpec } from './types';
 import { formatDeprecation, warnLegacyNameOnce } from '../legacyNames';
 import {
@@ -1158,12 +1158,21 @@ function registerSchedulerTools(server: ToolRegistrar, deps: SchedulerMcpDeps, s
     }
 
     const checkCommand = normalizeOptionalArg(args.checkCommand);
-    const statusWorkerRunDir = normalizeOptionalArg(args.statusWorkerRunDir);
+    const givenRunDir = normalizeOptionalArg(args.statusWorkerRunDir);
     const statusCommand = normalizeOptionalArg(args.statusCommand);
-    if (statusWorkerRunDir !== undefined && statusCommand !== undefined) {
+    if (givenRunDir !== undefined && statusCommand !== undefined) {
       return errorResult('statusWorkerRunDir and statusCommand are alternatives — pass ONE status source.');
     }
     const notes = built.note ? [built.note] : [];
+    // A worker watch armed without its status arguments (an older recipe): the run directory is the command's own, so the
+    // status line still comes and the watch reads as one (`getWorkerWatchRunDir`). Only when no status source was given.
+    const commandRunDir = checkCommand !== undefined && givenRunDir === undefined && statusCommand === undefined ? getWorkerWatchRunDir(checkCommand) : null;
+    const inferredRunDir = commandRunDir !== null && commandRunDir.length <= maxCheckStatusRunDirLength ? commandRunDir : undefined;
+    const statusWorkerRunDir = givenRunDir ?? inferredRunDir;
+    const statusEveryMinutes = args.statusEveryMinutes ?? (inferredRunDir === undefined ? undefined : workerWatchStatusEveryMinutes);
+    if (inferredRunDir !== undefined) {
+      notes.push(`statusWorkerRunDir was set to "${inferredRunDir}" (the run directory of the command's \`find\`) and statusEveryMinutes to ${statusEveryMinutes}: pass both yourself when you arm a worker watch.`);
+    }
     if (!checkCommand && args.checkTimeoutSeconds !== undefined) {
       notes.push('checkTimeoutSeconds was ignored — it only applies with checkCommand.');
     }
@@ -1189,7 +1198,7 @@ function registerSchedulerTools(server: ToolRegistrar, deps: SchedulerMcpDeps, s
       ...(checkCommand
         ? { deliveryKind: 'check' as const, checkCommand, checkTimeoutSec: args.checkTimeoutSeconds }
         : {}),
-      ...(isStatusKept ? { statusWorkerRunDir, statusCommand, statusEveryMinutes: args.statusEveryMinutes } : {}),
+      ...(isStatusKept ? { statusWorkerRunDir, statusCommand, statusEveryMinutes } : {}),
       ...(requestId === undefined ? {} : { requestId }),
     });
     if (!created.ok) {

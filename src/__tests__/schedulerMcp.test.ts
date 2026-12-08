@@ -92,6 +92,7 @@ import {
   workerWatchCheckCommand,
   workerWatchCheckCron,
   workerWatchStatusArguments,
+  workerWatchStatusEveryMinutes,
   workerWatchUnreportedMinutes,
 } from '../scheduler/workerWatch';
 import { removeStoreFolder } from './stateStoreTestKit';
@@ -2665,6 +2666,42 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     assert.equal(result.isError, true);
     assert.match(firstText(result), /ONE status source/);
     assert.equal(fixture.armed.length, armedBefore, 'nothing was armed');
+    await client.close();
+  });
+
+  it('thread-scope: an older worker-watch recipe armed WITHOUT a status source gets its run directory from its own `find` and the 15-minute rhythm, and the answer says so', async () => {
+    const token = buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey });
+    const client = await buildClient(fixture.handle.port, token);
+    const oldRecipe = workerWatchCheckCommand.replaceAll('<pid>', '4242').replaceAll('<run-dir>', '/runs/old recipe');
+    const result = await client.callTool({
+      name: 'schedule_create',
+      arguments: { name: 'watch builder S3', cron: '*/10 * * * *', prompt: 'Read the worker result.', checkCommand: oldRecipe },
+    });
+    assert.notEqual(result.isError, true, firstText(result));
+    const record = fixture.armed.find((r) => r.name === 'watch builder S3');
+    assert.ok(record);
+    assert.equal(record.statusWorkerRunDir, '/runs/old recipe', 'the quoted folder, space and all');
+    assert.equal(record.statusEveryMinutes, workerWatchStatusEveryMinutes);
+    assert.match(firstText(result), /\n\nℹ️ statusWorkerRunDir was set to "\/runs\/old recipe" \(the run directory of the command's `find`\) and statusEveryMinutes to 15: pass both yourself/);
+
+    const kept = await client.callTool({
+      name: 'schedule_create',
+      arguments: { name: 'watch reviewer', cron: '*/10 * * * *', prompt: 'p', checkCommand: 'kill -0 77 && [ -n "$(find /runs/review -mmin -45)" ]', statusEveryMinutes: 30 },
+    });
+    assert.equal(fixture.armed.find((r) => r.name === 'watch reviewer')?.statusWorkerRunDir, '/runs/review', 'a bare folder');
+    assert.equal(fixture.armed.find((r) => r.name === 'watch reviewer')?.statusEveryMinutes, 30, 'a given rhythm is kept');
+    assert.doesNotMatch(firstText(kept), /statusEveryMinutes was ignored/);
+
+    for (const [name, checkCommand, extra] of [
+      ['given source', oldRecipe, { statusCommand: 'echo ok' }],
+      ['no pid', 'find /runs/x -mmin -45 | grep -q .', {}],
+      ['no find', 'kill -0 4242', {}],
+    ] as const) {
+      const other = await client.callTool({ name: 'schedule_create', arguments: { name, cron: '*/5 * * * *', prompt: 'p', checkCommand, ...extra } });
+      assert.notEqual(other.isError, true, firstText(other));
+      assert.equal(fixture.armed.find((r) => r.name === name)?.statusWorkerRunDir, undefined, name);
+      assert.doesNotMatch(firstText(other), /statusWorkerRunDir was set/, name);
+    }
     await client.close();
   });
 

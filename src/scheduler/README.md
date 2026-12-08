@@ -236,6 +236,17 @@ the scheduler's would owe an answer nobody asked for.
   with it. A `dir:` scope — the OpenCode registration of a folder, made once per folder and server run — counts the folder's
   OpenCode topics alone (a Claude topic bound to the same folder has its own `thread:` scope) and keeps the pointer while any
   of them has the skills on; a folder with no OpenCode topic follows the instance value. The tool digest takes the switch too (`getToolDigest(platform, isBotSkillsEnabled)`).
+- **Worker watch** (`workerWatch.ts`). The ONE reading of «this check watches a detached worker», shared by every surface that says a
+  topic is at work (the name mark and its ⚙️ count, the pinned banner, `/status`, `/list`, the project board), by the limit notes'
+  «this agent orchestrates» signal and by `/sleep`: `checkIsWorkerWatch` — a check with a `statusWorkerRunDir`, OR whose command
+  tests a process with a literal `kill -0 <pid>` (every recipe since 2026-10-24; a generic watchdog has neither);
+  `checkIsWorkerWatchRunning` — not paused, a next run, not failing; `getRunningWorkerWatches` — the count is the distinct pids of
+  the running watches (a watch with none counts one) plus the watches with their arming time. A watch that FAILS has ended: the
+  worker exited, went silent or ran too long unreported.
+  - **Run directory inferred.** `schedule_create` given a recipe-shaped `checkCommand` (`kill -0 <pid>` and a folder handed to
+    `find`) and NO status source fills `statusWorkerRunDir` from the first `find` folder (quoted or bare) and `statusEveryMinutes:
+    15`, and its answer says so — an agent following an older copy of the recipe still gets the status line and the worker
+    wording. Records made before are not migrated (`kill -0` alone already counts them as worker watches).
 - **The status line of a passing check** (`checkStatus.ts`, `workerActivity.ts`, `updateCheckStatus` in `delivery.ts`). A
   check with a status source — `statusWorkerRunDir` (a worker's run directory) XOR `statusCommand` — makes the BOT post one
   short silent line into the topic («⏳ builder S2 · works 30 min · now: Bash: Run the unit tests») every

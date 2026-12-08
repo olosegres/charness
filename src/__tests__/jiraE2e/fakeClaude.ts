@@ -92,6 +92,7 @@ import {
   fakeOneShotWatchMarker,
   fakeOneShotNextWatchIssueKey,
   fakeOneShotNextWatchMarker,
+  fakeCheckSpecFileName,
   fakeStatusWatchJobName,
   fakeStatusWatchTargetFileName,
   fakeWatchJobName,
@@ -101,6 +102,7 @@ import {
   fakeNarrateToken,
   fakeNarrationText,
   type FakeClaudeMcpServer,
+  type FakeCheckSpec,
   type FakeStatusWatchTarget,
   type McpServerConfig,
 } from './fakeClaudeContract';
@@ -253,6 +255,8 @@ import { midTurnAnswerReminderPrompt } from '../../utils/midTurnAnswerWatch';
  *    cron every minute (no status arguments: for the bot an ordinary check), a prompt carrying `cancel-watch`; then ends the turn. `cancel-watch` — the check's wake: `schedule_list`,
  *    then `schedule_cancel` of that watch, as the skill's "cancel the check once the wake is handled". Both log every
  *    call to `tool-calls.jsonl` and are honoured by a turn with or without a request, by the token in its text;
+ *  - `arm-check` — the agent arms, as it is, the check the TEST spelled in `fakeCheckSpecFileName` (name, cron, command), a prompt
+ *    carrying `cancel-watch`; then ends the turn. `cancel-watch` finds it by its name;
  *  - `arm-status-watch` — the same orchestrator on a worker the TEST started (the pid and run directory in
  *    `fakeStatusWatchTargetFileName`), the marker touched first: the real recipe plus its status arguments, so the bot's status line rides the watch;
  *    the wake of the watch's failure is `cancel-watch`, which finds this watch too;
@@ -962,8 +966,22 @@ function buildStatusWatchArguments(prompt: string): Record<string, string | numb
   };
 }
 
-/** @description `arm-watch` / `arm-status-watch` / `cancel-watch`: what an orchestrator does about one worker's watch (see the module). */
-async function runWatchMode(server: McpServerConfig, mode: 'arm-watch' | 'arm-status-watch' | 'cancel-watch' | 'rearm-watch' | 'drop-watch', issueKey: string): Promise<void> {
+/** The check the test spelled for `arm-check` (see {@link fakeCheckSpecFileName}), or `null` when it spelled none. */
+function readCheckSpec(): FakeCheckSpec | null {
+  const specPath = path.join(getStateDir(), fakeCheckSpecFileName);
+  return fs.existsSync(specPath) ? JSON.parse(fs.readFileSync(specPath, 'utf8')) : null;
+}
+
+/** What follows the check's name in the wake prompt of an `arm-check` check. */
+const fakeCheckWakeNameEnd = ' [check]';
+
+/** A job name as a literal part of a regular expression. */
+function escapeJobName(name: string): string {
+  return name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** @description `arm-watch` / `arm-status-watch` / `arm-check` / `cancel-watch`: what an orchestrator does about one worker's watch (see the module). */
+async function runWatchMode(server: McpServerConfig, mode: 'arm-watch' | 'arm-status-watch' | 'arm-check' | 'cancel-watch' | 'rearm-watch' | 'drop-watch', issueKey: string, content: string): Promise<void> {
   const logToolCall = (tool: string, args: Record<string, string | number | boolean>, outcome: string): void => {
     appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool, args, outcome });
   };
@@ -980,6 +998,13 @@ async function runWatchMode(server: McpServerConfig, mode: 'arm-watch' | 'arm-st
     logToolCall('schedule_create', args, await callBotTool(server, 'schedule_create', args));
     return;
   }
+  if (mode === 'arm-check') {
+    const spec = readCheckSpec();
+    if (!spec) throw new Error(`arm-check needs ${fakeCheckSpecFileName} in the state dir`);
+    const args = { ...spec, prompt: `${fakeCancelWatchToken} ${spec.name}${fakeCheckWakeNameEnd} fired: look, then cancel it.` };
+    logToolCall('schedule_create', args, await callBotTool(server, 'schedule_create', args));
+    return;
+  }
   if (mode === 'arm-status-watch') {
     const args = buildStatusWatchArguments(`${fakeCancelWatchToken} The worker S2 finished or stalled: read its result, then cancel this watch.`);
     logToolCall('schedule_create', args, await callBotTool(server, 'schedule_create', args));
@@ -987,7 +1012,10 @@ async function runWatchMode(server: McpServerConfig, mode: 'arm-watch' | 'arm-st
   }
   const listed = await callBotTool(server, 'schedule_list', {});
   logToolCall('schedule_list', {}, listed);
-  const jobId = new RegExp(`(?:${fakeWatchJobName}|${fakeStatusWatchJobName}) \\(id: ([^)]+)\\)`).exec(listed)?.[1];
+  // The wake of an `arm-check` names its check: that one is cancelled, whatever else the topic watches.
+  const wokenCheckName = new RegExp(`${escapeJobName(fakeCancelWatchToken)} (.+?)${escapeJobName(fakeCheckWakeNameEnd)}`).exec(content)?.[1];
+  const jobNames = (wokenCheckName === undefined ? [fakeWatchJobName, fakeStatusWatchJobName] : [wokenCheckName]).map(escapeJobName);
+  const jobId = new RegExp(`(?:${jobNames.join('|')}) \\(id: ([^)]+)\\)`).exec(listed)?.[1];
   if (mode === 'rearm-watch') {
     // The worker finished: the NEXT worker's watch is armed before the old one is cancelled, as an orchestrator moving on does.
     const args = buildStatusWatchArguments(`${fakeCancelWatchToken} The worker S3 finished or stalled: read its result.`);
@@ -1584,12 +1612,12 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     endTurn(sessionId, 'The worker is still being watched.');
     return;
   }
-  if (watchMode === 'arm-watch' || watchMode === 'arm-status-watch' || watchMode === 'cancel-watch' || watchMode === 'rearm-watch' || watchMode === 'drop-watch') {
+  if (watchMode === 'arm-watch' || watchMode === 'arm-status-watch' || watchMode === 'arm-check' || watchMode === 'cancel-watch' || watchMode === 'rearm-watch' || watchMode === 'drop-watch') {
     const watchIssueKey = getPromptIssueKey(content) ?? 'unknown';
     appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: requestId ?? null, issueKey: watchIssueKey, isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });
     emitTurnActivity(sessionId, watchIssueKey);
     const server = getBotMcpServer(argv);
-    if (server) await runWatchMode(server, watchMode, watchIssueKey);
+    if (server) await runWatchMode(server, watchMode, watchIssueKey, content);
     // `drop-watch` ends the turn with no answer: a woken agent that drops its watch and says nothing. `rearm-watch` moves on to the next
     // worker: the request still waits, for the next watch.
     if (requestId && server && watchMode !== 'drop-watch') {

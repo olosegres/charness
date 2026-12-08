@@ -6,19 +6,21 @@
  *
  *   boot → a topic bound, a Claude session started
  *   → the agent arms a watch with `schedule_create`: the REAL worker-watch recipe (`scheduler/workerWatch.ts`) on a
- *     worker that is gone, cron every minute — WITHOUT a status source, so for the bot it is an ordinary check (the
- *     «worker finished» sentence belongs to a watch with a run directory: `workerStatusE2e.test.ts`)
- *   → the check fails: ONE silent sentence is posted — «🔔 Check … fired — waking the agent.» — with the failure and the
- *     output under it, never the command and NEVER pinned; the agent is woken with the watch's prompt. Telegram is made to
- *     REFUSE the expandable-quotation markup of that one message (the fake answers «can't parse entities»), so the flow proves
- *     the fallback: the same words arrive as plain text, with no tag and no entity shown (the quotation itself, and its
- *     escaping, is proved by `telegramViewsE2e.test.ts`)
+ *     worker that is gone, cron every minute — WITHOUT its status arguments, as an agent following an older copy of the
+ *     instructions does: the bot takes the run directory from the command's own `find` (and the 15-minute rhythm), says so in
+ *     its answer, and so reads it as a worker watch (the status line itself: `workerStatusE2e.test.ts`)
+ *   → the check fails: ONE silent sentence says the worker finished — never the command and NEVER pinned; the agent is woken
+ *     with the watch's prompt
  *   → the agent handles the wake as the skill says — `schedule_list`, `schedule_cancel`; nothing was pinned, so nothing
  *     is unpinned, and the watch is gone from the persisted state
+ *   → an ORDINARY check (a generic one, no worker) fails: «🔔 Check … fired — waking the agent.» with the failure and the
+ *     output under it. Telegram is made to REFUSE the expandable-quotation markup of that one message (the fake answers «can't
+ *     parse entities»), so the flow proves the fallback: the same words arrive as plain text, with no tag and no entity shown
+ *     (the quotation itself, and its escaping, is proved by `telegramViewsE2e.test.ts`); the agent cancels it
  *   → the THIRD signal: the agent arms the same recipe on a LIVE worker that keeps writing (a real process), after it has
  *     `touch`ed the run directory's `watch-armed` marker as the skill says; the check passes; then the marker ages past
- *     2 h 30 min (the test sets its mtime — time passing) and the next run fails with exit 3: the same silent sentence of an
- *     ordinary check, the recipe's own line under it, no command, no pin, the agent woken, the watch cancelled.
+ *     2 h 30 min (the test sets its mtime — time passing) and the next run fails with exit 3: one silent sentence that the
+ *     worker has run that long without a report, no command, no pin, the agent woken, the watch cancelled.
  *
  * Nothing leaves the machine: the Bot API is on loopback and the agent is a fake. Everything the test starts is
  * stopped in `after`.
@@ -34,10 +36,12 @@ import * as path from 'path';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import {
+  fakeCheckSpecFileName,
   fakeClaudeLogFileNames,
   fakeGoneWorkerPid,
   fakeStatusWatchTargetFileName,
   fakeWatchJobName,
+  type FakeCheckSpec,
   type FakeClaudeToolCall,
   type FakeStatusWatchTarget,
 } from './jiraE2e/fakeClaudeContract';
@@ -59,7 +63,7 @@ import {
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import type { ScheduleRunRecord } from '../scheduler/runLedger';
 import type { ScheduleRecord } from '../scheduler/types';
-import { workerWatchArmedFileName } from '../scheduler/workerWatch';
+import { workerWatchArmedFileName, workerWatchStatusEveryMinutes } from '../scheduler/workerWatch';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const topicThreadId = 151;
@@ -69,7 +73,13 @@ const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username
 const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 const topicFolder = 'watch-flow';
 const launchLine = 'Launching Telegraf bot (long polling';
-const alertMark = `Check "${fakeWatchJobName}" fired`;
+/** What the topic shows of the watch's name: the recipe's own leading «watch » is dropped. */
+const shownWatchName = fakeWatchJobName.replace(/^watch /, '');
+const finishedAlertMark = `Worker "${shownWatchName}" finished (`;
+const unreportedAlertText = `⚠️ Worker "${shownWatchName}" has been running 2 h 30 min without a report. Checking on it.`;
+/** A generic watchdog: it watches no worker, so its failure is an ordinary check's. */
+const genericCheck: FakeCheckSpec = { name: 'disk space', cron: '* * * * *', checkCommand: 'echo "disk almost full"; exit 1' };
+const genericAlertMark = `Check "${genericCheck.name}" fired`;
 /** The markup of the folded part: the only thing the fake Bot API is told to refuse. */
 const foldedMarkup = '<blockquote expandable>';
 
@@ -174,56 +184,40 @@ describe('A worker watch end to end: built charness, fake Bot API, a fake orches
     await topic.sendAndAwaitReply('/claude', 'ready in');
   });
 
-  it('the agent arms the watch with the real recipe', async () => {
-    fakeTelegram.failNextCall(
-      'sendMessage',
-      'Bad Request: can\'t parse entities: Unsupported start tag "x" at byte offset 0',
-      (payload) => payload.parse_mode === 'HTML' && String(payload.text).includes(foldedMarkup),
-    );
+  it('the agent arms the real recipe WITHOUT its status arguments: the bot takes the run directory from the command and says so', async () => {
     fakeTelegram.pushOperatorMessage(topicThreadId, 'W-1 [fake:arm-watch] watch the worker you just launched');
     await getCharness().waitFor('the agent to arm the watch', agentTimeoutMs, () => getToolCalls('schedule_create').length === 1);
     const [created] = getToolCalls('schedule_create');
     assert.doesNotMatch(created.outcome, /^error:/, created.outcome);
+    assert.equal(created.args.statusWorkerRunDir, undefined, 'the agent passed no status source');
     // `state.json` is written a moment after the change (the save is debounced): wait for the record, do not read it at once.
     await getCharness().waitFor('the watch to be persisted', replyTimeoutMs, () => readPersistedSchedules().some((record) => record.name === fakeWatchJobName));
     const [watch] = readPersistedSchedules().filter((record) => record.name === fakeWatchJobName);
     assert.equal(watch.deliveryKind, 'check');
     assert.ok(!('isPinSilent' in watch), 'there is no pin option to persist any more');
-    assert.match(
+    const commandRunDir = /find "([^"]+)"/.exec(watch.checkCommand ?? '')?.[1];
+    assert.ok(commandRunDir, 'the recipe names its run directory');
+    assert.equal(watch.statusWorkerRunDir, commandRunDir, 'the run directory is the command\'s own');
+    assert.equal(watch.statusEveryMinutes, workerWatchStatusEveryMinutes);
+    assert.equal(
       created.outcome,
-      new RegExp(`^Scheduled "${fakeWatchJobName}": checks; next: \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\nid: ${watch.id}$`),
-      'one line — what and when, not the raw cron and not the recipe — and the id',
+      `Scheduled "${fakeWatchJobName}": checks; next: ${/next: (\S+ \S+)/.exec(created.outcome)?.[1]}\nid: ${watch.id}\n\nℹ️ statusWorkerRunDir was set to "${commandRunDir}" (the run directory of the command's \`find\`) and statusEveryMinutes to ${workerWatchStatusEveryMinutes}: pass both yourself when you arm a worker watch.`,
+      'one line — what and when, not the raw cron and not the recipe — the id, and what the bot filled in',
     );
     assert.doesNotMatch(created.outcome, /\* \* \*/, 'no cron expression in what the topic shows');
     assert.doesNotMatch(created.outcome, /kill -0/, 'the command is not part of the confirmation the topic shows');
   });
 
-  it('the check fails and Telegram refuses the markup: the same words arrive as plain text — one silent sentence, the reason under it, no command, no tag, NO pin — and the agent is woken', async () => {
-    await getCharness().waitFor('the check alert', checkFireTimeoutMs, () => topic.listMessages().some((message) => message.text.includes(alertMark)));
-    const alert = topic.listMessages().find((message) => message.text.includes(alertMark));
+  it('the check fails: one silent sentence says the worker finished — no command, NO pin — and the agent is woken', async () => {
+    await getCharness().waitFor('the worker alert', checkFireTimeoutMs, () => topic.listMessages().some((message) => message.text.includes(finishedAlertMark)));
+    const alert = topic.listMessages().find((message) => message.text.includes(finishedAlertMark));
     assert.ok(alert);
     alertMessageId = alert.message_id;
-    assert.equal(alert.isSilent, true, 'the retry is as silent as the refused send');
-    assert.equal(alert.parseMode, undefined, 'the retry went out without a parse mode');
-    assert.equal(
-      alert.text,
-      `🔔 Check "${fakeWatchJobName}" fired — waking the agent.\n\nexit 1\n\nworker ${fakeGoneWorkerPid} exited`,
-      'the sentence, then the failure and the recipe\'s own output — the same words the quotation would have held',
-    );
-    assert.doesNotMatch(alert.text, /<|>|&(lt|gt|amp);/, 'no tag and no entity shown literally');
-    const alertSends = fakeTelegram.listCalls('sendMessage').filter((call) => String(call.payload.text).includes(alertMark));
-    assert.deepEqual(
-      alertSends.map((call) => call.payload.parse_mode),
-      ['HTML', undefined],
-      'the HTML send was refused once, then the plain one went through',
-    );
-    assert.ok(String(alertSends[0].payload.text).includes(foldedMarkup), 'the refused send carried the quotation');
-    assert.doesNotMatch(alert.text, /kill -0|\$ |find /, 'the command stays out of the topic');
+    assert.equal(alert.isSilent, true);
+    assert.match(alert.text, new RegExp(`^✅ Worker "${shownWatchName}" finished \\(\\d+ min\\)\\. Reading the result\\.$`), alert.text);
+    assert.doesNotMatch(alert.text, new RegExp(`kill -0|find |${fakeGoneWorkerPid}`), 'the command and its output stay out of the topic');
     await getCharness().waitFor('the agent woken by the check to list its schedules', agentTimeoutMs, () => getToolCalls('schedule_list').length === 1);
-    assert.ok(
-      !fakeTelegram.pinEvents.some((event) => event.messageId === alertMessageId || (fakeTelegram.getMessage(event.messageId)?.text ?? '').includes(alertMark)),
-      'the alert has no pin event of any kind',
-    );
+    assert.ok(!fakeTelegram.pinEvents.some((event) => event.messageId === alertMessageId), 'the alert has no pin event of any kind');
   });
 
   it('the agent cancels the watch: there is nothing pinned to unpin, and the watch is gone', async () => {
@@ -232,6 +226,39 @@ describe('A worker watch end to end: built charness, fake Bot API, a fake orches
     assert.doesNotMatch(cancelled.outcome, /pinned/, cancelled.outcome);
     assert.deepEqual(fakeTelegram.pinEvents.filter((event) => event.kind === 'unpin'), [], 'no unpin: nothing was pinned');
     await getCharness().waitFor('the watch to be gone from the persisted state', replyTimeoutMs, () => readPersistedSchedules().every((record) => record.name !== fakeWatchJobName));
+  });
+
+  it('an ordinary check fails and Telegram refuses the markup: the same words arrive as plain text — one silent sentence, the reason under it, no tag, NO pin — and the agent cancels it', async () => {
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeCheckSpecFileName), JSON.stringify(genericCheck));
+    fakeTelegram.failNextCall(
+      'sendMessage',
+      'Bad Request: can\'t parse entities: Unsupported start tag "x" at byte offset 0',
+      (payload) => payload.parse_mode === 'HTML' && String(payload.text).includes(foldedMarkup),
+    );
+    const createsBefore = getToolCalls('schedule_create').length;
+    fakeTelegram.pushOperatorMessage(topicThreadId, 'C-1 [fake:arm-check] watch the disk');
+    await getCharness().waitFor('the agent to arm the check', agentTimeoutMs, () => getToolCalls('schedule_create').length === createsBefore + 1);
+    assert.doesNotMatch(getToolCalls('schedule_create')[createsBefore].outcome, /statusWorkerRunDir was set/, 'no worker, no run directory');
+
+    await getCharness().waitFor('the check alert', checkFireTimeoutMs, () => topic.listMessages().some((message) => message.text.includes(genericAlertMark)));
+    const alert = topic.listMessages().find((message) => message.text.includes(genericAlertMark));
+    assert.ok(alert);
+    assert.equal(alert.isSilent, true, 'the retry is as silent as the refused send');
+    assert.equal(alert.parseMode, undefined, 'the retry went out without a parse mode');
+    assert.equal(
+      alert.text,
+      `🔔 Check "${genericCheck.name}" fired — waking the agent.\n\nexit 1\n\ndisk almost full`,
+      'the sentence, then the failure and the command\'s own output — the same words the quotation would have held',
+    );
+    assert.doesNotMatch(alert.text, /<|>|&(lt|gt|amp);/, 'no tag and no entity shown literally');
+    const alertSends = fakeTelegram.listCalls('sendMessage').filter((call) => String(call.payload.text).includes(genericAlertMark));
+    assert.deepEqual(alertSends.map((call) => call.payload.parse_mode), ['HTML', undefined], 'the HTML send was refused once, then the plain one went through');
+    assert.ok(String(alertSends[0].payload.text).includes(foldedMarkup), 'the refused send carried the quotation');
+    assert.doesNotMatch(alert.text, /echo /, 'the command stays out of the topic');
+    assert.ok(!fakeTelegram.pinEvents.some((event) => event.messageId === alert.message_id), 'the alert has no pin event');
+    await getCharness().waitFor('the agent to cancel the check', agentTimeoutMs, () => getToolCalls('schedule_cancel').length === 2);
+    await getCharness().waitFor('the check to be gone from the persisted state', replyTimeoutMs, () => readPersistedSchedules().every((record) => record.name !== genericCheck.name));
+    alertMessageId = alert.message_id;
   });
 
   let longRunRunDir = '';
@@ -251,12 +278,6 @@ describe('A worker watch end to end: built charness, fake Bot API, a fake orches
     const target: FakeStatusWatchTarget = { pid: startedWorker.pid ?? 0, runDir: longRunRunDir };
     assert.ok(target.pid > 0, 'the worker has a process id');
     fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeStatusWatchTargetFileName), JSON.stringify(target));
-    // The alert of this watch is refused its markup too, so the whole text is one plain string the assertions can compare.
-    fakeTelegram.failNextCall(
-      'sendMessage',
-      'Bad Request: can\'t parse entities: Unsupported start tag "x" at byte offset 0',
-      (payload) => payload.parse_mode === 'HTML' && String(payload.text).includes(foldedMarkup),
-    );
     const createsBefore = getToolCalls('schedule_create').length;
     fakeTelegram.pushOperatorMessage(topicThreadId, 'W-2 [fake:arm-watch] watch the long run you just launched');
     await getCharness().waitFor('the agent to arm the second watch', agentTimeoutMs, () => getToolCalls('schedule_create').length === createsBefore + 1);
@@ -265,17 +286,18 @@ describe('A worker watch end to end: built charness, fake Bot API, a fake orches
     await getCharness().waitFor('the second watch to be persisted', replyTimeoutMs, () => readPersistedSchedules().some((record) => record.name === fakeWatchJobName));
     const [watch] = readPersistedSchedules().filter((record) => record.name === fakeWatchJobName);
     assert.match(watch.checkCommand ?? '', new RegExp(`kill -0 ${target.pid}\\b`), 'the recipe is armed on the live worker');
+    assert.equal(watch.statusWorkerRunDir, longRunRunDir, 'its run directory taken from the command');
     assert.ok(fs.existsSync(longRunMarkerPath), 'the agent touched the marker before arming, as the skill says');
     assert.ok(Date.now() - fs.statSync(longRunMarkerPath).mtimeMs < markerFreshMs, 'and it is fresh');
 
     // The pass is PROVEN, not assumed: a run of this watch finished with the fresh marker and raised nothing. Without it the next
     // case would also be satisfied by a recipe that fails at once (the marker in the wrong folder, a quoting slip in `find`).
     await getCharness().waitFor('a run of the second watch to finish', checkFireTimeoutMs, () => countFinishedRuns(watch.id) >= 1);
-    assert.ok(!topic.listMessages().some((message) => message.message_id > alertMessageId && message.text.includes(alertMark)), 'no alert of the second watch while its marker is fresh');
+    assert.ok(!topic.listMessages().some((message) => message.message_id > alertMessageId && message.text.startsWith(`⚠️ Worker "${shownWatchName}"`)), 'no alert of the second watch while its marker is fresh');
     assert.notEqual(readPersistedSchedules().find((record) => record.id === watch.id)?.isCheckFailing, true, 'the finished run passed');
   });
 
-  it('the watch was armed over 2 h 30 min ago and the worker is alive and writing: the run fails with the recipe\'s third exit code — one silent sentence, the recipe\'s own line under it, no command, NO pin — and the agent is woken', async () => {
+  it('the watch was armed over 2 h 30 min ago and the worker is alive and writing: the run fails with the recipe\'s third exit code — one silent sentence, no command, NO pin — and the agent is woken', async () => {
     const firstAlertId = alertMessageId;
     const listsBefore = getToolCalls('schedule_list').length;
     // Time passing, as the test can make it: the marker is older than the window; the worker's log is fresh (the silence signal stays quiet).
@@ -284,20 +306,14 @@ describe('A worker watch end to end: built charness, fake Bot API, a fake orches
     const eventsNow = new Date();
     fs.utimesSync(path.join(longRunRunDir, 'events.jsonl'), eventsNow, eventsNow);
 
-    await getCharness().waitFor('the second check alert', checkFireTimeoutMs, () => topic.listMessages().some((message) => message.message_id > firstAlertId && message.text.includes(alertMark)));
-    const alert = topic.listMessages().find((message) => message.message_id > firstAlertId && message.text.includes(alertMark));
-    assert.ok(alert);
+    await getCharness().waitFor('the unreported alert', checkFireTimeoutMs, () => topic.listMessages().some((message) => message.message_id > firstAlertId && message.text === unreportedAlertText));
+    const alert = topic.listMessages().find((message) => message.message_id > firstAlertId && message.text === unreportedAlertText);
+    assert.ok(alert, 'the third signal\'s sentence: not the first (the process lives) and not the second (the log is fresh)');
     assert.equal(alert.isSilent, true);
-    assert.equal(
-      alert.text,
-      `🔔 Check "${fakeWatchJobName}" fired — waking the agent.\n\nexit 3\n\n${longRunMarkerPath}: older than 2 h 30 min`,
-      'the sentence, then exit 3 and the recipe\'s own line: the third signal, not the first (the process lives) and not the second (the log is fresh)',
-    );
-    assert.doesNotMatch(alert.text, /kill -0|\$ |find /, 'the command stays out of the topic');
     assert.ok(longRunWorker && longRunWorker.exitCode === null && longRunWorker.signalCode === null, 'the worker is still alive: only the clock fired');
     await getCharness().waitFor('the agent woken by the check to list its schedules', agentTimeoutMs, () => getToolCalls('schedule_list').length === listsBefore + 1);
     assert.ok(!fakeTelegram.pinEvents.some((event) => event.messageId === alert.message_id), 'the alert has no pin event');
-    await getCharness().waitFor('the agent to cancel the second watch', agentTimeoutMs, () => getToolCalls('schedule_cancel').length === 2);
+    await getCharness().waitFor('the agent to cancel the second watch', agentTimeoutMs, () => getToolCalls('schedule_cancel').length === 3);
     await getCharness().waitFor('the second watch to be gone from the persisted state', replyTimeoutMs, () => readPersistedSchedules().every((record) => record.name !== fakeWatchJobName));
     assert.deepEqual(fakeTelegram.pinEvents.filter((event) => event.kind === 'unpin'), [], 'no unpin: nothing was pinned');
   });

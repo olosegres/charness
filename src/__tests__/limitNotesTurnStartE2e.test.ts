@@ -70,7 +70,8 @@ const accountName = 'work';
 const reportedWeeklyPercent = 10;
 /** A picture no real figure can fingerprint to: a note's «changed» is measured against it. */
 const stalePictureFingerprint = 'a-picture-the-agent-saw-long-ago';
-const alertMark = `Check "${fakeWatchJobName}" fired`;
+/** The usual line of a worker watch that fired (the recipe without status arguments: the bot reads its run directory from the command). */
+const alertMark = `Worker "${fakeWatchJobName.replace(/^watch /, '')}" finished (`;
 const anyNoteRe = /\[Accounts/;
 
 const msPerMinute = 60 * 1000;

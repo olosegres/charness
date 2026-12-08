@@ -9,7 +9,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ScheduleRecord } from '../scheduler/types';
-import { checkIsWorkerWatch, checkIsWorkerWatchRunning, getRunningWorkerWatches, getWorkerWatchPids, workerWatchCheckCommand } from '../scheduler/workerWatch';
+import { checkIsWorkerWatch, checkIsWorkerWatchRunning, getRunningWorkerWatches, getWorkerWatchPids, getWorkerWatchRunDir, workerWatchCheckCommand } from '../scheduler/workerWatch';
 
 /** A check that watches a worker's run directory, armed and passing — the recipe of `scheduler/workerWatch.ts`. */
 function createWorkerWatch(overrides: Partial<ScheduleRecord> = {}): ScheduleRecord {
@@ -40,6 +40,25 @@ describe('getWorkerWatchPids', () => {
     assert.deepEqual(getWorkerWatchPids('kill -0 $PID'), []);
     assert.deepEqual(getWorkerWatchPids(workerWatchCheckCommand), []);
     assert.deepEqual(getWorkerWatchPids('kill -9 123; pkill -0 456x'), []);
+  });
+});
+
+describe('getWorkerWatchRunDir', () => {
+  it('reads the run directory of the recipe: its first `find` folder, quoted or bare', () => {
+    assert.equal(getWorkerWatchRunDir(workerWatchCheckCommand.replaceAll('<pid>', '4242').replaceAll('<run-dir>', '/runs/a b')), '/runs/a b');
+    assert.equal(getWorkerWatchRunDir("kill -0 1 || exit 1; [ -n \"$(find '/runs/single' -mmin -45)\" ]"), '/runs/single');
+    assert.equal(getWorkerWatchRunDir('kill -0 1 && find runs/rel -mmin -45 | grep -q .'), 'runs/rel', 'a relative folder (read from the bound folder)');
+  });
+
+  it('takes the first of two folders and skips an option', () => {
+    assert.equal(getWorkerWatchRunDir('kill -0 1; find "/runs/first" -mmin -45; find "/runs/second" -mmin -45'), '/runs/first');
+    assert.equal(getWorkerWatchRunDir('kill -0 1; find -L /runs/x -mmin -45'), null, 'an option is no folder');
+  });
+
+  it('reads nothing without both the process test and a `find`', () => {
+    assert.equal(getWorkerWatchRunDir('kill -0 1'), null);
+    assert.equal(getWorkerWatchRunDir('find /runs/x -mmin -45 | grep -q .'), null);
+    assert.equal(getWorkerWatchRunDir('kill -0 1; refind /runs/x'), null, 'a word that only ends in find');
   });
 });
 

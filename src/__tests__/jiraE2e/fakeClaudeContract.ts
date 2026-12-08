@@ -237,6 +237,19 @@ export interface FakeStatusWatchTarget {
 }
 
 /**
+ * `arm-check` (the topic-status and worker-watch flows): the agent arms the check the TEST spelled in
+ * {@link fakeCheckSpecFileName} in the fake's state dir, as it is — a generic watchdog, an older worker-watch recipe, a watch over
+ * two workers — with a prompt carrying `cancel-watch`, whose wake cancels it (found by its name) as for {@link fakeWatchJobName}.
+ */
+export const fakeCheckSpecFileName = 'check-spec.json';
+/** The check `arm-check` arms: `schedule_create`'s own arguments. */
+export interface FakeCheckSpec {
+  name: string;
+  cron: string;
+  checkCommand: string;
+}
+
+/**
  * `watch-progress` (the Jira schedule flow): the orchestrator of an issue — it arms the STATUS watch of the worker the test named
  * ({@link fakeStatusWatchTargetFileName}) as `arm-status-watch` does, then answers `progress` and ENDS its turn (nothing to poll:
  * the watch wakes it). The prompt of the watch's wake is `cancel-watch` ({@link fakeCancelWatchToken}: look at the worker, cancel the
