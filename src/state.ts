@@ -4,6 +4,7 @@ import * as os from 'os';
 import { randomBytes } from 'node:crypto';
 import {
   type ApiRetryState,
+  type LimitWaitNoticeRecord,
   type JsonStreamTailOffset,
   type LimitEpisodeMarker,
   type PendingQuestionState,
@@ -840,10 +841,10 @@ export interface StateV1 {
    */
   sleepNotes?: Record<string, SleepNoteRecord>;
   /**
-   * The message id of the plain notice of an armed usage-limit wait («will auto-resume after reset»), per {@link SessionKey} string:
-   * `/sleep` rewrites it when it cancels the wait, so it no longer promises a resume. Dropped with the saved retry. Optional.
+   * The messages that told of an armed usage-limit wait and promise its resume (the plain notice, a request's answer), per
+   * {@link SessionKey} string, with the text `/sleep` rewrites them into when it cancels the wait. Dropped with the saved retry. Optional.
    */
-  limitWaitNotices?: Record<string, number>;
+  limitWaitNotices?: Record<string, LimitWaitNoticeRecord>;
   /**
    * Prompts held during an armed usage-limit wait (Jira plan R23), keyed by
    * {@link SessionKey} string, oldest first. Kept apart from `apiRetries`: the
@@ -3741,15 +3742,21 @@ export class StateStore {
     });
   }
 
-  /** @description The message id of `key`'s armed usage-limit wait notice ({@link StateV1.limitWaitNotices}), if one was posted. */
-  getLimitWaitNoticeId(key: SessionKey): number | undefined {
-    return this.state.limitWaitNotices?.[keyToString(key)];
+  /** @description What told of `key`'s armed usage-limit wait ({@link StateV1.limitWaitNotices}); a copy, `undefined` when nothing did. */
+  getLimitWaitNotice(key: SessionKey): LimitWaitNoticeRecord | undefined {
+    const record = this.state.limitWaitNotices?.[keyToString(key)];
+    return record === undefined ? undefined : { messageIds: [...record.messageIds], cancelledText: record.cancelledText };
   }
 
-  /** @description Remember the plain notice of `key`'s armed usage-limit wait (replacing an earlier one). Debounced. */
-  async setLimitWaitNoticeId(key: SessionKey, messageId: number): Promise<void> {
+  /**
+   * @description Remember messages that told of `key`'s armed usage-limit wait, added to those already kept for it (the plain notice, then
+   * a request opened during the wait), with the text `/sleep` rewrites them into (the newest stands). Debounced.
+   */
+  async addLimitWaitNotice(key: SessionKey, messageIds: readonly number[], cancelledText: string): Promise<void> {
     await this.withLock(key, async () => {
-      (this.state.limitWaitNotices ??= {})[keyToString(key)] = messageId;
+      const notices = (this.state.limitWaitNotices ??= {});
+      const kept = notices[keyToString(key)]?.messageIds ?? [];
+      notices[keyToString(key)] = { messageIds: [...new Set([...kept, ...messageIds])], cancelledText };
       this.scheduleSave();
     });
   }

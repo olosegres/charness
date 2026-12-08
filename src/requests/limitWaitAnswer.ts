@@ -90,6 +90,19 @@ export function checkIsLimitWaitStanding(wait: UsageLimitWait, episode: LimitEpi
   return current !== null && getUsageLimitWaitIdentity(current) === getUsageLimitWaitIdentity(wait);
 }
 
+/**
+ * @name BotNotice
+ * @description One of the bot's own answers to the open requests: `body` once per `identity`; `isWakeStopped` (nothing continues the
+ * work by itself); `repeatKey` (a sink that edits says it anew in place); `onDelivered` gets the messages each delivered answer became.
+ */
+interface BotNotice {
+  identity: string;
+  body: string;
+  isWakeStopped: boolean;
+  repeatKey?: string;
+  onDelivered?: (messageIds: readonly number[]) => void;
+}
+
 export interface LimitWaitAnswerDeps {
   ledger: Pick<RequestLedger, 'listOpenRequestsOf' | 'updateOpenRequest'>;
   engine: Pick<RequestWakeUpEngine, 'stopWakingForLimitWait'>;
@@ -116,6 +129,7 @@ export async function answerOpenRequestForLimitWait(
   key: SessionKey,
   wait: UsageLimitWait,
   body: string,
+  onDelivered?: (messageIds: readonly number[]) => void,
 ): Promise<LimitWaitAnswerOutcome> {
   return answerOpenRequestsWithBotNotice(deps, key, {
     identity: getUsageLimitWaitIdentity(wait),
@@ -123,6 +137,7 @@ export async function answerOpenRequestForLimitWait(
     isWakeStopped: wait.kind === 'autoResumeOff',
     // A later wait of the same request (the next attempt, the next limit) says the same thing anew: a sink that edits does.
     repeatKey: usageLimitWaitRepeatKey,
+    ...(onDelivered === undefined ? {} : { onDelivered }),
   });
 }
 
@@ -135,7 +150,7 @@ export async function answerOpenRequestForLimitWait(
 export async function answerOpenRequestsWithBotNotice(
   deps: LimitWaitAnswerDeps,
   key: SessionKey,
-  notice: { identity: string; body: string; isWakeStopped: boolean; repeatKey?: string },
+  notice: BotNotice,
 ): Promise<LimitWaitAnswerOutcome> {
   const outcomes: LimitWaitAnswerOutcome[] = [];
   for (const request of deps.ledger.listOpenRequestsOf(key)) {
@@ -149,7 +164,7 @@ async function answerOneRequestWithBotNotice(
   deps: LimitWaitAnswerDeps,
   key: SessionKey,
   request: OpenRequestState,
-  notice: { identity: string; body: string; isWakeStopped: boolean; repeatKey?: string },
+  notice: BotNotice,
 ): Promise<LimitWaitAnswerOutcome> {
   const { identity, body } = notice;
   // The common repeat (another frame of the same error) costs no state write.
@@ -186,5 +201,6 @@ async function answerOneRequestWithBotNotice(
     return 'notAnswered';
   }
   if (result.warning) console.warn(`[requests] limit answer for ${request.id} delivered partly: ${result.warning}`);
+  if (result.messageIds !== undefined) notice.onDelivered?.(result.messageIds);
   return 'answered';
 }

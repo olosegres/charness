@@ -112,6 +112,20 @@ describe('answerOpenRequestForLimitWait', () => {
     assert.equal(open?.isLimitStopped, undefined, 'auto-resume continues the work: wake-ups are only paused');
   });
 
+  it('hands back the messages each delivered answer became (the wait\'s promise /sleep takes back); a repeat or a failed delivery hands back none', async () => {
+    const deps = await createDeps();
+    await deps.ledger.createRequest(topicKey, { kind: 'message', attributes: {} });
+    deliveryResult = { ok: true, messageIds: [701] };
+    const handed: number[][] = [];
+    assert.equal(await answerOpenRequestForLimitWait(deps, topicKey, afterReset, answerBody, (messageIds) => handed.push([...messageIds])), 'answered');
+    assert.deepEqual(handed, [[701]]);
+    assert.equal(await answerOpenRequestForLimitWait(deps, topicKey, afterReset, answerBody, (messageIds) => handed.push([...messageIds])), 'alreadyAnswered');
+    await deps.ledger.createRequest(topicKey, { kind: 'scheduledRun', attributes: {} });
+    deliveryResult = { ok: false, error: 'chat not found' };
+    assert.equal(await answerOpenRequestForLimitWait(deps, topicKey, afterReset, answerBody, (messageIds) => handed.push([...messageIds])), 'notAnswered');
+    assert.deepEqual(handed, [[701]], 'nothing more');
+  });
+
   it('each request hears about a wait once: a repeat is deduplicated, a newer request answered again', async () => {
     const deps = await createDeps();
     await deps.ledger.createRequest(topicKey, { kind: 'message', attributes: {} });

@@ -23,8 +23,9 @@
  *     places and what the process lost
  *   → a running turn: `/sleep` asks first («The agent is working now»), «💤 Sleep» interrupts it and stops the process — the turn never
  *     answers
- *   → a usage-limit wait is armed: `/sleep` cancels it and rewrites its notice, which no longer promises a resume — the reset comes and
- *     goes, and nothing resumes the agent
+ *   → a usage-limit wait is armed: `/sleep` cancels it and rewrites its notice, which no longer promises a resume (its reset time kept)
+ *     — the reset comes and goes, and nothing resumes the agent
+ *   → the same wait told as an open request's answer (the «stream + answers» view): `/sleep` rewrites that answer too
  *
  * The OpenCode backend (the next message resumes the SAME session): `sleepCommandOpenCodeE2e.test.ts`. The decisions' branches and
  * texts: `sleepPlan.test.ts`; the quiet watch's delivery: `scheduleDelivery.test.ts`.
@@ -469,14 +470,30 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
     await sendAndAwaitPrompt('LIMIT-1', `[fake:usage-limit-once] [limit-resets:${resetsAt.toISOString()}] carry on`);
     const notice = await topic.waitForMessage('the limit wait\'s notice', (message) => message.text.includes('Usage limit reached'));
     assert.match(notice.text, /will auto-resume after reset/, 'precondition: the notice promises a resume');
+    // Read now: the edit below changes this very message.
+    const resetText = /after reset \(~([^)]+)\)/.exec(notice.text)?.[1] ?? 'the reset';
     const result = await topic.sendAndAwaitReply('/sleep', asleepTitle);
     assert.equal(result.text, `${asleepTitle}\nThe wait for the usage limit's reset is cancelled.`);
-    // The older notice no longer promises what will not happen.
-    await topic.waitForMessageText('the limit notice rewritten', notice, (text) => text === '🚧 Usage limit reached — the wait was cancelled by /sleep: nothing resumes at the reset.');
+    // The older notice no longer promises what will not happen — and still says which limit, and when it resets.
+    await topic.waitForMessageText('the limit notice rewritten', notice, (text) => text.startsWith('🚧 Usage limit reached (resets ~'));
+    assert.equal(notice.text, `🚧 Usage limit reached (resets ~${resetText}) — the wait was cancelled by /sleep: nothing resumes by itself.`);
     const launchesBefore = countSessionLaunches();
     const promptsBefore = listPrompts().length;
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, resetsAt.getTime() - Date.now()) + afterResetWatchMs));
     assert.equal(listPrompts().length, promptsBefore, 'no «continue» reached the agent at the reset');
     assert.equal(countSessionLaunches(), launchesBefore, 'nothing resumed the conversation');
+  });
+
+  it('a usage-limit wait told as an open request\'s answer («the answer will come after…»): /sleep rewrites that answer too', async () => {
+    await topic.sendAndAwaitReply('/verbosity stream_answers', '✅ This topic shows: Stream + answers');
+    await sendAndAwaitPrompt('WAKE-4', 'hello again');
+    const resetsAt = new Date(Date.now() + limitResetAheadMs);
+    const limitId = fakeTelegram.pushOperatorMessage(topicThreadId, `LIMIT-2 [fake:usage-limit-once] [limit-resets:${resetsAt.toISOString()}] carry on`);
+    const answer = await topic.waitForMessage('the request\'s limit answer', (message) => message.message_id > limitId && message.text.includes('the answer will come after'));
+    const resetText = /the answer will come after ([^.]+)\./.exec(answer.text)?.[1] ?? 'the reset';
+    const result = await topic.sendAndAwaitReply('/sleep', asleepTitle);
+    assert.equal(result.text, `${asleepTitle}\nThe wait for the usage limit's reset is cancelled.`);
+    await topic.waitForMessageText('the request\'s limit answer rewritten', answer, (text) => text.startsWith('🚧 Usage limit reached (resets ~'));
+    assert.equal(answer.text, `🚧 Usage limit reached (resets ~${resetText}) — the wait was cancelled by /sleep: nothing resumes by itself.`);
   });
 });

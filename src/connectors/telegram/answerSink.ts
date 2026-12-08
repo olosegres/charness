@@ -84,12 +84,13 @@ export function createTelegramAnswerSink(deps: TelegramAnswerSinkDeps): AnswerSi
       if (!result.ok && 'kind' in result && result.kind === 'deliveryUnknown') {
         const [firstKnownMessageId] = result.sentMessageIds;
         if (firstKnownMessageId !== undefined) await pinLatestAnswer(key, firstKnownMessageId);
-        return { ok: true, warning: answerDeliveryUnknownWarning };
+        return { ok: true, warning: answerDeliveryUnknownWarning, messageIds: result.sentMessageIds };
       }
       if (!result.ok) return { ok: false, error: result.error };
       const [firstMessageId] = result.sentMessageIds;
       if (firstMessageId !== undefined) await pinLatestAnswer(key, firstMessageId);
-      return result.undeliveredCount > 0 ? { ok: true, warning: result.summary } : { ok: true };
+      const messageIds = result.sentMessageIds;
+      return result.undeliveredCount > 0 ? { ok: true, warning: result.summary, messageIds } : { ok: true, messageIds };
     },
 
     async deliverAlert(key, alert) {

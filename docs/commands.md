@@ -682,8 +682,8 @@ End the session — Claude: graceful double Ctrl+C; OpenCode/terminal: `stopSess
 
 Put the topic's agent to sleep now, as if it had sat idle until its idle mark, and remove everything that would wake it again: every
 job and watchdog check the agent scheduled for its own work (continuations, hourly check-ins, worker watches), the agent's own
-in-process loops (`CronCreate`, `ScheduleWakeup`) and background tasks, an armed wait for a usage limit's reset (its notice is rewritten
-so it no longer promises a resume), the idle compaction.
+in-process loops (`CronCreate`, `ScheduleWakeup`) and background tasks, an armed wait for a usage limit's reset (its notice — or an open
+request's answer that told of it — is rewritten so it no longer promises a resume; the reset time and the account stay), the idle compaction.
 What you asked for stays: your `/reminders` reminders, and every job the agent created because you asked for it — a reminder you asked
 for in chat, a run you ordered, `/schedule` (the agent marks such a job when it creates it); of the jobs made before that mark existed,
 a one-time job more than a day ahead stays (the likeliest shape of a reminder you asked for), the rest go. The reply lists what was

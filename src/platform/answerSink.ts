@@ -56,9 +56,10 @@ export interface RequestAnswerDelivery {
 /**
  * @name AnswerDeliveryResult
  * @description `warning` reports a partial success the agent should know about
- * but must NOT retry (the answer itself landed).
+ * but must NOT retry (the answer itself landed). `messageIds`: the platform's messages the answer became, when it has such ids (a
+ * Telegram topic) — the bot rewrites one of its own notices later (`/sleep` and a limit wait's answer).
  */
-export type AnswerDeliveryResult = { ok: true; warning?: string } | { ok: false; error: string };
+export type AnswerDeliveryResult = { ok: true; warning?: string; messageIds?: readonly number[] } | { ok: false; error: string };
 
 /**
  * @name RequestAlertDelivery

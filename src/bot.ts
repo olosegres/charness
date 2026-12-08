@@ -2320,6 +2320,12 @@ const apiRetryMsPerMinute = 60_000;
 const apiRetryTimers = new Map<string, ApiRetryTimerEntry>();
 
 /**
+ * Topics whose usage-limit wait `/sleep` cancelled, until a new wait is armed: a message telling of that wait that lands only after the
+ * cancel (a request's answer still on its way) is rewritten at once, like those `/sleep` found (`announceLimitWait`).
+ */
+const limitWaitsCancelledBySleep = new Set<string>();
+
+/**
  * @description Drop the thread's saved retry (`state.json` `apiRetries`). The saved
  * record means ARMED: it is set when a retry is armed and cleared whenever the
  * retry stops being armed — a cancel, a give-up, or a kick that ran its course — so
@@ -2572,6 +2578,8 @@ interface ApiRetryArming {
  * (it means ARMED), start the unref'd timer whose callback is {@link fireApiRetry}, and keep the in-memory entry.
  */
 function armApiRetryTimer(key: SessionKey, arming: ApiRetryArming): void {
+  // A new wait: what `/sleep` cancelled before it is over.
+  limitWaitsCancelledBySleep.delete(keyToString(key));
   // One armed timer per thread: a still-pending one it replaces must not fire as well.
   const previousTimer = apiRetryTimers.get(keyToString(key))?.timer;
   if (previousTimer) clearTimeout(previousTimer);
@@ -2772,18 +2780,31 @@ async function announceLimitWait(
   plainNoticeExtra?: object,
 ): Promise<{ isPlainNoticePosted: boolean }> {
   let outcome: LimitWaitAnswerOutcome = 'notAnswered';
+  // The messages that promise a resume — a request's answer or the plain notice — are remembered with the wait: `/sleep`, which cancels
+  // it, rewrites them (`LimitWaitTexts.cancelledNotice`).
+  const promisingMessageIds: number[] = [];
   if (requestLimitWaitAnswerDeps) {
     try {
-      outcome = await answerOpenRequestForLimitWait(requestLimitWaitAnswerDeps, key, wait, texts.answerBody);
+      outcome = await answerOpenRequestForLimitWait(requestLimitWaitAnswerDeps, key, wait, texts.answerBody, (messageIds) => promisingMessageIds.push(...messageIds));
     } catch (e) {
       console.warn('[requests] limit answer failed:', e instanceof Error ? e.message : e);
     }
   }
-  if (outcome !== 'notAnswered' || !isPlainNoticeDue) return { isPlainNoticePosted: false };
-  const noticeId = await replyToThread(key, texts.plainNotice, plainNoticeExtra);
-  // A notice that promises a resume is remembered with the wait: `/sleep`, which cancels the wait, rewrites it.
-  if (noticeId !== null && wait.kind !== 'autoResumeOff' && getArmedUsageLimit(key) !== null) await state.setLimitWaitNoticeId(key, noticeId);
-  return { isPlainNoticePosted: true };
+  const isPlainNoticePosted = outcome === 'notAnswered' && isPlainNoticeDue;
+  if (isPlainNoticePosted) {
+    const noticeId = await replyToThread(key, texts.plainNotice, plainNoticeExtra);
+    if (noticeId !== null) promisingMessageIds.push(noticeId);
+  }
+  // Announced only while the wait stands (`limitWaitDecisions`); dropped with the saved wait (`clearApiRetry`).
+  if (texts.cancelledNotice !== null && promisingMessageIds.length > 0) {
+    // A `/sleep` that cancelled this wait while its messages were on their way found nothing to rewrite: they are rewritten here.
+    if (limitWaitsCancelledBySleep.has(keyToString(key))) {
+      for (const messageId of promisingMessageIds) await editThreadMessage(key, messageId, texts.cancelledNotice);
+    } else {
+      await state.addLimitWaitNotice(key, promisingMessageIds, texts.cancelledNotice);
+    }
+  }
+  return { isPlainNoticePosted };
 }
 
 /**
@@ -2877,7 +2898,8 @@ async function handleBalanceExhausted(key: SessionKey, cls: AgentApiErrorClass):
   const position = getTopicFallbackPosition(key);
   if (position?.backend === 'claude') state.setClaudeProfileCreditExhausted(position.profile, new Date().toISOString());
   const notice = `${t('apiRetry.balanceExhaustedNotice', { name: formatBalanceOwner(position) })}${getBalanceSpentLine(position)}`;
-  const texts: LimitWaitTexts = { plainNotice: notice, answerBody: t('requests.limit.answerBalanceExhaustedNotice') };
+  // The used-up balance is no wait for a reset: nothing in it to take back.
+  const texts: LimitWaitTexts = { plainNotice: notice, answerBody: t('requests.limit.answerBalanceExhaustedNotice'), cancelledNotice: null };
   const stopped: UsageLimitWait = { kind: 'autoResumeOff' };
   if (balanceExhaustedNoticedThreads.has(k)) {
     // Like the «wait for reset» OFF repeat: without it the wake-up engine re-prods that request into the same refused
@@ -2925,7 +2947,8 @@ async function handleBalanceExhausted(key: SessionKey, cls: AgentApiErrorClass):
     clearLimitResumeNotice(key);
     armApiRetryTimer(key, { kind: 'usageLimit', attempt: 1, fireAt, delayMs: Math.max(fireAt - Date.now(), 0), limitWait: wait, resumeOn: plan.earliest.entry });
     const waitTexts = getLimitWaitTexts(key, wait, 1, plan.earliest.entry);
-    await announceLimitWait(key, wait, { plainNotice: `${notice}\n\n${waitTexts.plainNotice}`, answerBody: waitTexts.answerBody }, true);
+    const cancelledNotice = waitTexts.cancelledNotice === null ? null : `${notice}\n\n${waitTexts.cancelledNotice}`;
+    await announceLimitWait(key, wait, { plainNotice: `${notice}\n\n${waitTexts.plainNotice}`, answerBody: waitTexts.answerBody, cancelledNotice }, true);
     return;
   }
   await announceLimitWait(key, stopped, texts, true);
@@ -2988,10 +3011,14 @@ function getLimitEpisode(key: SessionKey): LimitEpisodeState {
   };
 }
 
-/** The two texts a usage-limit wait is told with: the topic's plain notice and the request's answer. */
+/**
+ * The texts a usage-limit wait is told with: the topic's plain notice and the request's answer, and what `/sleep` rewrites either into
+ * when it cancels the wait (`null`: they promise no resume).
+ */
 interface LimitWaitTexts {
   plainNotice: string;
   answerBody: string;
+  cancelledNotice: string | null;
 }
 
 /**
@@ -3005,7 +3032,8 @@ function getLimitWaitTexts(key: SessionKey, wait: UsageLimitWait, attempt: numbe
   if (wait.kind === 'autoResumeOff') {
     const text = t('autoContinueLimits.limitReachedDisabled');
     // The topic text names a Telegram command; another surface's requester gets the neutral wording (Jira plan J6).
-    return { plainNotice: text, answerBody: checkIsTelegramKey(key) ? text : t('requests.limit.answerAutoResumeOffNotice') };
+    // It promises no resume: `/sleep` has nothing to take back in it.
+    return { plainNotice: text, answerBody: checkIsTelegramKey(key) ? text : t('requests.limit.answerAutoResumeOffNotice'), cancelledNotice: null };
   }
   const nowMs = Date.now();
   // R31: a tracker's requester may sit in another zone — the time names the instance's.
@@ -3022,7 +3050,9 @@ function getLimitWaitTexts(key: SessionKey, wait: UsageLimitWait, attempt: numbe
       t('requests.limit.answerNextAttemptNotice', { time }),
     ];
   const addHint = (text: string): string => (checkIsTelegramKey(key) ? appendAutoContinueLimitsHint(text) : text);
-  return { plainNotice: addHint(noticeText), answerBody: addHint(answerText) };
+  // What `/sleep` turns either text into when it cancels the wait: the same limit, its reset and account kept, the resume no longer promised.
+  const cancelledDetail = wait.kind !== 'afterReset' ? '' : resumeOn && checkIsTelegramKey(key) ? t('sleep.limitWaitResetOnDetail', { time, model }) : t('sleep.limitWaitResetDetail', { time });
+  return { plainNotice: addHint(noticeText), answerBody: addHint(answerText), cancelledNotice: t('sleep.limitWaitCancelledText', { detail: cancelledDetail }) };
 }
 
 /**
@@ -11752,10 +11782,11 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
   const adapter = getThreadAdapter(key);
   const isLimitWaitCancelled = getArmedApiRetry(key)?.kind === 'usageLimit';
   // Read before the cancel drops it with the saved wait.
-  const limitWaitNoticeId = isLimitWaitCancelled ? state.getLimitWaitNoticeId(key) : undefined;
+  const limitWaitNotice = isLimitWaitCancelled ? state.getLimitWaitNotice(key) : undefined;
+  if (isLimitWaitCancelled) limitWaitsCancelledBySleep.add(kStr);
   cancelApiRetry(key);
-  // Its notice no longer promises a resume (its switch buttons go with the edit).
-  if (limitWaitNoticeId !== undefined) await editThreadMessage(key, limitWaitNoticeId, t('sleep.limitNoticeCancelledText'));
+  // What told of the wait no longer promises a resume: the plain notice (its switch buttons go with the edit) and a request's answer.
+  for (const messageId of limitWaitNotice?.messageIds ?? []) await editThreadMessage(key, messageId, limitWaitNotice?.cancelledText ?? '');
   // Read now, while the process is still the one that took the requests' words in or not.
   cancelEndingConversationRequests(key);
   const firstSweep = await sweepSchedulesForSleep(key);

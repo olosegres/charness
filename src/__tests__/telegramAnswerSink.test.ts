@@ -67,7 +67,7 @@ const delivery: RequestAnswerDelivery = {
 };
 
 describe('createTelegramAnswerSink', () => {
-  it('sends the body as its own message to the conversation and reports success', async () => {
+  it('sends the body as its own message to the conversation and reports success, with the message it became', async () => {
     const calls: Array<{ threadKey: string; options: SendMessagesToThreadOptions }> = [];
     const sink = createTelegramAnswerSink(createDeps({
       sendMessages: async (threadKey, options) => {
@@ -76,7 +76,7 @@ describe('createTelegramAnswerSink', () => {
       },
     }));
 
-    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true });
+    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, messageIds: [101] }, 'the bot rewrites its own notice later by it (/sleep)');
     assert.deepEqual(calls, [{ threadKey: keyToString(topicKey), options: { messages: ['**Done.**'] } }]);
   });
 
@@ -85,7 +85,7 @@ describe('createTelegramAnswerSink', () => {
     const partial: SendMessagesToThreadResult = { ok: true, summary, undeliveredCount: 1, sentMessageIds: [101, 103] };
     const sink = createTelegramAnswerSink(createDeps({ sendMessages: async () => partial }));
 
-    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, warning: summary });
+    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, warning: summary, messageIds: [101, 103] });
   });
 
   it('pins the FIRST message of a delivered answer and remembers it as the latest pinned answer', async () => {
@@ -95,7 +95,7 @@ describe('createTelegramAnswerSink', () => {
       ...pins.deps,
     }));
 
-    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true });
+    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, messageIds: [101, 102] });
     assert.deepEqual(pins.events, ['pin 101', 'remember 101']);
   });
 
@@ -118,7 +118,7 @@ describe('createTelegramAnswerSink', () => {
       ...pins.deps,
     }));
 
-    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true }, 'the answer itself landed');
+    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, messageIds: [101] }, 'the answer itself landed');
     assert.deepEqual(pins.events, ['pin 101']);
     assert.equal(pins.getRemembered(), 77);
   });
@@ -158,7 +158,7 @@ describe('createTelegramAnswerSink', () => {
       ...pins.deps,
     }));
 
-    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, warning: answerDeliveryUnknownWarning });
+    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, warning: answerDeliveryUnknownWarning, messageIds: [] });
     assert.match(answerDeliveryUnknownWarning, /may not have reached the user/);
     assert.match(answerDeliveryUnknownWarning, /Do not send it again on your own/);
     assert.deepEqual(pins.events, [], 'no message id to pin; the previous answer keeps its pin');
@@ -171,7 +171,7 @@ describe('createTelegramAnswerSink', () => {
       ...pins.deps,
     }));
 
-    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, warning: answerDeliveryUnknownWarning });
+    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, warning: answerDeliveryUnknownWarning, messageIds: [101] });
     assert.deepEqual(pins.events, ['pin 101', 'unpin 77', 'remember 101']);
   });
 

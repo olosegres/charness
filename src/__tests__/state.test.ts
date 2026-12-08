@@ -371,19 +371,21 @@ test('clearAgentSessionIds: a released conversation takes its /sleep with it —
   assert.equal(store.getSchedules()['quiet-1']?.isWakeQuiet, undefined);
 });
 
-test('limitWaitNotices: the notice of an armed wait is remembered, and goes with the saved wait', async () => {
+test('limitWaitNotices: what told of an armed wait is remembered, added up, and goes with the saved wait', async () => {
   const store = createStore({ saveDebounceMs: 5 });
   await store.init();
   await store.setApiRetry(key1, { kind: 'usageLimit', attempt: 1, fireAt: 1 });
-  await store.setLimitWaitNoticeId(key1, 501);
-  await store.setLimitWaitNoticeId(key2, 502);
-  assert.equal(store.getLimitWaitNoticeId(key1), 501);
+  await store.addLimitWaitNotice(key1, [501], 'cancelled A');
+  await store.addLimitWaitNotice(key1, [502, 501], 'cancelled B');
+  await store.addLimitWaitNotice(key2, [601], 'cancelled C');
+  assert.deepEqual(store.getLimitWaitNotice(key1), { messageIds: [501, 502], cancelledText: 'cancelled B' }, 'the plain notice and a request\'s answer, once each; the newest text');
   await store.clearApiRetry(key1);
-  assert.equal(store.getLimitWaitNoticeId(key1), undefined, 'a later /sleep has no wait to say it cancelled');
-  assert.equal(store.getLimitWaitNoticeId(key2), 502, 'another topic\'s notice stays');
+  assert.equal(store.getLimitWaitNotice(key1), undefined, 'a later /sleep has no wait to say it cancelled');
+  assert.deepEqual(store.getLimitWaitNotice(key2)?.messageIds, [601], 'another topic\'s stays');
   await store.clearApiRetry(key2);
-  assert.equal(store.getLimitWaitNoticeId(key2), undefined, 'dropped even with no saved retry left');
+  assert.equal(store.getLimitWaitNotice(key2), undefined, 'dropped even with no saved retry left');
 });
+
 
 test('clearAgentSessionIds: no-op when the thread has no agent record', async () => {
   const store = createStore({ saveDebounceMs: 5 });
