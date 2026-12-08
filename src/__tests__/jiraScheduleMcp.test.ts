@@ -144,11 +144,10 @@ function getAllToolTexts(tool: Tool): string[] {
 const scheduleToolNames = ['schedule_create', 'schedule_list', 'schedule_cancel'];
 
 describe('the schedule tools of a Jira issue: their shape and their words', () => {
-  it('schedule_create, schedule_list and schedule_cancel are listed — without `threadKey` (the token names the issue) and without `isPinSilent` (nothing is pinned)', async () => {
+  it('schedule_create, schedule_list and schedule_cancel are listed — without `threadKey` (the token names the issue), without `isPinSilent` (nothing is pinned) and without `isUserRequested` (no /sleep on a tracker)', async () => {
     const tools = (await (await connectAgent(issueKey)).listTools()).tools;
     assert.deepEqual(Object.keys(findTool(tools, 'schedule_create').inputSchema.properties ?? {}), [
       'name', 'cron', 'onceAt', 'repeatCount', 'prompt', 'checkCommand', 'checkTimeoutSeconds', 'statusWorkerRunDir', 'statusCommand', 'statusEveryMinutes',
-      'isUserRequested',
     ]);
     assert.deepEqual(Object.keys(findTool(tools, 'schedule_list').inputSchema.properties ?? {}), []);
     assert.deepEqual(Object.keys(findTool(tools, 'schedule_cancel').inputSchema.properties ?? {}), ['id']);

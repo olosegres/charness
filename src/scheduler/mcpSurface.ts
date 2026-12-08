@@ -38,7 +38,7 @@ import {
   minCheckStatusEveryMinutes,
 } from './checkStatus';
 import { checkIsCheckSchedule, checkIsReminderSchedule } from './deliveryKind';
-import { checkTimeoutSecondsDescription, getScheduleToolWording, type ScheduleToolPlatform, type ScheduleToolWording } from './scheduleToolWording';
+import { checkTimeoutSecondsDescription, getScheduleToolWording, isUserRequestedDescription, type ScheduleToolPlatform, type ScheduleToolWording } from './scheduleToolWording';
 import { describePhrasedSchedule, describeSchedule, validateScheduleSpec } from './recurrence';
 import { createStrictToolInput, getUnknownKeysMessageOfUnion, runWithRefusalLogging, type StrictToolInput } from './strictToolInput';
 import { createScheduleForThread } from './store';
@@ -853,13 +853,13 @@ function buildScheduleCreateCommonShape(wording: ScheduleToolWording) {
       .max(maxCheckStatusEveryMinutes)
       .optional()
       .describe(wording.statusEveryMinutesDescription),
-    isUserRequested: z.boolean().optional().describe(wording.isUserRequestedDescription),
   };
 }
 
-/** A Telegram topic's `schedule_create`: the common arguments, the deprecated pin switch and the target thread. */
+/** A Telegram topic's `schedule_create`: the common arguments, the person's mark `/sleep` keeps a job by, the deprecated pin switch and the target thread. */
 const scheduleCreateTelegramInput = createStrictToolInput({
   ...buildScheduleCreateCommonShape(getScheduleToolWording('telegram')),
+  isUserRequested: z.boolean().optional().describe(isUserRequestedDescription),
   isPinSilent: z
     .boolean()
     .optional()
@@ -873,7 +873,7 @@ const scheduleCreateTelegramInput = createStrictToolInput({
  */
 const scheduleCreateTrackerInput = createStrictToolInput(buildScheduleCreateCommonShape(getScheduleToolWording('jira')));
 
-/** The arguments the `schedule_create` handler reads: a tracker session never passes the two Telegram-only ones. */
+/** The arguments the `schedule_create` handler reads: a tracker session never passes the three Telegram-only ones. */
 type ScheduleCreateArgs = z.infer<typeof scheduleCreateTelegramInput>;
 
 const scheduleListTelegramInput = createStrictToolInput({ threadKey: threadKeyArgSchema });
