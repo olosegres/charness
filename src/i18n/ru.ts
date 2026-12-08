@@ -915,6 +915,7 @@ export const ruDict: Record<string, string> = {
   'sleep.confirmTurnText': 'Агент сейчас работает: его ход будет прерван.',
   'sleep.confirmWorkersText': 'Будут остановлены воркеры ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmQuietWorkersText': '⏳ Продолжат работать воркеры ({count}) — об их завершении напишу здесь, агента не разбужу:',
   'sleep.confirmFooterText': 'Всё остальное, что разбудило бы агента, тоже удаляется. Твоё следующее сообщение разбудит его.',
   'sleep.sleepButtonLabel': '💤 Усыпить',
   'sleep.cancelButtonLabel': 'Отмена',

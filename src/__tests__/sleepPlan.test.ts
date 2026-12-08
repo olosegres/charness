@@ -228,13 +228,13 @@ describe('what /sleep answers', () => {
 describe('the screens', () => {
   const emptyOutcome: SleepOutcome = { removedJobs: [], keptJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkerCount: 0, reminderCount: 0, lostWork: null, isLimitWaitCancelled: false, failure: null };
 
-  it('the confirmation says what runs and will be stopped, what stays, and what follows', () => {
+  it('the confirmation says what runs and will be stopped, what runs on, what stays, and what follows', () => {
     const workerStops = [
       { watch: createWatch('a', 1), worker: { name: 'builder S2', pids: [1], runDir: null, workDir: null, armedAtMs }, processes: [] },
       { watch: createWatch('b', 2), worker: { name: 'reviewer', pids: [2], runDir: null, workDir: null, armedAtMs: nowMs - 12 * 60_000 }, processes: [] },
     ];
     const asked = createRecord('domain renewal', { spec: { kind: 'once', onceAtIso: '2027-03-25T09:00:00.000Z' }, nextRunAt: Date.parse('2027-03-25T09:00:00.000Z'), isUserRequested: true });
-    const schedules: SleepSchedulePlan = { kept: [asked], removed: [], workerStops, quietWatches: [], reminderCount: 2 };
+    const schedules: SleepSchedulePlan = { kept: [asked], removed: [], workerStops, quietWatches: [createWatch('script', 3)], reminderCount: 2 };
     const text = runWithLocale('en', () => buildSleepConfirmText({ isTurnRunning: true, schedules, nowMs }));
     const askedText = runWithLocale('en', () => getSleepJob(asked, nowMs).shownScheduleText);
     assert.equal(text, [
@@ -243,12 +243,14 @@ describe('the screens', () => {
       'Workers that will be stopped (2):',
       '  · builder S2 — 1 h 20 min',
       '  · reviewer — 12 min',
+      '⏳ Workers that keep running (1) — their end will be noted here, the agent is not woken:',
+      '  · script — 1 h 20 min',
       'Kept:',
       `  · ${askedText} · domain renewal`,
       'Your reminders stay: 2.',
       'Everything else that would wake the agent is removed too. Your next message wakes it.',
     ].join('\n'));
-    const turnOnly = runWithLocale('en', () => buildSleepConfirmText({ isTurnRunning: true, schedules: { ...schedules, kept: [], workerStops: [], reminderCount: 0 }, nowMs }));
+    const turnOnly = runWithLocale('en', () => buildSleepConfirmText({ isTurnRunning: true, schedules: { ...schedules, kept: [], workerStops: [], quietWatches: [], reminderCount: 0 }, nowMs }));
     assert.equal(turnOnly, [
       '💤 Put this topic to sleep now?',
       'The agent is working now: its turn will be interrupted.',

@@ -911,6 +911,7 @@ export const deDict: Record<string, string> = {
   'sleep.confirmTurnText': 'Der Agent arbeitet gerade: sein Zug wird abgebrochen.',
   'sleep.confirmWorkersText': 'Diese Worker werden gestoppt ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmQuietWorkersText': '⏳ Worker, die weiterlaufen ({count}) — ihr Ende wird hier vermerkt, der Agent wird nicht geweckt:',
   'sleep.confirmFooterText': 'Alles andere, was den Agenten wecken würde, wird ebenfalls entfernt. Deine nächste Nachricht weckt ihn.',
   'sleep.sleepButtonLabel': '💤 Schlafen',
   'sleep.cancelButtonLabel': 'Abbrechen',

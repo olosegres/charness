@@ -911,6 +911,7 @@ export const ptDict: Record<string, string> = {
   'sleep.confirmTurnText': 'O agente está a trabalhar: o seu turno será interrompido.',
   'sleep.confirmWorkersText': 'Workers que serão parados ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmQuietWorkersText': '⏳ Workers que continuam a correr ({count}) — o seu fim será anotado aqui, o agente não é acordado:',
   'sleep.confirmFooterText': 'Tudo o resto que acordaria o agente também é removido. A tua próxima mensagem acorda-o.',
   'sleep.sleepButtonLabel': '💤 Dormir',
   'sleep.cancelButtonLabel': 'Cancelar',

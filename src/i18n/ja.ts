@@ -911,6 +911,7 @@ export const jaDict: Record<string, string> = {
   'sleep.confirmTurnText': 'エージェントは作業中です：そのターンは中断されます。',
   'sleep.confirmWorkersText': '停止するワーカー（{count}）：',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmQuietWorkersText': '⏳ 動き続けるワーカー（{count}）— 終了したらここに書きます。エージェントは起こしません：',
   'sleep.confirmFooterText': 'エージェントを起こすその他のものもすべて削除されます。次のメッセージで起きます。',
   'sleep.sleepButtonLabel': '💤 眠らせる',
   'sleep.cancelButtonLabel': 'キャンセル',

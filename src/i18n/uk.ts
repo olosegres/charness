@@ -917,6 +917,7 @@ export const ukDict: Record<string, string> = {
   'sleep.confirmTurnText': 'Агент зараз працює: його хід буде перервано.',
   'sleep.confirmWorkersText': 'Буде зупинено воркерів ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmQuietWorkersText': '⏳ Воркери, що працюватимуть далі ({count}) — про їх завершення напишу тут, агента не будитиму:',
   'sleep.confirmFooterText': 'Усе інше, що розбудило б агента, теж видаляється. Твоє наступне повідомлення розбудить його.',
   'sleep.sleepButtonLabel': '💤 Приспати',
   'sleep.cancelButtonLabel': 'Скасувати',

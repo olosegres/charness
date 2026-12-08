@@ -911,6 +911,7 @@ export const zhDict: Record<string, string> = {
   'sleep.confirmTurnText': '代理正在工作：它的回合将被中断。',
   'sleep.confirmWorkersText': '将停止的工作进程（{count}）：',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmQuietWorkersText': '⏳ 继续运行的工作进程（{count}）— 结束时会在这里说明，不会唤醒代理：',
   'sleep.confirmFooterText': '其他所有会唤醒代理的东西也会被删除。你的下一条消息会唤醒它。',
   'sleep.sleepButtonLabel': '💤 休眠',
   'sleep.cancelButtonLabel': '取消',

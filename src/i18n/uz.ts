@@ -911,6 +911,7 @@ export const uzDict: Record<string, string> = {
   'sleep.confirmTurnText': 'Agent hozir ishlayapti: uning navbati to‘xtatiladi.',
   'sleep.confirmWorkersText': 'To‘xtatiladigan workerlar ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmQuietWorkersText': '⏳ Ishlashda davom etadigan workerlar ({count}) — tugashi shu yerda aytiladi, agent uyg‘otilmaydi:',
   'sleep.confirmFooterText': 'Agentni uyg‘otadigan boshqa hamma narsa ham o‘chiriladi. Keyingi xabaringiz uni uyg‘otadi.',
   'sleep.sleepButtonLabel': '💤 Uxlatish',
   'sleep.cancelButtonLabel': 'Bekor qilish',

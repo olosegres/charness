@@ -696,7 +696,8 @@ still matters), each worker stopped with its run folder and worktree, and what i
   program — keeps running: the topic name keeps ⏳ and its status line goes on, its end is posted as one line that says the agent is not
   woken, and its watch is then gone.
 - **When it asks.** `/sleep` asks first only when something runs that it stops: a turn in progress («The agent is working now: its turn
-  will be interrupted.») or workers («Workers that will be stopped (2):» with each one's name and how long it has run). «💤 Sleep» goes
+  will be interrupted.») or workers («Workers that will be stopped (2):» with each one's name and how long it has run); a worker it
+  cannot prove is an agent's is named there too, under «Workers that keep running». «💤 Sleep» goes
   ahead, «Cancel» changes nothing; a question an older `/sleep` left answers «Out of date — send /sleep again.». The question lists
   what stays as well. Otherwise it sleeps at once and replies with what was removed, stopped and kept.
 - **Compaction.** On Claude json-stream the conversation is compacted first when the idle mark would compact it (the context grew by

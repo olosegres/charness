@@ -924,6 +924,7 @@ export const enDict: Record<string, string> = {
   'sleep.confirmTurnText': 'The agent is working now: its turn will be interrupted.',
   'sleep.confirmWorkersText': 'Workers that will be stopped ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmQuietWorkersText': '⏳ Workers that keep running ({count}) — their end will be noted here, the agent is not woken:',
   'sleep.confirmFooterText': 'Everything else that would wake the agent is removed too. Your next message wakes it.',
   'sleep.sleepButtonLabel': '💤 Sleep',
   'sleep.cancelButtonLabel': 'Cancel',

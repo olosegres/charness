@@ -282,16 +282,20 @@ function formatKeptLines(keptJobs: readonly SleepJob[], reminderCount: number): 
   return lines;
 }
 
-/** @description The confirmation's text: what runs and will be stopped, what stays, and what follows. */
+/** @description The confirmation's text: what runs and will be stopped, the workers that run on, what stays, and what follows. */
 export function buildSleepConfirmText(input: { isTurnRunning: boolean; schedules: SleepSchedulePlan; nowMs: number }): string {
   const lines = [t('sleep.confirmTitleText')];
   if (input.isTurnRunning) lines.push(t('sleep.confirmTurnText'));
-  const { workerStops } = input.schedules;
+  const formatWorkerRow = (worker: SleepWorker): string => t('sleep.confirmWorkerRowText', { name: worker.name, elapsed: getCheckStatusElapsedText(input.nowMs - worker.armedAtMs) });
+  const { workerStops, quietWatches } = input.schedules;
   if (workerStops.length > 0) {
     lines.push(t('sleep.confirmWorkersText', { count: workerStops.length }));
-    for (const { worker } of workerStops) {
-      lines.push(t('sleep.confirmWorkerRowText', { name: worker.name, elapsed: getCheckStatusElapsedText(input.nowMs - worker.armedAtMs) }));
-    }
+    lines.push(...workerStops.map(({ worker }) => formatWorkerRow(worker)));
+  }
+  // A worker the bot cannot prove is an agent's runs on: named too, so «everything else is removed» below hides nothing that runs.
+  if (quietWatches.length > 0) {
+    lines.push(t('sleep.confirmQuietWorkersText', { count: quietWatches.length }));
+    lines.push(...quietWatches.map((watch) => formatWorkerRow(getSleepWorker(watch, []))));
   }
   lines.push(...formatKeptLines(input.schedules.kept.map((record) => getSleepJob(record, input.nowMs)), input.schedules.reminderCount));
   lines.push(t('sleep.confirmFooterText'));

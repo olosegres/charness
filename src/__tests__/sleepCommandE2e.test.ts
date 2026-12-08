@@ -13,10 +13,10 @@
  *   → a message wakes it, and its prompt carries the sleep's note; the agent then holds a `CronCreate` job of its own and arms an hourly
  *     prompt job, a one-shot three months ahead, a disk watchdog, a watch on a worker that is no agent (a plain `sleep`) and the real
  *     watch recipe on a live worker that IS one (a `claude` process)
- *   → `/sleep` asks first, naming the worker it will stop; «Cancel» changes nothing; a second `/sleep` asks again and the first
- *     question's button is out of date; «💤 Sleep» → the result lists every job removed, the agent's own job stopped inside it, the
- *     worker stopped with its run folder and worktree, the one left running; the `claude` worker got SIGTERM, the plain one runs on under
- *     a quiet watch, the name reads ⏳, and nothing resumes the agent
+ *   → `/sleep` asks first, naming the worker it will stop and the one that keeps running; «Cancel» changes nothing; a second `/sleep`
+ *     asks again and the first question's button is out of date; «💤 Sleep» → the result lists every job removed, the agent's own job
+ *     stopped inside it, the worker stopped with its run folder and worktree, the one left running; the `claude` worker got SIGTERM,
+ *     the plain one runs on under a quiet watch, the name reads ⏳, and nothing resumes the agent
  *   → the plain worker exits: its watch posts one line that says the agent is not woken, the watch is gone, no agent process starts —
  *     the name takes 💤
  *   → a message wakes the agent: its prompt carries ONE note naming the removed jobs with their prompts, the stopped worker with its
@@ -354,10 +354,11 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
 
   let sleepResult = '';
 
-  it('/sleep asks first, naming the worker it will stop; «Cancel» changes nothing; an older question is out of date; «💤 Sleep» puts it to sleep', async () => {
+  it('/sleep asks first, naming the worker it will stop and the one that keeps running; «Cancel» changes nothing; an older question is out of date; «💤 Sleep» puts it to sleep', async () => {
     const schedulesBefore = readPersistedSchedules().map((record) => record.id).sort();
     const first = await askToSleep();
-    assert.match(first.text, new RegExp(`^💤 Put this topic to sleep now\\?\\nWorkers that will be stopped \\(1\\):\\n {2}· ${shownWatchName} — \\d+ min\\nEverything else that would wake the agent is removed too\\. Your next message wakes it\\.$`), first.text);
+    // The worker it cannot prove is an agent's is named too: it runs on, and «everything else is removed» must not hide it.
+    assert.match(first.text, new RegExp(`^💤 Put this topic to sleep now\\?\\nWorkers that will be stopped \\(1\\):\\n {2}· ${shownWatchName} — \\d+ min\\n⏳ Workers that keep running \\(1\\) — their end will be noted here, the agent is not woken:\\n {2}· ${quietWatchName.replace(/^watch /, '')} — \\d+ min\\nEverything else that would wake the agent is removed too\\. Your next message wakes it\\.$`), first.text);
     assert.deepEqual(topic.getKeyboardLabels(first), [['💤 Sleep', 'Cancel']], 'two buttons, no choices to tick');
     await topic.tapAndAwaitAnswer(first, topic.getButtonData(first, 'Cancel'));
     await topic.waitForMessageText('the cancelled question', first, (text) => text === 'Cancelled — the topic stays awake.');

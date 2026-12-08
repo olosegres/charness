@@ -911,6 +911,7 @@ export const esDict: Record<string, string> = {
   'sleep.confirmTurnText': 'El agente está trabajando: su turno se interrumpirá.',
   'sleep.confirmWorkersText': 'Workers que se detendrán ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmQuietWorkersText': '⏳ Workers que siguen en marcha ({count}) — su final se anotará aquí, el agente no se despierta:',
   'sleep.confirmFooterText': 'Todo lo demás que despertaría al agente también se elimina. Tu próximo mensaje lo despierta.',
   'sleep.sleepButtonLabel': '💤 Dormir',
   'sleep.cancelButtonLabel': 'Cancelar',

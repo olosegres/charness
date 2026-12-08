@@ -911,6 +911,7 @@ export const hiDict: Record<string, string> = {
   'sleep.confirmTurnText': 'एजेंट अभी काम कर रहा है: उसकी बारी रोक दी जाएगी।',
   'sleep.confirmWorkersText': 'रोके जाने वाले वर्कर ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmQuietWorkersText': '⏳ चलते रहने वाले वर्कर ({count}) — उनका अंत यहाँ बताया जाएगा, एजेंट को नहीं जगाया जाएगा:',
   'sleep.confirmFooterText': 'एजेंट को जगाने वाली बाकी सब चीज़ें भी हटा दी जाती हैं। आपका अगला संदेश इसे जगाएगा।',
   'sleep.sleepButtonLabel': '💤 सुलाएँ',
   'sleep.cancelButtonLabel': 'रद्द करें',

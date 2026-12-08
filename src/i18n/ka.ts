@@ -911,6 +911,7 @@ export const kaDict: Record<string, string> = {
   'sleep.confirmTurnText': 'აგენტი ახლა მუშაობს: მისი სვლა შეწყდება.',
   'sleep.confirmWorkersText': 'გაჩერდება ვორკერები ({count}):',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmQuietWorkersText': '⏳ ვორკერები, რომლებიც გააგრძელებენ მუშაობას ({count}) — მათ დასრულებას აქ აღვნიშნავ, აგენტს არ გავაღვიძებ:',
   'sleep.confirmFooterText': 'ყველაფერი დანარჩენი, რაც აგენტს გააღვიძებდა, ასევე წაიშლება. შენი შემდეგი შეტყობინება გააღვიძებს.',
   'sleep.sleepButtonLabel': '💤 დაძინება',
   'sleep.cancelButtonLabel': 'გაუქმება',

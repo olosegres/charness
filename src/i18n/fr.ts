@@ -911,6 +911,7 @@ export const frDict: Record<string, string> = {
   'sleep.confirmTurnText': 'L’agent travaille en ce moment : son tour sera interrompu.',
   'sleep.confirmWorkersText': 'Workers qui seront arrêtés ({count}) :',
   'sleep.confirmWorkerRowText': '  · {name} — {elapsed}',
+  'sleep.confirmQuietWorkersText': '⏳ Workers qui continuent ({count}) — leur fin sera notée ici, l’agent n’est pas réveillé :',
   'sleep.confirmFooterText': 'Tout le reste qui réveillerait l’agent est aussi supprimé. Ton prochain message le réveille.',
   'sleep.sleepButtonLabel': '💤 Endormir',
   'sleep.cancelButtonLabel': 'Annuler',
