@@ -7185,6 +7185,7 @@ const {
   routeStreamedCompactionSummaryTail,
   clearThreadCompaction,
   clearThreadIdleWork,
+  checkIsIdleWorkArmed,
   compactBeforeSleep,
   rearmThreadIdleTimer,
   armDeferredCompaction,
@@ -11582,7 +11583,7 @@ async function readSleepSchedulePlan(key: SessionKey): Promise<SleepSchedulePlan
 async function readSleepTopic(key: SessionKey): Promise<SleepTopicReading> {
   const emptySchedules = { kept: [], removed: [], workerStops: [], quietWatches: [], reminderCount: 0 };
   if (checkIsGeneral(key)) {
-    return { isGeneral: true, agent: 'none', isProcessActive: false, hasConversation: false, isTurnRunning: false, isRetryArmed: false, schedules: emptySchedules };
+    return { isGeneral: true, agent: 'none', isProcessActive: false, hasConversation: false, isTurnRunning: false, isRetryArmed: false, isIdleWorkArmed: false, schedules: emptySchedules };
   }
   const schedules = await readSleepSchedulePlan(key);
   const adapter = getThreadAdapter(key);
@@ -11594,6 +11595,7 @@ async function readSleepTopic(key: SessionKey): Promise<SleepTopicReading> {
     hasConversation: getResumableSessionId(key) !== null,
     isTurnRunning: isProcessActive && adapter.checkIsBusy?.(key) === true,
     isRetryArmed: getArmedApiRetry(key) !== null,
+    isIdleWorkArmed: checkIsIdleWorkArmed(key),
     schedules,
   };
 }

@@ -226,6 +226,11 @@ export interface SleepTopicReading {
   isTurnRunning: boolean;
   /** An API-error retry or a usage-limit wait is armed: it would resume the agent. */
   isRetryArmed: boolean;
+  /**
+   * The idle countdown or an agent-armed compaction is armed: on a stopped per-turn conversation it would resume the agent to compact it
+   * (L-D7), so that conversation is not «already asleep».
+   */
+  isIdleWorkArmed: boolean;
   schedules: SleepSchedulePlan;
 }
 
@@ -243,14 +248,14 @@ function checkHasScheduleWork(plan: SleepSchedulePlan): boolean {
 
 /**
  * @description What `/sleep` does in a topic (the owner's decision 5: no choices on the screen — the confirmation only when
- * something RUNS that it stops). A topic whose process is already down with nothing left to remove is already asleep; with no
- * conversation either there is nothing to put to sleep.
+ * something RUNS that it stops). A topic whose process is already down with nothing left to remove — no schedule, no armed retry, no
+ * idle countdown that would resume it to compact — is already asleep; with no conversation either there is nothing to put to sleep.
  */
 export function getSleepEntry(reading: SleepTopicReading): SleepEntry {
   if (reading.isGeneral) return 'generalOnly';
   if (reading.agent === 'none' || reading.agent === 'terminal') return 'nothingHere';
   if (reading.agent === 'tmuxClaude') return 'tmuxRefused';
-  const hasWork = reading.isProcessActive || reading.isRetryArmed || checkHasScheduleWork(reading.schedules);
+  const hasWork = reading.isProcessActive || reading.isRetryArmed || reading.isIdleWorkArmed || checkHasScheduleWork(reading.schedules);
   if (!hasWork) return reading.hasConversation ? 'alreadyAsleep' : 'nothingHere';
   return reading.isTurnRunning || reading.schedules.workerStops.length > 0 ? 'confirm' : 'sleepNow';
 }

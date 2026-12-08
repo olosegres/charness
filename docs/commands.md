@@ -704,7 +704,8 @@ still matters), each worker stopped with its run folder and worktree, and what i
 - **Backends.** Claude json-stream and per-turn and OpenCode (its session is stopped, the next message resumes the same one). A `/terminal`
   topic or one without an agent answers «Nothing to put to sleep here.»; a topic on the deprecated tmux Claude mode is refused (switch it
   with `/claude_mode` first). In General it says to send it in a topic. A topic already asleep with nothing left to remove answers
-  «Already asleep — only a message wakes it.». Admins only.
+  «Already asleep — only a message wakes it.» (a per-turn topic whose idle compaction is still due is not: that compaction would wake it,
+  so `/sleep` removes it). Admins only.
 
 Unlike `/quit`, `/sleep` keeps the conversation; open requests close as with `/quit` (a message the agent had not read yet is said not to
 have reached it).

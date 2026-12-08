@@ -795,6 +795,15 @@ export function createCompaction(ports: CompactionPorts) {
   }
 
   /**
+   * @description Whether the topic's idle countdown or an agent-armed compaction is armed: what {@link clearThreadIdleWork} removes. On a
+   * STOPPED per-turn conversation it is a wake-up of its own (L-D7: the fire resumes it to compact), so `/sleep` has work there.
+   */
+  function checkIsIdleWorkArmed(key: SessionKey): boolean {
+    const kStr = keyToString(key);
+    return (threadCompactionStates.get(kStr)?.idleTimer ?? null) !== null || deferredCompactionArmed.has(kStr);
+  }
+
+  /**
    * @description `/sleep` on a json-stream conversation: the compaction its idle mark would run, run NOW, while the prompt cache is
    * warmest — only when the mark would (enabled, a turn since the last compaction, the context grown by the threshold:
    * {@link checkIsCompactionDue}) and the process is idle: a turn, a waiting question or the agent's own background work keeps it
@@ -1966,6 +1975,7 @@ export function createCompaction(ports: CompactionPorts) {
     routeStreamedCompactionSummaryTail,
     clearThreadCompaction,
     clearThreadIdleWork,
+    checkIsIdleWorkArmed,
     compactBeforeSleep,
     rearmThreadIdleTimer,
     armDeferredCompaction,

@@ -187,7 +187,7 @@ describe('what /sleep does with the topic\'s schedules (the owner\'s decisions: 
 
 describe('what /sleep answers', () => {
   const emptySchedules: SleepSchedulePlan = { kept: [createRecord('asked', { isUserRequested: true })], removed: [], workerStops: [], quietWatches: [], reminderCount: 2 };
-  const awake: SleepTopicReading = { isGeneral: false, agent: 'sleepable', isProcessActive: true, hasConversation: true, isTurnRunning: false, isRetryArmed: false, schedules: emptySchedules };
+  const awake: SleepTopicReading = { isGeneral: false, agent: 'sleepable', isProcessActive: true, hasConversation: true, isTurnRunning: false, isRetryArmed: false, isIdleWorkArmed: false, schedules: emptySchedules };
   const workerStop = { watch: createWatch('w', 1), worker: { name: 'w', pids: [1], runDir: null, workDir: null, armedAtMs }, processes: [createProcess(1)] };
 
   it('General, no agent, a shell and the frozen tmux backend: a line, nothing done', () => {
@@ -209,6 +209,7 @@ describe('what /sleep answers', () => {
     assert.equal(getSleepEntry(stopped), 'alreadyAsleep');
     assert.equal(getSleepEntry({ ...stopped, hasConversation: false }), 'nothingHere');
     assert.equal(getSleepEntry({ ...stopped, isRetryArmed: true }), 'sleepNow', 'an armed limit wait would resume it');
+    assert.equal(getSleepEntry({ ...stopped, isIdleWorkArmed: true }), 'sleepNow', 'a per-turn conversation\'s idle countdown would resume it to compact');
     assert.equal(getSleepEntry({ ...stopped, schedules: { ...emptySchedules, quietWatches: [createWatch('q', 2)] } }), 'sleepNow');
     assert.equal(getSleepEntry({ ...stopped, schedules: { ...emptySchedules, removed: [createRecord('job')] } }), 'sleepNow', 'a sleeping agent\'s jobs are still removed');
   });
