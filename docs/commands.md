@@ -703,6 +703,10 @@ still matters), each worker stopped with its run folder and worktree, and what i
   what stays as well. Otherwise it sleeps at once and replies with what was removed, stopped and kept.
 - **Compaction.** On Claude json-stream the conversation is compacted first when the idle mark would compact it (the context grew by
   the `/compact_on_idle` threshold): the prompt cache is warmest now.
+- **While it runs.** What reaches the conversation while `/sleep` runs (a job you asked for firing meanwhile, a message from elsewhere)
+  waits for it, is told «💤 Putting the agent to sleep — what came meanwhile waits and wakes it right after.», and wakes the agent once
+  the sleep is over (the reply says so) — answered by the next process, never cut off by the stop. A message you type in the topic
+  meanwhile is handled after `/sleep` anyway.
 - **Backends.** Claude json-stream and per-turn and OpenCode (its session is stopped, the next message resumes the same one). A `/terminal`
   topic or one without an agent answers «Nothing to put to sleep here.»; a topic on the deprecated tmux Claude mode is refused (switch it
   with `/claude_mode` first). In General it says to send it in a topic. A topic already asleep with nothing left to remove answers

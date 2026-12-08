@@ -934,6 +934,8 @@ export const esDict: Record<string, string> = {
   'sleep.resultLimitWaitText': 'La espera del reinicio del límite se ha cancelado.',
   'sleep.limitNoticeCancelledText': '🚧 Límite de uso alcanzado — la espera se canceló con /sleep: nada se reanuda tras el reinicio.',
   'sleep.resultRemindersText': 'Tus recordatorios se quedan: {count}.',
+  'sleep.resultMessageWaitingText': 'Lo que llegó mientras tanto lo despierta ahora.',
+  'sleep.messageHeldText': '💤 Poniendo al agente a dormir — lo que llegó mientras tanto espera y lo despierta justo después.',
   'sleep.keptHeaderText': 'Se queda:',
   'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'cada {count} min',

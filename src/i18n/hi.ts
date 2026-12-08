@@ -934,6 +934,8 @@ export const hiDict: Record<string, string> = {
   'sleep.resultLimitWaitText': 'उपयोग सीमा रीसेट की प्रतीक्षा रद्द की गई।',
   'sleep.limitNoticeCancelledText': '🚧 उपयोग सीमा पूरी हो गई — /sleep ने इंतज़ार रद्द कर दिया: रीसेट के बाद कुछ भी फिर से शुरू नहीं होगा।',
   'sleep.resultRemindersText': 'आपके रिमाइंडर बने रहते हैं: {count}।',
+  'sleep.resultMessageWaitingText': 'इस बीच जो आया, वह अब उसे जगाएगा।',
+  'sleep.messageHeldText': '💤 एजेंट को सुलाया जा रहा है — इस बीच जो आया वह इंतज़ार करेगा और उसके तुरंत बाद उसे जगाएगा।',
   'sleep.keptHeaderText': 'बने रहते हैं:',
   'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'हर {count} मिनट',

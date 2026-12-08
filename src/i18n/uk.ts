@@ -940,6 +940,8 @@ export const ukDict: Record<string, string> = {
   'sleep.resultLimitWaitText': 'Очікування скидання ліміту скасовано.',
   'sleep.limitNoticeCancelledText': '🚧 Досягнуто ліміт використання — очікування скасовано командою /sleep: після скидання нічого не продовжиться.',
   'sleep.resultRemindersText': 'Твої нагадування лишаються: {count}.',
+  'sleep.resultMessageWaitingText': 'Те, що прийшло за цей час, будить його зараз.',
+  'sleep.messageHeldText': '💤 Присипляю агента — те, що прийшло за цей час, почекає й одразу після цього розбудить його.',
   'sleep.keptHeaderText': 'Лишається:',
   'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'кожні {count} хв',

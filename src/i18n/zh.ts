@@ -934,6 +934,8 @@ export const zhDict: Record<string, string> = {
   'sleep.resultLimitWaitText': '等待用量限制重置已取消。',
   'sleep.limitNoticeCancelledText': '🚧 已达到使用上限 — 等待已被 /sleep 取消：重置后不会继续。',
   'sleep.resultRemindersText': '你的提醒保留：{count}。',
+  'sleep.resultMessageWaitingText': '在此期间到达的内容现在会唤醒它。',
+  'sleep.messageHeldText': '💤 正在让代理休眠 — 在此期间到达的内容会等待，并在之后立即唤醒它。',
   'sleep.keptHeaderText': '保留：',
   'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': '每 {count} 分钟',

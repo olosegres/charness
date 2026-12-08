@@ -934,6 +934,8 @@ export const uzDict: Record<string, string> = {
   'sleep.resultLimitWaitText': 'Limit tiklanishini kutish bekor qilindi.',
   'sleep.limitNoticeCancelledText': '🚧 Foydalanish limiti tugadi — kutish /sleep bilan bekor qilindi: limit yangilangach hech narsa davom etmaydi.',
   'sleep.resultRemindersText': 'Eslatmalaringiz qoladi: {count}.',
+  'sleep.resultMessageWaitingText': 'Shu orada kelgan narsa uni hozir uyg‘otadi.',
+  'sleep.messageHeldText': '💤 Agent uxlatilmoqda — shu orada kelgan narsa kutib turadi va shundan so‘ng darhol uni uyg‘otadi.',
   'sleep.keptHeaderText': 'Qoladi:',
   'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'har {count} daqiqada',

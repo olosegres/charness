@@ -938,6 +938,8 @@ export const ruDict: Record<string, string> = {
   'sleep.resultLimitWaitText': 'Ожидание сброса лимита отменено.',
   'sleep.limitNoticeCancelledText': '🚧 Достигнут лимит использования — ожидание отменено командой /sleep: после сброса ничего не продолжится.',
   'sleep.resultRemindersText': 'Твои напоминания остаются: {count}.',
+  'sleep.resultMessageWaitingText': 'То, что пришло за это время, будит его сейчас.',
+  'sleep.messageHeldText': '💤 Усыпляю агента — то, что пришло за это время, подождёт и сразу после этого разбудит его.',
   'sleep.keptHeaderText': 'Остаётся:',
   'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'каждые {count} мин',

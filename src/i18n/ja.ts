@@ -934,6 +934,8 @@ export const jaDict: Record<string, string> = {
   'sleep.resultLimitWaitText': '利用上限のリセット待ちをキャンセルしました。',
   'sleep.limitNoticeCancelledText': '🚧 使用上限に達しました — /sleep で待機を取り消しました：リセット後も何も再開しません。',
   'sleep.resultRemindersText': 'あなたのリマインダーは残ります：{count}。',
+  'sleep.resultMessageWaitingText': 'その間に届いたもので、今エージェントを起こします。',
+  'sleep.messageHeldText': '💤 エージェントを休止中です — その間に届いたものは待機し、終わり次第エージェントを起こします。',
   'sleep.keptHeaderText': '残るもの：',
   'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': '{count} 分ごと',

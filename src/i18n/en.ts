@@ -947,6 +947,8 @@ export const enDict: Record<string, string> = {
   'sleep.resultLimitWaitText': 'The wait for the usage limit\'s reset is cancelled.',
   'sleep.limitNoticeCancelledText': '🚧 Usage limit reached — the wait was cancelled by /sleep: nothing resumes at the reset.',
   'sleep.resultRemindersText': 'Your reminders stay: {count}.',
+  'sleep.resultMessageWaitingText': 'What came meanwhile wakes it now.',
+  'sleep.messageHeldText': '💤 Putting the agent to sleep — what came meanwhile waits and wakes it right after.',
   'sleep.keptHeaderText': 'Kept:',
   'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'every {count} min',

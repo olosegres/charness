@@ -171,6 +171,11 @@ export type FakeClaudeUsageWindows = Record<string, FakeClaudeAccountWindows>;
  */
 export const fakeClaudeCompactionSummaryFileName = 'compaction-summary';
 /**
+ * A file in the fake's state dir whose content is how many milliseconds a `/compact` turn takes while the file exists (the real one
+ * takes up to minutes): a flow that sends a message DURING a compaction. No file: a compaction answers at once.
+ */
+export const fakeClaudeCompactionDelayFileName = 'compaction-delay-ms';
+/**
  * A file in the fake's state dir that makes the NEXT turn end on an API error whose text is the file's content — any
  * provider wording a flow needs — and is removed by that turn.
  */

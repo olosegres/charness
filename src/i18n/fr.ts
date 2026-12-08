@@ -934,6 +934,8 @@ export const frDict: Record<string, string> = {
   'sleep.resultLimitWaitText': 'L’attente de la réinitialisation de la limite est annulée.',
   'sleep.limitNoticeCancelledText': '🚧 Limite d’utilisation atteinte — l’attente a été annulée par /sleep : rien ne reprend à la réinitialisation.',
   'sleep.resultRemindersText': 'Tes rappels restent : {count}.',
+  'sleep.resultMessageWaitingText': 'Ce qui est arrivé entre-temps le réveille maintenant.',
+  'sleep.messageHeldText': '💤 L’agent est en train d’être endormi — ce qui est arrivé entre-temps attend et le réveille juste après.',
   'sleep.keptHeaderText': 'Reste :',
   'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'toutes les {count} min',

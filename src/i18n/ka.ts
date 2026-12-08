@@ -934,6 +934,8 @@ export const kaDict: Record<string, string> = {
   'sleep.resultLimitWaitText': 'ლიმიტის განულების მოლოდინი გაუქმდა.',
   'sleep.limitNoticeCancelledText': '🚧 გამოყენების ლიმიტი ამოიწურა — ლოდინი /sleep-მა გააუქმა: განახლების შემდეგ არაფერი გაგრძელდება.',
   'sleep.resultRemindersText': 'შენი შეხსენებები რჩება: {count}.',
+  'sleep.resultMessageWaitingText': 'ამ დროს მოსული მას ახლა გააღვიძებს.',
+  'sleep.messageHeldText': '💤 აგენტს ვაძინებ — ამ დროს მოსული დაელოდება და მაშინვე გააღვიძებს მას.',
   'sleep.keptHeaderText': 'რჩება:',
   'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'ყოველ {count} წუთში',

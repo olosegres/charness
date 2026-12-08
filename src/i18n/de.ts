@@ -934,6 +934,8 @@ export const deDict: Record<string, string> = {
   'sleep.resultLimitWaitText': 'Das Warten auf das Zurücksetzen des Limits ist abgebrochen.',
   'sleep.limitNoticeCancelledText': '🚧 Nutzungslimit erreicht — das Warten wurde mit /sleep abgebrochen: nach dem Zurücksetzen geht nichts weiter.',
   'sleep.resultRemindersText': 'Deine Erinnerungen bleiben: {count}.',
+  'sleep.resultMessageWaitingText': 'Was inzwischen kam, weckt ihn jetzt.',
+  'sleep.messageHeldText': '💤 Der Agent wird gerade schlafen gelegt — was inzwischen kam, wartet und weckt ihn gleich danach.',
   'sleep.keptHeaderText': 'Bleibt:',
   'sleep.listRowText': '  · {item}',
   'schedule.everyMinutes': 'alle {count} Min.',

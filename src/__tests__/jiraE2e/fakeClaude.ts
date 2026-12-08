@@ -33,6 +33,7 @@ import {
   fakeClaudeAlwaysUsageLimitFileName,
   fakeClaudeApiErrorDelayFileName,
   fakeClaudeApiErrorOnceFileName,
+  fakeClaudeCompactionDelayFileName,
   fakeClaudeCompactionSummaryFileName,
   fakeClaudeNextOutputWhileAskedFileName,
   fakeClaudeOutputWhileAskedFileName,
@@ -1588,6 +1589,8 @@ async function emitOverflowCompaction(argv: readonly string[], sessionId: string
 async function runCompactionTurn(argv: readonly string[], sessionId: string, instruction: string): Promise<void> {
   writeStdout({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model', apiKeySource: launchApiKeySource, tools: [], mcp_servers: [], claude_code_version: getReportedClaudeCodeVersion() });
   writeStdout({ type: 'system', subtype: 'status', status: 'compacting', session_id: sessionId });
+  const compactionDelayPath = path.join(getStateDir(), fakeClaudeCompactionDelayFileName);
+  if (fs.existsSync(compactionDelayPath)) await new Promise((resolve) => setTimeout(resolve, Number(fs.readFileSync(compactionDelayPath, 'utf8').trim())));
   runPreCompactHooks(argv, sessionId, 'manual', instruction === '' ? null : instruction);
   await finishCompaction(argv, sessionId, 'manual');
   writeStdout({ type: 'system', subtype: 'status', compact_result: 'success', session_id: sessionId });

@@ -226,7 +226,7 @@ describe('what /sleep answers', () => {
 });
 
 describe('the screens', () => {
-  const emptyOutcome: SleepOutcome = { removedJobs: [], keptJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkerCount: 0, reminderCount: 0, lostWork: null, isLimitWaitCancelled: false, failure: null };
+  const emptyOutcome: SleepOutcome = { removedJobs: [], keptJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkerCount: 0, reminderCount: 0, lostWork: null, isLimitWaitCancelled: false, failure: null, isMessageWaiting: false };
 
   it('the confirmation says what runs and will be stopped, what runs on, what stays, and what follows', () => {
     const workerStops = [
@@ -272,6 +272,7 @@ describe('the screens', () => {
       lostWork: { backgroundTasks: [{ taskId: 't1', description: 'e2e' }], scheduledJobCount: 1, hasUnreadTaskResult: false, wasTurnInFlight: false },
       isLimitWaitCancelled: true,
       failure: null,
+      isMessageWaiting: true,
     }));
     assert.equal(text, [
       '💤 Asleep. Your next message wakes the agent.',
@@ -286,6 +287,7 @@ describe('the screens', () => {
       'Kept:',
       `  · ${asked.shownScheduleText} · nightly run`,
       'Your reminders stay: 2.',
+      'What came meanwhile wakes it now.',
     ].join('\n'));
     assert.equal(hourly.shownScheduleText, 'every hour at :00', 'a repeating job reads as one, in the topic\'s words — never its next run, never a cron expression');
     const bare = runWithLocale('en', () => buildSleepResultText(emptyOutcome));

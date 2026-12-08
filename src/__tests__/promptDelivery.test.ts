@@ -473,7 +473,12 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('an idle stop\'s held prompts go to the resume whatever the stop\'s end — also when it threw — and a conversation released during the stop starts nothing for them (review 19 nit 3)', () => {
     const suspend = getBody('async function suspendThreadSession(', 'const autoStopUnsupportedLoggedKeys');
-    assert.match(suspend, /\} finally \{\n\s*startupPromptBuffer\.closeWindow\(kStr\);\n(?:\s*\/\/[^\n]*\n)*\s*await resumeForHeldPrompts\(key\);\n\s*\}\n\s*\}\);/, 'inside the stop\'s own transition, in the finally of the stop (review 20 nit 3)');
+    assert.match(suspend, /\} finally \{\n\s*if \(!isPromptWindowHeld\) \{\n\s*startupPromptBuffer\.closeWindow\(kStr\);\n(?:\s*\/\/[^\n]*\n)*\s*await resumeForHeldPrompts\(key\);\n\s*\}\n\s*\}\n\s*\}\);/, 'inside the stop\'s own transition, in the finally of the stop (review 20 nit 3) — unless `/sleep` holds the window itself');
+    // `/sleep` holds the prompts for ALL of it and replays them once its second sweep is in the note, as the conversation's next transition.
+    const sleep = getBody('async function putTopicToSleep(', 'async function runTopicSleep(');
+    assert.ok(sleep.indexOf('startupPromptBuffer.markStarting(kStr);') >= 0 && sleep.indexOf('startupPromptBuffer.markStarting(kStr);') < sleep.indexOf('await runTopicSleep(key, isWindowOwned);'), '/sleep opens the window before its first step');
+    assert.match(sleep, /\} finally \{[^]*startupPromptBuffer\.closeWindow\(kStr\);[^]*void sessionTransitions\.run\(kStr, \(\) => resumeForHeldPrompts\(key\)\)/, 'and replays after its last, in a transition of its own (not nested: `/sleep` runs in none)');
+    assert.match(getBody('async function runTopicSleep(', '/** @description What the sweeps of one `/sleep` did'), /await suspendThreadSession\(key, \{ isForced: true, isPromptWindowHeld \}\);/, 'its stop leaves the window to it');
     assert.match(suspend, /\} finally \{\n(?:\s*\/\/[^\n]*\n)*\s*rearmThreadIdleTimer\(key\);\n\s*\}\n\}/);
     const resume = getBody('async function resumeForHeldPrompts(', 'const autoStopUnsupportedLoggedKeys');
     assert.match(resume, /if \(!startupPromptBuffer\.checkHasPrompts\(kStr\)\) return;\n\s*if \(conversationEndings\.checkIsEnding\(kStr\) \|\| getResumableSessionId\(key\) === null\) \{\n[^]*?startupPromptBuffer\.discardPrompts\(kStr\);\n\s*return;\n\s*\}\n\s*const ensured = await ensureAgentSessionNow\(key, \{\}\);/, 'the transition\'s own ensure: the queued one would wait for itself');
@@ -522,7 +527,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   });
 
   it('a release — /quit, leaving the folder, /quitall — a move across backends and a start onto another agent run as the conversation\'s one transition, after a re-spawn, MARKED as ending it: a stop queued ahead drops what it held and starts nothing (review 22 own pass, review 23 #1, nits 2 and 4)', () => {
-    const quit = getBody("command(['quit', 'q']", "command('c', async");
+    const quit = getBody("command(['quit', 'q']", '// ── /sleep');
     assert.ok(quit.indexOf('await conversationEndings.hold(key).run(async () => {') > 0 && quit.indexOf('await conversationEndings.hold(key).run(async () => {') < quit.indexOf('const primaryActive = adapter.checkIsActive(key);'), '/quit reads what runs inside its marked transition');
     assert.ok(quit.indexOf('await state.clearAgentSessionIds(key);') > quit.indexOf('await conversationEndings.hold(key).run('), 'and releases inside it');
     assert.doesNotMatch(quit, /sessionTransitions\.run\(|runCommandSessionTransition\(/, 'no nested queue: it would wait for itself');
@@ -716,7 +721,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(pick.indexOf('const promptsReachedOrHeld = requestWakeUpEngine?.readPromptsReachedOrHeld(key);') < pick.indexOf('await adapter.resumeSession('), 'the /resume pick reads the old process before the resume replaces it');
     assert.ok(pick.indexOf('cancelEndingConversationRequests(key, promptsReachedOrHeld);') > pick.indexOf('await adapter.resumeSession('), 'and closes the requests only once the pick came up (decision 70)');
     const sleep = getBody('async function putTopicToSleep(', '/** @description What the sweeps of one `/sleep` did');
-    assert.ok(sleep.indexOf('cancelEndingConversationRequests(key);') >= 0 && sleep.indexOf('cancelEndingConversationRequests(key);') < sleep.indexOf('await suspendThreadSession(key, { isForced: true });'), '/sleep, ahead of its stop (it keeps the conversation, but nothing may wake the agent to answer)');
+    assert.ok(sleep.indexOf('cancelEndingConversationRequests(key);') >= 0 && sleep.indexOf('cancelEndingConversationRequests(key);') < sleep.indexOf('await suspendThreadSession(key, { isForced: true, isPromptWindowHeld });'), '/sleep, ahead of its stop (it keeps the conversation, but nothing may wake the agent to answer)');
     assert.equal(botSource.match(/cancelEndingConversationRequests\(/g)?.length, 8, 'those seven commands, and the definition');
     // The interrupts keep the silent close: the conversation goes on.
     assert.equal(botSource.match(/^\s*cancelConversationRequest\(key\);/gm)?.length, 2, '`/c` and `/esc`');

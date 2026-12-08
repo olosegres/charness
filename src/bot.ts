@@ -6427,9 +6427,11 @@ function wakeSleepingSession(key: SessionKey): Promise<string | null> {
  * "working" check is repeated inside the transition: a turn may have started
  * while the fire waited its turn in the queue.
  */
-async function suspendThreadSession(key: SessionKey, options: { isForced?: boolean } = {}): Promise<void> {
+async function suspendThreadSession(key: SessionKey, options: { isForced?: boolean; isPromptWindowHeld?: boolean } = {}): Promise<void> {
   const adapter = getThreadAdapter(key);
   const isForced = options.isForced === true;
+  // `/sleep` holds the window itself, for longer than the stop, and replays once it is over (`putTopicToSleep`).
+  const isPromptWindowHeld = options.isPromptWindowHeld === true;
   const stopProcess = getSuspendStop(adapter, isForced);
   if (stopProcess === null) return;
   const kStr = keyToString(key);
@@ -6453,16 +6455,18 @@ async function suspendThreadSession(key: SessionKey, options: { isForced?: boole
       // Decide on what the process wrote up to now, not on the last tail poll: a background task's turn may have just begun.
       adapter.refreshWorkingState?.(key);
       if (!adapter.checkIsActive(key) || (!isForced && adapter.checkIsWorking?.(key))) return;
-      startupPromptBuffer.markStarting(kStr);
+      if (!isPromptWindowHeld) startupPromptBuffer.markStarting(kStr);
       console.log(`${logTag} ${kStr} stopping the ${isForced ? '' : 'idle '}process; a prompt that comes meanwhile is held`);
       try {
         await stopProcess(key);
         console.log(`${logTag} ${kStr} process stopped; the session sleeps and resumes on the next message`);
       } finally {
-        startupPromptBuffer.closeWindow(kStr);
-        // Still the stop's transition, also when the stop threw: a start or resume a command makes (`/new`, …) waits for it in the
-        // queue, so the prompts the stop held go to the conversation they were written in (review 20 nit 3).
-        await resumeForHeldPrompts(key);
+        if (!isPromptWindowHeld) {
+          startupPromptBuffer.closeWindow(kStr);
+          // Still the stop's transition, also when the stop threw: a start or resume a command makes (`/new`, …) waits for it in the
+          // queue, so the prompts the stop held go to the conversation they were written in (review 20 nit 3).
+          await resumeForHeldPrompts(key);
+        }
       }
     });
   } finally {
@@ -11561,6 +11565,9 @@ command(['quit', 'q'], async (_ctx, key) => {
  */
 const topicsBeingPutToSleep = new Set<string>();
 
+/** Topics a `/sleep` runs in, from its first step to its last: the prompts that come meanwhile are held, and told so in its words. */
+const sleepsHoldingPrompts = new Set<string>();
+
 /** How long `/sleep` waits for an interrupted turn to end before it stops the process all the same (the stop ends the turn too). */
 const sleepInterruptWaitMs = 10_000;
 const sleepInterruptPollMs = 200;
@@ -11710,6 +11717,38 @@ async function interruptTurnForSleep(key: SessionKey, adapter: AgentAdapter): Pr
  */
 async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
   const kStr = keyToString(key);
+  // A prompt that comes during `/sleep` — a kept job's fire, a voice note transcribed meanwhile, a request's wake-up; a text typed in the
+  // topic waits in the topic's update queue behind the command anyway — is held for ALL of it, from the first sweep to the end of the
+  // second: written into the process now, it would take the note (and with it the quiet of the watches) and start a turn the stop then
+  // cuts off. A window a start already opened is that start's: it replays its own prompts.
+  const isWindowOwned = !startupPromptBuffer.checkIsStarting(kStr);
+  if (isWindowOwned) startupPromptBuffer.markStarting(kStr);
+  sleepsHoldingPrompts.add(kStr);
+  let outcome: SleepOutcome | null = null;
+  try {
+    outcome = await runTopicSleep(key, isWindowOwned);
+  } finally {
+    sleepsHoldingPrompts.delete(kStr);
+    if (isWindowOwned) {
+      const isMessageWaiting = startupPromptBuffer.checkHasPrompts(kStr);
+      if (outcome !== null) outcome = { ...outcome, isMessageWaiting };
+      startupPromptBuffer.closeWindow(kStr);
+      // Replayed now, with the whole note, as the conversation's next transition: the resume it takes queues behind any other.
+      if (isMessageWaiting) {
+        void sessionTransitions.run(kStr, () => resumeForHeldPrompts(key)).catch((e) =>
+          console.error(`[sleep] ${kStr}: the prompts held during the sleep were not replayed:`, e instanceof Error ? e.message : e));
+      }
+    }
+  }
+  return outcome;
+}
+
+/**
+ * @description `/sleep`'s steps (see {@link putTopicToSleep}, which holds the prompts that come meanwhile). `isPromptWindowHeld`: the
+ * caller holds them, so the stop opens and replays no window of its own.
+ */
+async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Promise<SleepOutcome> {
+  const kStr = keyToString(key);
   const adapter = getThreadAdapter(key);
   const isLimitWaitCancelled = getArmedApiRetry(key)?.kind === 'usageLimit';
   // Read before the cancel drops it with the saved wait.
@@ -11720,10 +11759,8 @@ async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
   // Read now, while the process is still the one that took the requests' words in or not.
   cancelEndingConversationRequests(key);
   const firstSweep = await sweepSchedulesForSleep(key);
-  // Noted at once, before anything else can fail or wake the agent: the removed jobs' prompts survive a later step that throws, and a
-  // message held while the stop runs — replayed by the stop's own transition (`resumeForHeldPrompts`) — reaches the agent with the note.
-  // Such a message wakes the agent before `/sleep` is over: it is told the first sweep, and the second sweep's note waits for its next
-  // prompt (rare: a message in the seconds the stop takes).
+  // Noted at once, before anything else can fail: the removed jobs' prompts survive a later step that throws. Nothing takes the note
+  // before the sleep is over: every prompt that comes meanwhile is held (`putTopicToSleep`).
   await addSweepsToSleepNote(key, [firstSweep]);
   let lostWork: LostWork | null = null;
   try {
@@ -11731,7 +11768,7 @@ async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
     await compactBeforeSleep(key);
     topicsBeingPutToSleep.add(kStr);
     try {
-      await suspendThreadSession(key, { isForced: true });
+      await suspendThreadSession(key, { isForced: true, isPromptWindowHeld });
       lostWork = takeLostWorkOf(key, adapter);
     } finally {
       topicsBeingPutToSleep.delete(kStr);
@@ -11740,14 +11777,14 @@ async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
     const error = e instanceof Error ? e.message : 'unknown error';
     console.error(`[sleep] ${kStr}: putting the topic to sleep failed after the first sweep: ${error}`);
     topicIndicator.requestRefresh(key);
-    return getSleepOutcome([firstSweep], { lostWork: null, isLimitWaitCancelled, failure: error });
+    return getSleepOutcome([firstSweep], { lostWork: null, isLimitWaitCancelled, failure: error, isMessageWaiting: false });
   }
   clearThreadIdleWork(key);
   // A retry the interrupted turn's error armed meanwhile would resume the agent all the same.
   cancelApiRetry(key);
   const secondSweep = await sweepSchedulesForSleep(key);
   await addSweepsToSleepNote(key, [secondSweep]);
-  const outcome = getSleepOutcome([firstSweep, secondSweep], { lostWork: lostWork !== null && checkHasLostWork(lostWork) ? lostWork : null, isLimitWaitCancelled, failure: null });
+  const outcome = getSleepOutcome([firstSweep, secondSweep], { lostWork: lostWork !== null && checkHasLostWork(lostWork) ? lostWork : null, isLimitWaitCancelled, failure: null, isMessageWaiting: false });
   if (outcome.lostWork !== null) await foldLostWorkIntoNextPrompt(key, { ...outcome.lostWork, reason: 'slept', lostAt: Date.now() });
   console.log(`[sleep] ${kStr}: asleep — ${outcome.removedJobs.length} job(s) removed, ${outcome.stoppedWorkers.length} worker(s) stopped, ${outcome.quietWorkerCount} left running under a quiet watch, ${outcome.keptJobs.length} job(s) and ${outcome.reminderCount} reminder(s) kept`);
   topicIndicator.requestRefresh(key);
@@ -11756,7 +11793,7 @@ async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
 }
 
 /** @description What the sweeps of one `/sleep` did, for the topic: the jobs kept are the last sweep's reading. */
-function getSleepOutcome(sweeps: readonly SleepScheduleSweep[], rest: Pick<SleepOutcome, 'lostWork' | 'isLimitWaitCancelled' | 'failure'>): SleepOutcome {
+function getSleepOutcome(sweeps: readonly SleepScheduleSweep[], rest: Pick<SleepOutcome, 'lostWork' | 'isLimitWaitCancelled' | 'failure' | 'isMessageWaiting'>): SleepOutcome {
   const lastSweep = sweeps[sweeps.length - 1];
   return {
     removedJobs: sweeps.flatMap((sweep) => sweep.removedJobs),
@@ -12956,7 +12993,9 @@ const promptDeliveryDeps: PromptDeliveryDeps = {
     if (options.isPersonInput === true) await replyToThread(key, t('agent.queued_prompt_dropped_by_command'));
   },
   announceQueued: async (key) => {
-    await replyToThread(key, t('agent.queued_starting', { label: getThreadAdapter(key).label }));
+    // During `/sleep` the message waits for the sleep, not for a start: it wakes the agent once the sleep is over.
+    const text = sleepsHoldingPrompts.has(keyToString(key)) ? t('sleep.messageHeldText') : t('agent.queued_starting', { label: getThreadAdapter(key).label });
+    await replyToThread(key, text);
   },
 };
 

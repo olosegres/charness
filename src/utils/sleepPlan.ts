@@ -365,6 +365,8 @@ export interface SleepOutcome {
    * through. What the outcome lists was done before that, and the agent's note already holds it.
    */
   failure: string | null;
+  /** A prompt came while the sleep ran (a kept job's fire, a message from outside the topic's queue): it was held, and wakes the agent now. */
+  isMessageWaiting: boolean;
 }
 
 /** @description How a worker is named in the result: its name, run directory and folder. */
@@ -387,6 +389,7 @@ function formatJobForTopic(job: SleepJob): string {
  */
 export function buildSleepResultText(outcome: SleepOutcome): string {
   const lines = buildSleepResultDetailLines(outcome);
+  if (outcome.isMessageWaiting) lines.push(t('sleep.resultMessageWaitingText'));
   if (outcome.failure === null) return [t('sleep.resultTitleText'), ...lines].join('\n');
   // What was removed and stopped before the failure stays done: the operator is told it, the agent finds it in its note.
   const title = t('sleep.failedText', { error: outcome.failure });
