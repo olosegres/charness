@@ -905,7 +905,7 @@ export const deDict: Record<string, string> = {
 
   'sleep.generalOnlyText': '💤 Sende /sleep in einem Thema: es schickt den Agenten dieses Themas schlafen.',
   'sleep.nothingHereText': '💤 Hier gibt es nichts schlafen zu legen.',
-  'sleep.tmuxRefusedText': '💤 /sleep funktioniert nicht im tmux-Modus von Claude (veraltet). Stelle das Thema zuerst auf einen anderen Claude-Modus um: /claude\\_mode.',
+  'sleep.tmuxRefusedText': '💤 /sleep funktioniert nicht im tmux-Modus von Claude (veraltet). Stelle das Thema zuerst auf einen anderen Claude-Modus um: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Schläft schon — nur eine Nachricht weckt ihn.',
   'sleep.confirmTitleText': '💤 Dieses Thema jetzt schlafen legen?',
   'sleep.confirmTurnText': 'Der Agent arbeitet gerade: sein Zug wird abgebrochen.',

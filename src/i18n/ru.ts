@@ -909,7 +909,7 @@ export const ruDict: Record<string, string> = {
 
   'sleep.generalOnlyText': '💤 Отправь /sleep в топике: он усыпит агента этого топика.',
   'sleep.nothingHereText': '💤 Здесь нечего усыплять.',
-  'sleep.tmuxRefusedText': '💤 /sleep не работает в режиме Claude через tmux (устаревший). Сначала переключи топик на другой режим Claude: /claude\\_mode.',
+  'sleep.tmuxRefusedText': '💤 /sleep не работает в режиме Claude через tmux (устаревший). Сначала переключи топик на другой режим Claude: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Уже спит — разбудит только сообщение.',
   'sleep.confirmTitleText': '💤 Усыпить этот топик сейчас?',
   'sleep.confirmTurnText': 'Агент сейчас работает: его ход будет прерван.',

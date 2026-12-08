@@ -905,7 +905,7 @@ export const kaDict: Record<string, string> = {
 
   'sleep.generalOnlyText': '💤 გაგზავნე /sleep თემაში: ის ამ თემის აგენტს დააძინებს.',
   'sleep.nothingHereText': '💤 აქ დასაძინებელი არაფერია.',
-  'sleep.tmuxRefusedText': '💤 /sleep არ მუშაობს Claude-ის tmux რეჟიმში (მოძველებული). ჯერ გადართე ეს თემა Claude-ის სხვა რეჟიმზე: /claude\\_mode.',
+  'sleep.tmuxRefusedText': '💤 /sleep არ მუშაობს Claude-ის tmux რეჟიმში (მოძველებული). ჯერ გადართე ეს თემა Claude-ის სხვა რეჟიმზე: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 უკვე სძინავს — მხოლოდ შეტყობინება გააღვიძებს.',
   'sleep.confirmTitleText': '💤 დავაძინო ეს თემა ახლავე?',
   'sleep.confirmTurnText': 'აგენტი ახლა მუშაობს: მისი სვლა შეწყდება.',

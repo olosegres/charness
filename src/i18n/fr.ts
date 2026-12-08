@@ -905,7 +905,7 @@ export const frDict: Record<string, string> = {
 
   'sleep.generalOnlyText': '💤 Envoie /sleep dans un sujet : il endort l’agent de ce sujet.',
   'sleep.nothingHereText': '💤 Rien à endormir ici.',
-  'sleep.tmuxRefusedText': '💤 /sleep ne fonctionne pas avec le mode tmux de Claude (obsolète). Passe d’abord ce sujet à un autre mode Claude : /claude\\_mode.',
+  'sleep.tmuxRefusedText': '💤 /sleep ne fonctionne pas avec le mode tmux de Claude (obsolète). Passe d’abord ce sujet à un autre mode Claude : /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Déjà endormi — seul un message le réveille.',
   'sleep.confirmTitleText': '💤 Endormir ce sujet maintenant ?',
   'sleep.confirmTurnText': 'L’agent travaille en ce moment : son tour sera interrompu.',

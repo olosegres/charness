@@ -905,7 +905,7 @@ export const uzDict: Record<string, string> = {
 
   'sleep.generalOnlyText': '💤 /sleep ni mavzu ichida yuboring: u o‘sha mavzu agentini uxlatadi.',
   'sleep.nothingHereText': '💤 Bu yerda uxlatadigan narsa yo‘q.',
-  'sleep.tmuxRefusedText': '💤 /sleep Claude’ning tmux rejimida (eskirgan) ishlamaydi. Avval bu mavzuni boshqa Claude rejimiga o‘tkazing: /claude\\_mode.',
+  'sleep.tmuxRefusedText': '💤 /sleep Claude’ning tmux rejimida (eskirgan) ishlamaydi. Avval bu mavzuni boshqa Claude rejimiga o‘tkazing: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Allaqachon uxlayapti — faqat xabar uyg‘otadi.',
   'sleep.confirmTitleText': '💤 Bu mavzuni hozir uxlataymi?',
   'sleep.confirmTurnText': 'Agent hozir ishlayapti: uning navbati to‘xtatiladi.',

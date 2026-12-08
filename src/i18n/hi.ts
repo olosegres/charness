@@ -905,7 +905,7 @@ export const hiDict: Record<string, string> = {
 
   'sleep.generalOnlyText': '💤 किसी टॉपिक में /sleep भेजें: यह उस टॉपिक के एजेंट को सुला देता है।',
   'sleep.nothingHereText': '💤 यहाँ सुलाने के लिए कुछ नहीं है।',
-  'sleep.tmuxRefusedText': '💤 /sleep tmux वाले Claude मोड (अप्रचलित) में काम नहीं करता। पहले इस टॉपिक को दूसरे Claude मोड पर बदलें: /claude\\_mode।',
+  'sleep.tmuxRefusedText': '💤 /sleep tmux वाले Claude मोड (अप्रचलित) में काम नहीं करता। पहले इस टॉपिक को दूसरे Claude मोड पर बदलें: /claude_mode।',
   'sleep.alreadyAsleepText': '💤 पहले से सो रहा है — केवल एक संदेश इसे जगाता है।',
   'sleep.confirmTitleText': '💤 इस टॉपिक को अभी सुलाएँ?',
   'sleep.confirmTurnText': 'एजेंट अभी काम कर रहा है: उसकी बारी रोक दी जाएगी।',

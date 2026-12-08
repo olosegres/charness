@@ -905,7 +905,7 @@ export const esDict: Record<string, string> = {
 
   'sleep.generalOnlyText': '💤 Envía /sleep en un tema: duerme al agente de ese tema.',
   'sleep.nothingHereText': '💤 Aquí no hay nada que dormir.',
-  'sleep.tmuxRefusedText': '💤 /sleep no funciona en el modo tmux de Claude (obsoleto). Cambia primero este tema a otro modo de Claude: /claude\\_mode.',
+  'sleep.tmuxRefusedText': '💤 /sleep no funciona en el modo tmux de Claude (obsoleto). Cambia primero este tema a otro modo de Claude: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Ya duerme — solo un mensaje lo despierta.',
   'sleep.confirmTitleText': '💤 ¿Dormir este tema ahora?',
   'sleep.confirmTurnText': 'El agente está trabajando: su turno se interrumpirá.',

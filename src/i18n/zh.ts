@@ -905,7 +905,7 @@ export const zhDict: Record<string, string> = {
 
   'sleep.generalOnlyText': '💤 请在话题中发送 /sleep：它会让该话题的代理休眠。',
   'sleep.nothingHereText': '💤 这里没有可休眠的内容。',
-  'sleep.tmuxRefusedText': '💤 /sleep 不支持 tmux 版 Claude 模式（已弃用）。请先把本话题切换到其他 Claude 模式：/claude\\_mode。',
+  'sleep.tmuxRefusedText': '💤 /sleep 不支持 tmux 版 Claude 模式（已弃用）。请先把本话题切换到其他 Claude 模式：/claude_mode。',
   'sleep.alreadyAsleepText': '💤 已在休眠 — 只有消息能唤醒它。',
   'sleep.confirmTitleText': '💤 现在让此话题休眠？',
   'sleep.confirmTurnText': '代理正在工作：它的回合将被中断。',

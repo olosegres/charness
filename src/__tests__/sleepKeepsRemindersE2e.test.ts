@@ -27,7 +27,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
-import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
+import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import {
   builtCliPath,
@@ -247,5 +247,22 @@ describe('/sleep keeps what the person asked for, end to end: built charness, fa
     assert.equal(listPrompts().length, promptsBefore, 'the agent read nothing');
     const report = await topic.sendAndAwaitReply('/status', 'Status:');
     assert.match(report.text, /Session: sleeping — resumes on the next message/);
+  });
+
+  it('where there is nothing to put to sleep it only answers, in plain words: in General, in a topic with no agent, in a topic on the deprecated tmux mode', async () => {
+    const general = new TopicDriver(fakeTelegram, getCharness, generalTopicThreadId, replyTimeoutMs);
+    const generalReply = await general.sendAndAwaitReply('/sleep', '💤');
+    assert.equal(generalReply.text, '💤 Send /sleep in a topic: it puts that topic\'s agent to sleep.');
+
+    const legacyThreadId = fakeTelegram.pushTopicCreated('Legacy');
+    const legacy = new TopicDriver(fakeTelegram, getCharness, legacyThreadId, replyTimeoutMs);
+    await legacy.waitForMessage('the welcome of the second topic', () => true);
+    await legacy.sendAndAwaitReply(`/bind ${projectFolder}`, `Bound to \`${projectFolder}\``);
+    const noAgent = await legacy.sendAndAwaitReply('/sleep', '💤');
+    assert.equal(noAgent.text, '💤 Nothing to put to sleep here.');
+    await legacy.sendAndAwaitReply('/claude_mode tmux', 'tmux');
+    const tmuxReply = await legacy.sendAndAwaitReply('/sleep', '💤');
+    // Sent as plain text: an escaped underscore would show its backslash.
+    assert.equal(tmuxReply.text, '💤 /sleep does not work in the tmux Claude mode (deprecated). Switch this topic to another Claude mode first: /claude_mode.');
   });
 });

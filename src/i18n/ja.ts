@@ -905,7 +905,7 @@ export const jaDict: Record<string, string> = {
 
   'sleep.generalOnlyText': '💤 トピック内で /sleep を送ってください：そのトピックのエージェントを眠らせます。',
   'sleep.nothingHereText': '💤 ここには眠らせるものがありません。',
-  'sleep.tmuxRefusedText': '💤 /sleep は tmux 版 Claude モード（非推奨）では使えません。先にこのトピックを別の Claude モードに切り替えてください：/claude\\_mode。',
+  'sleep.tmuxRefusedText': '💤 /sleep は tmux 版 Claude モード（非推奨）では使えません。先にこのトピックを別の Claude モードに切り替えてください：/claude_mode。',
   'sleep.alreadyAsleepText': '💤 すでに眠っています — メッセージでのみ起きます。',
   'sleep.confirmTitleText': '💤 このトピックを今すぐ眠らせますか？',
   'sleep.confirmTurnText': 'エージェントは作業中です：そのターンは中断されます。',

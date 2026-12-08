@@ -31,7 +31,8 @@ import {
 } from '../utils/sleepPlan';
 import { workerWatchCheckCommand } from '../scheduler/workerWatch';
 import type { ScheduleRecord } from '../scheduler/types';
-import { runWithLocale } from '../i18n';
+import { getKeyInLang, localeCodes, runWithLocale } from '../i18n';
+import { enDict } from '../i18n/en';
 
 const threadKey = '-1001111111111:42';
 const armedAtMs = Date.parse('2026-12-08T10:00:00.000Z');
@@ -295,6 +296,16 @@ describe('the screens', () => {
     ].join('\n'));
     const nothingDone = runWithLocale('en', () => buildSleepResultText({ ...emptyOutcome, failure: 'the process did not stop' }));
     assert.equal(nothingDone, '⚠️ Could not put the topic to sleep: the process did not stop', 'nothing was done: no empty «Done before that»');
+  });
+});
+
+describe('the texts', () => {
+  it('are sent as plain text, so no locale carries a Markdown escape: a user would see «/claude\\_mode» with its backslash', () => {
+    const sleepKeys = Object.keys(enDict).filter((key) => key.startsWith('sleep.'));
+    assert.ok(sleepKeys.length > 0);
+    for (const locale of localeCodes) {
+      for (const key of sleepKeys) assert.doesNotMatch(getKeyInLang(locale, key) ?? '', /\\/, `${locale} ${key}`);
+    }
   });
 });
 

@@ -905,7 +905,7 @@ export const ptDict: Record<string, string> = {
 
   'sleep.generalOnlyText': '💤 Envia /sleep num tópico: põe o agente desse tópico a dormir.',
   'sleep.nothingHereText': '💤 Nada para pôr a dormir aqui.',
-  'sleep.tmuxRefusedText': '💤 /sleep não funciona no modo tmux do Claude (obsoleto). Muda primeiro este tópico para outro modo do Claude: /claude\\_mode.',
+  'sleep.tmuxRefusedText': '💤 /sleep não funciona no modo tmux do Claude (obsoleto). Muda primeiro este tópico para outro modo do Claude: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Já está a dormir — só uma mensagem o acorda.',
   'sleep.confirmTitleText': '💤 Pôr este tópico a dormir agora?',
   'sleep.confirmTurnText': 'O agente está a trabalhar: o seu turno será interrompido.',

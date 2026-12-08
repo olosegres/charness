@@ -918,7 +918,7 @@ export const enDict: Record<string, string> = {
 
   'sleep.generalOnlyText': '💤 Send /sleep in a topic: it puts that topic\'s agent to sleep.',
   'sleep.nothingHereText': '💤 Nothing to put to sleep here.',
-  'sleep.tmuxRefusedText': '💤 /sleep does not work in the tmux Claude mode (deprecated). Switch this topic to another Claude mode first: /claude\\_mode.',
+  'sleep.tmuxRefusedText': '💤 /sleep does not work in the tmux Claude mode (deprecated). Switch this topic to another Claude mode first: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Already asleep — only a message wakes it.',
   'sleep.confirmTitleText': '💤 Put this topic to sleep now?',
   'sleep.confirmTurnText': 'The agent is working now: its turn will be interrupted.',

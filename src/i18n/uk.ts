@@ -911,7 +911,7 @@ export const ukDict: Record<string, string> = {
 
   'sleep.generalOnlyText': '💤 Надішли /sleep у топіку: він приспить агента цього топіка.',
   'sleep.nothingHereText': '💤 Тут нічого приспати.',
-  'sleep.tmuxRefusedText': '💤 /sleep не працює в режимі Claude через tmux (застарілий). Спершу перемкни топік на інший режим Claude: /claude\\_mode.',
+  'sleep.tmuxRefusedText': '💤 /sleep не працює в режимі Claude через tmux (застарілий). Спершу перемкни топік на інший режим Claude: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Уже спить — розбудить лише повідомлення.',
   'sleep.confirmTitleText': '💤 Приспати цей топік зараз?',
   'sleep.confirmTurnText': 'Агент зараз працює: його хід буде перервано.',
