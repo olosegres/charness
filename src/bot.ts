@@ -17527,6 +17527,9 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
   const delivery = createScheduleDelivery({
     ...createSessionPostDeps(),
     ...checkStatusLinePorts,
+    // A run that waited on a busy turn is dropped when its job is gone by its write: `/sleep` removes it while the run waits on the turn
+    // it interrupts, and the run must neither be held for the sleep's end nor wake the agent then.
+    checkIsJobPresent: (jobId) => state.getSchedules()[jobId] !== undefined,
     // A scheduled fire and a check alert are ordinary silent output; a folded detail (the prompt, a check's output) goes
     // in an expandable quotation. Only a reminder is sent as it is, and pinned.
     announce: (threadKeyStr, text, options) => {

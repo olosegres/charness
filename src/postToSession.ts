@@ -118,17 +118,22 @@ export interface PostToSessionDeps {
 export type PostToSessionResult =
   | { ok: true; isHeld: boolean }
   | { ok: false; reason: EnsureSessionFailureReason }
-  | { ok: false; reason: 'forward-failed'; error: string };
+  | { ok: false; reason: 'forward-failed'; error: string }
+  | { ok: false; reason: 'no-longer-due' };
 
 /**
  * @name PostToSessionOptions
  * @description `heldText` — what a held prompt says when it arrives late (R27). `afterForward` — the caller's step once the prompt
  * is written (a tracker turn watches the turn it started), run before the settled reminders follow it: a reminder that joins the turn
  * is then watched after the post's own request, which started it. Its error is the post's: thrown back, after the reminders.
+ * `checkIsStillDue` — whether the post is still wanted (a scheduled run: its job still exists); read before the first ensure and right
+ * before the write, so a run whose job was removed while it waited (`/sleep`'s sweep, `schedule_cancel`) resumes nothing and writes
+ * nothing: `no-longer-due`.
  */
 export interface PostToSessionOptions {
   heldText?: string;
   afterForward?: () => Promise<void>;
+  checkIsStillDue?: () => boolean;
 }
 
 async function waitForIdle(deps: PostToSessionDeps, conversationKey: string): Promise<void> {
@@ -164,10 +169,11 @@ async function postWhileInFlight(
   options: PostToSessionOptions,
 ): Promise<PostToSessionResult> {
   // What is held is read only once the wait is over: a caller may say when it was due (R27).
-  const { heldText, afterForward } = options;
+  const { heldText, afterForward, checkIsStillDue } = options;
   const text = typeof prompt === 'string' ? prompt : prompt.fullText;
   // A command that ends or replaces the conversation first: what the post ensures and writes into is the conversation that follows it.
   await deps.waitForConversationChange?.(conversationKey);
+  if (checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
   // Checked first: no session is started or resumed into a limit.
   if (deps.holdForLimitResume?.(conversationKey, text, heldText)) return { ok: true, isHeld: true };
   const session = await deps.ensureSession(conversationKey, fallbackAdapterName);
@@ -177,7 +183,7 @@ async function postWhileInFlight(
   // Ahead of the second limit check, the ensure and the text: the decisions are persisted now, their reminders delivered after the forward.
   const deliverSettledWakes = await deps.settleEndedTurns?.(conversationKey);
   try {
-    return await forwardAfterSettle(deps, conversationKey, prompt, fallbackAdapterName, { text, heldText, isWaitingForTurn, isFresh: session.isFresh, afterForward });
+    return await forwardAfterSettle(deps, conversationKey, prompt, fallbackAdapterName, { text, heldText, isWaitingForTurn, isFresh: session.isFresh, afterForward, checkIsStillDue });
   } finally {
     await deliverSettledWakes?.();
   }
@@ -186,7 +192,7 @@ async function postWhileInFlight(
 /**
  * @name ForwardAfterSettleContext
  * @description What {@link postToSession} learned before its settle: the prompt's standalone `text` and `heldText`, whether it
- * waited for a busy turn, whether the ensure started a fresh conversation, and the caller's `afterForward` step.
+ * waited for a busy turn, whether the ensure started a fresh conversation, and the caller's `afterForward` and `checkIsStillDue`.
  */
 interface ForwardAfterSettleContext {
   text: string;
@@ -194,6 +200,7 @@ interface ForwardAfterSettleContext {
   isWaitingForTurn: boolean;
   isFresh: boolean;
   afterForward: (() => Promise<void>) | undefined;
+  checkIsStillDue: (() => boolean) | undefined;
 }
 
 /** The rest of {@link postToSession} once the ended turns are settled: the second limit check, the second ensure, the forward, `afterForward`. */
@@ -220,6 +227,9 @@ async function forwardAfterSettle(
     if (!woken.ok) return { ok: false, reason: woken.reason };
     isFresh = isFresh || woken.isFresh;
   }
+  // Last, right before the write: the wait for the busy turn may have outlived the post's reason — a `/sleep` that interrupted that very
+  // turn removed the job. Nothing written: no held notice, no wake.
+  if (context.checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
   try {
     await deps.forwardPrompt(conversationKey, typeof prompt === 'string' ? prompt : prompt.buildText({ isFresh }));
   } catch (error) {

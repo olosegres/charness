@@ -15,6 +15,8 @@
  *     waits…»); a message the person types meanwhile waits behind the command; the result says what came meanwhile wakes the agent now
  *   → the job's prompt and the person's message reach a NEW process (the one the sleep stopped read neither), the first of them with
  *     the sleep's whole note — the worker left running included —, and no turn was cut off
+ *   → the agent's OWN job (not asked for) fires into a running turn and waits for it; `/sleep` interrupts that turn and removes the job:
+ *     its run is dropped before its write — no held notice, no «What came meanwhile», no wake, the prompt never read (mini-review 2)
  *
  * The rest of `/sleep` end to end: `sleepCommandE2e.test.ts`; the hold's text and the result line: `sleepPlan.test.ts`.
  *
@@ -53,6 +55,7 @@ import {
   fakeClaudeContextTokensFileName,
   fakeClaudeLogFileNames,
   fakeScheduleAskedToken,
+  fakeScheduleOnceToken,
   type FakeCheckSpec,
   type FakeClaudePrompt,
   type FakeClaudeToolCall,
@@ -88,6 +91,13 @@ const watchName = 'watch training';
 const asleepTitle = '💤 Asleep. Your next message wakes the agent.';
 const heldText = '💤 Putting the agent to sleep — what came meanwhile waits and wakes it right after.';
 const sleepNoteStart = '[charness] The operator put this topic to sleep with /sleep at ';
+/** The agent's own one-shot (not asked for: `/sleep` removes it), due while a long turn runs. */
+const driftJobSeconds = 20;
+const driftLabel = 'drift';
+/** The turn the agent's job fires into: far longer than the flow waits. */
+const longTurnWorkMs = 10 * 60 * 1000;
+/** After the sleep, how long nothing may start or read the removed job's prompt: past the fire's busy polls and a resume. */
+const afterSleepWatchMs = 15 * 1000;
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -121,6 +131,11 @@ function getToolCalls(tool: string): FakeClaudeToolCall[] {
 
 function listPrompts(): FakeClaudePrompt[] {
   return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts));
+}
+
+/** The session launches of the fake so far: a resume of the sleeping conversation is one. */
+function countSessionLaunches(): number {
+  return readJsonLines<{ isSessionLaunch: boolean }>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.launches)).filter((launch) => launch.isSessionLaunch).length;
 }
 
 function countCompactions(): number {
@@ -261,5 +276,30 @@ describe('a message sent while /sleep runs is held and answered after it, end to
     assert.match(notedPrompts[0].text, new RegExp(`Workers left running[^\\n]*\\n- "${watchName.replace(/^watch /, '')}" — PID ${worker?.pid ?? 0}`), 'the whole note: the worker the sleep left running');
     await getCharness().waitFor('the agent to answer both', agentTimeoutMs, () => getCharness().output.includes(`Working on MID-1`));
     assert.deepEqual(listPrompts().filter((prompt) => prompt.readAt > sleepSentAtMs && prompt.pid === sleptPid).map((prompt) => prompt.text.slice(0, 80)), [], 'nothing was written into the process the sleep stopped: no turn there to cut off');
+  });
+
+  it('the agent\'s own job fires while a turn runs and waits for it; /sleep interrupts that turn and removes the job: its run is dropped — not held, no wake, never read', async () => {
+    const turnEndBefore = readTracking()?.lastTurnEndAt ?? 0;
+    fakeTelegram.pushOperatorMessage(topicThreadId, `ARM-2 [fake:answer] ${fakeScheduleOnceToken(driftJobSeconds, driftLabel)}`);
+    await getCharness().waitFor('the agent to arm its own one-shot', agentTimeoutMs, () => getToolCalls('schedule_create').length === 3);
+    await getCharness().waitFor('the arming turn to end', agentTimeoutMs, () => (readTracking()?.lastTurnEndAt ?? 0) > turnEndBefore);
+    const job = Object.values(readState().schedules ?? {}).find((record) => record.name === `queued ${driftLabel}`);
+    assert.equal(job?.isUserRequested, false, 'precondition: the agent\'s own job, which /sleep removes');
+    fakeTelegram.pushOperatorMessage(topicThreadId, `BUSY-2 [fake:answer] [work-ms:${longTurnWorkMs}] a long task`);
+    await getCharness().waitFor('the long turn to start', agentTimeoutMs, () => listPrompts().some((prompt) => prompt.text.includes('BUSY-2')));
+    // The job fires into the running turn: its line is posted, and its run waits for the turn to end.
+    await getCharness().waitFor('the job to fire into the running turn', (driftJobSeconds + 60) * 1000, () => topic.listMessages().some((message) => message.text.includes(`Scheduled: queued ${driftLabel}`)));
+    const launchesBefore = countSessionLaunches();
+    const confirmation = await topic.sendAndAwaitReply('/sleep', '💤 Put this topic to sleep now?');
+    assert.ok(confirmation.text.includes('The agent is working now'), confirmation.text);
+    await topic.tapAndAwaitAnswer(confirmation, topic.getButtonData(confirmation, '💤 Sleep'));
+    await getCharness().waitFor('the confirmation to become the result', sleepTimeoutMs, () => confirmation.text.startsWith(asleepTitle));
+    const result = confirmation.text;
+    assert.ok(result.includes(`· queued ${driftLabel}`), `the job is listed as removed: ${result}`);
+    assert.doesNotMatch(result, /What came meanwhile/, 'nothing was held: the removed job\'s run is no prompt for the agent');
+    await new Promise((resolve) => setTimeout(resolve, afterSleepWatchMs));
+    assert.ok(!topic.listMessages().some((message) => message.message_id > confirmation.message_id && message.text === heldText), 'no held notice');
+    assert.equal(countSessionLaunches(), launchesBefore, 'nothing resumed the conversation');
+    assert.ok(!listPrompts().some((prompt) => prompt.text.includes(`${driftLabel} [fake:answer] scheduled`)), 'the removed job\'s prompt never reached the agent');
   });
 });

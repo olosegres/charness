@@ -85,7 +85,8 @@ interface CallLogEntry {
     | 'postStatus'
     | 'recordStatusLine'
     | 'deleteMessage'
-    | 'removeJob';
+    | 'removeJob'
+    | 'checkIsJobPresent';
   detail?: unknown;
 }
 
@@ -296,6 +297,26 @@ test('a test instance\'s shorter wait windows are the ones the loop polls and gi
   const startNow = getNow();
   await createScheduleDelivery(deps)(makeJob(), onTime);
   assert.ok(getNow() - startNow >= waitIdleTimeoutMs, 'with no windows registered the production timeout is back');
+});
+
+test('a run whose job was removed while it waited on the busy turn (/sleep interrupted it) is not written: no forward, a failed run naming why', async () => {
+  const { deps, callLog } = createHarness({ busyValues: [true, true, false] });
+  let isJobPresent = true;
+  const deliver = createScheduleDelivery({
+    ...deps,
+    // The first poll of the busy turn is where `/sleep` removes the job.
+    sleep: async (ms) => {
+      isJobPresent = false;
+      await deps.sleep(ms);
+    },
+    checkIsJobPresent: (jobId) => {
+      callLog.push({ step: 'checkIsJobPresent', detail: { jobId } });
+      return isJobPresent;
+    },
+  });
+  const outcome = await deliver(makeJob(), onTime);
+  assert.deepEqual(outcome, { status: 'failed', error: 'the job was removed before its run reached the agent' });
+  assert.ok(!callLog.some((entry) => entry.step === 'forward'), 'nothing written');
 });
 
 test('no session: ensureSession called with the job lastAdapterName', async () => {

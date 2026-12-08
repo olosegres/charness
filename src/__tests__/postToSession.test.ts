@@ -175,6 +175,31 @@ describe('postToSession', () => {
     assert.deepEqual(calls, ['hold? false', 'ensure k -', 'hold? true']);
   });
 
+  it('a run whose job was removed while it waited on the busy turn — `/sleep` interrupted that turn and removed the job — is ensured as before but never written: `no-longer-due`', async () => {
+    const calls: string[] = [];
+    let isBusy = true;
+    let isJobPresent = true;
+    const deps = createDeps(calls, {
+      checkBusy: () => isBusy,
+      sleep: async () => {
+        // `/sleep`: its first sweep removes the job, then it interrupts the turn the run waits on.
+        isJobPresent = false;
+        isBusy = false;
+      },
+    });
+    assert.deepEqual(await postToSession(deps, 'k', 'p', undefined, { checkIsStillDue: () => isJobPresent }), { ok: false, reason: 'no-longer-due' });
+    assert.deepEqual(calls, ['ensure k -', 'ensure k -'], 'nothing forwarded: no held notice, no wake');
+  });
+
+  it('a run whose job is already gone when it starts resumes nothing at all; a job still there is written as usual', async () => {
+    const gone: string[] = [];
+    assert.deepEqual(await postToSession(createDeps(gone), 'k', 'p', undefined, { checkIsStillDue: () => false }), { ok: false, reason: 'no-longer-due' });
+    assert.deepEqual(gone, [], 'no ensure: a sleeping conversation is not resumed for it');
+    const present: string[] = [];
+    assert.deepEqual(await postToSession(createDeps(present), 'k', 'p', undefined, { checkIsStillDue: () => true }), { ok: true, isHeld: false });
+    assert.deepEqual(present, ['ensure k -', 'forward k p']);
+  });
+
   it('R27: a hold gets the run as posted at once AND what it says when late; a forward only the former', async () => {
     const calls: string[] = [];
     let isLimitWaitArmed = true;

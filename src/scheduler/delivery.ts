@@ -135,6 +135,11 @@ export interface ScheduleAnnouncement {
  */
 export interface ScheduleDeliveryDeps extends PostToSessionDeps {
   /**
+   * Whether the job still exists: a run that waited for a busy turn is dropped, unwritten and silent, when its job was removed
+   * meanwhile (`/sleep` removes the job whose fire waits on the turn it interrupts). Absent: every run is written.
+   */
+  checkIsJobPresent?: (jobId: string) => boolean;
+  /**
    * Post a message into the topic (the bot bakes in priority `'interactive'`). Resolves with the sent message id, or
    * `null` when the send failed — a reminder's pin is skipped on `null`.
    */
@@ -462,9 +467,10 @@ function postRunToAgent(
   options: { heldText?: string; trackerLabel?: string | null },
 ): ReturnType<typeof postToSession> {
   const ports = deps.trackerRun;
+  const checkIsStillDue = (): boolean => deps.checkIsJobPresent?.(job.id) ?? true;
   return ports !== undefined && options.trackerLabel !== undefined && options.trackerLabel !== null
-    ? postTrackerRun(deps, ports, job, options.trackerLabel, prompt, options.heldText)
-    : postTopicRun(deps, job, prompt, options.heldText);
+    ? postTrackerRun(deps, ports, job, options.trackerLabel, prompt, options.heldText, checkIsStillDue)
+    : postTopicRun(deps, job, prompt, options.heldText, checkIsStillDue);
 }
 
 /** The engine's delivery outcome of a run's post ({@link postRunToAgent}). */
@@ -487,6 +493,9 @@ function getDeliveryOutcome(job: ScheduleRecord, posted: Awaited<ReturnType<type
       return { status: 'failed', error: 'failed to start agent session' };
     case 'forward-failed':
       return { status: 'failed', error: posted.error };
+    case 'no-longer-due':
+      console.log(`[scheduler] job ${job.id}: removed while its run waited — nothing written`);
+      return { status: 'failed', error: 'the job was removed before its run reached the agent' };
   }
 }
 
@@ -498,16 +507,17 @@ function postTrackerRun(
   conversationLabel: string,
   prompt: string,
   heldPrompt: string | undefined,
+  checkIsStillDue: () => boolean,
 ): ReturnType<typeof postToSession> {
   const { postDeps, promptText, heldText } = createTrackerPost(deps, ports, job, conversationLabel, prompt, heldPrompt);
-  return postToSession(postDeps, job.threadKey, promptText, ports.fallbackAdapterName, { heldText });
+  return postToSession(postDeps, job.threadKey, promptText, ports.fallbackAdapterName, { heldText, checkIsStillDue });
 }
 
 /** A topic's post: through its request ports when it has them ({@link createTopicPost}), else the shared forward as it is. */
-function postTopicRun(deps: ScheduleDeliveryDeps, job: ScheduleRecord, prompt: string, heldPrompt: string | undefined): ReturnType<typeof postToSession> {
-  if (deps.topicRun === undefined) return postToSession(deps, job.threadKey, prompt, job.lastAdapterName, { heldText: heldPrompt });
+function postTopicRun(deps: ScheduleDeliveryDeps, job: ScheduleRecord, prompt: string, heldPrompt: string | undefined, checkIsStillDue: () => boolean): ReturnType<typeof postToSession> {
+  if (deps.topicRun === undefined) return postToSession(deps, job.threadKey, prompt, job.lastAdapterName, { heldText: heldPrompt, checkIsStillDue });
   const { postDeps, promptText, heldText } = createTopicPost(deps, deps.topicRun, job, prompt, heldPrompt);
-  return postToSession(postDeps, job.threadKey, promptText, job.lastAdapterName, { heldText });
+  return postToSession(postDeps, job.threadKey, promptText, job.lastAdapterName, { heldText, checkIsStillDue });
 }
 
 /**
