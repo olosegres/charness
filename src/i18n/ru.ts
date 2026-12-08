@@ -923,6 +923,7 @@ export const ruDict: Record<string, string> = {
   'sleep.staleText': 'Устарело — отправь /sleep ещё раз.',
   'sleep.failedText': '⚠️ Не удалось усыпить топик: {error}',
   'sleep.failedDoneText': 'Уже сделано до этого:',
+  'sleep.failedMessageWaitingText': 'То, что пришло за это время, передано агенту.',
   'sleep.resultTitleText': '💤 Спит. Твоё следующее сообщение разбудит агента.',
   'sleep.removedHeaderText': 'Удалено:',
   'sleep.jobLabel': '{schedule} · {name}',

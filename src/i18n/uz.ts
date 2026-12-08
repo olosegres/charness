@@ -919,6 +919,7 @@ export const uzDict: Record<string, string> = {
   'sleep.staleText': 'Eskirgan — /sleep ni qayta yuboring.',
   'sleep.failedText': '⚠️ Mavzuni uxlatib bo‘lmadi: {error}',
   'sleep.failedDoneText': 'Bungacha bajarilgan:',
+  'sleep.failedMessageWaitingText': 'Shu orada kelgan narsa agentga uzatiladi.',
   'sleep.resultTitleText': '💤 Uxlayapti. Keyingi xabaringiz agentni uyg‘otadi.',
   'sleep.removedHeaderText': 'O‘chirildi:',
   'sleep.jobLabel': '{schedule} · {name}',

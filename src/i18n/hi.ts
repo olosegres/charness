@@ -919,6 +919,7 @@ export const hiDict: Record<string, string> = {
   'sleep.staleText': 'पुराना हो गया — /sleep फिर से भेजें।',
   'sleep.failedText': '⚠️ टॉपिक को सुलाया नहीं जा सका: {error}',
   'sleep.failedDoneText': 'उससे पहले हो चुका:',
+  'sleep.failedMessageWaitingText': 'इस बीच जो आया, वह एजेंट को दे दिया जाता है।',
   'sleep.resultTitleText': '💤 सो गया। आपका अगला संदेश एजेंट को जगाएगा।',
   'sleep.removedHeaderText': 'हटाया गया:',
   'sleep.jobLabel': '{schedule} · {name}',

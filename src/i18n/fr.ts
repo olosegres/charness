@@ -919,6 +919,7 @@ export const frDict: Record<string, string> = {
   'sleep.staleText': 'Périmé — renvoie /sleep.',
   'sleep.failedText': '⚠️ Impossible d’endormir le sujet : {error}',
   'sleep.failedDoneText': 'Déjà fait avant :',
+  'sleep.failedMessageWaitingText': 'Ce qui est arrivé entre-temps est transmis à l’agent.',
   'sleep.resultTitleText': '💤 Endormi. Ton prochain message réveille l’agent.',
   'sleep.removedHeaderText': 'Supprimé :',
   'sleep.jobLabel': '{schedule} · {name}',

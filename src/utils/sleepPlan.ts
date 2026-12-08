@@ -389,11 +389,13 @@ function formatJobForTopic(job: SleepJob): string {
  */
 export function buildSleepResultText(outcome: SleepOutcome): string {
   const lines = buildSleepResultDetailLines(outcome);
-  if (outcome.isMessageWaiting) lines.push(t('sleep.resultMessageWaitingText'));
-  if (outcome.failure === null) return [t('sleep.resultTitleText'), ...lines].join('\n');
-  // What was removed and stopped before the failure stays done: the operator is told it, the agent finds it in its note.
-  const title = t('sleep.failedText', { error: outcome.failure });
-  return lines.length > 0 ? [title, t('sleep.failedDoneText'), ...lines].join('\n') : title;
+  if (outcome.failure === null) {
+    return [t('sleep.resultTitleText'), ...lines, ...(outcome.isMessageWaiting ? [t('sleep.resultMessageWaitingText')] : [])].join('\n');
+  }
+  // What was removed and stopped before the failure stays done: the operator is told it, the agent finds it in its note. What came
+  // meanwhile goes to an agent that may never have stopped: said apart, after the lists, never as «wakes it».
+  const failed = [t('sleep.failedText', { error: outcome.failure }), ...(lines.length > 0 ? [t('sleep.failedDoneText'), ...lines] : [])];
+  return [...failed, ...(outcome.isMessageWaiting ? [t('sleep.failedMessageWaitingText')] : [])].join('\n');
 }
 
 /** @description The result's lines under its title: what was removed, stopped and kept. */

@@ -925,6 +925,7 @@ export const ukDict: Record<string, string> = {
   'sleep.staleText': 'Застаріло — надішли /sleep ще раз.',
   'sleep.failedText': '⚠️ Не вдалося приспати топік: {error}',
   'sleep.failedDoneText': 'Уже зроблено до цього:',
+  'sleep.failedMessageWaitingText': 'Те, що прийшло за цей час, передано агентові.',
   'sleep.resultTitleText': '💤 Спить. Твоє наступне повідомлення розбудить агента.',
   'sleep.removedHeaderText': 'Видалено:',
   'sleep.jobLabel': '{schedule} · {name}',

@@ -919,6 +919,7 @@ export const ptDict: Record<string, string> = {
   'sleep.staleText': 'Desatualizado — envia /sleep outra vez.',
   'sleep.failedText': '⚠️ Não foi possível pôr o tópico a dormir: {error}',
   'sleep.failedDoneText': 'Feito antes disso:',
+  'sleep.failedMessageWaitingText': 'O que chegou entretanto é passado ao agente.',
   'sleep.resultTitleText': '💤 A dormir. A tua próxima mensagem acorda o agente.',
   'sleep.removedHeaderText': 'Removido:',
   'sleep.jobLabel': '{schedule} · {name}',

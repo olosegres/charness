@@ -919,6 +919,7 @@ export const jaDict: Record<string, string> = {
   'sleep.staleText': '古い画面です — もう一度 /sleep を送ってください。',
   'sleep.failedText': '⚠️ トピックを眠らせられませんでした：{error}',
   'sleep.failedDoneText': 'それまでに済んだこと：',
+  'sleep.failedMessageWaitingText': 'その間に届いたものはエージェントに渡します。',
   'sleep.resultTitleText': '💤 眠りました。次のメッセージでエージェントが起きます。',
   'sleep.removedHeaderText': '削除：',
   'sleep.jobLabel': '{schedule} · {name}',

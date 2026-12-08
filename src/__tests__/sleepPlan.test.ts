@@ -306,6 +306,14 @@ describe('the screens', () => {
       'Workers stopped:',
       '  · builder S2 (run folder /runs/s2)',
     ].join('\n'));
+    const withHeld = runWithLocale('en', () => buildSleepResultText({ ...emptyOutcome, removedJobs: [hourly], failure: 'the process did not stop', isMessageWaiting: true }));
+    assert.equal(withHeld, [
+      '⚠️ Could not put the topic to sleep: the process did not stop',
+      'Done before that:',
+      'Removed:',
+      '  · every hour at :00 · check the deploy',
+      'What came meanwhile is passed on to the agent.',
+    ].join('\n'), 'what came meanwhile after the lists, never under «Done before that», never «wakes it»: the agent may still run');
     const nothingDone = runWithLocale('en', () => buildSleepResultText({ ...emptyOutcome, failure: 'the process did not stop' }));
     assert.equal(nothingDone, '⚠️ Could not put the topic to sleep: the process did not stop', 'nothing was done: no empty «Done before that»');
   });
