@@ -269,6 +269,17 @@ describe('The usage-limit notice of a Jira conversation that moves to another ac
       assert.deepEqual(listLimitNotices(issueKey), [], 'a request was told of a wait while its limit was still being decided');
 
       // The move failed before it cancelled anything: the wait stands, and every request open now is told of it, once.
+      // The refusal must land inside the bot's 15 s initialize-handshake window; a fake started that late (a starved box) lets the
+      // handshake time out first, the re-spawn counts as up and the move as made — the next step's case, not this one.
+      const madeMovePattern = createFallbackLogPattern(issueKey, 'switched from .* after a usage limit');
+      await waitFor(`${issueKey}: the move to fail`, answerTimeoutMs, () => {
+        const output = getCharness().output.slice(outputStart);
+        return failedMovePattern.test(output) || madeMovePattern.test(output);
+      });
+      const moveOutput = getCharness().output.slice(outputStart);
+      if (madeMovePattern.test(moveOutput)) {
+        assert.fail(`precondition not met: the refused re-spawn outlived the bot's initialize-handshake window (the fake claude started too late — read the box's load), so the move counted as made before it failed`);
+      }
       await waitFor(`${issueKey}: both requests told of the wait`, answerTimeoutMs, () => listLimitNotices(issueKey).length >= 2);
       await holdFor(quietWindowMs);
       const notices = listLimitNotices(issueKey);
