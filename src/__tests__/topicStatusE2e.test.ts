@@ -143,6 +143,14 @@ const agentStartTimeoutMs = 60 * 1000;
 /** A name that must wait out the settle time and the gap, with room for a loaded box. */
 const renameTimeoutMs = gapMs + settleMs + 15 * 1000;
 /**
+ * How often the bot has stopped a json-stream process and kept its conversation (the per-turn stop after a turn, the idle stop): its
+ * `suspended (code=…)` line. A backend switch's stop logs `stopped`, so a wait on that word would pass on the switch itself.
+ */
+function countPerTurnStops(): number {
+  return getCharness().output.split('suspended (code=').length - 1;
+}
+
+/**
  * A name that follows a turn of a STOPPED agent (the per-turn backend, or a session a refused turn put to sleep): the process start — its
  * handshake alone may take its own 15 s on a loaded box — then the settle time and the gap.
  */
@@ -578,11 +586,12 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
     await waitForAgentMessage(topic, 'the backend switch answer', (message) => message.message_id > sentId);
     const launchesBeforeLongTurn = getSessionLaunches(getLayout()).length;
     const renamesBefore = listRenamedTo(topicThreadId).length;
+    const perTurnStopsBefore = countPerTurnStops();
     fakeTelegram.pushOperatorMessage(topicThreadId, `PT-1 [work-ms:${longTurnMs}] a long turn`);
     await waitForTopicName(topicThreadId, `${deployBase} ⏳`);
     await waitForTopicName(topicThreadId, `${deployBase} 🟢`, renameTimeoutMs + longTurnMs);
     // The process is gone now (the per-turn stop), and the topic did not go to sleep: 🟢 until the next turn.
-    await getCharness().waitFor('the per-turn process to be stopped', replyTimeoutMs, () => getCharness().output.includes('stopped (code='));
+    await getCharness().waitFor('the per-turn process to be stopped', replyTimeoutMs, () => countPerTurnStops() > perTurnStopsBefore);
     assert.deepEqual(listRenamedTo(topicThreadId).slice(renamesBefore), [`${deployBase} ⏳`, `${deployBase} 🟢`], 'working, then finished — no 💤 in between or after');
     assert.deepEqual(await watchForRenames(topicThreadId), [], 'the stopped topic stays 🟢: nothing is written while it rests');
 
