@@ -106,10 +106,10 @@ export function getWorkerWatchPids(command: string): number[] {
 const findFolderPattern = /(?:^|[\s;&|({`])find\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|()"'`-][^\s;&|()"'`]*))/;
 
 /**
- * A folder the shell expands before `find` sees it — a variable or a command substitution (`$`, a backtick) or a home `~` at
- * its start: the bot reads the folder as written, so such a one would be a folder that does not exist.
+ * A folder the shell expands before `find` sees it — a variable or a command substitution (`$`, a backtick), a glob (`*`, `?`,
+ * `[`) or a home `~` at its start: the bot reads the folder as written, so such a one would be a folder that does not exist.
  */
-const shellExpandedFolderPattern = /[$`]|^~/;
+const shellExpandedFolderPattern = /[$`*?[]|^~/;
 
 /**
  * @description The run directory of a check command shaped like the worker-watch recipe — it tests a worker's process

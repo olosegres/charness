@@ -55,11 +55,14 @@ describe('getWorkerWatchRunDir', () => {
     assert.equal(getWorkerWatchRunDir('kill -0 1; find -L /runs/x -mmin -45'), null, 'an option is no folder');
   });
 
-  it('reads nothing from a folder the shell would expand — a variable, a command substitution, a home `~` — which the bot cannot read as written', () => {
+  it('reads nothing from a folder the shell would expand — a variable, a command substitution, a glob, a home `~` — which the bot cannot read as written', () => {
     assert.equal(getWorkerWatchRunDir('kill -0 1; find "$RUN_DIR" -mmin -45'), null);
     assert.equal(getWorkerWatchRunDir('kill -0 1; find "$HOME/runs/x" -mmin -45'), null);
     assert.equal(getWorkerWatchRunDir('kill -0 1; find "`cat dir.txt`" -mmin -45'), null);
     assert.equal(getWorkerWatchRunDir('kill -0 1; find ~/runs/x -mmin -45'), null);
+    assert.equal(getWorkerWatchRunDir('kill -0 1; find /runs/*/x -mmin -45'), null, 'a `*` glob');
+    assert.equal(getWorkerWatchRunDir('kill -0 1; find /runs/run-? -mmin -45'), null, 'a `?` glob');
+    assert.equal(getWorkerWatchRunDir('kill -0 1; find "/runs/[ab]" -mmin -45'), null, 'a `[` glob');
     assert.equal(getWorkerWatchRunDir('kill -0 1; find "/runs/a~b" -mmin -45'), '/runs/a~b', 'a tilde inside a name is literal');
   });
 
