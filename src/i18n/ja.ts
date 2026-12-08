@@ -1310,6 +1310,7 @@ export const jaDict: Record<string, string> = {
   'accounts.screen.openCodeTitle': '🔌 OpenCode アカウント «{name}»',
   'accounts.screen.topics': '{count} 件のトピックがこれで動いています。',
   'accounts.signInAgainButton': '🔑 再サインイン',
+  'accounts.signInAsApiButton': '💳 API アカウントとして再サインイン',
   'accounts.renameButton': '✏️ 名前を変更',
   'accounts.disconnectStoreButton': '🔌 切断',
   'accounts.confirmRemoveOpenCode': '🗑 OpenCode アカウント «{name}»（{detail}）を削除しますか？サインインは消去されます。{topics}',

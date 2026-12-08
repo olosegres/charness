@@ -1317,6 +1317,7 @@ export const ptDict: Record<string, string> = {
   'accounts.screen.openCodeTitle': '🔌 Conta OpenCode «{name}»',
   'accounts.screen.topics': 'Tópicos nela: {count}.',
   'accounts.signInAgainButton': '🔑 Iniciar sessão de novo',
+  'accounts.signInAsApiButton': '💳 Iniciar sessão de novo como conta de API',
   'accounts.renameButton': '✏️ Mudar o nome',
   'accounts.disconnectStoreButton': '🔌 Desligar',
   'accounts.confirmRemoveOpenCode': '🗑 Remover a conta OpenCode «{name}» ({detail})? O seu início de sessão é apagado. {topics}',

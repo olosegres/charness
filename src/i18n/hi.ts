@@ -1315,6 +1315,7 @@ export const hiDict: Record<string, string> = {
   'accounts.screen.openCodeTitle': '🔌 OpenCode खाता «{name}»',
   'accounts.screen.topics': '{count} टॉपिक इस पर चलते हैं।',
   'accounts.signInAgainButton': '🔑 फिर से साइन-इन',
+  'accounts.signInAsApiButton': '💳 API खाते के रूप में फिर से साइन-इन',
   'accounts.renameButton': '✏️ नाम बदलें',
   'accounts.disconnectStoreButton': '🔌 डिस्कनेक्ट',
   'accounts.confirmRemoveOpenCode': '🗑 OpenCode खाता «{name}» ({detail}) हटाएँ? उसका साइन-इन मिटा दिया जाएगा। {topics}',

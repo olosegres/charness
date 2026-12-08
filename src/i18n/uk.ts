@@ -1322,6 +1322,7 @@ export const ukDict: Record<string, string> = {
   'accounts.screen.openCodeTitle': '🔌 Обліковий запис OpenCode «{name}»',
   'accounts.screen.topics': 'Топіків на ньому: {count}.',
   'accounts.signInAgainButton': '🔑 Увійти знову',
+  'accounts.signInAsApiButton': '💳 Увійти знову як API-акаунт',
   'accounts.renameButton': '✏️ Перейменувати',
   'accounts.disconnectStoreButton': '🔌 Відключити',
   'accounts.confirmRemoveOpenCode': '🗑 Видалити обліковий запис OpenCode «{name}» ({detail})? Його вхід буде видалено. {topics}',

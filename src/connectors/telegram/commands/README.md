@@ -467,7 +467,8 @@ with (`screenSnapshots`, per message, the newest 50; every drawing of the messag
 against the current accounts, and only while its revision is the message's current one — a second tap on «Yes, remove» after the first redrew the
 screen, an account gone since, another chat's message or a message with no list is «out of date» and a re-render, never an act on whichever
 account took that place. **⚙️ Manage** edits the message into «Which account?»
-(`acct_mg_<name>` / `acct_ocmg_<i>`, ⬅️ `acct_back`) and then the account's own screen: Claude `acct_login_` / `acct_ren_` / `acct_rm_`, OpenCode
+(`acct_mg_<name>` / `acct_ocmg_<i>`, ⬅️ `acct_back`) and then the account's own screen: Claude `acct_login_` / `acct_loginapi_` (an added account not billed to API credits: the Console sign-in,
+`loginProfile(…, 'api')`, whatever kind it was recorded as) / `acct_ren_` / `acct_rm_`, OpenCode
 `acct_ocsi_` / `acct_ocrn_` / `acct_ocrm_` (→ `acct_ocrmok_`), all `<rev>_<i>`, ⬅️ `acct_mgl`. **➕ Add** edits it into the service menu (`acct_add`, `acct_addapi`, the
 featured providers and every page of «More providers…» as `acct_addp_<i>` / `acct_addpg_<p>` into the provider list kept for that message,
 `acct_octype` «✍️ Type a provider id»; with OpenCode's server down and no catalog known, the featured providers `featuredOpenCodeProviders`). The buttons of the screen before the redo (`acct_addchatgpt`, `acct_chatgpt_*`, `acct_dc*_`, `acct_ocuse_`, `acct_ocadd`,

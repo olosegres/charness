@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**A Claude account added as a subscription by mistake can be signed in again as an API account.** Its own screen in `/accounts` (⚙️ Manage → the account) has a new «💳 Sign in again as an API account» button: it opens the Claude Console sign-in (or takes a pasted API key) instead of the claude.ai link, and the account is billed to the Console organization's API credits after it. Before, 🔑 of such an account only ever offered the subscription link.
+
 **A worker watch's «finished» line now ends at how long the worker ran.** It reads «✅ Worker "builder S2" finished (2 h 5 min).» — the trailing «Reading the result.» is gone in every language.
 
 ## 4.6.1 — 2026-12-08

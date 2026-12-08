@@ -1316,6 +1316,7 @@ export const frDict: Record<string, string> = {
   'accounts.screen.openCodeTitle': '🔌 Compte OpenCode «{name}»',
   'accounts.screen.topics': 'Sujets dessus : {count}.',
   'accounts.signInAgainButton': '🔑 Se reconnecter',
+  'accounts.signInAsApiButton': '💳 Se reconnecter comme compte API',
   'accounts.renameButton': '✏️ Renommer',
   'accounts.disconnectStoreButton': '🔌 Déconnecter',
   'accounts.confirmRemoveOpenCode': '🗑 Supprimer le compte OpenCode «{name}» ({detail}) ? Sa connexion est effacée. {topics}',

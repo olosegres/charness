@@ -1316,6 +1316,7 @@ export const esDict: Record<string, string> = {
   'accounts.screen.openCodeTitle': '🔌 Cuenta de OpenCode «{name}»',
   'accounts.screen.topics': 'Temas con ella: {count}.',
   'accounts.signInAgainButton': '🔑 Volver a iniciar sesión',
+  'accounts.signInAsApiButton': '💳 Volver a iniciar sesión como cuenta de API',
   'accounts.renameButton': '✏️ Renombrar',
   'accounts.disconnectStoreButton': '🔌 Desconectar',
   'accounts.confirmRemoveOpenCode': '🗑 ¿Eliminar la cuenta de OpenCode «{name}» ({detail})? Se borra su inicio de sesión. {topics}',

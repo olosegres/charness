@@ -1320,6 +1320,7 @@ export const ruDict: Record<string, string> = {
   'accounts.screen.openCodeTitle': '🔌 Аккаунт OpenCode «{name}»',
   'accounts.screen.topics': 'Топиков на нём: {count}.',
   'accounts.signInAgainButton': '🔑 Войти заново',
+  'accounts.signInAsApiButton': '💳 Войти заново как API-аккаунт',
   'accounts.renameButton': '✏️ Переименовать',
   'accounts.disconnectStoreButton': '🔌 Отключить',
   'accounts.confirmRemoveOpenCode': '🗑 Удалить аккаунт OpenCode «{name}» ({detail})? Его вход будет удалён. {topics}',

@@ -1316,6 +1316,7 @@ export const kaDict: Record<string, string> = {
   'accounts.screen.openCodeTitle': '🔌 OpenCode-ის ანგარიში «{name}»',
   'accounts.screen.topics': 'მასზე მუშაობს {count} თემა.',
   'accounts.signInAgainButton': '🔑 ხელახლა შესვლა',
+  'accounts.signInAsApiButton': '💳 ხელახლა შესვლა API ანგარიშად',
   'accounts.renameButton': '✏️ გადარქმევა',
   'accounts.disconnectStoreButton': '🔌 გათიშვა',
   'accounts.confirmRemoveOpenCode': '🗑 წაიშალოს OpenCode-ის ანგარიში «{name}» ({detail})? მისი შესვლა წაიშლება. {topics}',

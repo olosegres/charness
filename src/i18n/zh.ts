@@ -1310,6 +1310,7 @@ export const zhDict: Record<string, string> = {
   'accounts.screen.openCodeTitle': '🔌 OpenCode 账号 «{name}»',
   'accounts.screen.topics': '有 {count} 个话题在用它。',
   'accounts.signInAgainButton': '🔑 重新登录',
+  'accounts.signInAsApiButton': '💳 以 API 账户重新登录',
   'accounts.renameButton': '✏️ 重命名',
   'accounts.disconnectStoreButton': '🔌 断开',
   'accounts.confirmRemoveOpenCode': '🗑 删除 OpenCode 账号 «{name}»（{detail}）？它的登录将被删除。{topics}',

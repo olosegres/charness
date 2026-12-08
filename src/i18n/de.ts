@@ -1316,6 +1316,7 @@ export const deDict: Record<string, string> = {
   'accounts.screen.openCodeTitle': '🔌 OpenCode-Konto «{name}»',
   'accounts.screen.topics': 'Themen darauf: {count}.',
   'accounts.signInAgainButton': '🔑 Neu anmelden',
+  'accounts.signInAsApiButton': '💳 Neu anmelden als API-Konto',
   'accounts.renameButton': '✏️ Umbenennen',
   'accounts.disconnectStoreButton': '🔌 Trennen',
   'accounts.confirmRemoveOpenCode': '🗑 Das OpenCode-Konto «{name}» ({detail}) entfernen? Seine Anmeldung wird gelöscht. {topics}',

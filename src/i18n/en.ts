@@ -1361,6 +1361,7 @@ export const enDict: Record<string, string> = {
   'accounts.screen.openCodeTitle': '🔌 OpenCode account «{name}»',
   'accounts.screen.topics': 'Topics on it: {count}.',
   'accounts.signInAgainButton': '🔑 Sign in again',
+  'accounts.signInAsApiButton': '💳 Sign in again as an API account',
   'accounts.renameButton': '✏️ Rename',
   'accounts.disconnectStoreButton': '🔌 Disconnect',
   'accounts.confirmRemoveOpenCode': '🗑 Remove the OpenCode account «{name}» ({detail})? Its sign-in is deleted. {topics}',

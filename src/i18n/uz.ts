@@ -1316,6 +1316,7 @@ export const uzDict: Record<string, string> = {
   'accounts.screen.openCodeTitle': '🔌 OpenCode hisobi «{name}»',
   'accounts.screen.topics': 'Unda {count} ta mavzu ishlaydi.',
   'accounts.signInAgainButton': '🔑 Qayta kirish',
+  'accounts.signInAsApiButton': '💳 API hisobi sifatida qayta kirish',
   'accounts.renameButton': '✏️ Nomini o‘zgartirish',
   'accounts.disconnectStoreButton': '🔌 Uzish',
   'accounts.confirmRemoveOpenCode': '🗑 OpenCode hisobi «{name}» ({detail}) o‘chirilsinmi? Uning kirishi o‘chiriladi. {topics}',
