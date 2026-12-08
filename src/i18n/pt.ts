@@ -1325,7 +1325,6 @@ export const ptDict: Record<string, string> = {
   'accounts.screen.topics': 'Tópicos nela: {count}.',
   'accounts.signInAgainButton': '🔑 Iniciar sessão de novo',
   'accounts.renameButton': '✏️ Mudar o nome',
-  'accounts.disconnectStoreButton': '🔌 Desligar',
   'accounts.confirmRemoveOpenCode': '🗑 Remover a conta OpenCode «{name}» ({detail})? O seu início de sessão é apagado. {topics}',
   'accounts.removeNoTopics': 'Nenhum tópico corre nela.',
   'accounts.removeTopicsMove': 'Tópicos nela: {count} — passam para «{store}» com a conversa.',

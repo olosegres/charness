@@ -1323,7 +1323,6 @@ export const hiDict: Record<string, string> = {
   'accounts.screen.topics': '{count} टॉपिक इस पर चलते हैं।',
   'accounts.signInAgainButton': '🔑 फिर से साइन-इन',
   'accounts.renameButton': '✏️ नाम बदलें',
-  'accounts.disconnectStoreButton': '🔌 डिस्कनेक्ट',
   'accounts.confirmRemoveOpenCode': '🗑 OpenCode खाता «{name}» ({detail}) हटाएँ? उसका साइन-इन मिटा दिया जाएगा। {topics}',
   'accounts.removeNoTopics': 'इस पर कोई टॉपिक नहीं चलता।',
   'accounts.removeTopicsMove': 'इस पर टॉपिक: {count} — वे अपनी बातचीत के साथ «{store}» पर चले जाएँगे।',

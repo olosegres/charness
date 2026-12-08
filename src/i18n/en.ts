@@ -1369,7 +1369,6 @@ export const enDict: Record<string, string> = {
   'accounts.screen.topics': 'Topics on it: {count}.',
   'accounts.signInAgainButton': '🔑 Sign in again',
   'accounts.renameButton': '✏️ Rename',
-  'accounts.disconnectStoreButton': '🔌 Disconnect',
   'accounts.confirmRemoveOpenCode': '🗑 Remove the OpenCode account «{name}» ({detail})? Its sign-in is deleted. {topics}',
   'accounts.removeNoTopics': 'No topic runs on it.',
   'accounts.removeTopicsMove': 'Topics on it: {count} — they move to «{store}» with their conversation.',

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**Every account's own screen in `/accounts` has the same 🗑 Remove.** OpenCode's own sign-in of a provider showed «🔌 Disconnect» there instead; it now has 🗑 Remove like every other account, and its question still says that the sign-in leaves OpenCode's own store.
+
 **`/accounts` ends with «Choose active account:» right above the account buttons.** The line stands on its own after an empty line, so it is clear that the buttons below it pick the account.
 
 **A Claude account you just signed in shows as signed in at once on a busy machine too.** The bot now waits up to 20 seconds (it was 5) for Claude Code's answer about the sign-in; before, a slow answer was dropped, the confirmation read «signed in: ? (?)» and the account looked signed out until the next check about five minutes later.

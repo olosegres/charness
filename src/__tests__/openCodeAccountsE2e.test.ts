@@ -25,8 +25,8 @@
  *      under the store login.
  *  10. a new login whose first sign-in is cancelled by /esc — while its browser sign-in waits, or at its method menu — is gone within two
  *      seconds and its name is taken again;
- *  11. ➕ More providers… (10 a page), ✍️ a typed provider id, «Name it «…»»; an environment-key account's 🔌 screen (⬅️ Back only);
- *  12. ⚙️ → a store login → 🔌 Disconnect: the question, «Yes», the sign-in gone from OpenCode's own store and the account from /accounts;
+ *  11. ➕ More providers… (10 a page), ✍️ a typed provider id, «Name it «…»»; an environment-key account's 🗑 screen (⬅️ Back only);
+ *  12. ⚙️ → a store login → 🗑 Remove (the same button as every account): the disconnect question, «Yes», the sign-in gone from OpenCode's own store and the account from /accounts;
  *  13. /esc at the method menu of a provider's first account (the store login a ➕ is adding) gives its name back;
  *  14. /esc at the method menu of an environment-key account's sign-in again is not «was not kept»: the account and its name stay.
  *
@@ -759,7 +759,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverC.waitForMessage('the name step cancelled', (message) => message.message_id > typedPrompt.message_id && message.text.startsWith('✖'));
   });
 
-  it('a provider OpenCode enables from an environment variable: its account names the variable; 🔌 Disconnect says it stays active while that variable is set and how to drop it, with ⬅️ Back only (final review 2, Critical 2 and nit 4)', async () => {
+  it('a provider OpenCode enables from an environment variable: its account names the variable; its 🗑 Remove says it stays active while that variable is set and how to drop it, with ⬅️ Back only (final review 2, Critical 2 and nit 4)', async () => {
     fakeOpenCode.addCatalogProviders([{ id: 'google', name: 'Google', source: 'env', env: ['GOOGLE_GENERATIVE_AI_API_KEY', 'GEMINI_API_KEY'], isConnected: true }]);
     fs.appendFileSync(getLayout().envFile, 'GEMINI_API_KEY=fixture-gemini-key\n');
     await restartWithState(() => {});
@@ -769,12 +769,12 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverC.waitForMessageText('⚙️ Which account?', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
     await tapButton(driverC, screen, 'OpenCode · google');
     await driverC.waitForMessageText('google\'s own screen', screen, (text) => text.startsWith('🔌 OpenCode account «google»'));
-    await tapButton(driverC, screen, '🔌 Disconnect');
+    await tapButton(driverC, screen, '🗑 Remove');
     await driverC.waitForMessageText('the disconnect screen', screen, (text) => text === '🔌 «google» (Google) runs on the key in GEMINI_API_KEY, and OpenCode stores nothing for it: it stays active while that variable is set. To drop it, unset the variable and restart OpenCode.');
     assert.deepEqual(driverC.getKeyboardLabels(getCurrent(screen)), [['⬅️ Back']], 'nothing to remove: no «Yes» that would change nothing');
     assert.ok(!driverC.listMessages().some((message) => message.text.includes('fixture-gemini-key')), 'the key is never shown');
   });
-  it('⚙️ → a store login → 🔌 Disconnect: the question names it and its provider, «🔌 Yes, disconnect …» removes its sign-in from OpenCode\'s own store, the answer says so, and it leaves /accounts with its name (final review 3, Critical 1)', async () => {
+  it('⚙️ → a store login → 🗑 Remove, as on every account\'s screen: the disconnect question names it and its provider, «🔌 Yes, disconnect …» removes its sign-in from OpenCode\'s own store, the answer says so, and it leaves /accounts with its name (final review 3, Critical 1)', async () => {
     assert.equal(readJson(getStoreAuthFile()).openrouter?.type, 'api', 'step 2 left «Team» signed in in the store');
     const screen = await openAccounts(driverA, topicA.threadId);
     assert.ok(screen.text.includes('\n\n• Team — OpenRouter · '), screen.text);
@@ -782,7 +782,8 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverA.waitForMessageText('⚙️ Which account?', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
     await tapButton(driverA, screen, 'OpenCode · Team · openrouter');
     await driverA.waitForMessageText('Team\'s own screen', screen, (text) => text.startsWith('🔌 OpenCode account «Team»'));
-    await tapButton(driverA, screen, '🔌 Disconnect');
+    assert.deepEqual(driverA.getKeyboardLabels(getCurrent(screen)), [['🔑 Sign in again'], ['✏️ Rename'], ['🗑 Remove'], ['⬅️ Back']], 'the store login\'s screen has the 🗑 Remove of every account');
+    await tapButton(driverA, screen, '🗑 Remove');
     await driverA.waitForMessageText('the disconnect question', screen, (text) => text === enDict['accounts.confirmDisconnectStore'].replace('{name}', 'Team').replace('{provider}', 'OpenRouter'));
     assert.deepEqual(driverA.getKeyboardLabels(getCurrent(screen)), [[enDict['accounts.confirmDisconnectButton'].replace('{name}', 'Team')], ['⬅️ Back']]);
     assert.equal(readJson(getStoreAuthFile()).openrouter?.type, 'api', 'the question changes nothing');

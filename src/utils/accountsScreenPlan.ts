@@ -6,8 +6,8 @@
  *     «OpenCode» sections — every account one block (its line, the usage lines under it), blocks one blank line apart — three
  *     hint lines, then «Choose active account:»; one full-width button per account (Claude first, then OpenCode in OpenCode's
  *     provider order), `⚙️ Manage` and `➕ Add`, and the «use the account for all topics» row while a topic has its own Claude pick;
- *   - ⚙️ MANAGE: «Which account?» and one button per account, then the ACCOUNT screen: 🔑 sign in again · ✏️ rename · 🗑 remove
- *     (a store login of OpenCode: 🔌 disconnect) · ⬅️ back;
+ *   - ⚙️ MANAGE: «Which account?» and one button per account, then the ACCOUNT screen, the same for every account: 🔑 sign in
+ *     again · ✏️ rename · 🗑 remove (a store login of OpenCode: its question is the disconnect from OpenCode's own store) · ⬅️ back;
  *   - the REMOVAL question of a named OpenCode login (how many topics run on it and where they go) and of a store login;
  *   - ➕ ADD: the service menu (Claude's two kinds, OpenCode's featured providers in OpenCode's order, `More providers…`, `✍️ Type
  *     a provider id`) and the provider pages (10 per page, by name).
@@ -274,10 +274,10 @@ export function buildClaudeAccountView(account: ClaudeScreenAccount): ScreenView
 
 /**
  * An OpenCode account's own screen (`ref`: its place in the message's list): its provider and sign-in, the topics on it, its
- * usage; 🔑 · ✏️ · 🗑 (a store login: 🔌 disconnect) · ⬅️ (back to ⚙️'s list).
+ * usage; 🔑 · ✏️ · 🗑 · ⬅️ (back to ⚙️'s list) — the same buttons as every account. 🗑 of a store login asks to disconnect it from
+ * OpenCode's own store ({@link buildOpenCodeRemoveView}).
  */
 export function buildOpenCodeAccountView(account: OpenCodeScreenAccount, ref: OpenCodeButtonRef): ScreenView {
-  const isNamed = account.account.id !== openCodeStoreAccountId;
   const text = [
     t('accounts.screen.openCodeTitle', { name: account.account.label }),
     formatOpenCodeAccountDetail(account.account),
@@ -289,7 +289,7 @@ export function buildOpenCodeAccountView(account: OpenCodeScreenAccount, ref: Op
     rows: [
       [{ text: t('accounts.signInAgainButton'), data: buildAccountOpenCodeCallback('ocsi', ref) }],
       [{ text: t('accounts.renameButton'), data: buildAccountOpenCodeCallback('ocrn', ref) }],
-      [{ text: isNamed ? t('account.removeButton') : t('accounts.disconnectStoreButton'), data: buildAccountOpenCodeCallback('ocrm', ref) }],
+      [{ text: t('account.removeButton'), data: buildAccountOpenCodeCallback('ocrm', ref) }],
       [{ text: t('account.backButton'), data: accountManageCallback }],
     ],
   };

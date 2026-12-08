@@ -535,7 +535,7 @@ anything else re-renders the screen so the ✓ follows); the page's models are a
 a named login (`acct_ocrmok_` or `/accounts remove <name>`) goes through the `removeOpenCodeLogin` port (`bot.ts` `removeNamedOpenCodeLogin`, D21): its sign-ins
 under way stop (`cancelOpenCodeOAuthLoginsOfAccount`), the topics on it move to the store login with their conversation, even mid-turn (a topic waiting on a
 usage limit of that login takes the operator-pick path instead: the wait is dropped and the work continues at once), then its files go and its server stops;
-the confirmation counts the topics and names where they go. A store login is disconnected (`disconnectOpenCodeProvider`, `/disconnect`'s flow). Typed
+the confirmation counts the topics and names where they go. A store login's 🗑 (the same button as every account's) disconnects it (`disconnectOpenCodeProvider`, `/disconnect`'s flow). Typed
 `use|login|remove <name>` find a Claude account first, then an OpenCode one by its name; `/accounts use <provider>/<model>` (a value with a `/`; never in General)
 is the typed model pick. The factory returns `pickClaudeAccount` (the `/accounts` pick, login check included) for the `/limits` board.
 

@@ -1328,7 +1328,6 @@ export const ruDict: Record<string, string> = {
   'accounts.screen.topics': 'Топиков на нём: {count}.',
   'accounts.signInAgainButton': '🔑 Войти заново',
   'accounts.renameButton': '✏️ Переименовать',
-  'accounts.disconnectStoreButton': '🔌 Отключить',
   'accounts.confirmRemoveOpenCode': '🗑 Удалить аккаунт OpenCode «{name}» ({detail})? Его вход будет удалён. {topics}',
   'accounts.removeNoTopics': 'На нём не работает ни один топик.',
   'accounts.removeTopicsMove': 'Топиков на нём: {count} — они перейдут на «{store}» вместе с разговором.',

@@ -1324,7 +1324,6 @@ export const frDict: Record<string, string> = {
   'accounts.screen.topics': 'Sujets dessus : {count}.',
   'accounts.signInAgainButton': '🔑 Se reconnecter',
   'accounts.renameButton': '✏️ Renommer',
-  'accounts.disconnectStoreButton': '🔌 Déconnecter',
   'accounts.confirmRemoveOpenCode': '🗑 Supprimer le compte OpenCode «{name}» ({detail}) ? Sa connexion est effacée. {topics}',
   'accounts.removeNoTopics': 'Aucun sujet ne tourne dessus.',
   'accounts.removeTopicsMove': 'Sujets dessus : {count} — ils passent sur «{store}» avec leur conversation.',

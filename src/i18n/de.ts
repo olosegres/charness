@@ -1324,7 +1324,6 @@ export const deDict: Record<string, string> = {
   'accounts.screen.topics': 'Themen darauf: {count}.',
   'accounts.signInAgainButton': '🔑 Neu anmelden',
   'accounts.renameButton': '✏️ Umbenennen',
-  'accounts.disconnectStoreButton': '🔌 Trennen',
   'accounts.confirmRemoveOpenCode': '🗑 Das OpenCode-Konto «{name}» ({detail}) entfernen? Seine Anmeldung wird gelöscht. {topics}',
   'accounts.removeNoTopics': 'Kein Thema läuft darauf.',
   'accounts.removeTopicsMove': 'Themen darauf: {count} — sie wechseln mit ihrem Gespräch zu «{store}».',

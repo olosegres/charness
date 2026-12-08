@@ -1324,7 +1324,6 @@ export const esDict: Record<string, string> = {
   'accounts.screen.topics': 'Temas con ella: {count}.',
   'accounts.signInAgainButton': '🔑 Volver a iniciar sesión',
   'accounts.renameButton': '✏️ Renombrar',
-  'accounts.disconnectStoreButton': '🔌 Desconectar',
   'accounts.confirmRemoveOpenCode': '🗑 ¿Eliminar la cuenta de OpenCode «{name}» ({detail})? Se borra su inicio de sesión. {topics}',
   'accounts.removeNoTopics': 'Ningún tema funciona con ella.',
   'accounts.removeTopicsMove': 'Temas con ella: {count} — pasan a «{store}» con su conversación.',

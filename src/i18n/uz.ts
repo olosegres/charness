@@ -1324,7 +1324,6 @@ export const uzDict: Record<string, string> = {
   'accounts.screen.topics': 'Unda {count} ta mavzu ishlaydi.',
   'accounts.signInAgainButton': '🔑 Qayta kirish',
   'accounts.renameButton': '✏️ Nomini o‘zgartirish',
-  'accounts.disconnectStoreButton': '🔌 Uzish',
   'accounts.confirmRemoveOpenCode': '🗑 OpenCode hisobi «{name}» ({detail}) o‘chirilsinmi? Uning kirishi o‘chiriladi. {topics}',
   'accounts.removeNoTopics': 'Unda hech bir mavzu ishlamaydi.',
   'accounts.removeTopicsMove': 'Undagi mavzular: {count} — ular suhbati bilan «{store}» ga o‘tadi.',

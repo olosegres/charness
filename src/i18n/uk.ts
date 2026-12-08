@@ -1330,7 +1330,6 @@ export const ukDict: Record<string, string> = {
   'accounts.screen.topics': 'Топіків на ньому: {count}.',
   'accounts.signInAgainButton': '🔑 Увійти знову',
   'accounts.renameButton': '✏️ Перейменувати',
-  'accounts.disconnectStoreButton': '🔌 Відключити',
   'accounts.confirmRemoveOpenCode': '🗑 Видалити обліковий запис OpenCode «{name}» ({detail})? Його вхід буде видалено. {topics}',
   'accounts.removeNoTopics': 'На ньому не працює жоден топік.',
   'accounts.removeTopicsMove': 'Топіків на ньому: {count} — вони перейдуть на «{store}» разом із розмовою.',

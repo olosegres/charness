@@ -1318,7 +1318,6 @@ export const jaDict: Record<string, string> = {
   'accounts.screen.topics': '{count} 件のトピックがこれで動いています。',
   'accounts.signInAgainButton': '🔑 再サインイン',
   'accounts.renameButton': '✏️ 名前を変更',
-  'accounts.disconnectStoreButton': '🔌 切断',
   'accounts.confirmRemoveOpenCode': '🗑 OpenCode アカウント «{name}»（{detail}）を削除しますか？サインインは消去されます。{topics}',
   'accounts.removeNoTopics': 'これで動いているトピックはありません。',
   'accounts.removeTopicsMove': 'これで動いているトピック: {count} — 会話ごと «{store}» に移ります。',

@@ -120,7 +120,9 @@ test('⚙️: «Which account?», one button per account in the screen\'s order 
   assert.equal(named.text, '🔌 OpenCode account «Second»\nOpenAI · ChatGPT plus, second@example.com\nTopics on it: 1.\n    ⏱ 5h 91%');
   assert.deepEqual(getLabels(named), [['🔑 Sign in again'], ['✏️ Rename'], ['🗑 Remove'], ['⬅️ Back']]);
   assert.deepEqual(getData(named), [['acct_ocsi_7_1'], ['acct_ocrn_7_1'], ['acct_ocrm_7_1'], ['acct_mgl']]);
-  assert.equal(getLabels(buildOpenCodeAccountView(openCode[0], { revision: 7, index: 0 }))[2][0], '🔌 Disconnect', 'a store login is disconnected, not removed');
+  const store = buildOpenCodeAccountView(openCode[0], { revision: 7, index: 0 });
+  assert.deepEqual(getLabels(store), [['🔑 Sign in again'], ['✏️ Rename'], ['🗑 Remove'], ['⬅️ Back']], 'a store login is removed from the same 🗑 as every account (its question says what that does)');
+  assert.deepEqual(getData(store), [['acct_ocsi_7_0'], ['acct_ocrn_7_0'], ['acct_ocrm_7_0'], ['acct_mgl']]);
 });
 
 test('the removal question: a named login names its topics and where they go (the store login, or nowhere: they keep the conversation); a store login is a disconnect', () => {

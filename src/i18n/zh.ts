@@ -1318,7 +1318,6 @@ export const zhDict: Record<string, string> = {
   'accounts.screen.topics': '有 {count} 个话题在用它。',
   'accounts.signInAgainButton': '🔑 重新登录',
   'accounts.renameButton': '✏️ 重命名',
-  'accounts.disconnectStoreButton': '🔌 断开',
   'accounts.confirmRemoveOpenCode': '🗑 删除 OpenCode 账号 «{name}»（{detail}）？它的登录将被删除。{topics}',
   'accounts.removeNoTopics': '没有话题在用它。',
   'accounts.removeTopicsMove': '在用它的话题：{count} — 它们将连同对话移到 «{store}»。',

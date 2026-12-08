@@ -660,7 +660,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
     await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocmg', 1));
     assert.equal(harness.edits.at(-1)?.text, '🔌 OpenCode account «openrouter»\nOpenRouter · API key\nNo topic runs on it.');
     assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [[oc(screen.messageId!, 'ocsi', 1)], [oc(screen.messageId!, 'ocrn', 1)], [oc(screen.messageId!, 'ocrm', 1)], ['acct_mgl']]);
-    assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).map((row) => row[0]), ['🔑 Sign in again', '✏️ Rename', '🔌 Disconnect', '⬅️ Back']);
+    assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).map((row) => row[0]), ['🔑 Sign in again', '✏️ Rename', '🗑 Remove', '⬅️ Back']);
     await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrm', 1));
     assert.match(harness.edits.at(-1)?.text ?? '', /^🔌 Disconnect «openrouter» \(OpenRouter\)\? Its sign-in is removed from OpenCode's own store/);
     assert.deepEqual(disconnected, [], 'asking disconnects nothing');
