@@ -392,6 +392,23 @@ export function getOpenCodeStoreAccountLabel(storeLabels: Readonly<Record<string
 }
 
 /**
+ * @description Whether a ➕ Add is giving `provider` its FIRST account — OpenCode's own store login: the bot keeps the name the operator gave
+ * it, and a COMPLETE list ({@link readOpenCodeAccounts}) has no store login of the provider — none stored and none OpenCode enables by
+ * itself (an environment variable, `opencode.json`). A renamed environment-key login has a kept name and nothing in `auth.json` too, but it
+ * is listed: its sign-in again is not an add. An incomplete list (the server down) proves nothing, so it is never taken as an add.
+ */
+export function checkIsOpenCodeStoreLoginBeingAdded(input: {
+  provider: string;
+  storeLabels: Readonly<Record<string, string>>;
+  read: { accounts: readonly Pick<OpenCodeAccount, 'id' | 'provider'>[]; isComplete: boolean };
+}): boolean {
+  const { provider, storeLabels, read } = input;
+  return storeLabels[provider] !== undefined
+    && read.isComplete
+    && !read.accounts.some((account) => account.id === openCodeStoreAccountId && account.provider === provider);
+}
+
+/**
  * @description Whether every request on an OpenCode account is billed per use: it signed in with an API key (OpenRouter included), or the
  * store reads the provider's key from an environment variable. A subscription login (ChatGPT) is not; nor is a provider OpenCode enables
  * without a key (a local or a free one).

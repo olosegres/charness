@@ -492,7 +492,7 @@ import {
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, formatOpenCodeAccountTitle, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
 import { createPendingOpenCodeMoves, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
-import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, readOpenCodeAccounts, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeProfile } from './utils/openCodeProfiles';
+import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, readOpenCodeAccounts, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeProfile } from './utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
@@ -11076,12 +11076,15 @@ function checkIsOpenCodeSignInUnderWay(account: { provider: string; profileId?: 
 }
 
 /**
- * Whether a ➕ Add is giving `provider` its first account — OpenCode's own store login: the bot keeps the name the operator gave it, and the
- * store holds no sign-in of the provider yet. (A re-sign-in of an existing store login through `/connect` has its sign-in already.)
+ * The providers among `providers` whose FIRST account — OpenCode's own store login — a ➕ Add is giving them (`checkIsOpenCodeStoreLoginBeingAdded`
+ * over the accounts as listed now, environment-key logins included). Read only while a menu of a store login is kept: it asks the running
+ * OpenCode server for its provider catalog (never starts one).
  */
-function checkIsStoreLoginBeingAdded(provider: string): boolean {
-  return state.getOpenCodeDefaultLabels()[provider] !== undefined
-    && readOpenCodeCredentials(getOpenCodeAuthFilePath({ XDG_DATA_HOME: getOpenCodeStoreDataHome() }))?.[provider] === undefined;
+async function getStoreLoginsBeingAdded(providers: readonly string[]): Promise<Set<string>> {
+  if (providers.length === 0) return new Set(); // no store login's menu kept: no catalog read
+  const read = readOpenCodeAccountsOfCatalog(await readOpenCodeProviderCatalog({ isServerStartAllowed: false }));
+  const storeLabels = state.getOpenCodeDefaultLabels();
+  return new Set(providers.filter((provider) => checkIsOpenCodeStoreLoginBeingAdded({ provider, storeLabels, read })));
 }
 
 /** The named logins a «➕ Add» created that have not signed in yet: removed once their first sign-in is cancelled or never starts. */
@@ -11583,8 +11586,9 @@ command(escapeCommandNames, async (ctx, key) => {
     // The sign-in method menu of an account a ➕ Add just created, not tapped yet: /esc ends that sign-in, and the account goes with it — a
     // named login at once, a provider's first (store) login's name at the next name check — so its name is free again (final review 3 W1,
     // final review 4 W1).
+    const storeLoginsBeingAdded = await getStoreLoginsBeingAdded([...connectMethodLists.values()].flatMap((menu) => (menu.profile === undefined ? [menu.providerId] : [])));
     const endedMenus = endWaitingConnectMenus(connectMethodLists.values(), keyToString(key), (menu) => (menu.profile === undefined
-      ? checkIsStoreLoginBeingAdded(menu.providerId)
+      ? storeLoginsBeingAdded.has(menu.providerId)
       : newOpenCodeLogins.checkIsNew(menu.profile.id)));
     if (endedMenus.length > 0) {
       const account = await getOpenCodeAccountTitle(endedMenus[0].providerId, endedMenus[0].profile);

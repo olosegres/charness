@@ -627,6 +627,14 @@ export class FakeTelegram {
     return message.message_id;
   }
 
+  /**
+   * @description How many updates the bot has not taken yet. Telegraf handles one `getUpdates` batch whole before it asks for the next, so
+   * an update pushed once this is 0 is handled after everything pushed before it.
+   */
+  countPendingUpdates(): number {
+    return this.pendingUpdates.length;
+  }
+
   /** @description The calls of one method, in order. */
   listCalls(method: string): FakeTelegramCall[] {
     return this.calls.filter((call) => call.method === method);

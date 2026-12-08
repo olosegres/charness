@@ -27,7 +27,8 @@
  *      seconds and its name is taken again;
  *  11. ➕ More providers… (10 a page), ✍️ a typed provider id, «Name it «…»»; an environment-key account's 🔌 screen (⬅️ Back only);
  *  12. ⚙️ → a store login → 🔌 Disconnect: the question, «Yes», the sign-in gone from OpenCode's own store and the account from /accounts;
- *  13. /esc at the method menu of a provider's first account (the store login a ➕ is adding) gives its name back.
+ *  13. /esc at the method menu of a provider's first account (the store login a ➕ is adding) gives its name back;
+ *  14. /esc at the method menu of an environment-key account's sign-in again is not «was not kept»: the account and its name stay.
  *
  * Nothing leaves the machine: every server is on loopback, every agent a fake, and the fake ChatGPT tokens are expired (the usage
  * poller never sends one). Everything the test starts is stopped in `after`.
@@ -820,5 +821,35 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     // The same name again: accepted — the cancelled first account no longer holds it.
     await escAtMenu(await addAcmeMain());
     assert.equal(readJson(getStoreAuthFile()).acme01, undefined, 'nothing was signed in');
+  });
+  it('/esc at the method menu of an environment-key account signing in again is NOT «the new account … was not kept»: the account and its name stay (mini-review 13, W1)', async () => {
+    // google (the environment-key step) has nothing in OpenCode's own store; renamed, the bot keeps a name for it — the two things a
+    // provider's first account being added also has. Its 🔑 opens a method menu of its own.
+    fakeOpenCode.addAuthMethods('google', [{ type: 'oauth', label: 'Google browser' }, { type: 'api', label: 'Manually enter API Key' }]);
+    const screen = await openAccounts(driverC, topicC.threadId);
+    await driverC.tapAndAwaitAnswer(screen, 'acct_mgl');
+    await driverC.waitForMessageText('⚙️ Which account?', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
+    await tapButton(driverC, screen, 'OpenCode · google');
+    await driverC.waitForMessageText('google\'s own screen', screen, (text) => text.startsWith('🔌 OpenCode account «google»'));
+    await tapButton(driverC, screen, '✏️ Rename');
+    const renamePrompt = await driverC.waitForMessage('the rename prompt', (message) => message.message_id > screen.message_id && message.text.startsWith('✏️ New name for «google»'));
+    fakeTelegram.pushOperatorMessage(topicC.threadId, 'Gemini Work');
+    await driverC.waitForMessage('the rename answer', (message) => message.message_id > renamePrompt.message_id && message.text === enDict['account.renamed'].replace('{old}', 'google').replace('{name}', 'Gemini Work'));
+
+    const manage = await openAccounts(driverC, topicC.threadId);
+    await driverC.tapAndAwaitAnswer(manage, 'acct_mgl');
+    await driverC.waitForMessageText('⚙️ Which account?', manage, (text) => text.startsWith(enDict['accounts.manageTitle']));
+    await tapButton(driverC, manage, 'OpenCode · Gemini Work · google');
+    await driverC.waitForMessageText('Gemini Work\'s own screen', manage, (text) => text.startsWith('🔌 OpenCode account «Gemini Work»'));
+    await tapButton(driverC, manage, '🔑 Sign in again');
+    const menu = await driverC.waitForMessage('the method menu', (message) => message.message_id > manage.message_id && message.text.startsWith('🔐 «Gemini Work» (Google) — how to sign in?'));
+    fakeTelegram.pushOperatorMessage(topicC.threadId, '/esc');
+    // The /esc taken in a batch of its own: the /accounts pushed after it is handled after it, so its answer means the /esc is done.
+    await getCharness().waitFor('the /esc taken by the bot', replyTimeoutMs, () => fakeTelegram.countPendingUpdates() === 0);
+    const after = await openAccounts(driverC, topicC.threadId);
+    const wrongLine = enDict['connect.newAccountCancelled'].replace('{account}', '«Gemini Work» (Google)');
+    assert.ok(!driverC.listMessages().some((message) => message.message_id > menu.message_id && message.text === wrongLine), 'no «was not kept» for an account that stays');
+    assert.ok(after.text.includes('\n\n• Gemini Work — Google · key from GEMINI_API_KEY'), `the account keeps its name: ${after.text}`);
+    assert.equal((readPersistedState(getLayout()).openCodeDefaultLabels as Record<string, string> | undefined)?.google, 'Gemini Work', 'its name is still kept');
   });
 });

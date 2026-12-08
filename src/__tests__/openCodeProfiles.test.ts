@@ -17,6 +17,7 @@ import { checkClaudeProfileLabel } from '../utils/claudeProfileLabels';
 import {
   checkIsOpenCodeAccountMetered,
   checkIsOpenCodeProfileSignedIn,
+  checkIsOpenCodeStoreLoginBeingAdded,
   createOpenCodeProfile,
   createOpenCodeWorkerAccounts,
   deriveOpenCodeProfileId,
@@ -323,6 +324,20 @@ test('readOpenCodeAccounts says whether the list is complete: the catalog known,
   const halfWritten = read({ catalog });
   assert.equal(halfWritten.isComplete, false, 'a half-written auth.json is no proof that a sign-in is gone');
   assert.deepEqual(halfWritten.accounts.map(({ provider }) => provider), ['openrouter']);
+});
+
+test('a provider\'s first store login is being added only while the bot keeps a name for it and a complete list has no store login of it: an environment-key login with a name is not (mini-review 13, W1)', (context) => {
+  const directory = createTempDirectory(context, 'open-code-being-added-');
+  const storeDataHome = path.join(directory, 'store-xdg');
+  const catalog = { providers: [{ id: 'google', name: 'Google', source: 'env' as const, env: ['GEMINI_API_KEY'] }, { id: 'acme', name: 'Acme', source: 'custom' as const, env: [] }], connected: ['google'] };
+  const storeLabels = { google: 'Gemini Work', acme: 'Acme Main' };
+  const read = (input: { catalog: typeof catalog | null }) => readOpenCodeAccounts({ dataDir: directory, storeDataHome, catalog: input.catalog, env: { GEMINI_API_KEY: 'fixture-key' }, storeLabels });
+  assert.equal(checkIsOpenCodeStoreLoginBeingAdded({ provider: 'acme', storeLabels, read: read({ catalog }) }), true, 'named at ➕, nothing signed in: being added');
+  assert.equal(checkIsOpenCodeStoreLoginBeingAdded({ provider: 'google', storeLabels, read: read({ catalog }) }), false, 'an environment-key login stays: it is listed, though its key is in no auth.json');
+  assert.equal(checkIsOpenCodeStoreLoginBeingAdded({ provider: 'acme', storeLabels: {}, read: read({ catalog }) }), false, 'no name kept: no ➕ named it');
+  assert.equal(checkIsOpenCodeStoreLoginBeingAdded({ provider: 'acme', storeLabels, read: read({ catalog: null }) }), false, 'an incomplete list proves nothing');
+  writeAuth(storeDataHome, { acme: { type: 'api', key: 'sk-acme-secret' } });
+  assert.equal(checkIsOpenCodeStoreLoginBeingAdded({ provider: 'acme', storeLabels, read: read({ catalog }) }), false, 'a stored sign-in: a sign-in again, not an add');
 });
 
 test('an OpenCode account is billed per use when it signed in with an API key or the store reads its key from the environment; a subscription, a config-enabled or a keyless provider is not', () => {
