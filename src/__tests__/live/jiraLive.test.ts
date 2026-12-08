@@ -46,7 +46,8 @@
  *     the ports, the working folder — checked before anything starts
  *   → boot: Jira-only, nothing but run-isolated.sh's variables; the poll's JQL
  *     names only the allowlisted project
- *   → the requester assigns five issues to the AI; the AI assigns one to itself
+ *   → the requester assigns five issues to the AI; the AI assigns one to itself (a request like any other: answered, handed
+ *     back to its reporter)
  *   → R34: the requester hands an issue over twice while its agent still works
  *     (Claude Code reads the second prompt only after the running turn ends):
  *     the first request superseded and answered in full, the second — whose
@@ -93,7 +94,7 @@
  *     in a comment of an issue the requester holds (not handed over), is answered by a comment within the
  *     mention window — a request of origin `trackerMention`, the assignee and the status unchanged
  *   → every Jira session's MCP servers: only the bot's own (R8)
- *   → the self-assigned issue: no request, nothing posted
+ *   → no Telegram path was reached
  *   end: charness stopped, its private tmux server removed, the issues moved to a
  *   finished status (left in place as test data), the default tmux server unchanged
  */
@@ -798,7 +799,7 @@ describe('Jira connector live run (J8)', { skip: liveEnvFile ? false : 'set JIRA
     report(`poll JQL projects: ${JSON.stringify(getPollJqlProjectKeys(charnessOutput))}`);
   });
 
-  it('the requester assigns five issues to the AI and the AI assigns one to itself: five requests, one ignored', async () => {
+  it('the requester assigns five issues to the AI and the AI assigns one to itself: a request each, none for the probe issue', async () => {
     const runMarker = path.basename(runLogPath, '.log');
     for (const scenario of [...sessionScenarios, 'self', 'probe'] as const) {
       const text = scenario === 'self' || scenario === 'probe' ? scenarioTexts.idle : scenarioTexts[scenario];
@@ -809,13 +810,20 @@ describe('Jira connector live run (J8)', { skip: liveEnvFile ? false : 'set JIRA
     await aiClient.assignIssue(getIssueKey('self'), config.accountId);
 
     const answeredKeys = answeredScenarios.map(getIssueKey);
-    await waitFor('a request for every assigned issue and the self-assigned one ignored', answerTimeoutMs, () => {
+    const requestedKeys = [...answeredKeys, getIssueKey('self')];
+    await waitFor('a request for every assigned issue and the self-assigned one', answerTimeoutMs, () => {
       const decisions = getPolledDecisions(charnessOutput);
-      return answeredKeys.every((issueKey) => decisions.some((entry) => entry.issueKey === issueKey && entry.decision === 'request'))
-        && decisions.some((entry) => entry.issueKey === getIssueKey('self') && entry.decision === 'selfAuthored');
+      return requestedKeys.every((issueKey) => decisions.some((entry) => entry.issueKey === issueKey && entry.decision === 'request'));
     });
     const requestKeys = getPolledDecisions(charnessOutput).filter((entry) => entry.decision === 'request').map((entry) => entry.issueKey);
-    assert.deepEqual([...requestKeys].sort(), [...answeredKeys].sort(), 'one request each, none for the probe issue');
+    assert.deepEqual([...requestKeys].sort(), [...requestedKeys].sort(), 'one request each, none for the probe issue');
+  });
+
+  it('the self-assigned issue is a request like any other: the agent answers by a comment, and the issue goes back to its reporter — the requester — not to the AI', async () => {
+    const issueKey = getIssueKey('self');
+    const state = await waitForHandBack(issueKey, answerTimeoutMs, (comments) => comments.length > 0);
+    assert.equal(state.assigneeAccountId, getRequester().accountId, 'handed back to the reporter');
+    report(`self ${issueKey}: ${getAiComments(state).length} comment(s)`);
   });
 
   it('the agents and the private tmux server hold no instance variable (R32)', async () => {
@@ -1326,10 +1334,7 @@ describe('Jira connector live run (J8)', { skip: liveEnvFile ? false : 'set JIRA
     }
   });
 
-  it('the self-assigned issue got no request and no comment; no Telegram path was reached', async () => {
-    const state = await getRequester().getIssueState(getIssueKey('self'));
-    assert.deepEqual(state.comments, []);
-    assert.equal(state.assigneeAccountId, config.accountId, 'still with the AI, handed nowhere');
+  it('no Telegram path was reached', async () => {
     assert.ok(!charnessOutput.includes(telegramCallRefusedLogPrefix), 'no Telegram API call reached the guard');
     assert.ok(!charnessOutput.includes(TelegramDisabledError.name));
     assert.ok(!charnessOutput.includes(notTelegramChatPhrase), 'no Telegram primitive was handed a Jira conversation');

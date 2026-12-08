@@ -22,16 +22,18 @@ export const jiraHeldMentionKeepMs = 2 * msPerDay;
 
 /**
  * @name JiraTriggerOutcome
- * @description `request` — a request was opened; `selfAuthored` — the AI account
- * made the change itself; `parked` — the issue was over its run budget (and, under an
+ * @description `request` — a request was opened; `parked` — the issue was over its run budget (and, under an
  * `updates-paused:` or `held-mention:` trigger id, a pause of the issue's updates and a
  * mention that pause or a failed post held back: neither decides a comment);
  * `untrusted` — the hand-over (or the mention, or the comment) was made by someone the trusted
- * group does not back; `covered` — with `wakeOnComment` off, a mention by the requester of an
- * open hand-over request of the issue, recorded and not delivered (it opens no request and
- * counts for nothing); `update` — a comment that reached the agent inside an open hand-over
+ * group does not back; `covered` — the issue's own open request already has the agent on it: with
+ * `wakeOnComment` off, a mention by the requester of an open hand-over request of the issue, and
+ * always a change the AI account made itself while its own request is open — recorded and not
+ * delivered (it opens no request and counts for nothing); `update` — a comment that reached the agent inside an open hand-over
  * request (an issue update), or alongside a newer comment's request of the same poll (it opens
- * no request and counts for nothing).
+ * no request and counts for nothing); `selfAuthored` — no longer written: older versions recorded
+ * with it a change the AI account made itself and opened no request for it (now such a hand-over is
+ * a request), and a log still holds those lines — the trigger they name stays decided.
  */
 export type JiraTriggerOutcome = 'request' | 'selfAuthored' | 'parked' | 'untrusted' | 'covered' | 'update';
 

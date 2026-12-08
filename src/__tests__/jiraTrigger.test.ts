@@ -81,6 +81,18 @@ describe('getRequester (R24)', () => {
     assert.equal(getRequester({ triggerId: createdTriggerId, kind: 'created', author: automation }, [assignedToAi], reporter, aiAccountId), reporter);
   });
 
+  it('the AI account handing the issue to itself: the nearest earlier person, else the reporter — never the AI account, so an issue it reported itself has no requester', () => {
+    const aiAccount: JiraAccount = { accountId: aiAccountId, accountType: 'atlassian' };
+    const bySomeone = createHistory('050', '2026-10-03T08:30:00.000+0000', [{ field: 'priority' }], { accountId: 'nearer-person', accountType: 'atlassian' });
+    const bySelf = createHistory('100', '2026-10-03T09:00:00.000+0000', [{ field: 'assignee', to: aiAccountId }], aiAccount);
+    const withPerson = [bySomeone, bySelf];
+    assert.equal(getRequester(getIssueTrigger(withPerson, match, reporter), withPerson, reporter, aiAccountId)?.accountId, 'nearer-person');
+    assert.equal(getRequester(getIssueTrigger([bySelf], match, reporter), [bySelf], reporter, aiAccountId), reporter);
+    assert.equal(getRequester(getIssueTrigger([bySelf], match, aiAccount), [bySelf], aiAccount, aiAccountId), null);
+    // Created already assigned by the AI account: its creation is the trigger, and nothing came before it.
+    assert.equal(getRequester({ triggerId: createdTriggerId, kind: 'created', author: aiAccount }, [], aiAccount, aiAccountId), null);
+  });
+
   it('a missing account type is read as a person', () => {
     assert.equal(checkIsPersonAccount({ accountId: 'x' }), true);
     assert.equal(checkIsPersonAccount(automation), false);

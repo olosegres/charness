@@ -51,7 +51,8 @@ Operator-facing setup steps: the public `SETUP.md` § "Jira setup".
 2. Per issue: allowlist re-checked on what Jira returned → still assigned to the AI account and in a trigger
    status → trigger detected (`trigger.ts`: the NEWEST changelog entry that assigned the issue or moved it into
    a trigger status, else the creation; changelog pages are read newest first, only as far as needed) →
-   already seen? (`triggerLog.ts`) → self-authored? → with `trustedGroup`: is the HAND-OVER backed by the group?
+   already seen? (`triggerLog.ts`) → the AI account's own change while the issue's own request is open? (`covered`, see «An issue
+   the AI account hands to itself» below) → with `trustedGroup`: is the HAND-OVER backed by the group?
    (see below; if not, `untrusted`: a fixed notice, the issue handed back, no request) → run budget (over it the
    issue is `parked` with a notice and handed back) → a task-agent slot (see "The cap on task agents" below; an issue
    with no free slot is `queued`, told so once, and decided again by every poll until it is first in the list and a slot is
@@ -79,12 +80,30 @@ Operator-facing setup steps: the public `SETUP.md` § "Jira setup".
    is a recorded decision like `parked` (written BEFORE the notice, so a failed or repeated poll never posts it
    twice; not counted against the run budget; the log line `[jira] poll: PROJ-1 untrusted`), and nothing of the
    issue is fetched for it.
+   **An issue the AI account hands to itself** (it assigns the issue to itself, or creates it already assigned to itself — an
+   agent's run on one issue setting itself the work on another) is a hand-over like any other. Its trigger's author is the AI
+   account, which the trusted group always trusts, so it passes the gate as a trusted account, and it goes through the run
+   budget (counted), the task-agent slot and its queue, and the issue's own request, exactly like a person's; the request's origin
+   is `trackerEvent`, the header says «assigned to you by <the AI account's name>». The AI account is never its own
+   requester: the requester is found as for an automation's change (step 4) — the nearest earlier person in the changelog, else the
+   issue's reporter — and an issue the AI account reported itself, which has neither, gets a request with NO requester: its answer
+   is a comment and nothing is handed back (the issue stays the AI's; a person's comment on it opens a request of its own).
+   Two protections keep that from looping or doubling a run: (1) **no second request while one of the SAME issue is open** — the
+   AI account's own change (an assignment to itself again, a move into a trigger status) while the issue's own request is open
+   (not one the wake-up engine gave up on; a mention request counts too) is the run's own edit: it is recorded `covered`, no request
+   is opened, nothing is posted and the next poll finds it seen — the run that assigns its own issue to itself never starts a
+   parallel run of itself, which would replace the first one; another issue's request covers nothing. (2) **No endless
+   re-trigger from the AI account's own edits**: every change is decided ONCE (the trigger log, after a restart too), the changes
+   a run makes while its request is open start nothing, and a loop of self hand-overs of one issue that go on after the request
+   closed is bounded by the run budget — past `runBudgetPer24h` each is `parked` with its notice, once. Comments on such an issue
+   reach its own request as on any handed issue (below). A `selfAuthored` line that an earlier version wrote in
+   `jira-triggers.jsonl` still reads as a decided trigger; nothing writes it any more.
 3. A restart before the post settled leaves the trigger unrecorded, so the next poll opens a fresh request
    (superseding the old one) rather than leaving a request the agent never saw. Only a crash in the instant
    between a finished post and its record posts a trigger twice. An issue with a post in flight is skipped.
-4. `getRequester`: the trigger's author when a person made the change; for an app or automation the nearest
-   EARLIER person in the changelog (never the AI account), else the reporter — an app can neither read a
-   comment nor take the issue back.
+4. `getRequester`: the trigger's author when a person made the change; for an app or automation — or the AI account
+   itself — the nearest EARLIER person in the changelog (never the AI account), else the reporter (never the AI account
+   either: an issue it reported itself has no requester) — an app can neither read a comment nor take the issue back.
 5. Setup problems refuse the start (bad config, refused token, unknown project or status, another account's
    token); an outage (no answer, 5xx, 429) does not — a mixed Telegram+Jira instance never loses Telegram to a
    Jira outage (`checkIsTransientJiraFailure`, `connector.ts`).
@@ -134,25 +153,12 @@ requester was recorded `covered` with nothing posted — so people unassigned an
 - **Who may wake it.** The comment's author AND last editor trusted (`checkIsCommentTrusted`); otherwise it is
   `untrusted`: recorded, one log line, nothing posted — and its text stays withheld in every prompt.
 - **The requests an update belongs to** (`listUpdateTargetRequests`): the conversation's open hand-overs and its open
-  mentions that may act (`mayAct`: that is the work it does on the issue), none the wake-up engine gave up on; on an
-  issue the AI account handed to itself (its seen hand-over is self-authored: an acting mention's «take up the work»),
-  any open request — the one that took it up is still working on it, so a comment never opens a second agent there. When
-  its own conversation has none, a request holding a task-agent slot in the conversation of an issue LINKED to it (its
-  parent, a sub-task or child, either end of an issue link — `findLinkedWorkingRequest`; the agent created the issue and
-  builds it in that run, say) gets the comments: an update of that request in that conversation whose header names the
-  commented issue ("New on PROJ-2 (an issue linked to PROJ-1, which that request is on) …") and carries only its new
-  comments (that conversation's context ledger is its own issue's) — recorded on the commented issue, its watermark the
-  newest comment DELIVERED (one written between the scan and the read of the issue stays new). The agent's answer is a
-  comment on PROJ-1: the header says so, and tells it to answer a person on PROJ-2 with a comment of its own there,
-  @-mentioning them — it offers no `replyToCommentIds`, which resolves only comments shown in the request's own
-  conversation. Linked issues are tried in the order parent, issue links, sub-tasks, children; only allowlisted projects
-  count. When several hold a working request, the one the AI account tied the issue to wins: an issue link the AI account
-  made (a `Link` entry of the commented issue's changelog, which the context already read), or the parent when the AI
-  account created the issue or last changed its parent (`listIssueKeysTiedByAi`); with no such tie the first wins and one
-  log line names the choice — a person who links the issue to another issue at work can then route its comments there.
-  Only when nothing linked works on it does a comment open the issue's own request. On an issue NOT handed to the AI the
-  comment scan does not run: there, only an @-mention reaches it, and a follow-up mention by the requester of an open
-  acting mention goes into that work as an update (`isCovered` counts every slot-holding request with comment wakes on).
+  mentions that may act (`mayAct`: that is the work it does on the issue), none the wake-up engine gave up on. An issue the AI
+  account handed to itself is a handed issue like any other: its own request (the one that self hand-over opened) takes the
+  comments, and with none open a comment opens a request of its own, as below — the comments never go into the run of another
+  issue the AI account created or took it up in. On an issue NOT handed to the AI the comment scan does not run: there, only an
+  @-mention reaches it, and a follow-up mention by the requester of an open acting mention goes into that work as an update
+  (`isCovered` counts every slot-holding request with comment wakes on).
 - **Such a request is open**: ONE **issue update** carries every new
   trusted comment of the poll (`buildJiraUpdatePrompt`: `[Issue update · request req_… is open]`, then the issue's delta —
   the whole issue for a session that does not know it). It is NOT a request: no request is opened, because a new one would
@@ -184,8 +190,8 @@ requester was recorded `covered` with nothing posted — so people unassigned an
   handed issues whose hand-over it saw, with the request an update would go to. One that a later poll finds no longer
   handed (its final answer handed it back, someone took it) — read by its key when the search no longer returns it — has
   its comments read once more: those written before the changelog entry that ended the hand-over (`findLeftHandedAt`)
-  and not delivered yet reach that request as the "finished" update (or a request still open; on an issue the AI account
-  took up in another issue's run with no request of its own known, the linked run's request as above). The gap between a
+  and not delivered yet reach that request as the "finished" update (or a request still open; with none known they are left,
+  and a log line says so). The gap between a
   hand-back and the next poll no longer loses a comment. In memory: a restart forgets what was handed, and a request that
   opens and is answered between two polls is never seen handed, so a comment inside that short window gets no last scan
   (it still rides the issue's next prompt).
@@ -558,13 +564,10 @@ another platform's state.
     `files` (attached and shown in a NEW comment — an edit would wipe them at the next note —, the progress comment let go so the
     note after it starts below), one that replies to comments (`replyToCommentIds`: the mention notifies its author, an edit would
     not), and one too long for one comment (several comments, never cut). Each lets the progress comment go.
-  - **An issue update the request receives lets everything it keeps up to date go** — every one, whichever issue it is about.
-    A comment on the request's OWN issue (`noteIssueUpdate`, which `inbound.ts` calls for every such update: a reply in a thread, in
-    the progress comment's own thread too, and a top-level comment) notes the update's thread and lets go. A comment on an issue
-    LINKED to it that the update path routes to the request (`postLinkedIssueUpdate`, the self-handed issue the agent created or took
-    up: `noteLinkedIssueUpdate`) lets go too but notes NO thread — a thread of the other issue means nothing here, and noting none
-    would clear a thread this issue's own update is still owed. The agent's next note is then a new comment below the person's
-    comment — in the update's thread when it is a reply on the own issue, where the request's answers go by default otherwise — and
+  - **An issue update the request receives lets everything it keeps up to date go.** A comment on the request's issue
+    (`noteIssueUpdate`, which `inbound.ts` calls for every such update: a reply in a thread, in the progress comment's own thread
+    too, and a top-level comment) notes the update's thread and lets go. The agent's next note is then a new comment below the
+    person's comment — in the update's thread when it is a reply, where the request's answers go by default otherwise — and
     the notes after it edit that one. An edit would answer the person silently, above their own comment, and the agent would look as
     if it had ignored them. An update of another request lets nothing of this one go.
   - **An edit that fails.** A refusal that changed nothing — 404 (the comment was deleted), 400, 403 (the AI account may not edit

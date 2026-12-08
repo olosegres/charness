@@ -27,7 +27,7 @@ import { fetchJiraIssueContext, findAccountInContext, type JiraIssueContext } fr
 import { buildJiraDeltaPrompt, buildJiraRequestPrompt, buildJiraUpdatePrompt, type JiraNewComment, type JiraOpenHandOver, type JiraUpdatePromptBase } from './prompt';
 import type { JiraMentionMode } from './config';
 import { actingMentionAttribute, checkIsSlotHoldingOrigin } from '../../trackers/taskAgentSlots';
-import { getIssueDelta, newBlockNote } from './issueDelta';
+import { getIssueDelta } from './issueDelta';
 import type { JiraContextLedger } from './contextLedger';
 import type { SessionPromptText } from '../../postToSession';
 import { clearStoredPromptRefresher, setStoredPromptRefresher } from '../../requests/storedPromptRefresh';
@@ -39,7 +39,8 @@ import type { TaskAgentSlotDecision, TaskAgentSlots } from '../../trackers/taskA
  * @description The Jira connector's inbound side (plan J5, D12/D13/D15/D21): a
  * poll loop, one search per cycle, and per issue the decision chain
  *
- *   allowlist → still matching → no post in flight → trigger (newest changelog pages first) → seen before → self-authored
+ *   allowlist → still matching → no post in flight → trigger (newest changelog pages first) → seen before → the AI account's own
+ *     change while the issue's own request is open (`covered`: no second run of the same issue)
  *     → hand-over backed by the trusted group (only with `trustedGroup`) → run budget → a free task-agent slot (else the
  *     issue waits in the bot's one list, with a comment saying so) → fetch the issue → bind
  *     → open a request → post (not awaited)
@@ -142,15 +143,16 @@ export interface JiraProjectTrigger {
  *  - `seen`        — its trigger was decided before.
  *  - `queued`      — no task-agent slot was free: it joined the bot's wait list and was told so (once). `waiting` — it is
  *    still in the list (skipped; nothing is posted again).
- *  - `selfAuthored`, `parked`, `untrusted`, `covered`, `update`, `request` — the recorded outcomes; `untrusted` — the
+ *  - `parked`, `untrusted`, `covered`, `update`, `request` — the recorded outcomes; `untrusted` — the
  *    hand-over was made by someone the trusted group does not back (a notice and the hand-back, no request; for
- *    a mention or a comment: silent, nothing posted); `covered` — with comment wakes off, a mention by the requester of
- *    the issue's open hand-over request (no request, nothing posted); `update` — the comment went to the agent as an
+ *    a mention or a comment: silent, nothing posted); `covered` — the open request of the issue already has the agent on it:
+ *    with comment wakes off, a mention by the requester of the issue's open hand-over request, and always the AI account's own
+ *    change of an issue whose own request is open (no request, nothing posted); `update` — the comment went to the agent as an
  *    issue update for an open hand-over request (no request).
  *  - `failed`      — an error stopped it; the next poll tries again.
  */
 export type JiraIssueDecision =
-  | 'notAllowed' | 'notMatching' | 'posting' | 'seen' | 'selfAuthored' | 'parked' | 'untrusted' | 'covered' | 'update' | 'queued' | 'waiting' | 'request' | 'failed';
+  | 'notAllowed' | 'notMatching' | 'posting' | 'seen' | 'parked' | 'untrusted' | 'covered' | 'update' | 'queued' | 'waiting' | 'request' | 'failed';
 
 /** Decisions that change nothing, left out of the poll's log line. */
 const quietDecisions: ReadonlySet<JiraIssueDecision> = new Set(['notMatching', 'posting', 'seen', 'waiting']);
@@ -159,7 +161,7 @@ const quietDecisions: ReadonlySet<JiraIssueDecision> = new Set(['notMatching', '
  * Decisions that end a hand-over's wait for a slot: its hand-over is gone, was refused or was handled without one. `notAllowed` is not
  * one: that issue never waited, and its key may not even be an issue key (`makeJiraKey` would throw).
  */
-const waitEndingDecisions: ReadonlySet<JiraIssueDecision> = new Set(['notMatching', 'seen', 'selfAuthored', 'parked', 'untrusted']);
+const waitEndingDecisions: ReadonlySet<JiraIssueDecision> = new Set(['notMatching', 'seen', 'covered', 'parked', 'untrusted']);
 
 /** The decisions of a mention or a comment that leave it to the next poll: it is not decided yet. */
 const undecidedDecisions: ReadonlySet<JiraIssueDecision> = new Set(['queued', 'waiting', 'failed']);
@@ -231,13 +233,6 @@ export interface JiraInboundDeps {
    * update's newest comment is a reply there — or, `null`, where its answers go by default (the answer side). Never throws.
    */
   noteAnswerThread: (requestId: string, threadRootId: string | null) => void;
-  /**
-   * An issue update of ANOTHER issue (a comment on an issue linked to the request's own, `postLinkedIssueUpdate`) reached request
-   * `requestId`'s session: the comments the request keeps up to date are let go, so its next answer is a new comment below the
-   * person's — never a silent edit above it. No thread is noted: a thread of the other issue means nothing here (the answer side).
-   * Never throws.
-   */
-  noteLinkedIssueUpdate: (requestId: string) => void;
   /** A hand-over that has to wait for a slot: the short comment saying so (the answer side), in the trigger's thread when it has one. Never rejects. */
   postQueuedNotice: (issueKey: string, queue: Extract<TaskAgentSlotDecision, { kind: 'queued' }>, threadRootId: string | null) => Promise<void>;
 }
@@ -261,17 +256,6 @@ export function buildJiraTriggerJql(projects: ReadonlyMap<string, JiraProjectTri
 /** What {@link getNewestCommentId} says of an issue with no comment yet: below every real id, so any later comment is newer. */
 const noCommentId = '0';
 
-/** The open request working on an issue linked to a commented one, and what was read of the commented issue to find it. */
-interface JiraLinkedWork {
-  /** The linked issue the request is on. */
-  issueKey: string;
-  requestId: string;
-  origin: RequestOrigin;
-  /** The COMMENTED issue's context. */
-  context: JiraIssueContext;
-  project: JiraProjectTrigger;
-}
-
 /** A request an issue update can belong to: who asked (as the issue's data names them, and by account id), and whether it is a mention's. */
 interface JiraUpdateTarget {
   requestId: string;
@@ -283,31 +267,6 @@ interface JiraUpdateTarget {
 /** The newest of `comments` by id — a prompt built from them carried every comment up to it — or {@link noCommentId} for none. */
 function getNewestCommentId(comments: readonly JiraComment[]): string {
   return comments.reduce((newest, comment) => (compareJiraCommentIds(comment.id, newest) > 0 ? comment.id : newest), noCommentId);
-}
-
-/** A changelog item that changed an issue's parent (a sub-task's, a team-managed or an epic's child's). */
-function checkIsParentChangeItem(item: JiraChangelogHistory['items'][number]): boolean {
-  return ['parent', 'issueparentassociation', 'epic link'].includes(getItemField(item).toLowerCase());
-}
-
-/**
- * The issues the AI account itself tied `context`'s issue to, as its whole changelog shows them (read with the context, no
- * further request): the far end of every issue link the AI account made, and its parent when the AI account set it — at
- * the creation (no entry: it created the issue and no one changed the parent since) or by the parent's last change.
- */
-function listIssueKeysTiedByAi(context: JiraIssueContext, aiAccountId: string): Set<string> {
-  const keys = new Set<string>();
-  for (const history of context.changelog) {
-    if (history.author?.accountId !== aiAccountId) continue;
-    for (const item of history.items) {
-      if ((item.field.toLowerCase() === 'link' || item.fieldId === 'issuelinks') && item.to) keys.add(item.to);
-    }
-  }
-  const { parent, creator } = context.issue.fields;
-  const lastParentChange = context.changelog.filter((history) => history.items.some(checkIsParentChangeItem)).at(-1);
-  const parentSetBy = lastParentChange ? lastParentChange.author : creator;
-  if (parent && parentSetBy?.accountId === aiAccountId) keys.add(parent.key);
-  return keys;
 }
 
 /** The first line of a stored request prompt names its request: `[Request req_… · from: …]`. */
@@ -331,8 +290,6 @@ export class JiraInbound {
   private readonly lastUpdatedByIssue = new Map<string, string>();
   /** Per issue, the issue updates in a row that did not reach the session, and when the next may be tried — in memory only. */
   private readonly updateRetries = new Map<string, { failureCount: number; retryAt: number }>();
-  /** Issues whose seen hand-over the AI account made itself (it took the issue up) — in memory, refreshed by every poll. */
-  private readonly selfAssignedIssueKeys = new Set<string>();
   /**
    * The issues handed to the AI account (their hand-over seen) at the last poll, each with the request its last update went
    * to or would have gone to — in memory only. One that leaves the handed state gets one last comment scan.
@@ -494,6 +451,11 @@ export class JiraInbound {
     return issue.fields.assignee?.accountId === this.deps.aiAccountId && statusId !== undefined && project.triggerStatusIds.has(statusId);
   }
 
+  /** The issue's conversation has a request open that the wake-up engine has not given up on. */
+  private checkIsRequestOpen(issueKey: string): boolean {
+    return this.deps.listOpenRequests(makeJiraKey(issueKey)).some((request) => !request.isWakeStopped);
+  }
+
   /**
    * Every decision one returned issue gets in a poll: the hand-over's, then — with comment wakes on and the issue handed
    * to the AI, once its hand-over is seen — its new comments', else — with mention wakes on — its mentions'.
@@ -538,8 +500,7 @@ export class JiraInbound {
    * @description One last comment scan of each issue that was handed to the AI account at an earlier poll and is not now
    * (handed back, unassigned, moved on): a comment written while it was handed — before the change that ended that —
    * which the agent never got (its final answer came first) is delivered as the "finished" update of the request it was
-   * working on, or to a request still open — on an issue the AI account took up in another issue's run, to that run's
-   * request when no request of its own is known. An issue the search no longer returns is read by its key. Kept for the next
+   * working on, or to a request still open; with no request of the issue known any more it is left. An issue the search no longer returns is read by its key. Kept for the next
    * poll while a post of it is in flight, its read fails, or an update of it is still to land.
    */
   private async scanIssuesThatLeftHanded(returnedIssues: ReadonlyMap<string, JiraIssue>): Promise<Map<string, JiraIssueDecision>> {
@@ -610,18 +571,11 @@ export class JiraInbound {
     if (counted.length === 0) return { decisions, isPosting: false };
     const key = makeJiraKey(issue.key);
     const newest = counted[counted.length - 1];
-    let decision: JiraIssueDecision;
-    if (this.listUpdateTargetRequests(key).length > 0 || lastTarget) {
-      decision = await this.postIssueUpdate(issue, project, counted, commentTriggerIdPrefix, at, lastTarget);
-    } else {
-      // An issue the AI account took up in another issue's run: its comments go to that run, as at every poll before.
-      const linked = this.selfAssignedIssueKeys.has(issue.key) ? await this.findLinkedWorkingRequest(issue, project) : null;
-      if (!linked) {
-        console.log(`[jira] ${issue.key}: comments ${counted.map((comment) => comment.id).join(', ')} came while it was handed to the AI, but no request of it is known any more to bring them to`);
-        return { decisions, isPosting: false };
-      }
-      decision = await this.postLinkedIssueUpdate(issue, counted, at, linked);
+    if (this.listUpdateTargetRequests(key).length === 0 && !lastTarget) {
+      console.log(`[jira] ${issue.key}: comments ${counted.map((comment) => comment.id).join(', ')} came while it was handed to the AI, but no request of it is known any more to bring them to`);
+      return { decisions, isPosting: false };
     }
+    const decision = await this.postIssueUpdate(issue, project, counted, commentTriggerIdPrefix, at, lastTarget);
     decisions.set(`${issue.key}${mentionDecisionKeySeparator}${commentTriggerIdPrefix}${newest.id}`, decision);
     // Posted (it may still fail and be retried), or waiting out the cap on updates: either way the issue is scanned again.
     return { decisions, isPosting: decision === 'update' || decision === 'waiting' };
@@ -714,18 +668,15 @@ export class JiraInbound {
     }
     if (this.postingIssueKeys.has(issue.key)) return 'posting';
     const found = await this.findTrigger(issue, project);
-    if ('seen' in found) {
-      // The AI account handed the issue to itself (an acting mention's "take up the work"): its comments go to the open
-      // request that did so, never into a request of their own.
-      if (found.seen.author?.accountId === deps.aiAccountId) this.selfAssignedIssueKeys.add(issue.key);
-      else this.selfAssignedIssueKeys.delete(issue.key);
-      return 'seen';
-    }
+    if ('seen' in found) return 'seen';
     const { trigger, requester } = found;
     const at = deps.now();
-    if (trigger.author?.accountId === deps.aiAccountId) {
-      this.recordOrWarn({ issueKey: issue.key, triggerId: trigger.triggerId, outcome: 'selfAuthored', at });
-      return 'selfAuthored';
+    // The AI account's own change — it assigned the issue to itself, or created it assigned to itself — hands the work over like
+    // anyone's, and goes on through the gates below. Not while the issue's own request is open: that run is already working
+    // on it, and this change is its own edit (it moved the issue on, or assigned it to itself again) — a request of the same
+    // issue would be a second run of it, replacing the first.
+    if (trigger.author?.accountId === deps.aiAccountId && this.checkIsRequestOpen(issue.key)) {
+      return this.recordOrWarn({ issueKey: issue.key, triggerId: trigger.triggerId, outcome: 'covered', at }) ? 'covered' : 'failed';
     }
     // The HAND-OVER decides: the account that made the change — a trusted app or automation (`trustedApps`: every app
     // while the key is absent, else the listed ones) starts the agent whoever the requester turns out to be, an app that is
@@ -1010,14 +961,10 @@ export class JiraInbound {
 
   /**
    * The requests of the conversation an update can belong to, open and not given up: its hand-overs and its mentions that
-   * may act (the work it is doing on the issue) — and, on an issue the AI account handed to itself, any open request: the
-   * one that made it take the issue up is still working on it.
+   * may act (the work it is doing on the issue).
    */
   private listUpdateTargetRequests(key: SessionKey): Array<Pick<OpenRequestState, 'id' | 'origin'>> {
-    const open = this.deps.listOpenRequests(key).filter((request) => !request.isWakeStopped);
-    const working = open.filter((request) => checkIsSlotHoldingOrigin(request.origin));
-    if (working.length > 0 || !this.selfAssignedIssueKeys.has(key.thread)) return working;
-    return open.filter((request) => request.origin.kind === 'trackerMention');
+    return this.deps.listOpenRequests(key).filter((request) => !request.isWakeStopped && checkIsSlotHoldingOrigin(request.origin));
   }
 
   /**
@@ -1032,12 +979,6 @@ export class JiraInbound {
       deps.slots.dropWaiting(key, (triggerId) => triggerId.startsWith(commentTriggerIdPrefix));
       return this.postIssueUpdate(issue, project, counted, commentTriggerIdPrefix, at);
     }
-    // An issue the AI account handed to itself while ANOTHER issue's request works on it (it created the issue, or took it up,
-    // in that run): the comment goes to that request — a request of its own would be a second agent on the same work.
-    if (this.selfAssignedIssueKeys.has(issue.key)) {
-      const linked = await this.findLinkedWorkingRequest(issue, project);
-      if (linked) return this.postLinkedIssueUpdate(issue, counted, at, linked);
-    }
     const newest = counted[counted.length - 1];
     const trigger = createCommentTrigger(counted.map((comment) => comment.id), newest.author ?? null, getCommentParentId(newest));
     const requester = newest.author ?? null;
@@ -1050,83 +991,6 @@ export class JiraInbound {
       return 'parked';
     }
     return this.openRequestInSlot(issue, project, trigger, requester, at, olderRecords);
-  }
-
-  /**
-   * The open request that works on an issue linked to `issue` — its parent, a sub-task or child, either end of an issue link,
-   * in an allowlisted project — and holds a task-agent slot (a hand-over, or a mention that may act); `null` when none does.
-   * When several do, the one on an issue the AI account tied `issue` to (it linked them, or set the parent: the run that
-   * created or took it up), else the first. Read with the issue's context, which the update then quotes.
-   */
-  private async findLinkedWorkingRequest(issue: JiraIssue, project: JiraProjectTrigger): Promise<JiraLinkedWork | null> {
-    const { deps } = this;
-    const context = await fetchJiraIssueContext(deps.client, issue.key, project.extraFields.map((extraField) => extraField.id), deps.trust !== null);
-    const { fields } = context.issue;
-    const linkedKeys = [
-      fields.parent?.key,
-      ...(fields.issuelinks ?? []).flatMap((link) => [link.outwardIssue?.key, link.inwardIssue?.key]),
-      ...(fields.subtasks ?? []).map((subtask) => subtask.key),
-      ...context.children.map((child) => child.key),
-    ].filter((linkedKey): linkedKey is string => linkedKey !== undefined && linkedKey !== issue.key && getJiraIssueProjectKey(linkedKey) !== null && deps.projects.has(getJiraIssueProjectKey(linkedKey) ?? ''));
-    const working = [...new Set(linkedKeys)].flatMap((linkedKey) => {
-      const request = deps.listOpenRequests(makeJiraKey(linkedKey)).find((open) => checkIsSlotHoldingOrigin(open.origin) && !open.isWakeStopped);
-      return request ? [{ linkedKey, request }] : [];
-    });
-    if (working.length === 0) return null;
-    const tiedKeys = working.length > 1 ? listIssueKeysTiedByAi(context, deps.aiAccountId) : new Set<string>();
-    const picked = working.find(({ linkedKey }) => tiedKeys.has(linkedKey)) ?? working[0];
-    if (working.length > 1) {
-      const why = tiedKeys.has(picked.linkedKey) ? 'the AI account tied the issue to it' : 'the first: the changelog shows no tie the AI account made';
-      console.log(`[jira] ${issue.key}: linked issues ${working.map(({ linkedKey }) => linkedKey).join(', ')} each have a request at work; its comments go to ${picked.linkedKey}'s (${why})`);
-    }
-    return { issueKey: picked.linkedKey, requestId: picked.request.id, origin: picked.request.origin, context, project };
-  }
-
-  /**
-   * @description Post the comments of a self-handed issue into the conversation of the linked issue whose request works on it:
-   * an issue update of THAT request whose header names the issue the comments are on, carrying only the new comments (that
-   * conversation's context ledger is its own issue's). Recorded on the commented issue once posted, like any update.
-   */
-  private async postLinkedIssueUpdate(issue: JiraIssue, comments: readonly JiraComment[], at: number, linked: JiraLinkedWork): Promise<JiraIssueDecision> {
-    const { deps } = this;
-    const { trust } = deps;
-    if (deps.triggerLog.getUpdateCountLastDay(issue.key, at) >= jiraIssueUpdatesPer24hMax) return this.pauseUpdates(issue.key, comments, commentTriggerIdPrefix);
-    const blockTrust: JiraBlockTrust | null = trust && {
-      checkIsTrusted: (account) => trust.checkIsTrusted(account),
-      allowlistedProjectKeys: new Set(deps.projects.keys()),
-    };
-    const commentKeys = new Set(comments.map((comment) => `${commentTriggerIdPrefix}${comment.id}`));
-    const commentBlocks = buildIssueBlocks(linked.context, linked.project.extraFields, deps.aiAccountId, blockTrust).filter((block) => commentKeys.has(block.key));
-    const requesterAccountId = getRequestRequester(linked.origin);
-    const targetKey = makeJiraKey(linked.issueKey);
-    const buildText = (): string => buildJiraUpdatePrompt({
-      issueKey: issue.key,
-      issueUrl: `${deps.siteUrl.replace(/\/+$/, '')}/browse/${issue.key}`,
-      requestIssueKey: linked.issueKey,
-      target: {
-        requestId: linked.requestId,
-        requester: findAccountInContext(linked.context, requesterAccountId),
-        isMention: linked.origin.kind === 'trackerMention',
-        isOpen: deps.listOpenRequests(targetKey).some((open) => open.id === linked.requestId),
-      },
-      openHandOvers: [],
-      comments: comments.map((comment) => ({ commentId: comment.id, author: comment.author ?? null, parentId: getCommentParentId(comment) })),
-      isTextFiltered: trust !== null,
-      delta: { entries: commentBlocks.map((block) => ({ block, stateNote: newBlockNote })), unchangedKinds: [], unchangedCommentCount: 0, deletedCommentLabels: [], sent: {} },
-    });
-    const prompt: SessionPromptText = { fullText: buildText(), buildText };
-    // Only the delivered comments were shown (not the rest of the issue, read after the scan): one written in between stays new.
-    const newestCommentId = getNewestCommentId(comments);
-    this.postingIssueKeys.add(issue.key);
-    void this.postUpdateAndRecord(targetKey, issue.key, prompt, () => linked.requestId, (requestId) => comments.map((comment) => ({
-      issueKey: issue.key,
-      triggerId: `${commentTriggerIdPrefix}${comment.id}`,
-      outcome: 'update',
-      at,
-      requestId,
-      newestCommentId,
-    })), undefined, (requestId) => deps.noteLinkedIssueUpdate(requestId));
-    return 'update';
   }
 
   /**
@@ -1487,7 +1351,7 @@ export class JiraInbound {
    * newest pages first and only as far as needed (D13, J5b): the first page with
    * a matching entry holds the newest one — already seen, the read stops there,
    * so a long-lived issue costs one page a poll — and older pages are read only
-   * while an app's trigger still needs the nearest earlier person (R24).
+   * while an app's trigger, or the AI account's own, still needs the nearest earlier person (R24).
    */
   private async findTrigger(issue: JiraIssue, project: JiraProjectTrigger): Promise<{ seen: JiraIssueTrigger } | { trigger: JiraIssueTrigger; requester: JiraAccount | null }> {
     const { deps } = this;
@@ -1499,9 +1363,9 @@ export class JiraInbound {
       const trigger = findNewestTrigger(histories, match);
       if (!trigger) continue;
       if (deps.triggerLog.checkIsSeen(issue.key, trigger.triggerId)) return { seen: trigger };
-      const isRequesterKnown = trigger.author?.accountId === deps.aiAccountId
-        || getRequester(trigger, histories, null, deps.aiAccountId) !== null;
-      if (isRequesterKnown) return { trigger, requester: getRequester(trigger, histories, reporter, deps.aiAccountId) };
+      // The reporter is the last resort: an app's or the AI account's own change reads older pages for a person first (R24).
+      const knownRequester = getRequester(trigger, histories, null, deps.aiAccountId);
+      if (knownRequester !== null) return { trigger, requester: knownRequester };
     }
     const trigger = getIssueTrigger(histories, match, issue.fields.creator ?? reporter);
     if (deps.triggerLog.checkIsSeen(issue.key, trigger.triggerId)) return { seen: trigger };

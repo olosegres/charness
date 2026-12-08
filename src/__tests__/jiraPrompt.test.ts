@@ -485,25 +485,6 @@ describe('an issue update (a trusted person\'s comment while a hand-over request
     assert.ok(!update.includes('handed over by'), update);
   });
 
-  it('on an issue linked to the request\'s: names both, says the answer is a comment on the request\'s issue and that a person on the commented one is answered there by a comment of the agent\'s own — no replyToCommentIds, which could not reach them', () => {
-    const linked = (isOpen: boolean): string => buildJiraUpdatePrompt({
-      ...base({ issueKey: 'PROJ-30', requestIssueKey: 'PROJ-29', target: { requestId: 'req_build', requester: owner, isOpen }, openHandOvers: [] }),
-      delta: getIssueDelta(blocks, {}),
-    });
-    const toAnswer = 'To answer a person on PROJ-30, write a comment on PROJ-30 yourself, @-mentioning them: your answer does not go there.';
-    const open = linked(true).split('\n');
-    assert.equal(open[1],
-      'New on PROJ-30 (an issue linked to PROJ-29, which that request is on) while you work on request req_build (handed over by Build Owner): comment 10240 by Member. ' +
-      'It is part of that work: read it below; if it asks for something, do it as your rules allow, and say in your answer what you did about it. ' +
-      `Answer request req_build with answer_request as usual (requestId "req_build"); your answer becomes a comment on PROJ-29. ${toAnswer}`);
-    const finished = linked(false).split('\n');
-    assert.ok(finished[1].endsWith(`Answer it with answer_request (requestId "req_build"): your answer becomes a comment on PROJ-29 and hands nothing back. ${toAnswer}`), finished[1]);
-    for (const text of [open, finished].map((lines) => lines.join('\n'))) {
-      assert.ok(!text.includes('replyToCommentIds'), text);
-      assert.ok(text.includes('Jira issue PROJ-30 — its new comments:'), text);
-    }
-  });
-
   it('a new comment that is a reply says which thread it is in', () => {
     const update = buildJiraUpdatePrompt({ ...base({ comments: [{ commentId: '10241', author: member, parentId: '10240' }] }), delta: getIssueDelta(blocks, {}) });
     assert.ok(update.includes('while you work on request req_build (handed over by Build Owner): comment 10241 by Member (a reply in the thread of comment 10240). '), update);

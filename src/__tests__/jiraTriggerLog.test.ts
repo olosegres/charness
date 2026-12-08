@@ -51,10 +51,18 @@ describe('JiraTriggerLog', () => {
     log.record({ issueKey: 'PROJ-12', triggerId: '1', outcome: 'request', at: nowMs - 25 * hourMs });
     log.record({ issueKey: 'PROJ-12', triggerId: '2', outcome: 'request', at: nowMs - 23 * hourMs });
     log.record({ issueKey: 'PROJ-12', triggerId: '3', outcome: 'parked', at: nowMs - hourMs });
-    log.record({ issueKey: 'PROJ-12', triggerId: '4', outcome: 'selfAuthored', at: nowMs - hourMs });
+    log.record({ issueKey: 'PROJ-12', triggerId: '4', outcome: 'covered', at: nowMs - hourMs });
     log.record({ issueKey: 'PROJ-13', triggerId: '5', outcome: 'request', at: nowMs - hourMs });
     assert.equal(log.getRequestCountLastDay('PROJ-12', nowMs), 1);
     assert.equal((await createLoadedLog()).getRequestCountLastDay('PROJ-12', nowMs), 1, 'the same after a reload');
+  });
+
+  it('a `selfAuthored` line of an older log still reads: its trigger is seen and counts for nothing', async () => {
+    fs.writeFileSync(logPath, `${JSON.stringify({ issueKey: 'PROJ-12', triggerId: '4', outcome: 'selfAuthored', at: nowMs - hourMs })}\n`);
+    const log = await createLoadedLog();
+    assert.equal(log.checkIsSeen('PROJ-12', '4'), true);
+    assert.equal(log.getRequestCountLastDay('PROJ-12', nowMs), 0);
+    assert.equal(log.getLastDecidedAt('PROJ-12'), nowMs - hourMs);
   });
 
   it('a comment delivered as an issue update is seen and counts for nothing; a `covered` line of an older log still reads', async () => {

@@ -8,14 +8,16 @@
  *   and WORK_ROOT, ports of its own, an env file without a bot token or Atlassian variables; the project folder holds
  *   Claude memory (a `CLAUDE.md` in it, one in WORK_ROOT above it) and the instance still boots and serves it, as any
  *   Claude Code session loads it
- *   → the requester assigns the issues, plus one the AI assigned itself and one of a project outside the allowlist
+ *   → the requester assigns the issues, plus one of a project outside the allowlist
  *   → answered: a comment by the AI account, the issue handed back
  *   → a silent first turn: woken, then answered
+ *   → the AI assigns an issue to itself: a request like any other, answered to the issue's reporter
  *   → a progress note with a job armed to wait on: commented, the issue stays with the AI and nothing reminds the agent — through
  *     the restart below too, with the backstop at 6 s (a note with nothing armed would be nudged at once: jiraRequestWakeE2e)
  *   → an answered issue idles: compacted, its process stopped, the next hand-over resumes it (L3)
  *   → the agent process killed mid-turn: resumed in its own session, answered
- *   → the self-assigned and the foreign issue: no request, nothing posted
+ *   → the AI assigns an issue with its own request open to itself again: covered, no second request of it
+ *   → the foreign issue: no request, nothing posted
  *   → an answer that carries files: an image and an H.264 video of the project folder attached to the issue and shown in
  *     the answer's comment, a log linked; `send_file_to_user` posts files in a comment of their own
  *   → two people hand one issue over in turn: two open requests, two answers, the issue goes back to the person whose
@@ -47,7 +49,7 @@ import * as path from 'path';
 import { fakeJiraSearchRequest, getFakeMediaId } from './jiraE2e/fakeJira';
 import { createCompletePngBytes, createH264Mp4Bytes } from './mediaFileFixtures';
 import { fakeClaudePath, listTmuxSessions } from './e2e/isolatedCharness';
-import { getPolledRequestIssueKeys } from './jiraE2e/charnessLog';
+import { getPolledDecisions, getPolledRequestIssueKeys } from './jiraE2e/charnessLog';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
 import {
   fakeClaudeLogFileNames,
@@ -122,7 +124,6 @@ describe('Jira connector end to end — requests and the session lifecycle: buil
 
   it('the requester assigns the issues: each in-scope one becomes one request', async () => {
     for (const key of ['PROJ-1', 'PROJ-2', 'PROJ-3', 'PROJ-4', 'PROJ-8', 'OTHER-1']) fakeJira.assignIssue(key, aiAccount, requester);
-    fakeJira.assignIssue('PROJ-5', aiAccount, aiAccount);
     // The polls also name each request they open — what the restart step reads back.
     await waitFor('the first turn of every in-scope issue, and its request in the poll log', answerTimeoutMs, () =>
       ['PROJ-1', 'PROJ-2', 'PROJ-3', 'PROJ-4', 'PROJ-8'].every((key) => getTurns(key).length > 0 && getPolledRequestIssueKeys(getCharness().output).includes(key)));
@@ -151,6 +152,21 @@ describe('Jira connector end to end — requests and the session lifecycle: buil
     const turns = getTurns('PROJ-2');
     assert.deepEqual(turns.map((turn) => turn.isRequestPrompt), [true, false], 'the request, then a reminder');
     assert.deepEqual(getCommentTexts(issue), ['Fake final answer for PROJ-2 (silent-once, turn 2).']);
+  });
+
+  it('an issue the AI assigns to ITSELF is a request like any other: answered, and handed back to the issue\'s reporter — the AI account is not its own requester', async () => {
+    // Started here, not with the batch above: it takes a task-agent slot like any hand-over, and the batch fills all five.
+    fakeJira.assignIssue('PROJ-5', aiAccount, aiAccount);
+    const issue = fakeJira.getIssue('PROJ-5');
+    await waitFor('PROJ-5 answered and handed back', answerTimeoutMs, () => issue.assignee?.accountId === requester.accountId);
+    assert.deepEqual(getCommentTexts(issue), ['Fake final answer for PROJ-5 (answer, turn 1).']);
+    assert.deepEqual(getTurns('PROJ-5').map((turn) => turn.isRequestPrompt), [true], 'one turn: the request');
+    const [{ text }] = getPrompts('PROJ-5');
+    assert.match(text, /\n\[Request req_[^\]]* · from: PROJ-5 assigned to you by AI\]\n/, text);
+    assert.ok(text.includes('Requester (your answers go to them): Requester'), text);
+    const { requestId } = getTurns('PROJ-5')[0];
+    assert.ok(requestId, 'the turn names its request');
+    assert.equal(getClosedRequest(requestId)?.origin.attributes[requestRequesterAttribute], requester.accountId);
   });
 
   it('a progress note is a comment; the issue stays with the AI while the agent waits on the job it armed', async () => {
@@ -230,14 +246,25 @@ describe('Jira connector end to end — requests and the session lifecycle: buil
     assert.deepEqual(getFlagValues(answeringLaunch.argv, '--resume'), [hangingSessionId], 'turn 2 ran in a resume of PROJ-3\'s own conversation');
   });
 
-  it('an issue the AI assigned itself and an issue outside the allowlist are left alone', async () => {
-    await waitFor('the poll that saw them', answerTimeoutMs, () =>
-      /PROJ-5 selfAuthored/.test(getCharness().output) && /OTHER-1 notAllowed/.test(getCharness().output));
-    for (const key of ['PROJ-5', 'OTHER-1']) {
-      assert.deepEqual(getTurns(key), [], `${key} reached no agent`);
-      assert.deepEqual(fakeJira.getIssue(key).comments, [], `${key} got no comment`);
-      assert.equal(fakeJira.getIssue(key).assignee?.accountId, aiAccount.accountId, `${key} was not handed anywhere`);
-    }
+  it('the AI assigns an issue whose own request is open to itself again: covered — no second request of the same issue, nothing posted', async () => {
+    // PROJ-4's request stays open (its agent waits on the job it armed): the run assigning its own issue to itself must not start a parallel run.
+    const requestsBefore = getPolledRequestIssueKeys(getCharness().output).filter((key) => key === 'PROJ-4').length;
+    const turnsBefore = getTurns('PROJ-4').length;
+    const commentsBefore = fakeJira.getIssue('PROJ-4').comments.length;
+    fakeJira.assignIssue('PROJ-4', aiAccount, aiAccount);
+    await waitFor('the poll that covered it', answerTimeoutMs, () =>
+      getPolledDecisions(getCharness().output).some(({ issueKey, decision }) => issueKey === 'PROJ-4' && decision === 'covered'));
+    assert.equal(getPolledRequestIssueKeys(getCharness().output).filter((key) => key === 'PROJ-4').length, requestsBefore, 'no second request');
+    assert.equal(getTurns('PROJ-4').length, turnsBefore, 'its agent was not prompted again');
+    assert.equal(fakeJira.getIssue('PROJ-4').comments.length, commentsBefore, 'nothing was posted');
+    assert.equal(fakeJira.getIssue('PROJ-4').assignee?.accountId, aiAccount.accountId);
+  });
+
+  it('an issue outside the allowlist is left alone', async () => {
+    await waitFor('the poll that saw it', answerTimeoutMs, () => /OTHER-1 notAllowed/.test(getCharness().output));
+    assert.deepEqual(getTurns('OTHER-1'), [], 'OTHER-1 reached no agent');
+    assert.deepEqual(fakeJira.getIssue('OTHER-1').comments, [], 'OTHER-1 got no comment');
+    assert.equal(fakeJira.getIssue('OTHER-1').assignee?.accountId, aiAccount.accountId, 'OTHER-1 was not handed anywhere');
   });
 
   it('an answer carries files of the project folder: attached to the issue and shown in its comment — the image and the H.264 video inline, the log linked; send_file_to_user posts files in a comment of their own', async () => {

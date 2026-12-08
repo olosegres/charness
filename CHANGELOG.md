@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**A Jira issue the AI account assigns to itself — or creates already assigned to itself — now starts the AI's work like any other hand-over.**
+Before, the Jira connector only recorded such a change and opened no request, so an agent that, in its run on one issue, assigned another issue to itself to work on it never saw that issue start, and a comment on it went into the run of a linked issue instead. Now it opens a request on the issue itself, through the same run budget, task-agent slot queue and trusted-group rules as a person's hand-over; the requester is the nearest person before the change in the issue's changelog, else its reporter (an issue the AI account reported itself has no one to hand back to: the answer is a comment and the issue stays with the AI), and comments on it reach its own request. Two protections remain: while the issue's own request is open, the AI account's own changes of it (assigning it to itself again, moving it) open no second request, and a loop of self hand-overs is bounded by the run budget (`runBudgetPer24h`).
+
 ## 4.6.0 — 2026-12-07
 
 **A Jira requester is no longer told «🚧 Usage limit reached — the answer will come after …» while the AI's work moves to another Claude account, nor for a wait that is already gone.**

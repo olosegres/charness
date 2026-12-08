@@ -166,9 +166,11 @@ export function findEarlierPerson(
 
 /**
  * @description The requester ("sender") an answer goes back to: the trigger's
- * author when a person made the change; when an app or automation made it (or
- * Jira names no one), the nearest earlier person in the changelog (R24), else the
- * issue's reporter — an app cannot read a comment or take the issue back.
+ * author when a person made the change; when an app or automation — or the AI account
+ * itself, handing an issue to itself — made it (or Jira names no one), the nearest
+ * earlier person in the changelog (R24), else the issue's reporter — an app cannot read
+ * a comment or take the issue back. The AI account is never its own requester: an issue
+ * it reported itself (it created it) has no one to answer to, so `null`.
  */
 export function getRequester(
   trigger: JiraIssueTrigger,
@@ -177,5 +179,7 @@ export function getRequester(
   aiAccountId: string,
 ): JiraAccount | null {
   if (checkIsRequesterCandidate(trigger.author, aiAccountId)) return trigger.author;
-  return findEarlierPerson(histories, trigger, aiAccountId) ?? reporter;
+  const earlierPerson = findEarlierPerson(histories, trigger, aiAccountId);
+  if (earlierPerson) return earlierPerson;
+  return reporter?.accountId === aiAccountId ? null : reporter;
 }
