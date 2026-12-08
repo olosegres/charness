@@ -844,8 +844,9 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await tapButton(driverC, manage, '🔑 Sign in again');
     const menu = await driverC.waitForMessage('the method menu', (message) => message.message_id > manage.message_id && message.text.startsWith('🔐 «Gemini Work» (Google) — how to sign in?'));
     fakeTelegram.pushOperatorMessage(topicC.threadId, '/esc');
-    // The /esc taken in a batch of its own: the /accounts pushed after it is handled after it, so its answer means the /esc is done.
-    await getCharness().waitFor('the /esc taken by the bot', replyTimeoutMs, () => fakeTelegram.countPendingUpdates() === 0);
+    // The bot handles one topic's updates one after another, in the order it fetched them (its per-topic serial queue,
+    // `createUpdateDispatcher`): the /accounts pushed after the /esc into the SAME topic is answered only once the /esc is done.
+    // Across two topics there is no such order.
     const after = await openAccounts(driverC, topicC.threadId);
     const wrongLine = enDict['connect.newAccountCancelled'].replace('{account}', '«Gemini Work» (Google)');
     assert.ok(!driverC.listMessages().some((message) => message.message_id > menu.message_id && message.text === wrongLine), 'no «was not kept» for an account that stays');
