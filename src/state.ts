@@ -3947,13 +3947,6 @@ export class StateStore {
     });
   }
 
-  /**
-   * Drop `k` from one of the optional per-conversation maps, and the map itself
-   * with its last entry (an idle bot leaves a clean `state.json`). `false` when
-   * there was no entry. Caller must hold the key lock, or do its whole
-   * read-modify-write synchronously in one tick (`setLimitNoteRecord`, like
-   * `setLimitHeldPrompts`), so that no other write can interleave.
-   */
   /** @description Drop `/sleep`'s quiet from every watch of the conversation `k` (no save); whether any had it. */
   private dropWakeQuietFlags(k: string): boolean {
     const schedules = this.state.schedules;
@@ -3968,6 +3961,13 @@ export class StateStore {
     return isDropped;
   }
 
+  /**
+   * Drop `k` from one of the optional per-conversation maps, and the map itself
+   * with its last entry (an idle bot leaves a clean `state.json`). `false` when
+   * there was no entry. Caller must hold the key lock, or do its whole
+   * read-modify-write synchronously in one tick (`setLimitNoteRecord`, like
+   * `setLimitHeldPrompts`), so that no other write can interleave.
+   */
   private dropOptionalMapEntry(field: OptionalConversationMapField, k: string): boolean {
     const map = this.state[field];
     if (map?.[k] === undefined) return false;
