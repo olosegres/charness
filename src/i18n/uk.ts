@@ -938,6 +938,7 @@ export const ukDict: Record<string, string> = {
   'sleep.workerFolderText': 'робоча тека {path}',
   'sleep.resultWorkersQuietText': '⏳ Воркерів ще працює: {count} — про їх завершення напишу тут, агента не будитиму.',
   'sleep.resultLimitWaitText': 'Очікування скидання ліміту скасовано.',
+  'sleep.limitNoticeCancelledText': '🚧 Досягнуто ліміт використання — очікування скасовано командою /sleep: після скидання нічого не продовжиться.',
   'sleep.resultRemindersText': 'Твої нагадування лишаються: {count}.',
   'sleep.keptHeaderText': 'Лишається:',
   'sleep.listRowText': '  · {item}',

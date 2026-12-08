@@ -371,6 +371,20 @@ test('clearAgentSessionIds: a released conversation takes its /sleep with it —
   assert.equal(store.getSchedules()['quiet-1']?.isWakeQuiet, undefined);
 });
 
+test('limitWaitNotices: the notice of an armed wait is remembered, and goes with the saved wait', async () => {
+  const store = createStore({ saveDebounceMs: 5 });
+  await store.init();
+  await store.setApiRetry(key1, { kind: 'usageLimit', attempt: 1, fireAt: 1 });
+  await store.setLimitWaitNoticeId(key1, 501);
+  await store.setLimitWaitNoticeId(key2, 502);
+  assert.equal(store.getLimitWaitNoticeId(key1), 501);
+  await store.clearApiRetry(key1);
+  assert.equal(store.getLimitWaitNoticeId(key1), undefined, 'a later /sleep has no wait to say it cancelled');
+  assert.equal(store.getLimitWaitNoticeId(key2), 502, 'another topic\'s notice stays');
+  await store.clearApiRetry(key2);
+  assert.equal(store.getLimitWaitNoticeId(key2), undefined, 'dropped even with no saved retry left');
+});
+
 test('clearAgentSessionIds: no-op when the thread has no agent record', async () => {
   const store = createStore({ saveDebounceMs: 5 });
   await store.init();

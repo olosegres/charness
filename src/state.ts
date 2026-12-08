@@ -840,6 +840,11 @@ export interface StateV1 {
    */
   sleepNotes?: Record<string, SleepNoteRecord>;
   /**
+   * The message id of the plain notice of an armed usage-limit wait («will auto-resume after reset»), per {@link SessionKey} string:
+   * `/sleep` rewrites it when it cancels the wait, so it no longer promises a resume. Dropped with the saved retry. Optional.
+   */
+  limitWaitNotices?: Record<string, number>;
+  /**
    * Prompts held during an armed usage-limit wait (Jira plan R23), keyed by
    * {@link SessionKey} string, oldest first. Kept apart from `apiRetries`: the
    * wait can end without its resume (the operator writes, skips or disables it,
@@ -938,7 +943,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'lostWork' | 'lostWorkResumedAt' | 'openRequests' | 'sleepNotes';
+type OptionalConversationMapField = 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'openRequests' | 'sleepNotes';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -3722,11 +3727,29 @@ export class StateStore {
   async clearApiRetry(key: SessionKey): Promise<void> {
     const k = keyToString(key);
     await this.withLock(key, async () => {
-      if (!this.state.apiRetries?.[k]) return;
+      // The wait's notice goes with it: a later `/sleep` has no wait to say it cancelled.
+      const isNoticeDropped = this.dropOptionalMapEntry('limitWaitNotices', k);
+      if (!this.state.apiRetries?.[k]) {
+        if (isNoticeDropped) this.scheduleSave();
+        return;
+      }
       delete this.state.apiRetries[k];
       if (Object.keys(this.state.apiRetries).length === 0) {
         delete this.state.apiRetries;
       }
+      this.scheduleSave();
+    });
+  }
+
+  /** @description The message id of `key`'s armed usage-limit wait notice ({@link StateV1.limitWaitNotices}), if one was posted. */
+  getLimitWaitNoticeId(key: SessionKey): number | undefined {
+    return this.state.limitWaitNotices?.[keyToString(key)];
+  }
+
+  /** @description Remember the plain notice of `key`'s armed usage-limit wait (replacing an earlier one). Debounced. */
+  async setLimitWaitNoticeId(key: SessionKey, messageId: number): Promise<void> {
+    await this.withLock(key, async () => {
+      (this.state.limitWaitNotices ??= {})[keyToString(key)] = messageId;
       this.scheduleSave();
     });
   }

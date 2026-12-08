@@ -932,6 +932,7 @@ export const frDict: Record<string, string> = {
   'sleep.workerFolderText': 'dossier de travail {path}',
   'sleep.resultWorkersQuietText': '⏳ Workers encore en cours : {count} — leur fin sera notée ici, l’agent n’est pas réveillé.',
   'sleep.resultLimitWaitText': 'L’attente de la réinitialisation de la limite est annulée.',
+  'sleep.limitNoticeCancelledText': '🚧 Limite d’utilisation atteinte — l’attente a été annulée par /sleep : rien ne reprend à la réinitialisation.',
   'sleep.resultRemindersText': 'Tes rappels restent : {count}.',
   'sleep.keptHeaderText': 'Reste :',
   'sleep.listRowText': '  · {item}',

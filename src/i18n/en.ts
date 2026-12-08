@@ -945,6 +945,7 @@ export const enDict: Record<string, string> = {
   'sleep.workerFolderText': 'worktree {path}',
   'sleep.resultWorkersQuietText': '⏳ Workers still running: {count} — their end will be noted here, the agent is not woken.',
   'sleep.resultLimitWaitText': 'The wait for the usage limit\'s reset is cancelled.',
+  'sleep.limitNoticeCancelledText': '🚧 Usage limit reached — the wait was cancelled by /sleep: nothing resumes at the reset.',
   'sleep.resultRemindersText': 'Your reminders stay: {count}.',
   'sleep.keptHeaderText': 'Kept:',
   'sleep.listRowText': '  · {item}',

@@ -932,6 +932,7 @@ export const kaDict: Record<string, string> = {
   'sleep.workerFolderText': 'სამუშაო საქაღალდე {path}',
   'sleep.resultWorkersQuietText': '⏳ ჯერ კიდევ მომუშავე ვორკერები: {count} — მათ დასრულებას აქ აღვნიშნავ, აგენტს არ გავაღვიძებ.',
   'sleep.resultLimitWaitText': 'ლიმიტის განულების მოლოდინი გაუქმდა.',
+  'sleep.limitNoticeCancelledText': '🚧 გამოყენების ლიმიტი ამოიწურა — ლოდინი /sleep-მა გააუქმა: განახლების შემდეგ არაფერი გაგრძელდება.',
   'sleep.resultRemindersText': 'შენი შეხსენებები რჩება: {count}.',
   'sleep.keptHeaderText': 'რჩება:',
   'sleep.listRowText': '  · {item}',

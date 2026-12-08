@@ -936,6 +936,7 @@ export const ruDict: Record<string, string> = {
   'sleep.workerFolderText': 'рабочая папка {path}',
   'sleep.resultWorkersQuietText': '⏳ Воркеров ещё работает: {count} — об их завершении напишу здесь, агента не разбужу.',
   'sleep.resultLimitWaitText': 'Ожидание сброса лимита отменено.',
+  'sleep.limitNoticeCancelledText': '🚧 Достигнут лимит использования — ожидание отменено командой /sleep: после сброса ничего не продолжится.',
   'sleep.resultRemindersText': 'Твои напоминания остаются: {count}.',
   'sleep.keptHeaderText': 'Остаётся:',
   'sleep.listRowText': '  · {item}',

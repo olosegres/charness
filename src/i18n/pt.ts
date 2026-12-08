@@ -932,6 +932,7 @@ export const ptDict: Record<string, string> = {
   'sleep.workerFolderText': 'pasta de trabalho {path}',
   'sleep.resultWorkersQuietText': '⏳ Workers ainda a correr: {count} — o seu fim será anotado aqui, o agente não é acordado.',
   'sleep.resultLimitWaitText': 'A espera pela reposição do limite foi cancelada.',
+  'sleep.limitNoticeCancelledText': '🚧 Limite de utilização atingido — a espera foi cancelada com /sleep: nada é retomado quando o limite reiniciar.',
   'sleep.resultRemindersText': 'Os teus lembretes ficam: {count}.',
   'sleep.keptHeaderText': 'Fica:',
   'sleep.listRowText': '  · {item}',

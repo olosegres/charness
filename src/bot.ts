@@ -2780,7 +2780,9 @@ async function announceLimitWait(
     }
   }
   if (outcome !== 'notAnswered' || !isPlainNoticeDue) return { isPlainNoticePosted: false };
-  await replyToThread(key, texts.plainNotice, plainNoticeExtra);
+  const noticeId = await replyToThread(key, texts.plainNotice, plainNoticeExtra);
+  // A notice that promises a resume is remembered with the wait: `/sleep`, which cancels the wait, rewrites it.
+  if (noticeId !== null && wait.kind !== 'autoResumeOff' && getArmedUsageLimit(key) !== null) await state.setLimitWaitNoticeId(key, noticeId);
   return { isPlainNoticePosted: true };
 }
 
@@ -11710,7 +11712,11 @@ async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
   const kStr = keyToString(key);
   const adapter = getThreadAdapter(key);
   const isLimitWaitCancelled = getArmedApiRetry(key)?.kind === 'usageLimit';
+  // Read before the cancel drops it with the saved wait.
+  const limitWaitNoticeId = isLimitWaitCancelled ? state.getLimitWaitNoticeId(key) : undefined;
   cancelApiRetry(key);
+  // Its notice no longer promises a resume (its switch buttons go with the edit).
+  if (limitWaitNoticeId !== undefined) await editThreadMessage(key, limitWaitNoticeId, t('sleep.limitNoticeCancelledText'));
   // Read now, while the process is still the one that took the requests' words in or not.
   cancelEndingConversationRequests(key);
   const firstSweep = await sweepSchedulesForSleep(key);

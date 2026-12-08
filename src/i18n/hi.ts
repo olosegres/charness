@@ -932,6 +932,7 @@ export const hiDict: Record<string, string> = {
   'sleep.workerFolderText': 'कार्य फ़ोल्डर {path}',
   'sleep.resultWorkersQuietText': '⏳ अभी चल रहे वर्कर: {count} — उनका अंत यहाँ बताया जाएगा, एजेंट को नहीं जगाया जाएगा।',
   'sleep.resultLimitWaitText': 'उपयोग सीमा रीसेट की प्रतीक्षा रद्द की गई।',
+  'sleep.limitNoticeCancelledText': '🚧 उपयोग सीमा पूरी हो गई — /sleep ने इंतज़ार रद्द कर दिया: रीसेट के बाद कुछ भी फिर से शुरू नहीं होगा।',
   'sleep.resultRemindersText': 'आपके रिमाइंडर बने रहते हैं: {count}।',
   'sleep.keptHeaderText': 'बने रहते हैं:',
   'sleep.listRowText': '  · {item}',

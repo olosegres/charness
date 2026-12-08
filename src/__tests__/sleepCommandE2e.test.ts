@@ -23,7 +23,8 @@
  *     places and what the process lost
  *   → a running turn: `/sleep` asks first («The agent is working now»), «💤 Sleep» interrupts it and stops the process — the turn never
  *     answers
- *   → a usage-limit wait is armed: `/sleep` cancels it — the reset comes and goes, and nothing resumes the agent
+ *   → a usage-limit wait is armed: `/sleep` cancels it and rewrites its notice, which no longer promises a resume — the reset comes and
+ *     goes, and nothing resumes the agent
  *
  * The OpenCode backend (the next message resumes the SAME session): `sleepCommandOpenCodeE2e.test.ts`. The decisions' branches and
  * texts: `sleepPlan.test.ts`; the quiet watch's delivery: `scheduleDelivery.test.ts`.
@@ -459,16 +460,19 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
     assert.ok(!readJsonLines<{ issueKey: string }>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.answers)).some((answer) => answer.issueKey === 'BUSY-1'), 'the interrupted turn never answered');
   });
 
-  it('an armed usage-limit wait: /sleep cancels it — the reset comes and goes and nothing resumes the agent', async () => {
+  it('an armed usage-limit wait: /sleep cancels it and rewrites its notice — the reset comes and goes and nothing resumes the agent', async () => {
     // The note of the last sleep rides a plain wake first: it quotes the removed jobs' prompts, whose fake tokens would choose the
     // limit turn's mode before its own.
     await sendAndAwaitPrompt('WAKE-3', 'hello again');
     await waitForTopicName(`${deployBase} 🟢`);
     const resetsAt = new Date(Date.now() + limitResetAheadMs);
     await sendAndAwaitPrompt('LIMIT-1', `[fake:usage-limit-once] [limit-resets:${resetsAt.toISOString()}] carry on`);
-    await topic.waitForMessage('the limit wait\'s notice', (message) => message.text.includes('Usage limit reached'));
+    const notice = await topic.waitForMessage('the limit wait\'s notice', (message) => message.text.includes('Usage limit reached'));
+    assert.match(notice.text, /will auto-resume after reset/, 'precondition: the notice promises a resume');
     const result = await topic.sendAndAwaitReply('/sleep', asleepTitle);
     assert.equal(result.text, `${asleepTitle}\nThe wait for the usage limit's reset is cancelled.`);
+    // The older notice no longer promises what will not happen.
+    await topic.waitForMessageText('the limit notice rewritten', notice, (text) => text === '🚧 Usage limit reached — the wait was cancelled by /sleep: nothing resumes at the reset.');
     const launchesBefore = countSessionLaunches();
     const promptsBefore = listPrompts().length;
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, resetsAt.getTime() - Date.now()) + afterResetWatchMs));

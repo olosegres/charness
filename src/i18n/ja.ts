@@ -932,6 +932,7 @@ export const jaDict: Record<string, string> = {
   'sleep.workerFolderText': '作業フォルダー {path}',
   'sleep.resultWorkersQuietText': '⏳ まだ動いているワーカー：{count} — 終了したらここに書きます。エージェントは起こしません。',
   'sleep.resultLimitWaitText': '利用上限のリセット待ちをキャンセルしました。',
+  'sleep.limitNoticeCancelledText': '🚧 使用上限に達しました — /sleep で待機を取り消しました：リセット後も何も再開しません。',
   'sleep.resultRemindersText': 'あなたのリマインダーは残ります：{count}。',
   'sleep.keptHeaderText': '残るもの：',
   'sleep.listRowText': '  · {item}',

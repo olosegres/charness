@@ -932,6 +932,7 @@ export const deDict: Record<string, string> = {
   'sleep.workerFolderText': 'Arbeitsordner {path}',
   'sleep.resultWorkersQuietText': '⏳ Noch laufende Worker: {count} — ihr Ende wird hier vermerkt, der Agent wird nicht geweckt.',
   'sleep.resultLimitWaitText': 'Das Warten auf das Zurücksetzen des Limits ist abgebrochen.',
+  'sleep.limitNoticeCancelledText': '🚧 Nutzungslimit erreicht — das Warten wurde mit /sleep abgebrochen: nach dem Zurücksetzen geht nichts weiter.',
   'sleep.resultRemindersText': 'Deine Erinnerungen bleiben: {count}.',
   'sleep.keptHeaderText': 'Bleibt:',
   'sleep.listRowText': '  · {item}',

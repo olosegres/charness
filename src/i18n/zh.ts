@@ -932,6 +932,7 @@ export const zhDict: Record<string, string> = {
   'sleep.workerFolderText': '工作目录 {path}',
   'sleep.resultWorkersQuietText': '⏳ 仍在运行的工作进程：{count} — 结束时会在这里说明，不会唤醒代理。',
   'sleep.resultLimitWaitText': '等待用量限制重置已取消。',
+  'sleep.limitNoticeCancelledText': '🚧 已达到使用上限 — 等待已被 /sleep 取消：重置后不会继续。',
   'sleep.resultRemindersText': '你的提醒保留：{count}。',
   'sleep.keptHeaderText': '保留：',
   'sleep.listRowText': '  · {item}',

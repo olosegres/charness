@@ -932,6 +932,7 @@ export const esDict: Record<string, string> = {
   'sleep.workerFolderText': 'carpeta de trabajo {path}',
   'sleep.resultWorkersQuietText': '⏳ Workers aún en marcha: {count} — su final se anotará aquí, el agente no se despierta.',
   'sleep.resultLimitWaitText': 'La espera del reinicio del límite se ha cancelado.',
+  'sleep.limitNoticeCancelledText': '🚧 Límite de uso alcanzado — la espera se canceló con /sleep: nada se reanuda tras el reinicio.',
   'sleep.resultRemindersText': 'Tus recordatorios se quedan: {count}.',
   'sleep.keptHeaderText': 'Se queda:',
   'sleep.listRowText': '  · {item}',

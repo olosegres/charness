@@ -932,6 +932,7 @@ export const uzDict: Record<string, string> = {
   'sleep.workerFolderText': 'ish papkasi {path}',
   'sleep.resultWorkersQuietText': '⏳ Hali ishlayotgan workerlar: {count} — tugashi shu yerda aytiladi, agent uyg‘otilmaydi.',
   'sleep.resultLimitWaitText': 'Limit tiklanishini kutish bekor qilindi.',
+  'sleep.limitNoticeCancelledText': '🚧 Foydalanish limiti tugadi — kutish /sleep bilan bekor qilindi: limit yangilangach hech narsa davom etmaydi.',
   'sleep.resultRemindersText': 'Eslatmalaringiz qoladi: {count}.',
   'sleep.keptHeaderText': 'Qoladi:',
   'sleep.listRowText': '  · {item}',
