@@ -6948,7 +6948,7 @@ async function forwardPromptToLiveAgent(
   const noteToldIfDelivered = (): void => {
     if (lostWorkRecord && adapter.checkIsActive(key)) void state.clearLostWork(key);
     // The agent is awake and told: the watches `/sleep` made quiet wake it again from here.
-    if (sleepNote && adapter.checkIsActive(key)) void endTopicSleep(key);
+    if (sleepNote && adapter.checkIsActive(key)) void state.endSleep(key);
     // The note is in flight until here: recorded when the session got the prompt, given back when it was gone.
     if (accountsNote !== null) {
       if (adapter.checkIsActive(key)) accountsNote.markDelivered();
@@ -11771,21 +11771,6 @@ async function addSweepsToSleepNote(key: SessionKey, sweeps: readonly SleepSched
     stoppedWorkers: sweeps.flatMap((sweep) => sweep.stoppedWorkers).map(getSleepNoteWorker),
     quietWorkers: sweeps.flatMap((sweep) => [...sweep.unstoppedWorkers, ...sweep.quietWorkers]).map(getSleepNoteWorker),
   }));
-}
-
-/**
- * @description The topic's agent got a prompt after `/sleep` and was told what it did: the note goes, and the watches `/sleep` made
- * quiet wake the agent again from here.
- */
-async function endTopicSleep(key: SessionKey): Promise<void> {
-  await state.clearSleepNote(key);
-  for (const record of state.getThreadSchedules(key)) {
-    if (record.isWakeQuiet !== true) continue;
-    await state.updateScheduleIfPresent(record.id, (current) => {
-      const { isWakeQuiet: _isWakeQuiet, ...rest } = current;
-      return { ...rest, updatedAt: new Date().toISOString() };
-    });
-  }
 }
 
 const { registerSleepCommand, registerSleepCallbacks } = createSleep({

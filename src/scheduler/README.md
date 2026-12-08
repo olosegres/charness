@@ -256,7 +256,8 @@ the scheduler's would owe an answer nobody asked for.
     an agent's (no `claude` / `opencode` command line, no pid to read) keeps running with its status line and ⏳, but its FIRST failure
     wakes nobody: the record is removed first (a restart never repeats the line), then the topic gets the usual sentence ending «The
     agent sleeps and is not woken for it.» (`deliverCheck`). The flag is dropped from every watch of the topic once a prompt reaches its
-    agent again (`endTopicSleep` in `bot.ts`, at `forwardPromptToAgent`): from then on the watch wakes it as before. A worker `/sleep`
+    agent again (`StateStore.endSleep`, at `forwardPromptToAgent`), and when the conversation is released (`/quit`, `/new`, leaving the folder —
+    `clearAgentSessionIds`): from then on the watch wakes it as before. A worker `/sleep`
     CAN prove is an agent's is stopped (SIGTERM to its process group — `scheduler/workerStop.ts`) and its watch removed.
 - **The status line of a passing check** (`checkStatus.ts`, `workerActivity.ts`, `updateCheckStatus` in `delivery.ts`). A
   check with a status source — `statusWorkerRunDir` (a worker's run directory) XOR `statusCommand` — makes the BOT post one

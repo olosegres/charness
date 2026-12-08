@@ -1718,7 +1718,10 @@ export class StateStore {
       this.dropParkedSession(k);
       this.dropOptionalMapEntry('lostWork', k);
       this.dropOptionalMapEntry('lostWorkResumedAt', k);
+      // A `/sleep` of the conversation ends with it: its note, and the quiet its watches were put under (a still-running watch would
+      // otherwise never wake the NEXT conversation of the topic).
       this.dropOptionalMapEntry('sleepNotes', k);
+      this.dropWakeQuietFlags(k);
       this.scheduleSave();
     });
   }
@@ -3795,10 +3798,16 @@ export class StateStore {
     await this.flush();
   }
 
-  /** @description Drop `key`'s sleep note once the agent was told, or its conversation released. No-op (no save) when absent. */
-  async clearSleepNote(key: SessionKey): Promise<void> {
+  /**
+   * @description End `key`'s `/sleep` once its agent was told: the note goes, and the watches `/sleep` made quiet
+   * (`ScheduleRecord.isWakeQuiet`) wake the agent again from here. One locked step; no-op (no save) when there is neither.
+   */
+  async endSleep(key: SessionKey): Promise<void> {
+    const k = keyToString(key);
     await this.withLock(key, async () => {
-      if (this.dropOptionalMapEntry('sleepNotes', keyToString(key))) this.scheduleSave();
+      const isNoteDropped = this.dropOptionalMapEntry('sleepNotes', k);
+      const isQuietDropped = this.dropWakeQuietFlags(k);
+      if (isNoteDropped || isQuietDropped) this.scheduleSave();
     });
   }
 
@@ -3922,6 +3931,20 @@ export class StateStore {
    * read-modify-write synchronously in one tick (`setLimitNoteRecord`, like
    * `setLimitHeldPrompts`), so that no other write can interleave.
    */
+  /** @description Drop `/sleep`'s quiet from every watch of the conversation `k` (no save); whether any had it. */
+  private dropWakeQuietFlags(k: string): boolean {
+    const schedules = this.state.schedules;
+    if (!schedules) return false;
+    let isDropped = false;
+    for (const [id, record] of Object.entries(schedules)) {
+      if (record.threadKey !== k || record.isWakeQuiet !== true) continue;
+      const { isWakeQuiet: _isWakeQuiet, ...rest } = record;
+      schedules[id] = { ...rest, updatedAt: new Date().toISOString() };
+      isDropped = true;
+    }
+    return isDropped;
+  }
+
   private dropOptionalMapEntry(field: OptionalConversationMapField, k: string): boolean {
     const map = this.state[field];
     if (map?.[k] === undefined) return false;

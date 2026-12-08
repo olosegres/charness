@@ -715,7 +715,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const pick = getBody('async function resumePickedSession(', "command(['sessions', 'resume']");
     assert.ok(pick.indexOf('const promptsReachedOrHeld = requestWakeUpEngine?.readPromptsReachedOrHeld(key);') < pick.indexOf('await adapter.resumeSession('), 'the /resume pick reads the old process before the resume replaces it');
     assert.ok(pick.indexOf('cancelEndingConversationRequests(key, promptsReachedOrHeld);') > pick.indexOf('await adapter.resumeSession('), 'and closes the requests only once the pick came up (decision 70)');
-    const sleep = getBody('async function putTopicToSleep(', 'async function endTopicSleep(');
+    const sleep = getBody('async function putTopicToSleep(', '/** @description What the sweeps of one `/sleep` did');
     assert.ok(sleep.indexOf('cancelEndingConversationRequests(key);') >= 0 && sleep.indexOf('cancelEndingConversationRequests(key);') < sleep.indexOf('await suspendThreadSession(key, { isForced: true });'), '/sleep, ahead of its stop (it keeps the conversation, but nothing may wake the agent to answer)');
     assert.equal(botSource.match(/cancelEndingConversationRequests\(/g)?.length, 8, 'those seven commands, and the definition');
     // The interrupts keep the silent close: the conversation goes on.

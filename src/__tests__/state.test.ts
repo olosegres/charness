@@ -24,6 +24,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { StateStore } from '../state';
 import { removeStoreFolder } from './stateStoreTestKit';
+import type { ScheduleRecord } from '../scheduler/types';
 import { topicInviteTtlMs } from '../topicTalkers';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { getTelegramChatId, makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -333,6 +334,41 @@ test('clearAgentSessionIds: removes both session ids but keeps name and model', 
   const agent = store.getAgent(key1);
   assert.equal(agent?.name, 'opencode', 'name must survive the wipe');
   assert.equal(agent?.model, 'anthropic/claude-3-5-sonnet', 'model must survive the wipe');
+});
+
+/** A worker watch of `key` that `/sleep` made quiet, or not. */
+function createWatchRecord(id: string, key: SessionKey, isWakeQuiet: boolean): ScheduleRecord {
+  const createdAt = '2026-12-08T10:00:00.000Z';
+  return {
+    id, threadKey: keyToString(key), name: `watch ${id}`, spec: { kind: 'cron', cronExpr: '*/5 * * * *' }, prompt: 'Read the result.', createdBy: 'agent',
+    createdAt, updatedAt: createdAt, nextRunAt: null, deliveryKind: 'check', checkCommand: 'kill -0 4242', ...(isWakeQuiet ? { isWakeQuiet: true } : {}),
+  };
+}
+
+test('endSleep: the sleep note and the quiet of the conversation\'s own watches go in one step; another topic\'s quiet watch stays quiet', async () => {
+  const store = createStore({ saveDebounceMs: 5 });
+  await store.init();
+  await store.setSleepNote(key1, { at: 1, removedJobs: [], stoppedWorkers: [], quietWorkers: [] });
+  await store.upsertSchedule(createWatchRecord('quiet-1', key1, true));
+  await store.upsertSchedule(createWatchRecord('loud-1', key1, false));
+  await store.upsertSchedule(createWatchRecord('quiet-2', key2, true));
+  await store.endSleep(key1);
+  assert.equal(store.getSleepNote(key1), undefined);
+  assert.equal(store.getSchedules()['quiet-1']?.isWakeQuiet, undefined, 'it wakes the agent again');
+  assert.equal(store.getSchedules()['loud-1']?.isWakeQuiet, undefined);
+  assert.equal(store.getSchedules()['quiet-2']?.isWakeQuiet, true, 'another topic\'s sleep is its own');
+});
+
+test('clearAgentSessionIds: a released conversation takes its /sleep with it — the note AND the quiet of its watches, so a watch still running wakes the next conversation', async () => {
+  const store = createStore({ saveDebounceMs: 5 });
+  await store.init();
+  await store.setAgent(key1, { name: 'claude-json-stream' });
+  await store.setClaudeSessionId(key1, 'claude-uuid-1');
+  await store.setSleepNote(key1, { at: 1, removedJobs: [], stoppedWorkers: [], quietWorkers: [] });
+  await store.upsertSchedule(createWatchRecord('quiet-1', key1, true));
+  await store.clearAgentSessionIds(key1);
+  assert.equal(store.getSleepNote(key1), undefined);
+  assert.equal(store.getSchedules()['quiet-1']?.isWakeQuiet, undefined);
 });
 
 test('clearAgentSessionIds: no-op when the thread has no agent record', async () => {
