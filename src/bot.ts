@@ -2800,7 +2800,9 @@ async function announceLimitWait(
     // A `/sleep` that cancelled this wait while its messages were on their way found nothing to rewrite: they are rewritten here.
     if (limitWaitsCancelledBySleep.has(keyToString(key))) {
       for (const messageId of promisingMessageIds) await editThreadMessage(key, messageId, texts.cancelledNotice);
-    } else {
+    } else if (getArmedUsageLimit(key) !== null) {
+      // Kept only while the wait still stands: one cancelled meanwhile otherwise (a message, `/quit`, a switch — `clearApiRetry` has run)
+      // would leave its messages for the NEXT wait's `/sleep` to rewrite with that wait's reset.
       await state.addLimitWaitNotice(key, promisingMessageIds, texts.cancelledNotice);
     }
   }

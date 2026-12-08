@@ -250,6 +250,11 @@ describe('the bot holds and releases them (R23)', () => {
     assert.match(getFunction('async function startAgentSession('), /void replayBufferedPrompts\(key\);/);
   });
 
+  it('the messages that told of a wait are kept for /sleep only while that wait stands; ones landing after /sleep cancelled it are rewritten at once (mini-review 2, minor 1)', () => {
+    const announce = getFunction('async function announceLimitWait(');
+    assert.match(announce, /if \(limitWaitsCancelledBySleep\.has\(keyToString\(key\)\)\) \{\n\s*for \(const messageId of promisingMessageIds\) await editThreadMessage\(key, messageId, texts\.cancelledNotice\);\n\s*\} else if \(getArmedUsageLimit\(key\) !== null\) \{\n(?:\s*\/\/[^\n]*\n)*\s*await state\.addLimitWaitNotice\(key, promisingMessageIds, texts\.cancelledNotice\);/);
+  });
+
   it('a tracker\'s limit texts name the instance\'s timezone; a topic\'s do not (R31)', () => {
     const texts = getFunction('function getLimitWaitTexts(');
     assert.match(texts, /const zoneSuffix = checkIsTelegramKey\(key\) \? '' : ` \$\{getCurrentTimezone\(\)\}`;/);
