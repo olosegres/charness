@@ -55,6 +55,7 @@ import {
   fakeAskQuestion,
   fakeClaudeApiErrorOnceFileName,
   fakeClaudeCrashOnPromptFileName,
+  fakeClaudeLaunchDelayFileName,
   fakeClaudeLogFileNames,
   fakeCheckSpecFileName,
   fakeStatusWatchTargetFileName,
@@ -127,6 +128,8 @@ const lineBeforeAnswerHoldMs = 2500;
 const strangerUser = { id: 909090, is_bot: false, first_name: 'Stranger' };
 /** A reset this long ahead is the wait of the usage-limit step: longer than the ❗️ takes to show (settle time and gap), short enough for a flow. */
 const usageLimitResetAheadMs = gapMs + settleMs + 8000;
+/** How long the resumed per-turn process takes to start in the usage-limit case: a CLI slow to start on a loaded machine. */
+const resumeLaunchDelayMs = 6000;
 const secondTopicCreatedName = 'Research';
 const pickerTitle = 'Topic status in the topic list';
 
@@ -241,6 +244,11 @@ async function watchForRenames(threadId: number, watchMs = quietWatchMs): Promis
 /** Every «renamed the topic» line the fake made of the bot's own renames is gone from the topic (deleted by the bot). */
 async function waitForOwnRenameLinesDeleted(): Promise<void> {
   await getCharness().waitFor('every own «renamed» line to be deleted', replyTimeoutMs, () => fakeTelegram.ownRenameLineIds.every((messageId) => fakeTelegram.getMessage(messageId)?.isDeleted === true));
+}
+
+/** How many prompts the fake agent has read so far. */
+function countAgentPrompts(): number {
+  return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).length;
 }
 
 function getAgentPrompts(label: string): FakeClaudePrompt[] {
@@ -614,11 +622,23 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
     await waitForTopicName(topicThreadId, `${deployBase} ❗️`, usageLimitTimeoutMs);
     const wasStuckUntilMs = Date.now();
     assert.ok(Object.keys(readPersistedState(getLayout()).apiRetries ?? {}).length === 1, 'a usage-limit wait is armed: nothing to switch to');
-    // The window resets, the bot nudges the agent by itself, the agent goes on: no longer stuck, the topic is finished again.
-    await getCharness().waitFor('the topic to leave ❗️', usageLimitTimeoutMs, () => fakeTelegram.getTopicName(topicThreadId) !== `${deployBase} ❗️`);
-    await waitForTopicName(topicThreadId, `${deployBase} 🟢`, usageLimitTimeoutMs);
-    assert.ok(Date.now() - wasStuckUntilMs < usageLimitTimeoutMs, 'the wait ended by itself, nobody wrote to the topic');
-    assert.equal(Object.keys(readPersistedState(getLayout()).apiRetries ?? {}).length, 0, 'the wait is over');
+    // The resume starts a per-turn process, slowly — as on a loaded machine. The topic is no longer stuck the moment the wait ends, so
+    // the per-turn topic reads 🟢 while the bot is still starting the process for its «continue»: the saved wait is cleared only once
+    // that resume has run its course (a restart in between resumes again). So the test waits for the resumed turn and for the record —
+    // a single read at the first 🟢 raced the start (red once on a loaded machine).
+    const promptsWhenStuck = countAgentPrompts();
+    const launchDelayPath = path.join(getLayout().fakeStateDir, fakeClaudeLaunchDelayFileName);
+    fs.writeFileSync(launchDelayPath, resumeLaunchDelayMs.toString());
+    try {
+      // The window resets, the bot nudges the agent by itself, the agent goes on: no longer stuck, the topic is finished again.
+      await getCharness().waitFor('the topic to leave ❗️', usageLimitTimeoutMs, () => fakeTelegram.getTopicName(topicThreadId) !== `${deployBase} ❗️`);
+      await getCharness().waitFor('the bot\'s «continue» to reach the agent', usageLimitTimeoutMs + resumeLaunchDelayMs, () => countAgentPrompts() > promptsWhenStuck);
+      assert.ok(Date.now() - wasStuckUntilMs < usageLimitTimeoutMs + resumeLaunchDelayMs, 'the wait ended by itself, nobody wrote to the topic');
+      await getCharness().waitFor('the wait to be over: no saved wait left', replyTimeoutMs, () => Object.keys(readPersistedState(getLayout()).apiRetries ?? {}).length === 0);
+      await waitForTopicName(topicThreadId, `${deployBase} 🟢`, usageLimitTimeoutMs);
+    } finally {
+      fs.rmSync(launchDelayPath, { force: true });
+    }
   });
 
   it('a crashed agent is ❗️ until its next turn — not stuck for ever, and not hidden by a 🟢 — and the next turn clears it', async () => {
