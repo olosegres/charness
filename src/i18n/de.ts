@@ -917,6 +917,7 @@ export const deDict: Record<string, string> = {
   'sleep.cancelledText': 'Abgebrochen — das Thema bleibt wach.',
   'sleep.staleText': 'Veraltet — sende /sleep noch einmal.',
   'sleep.failedText': '⚠️ Das Thema konnte nicht schlafen gelegt werden: {error}',
+  'sleep.failedDoneText': 'Davor schon erledigt:',
   'sleep.resultTitleText': '💤 Schläft. Deine nächste Nachricht weckt den Agenten.',
   'sleep.resultRemovedText': 'Entfernt: {list}.',
   'sleep.jobLabel': '{schedule} · {name}',

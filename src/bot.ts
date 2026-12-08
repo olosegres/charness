@@ -11700,9 +11700,11 @@ async function interruptTurnForSleep(key: SessionKey, adapter: AgentAdapter): Pr
  * @description `/sleep` itself: the topic's agent stops now, as at its idle mark, and nothing it set up wakes it again — only a
  * person's message, or a job the person asked for (`utils/sleepPlan.ts`). In order: the armed retry or limit wait and the
  * open requests go (a person whose words the agent never read is told, as `/quit` does); the schedules are swept (jobs removed,
- * workers stopped or their watches made quiet); a running turn is interrupted; the idle mark's compaction runs when it is due
- * (json-stream); the process stops, the conversation kept — despite the agent's own pending work, which is told to it with the note;
- * the idle countdown and an armed compaction go; the schedules are swept once more. The note waits for the prompt that wakes it.
+ * workers stopped or their watches made quiet) and what that did is written into the agent's note at once; a running turn is
+ * interrupted; the idle mark's compaction runs when it is due (json-stream); the process stops, the conversation kept — despite the
+ * agent's own pending work, which is told to it with the note; the idle countdown and an armed compaction go; the schedules are swept
+ * once more, into the note too. The note waits for the prompt that wakes it. A step after the first sweep that throws ends it there:
+ * the outcome carries the failure and what the first sweep had already done (`SleepOutcome.failure`).
  */
 async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
   const kStr = keyToString(key);
@@ -11712,44 +11714,63 @@ async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
   // Read now, while the process is still the one that took the requests' words in or not.
   cancelEndingConversationRequests(key);
   const firstSweep = await sweepSchedulesForSleep(key);
-  if (adapter.checkIsActive(key) && adapter.checkIsBusy?.(key) === true) await interruptTurnForSleep(key, adapter);
-  await compactBeforeSleep(key);
-  topicsBeingPutToSleep.add(kStr);
+  // Noted at once, before anything else can fail or wake the agent: the removed jobs' prompts survive a later step that throws, and a
+  // message held while the stop runs — replayed by the stop's own transition (`resumeForHeldPrompts`) — reaches the agent with the note.
+  // Such a message wakes the agent before `/sleep` is over: it is told the first sweep, and the second sweep's note waits for its next
+  // prompt (rare: a message in the seconds the stop takes).
+  await addSweepsToSleepNote(key, [firstSweep]);
   let lostWork: LostWork | null = null;
   try {
-    await suspendThreadSession(key, { isForced: true });
-    lostWork = takeLostWorkOf(key, adapter);
-  } finally {
-    topicsBeingPutToSleep.delete(kStr);
+    if (adapter.checkIsActive(key) && adapter.checkIsBusy?.(key) === true) await interruptTurnForSleep(key, adapter);
+    await compactBeforeSleep(key);
+    topicsBeingPutToSleep.add(kStr);
+    try {
+      await suspendThreadSession(key, { isForced: true });
+      lostWork = takeLostWorkOf(key, adapter);
+    } finally {
+      topicsBeingPutToSleep.delete(kStr);
+    }
+  } catch (e) {
+    const error = e instanceof Error ? e.message : 'unknown error';
+    console.error(`[sleep] ${kStr}: putting the topic to sleep failed after the first sweep: ${error}`);
+    topicIndicator.requestRefresh(key);
+    return getSleepOutcome([firstSweep], { lostWork: null, isLimitWaitCancelled, failure: error });
   }
   clearThreadIdleWork(key);
   // A retry the interrupted turn's error armed meanwhile would resume the agent all the same.
   cancelApiRetry(key);
   const secondSweep = await sweepSchedulesForSleep(key);
-  const sweeps = [firstSweep, secondSweep];
-  const outcome: SleepOutcome = {
-    removedJobs: sweeps.flatMap((sweep) => sweep.removedJobs),
-    // Kept by both sweeps alike: the last one's reading is what stays.
-    keptJobs: secondSweep.keptJobs,
-    stoppedWorkers: sweeps.flatMap((sweep) => sweep.stoppedWorkers),
-    unstoppedWorkers: sweeps.flatMap((sweep) => sweep.unstoppedWorkers),
-    quietWorkerCount: sweeps.reduce((count, sweep) => count + sweep.quietWorkers.length, 0),
-    reminderCount: secondSweep.reminderCount,
-    lostWork: lostWork !== null && checkHasLostWork(lostWork) ? lostWork : null,
-    isLimitWaitCancelled,
-  };
-  const now = Date.now();
-  await state.setSleepNote(key, mergeSleepNotes(state.getSleepNote(key), {
-    at: now,
-    removedJobs: outcome.removedJobs.map((job) => ({ name: job.name, scheduleText: job.agentScheduleText, prompt: job.prompt })),
-    stoppedWorkers: outcome.stoppedWorkers.map(getSleepNoteWorker),
-    quietWorkers: [...outcome.unstoppedWorkers, ...sweeps.flatMap((sweep) => sweep.quietWorkers)].map(getSleepNoteWorker),
-  }));
-  if (outcome.lostWork !== null) await foldLostWorkIntoNextPrompt(key, { ...outcome.lostWork, reason: 'slept', lostAt: now });
+  await addSweepsToSleepNote(key, [secondSweep]);
+  const outcome = getSleepOutcome([firstSweep, secondSweep], { lostWork: lostWork !== null && checkHasLostWork(lostWork) ? lostWork : null, isLimitWaitCancelled, failure: null });
+  if (outcome.lostWork !== null) await foldLostWorkIntoNextPrompt(key, { ...outcome.lostWork, reason: 'slept', lostAt: Date.now() });
   console.log(`[sleep] ${kStr}: asleep — ${outcome.removedJobs.length} job(s) removed, ${outcome.stoppedWorkers.length} worker(s) stopped, ${outcome.quietWorkerCount} left running under a quiet watch, ${outcome.keptJobs.length} job(s) and ${outcome.reminderCount} reminder(s) kept`);
   topicIndicator.requestRefresh(key);
   await updatePinnedStatus(key).catch(() => {});
   return outcome;
+}
+
+/** @description What the sweeps of one `/sleep` did, for the topic: the jobs kept are the last sweep's reading. */
+function getSleepOutcome(sweeps: readonly SleepScheduleSweep[], rest: Pick<SleepOutcome, 'lostWork' | 'isLimitWaitCancelled' | 'failure'>): SleepOutcome {
+  const lastSweep = sweeps[sweeps.length - 1];
+  return {
+    removedJobs: sweeps.flatMap((sweep) => sweep.removedJobs),
+    keptJobs: lastSweep?.keptJobs ?? [],
+    stoppedWorkers: sweeps.flatMap((sweep) => sweep.stoppedWorkers),
+    unstoppedWorkers: sweeps.flatMap((sweep) => sweep.unstoppedWorkers),
+    quietWorkerCount: sweeps.reduce((count, sweep) => count + sweep.quietWorkers.length, 0),
+    reminderCount: lastSweep?.reminderCount ?? 0,
+    ...rest,
+  };
+}
+
+/** @description Add what the sweeps did to the note the agent reads when it wakes (merged with one it was not told yet). Flushed. */
+async function addSweepsToSleepNote(key: SessionKey, sweeps: readonly SleepScheduleSweep[]): Promise<void> {
+  await state.setSleepNote(key, mergeSleepNotes(state.getSleepNote(key), {
+    at: Date.now(),
+    removedJobs: sweeps.flatMap((sweep) => sweep.removedJobs).map((job) => ({ name: job.name, scheduleText: job.agentScheduleText, prompt: job.prompt })),
+    stoppedWorkers: sweeps.flatMap((sweep) => sweep.stoppedWorkers).map(getSleepNoteWorker),
+    quietWorkers: sweeps.flatMap((sweep) => [...sweep.unstoppedWorkers, ...sweep.quietWorkers]).map(getSleepNoteWorker),
+  }));
 }
 
 /**

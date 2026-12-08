@@ -917,6 +917,7 @@ export const esDict: Record<string, string> = {
   'sleep.cancelledText': 'Cancelado — el tema sigue despierto.',
   'sleep.staleText': 'Desactualizado — envía /sleep otra vez.',
   'sleep.failedText': '⚠️ No se pudo dormir el tema: {error}',
+  'sleep.failedDoneText': 'Hecho antes de eso:',
   'sleep.resultTitleText': '💤 Dormido. Tu próximo mensaje despierta al agente.',
   'sleep.resultRemovedText': 'Eliminado: {list}.',
   'sleep.jobLabel': '{schedule} · {name}',

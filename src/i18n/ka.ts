@@ -917,6 +917,7 @@ export const kaDict: Record<string, string> = {
   'sleep.cancelledText': 'გაუქმდა — თემა ფხიზლად რჩება.',
   'sleep.staleText': 'მოძველდა — გაგზავნე /sleep ხელახლა.',
   'sleep.failedText': '⚠️ თემის დაძინება ვერ მოხერხდა: {error}',
+  'sleep.failedDoneText': 'მანამდე უკვე გაკეთდა:',
   'sleep.resultTitleText': '💤 სძინავს. შენი შემდეგი შეტყობინება აგენტს გააღვიძებს.',
   'sleep.resultRemovedText': 'წაიშალა: {list}.',
   'sleep.jobLabel': '{schedule} · {name}',

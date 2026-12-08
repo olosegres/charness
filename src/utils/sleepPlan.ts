@@ -346,6 +346,11 @@ export interface SleepOutcome {
   reminderCount: number;
   lostWork: LostWork | null;
   isLimitWaitCancelled: boolean;
+  /**
+   * Why the sleep stopped short (a step after the first sweep threw: the interrupt, the compaction, the stop), `null` when it went
+   * through. What the outcome lists was done before that, and the agent's note already holds it.
+   */
+  failure: string | null;
 }
 
 /** @description How a worker is named in the result: its name, run directory and folder. */
@@ -362,9 +367,21 @@ function formatJobForTopic(job: SleepJob): string {
   return job.isCheck ? t('sleep.checkLabel', { name: job.name }) : t('sleep.jobLabel', { schedule: job.shownScheduleText, name: job.name });
 }
 
-/** @description The result the confirmation (or the reply) becomes: what was removed, stopped and kept. */
+/**
+ * @description The result the confirmation (or the reply) becomes: what was removed, stopped and kept — or, when a step failed, why,
+ * and what was already done before it.
+ */
 export function buildSleepResultText(outcome: SleepOutcome): string {
-  const lines = [t('sleep.resultTitleText')];
+  const lines = buildSleepResultDetailLines(outcome);
+  if (outcome.failure === null) return [t('sleep.resultTitleText'), ...lines].join('\n');
+  // What was removed and stopped before the failure stays done: the operator is told it, the agent finds it in its note.
+  const title = t('sleep.failedText', { error: outcome.failure });
+  return lines.length > 0 ? [title, t('sleep.failedDoneText'), ...lines].join('\n') : title;
+}
+
+/** @description The result's lines under its title: what was removed, stopped and kept. */
+function buildSleepResultDetailLines(outcome: SleepOutcome): string[] {
+  const lines: string[] = [];
   if (outcome.removedJobs.length > 0) lines.push(t('sleep.resultRemovedText', { list: outcome.removedJobs.map(formatJobForTopic).join('; ') }));
   const insideParts = [
     outcome.lostWork && outcome.lostWork.backgroundTasks.length > 0 ? t('sleep.resultInsideTasksText', { count: outcome.lostWork.backgroundTasks.length }) : null,
@@ -376,7 +393,7 @@ export function buildSleepResultText(outcome: SleepOutcome): string {
   if (outcome.quietWorkerCount > 0) lines.push(t('sleep.resultWorkersQuietText', { count: outcome.quietWorkerCount }));
   if (outcome.isLimitWaitCancelled) lines.push(t('sleep.resultLimitWaitText'));
   lines.push(...formatKeptLines(outcome.keptJobs, outcome.reminderCount));
-  return lines.join('\n');
+  return lines;
 }
 
 /** @name SleepNoteJob @description A removed job as the agent's note keeps it (persisted). */

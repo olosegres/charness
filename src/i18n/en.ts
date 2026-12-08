@@ -930,6 +930,7 @@ export const enDict: Record<string, string> = {
   'sleep.cancelledText': 'Cancelled — the topic stays awake.',
   'sleep.staleText': 'Out of date — send /sleep again.',
   'sleep.failedText': '⚠️ Could not put the topic to sleep: {error}',
+  'sleep.failedDoneText': 'Done before that:',
   'sleep.resultTitleText': '💤 Asleep. Your next message wakes the agent.',
   'sleep.resultRemovedText': 'Removed: {list}.',
   'sleep.jobLabel': '{schedule} · {name}',

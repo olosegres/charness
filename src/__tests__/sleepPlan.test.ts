@@ -24,6 +24,7 @@ import {
   mergeSleepNotes,
   parseSleepCallbackData,
   type SleepNoteRecord,
+  type SleepOutcome,
   type SleepSchedulePlan,
   type SleepTopicReading,
   type WorkerProcess,
@@ -216,6 +217,8 @@ describe('what /sleep answers', () => {
 });
 
 describe('the screens', () => {
+  const emptyOutcome: SleepOutcome = { removedJobs: [], keptJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkerCount: 0, reminderCount: 0, lostWork: null, isLimitWaitCancelled: false, failure: null };
+
   it('the confirmation says what runs and will be stopped, what stays, and what follows', () => {
     const workerStops = [
       { watch: createWatch('a', 1), worker: { name: 'builder S2', pids: [1], runDir: null, workDir: null, armedAtMs }, processes: [] },
@@ -257,6 +260,7 @@ describe('the screens', () => {
       reminderCount: 2,
       lostWork: { backgroundTasks: [{ taskId: 't1', description: 'e2e' }], scheduledJobCount: 1, hasUnreadTaskResult: false, wasTurnInFlight: false },
       isLimitWaitCancelled: true,
+      failure: null,
     }));
     assert.equal(text, [
       '💤 Asleep. Your next message wakes the agent.',
@@ -270,8 +274,22 @@ describe('the screens', () => {
       'Your reminders stay: 2.',
     ].join('\n'));
     assert.doesNotMatch(hourly.shownScheduleText, /\*/, 'the topic\'s words, never a cron expression');
-    const bare = runWithLocale('en', () => buildSleepResultText({ removedJobs: [], keptJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkerCount: 0, reminderCount: 0, lostWork: null, isLimitWaitCancelled: false }));
+    const bare = runWithLocale('en', () => buildSleepResultText(emptyOutcome));
     assert.equal(bare, '💤 Asleep. Your next message wakes the agent.');
+  });
+
+  it('a step that failed after the first sweep says why, and what was already done before it — the jobs are gone, the operator knows which', () => {
+    const hourly = runWithLocale('en', () => getSleepJob(createRecord('check the deploy'), nowMs));
+    const stopped = { name: 'builder S2', pids: [1], runDir: '/runs/s2', workDir: null, armedAtMs };
+    const text = runWithLocale('en', () => buildSleepResultText({ ...emptyOutcome, removedJobs: [hourly], stoppedWorkers: [stopped], failure: 'the process did not stop' }));
+    assert.equal(text, [
+      '⚠️ Could not put the topic to sleep: the process did not stop',
+      'Done before that:',
+      `Removed: ${hourly.shownScheduleText} · check the deploy.`,
+      'Workers stopped: builder S2 (run folder /runs/s2).',
+    ].join('\n'));
+    const nothingDone = runWithLocale('en', () => buildSleepResultText({ ...emptyOutcome, failure: 'the process did not stop' }));
+    assert.equal(nothingDone, '⚠️ Could not put the topic to sleep: the process did not stop', 'nothing was done: no empty «Done before that»');
   });
 });
 

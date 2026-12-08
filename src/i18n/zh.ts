@@ -917,6 +917,7 @@ export const zhDict: Record<string, string> = {
   'sleep.cancelledText': '已取消 — 话题保持唤醒。',
   'sleep.staleText': '已过期 — 请重新发送 /sleep。',
   'sleep.failedText': '⚠️ 无法让话题休眠：{error}',
+  'sleep.failedDoneText': '在此之前已完成：',
   'sleep.resultTitleText': '💤 已休眠。你的下一条消息会唤醒代理。',
   'sleep.resultRemovedText': '已删除：{list}。',
   'sleep.jobLabel': '{schedule} · {name}',
