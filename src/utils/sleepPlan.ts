@@ -38,6 +38,13 @@ export interface WorkerProcess {
   workDir: string | null;
 }
 
+/**
+ * @name WorkerProcessReading
+ * @description A watch's pid as `/sleep` read it: its live process; `gone` (`ps` found no such pid); or `unreadable` (`ps` failed or
+ * timed out — a loaded machine — so the worker may well run on: its watch must neither be removed nor its worker signalled).
+ */
+export type WorkerProcessReading = { kind: 'alive'; process: WorkerProcess } | { kind: 'gone' } | { kind: 'unreadable' };
+
 /** A one-shot made before the person's mark existed is kept when it is due further ahead than this: likely a reminder the person asked for. */
 const legacyKeptOneShotLeadMs = 24 * 60 * 60 * 1000;
 
@@ -170,10 +177,11 @@ export function checkIsKeptAgentJob(record: ScheduleRecord, nowMs: number): bool
 }
 
 /**
- * @description Sort the topic's schedules for `/sleep` at `nowMs` (see {@link SleepSchedulePlan}). `readProcess` gives a live process
- * by pid (read beforehand: {@link getSleepWorkerPids}), `null` when it is gone.
+ * @description Sort the topic's schedules for `/sleep` at `nowMs` (see {@link SleepSchedulePlan}). `readProcess` gives what was read of a
+ * pid (read beforehand: {@link getSleepWorkerPids}). A watch with a pid that could not be read keeps running under a quiet watch: its
+ * worker is neither taken for gone nor stopped on a partial reading.
  */
-export function getSleepSchedulePlan(records: readonly ScheduleRecord[], readProcess: (pid: number) => WorkerProcess | null, nowMs: number): SleepSchedulePlan {
+export function getSleepSchedulePlan(records: readonly ScheduleRecord[], readProcess: (pid: number) => WorkerProcessReading, nowMs: number): SleepSchedulePlan {
   const plan: SleepSchedulePlan = { kept: [], removed: [], workerStops: [], quietWatches: [], reminderCount: 0 };
   for (const record of records) {
     if (checkIsReminderSchedule(record)) {
@@ -190,15 +198,17 @@ export function getSleepSchedulePlan(records: readonly ScheduleRecord[], readPro
     }
     const pids = getWorkerWatchPids(record.checkCommand ?? '');
     const armedAtMs = Date.parse(record.createdAt);
+    const readings = pids.map(readProcess);
+    const isAnyUnreadable = readings.some((reading) => reading.kind === 'unreadable');
     // A process that started after the watch carries a recycled pid: the watch's worker is gone.
-    const alive = pids
-      .map(readProcess)
-      .filter((workerProcess): workerProcess is WorkerProcess => workerProcess !== null && checkIsWorkerProcessOfWatch(workerProcess, armedAtMs));
-    if (pids.length > 0 && alive.length === 0) {
+    const alive = readings
+      .flatMap((reading) => (reading.kind === 'alive' ? [reading.process] : []))
+      .filter((workerProcess) => checkIsWorkerProcessOfWatch(workerProcess, armedAtMs));
+    if (pids.length > 0 && alive.length === 0 && !isAnyUnreadable) {
       plan.removed.push(record);
       continue;
     }
-    if (alive.length > 0 && alive.every((workerProcess) => checkIsStoppableWorker(workerProcess, armedAtMs))) {
+    if (alive.length > 0 && !isAnyUnreadable && alive.every((workerProcess) => checkIsStoppableWorker(workerProcess, armedAtMs))) {
       plan.workerStops.push({ watch: record, worker: getSleepWorker(record, alive), processes: alive });
       continue;
     }

@@ -11576,7 +11576,7 @@ function getSleepTopicAgent(key: SessionKey): SleepTopicAgent {
 async function readSleepSchedulePlan(key: SessionKey): Promise<SleepSchedulePlan> {
   const records = state.getThreadSchedules(key);
   const processes = await readWorkerProcesses(getSleepWorkerPids(records));
-  return getSleepSchedulePlan(records, (pid) => processes.get(pid) ?? null, Date.now());
+  return getSleepSchedulePlan(records, (pid) => processes.get(pid) ?? { kind: 'unreadable' }, Date.now());
 }
 
 /** @description What `/sleep` reads of a topic before it decides (`getSleepEntry`); General reads nothing more. */

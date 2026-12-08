@@ -7,12 +7,12 @@
 import { execFile } from 'child_process';
 import * as fs from 'fs';
 import { promisify } from 'util';
-import { getWorkerStopTarget, type WorkerProcess } from '../utils/sleepPlan';
+import { getWorkerStopTarget, type WorkerProcess, type WorkerProcessReading } from '../utils/sleepPlan';
 import { waitForPidExitOrKill, type PidStopOutcome } from '../utils/jsonStreamHost';
 
 const execFileAsync = promisify(execFile);
 
-/** A `ps` / `lsof` call that takes longer is given up on: the process then reads as gone or its folder as unknown. */
+/** A `ps` / `lsof` call that takes longer is given up on: the process then reads as unreadable or its folder as unknown. */
 const processProbeTimeoutMs = 3000;
 /** How long a worker has to leave after SIGTERM before its group is killed: a Claude Code worker writes its transcript back first. */
 const workerExitTimeoutMs = 10_000;
@@ -55,24 +55,37 @@ async function readProcessWorkDir(pid: number): Promise<string | null> {
   }
 }
 
-/** @description A live process by pid, as `/sleep` decides on it; `null` when it is gone or cannot be read. */
-async function readWorkerProcess(pid: number): Promise<WorkerProcess | null> {
+/** The exit status `ps -p` gives for a pid that is not there (procps and BSD alike). */
+const psNoSuchProcessExitCode = 1;
+
+/**
+ * @description What a FAILED `ps -p <pid>` says of the pid: `gone` only for its own «no such process» answer — exit status 1 with no
+ * output; anything else (killed at the timeout, another status, `ps` missing) is `unreadable`: the process may well run on.
+ */
+export function getFailedPsReading(failure: { code?: unknown; killed?: unknown; stdout?: unknown }): 'gone' | 'unreadable' {
+  const isNoSuchProcess = failure.code === psNoSuchProcessExitCode && failure.killed !== true && (typeof failure.stdout !== 'string' || failure.stdout.trim() === '');
+  return isNoSuchProcess ? 'gone' : 'unreadable';
+}
+
+/** @description A pid as `/sleep` decides on it: its live process, gone, or unreadable (`WorkerProcessReading`). */
+async function readWorkerProcess(pid: number): Promise<WorkerProcessReading> {
   let line: string;
   try {
     const { stdout } = await execFileAsync('ps', ['-o', 'pgid=,etime=,args=', '-p', pid.toString()], { encoding: 'utf8', timeout: processProbeTimeoutMs, env: { ...process.env, LC_ALL: 'C' } });
     line = stdout.trim();
-  } catch {
-    // `ps` exits 1 for a pid that is gone.
-    return null;
+  } catch (error) {
+    const reading = getFailedPsReading(typeof error === 'object' && error !== null ? error : {});
+    if (reading === 'unreadable') console.warn(`[sleep] reading process ${pid} failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+    return { kind: reading };
   }
   const parsed = parseWorkerPsLine(line, Date.now());
-  return parsed === null ? null : { pid, ...parsed, workDir: await readProcessWorkDir(pid) };
+  return parsed === null ? { kind: 'unreadable' } : { kind: 'alive', process: { pid, ...parsed, workDir: await readProcessWorkDir(pid) } };
 }
 
-/** @description The live processes among `pids`, read side by side; a pid that is gone or unreadable is not in the map. */
-export async function readWorkerProcesses(pids: readonly number[]): Promise<ReadonlyMap<number, WorkerProcess>> {
-  const read = await Promise.all(pids.map(readWorkerProcess));
-  return new Map(read.filter((workerProcess): workerProcess is WorkerProcess => workerProcess !== null).map((workerProcess) => [workerProcess.pid, workerProcess]));
+/** @description What was read of each of `pids`, side by side. */
+export async function readWorkerProcesses(pids: readonly number[]): Promise<ReadonlyMap<number, WorkerProcessReading>> {
+  const readings = await Promise.all(pids.map(readWorkerProcess));
+  return new Map(pids.map((pid, index) => [pid, readings[index]]));
 }
 
 /**

@@ -28,6 +28,7 @@ import {
   type SleepSchedulePlan,
   type SleepTopicReading,
   type WorkerProcess,
+  type WorkerProcessReading,
 } from '../utils/sleepPlan';
 import { workerWatchCheckCommand } from '../scheduler/workerWatch';
 import type { ScheduleRecord } from '../scheduler/types';
@@ -139,6 +140,9 @@ describe('what /sleep does with the topic\'s schedules (the owner\'s decisions: 
   const pidlessWatch = createWatch('no pid', 106, { checkCommand: 'test -n "$(find /home/user/runs/x -mmin -45 -print -quit)"' });
   const quietWatch = createWatch('already quiet', 107, { isWakeQuiet: true });
   const askedWatch = createWatch('asked', 108, { isUserRequested: true, isCheckFailing: true });
+  const unreadableWatch = createWatch('ps timed out', 109);
+  /** A pid `ps` could not answer for (it timed out on a loaded machine): the worker may run on. */
+  const unreadablePids = new Set([109]);
   const processes = new Map<number, WorkerProcess>([
     [101, createProcess(101)],
     [104, createProcess(104, { startedAtMs: armedAtMs + 30 * 60_000 })],
@@ -148,9 +152,13 @@ describe('what /sleep does with the topic\'s schedules (the owner\'s decisions: 
   const plan = getSleepSchedulePlan(
     [
       reminder, hourlyJob, laterJob, askedJob, askedCheck, legacyLaterJob, legacySoonJob, legacyCronJob, legacyLaterCheck, pausedJob, watchdog,
-      stoppableWatch, failedWatch, goneWatch, recycledWatch, unprovenWatch, pidlessWatch, quietWatch, askedWatch,
+      stoppableWatch, failedWatch, goneWatch, recycledWatch, unprovenWatch, pidlessWatch, quietWatch, askedWatch, unreadableWatch,
     ],
-    (pid) => processes.get(pid) ?? null,
+    (pid): WorkerProcessReading => {
+      if (unreadablePids.has(pid)) return { kind: 'unreadable' };
+      const workerProcess = processes.get(pid);
+      return workerProcess ? { kind: 'alive', process: workerProcess } : { kind: 'gone' };
+    },
     nowMs,
   );
 
@@ -173,8 +181,8 @@ describe('what /sleep does with the topic\'s schedules (the owner\'s decisions: 
     assert.deepEqual(workerStop.worker, { name: 'builder S2', pids: [101], runDir: '/home/user/runs/builder S2', workDir: '/home/user/project/worktrees/s2', armedAtMs });
   });
 
-  it('made quiet: a live worker it cannot prove, and a watch with no pid to read; one already quiet is left as it is', () => {
-    assert.deepEqual(getIds(plan.quietWatches), [unprovenWatch.id, pidlessWatch.id]);
+  it('made quiet: a live worker it cannot prove, a watch with no pid to read, and one whose pid `ps` could not read (never taken for gone); one already quiet is left as it is', () => {
+    assert.deepEqual(getIds(plan.quietWatches), [unprovenWatch.id, pidlessWatch.id, unreadableWatch.id]);
   });
 
   it('the `/reminders` reminders stay, counted', () => {
