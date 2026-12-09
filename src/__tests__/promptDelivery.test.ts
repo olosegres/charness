@@ -485,6 +485,9 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const read = getBody('async function readSleepTopic(', 'async function removeScheduleForSleep(');
     assert.ok(read.indexOf('await waitForQueuedSessionTransitions(key);') >= 0 && read.indexOf('await waitForQueuedSessionTransitions(key);') < read.indexOf('const adapter = getThreadAdapter(key);'), 'and before it reads the topic');
     assert.match(read, /\|\| startupPromptBuffer\.checkIsReplaying\(keyToString\(key\)\)/, 'a replay still writing counts as a running turn');
+    // And again at the window (mini-review 3, minor 1): a start begun while the topic was read is asked about, never cut off unasked.
+    assert.match(sleep, /const isTurnStarting = startupPromptBuffer\.checkIsReplaying\(kStr\) \|\| \(sleepAdapter\.checkIsActive\(key\) && sleepAdapter\.checkIsBusy\?\.\(key\) === true\);\n\s*if \(isTurnStarting && !options\.isTurnAccepted\) \{/);
+    assert.ok(sleep.indexOf('if (isTurnStarting && !options.isTurnAccepted) {') < sleep.indexOf('startupPromptBuffer.markStarting(kStr);'), 'before the window, in the same tick');
     assert.match(getBody('function waitForQueuedSessionTransitions(', '/** Topics a `/sleep` runs in'), /return sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\}\);/);
     assert.match(suspend, /\} finally \{\n(?:\s*\/\/[^\n]*\n)*\s*rearmThreadIdleTimer\(key\);\n\s*\}\n\}/);
     const resume = getBody('async function resumeForHeldPrompts(', 'const autoStopUnsupportedLoggedKeys');

@@ -415,6 +415,14 @@ function buildSleepResultDetailLines(outcome: SleepOutcome): string[] {
   return lines;
 }
 
+/**
+ * @name SleepAttempt
+ * @description What a sleep the operator confirmed did: `slept` with its outcome, or `turnStarted` — a turn began between the reading
+ * and the sleep (a start's replay, a kept job's fire) and the operator was not asked about one: nothing was done, the question comes
+ * instead, so no turn is cut off unasked.
+ */
+export type SleepAttempt = { kind: 'slept'; outcome: SleepOutcome } | { kind: 'turnStarted' };
+
 /** @name SleepNoteJob @description A removed job as the agent's note keeps it (persisted). */
 export interface SleepNoteJob {
   name: string;

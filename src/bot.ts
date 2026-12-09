@@ -414,7 +414,7 @@ import { RunLedger } from './scheduler/runLedger';
 import { removeScheduleCompletely, type ScheduleRemovalPorts } from './scheduler/scheduleRemoval';
 import { createScheduleDelivery, ScheduledRunTargetClosedError, unboundDeliveryError, type ScheduleDeliveryDeps } from './scheduler/delivery';
 import { readWorkerProcesses, stopWorkerProcess } from './scheduler/workerStop';
-import { buildSleepNote, getSleepJob, getSleepNoteWorker, getSleepSchedulePlan, getSleepWorker, getSleepWorkerPids, mergeSleepNotes, type SleepSchedulePlan, type SleepOutcome, type SleepJob, type SleepTopicAgent, type SleepTopicReading, type SleepWorker } from './utils/sleepPlan';
+import { buildSleepNote, getSleepJob, getSleepNoteWorker, getSleepSchedulePlan, getSleepWorker, getSleepWorkerPids, mergeSleepNotes, type SleepAttempt, type SleepSchedulePlan, type SleepOutcome, type SleepJob, type SleepTopicAgent, type SleepTopicReading, type SleepWorker } from './utils/sleepPlan';
 import { createSleep } from './connectors/telegram/commands/sleep';
 import type { RiddenRequest } from './scheduler/scheduledRunTarget';
 import { runCheckCommand } from './scheduler/checkRun';
@@ -11757,12 +11757,22 @@ async function interruptTurnForSleep(key: SessionKey, adapter: AgentAdapter): Pr
  * interrupted; the idle mark's compaction runs when it is due (json-stream); the process stops, the conversation kept — despite the
  * agent's own pending work, which is told to it with the note; the idle countdown and an armed compaction go; the schedules are swept
  * once more, into the note too. The note waits for the prompt that wakes it. A step after the first sweep that throws ends it there:
- * the outcome carries the failure and what the first sweep had already done (`SleepOutcome.failure`).
+ * the outcome carries the failure and what the first sweep had already done (`SleepOutcome.failure`). A turn found starting or running
+ * first, which the operator was not asked about (`isTurnAccepted`), stops it all before anything is done: `turnStarted`.
  */
-async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
+async function putTopicToSleep(key: SessionKey, options: { isTurnAccepted: boolean }): Promise<SleepAttempt> {
   const kStr = keyToString(key);
   // Again, right before the window opens: a start queued since the topic was read is over too, so the window is `/sleep`'s own.
   await waitForQueuedSessionTransitions(key);
+  // A turn that started since the reading — a start's replay still writing (it writes straight into the process, not through the window),
+  // or one already running — is read as the reading reads it: the operator was not asked about it, so nothing is done and the question
+  // comes instead (`sleep.ts`). Same tick as the window below: no start can slip in between.
+  const sleepAdapter = getThreadAdapter(key);
+  const isTurnStarting = startupPromptBuffer.checkIsReplaying(kStr) || (sleepAdapter.checkIsActive(key) && sleepAdapter.checkIsBusy?.(key) === true);
+  if (isTurnStarting && !options.isTurnAccepted) {
+    console.log(`[sleep] ${kStr}: a turn started since the topic was read — asking before it would be interrupted`);
+    return { kind: 'turnStarted' };
+  }
   // A prompt that comes during `/sleep` — a kept job's fire, a voice note transcribed meanwhile, a request's wake-up; a text typed in the
   // topic waits in the topic's update queue behind the command anyway — is held for ALL of it, from the first sweep to the end of the
   // second: written into the process now, it would take the note (and with it the quiet of the watches) and start a turn the stop then
@@ -11788,7 +11798,7 @@ async function putTopicToSleep(key: SessionKey): Promise<SleepOutcome> {
       }
     }
   }
-  return outcome;
+  return { kind: 'slept', outcome };
 }
 
 /**

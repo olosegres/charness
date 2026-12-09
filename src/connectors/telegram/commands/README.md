@@ -71,7 +71,8 @@ a watch of the topic names, started before the watch: never a recycled pid) and 
 refuse, already asleep, ask, or sleep at once), the texts, the codec and the agent's wake note. No choices on the screen (the owner,
 2026-12-08): it asks only when a turn or workers run, with «💤 Sleep» / «Cancel»; the module keeps ONE confirmation per topic, per
 MESSAGE (chat + message id) and by drawing, so an older or another drawing's button answers «Out of date» and is consumed. A tap reads the
-topic again (`readSleepTopic`) before it sleeps. The sleep itself is `bot.ts` `putTopicToSleep`: it holds every prompt that comes meanwhile
+topic again (`readSleepTopic`) before it sleeps. A turn the operator was not asked about — running at the tap, or found by `putTopicToSleep`
+right before its window (`turnStarted`) — is never interrupted: the question comes (again in place on a tap), naming the turn. The sleep itself is `bot.ts` `putTopicToSleep`: it holds every prompt that comes meanwhile
 in the startup window for ALL of it (the stop opens and replays no window of its own: `isPromptWindowHeld`) and replays them, with the
 whole note, once it is over; inside (`runTopicSleep`) the armed retry and the open requests
 go, the schedules are swept, a running turn is interrupted, the json-stream compaction runs when due (`compactBeforeSleep` of

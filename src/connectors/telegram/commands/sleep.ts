@@ -16,8 +16,8 @@ import {
   getSleepEntry,
   parseSleepCallbackData,
   sleepCallbackPattern,
+  type SleepAttempt,
   type SleepEntry,
-  type SleepOutcome,
   type SleepTopicReading,
 } from '../../../utils/sleepPlan';
 import { buildMessageSnapshotKey, createDrawingRevisions, getCallbackMessageId } from './callbackMessage';
@@ -39,14 +39,18 @@ export interface SleepPorts
   extends Pick<BotCore, 'bot' | 'command' | 'replyToThread' | 'editThreadMessage' | 'authoriseContext' | 'withThreadLocale'> {
   /** The topic now: its agent, process, turn, armed retry and how its schedules would be handled. */
   readSleepTopic: (key: SessionKey) => Promise<SleepTopicReading>;
-  /** Put the topic to sleep and say what was done. */
-  putTopicToSleep: (key: SessionKey) => Promise<SleepOutcome>;
+  /**
+   * Put the topic to sleep and say what was done. `isTurnAccepted`: the operator was asked about a running turn (the question said it will
+   * be interrupted); without it a turn found starting or running then is not cut off — `turnStarted`, nothing done.
+   */
+  putTopicToSleep: (key: SessionKey, options: { isTurnAccepted: boolean }) => Promise<SleepAttempt>;
 }
 
-/** What a confirmation remembers, per MESSAGE: its topic and the drawing its buttons carry. */
+/** What a confirmation remembers, per MESSAGE: its topic, the drawing its buttons carry, and whether it said a running turn is interrupted. */
 interface PendingConfirmation {
   topicKey: string;
   drawing: number;
+  isTurnMentioned: boolean;
 }
 
 /** @description Build `/sleep` and its confirmation buttons over their ports. */
@@ -70,27 +74,31 @@ export function createSleep(ports: SleepPorts) {
     }
   }
 
-  /** @description Sleep now and say what was done (or why it failed). */
-  async function runSleep(key: SessionKey): Promise<string> {
+  /** @description Sleep now and say what was done (or why it failed); `null` when a turn started unasked meanwhile and nothing was done. */
+  async function runSleep(key: SessionKey, isTurnAccepted: boolean): Promise<string | null> {
     try {
-      return buildSleepResultText(await putTopicToSleep(key));
+      const attempt = await putTopicToSleep(key, { isTurnAccepted });
+      return attempt.kind === 'slept' ? buildSleepResultText(attempt.outcome) : null;
     } catch (e) {
       console.error(`[sleep] ${keyToString(key)}: putting the topic to sleep failed:`, e instanceof Error ? e.message : e);
       return t('sleep.failedText', { error: e instanceof Error ? e.message : 'unknown error' });
     }
   }
 
-  /** @description Ask before a sleep that stops something running: what will be stopped, and the two buttons. */
-  async function askConfirmation(key: SessionKey, reading: SleepTopicReading): Promise<void> {
+  /**
+   * @description Ask before a sleep that stops something running: what will be stopped, and the two buttons — a new message, or
+   * `messageId` asked again in place (a turn started after its question, which did not say so).
+   */
+  async function askConfirmation(key: SessionKey, reading: SleepTopicReading, messageId: number | null = null): Promise<void> {
     const drawing = drawings.allocate();
     const keyboard = Markup.inlineKeyboard([[
       Markup.button.callback(t('sleep.sleepButtonLabel'), buildSleepCallbackData(drawing, true)),
       Markup.button.callback(t('sleep.cancelButtonLabel'), buildSleepCallbackData(drawing, false)),
     ]]);
     const text = buildSleepConfirmText({ isTurnRunning: reading.isTurnRunning, schedules: reading.schedules, nowMs: Date.now() });
-    const messageId = await replyToThread(key, text, keyboard);
-    if (messageId === null) return;
-    rememberConfirmation(buildMessageSnapshotKey(key, messageId), { topicKey: keyToString(key), drawing });
+    const askedId = messageId === null ? await replyToThread(key, text, keyboard) : (await editThreadMessage(key, messageId, text, keyboard)) ? messageId : null;
+    if (askedId === null) return;
+    rememberConfirmation(buildMessageSnapshotKey(key, askedId), { topicKey: keyToString(key), drawing, isTurnMentioned: reading.isTurnRunning });
   }
 
   function registerSleepCommand(): void {
@@ -106,7 +114,10 @@ export function createSleep(ports: SleepPorts) {
         await askConfirmation(key, reading);
         return;
       }
-      await replyToThread(key, await runSleep(key));
+      const result = await runSleep(key, false);
+      // A turn started since the reading: asked about first, never cut off unasked.
+      if (result === null) await askConfirmation(key, await readSleepTopic(key));
+      else await replyToThread(key, result);
     });
   }
 
@@ -139,8 +150,16 @@ export function createSleep(ports: SleepPorts) {
         return;
       }
       // Read again at the tap: the turn may have ended or the agent fallen asleep since the question.
-      const replyKey = entryReplyKeys[getSleepEntry(await readSleepTopic(key))];
-      await editThreadMessage(key, messageId, replyKey === undefined ? await runSleep(key) : t(replyKey));
+      const reading = await readSleepTopic(key);
+      const replyKey = entryReplyKeys[getSleepEntry(reading)];
+      if (replyKey !== undefined) {
+        await editThreadMessage(key, messageId, t(replyKey));
+        return;
+      }
+      // A turn the question did not mention is running now: asked again in place, never interrupted on a question about something else.
+      const result = reading.isTurnRunning && !pending.isTurnMentioned ? null : await runSleep(key, pending.isTurnMentioned);
+      if (result === null) await askConfirmation(key, reading.isTurnRunning ? reading : await readSleepTopic(key), messageId);
+      else await editThreadMessage(key, messageId, result);
     });
   }
 
