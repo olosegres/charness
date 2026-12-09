@@ -498,6 +498,7 @@ export const jaDict: Record<string, string> = {
   'compact.busy': '⚠️ エージェントは処理中です。現在のターンが終わってから /compact を再実行してください。',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN JAPANESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.notice': '🧹 アイドル時に自動圧縮しました（キャッシュ活用でトークン節約）。\n/compact_on_idle — 無効化、または要約の表示。',
+  'compactOnIdle.sleepNotice': '🧹 /sleep の前に圧縮しました（キャッシュ活用でトークン節約）。\n/compact_on_idle — 無効化、または要約の表示。',
   'compactOnIdle.on': 'オン',
   'compactOnIdle.off': 'オフ',
   'compactOnIdle.title': '🧹 このトピックのアイドル自動圧縮：{state}\n{growthLine}\n{summaryLine}\n{selfReviewLine}\n\nセッションが約55分アイドルになると、トークン節約のためコンテキストが自動圧縮されます（プロンプトキャッシュはまだ温かい状態）。\n\nすべてのトピックを一度に切り替えるには、General トピックでこれを実行してください。',

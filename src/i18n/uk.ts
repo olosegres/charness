@@ -504,6 +504,7 @@ export const ukDict: Record<string, string> = {
   'compact.busy': '⚠️ Агент зараз зайнятий — запусти /compact знову, коли поточний хід завершиться.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN UKRAINIAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.notice': '🧹 Контекст автоматично стиснуто під час простою, щоб заощадити токени завдяки кешу.\n/compact_on_idle — вимкнути або показувати підсумок.',
+  'compactOnIdle.sleepNotice': '🧹 Контекст стиснуто перед /sleep, щоб заощадити токени завдяки кешу.\n/compact_on_idle — вимкнути або показувати підсумок.',
   'compactOnIdle.on': 'УВІМК',
   'compactOnIdle.off': 'ВИМК',
   'compactOnIdle.title': '🧹 Авто-стиснення під час простою для цієї теми: {state}\n{growthLine}\n{summaryLine}\n{selfReviewLine}\n\nКоли сесія простоює ~55 хв, її контекст стискається автоматично, щоб заощадити токени (кеш промпту ще теплий).\n\nЩоб перемкнути для ВСІХ тем одразу, запусти це в темі General.',

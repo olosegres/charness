@@ -498,6 +498,7 @@ export const kaDict: Record<string, string> = {
   'compact.busy': '⚠️ აგენტი ამჟამად დაკავებულია — ხელახლა გაუშვი /compact მიმდინარე რაუნდის დასრულების შემდეგ.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN GEORGIAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.notice': '🧹 უმოქმედობისას ავტომატურად შეიკუმშა, ქეშის ხარჯზე ტოკენების დასაზოგად.\n/compact_on_idle — გამორთვა ან შეჯამების ჩვენება.',
+  'compactOnIdle.sleepNotice': '🧹 /sleep-მდე შეიკუმშა, ქეშის ხარჯზე ტოკენების დასაზოგად.\n/compact_on_idle — გამორთვა ან შეჯამების ჩვენება.',
   'compactOnIdle.on': 'ჩართ.',
   'compactOnIdle.off': 'გამორთ.',
   'compactOnIdle.title': '🧹 ამ თემისთვის უმოქმედობისას ავტო-შეკუმშვა: {state}\n{growthLine}\n{summaryLine}\n{selfReviewLine}\n\nროცა სესია ~55 წუთი უმოქმედოა, მისი კონტექსტი ავტომატურად იკუმშება ტოკენების დასაზოგად (პრომფთის ქეში ჯერ ისევ თბილია).\n\nყველა თემისთვის ერთდროულად გადასართავად გაუშვი ეს General თემაში.',

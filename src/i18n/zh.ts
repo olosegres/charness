@@ -498,6 +498,7 @@ export const zhDict: Record<string, string> = {
   'compact.busy': '⚠️ 代理正忙——请在当前回合结束后再次运行 /compact。',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN CHINESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.notice': '🧹 空闲时已自动压缩，借助缓存节省 token。\n/compact_on_idle — 关闭此功能或显示摘要。',
+  'compactOnIdle.sleepNotice': '🧹 已在 /sleep 前压缩，借助缓存节省 token。\n/compact_on_idle — 关闭此功能或显示摘要。',
   'compactOnIdle.on': '开',
   'compactOnIdle.off': '关',
   'compactOnIdle.title': '🧹 本话题的空闲自动压缩：{state}\n{growthLine}\n{summaryLine}\n{selfReviewLine}\n\n当会话空闲约 55 分钟时，会自动压缩其上下文以节省 token（此时提示缓存仍是热的）。\n\n要一次性切换所有话题，请在 General 话题中运行此命令。',

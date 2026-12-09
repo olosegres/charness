@@ -498,6 +498,7 @@ export const uzDict: Record<string, string> = {
   'compact.busy': '⚠️ Agent hozir band — joriy navbat tugagach /compact ni qayta ishga tushiring.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN UZBEK: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.notice': '🧹 Bo‘sh turganda kesh orqali tokenlarni tejash uchun avtomatik siqildi.\n/compact_on_idle — o‘chirish yoki xulosani ko‘rsatish.',
+  'compactOnIdle.sleepNotice': '🧹 /sleep oldidan kesh orqali tokenlarni tejash uchun siqildi.\n/compact_on_idle — o‘chirish yoki xulosani ko‘rsatish.',
   'compactOnIdle.on': 'YONIQ',
   'compactOnIdle.off': 'O‘CHIQ',
   'compactOnIdle.title': '🧹 Bu mavzu uchun bo‘sh turganda avtosiqish: {state}\n{growthLine}\n{summaryLine}\n{selfReviewLine}\n\nSeans ~55 daqiqa bo‘sh tursa, tokenlarni tejash uchun uning konteksti avtomatik siqiladi (prompt keshi hali iliq).\n\nBarcha mavzular uchun bir vaqtda o‘zgartirish uchun buni General mavzusida ishga tushiring.',

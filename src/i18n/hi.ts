@@ -498,6 +498,7 @@ export const hiDict: Record<string, string> = {
   'compact.busy': '⚠️ एजेंट अभी व्यस्त है — वर्तमान टर्न पूरा होने पर फिर से /compact चलाएँ।',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN HINDI: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.notice': '🧹 निष्क्रिय रहने पर कैश के ज़रिए टोकन बचाने के लिए स्वतः संक्षिप्त कर दिया गया।\n/compact_on_idle — बंद करें या सारांश दिखाएँ।',
+  'compactOnIdle.sleepNotice': '🧹 /sleep से पहले कैश के ज़रिए टोकन बचाने के लिए संक्षिप्त कर दिया गया।\n/compact_on_idle — बंद करें या सारांश दिखाएँ।',
   'compactOnIdle.on': 'चालू',
   'compactOnIdle.off': 'बंद',
   'compactOnIdle.title': '🧹 इस विषय के लिए निष्क्रियता पर स्वतः संक्षेपण: {state}\n{growthLine}\n{summaryLine}\n{selfReviewLine}\n\nजब सत्र ~55 मिनट निष्क्रिय रहता है, तो टोकन बचाने के लिए इसका संदर्भ स्वतः संक्षिप्त हो जाता है (प्रॉम्प्ट कैश अभी भी गर्म रहता है)।\n\nसभी विषयों के लिए एक साथ बदलने हेतु इसे General विषय में चलाएँ।',

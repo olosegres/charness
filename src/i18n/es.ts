@@ -498,6 +498,7 @@ export const esDict: Record<string, string> = {
   'compact.busy': '⚠️ El agente está ocupado ahora — vuelve a ejecutar /compact cuando termine el turno actual.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN SPANISH: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.notice': '🧹 Compactado automáticamente por inactividad para ahorrar tokens mediante la caché.\n/compact_on_idle — desactivarlo o mostrar el resumen.',
+  'compactOnIdle.sleepNotice': '🧹 Compactado antes de /sleep para ahorrar tokens mediante la caché.\n/compact_on_idle — desactivarlo o mostrar el resumen.',
   'compactOnIdle.on': 'ACTIVADO',
   'compactOnIdle.off': 'DESACTIVADO',
   'compactOnIdle.title': '🧹 Compactado automático por inactividad para este tema: {state}\n{growthLine}\n{summaryLine}\n{selfReviewLine}\n\nCuando la sesión queda inactiva ~55 min, su contexto se compacta automáticamente para ahorrar tokens (la caché de prompt sigue caliente).\n\nPara cambiarlo para TODOS los temas a la vez, ejecútalo en el tema General.',

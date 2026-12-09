@@ -498,6 +498,7 @@ export const frDict: Record<string, string> = {
   'compact.busy': '⚠️ L\'agent est occupé pour le moment — relance /compact une fois le tour en cours terminé.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN FRENCH: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.notice': '🧹 Compacté automatiquement en cas d’inactivité pour économiser des tokens via le cache.\n/compact_on_idle — le désactiver ou afficher le résumé.',
+  'compactOnIdle.sleepNotice': '🧹 Compacté avant /sleep pour économiser des tokens via le cache.\n/compact_on_idle — le désactiver ou afficher le résumé.',
   'compactOnIdle.on': 'ACTIVÉ',
   'compactOnIdle.off': 'DÉSACTIVÉ',
   'compactOnIdle.title': '🧹 Compactage auto en cas d’inactivité pour ce sujet : {state}\n{growthLine}\n{summaryLine}\n{selfReviewLine}\n\nQuand la session reste inactive ~55 min, son contexte est compacté automatiquement pour économiser des tokens (le cache de prompt est encore chaud).\n\nPour le changer pour TOUS les sujets d’un coup, lance ceci dans le sujet General.',

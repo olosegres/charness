@@ -498,6 +498,7 @@ export const ptDict: Record<string, string> = {
   'compact.busy': '⚠️ O agente está ocupado agora — execute /compact de novo quando o turno atual terminar.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN PORTUGUESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.notice': '🧹 Compactado automaticamente por inatividade para economizar tokens via cache.\n/compact_on_idle — desativar ou mostrar o resumo.',
+  'compactOnIdle.sleepNotice': '🧹 Compactado antes do /sleep para economizar tokens via cache.\n/compact_on_idle — desativar ou mostrar o resumo.',
   'compactOnIdle.on': 'LIGADO',
   'compactOnIdle.off': 'DESLIGADO',
   'compactOnIdle.title': '🧹 Compactação automática por inatividade para este tópico: {state}\n{growthLine}\n{summaryLine}\n{selfReviewLine}\n\nQuando a sessão fica inativa ~55 min, seu contexto é compactado automaticamente para economizar tokens (o cache de prompt ainda está quente).\n\nPara mudar para TODOS os tópicos de uma vez, execute isto no tópico General.',

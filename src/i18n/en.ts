@@ -507,6 +507,7 @@ export const enDict: Record<string, string> = {
 
   'compactOnIdle.notice':
     '🧹 Auto compacted on idle to save tokens via cache.\n/compact_on_idle — turn it off or show the summary.',
+  'compactOnIdle.sleepNotice': '🧹 Compacted before /sleep to save tokens via cache.\n/compact_on_idle — turn it off or show the summary.',
   'compactOnIdle.on': 'ON',
   'compactOnIdle.off': 'OFF',
   'compactOnIdle.title':

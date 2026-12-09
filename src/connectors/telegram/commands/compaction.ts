@@ -822,7 +822,7 @@ export function createCompaction(ports: CompactionPorts) {
     }
     clearIdleFireTimer(kStr);
     console.log(`[sleep] ${kStr} compacting before the stop`);
-    await runIdleCompaction(key, adapter);
+    await runIdleCompaction(key, adapter, { isForSleep: true });
     return true;
   }
 
@@ -1007,8 +1007,11 @@ export function createCompaction(ports: CompactionPorts) {
     setIdleFireTimer(key, delayMs);
   }
 
-  /** The idle compaction itself (D1): stamp, re-ask a pending question after it, post the outcome. */
-  async function runIdleCompaction(key: SessionKey, adapter: AgentAdapter): Promise<void> {
+  /**
+   * The idle compaction itself (D1): stamp, re-ask a pending question after it, post the outcome. `isForSleep`: the compaction `/sleep` runs
+   * before its stop ({@link compactBeforeSleep}) — the same compaction, its notice told as `/sleep`'s, not as the idle mark's.
+   */
+  async function runIdleCompaction(key: SessionKey, adapter: AgentAdapter, options: { isForSleep?: boolean } = {}): Promise<void> {
     const kStr = keyToString(key);
     const hasPendingQuestion = pendingQuestions.has(kStr);
 
@@ -1053,7 +1056,7 @@ export function createCompaction(ports: CompactionPorts) {
     await postIdleCompactionResult(
       key,
       {
-        noticeText: t('compactOnIdle.notice'),
+        noticeText: options.isForSleep === true ? t('compactOnIdle.sleepNotice') : t('compactOnIdle.notice'),
         summary: result.summary ?? null,
         instructionGaps: result.instructionGaps ?? null,
       },

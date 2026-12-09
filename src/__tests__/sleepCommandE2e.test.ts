@@ -299,8 +299,12 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
     await sendAndAwaitPrompt('GROW-1', '[fake:answer] a big task');
     await getCharness().waitFor('the bot to read the grown context at the turn\'s end', replyTimeoutMs, () => readLastContextTokens() === grownContextTokens);
     const compactionsBefore = countCompactions();
+    const messagesBefore = topic.listMessages().length;
     const result = await topic.sendAndAwaitReply('/sleep', asleepTitle);
     assert.equal(result.text, asleepTitle, 'nothing was armed: the one line');
+    // The compaction is /sleep's own: its line says so, never «on idle».
+    const compactionLines = topic.listMessages().slice(messagesBefore).filter((message) => message.text.startsWith('🧹')).map((message) => message.text);
+    assert.deepEqual(compactionLines, ['🧹 Compacted before /sleep to save tokens via cache.\n/compact_on_idle — turn it off or show the summary.']);
     assert.equal(result.reply_markup, undefined, 'no question: nothing ran');
     assert.equal(countCompactions(), compactionsBefore + 1, 'the idle mark\'s compaction ran, the context having grown');
     const output = getCharness().output;
