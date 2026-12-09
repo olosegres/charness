@@ -238,7 +238,7 @@ describe('A Claude account whose sign-in expires, end to end: built charness, fa
     await general.waitForMessage('the rename question', (message) => message.text.startsWith(`✏️ New name for «${account}»`));
     fakeTelegram.pushOperatorMessage(generalTopicThreadId, `  ${accountName}  `);
     await general.waitForMessage('the rename confirmation', (message) => message.text === `✅ «${account}» is now called «${accountName}».`);
-    await general.waitForMessageText('the screen re-rendered with the new name', screen, (text) => text.includes(`• ${accountName} — `));
+    await general.waitForAccountsRedraw('the screen re-rendered with the new name', screen, (text) => text.includes(`• ${accountName} — `));
     const persisted = readPersistedState(getLayout());
     assert.equal(persisted.claudeProfiles?.[account]?.label, accountName, 'stored under the fixed id');
     assert.equal(persisted.claudeProfileOverrides?.[`${group.id}:${topicThreadId}`], account, 'the topic\'s pick still names the id');

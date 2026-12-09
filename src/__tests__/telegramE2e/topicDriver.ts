@@ -50,11 +50,25 @@ export class TopicDriver {
   /**
    * @description The operator sends `/accounts`; resolves the bot's next message `check` accepts. The bot draws the main screen only
    * after a `claude auth status` of every Claude account, which it allows `claudeAuthStatusProbeTimeoutMs` (a fake CLI answers late
-   * on a loaded box), so the wait is that allowance on top of the driver's reply time — every flow that opens the screen uses this.
+   * on a loaded box), so the wait is that allowance on top of the driver's reply time. Every flow that opens the screen uses this, and
+   * {@link waitForAccountsRedraw} for a tap that draws it again.
    */
   async openAccounts(check: (message: FakeTelegramMessage) => boolean, description = 'the /accounts screen'): Promise<FakeTelegramMessage> {
     const sentMessageId = this.pushText('/accounts');
-    return this.waitForMessage(description, (message) => message.message_id > sentMessageId && check(message), this.replyTimeoutMs + claudeAuthStatusProbeTimeoutMs);
+    return this.waitForMessage(description, (message) => message.message_id > sentMessageId && check(message), this.getAccountsScreenTimeoutMs());
+  }
+
+  /**
+   * @description Wait until a tap drew the `/accounts` main screen in `message` again (a rename, ⬅️ Back, 🔑) so that `check` accepts
+   * its text: the re-draw probes every Claude account first, as opening it does ({@link openAccounts}), so it gets the same allowance.
+   */
+  async waitForAccountsRedraw(description: string, message: FakeTelegramMessage, check: (text: string) => boolean): Promise<void> {
+    await this.waitForMessageText(description, message, check, this.getAccountsScreenTimeoutMs());
+  }
+
+  /** The wait for the `/accounts` main screen: the bot's allowance for its account probes on top of the driver's reply time. */
+  private getAccountsScreenTimeoutMs(): number {
+    return this.replyTimeoutMs + claudeAuthStatusProbeTimeoutMs;
   }
 
   /** @description The operator's message `text` into this chat; the fake Bot API's id of it. */
@@ -62,9 +76,9 @@ export class TopicDriver {
     return this.fakeTelegram.pushOperatorMessage(this.threadId, text);
   }
 
-  /** @description Wait until `message`'s CURRENT text satisfies `check` (the bot edits a screen in place). */
-  async waitForMessageText(description: string, message: FakeTelegramMessage, check: (text: string) => boolean): Promise<void> {
-    await this.getCharness().waitFor(description, this.replyTimeoutMs, () => check(message.text));
+  /** @description Wait until `message`'s CURRENT text satisfies `check` (the bot edits a screen in place); `timeoutMs` as for {@link waitForMessage}. */
+  async waitForMessageText(description: string, message: FakeTelegramMessage, check: (text: string) => boolean, timeoutMs: number = this.replyTimeoutMs): Promise<void> {
+    await this.getCharness().waitFor(description, timeoutMs, () => check(message.text));
   }
 
   /** @description The operator (or `from`) taps `callbackData` on `message` and waits for the callback to be answered. */
