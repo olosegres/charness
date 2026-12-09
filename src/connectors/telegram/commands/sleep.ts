@@ -117,7 +117,8 @@ export function createSleep(ports: SleepPorts) {
    * @description What `/sleep` does with a reading — the ONE routing of the command and of a tap: a refusal or «already asleep» is said;
    * a question comes when something runs that was not asked about (the command: `getSleepEntry` asks; a tap: the question no longer covers
    * what would be stopped — `checkIsSleepQuestionCurrent`); else the sleep runs. A turn that starts between the reading and the sleep
-   * (`turnStarted`) is read again and routed the same way, as a reading nobody was asked about; after the last attempt it is asked about.
+   * (`turnStarted`) is read again and routed the same way, against the same question (none for the command); after the last attempt it
+   * is asked about.
    * `messageId`: the tapped question, answered in place; `asked`: what it named (`null` for the command).
    */
   async function routeReading(key: SessionKey, reading: SleepTopicReading, messageId: number | null, asked: SleepQuestionContent | null, attemptsLeft = sleepAttemptsBeforeAsking): Promise<void> {
@@ -137,10 +138,11 @@ export function createSleep(ports: SleepPorts) {
       await answer(key, messageId, result);
       return;
     }
-    // A turn started since the reading: read again — it may be over already — and never cut off unasked.
+    // A turn started since the reading: read again — it may be over already — and never cut off unasked. A tap keeps what its question
+    // named: a re-read that still finds only that is no reason to ask again (the command has no question: `null`).
     const again = await readSleepTopic(key);
     if (attemptsLeft <= 1) await askConfirmation(key, again, messageId);
-    else await routeReading(key, again, messageId, null, attemptsLeft - 1);
+    else await routeReading(key, again, messageId, asked, attemptsLeft - 1);
   }
 
   function registerSleepCommand(): void {

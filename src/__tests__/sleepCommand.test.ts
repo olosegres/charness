@@ -180,4 +180,16 @@ describe('/sleep never cuts off a turn the operator was not asked about', () => 
     assert.deepEqual(sleepCalls, [{ isTurnAccepted: false }]);
     assert.equal(harness.edits.at(-1)?.text, asleepTitle);
   });
+
+  it('a tap whose sleep met a turn that is already over by the re-read: the question still covers the worker it listed — it sleeps, the tap is not asked again (mini-review 5, nit 2)', async () => {
+    readings = [createReading({ schedules: withWorker }), createReading({ schedules: withWorker }), createReading({ schedules: withWorker })];
+    attempts = [{ kind: 'turnStarted' }, { kind: 'slept', outcome }];
+    await harness.runCommand('sleep');
+    const question = harness.replies.at(-1);
+    assert.ok(question?.messageId);
+    const editsBefore = harness.edits.length;
+    await harness.tapButton(question.messageId, harness.getKeyboardData(question)[0][0]);
+    assert.deepEqual(sleepCalls, [{ isTurnAccepted: false }, { isTurnAccepted: false }]);
+    assert.deepEqual(harness.edits.slice(editsBefore).map((edit) => edit.text), [asleepTitle], 'the confirmed tap sleeps: no second tap needed');
+  });
 });
