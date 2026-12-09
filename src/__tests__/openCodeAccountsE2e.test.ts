@@ -26,7 +26,8 @@
  *  10. a new login whose first sign-in is cancelled by /esc — while its browser sign-in waits, or at its method menu — is gone within two
  *      seconds and its name is taken again;
  *  11. ➕ More providers… (10 a page), ✍️ a typed provider id, «Name it «…»»; an environment-key account's 🗑 screen (⬅️ Back only);
- *  12. ⚙️ → a store login → 🗑 Remove (the same button as every account): the disconnect question, «Yes», the sign-in gone from OpenCode's own store and the account from /accounts;
+ *      `/disconnect` of it answers in its name that it stays active through its environment variable;
+ *  12. ⚙️ → a store login → 🗑 Remove (the same button as every account): the removal question, «Yes», the sign-in gone from OpenCode's own store and the account from /accounts;
  *  13. /esc at the method menu of a provider's first account (the store login a ➕ is adding) gives its name back;
  *  14. /esc at the method menu of an environment-key account's sign-in again is not «was not kept»: the account and its name stay.
  *
@@ -772,6 +773,12 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverC.waitForMessageText('the disconnect screen', screen, (text) => text === '🔌 «google» (Google) runs on the key in GEMINI_API_KEY, and OpenCode stores nothing for it: it stays active while that variable is set. To drop it, unset the variable and restart OpenCode.');
     assert.deepEqual(driverC.getKeyboardLabels(getCurrent(screen)), [['⬅️ Back']], 'nothing to remove: no «Yes» that would change nothing');
     assert.ok(!driverC.listMessages().some((message) => message.text.includes('fixture-gemini-key')), 'the key is never shown');
+  });
+  it('`/disconnect` of that provider removes what OpenCode stored for it, and the answer names the account and says it stays active through its environment variable (mini-review 4, W1)', async () => {
+    const deletesBefore = fakeOpenCode.listRequests('DELETE', '/auth/google').length;
+    const reply = await driverC.sendAndAwaitReply('/disconnect google', 'still active');
+    assert.equal(reply.text, '⚠️ The stored sign-in of «google» (Google) was removed, but it is still active: OpenCode enables it from an environment variable. Unset that variable and restart OpenCode to drop it, or hide it from the picker via /model.');
+    assert.equal(fakeOpenCode.listRequests('DELETE', '/auth/google').length, deletesBefore + 1, 'through the server (DELETE /auth/google)');
   });
   it('⚙️ → a store login → 🗑 Remove, as on every account\'s screen: the removal question names it and its provider in the words of every account\'s removal, «🗑 Yes, remove …» removes its sign-in from OpenCode\'s own store, the answer says it was removed, and it leaves /accounts with its name (final review 3, Critical 1)', async () => {
     assert.equal(readJson(getStoreAuthFile()).openrouter?.type, 'api', 'step 2 left «Team» signed in in the store');

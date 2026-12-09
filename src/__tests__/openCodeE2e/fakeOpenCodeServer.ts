@@ -205,7 +205,10 @@ export interface FakeCatalogProvider {
   /** How OpenCode enables it (`env`: a key in one of {@link env}); absent: not said. */
   source?: 'env' | 'config' | 'api' | 'custom';
   env?: readonly string[];
-  /** Counted as connected (OpenCode can use it now) without a stored sign-in. */
+  /**
+   * Counted as connected (OpenCode can use it now) without a stored sign-in: also served in `GET /config/providers` (with no model of its
+   * own here), before and after a `DELETE /auth/:id` of it — the real server keeps a provider an environment variable enables.
+   */
   isConnected?: boolean;
 }
 
@@ -844,6 +847,9 @@ export class FakeOpenCodeServer {
       const models = byProvider.get(providerId) ?? {};
       models[rest.join('/')] = { variants: { low: {}, medium: {}, high: {} } };
       byProvider.set(providerId, models);
+    }
+    for (const provider of this.extraCatalogProviders) {
+      if (provider.isConnected === true && !byProvider.has(provider.id)) byProvider.set(provider.id, {});
     }
     return { providers: [...byProvider].map(([id, models]) => ({ id, models })) };
   }
