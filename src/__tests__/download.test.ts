@@ -255,3 +255,14 @@ test('a redirect loop is reported without the link, which holds the bot token', 
   );
   handlers = [];
 });
+
+test('a destination the bot cannot write to fails the download, never the whole bot', async () => {
+  // The folder is missing: the write fails at once, long before the answer comes. The voice's temp folder was `/tmp` for every
+  // platform, and on Windows that is `<drive>:\tmp`, which is usually not there.
+  handlers = [(_req, res) => { setTimeout(() => { res.statusCode = 200; res.end('late bytes'); }, 200); }];
+  const dest = path.join(os.tmpdir(), `dl_no_such_dir_${process.pid}`, 'voice.ogg');
+  await assert.rejects(
+    () => downloadFile(`${baseUrl}/f`, dest, { retries: 2 }),
+    (err: unknown) => err instanceof DownloadError && err.retryable === false && /^Write failed: .*ENOENT/.test(err.message),
+  );
+});

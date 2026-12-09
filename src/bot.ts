@@ -12861,8 +12861,9 @@ async function processVoiceJob(
     const fileUrlObj = await bot.telegram.getFileLink(fileId);
     const fileUrl = fileUrlObj.toString();
 
-    const tempDir = '/tmp';
-    const tempFile = path.join(tempDir, `voice_${getTelegramChatId(key)}_${getTelegramThreadId(key)}_${Date.now()}.ogg`);
+    // The platform's temp folder (`%TEMP%` on Windows, `TMPDIR` or `/tmp` elsewhere): a fixed `/tmp` is `<drive>:\tmp` on Windows,
+    // which is usually not there.
+    const tempFile = path.join(os.tmpdir(), `voice_${getTelegramChatId(key)}_${getTelegramThreadId(key)}_${Date.now()}.ogg`);
     try {
       // Ride the same warm, IPv4-pinned keep-alive agent as the Telegram API
       // calls (avoids the cold-handshake stall that used to trip the timeout),

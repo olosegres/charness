@@ -34,8 +34,11 @@ export class FakeSpeechEngine {
   readonly requests: FakeSpeechRequest[] = [];
   private server: http.Server | null = null;
 
-  /** @param respond decides the answer of the n-th request (0-based). */
-  constructor(private readonly respond: (requestIndex: number) => FakeSpeechReply) {}
+  /**
+   * @param respond decides the answer of the n-th request (0-based); a promise holds the answer until it settles, so a flow
+   * can look at the bot while a voice is being recognised.
+   */
+  constructor(private readonly respond: (requestIndex: number) => FakeSpeechReply | Promise<FakeSpeechReply>) {}
 
   /** @description Listen on a free loopback port; resolves the full transcription endpoint URL. */
   async start(): Promise<string> {
@@ -70,7 +73,7 @@ export class FakeSpeechEngine {
       language: multipartFieldRe('language').exec(body)?.[1],
       audioBytes: this.measureAudioPart(body),
     });
-    const reply = this.respond(requestIndex);
+    const reply = await this.respond(requestIndex);
     if (reply.status === 200 && 'text' in reply) {
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ text: reply.text }));

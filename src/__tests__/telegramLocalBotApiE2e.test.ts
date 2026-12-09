@@ -10,6 +10,9 @@
  *   boot → a topic is bound and the agent started
  *   → a VOICE note: the bot reads it from the server's disk — the engine gets the whole file, the topic the 🎤 echo, the agent
  *     the transcript, and nothing is asked of the file endpoint
+ *   → a voice note held at the engine: its copy waits in the bot's temp folder — the platform's (`os.tmpdir()`; the instance's
+ *     own `TMPDIR` here, `%TEMP%` on Windows), not a fixed `/tmp`, which on Windows is `<drive>:\tmp` and usually missing —
+ *     and is gone once the text is there
  *   → a DOCUMENT: saved from the server's disk and announced to the agent; the saved copy holds the file's bytes
  *   → a voice note and a document whose file the bot cannot see (the server's disk is not the bot's): each failure says so in
  *     plain words — and never names the path, which holds the bot token.
@@ -27,7 +30,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
-import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
+import { FakeSpeechEngine, type FakeSpeechReply } from './telegramE2e/fakeSpeechEngine';
 import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { fakeClaudeLogFileNames, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
@@ -62,6 +65,11 @@ const voiceFileId = 'voice-local-1';
 const unseenVoiceFileId = 'voice-local-2';
 const documentFileId = 'document-local-1';
 const unseenDocumentFileId = 'document-local-2';
+const heldVoiceFileId = 'voice-local-3';
+/** The engine request the flow holds: the second voice that reaches it (the first is the plain voice step's). */
+const heldRequestIndex = 1;
+const heldTranscript = 'recognised while the test looked';
+const heldVoiceByte = 11;
 const voiceFileBytes = 2048;
 const documentFileBytes = 1024;
 const voiceDurationSeconds = 2;
@@ -78,6 +86,8 @@ let fakeTelegram: FakeTelegram;
 let speechEngine: FakeSpeechEngine;
 let topic: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
+let releaseHeldRecognition: (() => void) | null = null;
+const heldRecognition = new Promise<void>((resolve) => { releaseHeldRecognition = resolve; });
 
 function getLayout(): IsolatedInstanceLayout {
   if (!layout) throw new Error('the instance layout is not created yet');
@@ -96,6 +106,16 @@ function removeInstanceSync(): void {
 /** The "disk" of the local Bot API server: a folder of the instance's temp tree, which `removeInstanceSync` removes too. */
 function getServerDirectory(instance: IsolatedInstanceLayout): string {
   return path.join(instance.testRoot, 'local-bot-api-server');
+}
+
+/** The instance's temp folder (`TMPDIR` in its env file): what `os.tmpdir()` answers in the bot. */
+function getBotTempDirectory(instance: IsolatedInstanceLayout): string {
+  return path.join(instance.testRoot, 'bot-tmp');
+}
+
+/** The voice copies in the bot's temp folder. */
+function listVoiceCopies(): string[] {
+  return fs.readdirSync(getBotTempDirectory(getLayout())).filter((name) => name.startsWith('voice_'));
 }
 
 function readAgentPrompts(): FakeClaudePrompt[] {
@@ -133,13 +153,17 @@ describe('a local Bot API server (--local) end to end: built charness, fake Bot 
 
     fakeTelegram = new FakeTelegram({ botUser, operator, group, localMode: { directory: getServerDirectory(layout), botToken: fakeBotToken } });
     topic = new TopicDriver(fakeTelegram, getCharness, topicThreadId, replyTimeoutMs);
-    speechEngine = new FakeSpeechEngine(() => ({ status: 200, text: spokenTranscript }));
+    speechEngine = new FakeSpeechEngine((requestIndex) => (requestIndex === heldRequestIndex
+      ? heldRecognition.then((): FakeSpeechReply => ({ status: 200, text: heldTranscript }))
+      : { status: 200, text: spokenTranscript }));
     const speechUrl = await speechEngine.start();
     fs.writeFileSync(path.join(path.dirname(layout.envFile), 'stt.json'), `${JSON.stringify({ engines: [{ id: 'u1', kind: 'url', url: speechUrl }] }, null, 2)}\n`);
     fakeTelegram.registerFile(voiceFileId, Buffer.alloc(voiceFileBytes, 7));
     fakeTelegram.registerFile(unseenVoiceFileId, Buffer.alloc(voiceFileBytes, 8));
     fakeTelegram.registerFile(documentFileId, Buffer.alloc(documentFileBytes, 9));
     fakeTelegram.registerFile(unseenDocumentFileId, Buffer.alloc(documentFileBytes, 10));
+    fakeTelegram.registerFile(heldVoiceFileId, Buffer.alloc(voiceFileBytes, heldVoiceByte));
+    fs.mkdirSync(getBotTempDirectory(layout));
     const apiRoot = await fakeTelegram.start();
     writeInstanceEnvFile(layout, {
       CONNECTORS: 'telegram',
@@ -151,6 +175,7 @@ describe('a local Bot API server (--local) end to end: built charness, fake Bot 
       WORK_ROOT: layout.workRoot,
       TMUX_SOCKET_NAME: layout.tmuxSocketName,
       TMUX_TMPDIR: layout.tmuxTmpDir,
+      TMPDIR: getBotTempDirectory(layout),
       CLAUDE_BIN: writeFakeClaudeLauncher(layout, null),
       // A free port nothing listens on: the boot's OpenCode pre-start finds no server and no binary, and gives up.
       OPENCODE_URL: `http://127.0.0.1:${await getUnservedPort()}`,
@@ -185,6 +210,22 @@ describe('a local Bot API server (--local) end to end: built charness, fake Bot 
     assert.deepEqual(fakeTelegram.downloadedFilePaths, [], 'nothing was asked of the file endpoint: a local server serves none');
   });
 
+  it('a voice note\'s copy waits in the bot\'s temp folder — the platform\'s, not a fixed /tmp — while it is recognised, and is gone after', async () => {
+    const voiceMessageId = fakeTelegram.pushOperatorVoice(topicThreadId, heldVoiceFileId, voiceDurationSeconds);
+    try {
+      await getCharness().waitFor('the held voice to reach the engine', replyTimeoutMs, () => speechEngine.requests.length > heldRequestIndex);
+      const copies = listVoiceCopies();
+      assert.equal(copies.length, 1, `one copy of the voice in the bot's temp folder, found: [${copies.join(', ')}]`);
+      assert.deepEqual(fs.readFileSync(path.join(getBotTempDirectory(getLayout()), copies[0])), Buffer.alloc(voiceFileBytes, heldVoiceByte), 'the copy holds the voice');
+    } finally {
+      // Released whatever happened: a voice left in recognition would hold the topic's later voices behind it.
+      releaseHeldRecognition?.();
+    }
+    const answer = await waitForAnswerTo(voiceMessageId, 'the answer to the held voice note');
+    assert.equal(answer.text, `🎤 ${heldTranscript}`);
+    await getCharness().waitFor('the copy to be removed', replyTimeoutMs, () => listVoiceCopies().length === 0);
+  });
+
   it('a document is saved from the server\'s disk and announced to the agent', async () => {
     fakeTelegram.pushOperatorFile(topicThreadId, 'document', documentFileId, { fileName: 'report.txt', caption: documentCaption });
     const prompt = await waitForAgentPrompt(documentCaption);
@@ -197,11 +238,12 @@ describe('a local Bot API server (--local) end to end: built charness, fake Bot 
 
   it('a voice note whose file the bot cannot see: the failure says so in plain words, without the path', async () => {
     fs.rmSync(fakeTelegram.getLocalFilePath(unseenVoiceFileId));
+    const engineRequestsBefore = speechEngine.requests.length;
     const voiceMessageId = fakeTelegram.pushOperatorVoice(topicThreadId, unseenVoiceFileId, voiceDurationSeconds);
     const answer = await waitForAnswerTo(voiceMessageId, 'the answer to the unseen voice note');
     assert.equal(answer.text, `${enDict['voice.failed']} ${missingFileReason}`);
     assertNamesNoPath(answer.text);
-    assert.equal(speechEngine.requests.length, 1, 'nothing reached the speech engine');
+    assert.equal(speechEngine.requests.length, engineRequestsBefore, 'nothing reached the speech engine');
   });
 
   it('a document whose file the bot cannot see: the failure says so in plain words, without the path', async () => {

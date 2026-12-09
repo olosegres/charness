@@ -192,6 +192,14 @@ export function downloadFileOnce(url: string, destPath: string, opts: DownloadOp
     const client = isHttps ? https : http;
     const file = dataDirFs.createWriteStream(destPath);
     const cleanup = () => dataDirFs.promises.unlink(destPath).catch(() => {});
+    let isFailed = false;
+    /** Ends the attempt once, whichever of the request and the file fails first: the file is closed and removed. */
+    const fail = (error: DownloadError): void => {
+      if (isFailed) return;
+      isFailed = true;
+      file.destroy();
+      cleanup().then(() => reject(error));
+    };
 
     // Only an https.Agent makes sense for https requests; never hand it to the
     // plain-http client (Telegram file URLs are https, but stay defensive).
@@ -237,10 +245,15 @@ export function downloadFileOnce(url: string, destPath: string, opts: DownloadOp
 
       response.pipe(file);
       file.on('finish', () => { file.close(() => resolve()); });
-      file.on('error', (err) => {
-        // A local write error (disk full, etc.) is not worth retrying.
-        cleanup().then(() => reject(new DownloadError(`Write failed: ${err.message}`, { retryable: false, cause: err })));
-      });
+    });
+
+    // A local write error (a folder that is not there, a full disk) is not worth retrying. Listened to from the start:
+    // opening the file fails long before the answer comes, and a stream error nobody listens to is thrown, which ends
+    // the bot. While the voice's temp folder was a fixed `/tmp` — `<drive>:\tmp` on Windows, which Windows does not
+    // create by default — every voice note on such a machine hit exactly this.
+    file.on('error', (err) => {
+      fail(new DownloadError(`Write failed: ${err.message}`, { retryable: false, cause: err }));
+      req.destroy();
     });
 
     req.setTimeout(timeoutMs, () => {
@@ -248,15 +261,12 @@ export function downloadFileOnce(url: string, destPath: string, opts: DownloadOp
     });
 
     req.on('error', (err) => {
-      cleanup().then(() => {
-        // `req.destroy(downloadError)` re-emits our own error here — pass it
-        // through unchanged so its `retryable` verdict survives.
-        if (err instanceof DownloadError) { reject(err); return; }
-        reject(new DownloadError(
-          err.message,
-          { retryable: checkIsRetryableDownloadError(err), cause: err },
-        ));
-      });
+      // `req.destroy(downloadError)` re-emits our own error here — pass it
+      // through unchanged so its `retryable` verdict survives.
+      fail(err instanceof DownloadError ? err : new DownloadError(
+        err.message,
+        { retryable: checkIsRetryableDownloadError(err), cause: err },
+      ));
     });
   });
 }
