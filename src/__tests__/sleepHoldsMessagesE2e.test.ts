@@ -96,8 +96,10 @@ const driftJobSeconds = 20;
 const driftLabel = 'drift';
 /** The turn the agent's job fires into: far longer than the flow waits. */
 const longTurnWorkMs = 10 * 60 * 1000;
-/** After the sleep, how long nothing may start or read the removed job's prompt: past the fire's busy polls and a resume. */
-const afterSleepWatchMs = 15 * 1000;
+/** How long the removed job's run may take to end (its busy polls, the sleep's stop): it ends in the run ledger either way. */
+const runEndTimeoutMs = 60 * 1000;
+/** What the run ledger records for a run whose job was removed before its write. */
+const removedRunError = 'the job was removed before its run reached the agent';
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -136,6 +138,11 @@ function listPrompts(): FakeClaudePrompt[] {
 /** The session launches of the fake so far: a resume of the sleeping conversation is one. */
 function countSessionLaunches(): number {
   return readJsonLines<{ isSessionLaunch: boolean }>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.launches)).filter((launch) => launch.isSessionLaunch).length;
+}
+
+/** The run ledger's records of `jobId` (`scheduler/runLedger.ts`): a fire's record, then — with `deliveredAt` — its end. */
+function listJobRuns(jobId: string): Array<{ jobId: string; deliveredAt?: number; error?: string }> {
+  return readJsonLines<{ jobId: string; deliveredAt?: number; error?: string }>(path.join(getLayout().dataDir, 'scheduler-runs.jsonl')).filter((run) => run.jobId === jobId);
 }
 
 function countCompactions(): number {
@@ -284,7 +291,8 @@ describe('a message sent while /sleep runs is held and answered after it, end to
     await getCharness().waitFor('the agent to arm its own one-shot', agentTimeoutMs, () => getToolCalls('schedule_create').length === 3);
     await getCharness().waitFor('the arming turn to end', agentTimeoutMs, () => (readTracking()?.lastTurnEndAt ?? 0) > turnEndBefore);
     const job = Object.values(readState().schedules ?? {}).find((record) => record.name === `queued ${driftLabel}`);
-    assert.equal(job?.isUserRequested, false, 'precondition: the agent\'s own job, which /sleep removes');
+    assert.ok(job);
+    assert.equal(job.isUserRequested, false, 'precondition: the agent\'s own job, which /sleep removes');
     fakeTelegram.pushOperatorMessage(topicThreadId, `BUSY-2 [fake:answer] [work-ms:${longTurnWorkMs}] a long task`);
     await getCharness().waitFor('the long turn to start', agentTimeoutMs, () => listPrompts().some((prompt) => prompt.text.includes('BUSY-2')));
     // The job fires into the running turn: its line is posted, and its run waits for the turn to end.
@@ -297,7 +305,9 @@ describe('a message sent while /sleep runs is held and answered after it, end to
     const result = confirmation.text;
     assert.ok(result.includes(`· queued ${driftLabel}`), `the job is listed as removed: ${result}`);
     assert.doesNotMatch(result, /What came meanwhile/, 'nothing was held: the removed job\'s run is no prompt for the agent');
-    await new Promise((resolve) => setTimeout(resolve, afterSleepWatchMs));
+    // The run is over once the ledger has it: nothing can resume for it after that, so absence is checked against an end, not a clock.
+    await getCharness().waitFor('the removed job\'s run to end in the ledger', runEndTimeoutMs, () => listJobRuns(job.id).some((run) => run.deliveredAt !== undefined));
+    assert.deepEqual(listJobRuns(job.id).filter((run) => run.deliveredAt !== undefined).map((run) => run.error), [removedRunError], 'dropped before its write, and says why');
     assert.ok(!topic.listMessages().some((message) => message.message_id > confirmation.message_id && message.text === heldText), 'no held notice');
     assert.equal(countSessionLaunches(), launchesBefore, 'nothing resumed the conversation');
     assert.ok(!listPrompts().some((prompt) => prompt.text.includes(`${driftLabel} [fake:answer] scheduled`)), 'the removed job\'s prompt never reached the agent');
