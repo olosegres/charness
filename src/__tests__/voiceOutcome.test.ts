@@ -62,32 +62,56 @@ test('a quoted Windows path followed by a later backslash keeps the text between
   assert.equal(getSafeVoiceErrorText("open 'C:\\Users\\Sean O'Brien\\x.ogg' failed"), "open 'x.ogg' failed", 'an apostrophe inside a name is still part of it');
 });
 
-test('the cleaning takes linear time: a long error of any shape is cleaned at once', () => {
-  // Under the input limit, so the passes themselves are timed (a scan per character took 0.4 s on 16 KB before).
-  const length = voiceErrorInputMaxLength - 16;
+test('every cleaning rule takes linear time: a 64 KB error of any shape, read whole, is cleaned at once', () => {
+  // The input limit is raised for this test, so the rules themselves are timed, not the 4 KB cut that bounds them in use. A rule that
+  // scanned to the end once per start took seconds here (one long word: 0.45 s already at 16 KB; ` \,` repeated: 0.3 s at 16 KB).
+  const length = 64 * 1024;
   const shapes: Record<string, string> = {
     'one long word': 'A'.repeat(length),
     'a word with one backslash': `x ${'A'.repeat(length / 2)}\\${'B'.repeat(length / 2)}`,
     'backslash, space': 'a\\ '.repeat(length / 3),
+    'space, backslash, comma': ' \\,'.repeat(length / 3),
+    'space, two backslashes, comma': ' \\\\,'.repeat(length / 4),
+    'network folders with spaces': ' \\\\a \\'.repeat(length / 6),
+    'equals, slash, comma': '=/,'.repeat(length / 3),
+    'equals, slash, bracket': '=/a(/'.repeat(length / 5),
+    'relative words': 'a\\b\\ '.repeat(length / 5),
+    'doubled drive paths': ' C:\\\\(\\\\'.repeat(length / 8),
     'dotted run': 'a.'.repeat(length / 2),
     'base64': 'QUJD+REVG/aGk='.repeat(length / 14),
     'slashes after spaces': ' /a /a'.repeat(length / 6),
   };
   for (const [shape, text] of Object.entries(shapes)) {
     const startedAt = performance.now();
-    getSafeVoiceErrorText(text);
+    getSafeVoiceErrorText(text, length);
     const elapsedMs = performance.now() - startedAt;
-    assert.ok(elapsedMs < 100, `${shape}: ${elapsedMs.toFixed(0)} ms for ${text.length} characters`);
+    assert.ok(elapsedMs < 200, `${shape}: ${elapsedMs.toFixed(0)} ms for ${text.length} characters`);
   }
 });
 
 test('an error longer than the input limit is cut at a word before the cleaning; one giant word is hidden whole', () => {
   const startedAt = performance.now();
   assert.equal(getSafeVoiceErrorText(`HTTP 500: ${'word '.repeat(40_000)}`).startsWith('HTTP 500: word word'), true);
-  assert.equal(getSafeVoiceErrorText('A'.repeat(100_000)), '<hidden>');
+  // A dotted word: the key rule does not hide it, so only the cut can.
+  assert.equal(getSafeVoiceErrorText('a.'.repeat(50_000)), '<hidden>');
   assert.ok(performance.now() - startedAt < 1000, 'a 100 000-character error takes well under a second');
-  const tokenAcrossTheCut = `${'w '.repeat((voiceErrorInputMaxLength - 10) / 2)}123456789:AAHfakeFakeFakeFakeFakeFakeFakeFake12`;
+  // The cut falls 20 characters into the token: a plain slice would keep `123456789:AAHfakeFak`, which no rule recognises.
+  const tokenAcrossTheCut = `${'w '.repeat((voiceErrorInputMaxLength - 20) / 2)}123456789:AAHfakeFakeFakeFakeFakeFakeFakeFake12`;
   assert.ok(!getSafeVoiceErrorText(tokenAcrossTheCut).includes('AAHfake'), 'a token the cut goes through is dropped, not half kept');
+});
+
+test('a cut over the limit ends at the last line break: a path with a space in a folder name is never split into a «file name»', () => {
+  // The limit falls inside `Smith`: cut at a space, `C:\Users\John` would be left, and `John` kept as its file name.
+  const firstLine = 'HTTP 500: engine down\n';
+  const filler = 'w '.repeat((voiceErrorInputMaxLength - 16 - firstLine.length) / 2);
+  const text = `${firstLine}${filler}C:\\Users\\John Smith\\voice.ogg failed`;
+  assert.equal(text.indexOf('Smith') + 2, voiceErrorInputMaxLength, 'the limit falls inside the folder name');
+  assert.equal(getSafeVoiceErrorText(text), 'HTTP 500: engine down');
+});
+
+test('two relative paths on one line stay apart, the words between them kept', () => {
+  assert.equal(getSafeVoiceErrorText('cannot open logs\\a.txt or cache\\b.txt'), 'cannot open logs\\a.txt or cache\\b.txt');
+  assert.equal(getSafeVoiceErrorText('cannot open Users\\john\\a.txt or cache\\b.txt'), 'cannot open a.txt or cache\\b.txt');
 });
 
 test('the error after a POSIX path (`<file>: <error>`) stays: it is no folder', () => {

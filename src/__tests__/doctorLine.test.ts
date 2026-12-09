@@ -153,7 +153,8 @@ test('readDoctorHome: the home as HOME names it and, behind a link, its real fol
     process.env.HOME = path.join(root, 'missing');
     assert.deepEqual(readDoctorHome(), { folders: [path.join(root, 'missing')], isWindows: false }, 'an unresolvable home is matched as spelled');
   } finally {
-    process.env.HOME = savedHome;
+    if (savedHome === undefined) delete process.env.HOME;
+    else process.env.HOME = savedHome;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

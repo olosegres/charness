@@ -147,8 +147,12 @@ ports (post, remember, delete), wired in `bot.ts`:
   with the error cleaned BEFORE it is stored (a link keeps its host, a path its file name — folders with spaces or a Windows
   apostrophe included, a UNC or relative `\\` path too, while the error after `<file>: ` stays —, a bot token or key-like run is
   hidden, a run of 7+ digits — a chat / topic id in the temp file's name, a timestamp — reads `<number>`, one line of at most 200
-  characters). Only the first 16 KB are read (cut at a word; one longer word is hidden whole), and every pass starts a match only
-  where a word or a scheme starts, so a hosted engine's uncut message costs linear time on the bot's event loop. `/doctor` names the engine by the current `stt.json` (an engine removed since is not named).
+  characters). Only the first 4 KB are read — cut at the last line break, else at a space (a single-line cut can still go through
+  a folder name with a space), one longer word hidden whole. Every rule is linear in the text (`voiceOutcome.test.ts` times each on
+  64 KB shapes built to defeat it): a match starts only where a word or a scheme starts, and a path's file name takes every character
+  a folder name may start with, so a chain of folders ends in a match instead of a failure scanned again from the next start. Folder
+  names with spaces are taken only on absolute, network and doubled paths; a relative path is one word. `/doctor` names the engine
+  by the current `stt.json` (an engine removed since is not named).
 
 ## Timeout proportional to the voice
 
