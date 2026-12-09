@@ -113,12 +113,14 @@ function getErrnoCode(err: unknown): string | undefined {
 }
 
 /**
- * @description The path a `file:` link of a `--local` Bot API server names. Telegraf builds the link from the API root, so
- * it keeps that root's host (`file://127.0.0.1/…`, `file://telegram-bot-api/…`) — not a machine to read from, and a host
- * Node's own `fileURLToPath` refuses on Linux: only the path counts.
+ * @description The path on this machine a `file:` link of a `--local` Bot API server names. Telegraf builds the link from
+ * the API root, so it keeps that root's host (`file://127.0.0.1/…`, `file://telegram-bot-api/…`) — not a machine to read
+ * from: Node's `fileURLToPath` refuses such a host on Linux and reads it as a network share on Windows
+ * (`\\127.0.0.1\C:\…`). Only the path counts, read by this platform's rules: a server on Windows names `C:\…`, which
+ * arrives as `/C:/…`.
  */
-function getLocalFilePath(link: URL): string {
-  return fileURLToPath(new URL(link.pathname, 'file://'));
+export function getLocalBotApiFilePath(link: URL, options: { isWindows?: boolean } = {}): string {
+  return fileURLToPath(new URL(link.pathname, 'file://'), { windows: options.isWindows ?? process.platform === 'win32' });
 }
 
 /**
@@ -128,7 +130,7 @@ function getLocalFilePath(link: URL): string {
  */
 async function copyLocalFile(link: URL, destPath: string): Promise<void> {
   try {
-    await dataDirFs.promises.copyFile(getLocalFilePath(link), destPath);
+    await dataDirFs.promises.copyFile(getLocalBotApiFilePath(link), destPath);
   } catch (err) {
     await dataDirFs.promises.unlink(destPath).catch(() => {});
     const code = getErrnoCode(err);

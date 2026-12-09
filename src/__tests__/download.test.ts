@@ -6,17 +6,20 @@
  * HTTP server whose behaviour we script per-attempt.
  */
 
-import { test, before, after } from 'node:test';
+import { test, before, after, mock } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as http from 'http';
 import { promises as fsp } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { createRequire } from 'module';
 import { pathToFileURL } from 'url';
+import { Telegram } from 'telegraf';
 import {
   downloadFile,
   DownloadError,
   checkIsRetryableDownloadError,
+  getLocalBotApiFilePath,
   getLocalFileFailure,
 } from '../utils/download';
 
@@ -159,16 +162,17 @@ async function createLocalServerFile(bytes: string): Promise<{ filePath: string;
   return { filePath, tokenDir };
 }
 
+/** A local Bot API server's address, as `TELEGRAM_API_ROOT` names it. */
+const localApiRoot = 'http://127.0.0.1:8081';
+
 /**
- * The link telegraf's `getFileLink` makes of an absolute `file_path` (`lib/telegram.js`): the API root with its port dropped,
- * the path set and the protocol switched to `file:` — so it keeps the root's host (`file://127.0.0.1/…`), which Node's own
- * `fileURLToPath` refuses on Linux.
+ * The link the real telegraf's `getFileLink` makes of a `getFile` answer, by this process's path rules — no request is sent, the
+ * answer is given. For an absolute `file_path` it is the API root with the port dropped, the path set and the protocol switched
+ * to `file:` — so it keeps the root's host (`file://127.0.0.1/…`), which Node's own `fileURLToPath` refuses.
  */
-function createTelegrafFileLink(filePath: string): string {
-  const link = new URL('http://127.0.0.1:8081');
-  link.port = '';
-  link.pathname = filePath;
-  link.protocol = 'file:';
+async function getTelegrafFileLink(filePath: string, apiRoot = localApiRoot): Promise<string> {
+  const telegram = new Telegram('1000000001:fake-token-for-the-link', { apiRoot });
+  const link = await telegram.getFileLink({ file_id: 'file-id', file_unique_id: 'file-unique-id', file_path: filePath });
   return link.toString();
 }
 
@@ -179,7 +183,7 @@ async function checkIsPresent(filePath: string): Promise<boolean> {
 test('a file: link of a --local Bot API server is copied from the local disk, and the server keeps its file', async () => {
   const { filePath } = await createLocalServerFile('local-voice-bytes');
   const dest = tmpPath();
-  await downloadFile(createTelegrafFileLink(filePath), dest);
+  await downloadFile(await getTelegrafFileLink(filePath), dest);
   assert.equal(await fsp.readFile(dest, 'utf-8'), 'local-voice-bytes');
   assert.equal(await fsp.readFile(filePath, 'utf-8'), 'local-voice-bytes', 'the server\'s own file is left where it is');
   await fsp.unlink(dest).catch(() => {});
@@ -189,9 +193,10 @@ test('a file: link this machine cannot see fails at once, as a local-file failur
   const { filePath, tokenDir } = await createLocalServerFile('gone');
   await fsp.unlink(filePath);
   const dest = tmpPath();
+  const link = await getTelegrafFileLink(filePath);
   let retries = 0;
   await assert.rejects(
-    () => downloadFile(createTelegrafFileLink(filePath), dest, { retries: 2, onRetry: () => { retries++; } }),
+    () => downloadFile(link, dest, { retries: 2, onRetry: () => { retries++; } }),
     (err: unknown) => {
       assert.ok(err instanceof DownloadError, `a DownloadError, got ${err instanceof Error ? `${err.name}: ${err.message}` : typeof err}`);
       assert.equal(err.retryable, false);
@@ -265,4 +270,35 @@ test('a destination the bot cannot write to fails the download, never the whole 
     () => downloadFile(`${baseUrl}/f`, dest, { retries: 2 }),
     (err: unknown) => err instanceof DownloadError && err.retryable === false && /^Write failed: .*ENOENT/.test(err.message),
   );
+});
+
+// ─── on Windows ──────────────────────────────────────────────────────────────
+// Telegraf tells a local path from a relative one with Node's `path.isAbsolute`, which follows the platform. These tests give it
+// Windows' rules (`path.win32`) and read our path by Windows' rules, so they hold on any machine; the cross-platform workflow also
+// runs this whole file on a real Windows runner, where the copies above read `C:\…` paths.
+
+/** `run` with Node's own `path.isAbsolute` following Windows' rules, as in a bot on Windows (telegraf reads it at call time). */
+async function withWindowsPathRules<Value>(run: () => Promise<Value>): Promise<Value> {
+  const nodePath: typeof path = createRequire(__filename)('path');
+  const isAbsoluteMock = mock.method(nodePath, 'isAbsolute', path.win32.isAbsolute);
+  try {
+    return await run();
+  } finally {
+    isAbsoluteMock.mock.restore();
+  }
+}
+
+test('on Windows, a file of api.telegram.org still gets an https link: its relative path never becomes a file: link', async () => {
+  for (const filePath of ['voice/file_12.oga', 'documents/file_3.pdf', 'photos/file_1.jpg', 'video_notes/file_4.mp4']) {
+    const link = await withWindowsPathRules(() => getTelegrafFileLink(filePath, 'https://api.telegram.org'));
+    assert.equal(new URL(link).protocol, 'https:', link);
+    assert.ok(link.endsWith(`/${filePath}`), link);
+  }
+});
+
+test('on Windows, a --local server names a drive path, and the bot reads exactly that path', async () => {
+  const serverPath = 'C:\\Users\\Пользователь\\telegram-bot-api\\1000000001~SECRET-token-part\\voice\\file_12.oga';
+  const link = await withWindowsPathRules(() => getTelegrafFileLink(serverPath));
+  assert.equal(new URL(link).protocol, 'file:', link);
+  assert.equal(getLocalBotApiFilePath(new URL(link), { isWindows: true }), serverPath);
 });
