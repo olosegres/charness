@@ -143,7 +143,7 @@ export const kaDict: Record<string, string> = {
     'დაყენებულია, მაგრამ ვერსია არ გასცა ({reason}); შეამოწმეთ, მუშაობს თუ არა `{binary} --version`',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
-  'doctor.about.windowsNative': 'Windows {release} (პირდაპირ, WSL-ის გარეშე)',
+  'doctor.about.windowsNative': '{windows}, ბილდი {release} (პირდაპირ, WSL-ის გარეშე)',
   'doctor.about.wsl': 'Windows WSL {version}-ით',
   'doctor.about.wslUnknownVersion': 'Windows WSL-ით',
   'doctor.about.installLocalNpm': 'npm, პროექტის შიგნით',

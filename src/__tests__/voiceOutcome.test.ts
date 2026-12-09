@@ -35,6 +35,32 @@ test('a path keeps only its file name; a key-like run is hidden', () => {
   assert.equal(getSafeVoiceErrorText('HTTP 503: busy, try in 5/10 s'), 'HTTP 503: busy, try in 5/10 s', 'a slash inside words is no path');
 });
 
+test('a folder whose name holds a space is cut away too: Windows and POSIX', () => {
+  assert.equal(getSafeVoiceErrorText('cannot read C:\\Users\\John Smith\\AppData\\Local\\Temp\\voice.ogg'), 'cannot read voice.ogg');
+  assert.equal(getSafeVoiceErrorText("open '/home/john smith/.charness/files/x.ogg' failed"), "open 'x.ogg' failed");
+  assert.equal(getSafeVoiceErrorText('ENOENT /home/john smith/x.ogg'), 'ENOENT x.ogg', 'unquoted, at the end');
+  assert.equal(
+    getSafeVoiceErrorText('cannot copy /tmp/a.ogg to /home/john smith/b.ogg'),
+    'cannot copy a.ogg to b.ogg',
+    'the words between two paths are no folder of either',
+  );
+});
+
+test('a long number — a chat, topic or user id, a timestamp — is hidden; short numbers stay', () => {
+  assert.equal(getSafeVoiceErrorText("EACCES: permission denied, open 'voice_-1001234567890_42.ogg'"), "EACCES: permission denied, open 'voice_-<number>_42.ogg'");
+  assert.equal(
+    getSafeVoiceErrorText("EACCES: permission denied, open 'voice_-1001234567890_42_1733740000000.ogg'"),
+    "EACCES: permission denied, open '<hidden>.ogg'",
+    'a name long enough to pass for a key goes whole',
+  );
+  assert.equal(
+    getSafeVoiceErrorText('bad key sk-proj-abcdefgh12345678ijklmnopqrstuvwxyz'),
+    'bad key <hidden>',
+    'a key with digits in it is hidden whole, never split by the id rule into pieces short enough to stay',
+  );
+  assert.equal(getSafeVoiceErrorText('HTTP 429: retry after 20000 ms on port 42921'), 'HTTP 429: retry after 20000 ms on port 42921');
+});
+
 test('the text is one line, cut to the kept length', () => {
   assert.equal(getSafeVoiceErrorText('HTTP 500:\n  {"error":\n  "down"}'), 'HTTP 500: {"error": "down"}');
   const long = getSafeVoiceErrorText(`HTTP 500: ${'word '.repeat(100)}`);

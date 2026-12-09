@@ -143,7 +143,7 @@ export const esDict: Record<string, string> = {
     'instalado, pero no dio su versión ({reason}); comprueba que `{binary} --version` funciona',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
-  'doctor.about.windowsNative': 'Windows {release} (nativo, sin WSL)',
+  'doctor.about.windowsNative': '{windows}, compilación {release} (nativo, sin WSL)',
   'doctor.about.wsl': 'Windows mediante WSL {version}',
   'doctor.about.wslUnknownVersion': 'Windows mediante WSL',
   'doctor.about.installLocalNpm': 'npm, dentro de un proyecto',

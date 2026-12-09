@@ -143,7 +143,7 @@ export const ptDict: Record<string, string> = {
     'instalado, mas não indicou a versão ({reason}); verifique se `{binary} --version` funciona',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
-  'doctor.about.windowsNative': 'Windows {release} (nativo, sem WSL)',
+  'doctor.about.windowsNative': '{windows}, build {release} (nativo, sem WSL)',
   'doctor.about.wsl': 'Windows via WSL {version}',
   'doctor.about.wslUnknownVersion': 'Windows via WSL',
   'doctor.about.installLocalNpm': 'npm, dentro de um projeto',

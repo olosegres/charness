@@ -144,8 +144,9 @@ ports (post, remember, delete), wired in `bot.ts`:
 - The result carries the answering engine's `name` (`groq`, `openai`, `gigaam`, `url:<host>`) and its `stt.json` id.
 - **The last voice note's end is kept for `/doctor`** (`utils/voiceOutcome.ts`, `state.json` `lastVoiceOutcome`, one record per
   instance): recognised (by which engine id) or failed — in the chain, at the download, with no engine to try, or at the file link —
-  with the error cleaned BEFORE it is stored (a link keeps its host, a path its file name, a bot token or key-like run is hidden, one
-  line of at most 200 characters). `/doctor` names the engine by the current `stt.json` (an engine removed since is not named).
+  with the error cleaned BEFORE it is stored (a link keeps its host, a path its file name — folders with spaces included —, a bot
+  token or key-like run is hidden, a run of 7+ digits — a chat / topic id in the temp file's name, a timestamp — reads `<number>`,
+  one line of at most 200 characters). `/doctor` names the engine by the current `stt.json` (an engine removed since is not named).
 
 ## Timeout proportional to the voice
 

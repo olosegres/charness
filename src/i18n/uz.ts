@@ -143,7 +143,7 @@ export const uzDict: Record<string, string> = {
     'o‘rnatilgan, lekin versiyasini bermadi ({reason}); `{binary} --version` ishlashini tekshiring',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
-  'doctor.about.windowsNative': 'Windows {release} (to‘g‘ridan-to‘g‘ri, WSLsiz)',
+  'doctor.about.windowsNative': '{windows}, build {release} (to‘g‘ridan-to‘g‘ri, WSLsiz)',
   'doctor.about.wsl': 'WSL {version} orqali Windows',
   'doctor.about.wslUnknownVersion': 'WSL orqali Windows',
   'doctor.about.installLocalNpm': 'npm, loyiha ichida',

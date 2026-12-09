@@ -143,7 +143,7 @@ export const jaDict: Record<string, string> = {
     'インストール済みですが、バージョンを返しませんでした（{reason}）。`{binary} --version` が動くか確認してください',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
-  'doctor.about.windowsNative': 'Windows {release}（ネイティブ、WSL なし）',
+  'doctor.about.windowsNative': '{windows}、ビルド {release}（ネイティブ、WSL なし）',
   'doctor.about.wsl': 'WSL {version} 経由の Windows',
   'doctor.about.wslUnknownVersion': 'WSL 経由の Windows',
   'doctor.about.installLocalNpm': 'npm（プロジェクト内）',

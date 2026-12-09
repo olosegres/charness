@@ -143,7 +143,7 @@ export const deDict: Record<string, string> = {
     'installiert, gab aber keine Version aus ({reason}); prüfe, ob `{binary} --version` läuft',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
-  'doctor.about.windowsNative': 'Windows {release} (nativ, ohne WSL)',
+  'doctor.about.windowsNative': '{windows}, Build {release} (nativ, ohne WSL)',
   'doctor.about.wsl': 'Windows über WSL {version}',
   'doctor.about.wslUnknownVersion': 'Windows über WSL',
   'doctor.about.installLocalNpm': 'npm, in einem Projekt',

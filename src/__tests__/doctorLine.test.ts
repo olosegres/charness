@@ -11,6 +11,7 @@ import { t, checkKeyInAllLangs, localeCodes, getKeyInLang } from '../i18n';
 import {
   escapeDoctorText,
   formatDoctorLine,
+  formatDoctorPath,
   getCliDoctorLine,
   getDoctorBotApiLine,
   getDoctorInstallLine,
@@ -106,10 +107,25 @@ test('the CLI labels and the silent-CLI hint in every locale: the hint keeps {re
   }
 });
 
+test('a path shows the home folder as ~, so a pasted reply carries no user name; a path outside the home stays as it is', () => {
+  assert.equal(formatDoctorPath('/home/john/projects', '/home/john'), '~/projects');
+  assert.equal(formatDoctorPath('/home/john', '/home/john/'), '~');
+  assert.equal(formatDoctorPath('/home/johnny/projects', '/home/john'), '/home/johnny/projects', 'another folder that starts with the same letters');
+  assert.equal(formatDoctorPath('/srv/charness/data', '/home/john'), '/srv/charness/data');
+  assert.equal(formatDoctorPath('C:\\Users\\John Smith\\.charness', 'C:\\Users\\John Smith'), '~\\.charness');
+  assert.equal(formatDoctorPath('/root/x', '/'), '/root/x', 'a home of / is no home to hide');
+  assert.equal(formatDoctorPath('opencode', '/home/john'), 'opencode', 'a bare command');
+});
+
+test('the silent-CLI hint names the binary with its home as ~', () => {
+  const line = getCliDoctorLine({ kind: 'unreadable', failureReason: 'exit 1' }, { label: 'claude CLI', binary: formatDoctorPath('/home/john/.npm-global/bin/claude', '/home/john') }, t);
+  assert.equal(formatDoctorLine(line, t), '⚠️ claude CLI — installed, but it gave no version (exit 1); check that `~/.npm-global/bin/claude --version` runs');
+});
+
 // ── the facts block ─────────────────────────────────────────────────────
 
 test('the system line tells native Windows from Windows via WSL, and names macOS and Linux with their version and the CPU', () => {
-  assert.equal(getDoctorSystemLine({ kind: 'windowsNative', release: '10.0.22631', arch: 'x64' }, t), '🖥 Windows 10.0.22631 (native, without WSL), x64');
+  assert.equal(getDoctorSystemLine({ kind: 'windowsNative', name: 'Windows 11', release: '10.0.22631', arch: 'x64' }, t), '🖥 Windows 11, build 10.0.22631 (native, without WSL), x64');
   assert.equal(
     getDoctorSystemLine({ kind: 'wsl', wslVersion: 2, distro: 'Ubuntu-22.04', kernel: '5.15.167.4-microsoft-standard-WSL2', arch: 'x64' }, t),
     '🖥 Windows via WSL 2, Ubuntu-22.04, Linux 5.15.167.4-microsoft-standard-WSL2, x64',

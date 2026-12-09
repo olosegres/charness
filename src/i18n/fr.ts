@@ -143,7 +143,7 @@ export const frDict: Record<string, string> = {
     'installé, mais n’a donné aucune version ({reason}) ; vérifiez que `{binary} --version` fonctionne',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
-  'doctor.about.windowsNative': 'Windows {release} (natif, sans WSL)',
+  'doctor.about.windowsNative': '{windows}, build {release} (natif, sans WSL)',
   'doctor.about.wsl': 'Windows via WSL {version}',
   'doctor.about.wslUnknownVersion': 'Windows via WSL',
   'doctor.about.installLocalNpm': 'npm, dans un projet',

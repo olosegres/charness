@@ -1098,7 +1098,9 @@ export const openCodeVersionReadTimeoutMs = 5_000;
 
 /**
  * @description `opencode --version` of the binary the bot runs, for `/version` and `/doctor`, without blocking the bot: missing
- * when no binary is found where the server looks for one (`OPENCODE_BIN`, PATH, `~/.npm-global/bin`), else what the read gave.
+ * when no binary is found where the server looks for one (`OPENCODE_BIN`, PATH, `~/.npm-global/bin`), else what the read gave —
+ * never missing then: a found binary that fails to start with ENOENT (a dangling link, a script whose interpreter is gone) is
+ * there and silent, and auto-install would not run for it.
  */
 export async function readOpenCodeVersion(timeoutMs: number = openCodeVersionReadTimeoutMs): Promise<CliVersionReading> {
   if (!checkIsInstalled('opencode')) return { version: null, failureReason: 'not installed', isBinaryMissing: true };
@@ -1110,7 +1112,8 @@ export async function readOpenCodeVersion(timeoutMs: number = openCodeVersionRea
     console.warn(`[opencode] cannot ask the installed binary for its version: ${e instanceof Error ? e.message : e}`);
     return { version: null, failureReason: 'cannot be started', isBinaryMissing: false };
   }
-  return readCliVersionOnce(launch, timeoutMs, extractOpenCodeVersion);
+  const reading = await readCliVersionOnce(launch, timeoutMs, extractOpenCodeVersion);
+  return reading.version === null ? { ...reading, isBinaryMissing: false } : reading;
 }
 
 /**

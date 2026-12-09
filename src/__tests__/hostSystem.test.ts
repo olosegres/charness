@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { detectHostSystem, getMacProductVersion, getOsReleaseName, getWslVersion, type HostSystemFacts } from '../utils/hostSystem';
+import { detectHostSystem, getMacProductVersion, getOsReleaseName, getWindowsName, getWslVersion, type HostSystemFacts } from '../utils/hostSystem';
 
 const ubuntuOsRelease = 'NAME="Ubuntu"\nVERSION_ID="22.04"\nPRETTY_NAME="Ubuntu 22.04.3 LTS"\nID=ubuntu\n';
 const wsl2Kernel = '5.15.167.4-microsoft-standard-WSL2';
@@ -20,6 +20,7 @@ function createFacts(overrides: Partial<HostSystemFacts>): HostSystemFacts {
     platform: 'linux',
     release: '6.8.0-48-generic',
     typeName: 'Linux',
+    versionName: '#48-Ubuntu SMP PREEMPT_DYNAMIC',
     arch: 'x64',
     wslDistroName: undefined,
     procVersion: 'Linux version 6.8.0-48-generic (buildd@lcy02-amd64-010) (x86_64-linux-gnu-gcc-13) #48-Ubuntu SMP\n',
@@ -29,11 +30,23 @@ function createFacts(overrides: Partial<HostSystemFacts>): HostSystemFacts {
   };
 }
 
-test('native Windows is Windows itself, by the platform, with its version', () => {
+test('native Windows is Windows itself, by the platform, named 10 or 11 by its build (both report version 10.0)', () => {
+  const windowsFacts = { platform: 'win32' as const, typeName: 'Windows_NT', versionName: 'Windows 10 Pro', procVersion: null, osRelease: null };
   assert.deepEqual(
-    detectHostSystem(createFacts({ platform: 'win32', release: '10.0.22631', typeName: 'Windows_NT', procVersion: null, osRelease: null })),
-    { kind: 'windowsNative', release: '10.0.22631', arch: 'x64' },
+    detectHostSystem(createFacts({ ...windowsFacts, release: '10.0.22631' })),
+    { kind: 'windowsNative', name: 'Windows 11', release: '10.0.22631', arch: 'x64' },
+    'Windows 11 calls its edition «Windows 10 Pro» too: the build decides',
   );
+  assert.deepEqual(detectHostSystem(createFacts({ ...windowsFacts, release: '10.0.19045' })), { kind: 'windowsNative', name: 'Windows 10', release: '10.0.19045', arch: 'x64' });
+});
+
+test('the Windows name: 11 from build 22000, 10 below it, a Server edition by its own name, an older or unreadable version plain', () => {
+  assert.equal(getWindowsName('10.0.22000', 'Windows 10 Home'), 'Windows 11');
+  assert.equal(getWindowsName('10.0.21999', 'Windows 10 Home'), 'Windows 10');
+  assert.equal(getWindowsName('10.0.26100', 'Windows Server 2025 Datacenter'), 'Windows Server 2025 Datacenter', 'its build would read as Windows 11');
+  assert.equal(getWindowsName('10.0.20348', 'Windows Server 2022 Standard'), 'Windows Server 2022 Standard');
+  assert.equal(getWindowsName('6.3.9600', 'Windows 8.1 Pro'), 'Windows');
+  assert.equal(getWindowsName('', ''), 'Windows');
 });
 
 test('WSL 2: the kernel names microsoft-standard / WSL2; the distribution is WSL_DISTRO_NAME', () => {
@@ -62,7 +75,8 @@ test('WSL whose kernel does not say which (a custom kernel, an unreadable /proc/
     detectHostSystem(createFacts({ release: '6.6.0-custom', procVersion: null, osRelease: null, wslDistroName: 'Debian' })),
     { kind: 'wsl', wslVersion: null, distro: 'Debian', kernel: '6.6.0-custom', arch: 'x64' },
   );
-  assert.deepEqual(getWslVersion('Linux version 5.10.16.3-Microsoft-custom', undefined), { wslVersion: 1 }, 'the WSL 1 spelling, capital M');
+  assert.deepEqual(getWslVersion('Linux version 5.10.16.3-Microsoft-custom', undefined), { wslVersion: null }, 'a capital M on a 5.x kernel is no WSL 1');
+  assert.deepEqual(getWslVersion('4.4.0-22621-Microsoft', undefined), { wslVersion: 1 }, 'WSL 1 by os.release() alone');
   assert.deepEqual(getWslVersion('Linux version 4.19.104-microsoft-standard', undefined), { wslVersion: 2 }, 'an early WSL 2 kernel');
   assert.deepEqual(getWslVersion('Linux version 5.4.0-microsoft', undefined), { wslVersion: null }, 'Microsoft named, the version not');
 });

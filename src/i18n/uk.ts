@@ -149,7 +149,7 @@ export const ukDict: Record<string, string> = {
     'встановлено, але він не повідомив версію ({reason}); перевірте, що `{binary} --version` працює',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
-  'doctor.about.windowsNative': 'Windows {release} (напряму, без WSL)',
+  'doctor.about.windowsNative': '{windows}, збірка {release} (напряму, без WSL)',
   'doctor.about.wsl': 'Windows через WSL {version}',
   'doctor.about.wslUnknownVersion': 'Windows через WSL',
   'doctor.about.installLocalNpm': 'npm, усередині проєкту',

@@ -198,8 +198,8 @@ let charness: IsolatedCharness | null = null;
 let fakeTelegram: FakeTelegram;
 let defaultTmuxSessionsBefore: string[] = [];
 let authStateDir = '';
-/** The `CLAUDE_BIN` the instance runs (the fake behind its `auth` wrapper): `/doctor` names it in its hint. */
-let claudeBinaryPath = '';
+/** Where {@link writeClaudeLauncherWithAuth} puts the `CLAUDE_BIN` the instance runs, inside its HOME: `/doctor` names it in a hint. */
+const claudeLauncherHomePath = 'claude-with-auth';
 let topic: TopicDriver;
 let general: TopicDriver;
 /** The speech engines the voice steps talk to: one that answers, one that always fails, one that fails once. */
@@ -222,14 +222,17 @@ function getCharness(): IsolatedCharness {
   return charness;
 }
 
-/** The standard fake agent behind `claude`, with `claude auth …` answered by {@link fakeClaudeAuthSource}. */
+/**
+ * The standard fake agent behind `claude`, with `claude auth …` answered by {@link fakeClaudeAuthSource}. The launcher lives in the
+ * instance's HOME, as an npm-global Claude Code does: `/doctor` must name it as `~/…`, never with the home folder spelled out.
+ */
 function writeClaudeLauncherWithAuth(instance: IsolatedInstanceLayout): string {
   const standardLauncher = writeFakeClaudeLauncher(instance, null);
   authStateDir = path.join(instance.testRoot, 'fake-auth-state');
   fs.mkdirSync(authStateDir);
   const authScriptPath = path.join(instance.binDir, 'fakeClaudeAuth.js');
   fs.writeFileSync(authScriptPath, fakeClaudeAuthSource);
-  const launcherPath = path.join(instance.binDir, 'claude-with-auth');
+  const launcherPath = path.join(instance.instanceHome, claudeLauncherHomePath);
   fs.writeFileSync(launcherPath, [
     '#!/bin/sh',
     'if [ "$1" = "auth" ]; then',
@@ -446,7 +449,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
       DATA_DIR: layout.dataDir,
       WORK_ROOT: layout.workRoot,
       TMUX_TMPDIR: layout.tmuxTmpDir,
-      CLAUDE_BIN: (claudeBinaryPath = writeClaudeLauncherWithAuth(layout)),
+      CLAUDE_BIN: writeClaudeLauncherWithAuth(layout),
       // A free port nothing listens on: the boot's OpenCode pre-start finds no server and no binary, and gives up.
       OPENCODE_URL: `http://127.0.0.1:${await getUnservedPort()}`,
       SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
@@ -491,11 +494,13 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
       fs.rmSync(delayPath, { force: true });
       await getCharness().waitFor('the boot\'s read to end without a version', bootVersionReadDelayMs + replyTimeoutMs, () => getCharness().output.includes('--version` gave no version: exit 1'));
       const silentDoctor = await sendUntilClaudeLineSettles('/doctor', 'Charness Doctor', readingLine);
-      const silentHint = enDict['doctor.cli_version_unreadable'].replace('{reason}', 'exit 1').replace('{binary}', claudeBinaryPath);
+      // The binary named with its home as `~`: a reply pasted into a bug report carries no home folder (the OS user's name).
+      const silentHint = enDict['doctor.cli_version_unreadable'].replace('{reason}', 'exit 1').replace('{binary}', `~/${claudeLauncherHomePath}`);
       const silentLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claudeCliLabel']).replace('{hint}', silentHint);
       assert.ok(silentDoctor.text.includes(silentLine), `installed, but silent about its version:\n${silentDoctor.text}`);
       const claudeMissingLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claudeCliLabel']).replace('{hint}', enDict['doctor.cli_missing']);
       assert.ok(!silentDoctor.text.includes(claudeMissingLine), 'Claude Code is not called missing');
+      assert.ok(!silentDoctor.text.includes(getLayout().instanceHome), `no home folder spelled out:\n${silentDoctor.text}`);
     } finally {
       fs.rmSync(delayPath, { force: true });
       fs.rmSync(refusalPath, { force: true });

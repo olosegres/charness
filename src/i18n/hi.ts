@@ -143,7 +143,7 @@ export const hiDict: Record<string, string> = {
     'इंस्टॉल है, पर इसने संस्करण नहीं बताया ({reason}); जाँचें कि `{binary} --version` चलता है',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
-  'doctor.about.windowsNative': 'Windows {release} (नेटिव, WSL के बिना)',
+  'doctor.about.windowsNative': '{windows}, बिल्ड {release} (नेटिव, WSL के बिना)',
   'doctor.about.wsl': 'WSL {version} के ज़रिए Windows',
   'doctor.about.wslUnknownVersion': 'WSL के ज़रिए Windows',
   'doctor.about.installLocalNpm': 'npm, किसी प्रोजेक्ट के अंदर',

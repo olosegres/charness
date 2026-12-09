@@ -50,6 +50,23 @@ test('an OpenCode that fails or prints no version is there but gave no version, 
   assert.deepEqual(await readOpenCodeVersion(5_000), { version: null, failureReason: 'printed nothing', isBinaryMissing: false });
 });
 
+test('an OpenCode that is found but cannot start (ENOENT: its script\'s interpreter is gone) is there, not missing; a link to nothing is not found at all', { skip: !isPosix && 'POSIX links and shebangs' }, async () => {
+  const noInterpreter = path.join(versionReadTestBinDir, 'no-interpreter-opencode');
+  fs.writeFileSync(noInterpreter, '#!/nonexistent/interpreter\n', { mode: 0o755 });
+  process.env.OPENCODE_BIN = noInterpreter;
+  assert.deepEqual(await readOpenCodeVersion(5_000), { version: null, failureReason: 'exit ENOENT', isBinaryMissing: false });
+  // A link to nothing is not found by the lookup (it follows links): no binary — «missing» is true, and auto-install would run.
+  const danglingLink = path.join(versionReadTestBinDir, 'opencode');
+  fs.symlinkSync(path.join(versionReadTestBinDir, 'gone'), danglingLink);
+  delete process.env.OPENCODE_BIN;
+  try {
+    const reading = await readOpenCodeVersion(5_000);
+    assert.equal(reading.version === null && reading.isBinaryMissing, true);
+  } finally {
+    fs.rmSync(danglingLink);
+  }
+});
+
 test('no OpenCode where the server looks for one is missing, and nothing is started', async () => {
   process.env.OPENCODE_BIN = path.join(versionReadTestBinDir, 'not-there');
   const reading = await readOpenCodeVersion(5_000);

@@ -143,7 +143,7 @@ export const zhDict: Record<string, string> = {
     '已安装，但未给出版本（{reason}）；请检查 `{binary} --version` 能否运行',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
-  'doctor.about.windowsNative': 'Windows {release}（原生，无 WSL）',
+  'doctor.about.windowsNative': '{windows}，内部版本 {release}（原生，无 WSL）',
   'doctor.about.wsl': '通过 WSL {version} 运行的 Windows',
   'doctor.about.wslUnknownVersion': '通过 WSL 运行的 Windows',
   'doctor.about.installLocalNpm': 'npm（项目内）',

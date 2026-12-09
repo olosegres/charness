@@ -1,3 +1,4 @@
+import * as os from 'os';
 import type { Translate } from '../i18n';
 import type { ContainerRuntime } from '../configDirFile';
 import type { UpdateStatus } from '../selfUpdate/updateEngine';
@@ -67,6 +68,23 @@ export function escapeDoctorText(text: string): string {
   return text.replace(legacyMarkdownMarkupRe, (character) => `\\${character}`);
 }
 
+/** The home folder as a `/doctor` path shows it. */
+const homeMark = '~';
+/** POSIX's and Windows' separators: a path inside the home continues with one of them. */
+const pathSeparators = ['/', '\\'];
+
+/**
+ * @description A path as `/doctor` shows it: the home folder as `~` (`~/projects`), since a reply pasted into a bug report would
+ * otherwise carry the OS user's name. A home of `/` (or none) is left as it is — every path would start with it.
+ */
+export function formatDoctorPath(fullPath: string, homeDir: string = os.homedir()): string {
+  const home = homeDir.replace(/[\\/]+$/, '');
+  if (home === '') return fullPath;
+  if (fullPath === home) return homeMark;
+  const isInsideHome = pathSeparators.some((separator) => fullPath.startsWith(`${home}${separator}`));
+  return isInsideHome ? `${homeMark}${fullPath.slice(home.length)}` : fullPath;
+}
+
 /**
  * @description A CLI's line of `/doctor` from the bot's own read of the binary it launches (`binary`): its version when it told
  * one; a warning that says why otherwise — not found (auto-install offers itself on the first start), still being read (a busy
@@ -85,7 +103,7 @@ export function getCliDoctorLine(display: CliVersionDisplay, cli: { label: strin
 function getHostSystemParts(system: HostSystem, translate: Translate): string[] {
   switch (system.kind) {
     case 'windowsNative':
-      return [translate('doctor.about.windowsNative', { release: system.release })];
+      return [translate('doctor.about.windowsNative', { windows: system.name, release: system.release })];
     case 'wsl':
       return [
         system.wslVersion === null ? translate('doctor.about.wslUnknownVersion') : translate('doctor.about.wsl', { version: system.wslVersion }),

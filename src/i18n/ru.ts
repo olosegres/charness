@@ -147,7 +147,7 @@ export const ruDict: Record<string, string> = {
     'установлен, но не сообщил версию ({reason}); проверьте, что `{binary} --version` работает',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
-  'doctor.about.windowsNative': 'Windows {release} (напрямую, без WSL)',
+  'doctor.about.windowsNative': '{windows}, сборка {release} (напрямую, без WSL)',
   'doctor.about.wsl': 'Windows через WSL {version}',
   'doctor.about.wslUnknownVersion': 'Windows через WSL',
   'doctor.about.installLocalNpm': 'npm, внутри проекта',

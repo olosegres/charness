@@ -27,8 +27,15 @@ const ellipsis = '…';
 const botTokenRe = /\b\d{6,}:[A-Za-z0-9_-]{30,}/g;
 /** A link of any scheme: the path and query may carry the bot token (`/file/bot<token>/…`) or a key. */
 const linkRe = /\b[a-z][a-z0-9+.-]*:\/\/[^\s'"<>()]+/gi;
-/** An absolute path after a space, a quote, a bracket or `=` / `:` — POSIX (`/tmp/voice_….ogg`) or Windows (`C:\…`). */
-const absolutePathRe = /(^|[\s'"(=:])((?:\/[^\s'"()/,]+){2,}|[A-Za-z]:\\[^\s'"(),]+)/g;
+/**
+ * An absolute path after a space, a quote, a bracket or `=` / `:` — POSIX (`/tmp/voice_….ogg`) or Windows (`C:\…`). A folder's name
+ * may hold spaces (`C:\Users\John Smith\…`, `/home/john smith/…`) — a POSIX one only inside it, so prose between two paths is not
+ * taken for a folder; the last part (the file's name) ends at the first space.
+ */
+const absolutePathRe =
+  /(^|[\s'"(=:])(\/(?:[^/\s'"()](?:[^/\n'"()]*[^/\s'"()])?\/)+[^/\s'"(),]+|[A-Za-z]:\\(?:[^\\\n'"<>|?*:]+\\)*[^\\\s'"(),:]+)/g;
+/** A long run of digits: a chat, topic or user id (`-1001234567890`, the voice's temp file name carries both), a timestamp. */
+const longDigitRunRe = /\d{7,}/g;
 /** A long run of key-like characters: an API key (`sk-…`, `gsk_…`), a token, a hash. */
 const secretLikeRunRe = /[A-Za-z0-9_-]{32,}/g;
 const whitespaceRunRe = /\s+/g;
@@ -36,6 +43,7 @@ const whitespaceRunRe = /\s+/g;
 const hiddenTokenMark = '<token>';
 const hiddenSecretMark = '<hidden>';
 const hiddenLinkMark = '<link>';
+const hiddenNumberMark = '<number>';
 
 /** @description A link as its scheme and host only (`https://api.groq.com`); a local or unreadable one as a bare mark. */
 function getLinkOrigin(link: string): string {
@@ -53,8 +61,9 @@ function getPathBaseName(fullPath: string): string {
 }
 
 /**
- * @description A voice note's error text fit to keep and show: no bot token, no link beyond its host, no folder of a path, no
- * key-like run, on one line, at most {@link voiceErrorTextMaxLength} characters.
+ * @description A voice note's error text fit to keep and show — a `/doctor` reply may be pasted into a public bug report: no bot
+ * token, no link beyond its host, no folder of a path, no key-like run, no long number (an id), on one line, at most
+ * {@link voiceErrorTextMaxLength} characters.
  */
 export function getSafeVoiceErrorText(error: string): string {
   const cleaned = error
@@ -63,6 +72,7 @@ export function getSafeVoiceErrorText(error: string): string {
     .replace(botTokenRe, hiddenTokenMark)
     .replace(absolutePathRe, (_match, before: string, fullPath: string) => `${before}${getPathBaseName(fullPath)}`)
     .replace(secretLikeRunRe, hiddenSecretMark)
+    .replace(longDigitRunRe, hiddenNumberMark)
     .replace(whitespaceRunRe, ' ')
     .trim();
   return cleaned.length > voiceErrorTextMaxLength ? `${cleaned.slice(0, voiceErrorTextMaxLength - ellipsis.length)}${ellipsis}` : cleaned;

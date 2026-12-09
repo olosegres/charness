@@ -121,6 +121,7 @@ import {
 } from './utils/startupReadiness';
 import {
   formatDoctorLine,
+  formatDoctorPath,
   getCliDoctorLine,
   getDoctorBotApiLine,
   getDoctorInstallLine,
@@ -8754,13 +8755,13 @@ async function runDoctor(): Promise<DoctorLine[]> {
   const subdirCount = listAvailableSubdirs(ENV.workRoot, 9999).length;
   lines.push({
     status: 'ok',
-    label: t('doctor.workroot_subdirs', { workRoot: ENV.workRoot, count: subdirCount }),
+    label: t('doctor.workroot_subdirs', { workRoot: formatDoctorPath(ENV.workRoot), count: subdirCount }),
   });
 
   // 4. DATA_DIR.
   lines.push({
     status: 'ok',
-    label: t('doctor.datadir_path', { dataDir: path.dirname(state.stateFilePath) }),
+    label: t('doctor.datadir_path', { dataDir: formatDoctorPath(path.dirname(state.stateFilePath)) }),
   });
 
   // 5. The CLIs and their versions — informational, auto-install kicks in on first /claude or /opencode anyway. Claude Code:
@@ -8769,8 +8770,8 @@ async function runDoctor(): Promise<DoctorLine[]> {
     getClaudeCodeVersionDisplay(getClaudeBinary()),
     readOpenCodeVersion(),
   ]);
-  lines.push(getCliDoctorLine(claudeDisplay, { label: t('doctor.claudeCliLabel'), binary: getClaudeBinary() }, t));
-  lines.push(getCliDoctorLine(getCliVersionDisplay(openCodeReading), { label: t('doctor.opencodeCliLabel'), binary: getToolCommand('opencode') }, t));
+  lines.push(getCliDoctorLine(claudeDisplay, { label: t('doctor.claudeCliLabel'), binary: formatDoctorPath(getClaudeBinary()) }, t));
+  lines.push(getCliDoctorLine(getCliVersionDisplay(openCodeReading), { label: t('doctor.opencodeCliLabel'), binary: formatDoctorPath(getToolCommand('opencode')) }, t));
 
   // 6. State validity (and archive notice).
   const bindings = state.listBindings();
@@ -8784,7 +8785,7 @@ async function runDoctor(): Promise<DoctorLine[]> {
   if (state.wasCorruptedOnLoad()) {
     lines.push({
       status: 'warn',
-      label: t('doctor.state_archived', { path: state.getCorruptedArchivePath() ?? '?' }),
+      label: t('doctor.state_archived', { path: formatDoctorPath(state.getCorruptedArchivePath() ?? '?') }),
     });
   }
 

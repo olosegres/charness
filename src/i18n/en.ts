@@ -147,7 +147,7 @@ export const enDict: Record<string, string> = {
     'installed, but it gave no version ({reason}); check that `{binary} --version` runs',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
-  'doctor.about.windowsNative': 'Windows {release} (native, without WSL)',
+  'doctor.about.windowsNative': '{windows}, build {release} (native, without WSL)',
   'doctor.about.wsl': 'Windows via WSL {version}',
   'doctor.about.wslUnknownVersion': 'Windows via WSL',
   'doctor.about.installLocalNpm': 'npm, inside a project',
