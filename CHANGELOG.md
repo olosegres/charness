@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**Claude sessions started on a busy machine keep the bot's skills.** The bot asks Claude Code for its version before it loads its skills into a session and waited 10 seconds for the answer; on a loaded machine the answer came later, and the session started without the skills. It now waits up to 20 seconds.
+
 **A usage limit whose reset time has already passed is announced again on a busy machine.** When the bot took a while to decide whether to move the work to another account, the agent resumed first and the topic never heard about the limit; the resume now waits for that decision (at most two minutes).
 
 **Every account's own screen in `/accounts` has the same 🗑 Remove.** OpenCode's own sign-in of a provider showed «🔌 Disconnect» there instead; it now has 🗑 Remove like every other account, and its question, «Yes» and answer speak as every account's removal does («🗑 Remove … ?», «🗑 Yes, remove …», «✅ … removed»), saying that the sign-in leaves OpenCode's own store; a removal that fails, or leaves the provider active through an environment variable, names the account the same way.

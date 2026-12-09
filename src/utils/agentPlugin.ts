@@ -25,8 +25,13 @@ import { checkIsClaudePluginDirSupported, minPluginDirClaudeCodeVersion } from '
 import { dataDirFs } from '../dataDirFs';
 
 const execFileAsync = promisify(execFile);
-/** A `claude --version` that takes longer is treated as an unknown version (the launch then goes without the flag). */
-const claudeVersionReadTimeoutMs = 10_000;
+/**
+ * A `claude --version` that takes longer is treated as an unknown version (the launch then goes without the flag). The CLI
+ * answers in about a second on a calm host but much slower on a loaded one: with 10 s a 4-CPU host starting many sessions at
+ * once timed the read out and its first sessions started without the bot's skills. 20 s — the same budget as the bot's
+ * `claude auth status` probe (`claudeAuthStatusProbeTimeoutMs`) for the same reason.
+ */
+const claudeVersionReadTimeoutMs = 20_000;
 
 const agentPluginDirName = 'agent-plugin';
 export const agentPluginSkillsDirName = 'skills';

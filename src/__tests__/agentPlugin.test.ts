@@ -92,6 +92,20 @@ describe('agentPlugin', () => {
       fs.rmSync(binDir, { recursive: true, force: true });
     }
   });
+
+  test('a CLI that answers its version slowly on a loaded host is still read, so its sessions keep the bot\'s skills', async () => {
+    // On a 4-CPU CI runner booting 16 flows at once, `claude --version` took over 10 s: the read gave up, the version read as
+    // unknown and the first sessions started without `--plugin-dir`. 12 s stands for such a host.
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-claude-version-'));
+    try {
+      const slow = path.join(binDir, 'slow-claude');
+      fs.writeFileSync(slow, '#!/bin/sh\nsleep 12\necho \'2.1.310 (Claude Code)\'\n', { mode: 0o755 });
+      assert.equal(await readClaudeCodeVersion(slow), '2.1.310 (Claude Code)');
+      assert.deepEqual(await getClaudeAgentPluginFlags(slow, true), ['--plugin-dir', repoAgentPluginDir], 'read once, from the cache');
+    } finally {
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('the OpenCode config folder', () => {
