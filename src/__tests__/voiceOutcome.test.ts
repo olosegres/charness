@@ -110,6 +110,8 @@ test('a cut over the limit ends at the last line break: a path with a space in a
 });
 
 test('two relative paths on one line stay apart, the words between them kept', () => {
+  assert.equal(getSafeVoiceErrorText('open \\\\srv\\a.txt or \\\\srv\\b.txt'), 'open a.txt or b.txt', 'two network paths too');
+  assert.equal(getSafeVoiceErrorText('cannot read \\\\fileserver\\John Smith\\voice.ogg'), 'cannot read voice.ogg', 'a folder name with a space inside still is one');
   assert.equal(getSafeVoiceErrorText('cannot open logs\\a.txt or cache\\b.txt'), 'cannot open logs\\a.txt or cache\\b.txt');
   assert.equal(getSafeVoiceErrorText('cannot open Users\\john\\a.txt or cache\\b.txt'), 'cannot open a.txt or cache\\b.txt');
 });

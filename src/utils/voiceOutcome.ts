@@ -42,6 +42,8 @@ const linkRe = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s'"<>()]+/gi;
 const windowsFolderCharSource = String.raw`(?:[^\\\n'"<>|?*:]|(?<=[^\s'\\])'(?=[^\s'\\]))`;
 /** The first character of a Windows folder's name, and every character of a file name: no space, quote, bracket or `\`. */
 const windowsNameCharSource = String.raw`[^\s\\'"<>|?*:()]`;
+/** The last character of a network folder's name: what a folder name may hold, but no space — a name never ends with one. */
+const windowsFolderEndCharSource = String.raw`(?:[^\\\s'"<>|?*:]|(?<=[^\s'\\])'(?=[^\s'\\]))`;
 /**
  * An absolute path after a space, a quote, a bracket or `=` / `:` — POSIX (`/tmp/voice_….ogg`) or Windows (`C:\…`). A folder's name
  * may hold spaces (`C:\Users\John Smith\…`, `/home/john smith/…`); a Windows one also an apostrophe inside a word. A POSIX folder
@@ -56,13 +58,14 @@ const absolutePathRe = new RegExp(
 );
 /**
  * What the path rule could not place, cut to its last part. A network path or a `\`-doubled one (`\\server\John Smith\…`,
- * `C:\\Users\\John Smith\\…`): its folders named like Windows ones (spaces inside, never first), the file name as in
+ * `C:\\Users\\John Smith\\…`): its folders named like Windows ones (spaces inside, never first or last — so the words after one
+ * network path's file name never become a folder leading into the next: `\\srv\a.txt or \\srv\b.txt` stays two), the file name as in
  * {@link absolutePathRe}. A relative path (`Users\john\voice.ogg`): one word with two or more `\` — no spaces, so two relative paths
  * on one line (`logs\a.txt or cache\b.txt`) are never one. Both start only where a word starts (after a space, a quote or a
  * bracket), so a run without a start costs one scan, not one per character.
  */
 const backslashPathRunRe = new RegExp(
-  String.raw`(?<=^|[\s'"(])(?:(?:\\\\|[A-Za-z]:\\\\)(?:(?:${windowsNameCharSource}${windowsFolderCharSource}*)?\\)*(${windowsNameCharSource}+)|(?:[^\s'"()\\]*\\){2,}([^\s'"()\\]*))`,
+  String.raw`(?<=^|[\s'"(])(?:(?:\\\\|[A-Za-z]:\\\\)(?:(?:${windowsNameCharSource}(?:${windowsFolderCharSource}*${windowsFolderEndCharSource})?)?\\)*(${windowsNameCharSource}+)|(?:[^\s'"()\\]*\\){2,}([^\s'"()\\]*))`,
   'g',
 );
 /** A long run of digits: a chat, topic or user id (`-1001234567890`), a timestamp. */

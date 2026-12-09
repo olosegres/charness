@@ -151,7 +151,8 @@ ports (post, remember, delete), wired in `bot.ts`:
   a folder name with a space), one longer word hidden whole. Every rule is linear in the text (`voiceOutcome.test.ts` times each on
   64 KB shapes built to defeat it): a match starts only where a word or a scheme starts, and a path's file name takes every character
   a folder name may start with, so a chain of folders ends in a match instead of a failure scanned again from the next start. Folder
-  names with spaces are taken only on absolute, network and doubled paths; a relative path is one word. `/doctor` names the engine
+  names with spaces are taken only on absolute, network and doubled paths (a network or doubled path's folder name never begins
+  or ends with one, so two network paths on a line stay two); a relative path is one word. `/doctor` names the engine
   by the current `stt.json` (an engine removed since is not named).
 
 ## Timeout proportional to the voice
