@@ -46,7 +46,7 @@ import {
 } from '../utils/claudeAutoCompactWindow';
 import { resolveDataDir } from '../state';
 import { readLatestCompactSummaryFromTranscript } from '../utils/claudeCompactSummary';
-import { resolveClaudeBinary } from '../utils/resolveBinary';
+import { getClaudeBinary } from '../utils/resolveBinary';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
 import { t } from '../i18n';
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
@@ -608,7 +608,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * released (`finalizeExternalExit`), never by a suspend or a re-spawn.
    */
   private readonly ownCompactionCounts = new Map<string, number>();
-  private readonly claudePath = resolveClaudeBinary();
+  private readonly claudePath = getClaudeBinary();
   private readonly writeFifo: typeof writeFifoText;
   /** How long a user turn waits for a CLI that reads nothing, and a write for a reader that takes nothing (tests shorten it). */
   private readonly stdinStallTimeoutMs: number;

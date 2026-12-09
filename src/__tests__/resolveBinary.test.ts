@@ -15,7 +15,7 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { resolveClaudeBinary } from '../utils/resolveBinary';
+import { getClaudeBinary, resolveClaudeBinary } from '../utils/resolveBinary';
 
 let tmpRoot: string;
 let saved: Record<string, string | undefined>;
@@ -77,4 +77,12 @@ test('resolveClaudeBinary uses PATH via which when available', () => {
   // existing executable named `claude` is acceptable, but our planted one
   // is preferred because it's earlier on PATH.
   assert.equal(got, plantedPath);
+});
+
+test('getClaudeBinary resolves once per process: the launches, the version read and /version keep the first answer', () => {
+  process.env.CLAUDE_BIN = '/first/claude';
+  assert.equal(getClaudeBinary(), '/first/claude');
+  process.env.CLAUDE_BIN = '/second/claude';
+  assert.equal(getClaudeBinary(), '/first/claude', 'no second `which`: the same string keys the shared version read');
+  assert.equal(resolveClaudeBinary(), '/second/claude', 'a fresh resolution is still there for who needs one');
 });

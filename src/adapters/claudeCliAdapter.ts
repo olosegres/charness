@@ -47,7 +47,7 @@ import { threadContextPreambleHeader } from '../threadContextPreamble';
 import { getSessionTitleCandidate } from '../utils/claudeSessionTitle';
 import { checkIsCliWrittenUserEntry, getClaudeUserEntryDisplayText } from '../utils/claudeUserEntry';
 import { readLatestCompactSummaryFromTranscript } from '../utils/claudeCompactSummary';
-import { resolveClaudeBinary } from '../utils/resolveBinary';
+import { getClaudeBinary } from '../utils/resolveBinary';
 import { claudeLoginPastePromptRe } from '../utils/claudeAuthLogin';
 import { claudeConfigDirVariableName, parseClaudeConfigDirFromCommand } from '../utils/claudeProfiles';
 import type { ClaudeConfigDirReader } from './claudeConfigDir';
@@ -374,7 +374,7 @@ export interface ClaudeSession {
  */
 const resumeSeedMaxPolls = 40;
 
-const claudePath = resolveClaudeBinary();
+const claudePath = getClaudeBinary();
 
 /**
  * @description Permission flags for EVERY bot-launched Claude session (start

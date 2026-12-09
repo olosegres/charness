@@ -34,6 +34,18 @@ export function resolveClaudeBinary(): string {
   return path.join(process.env.HOME || '/tmp', '.npm-global', 'bin', 'claude');
 }
 
+let processClaudeBinary: string | null = null;
+
+/**
+ * @description The Claude CLI binary this bot process launches, resolved by {@link resolveClaudeBinary} on the first call
+ * and kept: the launches, the version read before them and `/version` / `/doctor` key the shared version read on this one
+ * string, and a command handler never pays the synchronous `which` again.
+ */
+export function getClaudeBinary(): string {
+  processClaudeBinary ??= resolveClaudeBinary();
+  return processClaudeBinary;
+}
+
 /**
  * @description Locate the OpenCode CLI binary. Mirrors {@link resolveClaudeBinary}:
  * `OPENCODE_BIN` env wins (returned even if the file is absent — authoritative
