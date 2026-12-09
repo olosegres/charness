@@ -131,8 +131,6 @@ export const esDict: Record<string, string> = {
   'doctor.workroot_subdirs':
     '`WORK_ROOT`: `{workRoot}` ({count} subcarpetas)',
   'doctor.datadir_path': '`DATA_DIR`: `{dataDir}`',
-  'doctor.claude_installed': 'claude CLI instalado',
-  'doctor.opencode_installed': 'opencode CLI instalado',
   'doctor.state_valid':
     'state.json válido ({bindings} vínculos, {active} activos)',
   'doctor.state_archived':
@@ -142,7 +140,32 @@ export const esDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'su versión aún se está leyendo (máquina ocupada); repite la comprobación en unos segundos',
   'doctor.cli_version_unreadable':
-    'pero no dio su versión ({reason}); comprueba que `{binary} --version` funciona',
+    'instalado, pero no dio su versión ({reason}); comprueba que `{binary} --version` funciona',
+  'doctor.claudeCliLabel': 'claude CLI',
+  'doctor.opencodeCliLabel': 'opencode CLI',
+  'doctor.about.windowsNative': 'Windows {release} (nativo, sin WSL)',
+  'doctor.about.wsl': 'Windows mediante WSL {version}',
+  'doctor.about.wslUnknownVersion': 'Windows mediante WSL',
+  'doctor.about.installLocalNpm': 'npm, dentro de un proyecto',
+  'doctor.about.botApiOfficial': 'Telegram Bot API: servidor oficial',
+  'doctor.about.botApiCustom': 'Telegram Bot API: servidor propio ({host})',
+  'doctor.about.botApiCustomUnreadable': 'Telegram Bot API: servidor propio (dirección ilegible)',
+  'doctor.about.voiceEngines': 'Reconocimiento de voz: {engines}',
+  'doctor.about.voiceNone': 'Reconocimiento de voz: ningún motor configurado',
+  'doctor.about.voiceInvalid': 'El reconocimiento de voz está desactivado: el archivo de ajustes no es válido ({error})',
+  'doctor.about.voiceLastGood': 'El archivo de ajustes de voz no es válido ({error}); siguen en vigor los últimos ajustes válidos',
+  'doctor.about.voiceSkip.disabled': 'desactivado',
+  'doctor.about.voiceSkip.notInstalled': 'no instalado',
+  'doctor.about.voiceSkip.installing': 'instalándose',
+  'doctor.about.voiceSkip.unhealthy': 'en pausa',
+  'doctor.about.voiceSkip.languageNotSupported': 'solo ruso',
+  'doctor.about.voiceSkip.noOwnerContext': 'no se puede iniciar',
+  'doctor.about.voiceSkip.missingKey': 'sin clave de API',
+  'doctor.about.voiceSkip.missingUrl': 'sin dirección',
+  'doctor.about.lastVoiceRecognised': 'Última nota de voz, {ago}: reconocida',
+  'doctor.about.lastVoiceRecognisedBy': 'Última nota de voz, {ago}: reconocida por {engine}',
+  'doctor.about.lastVoiceFailed': 'Última nota de voz, {ago}: falló — {error}',
+  'doctor.about.lastVoiceFailedIn': 'Última nota de voz, {ago}: falló en {engine} — {error}',
   'doctor.no_admin_info':
     'no se pueden leer los derechos del bot — getChatMember falló',
 

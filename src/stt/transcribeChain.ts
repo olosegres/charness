@@ -41,8 +41,8 @@ export interface TranscribeWithEnginesOptions {
   nonLastEngineStartBudgetMs?: number;
 }
 
-/** @description The outcome, plus the name of the engine that produced it (the last one tried on failure). */
-export type TranscribeChainResult = TranscribeResult & { engine?: string };
+/** @description The outcome, plus the name and the `stt.json` id of the engine that produced it (the last one tried on failure). */
+export type TranscribeChainResult = TranscribeResult & { engine?: string; engineId?: string };
 
 /**
  * @description The endpoint of the first engine, asked for when the voice note ARRIVED: that voice's job hands it to
@@ -94,6 +94,9 @@ async function waitAtMost<Value>(pending: Promise<Value>, budgetMs: number): Pro
   }
 }
 
+/** What a voice note no engine could take ends with: the chain's answer to an empty chain, and the voice handler's record of one. */
+export const noSpeechEngineError = 'no speech engine available';
+
 /** No retries: a non-last engine is tried once. */
 const noRetryDelaysMs: readonly number[] = [];
 
@@ -102,13 +105,13 @@ export async function transcribeWithEngines(
   engines: readonly ResolvedSttEngine[],
   options: TranscribeWithEnginesOptions,
 ): Promise<TranscribeChainResult> {
-  let lastFailure: TranscribeChainResult = { ok: false, error: 'no speech engine available' };
+  let lastFailure: TranscribeChainResult = { ok: false, error: noSpeechEngineError };
   for (const [index, engine] of engines.entries()) {
     const nextEngine = engines[index + 1];
     const warmedEndpoint = index === 0 && options.warmedEndpoint?.engineId === engine.id ? options.warmedEndpoint.endpoint : null;
     const result = await transcribeWithEngine(filePath, engine, nextEngine === undefined, options, warmedEndpoint);
-    if (result.ok) return { ...result, engine: engine.name };
-    lastFailure = { ...result, engine: engine.name };
+    if (result.ok) return { ...result, engine: engine.name, engineId: engine.id };
+    lastFailure = { ...result, engine: engine.name, engineId: engine.id };
     if (result.isDefinitive || nextEngine === undefined) break;
     options.onFallback?.({ from: engine.name, to: nextEngine.name, error: result.error });
   }

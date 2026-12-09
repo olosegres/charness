@@ -131,8 +131,6 @@ export const kaDict: Record<string, string> = {
   'doctor.workroot_subdirs':
     '`WORK_ROOT`: `{workRoot}` ({count} ქვესაქაღალდე)',
   'doctor.datadir_path': '`DATA_DIR`: `{dataDir}`',
-  'doctor.claude_installed': 'claude CLI დაყენებულია',
-  'doctor.opencode_installed': 'opencode CLI დაყენებულია',
   'doctor.state_valid':
     'state.json ვალიდურია ({bindings} კავშირი, {active} აქტიური)',
   'doctor.state_archived':
@@ -142,7 +140,32 @@ export const kaDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'მისი ვერსია ჯერ კიდევ იკითხება (მანქანა დატვირთულია); რამდენიმე წამში გაიმეორეთ შემოწმება',
   'doctor.cli_version_unreadable':
-    'მაგრამ ვერსია არ გასცა ({reason}); შეამოწმეთ, მუშაობს თუ არა `{binary} --version`',
+    'დაყენებულია, მაგრამ ვერსია არ გასცა ({reason}); შეამოწმეთ, მუშაობს თუ არა `{binary} --version`',
+  'doctor.claudeCliLabel': 'claude CLI',
+  'doctor.opencodeCliLabel': 'opencode CLI',
+  'doctor.about.windowsNative': 'Windows {release} (პირდაპირ, WSL-ის გარეშე)',
+  'doctor.about.wsl': 'Windows WSL {version}-ით',
+  'doctor.about.wslUnknownVersion': 'Windows WSL-ით',
+  'doctor.about.installLocalNpm': 'npm, პროექტის შიგნით',
+  'doctor.about.botApiOfficial': 'Telegram Bot API: ოფიციალური სერვერი',
+  'doctor.about.botApiCustom': 'Telegram Bot API: საკუთარი სერვერი ({host})',
+  'doctor.about.botApiCustomUnreadable': 'Telegram Bot API: საკუთარი სერვერი (მისამართი ვერ იკითხება)',
+  'doctor.about.voiceEngines': 'ხმის ამოცნობა: {engines}',
+  'doctor.about.voiceNone': 'ხმის ამოცნობა: ძრავა არ არის დაყენებული',
+  'doctor.about.voiceInvalid': 'ხმის ამოცნობა გამორთულია: პარამეტრების ფაილი არასწორია ({error})',
+  'doctor.about.voiceLastGood': 'ხმის პარამეტრების ფაილი არასწორია ({error}); ძალაშია ბოლო სწორი პარამეტრები',
+  'doctor.about.voiceSkip.disabled': 'გამორთული',
+  'doctor.about.voiceSkip.notInstalled': 'არ არის დაყენებული',
+  'doctor.about.voiceSkip.installing': 'დგება',
+  'doctor.about.voiceSkip.unhealthy': 'შეჩერებული',
+  'doctor.about.voiceSkip.languageNotSupported': 'მხოლოდ რუსული',
+  'doctor.about.voiceSkip.noOwnerContext': 'ვერ ეშვება',
+  'doctor.about.voiceSkip.missingKey': 'API გასაღები არ არის',
+  'doctor.about.voiceSkip.missingUrl': 'მისამართი არ არის',
+  'doctor.about.lastVoiceRecognised': 'ბოლო ხმოვანი შეტყობინება, {ago}: ამოცნობილია',
+  'doctor.about.lastVoiceRecognisedBy': 'ბოლო ხმოვანი შეტყობინება, {ago}: ამოიცნო {engine}-მა',
+  'doctor.about.lastVoiceFailed': 'ბოლო ხმოვანი შეტყობინება, {ago}: ვერ მოხერხდა — {error}',
+  'doctor.about.lastVoiceFailedIn': 'ბოლო ხმოვანი შეტყობინება, {ago}: ვერ მოხერხდა {engine}-ში — {error}',
   'doctor.no_admin_info':
     'Bot-ის უფლებების წაკითხვა ვერ ხერხდება — getChatMember ვერ შედგა',
 

@@ -135,8 +135,6 @@ export const enDict: Record<string, string> = {
   'doctor.workroot_subdirs':
     '`WORK_ROOT`: `{workRoot}` ({count} subfolders)',
   'doctor.datadir_path': '`DATA_DIR`: `{dataDir}`',
-  'doctor.claude_installed': 'claude CLI installed',
-  'doctor.opencode_installed': 'opencode CLI installed',
   'doctor.state_valid':
     'state.json valid ({bindings} bindings, {active} active)',
   'doctor.state_archived':
@@ -146,7 +144,32 @@ export const enDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'its version is still being read (a busy machine); run the check again in a few seconds',
   'doctor.cli_version_unreadable':
-    'but it gave no version ({reason}); check that `{binary} --version` runs',
+    'installed, but it gave no version ({reason}); check that `{binary} --version` runs',
+  'doctor.claudeCliLabel': 'claude CLI',
+  'doctor.opencodeCliLabel': 'opencode CLI',
+  'doctor.about.windowsNative': 'Windows {release} (native, without WSL)',
+  'doctor.about.wsl': 'Windows via WSL {version}',
+  'doctor.about.wslUnknownVersion': 'Windows via WSL',
+  'doctor.about.installLocalNpm': 'npm, inside a project',
+  'doctor.about.botApiOfficial': 'Telegram Bot API: official server',
+  'doctor.about.botApiCustom': 'Telegram Bot API: custom server ({host})',
+  'doctor.about.botApiCustomUnreadable': 'Telegram Bot API: custom server (address unreadable)',
+  'doctor.about.voiceEngines': 'Voice recognition: {engines}',
+  'doctor.about.voiceNone': 'Voice recognition: no engines set up',
+  'doctor.about.voiceInvalid': 'Voice recognition is off: the settings file is invalid ({error})',
+  'doctor.about.voiceLastGood': 'The voice settings file is invalid ({error}); the last good settings stay in force',
+  'doctor.about.voiceSkip.disabled': 'off',
+  'doctor.about.voiceSkip.notInstalled': 'not installed',
+  'doctor.about.voiceSkip.installing': 'installing',
+  'doctor.about.voiceSkip.unhealthy': 'paused',
+  'doctor.about.voiceSkip.languageNotSupported': 'Russian only',
+  'doctor.about.voiceSkip.noOwnerContext': 'cannot be started',
+  'doctor.about.voiceSkip.missingKey': 'no API key',
+  'doctor.about.voiceSkip.missingUrl': 'no address',
+  'doctor.about.lastVoiceRecognised': 'Last voice note, {ago}: recognised',
+  'doctor.about.lastVoiceRecognisedBy': 'Last voice note, {ago}: recognised by {engine}',
+  'doctor.about.lastVoiceFailed': 'Last voice note, {ago}: failed — {error}',
+  'doctor.about.lastVoiceFailedIn': 'Last voice note, {ago}: failed in {engine} — {error}',
   'doctor.no_admin_info':
     'cannot read bot rights — getChatMember failed',
 

@@ -131,8 +131,6 @@ export const uzDict: Record<string, string> = {
   'doctor.workroot_subdirs':
     '`WORK_ROOT`: `{workRoot}` ({count} quyi papka)',
   'doctor.datadir_path': '`DATA_DIR`: `{dataDir}`',
-  'doctor.claude_installed': 'claude CLI o‘rnatilgan',
-  'doctor.opencode_installed': 'opencode CLI o‘rnatilgan',
   'doctor.state_valid':
     'state.json yaroqli ({bindings} bog‘lanish, {active} faol)',
   'doctor.state_archived':
@@ -142,7 +140,32 @@ export const uzDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'uning versiyasi hali o\'qilmoqda (mashina band); bir necha soniyadan keyin tekshiruvni qaytaring',
   'doctor.cli_version_unreadable':
-    'lekin versiyasini bermadi ({reason}); `{binary} --version` ishlashini tekshiring',
+    'o‘rnatilgan, lekin versiyasini bermadi ({reason}); `{binary} --version` ishlashini tekshiring',
+  'doctor.claudeCliLabel': 'claude CLI',
+  'doctor.opencodeCliLabel': 'opencode CLI',
+  'doctor.about.windowsNative': 'Windows {release} (to‘g‘ridan-to‘g‘ri, WSLsiz)',
+  'doctor.about.wsl': 'WSL {version} orqali Windows',
+  'doctor.about.wslUnknownVersion': 'WSL orqali Windows',
+  'doctor.about.installLocalNpm': 'npm, loyiha ichida',
+  'doctor.about.botApiOfficial': 'Telegram Bot API: rasmiy server',
+  'doctor.about.botApiCustom': 'Telegram Bot API: o‘z serveringiz ({host})',
+  'doctor.about.botApiCustomUnreadable': 'Telegram Bot API: o‘z serveringiz (manzil o‘qilmadi)',
+  'doctor.about.voiceEngines': 'Ovozni tanish: {engines}',
+  'doctor.about.voiceNone': 'Ovozni tanish: dvigatel sozlanmagan',
+  'doctor.about.voiceInvalid': 'Ovozni tanish o‘chiq: sozlamalar fayli noto‘g‘ri ({error})',
+  'doctor.about.voiceLastGood': 'Ovoz sozlamalari fayli noto‘g‘ri ({error}); oxirgi to‘g‘ri sozlamalar amalda',
+  'doctor.about.voiceSkip.disabled': 'o‘chiq',
+  'doctor.about.voiceSkip.notInstalled': 'o‘rnatilmagan',
+  'doctor.about.voiceSkip.installing': 'o‘rnatilmoqda',
+  'doctor.about.voiceSkip.unhealthy': 'pauzada',
+  'doctor.about.voiceSkip.languageNotSupported': 'faqat rus tili',
+  'doctor.about.voiceSkip.noOwnerContext': 'ishga tushmaydi',
+  'doctor.about.voiceSkip.missingKey': 'API kaliti yo‘q',
+  'doctor.about.voiceSkip.missingUrl': 'manzil yo‘q',
+  'doctor.about.lastVoiceRecognised': 'Oxirgi ovozli xabar, {ago}: tanildi',
+  'doctor.about.lastVoiceRecognisedBy': 'Oxirgi ovozli xabar, {ago}: {engine} tanidi',
+  'doctor.about.lastVoiceFailed': 'Oxirgi ovozli xabar, {ago}: xato — {error}',
+  'doctor.about.lastVoiceFailedIn': 'Oxirgi ovozli xabar, {ago}: {engine} da xato — {error}',
   'doctor.no_admin_info':
     'Bot huquqlarini o‘qib bo‘lmadi — getChatMember muvaffaqiyatsiz',
 

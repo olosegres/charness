@@ -18,15 +18,12 @@
  *    folder; a server started the other way round is replaced at the boot step ({@link getOpenCodeAgentSkillsServerAction}).
  */
 
-import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { promisify } from 'util';
 import { checkIsClaudePluginDirSupported, minPluginDirClaudeCodeVersion } from './claudeCodeVersion';
-import { getProcessFailureReason } from './claudeProfiles';
+import { getCliVersionDisplay, readCliVersionOnce, type CliVersionDisplay, type CliVersionReading } from './cliVersionRead';
 import { dataDirFs } from '../dataDirFs';
 
-const execFileAsync = promisify(execFile);
 /**
  * How long a `claude --version` read may take before it gives up: the version then stays unknown — launches take the flag
  * meanwhile, they never wait for the read — and the next launch reads again. The CLI answers in about a second on a calm host
@@ -59,14 +56,8 @@ export function getUnloadedAgentSkillsDir(pluginFlags: readonly string[], plugin
   return path.join(pluginDir, agentPluginSkillsDirName);
 }
 
-/**
- * @name ClaudeCodeVersionReading
- * @description What `claude --version` gave: the version line (`2.1.310 (Claude Code)`), or `null` with why the read gave
- * none — `timed out after 20000 ms`, `exit ENOENT` (no such binary), `printed nothing` — for the log and `/doctor`, never the
- * output (keep a reason free of `_`, `*` and backticks: `/doctor` replies in legacy Markdown);
- * `isBinaryMissing`: the binary is not there at all (ENOENT), rather than there and silent.
- */
-export type ClaudeCodeVersionReading = { version: string } | { version: null; failureReason: string; isBinaryMissing: boolean };
+/** What `claude --version` gave (`2.1.310 (Claude Code)`), or why it gave none: {@link CliVersionReading}. */
+export type ClaudeCodeVersionReading = CliVersionReading;
 
 /**
  * How long `/version` and `/doctor` wait for a version read still under way before they say it is being read: a busy host may
@@ -75,20 +66,10 @@ export type ClaudeCodeVersionReading = { version: string } | { version: null; fa
 const claudeVersionDisplayWaitMs = 2_000;
 
 /**
- * @description What `/version` and `/doctor` show of Claude Code: its version, `reading` (a read still runs after
- * {@link claudeVersionDisplayWaitMs}; it is never cut short — it is the version the next launches go by), `missing` (no such
- * binary), or `unreadable` (the binary is there but gave no version, with why).
+ * @description What `/version` and `/doctor` show of Claude Code ({@link CliVersionDisplay}): `reading` while a read still runs
+ * after {@link claudeVersionDisplayWaitMs} — it is never cut short: it is the version the next launches go by.
  */
-export type ClaudeCodeVersionDisplay =
-  | { kind: 'read'; version: string }
-  | { kind: 'reading' }
-  | { kind: 'missing' }
-  | { kind: 'unreadable'; failureReason: string };
-
-/** @description Whether a failed spawn is a binary that does not exist (rather than one that ran and failed). */
-function checkIsMissingBinaryError(error: unknown): boolean {
-  return !!error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT';
-}
+export type ClaudeCodeVersionDisplay = CliVersionDisplay;
 
 /** One binary's version state: the last version it reported, and the one `claude --version` that runs now, if any. */
 interface ClaudeVersionState {
@@ -114,14 +95,8 @@ function getClaudeVersionState(claudeBinary: string): ClaudeVersionState {
 }
 
 /** @description Run `claude --version` of `claudeBinary` once; never rejects. */
-async function runClaudeVersionRead(claudeBinary: string, timeoutMs: number): Promise<ClaudeCodeVersionReading> {
-  try {
-    const { stdout } = await execFileAsync(claudeBinary, ['--version'], { timeout: timeoutMs, encoding: 'utf8' });
-    const version = stdout.split('\n')[0].trim();
-    return version ? { version } : { version: null, failureReason: 'printed nothing', isBinaryMissing: false };
-  } catch (e) {
-    return { version: null, failureReason: getProcessFailureReason(e, timeoutMs), isBinaryMissing: checkIsMissingBinaryError(e) };
-  }
+function runClaudeVersionRead(claudeBinary: string, timeoutMs: number): Promise<ClaudeCodeVersionReading> {
+  return readCliVersionOnce({ command: claudeBinary, args: ['--version'] }, timeoutMs);
 }
 
 /** @description Start the binary's one read; a success becomes its version, a failure (logged with its reason) keeps whatever version it had. */
@@ -159,8 +134,7 @@ export async function getClaudeCodeVersionDisplay(claudeBinary: string, waitMs: 
   try {
     const reading = await Promise.race([readClaudeCodeVersion(claudeBinary), waitEnd]);
     if (reading === null) return { kind: 'reading' };
-    if (reading.version !== null) return { kind: 'read', version: reading.version };
-    return reading.isBinaryMissing ? { kind: 'missing' } : { kind: 'unreadable', failureReason: reading.failureReason };
+    return getCliVersionDisplay(reading);
   } finally {
     clearTimeout(waitTimer);
   }

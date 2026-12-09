@@ -137,8 +137,6 @@ export const ukDict: Record<string, string> = {
   'doctor.workroot_subdirs':
     '`WORK_ROOT`: `{workRoot}` ({count} підпапок)',
   'doctor.datadir_path': '`DATA_DIR`: `{dataDir}`',
-  'doctor.claude_installed': 'claude CLI встановлено',
-  'doctor.opencode_installed': 'opencode CLI встановлено',
   'doctor.state_valid':
     'state.json валідний ({bindings} bindings, {active} активних)',
   'doctor.state_archived':
@@ -148,7 +146,32 @@ export const ukDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'його версія ще читається (машина завантажена); повторіть перевірку за кілька секунд',
   'doctor.cli_version_unreadable':
-    'але не повідомив версію ({reason}); перевірте, що `{binary} --version` працює',
+    'встановлено, але він не повідомив версію ({reason}); перевірте, що `{binary} --version` працює',
+  'doctor.claudeCliLabel': 'claude CLI',
+  'doctor.opencodeCliLabel': 'opencode CLI',
+  'doctor.about.windowsNative': 'Windows {release} (напряму, без WSL)',
+  'doctor.about.wsl': 'Windows через WSL {version}',
+  'doctor.about.wslUnknownVersion': 'Windows через WSL',
+  'doctor.about.installLocalNpm': 'npm, усередині проєкту',
+  'doctor.about.botApiOfficial': 'Telegram Bot API: офіційний сервер',
+  'doctor.about.botApiCustom': 'Telegram Bot API: власний сервер ({host})',
+  'doctor.about.botApiCustomUnreadable': 'Telegram Bot API: власний сервер (адресу не прочитати)',
+  'doctor.about.voiceEngines': 'Розпізнавання голосу: {engines}',
+  'doctor.about.voiceNone': 'Розпізнавання голосу: рушії не налаштовано',
+  'doctor.about.voiceInvalid': 'Розпізнавання голосу вимкнено: файл налаштувань некоректний ({error})',
+  'doctor.about.voiceLastGood': 'Файл голосових налаштувань некоректний ({error}); діють останні коректні налаштування',
+  'doctor.about.voiceSkip.disabled': 'вимкнено',
+  'doctor.about.voiceSkip.notInstalled': 'не встановлено',
+  'doctor.about.voiceSkip.installing': 'встановлюється',
+  'doctor.about.voiceSkip.unhealthy': 'на паузі',
+  'doctor.about.voiceSkip.languageNotSupported': 'лише російська',
+  'doctor.about.voiceSkip.noOwnerContext': 'не запускається',
+  'doctor.about.voiceSkip.missingKey': 'немає ключа API',
+  'doctor.about.voiceSkip.missingUrl': 'немає адреси',
+  'doctor.about.lastVoiceRecognised': 'Останнє голосове, {ago}: розпізнано',
+  'doctor.about.lastVoiceRecognisedBy': 'Останнє голосове, {ago}: розпізнав {engine}',
+  'doctor.about.lastVoiceFailed': 'Останнє голосове, {ago}: помилка — {error}',
+  'doctor.about.lastVoiceFailedIn': 'Останнє голосове, {ago}: помилка в {engine} — {error}',
   'doctor.no_admin_info':
     'не можу прочитати права бота — getChatMember failed',
 

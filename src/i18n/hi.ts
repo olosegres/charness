@@ -131,8 +131,6 @@ export const hiDict: Record<string, string> = {
   'doctor.workroot_subdirs':
     '`WORK_ROOT`: `{workRoot}` ({count} सबफ़ोल्डर)',
   'doctor.datadir_path': '`DATA_DIR`: `{dataDir}`',
-  'doctor.claude_installed': 'claude CLI स्थापित',
-  'doctor.opencode_installed': 'opencode CLI स्थापित',
   'doctor.state_valid':
     'state.json मान्य ({bindings} बाइंडिंग, {active} सक्रिय)',
   'doctor.state_archived':
@@ -142,7 +140,32 @@ export const hiDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'इसका संस्करण अभी पढ़ा जा रहा है (मशीन व्यस्त है); कुछ सेकंड में जाँच फिर से चलाएँ',
   'doctor.cli_version_unreadable':
-    'पर इसने संस्करण नहीं बताया ({reason}); जाँचें कि `{binary} --version` चलता है',
+    'इंस्टॉल है, पर इसने संस्करण नहीं बताया ({reason}); जाँचें कि `{binary} --version` चलता है',
+  'doctor.claudeCliLabel': 'claude CLI',
+  'doctor.opencodeCliLabel': 'opencode CLI',
+  'doctor.about.windowsNative': 'Windows {release} (नेटिव, WSL के बिना)',
+  'doctor.about.wsl': 'WSL {version} के ज़रिए Windows',
+  'doctor.about.wslUnknownVersion': 'WSL के ज़रिए Windows',
+  'doctor.about.installLocalNpm': 'npm, किसी प्रोजेक्ट के अंदर',
+  'doctor.about.botApiOfficial': 'Telegram Bot API: आधिकारिक सर्वर',
+  'doctor.about.botApiCustom': 'Telegram Bot API: अपना सर्वर ({host})',
+  'doctor.about.botApiCustomUnreadable': 'Telegram Bot API: अपना सर्वर (पता पढ़ा नहीं जा सका)',
+  'doctor.about.voiceEngines': 'वॉइस पहचान: {engines}',
+  'doctor.about.voiceNone': 'वॉइस पहचान: कोई इंजन सेट नहीं',
+  'doctor.about.voiceInvalid': 'वॉइस पहचान बंद है: सेटिंग्स फ़ाइल अमान्य है ({error})',
+  'doctor.about.voiceLastGood': 'वॉइस सेटिंग्स फ़ाइल अमान्य है ({error}); आख़िरी सही सेटिंग्स लागू रहती हैं',
+  'doctor.about.voiceSkip.disabled': 'बंद',
+  'doctor.about.voiceSkip.notInstalled': 'इंस्टॉल नहीं',
+  'doctor.about.voiceSkip.installing': 'इंस्टॉल हो रहा है',
+  'doctor.about.voiceSkip.unhealthy': 'रुका हुआ',
+  'doctor.about.voiceSkip.languageNotSupported': 'सिर्फ़ रूसी',
+  'doctor.about.voiceSkip.noOwnerContext': 'शुरू नहीं हो सकता',
+  'doctor.about.voiceSkip.missingKey': 'API कुंजी नहीं',
+  'doctor.about.voiceSkip.missingUrl': 'पता नहीं',
+  'doctor.about.lastVoiceRecognised': 'आख़िरी वॉइस नोट, {ago}: पहचाना गया',
+  'doctor.about.lastVoiceRecognisedBy': 'आख़िरी वॉइस नोट, {ago}: {engine} ने पहचाना',
+  'doctor.about.lastVoiceFailed': 'आख़िरी वॉइस नोट, {ago}: विफल — {error}',
+  'doctor.about.lastVoiceFailedIn': 'आख़िरी वॉइस नोट, {ago}: {engine} में विफल — {error}',
   'doctor.no_admin_info':
     'Bot के अधिकार नहीं पढ़ सकते — getChatMember विफल',
 

@@ -193,7 +193,7 @@ async function runChain(
 test('the first engine answers: the second is never asked, and the answering engine is reported', async () => {
   reset([transcribed('from first')], [transcribed('from second')]);
   const { result, fallbacks } = await runChain([createEngine('first', first), createEngine('second', second)]);
-  assert.deepEqual(result, { ok: true, text: 'from first', engine: 'first' });
+  assert.deepEqual(result, { ok: true, text: 'from first', engine: 'first', engineId: 'first' });
   assert.deepEqual(fallbacks, []);
   assert.equal(second.bodies.length, 0);
   assert.match(first.bodies[0], /test-model/);
@@ -209,7 +209,7 @@ test('a refused connection falls through to the next engine at once, with no ret
   };
   reset([], [transcribed('rescued')]);
   const { result, fallbacks, retries } = await runChain([refusing, createEngine('second', second)]);
-  assert.deepEqual(result, { ok: true, text: 'rescued', engine: 'second' });
+  assert.deepEqual(result, { ok: true, text: 'rescued', engine: 'second', engineId: 'second' });
   assert.equal(fallbacks.length, 1);
   assert.equal(fallbacks[0].from, 'refusing');
   assert.equal(fallbacks[0].to, 'second');
@@ -223,7 +223,7 @@ test('a hung engine is cut by its own timeout and the chain moves on, with no re
     [createEngine('slow', first, fastTimeout), createEngine('second', second)],
     { durationSeconds: shortVoiceSeconds },
   );
-  assert.deepEqual(result, { ok: true, text: 'after timeout', engine: 'second' });
+  assert.deepEqual(result, { ok: true, text: 'after timeout', engine: 'second', engineId: 'second' });
   assert.deepEqual(fallbacks.map((fallback) => fallback.error), ['transcription timed out']);
   assert.deepEqual(retries, []);
 });
@@ -236,7 +236,7 @@ test('a timeout that passes while the engine is silent falls through to the next
   await arrived.promise;
   timeouts.fire();
   const { result, fallbacks } = await chain;
-  assert.deepEqual(result, { ok: true, text: 'after timeout', engine: 'second' });
+  assert.deepEqual(result, { ok: true, text: 'after timeout', engine: 'second', engineId: 'second' });
   assert.deepEqual(fallbacks.map((fallback) => fallback.error), ['transcription timed out']);
   assertBudgetsMs(timeouts.asksMs.slice(0, 1), [200]);
 });
@@ -248,7 +248,7 @@ test('the timeout grows with the voice: a 5 s voice is given far more than a 0.1
   await runChain([createEngine('slow', first, fastTimeout)], { durationSeconds: shortVoiceSeconds });
   reset([transcribed('long')]);
   const longVoice = await runChain([createEngine('slow', first, fastTimeout)], { durationSeconds: 5 });
-  assert.deepEqual(longVoice.result, { ok: true, text: 'long', engine: 'slow' });
+  assert.deepEqual(longVoice.result, { ok: true, text: 'long', engine: 'slow', engineId: 'slow' });
   assertBudgetsMs(timeouts.asksMs, [200, 5100]);
 });
 
@@ -263,7 +263,7 @@ test('the local engine\'s report of the audio queued ahead extends the budget by
     res.end(JSON.stringify({ text: 'waited its turn' }));
   }], [transcribed('never used')]);
   const queued = await runChain([createEngine('local', first, fastTimeout), createEngine('second', second)], { durationSeconds: shortVoiceSeconds });
-  assert.deepEqual(queued.result, { ok: true, text: 'waited its turn', engine: 'local' });
+  assert.deepEqual(queued.result, { ok: true, text: 'waited its turn', engine: 'local', engineId: 'local' });
   assert.deepEqual(queued.fallbacks, []);
   assertBudgetsMs(timeouts.asksMs, [200, extendedBudgetMs]);
 });
@@ -291,7 +291,7 @@ test('a later report of a longer queue extends the budget again: the voice ahead
     res.end(JSON.stringify({ text: 'after the longer queue' }));
   }], [transcribed('never used')]);
   const result = await runChain([createEngine('local', first, fastTimeout), createEngine('second', second)], { durationSeconds: shortVoiceSeconds });
-  assert.deepEqual(result.result, { ok: true, text: 'after the longer queue', engine: 'local' });
+  assert.deepEqual(result.result, { ok: true, text: 'after the longer queue', engine: 'local', engineId: 'local' });
   assertBudgetsMs(timeouts.asksMs, [200, 200, 800]);
 });
 
@@ -334,7 +334,7 @@ test('an absurdly long reported queue is capped at the longest timer Node can ho
   try {
     reset([reportHugeQueueThenAnswer], [transcribed('never used')]);
     const result = await runChain([createEngine('local', first, fastTimeout), createEngine('second', second)], { durationSeconds: 5 });
-    assert.deepEqual(result.result, { ok: true, text: 'after a huge queue', engine: 'local' });
+    assert.deepEqual(result.result, { ok: true, text: 'after a huge queue', engine: 'local', engineId: 'local' });
     // A warning is emitted on the next tick: let it arrive before checking.
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(warnings.filter((name) => name === 'TimeoutOverflowWarning'), []);
@@ -350,7 +350,7 @@ test('a voice whose Telegram duration is 0 (or missing) is of unknown length, no
   for (const unknownLength of [0, undefined]) {
     reset([transcribed('in time')], [transcribed('never used')]);
     const unknown = await runChain([createEngine('slow', first, fastTimeout), createEngine('second', second)], { durationSeconds: unknownLength });
-    assert.deepEqual(unknown.result, { ok: true, text: 'in time', engine: 'slow' }, `duration ${unknownLength}`);
+    assert.deepEqual(unknown.result, { ok: true, text: 'in time', engine: 'slow', engineId: 'slow' }, `duration ${unknownLength}`);
     assert.deepEqual(unknown.fallbacks, []);
   }
   assertBudgetsMs(timeouts.asksMs, [60_100, 60_100]);
@@ -369,7 +369,7 @@ test('an HTTP 500 or a 4xx from a non-last engine falls through; so does an endp
 
   reset([], [transcribed('after spawn failure')]);
   const afterRejection = await runChain([createFailingEngine('local', new Error('sidecar did not start')), createEngine('second', second)]);
-  assert.deepEqual(afterRejection.result, { ok: true, text: 'after spawn failure', engine: 'second' });
+  assert.deepEqual(afterRejection.result, { ok: true, text: 'after spawn failure', engine: 'second', engineId: 'second' });
   assert.deepEqual(afterRejection.fallbacks, [{ from: 'local', to: 'second', error: 'sidecar did not start' }]);
   assert.deepEqual(afterRejection.retries, []);
 });
@@ -377,7 +377,7 @@ test('an HTTP 500 or a 4xx from a non-last engine falls through; so does an endp
 test('an empty transcript is definitive: no fallback, Groq-style silence hallucinations are not "fixed" by another engine', async () => {
   reset([respondWith(200, JSON.stringify({ text: '' }))], [transcribed('invented words')]);
   const { result, fallbacks } = await runChain([createEngine('first', first), createEngine('second', second)]);
-  assert.deepEqual(result, { ok: false, error: 'transcription returned empty text', isDefinitive: true, engine: 'first' });
+  assert.deepEqual(result, { ok: false, error: 'transcription returned empty text', isDefinitive: true, engine: 'first', engineId: 'first' });
   assert.deepEqual(fallbacks, []);
   assert.equal(second.bodies.length, 0);
 });
@@ -387,7 +387,7 @@ test('an empty audio file is definitive too and calls no engine', async () => {
   const { result, fallbacks } = await runChain([createEngine('first', first), createEngine('second', second)], {
     filePath: emptyAudioPath,
   });
-  assert.deepEqual(result, { ok: false, error: 'downloaded audio is empty', isDefinitive: true, engine: 'first' });
+  assert.deepEqual(result, { ok: false, error: 'downloaded audio is empty', isDefinitive: true, engine: 'first', engineId: 'first' });
   assert.deepEqual(fallbacks, []);
   assert.equal(first.bodies.length + second.bodies.length, 0);
 });
@@ -395,7 +395,7 @@ test('an empty audio file is definitive too and calls no engine', async () => {
 test('only the LAST engine retries: a 503 then a 200 is retried on the schedule and announced', async () => {
   reset([respondWith(500, 'down')], [respondWith(503, '{"error":{"message":"busy"}}'), transcribed('second wind')]);
   const { result, fallbacks, retries } = await runChain([createEngine('first', first), createEngine('last', second)]);
-  assert.deepEqual(result, { ok: true, text: 'second wind', engine: 'last' });
+  assert.deepEqual(result, { ok: true, text: 'second wind', engine: 'last', engineId: 'last' });
   assert.equal(fallbacks.length, 1);
   assert.deepEqual(retries, [{ attemptNumber: 1, error: 'HTTP 503: busy', delayMs: 10 }]);
   assert.equal(second.bodies.length, 2);
@@ -404,20 +404,20 @@ test('only the LAST engine retries: a 503 then a 200 is retried on the schedule 
 test('a single engine is the last one: it retries, and gives up with the attempt count', async () => {
   reset([respondWith(503, 'a'), respondWith(503, 'b'), respondWith(503, 'c')]);
   const { result, retries } = await runChain([createEngine('only', first)]);
-  assert.deepEqual(result, { ok: false, error: 'HTTP 503: c (after 3 attempts)', engine: 'only' });
+  assert.deepEqual(result, { ok: false, error: 'HTTP 503: c (after 3 attempts)', engine: 'only', engineId: 'only' });
   assert.equal(retries.length, 2);
 });
 
 test('when every engine fails the LAST error is reported', async () => {
   reset([respondWith(500, '{"error":{"message":"first down"}}')], [respondWith(400, '{"error":{"message":"second refuses"}}')]);
   const { result, fallbacks } = await runChain([createEngine('first', first), createEngine('last', second)]);
-  assert.deepEqual(result, { ok: false, error: 'HTTP 400: second refuses', engine: 'last' });
+  assert.deepEqual(result, { ok: false, error: 'HTTP 400: second refuses', engine: 'last', engineId: 'last' });
   assert.deepEqual(fallbacks.map((fallback) => fallback.error), ['HTTP 500: first down']);
 });
 
 test('the last engine whose endpoint rejects ends the chain with that error', async () => {
   const { result } = await runChain([createFailingEngine('local', new Error('unhealthy until 12:05'))]);
-  assert.deepEqual(result, { ok: false, error: 'unhealthy until 12:05', engine: 'local' });
+  assert.deepEqual(result, { ok: false, error: 'unhealthy until 12:05', engine: 'local', engineId: 'local' });
 });
 
 test('no engines → a clear failure instead of a hang', async () => {
@@ -449,7 +449,7 @@ test('a retry of the last engine asks it for its endpoint again — a process th
     },
   };
   const { result, retries } = await runChain([comesBackElsewhere], { language: 'ru' });
-  assert.deepEqual(result, { ok: true, text: 'on the new port', engine: 'gigaam' });
+  assert.deepEqual(result, { ok: true, text: 'on the new port', engine: 'gigaam', engineId: 'g' });
   assert.equal(asked, 2);
   assert.equal(retries.length, 1);
   assert.equal(first.bodies.length, 1);
@@ -471,7 +471,7 @@ test('a retry whose endpoint cannot be had ends the voice with that reason', asy
     },
   };
   const { result, retries } = await runChain([cannotRestart]);
-  assert.deepEqual(result, { ok: false, error: 'gigaam is unhealthy until 14:05', engine: 'gigaam' });
+  assert.deepEqual(result, { ok: false, error: 'gigaam is unhealthy until 14:05', engine: 'gigaam', engineId: 'g' });
   assert.equal(retries.length, 1, 'the retry was announced before the endpoint was asked for');
 });
 
@@ -562,7 +562,7 @@ test('warm-up: a GOOD warm-up only says the engine is up — the voice then asks
   local.answer({ url: first.url, apiKey: 'local-key', model: 'm' });
 
   const { result } = await running;
-  assert.deepEqual(result, { ok: true, text: 'from the voice\'s own endpoint', engine: 'gigaam' });
+  assert.deepEqual(result, { ok: true, text: 'from the voice\'s own endpoint', engine: 'gigaam', engineId: 'gigaam' });
   assert.deepEqual(second.bodies, [], 'nothing was sent to the warm-up\'s endpoint: the voice used the endpoint of its own ask');
   assert.deepEqual(local.getRequests(), [{ isWarmUp: true }, undefined], 'the warm-up said so; the voice\'s ask is a plain one');
 });
@@ -575,7 +575,7 @@ test('warm-up: a start that FAILED fast is the voice\'s outcome too — no secon
   await settleCallbacks(); // the failure is over before the voice's job gets to the engine
 
   const { result, fallbacks } = await runChain([local.engine, createEngine('hosted', second)], { warmedEndpoint: warmed });
-  assert.deepEqual(result, { ok: true, text: 'from the hosted engine', engine: 'hosted' });
+  assert.deepEqual(result, { ok: true, text: 'from the hosted engine', engine: 'hosted', engineId: 'hosted' });
   assert.equal(local.getAsked(), 1, 'the voice did not ask the engine again');
   assert.deepEqual(fallbacks.map((fallback) => fallback.error), ['the local engine exited before it was ready (see sidecar.log)']);
 
@@ -584,7 +584,7 @@ test('warm-up: a start that FAILED fast is the voice\'s outcome too — no secon
   lonely.reject(new Error('the local engine could not be started: spawn failed'));
   await settleCallbacks();
   const lonelyOutcome = await runChain([lonely.engine], { warmedEndpoint: lonelyWarmed });
-  assert.deepEqual(lonelyOutcome.result, { ok: false, error: 'the local engine could not be started: spawn failed', engine: 'gigaam' });
+  assert.deepEqual(lonelyOutcome.result, { ok: false, error: 'the local engine could not be started: spawn failed', engine: 'gigaam', engineId: 'gigaam' });
   assert.equal(lonely.getAsked(), 1);
 });
 
@@ -648,7 +648,7 @@ test('a NON-last engine still starting after its budget hands the voice to the n
   reset([], [transcribed('from the hosted engine')]);
   const local = createControlledEngine('gigaam');
   const { result, fallbacks } = await runChainWithStartBudget([local.engine, createEngine('hosted', second)]);
-  assert.deepEqual(result, { ok: true, text: 'from the hosted engine', engine: 'hosted' });
+  assert.deepEqual(result, { ok: true, text: 'from the hosted engine', engine: 'hosted', engineId: 'hosted' });
   assert.equal(fallbacks.length, 1);
   assert.deepEqual([fallbacks[0].from, fallbacks[0].to], ['gigaam', 'hosted']);
   assert.match(fallbacks[0].error, /^gigaam was still starting after \d+ s; it keeps starting for the next voice$/);
@@ -672,7 +672,7 @@ test('a NON-last engine that is ready within its budget is used as before; the L
   const quick = createControlledEngine('gigaam');
   const quickRun = runChainWithStartBudget([quick.engine, createEngine('hosted', second)]);
   quick.answer({ url: first.url, model: 'm' });
-  assert.deepEqual((await quickRun).result, { ok: true, text: 'from the local engine', engine: 'gigaam' });
+  assert.deepEqual((await quickRun).result, { ok: true, text: 'from the local engine', engine: 'gigaam', engineId: 'gigaam' });
   assert.deepEqual(quick.getRequests(), [undefined], 'a voice that asks for itself is a plain ask, not a warm-up');
 
   reset([transcribed('after a long start')]);
@@ -681,7 +681,7 @@ test('a NON-last engine that is ready within its budget is used as before; the L
   await new Promise<void>((resolve) => setTimeout(resolve, shortStartBudgetMs * 4)); // far past the budget the other engines get
   slow.answer({ url: first.url, model: 'm' });
   const slowOutcome = await slowRun;
-  assert.deepEqual(slowOutcome.result, { ok: true, text: 'after a long start', engine: 'gigaam' });
+  assert.deepEqual(slowOutcome.result, { ok: true, text: 'after a long start', engine: 'gigaam', engineId: 'gigaam' });
   assert.deepEqual(slowOutcome.fallbacks, []);
 });
 

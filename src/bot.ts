@@ -107,6 +107,8 @@ import {
   ensureOpenCodeServer,
   checkIsInstalled,
   checkIsOpenCodeExternalHost,
+  getToolCommand,
+  readOpenCodeVersion,
 } from './installManager';
 import {
   buildReadinessReport,
@@ -117,7 +119,20 @@ import {
   type ReadinessFacts,
   type StartupTarget,
 } from './utils/startupReadiness';
-import { formatDoctorLine, getClaudeDoctorLine, getPrivacyDoctorLine, type DoctorLine } from './utils/doctorLine';
+import {
+  formatDoctorLine,
+  getCliDoctorLine,
+  getDoctorBotApiLine,
+  getDoctorInstallLine,
+  getDoctorSystemLine,
+  getDoctorVoiceLines,
+  getPrivacyDoctorLine,
+  type DoctorLine,
+} from './utils/doctorLine';
+import { detectHostSystem, readHostSystemFacts } from './utils/hostSystem';
+import { createVoiceOutcomeRecord, type VoiceOutcome } from './utils/voiceOutcome';
+import { getContainerRuntime } from './configDirFile';
+import { getCliVersionDisplay } from './utils/cliVersionRead';
 import { formatGroupWelcome } from './connectors/telegram/groupWelcome';
 import {
   getNativeWindowsConsoleLine,
@@ -256,7 +271,7 @@ import {
   resolveSttOwnerContext,
 } from './stt/sttSidecarOwner';
 import { createDefaultSttInstallJobDeps, createSttInstallJobManager } from './stt/sttAutoInstall';
-import { transcribeWithEngines, warmUpFirstEngine, type WarmedEndpoint } from './stt/transcribeChain';
+import { noSpeechEngineError, transcribeWithEngines, warmUpFirstEngine, type WarmedEndpoint } from './stt/transcribeChain';
 import { checkIsAbortError, stripCommandBotMention } from './utils';
 import { checkIsConnectCommandText, getRecvTracePreview } from './utils/recvPreviewRedaction';
 import {
@@ -5613,7 +5628,10 @@ async function transcribeVoiceFile(
   warmedEndpoint: WarmedEndpoint | null,
 ): Promise<TranscribeResult> {
   const { engines, settings } = getResolvedSttSettings();
-  if (engines.length === 0) return { ok: false, error: 'no speech engine available' };
+  if (engines.length === 0) {
+    recordVoiceOutcome({ isRecognised: false, error: noSpeechEngineError });
+    return { ok: false, error: noSpeechEngineError };
+  }
   const startedAtMs = Date.now();
   const result = await transcribeWithEngines(filePath, engines, {
     durationSeconds,
@@ -5630,10 +5648,17 @@ async function transcribeVoiceFile(
   });
   if (result.ok) {
     console.log(`[transcribe] ok via ${result.engine} in ${Date.now() - startedAtMs}ms (${durationSeconds}s audio)`);
+    recordVoiceOutcome({ isRecognised: true, engineId: result.engineId });
   } else {
     console.warn(`[transcribe] failed: ${result.error}`);
+    recordVoiceOutcome({ isRecognised: false, engineId: result.engineId, error: result.error });
   }
   return result;
+}
+
+/** @description Remember how a voice note ended, for `/doctor`'s line about the last one (`utils/voiceOutcome.ts`). */
+function recordVoiceOutcome(outcome: VoiceOutcome): void {
+  state.setLastVoiceOutcome(createVoiceOutcomeRecord(outcome, Date.now()));
 }
 
 /**
@@ -8354,13 +8379,15 @@ command('version', async (_ctx, key) => {
 
   // Claude Code's version is the bot's own shared read of the binary it launches (`utils/agentPlugin.ts`), awaited at most 2 s
   // (then «still being read»: the read goes on); a kept version is read again in the background for the next `/version`.
-  const [tmuxV, claudeDisplay, opencodeV] = await Promise.all([
+  // OpenCode's is read from the binary its server runs, with the deadline a loaded host needs (`readOpenCodeVersion`).
+  const [tmuxV, claudeDisplay, openCodeReading] = await Promise.all([
     getCliVersion('tmux', ['-V']),
     getClaudeCodeVersionDisplay(getClaudeBinary()),
-    getCliVersion('opencode'),
+    readOpenCodeVersion(),
   ]);
   void refreshClaudeCodeVersion(getClaudeBinary());
   const claudeV = formatClaudeCodeVersionDisplay(claudeDisplay);
+  const opencodeV = openCodeReading.version ?? t('version.unknown');
 
   const report = t('version.report', {
     bot: botVersion,
@@ -8654,11 +8681,17 @@ bot.action('open_sessions', async (ctx) => {
 //  /doctor — self-diagnostics (plan §20.1)
 // ═══════════════════════════════════════════════════════════════════════════════
 
-async function checkCliPresent(cmd: string): Promise<boolean> {
-  try {
-    await execFileAsync(cmd, ['--version'], { timeout: 1500 });
-    return true;
-  } catch { return false; }
+/**
+ * @description The facts `/doctor` opens with, for a bug report: the system (native Windows or WSL told apart), the install and
+ * Node, the Bot API server, and voice recognition with how the last voice note ended. Facts, not checks: no ✅ in front of them.
+ */
+function getDoctorAboutLines(): string[] {
+  return [
+    getDoctorSystemLine(detectHostSystem(readHostSystemFacts()), t),
+    getDoctorInstallLine({ status: updateEngine?.getStatus() ?? null, containerRuntime: getContainerRuntime(), nodeVersion: process.version }, t),
+    getDoctorBotApiLine(telegramApiRoot, t),
+    ...getDoctorVoiceLines({ resolved: getResolvedSttSettings(), lastOutcome: state.getLastVoiceOutcome(), now: Date.now() }, t),
+  ];
 }
 
 async function runDoctor(): Promise<DoctorLine[]> {
@@ -8730,18 +8763,14 @@ async function runDoctor(): Promise<DoctorLine[]> {
     label: t('doctor.datadir_path', { dataDir: path.dirname(state.stateFilePath) }),
   });
 
-  // 5. CLI presence — informational, auto-install kicks in on first /claude
-  //    or /opencode anyway. Claude Code: the bot's shared read of the binary it launches, as `/version` reads it.
-  const [claudeDisplay, hasOpencode] = await Promise.all([
+  // 5. The CLIs and their versions — informational, auto-install kicks in on first /claude or /opencode anyway. Claude Code:
+  //    the bot's shared read of the binary it launches, as `/version` reads it; OpenCode: the binary its server runs.
+  const [claudeDisplay, openCodeReading] = await Promise.all([
     getClaudeCodeVersionDisplay(getClaudeBinary()),
-    checkCliPresent('opencode'),
+    readOpenCodeVersion(),
   ]);
-  lines.push(getClaudeDoctorLine(claudeDisplay, getClaudeBinary(), t));
-  lines.push({
-    status: hasOpencode ? 'ok' : 'warn',
-    label: t('doctor.opencode_installed'),
-    hint: t('doctor.cli_missing'),
-  });
+  lines.push(getCliDoctorLine(claudeDisplay, { label: t('doctor.claudeCliLabel'), binary: getClaudeBinary() }, t));
+  lines.push(getCliDoctorLine(getCliVersionDisplay(openCodeReading), { label: t('doctor.opencodeCliLabel'), binary: getToolCommand('opencode') }, t));
 
   // 6. State validity (and archive notice).
   const bindings = state.listBindings();
@@ -8766,10 +8795,10 @@ command('doctor', async (_ctx, key) => {
   // Single big edit-in-place would be nicer, but doctor is rarely run and
   // gathering the report in series keeps it dead simple.
   const lines = await runDoctor();
-  const body = lines.map((line) => formatDoctorLine(line, t)).join('\n');
+  const checks = lines.map((line) => formatDoctorLine(line, t)).join('\n');
   await replyToThread(
     key,
-    `${t('doctor.header')}\n\n${body}`,
+    `${t('doctor.header')}\n\n${getDoctorAboutLines().join('\n')}\n\n${checks}`,
     { parse_mode: 'Markdown' },
   );
 });
@@ -12739,6 +12768,7 @@ bot.on(message('voice'), async (ctx) => {
 
   const sttSettings = getResolvedSttSettings();
   if (sttSettings.engines.length === 0) {
+    recordVoiceOutcome({ isRecognised: false, error: noSpeechEngineError });
     await replyToThread(key, t(getNoEngineNoticeCode(sttSettings)));
     return;
   }
@@ -12813,6 +12843,8 @@ async function processVoiceJob(
   sentAtMs?: number,
   messageContext?: MessageContext,
 ): Promise<void> {
+  // Whether this voice note's recognition ended (recorded for `/doctor`); an error before that — the file link — is its end too.
+  let isRecognitionSettled = false;
   try {
     // Audit S14 / #33: `getFileLink` builds the bot-token URL in one
     // place inside Telegraf instead of us materialising the token in a
@@ -12838,12 +12870,15 @@ async function processVoiceJob(
       });
     } catch (downloadErr) {
       const msg = downloadErr instanceof Error ? downloadErr.message : String(downloadErr);
+      recordVoiceOutcome({ isRecognised: false, error: `download failed: ${msg}` });
+      isRecognitionSettled = true;
       console.warn(`[Bot] voice download failed after retries: ${msg}`);
       await progressNote.finish();
       await replyToThread(key, `${t('voice.failed')} (${msg})`);
       return;
     }
     const result = await transcribeVoiceFile(key, tempFile, durationSeconds, warmedEndpoint);
+    isRecognitionSettled = true;
     dataDirFs.unlink(tempFile, () => {});
     // Text or failure — either way the wait is over. The note is gone BEFORE the echo or the failure notice goes out (the finish is
     // bounded, so a stalled delete holds the answer back for a moment at most; what it cut short ends in the background).
@@ -12898,6 +12933,7 @@ async function processVoiceJob(
     await deliverActivePrompt(key, getThreadAdapter(key), transcript, { source: 'voice', requesterId }, sentAtMs, messageContext);
   } catch (err) {
     console.error('[Bot] Voice handling error:', err);
+    if (!isRecognitionSettled) recordVoiceOutcome({ isRecognised: false, error: err instanceof Error ? err.message : String(err) });
     await progressNote.finish();
     await replyToThread(key, 'Error processing voice message');
   }

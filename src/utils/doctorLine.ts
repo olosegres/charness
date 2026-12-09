@@ -1,5 +1,12 @@
 import type { Translate } from '../i18n';
-import type { ClaudeCodeVersionDisplay } from './agentPlugin';
+import type { ContainerRuntime } from '../configDirFile';
+import type { UpdateStatus } from '../selfUpdate/updateEngine';
+import type { ResolvedSttSettings } from '../stt/sttSettings';
+import { getSttEngineName } from '../stt/sttScreenPlan';
+import type { CliVersionDisplay } from './cliVersionRead';
+import type { HostSystem } from './hostSystem';
+import { formatAgo } from './updateScreenPlan';
+import type { VoiceOutcomeRecord } from './voiceOutcome';
 
 /** One line of the `/doctor` report. */
 export interface DoctorLine {
@@ -40,16 +47,172 @@ export function getPrivacyDoctorLine(
   };
 }
 
+/** The official Bot API host: a `TELEGRAM_API_ROOT` that names it is still the official server. */
+const officialBotApiHost = 'api.telegram.org';
+const systemIcon = '🖥';
+const installIcon = '📦';
+const botApiIcon = '📡';
+const voiceIcon = '🎙';
+const partSeparator = ', ';
+const installPartSeparator = ' · ';
+const voiceEngineSeparator = ' → ';
+/** What legacy Markdown reads as markup outside an entity (core.telegram.org/bots/api#markdown-style): `_`, `*`, backtick, `[`. */
+const legacyMarkdownMarkupRe = /[_*`[]/g;
+
 /**
- * @description The «claude CLI installed» line of `/doctor`, from the bot's own read of `claudeBinary`, the binary it launches:
- * installed when it told its version; a warning that says why otherwise — not found (auto-install offers itself on the first
- * start), still being read (a busy machine), or there but silent about its version, with the read's reason and the command to
- * try (that binary, which need not be the `claude` on the operator's PATH).
+ * @description A value read from the machine or a file (a distribution's name, an error text) as `/doctor`'s legacy-Markdown
+ * reply shows it: `my_distro` would otherwise open an italic run, and an unclosed one makes Telegram refuse the whole reply.
  */
-export function getClaudeDoctorLine(display: ClaudeCodeVersionDisplay, claudeBinary: string, translate: Translate): DoctorLine {
-  const label = translate('doctor.claude_installed');
-  if (display.kind === 'read') return { status: 'ok', label };
+export function escapeDoctorText(text: string): string {
+  return text.replace(legacyMarkdownMarkupRe, (character) => `\\${character}`);
+}
+
+/**
+ * @description A CLI's line of `/doctor` from the bot's own read of the binary it launches (`binary`): its version when it told
+ * one; a warning that says why otherwise — not found (auto-install offers itself on the first start), still being read (a busy
+ * machine), or there but silent about its version, with the read's reason and the command to try (that binary, which need not be
+ * the one on the operator's PATH). The label names only the CLI, so no state contradicts it.
+ */
+export function getCliDoctorLine(display: CliVersionDisplay, cli: { label: string; binary: string }, translate: Translate): DoctorLine {
+  const { label, binary } = cli;
+  if (display.kind === 'read') return { status: 'ok', label: `${label} ${escapeDoctorText(display.version)}` };
   if (display.kind === 'reading') return { status: 'warn', label, hint: translate('doctor.cli_version_reading') };
   if (display.kind === 'missing') return { status: 'warn', label, hint: translate('doctor.cli_missing') };
-  return { status: 'warn', label, hint: translate('doctor.cli_version_unreadable', { reason: display.failureReason, binary: claudeBinary }) };
+  return { status: 'warn', label, hint: translate('doctor.cli_version_unreadable', { reason: display.failureReason, binary }) };
+}
+
+/** @description The machine's name as the system line words it, its parts joined by commas. */
+function getHostSystemParts(system: HostSystem, translate: Translate): string[] {
+  switch (system.kind) {
+    case 'windowsNative':
+      return [translate('doctor.about.windowsNative', { release: system.release })];
+    case 'wsl':
+      return [
+        system.wslVersion === null ? translate('doctor.about.wslUnknownVersion') : translate('doctor.about.wsl', { version: system.wslVersion }),
+        ...(system.distro === null ? [] : [system.distro]),
+        `Linux ${system.kernel}`,
+      ];
+    case 'linux':
+      return [...(system.distro === null ? [] : [system.distro]), `Linux ${system.kernel}`];
+    case 'macos':
+      return [system.version === null ? `macOS (Darwin ${system.darwinRelease})` : `macOS ${system.version}`];
+    case 'other':
+      return [`${system.name} ${system.release}`];
+  }
+}
+
+/**
+ * @description The system line: Windows itself («native, without WSL»), Windows through WSL (its version and distribution when
+ * known), macOS or Linux, with the version and the CPU architecture — `🖥 Windows via WSL 2, Ubuntu-22.04, Linux 5.15…, x64`.
+ */
+export function getDoctorSystemLine(system: HostSystem, translate: Translate): string {
+  const text = [...getHostSystemParts(system, translate), system.arch].join(partSeparator);
+  return `${systemIcon} ${escapeDoctorText(text)}`;
+}
+
+/** The parts of {@link UpdateStatus} the install line reads. */
+export type DoctorInstallStatus = Pick<UpdateStatus, 'running' | 'installKind' | 'isHotMode'>;
+
+/** @description How this charness was installed, in a word or two: `npm`, `git 63df326`, `npx`, `pnpm`, a project-local npm. */
+function getInstallWord(status: DoctorInstallStatus, translate: Translate): string {
+  const { installKind, running } = status;
+  const gitWord = running.commit === null ? 'git' : `git ${running.commit}`;
+  switch (installKind.kind) {
+    case 'npmGlobal':
+      return 'npm';
+    case 'checkout':
+      return gitWord;
+    case 'ephemeral':
+      return 'npx';
+    case 'notifyOnly':
+      if (installKind.isCheckout) return gitWord;
+      if (installKind.reason === 'packageManager') return installKind.manualCommand.split(' ')[0];
+      return installKind.reason === 'localInstall' ? translate('doctor.about.installLocalNpm') : 'npm';
+  }
+}
+
+/**
+ * @description The install line: the version this process started as, how it is installed (`/update` holds the details), hot
+ * mode, the container runtime, and Node — `📦 Charness 3.4.1 · git 63df326 · hot · Docker · Node v22.23.3`. Before the updater
+ * knows the install (`status` null) the version reads «unknown» and the install part is left out.
+ */
+export function getDoctorInstallLine(
+  input: { status: DoctorInstallStatus | null; containerRuntime: ContainerRuntime | null; nodeVersion: string },
+  translate: Translate,
+): string {
+  const { status, containerRuntime, nodeVersion } = input;
+  const parts = [`Charness ${status?.running.version ?? translate('version.unknown')}`];
+  if (status !== null) parts.push(getInstallWord(status, translate));
+  if (status?.isHotMode) parts.push('hot');
+  if (containerRuntime !== null) parts.push(containerRuntime);
+  parts.push(`Node ${nodeVersion}`);
+  return `${installIcon} ${escapeDoctorText(parts.join(installPartSeparator))}`;
+}
+
+/**
+ * @description Which Telegram Bot API server the bot talks to: the official one (no `TELEGRAM_API_ROOT`, or one naming
+ * api.telegram.org), else a custom one by its host and port only — never its path, query or login, where a token could sit.
+ */
+export function getDoctorBotApiLine(apiRoot: string | undefined, translate: Translate): string {
+  const root = apiRoot?.trim() ?? '';
+  if (root === '') return `${botApiIcon} ${translate('doctor.about.botApiOfficial')}`;
+  let host: string;
+  try {
+    host = new URL(root).host;
+  } catch {
+    return `${botApiIcon} ${translate('doctor.about.botApiCustomUnreadable')}`;
+  }
+  if (host === '') return `${botApiIcon} ${translate('doctor.about.botApiCustomUnreadable')}`;
+  if (host === officialBotApiHost) return `${botApiIcon} ${translate('doctor.about.botApiOfficial')}`;
+  return `${botApiIcon} ${translate('doctor.about.botApiCustom', { host: escapeDoctorText(host) })}`;
+}
+
+/** @description The voice engines in the order a voice note tries them, each that is skipped with the short reason why. */
+function getVoiceEngineList(resolved: ResolvedSttSettings, translate: Translate): string {
+  return resolved.settings.engines.map((engine) => {
+    const name = escapeDoctorText(getSttEngineName(engine, translate));
+    const skipped = resolved.unavailable.find((candidate) => candidate.id === engine.id);
+    return skipped === undefined ? name : `${name} (${translate(`doctor.about.voiceSkip.${skipped.reason}`)})`;
+  }).join(voiceEngineSeparator);
+}
+
+/** @description The last voice note's line: when, and recognised (by which engine) or failed (in which engine, with the error). */
+function getLastVoiceLine(resolved: ResolvedSttSettings, outcome: VoiceOutcomeRecord, now: number, translate: Translate): string {
+  const ago = formatAgo(Math.max(0, now - outcome.at), translate);
+  const engine = resolved.settings.engines.find((candidate) => candidate.id === outcome.engineId);
+  const engineName = engine === undefined ? null : escapeDoctorText(getSttEngineName(engine, translate));
+  if (outcome.isRecognised) {
+    const text = engineName === null
+      ? translate('doctor.about.lastVoiceRecognised', { ago })
+      : translate('doctor.about.lastVoiceRecognisedBy', { ago, engine: engineName });
+    return `${voiceIcon} ${text}`;
+  }
+  const error = escapeDoctorText(outcome.error ?? '');
+  const text = engineName === null
+    ? translate('doctor.about.lastVoiceFailed', { ago, error })
+    : translate('doctor.about.lastVoiceFailedIn', { ago, engine: engineName, error });
+  return translate('doctor.warnWithoutHint', { label: text });
+}
+
+/**
+ * @description The voice lines: the engines set up, in order (each skipped one with why), or that none is or the settings file is
+ * invalid; then how the last voice note ended, when one was recorded — a failure as a warning, with its cleaned error.
+ */
+export function getDoctorVoiceLines(
+  input: { resolved: ResolvedSttSettings; lastOutcome: VoiceOutcomeRecord | undefined; now: number },
+  translate: Translate,
+): string[] {
+  const { resolved, lastOutcome, now } = input;
+  const firstError = escapeDoctorText(resolved.errors[0] ?? '');
+  const lines: string[] = [];
+  if (resolved.source === 'invalid') {
+    lines.push(translate('doctor.warnWithoutHint', { label: translate('doctor.about.voiceInvalid', { error: firstError }) }));
+  } else if (resolved.settings.engines.length === 0) {
+    lines.push(`${voiceIcon} ${translate('doctor.about.voiceNone')}`);
+  } else {
+    lines.push(`${voiceIcon} ${translate('doctor.about.voiceEngines', { engines: getVoiceEngineList(resolved, translate) })}`);
+    if (resolved.source === 'lastGood') lines.push(translate('doctor.warnWithoutHint', { label: translate('doctor.about.voiceLastGood', { error: firstError }) }));
+  }
+  if (lastOutcome !== undefined) lines.push(getLastVoiceLine(resolved, lastOutcome, now, translate));
+  return lines;
 }

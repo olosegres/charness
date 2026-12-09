@@ -131,8 +131,6 @@ export const deDict: Record<string, string> = {
   'doctor.workroot_subdirs':
     '`WORK_ROOT`: `{workRoot}` ({count} Unterordner)',
   'doctor.datadir_path': '`DATA_DIR`: `{dataDir}`',
-  'doctor.claude_installed': 'claude CLI installiert',
-  'doctor.opencode_installed': 'opencode CLI installiert',
   'doctor.state_valid':
     'state.json gültig ({bindings} Verknüpfungen, {active} aktiv)',
   'doctor.state_archived':
@@ -142,7 +140,32 @@ export const deDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'seine Version wird noch gelesen (ausgelastete Maschine); wiederhole die Prüfung in ein paar Sekunden',
   'doctor.cli_version_unreadable':
-    'gab aber keine Version aus ({reason}); prüfe, ob `{binary} --version` läuft',
+    'installiert, gab aber keine Version aus ({reason}); prüfe, ob `{binary} --version` läuft',
+  'doctor.claudeCliLabel': 'claude CLI',
+  'doctor.opencodeCliLabel': 'opencode CLI',
+  'doctor.about.windowsNative': 'Windows {release} (nativ, ohne WSL)',
+  'doctor.about.wsl': 'Windows über WSL {version}',
+  'doctor.about.wslUnknownVersion': 'Windows über WSL',
+  'doctor.about.installLocalNpm': 'npm, in einem Projekt',
+  'doctor.about.botApiOfficial': 'Telegram Bot API: offizieller Server',
+  'doctor.about.botApiCustom': 'Telegram Bot API: eigener Server ({host})',
+  'doctor.about.botApiCustomUnreadable': 'Telegram Bot API: eigener Server (Adresse unlesbar)',
+  'doctor.about.voiceEngines': 'Spracherkennung: {engines}',
+  'doctor.about.voiceNone': 'Spracherkennung: keine Engines eingerichtet',
+  'doctor.about.voiceInvalid': 'Spracherkennung ist aus: die Einstellungsdatei ist ungültig ({error})',
+  'doctor.about.voiceLastGood': 'Die Datei der Spracheinstellungen ist ungültig ({error}); die letzten gültigen Einstellungen gelten weiter',
+  'doctor.about.voiceSkip.disabled': 'aus',
+  'doctor.about.voiceSkip.notInstalled': 'nicht installiert',
+  'doctor.about.voiceSkip.installing': 'wird installiert',
+  'doctor.about.voiceSkip.unhealthy': 'pausiert',
+  'doctor.about.voiceSkip.languageNotSupported': 'nur Russisch',
+  'doctor.about.voiceSkip.noOwnerContext': 'kann nicht starten',
+  'doctor.about.voiceSkip.missingKey': 'kein API-Schlüssel',
+  'doctor.about.voiceSkip.missingUrl': 'keine Adresse',
+  'doctor.about.lastVoiceRecognised': 'Letzte Sprachnachricht, {ago}: erkannt',
+  'doctor.about.lastVoiceRecognisedBy': 'Letzte Sprachnachricht, {ago}: erkannt von {engine}',
+  'doctor.about.lastVoiceFailed': 'Letzte Sprachnachricht, {ago}: fehlgeschlagen — {error}',
+  'doctor.about.lastVoiceFailedIn': 'Letzte Sprachnachricht, {ago}: fehlgeschlagen in {engine} — {error}',
   'doctor.no_admin_info':
     'Bot-Rechte nicht lesbar — getChatMember fehlgeschlagen',
 

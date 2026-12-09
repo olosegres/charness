@@ -131,8 +131,6 @@ export const zhDict: Record<string, string> = {
   'doctor.workroot_subdirs':
     '`WORK_ROOT`：`{workRoot}`（{count} 个子文件夹）',
   'doctor.datadir_path': '`DATA_DIR`：`{dataDir}`',
-  'doctor.claude_installed': 'claude CLI 已安装',
-  'doctor.opencode_installed': 'opencode CLI 已安装',
   'doctor.state_valid':
     'state.json 有效（{bindings} 个绑定，{active} 个活跃）',
   'doctor.state_archived':
@@ -142,7 +140,32 @@ export const zhDict: Record<string, string> = {
   'doctor.cli_version_reading':
     '其版本仍在读取中（机器繁忙）；请几秒后再次检查',
   'doctor.cli_version_unreadable':
-    '但未给出版本（{reason}）；请检查 `{binary} --version` 能否运行',
+    '已安装，但未给出版本（{reason}）；请检查 `{binary} --version` 能否运行',
+  'doctor.claudeCliLabel': 'claude CLI',
+  'doctor.opencodeCliLabel': 'opencode CLI',
+  'doctor.about.windowsNative': 'Windows {release}（原生，无 WSL）',
+  'doctor.about.wsl': '通过 WSL {version} 运行的 Windows',
+  'doctor.about.wslUnknownVersion': '通过 WSL 运行的 Windows',
+  'doctor.about.installLocalNpm': 'npm（项目内）',
+  'doctor.about.botApiOfficial': 'Telegram Bot API：官方服务器',
+  'doctor.about.botApiCustom': 'Telegram Bot API：自定义服务器（{host}）',
+  'doctor.about.botApiCustomUnreadable': 'Telegram Bot API：自定义服务器（地址无法读取）',
+  'doctor.about.voiceEngines': '语音识别：{engines}',
+  'doctor.about.voiceNone': '语音识别：未设置引擎',
+  'doctor.about.voiceInvalid': '语音识别已关闭：设置文件无效（{error}）',
+  'doctor.about.voiceLastGood': '语音设置文件无效（{error}）；仍使用上次有效的设置',
+  'doctor.about.voiceSkip.disabled': '已关闭',
+  'doctor.about.voiceSkip.notInstalled': '未安装',
+  'doctor.about.voiceSkip.installing': '安装中',
+  'doctor.about.voiceSkip.unhealthy': '已暂停',
+  'doctor.about.voiceSkip.languageNotSupported': '仅俄语',
+  'doctor.about.voiceSkip.noOwnerContext': '无法启动',
+  'doctor.about.voiceSkip.missingKey': '无 API 密钥',
+  'doctor.about.voiceSkip.missingUrl': '无地址',
+  'doctor.about.lastVoiceRecognised': '最后一条语音消息（{ago}）：已识别',
+  'doctor.about.lastVoiceRecognisedBy': '最后一条语音消息（{ago}）：由 {engine} 识别',
+  'doctor.about.lastVoiceFailed': '最后一条语音消息（{ago}）：失败 — {error}',
+  'doctor.about.lastVoiceFailedIn': '最后一条语音消息（{ago}）：在 {engine} 中失败 — {error}',
   'doctor.no_admin_info':
     '无法读取 bot 权限 — getChatMember 失败',
 

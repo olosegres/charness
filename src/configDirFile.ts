@@ -246,9 +246,20 @@ export function getConfigFileWriteBlock(filePath: string): string | null {
   }
 }
 
-/** Files a container runtime creates inside every container it starts (Docker, Podman). */
-const containerMarkerFiles: readonly string[] = ['/.dockerenv', '/run/.containerenv'];
+/** @name ContainerRuntime @description The container runtime this process runs under, by the marker file it creates. */
+export type ContainerRuntime = 'Docker' | 'Podman';
+
+/** Files a container runtime creates inside every container it starts. */
+const containerMarkerFiles: ReadonlyArray<{ filePath: string; runtime: ContainerRuntime }> = [
+  { filePath: '/.dockerenv', runtime: 'Docker' },
+  { filePath: '/run/.containerenv', runtime: 'Podman' },
+];
 const rootDirectory = '/';
+
+/** @description The container runtime whose marker file is present, or `null` on a host. */
+export function getContainerRuntime(checkIsPresent: (candidate: string) => boolean = fs.existsSync): ContainerRuntime | null {
+  return containerMarkerFiles.find((marker) => checkIsPresent(marker.filePath))?.runtime ?? null;
+}
 
 /**
  * @description Is the config file kept on a container's OWN disk — the bot runs in a container and the directory
@@ -261,7 +272,7 @@ export function checkIsConfigFileOnContainerDisk(
   checkIsPresent: (candidate: string) => boolean = fs.existsSync,
   readDeviceId: (directory: string) => number = (directory) => fs.statSync(directory).dev,
 ): boolean {
-  if (!containerMarkerFiles.some(checkIsPresent)) return false;
+  if (getContainerRuntime(checkIsPresent) === null) return false;
   const nearest = findNearestExistingDirectory(filePath);
   if ('errorCode' in nearest) return false;
   try {

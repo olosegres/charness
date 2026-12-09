@@ -26,7 +26,9 @@
  *     a tap and the typed forms write `autoUpdate` / `whatsNew` into `settings.json` beside the env file and re-render, a hand edit
  *     shows on the next render, `/version` names the version (the updates themselves: `selfUpdate*E2e.test.ts`); `/version` and
  *     `/doctor` show the bot's one read of Claude Code's version — «still being read» while the boot's slow read runs, «installed,
- *     but it gave no version» when it fails, no CLI of their own after it, and `/version` refreshes it in the background without waiting
+ *     but it gave no version» when it fails, no CLI of their own after it, and `/version` refreshes it in the background without waiting;
+ *     `/doctor` opens with the facts of a bug report — the system, the install and Node, the Bot API server (this flow's fake: a
+ *     custom one, by its host only), voice recognition — and names an absent OpenCode «not found», never «installed»
  *   → `/stt`: the screen next to the instance's env file (also as `/voice`) with only the engine list, Add engine and Language;
  *     the local engine on its own card (added through Add engine — with the install confirmation, and Cancel writing nothing,
  *     while the model is missing — idle and workers there only, remove from list / remove model
@@ -40,7 +42,8 @@
  *     the topic: a stray message is answered with a waiting hint, `/esc` cancels the
  *     sign-in and the next message reaches the agent; a voice note goes through the engine chain of `stt.json`
  *     (a broken engine falls through to a working one, the transcript is echoed and reaches the agent; a chain
- *     with no usable engine names the cause); a second `/login` is torn down by `/quit` (its pty ends)
+ *     with no usable engine names the cause; `/doctor` names the engines in order and how the last voice note ended); a second
+ *     `/login` is torn down by `/quit` (its pty ends)
  *   → `/claude_mode`: a conversation whose CLI is below the lifecycle gate is
  *     refused the per-turn backend (L-D10) by the picker's tap and by the typed
  *     argument alike; the picker labels its tmux option deprecated and points to the
@@ -60,6 +63,9 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
+import { t } from '../i18n';
+import { getDoctorSystemLine } from '../utils/doctorLine';
+import { detectHostSystem, readHostSystemFacts } from '../utils/hostSystem';
 import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
 import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
@@ -201,6 +207,8 @@ let workingSpeechEngine: FakeSpeechEngine;
 let brokenSpeechEngine: FakeSpeechEngine;
 let flakySpeechEngine: FakeSpeechEngine;
 let workingSpeechUrl = '';
+/** The fake Bot API's root, which the instance gets as `TELEGRAM_API_ROOT`. */
+let fakeBotApiRoot = '';
 let brokenSpeechUrl = '';
 let flakySpeechUrl = '';
 
@@ -274,6 +282,36 @@ function writeVersionDelay(delayMs: number): string {
 /** The last session launch the process `pid` was started by. */
 function getSessionLaunchOf(pid: number): FakeLaunch | undefined {
   return getSessionLaunches().filter((launch) => launch.pid === pid).at(-1);
+}
+
+/** The folders of the instance's PATH besides its own bin folder (`getIsolatedPath`): an OpenCode there is visible to it. */
+const isolatedSystemBinDirs = ['/usr/local/bin', '/usr/bin', '/bin'];
+
+/** The line of `text` that starts with `prefix`, or `''`. */
+function findLineStartingWith(text: string, prefix: string): string {
+  return text.split('\n').find((line) => line.startsWith(prefix)) ?? '';
+}
+
+/**
+ * The facts `/doctor` opens with, as this flow's instance has them: the machine it runs on (read here the same way; the instance
+ * starts with a clean environment, so without `WSL_DISTRO_NAME`), a git checkout on this Node, the fake Bot API by its host and
+ * port, no voice settings yet — and no OpenCode on its PATH, which reads «not found», never «installed».
+ */
+function assertDoctorFacts(doctorText: string): void {
+  const [, facts] = doctorText.split('\n\n');
+  const systemLine = getDoctorSystemLine(detectHostSystem({ ...readHostSystemFacts(), wslDistroName: undefined }), t);
+  assert.equal(facts.split('\n')[0], systemLine, `the system line first:\n${doctorText}`);
+  const installLine = findLineStartingWith(facts, '📦 Charness ');
+  assert.ok(installLine.includes(' · git') && installLine.endsWith(` · Node ${process.version}`), `the install line: a git checkout on this Node:\n${doctorText}`);
+  const botApiLine = `📡 Telegram Bot API: custom server (${new URL(fakeBotApiRoot).host})`;
+  assert.ok(facts.includes(botApiLine), `the fake Bot API by its host:\n${doctorText}`);
+  assert.ok(!doctorText.includes(fakeBotToken), 'no token in /doctor');
+  assert.ok(facts.includes('🎙 Voice recognition: no engines set up'), `no voice settings yet:\n${doctorText}`);
+  assert.ok(!facts.includes('Last voice note'), 'no voice note yet');
+  if (isolatedSystemBinDirs.some((directory) => fs.existsSync(path.join(directory, 'opencode')))) return;
+  const openCodeMissingLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.opencodeCliLabel']).replace('{hint}', enDict['doctor.cli_missing']);
+  assert.ok(doctorText.includes(openCodeMissingLine), `an absent OpenCode is «not found»:\n${doctorText}`);
+  assert.ok(!doctorText.includes('opencode CLI installed'), 'not «installed» and «not found» in one line');
 }
 
 /** The slice of the bot's `state.json` the steps read. */
@@ -399,10 +437,10 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     fakeTelegram = new FakeTelegram({ botUser, operator, group });
     topic = new TopicDriver(fakeTelegram, getCharness, topicThreadId, replyTimeoutMs);
     general = new TopicDriver(fakeTelegram, getCharness, generalTopicThreadId, replyTimeoutMs);
-    const apiRoot = await fakeTelegram.start();
+    fakeBotApiRoot = await fakeTelegram.start();
     writeInstanceEnvFile(layout, {
       TELEGRAM_BOT_TOKEN: fakeBotToken,
-      TELEGRAM_API_ROOT: apiRoot,
+      TELEGRAM_API_ROOT: fakeBotApiRoot,
       ALLOWED_GROUP_ID: group.id.toString(),
       CHAT_MODE: 'group',
       DATA_DIR: layout.dataDir,
@@ -442,9 +480,10 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
       const version = await topic.sendAndAwaitReply('/version', 'Charness');
       assert.ok(version.text.includes(`claude: ${enDict['version.reading']}`), `the read is still running:\n${version.text}`);
       const doctor = await topic.sendAndAwaitReply('/doctor', 'Charness Doctor');
-      const readingLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claude_installed']).replace('{hint}', enDict['doctor.cli_version_reading']);
+      const readingLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claudeCliLabel']).replace('{hint}', enDict['doctor.cli_version_reading']);
       assert.ok(doctor.text.includes(readingLine), `neither installed nor missing yet:\n${doctor.text}`);
       assert.equal(countVersionCalls(), 1, 'both joined the boot\'s read: no CLI of their own');
+      assertDoctorFacts(doctor.text);
 
       // The CLI is there but gives no version. A failed read is not kept: once the boot's read ended so, /doctor starts a read of
       // its own (refused at once now the delay is gone) and says the CLI gave no version, with the reason and the binary the
@@ -453,9 +492,9 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
       await getCharness().waitFor('the boot\'s read to end without a version', bootVersionReadDelayMs + replyTimeoutMs, () => getCharness().output.includes('--version` gave no version: exit 1'));
       const silentDoctor = await sendUntilClaudeLineSettles('/doctor', 'Charness Doctor', readingLine);
       const silentHint = enDict['doctor.cli_version_unreadable'].replace('{reason}', 'exit 1').replace('{binary}', claudeBinaryPath);
-      const silentLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claude_installed']).replace('{hint}', silentHint);
+      const silentLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claudeCliLabel']).replace('{hint}', silentHint);
       assert.ok(silentDoctor.text.includes(silentLine), `installed, but silent about its version:\n${silentDoctor.text}`);
-      const claudeMissingLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claude_installed']).replace('{hint}', enDict['doctor.cli_missing']);
+      const claudeMissingLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claudeCliLabel']).replace('{hint}', enDict['doctor.cli_missing']);
       assert.ok(!silentDoctor.text.includes(claudeMissingLine), 'Claude Code is not called missing');
     } finally {
       fs.rmSync(delayPath, { force: true });
@@ -697,8 +736,8 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
   it('/version and /doctor show the bot\'s one read of the CLI it launches; /version refreshes it in the background without waiting', async () => {
     const versionCallsBefore = countVersionCalls();
     const doctor = await topic.sendAndAwaitReply('/doctor', 'Charness Doctor');
-    const claudeLine = enDict['doctor.ok'].replace('{label}', enDict['doctor.claude_installed']);
-    assert.ok(doctor.text.includes(claudeLine), `the CLI is installed:\n${doctor.text}`);
+    const claudeLine = enDict['doctor.ok'].replace('{label}', `${enDict['doctor.claudeCliLabel']} ${fakeClaudeVersion}`);
+    assert.ok(doctor.text.includes(claudeLine), `the CLI is installed, with its version:\n${doctor.text}`);
     assert.equal(countVersionCalls(), versionCallsBefore, '/doctor reused the version the bot holds: no `--version` of its own');
 
     // The refresh /version starts answers slowly: the reply must not wait for it, and shows the version the bot holds.
@@ -1061,6 +1100,15 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     assert.ok(botOutput.includes(`[transcribe] ok via ${workingName} in `));
     assert.ok(botOutput.includes(`(${voiceDurationSeconds}s audio)`), 'Telegram\'s voice duration reaches the recognition');
     assert.ok(!botOutput.includes(pastedSpeechKey), 'the key is nowhere in the bot output');
+
+    // /doctor names the engines in the order the voice note tried them, and the one that recognised it.
+    const doctor = await topic.sendAndAwaitReply('/doctor', 'Charness Doctor');
+    const brokenHost = new URL(brokenSpeechUrl).host;
+    const workingHost = new URL(workingSpeechUrl).host;
+    assert.ok(doctor.text.includes(`🎙 Voice recognition: ${brokenHost} → `), `the broken engine first:\n${doctor.text}`);
+    const lastVoiceLine = findLineStartingWith(doctor.text, '🎙 Last voice note, ');
+    assert.ok(lastVoiceLine.endsWith(`: recognised by ${workingHost}`), `the engine that recognised it:\n${doctor.text}`);
+    assert.ok(!doctor.text.includes(pastedSpeechKey), 'no key in /doctor');
   });
 
   it('the last engine retries a temporary failure after telling the topic, and the retry succeeds', async () => {
@@ -1077,11 +1125,19 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     writeSttFileByHand({ ...file, engines: [{ id: 'k1', kind: 'groq' }] });
     const unusableMessageId = fakeTelegram.pushOperatorVoice(topicThreadId, voiceFileId, voiceDurationSeconds);
     await topic.waitForMessage('the unusable-engines notice', (message) => message.message_id > unusableMessageId && message.text.includes('none of the listed speech engines can be used right now'));
+    // /doctor says why the listed engine is skipped, and that the last voice note failed.
+    const failedVoiceLine = /^⚠️ Last voice note, (just now|\d+ min ago): failed — no speech engine available$/m;
+    const unusableDoctor = await topic.sendAndAwaitReply('/doctor', 'Charness Doctor');
+    assert.ok(unusableDoctor.text.includes('🎙 Voice recognition: Groq (no API key)'), `the skipped engine with why:\n${unusableDoctor.text}`);
+    assert.match(unusableDoctor.text, failedVoiceLine);
 
     writeSttFileByHand({ ...file, engines: [] });
     const emptyMessageId = fakeTelegram.pushOperatorVoice(topicThreadId, voiceFileId, voiceDurationSeconds);
     await topic.waitForMessage('the nothing-set-up notice', (message) => message.message_id > emptyMessageId && message.text.includes('Voice needs a speech-recognition engine'));
     assert.equal(workingSpeechEngine.requests.length, 1, 'no engine was asked for these two');
+    const emptyDoctor = await topic.sendAndAwaitReply('/doctor', 'Charness Doctor');
+    assert.ok(emptyDoctor.text.includes('🎙 Voice recognition: no engines set up'), emptyDoctor.text);
+    assert.match(emptyDoctor.text, failedVoiceLine);
   });
 
   /** Put the fake agent's question (`ask` mode) to the topic: resolves the question message once it is up with its buttons. */

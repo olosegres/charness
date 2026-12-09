@@ -141,7 +141,11 @@ ports (post, remember, delete), wired in `bot.ts`:
 - The **last** engine keeps the retry schedule (5 s, 15 s) and its `voice.retrying` notice.
 - **Definitive failures end the walk**: an empty transcript (Groq hallucinates on silence, so another engine's
   text would not be more true), an empty or unreadable file.
-- The result carries the answering engine's `name` (`groq`, `openai`, `gigaam`, `url:<host>`).
+- The result carries the answering engine's `name` (`groq`, `openai`, `gigaam`, `url:<host>`) and its `stt.json` id.
+- **The last voice note's end is kept for `/doctor`** (`utils/voiceOutcome.ts`, `state.json` `lastVoiceOutcome`, one record per
+  instance): recognised (by which engine id) or failed — in the chain, at the download, with no engine to try, or at the file link —
+  with the error cleaned BEFORE it is stored (a link keeps its host, a path its file name, a bot token or key-like run is hidden, one
+  line of at most 200 characters). `/doctor` names the engine by the current `stt.json` (an engine removed since is not named).
 
 ## Timeout proportional to the voice
 

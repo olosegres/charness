@@ -53,6 +53,7 @@ import { requestGroupKeyToString, type RequestGroupKey } from './requests/reques
 import type { Locale } from './i18n';
 import type { LimitHeldPrompt } from './utils/limitHeldPrompts';
 import type { LastRunVersion, SelfUpdateRecord } from './selfUpdate/types';
+import type { VoiceOutcomeRecord } from './utils/voiceOutcome';
 import {
   addInviteToMap,
   addTalkerToMap,
@@ -710,6 +711,8 @@ export interface StateV1 {
   selfUpdate?: SelfUpdateRecord;
   /** The version (commit) of the previous boot; a difference at boot is a version change to announce. */
   lastRunVersion?: LastRunVersion;
+  /** How the instance's last voice note ended, for `/doctor` (`utils/voiceOutcome.ts`); the error is stored cleaned. */
+  lastVoiceOutcome?: VoiceOutcomeRecord;
   /**
    * Per thread, the last `total_cost_usd` its Claude conversation reported (`utils/claudeApiSpend.ts`): the baseline a
    * turn's spend is the delta against. Kept for every account — a conversation that moves from a subscription to an
@@ -2856,6 +2859,18 @@ export class StateStore {
   async setLastRunVersion(lastRun: LastRunVersion): Promise<void> {
     this.state.lastRunVersion = lastRun;
     await this.flush();
+  }
+
+  // ── the last voice note (`/doctor`) ──
+
+  getLastVoiceOutcome(): VoiceOutcomeRecord | undefined {
+    return this.state.lastVoiceOutcome;
+  }
+
+  /** Replace the record of the last voice note. Debounced: losing it to a crash costs only `/doctor` a line. */
+  setLastVoiceOutcome(record: VoiceOutcomeRecord): void {
+    this.state.lastVoiceOutcome = record;
+    this.scheduleSave();
   }
 
   // ── the fallback chain (`/fallback`) ──

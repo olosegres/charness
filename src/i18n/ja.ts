@@ -131,8 +131,6 @@ export const jaDict: Record<string, string> = {
   'doctor.workroot_subdirs':
     '`WORK_ROOT`: `{workRoot}` ({count} サブフォルダ)',
   'doctor.datadir_path': '`DATA_DIR`: `{dataDir}`',
-  'doctor.claude_installed': 'claude CLI がインストール済み',
-  'doctor.opencode_installed': 'opencode CLI がインストール済み',
   'doctor.state_valid':
     'state.json が有効です（{bindings} バインド、{active} アクティブ）',
   'doctor.state_archived':
@@ -142,7 +140,32 @@ export const jaDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'バージョンをまだ読み取り中です（マシンが混雑しています）。数秒後にもう一度確認してください',
   'doctor.cli_version_unreadable':
-    'ただしバージョンを返しませんでした（{reason}）。`{binary} --version` が動くか確認してください',
+    'インストール済みですが、バージョンを返しませんでした（{reason}）。`{binary} --version` が動くか確認してください',
+  'doctor.claudeCliLabel': 'claude CLI',
+  'doctor.opencodeCliLabel': 'opencode CLI',
+  'doctor.about.windowsNative': 'Windows {release}（ネイティブ、WSL なし）',
+  'doctor.about.wsl': 'WSL {version} 経由の Windows',
+  'doctor.about.wslUnknownVersion': 'WSL 経由の Windows',
+  'doctor.about.installLocalNpm': 'npm（プロジェクト内）',
+  'doctor.about.botApiOfficial': 'Telegram Bot API: 公式サーバー',
+  'doctor.about.botApiCustom': 'Telegram Bot API: 独自サーバー（{host}）',
+  'doctor.about.botApiCustomUnreadable': 'Telegram Bot API: 独自サーバー（アドレスを読めません）',
+  'doctor.about.voiceEngines': '音声認識: {engines}',
+  'doctor.about.voiceNone': '音声認識: エンジンが設定されていません',
+  'doctor.about.voiceInvalid': '音声認識はオフです: 設定ファイルが無効です（{error}）',
+  'doctor.about.voiceLastGood': '音声設定ファイルが無効です（{error}）。最後に有効だった設定が使われています',
+  'doctor.about.voiceSkip.disabled': 'オフ',
+  'doctor.about.voiceSkip.notInstalled': '未インストール',
+  'doctor.about.voiceSkip.installing': 'インストール中',
+  'doctor.about.voiceSkip.unhealthy': '一時停止中',
+  'doctor.about.voiceSkip.languageNotSupported': 'ロシア語のみ',
+  'doctor.about.voiceSkip.noOwnerContext': '起動できません',
+  'doctor.about.voiceSkip.missingKey': 'API キーなし',
+  'doctor.about.voiceSkip.missingUrl': 'アドレスなし',
+  'doctor.about.lastVoiceRecognised': '最後のボイスメッセージ（{ago}）: 認識済み',
+  'doctor.about.lastVoiceRecognisedBy': '最後のボイスメッセージ（{ago}）: {engine} で認識',
+  'doctor.about.lastVoiceFailed': '最後のボイスメッセージ（{ago}）: 失敗 — {error}',
+  'doctor.about.lastVoiceFailedIn': '最後のボイスメッセージ（{ago}）: {engine} で失敗 — {error}',
   'doctor.no_admin_info':
     'Bot の権限を読めません — getChatMember が失敗しました',
 

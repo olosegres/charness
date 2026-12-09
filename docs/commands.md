@@ -1207,7 +1207,14 @@ List existing topics and their bindings; a topic whose agent's workers run is ma
 
 ### `/doctor`
 
-Self-diagnose: admin rights, privacy mode (checked only while the bot is not a group admin — an admin receives every message anyway), paths, CLIs. Claude Code counts as installed when the bot could read its version (the same read as `/version`); while that read is still running after 2 seconds — a busy machine — the line says so instead, and a Claude Code that is there but gives no version is named as such, with the reason (`exit 1`, `timed out after 20000 ms`, `printed nothing`) and the command to try — `<binary> --version` for the binary the bot runs (`CLAUDE_BIN`, or the one it found) — never «not found in PATH».
+Self-diagnose, and the facts a bug report needs. The reply opens with the facts, one line each:
+
+- **🖥 the system:** Windows itself («Windows 10.0.22631 (native, without WSL)»), Windows through WSL («Windows via WSL 2, Ubuntu-22.04» — the WSL version and the distribution when they can be read), macOS or the Linux distribution, the kernel and the CPU architecture;
+- **📦 the install:** the Charness version, how it is installed (`npm`, `git <commit>`, `npx`, another package manager), `hot` in hot mode, `Docker` / `Podman` inside a container, and the Node version;
+- **📡 the Telegram Bot API server:** the official one, or a custom one (`TELEGRAM_API_ROOT`) by its host and port only;
+- **🎙 voice recognition:** the engines in the order a voice note tries them, each that is skipped with why («Groq (no API key)»), and how the last voice note ended — recognised (by which engine) or failed, with its error (a link shows only its host, a file only its name, keys and tokens never).
+
+Then the checks: admin rights, privacy mode (checked only while the bot is not a group admin — an admin receives every message anyway), paths, the CLIs with their versions, `state.json`. A CLI's line names the CLI and the version it told; one that is not there reads «not found in PATH»; Claude Code's version is the same read as `/version` — while it is still running after 2 seconds (a busy machine) the line says so — and a CLI that is there but gives no version is named as such, with the reason (`exit 1`, `timed out after 5000 ms`, `printed nothing`) and the command to try — `<binary> --version` for the binary the bot runs (`CLAUDE_BIN` / `OPENCODE_BIN`, or the one it found) — never «not found in PATH». OpenCode gets 5 seconds to answer.
 
 ### `/version`
 

@@ -1,6 +1,7 @@
 # Troubleshooting
 
-Known problems and their fixes. Check the bot first with `/doctor` (admin rights, privacy mode of a non-admin bot, paths, CLIs); installing and
+Known problems and their fixes. Check the bot first with `/doctor` (the system — native Windows or WSL — the install, the Bot API server, voice
+recognition and the last voice note; admin rights, privacy mode of a non-admin bot, paths, CLIs) and paste its reply into a bug report; installing and
 configuring is in [SETUP.md](../SETUP.md), the commands are in [commands.md](commands.md), the overview is the
 [README](../README.md).
 

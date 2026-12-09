@@ -19,6 +19,7 @@ import {
   resolveDefaultDataDir,
 } from './legacyNames';
 import { dataDirFs } from './dataDirFs';
+import { readCliVersionOnce, type CliVersionLaunch, type CliVersionReading } from './utils/cliVersionRead';
 
 /**
  * The OpenCode server URL when `OPENCODE_URL` is unset — also every OTHER
@@ -1056,6 +1057,12 @@ function describeNotFreeOpenCodePort(port: string, portProbe: OpenCodePortProbe,
 let installedOpenCodeVersionCache: { value: string | null; at: number } | null = null;
 export const installedVersionCacheTtlMs = 10_000;
 
+/** How `opencode --version` is started: the binary the server runs, the server's environment and its npm-global search path. */
+function getOpenCodeVersionLaunch(): CliVersionLaunch {
+  const versionLaunch = getToolLaunch(getToolCommand('opencode'), ['--version']);
+  return { ...versionLaunch, env: { ...getOpenCodeChildEnv(), PATH: getNpmGlobalSearchPath() } };
+}
+
 /**
  * @description Version of the opencode binary currently on disk
  * (`opencode --version`). Short-TTL cached to coalesce bursts. Returns null if
@@ -1068,11 +1075,11 @@ export function getInstalledOpenCodeVersion(): string | null {
   }
   let value: string | null = null;
   try {
-    const versionLaunch = getToolLaunch(getToolCommand('opencode'), ['--version']);
+    const versionLaunch = getOpenCodeVersionLaunch();
     const probe = spawnSync(versionLaunch.command, versionLaunch.args, {
       encoding: 'utf8',
       timeout: 5000,
-      env: { ...getOpenCodeChildEnv(), PATH: getNpmGlobalSearchPath() },
+      env: versionLaunch.env,
       windowsVerbatimArguments: versionLaunch.windowsVerbatimArguments,
     });
     value = probe.status === 0 ? extractOpenCodeVersion(probe.stdout) : null;
@@ -1081,6 +1088,29 @@ export function getInstalledOpenCodeVersion(): string | null {
   }
   installedOpenCodeVersionCache = { value, at: now };
   return value;
+}
+
+/**
+ * How long `/version` and `/doctor` let `opencode --version` take. It took 1.5 s on a loaded host (measured), and the commands'
+ * former 1.5 s cut read a slow but installed OpenCode as «not found in PATH».
+ */
+export const openCodeVersionReadTimeoutMs = 5_000;
+
+/**
+ * @description `opencode --version` of the binary the bot runs, for `/version` and `/doctor`, without blocking the bot: missing
+ * when no binary is found where the server looks for one (`OPENCODE_BIN`, PATH, `~/.npm-global/bin`), else what the read gave.
+ */
+export async function readOpenCodeVersion(timeoutMs: number = openCodeVersionReadTimeoutMs): Promise<CliVersionReading> {
+  if (!checkIsInstalled('opencode')) return { version: null, failureReason: 'not installed', isBinaryMissing: true };
+  let launch: CliVersionLaunch;
+  try {
+    launch = getOpenCodeVersionLaunch();
+  } catch (e) {
+    // A Windows shim cmd.exe could not run safely (`getToolLaunch`): there, but it cannot be asked.
+    console.warn(`[opencode] cannot ask the installed binary for its version: ${e instanceof Error ? e.message : e}`);
+    return { version: null, failureReason: 'cannot be started', isBinaryMissing: false };
+  }
+  return readCliVersionOnce(launch, timeoutMs, extractOpenCodeVersion);
 }
 
 /**
