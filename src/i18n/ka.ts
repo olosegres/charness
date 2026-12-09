@@ -821,6 +821,9 @@ export const kaDict: Record<string, string> = {
   'file.too_big':
     '📎 ფაილი აღემატება Bot API ზღვარს ({cap} მბ) — ვერ გადმოწერ. გამოგვიგზავნეთ უფრო მცირე ფაილი.',
   'file.download_failed': '📎 ფაილის გადმოწერა ვერ მოხერხდა. კიდევ სცადეთ.',
+  'file.downloadFailedWithReasonNotice': '📎 ფაილის გადმოწერა ვერ მოხერხდა. {reason}',
+  'file.localBotApiFileMissingReason': 'ლოკალური Telegram Bot API სერვერი ამ ფაილს საკუთარ დისკზე ინახავს და ბოტი მას იქ ვერ ხედავს. გახადეთ სერვერის სამუშაო საქაღალდე ბოტისთვის ხილული იმავე გზაზე.',
+  'file.localBotApiFileNoAccessReason': 'ლოკალური Telegram Bot API სერვერი ამ ფაილს საკუთარ დისკზე ინახავს და ბოტს მისი წაკითხვის უფლება არ აქვს. მიეცით ბოტის მომხმარებელს სერვერის სამუშაო საქაღალდის წაკითხვის უფლება.',
 
   'error.workdir.gone':
     '📁 საქაღალდე `{subdir}` დისკიდან გაქრა. გაუშვით /bind <newdir>.',

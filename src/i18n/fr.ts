@@ -821,6 +821,9 @@ export const frDict: Record<string, string> = {
   'file.too_big':
     '📎 Le fichier dépasse la limite Bot API ({cap} Mo) — je ne peux pas le télécharger. Envoyez un fichier plus petit.',
   'file.download_failed': '📎 Échec du téléchargement du fichier. Veuillez réessayer.',
+  'file.downloadFailedWithReasonNotice': '📎 Échec du téléchargement du fichier. {reason}',
+  'file.localBotApiFileMissingReason': 'Le serveur Telegram Bot API local garde ce fichier sur son propre disque, et le bot ne le voit pas. Rendez le dossier de travail du serveur visible pour le bot au même chemin.',
+  'file.localBotApiFileNoAccessReason': 'Le serveur Telegram Bot API local garde ce fichier sur son propre disque, et le bot n\'a pas le droit de le lire. Donnez à l\'utilisateur du bot le droit de lire le dossier de travail du serveur.',
 
   'error.workdir.gone':
     '📁 Le dossier `{subdir}` a disparu du disque. Lancez /bind <newdir>.',

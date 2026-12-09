@@ -1,0 +1,215 @@
+/**
+ * @description Voice notes and files through a self-hosted Bot API server run with `--local`, at PROCESS level: the BUILT
+ * charness started the way an isolated instance is (`scripts/run-isolated.sh`) against the fake Bot API in its local mode
+ * (`telegramE2e/fakeTelegram.ts` `localMode`), a fake speech engine and the fake agent. Such a server answers `getFile` with
+ * the ABSOLUTE path of the file on its own disk (its README: "make sure that the bot can correctly handle absolute file paths
+ * in response to getFile requests") and serves no file over HTTP; telegraf turns that path into a `file:` link. The bot used
+ * to hand that link to Node's http client, and every voice note ended in «Failed to transcribe voice message. (Protocol
+ * "file:" not supported. Expected "http:")». One flow, in order:
+ *
+ *   boot → a topic is bound and the agent started
+ *   → a VOICE note: the bot reads it from the server's disk — the engine gets the whole file, the topic the 🎤 echo, the agent
+ *     the transcript, and nothing is asked of the file endpoint
+ *   → a DOCUMENT: saved from the server's disk and announced to the agent; the saved copy holds the file's bytes
+ *   → a voice note and a document whose file the bot cannot see (the server's disk is not the bot's): each failure says so in
+ *     plain words — and never names the path, which holds the bot token.
+ *
+ * What the unit tests cover instead: the copy, the refused protocols and redirects, the errno classes
+ * (`download.test.ts`), and the plain words of a read the bot is not allowed (`localBotApiFile.test.ts`).
+ *
+ * Nothing leaves the machine: the Bot API and the speech engine are on loopback and the agent is a fake. Everything the test
+ * starts is stopped in `after`.
+ */
+
+/** Test case: N/A — Charness has no Jira tracker. */
+
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as path from 'path';
+import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
+import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
+import { TopicDriver } from './telegramE2e/topicDriver';
+import { fakeClaudeLogFileNames, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
+import {
+  builtCliPath,
+  createIsolatedInstanceLayout,
+  exitOnSignal,
+  getFlowDeadlineMs,
+  getFreeFixedPort,
+  getUnservedPort,
+  IsolatedCharness,
+  listTmuxSessions,
+  readJsonLines,
+  removeIsolatedInstanceSync,
+  writeFakeClaudeLauncher,
+  writeInstanceEnvFile,
+  type IsolatedInstanceLayout,
+} from './e2e/isolatedCharness';
+import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
+import { enDict } from '../i18n/en';
+
+const group = { id: -1001111111111, title: 'ExampleGroup' };
+const topicThreadId = 251;
+const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
+const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username: 'fake_charness_bot' };
+/** Not a Telegram token: the fake Bot API accepts any `/bot<token>/` path. Its second half names the server's folder of the bot. */
+const fakeBotToken = '1000000001:fake-token-for-the-local-bot-api';
+const tokenSecretPart = 'fake-token-for-the-local-bot-api';
+const projectFolder = 'local-api-proj';
+const voiceFileId = 'voice-local-1';
+const unseenVoiceFileId = 'voice-local-2';
+const documentFileId = 'document-local-1';
+const unseenDocumentFileId = 'document-local-2';
+const voiceFileBytes = 2048;
+const documentFileBytes = 1024;
+const voiceDurationSeconds = 2;
+const spokenTranscript = 'read from the server disk';
+const documentCaption = 'the report, from the local server';
+const unseenDocumentCaption = 'a report the bot cannot see';
+const replyTimeoutMs = 20 * 1000;
+const transcribingNoteText = enDict['voice.transcribing'];
+const missingFileReason = enDict['file.localBotApiFileMissingReason'];
+
+let layout: IsolatedInstanceLayout | null = null;
+let charness: IsolatedCharness | null = null;
+let fakeTelegram: FakeTelegram;
+let speechEngine: FakeSpeechEngine;
+let topic: TopicDriver;
+let defaultTmuxSessionsBefore: string[] = [];
+
+function getLayout(): IsolatedInstanceLayout {
+  if (!layout) throw new Error('the instance layout is not created yet');
+  return layout;
+}
+
+function getCharness(): IsolatedCharness {
+  if (!charness) throw new Error('charness is not started yet');
+  return charness;
+}
+
+function removeInstanceSync(): void {
+  removeIsolatedInstanceSync(layout, charness);
+}
+
+/** The "disk" of the local Bot API server: a folder of the instance's temp tree, which `removeInstanceSync` removes too. */
+function getServerDirectory(instance: IsolatedInstanceLayout): string {
+  return path.join(instance.testRoot, 'local-bot-api-server');
+}
+
+function readAgentPrompts(): FakeClaudePrompt[] {
+  return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts));
+}
+
+async function waitForAgentPrompt(words: string): Promise<FakeClaudePrompt> {
+  let found: FakeClaudePrompt | undefined;
+  await getCharness().waitFor(`the agent to read «${words}»`, replyTimeoutMs, () => {
+    found = readAgentPrompts().find((prompt) => prompt.text.includes(words));
+    return found !== undefined;
+  });
+  if (!found) throw new Error(`the agent never read «${words}»`);
+  return found;
+}
+
+/** The bot's first answer to a message: what it posted after it, the «transcribing» note aside. */
+async function waitForAnswerTo(messageId: number, description: string): Promise<FakeTelegramMessage> {
+  return topic.waitForMessage(description, (message) => message.message_id > messageId && message.from.id === botUser.id && message.text !== transcribingNoteText);
+}
+
+function assertNamesNoPath(text: string): void {
+  assert.ok(!text.includes(tokenSecretPart) && !text.includes(getServerDirectory(getLayout())), `the answer names neither the token nor the path: «${text}»`);
+}
+
+describe('a local Bot API server (--local) end to end: built charness, fake Bot API in local mode, fake speech engine, fake agent', () => {
+  before(async () => {
+    if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
+    layout = createIsolatedInstanceLayout('charness-local-api-', [projectFolder], getFlowDeadlineMs());
+    defaultTmuxSessionsBefore = listTmuxSessions([]);
+
+    process.on('exit', removeInstanceSync);
+    process.once('SIGINT', exitOnSignal);
+    process.once('SIGTERM', exitOnSignal);
+
+    fakeTelegram = new FakeTelegram({ botUser, operator, group, localMode: { directory: getServerDirectory(layout), botToken: fakeBotToken } });
+    topic = new TopicDriver(fakeTelegram, getCharness, topicThreadId, replyTimeoutMs);
+    speechEngine = new FakeSpeechEngine(() => ({ status: 200, text: spokenTranscript }));
+    const speechUrl = await speechEngine.start();
+    fs.writeFileSync(path.join(path.dirname(layout.envFile), 'stt.json'), `${JSON.stringify({ engines: [{ id: 'u1', kind: 'url', url: speechUrl }] }, null, 2)}\n`);
+    fakeTelegram.registerFile(voiceFileId, Buffer.alloc(voiceFileBytes, 7));
+    fakeTelegram.registerFile(unseenVoiceFileId, Buffer.alloc(voiceFileBytes, 8));
+    fakeTelegram.registerFile(documentFileId, Buffer.alloc(documentFileBytes, 9));
+    fakeTelegram.registerFile(unseenDocumentFileId, Buffer.alloc(documentFileBytes, 10));
+    const apiRoot = await fakeTelegram.start();
+    writeInstanceEnvFile(layout, {
+      CONNECTORS: 'telegram',
+      TELEGRAM_BOT_TOKEN: fakeBotToken,
+      TELEGRAM_API_ROOT: apiRoot,
+      ALLOWED_GROUP_ID: group.id.toString(),
+      CHAT_MODE: 'group',
+      DATA_DIR: layout.dataDir,
+      WORK_ROOT: layout.workRoot,
+      TMUX_SOCKET_NAME: layout.tmuxSocketName,
+      TMUX_TMPDIR: layout.tmuxTmpDir,
+      CLAUDE_BIN: writeFakeClaudeLauncher(layout, null),
+      // A free port nothing listens on: the boot's OpenCode pre-start finds no server and no binary, and gives up.
+      OPENCODE_URL: `http://127.0.0.1:${await getUnservedPort()}`,
+      SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
+      ...getTelegramFlowTestTimingsEnv(),
+    });
+  });
+
+  after(async () => {
+    await charness?.stop();
+    removeInstanceSync();
+    await fakeTelegram?.stop();
+    await speechEngine?.stop();
+    process.off('exit', removeInstanceSync);
+    process.off('SIGINT', exitOnSignal);
+    process.off('SIGTERM', exitOnSignal);
+    assert.deepEqual(listTmuxSessions([]), defaultTmuxSessionsBefore, 'the default tmux server was not touched');
+  });
+
+  it('boots, binds the topic and starts the agent', async () => {
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    await topic.sendAndAwaitReply(`/bind ${projectFolder}`, `Bound to \`${projectFolder}\``);
+    await topic.sendAndAwaitReply('/claude', 'ready in');
+  });
+
+  it('a voice note is read from the server\'s disk: the engine gets the whole file, the topic the echo, the agent the transcript', async () => {
+    const voiceMessageId = fakeTelegram.pushOperatorVoice(topicThreadId, voiceFileId, voiceDurationSeconds);
+    const answer = await waitForAnswerTo(voiceMessageId, 'the answer to the voice note');
+    assert.equal(answer.text, `🎤 ${spokenTranscript}`);
+    assert.deepEqual(speechEngine.requests.map((request) => request.audioBytes), [voiceFileBytes], 'the engine got the voice\'s whole file, once');
+    await waitForAgentPrompt(spokenTranscript);
+    assert.deepEqual(fakeTelegram.downloadedFilePaths, [], 'nothing was asked of the file endpoint: a local server serves none');
+  });
+
+  it('a document is saved from the server\'s disk and announced to the agent', async () => {
+    fakeTelegram.pushOperatorFile(topicThreadId, 'document', documentFileId, { fileName: 'report.txt', caption: documentCaption });
+    const prompt = await waitForAgentPrompt(documentCaption);
+    // `… saved to: <path> (1 KB)` — the size Telegram gave follows the path (`buildFilePromptText`).
+    const savedPath = /\[Telegram file\] document saved to: (.+?)(?: \([^()]*\))?\n/.exec(prompt.text)?.[1];
+    assert.ok(savedPath, `the announcement names the saved file in:\n${prompt.text}`);
+    assert.deepEqual(fs.readFileSync(savedPath), Buffer.alloc(documentFileBytes, 9), 'the saved copy holds the bytes of the server\'s file');
+    assert.ok(!savedPath.startsWith(getServerDirectory(getLayout())), 'the agent gets the bot\'s own copy, not the server\'s file');
+  });
+
+  it('a voice note whose file the bot cannot see: the failure says so in plain words, without the path', async () => {
+    fs.rmSync(fakeTelegram.getLocalFilePath(unseenVoiceFileId));
+    const voiceMessageId = fakeTelegram.pushOperatorVoice(topicThreadId, unseenVoiceFileId, voiceDurationSeconds);
+    const answer = await waitForAnswerTo(voiceMessageId, 'the answer to the unseen voice note');
+    assert.equal(answer.text, `${enDict['voice.failed']} ${missingFileReason}`);
+    assertNamesNoPath(answer.text);
+    assert.equal(speechEngine.requests.length, 1, 'nothing reached the speech engine');
+  });
+
+  it('a document whose file the bot cannot see: the failure says so in plain words, without the path', async () => {
+    fs.rmSync(fakeTelegram.getLocalFilePath(unseenDocumentFileId));
+    const documentMessageId = fakeTelegram.pushOperatorFile(topicThreadId, 'document', unseenDocumentFileId, { fileName: 'unseen.txt', caption: unseenDocumentCaption });
+    const answer = await waitForAnswerTo(documentMessageId, 'the answer to the unseen document');
+    assert.equal(answer.text, enDict['file.downloadFailedWithReasonNotice'].replace('{reason}', missingFileReason));
+    assertNamesNoPath(answer.text);
+    assert.ok(!readAgentPrompts().some((prompt) => prompt.text.includes(unseenDocumentCaption)), 'the agent was not told of a file that never came');
+  });
+});

@@ -18,6 +18,14 @@ instead — the flag is cached on join:
 
 Verify with `/doctor` — the admin line is green, and for a bot that is not an admin the privacy line reports it as disabled.
 
+## "The local Telegram Bot API server keeps this file on its own disk…" (Telegram)
+
+You run your own Bot API server with `--local` (`TELEGRAM_API_ROOT` in [SETUP.md](../SETUP.md)): it hands each voice note and file
+over as a path on its own disk, and the bot reads it from there. «The bot cannot see it there»: the bot runs where that path does
+not exist — another container or machine, or the server's working folder (`--dir`) mounted at another path. Make the folder visible
+to the bot at the same path (in Docker, one volume mounted at one path in both containers). «Not allowed to read it»: the server
+writes its files for its own user; give the bot's user read access to that folder (a shared group, or run both as one user).
+
 ## `/bind` says "folder not found" (Telegram)
 
 The folder you launched from doesn't contain a subfolder with that name (or

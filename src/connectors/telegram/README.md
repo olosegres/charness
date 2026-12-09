@@ -13,6 +13,9 @@ documented exemption). It translates telegraf updates into the core's `InboundEv
 - **`groupWelcome.ts`:** the greeting General gets when the bot is added to the served group (`my_chat_member`). It opens with
   one sentence that greets and names the bot — no title line, never a version; no BotFather
   privacy step — a group admin receives every message — so `/doctor` checks the privacy flag only for a non-admin bot.
+- **`localBotApiFile.ts`:** a self-hosted Bot API server run with `--local` hands a voice note or a file over as a path on its own
+  disk; `utils/download.ts` reads it from there. When the bot cannot (that disk is not its own, or it may not read the folder), the
+  voice or file answer says what to fix in plain words — never the path, which holds the bot token.
 - **`outbound.ts`:** ordinary turn content streams through the chat-mode transport below; content carrying
   `keepVisible` or tappable `options` finalizes in-flight output FIRST, then posts as its own message, then pins.
   `setActivity` `working` drives the typing loader, `starting` is ONE typing ping.
@@ -231,7 +234,8 @@ the bot's own «renamed» lines; everything else is dropped as before and a read
 (`src/__tests__/telegramViewsE2e.test.ts`; `telegramCommandsE2e.test.ts` for the slash commands, their
 buttons and the voice path through a fake OpenAI-compatible engine `telegramE2e/fakeSpeechEngine.ts`, driven through
 `telegramE2e/topicDriver.ts`; `sttBootE2e.test.ts` for the voice settings at boot and the end of an interrupted install; `fallbackSwitchE2e.test.ts` and `fallbackSwitchOpenCodeE2e.test.ts` for the usage-limit switch and its notice — the latter against a fake OpenCode server and CLI, `openCodeE2e/fakeOpenCodeServer.ts`, that serves only what the bot calls and lists the rest as `unhandled`; `openCodeAccountsE2e.test.ts` for the OpenCode accounts of `/accounts` and `/limits` — sign-ins, moves between logins, removal — against the same server with OpenCode's own sign-in store modelled and the fake CLI of `openCodeE2e/fakeOpenCodeLogins.ts`, which signs logins in by the browser or a device code and relays each named login's server) runs the built bot against
-`telegramE2e/fakeTelegram.ts` on loopback with a placeholder token (it also answers `editForumTopic`, echoes the bot's own «renamed» line and refuses a rename that carries an icon — `topicStatusE2e.test.ts`); unset, the client talks to `api.telegram.org`. Telegraf drops its https
+`telegramE2e/fakeTelegram.ts` on loopback with a placeholder token (in its `localMode` it answers as a `--local` server, files on its
+«disk» — `telegramLocalBotApiE2e.test.ts`) (it also answers `editForumTopic`, echoes the bot's own «renamed» line and refuses a rename that carries an icon — `topicStatusE2e.test.ts`); unset, the client talks to `api.telegram.org`. Telegraf drops its https
 agent by itself for an `http://` root; the bot then wires its own http agent onto every client (`wireBotApiClient`, see «Bot API connections»).
 
 ## Guards

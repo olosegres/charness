@@ -827,6 +827,9 @@ export const ukDict: Record<string, string> = {
   'file.too_big':
     '📎 Файл перевищує ліміт Bot API ({cap} МБ) — я не можу його завантажити. Надішли менший файл.',
   'file.download_failed': '📎 Не вдалося завантажити файл. Спробуй ще раз.',
+  'file.downloadFailedWithReasonNotice': '📎 Не вдалося завантажити файл. {reason}',
+  'file.localBotApiFileMissingReason': 'Локальний сервер Telegram Bot API зберігає цей файл на своєму диску, а бот його там не бачить. Зроби робочу папку сервера видимою для бота за тим самим шляхом.',
+  'file.localBotApiFileNoAccessReason': 'Локальний сервер Telegram Bot API зберігає цей файл на своєму диску, а боту не дозволено його читати. Дай користувачу бота право на читання робочої папки сервера.',
 
   'error.workdir.gone':
     '📁 Папка `{subdir}` зникла з диска. Виконай /bind <newdir>.',

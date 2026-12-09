@@ -264,6 +264,7 @@ import {
 import type { UpdateType } from 'telegraf/typings/telegram-types';
 import type { InlineKeyboardMarkup } from 'telegraf/typings/core/types/typegram';
 import { downloadFile } from './utils/download';
+import { getLocalBotApiFileFailureReason } from './connectors/telegram/localBotApiFile';
 import type { TranscribeResult } from './utils/transcribeAudio';
 import { getNoEngineNoticeCode, getSttConfigPath, type ResolvedSttSettings } from './stt/sttSettings';
 import { createSttRuntime } from './stt/sttRuntime';
@@ -862,8 +863,10 @@ function getOutputTransport(): OutputTransport {
 const telegramAgent = createBotApiHttpsAgent();
 // Without the telegram connector there is no token (an empty one), and the call
 // guard below refuses every Bot API call before it is sent (Jira plan J3, D9).
-// `TELEGRAM_API_ROOT` points the client at another Bot API host — the
-// process-level test's fake on loopback; unset is the real `api.telegram.org`.
+// `TELEGRAM_API_ROOT` points the client at another Bot API host — a self-hosted
+// `telegram-bot-api` (SETUP.md; with `--local` its files are read from its disk,
+// `utils/download.ts`) or the process-level test's fake on loopback; unset is the
+// real `api.telegram.org`.
 const telegramApiRoot = process.env.TELEGRAM_API_ROOT?.trim();
 // Telegraf drops the https agent itself for an `http://` root and node-fetch then rides the global agent, whose
 // pooling is not the bot's. That root gets the same pooling over `http`.
@@ -12878,7 +12881,9 @@ async function processVoiceJob(
       isRecognitionSettled = true;
       console.warn(`[Bot] voice download failed after retries: ${msg}`);
       await progressNote.finish();
-      await replyToThread(key, `${t('voice.failed')} (${msg})`);
+      // A `--local` Bot API server's file the bot cannot read: what to fix, in plain words (never the path, which holds the token).
+      const localFileReason = getLocalBotApiFileFailureReason(downloadErr);
+      await replyToThread(key, localFileReason ? `${t('voice.failed')} ${localFileReason}` : `${t('voice.failed')} (${msg})`);
       return;
     }
     const result = await transcribeVoiceFile(key, tempFile, durationSeconds, warmedEndpoint);
@@ -13075,7 +13080,9 @@ async function downloadIncomingFile(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn(`[Bot] file download failed after retries: ${msg}`);
-    await onError(t('file.download_failed'));
+    // A `--local` Bot API server's file the bot cannot read: «try again» would not help — say what to fix instead.
+    const localFileReason = getLocalBotApiFileFailureReason(err);
+    await onError(localFileReason ? t('file.downloadFailedWithReasonNotice', { reason: localFileReason }) : t('file.download_failed'));
     return null;
   }
 }

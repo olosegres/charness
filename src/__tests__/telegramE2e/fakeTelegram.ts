@@ -6,7 +6,10 @@
  * operator: it pushes messages, voice notes and button taps as updates and reads
  * back what the bot posted, edited, pinned and unpinned in each topic. A voice
  * note's file is served the way Telegram serves it (`getFile`, then a download from
- * `/file/bot<token>/<path>`), so the whole voice path can run against a fake engine.
+ * `/file/bot<token>/<path>`), so the whole voice path can run against a fake engine —
+ * or, for a fake started in `localMode`, the way a self-hosted Bot API server run with
+ * `--local` hands it over: `getFile` answers the absolute path of the file on its own
+ * disk, and no file is served over HTTP.
  * A long poll held by a stopped bot's dead connection takes no update, so a flow
  * can restart the bot and keep pushing.
  *
@@ -23,7 +26,9 @@
  * Nothing leaves the machine: the server listens on 127.0.0.1 only.
  */
 
+import * as fs from 'fs';
 import * as http from 'http';
+import * as path from 'path';
 import type { AddressInfo, Socket } from 'net';
 import type { InlineKeyboardButton } from 'telegraf/typings/core/types/typegram';
 
@@ -196,6 +201,13 @@ export interface FakeTelegramOptions {
    * must not meet a connection closed under it (see {@link FakeTelegram.start}).
    */
   keepAliveTimeoutMs?: number;
+  /**
+   * Answer like a self-hosted Bot API server run with `--local`: {@link FakeTelegram.registerFile} writes each file onto this
+   * "server's disk" — `<directory>/<bot token, ':' as '~'>/voice/<file id>.oga`, the layout of the real server, whose
+   * working directory names every bot by its token — `getFile` answers that ABSOLUTE path, and the file endpoint serves
+   * nothing (the real server serves no files over HTTP at all).
+   */
+  localMode?: { directory: string; botToken: string };
 }
 
 /** How long a `getUpdates` long poll is held when nothing arrives, unless a flow sets another (telegraf asks for 50 s; shorter keeps the stop quick). */
@@ -457,9 +469,28 @@ export class FakeTelegram {
     return this.pushTopicEditedEvent(threadId, name, from);
   }
 
-  /** @description Make a file downloadable: `getFile` answers its path, the file endpoint serves `bytes`. */
+  /**
+   * @description Make a file downloadable: `getFile` answers its path, the file endpoint serves `bytes` — or, in
+   * {@link FakeTelegramOptions.localMode}, the bytes are written to the server's disk and `getFile` answers that absolute path.
+   */
   registerFile(fileId: string, bytes: Buffer): void {
-    this.files.set(fileId, { filePath: `voice/${fileId}.oga`, bytes });
+    const relativePath = `voice/${fileId}.oga`;
+    const localMode = this.options.localMode;
+    if (!localMode) {
+      this.files.set(fileId, { filePath: relativePath, bytes });
+      return;
+    }
+    const filePath = path.join(localMode.directory, localMode.botToken.replaceAll(':', '~'), relativePath);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, bytes);
+    this.files.set(fileId, { filePath, bytes });
+  }
+
+  /** @description Where a registered file lies on the disk of a fake in {@link FakeTelegramOptions.localMode}. */
+  getLocalFilePath(fileId: string): string {
+    const file = this.files.get(fileId);
+    if (!this.options.localMode || !file) throw new Error(`no file ${fileId} on the disk of a local-mode fake`);
+    return file.filePath;
   }
 
   /**
@@ -767,7 +798,8 @@ export class FakeTelegram {
   private serveFile(request: http.IncomingMessage, response: http.ServerResponse): boolean {
     const fileMatch = /^\/file\/bot[^/]+\/(.+)$/.exec(request.url ?? '');
     if (!fileMatch) return false;
-    const file = [...this.files.values()].find((candidate) => candidate.filePath === fileMatch[1]);
+    // A `--local` server serves no file over HTTP: its `getFile` paths are read from its disk.
+    const file = this.options.localMode ? undefined : [...this.files.values()].find((candidate) => candidate.filePath === fileMatch[1]);
     if (!file) {
       response.writeHead(404, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ ok: false, error_code: 404, description: 'Not Found' }));

@@ -20,15 +20,45 @@
  *   2. Retry transient failures (timeout / connection reset / 5xx / 429)
  *      automatically with exponential backoff, so a single stall recovers on
  *      its own instead of bubbling up to the user.
+ *
+ * A self-hosted Bot API server run with `--local` serves no file over HTTP: its
+ * `getFile` answers the ABSOLUTE path of the file on its own disk (its README asks
+ * bots to handle exactly that), and telegraf's `getFileLink` turns the path into a
+ * `file:` link. Such a link is copied from the local disk. Every other link must be
+ * http(s), and a redirect never leads to the disk: only the link the Bot API gave
+ * may name a local file. Error messages never carry a link or a local path — both
+ * hold the bot token, and a voice failure is shown in the topic.
  */
 
 import * as https from 'https';
 import * as http from 'http';
+import { fileURLToPath } from 'url';
 import { dataDirFs } from '../dataDirFs';
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_RETRIES = 2; // → up to 3 attempts total
 const MAX_REDIRECTS = 5;
+
+const localFileProtocol = 'file:';
+const httpProtocols: ReadonlySet<string> = new Set(['http:', 'https:']);
+const redirectStatuses: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * @description Why a file a `--local` Bot API server keeps on ITS disk could not be read here: `missing` — this machine has
+ * no such file (the server's disk is not the bot's: another container or host, or its folder mounted at another path),
+ * `noAccess` — the file is there but the bot's user may not read it, `unreadable` — any other read error.
+ */
+export type LocalFileFailure = 'missing' | 'noAccess' | 'unreadable';
+
+const missingFileCodes: ReadonlySet<string> = new Set(['ENOENT', 'ENOTDIR']);
+const noAccessCodes: ReadonlySet<string> = new Set(['EACCES', 'EPERM']);
+
+/** @description The {@link LocalFileFailure} of a failed local read, by its errno code. */
+export function getLocalFileFailure(code: string | undefined): LocalFileFailure {
+  if (code !== undefined && missingFileCodes.has(code)) return 'missing';
+  if (code !== undefined && noAccessCodes.has(code)) return 'noAccess';
+  return 'unreadable';
+}
 
 /** Backoff before retry attempt N (1-based): 500ms, 1500ms, 3500ms, … (capped). */
 function backoffMs(attempt: number): number {
@@ -55,12 +85,57 @@ export interface DownloadOptions {
 export class DownloadError extends Error {
   readonly retryable: boolean;
   readonly statusCode?: number;
-  constructor(message: string, opts: { retryable: boolean; statusCode?: number; cause?: unknown } ) {
+  /** Set when the link named a file on the disk of a `--local` Bot API server and it could not be read here. */
+  readonly localFileFailure?: LocalFileFailure;
+  constructor(message: string, opts: { retryable: boolean; statusCode?: number; localFileFailure?: LocalFileFailure; cause?: unknown } ) {
     super(message);
     this.name = 'DownloadError';
     this.retryable = opts.retryable;
     this.statusCode = opts.statusCode;
+    this.localFileFailure = opts.localFileFailure;
     if (opts.cause !== undefined) (this as { cause?: unknown }).cause = opts.cause;
+  }
+}
+
+/** @description `link` parsed, or `null` when it is no URL at all. */
+function parseLink(link: string, base?: URL): URL | null {
+  try {
+    return new URL(link, base);
+  } catch {
+    return null;
+  }
+}
+
+/** @description The errno code of a failed fs call, when it has one. */
+function getErrnoCode(err: unknown): string | undefined {
+  if (!(err instanceof Error) || !('code' in err)) return undefined;
+  return typeof err.code === 'string' ? err.code : undefined;
+}
+
+/**
+ * @description The path a `file:` link of a `--local` Bot API server names. Telegraf builds the link from the API root, so
+ * it keeps that root's host (`file://127.0.0.1/…`, `file://telegram-bot-api/…`) — not a machine to read from, and a host
+ * Node's own `fileURLToPath` refuses on Linux: only the path counts.
+ */
+function getLocalFilePath(link: URL): string {
+  return fileURLToPath(new URL(link.pathname, 'file://'));
+}
+
+/**
+ * @description Copy the file a `--local` Bot API server named from the local disk: the server keeps its file, the caller
+ * gets its own copy at `destPath`. A read that fails is final (the server finished writing the file before it answered,
+ * so a retry finds the same) and names only its errno code — the path holds the bot token.
+ */
+async function copyLocalFile(link: URL, destPath: string): Promise<void> {
+  try {
+    await dataDirFs.promises.copyFile(getLocalFilePath(link), destPath);
+  } catch (err) {
+    await dataDirFs.promises.unlink(destPath).catch(() => {});
+    const code = getErrnoCode(err);
+    throw new DownloadError(
+      `Could not read the file the local Bot API server keeps on its disk (${code ?? 'unknown error'})`,
+      { retryable: false, localFileFailure: getLocalFileFailure(code), cause: err },
+    );
   }
 }
 
@@ -101,11 +176,19 @@ export function downloadFileOnce(url: string, destPath: string, opts: DownloadOp
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   if (depth > MAX_REDIRECTS) {
-    return Promise.reject(new DownloadError(`Too many redirects (>${MAX_REDIRECTS}) for ${url}`, { retryable: false }));
+    return Promise.reject(new DownloadError(`Too many redirects (>${MAX_REDIRECTS})`, { retryable: false }));
+  }
+  // Checked before anything is opened: Node's http client throws at once on another protocol, which left the write
+  // stream below open and an empty file behind. A redirect to a `file:` link lands here too and is refused.
+  const link = parseLink(url);
+  if (!link) return Promise.reject(new DownloadError('Download link is not a valid URL', { retryable: false }));
+  if (!httpProtocols.has(link.protocol)) {
+    const leadIn = depth > 0 ? 'Download was redirected to a link' : 'Download link';
+    return Promise.reject(new DownloadError(`${leadIn} of an unsupported protocol (${link.protocol})`, { retryable: false }));
   }
 
   return new Promise((resolve, reject) => {
-    const isHttps = url.startsWith('https');
+    const isHttps = link.protocol === 'https:';
     const client = isHttps ? https : http;
     const file = dataDirFs.createWriteStream(destPath);
     const cleanup = () => dataDirFs.promises.unlink(destPath).catch(() => {});
@@ -114,23 +197,24 @@ export function downloadFileOnce(url: string, destPath: string, opts: DownloadOp
     // plain-http client (Telegram file URLs are https, but stay defensive).
     const reqOptions = isHttps && opts.agent ? { agent: opts.agent } : {};
 
-    const req = client.get(url, reqOptions, (response) => {
+    const req = client.get(link, reqOptions, (response) => {
       const status = response.statusCode ?? 0;
 
       // Follow redirects (301/302/303/307/308). Drain the response so the
       // socket can be returned to the keep-alive pool instead of being torn
-      // down — important when reusing a shared agent.
-      if ([301, 302, 303, 307, 308].includes(status)) {
-        const redirectUrl = response.headers.location;
-        if (redirectUrl) {
-          response.resume();
-          file.close(() => {
-            cleanup().then(() =>
-              downloadFileOnce(redirectUrl, destPath, opts, depth + 1).then(resolve, reject),
-            );
-          });
-          return;
-        }
+      // down — important when reusing a shared agent. A relative `Location`
+      // is resolved against the link it came from.
+      const redirectLink = redirectStatuses.has(status) && response.headers.location
+        ? parseLink(response.headers.location, link)
+        : null;
+      if (redirectLink) {
+        response.resume();
+        file.close(() => {
+          cleanup().then(() =>
+            downloadFileOnce(redirectLink.toString(), destPath, opts, depth + 1).then(resolve, reject),
+          );
+        });
+        return;
       }
 
       // Anything outside 2xx is a failure. Without this the error body (HTML /
@@ -182,9 +266,15 @@ export function downloadFileOnce(url: string, destPath: string, opts: DownloadOp
  * once the file is written; rejects with the LAST error after exhausting
  * retries (or immediately on a non-retryable error). This is the function
  * callers should use — a stalled connection now recovers on its own instead of
- * forcing the user to re-send the media.
+ * forcing the user to re-send the media. A `file:` link (a `--local` Bot API
+ * server's) is copied from the local disk instead, once.
  */
 export async function downloadFile(url: string, destPath: string, opts: DownloadOptions = {}): Promise<void> {
+  const link = parseLink(url);
+  if (link?.protocol === localFileProtocol) {
+    await copyLocalFile(link, destPath);
+    return;
+  }
   const retries = opts.retries ?? DEFAULT_RETRIES;
   let lastErr: Error = new DownloadError('download not attempted', { retryable: false });
 
