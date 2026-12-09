@@ -703,7 +703,8 @@ still matters), each worker stopped with its run folder and worktree, and what i
   what stays as well. A turn that starts in the moment between `/sleep` and the sleep (a job firing, a message that came from elsewhere)
   is never cut off unasked: the question comes instead — asked again in place when an earlier question did not mention a turn. Otherwise it sleeps at once and replies with what was removed, stopped and kept.
 - **Compaction.** On Claude json-stream the conversation is compacted first when the idle mark would compact it (the context grew by
-  the `/compact_on_idle` threshold): the prompt cache is warmest now.
+  the `/compact_on_idle` threshold): the prompt cache is warmest now. Its line reads «🧹 Compacted before /sleep to save tokens via
+  cache.».
 - **While it runs.** What reaches the conversation while `/sleep` runs (a job you asked for firing meanwhile, a message from elsewhere)
   waits for it, is told «💤 Putting the agent to sleep — what came meanwhile waits and wakes it right after.», and wakes the agent once
   the sleep is over (the reply says so) — answered by the next process, never cut off by the stop. A message you type in the topic
