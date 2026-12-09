@@ -215,12 +215,13 @@ async function forwardAfterSettle(
   // Again before the second ensure and the write: a move that began while the post waited for the busy turn starts the new backend and
   // writes its bridge first — an ensure of this post's own would start it ahead of the move's, with the move's start text left out.
   await deps.waitForConversationChange?.(conversationKey);
+  // Before the limit hold and the second ensure, as in the first half: a run whose job is gone is neither held for a limit's resume (it
+  // would be written then, its job long removed) nor ensured — that ensure resumes a conversation the stop after the waited-out turn put
+  // to sleep (`/sleep`'s stop, when `/sleep` removed the job and interrupted that very turn), a wake for a run that is then dropped.
+  if (context.checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
   // Again: the turn waited out above may itself have hit the limit and armed a wait.
   if (deps.holdForLimitResume?.(conversationKey, text, heldText)) return { ok: true, isHeld: true };
   let { isFresh } = context;
-  // Before the second ensure, not only before the write: that ensure resumes a conversation the stop after the waited-out turn put to sleep
-  // — `/sleep`'s stop, when `/sleep` removed the job and interrupted that very turn — and a run that is then dropped would have woken it.
-  if (context.checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
   if (isWaitingForTurn) {
     // The session found live may be asleep by now: a per-turn conversation stops its process right after the turn
     // waited out above, and a prompt written to the stopped process is dropped. The ensure queues behind a stop in

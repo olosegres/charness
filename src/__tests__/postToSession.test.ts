@@ -192,6 +192,29 @@ describe('postToSession', () => {
     assert.deepEqual(calls, ['ensure k -'], 'nothing forwarded and nothing resumed: no held notice, no wake');
   });
 
+  it('a run whose job was removed while it waited is dropped even when the waited-out turn armed a usage-limit wait: never stored as held for the limit\'s resume (mini-review 5, nit 1)', async () => {
+    const calls: string[] = [];
+    let isBusy = true;
+    let isJobPresent = true;
+    let isLimitWaitArmed = false;
+    const deps = createDeps(calls, {
+      checkBusy: () => isBusy,
+      sleep: async () => {
+        // `/sleep` removes the job and interrupts the turn — which ends on a usage limit, arming a wait.
+        isJobPresent = false;
+        isLimitWaitArmed = true;
+        isBusy = false;
+      },
+      holdForLimitResume: (_key, text) => {
+        if (!isLimitWaitArmed) return false;
+        calls.push(`held ${text}`);
+        return true;
+      },
+    });
+    assert.deepEqual(await postToSession(deps, 'k', 'p', undefined, { checkIsStillDue: () => isJobPresent }), { ok: false, reason: 'no-longer-due' });
+    assert.deepEqual(calls, ['ensure k -'], 'not held: a held run would be written after the limit, its job long removed');
+  });
+
   it('a run whose job is already gone when it starts resumes nothing at all; a job still there is written as usual', async () => {
     const gone: string[] = [];
     assert.deepEqual(await postToSession(createDeps(gone), 'k', 'p', undefined, { checkIsStillDue: () => false }), { ok: false, reason: 'no-longer-due' });
