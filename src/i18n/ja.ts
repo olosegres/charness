@@ -142,7 +142,7 @@ export const jaDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'バージョンをまだ読み取り中です（マシンが混雑しています）。数秒後にもう一度確認してください',
   'doctor.cli_version_unreadable':
-    'インストール済みですが、バージョンを返しませんでした（{reason}）。`claude --version` が動くか確認してください',
+    'ただしバージョンを返しませんでした（{reason}）。`{binary} --version` が動くか確認してください',
   'doctor.no_admin_info':
     'Bot の権限を読めません — getChatMember が失敗しました',
 

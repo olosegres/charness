@@ -190,9 +190,9 @@ describe('one shared read of the Claude Code version', () => {
     assert.equal(countRuns(), 2, 'not kept: read again');
   });
 
-  test('a read cut off by its deadline says so — not «printed no version», not a CLI too old', async () => {
+  test('a read cut off by its deadline says so — not «printed nothing», not a CLI too old', async () => {
     assert.deepEqual(await readClaudeCodeVersion(writeClaude('slow-claude', 5, '2.1.310 (Claude Code)'), 200), { version: null, failureReason: 'timed out after 200 ms', isBinaryMissing: false });
-    assert.deepEqual(await readClaudeCodeVersion(writeClaude('silent-claude', 0, '')), { version: null, failureReason: 'printed no version', isBinaryMissing: false });
+    assert.deepEqual(await readClaudeCodeVersion(writeClaude('silent-claude', 0, '')), { version: null, failureReason: 'printed nothing', isBinaryMissing: false });
     assert.deepEqual(await readClaudeCodeVersion(path.join(binDir, 'missing-claude')), { version: null, failureReason: 'exit ENOENT', isBinaryMissing: true });
   });
 

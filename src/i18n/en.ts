@@ -146,7 +146,7 @@ export const enDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'its version is still being read (a busy machine); run the check again in a few seconds',
   'doctor.cli_version_unreadable':
-    'installed, but it gave no version ({reason}); check that `claude --version` runs',
+    'but it gave no version ({reason}); check that `{binary} --version` runs',
   'doctor.no_admin_info':
     'cannot read bot rights — getChatMember failed',
 

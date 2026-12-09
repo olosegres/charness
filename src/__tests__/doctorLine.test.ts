@@ -57,19 +57,24 @@ test('the privacy hint offers making the bot an admin first, BotFather second �
 
 test('the claude line: installed when it told its version; otherwise a warning that says why — not found, still being read, or there but silent', () => {
   const label = enDict['doctor.claude_installed'];
-  assert.deepEqual(getClaudeDoctorLine({ kind: 'read', version: '2.1.310 (Claude Code)' }, t), { status: 'ok', label });
-  assert.deepEqual(getClaudeDoctorLine({ kind: 'reading' }, t), { status: 'warn', label, hint: enDict['doctor.cli_version_reading'] });
-  assert.deepEqual(getClaudeDoctorLine({ kind: 'missing' }, t), { status: 'warn', label, hint: enDict['doctor.cli_missing'] });
-  assert.deepEqual(
-    getClaudeDoctorLine({ kind: 'unreadable', failureReason: 'timed out after 20000 ms' }, t),
-    { status: 'warn', label, hint: 'installed, but it gave no version (timed out after 20000 ms); check that `claude --version` runs' },
-    'a binary that is there is never called «not found in PATH»',
+  const binary = '/opt/tools/claude';
+  assert.deepEqual(getClaudeDoctorLine({ kind: 'read', version: '2.1.310 (Claude Code)' }, binary, t), { status: 'ok', label });
+  assert.deepEqual(getClaudeDoctorLine({ kind: 'reading' }, binary, t), { status: 'warn', label, hint: enDict['doctor.cli_version_reading'] });
+  assert.deepEqual(getClaudeDoctorLine({ kind: 'missing' }, binary, t), { status: 'warn', label, hint: enDict['doctor.cli_missing'] });
+  const silentLine = getClaudeDoctorLine({ kind: 'unreadable', failureReason: 'printed nothing' }, binary, t);
+  assert.equal(
+    formatDoctorLine(silentLine, t),
+    '⚠️ claude CLI installed — but it gave no version (printed nothing); check that `/opt/tools/claude --version` runs',
+    'one sentence behind the label: «installed» and «no version» once each, the command names the binary the bot runs',
   );
 });
 
-test('doctor.cli_version_unreadable exists in every locale and keeps the {reason} placeholder', () => {
+test('doctor.cli_version_unreadable exists in every locale, keeps {reason} and {binary}, and does not repeat the label\'s «installed»', () => {
   assert.ok(checkKeyInAllLangs('doctor.cli_version_unreadable'));
   for (const locale of localeCodes) {
-    assert.ok(getKeyInLang(locale, 'doctor.cli_version_unreadable')?.includes('{reason}'), `doctor.cli_version_unreadable in ${locale} lost the {reason} placeholder`);
+    const hint = getKeyInLang(locale, 'doctor.cli_version_unreadable') ?? '';
+    assert.ok(hint.includes('{reason}') && hint.includes('{binary}'), `doctor.cli_version_unreadable in ${locale} lost a placeholder`);
+    const installedWord = (getKeyInLang(locale, 'doctor.claude_installed') ?? '').replace('claude CLI', '').trim();
+    assert.ok(!hint.includes(installedWord), `doctor.cli_version_unreadable in ${locale} repeats «${installedWord}» of the label`);
   }
 });

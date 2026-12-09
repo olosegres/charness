@@ -142,7 +142,7 @@ export const deDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'seine Version wird noch gelesen (ausgelastete Maschine); wiederhole die Prüfung in ein paar Sekunden',
   'doctor.cli_version_unreadable':
-    'installiert, gab aber keine Version aus ({reason}); prüfe, ob `claude --version` läuft',
+    'gab aber keine Version aus ({reason}); prüfe, ob `{binary} --version` läuft',
   'doctor.no_admin_info':
     'Bot-Rechte nicht lesbar — getChatMember fehlgeschlagen',
 

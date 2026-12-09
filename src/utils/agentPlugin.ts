@@ -62,7 +62,8 @@ export function getUnloadedAgentSkillsDir(pluginFlags: readonly string[], plugin
 /**
  * @name ClaudeCodeVersionReading
  * @description What `claude --version` gave: the version line (`2.1.310 (Claude Code)`), or `null` with why the read gave
- * none — `timed out after 20000 ms`, `exit ENOENT` (no such binary), `printed no version` — for the log, never the output;
+ * none — `timed out after 20000 ms`, `exit ENOENT` (no such binary), `printed nothing` — for the log and `/doctor`, never the
+ * output (keep a reason free of `_`, `*` and backticks: `/doctor` replies in legacy Markdown);
  * `isBinaryMissing`: the binary is not there at all (ENOENT), rather than there and silent.
  */
 export type ClaudeCodeVersionReading = { version: string } | { version: null; failureReason: string; isBinaryMissing: boolean };
@@ -117,7 +118,7 @@ async function runClaudeVersionRead(claudeBinary: string, timeoutMs: number): Pr
   try {
     const { stdout } = await execFileAsync(claudeBinary, ['--version'], { timeout: timeoutMs, encoding: 'utf8' });
     const version = stdout.split('\n')[0].trim();
-    return version ? { version } : { version: null, failureReason: 'printed no version', isBinaryMissing: false };
+    return version ? { version } : { version: null, failureReason: 'printed nothing', isBinaryMissing: false };
   } catch (e) {
     return { version: null, failureReason: getProcessFailureReason(e, timeoutMs), isBinaryMissing: checkIsMissingBinaryError(e) };
   }

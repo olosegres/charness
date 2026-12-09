@@ -142,7 +142,7 @@ export const ptDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'a sua versão ainda está a ser lida (máquina ocupada); repita a verificação dentro de alguns segundos',
   'doctor.cli_version_unreadable':
-    'instalado, mas não indicou a versão ({reason}); verifique se `claude --version` funciona',
+    'mas não indicou a versão ({reason}); verifique se `{binary} --version` funciona',
   'doctor.no_admin_info':
     'não é possível ler os direitos do bot — getChatMember falhou',
 

@@ -142,7 +142,7 @@ export const esDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'su versión aún se está leyendo (máquina ocupada); repite la comprobación en unos segundos',
   'doctor.cli_version_unreadable':
-    'instalado, pero no dio su versión ({reason}); comprueba que `claude --version` funciona',
+    'pero no dio su versión ({reason}); comprueba que `{binary} --version` funciona',
   'doctor.no_admin_info':
     'no se pueden leer los derechos del bot — getChatMember falló',
 

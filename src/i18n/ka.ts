@@ -142,7 +142,7 @@ export const kaDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'მისი ვერსია ჯერ კიდევ იკითხება (მანქანა დატვირთულია); რამდენიმე წამში გაიმეორეთ შემოწმება',
   'doctor.cli_version_unreadable':
-    'დაყენებულია, მაგრამ ვერსია არ გასცა ({reason}); შეამოწმეთ, მუშაობს თუ არა `claude --version`',
+    'მაგრამ ვერსია არ გასცა ({reason}); შეამოწმეთ, მუშაობს თუ არა `{binary} --version`',
   'doctor.no_admin_info':
     'Bot-ის უფლებების წაკითხვა ვერ ხერხდება — getChatMember ვერ შედგა',
 

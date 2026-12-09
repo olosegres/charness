@@ -41,14 +41,15 @@ export function getPrivacyDoctorLine(
 }
 
 /**
- * @description The «claude CLI installed» line of `/doctor`, from the bot's own read of the binary it launches: installed when
- * it told its version; a warning that says why otherwise — not found (auto-install offers itself on the first start), still
- * being read (a busy machine), or there but silent about its version, with the read's reason.
+ * @description The «claude CLI installed» line of `/doctor`, from the bot's own read of `claudeBinary`, the binary it launches:
+ * installed when it told its version; a warning that says why otherwise — not found (auto-install offers itself on the first
+ * start), still being read (a busy machine), or there but silent about its version, with the read's reason and the command to
+ * try (that binary, which need not be the `claude` on the operator's PATH).
  */
-export function getClaudeDoctorLine(display: ClaudeCodeVersionDisplay, translate: Translate): DoctorLine {
+export function getClaudeDoctorLine(display: ClaudeCodeVersionDisplay, claudeBinary: string, translate: Translate): DoctorLine {
   const label = translate('doctor.claude_installed');
   if (display.kind === 'read') return { status: 'ok', label };
   if (display.kind === 'reading') return { status: 'warn', label, hint: translate('doctor.cli_version_reading') };
   if (display.kind === 'missing') return { status: 'warn', label, hint: translate('doctor.cli_missing') };
-  return { status: 'warn', label, hint: translate('doctor.cli_version_unreadable', { reason: display.failureReason }) };
+  return { status: 'warn', label, hint: translate('doctor.cli_version_unreadable', { reason: display.failureReason, binary: claudeBinary }) };
 }

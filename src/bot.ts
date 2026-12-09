@@ -8736,7 +8736,7 @@ async function runDoctor(): Promise<DoctorLine[]> {
     getClaudeCodeVersionDisplay(getClaudeBinary()),
     checkCliPresent('opencode'),
   ]);
-  lines.push(getClaudeDoctorLine(claudeDisplay, t));
+  lines.push(getClaudeDoctorLine(claudeDisplay, getClaudeBinary(), t));
   lines.push({
     status: hasOpencode ? 'ok' : 'warn',
     label: t('doctor.opencode_installed'),

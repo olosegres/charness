@@ -148,7 +148,7 @@ export const ukDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'його версія ще читається (машина завантажена); повторіть перевірку за кілька секунд',
   'doctor.cli_version_unreadable':
-    'встановлено, але він не повідомив версію ({reason}); перевірте, що `claude --version` працює',
+    'але не повідомив версію ({reason}); перевірте, що `{binary} --version` працює',
   'doctor.no_admin_info':
     'не можу прочитати права бота — getChatMember failed',
 

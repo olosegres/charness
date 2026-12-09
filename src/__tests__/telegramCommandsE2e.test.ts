@@ -192,6 +192,8 @@ let charness: IsolatedCharness | null = null;
 let fakeTelegram: FakeTelegram;
 let defaultTmuxSessionsBefore: string[] = [];
 let authStateDir = '';
+/** The `CLAUDE_BIN` the instance runs (the fake behind its `auth` wrapper): `/doctor` names it in its hint. */
+let claudeBinaryPath = '';
 let topic: TopicDriver;
 let general: TopicDriver;
 /** The speech engines the voice steps talk to: one that answers, one that always fails, one that fails once. */
@@ -246,6 +248,20 @@ function getSessionLaunches(): FakeLaunch[] {
 /** How many times the fake `claude` was asked `--version` so far (each is one CLI process). */
 function countVersionCalls(): number {
   return readJsonLines<FakeLaunch>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.launches)).filter((launch) => launch.argv.length === 1 && launch.argv[0] === '--version').length;
+}
+
+/**
+ * Send `command` until its reply's Claude line no longer reads `readingText` («still being read»), within `replyTimeoutMs`:
+ * the line comes from a version read the command joins or starts and waits for only 2 s, and on a loaded runner a fresh fake
+ * `--version` (a new node process) can take longer. A reply while the read runs starts no second read.
+ */
+async function sendUntilClaudeLineSettles(command: string, replyMarker: string, readingText: string): Promise<FakeTelegramMessage> {
+  const deadline = Date.now() + replyTimeoutMs;
+  let reply = await topic.sendAndAwaitReply(command, replyMarker);
+  while (reply.text.includes(readingText) && Date.now() < deadline) {
+    reply = await topic.sendAndAwaitReply(command, replyMarker);
+  }
+  return reply;
 }
 
 /** The fake answers `--version` after this long while the flow keeps the delay file (`fakeClaudeVersionDelayFileName`). */
@@ -392,7 +408,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
       DATA_DIR: layout.dataDir,
       WORK_ROOT: layout.workRoot,
       TMUX_TMPDIR: layout.tmuxTmpDir,
-      CLAUDE_BIN: writeClaudeLauncherWithAuth(layout),
+      CLAUDE_BIN: (claudeBinaryPath = writeClaudeLauncherWithAuth(layout)),
       // A free port nothing listens on: the boot's OpenCode pre-start finds no server and no binary, and gives up.
       OPENCODE_URL: `http://127.0.0.1:${await getUnservedPort()}`,
       SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
@@ -430,11 +446,14 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
       assert.ok(doctor.text.includes(readingLine), `neither installed nor missing yet:\n${doctor.text}`);
       assert.equal(countVersionCalls(), 1, 'both joined the boot\'s read: no CLI of their own');
 
-      // The CLI is there but gives no version: /doctor says so, with the reason — never «not found in PATH».
+      // The CLI is there but gives no version. A failed read is not kept: once the boot's read ended so, /doctor starts a read of
+      // its own (refused at once now the delay is gone) and says the CLI gave no version, with the reason and the binary the
+      // bot runs — never «not found in PATH».
       fs.rmSync(delayPath, { force: true });
       await getCharness().waitFor('the boot\'s read to end without a version', bootVersionReadDelayMs + replyTimeoutMs, () => getCharness().output.includes('--version` gave no version: exit 1'));
-      const silentDoctor = await topic.sendAndAwaitReply('/doctor', 'Charness Doctor');
-      const silentLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claude_installed']).replace('{hint}', enDict['doctor.cli_version_unreadable'].replace('{reason}', 'exit 1'));
+      const silentDoctor = await sendUntilClaudeLineSettles('/doctor', 'Charness Doctor', readingLine);
+      const silentHint = enDict['doctor.cli_version_unreadable'].replace('{reason}', 'exit 1').replace('{binary}', claudeBinaryPath);
+      const silentLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claude_installed']).replace('{hint}', silentHint);
       assert.ok(silentDoctor.text.includes(silentLine), `installed, but silent about its version:\n${silentDoctor.text}`);
       const claudeMissingLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claude_installed']).replace('{hint}', enDict['doctor.cli_missing']);
       assert.ok(!silentDoctor.text.includes(claudeMissingLine), 'Claude Code is not called missing');
@@ -442,7 +461,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
       fs.rmSync(delayPath, { force: true });
       fs.rmSync(refusalPath, { force: true });
     }
-    const version = await topic.sendAndAwaitReply('/version', 'Charness');
+    const version = await sendUntilClaudeLineSettles('/version', 'Charness', `claude: ${enDict['version.reading']}`);
     assert.ok(version.text.includes(`claude: ${fakeClaudeVersion}`), `once the CLI answers, it is read again:\n${version.text}`);
     await topic.sendAndAwaitReply(`/bind ${projectFolder}`, `Bound to \`${projectFolder}\``);
   });

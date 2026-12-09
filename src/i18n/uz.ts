@@ -142,7 +142,7 @@ export const uzDict: Record<string, string> = {
   'doctor.cli_version_reading':
     'uning versiyasi hali o\'qilmoqda (mashina band); bir necha soniyadan keyin tekshiruvni qaytaring',
   'doctor.cli_version_unreadable':
-    'o\'rnatilgan, lekin versiyasini bermadi ({reason}); `claude --version` ishlashini tekshiring',
+    'lekin versiyasini bermadi ({reason}); `{binary} --version` ishlashini tekshiring',
   'doctor.no_admin_info':
     'Bot huquqlarini o‘qib bo‘lmadi — getChatMember muvaffaqiyatsiz',
 
