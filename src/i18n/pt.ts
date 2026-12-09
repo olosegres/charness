@@ -631,7 +631,7 @@ export const ptDict: Record<string, string> = {
   'connect.invalid_provider': '❌ ID de provider inválido `{provider}`. Exemplo: /connect openai',
   'connect.unsupported_provider': '⚠️ O provider `{provider}` não suporta um login por API key simples neste fluxo. Usa a UI/CLI do OpenCode para este provider.',
   'connect.unsupported_backend': 'A auth de provider OpenCode não está disponível neste build.',
-  'connect.failed': '⚠️ Falha ao ligar {provider}: {reason}',
+  'connect.failed': '❌ {account} não foi ligada: {reason}',
   'connect.cancelled': 'Introdução de API key cancelada.',
   'connect.pick_method': '🔐 {account} — como iniciar sessão?',
   'connect.no_methods': '⚠️ O OpenCode não conhece nenhum método de início de sessão para {account}.',

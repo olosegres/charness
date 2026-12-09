@@ -631,7 +631,7 @@ export const frDict: Record<string, string> = {
   'connect.invalid_provider': '❌ ID de provider invalide `{provider}`. Exemple : /connect openai',
   'connect.unsupported_provider': '⚠️ Le provider `{provider}` ne prend pas en charge la connexion par clé API simple via ce flux. Utilisez l\'UI/CLI OpenCode pour ce provider.',
   'connect.unsupported_backend': 'L\'auth de provider OpenCode n\'est pas disponible dans ce build.',
-  'connect.failed': '⚠️ Échec de la connexion à {provider} : {reason}',
+  'connect.failed': '❌ {account} n\'a pas été connecté : {reason}',
   'connect.cancelled': 'Saisie de clé API annulée.',
   'connect.pick_method': '🔐 {account} — comment se connecter ?',
   'connect.no_methods': '⚠️ OpenCode ne connaît aucune méthode de connexion pour {account}.',

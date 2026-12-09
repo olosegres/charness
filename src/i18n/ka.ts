@@ -631,7 +631,7 @@ export const kaDict: Record<string, string> = {
   'connect.invalid_provider': '❌ არასწორი პროვაიდერის id `{provider}`. მაგალითი: /connect openai',
   'connect.unsupported_provider': '⚠️ პროვაიდერი `{provider}` არ უჭერს მხარს მარტივი API-გასაღებით შესვლას ამ პროცესით. გამოიყენეთ OpenCode UI/CLI ამ პროვაიდერისთვის.',
   'connect.unsupported_backend': 'ამ ბილდში OpenCode პროვაიდერის ავთენტიფიკაცია მიუწვდომელია.',
-  'connect.failed': '⚠️ {provider}-ის დაკავშირება ვერ მოხერხდა: {reason}',
+  'connect.failed': '❌ {account} არ დაკავშირდა: {reason}',
   'connect.cancelled': 'API გასაღების შეყვანა გაუქმებულია.',
   'connect.pick_method': '🔐 {account} — როგორ შევიდეთ?',
   'connect.no_methods': '⚠️ OpenCode-მა {account}-ის შესვლის გზა არ იცის.',

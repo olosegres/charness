@@ -3,6 +3,7 @@ import type { Locale } from './i18n';
 import type { OpenCodeAuthMethod } from './utils/openCodeAuthLogin';
 import type { OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { ProviderDisconnectResult } from './utils/providerDisconnectPlan';
+import type { ProviderConnectResult } from './utils/providerConnectPlan';
 import type { McpHealOutcome } from './utils/claudeMcpHeal';
 import type { SessionKey } from './sessionKey';
 import type { OutboundHints } from './platform/outbound';
@@ -1316,14 +1317,14 @@ export interface AgentAdapter extends EventEmitter {
   // — Model selection —
 
   /**
-   * Connect a provider account for this backend using an API key. Same return
-   * convention as {@link setModel}: resolves to `null` on success, or a short
-   * user-facing error string on failure.
+   * Connect a provider account for this backend using an API key, and say what that did — connected, an id that is no provider's,
+   * an empty key, a provider with no simple API-key sign-in, or a failure with its reason. The caller words it with the account's
+   * name (`getProviderConnectFailureReply`).
    *
    * Optional (optional-method pattern): OpenCode implements provider auth;
    * Claude/Terminal do not.
    */
-  connectProvider?(key: SessionKey, providerId: string, apiKey: string): Promise<string | null>;
+  connectProvider?(key: SessionKey, providerId: string, apiKey: string): Promise<ProviderConnectResult>;
 
   /**
    * Disconnect a provider: remove the credentials this backend stores for it, and say what that did — removed, still active

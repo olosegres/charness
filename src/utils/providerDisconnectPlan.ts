@@ -11,6 +11,7 @@
  */
 
 import { t } from '../i18n';
+import { normalizeProviderId } from './openCodeProviderCatalog';
 
 /**
  * @name ProviderDisconnectOutcome
@@ -143,10 +144,6 @@ export function getDisconnectPickerProviderAt(
   if (messageId === null || !Number.isInteger(index) || index < 0) return null;
   const providers = snapshots.get(buildDisconnectPickerKey(threadKeyString, messageId));
   return providers?.[index] ?? null;
-}
-
-function normalizeProviderId(providerId: string): string {
-  return providerId.trim().toLowerCase();
 }
 
 /**

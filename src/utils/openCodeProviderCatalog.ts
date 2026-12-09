@@ -13,6 +13,11 @@ export function checkIsValidProviderId(providerId: string): boolean {
   return providerIdRe.test(providerId);
 }
 
+/** A provider id as typed (`OpenRouter`, ` openai `) → the id OpenCode keys it by; {@link checkIsValidProviderId} says whether it is one. */
+export function normalizeProviderId(providerId: string): string {
+  return providerId.trim().toLowerCase();
+}
+
 /**
  * How OpenCode enables a provider (`Provider.Info.source`): `env` — a key in an environment variable, `config` —
  * `opencode.json`, `api` — a credential in its own sign-in store, `custom` — a provider's own loader (OpenCode Zen's free

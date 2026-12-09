@@ -631,7 +631,7 @@ export const esDict: Record<string, string> = {
   'connect.invalid_provider': '❌ ID de provider inválido `{provider}`. Ejemplo: /connect openai',
   'connect.unsupported_provider': '⚠️ El provider `{provider}` no soporta un inicio de sesión por API key simple mediante este flujo. Usa la UI/CLI de OpenCode para este provider.',
   'connect.unsupported_backend': 'La auth de provider OpenCode no está disponible en este build.',
-  'connect.failed': '⚠️ Error al conectar {provider}: {reason}',
+  'connect.failed': '❌ {account} no se conectó: {reason}',
   'connect.cancelled': 'Entrada de API key cancelada.',
   'connect.pick_method': '🔐 {account} — ¿cómo iniciar sesión?',
   'connect.no_methods': '⚠️ OpenCode no conoce ningún método de inicio de sesión para {account}.',

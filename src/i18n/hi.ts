@@ -631,7 +631,7 @@ export const hiDict: Record<string, string> = {
   'connect.invalid_provider': '❌ अमान्य प्रदाता id `{provider}`। उदाहरण: /connect openai',
   'connect.unsupported_provider': '⚠️ प्रदाता `{provider}` इस प्रवाह के माध्यम से सरल API-key लॉगिन का समर्थन नहीं करता। इस प्रदाता के लिए OpenCode UI/CLI का उपयोग करें।',
   'connect.unsupported_backend': 'इस बिल्ड में OpenCode प्रदाता प्रमाणीकरण उपलब्ध नहीं।',
-  'connect.failed': '⚠️ {provider} कनेक्ट करने में विफल: {reason}',
+  'connect.failed': '❌ {account} साइन इन नहीं हुआ: {reason}',
   'connect.cancelled': 'API key प्रविष्टि रद्द।',
   'connect.pick_method': '🔐 {account} — साइन इन कैसे करें?',
   'connect.no_methods': '⚠️ OpenCode {account} के लिए कोई साइन-इन तरीका नहीं जानता।',

@@ -631,7 +631,7 @@ export const deDict: Record<string, string> = {
   'connect.invalid_provider': '❌ Ungültige Provider-ID `{provider}`. Beispiel: /connect openai',
   'connect.unsupported_provider': '⚠️ Provider `{provider}` unterstützt keinen einfachen API-Key-Login über diesen Ablauf. Verwende die OpenCode-UI/CLI für diesen Provider.',
   'connect.unsupported_backend': 'OpenCode-Provider-Auth ist in diesem Build nicht verfügbar.',
-  'connect.failed': '⚠️ Verbinden von {provider} fehlgeschlagen: {reason}',
+  'connect.failed': '❌ {account} wurde nicht angemeldet: {reason}',
   'connect.cancelled': 'API-Key-Eingabe abgebrochen.',
   'connect.pick_method': '🔐 {account} — wie anmelden?',
   'connect.no_methods': '⚠️ OpenCode kennt keine Anmeldemethode für {account}.',

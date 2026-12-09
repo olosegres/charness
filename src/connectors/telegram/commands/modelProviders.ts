@@ -8,7 +8,7 @@ import { openCodeAdapterName } from '../../../adapters/adapterNames';
 import type { AgentAdapter, EffortSetOutcome } from '../../../types';
 import type { SessionKey } from '../../../sessionKey';
 import { keyToString } from '../../../sessionKey';
-import { checkIsValidProviderId } from '../../../utils/openCodeProviderCatalog';
+import { checkIsValidProviderId, normalizeProviderId } from '../../../utils/openCodeProviderCatalog';
 import { t } from '../../../i18n';
 import {
   type ModelCatalog,
@@ -41,6 +41,7 @@ import {
   getDisconnectPickerProviderAt,
   getProviderDisconnectReply,
 } from '../../../utils/providerDisconnectPlan';
+import { getProviderConnectFailureReply } from '../../../utils/providerConnectPlan';
 import type { InboundCommand } from '../../../platform/inbound';
 import { checkIsApiError, getErrorDescription } from '../../../sendErrorClassifier';
 import { getModelSetReplyDecision } from '../../../utils/modelSetReplyDecision';
@@ -146,10 +147,10 @@ function getConnectCommandArgs(parsed: InboundCommand): ConnectCommandArgs {
     if (checkLooksLikeProviderApiKey(onlyArg)) {
       return { providerId: defaultConnectProviderId, apiKey: onlyArg };
     }
-    return { providerId: onlyArg.toLowerCase(), apiKey: null };
+    return { providerId: normalizeProviderId(onlyArg), apiKey: null };
   }
   return {
-    providerId: args[0].trim().toLowerCase(),
+    providerId: normalizeProviderId(args[0]),
     apiKey: args.slice(1).join(' ').trim(),
   };
 }
@@ -582,12 +583,13 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await replyToThread(key, t('connect.unsupported_backend'));
       return;
     }
-    const connectError = await adapter.connectProvider(key, providerId, trimmedApiKey);
-    if (connectError) {
-      await replyToThread(key, connectError);
+    const result = await adapter.connectProvider(key, providerId, trimmedApiKey);
+    const account = await getOpenCodeAccountTitle(providerId, undefined);
+    if (result.kind !== 'connected') {
+      // Named as the prompt that asked for the key named it (`«Team» (OpenRouter)`), not by the provider id.
+      await replyToThread(key, getProviderConnectFailureReply(result, { account: formatOpenCodeAccountTitle(account), providerId }));
       return;
     }
-    const account = await getOpenCodeAccountTitle(providerId, undefined);
     const confirmation = t('connect.apiKey_success_account', { name: account.name, provider: account.providerName });
     // As for a named login: the hint to add it to the `/limits_autoswitch` list when the list holds OpenCode rungs but none for it.
     await replyToThread(key, appendLimitsListNote(confirmation, account.name, checkIsOpenCodeAccountMissingFromLimitsList(providerId, undefined)));
@@ -655,10 +657,17 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    * enables it from an environment variable (the `openrouter` / `OPENROUTER_API_KEY` case that `DELETE /auth/:id` cannot touch, and the
    * reason `/model` also has a bot-side hide toggle), or a failure.
    */
-  async function applyProviderDisconnect(key: SessionKey, providerId: string): Promise<void> {
+  async function applyProviderDisconnect(key: SessionKey, typedProviderId: string): Promise<void> {
     const adapter = getProviderAuthAdapter();
     if (!adapter.disconnectProvider) {
       await replyToThread(key, t('disconnect.unsupported_backend'));
+      return;
+    }
+    // The id OpenCode keys the provider by, checked once: its name is read by it (`/disconnect OpenRouter` names «Team»), and an id that
+    // is no provider's reads no catalog and asks OpenCode nothing.
+    const providerId = normalizeProviderId(typedProviderId);
+    if (!checkIsValidProviderId(providerId)) {
+      await replyToThread(key, getProviderDisconnectReply({ kind: 'invalidProvider' }, { account: typedProviderId, providerId: typedProviderId }));
       return;
     }
     // Named before the sign-in goes: the name the operator gave the store login is released with it.

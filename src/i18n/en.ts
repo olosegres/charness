@@ -643,7 +643,7 @@ export const enDict: Record<string, string> = {
   'connect.invalid_provider': '❌ Invalid provider id `{provider}`. Example: /connect openai',
   'connect.unsupported_provider': '⚠️ Provider `{provider}` does not support a simple API-key login through this flow. Use the OpenCode UI/CLI for this provider.',
   'connect.unsupported_backend': 'OpenCode provider auth is not available in this build.',
-  'connect.failed': '⚠️ Failed to connect {provider}: {reason}',
+  'connect.failed': '❌ {account} was not signed in: {reason}',
   'connect.cancelled': 'API key entry cancelled.',
   'connect.pick_method': '🔐 {account} — how to sign in?',
   'connect.no_methods': '⚠️ OpenCode knows no sign-in method for {account}.',

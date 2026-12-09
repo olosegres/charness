@@ -11,7 +11,7 @@ import { checkIsShortStatedReset, classifyAgentApiError, usageLimitDefaultMs } f
 import { checkIsInstalled, defaultOpenCodeUrl, installTool, checkIsOpenCodeServerRunning, ensureOpenCodeServer, getOpenCodeChildEnv, getOpenCodeServerAuthHeaders, getOpenCodeServerHealth, getToolCommand, getToolLaunch, onOpenCodeServerExit, readOpenCodeServerExposure, readOpenCodeServerLaunch, restartOpenCodeServer, type OpenCodeServerExposure } from '../installManager';
 import { createOpenCodeProfileServer } from './openCodeProfileServer';
 import { getOpenCodeProfileEnv, type OpenCodeProfile } from '../utils/openCodeProfiles';
-import { checkIsValidProviderId, parseOpenCodeProviderCatalog, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
+import { checkIsValidProviderId, normalizeProviderId, parseOpenCodeProviderCatalog, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import { resolveDataDir } from '../state';
 import { appendDiagLog } from '../diagLog';
 import { sleep } from '../utils';
@@ -50,6 +50,7 @@ import {
 } from '../openCodeSessionTitle';
 import { clampEffortToAvailable, getInstanceDefaultEffort } from '../effortLevels';
 import { getProviderDisconnectOutcome, type ProviderDisconnectResult } from '../utils/providerDisconnectPlan';
+import type { ProviderConnectResult } from '../utils/providerConnectPlan';
 import { getSseStreamTransition } from '../utils/sseStreamLifecycle';
 import {
   buildDelegatingStatusText,
@@ -3020,19 +3021,15 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * (including OpenRouter) use the generic API-key method synthesized from the
    * full `/provider` catalog.
    */
-  async connectProvider(_key: SessionKey, providerId: string, apiKey: string): Promise<string | null> {
-    const normalizedProviderId = providerId.trim().toLowerCase();
-    if (!checkIsValidProviderId(normalizedProviderId)) {
-      return t('connect.invalid_provider', { provider: providerId });
-    }
+  async connectProvider(_key: SessionKey, providerId: string, apiKey: string): Promise<ProviderConnectResult> {
+    const normalizedProviderId = normalizeProviderId(providerId);
+    if (!checkIsValidProviderId(normalizedProviderId)) return { kind: 'invalidProvider' };
     const trimmedApiKey = apiKey.trim();
-    if (!trimmedApiKey) return t('connect.empty_key');
+    if (!trimmedApiKey) return { kind: 'emptyKey' };
 
     try {
       const methods = await this.fetchProviderAuthMethods(normalizedProviderId);
-      if (!methods.some(checkIsSimpleApiMethod)) {
-        return t('connect.unsupported_provider', { provider: normalizedProviderId });
-      }
+      if (!methods.some(checkIsSimpleApiMethod)) return { kind: 'unsupportedProvider' };
 
       await this.apiRequest(
         'PUT',
@@ -3041,11 +3038,11 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       );
       resetOpenCodeProviderCaches();
       console.log(`[OpenCode] Connected provider: ${normalizedProviderId}`);
-      return null;
+      return { kind: 'connected' };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       console.warn(`[OpenCode] provider connect failed for ${normalizedProviderId}:`, reason);
-      return t('connect.failed', { provider: normalizedProviderId, reason });
+      return { kind: 'failed', reason };
     }
   }
 
@@ -3064,7 +3061,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * provider" toggle in `/model` exists for.
    */
   async disconnectProvider(_key: SessionKey, providerId: string): Promise<ProviderDisconnectResult> {
-    const normalizedProviderId = providerId.trim().toLowerCase();
+    const normalizedProviderId = normalizeProviderId(providerId);
     if (!checkIsValidProviderId(normalizedProviderId)) return { kind: 'invalidProvider' };
 
     try {

@@ -637,7 +637,7 @@ export const ukDict: Record<string, string> = {
   'connect.invalid_provider': '❌ Некоректний provider id `{provider}`. Наприклад: /connect openai',
   'connect.unsupported_provider': '⚠️ Provider `{provider}` не підтримує простий вхід через API key у цьому flow. Скористайся OpenCode UI/CLI для цього provider.',
   'connect.unsupported_backend': 'OpenCode provider auth недоступний у цій збірці.',
-  'connect.failed': '⚠️ Не вдалося підключити {provider}: {reason}',
+  'connect.failed': '❌ {account} не підключено: {reason}',
   'connect.cancelled': 'Введення API key скасовано.',
   'connect.pick_method': '🔐 {account} — як увійти?',
   'connect.no_methods': '⚠️ OpenCode не знає способу входу для {account}.',

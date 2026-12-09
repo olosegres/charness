@@ -573,7 +573,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     const adapter = getAdapter('opencode');
     const realConnect = adapter.connectProvider;
     const connected: string[] = [];
-    adapter.connectProvider = async (_key, providerId) => { connected.push(providerId); return null; };
+    adapter.connectProvider = async (_key, providerId) => { connected.push(providerId); return { kind: 'connected' }; };
     try {
       isAccountMissingFromLimitsList = true;
       await modelProviders.handleProviderConnectKey(harness.key, 'openrouter', 'sk-or-test-0123456789', null);
@@ -609,6 +609,40 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       assert.match(harness.replies.at(-1)?.text ?? '', /\.\.\/openai/);
     } finally {
       adapter.disconnectProvider = realDisconnect;
+    }
+  });
+
+  it('/disconnect with the id typed in capitals names the account by the id OpenCode keys it by; an id that is no provider\'s reads no name and asks OpenCode nothing (mini-review 4, nit 1)', async () => {
+    const adapter = getAdapter('opencode');
+    const realDisconnect = adapter.disconnectProvider;
+    const asked: string[] = [];
+    let titleReads = 0;
+    whileTitleIsRead = () => { titleReads += 1; };
+    try {
+      adapter.disconnectProvider = async (_key, providerId) => { asked.push(providerId); return { kind: 'removed' }; };
+      await harness.runCommand('disconnect', ' OpenAI ');
+      assert.deepEqual(asked, ['openai'], 'the adapter gets the normalized id');
+      assert.equal(harness.replies.at(-1)?.text, '✅ «openai» (OpenAI) removed — its sign-in left OpenCode’s own store.');
+      const readsBefore = titleReads;
+      await harness.runCommand('disconnect', '../openai');
+      assert.deepEqual(asked, ['openai'], 'an invalid id never reaches OpenCode');
+      assert.equal(titleReads, readsBefore, 'nor is a name read for it');
+      assert.match(harness.replies.at(-1)?.text ?? '', /Invalid provider id \.\.\/openai/);
+    } finally {
+      adapter.disconnectProvider = realDisconnect;
+      whileTitleIsRead = null;
+    }
+  });
+
+  it('a store login\'s API key that OpenCode refuses: the answer names the account, as the prompt that asked for the key did (mini-review 4, nit 3)', async () => {
+    const adapter = getAdapter('opencode');
+    const realConnect = adapter.connectProvider;
+    adapter.connectProvider = async () => ({ kind: 'failed', reason: 'the server is down' });
+    try {
+      await modelProviders.handleProviderConnectKey(harness.key, 'openai', 'sk-test-0123456789abcdef', null);
+      assert.equal(harness.replies.at(-1)?.text, '❌ «openai» (OpenAI) was not signed in: the server is down');
+    } finally {
+      adapter.connectProvider = realConnect;
     }
   });
 

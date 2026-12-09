@@ -631,7 +631,7 @@ export const uzDict: Record<string, string> = {
   'connect.invalid_provider': '❌ Yaroqsiz provayder id `{provider}`. Misol: /connect openai',
   'connect.unsupported_provider': '⚠️ `{provider}` provayderi ushbu oqim orqali oddiy API-kalit kirishini qo‘llab-quvvatlamaydi. Ushbu provayder uchun OpenCode UI/CLI dan foydalaning.',
   'connect.unsupported_backend': 'Ushbu build da OpenCode provayder autentifikatsiyasi mavjud emas.',
-  'connect.failed': '⚠️ {provider} ulanmadi: {reason}',
+  'connect.failed': '❌ {account} ulanmadi: {reason}',
   'connect.cancelled': 'API kalit kiritish bekor qilindi.',
   'connect.pick_method': '🔐 {account} — qanday kirish kerak?',
   'connect.no_methods': '⚠️ OpenCode {account} uchun kirish usulini bilmaydi.',

@@ -635,7 +635,7 @@ export const ruDict: Record<string, string> = {
   'connect.invalid_provider': '❌ Некорректный provider id `{provider}`. Например: /connect openai',
   'connect.unsupported_provider': '⚠️ Provider `{provider}` не поддерживает простой API-key вход через этот flow. Используй OpenCode UI/CLI для этого provider.',
   'connect.unsupported_backend': 'OpenCode provider auth недоступен в этом билде.',
-  'connect.failed': '⚠️ Не удалось подключить {provider}: {reason}',
+  'connect.failed': '❌ {account} не подключён: {reason}',
   'connect.cancelled': 'Ввод API key отменён.',
   'connect.pick_method': '🔐 {account} — как войти?',
   'connect.no_methods': '⚠️ OpenCode не знает способа входа для {account}.',

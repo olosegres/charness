@@ -32,7 +32,7 @@ import {
   type OpenCodeProfile,
 } from '../../../utils/openCodeProfiles';
 import { modelPickerNoopCallback } from '../../../utils/modelPickerPlan';
-import { checkIsValidProviderId, getOpenCodeProviderName, type OpenCodeProviderCatalog } from '../../../utils/openCodeProviderCatalog';
+import { checkIsValidProviderId, getOpenCodeProviderName, normalizeProviderId, type OpenCodeProviderCatalog } from '../../../utils/openCodeProviderCatalog';
 import { checkIsProviderKeyShaped } from '../../../utils/openCodeAuthLogin';
 import {
   accountAddMenuCallback,
@@ -892,7 +892,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
 
   /** The captured provider id (➕ «✍️ Type a provider id»): the name step of a new account of it; a bad id keeps the capture armed. */
   async function submitProviderId(key: SessionKey, text: string): Promise<void> {
-    const providerId = text.trim().toLowerCase();
+    const providerId = normalizeProviderId(text);
     if (!checkIsValidProviderId(providerId)) {
       await replyToThread(key, `${t('connect.invalid_provider', { provider: providerId })}\n${t('login.esc_hint')}`);
       return;

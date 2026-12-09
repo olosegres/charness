@@ -631,7 +631,7 @@ export const zhDict: Record<string, string> = {
   'connect.invalid_provider': '❌ 无效的 provider id `{provider}`。示例：/connect openai',
   'connect.unsupported_provider': '⚠️ Provider `{provider}` 不支持通过此流程的简单 API key 登录。请为此 provider 使用 OpenCode UI/CLI。',
   'connect.unsupported_backend': '此构建中不可用 OpenCode provider 认证。',
-  'connect.failed': '⚠️ 连接 {provider} 失败：{reason}',
+  'connect.failed': '❌ {account} 未能登录：{reason}',
   'connect.cancelled': 'API key 输入已取消。',
   'connect.pick_method': '🔐 {account} — 如何登录？',
   'connect.no_methods': '⚠️ OpenCode 不知道 {account} 的任何登录方式。',

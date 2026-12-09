@@ -58,7 +58,7 @@ describe('OpenCodeAdapter.connectProvider', () => {
 
     const result = await adapter.connectProvider(key, 'openai', ' sk-test-secret ');
 
-    assert.equal(result, null);
+    assert.deepEqual(result, { kind: 'connected' });
     assert.deepEqual(calls, [
       { method: 'GET', urlPath: '/provider/auth', body: undefined },
       {
@@ -74,7 +74,7 @@ describe('OpenCodeAdapter.connectProvider', () => {
 
     const result = await adapter.connectProvider(key, 'gitlab', 'glpat-test-secret');
 
-    assert.ok(typeof result === 'string' && result.includes('gitlab'));
+    assert.deepEqual(result, { kind: 'unsupportedProvider' });
     assert.deepEqual(calls, [{ method: 'GET', urlPath: '/provider/auth', body: undefined }]);
   });
 
@@ -86,7 +86,7 @@ describe('OpenCodeAdapter.connectProvider', () => {
 
     const result = await adapter.connectProvider(key, 'openrouter', 'sk-or-test-secret');
 
-    assert.equal(result, null);
+    assert.deepEqual(result, { kind: 'connected' });
     assert.deepEqual(calls, [
       { method: 'GET', urlPath: '/provider/auth', body: undefined },
       { method: 'GET', urlPath: '/provider', body: undefined },
@@ -103,7 +103,7 @@ describe('OpenCodeAdapter.connectProvider', () => {
 
     const result = await adapter.connectProvider(key, 'not-a-provider', 'sk-test-secret');
 
-    assert.ok(typeof result === 'string' && result.includes('not-a-provider'));
+    assert.deepEqual(result, { kind: 'unsupportedProvider' });
     assert.deepEqual(calls, [
       { method: 'GET', urlPath: '/provider/auth', body: undefined },
       { method: 'GET', urlPath: '/provider', body: undefined },
@@ -115,7 +115,7 @@ describe('OpenCodeAdapter.connectProvider', () => {
 
     const result = await adapter.connectProvider(key, '../openai', 'sk-test-secret');
 
-    assert.ok(typeof result === 'string' && result.length > 0);
+    assert.deepEqual(result, { kind: 'invalidProvider' });
     assert.equal(calls.length, 0);
   });
 });
@@ -135,7 +135,7 @@ describe('OpenCodeAdapter.getProviderCatalog', () => {
     assert.deepEqual(await adapter.getProviderCatalog(), expected);
     assert.equal(calls.filter((call) => call.urlPath === '/provider').length, 1);
 
-    assert.equal(await adapter.connectProvider(key, 'openai', 'sk-test-secret'), null);
+    assert.deepEqual(await adapter.connectProvider(key, 'openai', 'sk-test-secret'), { kind: 'connected' });
     await adapter.getProviderCatalog();
     assert.equal(calls.filter((call) => call.urlPath === '/provider').length, 2);
   });

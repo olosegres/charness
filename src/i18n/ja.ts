@@ -631,7 +631,7 @@ export const jaDict: Record<string, string> = {
   'connect.invalid_provider': '❌ 無効なプロバイダー id `{provider}`。例: /connect openai',
   'connect.unsupported_provider': '⚠️ プロバイダー `{provider}` はこのフローでのシンプル API key ログインをサポートしていません。このプロバイダーには OpenCode UI/CLI を使用してください。',
   'connect.unsupported_backend': 'このビルドでは OpenCode プロバイダー認証は利用できません。',
-  'connect.failed': '⚠️ {provider} の接続に失敗: {reason}',
+  'connect.failed': '❌ {account} はサインインされませんでした：{reason}',
   'connect.cancelled': 'API key 入力がキャンセルされました。',
   'connect.pick_method': '🔐 {account} — サインイン方法は？',
   'connect.no_methods': '⚠️ OpenCode は {account} のサインイン方法を知りません。',
