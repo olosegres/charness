@@ -73,7 +73,7 @@ function backoffMs(attempt: number): number {
 export interface DownloadOptions {
   /** Reuse a warm keep-alive agent (HTTPS only). Cuts the cold-handshake stall. */
   agent?: https.Agent;
-  /** Per-attempt socket timeout. */
+  /** Per-attempt socket timeout: the most a download (or a `--local` server's copy) may wait with nothing coming. */
   timeoutMs?: number;
   /** Number of RETRIES after the first attempt (so attempts = retries + 1). */
   retries?: number;
@@ -111,41 +111,85 @@ function parseLink(link: string, base?: URL): URL | null {
   }
 }
 
+/** @description A failure to write the copy on the bot's own side: final, and named by its errno code only (the message quotes the path). */
+function createWriteFailedError(error: unknown): DownloadError {
+  return new DownloadError(`Write failed: ${getErrnoCode(error) ?? 'unknown error'}`, { retryable: false, cause: error });
+}
+
+/**
+ * @description Make a private folder (mode 700) for a download's copy, as `mkdtemp(prefix)` does: a random name no other local
+ * user can guess, read or plant a link at. A folder that cannot be made (a temp folder that is not there, a full disk) is the
+ * download's own write failure, named by its errno code only.
+ */
+export async function createPrivateDownloadFolder(prefix: string): Promise<string> {
+  try {
+    return await dataDirFs.promises.mkdtemp(prefix);
+  } catch (error) {
+    throw createWriteFailedError(error);
+  }
+}
+
+/**
+ * How many local copies gave up while their read was still blocked. Each such read holds one of Node's few thread-pool threads
+ * (fs, dns) until the disk answers; a new copy from that disk would block another, and a few of them stall the whole bot.
+ */
+let stuckLocalReadCount = 0;
+
 /**
  * @description Copy the file a `--local` Bot API server named by its absolute `filePath` from the local disk: the server keeps
- * its file, the caller gets its own copy at `destPath`. The path is read exactly as the server named it. The copy gives up
- * after `timeoutMs` (the server's folder is often a network or Docker mount, and a stalled one would hold the topic's voice
- * queue forever). A failure is final (the server finished writing the file before it answered, so a retry finds the same),
- * leaves nothing at `destPath`, and names only its errno code — the path holds the bot token.
+ * its file, the caller gets its own copy at `destPath`. The path is read exactly as the server named it. The copy gives up when
+ * nothing comes for `timeoutMs` (an idle limit, like the HTTP download's socket timeout: a slow but moving network mount gets
+ * the whole file, a stalled one would hold the topic's voice queue forever); while a read that gave up is still blocked, a new
+ * copy is refused at once. A read failure is final (the server finished writing the file before it answered, so a retry finds
+ * the same) and names only its errno code — the path holds the bot token; a failure to write `destPath` is a write failure.
+ * Nothing is left at `destPath`.
  */
 export async function copyLocalBotApiFile(filePath: string, destPath: string, options: { timeoutMs?: number } = {}): Promise<void> {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const leadIn = 'Could not read the file the local Bot API server keeps on its disk';
+  if (stuckLocalReadCount > 0) {
+    throw new DownloadError(`${leadIn}: an earlier read from that disk is still stuck`, { retryable: false, localFileFailure: 'unreadable' });
+  }
+  const idleLimitMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const stopCopy = new AbortController();
+  const source = fs.createReadStream(filePath);
   const destination = dataDirFs.createWriteStream(destPath);
-  const copy = pipeline(fs.createReadStream(filePath), destination, { signal: stopCopy.signal });
+  // The stream that failed first decides the kind of failure: `pipeline` destroys the other one with its own error after it.
+  let failedSide: 'read' | 'write' | null = null;
+  source.once('error', () => { failedSide ??= 'read'; });
+  destination.once('error', () => { failedSide ??= 'write'; });
+  const copy = pipeline(source, destination, { signal: stopCopy.signal });
   // Raced, not awaited alone: a stopped copy settles only once its read returns, and a read from a stalled mount may never.
   let timer: NodeJS.Timeout | undefined;
-  const timeLimit = new Promise<typeof localCopyTimedOut>((resolve) => { timer = setTimeout(() => resolve(localCopyTimedOut), timeoutMs); });
+  let endIdle: (value: typeof localCopyTimedOut) => void = () => {};
+  const idleLimit = new Promise<typeof localCopyTimedOut>((resolve) => { endIdle = resolve; });
+  const armIdleLimit = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => endIdle(localCopyTimedOut), idleLimitMs);
+  };
+  armIdleLimit();
+  source.on('data', armIdleLimit);
   let failure: unknown = null;
   let isTimedOut = false;
   try {
-    isTimedOut = (await Promise.race([copy, timeLimit])) === localCopyTimedOut;
+    isTimedOut = (await Promise.race([copy, idleLimit])) === localCopyTimedOut;
   } catch (err) {
     failure = err;
   } finally {
     clearTimeout(timer);
+    source.off('data', armIdleLimit);
   }
   if (!isTimedOut && failure === null) return;
   if (isTimedOut) {
     stopCopy.abort();
-    // Its late end is no one's to report: the time limit already failed the copy.
-    copy.catch(() => {});
+    stuckLocalReadCount++;
+    // Its late end is no one's to report: the idle limit already failed the copy. It settles once the read returns.
+    copy.catch(() => {}).finally(() => { stuckLocalReadCount--; });
   }
   // Removed once closed: a destination still opening would otherwise be created after the removal.
   if (!destination.closed) await once(destination, 'close').catch(() => {});
   await dataDirFs.promises.unlink(destPath).catch(() => {});
-  const leadIn = 'Could not read the file the local Bot API server keeps on its disk';
-  if (isTimedOut) throw new DownloadError(`${leadIn}: timed out after ${timeoutMs}ms`, { retryable: false, localFileFailure: 'unreadable' });
+  if (isTimedOut) throw new DownloadError(`${leadIn}: nothing came for ${idleLimitMs}ms`, { retryable: false, localFileFailure: 'unreadable' });
+  if (failedSide === 'write') throw createWriteFailedError(failure);
   const code = getErrnoCode(failure);
   throw new DownloadError(`${leadIn} (${code ?? 'unknown error'})`, { retryable: false, localFileFailure: getLocalFileFailure(code), cause: failure });
 }
@@ -264,7 +308,7 @@ export function downloadFileOnce(url: string, destPath: string, opts: DownloadOp
     // create by default — every voice note on such a machine hit exactly this. Only the errno code: the message quotes
     // the destination path, which names the OS user, and a voice failure is shown in the topic.
     file.on('error', (err) => {
-      fail(new DownloadError(`Write failed: ${getErrnoCode(err) ?? 'unknown error'}`, { retryable: false, cause: err }));
+      fail(createWriteFailedError(err));
       req.destroy();
     });
 

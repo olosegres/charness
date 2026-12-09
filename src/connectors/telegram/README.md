@@ -15,8 +15,9 @@ documented exemption). It translates telegraf updates into the core's `InboundEv
   privacy step — a group admin receives every message — so `/doctor` checks the privacy flag only for a non-admin bot.
 - **`telegramFileSource.ts`, `localBotApiFile.ts`:** a self-hosted Bot API server run with `--local` hands a voice note or a file over
   as the absolute path on its own disk; `getTelegramFileSource` keeps that path as it is (never through telegraf's `file:` link, which
-  decodes a `%` in it into another path) and `fetchTelegramFile` copies it within the download's time limit
-  (`utils/download.ts` `copyLocalBotApiFile`; `downloadFile` itself refuses `file:`). When the bot cannot read it (that disk is not
+  decodes a `%` in it into another path) and `fetchTelegramFile` copies it, giving up when nothing comes for the download's
+  timeout and refusing new copies at once while a read that gave up is still blocked (`utils/download.ts` `copyLocalBotApiFile`;
+  `downloadFile` itself refuses `file:`). When the bot cannot read it (that disk is not
   its own, or it may not read the folder), the voice or file answer says what to fix in plain words — never the path, which holds the
   bot token.
 - **`outbound.ts`:** ordinary turn content streams through the chat-mode transport below; content carrying

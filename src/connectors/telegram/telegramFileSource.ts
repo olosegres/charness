@@ -25,8 +25,8 @@ export async function getTelegramFileSource(telegram: Telegram, fileId: string):
 }
 
 /**
- * @description Save the file `source` names at `destPath`: a `--local` server's file is copied from the local disk within the
- * per-attempt time limit, a link is downloaded with retries. Failures are `DownloadError`s that name no path and no link.
+ * @description Save the file `source` names at `destPath`: a `--local` server's file is copied from the local disk, giving up
+ * when nothing comes for the per-attempt timeout (as the download's socket timeout does), a link is downloaded with retries. Failures are `DownloadError`s that name no path and no link.
  */
 export async function fetchTelegramFile(source: TelegramFileSource, destPath: string, options: DownloadOptions): Promise<void> {
   if (source.kind === 'localPath') {

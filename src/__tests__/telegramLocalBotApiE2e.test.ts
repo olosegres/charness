@@ -15,7 +15,9 @@
  *     `<drive>:\tmp` and usually missing — and the folder is gone once the text is there
  *   → a DOCUMENT: saved from the server's disk and announced to the agent; the saved copy holds the file's bytes
  *   → a voice note and a document whose file the bot cannot see (the server's disk is not the bot's): each failure says so in
- *     plain words — and never names the path, which holds the bot token.
+ *     plain words — and never names the path, which holds the bot token
+ *   → a voice note while the bot's temp folder is gone (a `TMPDIR` / `%TEMP%` that is not there): the answer gives the reason
+ *     («Write failed: ENOENT»), never the path, which names the OS user; the bot keeps running.
  *
  * What the unit tests cover instead: the copy, its time limit, the refused protocols and redirects, the errno classes
  * (`download.test.ts`), which `getFile` answers are read from the disk — on Windows too (`telegramFileSource.test.ts`), and the
@@ -70,6 +72,7 @@ const unseenVoiceFileId = 'voice-local-2';
 const documentFileId = 'document-local-1';
 const unseenDocumentFileId = 'document-local-2';
 const heldVoiceFileId = 'voice-local-3';
+const noTempFolderVoiceFileId = 'voice-local-4';
 /** The engine request the flow holds: the second voice that reaches it (the first is the plain voice step's). */
 const heldRequestIndex = 1;
 const heldTranscript = 'recognised while the test looked';
@@ -185,6 +188,7 @@ describe('a local Bot API server (--local) end to end: built charness, fake Bot 
     fakeTelegram.registerFile(documentFileId, Buffer.alloc(documentFileBytes, 9));
     fakeTelegram.registerFile(unseenDocumentFileId, Buffer.alloc(documentFileBytes, 10));
     fakeTelegram.registerFile(heldVoiceFileId, Buffer.alloc(voiceFileBytes, heldVoiceByte));
+    fakeTelegram.registerFile(noTempFolderVoiceFileId, Buffer.alloc(voiceFileBytes, 12));
     fs.mkdirSync(getBotTempDirectory(layout));
     const apiRoot = await fakeTelegram.start();
     writeInstanceEnvFile(layout, {
@@ -281,5 +285,24 @@ describe('a local Bot API server (--local) end to end: built charness, fake Bot 
     assert.equal(answer.text, enDict['file.downloadFailedWithReasonNotice'].replace('{reason}', missingFileReason));
     assertNamesNoPath(answer.text);
     assert.ok(!readAgentPrompts().some((prompt) => prompt.text.includes(unseenDocumentCaption)), 'the agent was not told of a file that never came');
+  });
+
+  it('a voice note while the bot\'s temp folder is gone: the answer gives the reason, without the path, and the bot goes on', async () => {
+    const tempDirectory = getBotTempDirectory(getLayout());
+    const movedTempDirectory = `${tempDirectory}-moved`;
+    const engineRequestsBefore = speechEngine.requests.length;
+    fs.renameSync(tempDirectory, movedTempDirectory);
+    let answer: FakeTelegramMessage;
+    try {
+      const voiceMessageId = fakeTelegram.pushOperatorVoice(topicThreadId, noTempFolderVoiceFileId, voiceDurationSeconds);
+      answer = await waitForAnswerTo(voiceMessageId, 'the answer to the voice note with no temp folder');
+    } finally {
+      fs.renameSync(movedTempDirectory, tempDirectory);
+    }
+    assert.equal(answer.text, `${enDict['voice.failed']} (Write failed: ENOENT)`);
+    assert.ok(!answer.text.includes(tempDirectory), `the answer names no path: «${answer.text}»`);
+    assert.equal(speechEngine.requests.length, engineRequestsBefore, 'nothing reached the speech engine');
+    // The bot still answers: a temp folder it could not use failed this voice note only.
+    await topic.sendAndAwaitReply('/status', 'Account:');
   });
 });

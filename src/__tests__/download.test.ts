@@ -16,6 +16,7 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import {
   copyLocalBotApiFile,
+  createPrivateDownloadFolder,
   downloadFile,
   DownloadError,
   checkIsRetryableDownloadError,
@@ -194,25 +195,113 @@ test('a --local server\'s file this machine cannot see fails at once, as a local
   assert.equal(await checkIsPresent(dest), false, 'nothing is left at the destination');
 });
 
-test('a local copy that hangs (a stalled network or Docker mount) gives up after the time limit and leaves nothing behind', { skip: process.platform === 'win32' ? 'a FIFO stands in for the stalled mount; Windows has none' : false }, async () => {
-  // Opening a FIFO for reading blocks until something opens it for writing: the read never starts, as on a dead mount.
-  const { filePath, tokenDir } = await createLocalServerFile('placeholder', 'stalled.oga');
+/** A FIFO stands in for a file on a network mount: its reader gets bytes only as the test writes them. */
+const fifoSkip = process.platform === 'win32' ? 'a FIFO stands in for the network mount; Windows has none' : false;
+
+async function createServerFifo(name: string): Promise<{ filePath: string; tokenDir: string }> {
+  const { filePath, tokenDir } = await createLocalServerFile('placeholder', name);
   await fsp.unlink(filePath);
   execFileSync('mkfifo', [filePath]);
+  return { filePath, tokenDir };
+}
+
+function waitMs(durationMs: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, durationMs));
+}
+
+test('a local copy that stalls (a dead network or Docker mount) gives up after the idle limit, and refuses the next one at once while that read is stuck', { skip: fifoSkip }, async () => {
+  // Opening a FIFO for reading blocks until something opens it for writing: the read never starts, as on a dead mount. A blocked
+  // read holds one of Node's few thread-pool threads until it returns; a second stalled copy would hold another.
+  const { filePath, tokenDir } = await createServerFifo('stalled.oga');
+  const { filePath: healthyPath } = await createLocalServerFile('healthy bytes', 'healthy.oga');
   const dest = tmpPath();
-  const timeoutMs = 300;
+  const idleLimitMs = 300;
   const startedAt = Date.now();
   try {
     await assert.rejects(
-      () => copyLocalBotApiFile(filePath, dest, { timeoutMs }),
-      (err: unknown) => assertLocalReadFailure(err, 'unreadable', filePath, tokenDir) && /timed out after 300ms/.test((err as Error).message),
+      () => copyLocalBotApiFile(filePath, dest, { timeoutMs: idleLimitMs }),
+      (err: unknown) => assertLocalReadFailure(err, 'unreadable', filePath, tokenDir) && /nothing came for 300ms/.test((err as Error).message),
     );
-    assert.ok(Date.now() - startedAt < timeoutMs + 2_000, `gave up in ${Date.now() - startedAt}ms`);
+    assert.ok(Date.now() - startedAt < idleLimitMs + 2_000, `gave up in ${Date.now() - startedAt}ms`);
     assert.equal(await checkIsPresent(dest), false, 'nothing is left at the destination');
+
+    const refusedDest = tmpPath();
+    const refusedAt = Date.now();
+    await assert.rejects(
+      () => copyLocalBotApiFile(healthyPath, refusedDest, { timeoutMs: idleLimitMs }),
+      (err: unknown) => assertLocalReadFailure(err, 'unreadable', healthyPath, tokenDir) && /still stuck/.test((err as Error).message),
+    );
+    assert.ok(Date.now() - refusedAt < idleLimitMs, `refused at once, took ${Date.now() - refusedAt}ms`);
+    assert.equal(await checkIsPresent(refusedDest), false, 'the refused copy opened nothing');
   } finally {
     // Let the blocked open finish (a read-write open of a FIFO never blocks), so nothing hangs past the test.
     closeSync(openSync(filePath, 'r+'));
   }
+
+  // The stuck read returned: local copies work again.
+  const recoveredDest = tmpPath();
+  const recoveryDeadline = Date.now() + 2_000;
+  let lastError: unknown = null;
+  for (let isCopied = false; !isCopied && Date.now() < recoveryDeadline;) {
+    try {
+      await copyLocalBotApiFile(healthyPath, recoveredDest, { timeoutMs: idleLimitMs });
+      isCopied = true;
+    } catch (err) {
+      lastError = err;
+      await waitMs(50);
+    }
+  }
+  assert.equal(await fsp.readFile(recoveredDest, 'utf-8').catch(() => `not copied: ${lastError instanceof Error ? lastError.message : 'no error'}`), 'healthy bytes');
+  await fsp.unlink(recoveredDest).catch(() => {});
+});
+
+test('a local copy that keeps moving is not cut off, however long the whole file takes', { skip: fifoSkip }, async () => {
+  // A slow mount: a chunk every 100 ms, 8 chunks, so the whole copy takes ~800 ms against an idle limit of 300 ms.
+  const { filePath } = await createServerFifo('slow.oga');
+  const dest = tmpPath();
+  const chunk = 'x'.repeat(1024);
+  const chunkCount = 8;
+  const writeSlowly = async (): Promise<void> => {
+    const writer = await fsp.open(filePath, 'w');
+    try {
+      for (let index = 0; index < chunkCount; index++) {
+        await writer.write(chunk);
+        await waitMs(100);
+      }
+    } finally {
+      await writer.close();
+    }
+  };
+  const startedAt = Date.now();
+  await Promise.all([copyLocalBotApiFile(filePath, dest, { timeoutMs: 300 }), writeSlowly()]);
+  assert.ok(Date.now() - startedAt > 300, `the copy outlasted the idle limit (${Date.now() - startedAt}ms), or it proves nothing`);
+  assert.equal(await fsp.readFile(dest, 'utf-8'), chunk.repeat(chunkCount));
+  await fsp.unlink(dest).catch(() => {});
+});
+
+test('a local copy whose destination cannot be written is a write failure, never a failure to read the server\'s file', async () => {
+  // A read failure tells the user to fix the server's folder; here the bot's own folder is at fault.
+  const { filePath } = await createLocalServerFile('fine bytes');
+  const dest = path.join(os.tmpdir(), `dl_no_such_dir_${process.pid}`, 'copy.oga');
+  await assert.rejects(
+    () => copyLocalBotApiFile(filePath, dest),
+    (err: unknown) => err instanceof DownloadError && err.retryable === false && err.localFileFailure === undefined && err.message === 'Write failed: ENOENT',
+  );
+});
+
+test('a private download folder is made inside the given folder, readable by the bot\'s user only', async () => {
+  const folder = await createPrivateDownloadFolder(path.join(os.tmpdir(), 'dl-private-'));
+  localServerDirs.push(folder);
+  assert.equal(path.dirname(folder), os.tmpdir());
+  if (process.platform !== 'win32') assert.equal((await fsp.stat(folder)).mode & 0o777, 0o700);
+});
+
+test('a private download folder that cannot be made is a write failure naming its errno code only', async () => {
+  const missingParent = path.join(os.tmpdir(), `dl_no_such_parent_${process.pid}`);
+  await assert.rejects(
+    () => createPrivateDownloadFolder(path.join(missingParent, 'voice-')),
+    (err: unknown) => err instanceof DownloadError && err.retryable === false && err.message === 'Write failed: ENOENT',
+  );
 });
 
 test('a local read failure is classified by its errno code', () => {

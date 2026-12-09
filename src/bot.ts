@@ -264,6 +264,7 @@ import {
 import type { UpdateType } from 'telegraf/typings/telegram-types';
 import type { InlineKeyboardMarkup } from 'telegraf/typings/core/types/typegram';
 import { fetchTelegramFile, getTelegramFileSource, type TelegramFileSource } from './connectors/telegram/telegramFileSource';
+import { createPrivateDownloadFolder } from './utils/download';
 import { getLocalBotApiFileFailureReason } from './connectors/telegram/localBotApiFile';
 import type { TranscribeResult } from './utils/transcribeAudio';
 import { getNoEngineNoticeCode, getSttConfigPath, type ResolvedSttSettings } from './stt/sttSettings';
@@ -12863,14 +12864,16 @@ async function processVoiceJob(
     // expose the bot. A `--local` server's file is its absolute path instead.
     const fileSource = await getTelegramFileSource(bot.telegram, fileId);
 
-    // A private folder (mode 700) in the platform's temp folder (`%TEMP%` on Windows, `TMPDIR` or `/tmp` elsewhere): a fixed `/tmp`
-    // is `<drive>:\tmp` on Windows, which is usually not there, and a predictable name in a shared folder let another local user
-    // read the voice or plant a link in its place.
-    const tempDir = await dataDirFs.promises.mkdtemp(path.join(os.tmpdir(), voiceCopyFolderPrefix));
-    const tempFile = path.join(tempDir, voiceCopyFileName);
+    let tempDir: string | null = null;
     let result: TranscribeResult;
     try {
+      let tempFile: string;
       try {
+        // A private folder (mode 700) in the platform's temp folder (`%TEMP%` on Windows, `TMPDIR` or `/tmp` elsewhere): a fixed
+        // `/tmp` is `<drive>:\tmp` on Windows, which is usually not there, and a predictable name in a shared folder let another
+        // local user read the voice or plant a link in its place. A temp folder the bot cannot use is answered like a failed write.
+        tempDir = await createPrivateDownloadFolder(path.join(os.tmpdir(), voiceCopyFolderPrefix));
+        tempFile = path.join(tempDir, voiceCopyFileName);
         // Ride the same warm, IPv4-pinned keep-alive agent as the Telegram API
         // calls (avoids the cold-handshake stall that used to trip the timeout),
         // and retry transient failures automatically so the user never has to
@@ -12896,7 +12899,7 @@ async function processVoiceJob(
       result = await transcribeVoiceFile(key, tempFile, durationSeconds, warmedEndpoint);
       isRecognitionSettled = true;
     } finally {
-      void dataDirFs.promises.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+      if (tempDir !== null) void dataDirFs.promises.rm(tempDir, { recursive: true, force: true }).catch(() => {});
     }
     // Text or failure — either way the wait is over. The note is gone BEFORE the echo or the failure notice goes out (the finish is
     // bounded, so a stalled delete holds the answer back for a moment at most; what it cut short ends in the background).
