@@ -134,7 +134,7 @@ function listPrivateSignOutMessages(): FakeTelegramMessage[] {
 
 /** The operator's `/accounts` in General: the forced probe of every account runs before the screen is drawn. */
 async function probeAccounts(): Promise<FakeTelegramMessage> {
-  return general.sendAndAwaitReply('/accounts', 'Claude account for all topics');
+  return general.openAccounts((message) => message.text.includes('Claude account for all topics'));
 }
 
 /** The usage block and the rows of `/limits` in General, for the account. */
@@ -221,7 +221,7 @@ describe('A Claude account whose sign-in expires, end to end: built charness, fa
     await getCharness().waitFor('the first session launch', replyTimeoutMs, () => getSessionLaunches(getLayout()).length === 1);
     sessionId = getLaunchSessionId(getSessionLaunches(getLayout())[0].argv) ?? '';
     assert.ok(sessionId);
-    const screen = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
+    const screen = await topic.openAccounts((message) => message.text.includes('This topic runs on'));
     const launchesBefore = getSessionLaunches(getLayout()).length;
     await topic.tapAndAwaitAnswer(screen, `acct_use_${account}`);
     await waitForSessionRespawn(getCharness(), getLayout(), `the conversation under ${account}`, getAccountConfigDir(getLayout(), account), sessionId, launchesBefore);

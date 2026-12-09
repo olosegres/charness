@@ -295,9 +295,8 @@ function assertSwitchQuestion(driver: TopicDriver, question: FakeTelegramMessage
 }
 
 /** Tap a Claude account in the topic's `/accounts` picker (the account is the one the pick names). */
-async function tapAccountInPicker(driver: TopicDriver, threadId: number, profile: string): Promise<string> {
-  const sentMessageId = fakeTelegram.pushOperatorMessage(threadId, '/accounts');
-  const picker = await driver.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && driver.getKeyboardData(message).flat().includes(`acct_use_${profile}`));
+async function tapAccountInPicker(driver: TopicDriver, profile: string): Promise<string> {
+  const picker = await driver.openAccounts((message) => driver.getKeyboardData(message).flat().includes(`acct_use_${profile}`), 'the /accounts picker');
   return driver.tapAndAwaitAnswer(picker, `acct_use_${profile}`);
 }
 
@@ -560,7 +559,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     const bridgesBefore = listBridgePrompts(getLayout()).length;
 
     const askedAfter = getLatestMessageId(toClaudeTopic);
-    const tapAnswer = await tapAccountInPicker(toClaudeTopic, openCodeToClaude.threadId, takeoverAccount);
+    const tapAnswer = await tapAccountInPicker(toClaudeTopic, takeoverAccount);
     assert.equal(tapAnswer, '', 'the tap raises no toast: the question is the answer');
     const question = await waitForSwitchQuestion(toClaudeTopic, askedAfter);
     assertSwitchQuestion(toClaudeTopic, question, `🔁 Switch this topic from OpenCode to Claude «${takeoverAccount}»?`);
@@ -604,7 +603,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     const promptsBefore = fakeOpenCode.prompts.length;
 
     const askedAfter = getLatestMessageId(openCodeTopic);
-    await tapAccountInPicker(openCodeTopic, openCodeToOpenCode.threadId, takeoverAccount);
+    await tapAccountInPicker(openCodeTopic, takeoverAccount);
     const question = await waitForSwitchQuestion(openCodeTopic, askedAfter);
     assertSwitchQuestion(openCodeTopic, question, `🔁 Switch this topic from OpenCode to Claude «${takeoverAccount}»?`);
 
@@ -705,8 +704,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
 
   it('`/accounts` on an OpenCode topic: an account of another provider (one model) switches the model at once — same session, no question; the account the topic runs on carries the ✓', async () => {
     const session = getOpenCodeSessionOf(claudeToOpenCode.folder);
-    const sentMessageId = fakeTelegram.pushOperatorMessage(claudeToOpenCode.threadId, '/accounts');
-    const picker = await claudeTopic.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && claudeTopic.getKeyboardData(message).flat().some((data) => /^acct_oc_\d+_0$/.test(data)));
+    const picker = await claudeTopic.openAccounts((message) => claudeTopic.getKeyboardData(message).flat().some((data) => /^acct_oc_\d+_0$/.test(data)), 'the /accounts picker');
     assert.match(picker.text, /^👤 This topic runs on: OpenCode «openai» · openai\/gpt-5\n\nClaude Code\n\n/, 'the header says where the topic really runs');
     assert.match(picker.text, /\n\nOpenCode\n\n✓ openai — OpenAI · no sign-in needed · topics: 1\n\n• google — Google · no sign-in needed · topics: 1\n\n• anthropic — Anthropic · no sign-in needed · topics: 1\n\n/, 'the accounts in OpenCode\'s provider order, one block each, with the topics on each');
     const accountRows = claudeTopic.getKeyboardLabels(picker).flat().filter((label) => label.includes('OpenCode · '));
@@ -748,8 +746,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     assert.ok(!/\ngoogle /.test(board.message.text), 'an API-key provider has no usage to show');
     assert.equal(board.rowLabel('OpenCode · google'), '✓ OpenCode · google');
 
-    const sentMessageId = fakeTelegram.pushOperatorMessage(claudeToOpenCode.threadId, '/accounts');
-    const picker = await claudeTopic.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && message.text.includes('\n\nOpenCode\n\n'));
+    const picker = await claudeTopic.openAccounts((message) => message.text.includes('\n\nOpenCode\n\n'), 'the /accounts picker');
     assert.match(picker.text, /\n\n• openai — OpenAI · no sign-in needed( · topics: \d+)?\n {4}⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d\n\n/, 'the subscription\'s windows hang under its block');
     assert.match(picker.text, /\n\n✓ google — Google · no sign-in needed · topics: \d+\n\n/, 'the account the topic runs on carries the ✓');
     const usage = readPersistedState(getLayout()).openCodeProviderUsage as Record<string, { usage?: { buckets: unknown[] } }> | undefined;
@@ -759,7 +756,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
   it('adds two named ChatGPT accounts through ➕ → OpenCode · OpenAI and routes the same topic session through each selected login', async () => {
     const threadId = claudeToOpenCode.threadId;
     const sessionId = getOpenCodeSessionOf(claudeToOpenCode.folder).id;
-    const openAccounts = () => claudeTopic.sendAndAwaitReply('/accounts', 'This topic runs on');
+    const openAccounts = () => claudeTopic.openAccounts((message) => message.text.includes('This topic runs on'));
     const tapRow = (screen: Awaited<ReturnType<typeof openAccounts>>, label: string) => {
       const index = claudeTopic.getKeyboardLabels(screen).flat().indexOf(label);
       assert.ok(index >= 0, `the row «${label}» is on the screen`);
@@ -852,8 +849,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     assert.match(board.message.text, new RegExp(`\\n${takeoverAccount} — ${frozenLine.source}\\n`), 'the account\'s windows are read against the clock, the stale mark stays');
     assert.ok(!/100%|in 1m/.test(board.message.text), 'no used-up window and no «in 1m» on the board');
 
-    const sentMessageId = fakeTelegram.pushOperatorMessage(claudeToOpenCode.threadId, '/accounts');
-    const picker = await claudeTopic.waitForMessage('the /accounts picker with the frozen account\'s usage', (message) => message.message_id > sentMessageId && frozenLine.test(message.text));
+    const picker = await claudeTopic.openAccounts((message) => frozenLine.test(message.text), 'the /accounts picker with the frozen account\'s usage');
     assert.ok(!/100%|in 1m/.test(picker.text), '/accounts says the same');
 
     // The screens derive it: the poller had no token to re-read the account with, so the stored reading is untouched.
@@ -1129,8 +1125,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     });
     const threadId = claudeToOpenCode.threadId;
     const sessionId = getOpenCodeSessionOf(claudeToOpenCode.folder).id;
-    const sentMessageId = fakeTelegram.pushOperatorMessage(threadId, '/accounts');
-    const picker = await claudeTopic.waitForMessage('the /accounts picker', (message) => message.message_id > sentMessageId && claudeTopic.getKeyboardData(message).flat().includes('acct_addmenu'));
+    const picker = await claudeTopic.openAccounts((message) => claudeTopic.getKeyboardData(message).flat().includes('acct_addmenu'), 'the /accounts picker');
     await claudeTopic.tapAndAwaitAnswer(picker, claudeTopic.getButtonData(picker, 'OpenCode · Personal ChatGPT · openai'));
     await getCharness().waitFor('the topic on Personal ChatGPT', replyTimeoutMs, () => readAgent(threadId)?.openCodeProfileId === 'personal-chatgpt');
 
@@ -1194,7 +1189,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     assert.equal(newPrompts.length, viaLogin.length, 'every prompt came through the login\'s server — none reached the shared server beside it (one adapter holds the session)');
     fakeOpenCode.emitSessionIdle(sessionId);
 
-    const screen = await claudeTopic.sendAndAwaitReply('/accounts', 'This topic runs on');
+    const screen = await claudeTopic.openAccounts((message) => message.text.includes('This topic runs on'));
     assert.ok(screen.text.includes('\n✓ Work ChatGPT — '), screen.text);
   });
 

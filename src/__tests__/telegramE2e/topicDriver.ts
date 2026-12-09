@@ -9,6 +9,7 @@
 
 import type { IsolatedCharness } from '../e2e/isolatedCharness';
 import type { FakeTelegram, FakeTelegramMessage, TelegramUser } from './fakeTelegram';
+import { claudeAuthStatusProbeTimeoutMs } from '../../utils/claudeProfiles';
 
 /** A command's reply: a poll round trip and the paced send. */
 export const defaultReplyTimeoutMs = 20 * 1000;
@@ -42,8 +43,23 @@ export class TopicDriver {
 
   /** @description The operator types `text`; resolves the bot's next message containing `expectedText`. */
   async sendAndAwaitReply(text: string, expectedText: string): Promise<FakeTelegramMessage> {
-    const sentMessageId = this.fakeTelegram.pushOperatorMessage(this.threadId, text);
+    const sentMessageId = this.pushText(text);
     return this.waitForMessage(`a reply to "${text}" with "${expectedText}"`, (message) => message.message_id > sentMessageId && message.text.includes(expectedText));
+  }
+
+  /**
+   * @description The operator sends `/accounts`; resolves the bot's next message `check` accepts. The bot draws the main screen only
+   * after a `claude auth status` of every Claude account, which it allows `claudeAuthStatusProbeTimeoutMs` (a fake CLI answers late
+   * on a loaded box), so the wait is that allowance on top of the driver's reply time — every flow that opens the screen uses this.
+   */
+  async openAccounts(check: (message: FakeTelegramMessage) => boolean, description = 'the /accounts screen'): Promise<FakeTelegramMessage> {
+    const sentMessageId = this.pushText('/accounts');
+    return this.waitForMessage(description, (message) => message.message_id > sentMessageId && check(message), this.replyTimeoutMs + claudeAuthStatusProbeTimeoutMs);
+  }
+
+  /** @description The operator's message `text` into this chat; the fake Bot API's id of it. */
+  protected pushText(text: string): number {
+    return this.fakeTelegram.pushOperatorMessage(this.threadId, text);
   }
 
   /** @description Wait until `message`'s CURRENT text satisfies `check` (the bot edits a screen in place). */
@@ -97,9 +113,8 @@ export class PrivateChatDriver extends TopicDriver {
     return this.fakeTelegram.listPrivateBotMessages(this.user.id);
   }
 
-  override async sendAndAwaitReply(text: string, expectedText: string): Promise<FakeTelegramMessage> {
-    const sentMessageId = this.fakeTelegram.pushPrivateMessage(this.user, text);
-    return this.waitForMessage(`a reply to "${text}" with "${expectedText}"`, (message) => message.message_id > sentMessageId && message.text.includes(expectedText));
+  protected override pushText(text: string): number {
+    return this.fakeTelegram.pushPrivateMessage(this.user, text);
   }
 
   override tapAndAwaitAnswer(message: FakeTelegramMessage, callbackData: string, from: TelegramUser = this.user): Promise<string> {

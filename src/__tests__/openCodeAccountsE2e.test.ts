@@ -72,7 +72,6 @@ import {
 import { computeResetsAtIso, listSwitchNotices, openLimitsBoard, readPersistedState, restartCharnessWithState, startCharnessOnInstance, type PersistedState } from './e2e/fallbackFlowKit';
 import { getOpenCodeLoginKey, parseOpenCodeCredentials } from '../utils/openCodeUsage';
 import { enDict } from '../i18n/en';
-import { claudeAuthStatusProbeTimeoutMs } from '../utils/claudeProfiles';
 import { openCodeAdapterName } from '../adapters/adapterNames';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -98,11 +97,6 @@ const teamKey = `sk-or-v1-${'1a2b3c4d'.repeat(8)}`;
 const researchKey = `sk-or-v1-${'9f8e7d6c'.repeat(8)}`;
 
 const replyTimeoutMs = 20 * 1000;
-/**
- * The main `/accounts` screen is drawn only after every Claude account's `claude auth status`, which the bot allows
- * `claudeAuthStatusProbeTimeoutMs` (the fake CLI answers late on a loaded box): a wait of the usual reply time alone gave up first.
- */
-const accountsScreenTimeoutMs = claudeAuthStatusProbeTimeoutMs + replyTimeoutMs;
 const agentStartTimeoutMs = 60 * 1000;
 /** One send pacer interval and a margin: a line already on its way is in the topic after it. */
 const pacerSettleMs = 5000;
@@ -210,14 +204,13 @@ async function tapButton(driver: TopicDriver, screen: FakeTelegramMessage, label
   return driver.tapAndAwaitAnswer(screen, findButton(driver, screen, label));
 }
 
-async function openAccounts(driver: TopicDriver, threadId: number): Promise<FakeTelegramMessage> {
-  const sentMessageId = fakeTelegram.pushOperatorMessage(threadId, '/accounts');
-  return driver.waitForMessage('the /accounts screen', (message) => message.message_id > sentMessageId && driver.getKeyboardData(message).flat().includes('acct_addmenu'), accountsScreenTimeoutMs);
+async function openAccounts(driver: TopicDriver): Promise<FakeTelegramMessage> {
+  return driver.openAccounts((message) => driver.getKeyboardData(message).flat().includes('acct_addmenu'));
 }
 
 /** ➕ → the service menu → `service` → the name prompt (a new message); resolves it. */
-async function startAdd(driver: TopicDriver, threadId: number, service: string, providerName: string): Promise<FakeTelegramMessage> {
-  const screen = await openAccounts(driver, threadId);
+async function startAdd(driver: TopicDriver, service: string, providerName: string): Promise<FakeTelegramMessage> {
+  const screen = await openAccounts(driver);
   await driver.tapAndAwaitAnswer(screen, 'acct_addmenu');
   await driver.waitForMessageText('the ➕ service menu', screen, (text) => text.startsWith('➕ Add an account — which service?'));
   await tapButton(driver, screen, service);
@@ -345,7 +338,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverA.sendAndAwaitReply('/opencode', 'ready in');
     sessionA = getSessionOf(topicA.folder);
 
-    const screen = await openAccounts(driverA, topicA.threadId);
+    const screen = await openAccounts(driverA);
     assert.match(screen.text, new RegExp(`^👤 This topic runs on: OpenCode «openai» · openai/${gpt.replace('.', '\\.')}\\n\\nClaude Code\\n\\n`));
     assert.ok(screen.text.includes(`\n\nOpenCode\n\n✓ openai — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('store')} · topics: 1\n\n`), screen.text);
     assert.ok(screen.text.endsWith(`\n\n${enDict['account.usageHint']}\n${enDict['accounts.tapHint']}\n${enDict['account.autoSwitchHint']}\n\nChoose active account:`), 'the three hints, then «Choose active account:» on its own after an empty line, right above the account buttons');
@@ -353,7 +346,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
   });
 
   it('➕ → OpenCode · OpenRouter → «Team» → the key: the provider\'s first account goes into OpenCode\'s own store under that name; the key message is deleted', async () => {
-    const prompt = await startAdd(driverA, topicA.threadId, 'OpenCode · OpenRouter', 'OpenRouter');
+    const prompt = await startAdd(driverA, 'OpenCode · OpenRouter', 'OpenRouter');
     assert.ok(driverA.getKeyboardLabels(prompt).flat().includes('Name it «openrouter»'), 'a one-tap name while the provider id is free');
     fakeTelegram.pushOperatorMessage(topicA.threadId, 'Team');
     await driverA.waitForMessage('the key prompt of the store login', (message) => message.message_id > prompt.message_id && message.text.startsWith('🔑 Send the API key for «Team» (OpenRouter) as the next message'));
@@ -367,7 +360,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
 
   it('➕ → OpenCode · OpenRouter → «Research» → the key: a second account of the provider is a named login with its own sign-in file; the store is untouched', async () => {
     const storeBefore = fs.readFileSync(getStoreAuthFile(), 'utf8');
-    const prompt = await startAdd(driverA, topicA.threadId, 'OpenCode · OpenRouter', 'OpenRouter');
+    const prompt = await startAdd(driverA, 'OpenCode · OpenRouter', 'OpenRouter');
     fakeTelegram.pushOperatorMessage(topicA.threadId, 'Research');
     await driverA.waitForMessage('the key prompt of the named login', (message) => message.message_id > prompt.message_id && message.text.startsWith('🔑 Send the API key for «Research» (OpenRouter) as the next message'));
     await pasteSecret(topicA.threadId, researchKey, 'the Research key');
@@ -381,7 +374,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
 
   it('➕ → OpenCode · OpenAI → «Second» → 🌐 browser: the link is relayed; another topic\'s browser sign-in is refused meanwhile; the pasted callback is deleted and replayed, and the account signs in with its email and plan', async () => {
     const storeBefore = fs.readFileSync(getStoreAuthFile(), 'utf8');
-    const prompt = await startAdd(driverA, topicA.threadId, 'OpenCode · OpenAI', 'OpenAI');
+    const prompt = await startAdd(driverA, 'OpenCode · OpenAI', 'OpenAI');
     fakeTelegram.pushOperatorMessage(topicA.threadId, 'Second');
     const menu = await driverA.waitForMessage('the method menu', (message) => message.message_id > prompt.message_id && message.text.startsWith('🔐 «Second» (OpenAI) — how to sign in?'));
     assert.deepEqual(driverA.getKeyboardLabels(menu), [['🌐 ChatGPT in the browser'], ['📟 ChatGPT with a device code'], ['🔑 API key']]);
@@ -396,7 +389,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
 
     // Another topic: a browser sign-in of the same provider cannot listen while this one waits — refused before any CLI runs.
     const loginsBefore = listAuthLogins().length;
-    const promptB = await startAdd(driverB, topicB.threadId, 'OpenCode · OpenAI', 'OpenAI');
+    const promptB = await startAdd(driverB, 'OpenCode · OpenAI', 'OpenAI');
     fakeTelegram.pushOperatorMessage(topicB.threadId, 'Third');
     const menuB = await driverB.waitForMessage('the method menu in topic B', (message) => message.message_id > promptB.message_id && message.text.startsWith('🔐 «Third» (OpenAI) — how to sign in?'));
     await tapButton(driverB, menuB, '🌐 ChatGPT in the browser');
@@ -406,8 +399,8 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     // The refused first sign-in of a login this ➕ just made ends it: «Third» is gone at once, and the same name is taken again (final
     // review 2, Critical 1). Its new menu is left untapped: «Third» stays, signed out, for the steps that sign it in later.
     await getCharness().waitFor('the refused new login to be removed', replyTimeoutMs, () => !fs.existsSync(path.join(getLoginFolder('third'), 'label')));
-    assert.ok(!(await openAccounts(driverB, topicB.threadId)).text.includes('• Third — '), '«Third» is gone from /accounts');
-    const retryB = await startAdd(driverB, topicB.threadId, 'OpenCode · OpenAI', 'OpenAI');
+    assert.ok(!(await openAccounts(driverB)).text.includes('• Third — '), '«Third» is gone from /accounts');
+    const retryB = await startAdd(driverB, 'OpenCode · OpenAI', 'OpenAI');
     fakeTelegram.pushOperatorMessage(topicB.threadId, 'Third');
     await driverB.waitForMessage('the same name accepted', (message) => message.message_id > retryB.message_id && message.text.startsWith('🔐 «Third» (OpenAI) — how to sign in?'));
     assert.ok(!driverB.listMessages().some((message) => message.message_id > retryB.message_id && message.text.includes('already has that name')), 'not refused as taken');
@@ -425,7 +418,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
   });
 
   it('/accounts: every account a block one blank line apart, ✓ on the store login the topic runs on, a signed-out login as 🔑; old buttons of removed kinds answer «out of date» and act on nothing', async () => {
-    const screen = await openAccounts(driverA, topicA.threadId);
+    const screen = await openAccounts(driverA);
     const openCodeSection = screen.text.slice(screen.text.indexOf('\n\nOpenCode\n\n') + 2, screen.text.indexOf(`\n\n${enDict['account.usageHint']}`));
     assert.equal(openCodeSection, [
       'OpenCode',
@@ -447,7 +440,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
 
   it('a move while the agent works waits for the turn\'s end, then the SAME conversation runs on the login, model kept; the ✓ row opens that login\'s model page', async () => {
     await startWorkingTurn(topicA.threadId, topicA.folder, 'MOVE-1');
-    const screen = await openAccounts(driverA, topicA.threadId);
+    const screen = await openAccounts(driverA);
     assert.equal(await tapButton(driverA, screen, 'OpenCode · Second · openai'), 'Switches to «Second» when the current turn ends.');
     // Load-bearing: the move waits — the agent record does not change while the turn runs.
     await new Promise((resolve) => setTimeout(resolve, 2500));
@@ -457,7 +450,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await assertPromptRoute(topicA.threadId, 'MOVE-2', { sessionId: sessionA, login: 'second', model: `openai/${gpt}` });
     endTurn(sessionA, 'MOVE-2');
 
-    const again = await openAccounts(driverA, topicA.threadId);
+    const again = await openAccounts(driverA);
     assert.ok(again.text.startsWith('👤 This topic runs on: OpenCode «Second» · '), again.text.split('\n')[0]);
     await tapButton(driverA, again, '✓ OpenCode · Second · openai');
     await driverA.waitForMessageText('Second\'s model page', again, (text) => text === 'OpenCode · openai — pick the model for this topic:');
@@ -467,7 +460,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
   });
 
   it('an idle topic moves to the store login at once, same conversation and model; /esc drops a move that waits for the turn\'s end', async () => {
-    const screen = await openAccounts(driverA, topicA.threadId);
+    const screen = await openAccounts(driverA);
     const moved = await tapButton(driverA, screen, 'OpenCode · openai');
     assert.equal(moved, enDict['accounts.openCodeProfilePicked'].replace('{name}', 'openai'), 'the move names the store login as every screen does (final review W1)');
     await waitForLogin(topicA.threadId, undefined, 'the move onto the store login');
@@ -475,7 +468,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     endTurn(sessionA, 'BACK-1');
 
     await startWorkingTurn(topicA.threadId, topicA.folder, 'ESC-1');
-    const picker = await openAccounts(driverA, topicA.threadId);
+    const picker = await openAccounts(driverA);
     assert.equal(await tapButton(driverA, picker, 'OpenCode · Second · openai'), 'Switches to «Second» when the current turn ends.');
     fakeTelegram.pushOperatorMessage(topicA.threadId, '/esc');
     await driverA.waitForMessage('the line that the waiting move is cancelled', (message) => message.text === enDict['accounts.openCodeMoveCancelled'].replace('{name}', 'Second'));
@@ -494,7 +487,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await startWorkingTurn(topicA.threadId, topicA.folder, 'LIMIT-1');
     const noticesBefore = listSwitchNotices(driverA).length;
     const routesBefore = listRoutes().length;
-    const screen = await openAccounts(driverA, topicA.threadId);
+    const screen = await openAccounts(driverA);
     assert.equal(await tapButton(driverA, screen, 'OpenCode · Second · openai'), 'Switches to «Second» when the current turn ends.');
     const cancelLine = enDict['accounts.openCodeMoveCancelled'].replace('{name}', 'Second');
     const cancelLinesBefore = driverA.listMessages().filter((message) => message.text === cancelLine).length;
@@ -580,7 +573,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
   });
 
   it('⚙️ Manage → an OpenCode account\'s own screen → ✏️ Rename: the name changes on its screen and in its folder', async () => {
-    const screen = await openAccounts(driverA, topicA.threadId);
+    const screen = await openAccounts(driverA);
     // Topic A goes back onto Second for the removal below (from Research, another provider: its model page, then a pick).
     if (readAgent(topicA.threadId)?.openCodeProfileId !== 'second') {
       await tapButton(driverA, screen, 'OpenCode · Second · openai');
@@ -589,7 +582,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
       await waitForLogin(topicA.threadId, 'second', 'topic A back on Second');
     }
 
-    const manage = await openAccounts(driverA, topicA.threadId);
+    const manage = await openAccounts(driverA);
     await driverA.tapAndAwaitAnswer(manage, 'acct_mgl');
     await driverA.waitForMessageText('⚙️ Which account?', manage, (text) => text.startsWith(enDict['accounts.manageTitle']));
     await tapButton(driverA, manage, 'OpenCode · Second · openai');
@@ -599,7 +592,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverA.waitForMessage('the rename prompt', (message) => message.message_id > manage.message_id && message.text.startsWith('✏️ New name for «Second»'));
     fakeTelegram.pushOperatorMessage(topicA.threadId, 'Second Plus');
     await getCharness().waitFor('the new name in the login\'s folder', replyTimeoutMs, () => fs.readFileSync(path.join(getLoginFolder('second'), 'label'), 'utf8') === 'Second Plus');
-    const after = await openAccounts(driverA, topicA.threadId);
+    const after = await openAccounts(driverA);
     assert.ok(after.text.includes(`\n\n✓ Second Plus — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('second')} · topics: 1\n`), after.text);
     assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, 'second', 'the topic keeps the account');
   });
@@ -612,7 +605,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     // Topics C and D run on Second Plus too.
     for (const [driver, topic] of [[driverC, topicC], [driverD, topicD]] as const) {
       await driver.sendAndAwaitReply('/opencode', 'ready in');
-      const screen = await openAccounts(driver, topic.threadId);
+      const screen = await openAccounts(driver);
       await tapButton(driver, screen, 'OpenCode · Second Plus · openai');
       await waitForLogin(topic.threadId, 'second', `topic ${topic.folder} on Second Plus`);
     }
@@ -638,7 +631,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await startWorkingTurn(topicA.threadId, topicA.folder, 'REMOVE-A');
     // B: signs Second Plus in again; the CLI waits (the hold file) — a sign-in under way.
     fs.writeFileSync(path.join(path.dirname(getLoginAuthFile('second')), fakeSignInHoldFileName), '');
-    const manageB = await openAccounts(driverB, topicB.threadId);
+    const manageB = await openAccounts(driverB);
     await driverB.tapAndAwaitAnswer(manageB, 'acct_mgl');
     await driverB.waitForMessageText('⚙️ in B', manageB, (text) => text.startsWith(enDict['accounts.manageTitle']));
     await tapButton(driverB, manageB, 'OpenCode · Second Plus · openai');
@@ -651,7 +644,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.ok(heldSignIn && heldSignIn.method === 'ChatGPT Pro/Plus (headless)', 'the sign-in under way');
 
     const promptsOfC = fakeOpenCode.prompts.filter((prompt) => prompt.sessionId === sessionC).length;
-    const manage = await openAccounts(driverA, topicA.threadId);
+    const manage = await openAccounts(driverA);
     await driverA.tapAndAwaitAnswer(manage, 'acct_mgl');
     await driverA.waitForMessageText('⚙️ in A', manage, (text) => text.startsWith(enDict['accounts.manageTitle']));
     await tapButton(driverA, manage, 'OpenCode · Second Plus · openai');
@@ -697,7 +690,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
   it('a login this ➕ just made whose first sign-in is cancelled (/esc) — while its browser sign-in waits, or at its method menu before any tap — is removed at once: gone from /accounts, and the same name is taken again (final review 2 Critical 1, final review 3 W1)', async () => {
     /** ➕ → OpenAI → «Fourth»: its method menu, and with `isTapped` its browser sign-in started. */
     const addFourth = async (isTapped: boolean): Promise<FakeTelegramMessage> => {
-      const prompt = await startAdd(driverC, topicC.threadId, 'OpenCode · OpenAI', 'OpenAI');
+      const prompt = await startAdd(driverC, 'OpenCode · OpenAI', 'OpenAI');
       fakeTelegram.pushOperatorMessage(topicC.threadId, 'Fourth');
       const menu = await driverC.waitForMessage('Fourth\'s method menu', (message) => message.message_id > prompt.message_id && message.text.startsWith('🔐 «Fourth» (OpenAI) — how to sign in?'));
       assert.ok(!driverC.listMessages().some((message) => message.message_id > prompt.message_id && message.text.includes('already has that name')), 'the name is free');
@@ -715,7 +708,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
       const line = isAtMenu ? enDict['connect.newAccountCancelled'].replace('{account}', '«Fourth» (OpenAI)') : enDict['login.cancelled'];
       await driverC.waitForMessage('the cancel line', (message) => message.message_id > after.message_id && message.text === line);
       await getCharness().waitFor('the cancelled new login to be removed at once', 2000, () => !fs.existsSync(path.join(getLoginFolder(fourthId), 'label')));
-      assert.ok(!(await openAccounts(driverC, topicC.threadId)).text.includes('• Fourth — '), '«Fourth» is gone from /accounts');
+      assert.ok(!(await openAccounts(driverC)).text.includes('• Fourth — '), '«Fourth» is gone from /accounts');
     };
     await cancel(await addFourth(true));
     // The same name again — accepted; this time /esc at the menu itself, before any method is tapped (final review 3, W1).
@@ -728,7 +721,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const extra = Array.from({ length: 12 }, (_, index) => ({ id: `acme${String(index + 1).padStart(2, '0')}`, name: `Acme ${String(index + 1).padStart(2, '0')}` }));
     fakeOpenCode.addCatalogProviders(extra);
     await restartWithState(() => {});
-    const screen = await openAccounts(driverC, topicC.threadId);
+    const screen = await openAccounts(driverC);
     await driverC.tapAndAwaitAnswer(screen, 'acct_addmenu');
     await driverC.waitForMessageText('the ➕ service menu', screen, (text) => text.startsWith('➕ Add an account — which service?'));
     await tapButton(driverC, screen, enDict['accounts.addMoreProviders']);
@@ -753,7 +746,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverC.waitForMessage('the key prompt cancelled', (message) => message.message_id > keyPrompt.message_id && message.text === enDict['connect.cancelled']);
 
     // ✍️ Type a provider id: the id typed is the provider of the name step.
-    const typeScreen = await openAccounts(driverC, topicC.threadId);
+    const typeScreen = await openAccounts(driverC);
     await driverC.tapAndAwaitAnswer(typeScreen, 'acct_addmenu');
     await driverC.waitForMessageText('the ➕ service menu', typeScreen, (text) => text.startsWith('➕ Add an account — which service?'));
     await tapButton(driverC, typeScreen, enDict['accounts.addTypeProvider']);
@@ -769,7 +762,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     fakeOpenCode.addCatalogProviders([{ id: 'google', name: 'Google', source: 'env', env: ['GOOGLE_GENERATIVE_AI_API_KEY', 'GEMINI_API_KEY'], isConnected: true }]);
     fs.appendFileSync(getLayout().envFile, 'GEMINI_API_KEY=fixture-gemini-key\n');
     await restartWithState(() => {});
-    const screen = await openAccounts(driverC, topicC.threadId);
+    const screen = await openAccounts(driverC);
     assert.ok(screen.text.includes('\n\n• google — Google · key from GEMINI_API_KEY'), screen.text);
     await driverC.tapAndAwaitAnswer(screen, 'acct_mgl');
     await driverC.waitForMessageText('⚙️ Which account?', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
@@ -782,7 +775,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
   });
   it('⚙️ → a store login → 🗑 Remove, as on every account\'s screen: the removal question names it and its provider in the words of every account\'s removal, «🗑 Yes, remove …» removes its sign-in from OpenCode\'s own store, the answer says it was removed, and it leaves /accounts with its name (final review 3, Critical 1)', async () => {
     assert.equal(readJson(getStoreAuthFile()).openrouter?.type, 'api', 'step 2 left «Team» signed in in the store');
-    const screen = await openAccounts(driverA, topicA.threadId);
+    const screen = await openAccounts(driverA);
     assert.ok(screen.text.includes('\n\n• Team — OpenRouter · '), screen.text);
     await driverA.tapAndAwaitAnswer(screen, 'acct_mgl');
     await driverA.waitForMessageText('⚙️ Which account?', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
@@ -798,7 +791,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverA.waitForMessage('the removal answer', (message) => message.message_id > screen.message_id && message.text === '✅ «Team» (OpenRouter) removed — its sign-in left OpenCode’s own store.');
     assert.equal(readJson(getStoreAuthFile()).openrouter, undefined, 'the sign-in left OpenCode\'s own store');
     assert.ok(fakeOpenCode.listRequests('DELETE', '/auth/openrouter').length > 0, 'through the server (DELETE /auth/openrouter)');
-    const after = await openAccounts(driverA, topicA.threadId);
+    const after = await openAccounts(driverA);
     assert.ok(!after.text.includes('• Team — '), `«Team» left /accounts: ${after.text}`);
     assert.ok(after.text.includes('\n\n• Research — OpenRouter · '), 'the named login of the same provider stays');
     assert.equal((readPersistedState(getLayout()).openCodeDefaultLabels as Record<string, string> | undefined)?.openrouter, undefined, 'its name went with it');
@@ -807,7 +800,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     // acme01 (from the More providers step) has no store login yet, and two sign-in methods of its own: its first account gets a menu.
     fakeOpenCode.addAuthMethods('acme01', [{ type: 'oauth', label: 'Acme browser' }, { type: 'api', label: 'Manually enter API Key' }]);
     const addAcmeMain = async (): Promise<FakeTelegramMessage> => {
-      const screen = await openAccounts(driverC, topicC.threadId);
+      const screen = await openAccounts(driverC);
       await driverC.tapAndAwaitAnswer(screen, 'acct_addmenu');
       await driverC.waitForMessageText('the ➕ service menu', screen, (text) => text.startsWith('➕ Add an account — which service?'));
       await tapButton(driverC, screen, enDict['accounts.addMoreProviders']);
@@ -833,7 +826,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     // google (the environment-key step) has nothing in OpenCode's own store; renamed, the bot keeps a name for it — the two things a
     // provider's first account being added also has. Its 🔑 opens a method menu of its own.
     fakeOpenCode.addAuthMethods('google', [{ type: 'oauth', label: 'Google browser' }, { type: 'api', label: 'Manually enter API Key' }]);
-    const screen = await openAccounts(driverC, topicC.threadId);
+    const screen = await openAccounts(driverC);
     await driverC.tapAndAwaitAnswer(screen, 'acct_mgl');
     await driverC.waitForMessageText('⚙️ Which account?', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
     await tapButton(driverC, screen, 'OpenCode · google');
@@ -843,7 +836,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     fakeTelegram.pushOperatorMessage(topicC.threadId, 'Gemini Work');
     await driverC.waitForMessage('the rename answer', (message) => message.message_id > renamePrompt.message_id && message.text === enDict['account.renamed'].replace('{old}', 'google').replace('{name}', 'Gemini Work'));
 
-    const manage = await openAccounts(driverC, topicC.threadId);
+    const manage = await openAccounts(driverC);
     await driverC.tapAndAwaitAnswer(manage, 'acct_mgl');
     await driverC.waitForMessageText('⚙️ Which account?', manage, (text) => text.startsWith(enDict['accounts.manageTitle']));
     await tapButton(driverC, manage, 'OpenCode · Gemini Work · google');
@@ -854,7 +847,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     // The bot handles one topic's updates one after another, in the order it fetched them (its per-topic serial queue,
     // `createUpdateDispatcher`): the /accounts pushed after the /esc into the SAME topic is answered only once the /esc is done.
     // Across two topics there is no such order.
-    const after = await openAccounts(driverC, topicC.threadId);
+    const after = await openAccounts(driverC);
     const wrongLine = enDict['connect.newAccountCancelled'].replace('{account}', '«Gemini Work» (Google)');
     assert.ok(!driverC.listMessages().some((message) => message.message_id > menu.message_id && message.text === wrongLine), 'no «was not kept» for an account that stays');
     assert.ok(after.text.includes('\n\n• Gemini Work — Google · key from GEMINI_API_KEY'), `the account keeps its name: ${after.text}`);

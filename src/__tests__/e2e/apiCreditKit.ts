@@ -43,7 +43,7 @@ export function readCreditFile(layout: IsolatedInstanceLayout): Record<string, {
 
 /** The lines `/accounts` writes under `accountName`'s row, in the order they hang there (the row's own line excluded). */
 export async function readAccountRowLines(topic: TopicDriver, accountName: string): Promise<string[]> {
-  const screen = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
+  const screen = await topic.openAccounts((message) => message.text.includes('This topic runs on'));
   const lines = screen.text.split('\n');
   const rowIndex = lines.findIndex((line) => line.includes(`• ${accountName} —`) || line.includes(`✓ ${accountName} —`));
   assert.ok(rowIndex >= 0, `${accountName}'s row is on the screen: ${screen.text}`);

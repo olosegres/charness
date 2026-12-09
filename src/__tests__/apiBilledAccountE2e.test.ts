@@ -240,7 +240,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
   });
 
   it('«➕ Claude API account» creates the account and signs it in to the Claude Console in its own directory; the code message is deleted', async () => {
-    const screen = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
+    const screen = await topic.openAccounts((message) => message.text.includes('This topic runs on'));
     await topic.tapAndAwaitAnswer(screen, 'acct_addmenu');
     await topic.waitForMessageText('the ➕ service menu', screen, (text) => text.startsWith('➕ Add an account — which service?'));
     assert.ok(topic.getKeyboardData(screen).some((row) => row.includes('acct_addapi')), 'the service menu offers the API account');
@@ -269,13 +269,13 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     assert.equal(record?.billing, 'api');
     assert.equal(record?.loggedIn, true);
 
-    const after = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
+    const after = await topic.openAccounts((message) => message.text.includes('This topic runs on'));
     assert.match(after.text, new RegExp(`• ${consoleAccount} — ops@example\\.com, 💳 API · pay per use`));
     assert.ok(topic.getKeyboardLabels(after).flat().includes(`Claude · ${consoleAccount} · ops@example.com 💳`));
   });
 
   it('a tap on the API account moves the topic onto it, same conversation, and says every request is billed', async () => {
-    const screen = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
+    const screen = await topic.openAccounts((message) => message.text.includes('This topic runs on'));
     const launchesBefore = getSessionLaunches(getLayout()).length;
     const answer = await topic.tapAndAwaitAnswer(screen, `acct_use_${consoleAccount}`);
     assert.match(answer, new RegExp(`Claude account for this topic: ${consoleAccount}`));
@@ -363,7 +363,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
 
     const status = await topic.sendAndAwaitReply('/status', 'Account:');
     assert.match(status.text, new RegExp(`💳 API spend on ${keyAccount}: \\$0\\.50 since \\d{2}\\.\\d{2} \\(last turn \\$0\\.25\\)`));
-    const screen = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
+    const screen = await topic.openAccounts((message) => message.text.includes('This topic runs on'));
     assert.match(screen.text, new RegExp(`${keyAccount} — [^\\n]*\\n {4}💳 \\$0\\.50 spent since \\d{2}\\.\\d{2} · last turn \\$0\\.25`));
   });
 
@@ -470,7 +470,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
   });
 
   it('an API account\'s own screen has the one 🔑 of every account, and it signs the account in to the Claude Console again, never the subscription', async () => {
-    const screen = await topic.sendAndAwaitReply('/accounts', 'This topic runs on');
+    const screen = await topic.openAccounts((message) => message.text.includes('This topic runs on'));
     await topic.tapAndAwaitAnswer(screen, 'acct_mgl');
     await topic.waitForMessageText('the account choice', screen, (text) => text === '⚙️ Which account?');
     await topic.tapAndAwaitAnswer(screen, `acct_mg_${consoleAccount}`);
