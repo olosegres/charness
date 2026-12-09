@@ -60,7 +60,7 @@ const backslashPathRunRe = new RegExp(
   String.raw`(?<=^|[\s'"(])[^\s'"()\\]*\\(?:(?:[^\s\\'"<>|?*:()]${windowsFolderCharSource}*)?\\)+([^\\\s'"(),:]+)`,
   'g',
 );
-/** A long run of digits: a chat, topic or user id (`-1001234567890`, the voice's temp file name carries both), a timestamp. */
+/** A long run of digits: a chat, topic or user id (`-1001234567890`), a timestamp. */
 const longDigitRunRe = /\d{7,}/g;
 /** A long run of key-like characters: an API key (`sk-…`, `gsk_…`), a token, a hash. */
 const secretLikeRunRe = /[A-Za-z0-9_-]{32,}/g;

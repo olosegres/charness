@@ -15,9 +15,10 @@
  *     `<drive>:\tmp` and usually missing — and the folder is gone once the text is there
  *   → a DOCUMENT: saved from the server's disk and announced to the agent; the saved copy holds the file's bytes
  *   → a voice note and a document whose file the bot cannot see (the server's disk is not the bot's): each failure says so in
- *     plain words — and never names the path, which holds the bot token
+ *     plain words — and never names the path, which holds the bot token; `/doctor`'s line about the last voice note gives the
+ *     failure as the voice path's cleaned error (`utils/voiceOutcome.ts`), without the path or the token either
  *   → a voice note while the bot's temp folder is gone (a `TMPDIR` / `%TEMP%` that is not there): the answer gives the reason
- *     («Write failed: ENOENT»), never the path, which names the OS user; the bot keeps running.
+ *     («Write failed: ENOENT»), never the path, which names the OS user, and so does `/doctor`; the bot keeps running.
  *
  * What the unit tests cover instead: the copy, its time limit, the refused protocols and redirects, the errno classes
  * (`download.test.ts`), which `getFile` answers are read from the disk — on Windows too (`telegramFileSource.test.ts`), and the
@@ -166,6 +167,20 @@ function assertNamesNoPath(text: string): void {
   assert.ok(!text.includes(tokenSecretPart) && !text.includes(getServerDirectory(getLayout())), `the answer names neither the token nor the path: «${text}»`);
 }
 
+/**
+ * Asks `/doctor` and checks its line about the last voice note: a failure with `error` — the voice path's download error as the
+ * record keeps it, cleaned: no path of the instance's test tree (the server's folder, the bot's temp folder) — and no token anywhere.
+ */
+async function assertDoctorLastVoiceFailed(error: string): Promise<void> {
+  const doctor = await topic.sendAndAwaitReply('/doctor', 'Charness Doctor');
+  const lastVoiceLine = doctor.text.split('\n').find((line) => line.includes('Last voice note, '));
+  const failedLine = enDict['doctor.warnWithoutHint'].replace('{label}', enDict['doctor.about.lastVoiceFailed'].replace('{error}', error));
+  const [beforeAgo, afterAgo] = failedLine.split('{ago}');
+  assert.ok(lastVoiceLine !== undefined && lastVoiceLine.startsWith(beforeAgo) && lastVoiceLine.endsWith(afterAgo), `the last voice note failed with «${error}»:\n${doctor.text}`);
+  assert.ok(!lastVoiceLine.includes(getLayout().testRoot), `no path of the test tree in the line: «${lastVoiceLine}»`);
+  assert.ok(!doctor.text.includes(tokenSecretPart), `no token in /doctor:\n${doctor.text}`);
+}
+
 describe('a local Bot API server (--local) end to end: built charness, fake Bot API in local mode, fake speech engine, fake agent', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
@@ -268,7 +283,7 @@ describe('a local Bot API server (--local) end to end: built charness, fake Bot 
     await waitForAgentAnswerAfter(documentMessageId);
   });
 
-  it('a voice note whose file the bot cannot see: the failure says so in plain words, without the path', async () => {
+  it('a voice note whose file the bot cannot see: the failure says so in plain words, without the path, and /doctor records it cleaned', async () => {
     fs.rmSync(fakeTelegram.getLocalFilePath(unseenVoiceFileId));
     const engineRequestsBefore = speechEngine.requests.length;
     const voiceMessageId = fakeTelegram.pushOperatorVoice(topicThreadId, unseenVoiceFileId, voiceDurationSeconds);
@@ -276,6 +291,7 @@ describe('a local Bot API server (--local) end to end: built charness, fake Bot 
     assert.equal(answer.text, `${enDict['voice.failed']} ${missingFileReason}`);
     assertNamesNoPath(answer.text);
     assert.equal(speechEngine.requests.length, engineRequestsBefore, 'nothing reached the speech engine');
+    await assertDoctorLastVoiceFailed('download failed: Could not read the file the local Bot API server keeps on its disk (ENOENT)');
   });
 
   it('a document whose file the bot cannot see: the failure says so in plain words, without the path', async () => {
@@ -287,7 +303,7 @@ describe('a local Bot API server (--local) end to end: built charness, fake Bot 
     assert.ok(!readAgentPrompts().some((prompt) => prompt.text.includes(unseenDocumentCaption)), 'the agent was not told of a file that never came');
   });
 
-  it('a voice note while the bot\'s temp folder is gone: the answer gives the reason, without the path, and the bot goes on', async () => {
+  it('a voice note while the bot\'s temp folder is gone: the answer gives the reason, without the path, and the bot goes on; /doctor records it', async () => {
     const tempDirectory = getBotTempDirectory(getLayout());
     const movedTempDirectory = `${tempDirectory}-moved`;
     const engineRequestsBefore = speechEngine.requests.length;
@@ -304,5 +320,6 @@ describe('a local Bot API server (--local) end to end: built charness, fake Bot 
     assert.equal(speechEngine.requests.length, engineRequestsBefore, 'nothing reached the speech engine');
     // The bot still answers: a temp folder it could not use failed this voice note only.
     await topic.sendAndAwaitReply('/status', 'Account:');
+    await assertDoctorLastVoiceFailed('download failed: Write failed: ENOENT');
   });
 });
