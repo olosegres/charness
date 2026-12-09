@@ -29,11 +29,15 @@ const botTokenRe = /\b\d{6,}:[A-Za-z0-9_-]{30,}/g;
 const linkRe = /\b[a-z][a-z0-9+.-]*:\/\/[^\s'"<>()]+/gi;
 /**
  * An absolute path after a space, a quote, a bracket or `=` / `:` — POSIX (`/tmp/voice_….ogg`) or Windows (`C:\…`). A folder's name
- * may hold spaces (`C:\Users\John Smith\…`, `/home/john smith/…`) — a POSIX one only inside it, so prose between two paths is not
- * taken for a folder; the last part (the file's name) ends at the first space.
+ * may hold spaces (`C:\Users\John Smith\…`, `/home/john smith/…`); a Windows one also an apostrophe (`Sean O'Brien`: a quoted
+ * path still ends at its file name). A POSIX folder name holds a space or `:` only inside it and never `: `, so neither prose
+ * between two paths nor the error after `<file>: ` (`/tmp/voice.ogg: Input/output error`) is taken for a folder. The last part
+ * (the file's name) ends at the first space.
  */
 const absolutePathRe =
-  /(^|[\s'"(=:])(\/(?:[^/\s'"()](?:[^/\n'"()]*[^/\s'"()])?\/)+[^/\s'"(),]+|[A-Za-z]:\\(?:[^\\\n'"<>|?*:]+\\)*[^\\\s'"(),:]+)/g;
+  /(^|[\s'"(=:])(\/(?:[^/\s'"()](?:(?:[^/\n'"():]|:(?! ))*[^/\s'"()])?\/)+[^/\s'"(),]+|[A-Za-z]:\\(?:[^\\\n"<>|?*:]+\\)*[^\\\s'"(),:]+)/g;
+/** What the path rule could not place (a relative or UNC path, a name it stopped in): two or more `\` in a run — cut to its last part. */
+const backslashPathRunRe = /(?:[^\s'"\\]*\\){2,}([^\s'"\\]*)/g;
 /** A long run of digits: a chat, topic or user id (`-1001234567890`, the voice's temp file name carries both), a timestamp. */
 const longDigitRunRe = /\d{7,}/g;
 /** A long run of key-like characters: an API key (`sk-…`, `gsk_…`), a token, a hash. */
@@ -71,6 +75,7 @@ export function getSafeVoiceErrorText(error: string): string {
     .replace(linkRe, getLinkOrigin)
     .replace(botTokenRe, hiddenTokenMark)
     .replace(absolutePathRe, (_match, before: string, fullPath: string) => `${before}${getPathBaseName(fullPath)}`)
+    .replace(backslashPathRunRe, (_match, lastPart: string) => lastPart)
     .replace(secretLikeRunRe, hiddenSecretMark)
     .replace(longDigitRunRe, hiddenNumberMark)
     .replace(whitespaceRunRe, ' ')

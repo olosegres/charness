@@ -1,4 +1,6 @@
+import * as fs from 'fs';
 import * as os from 'os';
+import * as path from 'path';
 import type { Translate } from '../i18n';
 import type { ContainerRuntime } from '../configDirFile';
 import type { UpdateStatus } from '../selfUpdate/updateEngine';
@@ -72,17 +74,55 @@ export function escapeDoctorText(text: string): string {
 const homeMark = '~';
 /** POSIX's and Windows' separators: a path inside the home continues with one of them. */
 const pathSeparators = ['/', '\\'];
+const trailingSeparatorsRe = /[\\/]+$/;
+/** A Windows drive's root (`C:`) left of a home trimmed of its separator: no home to hide. */
+const windowsDriveRootRe = /^[A-Za-z]:$/;
+
+/**
+ * @name DoctorHome
+ * @description The home folder as `/doctor` looks for it: its spellings (`os.homedir()` and, when a link leads to it, the real
+ * folder — a WORK_ROOT taken from the current folder is the resolved one) and whether paths are Windows' (any slash, any case).
+ */
+export interface DoctorHome {
+  folders: readonly string[];
+  isWindows: boolean;
+}
+
+/** @description This process's home: `os.homedir()` and its real path when a link leads to it. */
+export function readDoctorHome(): DoctorHome {
+  const home = os.homedir();
+  let realHome = home;
+  try {
+    realHome = fs.realpathSync(home);
+  } catch {
+    // A home that cannot be resolved is matched as it is spelled.
+  }
+  return { folders: realHome === home ? [home] : [home, realHome], isWindows: process.platform === 'win32' };
+}
+
+/** @description What follows `homeFolder` in `fullPath` (`/projects`, `''` for the home itself), or `null` outside it. */
+function getPathAfterHome(fullPath: string, homeFolder: string, isWindows: boolean): string | null {
+  const candidate = isWindows ? path.win32.normalize(fullPath) : fullPath;
+  const home = (isWindows ? path.win32.normalize(homeFolder) : homeFolder).replace(trailingSeparatorsRe, '');
+  if (home === '' || windowsDriveRootRe.test(home)) return null;
+  const head = candidate.slice(0, home.length);
+  const isSameHead = isWindows ? head.toLowerCase() === home.toLowerCase() : head === home;
+  if (!isSameHead) return null;
+  const rest = candidate.slice(home.length);
+  return rest === '' || pathSeparators.includes(rest[0]) ? rest : null;
+}
 
 /**
  * @description A path as `/doctor` shows it: the home folder as `~` (`~/projects`), since a reply pasted into a bug report would
- * otherwise carry the OS user's name. A home of `/` (or none) is left as it is — every path would start with it.
+ * otherwise carry the OS user's name — also when the path names the home through the link's target, or on Windows with other
+ * slashes or letter case (`C:/users/john/x` → `~\x`). A home of `/` or a drive's root (or none) is left as it is.
  */
-export function formatDoctorPath(fullPath: string, homeDir: string = os.homedir()): string {
-  const home = homeDir.replace(/[\\/]+$/, '');
-  if (home === '') return fullPath;
-  if (fullPath === home) return homeMark;
-  const isInsideHome = pathSeparators.some((separator) => fullPath.startsWith(`${home}${separator}`));
-  return isInsideHome ? `${homeMark}${fullPath.slice(home.length)}` : fullPath;
+export function formatDoctorPath(fullPath: string, home: DoctorHome = readDoctorHome()): string {
+  for (const folder of home.folders) {
+    const rest = getPathAfterHome(fullPath, folder, home.isWindows);
+    if (rest !== null) return `${homeMark}${rest}`;
+  }
+  return fullPath;
 }
 
 /**

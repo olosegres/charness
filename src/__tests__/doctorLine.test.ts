@@ -108,17 +108,34 @@ test('the CLI labels and the silent-CLI hint in every locale: the hint keeps {re
 });
 
 test('a path shows the home folder as ~, so a pasted reply carries no user name; a path outside the home stays as it is', () => {
-  assert.equal(formatDoctorPath('/home/john/projects', '/home/john'), '~/projects');
-  assert.equal(formatDoctorPath('/home/john', '/home/john/'), '~');
-  assert.equal(formatDoctorPath('/home/johnny/projects', '/home/john'), '/home/johnny/projects', 'another folder that starts with the same letters');
-  assert.equal(formatDoctorPath('/srv/charness/data', '/home/john'), '/srv/charness/data');
-  assert.equal(formatDoctorPath('C:\\Users\\John Smith\\.charness', 'C:\\Users\\John Smith'), '~\\.charness');
-  assert.equal(formatDoctorPath('/root/x', '/'), '/root/x', 'a home of / is no home to hide');
-  assert.equal(formatDoctorPath('opencode', '/home/john'), 'opencode', 'a bare command');
+  const posixHome = (...folders: string[]) => ({ folders, isWindows: false });
+  assert.equal(formatDoctorPath('/home/john/projects', posixHome('/home/john')), '~/projects');
+  assert.equal(formatDoctorPath('/home/john', posixHome('/home/john/')), '~');
+  assert.equal(formatDoctorPath('/home/johnny/projects', posixHome('/home/john')), '/home/johnny/projects', 'another folder that starts with the same letters');
+  assert.equal(formatDoctorPath('/srv/charness/data', posixHome('/home/john')), '/srv/charness/data');
+  assert.equal(formatDoctorPath('/Home/John/x', posixHome('/home/john')), '/Home/John/x', 'POSIX paths keep their case');
+  assert.equal(formatDoctorPath('/root/x', posixHome('/')), '/root/x', 'a home of / is no home to hide');
+  assert.equal(formatDoctorPath('opencode', posixHome('/home/john')), 'opencode', 'a bare command');
+});
+
+test('a home behind a link: the path through its real folder (a WORK_ROOT from the resolved current folder) is ~ too', () => {
+  const linkedHome = { folders: ['/home/john', '/data/home/john'], isWindows: false };
+  assert.equal(formatDoctorPath('/data/home/john/projects', linkedHome), '~/projects');
+  assert.equal(formatDoctorPath('/home/john/projects', linkedHome), '~/projects');
+});
+
+test('on Windows the home matches with any slash and any letter case', () => {
+  const windowsHome = { folders: ['C:\\Users\\John Smith'], isWindows: true };
+  assert.equal(formatDoctorPath('C:\\Users\\John Smith\\.charness', windowsHome), '~\\.charness');
+  assert.equal(formatDoctorPath('C:/Users/John Smith/projects', windowsHome), '~\\projects', 'WORK_ROOT typed with forward slashes');
+  assert.equal(formatDoctorPath('c:\\users\\john smith\\projects', windowsHome), '~\\projects', 'another letter case');
+  assert.equal(formatDoctorPath('C:\\Users\\John Smithson\\x', windowsHome), 'C:\\Users\\John Smithson\\x');
+  assert.equal(formatDoctorPath('D:\\work', { folders: ['C:\\'], isWindows: true }), 'D:\\work', 'a drive root is no home to hide');
+  assert.equal(formatDoctorPath('C:\\work', { folders: ['C:\\'], isWindows: true }), 'C:\\work');
 });
 
 test('the silent-CLI hint names the binary with its home as ~', () => {
-  const line = getCliDoctorLine({ kind: 'unreadable', failureReason: 'exit 1' }, { label: 'claude CLI', binary: formatDoctorPath('/home/john/.npm-global/bin/claude', '/home/john') }, t);
+  const line = getCliDoctorLine({ kind: 'unreadable', failureReason: 'exit 1' }, { label: 'claude CLI', binary: formatDoctorPath('/home/john/.npm-global/bin/claude', { folders: ['/home/john'], isWindows: false }) }, t);
   assert.equal(formatDoctorLine(line, t), '⚠️ claude CLI — installed, but it gave no version (exit 1); check that `~/.npm-global/bin/claude --version` runs');
 });
 

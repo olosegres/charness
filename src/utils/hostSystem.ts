@@ -55,6 +55,12 @@ const wsl1KernelRe = /(?:^|\s)4\.4\.0-\d+-Microsoft\b/m;
 /** The first Windows 11 build: Windows 11 still reports version 10.0 (`10.0.22631`), only the build tells it from Windows 10. */
 const firstWindows11Build = 22000;
 const windowsServerRe = /\bServer\b/;
+const windows11Name = 'Windows 11';
+const windows10Name = 'Windows 10';
+/** A Windows that is neither 10 nor 11 (version 6.x and older), or whose version could not be read. */
+const windowsName = 'Windows';
+/** Windows 10 and 11 both report version 10.0. */
+const windows10And11Major = 10;
 const osReleasePrettyNameRe = /^PRETTY_NAME=(.*)$/m;
 const osReleaseNameRe = /^NAME=(.*)$/m;
 const plistProductVersionRe = /<key>ProductVersion<\/key>\s*<string>([^<]+)<\/string>/;
@@ -96,8 +102,8 @@ export function getWslVersion(kernelText: string, wslDistroName: string | undefi
 export function getWindowsName(release: string, versionName: string): string {
   if (windowsServerRe.test(versionName)) return versionName.trim();
   const [major, , build] = release.split('.').map((part) => Number.parseInt(part, 10));
-  if (major !== 10 || Number.isNaN(build)) return 'Windows';
-  return build >= firstWindows11Build ? 'Windows 11' : 'Windows 10';
+  if (major !== windows10And11Major || Number.isNaN(build)) return windowsName;
+  return build >= firstWindows11Build ? windows11Name : windows10Name;
 }
 
 /** @description Name the machine from what was read of it. */

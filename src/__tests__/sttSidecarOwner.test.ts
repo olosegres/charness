@@ -258,7 +258,7 @@ test('crash → the voice in flight falls back to the next engine, and the NEXT 
       language: null,
       onFallback: (info) => fallbacks.push(info),
     });
-    assert.deepEqual(result, { ok: true, text: 'from the second engine', engine: 'url:stub' });
+    assert.deepEqual(result, { ok: true, text: 'from the second engine', engine: 'url:stub', engineId: 'u1' });
     assert.equal(fallbacks.length, 1);
     assert.match(fallbacks[0].error, /ECONNREFUSED/);
 
@@ -1070,7 +1070,7 @@ test('a start that FAILS FAST is one failed start per voice, not two: the guard 
     const warmed = warmUpFirstEngine([engine], () => {});
     await sleep(0); // the warm-up has already failed when this voice's job gets to the engine
     const result = await transcribeWithEngines(writeAudioFile(), [engine], { language: null, warmedEndpoint: warmed });
-    assert.deepEqual(result, { ok: false, error: 'the local engine could not be started: spawn ENOENT', engine: 'gigaam' });
+    assert.deepEqual(result, { ok: false, error: 'the local engine could not be started: spawn ENOENT', engine: 'gigaam', engineId: 'g' });
     assert.equal(starts, voice, `voice ${voice}: one start attempt, however fast it failed`);
     assert.equal(owner.checkIsUnhealthy(), voice === 3, `voice ${voice}`);
   }
@@ -1090,7 +1090,7 @@ test('a voice whose first engine is still starting after its budget moves on to 
       onFallback: (info) => fallbacks.push(info),
     });
 
-    assert.deepEqual(result, { ok: true, text: 'from the hosted engine', engine: 'url:stub' });
+    assert.deepEqual(result, { ok: true, text: 'from the hosted engine', engine: 'url:stub', engineId: 'u1' });
     assert.equal(fallbacks.length, 1);
     assert.match(fallbacks[0].error, /^gigaam was still starting after \d+ s/);
     assert.equal(world.getAliveCount(), 1, 'the loading process was not stopped');
@@ -1189,7 +1189,7 @@ test('a start still loading at the ceiling is stopped and the voice is told so: 
 
   const result = await transcribeWithEngines(writeAudioFile(), [createLocalEngine(owner)], { language: null });
 
-  assert.deepEqual(result, { ok: false, error: 'the local engine was still loading its model after 120 s (see sidecar.log)', engine: 'gigaam' });
+  assert.deepEqual(result, { ok: false, error: 'the local engine was still loading its model after 120 s (see sidecar.log)', engine: 'gigaam', engineId: 'g' });
   assert.ok(world.getElapsedMs() >= fakeCeilingMs && world.getElapsedMs() < fakeCeilingMs + 1_000, `gave up after ${world.getElapsedMs()} ms`);
   assert.equal(world.getAliveCount(), 0, 'the wedged process is stopped');
   assert.equal(fs.existsSync(getRecordPath()), false);

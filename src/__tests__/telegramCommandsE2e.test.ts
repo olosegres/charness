@@ -290,6 +290,16 @@ function getSessionLaunchOf(pid: number): FakeLaunch | undefined {
 /** The folders of the instance's PATH besides its own bin folder (`getIsolatedPath`): an OpenCode there is visible to it. */
 const isolatedSystemBinDirs = ['/usr/local/bin', '/usr/bin', '/bin'];
 
+/** The WORK_ROOT folder inside the instance's HOME: `/doctor` must show it as `~/…`. */
+const workRootHomePath = 'work';
+
+/** WORK_ROOT inside the instance's HOME, as `~/projects` is on an operator's machine, with the flow's project folder in it. */
+function createWorkRootInHome(instance: IsolatedInstanceLayout): string {
+  const workRoot = path.join(instance.instanceHome, workRootHomePath);
+  fs.mkdirSync(path.join(workRoot, projectFolder), { recursive: true });
+  return workRoot;
+}
+
 /** The line of `text` that starts with `prefix`, or `''`. */
 function findLineStartingWith(text: string, prefix: string): string {
   return text.split('\n').find((line) => line.startsWith(prefix)) ?? '';
@@ -298,7 +308,8 @@ function findLineStartingWith(text: string, prefix: string): string {
 /**
  * The facts `/doctor` opens with, as this flow's instance has them: the machine it runs on (read here the same way; the instance
  * starts with a clean environment, so without `WSL_DISTRO_NAME`), a git checkout on this Node, the fake Bot API by its host and
- * port, no voice settings yet — and no OpenCode on its PATH, which reads «not found», never «installed».
+ * port, no voice settings yet, WORK_ROOT (inside its HOME) as `~/work` — and no OpenCode on its PATH, which reads «not found», never
+ * «installed».
  */
 function assertDoctorFacts(doctorText: string): void {
   const [, facts] = doctorText.split('\n\n');
@@ -310,6 +321,9 @@ function assertDoctorFacts(doctorText: string): void {
   assert.ok(facts.includes(botApiLine), `the fake Bot API by its host:\n${doctorText}`);
   assert.ok(!doctorText.includes(fakeBotToken), 'no token in /doctor');
   assert.ok(facts.includes('🎙 Voice recognition: no engines set up'), `no voice settings yet:\n${doctorText}`);
+  const workRootLine = enDict['doctor.ok'].replace('{label}', enDict['doctor.workroot_subdirs'].replace('{workRoot}', `~/${workRootHomePath}`).replace('{count}', '1'));
+  assert.ok(doctorText.includes(workRootLine), `WORK_ROOT in the home reads ~/…:\n${doctorText}`);
+  assert.ok(!doctorText.includes(getLayout().instanceHome), `no home folder spelled out:\n${doctorText}`);
   assert.ok(!facts.includes('Last voice note'), 'no voice note yet');
   if (isolatedSystemBinDirs.some((directory) => fs.existsSync(path.join(directory, 'opencode')))) return;
   const openCodeMissingLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.opencodeCliLabel']).replace('{hint}', enDict['doctor.cli_missing']);
@@ -447,7 +461,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
       ALLOWED_GROUP_ID: group.id.toString(),
       CHAT_MODE: 'group',
       DATA_DIR: layout.dataDir,
-      WORK_ROOT: layout.workRoot,
+      WORK_ROOT: createWorkRootInHome(layout),
       TMUX_TMPDIR: layout.tmuxTmpDir,
       CLAUDE_BIN: writeClaudeLauncherWithAuth(layout),
       // A free port nothing listens on: the boot's OpenCode pre-start finds no server and no binary, and gives up.

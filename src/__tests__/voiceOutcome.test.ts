@@ -46,6 +46,18 @@ test('a folder whose name holds a space is cut away too: Windows and POSIX', () 
   );
 });
 
+test('a Windows folder with an apostrophe, a UNC or relative path: no folder stays', () => {
+  assert.equal(getSafeVoiceErrorText("open 'C:\\Users\\Sean O'Brien\\AppData\\Local\\Temp\\x.ogg'"), "open 'x.ogg'");
+  assert.equal(getSafeVoiceErrorText('cannot read \\\\fileserver\\john\\voice.ogg'), 'cannot read voice.ogg');
+  assert.equal(getSafeVoiceErrorText('cannot read Users\\john\\voice.ogg'), 'cannot read voice.ogg');
+});
+
+test('the error after a POSIX path (`<file>: <error>`) stays: it is no folder', () => {
+  assert.equal(getSafeVoiceErrorText('/tmp/voice.ogg: Input/output error'), 'voice.ogg: Input/output error');
+  assert.equal(getSafeVoiceErrorText('cannot decode /tmp/x.ogg: expected audio/ogg'), 'cannot decode x.ogg: expected audio/ogg');
+  assert.equal(getSafeVoiceErrorText('open /srv/a:b/x.ogg'), 'open x.ogg', 'a folder name with a colon inside is still a folder');
+});
+
 test('a long number — a chat, topic or user id, a timestamp — is hidden; short numbers stay', () => {
   assert.equal(getSafeVoiceErrorText("EACCES: permission denied, open 'voice_-1001234567890_42.ogg'"), "EACCES: permission denied, open 'voice_-<number>_42.ogg'");
   assert.equal(
