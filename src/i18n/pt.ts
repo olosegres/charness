@@ -139,6 +139,8 @@ export const ptDict: Record<string, string> = {
     'o state.json anterior estava corrompido, arquivo: {path}',
   'doctor.cli_missing':
     'não encontrado no PATH (auto-instala ao executar /claude ou /opencode)',
+  'doctor.cli_version_reading':
+    'a sua versão ainda está a ser lida (máquina ocupada); repita a verificação dentro de alguns segundos',
   'doctor.no_admin_info':
     'não é possível ler os direitos do bot — getChatMember falhou',
 
@@ -199,6 +201,7 @@ export const ptDict: Record<string, string> = {
     'claude: {claude}\n' +
     'opencode: {opencode}',
   'version.unknown': '(indisponível)',
+  'version.reading': '(ainda a ser lida)',
   'status.global_header': '📊 *Todos os tópicos* ({total}):',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
   'status.global_empty': '📊 Ainda sem tópicos.',

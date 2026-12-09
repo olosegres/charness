@@ -139,6 +139,8 @@ export const zhDict: Record<string, string> = {
     '之前的 state.json 已损坏，归档：{path}',
   'doctor.cli_missing':
     '在 PATH 中未找到（自动安装将在 /claude 或 /opencode 时运行）',
+  'doctor.cli_version_reading':
+    '其版本仍在读取中（机器繁忙）；请几秒后再次检查',
   'doctor.no_admin_info':
     '无法读取 bot 权限 — getChatMember 失败',
 
@@ -199,6 +201,7 @@ export const zhDict: Record<string, string> = {
     'claude: {claude}\n' +
     'opencode: {opencode}',
   'version.unknown': '（不可用）',
+  'version.reading': '（仍在读取）',
   'status.global_header': '📊 *所有话题*（{total}）：',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
   'status.global_empty': '📊 暂无话题。',

@@ -139,6 +139,8 @@ export const frDict: Record<string, string> = {
     'l\'ancien state.json était corrompu, archive : {path}',
   'doctor.cli_missing':
     'introuvable dans PATH (auto-install se lancera sur /claude ou /opencode)',
+  'doctor.cli_version_reading':
+    'sa version est encore en cours de lecture (machine chargée) ; relancez la vérification dans quelques secondes',
   'doctor.no_admin_info':
     'impossible de lire les droits du bot — getChatMember échoué',
 
@@ -199,6 +201,7 @@ export const frDict: Record<string, string> = {
     'claude : {claude}\n' +
     'opencode : {opencode}',
   'version.unknown': '(indisponible)',
+  'version.reading': '(lecture en cours)',
   'status.global_header': '📊 *Tous les fils* ({total}) :',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
   'status.global_empty': '📊 Aucun fil pour l\'instant.',

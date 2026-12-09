@@ -139,6 +139,8 @@ export const uzDict: Record<string, string> = {
     'oldingi state.json buzilgan edi, arxiv: {path}',
   'doctor.cli_missing':
     'PATH da topilmadi (avto-o‘rnatish /claude yoki /opencode da ishlaydi)',
+  'doctor.cli_version_reading':
+    'uning versiyasi hali o\'qilmoqda (mashina band); bir necha soniyadan keyin tekshiruvni qaytaring',
   'doctor.no_admin_info':
     'Bot huquqlarini o‘qib bo‘lmadi — getChatMember muvaffaqiyatsiz',
 
@@ -199,6 +201,7 @@ export const uzDict: Record<string, string> = {
     'claude: {claude}\n' +
     'opencode: {opencode}',
   'version.unknown': '(mavjud emas)',
+  'version.reading': '(hali o\'qilmoqda)',
   'status.global_header': '📊 *Barcha mavzular* ({total}):',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
   'status.global_empty': '📊 Hali mavzular yo‘q.',

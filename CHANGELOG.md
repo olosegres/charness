@@ -4,7 +4,7 @@
 
 **Claude sessions started on a busy machine keep the bot's skills.** The bot asks Claude Code for its version before it loads its skills into a session and waited 10 seconds for the answer; on a loaded machine the answer came later, and the session started without the skills. It now waits up to 20 seconds, asks once when it starts — sessions started at the same moment share that one answer instead of each asking — and its log says why an answer did not come, and when the skills are back.
 
-**`/version` and `/doctor` no longer call Claude Code unavailable or missing on a busy machine.** They gave Claude Code 1.5 seconds to tell its version; now they show the version the bot read for its own sessions.
+**`/version` and `/doctor` no longer call Claude Code unavailable or missing on a busy machine.** They gave Claude Code 1.5 seconds to tell its version; now they show the version the bot read for its own sessions, say «still being read» when that read takes longer than 2 seconds, and `/version` reads it again in the background, so a Claude Code that updated itself shows its new version the next time.
 
 **A usage limit whose reset time has already passed is announced again on a busy machine.** When the bot took a while to decide whether to move the work to another account, the agent resumed first and the topic never heard about the limit; the resume now waits for that decision (at most two minutes).
 

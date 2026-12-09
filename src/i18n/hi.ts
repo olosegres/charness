@@ -139,6 +139,8 @@ export const hiDict: Record<string, string> = {
     'पिछला state.json दूषित था, संग्रह: {path}',
   'doctor.cli_missing':
     'PATH में नहीं मिला (/claude या /opencode पर ऑटो-इंस्टॉल चलेगा)',
+  'doctor.cli_version_reading':
+    'इसका संस्करण अभी पढ़ा जा रहा है (मशीन व्यस्त है); कुछ सेकंड में जाँच फिर से चलाएँ',
   'doctor.no_admin_info':
     'Bot के अधिकार नहीं पढ़ सकते — getChatMember विफल',
 
@@ -199,6 +201,7 @@ export const hiDict: Record<string, string> = {
     'claude: {claude}\n' +
     'opencode: {opencode}',
   'version.unknown': '(अनुपलब्ध)',
+  'version.reading': '(अभी पढ़ा जा रहा है)',
   'status.global_header': '📊 *सभी थ्रेड्स* ({total}):',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
   'status.global_empty': '📊 अभी तक कोई थ्रेड नहीं।',

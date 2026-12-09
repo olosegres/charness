@@ -145,6 +145,8 @@ export const ukDict: Record<string, string> = {
     'Попередній state.json був пошкоджений, архів: {path}',
   'doctor.cli_missing':
     'не знайдено в PATH (auto-install спрацює при /claude чи /opencode)',
+  'doctor.cli_version_reading':
+    'його версія ще читається (машина завантажена); повторіть перевірку за кілька секунд',
   'doctor.no_admin_info':
     'не можу прочитати права бота — getChatMember failed',
 
@@ -205,6 +207,7 @@ export const ukDict: Record<string, string> = {
     'claude: {claude}\n' +
     'opencode: {opencode}',
   'version.unknown': '(недоступно)',
+  'version.reading': '(ще читається)',
   'status.global_header': '📊 *Усі треди* ({total}):',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
   'status.global_empty': '📊 Тредів поки немає.',

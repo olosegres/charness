@@ -1207,11 +1207,11 @@ List existing topics and their bindings; a topic whose agent's workers run is ma
 
 ### `/doctor`
 
-Self-diagnose: admin rights, privacy mode (checked only while the bot is not a group admin — an admin receives every message anyway), paths, CLIs. Claude Code counts as installed when the bot could read its version (the same read as `/version`).
+Self-diagnose: admin rights, privacy mode (checked only while the bot is not a group admin — an admin receives every message anyway), paths, CLIs. Claude Code counts as installed when the bot could read its version (the same read as `/version`); while that read is still running after 2 seconds — a busy machine — the line says so instead.
 
 ### `/version`
 
-Versions: bot, claude, opencode, node, tmux; a line when an update is available. Claude Code's is the one the bot reads once, at its start, before it loads its skills into sessions — on a busy machine it waits up to 20 seconds for it; a Claude Code updated since shows its new version after the bot's next restart.
+Versions: bot, claude, opencode, node, tmux; a line when an update is available. Claude Code's is the one the bot reads at its start, before it loads its skills into sessions; while that read is still running after 2 seconds (a busy machine) it shows «still being read». Each `/version` also reads it again in the background, so a Claude Code that updated itself shows its new version at the next `/version`.
 
 ### `/update`
 

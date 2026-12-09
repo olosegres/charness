@@ -139,6 +139,8 @@ export const kaDict: Record<string, string> = {
     'წინა state.json დაზიანებული იყო, არქივი: {path}',
   'doctor.cli_missing':
     'PATH-ში ვერ მოიძებნა (ავტო-ინსტალაცია გაუშვება /claude ან /opencode-ზე)',
+  'doctor.cli_version_reading':
+    'მისი ვერსია ჯერ კიდევ იკითხება (მანქანა დატვირთულია); რამდენიმე წამში გაიმეორეთ შემოწმება',
   'doctor.no_admin_info':
     'Bot-ის უფლებების წაკითხვა ვერ ხერხდება — getChatMember ვერ შედგა',
 
@@ -199,6 +201,7 @@ export const kaDict: Record<string, string> = {
     'claude: {claude}\n' +
     'opencode: {opencode}',
   'version.unknown': '(მიუწვდომელი)',
+  'version.reading': '(ჯერ კიდევ იკითხება)',
   'status.global_header': '📊 *ყველა თემა* ({total}):',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
   'status.global_empty': '📊 ჯერ თემები არ არის.',

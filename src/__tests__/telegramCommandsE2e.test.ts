@@ -24,8 +24,9 @@
  *     a backend already in the list, a left-out rung included again: `fallbackChainCommand.test.ts`)
  *   → `/update`: the status of the bot's own updates — in a topic without buttons ("Change it in General"), in General with the controls;
  *     a tap and the typed forms write `autoUpdate` / `whatsNew` into `settings.json` beside the env file and re-render, a hand edit
- *     shows on the next render, `/version` names the version (the updates themselves: `selfUpdate*E2e.test.ts`); with Claude Code
- *     too slow at `--version`, `/version` and `/doctor` still name it from the bot's one read of it
+ *     shows on the next render, `/version` names the version (the updates themselves: `selfUpdate*E2e.test.ts`); `/version` and
+ *     `/doctor` show the bot's one read of Claude Code's version — «still being read» while the boot's slow read runs, no CLI
+ *     of their own after it, and `/version` refreshes it in the background without waiting
  *   → `/stt`: the screen next to the instance's env file (also as `/voice`) with only the engine list, Add engine and Language;
  *     the local engine on its own card (added through Add engine — with the install confirmation, and Cancel writing nothing,
  *     while the model is missing — idle and workers there only, remove from list / remove model
@@ -151,6 +152,10 @@ const perTurnAdapterName = 'claude-per-turn';
 const tmuxDeprecatedHintPattern = /The tmux backend is deprecated: it is frozen and no longer developed\. Recommended: ⚡ JSON-stream\./;
 /** The last Claude Code version WITHOUT the background-task list: a conversation that ran on it is refused per-turn (L-D10). */
 const belowGateClaudeCodeVersion = '2.1.286';
+/** How late the boot's version read answers: past the 2 s `/version` and `/doctor` wait for it, within the read's own 20 s. */
+const bootVersionReadDelayMs = 14_000;
+/** How late `/version`'s background refresh answers: far longer than a reply that does not wait for it takes. */
+const refreshVersionReadDelayMs = 10_000;
 /** The prompt that makes the old-version process report its version (the fake reports it on the first turn's `init`). */
 const belowGatePromptLabel = 'OLD-1';
 const minAutoStopClaudeCodeVersion = '2.1.287';
@@ -236,6 +241,18 @@ interface FakeLaunch {
 
 function getSessionLaunches(): FakeLaunch[] {
   return readJsonLines<FakeLaunch>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.launches)).filter((launch) => launch.isSessionLaunch);
+}
+
+/** How many times the fake `claude` was asked `--version` so far (each is one CLI process). */
+function countVersionCalls(): number {
+  return readJsonLines<FakeLaunch>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.launches)).filter((launch) => launch.argv.length === 1 && launch.argv[0] === '--version').length;
+}
+
+/** The fake answers `--version` after this long while the flow keeps the delay file (`fakeClaudeVersionDelayFileName`). */
+function writeVersionDelay(delayMs: number): string {
+  const delayPath = path.join(getLayout().fakeStateDir, fakeClaudeVersionDelayFileName);
+  fs.writeFileSync(delayPath, delayMs.toString());
+  return delayPath;
 }
 
 /** The last session launch the process `pid` was started by. */
@@ -396,10 +413,23 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     assert.deepEqual(listTmuxSessions([]), defaultTmuxSessionsBefore, 'the default tmux server was not touched');
   });
 
-  it('boots Telegram-only against the fake Bot API and binds the topic to a folder', async () => {
-    charness = new IsolatedCharness(getLayout());
-    const pollsBefore = fakeTelegram.listCalls('getUpdates').length;
-    await charness.start(bootTimeoutMs, (runOutput) => runOutput.includes(launchLine) && fakeTelegram.listCalls('getUpdates').length > pollsBefore);
+  it('boots Telegram-only against the fake Bot API and binds the topic to a folder; /version and /doctor say a slow version read is still running', async () => {
+    // The boot's own read of Claude Code's version answers only after this long (within the read's 20 s): the commands below
+    // wait for it briefly, then say it is being read — they neither hang on it nor call the CLI missing.
+    const delayPath = writeVersionDelay(bootVersionReadDelayMs);
+    try {
+      charness = new IsolatedCharness(getLayout());
+      const pollsBefore = fakeTelegram.listCalls('getUpdates').length;
+      await charness.start(bootTimeoutMs, (runOutput) => runOutput.includes(launchLine) && fakeTelegram.listCalls('getUpdates').length > pollsBefore);
+      const version = await topic.sendAndAwaitReply('/version', 'Charness');
+      assert.ok(version.text.includes(`claude: ${enDict['version.reading']}`), `the read is still running:\n${version.text}`);
+      const doctor = await topic.sendAndAwaitReply('/doctor', 'Charness Doctor');
+      const readingLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claude_installed']).replace('{hint}', enDict['doctor.cli_version_reading']);
+      assert.ok(doctor.text.includes(readingLine), `neither installed nor missing yet:\n${doctor.text}`);
+      assert.equal(countVersionCalls(), 1, 'both joined the boot\'s read: no CLI of their own');
+    } finally {
+      fs.rmSync(delayPath, { force: true });
+    }
     await topic.sendAndAwaitReply(`/bind ${projectFolder}`, `Bound to \`${projectFolder}\``);
   });
 
@@ -631,18 +661,22 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     assert.ok(listMenuCommandNames().includes('update'), 'the menu lists /update');
   });
 
-  it('/version and /doctor name Claude Code on a machine too busy to answer its version at once: they reuse the bot\'s one read', async () => {
-    // The CLI now answers `--version` after 3 s, longer than these commands' own 1.5 s probe gave it: only the version the bot
-    // read for its launches (at boot, with their 20 s deadline) can name it.
-    const delayPath = path.join(getLayout().fakeStateDir, fakeClaudeVersionDelayFileName);
-    fs.writeFileSync(delayPath, '3000');
+  it('/version and /doctor show the bot\'s one read of the CLI it launches; /version refreshes it in the background without waiting', async () => {
+    const versionCallsBefore = countVersionCalls();
+    const doctor = await topic.sendAndAwaitReply('/doctor', 'Charness Doctor');
+    const claudeLine = enDict['doctor.ok'].replace('{label}', enDict['doctor.claude_installed']);
+    assert.ok(doctor.text.includes(claudeLine), `the CLI is installed:\n${doctor.text}`);
+    assert.equal(countVersionCalls(), versionCallsBefore, '/doctor reused the version the bot holds: no `--version` of its own');
+
+    // The refresh /version starts answers slowly: the reply must not wait for it, and shows the version the bot holds.
+    const delayPath = writeVersionDelay(refreshVersionReadDelayMs);
     try {
+      const sentAt = Date.now();
       const version = await topic.sendAndAwaitReply('/version', 'Charness');
+      assert.ok(Date.now() - sentAt < refreshVersionReadDelayMs, 'the reply did not wait for the refresh');
       assert.match(version.text, /^\*Charness \d+\.\d+\.\d+\*\n/, 'the first line names the version the bot runs');
-      assert.ok(version.text.includes(`claude: ${fakeClaudeVersion}`), `the CLI's version, not «unavailable»:\n${version.text}`);
-      const doctor = await topic.sendAndAwaitReply('/doctor', 'Charness Doctor');
-      const claudeLine = enDict['doctor.ok'].replace('{label}', enDict['doctor.claude_installed']);
-      assert.ok(doctor.text.includes(claudeLine), `the CLI is installed, not missing:\n${doctor.text}`);
+      assert.ok(version.text.includes(`claude: ${fakeClaudeVersion}`), `the version the bot holds:\n${version.text}`);
+      await getCharness().waitFor('the background refresh of the version', replyTimeoutMs, () => countVersionCalls() === versionCallsBefore + 1);
     } finally {
       fs.rmSync(delayPath, { force: true });
     }

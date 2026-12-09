@@ -66,11 +66,39 @@ export function getUnloadedAgentSkillsDir(pluginFlags: readonly string[], plugin
 export type ClaudeCodeVersionReading = { version: string } | { version: null; failureReason: string };
 
 /**
- * Each Claude binary's read, shared by every caller (a launch, `/version`, `/doctor`): one `claude --version` at a time per binary,
- * a read version kept for the bot process (a hot reload or a restart reads again), a failed read dropped so the next call
- * reads again. Sessions started together would otherwise each start a CLI — the very load that makes the read slow.
+ * How long `/version` and `/doctor` wait for a version read still under way before they say it is being read: a busy host may
+ * need the read's whole deadline, and a command that waited for it would hold its topic's next updates that long.
  */
-const claudeVersionReadByBinary = new Map<string, Promise<ClaudeCodeVersionReading>>();
+const claudeVersionDisplayWaitMs = 2_000;
+
+/**
+ * @description What `/version` and `/doctor` show of Claude Code: its version, `reading` (a read still runs after
+ * {@link claudeVersionDisplayWaitMs}; it is never cut short — the launches share it), or `unreadable`.
+ */
+export type ClaudeCodeVersionDisplay = { kind: 'read'; version: string } | { kind: 'reading' } | { kind: 'unreadable' };
+
+/** One binary's version state: the last version it reported, and the one `claude --version` that runs now, if any. */
+interface ClaudeVersionState {
+  readVersion: string | null;
+  pendingRead: Promise<ClaudeCodeVersionReading> | null;
+}
+
+/**
+ * Each Claude binary's version state, shared by every caller (a launch, `/version`, `/doctor`): one `claude --version` at a
+ * time per binary, a read version kept for the bot process (a hot reload or a restart reads again; `/version` refreshes it in
+ * the background), a failed read not kept, so the next call reads again. Sessions started together would otherwise each start
+ * a CLI — the very load that makes the read slow.
+ */
+const claudeVersionStateByBinary = new Map<string, ClaudeVersionState>();
+
+function getClaudeVersionState(claudeBinary: string): ClaudeVersionState {
+  let state = claudeVersionStateByBinary.get(claudeBinary);
+  if (state === undefined) {
+    state = { readVersion: null, pendingRead: null };
+    claudeVersionStateByBinary.set(claudeBinary, state);
+  }
+  return state;
+}
 
 /** @description Run `claude --version` of `claudeBinary` once; never rejects. */
 async function runClaudeVersionRead(claudeBinary: string, timeoutMs: number): Promise<ClaudeCodeVersionReading> {
@@ -83,19 +111,55 @@ async function runClaudeVersionRead(claudeBinary: string, timeoutMs: number): Pr
   }
 }
 
-/**
- * @description `claude --version` of `claudeBinary`, read once per bot process and shared by concurrent callers (see
- * {@link claudeVersionReadByBinary}); a failed read is not kept. `timeoutMs` only bounds a read this call starts.
- */
-export function readClaudeCodeVersion(claudeBinary: string, timeoutMs: number = claudeVersionReadTimeoutMs): Promise<ClaudeCodeVersionReading> {
-  const pending = claudeVersionReadByBinary.get(claudeBinary);
-  if (pending !== undefined) return pending;
+/** @description Start the binary's one read; a success becomes its version, a failure keeps whatever version it had. */
+function startClaudeVersionRead(state: ClaudeVersionState, claudeBinary: string, timeoutMs: number): Promise<ClaudeCodeVersionReading> {
   const read = runClaudeVersionRead(claudeBinary, timeoutMs).then((reading) => {
-    if (reading.version === null && claudeVersionReadByBinary.get(claudeBinary) === read) claudeVersionReadByBinary.delete(claudeBinary);
+    if (state.pendingRead === read) state.pendingRead = null;
+    if (reading.version !== null) state.readVersion = reading.version;
     return reading;
   });
-  claudeVersionReadByBinary.set(claudeBinary, read);
+  state.pendingRead = read;
   return read;
+}
+
+/**
+ * @description `claude --version` of `claudeBinary`: the version kept for the process, else the read under way, else a new
+ * read (see {@link claudeVersionStateByBinary}). `timeoutMs` bounds only a read this call starts, and every caller that comes
+ * meanwhile shares that read: a short deadline here would make the launches sharing it start without the bot's skills.
+ */
+export function readClaudeCodeVersion(claudeBinary: string, timeoutMs: number = claudeVersionReadTimeoutMs): Promise<ClaudeCodeVersionReading> {
+  const state = getClaudeVersionState(claudeBinary);
+  if (state.readVersion !== null) return Promise.resolve({ version: state.readVersion });
+  return state.pendingRead ?? startClaudeVersionRead(state, claudeBinary, timeoutMs);
+}
+
+/**
+ * @description The version `/version` and `/doctor` show: the shared read of {@link readClaudeCodeVersion}, awaited at most
+ * `waitMs` — after that `reading`, while the read itself goes on.
+ */
+export async function getClaudeCodeVersionDisplay(claudeBinary: string, waitMs: number = claudeVersionDisplayWaitMs): Promise<ClaudeCodeVersionDisplay> {
+  let waitTimer: NodeJS.Timeout | undefined;
+  const waitEnd = new Promise<null>((resolve) => {
+    waitTimer = setTimeout(() => resolve(null), waitMs);
+  });
+  try {
+    const reading = await Promise.race([readClaudeCodeVersion(claudeBinary), waitEnd]);
+    if (reading === null) return { kind: 'reading' };
+    return reading.version === null ? { kind: 'unreadable' } : { kind: 'read', version: reading.version };
+  } finally {
+    clearTimeout(waitTimer);
+  }
+}
+
+/**
+ * @description Read a kept version again in the background — `/version` shows the kept one and the next `/version` the fresh
+ * one (Claude Code updates itself in place); a failed read keeps the old version. Nothing when no version is kept or a read
+ * already runs. Resolves the started read, else null.
+ */
+export function refreshClaudeCodeVersion(claudeBinary: string): Promise<ClaudeCodeVersionReading> | null {
+  const state = getClaudeVersionState(claudeBinary);
+  if (state.readVersion === null || state.pendingRead !== null) return null;
+  return startClaudeVersionRead(state, claudeBinary, claudeVersionReadTimeoutMs);
 }
 
 let isOldClaudeAnnounced = false;

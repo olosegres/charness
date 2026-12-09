@@ -604,8 +604,8 @@ import { getApiProfileStoppedByAgent, verifyClaudeApiAgentStop, type ClaudeApiAg
 import { addClaudeApiCreditSpend, getClaudeApiCreditPeriod, listProfilesWithSupersededCreditEvidence, readClaudeApiCreditAnchors, type ClaudeApiCreditAnchors } from './utils/claudeApiCredit';
 import { claudeApiCreditRecheckIntervalMs, claudeApiCreditRecheckPollMs, probeClaudeApiCredit, startClaudeApiCreditRechecks, type ClaudeApiCreditRecheckPorts } from './utils/claudeApiCreditRecheck';
 import { formatClaudeApiSpendWords } from './utils/claudeProfileUsageLines';
-import { resolveClaudeBinary } from './utils/resolveBinary';
-import { readClaudeCodeVersion } from './utils/agentPlugin';
+import { getClaudeBinary } from './utils/resolveBinary';
+import { getClaudeCodeVersionDisplay, readClaudeCodeVersion, refreshClaudeCodeVersion, type ClaudeCodeVersionDisplay } from './utils/agentPlugin';
 import { getRunnerSummaryLines } from './remoteRun/runnerSummary';
 import { dataDirFs } from './dataDirFs';
 
@@ -8338,6 +8338,12 @@ async function getCliVersion(cmd: string, args: string[] = ['--version']): Promi
   }
 }
 
+/** @description Claude Code's line of `/version`: its version, «still being read», or «unavailable». */
+function formatClaudeCodeVersionDisplay(display: ClaudeCodeVersionDisplay): string {
+  if (display.kind === 'read') return display.version;
+  return display.kind === 'reading' ? t('version.reading') : t('version.unknown');
+}
+
 command('version', async (_ctx, key) => {
   // The version this process STARTED as, read once at boot by the updater's runtime: an in-place install rewrites package.json
   // under a running bot, and the new number must not show before the restart that makes it true.
@@ -8346,14 +8352,15 @@ command('version', async (_ctx, key) => {
   const offer = updateStatus?.offer;
   const availableUpdate = offer && offer.action !== 'skipped' && offer.action !== 'needsNode' ? offer.target : null;
 
-  // Claude Code's version is the bot's own shared read of the binary it launches (`utils/agentPlugin.ts`): read once, with the
-  // launch's deadline — a busy host answers after this command's 1.5 s.
-  const [tmuxV, claudeReading, opencodeV] = await Promise.all([
+  // Claude Code's version is the bot's own shared read of the binary it launches (`utils/agentPlugin.ts`), awaited at most 2 s
+  // (then «still being read»: the read goes on for the launches); a kept version is read again in the background for the next `/version`.
+  const [tmuxV, claudeDisplay, opencodeV] = await Promise.all([
     getCliVersion('tmux', ['-V']),
-    readClaudeCodeVersion(resolveClaudeBinary()),
+    getClaudeCodeVersionDisplay(getClaudeBinary()),
     getCliVersion('opencode'),
   ]);
-  const claudeV = claudeReading.version ?? t('version.unknown');
+  void refreshClaudeCodeVersion(getClaudeBinary());
+  const claudeV = formatClaudeCodeVersionDisplay(claudeDisplay);
 
   const report = t('version.report', {
     bot: botVersion,
@@ -8725,15 +8732,14 @@ async function runDoctor(): Promise<DoctorLine[]> {
 
   // 5. CLI presence — informational, auto-install kicks in on first /claude
   //    or /opencode anyway. Claude Code: the bot's shared read of the binary it launches, as `/version` reads it.
-  const [claudeReading, hasOpencode] = await Promise.all([
-    readClaudeCodeVersion(resolveClaudeBinary()),
+  const [claudeDisplay, hasOpencode] = await Promise.all([
+    getClaudeCodeVersionDisplay(getClaudeBinary()),
     checkCliPresent('opencode'),
   ]);
-  const hasClaude = claudeReading.version !== null;
   lines.push({
-    status: hasClaude ? 'ok' : 'warn',
+    status: claudeDisplay.kind === 'read' ? 'ok' : 'warn',
     label: t('doctor.claude_installed'),
-    hint: t('doctor.cli_missing'),
+    hint: claudeDisplay.kind === 'reading' ? t('doctor.cli_version_reading') : t('doctor.cli_missing'),
   });
   lines.push({
     status: hasOpencode ? 'ok' : 'warn',
@@ -9732,7 +9738,7 @@ async function readClaudeAuthStatusUnder(configDir: string | null): Promise<Clau
   const env = getClaudeAuthCommandEnvironment(configDir);
   try {
     const args = [...buildClaudeAuthProbeSettingsArgs(configDir), 'auth', 'status', '--json'];
-    const { stdout } = await execFileAsync(resolveClaudeBinary(), args, { timeout: claudeAuthStatusProbeTimeoutMs, env });
+    const { stdout } = await execFileAsync(getClaudeBinary(), args, { timeout: claudeAuthStatusProbeTimeoutMs, env });
     return parseClaudeAuthStatus(stdout);
   } catch (e) {
     // A logged-out directory makes the CLI exit non-zero WITH its JSON on stdout: that is the answer.
@@ -18091,7 +18097,7 @@ export async function startBot(): Promise<void> {
   void claudeUsageRefresher.refreshAll();
   // Claude Code's version, which every Claude launch needs before it adds the bot's skills (`--plugin-dir`): read now, off the
   // boot path, so the sessions the boot resumes find it ready or wait for this one read instead of each starting its own.
-  void readClaudeCodeVersion(resolveClaudeBinary());
+  void readClaudeCodeVersion(getClaudeBinary());
   // The daily recheck of API accounts marked used up (`utils/claudeApiCreditRecheck.ts`): a pass now — a day may have passed while the bot was down — then the timer.
   startClaudeApiCreditRechecks(claudeApiCreditRecheckPorts, ENV.testTimings.creditRecheckPollMs ?? claudeApiCreditRecheckPollMs);
 

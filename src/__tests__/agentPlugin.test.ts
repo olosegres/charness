@@ -15,6 +15,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   getClaudeAgentPluginFlags,
+  getClaudeCodeVersionDisplay,
   getUnloadedAgentSkillsDir,
   getOpenCodeAgentSkillsExpectation,
   getOpenCodeAgentConfigDir,
@@ -25,6 +26,7 @@ import {
   parseOpenCodeServerLaunch,
   prepareOpenCodeAgentConfigDir,
   readClaudeCodeVersion,
+  refreshClaudeCodeVersion,
   resolveAgentPluginDir,
   type ClaudeCodeVersionReading,
 } from '../utils/agentPlugin';
@@ -167,6 +169,38 @@ describe('one shared read of the Claude Code version', () => {
     assert.deepEqual(await readClaudeCodeVersion(writeClaude('slow-claude', 5, '2.1.310 (Claude Code)'), 200), { version: null, failureReason: 'timed out after 200 ms' });
     assert.deepEqual(await readClaudeCodeVersion(writeClaude('silent-claude', 0, '')), { version: null, failureReason: 'printed no version' });
     assert.deepEqual(await readClaudeCodeVersion(path.join(binDir, 'missing-claude')), { version: null, failureReason: 'exit ENOENT' });
+  });
+
+  test('/version and /doctor wait for a read under way only briefly, and the read goes on for the launches that share it', async () => {
+    const binary = writeClaude('busy-claude', 1, '2.1.310 (Claude Code)');
+    assert.deepEqual(await getClaudeCodeVersionDisplay(binary, 100), { kind: 'reading' });
+    assert.deepEqual(await readClaudeCodeVersion(binary), { version: '2.1.310 (Claude Code)' }, 'the read was not cut short');
+    assert.equal(countRuns(), 1, 'one run: the command joined the read and gave up waiting, nothing more');
+    assert.deepEqual(await getClaudeCodeVersionDisplay(binary, 100), { kind: 'read', version: '2.1.310 (Claude Code)' });
+    assert.deepEqual(await getClaudeCodeVersionDisplay(writeClaude('broken-claude', 0, '', 1), 2_000), { kind: 'unreadable' });
+  });
+
+  test('a kept version is refreshed in the background, one read at a time, and a failed refresh keeps it', async () => {
+    const versionFile = path.join(binDir, 'version');
+    const binary = path.join(binDir, 'updating-claude');
+    // Prints the version file; `fail` makes it exit 1, as a CLI caught mid-update could.
+    fs.writeFileSync(binary, `#!/bin/sh\necho call >> '${callsFile}'\nsleep 0.3\nread -r v < '${versionFile}'\n[ "$v" = fail ] && exit 1\necho "$v"\n`, { mode: 0o755 });
+    assert.equal(refreshClaudeCodeVersion(binary), null, 'nothing kept yet: nothing to refresh');
+    fs.writeFileSync(versionFile, '2.1.310 (Claude Code)\n');
+    await readClaudeCodeVersion(binary);
+
+    fs.writeFileSync(versionFile, '2.1.320 (Claude Code)\n');
+    const refresh = refreshClaudeCodeVersion(binary);
+    assert.ok(refresh, 'a kept version is read again');
+    assert.equal(refreshClaudeCodeVersion(binary), null, 'not while that read runs');
+    assert.deepEqual(await readClaudeCodeVersion(binary), { version: '2.1.310 (Claude Code)' }, 'a launch meanwhile takes the kept version, without waiting');
+    assert.deepEqual(await refresh, { version: '2.1.320 (Claude Code)' });
+    assert.deepEqual(await readClaudeCodeVersion(binary), { version: '2.1.320 (Claude Code)' }, 'the next caller sees the new version');
+
+    fs.writeFileSync(versionFile, 'fail\n');
+    assert.deepEqual(await refreshClaudeCodeVersion(binary), { version: null, failureReason: 'exit 1' });
+    assert.deepEqual(await readClaudeCodeVersion(binary), { version: '2.1.320 (Claude Code)' }, 'a failed refresh keeps what was read');
+    assert.equal(countRuns(), 3, 'the first read and two refreshes, nothing more');
   });
 
   test('a launch logs an unreadable version with its reason, apart from a CLI too old; the next readable one says the skills are back', async () => {

@@ -143,6 +143,8 @@ export const enDict: Record<string, string> = {
     'previous state.json was corrupted, archive: {path}',
   'doctor.cli_missing':
     'not found in PATH (auto-install will run on /claude or /opencode)',
+  'doctor.cli_version_reading':
+    'its version is still being read (a busy machine); run the check again in a few seconds',
   'doctor.no_admin_info':
     'cannot read bot rights — getChatMember failed',
 
@@ -203,6 +205,7 @@ export const enDict: Record<string, string> = {
     'claude: {claude}\n' +
     'opencode: {opencode}',
   'version.unknown': '(unavailable)',
+  'version.reading': '(still being read)',
   'status.global_header': '📊 *All threads* ({total}):',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
   'status.global_empty': '📊 No threads yet.',

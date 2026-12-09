@@ -139,6 +139,8 @@ export const esDict: Record<string, string> = {
     'el state.json anterior estaba corrupto, archivo: {path}',
   'doctor.cli_missing':
     'no encontrado en PATH (la auto-instalación se ejecutará con /claude o /opencode)',
+  'doctor.cli_version_reading':
+    'su versión aún se está leyendo (máquina ocupada); repite la comprobación en unos segundos',
   'doctor.no_admin_info':
     'no se pueden leer los derechos del bot — getChatMember falló',
 
@@ -199,6 +201,7 @@ export const esDict: Record<string, string> = {
     'claude: {claude}\n' +
     'opencode: {opencode}',
   'version.unknown': '(no disponible)',
+  'version.reading': '(aún leyéndose)',
   'status.global_header': '📊 *Todos los hilos* ({total}):',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
   'status.global_empty': '📊 Aún no hay hilos.',

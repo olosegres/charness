@@ -139,6 +139,8 @@ export const jaDict: Record<string, string> = {
     '以前の state.json が破損していました、アーカイブ: {path}',
   'doctor.cli_missing':
     'PATH に見つかりません（/claude または /opencode で自動インストールされます）',
+  'doctor.cli_version_reading':
+    'バージョンをまだ読み取り中です（マシンが混雑しています）。数秒後にもう一度確認してください',
   'doctor.no_admin_info':
     'Bot の権限を読めません — getChatMember が失敗しました',
 
@@ -199,6 +201,7 @@ export const jaDict: Record<string, string> = {
     'claude: {claude}\n' +
     'opencode: {opencode}',
   'version.unknown': '（利用不可）',
+  'version.reading': '（読み取り中）',
   'status.global_header': '📊 *全スレッド* ({total}):',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
   'status.global_empty': '📊 まだスレッドがありません。',

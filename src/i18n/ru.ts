@@ -143,6 +143,8 @@ export const ruDict: Record<string, string> = {
     'Прошлый state.json был повреждён, архив: {path}',
   'doctor.cli_missing':
     'не найдено в PATH (auto-install сработает при /claude или /opencode)',
+  'doctor.cli_version_reading':
+    'его версия ещё читается (машина загружена); повторите проверку через несколько секунд',
   'doctor.no_admin_info':
     'не могу прочитать права бота — getChatMember failed',
 
@@ -203,6 +205,7 @@ export const ruDict: Record<string, string> = {
     'claude: {claude}\n' +
     'opencode: {opencode}',
   'version.unknown': '(недоступно)',
+  'version.reading': '(ещё читается)',
   'status.global_header': '📊 *Все треды* ({total}):',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
   'status.global_empty': '📊 Тредов пока нет.',

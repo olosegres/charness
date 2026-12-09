@@ -139,6 +139,8 @@ export const deDict: Record<string, string> = {
     'vorherige state.json war beschädigt, Archiv: {path}',
   'doctor.cli_missing':
     'nicht in PATH gefunden (Auto-Install läuft bei /claude oder /opencode)',
+  'doctor.cli_version_reading':
+    'seine Version wird noch gelesen (ausgelastete Maschine); wiederhole die Prüfung in ein paar Sekunden',
   'doctor.no_admin_info':
     'Bot-Rechte nicht lesbar — getChatMember fehlgeschlagen',
 
@@ -199,6 +201,7 @@ export const deDict: Record<string, string> = {
     'claude: {claude}\n' +
     'opencode: {opencode}',
   'version.unknown': '(nicht verfügbar)',
+  'version.reading': '(wird noch gelesen)',
   'status.global_header': '📊 *Alle Threads* ({total}):',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
   'status.global_empty': '📊 Noch keine Threads.',
