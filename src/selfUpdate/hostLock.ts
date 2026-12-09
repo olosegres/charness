@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import { hostLockStaleMs } from './constants';
 
 import { dataDirFs } from '../dataDirFs';
+import { getErrnoCode } from '../utils/errnoCode';
 /**
  * A host-wide lock for an npm install that several instances may share: one of them installs, the others find the
  * new version on disk and restart onto it. The file holds the owner's pid and start time; it is taken over when that
@@ -24,10 +25,6 @@ export interface HostLock {
   release: () => void;
 }
 
-function getErrorCode(error: unknown): string | undefined {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
-}
-
 export function createDefaultHostLockDeps(): HostLockDeps {
   return {
     now: () => Date.now(),
@@ -38,7 +35,7 @@ export function createDefaultHostLockDeps(): HostLockDeps {
         return true;
       } catch (error) {
         // EPERM: it exists but is another user's.
-        return getErrorCode(error) === 'EPERM';
+        return getErrnoCode(error) === 'EPERM';
       }
     },
   };
@@ -75,7 +72,7 @@ export function acquireHostLock(lockPath: string, deps: HostLockDeps = createDef
         },
       };
     } catch (error) {
-      if (getErrorCode(error) !== 'EEXIST') throw error;
+      if (getErrnoCode(error) !== 'EEXIST') throw error;
       if (!checkIsLockStale(readLockRecord(lockPath), deps)) return null;
       dataDirFs.rmSync(lockPath, { force: true });
     }

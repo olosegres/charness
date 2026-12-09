@@ -7,7 +7,7 @@ import { hubHostSchema, hubIdSchema, hubPortSchema } from './hubIds';
 import { getHubFilePaths, getRunnerHostAlias, type HubContext } from './hubPaths';
 import { ensureHubDir } from './hubLock';
 import { sweepOrphanLinkRecords } from './linkControl';
-import { getCaughtErrnoCode } from '../configDirFile';
+import { getCaughtErrnoCode, getErrnoCode } from '../utils/errnoCode';
 import { checkIsEd25519PublicKey } from './sshKeys';
 
 /**
@@ -130,7 +130,7 @@ function readRegistryFile<TFile>(filePath: string, fileName: string, schema: z.Z
   try {
     text = fs.readFileSync(filePath, 'utf8');
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return createEmpty();
+    if (getErrnoCode(error) === 'ENOENT') return createEmpty();
     throw new HubRegistryError(`${fileName} could not be read`);
   }
   let parsedJson: object;

@@ -46,7 +46,7 @@ import {
   type SttScreenId,
   type SttScreenInput,
 } from '../../../stt/sttScreenPlan';
-import { getCaughtErrnoCode } from '../../../configDirFile';
+import { getCaughtErrnoCode } from '../../../utils/errnoCode';
 import { saveSttConfig, sttEngineLimit, type ResolvedSttSettings, type SttConfigFile } from '../../../stt/sttSettings';
 import type { SttOwnerContext, SttSidecarOwner } from '../../../stt/sttSidecarOwner';
 import type { BotCore } from './botCore';

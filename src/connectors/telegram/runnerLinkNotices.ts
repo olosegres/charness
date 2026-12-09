@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import { z } from 'zod';
-import { getCaughtErrnoCode, writeJsonFileAtomically } from '../../configDirFile';
+import { writeJsonFileAtomically } from '../../configDirFile';
+import { getCaughtErrnoCode } from '../../utils/errnoCode';
 import { hubIdSchema } from '../../runners/hubIds';
 import { linkFightWindowMs, type LinkConcern } from '../../runners/linkConcern';
 

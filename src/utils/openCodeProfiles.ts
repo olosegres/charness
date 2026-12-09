@@ -15,7 +15,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { getCaughtErrnoCode, writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFile';
+import { writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFile';
+import { getCaughtErrnoCode } from './errnoCode';
 import { dataDirFs } from '../dataDirFs';
 import { t } from '../i18n';
 import { getXdgCacheHome } from './xdgCacheHome';

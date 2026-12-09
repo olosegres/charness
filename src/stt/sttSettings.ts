@@ -6,11 +6,11 @@ import {
   assertMayWriteConfigDirFile,
   createConfigFileLoader,
   getConfigDirFilePath,
-  getCaughtErrnoCode,
   writeJsonFileAtomically,
   type ConfigFileLoad,
   type ConfigValidation,
 } from '../configDirFile';
+import { getCaughtErrnoCode } from '../utils/errnoCode';
 import { warnLegacyNameOnce } from '../legacyNames';
 import {
   createCustomEndpoint,

@@ -5,7 +5,7 @@ import * as path from 'path';
 import { checkIsProcessIdentityCurrent, getProcessIdentity } from '../installManager';
 import { checkIsPidAlive } from '../utils/jsonStreamHost';
 import { getSttChildEnv } from './sttChildEnv';
-import { getErrnoCode } from '../configDirFile';
+import { getErrnoCode } from '../utils/errnoCode';
 import { dataDirFs } from '../dataDirFs';
 
 /**
@@ -268,7 +268,7 @@ function acquireInstallLock(paths: SttPaths, nowMs: number): boolean {
       dataDirFs.writeFileSync(path.join(paths.lockDir, lockOwnerFileName), `${process.pid}\n${getProcessIdentity(process.pid)?.startToken ?? ''}\n`);
       return true;
     } catch (error) {
-      if (!(error instanceof Error && getErrnoCode(error) === 'EEXIST')) throw error;
+      if (getErrnoCode(error) !== 'EEXIST') throw error;
       if (checkIsLockHeld(paths, nowMs)) return false;
       dataDirFs.rmSync(paths.lockDir, { recursive: true, force: true });
     }

@@ -12,7 +12,6 @@ import * as path from 'path';
 import {
   checkIsConfigFileOnContainerDisk,
   createConfigFileLoader,
-  getCaughtErrnoCode,
   getConfigDirFilePath,
   getConfigFileWriteBlock,
   writeJsonFileAtomically,
@@ -207,18 +206,6 @@ test('save: a write that fails throws and leaves neither a temp file nor a half-
   fs.mkdirSync(configPath); // a directory where the file should go: the rename fails
   assert.throws(() => writeJsonFileAtomically(configPath, { label: 'x' }, 0o644));
   assert.deepEqual(fs.readdirSync(configDir), [sampleFileName], 'the temp file is gone');
-});
-
-test('error code: an Error carries its errno, anything else is "unknown"', () => {
-  let caught: unknown = null;
-  try {
-    fs.readFileSync(path.join(configDir, 'absent.json'));
-  } catch (e) {
-    caught = e;
-  }
-  assert.equal(getCaughtErrnoCode(caught), 'ENOENT');
-  assert.equal(getCaughtErrnoCode(new Error('no code')), 'unknown');
-  assert.equal(getCaughtErrnoCode('a string'), 'unknown');
 });
 
 test('write block: a writable directory — existing or still to be created — has none; a file in the way and a read-only directory name their errno', () => {

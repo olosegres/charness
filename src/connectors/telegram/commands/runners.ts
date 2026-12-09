@@ -17,7 +17,7 @@
  */
 import { Markup, type Context } from 'telegraf';
 import type { User } from 'telegraf/typings/core/types/typegram';
-import { getCaughtErrnoCode } from '../../../configDirFile';
+import { getCaughtErrnoCode } from '../../../utils/errnoCode';
 import { getActiveLang, t } from '../../../i18n';
 import { escapeHtmlText } from '../renderAgentHtml';
 import { keyFromString, keyToString, type SessionKey } from '../../../sessionKey';

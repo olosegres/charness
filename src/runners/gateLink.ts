@@ -4,7 +4,7 @@ import * as net from 'net';
 import * as path from 'path';
 import { Duplex, Writable, type Readable } from 'stream';
 import { Client } from 'ssh2';
-import { getCaughtErrnoCode } from '../configDirFile';
+import { getCaughtErrnoCode } from '../utils/errnoCode';
 import { formatGateAnswerHead, lidRecordedMarkerValue, linkUserName, noPackageMarker } from './gateProtocol';
 import { getRunnerLinkPaths, type HubContext } from './hubPaths';
 import { readHubKey } from './hubKey';

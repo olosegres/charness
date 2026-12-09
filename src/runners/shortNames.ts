@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { z } from 'zod';
-import { createConfigFileLoader, getCaughtErrnoCode, writeJsonFileAtomically, type ConfigFileLoad } from '../configDirFile';
+import { createConfigFileLoader, writeJsonFileAtomically, type ConfigFileLoad } from '../configDirFile';
+import { getCaughtErrnoCode } from '../utils/errnoCode';
 import { findOtherRunnersJobRecords, type JobRecordsAsker } from '../remoteRun/jobRecords';
 import { anyRunnerWord, loadRunnersConfigAt, runnerNamePattern } from '../remoteRun/runnersConfig';
 import { hubIdSchema } from './hubIds';

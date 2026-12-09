@@ -3,12 +3,12 @@ import { z } from 'zod';
 import {
   assertMayWriteConfigDirFile,
   createConfigFileLoader,
-  getCaughtErrnoCode,
   getConfigDirFilePath,
   writeJsonFileAtomically,
   type ConfigFileLoad,
   type ConfigValidation,
 } from './configDirFile';
+import { getCaughtErrnoCode } from './utils/errnoCode';
 import { claudeEffortLevels, claudeWorkerEffortLevels, type ClaudeEffortLevel } from './effortLevels';
 import { claudeModelAliasRe, parseOpenCodeModelLabel } from './utils/fallbackChain';
 import { workerRoleIds, type WorkerRoleId, type WorkerRoleValue, type WorkerRolesSetting } from './utils/workerRoles';

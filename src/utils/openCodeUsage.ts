@@ -17,7 +17,7 @@
 
 import { createHash } from 'crypto';
 import * as fs from 'fs';
-import { getCaughtErrnoCode } from '../configDirFile';
+import { getCaughtErrnoCode } from './errnoCode';
 import { checkIsRecord } from './checkIsRecord';
 import {
   fetchUsageBuckets,

@@ -2,7 +2,7 @@ import * as path from 'path';
 import { pipeline } from 'stream/promises';
 import type { Readable, Writable } from 'stream';
 import { AuthorizedKeysBlockError } from './authorizedKeys';
-import { getCaughtErrnoCode } from '../configDirFile';
+import { getCaughtErrnoCode } from '../utils/errnoCode';
 import { runGateLink, type GateLinkTimings } from './gateLink';
 import {
   formatGateAnswerHead,

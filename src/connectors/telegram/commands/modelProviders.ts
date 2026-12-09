@@ -46,7 +46,7 @@ import type { InboundCommand } from '../../../platform/inbound';
 import { checkIsApiError, getErrorDescription } from '../../../sendErrorClassifier';
 import { getModelSetReplyDecision } from '../../../utils/modelSetReplyDecision';
 import { checkIsClaudeEffortLevel, claudeEffortLevels, getEffortAmongLevels, getInstanceDefaultEffort, getThreadEffortView, type ClaudeEffortLevel } from '../../../effortLevels';
-import { getCaughtErrnoCode } from '../../../configDirFile';
+import { getCaughtErrnoCode } from '../../../utils/errnoCode';
 import { loadInstanceSettingsForUpdate, saveInstanceSettings } from '../../../instanceSettings';
 import { buildEffortPicker, effortLevelCallbackRe, effortSameCallback, type EffortPicker } from '../../../utils/effortPickerPlan';
 import {

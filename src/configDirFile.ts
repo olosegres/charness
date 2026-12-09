@@ -6,6 +6,7 @@ import { dataDirFs, DataDirHeldError } from './dataDirFs';
 import { checkHoldsDataDir, getOtherInstanceLockHolder, resolveOwnDataDirectory } from './instanceLock';
 import { resolveDefaultDataDir, resolveGlobalConfigEnvPath } from './legacyNames';
 import { parseEnvFile } from './utils/parseEnvFile';
+import { getCaughtErrnoCode } from './utils/errnoCode';
 
 /**
  * @description The mechanics every JSON file in the charness config directory shares (`stt.json`, `settings.json`):
@@ -16,18 +17,6 @@ import { parseEnvFile } from './utils/parseEnvFile';
  * resolved, so a file next to secrets never lands in a directory that only holds the link; under Docker the
  * config DIRECTORY is mounted writable; there is no fallback location when it cannot be written.
  */
-
-const unknownErrorCode = 'unknown';
-
-/** The OS error code (`ENOENT`, `EACCES`) of a failed fs call — a code names the problem, a message may quote a path. */
-export function getErrnoCode(error: Error): string {
-  return 'code' in error && typeof error.code === 'string' ? error.code : unknownErrorCode;
-}
-
-/** @description The OS error code of whatever a `catch` caught (`unknown` when it is not an `Error`). */
-export function getCaughtErrnoCode(caught: unknown): string {
-  return caught instanceof Error ? getErrnoCode(caught) : unknownErrorCode;
-}
 
 /**
  * @description Where the config-directory file `fileName` lives: in the instance's config directory, beside its REAL env file

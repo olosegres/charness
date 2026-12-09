@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import { z } from 'zod';
-import { getCaughtErrnoCode, writeJsonFileAtomically } from '../configDirFile';
+import { writeJsonFileAtomically } from '../configDirFile';
+import { getCaughtErrnoCode } from '../utils/errnoCode';
 import { hubHostKeySchema, hubHostSchema, hubIdSchema, hubPortSchema, hubSshUserSchema } from '../runners/hubIds';
 import { checkIsEd25519PublicKey } from '../runners/sshKeys';
 import type { RunnerHomePaths } from './runnerHome';

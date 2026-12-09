@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { getCaughtErrnoCode, writeTextFileAtomically } from '../configDirFile';
+import { writeTextFileAtomically } from '../configDirFile';
+import { getCaughtErrnoCode } from '../utils/errnoCode';
 import { getOutputTail, type CommandResult, type CommandRunner } from '../selfUpdate/commandRunner';
 import { stripControlCharacters } from '../utils/stripControlCharacters';
 import { classifyPueueView, type PueueView } from './pueueDaemon';
