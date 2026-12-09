@@ -476,8 +476,8 @@ export const jaDict: Record<string, string> = {
   'disconnect.pick_provider': '切断するプロバイダーを選んでください — 保存済みの認証情報が削除されます:',
   'disconnect.provider_button': '🔌 {provider}',
   'disconnect.success': '✅ {account} を削除しました — サインインは OpenCode 自身の保存先から消去されました。',
-  'disconnect.still_active_env': '⚠️ {provider} の保存済み認証情報は削除しましたが、まだ有効です: OpenCode が環境変数から有効化しています。その変数を解除して OpenCode を再起動するか、/model で一覧から非表示にしてください。',
-  'disconnect.failed': '⚠️ {provider} の切断に失敗しました: {reason}',
+  'disconnect.still_active_env': '⚠️ {account} の保存済みサインインは削除しましたが、まだ有効です: OpenCode が環境変数から有効化しています。その変数を解除して OpenCode を再起動するか、/model で一覧から非表示にしてください。',
+  'disconnect.failed': '⚠️ {account} の削除に失敗しました: {reason}',
 
   'rename_session.usage': '使い方: /rename_session <新しいタイトル>',
   'rename_session.start_agent_first': 'アクティブなセッションがありません。先にエージェントを起動してください（/claude または /opencode）。',

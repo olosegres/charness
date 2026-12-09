@@ -480,8 +480,8 @@ export const ruDict: Record<string, string> = {
   'disconnect.pick_provider': 'Выбери провайдера для отключения — сохранённые учётные данные будут удалены:',
   'disconnect.provider_button': '🔌 {provider}',
   'disconnect.success': '✅ {account} удалён — его входа больше нет в собственном хранилище OpenCode.',
-  'disconnect.still_active_env': '⚠️ Сохранённые учётные данные {provider} удалены, но провайдер всё ещё активен: OpenCode включает его через переменную окружения. Убери эту переменную и перезапусти OpenCode, либо скрой провайдера в /model.',
-  'disconnect.failed': '⚠️ Не удалось отключить {provider}: {reason}',
+  'disconnect.still_active_env': '⚠️ Сохранённый вход {account} удалён, но аккаунт всё ещё активен: OpenCode включает его через переменную окружения. Убери эту переменную и перезапусти OpenCode, либо скрой провайдера в /model.',
+  'disconnect.failed': '⚠️ Не удалось удалить {account}: {reason}',
 
   'rename_session.usage': 'Использование: /rename_session <новое название>',
   'rename_session.start_agent_first': 'Нет активной сессии. Сначала запусти агента (/claude или /opencode).',

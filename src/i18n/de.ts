@@ -476,8 +476,8 @@ export const deDict: Record<string, string> = {
   'disconnect.pick_provider': 'Wähle einen Anbieter zum Trennen — seine gespeicherten Zugangsdaten werden entfernt:',
   'disconnect.provider_button': '🔌 {provider}',
   'disconnect.success': '✅ {account} entfernt — seine Anmeldung ist aus OpenCodes eigenem Speicher gelöscht.',
-  'disconnect.still_active_env': '⚠️ Die gespeicherten Zugangsdaten für {provider} wurden entfernt, der Anbieter ist aber weiterhin aktiv: OpenCode aktiviert ihn über eine Umgebungsvariable. Entferne diese Variable und starte OpenCode neu, oder blende den Anbieter über /model aus.',
-  'disconnect.failed': '⚠️ {provider} konnte nicht getrennt werden: {reason}',
+  'disconnect.still_active_env': '⚠️ Die gespeicherte Anmeldung von {account} wurde entfernt, das Konto ist aber weiterhin aktiv: OpenCode aktiviert es über eine Umgebungsvariable. Entferne diese Variable und starte OpenCode neu, oder blende den Anbieter über /model aus.',
+  'disconnect.failed': '⚠️ {account} konnte nicht entfernt werden: {reason}',
 
   'rename_session.usage': 'Verwendung: /rename_session <neuer Titel>',
   'rename_session.start_agent_first': 'Keine aktive Session. Starte zuerst einen Agent (/claude oder /opencode).',

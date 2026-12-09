@@ -476,8 +476,8 @@ export const esDict: Record<string, string> = {
   'disconnect.pick_provider': 'Elige un proveedor para desconectar — se eliminarán sus credenciales guardadas:',
   'disconnect.provider_button': '🔌 {provider}',
   'disconnect.success': '✅ {account} eliminada — su inicio de sesión salió del almacén propio de OpenCode.',
-  'disconnect.still_active_env': '⚠️ Se eliminaron las credenciales guardadas de {provider}, pero sigue activo: OpenCode lo habilita desde una variable de entorno. Elimina esa variable y reinicia OpenCode, u ocúltalo del selector con /model.',
-  'disconnect.failed': '⚠️ No se pudo desconectar {provider}: {reason}',
+  'disconnect.still_active_env': '⚠️ Se eliminó el inicio de sesión guardado de {account}, pero sigue activa: OpenCode la habilita desde una variable de entorno. Elimina esa variable y reinicia OpenCode, u oculta el proveedor del selector con /model.',
+  'disconnect.failed': '⚠️ No se pudo eliminar {account}: {reason}',
 
   'rename_session.usage': 'Uso: /rename_session <nuevo título>',
   'rename_session.start_agent_first': 'No hay sesión activa. Inicia un agente primero (/claude o /opencode).',

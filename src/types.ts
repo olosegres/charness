@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import type { Locale } from './i18n';
 import type { OpenCodeAuthMethod } from './utils/openCodeAuthLogin';
 import type { OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
+import type { ProviderDisconnectResult } from './utils/providerDisconnectPlan';
 import type { McpHealOutcome } from './utils/claudeMcpHeal';
 import type { SessionKey } from './sessionKey';
 import type { OutboundHints } from './platform/outbound';
@@ -1325,17 +1326,14 @@ export interface AgentAdapter extends EventEmitter {
   connectProvider?(key: SessionKey, providerId: string, apiKey: string): Promise<string | null>;
 
   /**
-   * Disconnect a provider: remove the credentials this backend stores for it.
-   * Same return convention as {@link connectProvider} — `null` means a clean
-   * disconnect (the caller shows its own success copy), a non-null string is a
-   * user-facing notice to show verbatim. The notice covers BOTH a failure and
-   * the honest-caveat case: a provider the backend enables from an environment
-   * variable stays active after its stored credentials are gone.
+   * Disconnect a provider: remove the credentials this backend stores for it, and say what that did — removed, still active
+   * because the backend enables it from an environment variable (its stored credentials gone all the same), an id that is no
+   * provider's, or a failure with its reason. The caller words it with the account's name (`getProviderDisconnectReply`).
    *
    * Optional (optional-method pattern): OpenCode implements provider auth;
    * Claude/Terminal do not.
    */
-  disconnectProvider?(key: SessionKey, providerId: string): Promise<string | null>;
+  disconnectProvider?(key: SessionKey, providerId: string): Promise<ProviderDisconnectResult>;
 
   /**
    * Fetch a provider's auth methods for the `/connect` method picker. OpenCode

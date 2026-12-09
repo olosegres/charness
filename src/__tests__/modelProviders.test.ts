@@ -590,6 +590,28 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     }
   });
 
+  it('a removal of a store login that fails, or leaves it active through an environment variable, names the account and says «remove», as the question and the success answer do (mini-review 3, nit 1)', async () => {
+    const adapter = getAdapter('opencode');
+    const realDisconnect = adapter.disconnectProvider;
+    try {
+      adapter.disconnectProvider = async () => ({ kind: 'failed', reason: 'the server is down' });
+      await harness.runCommand('disconnect', 'openai');
+      assert.equal(harness.replies.at(-1)?.text, '⚠️ Failed to remove «openai» (OpenAI): the server is down');
+      adapter.disconnectProvider = async () => ({ kind: 'stillActiveViaEnv' });
+      await harness.runCommand('disconnect', 'openai');
+      assert.equal(harness.replies.at(-1)?.text, '⚠️ The stored sign-in of «openai» (OpenAI) was removed, but it is still active: OpenCode enables it from an environment variable. Unset that variable and restart OpenCode to drop it, or hide it from the picker via /model.');
+      adapter.disconnectProvider = async () => ({ kind: 'removed' });
+      await harness.runCommand('disconnect', 'openai');
+      assert.equal(harness.replies.at(-1)?.text, '✅ «openai» (OpenAI) removed — its sign-in left OpenCode’s own store.');
+      // A typed id that is no provider's has no account to name: it is quoted as typed.
+      adapter.disconnectProvider = async () => ({ kind: 'invalidProvider' });
+      await harness.runCommand('disconnect', '../openai');
+      assert.match(harness.replies.at(-1)?.text ?? '', /\.\.\/openai/);
+    } finally {
+      adapter.disconnectProvider = realDisconnect;
+    }
+  });
+
   it('the method picker\'s OAuth button starts the sign-in driver; an expired snapshot says so', async () => {
     const message = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'method picker');
     const answersBefore = harness.fakeTelegram.callbackAnswers.length;

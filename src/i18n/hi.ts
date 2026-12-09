@@ -476,8 +476,8 @@ export const hiDict: Record<string, string> = {
   'disconnect.pick_provider': 'डिस्कनेक्ट करने के लिए प्रदाता चुनें — उसके सहेजे गए क्रेडेंशियल हटा दिए जाएँगे:',
   'disconnect.provider_button': '🔌 {provider}',
   'disconnect.success': '✅ {account} हटा दिया गया — उसका साइन-इन OpenCode के अपने स्टोर से हट गया।',
-  'disconnect.still_active_env': '⚠️ {provider} के सहेजे गए क्रेडेंशियल हटा दिए गए, लेकिन वह अब भी सक्रिय है: OpenCode उसे एक एनवायरनमेंट वेरिएबल से सक्षम करता है। उस वेरिएबल को हटाकर OpenCode पुनः आरंभ करें, या /model से उसे सूची में छिपा दें।',
-  'disconnect.failed': '⚠️ {provider} डिस्कनेक्ट नहीं हो सका: {reason}',
+  'disconnect.still_active_env': '⚠️ {account} का सहेजा गया साइन-इन हटा दिया गया, लेकिन वह अब भी सक्रिय है: OpenCode उसे एक एनवायरनमेंट वेरिएबल से सक्षम करता है। उस वेरिएबल को हटाकर OpenCode पुनः आरंभ करें, या /model से उसे सूची में छिपा दें।',
+  'disconnect.failed': '⚠️ {account} हटाया नहीं जा सका: {reason}',
 
   'rename_session.usage': 'उपयोग: /rename_session <नया शीर्षक>',
   'rename_session.start_agent_first': 'कोई सक्रिय सत्र नहीं। पहले एक एजेंट शुरू करें (/claude या /opencode)।',

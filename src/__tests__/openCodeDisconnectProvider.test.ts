@@ -64,7 +64,7 @@ describe('OpenCodeAdapter.disconnectProvider', () => {
 
     const result = await adapter.disconnectProvider(key, 'openai');
 
-    assert.equal(result, null, 'null is the clean-disconnect signal');
+    assert.deepEqual(result, { kind: 'removed' });
     assert.deepEqual(calls, [
       { method: 'DELETE', urlPath: '/auth/openai' },
       { method: 'GET', urlPath: '/config/providers' },
@@ -77,12 +77,7 @@ describe('OpenCodeAdapter.disconnectProvider', () => {
 
     const result = await adapter.disconnectProvider(key, 'openrouter');
 
-    assert.ok(typeof result === 'string' && result.length > 0, 'a notice, not silent success');
-    assert.ok(result.includes('openrouter'), 'the notice names the provider');
-    assert.ok(
-      /environment variable/i.test(result),
-      `the notice must explain WHY it is still active, got: ${result}`,
-    );
+    assert.deepEqual(result, { kind: 'stillActiveViaEnv' }, 'not a silent success: the command words the caveat (modelProviders.test.ts)');
   });
 
   it('normalizes the provider id before deleting', async () => {
@@ -90,7 +85,7 @@ describe('OpenCodeAdapter.disconnectProvider', () => {
 
     const result = await adapter.disconnectProvider(key, '  OpenRouter  ');
 
-    assert.equal(result, null);
+    assert.deepEqual(result, { kind: 'removed' });
     assert.deepEqual(calls[0], { method: 'DELETE', urlPath: '/auth/openrouter' });
   });
 
@@ -100,7 +95,7 @@ describe('OpenCodeAdapter.disconnectProvider', () => {
 
     const result = await adapter.disconnectProvider(key, '../openai');
 
-    assert.ok(typeof result === 'string' && result.length > 0);
+    assert.deepEqual(result, { kind: 'invalidProvider' });
     assert.equal(calls.length, 0);
   });
 
@@ -114,7 +109,6 @@ describe('OpenCodeAdapter.disconnectProvider', () => {
 
     const result = await adapter.disconnectProvider(key, 'openai');
 
-    assert.ok(typeof result === 'string' && result.includes('openai'));
-    assert.ok(result.includes('OpenCode server not available'));
+    assert.deepEqual(result, { kind: 'failed', reason: 'OpenCode server not available' });
   });
 });

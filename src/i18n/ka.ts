@@ -476,8 +476,8 @@ export const kaDict: Record<string, string> = {
   'disconnect.pick_provider': 'აირჩიეთ გასათიში პროვაიდერი — მისი შენახული სერთიფიკატები წაიშლება:',
   'disconnect.provider_button': '🔌 {provider}',
   'disconnect.success': '✅ {account} წაიშალა — მისი შესვლა აღარ არის OpenCode-ის საკუთარ საცავში.',
-  'disconnect.still_active_env': '⚠️ {provider}-ის შენახული სერთიფიკატები წაიშალა, მაგრამ ის კვლავ აქტიურია: OpenCode მას გარემოს ცვლადით რთავს. წაშალეთ ეს ცვლადი და გადატვირთეთ OpenCode, ან დამალეთ იგი /model-ით.',
-  'disconnect.failed': '⚠️ {provider}-ის გათიშვა ვერ მოხერხდა: {reason}',
+  'disconnect.still_active_env': '⚠️ {account}-ის შენახული შესვლა წაიშალა, მაგრამ ის კვლავ აქტიურია: OpenCode მას გარემოს ცვლადით რთავს. წაშალეთ ეს ცვლადი და გადატვირთეთ OpenCode, ან დამალეთ იგი /model-ით.',
+  'disconnect.failed': '⚠️ {account}-ის წაშლა ვერ მოხერხდა: {reason}',
 
   'rename_session.usage': 'გამოყენება: /rename_session <ახალი სათაური>',
   'rename_session.start_agent_first': 'აქტიური სესია არ არის. ჯერ გაუშვით აგენტი (/claude ან /opencode).',

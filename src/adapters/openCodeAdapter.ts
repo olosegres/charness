@@ -49,7 +49,7 @@ import {
   checkIsPlaceholderTitle,
 } from '../openCodeSessionTitle';
 import { clampEffortToAvailable, getInstanceDefaultEffort } from '../effortLevels';
-import { getProviderDisconnectOutcome } from '../utils/providerDisconnectPlan';
+import { getProviderDisconnectOutcome, type ProviderDisconnectResult } from '../utils/providerDisconnectPlan';
 import { getSseStreamTransition } from '../utils/sseStreamLifecycle';
 import {
   buildDelegatingStatusText,
@@ -3063,11 +3063,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * disconnect there would be a lie — that case is what the bot-side "hide
    * provider" toggle in `/model` exists for.
    */
-  async disconnectProvider(_key: SessionKey, providerId: string): Promise<string | null> {
+  async disconnectProvider(_key: SessionKey, providerId: string): Promise<ProviderDisconnectResult> {
     const normalizedProviderId = providerId.trim().toLowerCase();
-    if (!checkIsValidProviderId(normalizedProviderId)) {
-      return t('disconnect.invalid_provider', { provider: providerId });
-    }
+    if (!checkIsValidProviderId(normalizedProviderId)) return { kind: 'invalidProvider' };
 
     try {
       await this.ensureProviderAuthServerReady();
@@ -3077,13 +3075,11 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       const config = await this.getProvidersConfig();
       const outcome = getProviderDisconnectOutcome(normalizedProviderId, [...config.providers.keys()]);
       console.log(`[OpenCode] Disconnected provider: ${normalizedProviderId} (${outcome})`);
-      return outcome === 'stillActiveViaEnv'
-        ? t('disconnect.still_active_env', { provider: normalizedProviderId })
-        : null;
+      return { kind: outcome };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       console.warn(`[OpenCode] provider disconnect failed for ${normalizedProviderId}:`, reason);
-      return t('disconnect.failed', { provider: normalizedProviderId, reason });
+      return { kind: 'failed', reason };
     }
   }
 

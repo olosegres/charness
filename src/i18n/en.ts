@@ -480,8 +480,8 @@ export const enDict: Record<string, string> = {
   'disconnect.pick_provider': 'Pick a provider to disconnect — its stored credentials will be removed:',
   'disconnect.provider_button': '🔌 {provider}',
   'disconnect.success': '✅ {account} removed — its sign-in left OpenCode’s own store.',
-  'disconnect.still_active_env': '⚠️ Stored credentials for {provider} were removed, but it is still active: OpenCode enables it from an environment variable. Unset that variable and restart OpenCode to drop it, or hide it from the picker via /model.',
-  'disconnect.failed': '⚠️ Failed to disconnect {provider}: {reason}',
+  'disconnect.still_active_env': '⚠️ The stored sign-in of {account} was removed, but it is still active: OpenCode enables it from an environment variable. Unset that variable and restart OpenCode to drop it, or hide it from the picker via /model.',
+  'disconnect.failed': '⚠️ Failed to remove {account}: {reason}',
 
   'rename_session.usage': 'Usage: /rename_session <new title>',
   'rename_session.start_agent_first': 'No active session. Start an agent first (/claude or /opencode).',

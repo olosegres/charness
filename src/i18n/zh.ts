@@ -476,8 +476,8 @@ export const zhDict: Record<string, string> = {
   'disconnect.pick_provider': '选择要断开的提供商 — 其已保存的凭据将被删除：',
   'disconnect.provider_button': '🔌 {provider}',
   'disconnect.success': '✅ {account} 已删除 — 它的登录已从 OpenCode 自己的存储中移除。',
-  'disconnect.still_active_env': '⚠️ {provider} 的已保存凭据已删除，但它仍处于启用状态：OpenCode 通过环境变量启用它。请取消该变量并重启 OpenCode，或通过 /model 将其从列表中隐藏。',
-  'disconnect.failed': '⚠️ 断开 {provider} 失败：{reason}',
+  'disconnect.still_active_env': '⚠️ {account} 的已保存登录已删除，但它仍处于启用状态：OpenCode 通过环境变量启用它。请取消该变量并重启 OpenCode，或通过 /model 将其从列表中隐藏。',
+  'disconnect.failed': '⚠️ 删除 {account} 失败：{reason}',
 
   'rename_session.usage': '用法：/rename_session <新标题>',
   'rename_session.start_agent_first': '没有活跃会话。请先启动代理（/claude 或 /opencode）。',

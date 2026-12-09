@@ -39,6 +39,7 @@ import {
   getEvictedDisconnectPickerKeys,
   disconnectProviderCallbackRe,
   getDisconnectPickerProviderAt,
+  getProviderDisconnectReply,
 } from '../../../utils/providerDisconnectPlan';
 import type { InboundCommand } from '../../../platform/inbound';
 import { checkIsApiError, getErrorDescription } from '../../../sendErrorClassifier';
@@ -649,13 +650,10 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   }
 
   /**
-   * @description Apply a `/disconnect` for one provider and report the outcome.
-   *
-   * The adapter's `null` means a clean disconnect; a non-null string is the
-   * notice to show verbatim — a failure, OR the honest caveat that the provider
-   * is still active because the backend enables it from an environment variable
-   * (the `openrouter` / `OPENROUTER_API_KEY` case that `DELETE /auth/:id` cannot
-   * touch, and the reason `/model` also has a bot-side hide toggle).
+   * @description Apply a `/disconnect` for one provider — also what `/accounts`' 🗑 Remove of a store login runs — and report the outcome
+   * in the account's name (`getProviderDisconnectReply`): removed, the honest caveat that the provider is still active because the backend
+   * enables it from an environment variable (the `openrouter` / `OPENROUTER_API_KEY` case that `DELETE /auth/:id` cannot touch, and the
+   * reason `/model` also has a bot-side hide toggle), or a failure.
    */
   async function applyProviderDisconnect(key: SessionKey, providerId: string): Promise<void> {
     const adapter = getProviderAuthAdapter();
@@ -665,8 +663,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     }
     // Named before the sign-in goes: the name the operator gave the store login is released with it.
     const account = formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(providerId, undefined));
-    const notice = await adapter.disconnectProvider(key, providerId);
-    await replyToThread(key, notice ?? t('disconnect.success', { account }));
+    const result = await adapter.disconnectProvider(key, providerId);
+    await replyToThread(key, getProviderDisconnectReply(result, { account, providerId }));
   }
 
   /**

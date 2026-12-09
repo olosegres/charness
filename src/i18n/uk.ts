@@ -482,8 +482,8 @@ export const ukDict: Record<string, string> = {
   'disconnect.pick_provider': 'Обери провайдера для відключення — збережені облікові дані буде видалено:',
   'disconnect.provider_button': '🔌 {provider}',
   'disconnect.success': '✅ {account} видалено — його входу більше немає у власному сховищі OpenCode.',
-  'disconnect.still_active_env': '⚠️ Збережені облікові дані {provider} видалено, але провайдер усе ще активний: OpenCode вмикає його через змінну середовища. Прибери цю змінну та перезапусти OpenCode, або сховай провайдера в /model.',
-  'disconnect.failed': '⚠️ Не вдалося відключити {provider}: {reason}',
+  'disconnect.still_active_env': '⚠️ Збережений вхід {account} видалено, але акаунт усе ще активний: OpenCode вмикає його через змінну середовища. Прибери цю змінну та перезапусти OpenCode, або сховай провайдера в /model.',
+  'disconnect.failed': '⚠️ Не вдалося видалити {account}: {reason}',
 
   'rename_session.usage': 'Використання: /rename_session <нова назва>',
   'rename_session.start_agent_first': 'Немає активної сесії. Спершу запусти агента (/claude чи /opencode).',

@@ -21,8 +21,11 @@ import {
   getDisconnectPickerProviderAt,
   getEvictedDisconnectPickerKeys,
   getProviderDisconnectOutcome,
+  getProviderDisconnectReply,
   parseDisconnectProviderCallback,
+  type ProviderDisconnectResult,
 } from '../utils/providerDisconnectPlan';
+import { localeCodes, runWithLocale } from '../i18n';
 import { checkIsCallbackDataWithinLimit } from '../utils/modelPickerPlan';
 
 test('getProviderDisconnectOutcome: gone from the live catalog → a clean removal', () => {
@@ -163,4 +166,17 @@ test('eviction: keeps the newest snapshots and reports the oldest for removal', 
   const evicted = getEvictedDisconnectPickerKeys(keys);
   assert.deepEqual(evicted, [keys[0], keys[1], keys[2]], 'oldest first (insertion order)');
   assert.deepEqual(getEvictedDisconnectPickerKeys(keys.slice(0, 3)), [], 'under the cap: nothing');
+});
+
+test('getProviderDisconnectReply: in every locale the removal, the env-var caveat and a failure name the account, never the bare provider id', () => {
+  const account = '«Team» (OpenRouter)';
+  const results: ProviderDisconnectResult[] = [{ kind: 'removed' }, { kind: 'stillActiveViaEnv' }, { kind: 'failed', reason: 'boom' }];
+  for (const locale of localeCodes) {
+    for (const result of results) {
+      const reply = runWithLocale(locale, () => getProviderDisconnectReply(result, { account, providerId: 'openrouter' }));
+      assert.ok(reply.includes(account), `${locale} ${result.kind}: names the account: ${reply}`);
+      assert.ok(!reply.includes('openrouter') && !/[{}]/.test(reply), `${locale} ${result.kind}: no bare id, no placeholder left: ${reply}`);
+    }
+  }
+  assert.match(getProviderDisconnectReply({ kind: 'invalidProvider' }, { account, providerId: '../x' }), /\.\.\/x/, 'an id that is no provider\'s is quoted as typed');
 });

@@ -10,6 +10,8 @@
  * provider config after the delete and asks this helper what to tell the user.
  */
 
+import { t } from '../i18n';
+
 /**
  * @name ProviderDisconnectOutcome
  * @description
@@ -18,6 +20,35 @@
  *   listed, i.e. it comes from an environment variable the bot cannot unset.
  */
 export type ProviderDisconnectOutcome = 'removed' | 'stillActiveViaEnv';
+
+/**
+ * @name ProviderDisconnectResult
+ * @description What a provider's disconnect did (`AgentAdapter.disconnectProvider`): a {@link ProviderDisconnectOutcome}, an id that is
+ * no provider's (`invalidProvider`, nothing was asked of the backend), or a request that `failed` with its `reason`. The adapter says
+ * what happened; the command words it, naming the account ({@link getProviderDisconnectReply}).
+ */
+export type ProviderDisconnectResult =
+  | { kind: ProviderDisconnectOutcome }
+  | { kind: 'invalidProvider' }
+  | { kind: 'failed'; reason: string };
+
+/**
+ * @description The answer to a disconnect — the removal of OpenCode's own sign-in of a provider, from `/accounts`' 🗑 or `/disconnect`:
+ * every outcome names the account as its removal question does (`account`, «Team» (OpenRouter)) and says «remove»; only an id that is
+ * no provider's has no account, and is quoted as typed (`providerId`).
+ */
+export function getProviderDisconnectReply(result: ProviderDisconnectResult, names: { account: string; providerId: string }): string {
+  switch (result.kind) {
+    case 'removed':
+      return t('disconnect.success', { account: names.account });
+    case 'stillActiveViaEnv':
+      return t('disconnect.still_active_env', { account: names.account });
+    case 'failed':
+      return t('disconnect.failed', { account: names.account, reason: result.reason });
+    case 'invalidProvider':
+      return t('disconnect.invalid_provider', { provider: names.providerId });
+  }
+}
 
 const disconnectProviderCallbackPrefix = 'dscp_';
 

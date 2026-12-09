@@ -476,8 +476,8 @@ export const frDict: Record<string, string> = {
   'disconnect.pick_provider': 'Choisis un fournisseur à déconnecter — ses identifiants enregistrés seront supprimés :',
   'disconnect.provider_button': '🔌 {provider}',
   'disconnect.success': '✅ {account} supprimé — sa connexion a quitté le stockage propre d’OpenCode.',
-  'disconnect.still_active_env': '⚠️ Les identifiants enregistrés pour {provider} ont été supprimés, mais le fournisseur reste actif : OpenCode l\'active via une variable d\'environnement. Supprime cette variable et redémarre OpenCode, ou masque le fournisseur via /model.',
-  'disconnect.failed': '⚠️ Échec de la déconnexion de {provider} : {reason}',
+  'disconnect.still_active_env': '⚠️ La connexion enregistrée de {account} a été supprimée, mais le compte reste actif : OpenCode l\'active via une variable d\'environnement. Supprime cette variable et redémarre OpenCode, ou masque le fournisseur via /model.',
+  'disconnect.failed': '⚠️ Échec de la suppression de {account} : {reason}',
 
   'rename_session.usage': 'Utilisation : /rename_session <nouveau titre>',
   'rename_session.start_agent_first': 'Aucune session active. Démarrez d\'abord un agent (/claude ou /opencode).',

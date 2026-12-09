@@ -476,8 +476,8 @@ export const ptDict: Record<string, string> = {
   'disconnect.pick_provider': 'Escolha um provedor para desconectar — as credenciais salvas serão removidas:',
   'disconnect.provider_button': '🔌 {provider}',
   'disconnect.success': '✅ {account} removida — o seu início de sessão saiu do armazenamento próprio do OpenCode.',
-  'disconnect.still_active_env': '⚠️ As credenciais salvas de {provider} foram removidas, mas ele continua ativo: o OpenCode o habilita por uma variável de ambiente. Remova essa variável e reinicie o OpenCode, ou oculte-o do seletor via /model.',
-  'disconnect.failed': '⚠️ Falha ao desconectar {provider}: {reason}',
+  'disconnect.still_active_env': '⚠️ O início de sessão guardado de {account} foi removido, mas a conta continua ativa: o OpenCode a habilita por uma variável de ambiente. Remova essa variável e reinicie o OpenCode, ou oculte o provedor do seletor via /model.',
+  'disconnect.failed': '⚠️ Falha ao remover {account}: {reason}',
 
   'rename_session.usage': 'Uso: /rename_session <novo título>',
   'rename_session.start_agent_first': 'Sem sessão ativa. Inicia um agente primeiro (/claude ou /opencode).',
