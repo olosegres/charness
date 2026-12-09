@@ -6,12 +6,16 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import { t, checkKeyInAllLangs, localeCodes, getKeyInLang } from '../i18n';
 import {
   escapeDoctorText,
   formatDoctorLine,
   formatDoctorPath,
+  readDoctorHome,
   getCliDoctorLine,
   getDoctorBotApiLine,
   getDoctorInstallLine,
@@ -122,6 +126,36 @@ test('a home behind a link: the path through its real folder (a WORK_ROOT from t
   const linkedHome = { folders: ['/home/john', '/data/home/john'], isWindows: false };
   assert.equal(formatDoctorPath('/data/home/john/projects', linkedHome), '~/projects');
   assert.equal(formatDoctorPath('/home/john/projects', linkedHome), '~/projects');
+});
+
+test('WSL: a path into the Windows home through /mnt reads <Windows home>, whoever the Linux user is', () => {
+  const linuxHome = { folders: ['/home/dev'], isWindows: false };
+  assert.equal(formatDoctorPath('/mnt/c/Users/John Smith/projects', linuxHome), '<Windows home>/projects');
+  assert.equal(formatDoctorPath('/mnt/d/users/john', linuxHome), '<Windows home>', 'another drive, another case, the home itself');
+  assert.equal(formatDoctorPath('/mnt/c/Program Files/tool', linuxHome), '/mnt/c/Program Files/tool', 'outside the Users folder');
+  assert.equal(formatDoctorPath('/mnt/c/Users', linuxHome), '/mnt/c/Users', 'the Users folder itself names nobody');
+  assert.equal(formatDoctorPath('/home/dev/mnt/c/Users/x', linuxHome), '~/mnt/c/Users/x', 'only at the start of the path');
+});
+
+test('readDoctorHome: the home as HOME names it and, behind a link, its real folder too; Windows paths only on Windows', { skip: process.platform === 'win32' && 'POSIX HOME' }, () => {
+  const savedHome = process.env.HOME;
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'charness-doctor-home-')));
+  const realHome = path.join(root, 'data', 'john');
+  const linkedHome = path.join(root, 'home-john');
+  fs.mkdirSync(realHome, { recursive: true });
+  fs.symlinkSync(realHome, linkedHome);
+  try {
+    process.env.HOME = linkedHome;
+    assert.deepEqual(readDoctorHome(), { folders: [linkedHome, realHome], isWindows: false });
+    assert.equal(formatDoctorPath(path.join(realHome, 'projects'), readDoctorHome()), '~/projects', 'a WORK_ROOT from the resolved current folder');
+    process.env.HOME = realHome;
+    assert.deepEqual(readDoctorHome(), { folders: [realHome], isWindows: false }, 'no link: one spelling');
+    process.env.HOME = path.join(root, 'missing');
+    assert.deepEqual(readDoctorHome(), { folders: [path.join(root, 'missing')], isWindows: false }, 'an unresolvable home is matched as spelled');
+  } finally {
+    process.env.HOME = savedHome;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('on Windows the home matches with any slash and any letter case', () => {

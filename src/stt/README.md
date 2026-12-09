@@ -147,7 +147,8 @@ ports (post, remember, delete), wired in `bot.ts`:
   with the error cleaned BEFORE it is stored (a link keeps its host, a path its file name — folders with spaces or a Windows
   apostrophe included, a UNC or relative `\\` path too, while the error after `<file>: ` stays —, a bot token or key-like run is
   hidden, a run of 7+ digits — a chat / topic id in the temp file's name, a timestamp — reads `<number>`, one line of at most 200
-  characters). `/doctor` names the engine by the current `stt.json` (an engine removed since is not named).
+  characters). Only the first 16 KB are read (cut at a word; one longer word is hidden whole), and every pass starts a match only
+  where a word or a scheme starts, so a hosted engine's uncut message costs linear time on the bot's event loop. `/doctor` names the engine by the current `stt.json` (an engine removed since is not named).
 
 ## Timeout proportional to the voice
 

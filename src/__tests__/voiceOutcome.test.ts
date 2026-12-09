@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { createVoiceOutcomeRecord, getSafeVoiceErrorText, voiceErrorTextMaxLength } from '../utils/voiceOutcome';
+import { createVoiceOutcomeRecord, getSafeVoiceErrorText, voiceErrorInputMaxLength, voiceErrorTextMaxLength } from '../utils/voiceOutcome';
 
 const fakeBotToken = '123456789:AAHfakeFakeFakeFakeFakeFakeFakeFake12';
 
@@ -50,6 +50,44 @@ test('a Windows folder with an apostrophe, a UNC or relative path: no folder sta
   assert.equal(getSafeVoiceErrorText("open 'C:\\Users\\Sean O'Brien\\AppData\\Local\\Temp\\x.ogg'"), "open 'x.ogg'");
   assert.equal(getSafeVoiceErrorText('cannot read \\\\fileserver\\john\\voice.ogg'), 'cannot read voice.ogg');
   assert.equal(getSafeVoiceErrorText('cannot read Users\\john\\voice.ogg'), 'cannot read voice.ogg');
+});
+
+test('a network path keeps no folder, a space in one included; a doubled-backslash path neither', () => {
+  assert.equal(getSafeVoiceErrorText('cannot read \\\\fileserver\\John Smith\\voice.ogg'), 'cannot read voice.ogg');
+  assert.equal(getSafeVoiceErrorText("FileNotFoundError: 'C:\\\\Users\\\\John Smith\\\\AppData\\\\voice.ogg'"), "FileNotFoundError: 'voice.ogg'");
+});
+
+test('a quoted Windows path followed by a later backslash keeps the text between them', () => {
+  assert.equal(getSafeVoiceErrorText("open 'C:\\Temp\\x.ogg' (see logs\\sidecar.log)"), "open 'x.ogg' (see logs\\sidecar.log)");
+  assert.equal(getSafeVoiceErrorText("open 'C:\\Users\\Sean O'Brien\\x.ogg' failed"), "open 'x.ogg' failed", 'an apostrophe inside a name is still part of it');
+});
+
+test('the cleaning takes linear time: a long error of any shape is cleaned at once', () => {
+  // Under the input limit, so the passes themselves are timed (a scan per character took 0.4 s on 16 KB before).
+  const length = voiceErrorInputMaxLength - 16;
+  const shapes: Record<string, string> = {
+    'one long word': 'A'.repeat(length),
+    'a word with one backslash': `x ${'A'.repeat(length / 2)}\\${'B'.repeat(length / 2)}`,
+    'backslash, space': 'a\\ '.repeat(length / 3),
+    'dotted run': 'a.'.repeat(length / 2),
+    'base64': 'QUJD+REVG/aGk='.repeat(length / 14),
+    'slashes after spaces': ' /a /a'.repeat(length / 6),
+  };
+  for (const [shape, text] of Object.entries(shapes)) {
+    const startedAt = performance.now();
+    getSafeVoiceErrorText(text);
+    const elapsedMs = performance.now() - startedAt;
+    assert.ok(elapsedMs < 100, `${shape}: ${elapsedMs.toFixed(0)} ms for ${text.length} characters`);
+  }
+});
+
+test('an error longer than the input limit is cut at a word before the cleaning; one giant word is hidden whole', () => {
+  const startedAt = performance.now();
+  assert.equal(getSafeVoiceErrorText(`HTTP 500: ${'word '.repeat(40_000)}`).startsWith('HTTP 500: word word'), true);
+  assert.equal(getSafeVoiceErrorText('A'.repeat(100_000)), '<hidden>');
+  assert.ok(performance.now() - startedAt < 1000, 'a 100 000-character error takes well under a second');
+  const tokenAcrossTheCut = `${'w '.repeat((voiceErrorInputMaxLength - 10) / 2)}123456789:AAHfakeFakeFakeFakeFakeFakeFakeFake12`;
+  assert.ok(!getSafeVoiceErrorText(tokenAcrossTheCut).includes('AAHfake'), 'a token the cut goes through is dropped, not half kept');
 });
 
 test('the error after a POSIX path (`<file>: <error>`) stays: it is no folder', () => {

@@ -122,6 +122,7 @@ import {
 import {
   formatDoctorLine,
   formatDoctorPath,
+  readDoctorHome,
   getCliDoctorLine,
   getDoctorBotApiLine,
   getDoctorInstallLine,
@@ -8697,6 +8698,8 @@ function getDoctorAboutLines(): string[] {
 
 async function runDoctor(): Promise<DoctorLine[]> {
   const lines: DoctorLine[] = [];
+  // The home folder, read once for every path line of this reply (shown as `~`).
+  const doctorHome = readDoctorHome();
 
   // 0. Native Windows runs with limits (no tmux, no self-update restart, no hot mode, no local speech install).
   const nativeWindowsLine = getNativeWindowsDoctorLine(process.platform, t);
@@ -8755,13 +8758,13 @@ async function runDoctor(): Promise<DoctorLine[]> {
   const subdirCount = listAvailableSubdirs(ENV.workRoot, 9999).length;
   lines.push({
     status: 'ok',
-    label: t('doctor.workroot_subdirs', { workRoot: formatDoctorPath(ENV.workRoot), count: subdirCount }),
+    label: t('doctor.workroot_subdirs', { workRoot: formatDoctorPath(ENV.workRoot, doctorHome), count: subdirCount }),
   });
 
   // 4. DATA_DIR.
   lines.push({
     status: 'ok',
-    label: t('doctor.datadir_path', { dataDir: formatDoctorPath(path.dirname(state.stateFilePath)) }),
+    label: t('doctor.datadir_path', { dataDir: formatDoctorPath(path.dirname(state.stateFilePath), doctorHome) }),
   });
 
   // 5. The CLIs and their versions — informational, auto-install kicks in on first /claude or /opencode anyway. Claude Code:
@@ -8770,8 +8773,8 @@ async function runDoctor(): Promise<DoctorLine[]> {
     getClaudeCodeVersionDisplay(getClaudeBinary()),
     readOpenCodeVersion(),
   ]);
-  lines.push(getCliDoctorLine(claudeDisplay, { label: t('doctor.claudeCliLabel'), binary: formatDoctorPath(getClaudeBinary()) }, t));
-  lines.push(getCliDoctorLine(getCliVersionDisplay(openCodeReading), { label: t('doctor.opencodeCliLabel'), binary: formatDoctorPath(getToolCommand('opencode')) }, t));
+  lines.push(getCliDoctorLine(claudeDisplay, { label: t('doctor.claudeCliLabel'), binary: formatDoctorPath(getClaudeBinary(), doctorHome) }, t));
+  lines.push(getCliDoctorLine(getCliVersionDisplay(openCodeReading), { label: t('doctor.opencodeCliLabel'), binary: formatDoctorPath(getToolCommand('opencode'), doctorHome) }, t));
 
   // 6. State validity (and archive notice).
   const bindings = state.listBindings();
@@ -8785,7 +8788,7 @@ async function runDoctor(): Promise<DoctorLine[]> {
   if (state.wasCorruptedOnLoad()) {
     lines.push({
       status: 'warn',
-      label: t('doctor.state_archived', { path: formatDoctorPath(state.getCorruptedArchivePath() ?? '?') }),
+      label: t('doctor.state_archived', { path: formatDoctorPath(state.getCorruptedArchivePath() ?? '?', doctorHome) }),
     });
   }
 

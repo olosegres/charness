@@ -1214,7 +1214,7 @@ Self-diagnose, and the facts a bug report needs. The reply opens with the facts,
 - **📡 the Telegram Bot API server:** the official one, or a custom one (`TELEGRAM_API_ROOT`) by its host and port only;
 - **🎙 voice recognition:** the engines in the order a voice note tries them, each that is skipped with why («Groq (no API key)»), and how the last voice note ended — recognised (by which engine) or failed, with its error (a link shows only its host, a file only its name, long numbers such as chat ids as `<number>`, keys and tokens never).
 
-Paths in the reply show your home folder as `~`, so a reply pasted into a bug report does not carry your user name — check it before you paste it all the same.
+Paths in the reply show your home folder as `~` (and, under WSL, a path into the Windows home as `<Windows home>/…`), so a reply pasted into a bug report does not carry your user name — check it before you paste it all the same.
 
 Then the checks: admin rights, privacy mode (checked only while the bot is not a group admin — an admin receives every message anyway), paths, the CLIs with their versions, `state.json`. A CLI's line names the CLI and the version it told; one that is not there reads «not found in PATH»; Claude Code's version is the same read as `/version` — while it is still running after 2 seconds (a busy machine) the line says so — and a CLI that is there but gives no version is named as such, with the reason (`exit 1`, `timed out after 5000 ms`, `printed nothing`) and the command to try — `<binary> --version` for the binary the bot runs (`CLAUDE_BIN` / `OPENCODE_BIN`, or the one it found) — never «not found in PATH». OpenCode gets 5 seconds to answer.
 

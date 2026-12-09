@@ -77,6 +77,13 @@ const pathSeparators = ['/', '\\'];
 const trailingSeparatorsRe = /[\\/]+$/;
 /** A Windows drive's root (`C:`) left of a home trimmed of its separator: no home to hide. */
 const windowsDriveRootRe = /^[A-Za-z]:$/;
+/**
+ * The Windows home as WSL sees it (`/mnt/c/Users/John`): a WORK_ROOT there is common, and the Linux home (`/home/<user>`) does not
+ * cover it. Windows names are case-blind, so `users` matches too.
+ */
+const wslWindowsHomeRe = /^\/mnt\/[a-z]\/users\/[^/]+(?=\/|$)/i;
+/** The Windows home as `/doctor` shows a WSL path into it. */
+const windowsHomeMark = '<Windows home>';
 
 /**
  * @name DoctorHome
@@ -115,14 +122,15 @@ function getPathAfterHome(fullPath: string, homeFolder: string, isWindows: boole
 /**
  * @description A path as `/doctor` shows it: the home folder as `~` (`~/projects`), since a reply pasted into a bug report would
  * otherwise carry the OS user's name — also when the path names the home through the link's target, or on Windows with other
- * slashes or letter case (`C:/users/john/x` → `~\x`). A home of `/` or a drive's root (or none) is left as it is.
+ * slashes or letter case (`C:/users/john/x` → `~\x`). A home of `/` or a drive's root (or none) is left as it is. Off Windows, a
+ * path into the Windows home through WSL's mounts reads `<Windows home>/projects`. `home` is read once per reply ({@link readDoctorHome}).
  */
-export function formatDoctorPath(fullPath: string, home: DoctorHome = readDoctorHome()): string {
+export function formatDoctorPath(fullPath: string, home: DoctorHome): string {
   for (const folder of home.folders) {
     const rest = getPathAfterHome(fullPath, folder, home.isWindows);
     if (rest !== null) return `${homeMark}${rest}`;
   }
-  return fullPath;
+  return home.isWindows ? fullPath : fullPath.replace(wslWindowsHomeRe, windowsHomeMark);
 }
 
 /**
