@@ -1,12 +1,12 @@
 {
   "name": "charness",
-  "version": "4.6.1",
+  "version": "4.7.0",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "charness",
-      "version": "4.6.1",
+      "version": "4.7.0",
       "dependencies": {
         "@modelcontextprotocol/sdk": "^1.29.0",
         "abort-controller": "^3.0.0",
