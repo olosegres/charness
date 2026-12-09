@@ -176,7 +176,8 @@ function getApiErrorMessage(body: string): string {
 
 /**
  * @description One transcription request. Never rejects: every failure comes
- * back classified so {@link transcribeAudio} can decide whether to retry.
+ * back classified so {@link transcribeAudio} can decide whether to retry — one
+ * Node refuses before sending anything included.
  */
 async function transcribeAudioOnce(
   filePath: string,
@@ -197,31 +198,42 @@ async function transcribeAudioOnce(
   if (fileSize === 0) return { ok: false, error: 'downloaded audio is empty', failureKind: 'permanent', isDefinitive: true };
 
   const form = new FormData();
-  // Explicit filename + content-type: form-data's auto-detection from the
-  // ReadStream's path usually works, but some intermediaries strip
-  // path-based hints. Setting both makes the multipart upload deterministic.
-  form.append('file', fs.createReadStream(filePath), {
-    filename: path.basename(filePath),
-    contentType: 'audio/ogg',
-  });
-  form.append('model', endpoint.model);
-  if (endpoint.language) form.append('language', endpoint.language);
-
-  const url = new URL(endpoint.url);
-  const client = url.protocol === 'https:' ? https : http;
 
   return new Promise((resolve) => {
     // Audit S14 / #33: install the error handler before piping the form
     // so a socket error during the initial handshake can't escape. Also
     // add a hard timeout so a hung Groq/OpenAI response can't block the
     // voice-message path indefinitely.
-    const req = client.request(url, {
-      method: 'POST',
-      headers: {
-        ...form.getHeaders(),
-        ...(endpoint.apiKey ? { Authorization: `Bearer ${endpoint.apiKey}` } : {}),
-      },
-    }, (res) => {
+    let req: http.ClientRequest;
+    try {
+      const url = new URL(endpoint.url);
+      const client = url.protocol === 'https:' ? https : http;
+      req = client.request(url, {
+        method: 'POST',
+        headers: {
+          ...form.getHeaders(),
+          ...(endpoint.apiKey ? { Authorization: `Bearer ${endpoint.apiKey}` } : {}),
+        },
+      }, handleResponse);
+    } catch (e) {
+      // Node refuses some requests before sending anything — a header value with a character no header may carry (a key
+      // pasted with a zero-width space into a hand-written stt.json). That is this engine's failure, not the voice's: the
+      // chain moves on to the next engine. Node's message names the header, never its value.
+      resolve({ ok: false, error: `the request could not be sent: ${e instanceof Error ? e.message : 'unknown error'}`, failureKind: 'permanent' });
+      return;
+    }
+    // The file is opened only for a request that exists: an upload that never starts leaves no open file behind.
+    // Explicit filename + content-type: form-data's auto-detection from the
+    // ReadStream's path usually works, but some intermediaries strip
+    // path-based hints. Setting both makes the multipart upload deterministic.
+    form.append('file', fs.createReadStream(filePath), {
+      filename: path.basename(filePath),
+      contentType: 'audio/ogg',
+    });
+    form.append('model', endpoint.model);
+    if (endpoint.language) form.append('language', endpoint.language);
+
+    function handleResponse(res: http.IncomingMessage): void {
       // Decode across chunk boundaries: per-chunk `toString()` garbled a
       // multi-byte character (e.g. Cyrillic) split between two chunks.
       res.setEncoding('utf8');
@@ -260,7 +272,7 @@ async function transcribeAudioOnce(
           });
         }
       });
-    });
+    }
     req.setTimeout(timeoutMs, () => {
       req.destroy(new Error('transcription timed out'));
     });

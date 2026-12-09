@@ -295,6 +295,24 @@ test('fails at once on a permanent 4xx, without a retry', async () => {
   assert.deepEqual(retries, []);
 });
 
+test('a request Node refuses before sending fails that engine at once instead of rejecting, and never names the key', async () => {
+  resetServer([transcribed('never reached')]);
+  const retries: TranscribeRetryInfo[] = [];
+  // A zero-width space pasted with the key: a hand-written `stt.json` takes it, an HTTP header cannot carry it.
+  const pastedKey = 'test​key';
+  const result = await transcribeAudio(audioPath, { ...endpoint, apiKey: pastedKey }, {
+    timeoutMs: answeredTimeoutMs,
+    retryDelaysMs: testRetryDelaysMs,
+    onRetry: (info) => { retries.push(info); },
+  });
+  assert.equal(result.ok, false);
+  const error = result.ok ? '' : result.error;
+  assert.match(error, /^the request could not be sent: /);
+  assert.ok(!error.includes(pastedKey), `no key in «${error}»`);
+  assert.equal(receivedRequests.length, 0);
+  assert.deepEqual(retries, [], 'resending the same request would be refused the same way');
+});
+
 test('an empty download fails at once without calling the provider', async () => {
   resetServer([transcribed('never reached')]);
   const { resultPromise, retries } = runTranscription(emptyAudioPath);
