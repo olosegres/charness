@@ -184,16 +184,16 @@ describe('one shared read of the Claude Code version', () => {
   test('a failed read shared by callers at once is dropped, so the next call reads again', async () => {
     const binary = writeClaude('broken-claude', 0.3, '', 3);
     const together = await Promise.all([readClaudeCodeVersion(binary), readClaudeCodeVersion(binary)]);
-    assert.deepEqual(together, [{ version: null, failureReason: 'exit 3' }, { version: null, failureReason: 'exit 3' }]);
+    assert.deepEqual(together, [{ version: null, failureReason: 'exit 3', isBinaryMissing: false }, { version: null, failureReason: 'exit 3', isBinaryMissing: false }]);
     assert.equal(countRuns(), 1, 'the two callers shared one run');
     await readClaudeCodeVersion(binary);
     assert.equal(countRuns(), 2, 'not kept: read again');
   });
 
   test('a read cut off by its deadline says so — not «printed no version», not a CLI too old', async () => {
-    assert.deepEqual(await readClaudeCodeVersion(writeClaude('slow-claude', 5, '2.1.310 (Claude Code)'), 200), { version: null, failureReason: 'timed out after 200 ms' });
-    assert.deepEqual(await readClaudeCodeVersion(writeClaude('silent-claude', 0, '')), { version: null, failureReason: 'printed no version' });
-    assert.deepEqual(await readClaudeCodeVersion(path.join(binDir, 'missing-claude')), { version: null, failureReason: 'exit ENOENT' });
+    assert.deepEqual(await readClaudeCodeVersion(writeClaude('slow-claude', 5, '2.1.310 (Claude Code)'), 200), { version: null, failureReason: 'timed out after 200 ms', isBinaryMissing: false });
+    assert.deepEqual(await readClaudeCodeVersion(writeClaude('silent-claude', 0, '')), { version: null, failureReason: 'printed no version', isBinaryMissing: false });
+    assert.deepEqual(await readClaudeCodeVersion(path.join(binDir, 'missing-claude')), { version: null, failureReason: 'exit ENOENT', isBinaryMissing: true });
   });
 
   test('/version and /doctor wait for a read under way only briefly, and the read goes on to its end', async () => {
@@ -202,7 +202,11 @@ describe('one shared read of the Claude Code version', () => {
     assert.deepEqual(await readClaudeCodeVersion(binary), { version: '2.1.310 (Claude Code)' }, 'the read was not cut short');
     assert.equal(countRuns(), 1, 'one run: the command joined the read and gave up waiting, nothing more');
     assert.deepEqual(await getClaudeCodeVersionDisplay(binary, 100), { kind: 'read', version: '2.1.310 (Claude Code)' });
-    assert.deepEqual(await getClaudeCodeVersionDisplay(writeClaude('broken-claude', 0, '', 1), 2_000), { kind: 'unreadable' });
+    const lines = await withLogLines(async () => {
+      assert.deepEqual(await getClaudeCodeVersionDisplay(writeClaude('broken-claude', 0, '', 1), 2_000), { kind: 'unreadable', failureReason: 'exit 1' }, 'there, but silent');
+      assert.deepEqual(await getClaudeCodeVersionDisplay(path.join(binDir, 'missing-claude'), 2_000), { kind: 'missing' }, 'not there at all');
+    });
+    assert.equal(lines.length, 2, 'each failed read logged');
   });
 
   test('a kept version is refreshed in the background, one read at a time, and a failed refresh keeps it', async () => {
@@ -223,7 +227,10 @@ describe('one shared read of the Claude Code version', () => {
     assert.deepEqual(await readClaudeCodeVersion(binary), { version: '2.1.320 (Claude Code)' }, 'the next caller sees the new version');
 
     fs.writeFileSync(versionFile, 'fail\n');
-    assert.deepEqual(await refreshClaudeCodeVersion(binary), { version: null, failureReason: 'exit 1' });
+    const lines = await withLogLines(async () => {
+      assert.deepEqual(await refreshClaudeCodeVersion(binary), { version: null, failureReason: 'exit 1', isBinaryMissing: false });
+    });
+    assert.deepEqual(lines, [`[agentPlugin] \`${binary} --version\` gave no version: exit 1; the version read before, 2.1.320 (Claude Code), stays`], 'no launch reads again: the kept version stays');
     assert.deepEqual(await readClaudeCodeVersion(binary), { version: '2.1.320 (Claude Code)' }, 'a failed refresh keeps what was read');
     assert.equal(countRuns(), 3, 'the first read and two refreshes, nothing more');
   });

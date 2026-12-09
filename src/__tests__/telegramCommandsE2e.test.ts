@@ -25,8 +25,8 @@
  *   → `/update`: the status of the bot's own updates — in a topic without buttons ("Change it in General"), in General with the controls;
  *     a tap and the typed forms write `autoUpdate` / `whatsNew` into `settings.json` beside the env file and re-render, a hand edit
  *     shows on the next render, `/version` names the version (the updates themselves: `selfUpdate*E2e.test.ts`); `/version` and
- *     `/doctor` show the bot's one read of Claude Code's version — «still being read» while the boot's slow read runs, no CLI
- *     of their own after it, and `/version` refreshes it in the background without waiting
+ *     `/doctor` show the bot's one read of Claude Code's version — «still being read» while the boot's slow read runs, «installed,
+ *     but it gave no version» when it fails, no CLI of their own after it, and `/version` refreshes it in the background without waiting
  *   → `/stt`: the screen next to the instance's env file (also as `/voice`) with only the engine list, Add engine and Language;
  *     the local engine on its own card (added through Add engine — with the install confirmation, and Cancel writing nothing,
  *     while the model is missing — idle and workers there only, remove from list / remove model
@@ -71,7 +71,7 @@ import { enDict } from '../i18n/en';
 import { appendInstallProgress, holdInstallLock, releaseInstallLock, writeInstalledMarker } from './fixtures/sttInstallFiles';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
 import type { ScheduleRecord } from '../scheduler/types';
-import { fakeAskQuestion, fakeAskToolName, fakeClaudeCodeVersionOverrideFileName, fakeClaudeExitFlushDelayFileName, fakeClaudeLogFileNames, fakeClaudeVersion, fakeClaudeVersionDelayFileName, getFlagValues, getLaunchSessionId, type FakeClaudePrompt, type FakeClaudeToolCall, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
+import { fakeAskQuestion, fakeAskToolName, fakeClaudeCodeVersionOverrideFileName, fakeClaudeExitFlushDelayFileName, fakeClaudeLogFileNames, fakeClaudeVersion, fakeClaudeVersionDelayFileName, fakeClaudeVersionRefusalFileName, getFlagValues, getLaunchSessionId, type FakeClaudePrompt, type FakeClaudeToolCall, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -413,10 +413,12 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     assert.deepEqual(listTmuxSessions([]), defaultTmuxSessionsBefore, 'the default tmux server was not touched');
   });
 
-  it('boots Telegram-only against the fake Bot API and binds the topic to a folder; /version and /doctor say a slow version read is still running', async () => {
-    // The boot's own read of Claude Code's version answers only after this long (within the read's 20 s): the commands below
-    // wait for it briefly, then say it is being read — they neither hang on it nor call the CLI missing.
+  it('boots Telegram-only against the fake Bot API and binds the topic to a folder; /version and /doctor say a slow version read is still running, then that the CLI gave no version', async () => {
+    // The boot's own read of Claude Code's version ends only after this long (within the read's 20 s), and then without a
+    // version: the commands below wait for it briefly and say it is being read — they neither hang on it nor call the CLI missing.
     const delayPath = writeVersionDelay(bootVersionReadDelayMs);
+    const refusalPath = path.join(getLayout().fakeStateDir, fakeClaudeVersionRefusalFileName);
+    fs.writeFileSync(refusalPath, '');
     try {
       charness = new IsolatedCharness(getLayout());
       const pollsBefore = fakeTelegram.listCalls('getUpdates').length;
@@ -427,9 +429,21 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
       const readingLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claude_installed']).replace('{hint}', enDict['doctor.cli_version_reading']);
       assert.ok(doctor.text.includes(readingLine), `neither installed nor missing yet:\n${doctor.text}`);
       assert.equal(countVersionCalls(), 1, 'both joined the boot\'s read: no CLI of their own');
+
+      // The CLI is there but gives no version: /doctor says so, with the reason — never «not found in PATH».
+      fs.rmSync(delayPath, { force: true });
+      await getCharness().waitFor('the boot\'s read to end without a version', bootVersionReadDelayMs + replyTimeoutMs, () => getCharness().output.includes('--version` gave no version: exit 1'));
+      const silentDoctor = await topic.sendAndAwaitReply('/doctor', 'Charness Doctor');
+      const silentLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claude_installed']).replace('{hint}', enDict['doctor.cli_version_unreadable'].replace('{reason}', 'exit 1'));
+      assert.ok(silentDoctor.text.includes(silentLine), `installed, but silent about its version:\n${silentDoctor.text}`);
+      const claudeMissingLine = enDict['doctor.warn'].replace('{label}', enDict['doctor.claude_installed']).replace('{hint}', enDict['doctor.cli_missing']);
+      assert.ok(!silentDoctor.text.includes(claudeMissingLine), 'Claude Code is not called missing');
     } finally {
       fs.rmSync(delayPath, { force: true });
+      fs.rmSync(refusalPath, { force: true });
     }
+    const version = await topic.sendAndAwaitReply('/version', 'Charness');
+    assert.ok(version.text.includes(`claude: ${fakeClaudeVersion}`), `once the CLI answers, it is read again:\n${version.text}`);
     await topic.sendAndAwaitReply(`/bind ${projectFolder}`, `Bound to \`${projectFolder}\``);
   });
 

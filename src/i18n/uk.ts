@@ -147,6 +147,8 @@ export const ukDict: Record<string, string> = {
     'не знайдено в PATH (auto-install спрацює при /claude чи /opencode)',
   'doctor.cli_version_reading':
     'його версія ще читається (машина завантажена); повторіть перевірку за кілька секунд',
+  'doctor.cli_version_unreadable':
+    'встановлено, але він не повідомив версію ({reason}); перевірте, що `claude --version` працює',
   'doctor.no_admin_info':
     'не можу прочитати права бота — getChatMember failed',
 

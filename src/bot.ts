@@ -117,7 +117,7 @@ import {
   type ReadinessFacts,
   type StartupTarget,
 } from './utils/startupReadiness';
-import { formatDoctorLine, getPrivacyDoctorLine, type DoctorLine } from './utils/doctorLine';
+import { formatDoctorLine, getClaudeDoctorLine, getPrivacyDoctorLine, type DoctorLine } from './utils/doctorLine';
 import { formatGroupWelcome } from './connectors/telegram/groupWelcome';
 import {
   getNativeWindowsConsoleLine,
@@ -8338,7 +8338,7 @@ async function getCliVersion(cmd: string, args: string[] = ['--version']): Promi
   }
 }
 
-/** @description Claude Code's line of `/version`: its version, «still being read», or «unavailable». */
+/** @description Claude Code's line of `/version`: its version, «still being read», or «unavailable» (missing, or silent about its version). */
 function formatClaudeCodeVersionDisplay(display: ClaudeCodeVersionDisplay): string {
   if (display.kind === 'read') return display.version;
   return display.kind === 'reading' ? t('version.reading') : t('version.unknown');
@@ -8736,11 +8736,7 @@ async function runDoctor(): Promise<DoctorLine[]> {
     getClaudeCodeVersionDisplay(getClaudeBinary()),
     checkCliPresent('opencode'),
   ]);
-  lines.push({
-    status: claudeDisplay.kind === 'read' ? 'ok' : 'warn',
-    label: t('doctor.claude_installed'),
-    hint: claudeDisplay.kind === 'reading' ? t('doctor.cli_version_reading') : t('doctor.cli_missing'),
-  });
+  lines.push(getClaudeDoctorLine(claudeDisplay, t));
   lines.push({
     status: hasOpencode ? 'ok' : 'warn',
     label: t('doctor.opencode_installed'),

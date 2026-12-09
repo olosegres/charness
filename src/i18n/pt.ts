@@ -141,6 +141,8 @@ export const ptDict: Record<string, string> = {
     'não encontrado no PATH (auto-instala ao executar /claude ou /opencode)',
   'doctor.cli_version_reading':
     'a sua versão ainda está a ser lida (máquina ocupada); repita a verificação dentro de alguns segundos',
+  'doctor.cli_version_unreadable':
+    'instalado, mas não indicou a versão ({reason}); verifique se `claude --version` funciona',
   'doctor.no_admin_info':
     'não é possível ler os direitos do bot — getChatMember falhou',
 

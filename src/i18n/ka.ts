@@ -141,6 +141,8 @@ export const kaDict: Record<string, string> = {
     'PATH-ში ვერ მოიძებნა (ავტო-ინსტალაცია გაუშვება /claude ან /opencode-ზე)',
   'doctor.cli_version_reading':
     'მისი ვერსია ჯერ კიდევ იკითხება (მანქანა დატვირთულია); რამდენიმე წამში გაიმეორეთ შემოწმება',
+  'doctor.cli_version_unreadable':
+    'დაყენებულია, მაგრამ ვერსია არ გასცა ({reason}); შეამოწმეთ, მუშაობს თუ არა `claude --version`',
   'doctor.no_admin_info':
     'Bot-ის უფლებების წაკითხვა ვერ ხერხდება — getChatMember ვერ შედგა',
 

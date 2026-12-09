@@ -141,6 +141,8 @@ export const deDict: Record<string, string> = {
     'nicht in PATH gefunden (Auto-Install läuft bei /claude oder /opencode)',
   'doctor.cli_version_reading':
     'seine Version wird noch gelesen (ausgelastete Maschine); wiederhole die Prüfung in ein paar Sekunden',
+  'doctor.cli_version_unreadable':
+    'installiert, gab aber keine Version aus ({reason}); prüfe, ob `claude --version` läuft',
   'doctor.no_admin_info':
     'Bot-Rechte nicht lesbar — getChatMember fehlgeschlagen',
 

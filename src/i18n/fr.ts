@@ -141,6 +141,8 @@ export const frDict: Record<string, string> = {
     'introuvable dans PATH (auto-install se lancera sur /claude ou /opencode)',
   'doctor.cli_version_reading':
     'sa version est encore en cours de lecture (machine chargée) ; relancez la vérification dans quelques secondes',
+  'doctor.cli_version_unreadable':
+    'installé, mais n\'a donné aucune version ({reason}) ; vérifiez que `claude --version` fonctionne',
   'doctor.no_admin_info':
     'impossible de lire les droits du bot — getChatMember échoué',
 

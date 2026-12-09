@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
 import { t, checkKeyInAllLangs, localeCodes, getKeyInLang } from '../i18n';
-import { formatDoctorLine, getPrivacyDoctorLine } from '../utils/doctorLine';
+import { formatDoctorLine, getClaudeDoctorLine, getPrivacyDoctorLine } from '../utils/doctorLine';
 import { enDict } from '../i18n/en';
 
 test('an ok line is the label behind a check mark', () => {
@@ -52,5 +52,24 @@ test('the privacy hint offers making the bot an admin first, BotFather second �
     assert.ok(hint?.includes('/setprivacy'), `doctor.privacy_hint in ${locale} still names the BotFather route`);
     assert.ok(locale === 'en' || hint !== enDict['doctor.privacy_hint'], `doctor.privacy_hint in ${locale} is translated`);
     assert.ok(!hint?.startsWith('@BotFather'), `doctor.privacy_hint in ${locale} puts the admin advice before the BotFather route`);
+  }
+});
+
+test('the claude line: installed when it told its version; otherwise a warning that says why — not found, still being read, or there but silent', () => {
+  const label = enDict['doctor.claude_installed'];
+  assert.deepEqual(getClaudeDoctorLine({ kind: 'read', version: '2.1.310 (Claude Code)' }, t), { status: 'ok', label });
+  assert.deepEqual(getClaudeDoctorLine({ kind: 'reading' }, t), { status: 'warn', label, hint: enDict['doctor.cli_version_reading'] });
+  assert.deepEqual(getClaudeDoctorLine({ kind: 'missing' }, t), { status: 'warn', label, hint: enDict['doctor.cli_missing'] });
+  assert.deepEqual(
+    getClaudeDoctorLine({ kind: 'unreadable', failureReason: 'timed out after 20000 ms' }, t),
+    { status: 'warn', label, hint: 'installed, but it gave no version (timed out after 20000 ms); check that `claude --version` runs' },
+    'a binary that is there is never called «not found in PATH»',
+  );
+});
+
+test('doctor.cli_version_unreadable exists in every locale and keeps the {reason} placeholder', () => {
+  assert.ok(checkKeyInAllLangs('doctor.cli_version_unreadable'));
+  for (const locale of localeCodes) {
+    assert.ok(getKeyInLang(locale, 'doctor.cli_version_unreadable')?.includes('{reason}'), `doctor.cli_version_unreadable in ${locale} lost the {reason} placeholder`);
   }
 });

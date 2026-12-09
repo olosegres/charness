@@ -145,6 +145,8 @@ export const ruDict: Record<string, string> = {
     'не найдено в PATH (auto-install сработает при /claude или /opencode)',
   'doctor.cli_version_reading':
     'его версия ещё читается (машина загружена); повторите проверку через несколько секунд',
+  'doctor.cli_version_unreadable':
+    'установлен, но не сообщил версию ({reason}); проверьте, что `claude --version` работает',
   'doctor.no_admin_info':
     'не могу прочитать права бота — getChatMember failed',
 

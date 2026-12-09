@@ -141,6 +141,8 @@ export const esDict: Record<string, string> = {
     'no encontrado en PATH (la auto-instalación se ejecutará con /claude o /opencode)',
   'doctor.cli_version_reading':
     'su versión aún se está leyendo (máquina ocupada); repite la comprobación en unos segundos',
+  'doctor.cli_version_unreadable':
+    'instalado, pero no dio su versión ({reason}); comprueba que `claude --version` funciona',
   'doctor.no_admin_info':
     'no se pueden leer los derechos del bot — getChatMember falló',
 

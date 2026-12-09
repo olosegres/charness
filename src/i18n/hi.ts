@@ -141,6 +141,8 @@ export const hiDict: Record<string, string> = {
     'PATH में नहीं मिला (/claude या /opencode पर ऑटो-इंस्टॉल चलेगा)',
   'doctor.cli_version_reading':
     'इसका संस्करण अभी पढ़ा जा रहा है (मशीन व्यस्त है); कुछ सेकंड में जाँच फिर से चलाएँ',
+  'doctor.cli_version_unreadable':
+    'इंस्टॉल है, पर इसने संस्करण नहीं बताया ({reason}); जाँचें कि `claude --version` चलता है',
   'doctor.no_admin_info':
     'Bot के अधिकार नहीं पढ़ सकते — getChatMember विफल',
 

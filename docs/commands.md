@@ -1207,7 +1207,7 @@ List existing topics and their bindings; a topic whose agent's workers run is ma
 
 ### `/doctor`
 
-Self-diagnose: admin rights, privacy mode (checked only while the bot is not a group admin — an admin receives every message anyway), paths, CLIs. Claude Code counts as installed when the bot could read its version (the same read as `/version`); while that read is still running after 2 seconds — a busy machine — the line says so instead.
+Self-diagnose: admin rights, privacy mode (checked only while the bot is not a group admin — an admin receives every message anyway), paths, CLIs. Claude Code counts as installed when the bot could read its version (the same read as `/version`); while that read is still running after 2 seconds — a busy machine — the line says so instead, and a Claude Code that is there but gives no version is named as such, with the reason (`exit 1`, `timed out after 20000 ms`), never «not found in PATH».
 
 ### `/version`
 
