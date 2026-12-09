@@ -416,6 +416,31 @@ function buildSleepResultDetailLines(outcome: SleepOutcome): string[] {
 }
 
 /**
+ * @name SleepQuestionContent
+ * @description What a confirmation named as running and stopped: the turn it said is interrupted, and the watches of the workers it said
+ * will be stopped.
+ */
+export interface SleepQuestionContent {
+  isTurnMentioned: boolean;
+  workerWatchIds: string[];
+}
+
+/** @description What the confirmation drawn from `reading` names. */
+export function getSleepQuestionContent(reading: Pick<SleepTopicReading, 'isTurnRunning' | 'schedules'>): SleepQuestionContent {
+  return { isTurnMentioned: reading.isTurnRunning, workerWatchIds: reading.schedules.workerStops.map((workerStop) => workerStop.watch.id) };
+}
+
+/**
+ * @description Whether a tap on the question `asked` still covers what the sleep would stop now (`reading`, read at the tap): no turn
+ * runs that it did not name, and every worker to stop is one it listed (one that ended since is no reason to ask again). Otherwise it is
+ * asked again in place: nothing is interrupted or stopped on a question about something else.
+ */
+export function checkIsSleepQuestionCurrent(reading: Pick<SleepTopicReading, 'isTurnRunning' | 'schedules'>, asked: SleepQuestionContent): boolean {
+  if (reading.isTurnRunning && !asked.isTurnMentioned) return false;
+  return reading.schedules.workerStops.every((workerStop) => asked.workerWatchIds.includes(workerStop.watch.id));
+}
+
+/**
  * @name SleepAttempt
  * @description What a sleep the operator confirmed did: `slept` with its outcome, or `turnStarted` — a turn began between the reading
  * and the sleep (a start's replay, a kept job's fire) and the operator was not asked about one: nothing was done, the question comes

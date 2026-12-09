@@ -28,6 +28,8 @@ const watch: ScheduleRecord = {
 };
 const noSchedules: SleepSchedulePlan = { kept: [], removed: [], workerStops: [], quietWatches: [], reminderCount: 0 };
 const withWorker: SleepSchedulePlan = { ...noSchedules, workerStops: [{ watch, worker: { name: 'builder', pids: [4242], runDir: null, workDir: null, armedAtMs: Date.parse(armedAt) }, processes: [] }] };
+const laterWatch: ScheduleRecord = { ...watch, id: 'watch-2', name: 'watch reviewer', checkCommand: 'kill -0 4343' };
+const withLaterWorker: SleepSchedulePlan = { ...noSchedules, workerStops: [{ watch: laterWatch, worker: { name: 'reviewer', pids: [4343], runDir: null, workDir: null, armedAtMs: Date.parse(armedAt) }, processes: [] }] };
 
 function createReading(overrides: Partial<SleepTopicReading>): SleepTopicReading {
   return { isGeneral: false, agent: 'sleepable', isProcessActive: true, hasConversation: true, isTurnRunning: false, isRetryArmed: false, isIdleWorkArmed: false, schedules: noSchedules, ...overrides };
@@ -127,5 +129,55 @@ describe('/sleep never cuts off a turn the operator was not asked about', () => 
     const asked = harness.edits.at(-1);
     assert.equal(asked?.messageId, question.messageId);
     assert.ok(asked?.text.includes(turnLine), asked?.text);
+  });
+
+  it('the command: a turn started and already ended by the second reading — the sleep runs once more, no empty question (mini-review 4, minor 1)', async () => {
+    readings = [createReading({}), createReading({})];
+    attempts = [{ kind: 'turnStarted' }, { kind: 'slept', outcome }];
+    await harness.runCommand('sleep');
+    assert.deepEqual(sleepCalls, [{ isTurnAccepted: false }, { isTurnAccepted: false }]);
+    assert.deepEqual(harness.replies.map((reply) => reply.text), [asleepTitle], 'the result alone: no question naming nothing');
+  });
+
+  it('the command: the second reading finds the topic already asleep — it says so, no question', async () => {
+    readings = [createReading({}), createReading({ isProcessActive: false })];
+    attempts = [{ kind: 'turnStarted' }];
+    await harness.runCommand('sleep');
+    assert.deepEqual(harness.replies.map((reply) => reply.text), ['💤 Already asleep — only a message wakes it.']);
+  });
+
+  it('the command: a turn starts again on the sleep\'s second try — then it is asked about', async () => {
+    readings = [createReading({}), createReading({}), createReading({ isTurnRunning: true })];
+    attempts = [{ kind: 'turnStarted' }];
+    await harness.runCommand('sleep');
+    assert.equal(sleepCalls.length, 2);
+    assert.equal(harness.replies.length, 1);
+    assert.ok(harness.replies[0].text.startsWith(questionTitle) && harness.replies[0].text.includes(turnLine), harness.replies[0].text);
+  });
+
+  it('a tap on a question that named only the turn, while a worker the question never listed would now be stopped: asked again in place, listing it (mini-review 4, minor 2)', async () => {
+    readings = [createReading({ isTurnRunning: true }), createReading({ isTurnRunning: true, schedules: withLaterWorker })];
+    attempts = [{ kind: 'slept', outcome }];
+    await harness.runCommand('sleep');
+    const question = harness.replies.at(-1);
+    assert.ok(question?.messageId);
+    assert.ok(!question.text.includes('reviewer'), 'precondition: the first question lists no worker');
+    await harness.tapButton(question.messageId, harness.getKeyboardData(question)[0][0]);
+    assert.deepEqual(sleepCalls, [], 'nothing stopped on a question about something else');
+    const asked = harness.edits.at(-1);
+    assert.equal(asked?.messageId, question.messageId);
+    assert.ok(asked?.text.includes('· reviewer —'), asked?.text);
+    assert.equal(harness.getKeyboardLabels(asked)[0]?.length, 2);
+  });
+
+  it('a tap on a question that listed a worker which has ended since: nothing new to name — it sleeps', async () => {
+    readings = [createReading({ schedules: withWorker }), createReading({})];
+    attempts = [{ kind: 'slept', outcome }];
+    await harness.runCommand('sleep');
+    const question = harness.replies.at(-1);
+    assert.ok(question?.messageId);
+    await harness.tapButton(question.messageId, harness.getKeyboardData(question)[0][0]);
+    assert.deepEqual(sleepCalls, [{ isTurnAccepted: false }]);
+    assert.equal(harness.edits.at(-1)?.text, asleepTitle);
   });
 });

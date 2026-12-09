@@ -701,7 +701,8 @@ still matters), each worker stopped with its run folder and worktree, and what i
   cannot prove is an agent's is named there too, under «Workers that keep running». «💤 Sleep» goes
   ahead, «Cancel» changes nothing; a question an older `/sleep` left answers «Out of date — send /sleep again.». The question lists
   what stays as well. A turn that starts in the moment between `/sleep` and the sleep (a job firing, a message that came from elsewhere)
-  is never cut off unasked: the question comes instead — asked again in place when an earlier question did not mention a turn. Otherwise it sleeps at once and replies with what was removed, stopped and kept.
+  is never cut off unasked: the question comes instead — asked again in place when an earlier question did not mention that turn, or
+  when a worker it did not list would now be stopped. Otherwise it sleeps at once and replies with what was removed, stopped and kept.
 - **Compaction.** On Claude json-stream the conversation is compacted first when the idle mark would compact it (the context grew by
   the `/compact_on_idle` threshold): the prompt cache is warmest now. Its line reads «🧹 Compacted before /sleep to save tokens via
   cache.».

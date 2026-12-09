@@ -18,7 +18,9 @@ import {
   checkIsStoppableWorker,
   getSleepEntry,
   checkIsKeptAgentJob,
+  checkIsSleepQuestionCurrent,
   getSleepJob,
+  getSleepQuestionContent,
   getSleepSchedulePlan,
   getWorkerStopTarget,
   mergeSleepNotes,
@@ -326,6 +328,26 @@ describe('the texts', () => {
     for (const locale of localeCodes) {
       for (const key of sleepKeys) assert.doesNotMatch(getKeyInLang(locale, key) ?? '', /\\/, `${locale} ${key}`);
     }
+  });
+});
+
+describe('whether a tapped question still covers what the sleep would stop', () => {
+  const builder = { watch: createWatch('builder', 1), worker: { name: 'builder', pids: [1], runDir: null, workDir: null, armedAtMs }, processes: [] };
+  const reviewer = { watch: createWatch('reviewer', 2), worker: { name: 'reviewer', pids: [2], runDir: null, workDir: null, armedAtMs }, processes: [] };
+  const schedules = (workerStops: SleepSchedulePlan['workerStops']): SleepSchedulePlan => ({ kept: [], removed: [], workerStops, quietWatches: [], reminderCount: 0 });
+
+  it('names what it was drawn from: the turn and the workers\' watches', () => {
+    assert.deepEqual(getSleepQuestionContent({ isTurnRunning: true, schedules: schedules([builder]) }), { isTurnMentioned: true, workerWatchIds: [builder.watch.id] });
+  });
+
+  it('a turn it did not name, or a worker it did not list, makes it stale; fewer workers or a turn that ended do not', () => {
+    const asked = getSleepQuestionContent({ isTurnRunning: false, schedules: schedules([builder]) });
+    assert.equal(checkIsSleepQuestionCurrent({ isTurnRunning: false, schedules: schedules([builder]) }, asked), true);
+    assert.equal(checkIsSleepQuestionCurrent({ isTurnRunning: false, schedules: schedules([]) }, asked), true, 'the worker ended: nothing new is stopped');
+    assert.equal(checkIsSleepQuestionCurrent({ isTurnRunning: true, schedules: schedules([builder]) }, asked), false, 'a turn it did not name');
+    assert.equal(checkIsSleepQuestionCurrent({ isTurnRunning: false, schedules: schedules([builder, reviewer]) }, asked), false, 'a worker it did not list');
+    const turnOnly = getSleepQuestionContent({ isTurnRunning: true, schedules: schedules([]) });
+    assert.equal(checkIsSleepQuestionCurrent({ isTurnRunning: false, schedules: schedules([]) }, turnOnly), true, 'the turn ended');
   });
 });
 
