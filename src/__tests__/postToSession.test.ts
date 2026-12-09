@@ -175,7 +175,7 @@ describe('postToSession', () => {
     assert.deepEqual(calls, ['hold? false', 'ensure k -', 'hold? true']);
   });
 
-  it('a run whose job was removed while it waited on the busy turn — `/sleep` interrupted that turn and removed the job — is ensured as before but never written: `no-longer-due`', async () => {
+  it('a run whose job was removed while it waited on the busy turn — `/sleep` interrupted that turn and removed the job — is neither ensured again nor written: `no-longer-due`', async () => {
     const calls: string[] = [];
     let isBusy = true;
     let isJobPresent = true;
@@ -188,7 +188,8 @@ describe('postToSession', () => {
       },
     });
     assert.deepEqual(await postToSession(deps, 'k', 'p', undefined, { checkIsStillDue: () => isJobPresent }), { ok: false, reason: 'no-longer-due' });
-    assert.deepEqual(calls, ['ensure k -', 'ensure k -'], 'nothing forwarded: no held notice, no wake');
+    // The first ensure only: the second would resume the conversation `/sleep` has just put to sleep — a wake for a run that is then dropped.
+    assert.deepEqual(calls, ['ensure k -'], 'nothing forwarded and nothing resumed: no held notice, no wake');
   });
 
   it('a run whose job is already gone when it starts resumes nothing at all; a job still there is written as usual', async () => {

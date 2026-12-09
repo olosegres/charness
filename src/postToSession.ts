@@ -126,9 +126,9 @@ export type PostToSessionResult =
  * @description `heldText` — what a held prompt says when it arrives late (R27). `afterForward` — the caller's step once the prompt
  * is written (a tracker turn watches the turn it started), run before the settled reminders follow it: a reminder that joins the turn
  * is then watched after the post's own request, which started it. Its error is the post's: thrown back, after the reminders.
- * `checkIsStillDue` — whether the post is still wanted (a scheduled run: its job still exists); read before the first ensure and right
- * before the write, so a run whose job was removed while it waited (`/sleep`'s sweep, `schedule_cancel`) resumes nothing and writes
- * nothing: `no-longer-due`.
+ * `checkIsStillDue` — whether the post is still wanted (a scheduled run: its job still exists); read before the first ensure, before the
+ * second (after the wait for a busy turn) and right before the write, so a run whose job was removed while it waited (`/sleep`'s sweep,
+ * `schedule_cancel`) resumes nothing and writes nothing: `no-longer-due`.
  */
 export interface PostToSessionOptions {
   heldText?: string;
@@ -218,6 +218,9 @@ async function forwardAfterSettle(
   // Again: the turn waited out above may itself have hit the limit and armed a wait.
   if (deps.holdForLimitResume?.(conversationKey, text, heldText)) return { ok: true, isHeld: true };
   let { isFresh } = context;
+  // Before the second ensure, not only before the write: that ensure resumes a conversation the stop after the waited-out turn put to sleep
+  // — `/sleep`'s stop, when `/sleep` removed the job and interrupted that very turn — and a run that is then dropped would have woken it.
+  if (context.checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
   if (isWaitingForTurn) {
     // The session found live may be asleep by now: a per-turn conversation stops its process right after the turn
     // waited out above, and a prompt written to the stopped process is dropped. The ensure queues behind a stop in
