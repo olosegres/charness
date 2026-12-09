@@ -142,6 +142,11 @@ function getNextMinuteMs(): number {
   return Math.ceil((Date.now() + 1) / 60_000) * 60_000;
 }
 
+/** An hour boundary a `0 * * * *` cron fires at, at least an hour from now: never inside the flow. */
+function getNextHourAfterAnHourMs(): number {
+  return Math.ceil((Date.now() + msPerHour) / msPerHour) * msPerHour;
+}
+
 describe('/sleep keeps what the person asked for, end to end: built charness, fake Bot API, fake agent', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
@@ -199,13 +204,14 @@ describe('/sleep keeps what the person asked for, end to end: built charness, fa
   });
 
   it('a restart with what an older version left: a /reminders reminder, two jobs made before the mark existed, a watchdog with an old pinned alert', async () => {
-    legacyAlertId = fakeTelegram.seedPinnedBotMessage(topicThreadId, `🚨 Check "${watchdogName}" failed: exit 1 (every 1m)\n$ test -d .\n\nold output`);
+    legacyAlertId = fakeTelegram.seedPinnedBotMessage(topicThreadId, `🚨 Check "${watchdogName}" failed: exit 1 (every 1h)\n$ test -d .\n\nold output`);
     charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
       const schedules = (persisted.schedules ?? {}) as Record<string, ScheduleRecord>;
       const records = [
         createLegacyRecord('legacy-later', legacyLaterName, createOnceAhead(secondsPerQuarter * 1000)),
         createLegacyRecord('legacy-soon', legacySoonName, createOnceAhead(2 * msPerHour)),
-        createLegacyRecord('legacy-watchdog', watchdogName, { deliveryKind: 'check', checkCommand: 'test -d .', alertPinMessageIds: [legacyAlertId], nextRunAt: getNextMinuteMs() }),
+        // Its next run is an hour away: a run of the job releases the old pins by itself, and `/sleep` has to be what unpins it here.
+        createLegacyRecord('legacy-watchdog', watchdogName, { deliveryKind: 'check', checkCommand: 'test -d .', alertPinMessageIds: [legacyAlertId], spec: { kind: 'cron', cronExpr: '0 * * * *' }, nextRunAt: getNextHourAfterAnHourMs() }),
         createLegacyRecord('reminder-pills', reminderText, { deliveryKind: 'reminder', createdBy: 'user', prompt: reminderText, nextRunAt: getNextMinuteMs() }),
       ];
       for (const record of records) schedules[record.id] = record;
