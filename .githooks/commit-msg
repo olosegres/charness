@@ -1,17 +1,10 @@
 #!/bin/sh
 # Refuse a commit message that names a real account's folder: the repo and its history are public
-# (src/release/commitMessagePrivacy.ts). Installed by `yarn setup-hooks` (core.hooksPath = .githooks).
+# (src/release/commitMessagePrivacy.ts). Installed with pre-push by `yarn setup-hooks` (core.hooksPath = .githooks).
 set -eu
 
-repoRoot=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 case "$1" in
   /*) messageFile=$1 ;;
   *) messageFile=$(pwd)/$1 ;;
 esac
-
-if [ ! -d "$repoRoot/node_modules/tsx" ]; then
-  echo "commit-msg: the message check needs the dependencies — run \`yarn install\` in $repoRoot" >&2
-  exit 1
-fi
-cd "$repoRoot"
-exec node --import tsx src/release/commitMessageCheck.ts --message-file "$messageFile"
+exec "$(dirname -- "$0")/run-message-check" --message-file "$messageFile"

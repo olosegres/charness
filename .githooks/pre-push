@@ -1,0 +1,7 @@
+#!/bin/sh
+# Refuse a push whose commits' messages name a real account's folder, before they are public — also commits made with
+# `--no-verify` or in a clone without the commit-msg hook (src/release/commitMessagePrivacy.ts). Git's ref lines come on stdin.
+# Installed with commit-msg by `yarn setup-hooks` (core.hooksPath = .githooks).
+set -eu
+
+exec "$(dirname -- "$0")/run-message-check" --pre-push

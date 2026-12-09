@@ -14,6 +14,31 @@ permissions:
   contents: read
 
 jobs:
+  # The repo is public: no pushed commit message may name a real account's folder (src/release/commitMessagePrivacy.ts). The
+  # commit-msg and pre-push hooks refuse one before it leaves a clone (`yarn setup-hooks`); this job is the backstop for a push that
+  # passed neither, and the message is public by then — so it runs beside the suite, not before it: the suite still reports. A red
+  # check makes the run red, and the daily release then waits for a push whose run is green: intended, so a leak is never missed.
+  commit-messages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history: the check reads the pushed range.
+          fetch-depth: 0
+      - run: corepack enable
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: yarn
+      - run: yarn install --immutable
+      # The push's old head comes in through env, never into the script.
+      - name: Check the pushed commit messages for account paths
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: node --import tsx src/release/commitMessageCheck.ts --pushed-range "${PUSH_BEFORE:-}"
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -22,8 +47,6 @@ jobs:
         with:
           # The suite runs every package's install script: the checkout keeps no credentials.
           persist-credentials: false
-          # The whole history: the commit-message check reads the pushed range.
-          fetch-depth: 0
       # corepack BEFORE setup-node: the repo pins Yarn 4 in `packageManager`, the runner's global Yarn is 1.x.
       - run: corepack enable
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -31,12 +54,6 @@ jobs:
           node-version: 22
           cache: yarn
       - run: yarn install --immutable
-      # The repo is public: no pushed commit message may name a real account's folder (src/release/commitMessagePrivacy.ts; the
-      # commit-msg hook refuses one locally, `yarn setup-hooks`). The push's old head comes in through env, never into the script.
-      - name: Check the pushed commit messages for account paths
-        env:
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: node --import tsx src/release/commitMessageCheck.ts --pushed-range "${PUSH_BEFORE:-}"
       # The flows drive real tmux sessions; the remote-run flow a real loopback sshd and rsync (remoteRunE2e.test.ts and the five remoteRunLifecycle*E2e.test.ts).
       # ...and fakeroot: the admin pairing line's flow plays root with it (runnerAdminLineE2e.test.ts).
       - name: Install tmux, openssh-server, rsync and fakeroot

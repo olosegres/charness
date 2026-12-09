@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { findAccountPaths, formatAccountPathRefusal, getCommittedMessageText } from '../release/commitMessagePrivacy';
+import { findAccountPaths, formatAccountPathRefusal, getCheckedMessageText, getPrePushLogArgs } from '../release/commitMessagePrivacy';
 
 test('an absolute path into an account folder is found under each root, wherever it stands in the line', () => {
   assert.deepEqual(findAccountPaths('ran with TMPDIR=/bulk/alice/tmp/x exactly'), [{ rootFolder: 'bulk', lineNumber: 1 }]);
@@ -19,6 +19,14 @@ test('an absolute path into an account folder is found under each root, wherever
   assert.deepEqual(findAccountPaths('(/home/dave)'), [{ rootFolder: 'home', lineNumber: 1 }]);
 });
 
+test('a file link and WSL\'s Windows home are account paths too', () => {
+  assert.deepEqual(findAccountPaths('page.goto(file:///home/alice/report.html) failed'), [{ rootFolder: 'home', lineNumber: 1 }]);
+  assert.deepEqual(findAccountPaths('file:///Users/alice/Library/x'), [{ rootFolder: 'Users', lineNumber: 1 }]);
+  assert.deepEqual(findAccountPaths('WORK_ROOT=/mnt/c/Users/alice/projects'), [{ rootFolder: 'mnt/c/Users', lineNumber: 1 }]);
+  assert.deepEqual(findAccountPaths('cd /mnt/d/users/alice'), [{ rootFolder: 'mnt/d/users', lineNumber: 1 }], 'another drive, Windows case');
+  assert.deepEqual(findAccountPaths('/mnt/c/Users/<user>/projects and /mnt/c/Program Files/x'), [], 'a placeholder, and no Users folder');
+});
+
 test('placeholders, generic accounts and relative paths are not findings', () => {
   for (const text of [
     'TMPDIR=/bulk/<user>/tmp/<project>',
@@ -28,6 +36,8 @@ test('placeholders, generic accounts and relative paths are not findings', () =>
     'src/data/alice/x and ./bulk/alice and ~/home/alice',
     '/home/ alone, /data and /bulk/',
     'see $HOME/projects',
+    'macOS keeps it in /Users/Shared/x; Homebrew in /home/linuxbrew/.linuxbrew',
+    'file:///home/user/x and file:///Users/runner/work',
   ]) {
     assert.deepEqual(findAccountPaths(text), [], text);
   }
@@ -41,15 +51,30 @@ test('the refusal says where and how to write it instead, never the account name
   assert.ok(!refusal.includes('alice'), 'the name is not repeated');
 });
 
-test('a message being written is checked as git will store it: no comment lines, nothing below the scissors line', () => {
+test('every line above the scissors line is checked, a `#` line too: a `-m` / `-F` message keeps it in the commit', () => {
   const file = [
     'fix: something',
     '',
-    '# Please enter the commit message. Paths in this repo: /home/alice/repo',
+    '#3 ran with TMPDIR=/bulk/alice/tmp/x',
     '# ------------------------ >8 ------------------------',
     'diff --git a/x b/x',
-    '+ /bulk/alice/tmp',
+    '+ /home/alice/fixture',
   ].join('\n');
-  assert.equal(getCommittedMessageText(file).trim(), 'fix: something');
-  assert.deepEqual(findAccountPaths(getCommittedMessageText(file)), []);
+  assert.deepEqual(findAccountPaths(getCheckedMessageText(file)), [{ rootFolder: 'bulk', lineNumber: 3 }], 'the line number is the file\'s own');
+  assert.ok(!getCheckedMessageText(file).includes('diff --git'), 'the diff below the scissors line is no part of the message');
+  const otherCommentChar = 'fix\n; ------------------------ >8 ------------------------\n+ /home/alice/x';
+  assert.deepEqual(findAccountPaths(getCheckedMessageText(otherCommentChar)), [], 'a scissors line of another comment character');
+});
+
+test('the pre-push range: since the remote\'s head; a new branch or an unknown remote head — what no remote has; a deletion — nothing', () => {
+  const localSha = 'a'.repeat(40);
+  const remoteSha = 'b'.repeat(40);
+  const zero = '0'.repeat(40);
+  const isKnown = (sha: string) => sha === remoteSha;
+  assert.deepEqual(getPrePushLogArgs(`refs/heads/main ${localSha} refs/heads/main ${remoteSha}`, isKnown), [`${remoteSha}..${localSha}`]);
+  assert.deepEqual(getPrePushLogArgs(`refs/heads/x ${localSha} refs/heads/x ${zero}`, isKnown), [localSha, '--not', '--remotes']);
+  assert.deepEqual(getPrePushLogArgs(`refs/heads/x ${localSha} refs/heads/x ${'c'.repeat(40)}`, isKnown), [localSha, '--not', '--remotes'], 'never fetched');
+  assert.equal(getPrePushLogArgs(`(delete) ${zero} refs/heads/x ${remoteSha}`, isKnown), null);
+  assert.equal(getPrePushLogArgs('', isKnown), null);
+  assert.equal(getPrePushLogArgs(`refs/heads/x --output=/tmp/x refs/heads/x ${remoteSha}`, isKnown), null, 'what is no hash never reaches git');
 });

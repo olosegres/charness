@@ -1,0 +1,14 @@
+#!/bin/sh
+# Run the commit-message privacy check (src/release/commitMessageCheck.ts) for a hook of this folder: from the checkout the
+# hooks live in (its dependencies), on the repository git runs the hook for (GIT_DIR). Not a hook itself: git runs only hook names.
+set -eu
+
+repoRoot=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ ! -d "$repoRoot/node_modules/tsx" ]; then
+  echo "commit messages: the check needs the dependencies — run \`yarn install\` in $repoRoot" >&2
+  exit 1
+fi
+GIT_DIR=$(git rev-parse --absolute-git-dir)
+export GIT_DIR
+cd "$repoRoot"
+exec node --import tsx src/release/commitMessageCheck.ts "$@"
