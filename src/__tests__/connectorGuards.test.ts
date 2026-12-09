@@ -376,9 +376,15 @@ describe('the guards are wired where they must run', () => {
     const restoreStart = botSource.indexOf('function restoreApiRetries(');
     assert.ok(restoreStart >= 0);
     assert.match(botSource.slice(restoreStart, botSource.indexOf('\n}\n', restoreStart)), /isServed: \(key\) => checkIsServedConversation\(key, ENV\.servedPlatforms\),/);
+    // Read inside `restoreApiRetryTimers` itself: the module arms timers elsewhere too (the re-aim of a wait, `retargetArmedLimitWait`).
     const kickSource = readSource('apiRetryKick.ts');
-    const retrySkip = kickSource.indexOf('if (!deps.isServed(key)) continue;');
-    assert.ok(retrySkip >= 0 && retrySkip < kickSource.indexOf('setTimeout('), 'the retries\' restore acts on every conversation');
+    const restoreTimersStart = kickSource.indexOf('export function restoreApiRetryTimers(');
+    assert.ok(restoreTimersStart >= 0, 'restoreApiRetryTimers');
+    const restoreTimersBody = kickSource.slice(restoreTimersStart, kickSource.indexOf('\n}\n', restoreTimersStart));
+    const retrySkip = restoreTimersBody.indexOf('if (!deps.isServed(key)) continue;');
+    const retryTimer = restoreTimersBody.indexOf('setTimeout(');
+    assert.ok(retryTimer >= 0, 'restoreApiRetryTimers arms a timer');
+    assert.ok(retrySkip >= 0 && retrySkip < retryTimer, 'the retries\' restore acts on every conversation');
   });
 
   it('bot.ts imports nothing from the CLI layer (R10)', () => {
