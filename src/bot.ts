@@ -11628,6 +11628,16 @@ async function readSleepSchedulePlan(key: SessionKey): Promise<SleepSchedulePlan
   return getSleepSchedulePlan(records, (pid) => processes.get(pid) ?? { kind: 'unreadable' }, Date.now());
 }
 
+/**
+ * @description Whether a turn runs in the topic as `/sleep` reads it — the ONE reading of it, for the question (`readSleepTopic`) and for
+ * the sleep's own last look before its window (`putTopicToSleep`): a busy process, or a start's replay still writing what its window held
+ * (a turn about to run). `/sleep` asks before it would cut such a turn off.
+ */
+function checkIsSleepTurnRunning(key: SessionKey): boolean {
+  const adapter = getThreadAdapter(key);
+  return (adapter.checkIsActive(key) && adapter.checkIsBusy?.(key) === true) || startupPromptBuffer.checkIsReplaying(keyToString(key));
+}
+
 /** @description What `/sleep` reads of a topic before it decides (`getSleepEntry`); General reads nothing more. */
 async function readSleepTopic(key: SessionKey): Promise<SleepTopicReading> {
   const emptySchedules = { kept: [], removed: [], workerStops: [], quietWatches: [], reminderCount: 0 };
@@ -11638,15 +11648,12 @@ async function readSleepTopic(key: SessionKey): Promise<SleepTopicReading> {
   // turn it started reads as running — `/sleep` then asks before it interrupts it.
   await waitForQueuedSessionTransitions(key);
   const schedules = await readSleepSchedulePlan(key);
-  const adapter = getThreadAdapter(key);
-  const isProcessActive = adapter.checkIsActive(key);
   return {
     isGeneral: false,
     agent: getSleepTopicAgent(key),
-    isProcessActive,
+    isProcessActive: getThreadAdapter(key).checkIsActive(key),
     hasConversation: getResumableSessionId(key) !== null,
-    // A start's replay still writing what its window held is a turn about to run: `/sleep` asks before it would cut it off.
-    isTurnRunning: (isProcessActive && adapter.checkIsBusy?.(key) === true) || startupPromptBuffer.checkIsReplaying(keyToString(key)),
+    isTurnRunning: checkIsSleepTurnRunning(key),
     isRetryArmed: getArmedApiRetry(key) !== null,
     isIdleWorkArmed: checkIsIdleWorkArmed(key),
     schedules,
@@ -11767,9 +11774,7 @@ async function putTopicToSleep(key: SessionKey, options: { isTurnAccepted: boole
   // A turn that started since the reading — a start's replay still writing (it writes straight into the process, not through the window),
   // or one already running — is read as the reading reads it: the operator was not asked about it, so nothing is done and the question
   // comes instead (`sleep.ts`). Same tick as the window below: no start can slip in between.
-  const sleepAdapter = getThreadAdapter(key);
-  const isTurnStarting = startupPromptBuffer.checkIsReplaying(kStr) || (sleepAdapter.checkIsActive(key) && sleepAdapter.checkIsBusy?.(key) === true);
-  if (isTurnStarting && !options.isTurnAccepted) {
+  if (checkIsSleepTurnRunning(key) && !options.isTurnAccepted) {
     console.log(`[sleep] ${kStr}: a turn started since the topic was read — asking before it would be interrupted`);
     return { kind: 'turnStarted' };
   }
