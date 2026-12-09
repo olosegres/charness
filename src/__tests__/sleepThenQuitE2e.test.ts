@@ -27,6 +27,7 @@ import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import {
   builtCliPath,
+  countJsonStreamTurnEnds,
   createIsolatedInstanceLayout,
   exitOnSignal,
   getFlowDeadlineMs,
@@ -101,12 +102,6 @@ function readWatch(): ScheduleRecord | undefined {
   return Object.values(persisted.schedules ?? {}).find((record) => record.name === watchName);
 }
 
-/** When the bot saw the topic's last turn end (`state.json`'s compaction record); `undefined` before the first. */
-function readLastTurnEndAt(): number | undefined {
-  const persisted: { compactIdleTracking?: Record<string, { lastTurnEndAt?: number }> } = JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8'));
-  return persisted.compactIdleTracking?.[`${group.id}:${topicThreadId}`]?.lastTurnEndAt;
-}
-
 describe('/quit after /sleep takes the quiet of the watches with it, end to end: built charness, fake Bot API, fake agent', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
@@ -168,7 +163,7 @@ describe('/quit after /sleep takes the quiet of the watches with it, end to end:
     await getCharness().waitFor('the agent to arm the watch', agentTimeoutMs, () => getToolCalls('schedule_create').length === 1);
     await getCharness().waitFor('the watch to be persisted', replyTimeoutMs, () => readWatch() !== undefined);
     // The turn ends before `/sleep`: a turn still running would make it ask first.
-    await getCharness().waitFor('the arming turn to end', agentTimeoutMs, () => readLastTurnEndAt() !== undefined);
+    await getCharness().waitFor('the arming turn to end', agentTimeoutMs, () => countJsonStreamTurnEnds(getCharness().output, `${group.id}:${topicThreadId}`) >= 1);
   });
 
   it('/sleep leaves the worker running under a quiet watch', async () => {

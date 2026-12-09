@@ -31,6 +31,7 @@ import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './
 import { TopicDriver } from './telegramE2e/topicDriver';
 import {
   builtCliPath,
+  countJsonStreamTurnEnds,
   createIsolatedInstanceLayout,
   exitOnSignal,
   getFlowDeadlineMs,
@@ -119,12 +120,6 @@ function readPersistedSchedules(): ScheduleRecord[] {
   return Object.values(persisted.schedules ?? {});
 }
 
-/** When the bot saw the topic's last turn end (`state.json`'s compaction record); `undefined` before the first. */
-function readLastTurnEndAt(): number | undefined {
-  const persisted: { compactIdleTracking?: Record<string, { lastTurnEndAt?: number }> } = JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8'));
-  return persisted.compactIdleTracking?.[getThreadKey()]?.lastTurnEndAt;
-}
-
 /** A schedule as an older version of the bot wrote it into `state.json`: no `isUserRequested`. */
 function createLegacyRecord(id: string, name: string, overrides: Partial<ScheduleRecord>): ScheduleRecord {
   const nowIso = new Date().toISOString();
@@ -197,7 +192,7 @@ describe('/sleep keeps what the person asked for, end to end: built charness, fa
     for (const created of getToolCalls('schedule_create')) assert.doesNotMatch(created.outcome, /^error:/, created.outcome);
     await getCharness().waitFor('both jobs to be persisted', replyTimeoutMs, () => readPersistedSchedules().length === 2);
     // The turn ends before the restart: a turn still running when `/sleep` comes would make it ask first.
-    await getCharness().waitFor('the arming turn to end', agentTimeoutMs, () => readLastTurnEndAt() !== undefined);
+    await getCharness().waitFor('the arming turn to end', agentTimeoutMs, () => countJsonStreamTurnEnds(getCharness().output, getThreadKey()) >= 1);
     const byName = new Map(readPersistedSchedules().map((record) => [record.name, record]));
     assert.equal(byName.get(askedJobName)?.isUserRequested, true, 'the job the person asked for is marked');
     assert.equal(byName.get(hourlyJobName)?.isUserRequested, false, 'the agent\'s own job is marked as not asked for');

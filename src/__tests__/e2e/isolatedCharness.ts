@@ -37,6 +37,7 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { fakeClaudeLogFileNames, fakeClaudePlatformEnvName, fakeClaudeQueuedWaitMaxMsEnvName, fakeClaudeSlowTurnMsEnvName, fakeClaudeTuiLaunchesEnvName, type FakeClaudePlatform } from '../jiraE2e/fakeClaudeContract';
 import { probeOpenCodePort } from '../../installManager';
+import { claudeJsonStreamUsageLogPrefix } from '../../adapters/claudeJsonStreamAdapter';
 import type { ClosedRequestRecord } from '../../requests/types';
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
@@ -514,6 +515,15 @@ export function readJsonLines<TRecord>(filePath: string): TRecord[] {
   if (!fs.existsSync(filePath)) return [];
   const completeLines = fs.readFileSync(filePath, 'utf8').split('\n').slice(0, -1);
   return completeLines.filter(Boolean).map((line) => JSON.parse(line));
+}
+
+/**
+ * @description How many json-stream turns of `threadKey` the bot has read the END of, in an instance's `output`: the adapter logs every
+ * result's usage right before it stops reading the turn as running. What a turn does midway — a persisted job, a streamed text (which
+ * stamps the idle compaction's `lastTurnEndAt`) — shows before that: a `/sleep` or a restart sent on it alone meets the turn still running.
+ */
+export function countJsonStreamTurnEnds(output: string, threadKey: string): number {
+  return output.split(`${claudeJsonStreamUsageLogPrefix}${threadKey}:`).length - 1;
 }
 
 /** @description The instance's request history (`DATA_DIR/requests.jsonl`): every closed request, in closing order. */

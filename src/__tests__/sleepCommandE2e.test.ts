@@ -44,6 +44,7 @@ import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegr
 import { TopicDriver } from './telegramE2e/topicDriver';
 import {
   builtCliPath,
+  countJsonStreamTurnEnds,
   createIsolatedInstanceLayout,
   exitOnSignal,
   getFlowDeadlineMs,
@@ -165,6 +166,20 @@ function countSessionLaunches(): number {
   return readJsonLines<{ isSessionLaunch: boolean }>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.launches)).filter((launch) => launch.isSessionLaunch).length;
 }
 
+/** How many of the topic's turns the bot has read the end of. */
+function countTurnEnds(): number {
+  return countJsonStreamTurnEnds(getCharness().output, `${group.id}:${topicThreadId}`);
+}
+
+/**
+ * Wait until the bot has read the end of the turn a message sent after `turnEndsBefore` was counted started. The fake runs one turn at
+ * a time and every earlier turn's end was awaited, so the next end is this turn's. A tool's effect (a persisted job) shows mid-turn,
+ * before the turn ends: a `/sleep` sent on it alone finds the turn running and asks about it.
+ */
+async function waitForTurnEnd(label: string, turnEndsBefore: number): Promise<void> {
+  await getCharness().waitFor(`the bot to read the end of ${label}'s turn`, agentTimeoutMs, () => countTurnEnds() > turnEndsBefore);
+}
+
 function countCompactions(): number {
   return readJsonLines(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.compactions)).length;
 }
@@ -200,13 +215,15 @@ async function sendAndAwaitPrompt(label: string, text: string): Promise<FakeClau
   return found;
 }
 
-/** The agent arms one more schedule; resolves once it is persisted. */
+/** The agent arms one more schedule; resolves once it is persisted and the arming turn has ended. */
 async function armAndAwait(label: string, text: string, scheduleName: string): Promise<void> {
   const createsBefore = getToolCalls('schedule_create').length;
+  const turnEndsBefore = countTurnEnds();
   fakeTelegram.pushOperatorMessage(topicThreadId, `${label} ${text}`);
   await getCharness().waitFor(`the agent to arm «${scheduleName}»`, agentTimeoutMs, () => getToolCalls('schedule_create').length > createsBefore);
   for (const created of getToolCalls('schedule_create').slice(createsBefore)) assert.doesNotMatch(created.outcome, /^error:/, created.outcome);
   await getCharness().waitFor(`«${scheduleName}» to be persisted`, replyTimeoutMs, () => readPersistedSchedules().some((record) => record.name === scheduleName));
+  await waitForTurnEnd(label, turnEndsBefore);
 }
 
 /** A live process for a worker: spawned before its watch is armed, as an agent launches one. */
@@ -320,10 +337,12 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
 
   it('a message wakes it with the sleep\'s note; the agent then holds a CronCreate job and arms an hourly job, a one-shot three months ahead, a watchdog, a watch on a plain process and the real watch recipe on a live `claude` worker', async () => {
     const launchesBefore = countSessionLaunches();
+    const turnEndsBefore = countTurnEnds();
     const woken = await sendAndAwaitPrompt('SETUP-1', `[fake:answer] ${fakeCronCreateToken} ${fakeScheduleHourlyToken(hourlyJobName)} ${fakeScheduleOnceToken(secondsPerQuarter, quarterlyLabel)}`);
     assert.equal(countSessionLaunches(), launchesBefore + 1, 'the message resumed the conversation');
     assert.ok(woken.text.includes(sleepNoteStart), 'the prompt that woke it carries the note of the sleep');
     await getCharness().waitFor('the hourly and the quarterly job', replyTimeoutMs, () => readPersistedSchedules().filter((record) => record.name === hourlyJobName || record.name === `queued ${quarterlyLabel}`).length === 2);
+    await waitForTurnEnd('SETUP-1', turnEndsBefore);
 
     fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeCheckSpecFileName), JSON.stringify(disk));
     await armAndAwait('SETUP-2', '[fake:arm-check] keep an eye on the disk', disk.name);
