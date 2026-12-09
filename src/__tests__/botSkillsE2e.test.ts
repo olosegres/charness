@@ -4,9 +4,9 @@
  * recording how every session is launched (`--plugin-dir`) — and the instructions the bot MCP gives it, read through the
  * launch's own `--mcp-config`. The test plays the operator in General and in two bound topics. One flow, in order:
  *
- *   boot → two topics bound to folders
+ *   boot (its read of Claude Code's version fails: logged with the reason) → two topics bound to folders
  *   → ON is the default: a topic's session launches with the bot's skills folder and its MCP instructions carry the hint
- *     to load `charness-orchestration`; General's screen says ON by the built-in default, nothing is written until a tap
+ *     to load `charness-orchestration` — at once, while the version is unknown and its read answers only after 25 s; General's screen says ON by the built-in default, nothing is written until a tap
  *   → settings.json's `botSkills: "off"` seeds an instance whose General never chose: the next start is without, and
  *     General's screen says OFF «from settings.json»; General's own tap on «On» beats the file from then on and the screen
  *     says «set in General»
@@ -28,7 +28,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeClaudeLogFileNames, getFlagValues, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeLogFileNames, fakeClaudeVersionDelayFileName, fakeClaudeVersionRefusalFileName, getFlagValues, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
 import {
   builtAgentPluginDir,
   builtCliPath,
@@ -65,6 +65,12 @@ const workerWatchRecipe = 'schedule_create to watch EACH worker';
 /** What a Claude topic's confirmation says of its running agent. */
 const runningAgentNote = 'A running agent keeps its skills until its next start (after an idle stop, in a new session or on a model change).';
 
+/**
+ * How late the fake answers `--version` when the first session starts: past the bot's 20 s read deadline — a busy host's read,
+ * as on a 4-CPU CI runner booting 16 bots, where a launch that waited for it missed the 20 s the flow gives `/claude`.
+ */
+const slowVersionReadMs = 25 * 1000;
+
 const bootTimeoutMs = 60 * 1000;
 const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
@@ -95,6 +101,16 @@ function removeInstanceSync(): void {
 /** `settings.json` sits beside the instance's env file. */
 function getSettingsFilePath(): string {
   return path.join(path.dirname(getLayout().envFile), 'settings.json');
+}
+
+/** The fake's `--version` answers this file's milliseconds late while it exists. */
+function getVersionDelayPath(): string {
+  return path.join(getLayout().fakeStateDir, fakeClaudeVersionDelayFileName);
+}
+
+/** The fake's `--version` fails while this file exists. */
+function getVersionRefusalPath(): string {
+  return path.join(getLayout().fakeStateDir, fakeClaudeVersionRefusalFileName);
 }
 
 /** A hand edit the way an editor saves it: a new file renamed over the old, so the bot's change stamp moves. */
@@ -219,11 +235,15 @@ describe('The bot-skills switch end to end: built charness, fake Bot API', () =>
   });
 
   it('boots Telegram-only against the fake Bot API, reads Claude Code\'s version before any session starts, and binds both topics to a folder', async () => {
+    // The boot's read fails, so no version is known when the first session starts.
+    fs.writeFileSync(getVersionRefusalPath(), '');
     await startCharness();
-    // The read every launch needs before it adds the skills is started by the boot itself, so the sessions it resumes wait for
-    // that one read instead of each starting a `claude --version` on a busy host.
+    // The version read a launch goes by when it adds the skills (without waiting for it) is started by the boot itself, so the
+    // first launches usually find the version known.
     await getCharness().waitFor('the boot to read the CLI version', replyTimeoutMs, () => getAllLaunches().some((launch) => launch.argv.length === 1 && launch.argv[0] === '--version'));
     assert.equal(getSessionLaunches().length, 0, 'no session has started yet');
+    await getCharness().waitFor('the failed read to be logged with its reason', replyTimeoutMs, () => getCharness().output.includes('--version` gave no version: exit 1'));
+    fs.rmSync(getVersionRefusalPath(), { force: true });
     await first.sendAndAwaitReply(`/bind ${firstFolder}`, `Bound to \`${firstFolder}\``);
     await second.sendAndAwaitReply(`/bind ${secondFolder}`, `Bound to \`${secondFolder}\``);
   });
@@ -234,8 +254,16 @@ describe('The bot-skills switch end to end: built charness, fake Bot API', () =>
     assert.deepEqual(general.getKeyboardLabels(screen), [['On ✓', 'Off'], ['🛠 Worker models']]);
     assert.deepEqual(JSON.parse(fs.readFileSync(getSettingsFilePath(), 'utf8')), isolatedBaselineSettings, 'looking changes nothing');
 
-    await first.sendAndAwaitReply('/claude', 'ready in');
-    assertSkillsOn(await askAgentAndReadSession(firstThreadId), 'the default');
+    // No version is known and the CLI now answers `--version` only after the bot's 20 s deadline: the launch does not wait
+    // for the read it starts (one that did would miss this reply), and it still takes the skills.
+    fs.writeFileSync(getVersionDelayPath(), slowVersionReadMs.toString());
+    try {
+      await first.sendAndAwaitReply('/claude', 'ready in');
+    } finally {
+      fs.rmSync(getVersionDelayPath(), { force: true });
+    }
+    assertSkillsOn(await askAgentAndReadSession(firstThreadId), 'the default, with the version not known yet');
+    assert.ok(getCharness().output.includes('[agentPlugin] the version of Claude Code ('), 'the log says the launch went without waiting for the version');
   });
 
   it('settings.json seeds an instance whose General never chose: the next start is without, and General\'s screen says OFF', async () => {

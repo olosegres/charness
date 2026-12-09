@@ -10,6 +10,7 @@ import {
   fakeClaudeLoginUrl,
   fakeClaudeVersion,
   fakeClaudeVersionDelayFileName,
+  fakeClaudeVersionRefusalFileName,
   fakeConsoleLogin,
   getFlagValues,
 } from './fakeClaudeContract';
@@ -145,7 +146,8 @@ async function runFakeAuthLogin(argv: readonly string[]): Promise<void> {
  * @description Answer a call that is not a session launch, as the real CLI does: `auth login` signs in, `auth status` of a
  * directory with a key or a login the fake knows prints its JSON (exit 0; exit 1 for a signed-out one, its JSON still on
  * stdout), every other call the version line it always got (a status the bot cannot parse is "unknown", never "signed out").
- * `auth status` and the version line each wait for their delay file first.
+ * `auth status` and the version line each wait for their delay file first; the version line is refused (exit 1, nothing
+ * printed) while the refusal file exists.
  */
 export async function runFakeClaudeCliCall(argv: readonly string[]): Promise<void> {
   const apiKey = readLaunchApiKeySource(argv);
@@ -156,6 +158,10 @@ export async function runFakeClaudeCliCall(argv: readonly string[]): Promise<voi
   }
   const isAuthStatus = argv.includes('auth') && argv.includes('status');
   await waitForDelayFile(isAuthStatus ? fakeClaudeAuthStatusDelayFileName : fakeClaudeVersionDelayFileName);
+  if (!isAuthStatus && fs.existsSync(path.join(getStateDir(), fakeClaudeVersionRefusalFileName))) {
+    process.exitCode = 1;
+    return;
+  }
   const status = isAuthStatus ? getFakeAuthStatus(apiKey.source) : null;
   process.stdout.write(status === null ? `${fakeClaudeVersion}\n` : `${JSON.stringify(status)}\n`);
   if (status?.loggedIn === false) process.exitCode = 1;

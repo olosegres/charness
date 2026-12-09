@@ -77,6 +77,8 @@ export const fakeClaudeAuthStatusDelayFileName = 'auth-status-delay-ms';
  * to answer on a loaded host. A flow checks `/version` and `/doctor` still name the CLI (the bot reads it once, waiting up to 20 s).
  */
 export const fakeClaudeVersionDelayFileName = 'version-delay-ms';
+/** A file in the fake's state dir: while it exists `claude --version` prints nothing and exits 1 — a version the bot cannot read. */
+export const fakeClaudeVersionRefusalFileName = 'version-refused';
 /** The CLI version the fake reports on `system/init` — the first one whose stream carries the background-task list (L-D10). */
 export const fakeClaudeCodeVersion = '2.1.287';
 export const fakeClaudeVersion = `${fakeClaudeCodeVersion} (Claude Code)`;

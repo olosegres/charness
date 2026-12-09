@@ -8353,7 +8353,7 @@ command('version', async (_ctx, key) => {
   const availableUpdate = offer && offer.action !== 'skipped' && offer.action !== 'needsNode' ? offer.target : null;
 
   // Claude Code's version is the bot's own shared read of the binary it launches (`utils/agentPlugin.ts`), awaited at most 2 s
-  // (then «still being read»: the read goes on for the launches); a kept version is read again in the background for the next `/version`.
+  // (then «still being read»: the read goes on); a kept version is read again in the background for the next `/version`.
   const [tmuxV, claudeDisplay, opencodeV] = await Promise.all([
     getCliVersion('tmux', ['-V']),
     getClaudeCodeVersionDisplay(getClaudeBinary()),
@@ -18095,8 +18095,8 @@ export async function startBot(): Promise<void> {
   // The usage cache: a first poll now (off the boot path), then the timer.
   claudeUsageRefresher.start();
   void claudeUsageRefresher.refreshAll();
-  // Claude Code's version, which every Claude launch needs before it adds the bot's skills (`--plugin-dir`): read now, off the
-  // boot path, so the sessions the boot resumes find it ready or wait for this one read instead of each starting its own.
+  // Claude Code's version, which a Claude launch goes by when it adds the bot's skills (`--plugin-dir`) — without waiting for
+  // it: read now, off the boot path, so the first launches usually find it known.
   void readClaudeCodeVersion(getClaudeBinary());
   // The daily recheck of API accounts marked used up (`utils/claudeApiCreditRecheck.ts`): a pass now — a day may have passed while the bot was down — then the timer.
   startClaudeApiCreditRechecks(claudeApiCreditRecheckPorts, ENV.testTimings.creditRecheckPollMs ?? claudeApiCreditRecheckPollMs);

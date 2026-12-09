@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**Claude sessions started on a busy machine keep the bot's skills.** The bot asks Claude Code for its version before it loads its skills into a session and waited 10 seconds for the answer; on a loaded machine the answer came later, and the session started without the skills. It now waits up to 20 seconds, asks once when it starts — sessions started at the same moment share that one answer instead of each asking — and its log says why an answer did not come, and when the skills are back.
+**Claude sessions started on a busy machine keep the bot's skills and start without delay.** The bot asks Claude Code for its version to know whether it can load its skills into a session, and a session waited for that answer — 10 seconds, then the session started without the skills; on a loaded machine the answer came later than that. A session no longer waits: it loads the skills unless the version already read is older than 2.0.25 (over a year old; such a version, not yet read, fails its first start and its next start goes without the skills). The bot asks once when it starts, and its log says why an answer did not come.
 
 **`/version` and `/doctor` no longer call Claude Code unavailable or missing on a busy machine.** They gave Claude Code 1.5 seconds to tell its version; now they show the version the bot read for its own sessions, say «still being read» when that read takes longer than 2 seconds, and `/version` reads it again in the background, so a Claude Code that updated itself shows its new version the next time.
 
