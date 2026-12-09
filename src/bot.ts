@@ -263,7 +263,7 @@ import {
 } from './connectors/telegram/foreignKeyFallbacks';
 import type { UpdateType } from 'telegraf/typings/telegram-types';
 import type { InlineKeyboardMarkup } from 'telegraf/typings/core/types/typegram';
-import { downloadFile } from './utils/download';
+import { fetchTelegramFile, getTelegramFileSource, type TelegramFileSource } from './connectors/telegram/telegramFileSource';
 import { getLocalBotApiFileFailureReason } from './connectors/telegram/localBotApiFile';
 import type { TranscribeResult } from './utils/transcribeAudio';
 import { getNoEngineNoticeCode, getSttConfigPath, type ResolvedSttSettings } from './stt/sttSettings';
@@ -5564,6 +5564,9 @@ async function finalizePendingOutputOnShutdown(): Promise<void> {
 // redirects, warm-agent reuse) lives in `./utils/download` so it stays
 // side-effect-free and unit-testable.
 const DOWNLOAD_TIMEOUT_MS = 20_000;
+/** The private temp folder each voice copy waits in while it is recognised, and the copy's name inside it. */
+const voiceCopyFolderPrefix = 'charness-voice-';
+const voiceCopyFileName = 'voice.ogg';
 
 /**
  * Bot API download cap in MB, surfaced in the `file.too_big` reply. Derived
@@ -12857,39 +12860,44 @@ async function processVoiceJob(
     // place inside Telegraf instead of us materialising the token in a
     // JS string. The previous manual interpolation worked but
     // accidentally leaking the token into any future log call would
-    // expose the bot.
-    const fileUrlObj = await bot.telegram.getFileLink(fileId);
-    const fileUrl = fileUrlObj.toString();
+    // expose the bot. A `--local` server's file is its absolute path instead.
+    const fileSource = await getTelegramFileSource(bot.telegram, fileId);
 
-    // The platform's temp folder (`%TEMP%` on Windows, `TMPDIR` or `/tmp` elsewhere): a fixed `/tmp` is `<drive>:\tmp` on Windows,
-    // which is usually not there.
-    const tempFile = path.join(os.tmpdir(), `voice_${getTelegramChatId(key)}_${getTelegramThreadId(key)}_${Date.now()}.ogg`);
+    // A private folder (mode 700) in the platform's temp folder (`%TEMP%` on Windows, `TMPDIR` or `/tmp` elsewhere): a fixed `/tmp`
+    // is `<drive>:\tmp` on Windows, which is usually not there, and a predictable name in a shared folder let another local user
+    // read the voice or plant a link in its place.
+    const tempDir = await dataDirFs.promises.mkdtemp(path.join(os.tmpdir(), voiceCopyFolderPrefix));
+    const tempFile = path.join(tempDir, voiceCopyFileName);
+    let result: TranscribeResult;
     try {
-      // Ride the same warm, IPv4-pinned keep-alive agent as the Telegram API
-      // calls (avoids the cold-handshake stall that used to trip the timeout),
-      // and retry transient failures automatically so the user never has to
-      // re-send the voice note.
-      await downloadFile(fileUrl, tempFile, {
-        agent: telegramAgent,
-        timeoutMs: DOWNLOAD_TIMEOUT_MS,
-        onRetry: (attempt, err, delayMs) => {
-          console.warn(`[Bot] voice download attempt ${attempt} failed (${err.message}); retrying in ${delayMs}ms`);
-        },
-      });
-    } catch (downloadErr) {
-      const msg = downloadErr instanceof Error ? downloadErr.message : String(downloadErr);
-      recordVoiceOutcome({ isRecognised: false, error: `download failed: ${msg}` });
+      try {
+        // Ride the same warm, IPv4-pinned keep-alive agent as the Telegram API
+        // calls (avoids the cold-handshake stall that used to trip the timeout),
+        // and retry transient failures automatically so the user never has to
+        // re-send the voice note.
+        await fetchTelegramFile(fileSource, tempFile, {
+          agent: telegramAgent,
+          timeoutMs: DOWNLOAD_TIMEOUT_MS,
+          onRetry: (attempt, err, delayMs) => {
+            console.warn(`[Bot] voice download attempt ${attempt} failed (${err.message}); retrying in ${delayMs}ms`);
+          },
+        });
+      } catch (downloadErr) {
+        const msg = downloadErr instanceof Error ? downloadErr.message : String(downloadErr);
+        recordVoiceOutcome({ isRecognised: false, error: `download failed: ${msg}` });
+        isRecognitionSettled = true;
+        console.warn(`[Bot] voice download failed after retries: ${msg}`);
+        await progressNote.finish();
+        // A `--local` Bot API server's file the bot cannot read: what to fix, in plain words (never the path, which holds the token).
+        const localFileReason = getLocalBotApiFileFailureReason(downloadErr);
+        await replyToThread(key, localFileReason ? `${t('voice.failed')} ${localFileReason}` : `${t('voice.failed')} (${msg})`);
+        return;
+      }
+      result = await transcribeVoiceFile(key, tempFile, durationSeconds, warmedEndpoint);
       isRecognitionSettled = true;
-      console.warn(`[Bot] voice download failed after retries: ${msg}`);
-      await progressNote.finish();
-      // A `--local` Bot API server's file the bot cannot read: what to fix, in plain words (never the path, which holds the token).
-      const localFileReason = getLocalBotApiFileFailureReason(downloadErr);
-      await replyToThread(key, localFileReason ? `${t('voice.failed')} ${localFileReason}` : `${t('voice.failed')} (${msg})`);
-      return;
+    } finally {
+      void dataDirFs.promises.rm(tempDir, { recursive: true, force: true }).catch(() => {});
     }
-    const result = await transcribeVoiceFile(key, tempFile, durationSeconds, warmedEndpoint);
-    isRecognitionSettled = true;
-    dataDirFs.unlink(tempFile, () => {});
     // Text or failure — either way the wait is over. The note is gone BEFORE the echo or the failure notice goes out (the finish is
     // bounded, so a stalled delete holds the answer back for a moment at most; what it cut short ends in the background).
     await progressNote.finish();
@@ -13051,15 +13059,15 @@ async function downloadIncomingFile(
     return null;
   }
 
-  let fileUrl: string;
+  let fileSource: TelegramFileSource;
   try {
-    fileUrl = (await ctx.telegram.getFileLink(meta.fileId)).toString();
+    fileSource = await getTelegramFileSource(ctx.telegram, meta.fileId);
   } catch (err) {
     if (checkIsFileTooBigApiError(err)) {
       await onError(t('file.too_big', { cap: FILE_DOWNLOAD_CAP_MB }));
     } else {
       const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`[Bot] getFileLink failed for ${meta.kind}: ${msg}`);
+      console.warn(`[Bot] getFile failed for ${meta.kind}: ${msg}`);
       await onError(t('file.download_failed'));
     }
     return null;
@@ -13070,7 +13078,7 @@ async function downloadIncomingFile(
     const unixSeconds = Math.floor(Date.now() / 1000);
     const fileName = buildSavedFileName(unixSeconds, meta.fileUniqueId, meta.kind, meta.fileName);
     const savedPath = path.join(dir, fileName);
-    await downloadFile(fileUrl, savedPath, {
+    await fetchTelegramFile(fileSource, savedPath, {
       agent: telegramAgent,
       timeoutMs: DOWNLOAD_TIMEOUT_MS,
       onRetry: (attempt, err, delayMs) => {

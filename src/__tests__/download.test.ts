@@ -6,20 +6,19 @@
  * HTTP server whose behaviour we script per-attempt.
  */
 
-import { test, before, after, mock } from 'node:test';
+import { test, before, after } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as http from 'http';
-import { promises as fsp } from 'fs';
+import { execFileSync } from 'child_process';
+import { promises as fsp, openSync, closeSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { createRequire } from 'module';
 import { pathToFileURL } from 'url';
-import { Telegram } from 'telegraf';
 import {
+  copyLocalBotApiFile,
   downloadFile,
   DownloadError,
   checkIsRetryableDownloadError,
-  getLocalBotApiFilePath,
   getLocalFileFailure,
 } from '../utils/download';
 
@@ -146,67 +145,74 @@ test('fires onRetry once per retry with increasing backoff', async () => {
 });
 
 // ─── a Bot API server run with `--local` ─────────────────────────────────────
-// Such a server answers `getFile` with the ABSOLUTE path of the file on its own disk (the path holds the bot token), and
-// telegraf's `getFileLink` turns that into a `file:` link. The plain-words reply the bot builds from these failures is
-// `localBotApiFile.test.ts`'s; the whole voice / file path is `telegramLocalBotApiE2e.test.ts`'s.
+// Such a server answers `getFile` with the ABSOLUTE path of the file on its own disk (the path holds the bot token); the
+// Telegram side hands that path to `copyLocalBotApiFile` as it is (`telegramFileSource.test.ts`), never through a link. The
+// plain-words reply the bot builds from these failures is `localBotApiFile.test.ts`'s; the whole voice / file path is
+// `telegramLocalBotApiE2e.test.ts`'s.
 
-/** A file as a `--local` server keeps it: under a folder named after the bot token, which must never be echoed. */
-async function createLocalServerFile(bytes: string): Promise<{ filePath: string; tokenDir: string }> {
-  // A space in the server's folder: the link carries it percent-encoded.
-  const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'dl local api '));
+/**
+ * A file as a `--local` server keeps it: under a folder named after the bot token, which must never be echoed. The folder and
+ * the file carry what a link would mangle — a space, a `%` and a percent-escape look-alike — and must be read exactly as named.
+ */
+async function createLocalServerFile(bytes: string, fileName = 'report%20Q4 50%.oga'): Promise<{ filePath: string; tokenDir: string }> {
+  const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'dl local api 100%25 '));
   localServerDirs.push(workDir);
   const tokenDir = '1000000001~SECRET-token-part';
-  const filePath = path.join(workDir, tokenDir, 'voice', 'file_7.oga');
+  const filePath = path.join(workDir, tokenDir, 'documents', fileName);
   await fsp.mkdir(path.dirname(filePath), { recursive: true });
   await fsp.writeFile(filePath, bytes);
   return { filePath, tokenDir };
-}
-
-/** A local Bot API server's address, as `TELEGRAM_API_ROOT` names it. */
-const localApiRoot = 'http://127.0.0.1:8081';
-
-/**
- * The link the real telegraf's `getFileLink` makes of a `getFile` answer, by this process's path rules — no request is sent, the
- * answer is given. For an absolute `file_path` it is the API root with the port dropped, the path set and the protocol switched
- * to `file:` — so it keeps the root's host (`file://127.0.0.1/…`), which Node's own `fileURLToPath` refuses.
- */
-async function getTelegrafFileLink(filePath: string, apiRoot = localApiRoot): Promise<string> {
-  const telegram = new Telegram('1000000001:fake-token-for-the-link', { apiRoot });
-  const link = await telegram.getFileLink({ file_id: 'file-id', file_unique_id: 'file-unique-id', file_path: filePath });
-  return link.toString();
 }
 
 async function checkIsPresent(filePath: string): Promise<boolean> {
   return fsp.stat(filePath).then(() => true, () => false);
 }
 
-test('a file: link of a --local Bot API server is copied from the local disk, and the server keeps its file', async () => {
-  const { filePath } = await createLocalServerFile('local-voice-bytes');
+/** Asserts a {@link DownloadError} of a local read: final, of `failure`, naming neither the path nor the token. */
+function assertLocalReadFailure(err: unknown, failure: string, filePath: string, tokenDir: string): true {
+  assert.ok(err instanceof DownloadError, `a DownloadError, got ${err instanceof Error ? `${err.name}: ${err.message}` : typeof err}`);
+  assert.equal(err.retryable, false);
+  assert.equal(err.localFileFailure, failure);
+  assert.ok(!err.message.includes(tokenDir) && !err.message.includes(filePath), `no path in «${err.message}»`);
+  return true;
+}
+
+test('a --local server\'s file is copied from the local disk by its exact path, and the server keeps its file', async () => {
+  const { filePath } = await createLocalServerFile('local-document-bytes');
   const dest = tmpPath();
-  await downloadFile(await getTelegrafFileLink(filePath), dest);
-  assert.equal(await fsp.readFile(dest, 'utf-8'), 'local-voice-bytes');
-  assert.equal(await fsp.readFile(filePath, 'utf-8'), 'local-voice-bytes', 'the server\'s own file is left where it is');
+  await copyLocalBotApiFile(filePath, dest);
+  assert.equal(await fsp.readFile(dest, 'utf-8'), 'local-document-bytes');
+  assert.equal(await fsp.readFile(filePath, 'utf-8'), 'local-document-bytes', 'the server\'s own file is left where it is');
   await fsp.unlink(dest).catch(() => {});
 });
 
-test('a file: link this machine cannot see fails at once, as a local-file failure that names neither the path nor the token', async () => {
+test('a --local server\'s file this machine cannot see fails at once, as a local-file failure that names neither the path nor the token', async () => {
   const { filePath, tokenDir } = await createLocalServerFile('gone');
   await fsp.unlink(filePath);
   const dest = tmpPath();
-  const link = await getTelegrafFileLink(filePath);
-  let retries = 0;
-  await assert.rejects(
-    () => downloadFile(link, dest, { retries: 2, onRetry: () => { retries++; } }),
-    (err: unknown) => {
-      assert.ok(err instanceof DownloadError, `a DownloadError, got ${err instanceof Error ? `${err.name}: ${err.message}` : typeof err}`);
-      assert.equal(err.retryable, false);
-      assert.equal(err.localFileFailure, 'missing');
-      assert.ok(!err.message.includes(tokenDir) && !err.message.includes(filePath), `no path in «${err.message}»`);
-      return true;
-    },
-  );
-  assert.equal(retries, 0, 'a file that is not there is not there on a retry either');
+  await assert.rejects(() => copyLocalBotApiFile(filePath, dest), (err: unknown) => assertLocalReadFailure(err, 'missing', filePath, tokenDir));
   assert.equal(await checkIsPresent(dest), false, 'nothing is left at the destination');
+});
+
+test('a local copy that hangs (a stalled network or Docker mount) gives up after the time limit and leaves nothing behind', { skip: process.platform === 'win32' ? 'a FIFO stands in for the stalled mount; Windows has none' : false }, async () => {
+  // Opening a FIFO for reading blocks until something opens it for writing: the read never starts, as on a dead mount.
+  const { filePath, tokenDir } = await createLocalServerFile('placeholder', 'stalled.oga');
+  await fsp.unlink(filePath);
+  execFileSync('mkfifo', [filePath]);
+  const dest = tmpPath();
+  const timeoutMs = 300;
+  const startedAt = Date.now();
+  try {
+    await assert.rejects(
+      () => copyLocalBotApiFile(filePath, dest, { timeoutMs }),
+      (err: unknown) => assertLocalReadFailure(err, 'unreadable', filePath, tokenDir) && /timed out after 300ms/.test((err as Error).message),
+    );
+    assert.ok(Date.now() - startedAt < timeoutMs + 2_000, `gave up in ${Date.now() - startedAt}ms`);
+    assert.equal(await checkIsPresent(dest), false, 'nothing is left at the destination');
+  } finally {
+    // Let the blocked open finish (a read-write open of a FIFO never blocks), so nothing hangs past the test.
+    closeSync(openSync(filePath, 'r+'));
+  }
 });
 
 test('a local read failure is classified by its errno code', () => {
@@ -216,6 +222,16 @@ test('a local read failure is classified by its errno code', () => {
   assert.equal(getLocalFileFailure('EPERM'), 'noAccess');
   assert.equal(getLocalFileFailure('EIO'), 'unreadable');
   assert.equal(getLocalFileFailure(undefined), 'unreadable');
+});
+
+test('a file: link is refused like any other non-http link: a download never reads the local disk', async () => {
+  const { filePath } = await createLocalServerFile('a local secret');
+  const dest = tmpPath();
+  await assert.rejects(
+    () => downloadFile(pathToFileURL(filePath).toString(), dest, { retries: 2 }),
+    (err: unknown) => err instanceof DownloadError && err.retryable === false && err.localFileFailure === undefined && /file:/.test(err.message),
+  );
+  assert.equal(await checkIsPresent(dest), false, 'the local file was not copied');
 });
 
 test('a link of another protocol is refused at once, before anything is written', async () => {
@@ -261,44 +277,15 @@ test('a redirect loop is reported without the link, which holds the bot token', 
   handlers = [];
 });
 
-test('a destination the bot cannot write to fails the download, never the whole bot', async () => {
+test('a destination the bot cannot write to fails the download with its errno code only, never the whole bot', async () => {
   // The folder is missing: the write fails at once, long before the answer comes. The voice's temp folder was `/tmp` for every
-  // platform, and on Windows that is `<drive>:\tmp`, which is usually not there.
+  // platform, and on Windows that is `<drive>:\tmp`, which is usually not there. The answer is shown in the topic: the errno code
+  // says enough, the path would show the OS user's name.
   handlers = [(_req, res) => { setTimeout(() => { res.statusCode = 200; res.end('late bytes'); }, 200); }];
-  const dest = path.join(os.tmpdir(), `dl_no_such_dir_${process.pid}`, 'voice.ogg');
+  const missingFolder = `dl_no_such_dir_${process.pid}`;
+  const dest = path.join(os.tmpdir(), missingFolder, 'voice.ogg');
   await assert.rejects(
     () => downloadFile(`${baseUrl}/f`, dest, { retries: 2 }),
-    (err: unknown) => err instanceof DownloadError && err.retryable === false && /^Write failed: .*ENOENT/.test(err.message),
+    (err: unknown) => err instanceof DownloadError && err.retryable === false && err.message === 'Write failed: ENOENT',
   );
-});
-
-// ─── on Windows ──────────────────────────────────────────────────────────────
-// Telegraf tells a local path from a relative one with Node's `path.isAbsolute`, which follows the platform. These tests give it
-// Windows' rules (`path.win32`) and read our path by Windows' rules, so they hold on any machine; the cross-platform workflow also
-// runs this whole file on a real Windows runner, where the copies above read `C:\…` paths.
-
-/** `run` with Node's own `path.isAbsolute` following Windows' rules, as in a bot on Windows (telegraf reads it at call time). */
-async function withWindowsPathRules<Value>(run: () => Promise<Value>): Promise<Value> {
-  const nodePath: typeof path = createRequire(__filename)('path');
-  const isAbsoluteMock = mock.method(nodePath, 'isAbsolute', path.win32.isAbsolute);
-  try {
-    return await run();
-  } finally {
-    isAbsoluteMock.mock.restore();
-  }
-}
-
-test('on Windows, a file of api.telegram.org still gets an https link: its relative path never becomes a file: link', async () => {
-  for (const filePath of ['voice/file_12.oga', 'documents/file_3.pdf', 'photos/file_1.jpg', 'video_notes/file_4.mp4']) {
-    const link = await withWindowsPathRules(() => getTelegrafFileLink(filePath, 'https://api.telegram.org'));
-    assert.equal(new URL(link).protocol, 'https:', link);
-    assert.ok(link.endsWith(`/${filePath}`), link);
-  }
-});
-
-test('on Windows, a --local server names a drive path, and the bot reads exactly that path', async () => {
-  const serverPath = 'C:\\Users\\Пользователь\\telegram-bot-api\\1000000001~SECRET-token-part\\voice\\file_12.oga';
-  const link = await withWindowsPathRules(() => getTelegrafFileLink(serverPath));
-  assert.equal(new URL(link).protocol, 'file:', link);
-  assert.equal(getLocalBotApiFilePath(new URL(link), { isWindows: true }), serverPath);
 });

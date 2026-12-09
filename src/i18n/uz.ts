@@ -822,7 +822,7 @@ export const uzDict: Record<string, string> = {
     '📎 Fayl Bot API cheklovini ({cap} MB) oshdi — uni yuklab ololmayman. Kichikroq fayl yuboring.',
   'file.download_failed': '📎 Faylni yuklab bo‘lmadi. Qayta urinib ko‘ring.',
   'file.downloadFailedWithReasonNotice': '📎 Faylni yuklab bo‘lmadi. {reason}',
-  'file.localBotApiFileMissingReason': 'Mahalliy Telegram Bot API serveri bu faylni o‘z diskida saqlaydi, bot esa uni u yerda ko‘rmaydi. Server ishchi papkasini bot uchun xuddi shu yo‘lda ko‘rinadigan qiling.',
+  'file.localBotApiFileMissingReason': 'Mahalliy Telegram Bot API serveri bu faylni o‘z diskida saqlaydi, bot esa uni u yerda ko‘rmaydi. Server ishchi papkasini bot uchun xuddi shu yo‘lda ko‘rinadigan qiling yoki serverni --local parametrisiz ishga tushiring.',
   'file.localBotApiFileNoAccessReason': 'Mahalliy Telegram Bot API serveri bu faylni o‘z diskida saqlaydi, botga esa uni o‘qishga ruxsat yo‘q. Bot foydalanuvchisiga server ishchi papkasini o‘qish huquqini bering.',
 
   'error.workdir.gone':

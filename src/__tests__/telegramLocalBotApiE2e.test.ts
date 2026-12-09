@@ -10,15 +10,19 @@
  *   boot → a topic is bound and the agent started
  *   → a VOICE note: the bot reads it from the server's disk — the engine gets the whole file, the topic the 🎤 echo, the agent
  *     the transcript, and nothing is asked of the file endpoint
- *   → a voice note held at the engine: its copy waits in the bot's temp folder — the platform's (`os.tmpdir()`; the instance's
- *     own `TMPDIR` here, `%TEMP%` on Windows), not a fixed `/tmp`, which on Windows is `<drive>:\tmp` and usually missing —
- *     and is gone once the text is there
+ *   → a voice note held at the engine: its copy waits in a private folder (mode 700) of the bot's temp folder — the platform's
+ *     (`os.tmpdir()`; the instance's own `TMPDIR` here, `%TEMP%` on Windows), not a fixed `/tmp`, which on Windows is
+ *     `<drive>:\tmp` and usually missing — and the folder is gone once the text is there
  *   → a DOCUMENT: saved from the server's disk and announced to the agent; the saved copy holds the file's bytes
  *   → a voice note and a document whose file the bot cannot see (the server's disk is not the bot's): each failure says so in
  *     plain words — and never names the path, which holds the bot token.
  *
- * What the unit tests cover instead: the copy, the refused protocols and redirects, the errno classes
- * (`download.test.ts`), and the plain words of a read the bot is not allowed (`localBotApiFile.test.ts`).
+ * What the unit tests cover instead: the copy, its time limit, the refused protocols and redirects, the errno classes
+ * (`download.test.ts`), which `getFile` answers are read from the disk — on Windows too (`telegramFileSource.test.ts`), and the
+ * plain words of a read the bot is not allowed (`localBotApiFile.test.ts`).
+ *
+ * The server's folder holds a `%25` in its name: a path sent through a `file:` link and decoded back names another folder, and
+ * every step above failed that way.
  *
  * Nothing leaves the machine: the Bot API and the speech engine are on loopback and the agent is a fake. Everything the test
  * starts is stopped in `after`.
@@ -79,6 +83,15 @@ const unseenDocumentCaption = 'a report the bot cannot see';
 const replyTimeoutMs = 20 * 1000;
 const transcribingNoteText = enDict['voice.transcribing'];
 const missingFileReason = enDict['file.localBotApiFileMissingReason'];
+/**
+ * The text the fake agent streams for a prompt naming no label (`jiraE2e/fakeClaudeSession.ts`, `Working on <label>.`). A step that
+ * hands the agent a prompt waits for it, so a late answer never passes for the next step's answer.
+ */
+const agentTurnText = 'Working on unknown.';
+/** How the bot names the private folder of a voice copy (`bot.ts` `processVoiceJob`). */
+const voiceCopyFolderPrefix = 'charness-voice-';
+/** A folder only the bot's user may enter: no other local user reads a voice note or plants a link in its place. */
+const privateFolderMode = 0o700;
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -103,9 +116,12 @@ function removeInstanceSync(): void {
   removeIsolatedInstanceSync(layout, charness);
 }
 
-/** The "disk" of the local Bot API server: a folder of the instance's temp tree, which `removeInstanceSync` removes too. */
+/**
+ * The "disk" of the local Bot API server: a folder of the instance's temp tree, which `removeInstanceSync` removes too. Its name
+ * holds a `%25`, which a `file:` link would decode into `%` — another folder: the bot must read the path the server named, as is.
+ */
 function getServerDirectory(instance: IsolatedInstanceLayout): string {
-  return path.join(instance.testRoot, 'local-bot-api-server');
+  return path.join(instance.testRoot, 'local bot api server 100%25');
 }
 
 /** The instance's temp folder (`TMPDIR` in its env file): what `os.tmpdir()` answers in the bot. */
@@ -113,9 +129,10 @@ function getBotTempDirectory(instance: IsolatedInstanceLayout): string {
   return path.join(instance.testRoot, 'bot-tmp');
 }
 
-/** The voice copies in the bot's temp folder. */
-function listVoiceCopies(): string[] {
-  return fs.readdirSync(getBotTempDirectory(getLayout())).filter((name) => name.startsWith('voice_'));
+/** The private folders the bot holds its voice copies in, inside its temp folder. */
+function listVoiceCopyFolders(): string[] {
+  const tempDirectory = getBotTempDirectory(getLayout());
+  return fs.readdirSync(tempDirectory).filter((name) => name.startsWith(voiceCopyFolderPrefix)).map((name) => path.join(tempDirectory, name));
 }
 
 function readAgentPrompts(): FakeClaudePrompt[] {
@@ -135,6 +152,11 @@ async function waitForAgentPrompt(words: string): Promise<FakeClaudePrompt> {
 /** The bot's first answer to a message: what it posted after it, the «transcribing» note aside. */
 async function waitForAnswerTo(messageId: number, description: string): Promise<FakeTelegramMessage> {
   return topic.waitForMessage(description, (message) => message.message_id > messageId && message.from.id === botUser.id && message.text !== transcribingNoteText);
+}
+
+/** Waits until the agent's answer to the prompt `messageId` led to is in the topic. */
+async function waitForAgentAnswerAfter(messageId: number): Promise<void> {
+  await topic.waitForMessage('the agent to answer', (message) => message.message_id > messageId && message.from.id === botUser.id && message.text.includes(agentTurnText));
 }
 
 function assertNamesNoPath(text: string): void {
@@ -208,32 +230,38 @@ describe('a local Bot API server (--local) end to end: built charness, fake Bot 
     assert.deepEqual(speechEngine.requests.map((request) => request.audioBytes), [voiceFileBytes], 'the engine got the voice\'s whole file, once');
     await waitForAgentPrompt(spokenTranscript);
     assert.deepEqual(fakeTelegram.downloadedFilePaths, [], 'nothing was asked of the file endpoint: a local server serves none');
+    await waitForAgentAnswerAfter(answer.message_id);
   });
 
-  it('a voice note\'s copy waits in the bot\'s temp folder — the platform\'s, not a fixed /tmp — while it is recognised, and is gone after', async () => {
+  it('a voice note\'s copy waits in a private folder of the bot\'s temp folder — the platform\'s, not a fixed /tmp — while it is recognised, and is gone after', async () => {
     const voiceMessageId = fakeTelegram.pushOperatorVoice(topicThreadId, heldVoiceFileId, voiceDurationSeconds);
     try {
       await getCharness().waitFor('the held voice to reach the engine', replyTimeoutMs, () => speechEngine.requests.length > heldRequestIndex);
-      const copies = listVoiceCopies();
-      assert.equal(copies.length, 1, `one copy of the voice in the bot's temp folder, found: [${copies.join(', ')}]`);
-      assert.deepEqual(fs.readFileSync(path.join(getBotTempDirectory(getLayout()), copies[0])), Buffer.alloc(voiceFileBytes, heldVoiceByte), 'the copy holds the voice');
+      const folders = listVoiceCopyFolders();
+      assert.equal(folders.length, 1, `one private folder for the voice in the bot's temp folder, found: [${folders.join(', ')}]`);
+      assert.equal(fs.statSync(folders[0]).mode & 0o777, privateFolderMode, 'only the bot\'s user may enter the folder');
+      const copies = fs.readdirSync(folders[0]);
+      assert.equal(copies.length, 1, `one copy of the voice in its folder, found: [${copies.join(', ')}]`);
+      assert.deepEqual(fs.readFileSync(path.join(folders[0], copies[0])), Buffer.alloc(voiceFileBytes, heldVoiceByte), 'the copy holds the voice');
     } finally {
       // Released whatever happened: a voice left in recognition would hold the topic's later voices behind it.
       releaseHeldRecognition?.();
     }
     const answer = await waitForAnswerTo(voiceMessageId, 'the answer to the held voice note');
     assert.equal(answer.text, `🎤 ${heldTranscript}`);
-    await getCharness().waitFor('the copy to be removed', replyTimeoutMs, () => listVoiceCopies().length === 0);
+    await getCharness().waitFor('the copy and its folder to be removed', replyTimeoutMs, () => listVoiceCopyFolders().length === 0);
+    await waitForAgentAnswerAfter(answer.message_id);
   });
 
   it('a document is saved from the server\'s disk and announced to the agent', async () => {
-    fakeTelegram.pushOperatorFile(topicThreadId, 'document', documentFileId, { fileName: 'report.txt', caption: documentCaption });
+    const documentMessageId = fakeTelegram.pushOperatorFile(topicThreadId, 'document', documentFileId, { fileName: 'report.txt', caption: documentCaption });
     const prompt = await waitForAgentPrompt(documentCaption);
     // `… saved to: <path> (1 KB)` — the size Telegram gave follows the path (`buildFilePromptText`).
     const savedPath = /\[Telegram file\] document saved to: (.+?)(?: \([^()]*\))?\n/.exec(prompt.text)?.[1];
     assert.ok(savedPath, `the announcement names the saved file in:\n${prompt.text}`);
     assert.deepEqual(fs.readFileSync(savedPath), Buffer.alloc(documentFileBytes, 9), 'the saved copy holds the bytes of the server\'s file');
     assert.ok(!savedPath.startsWith(getServerDirectory(getLayout())), 'the agent gets the bot\'s own copy, not the server\'s file');
+    await waitForAgentAnswerAfter(documentMessageId);
   });
 
   it('a voice note whose file the bot cannot see: the failure says so in plain words, without the path', async () => {

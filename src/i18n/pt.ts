@@ -822,7 +822,7 @@ export const ptDict: Record<string, string> = {
     '📎 O ficheiro excede o limite da Bot API ({cap} MB) — não o consigo descarregar. Envia um ficheiro mais pequeno.',
   'file.download_failed': '📎 Falha ao descarregar o ficheiro. Tenta novamente.',
   'file.downloadFailedWithReasonNotice': '📎 Falha ao descarregar o ficheiro. {reason}',
-  'file.localBotApiFileMissingReason': 'O servidor local da Telegram Bot API guarda este ficheiro no seu próprio disco, e o bot não o vê lá. Torna a pasta de trabalho do servidor visível para o bot no mesmo caminho.',
+  'file.localBotApiFileMissingReason': 'O servidor local da Telegram Bot API guarda este ficheiro no seu próprio disco, e o bot não o vê lá. Torna a pasta de trabalho do servidor visível para o bot no mesmo caminho, ou inicia o servidor sem --local.',
   'file.localBotApiFileNoAccessReason': 'O servidor local da Telegram Bot API guarda este ficheiro no seu próprio disco, e o bot não tem permissão para o ler. Dá ao utilizador do bot permissão de leitura na pasta de trabalho do servidor.',
 
   'error.workdir.gone':

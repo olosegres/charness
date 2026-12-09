@@ -822,7 +822,7 @@ export const esDict: Record<string, string> = {
     '📎 El archivo supera el límite de Bot API ({cap} MB) — no puedo descargarlo. Envía un archivo más pequeño.',
   'file.download_failed': '📎 Error al descargar el archivo. Inténtalo de nuevo.',
   'file.downloadFailedWithReasonNotice': '📎 Error al descargar el archivo. {reason}',
-  'file.localBotApiFileMissingReason': 'El servidor local de Telegram Bot API guarda este archivo en su propio disco, y el bot no lo ve allí. Haz visible para el bot la carpeta de trabajo del servidor en la misma ruta.',
+  'file.localBotApiFileMissingReason': 'El servidor local de Telegram Bot API guarda este archivo en su propio disco, y el bot no lo ve allí. Haz visible para el bot la carpeta de trabajo del servidor en la misma ruta, o inicia el servidor sin --local.',
   'file.localBotApiFileNoAccessReason': 'El servidor local de Telegram Bot API guarda este archivo en su propio disco, y el bot no tiene permiso para leerlo. Da al usuario del bot permiso de lectura sobre la carpeta de trabajo del servidor.',
 
   'error.workdir.gone':

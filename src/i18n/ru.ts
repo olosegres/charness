@@ -826,7 +826,7 @@ export const ruDict: Record<string, string> = {
     '📎 Файл больше лимита Bot API ({cap} МБ) — скачать его я не могу. Пришли файл поменьше.',
   'file.download_failed': '📎 Не удалось скачать файл. Попробуй ещё раз.',
   'file.downloadFailedWithReasonNotice': '📎 Не удалось скачать файл. {reason}',
-  'file.localBotApiFileMissingReason': 'Локальный сервер Telegram Bot API хранит этот файл на своём диске, а бот его там не видит. Сделай рабочую папку сервера видимой для бота по тому же пути.',
+  'file.localBotApiFileMissingReason': 'Локальный сервер Telegram Bot API хранит этот файл на своём диске, а бот его там не видит. Сделай рабочую папку сервера видимой для бота по тому же пути или запусти сервер без --local.',
   'file.localBotApiFileNoAccessReason': 'Локальный сервер Telegram Bot API хранит этот файл на своём диске, а боту не разрешено его читать. Дай пользователю бота право на чтение рабочей папки сервера.',
 
   'error.workdir.gone':

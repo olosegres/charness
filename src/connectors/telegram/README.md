@@ -13,9 +13,12 @@ documented exemption). It translates telegraf updates into the core's `InboundEv
 - **`groupWelcome.ts`:** the greeting General gets when the bot is added to the served group (`my_chat_member`). It opens with
   one sentence that greets and names the bot — no title line, never a version; no BotFather
   privacy step — a group admin receives every message — so `/doctor` checks the privacy flag only for a non-admin bot.
-- **`localBotApiFile.ts`:** a self-hosted Bot API server run with `--local` hands a voice note or a file over as a path on its own
-  disk; `utils/download.ts` reads it from there. When the bot cannot (that disk is not its own, or it may not read the folder), the
-  voice or file answer says what to fix in plain words — never the path, which holds the bot token.
+- **`telegramFileSource.ts`, `localBotApiFile.ts`:** a self-hosted Bot API server run with `--local` hands a voice note or a file over
+  as the absolute path on its own disk; `getTelegramFileSource` keeps that path as it is (never through telegraf's `file:` link, which
+  decodes a `%` in it into another path) and `fetchTelegramFile` copies it within the download's time limit
+  (`utils/download.ts` `copyLocalBotApiFile`; `downloadFile` itself refuses `file:`). When the bot cannot read it (that disk is not
+  its own, or it may not read the folder), the voice or file answer says what to fix in plain words — never the path, which holds the
+  bot token.
 - **`outbound.ts`:** ordinary turn content streams through the chat-mode transport below; content carrying
   `keepVisible` or tappable `options` finalizes in-flight output FIRST, then posts as its own message, then pins.
   `setActivity` `working` drives the typing loader, `starting` is ONE typing ping.

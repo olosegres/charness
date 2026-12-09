@@ -822,7 +822,7 @@ export const hiDict: Record<string, string> = {
     '📎 फ़ाइल Bot API सीमा ({cap} MB) से बड़ी है — मैं इसे डाउनलोड नहीं कर सकता। एक छोटी फ़ाइल भेजें।',
   'file.download_failed': '📎 फ़ाइल डाउनलोड करने में विफल। पुनः प्रयास करें।',
   'file.downloadFailedWithReasonNotice': '📎 फ़ाइल डाउनलोड करने में विफल। {reason}',
-  'file.localBotApiFileMissingReason': 'स्थानीय Telegram Bot API सर्वर यह फ़ाइल अपनी डिस्क पर रखता है, और बॉट उसे वहाँ नहीं देख पाता। सर्वर का कार्य फ़ोल्डर बॉट को उसी पथ पर दिखने योग्य बनाएँ।',
+  'file.localBotApiFileMissingReason': 'स्थानीय Telegram Bot API सर्वर यह फ़ाइल अपनी डिस्क पर रखता है, और बॉट उसे वहाँ नहीं देख पाता। सर्वर का कार्य फ़ोल्डर बॉट को उसी पथ पर दिखने योग्य बनाएँ, या सर्वर को --local के बिना चलाएँ।',
   'file.localBotApiFileNoAccessReason': 'स्थानीय Telegram Bot API सर्वर यह फ़ाइल अपनी डिस्क पर रखता है, और बॉट को उसे पढ़ने की अनुमति नहीं है। बॉट के उपयोगकर्ता को सर्वर के कार्य फ़ोल्डर को पढ़ने की अनुमति दें।',
 
   'error.workdir.gone':

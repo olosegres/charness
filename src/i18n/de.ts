@@ -822,7 +822,7 @@ export const deDict: Record<string, string> = {
     '📎 Datei überschreitet das Bot-API-Limit ({cap} MB) — ich kann sie nicht herunterladen. Sende eine kleinere Datei.',
   'file.download_failed': '📎 Datei konnte nicht heruntergeladen werden. Bitte versuche es erneut.',
   'file.downloadFailedWithReasonNotice': '📎 Datei konnte nicht heruntergeladen werden. {reason}',
-  'file.localBotApiFileMissingReason': 'Der lokale Telegram-Bot-API-Server speichert diese Datei auf seiner eigenen Festplatte, und der Bot sieht sie dort nicht. Mach den Arbeitsordner des Servers für den Bot unter demselben Pfad sichtbar.',
+  'file.localBotApiFileMissingReason': 'Der lokale Telegram-Bot-API-Server speichert diese Datei auf seiner eigenen Festplatte, und der Bot sieht sie dort nicht. Mach den Arbeitsordner des Servers für den Bot unter demselben Pfad sichtbar oder starte den Server ohne --local.',
   'file.localBotApiFileNoAccessReason': 'Der lokale Telegram-Bot-API-Server speichert diese Datei auf seiner eigenen Festplatte, und der Bot darf sie nicht lesen. Gib dem Benutzer des Bots Leserechte für den Arbeitsordner des Servers.',
 
   'error.workdir.gone':

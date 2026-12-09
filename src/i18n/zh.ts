@@ -822,7 +822,7 @@ export const zhDict: Record<string, string> = {
     '📎 文件超过 Bot API 限制（{cap} MB） — 我无法下载。请发送较小的文件。',
   'file.download_failed': '📎 下载文件失败。请重试。',
   'file.downloadFailedWithReasonNotice': '📎 下载文件失败。{reason}',
-  'file.localBotApiFileMissingReason': '本地 Telegram Bot API 服务器把这个文件存在它自己的磁盘上，机器人在那里看不到它。请让机器人能在相同路径下看到服务器的工作目录。',
+  'file.localBotApiFileMissingReason': '本地 Telegram Bot API 服务器把这个文件存在它自己的磁盘上，机器人在那里看不到它。请让机器人能在相同路径下看到服务器的工作目录，或者不带 --local 运行服务器。',
   'file.localBotApiFileNoAccessReason': '本地 Telegram Bot API 服务器把这个文件存在它自己的磁盘上，机器人无权读取它。请给机器人的用户授予服务器工作目录的读取权限。',
 
   'error.workdir.gone':

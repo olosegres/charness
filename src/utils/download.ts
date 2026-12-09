@@ -23,25 +23,30 @@
  *
  * A self-hosted Bot API server run with `--local` serves no file over HTTP: its
  * `getFile` answers the ABSOLUTE path of the file on its own disk (its README asks
- * bots to handle exactly that), and telegraf's `getFileLink` turns the path into a
- * `file:` link. Such a link is copied from the local disk. Every other link must be
- * http(s), and a redirect never leads to the disk: only the link the Bot API gave
- * may name a local file. Error messages never carry a link or a local path — both
- * hold the bot token, and a voice failure is shown in the topic.
+ * bots to handle exactly that). The Telegram side hands that path, as it is, to
+ * {@link copyLocalBotApiFile} (`connectors/telegram/telegramFileSource.ts`) — never
+ * through a link. A download takes http(s) links only: a `file:` link is refused like
+ * any other protocol, and a redirect never leads to the disk. Error messages never
+ * carry a link or a local path — both may hold the bot token or the OS user's name,
+ * and a voice failure is shown in the topic.
  */
 
 import * as https from 'https';
 import * as http from 'http';
-import { fileURLToPath } from 'url';
+import * as fs from 'fs';
+import { once } from 'events';
+import { pipeline } from 'stream/promises';
 import { dataDirFs } from '../dataDirFs';
+import { getErrnoCode } from './errnoCode';
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_RETRIES = 2; // → up to 3 attempts total
 const MAX_REDIRECTS = 5;
 
-const localFileProtocol = 'file:';
 const httpProtocols: ReadonlySet<string> = new Set(['http:', 'https:']);
 const redirectStatuses: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+/** What {@link copyLocalBotApiFile}'s time limit resolves to when it ends first. */
+const localCopyTimedOut = 'timedOut';
 
 /**
  * @description Why a file a `--local` Bot API server keeps on ITS disk could not be read here: `missing` — this machine has
@@ -106,39 +111,43 @@ function parseLink(link: string, base?: URL): URL | null {
   }
 }
 
-/** @description The errno code of a failed fs call, when it has one. */
-function getErrnoCode(err: unknown): string | undefined {
-  if (!(err instanceof Error) || !('code' in err)) return undefined;
-  return typeof err.code === 'string' ? err.code : undefined;
-}
-
 /**
- * @description The path on this machine a `file:` link of a `--local` Bot API server names. Telegraf builds the link from
- * the API root, so it keeps that root's host (`file://127.0.0.1/…`, `file://telegram-bot-api/…`) — not a machine to read
- * from: Node's `fileURLToPath` refuses such a host on Linux and reads it as a network share on Windows
- * (`\\127.0.0.1\C:\…`). Only the path counts, read by this platform's rules: a server on Windows names `C:\…`, which
- * arrives as `/C:/…`.
+ * @description Copy the file a `--local` Bot API server named by its absolute `filePath` from the local disk: the server keeps
+ * its file, the caller gets its own copy at `destPath`. The path is read exactly as the server named it. The copy gives up
+ * after `timeoutMs` (the server's folder is often a network or Docker mount, and a stalled one would hold the topic's voice
+ * queue forever). A failure is final (the server finished writing the file before it answered, so a retry finds the same),
+ * leaves nothing at `destPath`, and names only its errno code — the path holds the bot token.
  */
-export function getLocalBotApiFilePath(link: URL, options: { isWindows?: boolean } = {}): string {
-  return fileURLToPath(new URL(link.pathname, 'file://'), { windows: options.isWindows ?? process.platform === 'win32' });
-}
-
-/**
- * @description Copy the file a `--local` Bot API server named from the local disk: the server keeps its file, the caller
- * gets its own copy at `destPath`. A read that fails is final (the server finished writing the file before it answered,
- * so a retry finds the same) and names only its errno code — the path holds the bot token.
- */
-async function copyLocalFile(link: URL, destPath: string): Promise<void> {
+export async function copyLocalBotApiFile(filePath: string, destPath: string, options: { timeoutMs?: number } = {}): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const stopCopy = new AbortController();
+  const destination = dataDirFs.createWriteStream(destPath);
+  const copy = pipeline(fs.createReadStream(filePath), destination, { signal: stopCopy.signal });
+  // Raced, not awaited alone: a stopped copy settles only once its read returns, and a read from a stalled mount may never.
+  let timer: NodeJS.Timeout | undefined;
+  const timeLimit = new Promise<typeof localCopyTimedOut>((resolve) => { timer = setTimeout(() => resolve(localCopyTimedOut), timeoutMs); });
+  let failure: unknown = null;
+  let isTimedOut = false;
   try {
-    await dataDirFs.promises.copyFile(getLocalBotApiFilePath(link), destPath);
+    isTimedOut = (await Promise.race([copy, timeLimit])) === localCopyTimedOut;
   } catch (err) {
-    await dataDirFs.promises.unlink(destPath).catch(() => {});
-    const code = getErrnoCode(err);
-    throw new DownloadError(
-      `Could not read the file the local Bot API server keeps on its disk (${code ?? 'unknown error'})`,
-      { retryable: false, localFileFailure: getLocalFileFailure(code), cause: err },
-    );
+    failure = err;
+  } finally {
+    clearTimeout(timer);
   }
+  if (!isTimedOut && failure === null) return;
+  if (isTimedOut) {
+    stopCopy.abort();
+    // Its late end is no one's to report: the time limit already failed the copy.
+    copy.catch(() => {});
+  }
+  // Removed once closed: a destination still opening would otherwise be created after the removal.
+  if (!destination.closed) await once(destination, 'close').catch(() => {});
+  await dataDirFs.promises.unlink(destPath).catch(() => {});
+  const leadIn = 'Could not read the file the local Bot API server keeps on its disk';
+  if (isTimedOut) throw new DownloadError(`${leadIn}: timed out after ${timeoutMs}ms`, { retryable: false, localFileFailure: 'unreadable' });
+  const code = getErrnoCode(failure);
+  throw new DownloadError(`${leadIn} (${code ?? 'unknown error'})`, { retryable: false, localFileFailure: getLocalFileFailure(code), cause: failure });
 }
 
 /** Node socket/DNS error codes that are worth a retry. */
@@ -161,7 +170,7 @@ const RETRYABLE_CODES = new Set([
  */
 export function checkIsRetryableDownloadError(err: unknown): boolean {
   if (err instanceof DownloadError) return err.retryable;
-  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  const code = getErrnoCode(err);
   if (code && RETRYABLE_CODES.has(code)) return true;
   // Telegraf/undici sometimes surface socket resets as a bare "socket hang up".
   const msg = err instanceof Error ? err.message : '';
@@ -252,9 +261,10 @@ export function downloadFileOnce(url: string, destPath: string, opts: DownloadOp
     // A local write error (a folder that is not there, a full disk) is not worth retrying. Listened to from the start:
     // opening the file fails long before the answer comes, and a stream error nobody listens to is thrown, which ends
     // the bot. While the voice's temp folder was a fixed `/tmp` — `<drive>:\tmp` on Windows, which Windows does not
-    // create by default — every voice note on such a machine hit exactly this.
+    // create by default — every voice note on such a machine hit exactly this. Only the errno code: the message quotes
+    // the destination path, which names the OS user, and a voice failure is shown in the topic.
     file.on('error', (err) => {
-      fail(new DownloadError(`Write failed: ${err.message}`, { retryable: false, cause: err }));
+      fail(new DownloadError(`Write failed: ${getErrnoCode(err) ?? 'unknown error'}`, { retryable: false, cause: err }));
       req.destroy();
     });
 
@@ -278,15 +288,10 @@ export function downloadFileOnce(url: string, destPath: string, opts: DownloadOp
  * once the file is written; rejects with the LAST error after exhausting
  * retries (or immediately on a non-retryable error). This is the function
  * callers should use — a stalled connection now recovers on its own instead of
- * forcing the user to re-send the media. A `file:` link (a `--local` Bot API
- * server's) is copied from the local disk instead, once.
+ * forcing the user to re-send the media. Only http(s) links: a `file:` link is
+ * refused, so no caller can make a download read the local disk.
  */
 export async function downloadFile(url: string, destPath: string, opts: DownloadOptions = {}): Promise<void> {
-  const link = parseLink(url);
-  if (link?.protocol === localFileProtocol) {
-    await copyLocalFile(link, destPath);
-    return;
-  }
   const retries = opts.retries ?? DEFAULT_RETRIES;
   let lastErr: Error = new DownloadError('download not attempted', { retryable: false });
 
