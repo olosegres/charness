@@ -26,9 +26,33 @@ import {
   prepareOpenCodeAgentConfigDir,
   readClaudeCodeVersion,
   resolveAgentPluginDir,
+  type ClaudeCodeVersionReading,
 } from '../utils/agentPlugin';
 
 const repoAgentPluginDir = path.join(fs.realpathSync(path.resolve(__dirname, '..', '..')), 'agent-plugin');
+
+function reportVersion(version: string): () => Promise<ClaudeCodeVersionReading> {
+  return async () => ({ version });
+}
+
+function reportFailure(failureReason: string): () => Promise<ClaudeCodeVersionReading> {
+  return async () => ({ version: null, failureReason });
+}
+
+/** Run `action` with `console.log` captured; resolves the lines it logged. */
+async function withLogLines(action: () => Promise<void>): Promise<string[]> {
+  const lines: string[] = [];
+  const originalLog = console.log;
+  console.log = (...parts: unknown[]) => {
+    lines.push(parts.join(' '));
+  };
+  try {
+    await action();
+  } finally {
+    console.log = originalLog;
+  }
+  return lines;
+}
 
 describe('agentPlugin', () => {
   test('the plugin folder is the package\'s own agent-plugin/', () => {
@@ -36,21 +60,17 @@ describe('agentPlugin', () => {
   });
 
   test('Claude Code gets --plugin-dir with that folder; nothing when it is missing, for a CLI older than the flag or of unreadable version', async () => {
-    const reportVersion = (version: string | null) => async (): Promise<string | null> => version;
     assert.deepEqual(await getClaudeAgentPluginFlags('claude', true, undefined, reportVersion('2.1.310 (Claude Code)')), ['--plugin-dir', repoAgentPluginDir]);
     assert.deepEqual(await getClaudeAgentPluginFlags('claude', true, undefined, reportVersion('2.0.25 (Claude Code)')), ['--plugin-dir', repoAgentPluginDir], 'the first version with the flag');
-    const originalLog = console.log;
-    console.log = () => {};
-    try {
+    await withLogLines(async () => {
       assert.deepEqual(await getClaudeAgentPluginFlags('claude', true, undefined, reportVersion('2.0.24 (Claude Code)')), [], 'it would exit «unknown option»');
-      assert.deepEqual(await getClaudeAgentPluginFlags('claude', true, undefined, reportVersion(null)), []);
-    } finally {
-      console.log = originalLog;
-    }
+      assert.deepEqual(await getClaudeAgentPluginFlags('claude', true, undefined, reportFailure('exit 1')), []);
+      assert.deepEqual(await getClaudeAgentPluginFlags('claude', true, undefined, reportVersion('2.1.310 (Claude Code)')), ['--plugin-dir', repoAgentPluginDir], 'quiet the back-again line');
+    });
     let isVersionRead = false;
-    const recordRead = async (): Promise<string | null> => {
+    const recordRead = async (): Promise<ClaudeCodeVersionReading> => {
       isVersionRead = true;
-      return '2.1.310 (Claude Code)';
+      return { version: '2.1.310 (Claude Code)' };
     };
     assert.deepEqual(await getClaudeAgentPluginFlags('claude', true, null, recordRead), []);
     assert.equal(isVersionRead, false, 'no folder, no version read');
@@ -64,30 +84,24 @@ describe('agentPlugin', () => {
 
   test('a conversation with the bot\'s skills switched off gets no --plugin-dir, and the CLI is not even asked its version', async () => {
     let isVersionRead = false;
-    const recordRead = async (): Promise<string | null> => {
+    const recordRead = async (): Promise<ClaudeCodeVersionReading> => {
       isVersionRead = true;
-      return '2.1.310 (Claude Code)';
+      return { version: '2.1.310 (Claude Code)' };
     };
     assert.deepEqual(await getClaudeAgentPluginFlags('claude', false, undefined, recordRead), []);
     assert.equal(isVersionRead, false);
     assert.deepEqual(await getClaudeAgentPluginFlags('claude', true, undefined, recordRead), ['--plugin-dir', repoAgentPluginDir], 'the same call with the skills on loads them');
   });
 
-  test('the CLI version is read once per binary; a failed read is not remembered', async () => {
+  test('the CLI version is read once per binary (a failed read is not kept: «one shared read» below)', async () => {
     const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-claude-version-'));
     try {
       const callsFile = path.join(binDir, 'calls');
       const binary = path.join(binDir, 'claude');
       fs.writeFileSync(binary, `#!/bin/sh\necho call >> '${callsFile}'\necho '2.1.310 (Claude Code)'\n`, { mode: 0o755 });
-      assert.equal(await readClaudeCodeVersion(binary), '2.1.310 (Claude Code)');
-      assert.equal(await readClaudeCodeVersion(binary), '2.1.310 (Claude Code)');
+      assert.deepEqual(await readClaudeCodeVersion(binary), { version: '2.1.310 (Claude Code)' });
+      assert.deepEqual(await readClaudeCodeVersion(binary), { version: '2.1.310 (Claude Code)' });
       assert.equal(fs.readFileSync(callsFile, 'utf8'), 'call\n', 'one run of --version');
-
-      const broken = path.join(binDir, 'broken-claude');
-      fs.writeFileSync(broken, `#!/bin/sh\necho call >> '${callsFile}.broken'\nexit 1\n`, { mode: 0o755 });
-      assert.equal(await readClaudeCodeVersion(broken), null);
-      assert.equal(await readClaudeCodeVersion(broken), null);
-      assert.equal(fs.readFileSync(`${callsFile}.broken`, 'utf8'), 'call\ncall\n', 'tried again');
     } finally {
       fs.rmSync(binDir, { recursive: true, force: true });
     }
@@ -100,11 +114,75 @@ describe('agentPlugin', () => {
     try {
       const slow = path.join(binDir, 'slow-claude');
       fs.writeFileSync(slow, '#!/bin/sh\nsleep 12\necho \'2.1.310 (Claude Code)\'\n', { mode: 0o755 });
-      assert.equal(await readClaudeCodeVersion(slow), '2.1.310 (Claude Code)');
+      assert.deepEqual(await readClaudeCodeVersion(slow), { version: '2.1.310 (Claude Code)' });
       assert.deepEqual(await getClaudeAgentPluginFlags(slow, true), ['--plugin-dir', repoAgentPluginDir], 'read once, from the cache');
     } finally {
       fs.rmSync(binDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('one shared read of the Claude Code version', () => {
+  let binDir = '';
+  let callsFile = '';
+
+  beforeEach(() => {
+    binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-claude-version-'));
+    callsFile = path.join(binDir, 'calls');
+  });
+  afterEach(() => {
+    fs.rmSync(binDir, { recursive: true, force: true });
+  });
+
+  /** A `claude` that records each run, waits `delaySeconds`, then prints `output` and exits `exitCode`. */
+  function writeClaude(name: string, delaySeconds: number, output: string, exitCode = 0): string {
+    const binary = path.join(binDir, name);
+    fs.writeFileSync(binary, `#!/bin/sh\necho call >> '${callsFile}'\nsleep ${delaySeconds}\necho '${output}'\nexit ${exitCode}\n`, { mode: 0o755 });
+    return binary;
+  }
+
+  function countRuns(): number {
+    return fs.existsSync(callsFile) ? fs.readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).length : 0;
+  }
+
+  test('launches that ask at once share one `claude --version` — the read a boot warmed is the one they wait for', async () => {
+    const binary = writeClaude('claude', 0.3, '2.1.310 (Claude Code)');
+    const warmRead = readClaudeCodeVersion(binary);
+    const launches = await Promise.all([1, 2, 3].map(() => getClaudeAgentPluginFlags(binary, true)));
+    assert.deepEqual(launches, [1, 2, 3].map(() => ['--plugin-dir', repoAgentPluginDir]));
+    assert.deepEqual(await warmRead, { version: '2.1.310 (Claude Code)' });
+    assert.equal(countRuns(), 1, 'one CLI process for the warm read and the three launches');
+  });
+
+  test('a failed read shared by callers at once is dropped, so the next call reads again', async () => {
+    const binary = writeClaude('broken-claude', 0.3, '', 3);
+    const together = await Promise.all([readClaudeCodeVersion(binary), readClaudeCodeVersion(binary)]);
+    assert.deepEqual(together, [{ version: null, failureReason: 'exit 3' }, { version: null, failureReason: 'exit 3' }]);
+    assert.equal(countRuns(), 1, 'the two callers shared one run');
+    await readClaudeCodeVersion(binary);
+    assert.equal(countRuns(), 2, 'not kept: read again');
+  });
+
+  test('a read cut off by its deadline says so — not «printed no version», not a CLI too old', async () => {
+    assert.deepEqual(await readClaudeCodeVersion(writeClaude('slow-claude', 5, '2.1.310 (Claude Code)'), 200), { version: null, failureReason: 'timed out after 200 ms' });
+    assert.deepEqual(await readClaudeCodeVersion(writeClaude('silent-claude', 0, '')), { version: null, failureReason: 'printed no version' });
+    assert.deepEqual(await readClaudeCodeVersion(path.join(binDir, 'missing-claude')), { version: null, failureReason: 'exit ENOENT' });
+  });
+
+  test('a launch logs an unreadable version with its reason, apart from a CLI too old; the next readable one says the skills are back', async () => {
+    const binary = path.join(binDir, 'logged-claude');
+    const lines = await withLogLines(async () => {
+      assert.deepEqual(await getClaudeAgentPluginFlags(binary, true, undefined, reportFailure('timed out after 20000 ms')), []);
+      assert.deepEqual(await getClaudeAgentPluginFlags(binary, true, undefined, reportFailure('exit 1')), []);
+      assert.deepEqual(await getClaudeAgentPluginFlags(binary, true, undefined, reportVersion('2.1.310 (Claude Code)')), ['--plugin-dir', repoAgentPluginDir]);
+      assert.deepEqual(await getClaudeAgentPluginFlags(binary, true, undefined, reportVersion('2.1.310 (Claude Code)')), ['--plugin-dir', repoAgentPluginDir]);
+    });
+    assert.deepEqual(lines, [
+      `[agentPlugin] the version of Claude Code (${binary}) could not be read: timed out after 20000 ms; this session starts without the bot's skills, the next launch reads it again`,
+      `[agentPlugin] the version of Claude Code (${binary}) could not be read: exit 1; this session starts without the bot's skills, the next launch reads it again`,
+      `[agentPlugin] the version of Claude Code (${binary}) is read now (2.1.310 (Claude Code)); its sessions get the bot's skills again`,
+    ]);
+    assert.ok(lines.every((line) => !line.includes('predates')), 'an unreadable version is never called too old');
   });
 });
 

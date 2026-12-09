@@ -110,8 +110,13 @@ interface FakeLaunch {
   pid: number;
 }
 
+/** Every call of the fake `claude`, a session launch or not (`--version`, `auth status`). */
+function getAllLaunches(): FakeLaunch[] {
+  return readJsonLines<FakeLaunch>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.launches));
+}
+
 function getSessionLaunches(): FakeLaunch[] {
-  return readJsonLines<FakeLaunch>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.launches)).filter((launch) => launch.isSessionLaunch);
+  return getAllLaunches().filter((launch) => launch.isSessionLaunch);
 }
 
 function getAgentTurns(label: string): FakeClaudeTurn[] {
@@ -213,8 +218,12 @@ describe('The bot-skills switch end to end: built charness, fake Bot API', () =>
     assert.deepEqual(listTmuxSessions([]), defaultTmuxSessionsBefore, 'the default tmux server was not touched');
   });
 
-  it('boots Telegram-only against the fake Bot API and binds both topics to a folder', async () => {
+  it('boots Telegram-only against the fake Bot API, reads Claude Code\'s version before any session starts, and binds both topics to a folder', async () => {
     await startCharness();
+    // The read every launch needs before it adds the skills is started by the boot itself, so the sessions it resumes wait for
+    // that one read instead of each starting a `claude --version` on a busy host.
+    await getCharness().waitFor('the boot to read the CLI version', replyTimeoutMs, () => getAllLaunches().some((launch) => launch.argv.length === 1 && launch.argv[0] === '--version'));
+    assert.equal(getSessionLaunches().length, 0, 'no session has started yet');
     await first.sendAndAwaitReply(`/bind ${firstFolder}`, `Bound to \`${firstFolder}\``);
     await second.sendAndAwaitReply(`/bind ${secondFolder}`, `Bound to \`${secondFolder}\``);
   });

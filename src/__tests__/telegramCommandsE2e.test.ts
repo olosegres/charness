@@ -24,7 +24,8 @@
  *     a backend already in the list, a left-out rung included again: `fallbackChainCommand.test.ts`)
  *   → `/update`: the status of the bot's own updates — in a topic without buttons ("Change it in General"), in General with the controls;
  *     a tap and the typed forms write `autoUpdate` / `whatsNew` into `settings.json` beside the env file and re-render, a hand edit
- *     shows on the next render, `/version` names the version (the updates themselves: `selfUpdate*E2e.test.ts`)
+ *     shows on the next render, `/version` names the version (the updates themselves: `selfUpdate*E2e.test.ts`); with Claude Code
+ *     too slow at `--version`, `/version` and `/doctor` still name it from the bot's one read of it
  *   → `/stt`: the screen next to the instance's env file (also as `/voice`) with only the engine list, Add engine and Language;
  *     the local engine on its own card (added through Add engine — with the install confirmation, and Cancel writing nothing,
  *     while the model is missing — idle and workers there only, remove from list / remove model
@@ -69,7 +70,7 @@ import { enDict } from '../i18n/en';
 import { appendInstallProgress, holdInstallLock, releaseInstallLock, writeInstalledMarker } from './fixtures/sttInstallFiles';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
 import type { ScheduleRecord } from '../scheduler/types';
-import { fakeAskQuestion, fakeAskToolName, fakeClaudeCodeVersionOverrideFileName, fakeClaudeExitFlushDelayFileName, fakeClaudeLogFileNames, getFlagValues, getLaunchSessionId, type FakeClaudePrompt, type FakeClaudeToolCall, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
+import { fakeAskQuestion, fakeAskToolName, fakeClaudeCodeVersionOverrideFileName, fakeClaudeExitFlushDelayFileName, fakeClaudeLogFileNames, fakeClaudeVersion, fakeClaudeVersionDelayFileName, getFlagValues, getLaunchSessionId, type FakeClaudePrompt, type FakeClaudeToolCall, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -627,9 +628,24 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     assert.match(status.text, /Not checked yet\./);
     assert.match(status.text, /Change it in General\.$/);
     assert.deepEqual(topic.getKeyboardData(status), []);
-    const version = await topic.sendAndAwaitReply('/version', 'Charness');
-    assert.match(version.text, /^\*Charness \d+\.\d+\.\d+\*\n/, 'the first line names the version the bot runs (the CLI tools below it may be unavailable)');
     assert.ok(listMenuCommandNames().includes('update'), 'the menu lists /update');
+  });
+
+  it('/version and /doctor name Claude Code on a machine too busy to answer its version at once: they reuse the bot\'s one read', async () => {
+    // The CLI now answers `--version` after 3 s, longer than these commands' own 1.5 s probe gave it: only the version the bot
+    // read for its launches (at boot, with their 20 s deadline) can name it.
+    const delayPath = path.join(getLayout().fakeStateDir, fakeClaudeVersionDelayFileName);
+    fs.writeFileSync(delayPath, '3000');
+    try {
+      const version = await topic.sendAndAwaitReply('/version', 'Charness');
+      assert.match(version.text, /^\*Charness \d+\.\d+\.\d+\*\n/, 'the first line names the version the bot runs');
+      assert.ok(version.text.includes(`claude: ${fakeClaudeVersion}`), `the CLI's version, not «unavailable»:\n${version.text}`);
+      const doctor = await topic.sendAndAwaitReply('/doctor', 'Charness Doctor');
+      const claudeLine = enDict['doctor.ok'].replace('{label}', enDict['doctor.claude_installed']);
+      assert.ok(doctor.text.includes(claudeLine), `the CLI is installed, not missing:\n${doctor.text}`);
+    } finally {
+      fs.rmSync(delayPath, { force: true });
+    }
   });
 
   it('a write form typed in a topic changes nothing and says where to change it', async () => {

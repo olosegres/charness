@@ -22,6 +22,7 @@ import fs from 'fs';
 import path from 'path';
 import { promisify } from 'util';
 import { checkIsClaudePluginDirSupported, minPluginDirClaudeCodeVersion } from './claudeCodeVersion';
+import { getProcessFailureReason } from './claudeProfiles';
 import { dataDirFs } from '../dataDirFs';
 
 const execFileAsync = promisify(execFile);
@@ -48,53 +49,86 @@ export function resolveAgentPluginDir(): string | null {
 
 /**
  * @description The folder of the bot's skills when a launch does NOT load them (its `pluginFlags` from
- * {@link getClaudeAgentPluginFlags} are empty: switched off, a CLI too old for the flag), else `null`. The skills restore
- * after a compaction (`utils/skillsRestore.ts`) calls a skill from there "not available now" instead of handing its text to a
- * session that cannot load it.
+ * {@link getClaudeAgentPluginFlags} are empty: switched off, a CLI too old for the flag or of unreadable version), else
+ * `null`. The skills restore after a compaction (`utils/skillsRestore.ts`) calls a skill from there "not available now"
+ * instead of handing its text to a session that cannot load it.
  */
 export function getUnloadedAgentSkillsDir(pluginFlags: readonly string[], pluginDir: string | null = resolveAgentPluginDir()): string | null {
   if (pluginFlags.length > 0 || pluginDir === null) return null;
   return path.join(pluginDir, agentPluginSkillsDirName);
 }
 
-/** The version each Claude binary reported, read once per bot process (a hot reload or a restart reads again). */
-const claudeVersionByBinary = new Map<string, string>();
+/**
+ * @name ClaudeCodeVersionReading
+ * @description What `claude --version` gave: the version line (`2.1.310 (Claude Code)`), or `null` with why the read gave
+ * none — `timed out after 20000 ms`, `exit ENOENT` (no such binary), `printed no version` — for the log, never the output.
+ */
+export type ClaudeCodeVersionReading = { version: string } | { version: null; failureReason: string };
 
-/** @description `claude --version` of `claudeBinary` (`2.1.310 (Claude Code)`), cached; null when it cannot be read (not cached). */
-export async function readClaudeCodeVersion(claudeBinary: string): Promise<string | null> {
-  const cached = claudeVersionByBinary.get(claudeBinary);
-  if (cached !== undefined) return cached;
+/**
+ * Each Claude binary's read, shared by every caller (a launch, `/version`, `/doctor`): one `claude --version` at a time per binary,
+ * a read version kept for the bot process (a hot reload or a restart reads again), a failed read dropped so the next call
+ * reads again. Sessions started together would otherwise each start a CLI — the very load that makes the read slow.
+ */
+const claudeVersionReadByBinary = new Map<string, Promise<ClaudeCodeVersionReading>>();
+
+/** @description Run `claude --version` of `claudeBinary` once; never rejects. */
+async function runClaudeVersionRead(claudeBinary: string, timeoutMs: number): Promise<ClaudeCodeVersionReading> {
   try {
-    const { stdout } = await execFileAsync(claudeBinary, ['--version'], { timeout: claudeVersionReadTimeoutMs, encoding: 'utf8' });
+    const { stdout } = await execFileAsync(claudeBinary, ['--version'], { timeout: timeoutMs, encoding: 'utf8' });
     const version = stdout.split('\n')[0].trim();
-    if (!version) return null;
-    claudeVersionByBinary.set(claudeBinary, version);
-    return version;
-  } catch {
-    return null;
+    return version ? { version } : { version: null, failureReason: 'printed no version' };
+  } catch (e) {
+    return { version: null, failureReason: getProcessFailureReason(e, timeoutMs) };
   }
 }
 
+/**
+ * @description `claude --version` of `claudeBinary`, read once per bot process and shared by concurrent callers (see
+ * {@link claudeVersionReadByBinary}); a failed read is not kept. `timeoutMs` only bounds a read this call starts.
+ */
+export function readClaudeCodeVersion(claudeBinary: string, timeoutMs: number = claudeVersionReadTimeoutMs): Promise<ClaudeCodeVersionReading> {
+  const pending = claudeVersionReadByBinary.get(claudeBinary);
+  if (pending !== undefined) return pending;
+  const read = runClaudeVersionRead(claudeBinary, timeoutMs).then((reading) => {
+    if (reading.version === null && claudeVersionReadByBinary.get(claudeBinary) === read) claudeVersionReadByBinary.delete(claudeBinary);
+    return reading;
+  });
+  claudeVersionReadByBinary.set(claudeBinary, read);
+  return read;
+}
+
 let isOldClaudeAnnounced = false;
+/** The binaries whose version a launch could not read: the first launch that reads it says the skills are back. */
+const binariesWithUnreadVersion = new Set<string>();
 
 /**
  * @description The Claude Code flags that load the bot's skills into an agent session: `--plugin-dir <folder>` — none
  * when the conversation has the skills switched off (`isBotSkillsEnabled`, read at every launch and resume), when the
- * folder is missing, or when the CLI is older than the flag or its version cannot be read (announced once): an unknown
- * option would stop the launch itself.
+ * folder is missing, or when the CLI is older than the flag (announced once) or its version cannot be read (logged with
+ * the reason at every such launch; the next launch reads again, and says so once it can): an unknown option would stop
+ * the launch itself.
  */
 export async function getClaudeAgentPluginFlags(
   claudeBinary: string,
   isBotSkillsEnabled: boolean,
   pluginDir: string | null = resolveAgentPluginDir(),
-  readVersion: (binary: string) => Promise<string | null> = readClaudeCodeVersion,
+  readVersion: (binary: string) => Promise<ClaudeCodeVersionReading> = readClaudeCodeVersion,
 ): Promise<string[]> {
   if (!isBotSkillsEnabled || pluginDir === null) return [];
-  const version = await readVersion(claudeBinary);
-  if (!checkIsClaudePluginDirSupported(version)) {
+  const reading = await readVersion(claudeBinary);
+  if (reading.version === null) {
+    binariesWithUnreadVersion.add(claudeBinary);
+    console.log(`[agentPlugin] the version of Claude Code (${claudeBinary}) could not be read: ${reading.failureReason}; this session starts without the bot's skills, the next launch reads it again`);
+    return [];
+  }
+  if (binariesWithUnreadVersion.delete(claudeBinary)) {
+    console.log(`[agentPlugin] the version of Claude Code (${claudeBinary}) is read now (${reading.version}); its sessions get the bot's skills again`);
+  }
+  if (!checkIsClaudePluginDirSupported(reading.version)) {
     if (!isOldClaudeAnnounced) {
       isOldClaudeAnnounced = true;
-      console.log(`[agentPlugin] Claude Code ${version ?? '(version unreadable)'} predates --plugin-dir (${minPluginDirClaudeCodeVersion}); its sessions start without the bot's skills`);
+      console.log(`[agentPlugin] Claude Code ${reading.version} predates --plugin-dir (${minPluginDirClaudeCodeVersion}); its sessions start without the bot's skills`);
     }
     return [];
   }

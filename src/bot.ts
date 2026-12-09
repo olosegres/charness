@@ -605,6 +605,7 @@ import { addClaudeApiCreditSpend, getClaudeApiCreditPeriod, listProfilesWithSupe
 import { claudeApiCreditRecheckIntervalMs, claudeApiCreditRecheckPollMs, probeClaudeApiCredit, startClaudeApiCreditRechecks, type ClaudeApiCreditRecheckPorts } from './utils/claudeApiCreditRecheck';
 import { formatClaudeApiSpendWords } from './utils/claudeProfileUsageLines';
 import { resolveClaudeBinary } from './utils/resolveBinary';
+import { readClaudeCodeVersion } from './utils/agentPlugin';
 import { getRunnerSummaryLines } from './remoteRun/runnerSummary';
 import { dataDirFs } from './dataDirFs';
 
@@ -8345,11 +8346,14 @@ command('version', async (_ctx, key) => {
   const offer = updateStatus?.offer;
   const availableUpdate = offer && offer.action !== 'skipped' && offer.action !== 'needsNode' ? offer.target : null;
 
-  const [tmuxV, claudeV, opencodeV] = await Promise.all([
+  // Claude Code's version is the bot's own shared read of the binary it launches (`utils/agentPlugin.ts`): read once, with the
+  // launch's deadline — a busy host answers after this command's 1.5 s.
+  const [tmuxV, claudeReading, opencodeV] = await Promise.all([
     getCliVersion('tmux', ['-V']),
-    getCliVersion('claude'),
+    readClaudeCodeVersion(resolveClaudeBinary()),
     getCliVersion('opencode'),
   ]);
+  const claudeV = claudeReading.version ?? t('version.unknown');
 
   const report = t('version.report', {
     bot: botVersion,
@@ -8720,11 +8724,12 @@ async function runDoctor(): Promise<DoctorLine[]> {
   });
 
   // 5. CLI presence — informational, auto-install kicks in on first /claude
-  //    or /opencode anyway.
-  const [hasClaude, hasOpencode] = await Promise.all([
-    checkCliPresent('claude'),
+  //    or /opencode anyway. Claude Code: the bot's shared read of the binary it launches, as `/version` reads it.
+  const [claudeReading, hasOpencode] = await Promise.all([
+    readClaudeCodeVersion(resolveClaudeBinary()),
     checkCliPresent('opencode'),
   ]);
+  const hasClaude = claudeReading.version !== null;
   lines.push({
     status: hasClaude ? 'ok' : 'warn',
     label: t('doctor.claude_installed'),
@@ -18084,6 +18089,9 @@ export async function startBot(): Promise<void> {
   // The usage cache: a first poll now (off the boot path), then the timer.
   claudeUsageRefresher.start();
   void claudeUsageRefresher.refreshAll();
+  // Claude Code's version, which every Claude launch needs before it adds the bot's skills (`--plugin-dir`): read now, off the
+  // boot path, so the sessions the boot resumes find it ready or wait for this one read instead of each starting its own.
+  void readClaudeCodeVersion(resolveClaudeBinary());
   // The daily recheck of API accounts marked used up (`utils/claudeApiCreditRecheck.ts`): a pass now — a day may have passed while the bot was down — then the timer.
   startClaudeApiCreditRechecks(claudeApiCreditRecheckPorts, ENV.testTimings.creditRecheckPollMs ?? claudeApiCreditRecheckPollMs);
 

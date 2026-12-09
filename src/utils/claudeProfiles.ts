@@ -709,7 +709,7 @@ export function readProcessErrorStdout(error: unknown): string {
 }
 
 /**
- * @description Why a child process (the CLI's `auth status` probe) gave no answer, for one log line: killed by the
+ * @description Why a child process (the CLI's `auth status` probe, its `--version` read) gave no answer, for one log line: killed by the
  * caller's timeout, the exit code, or the spawn error's code — never its output, which may name the account.
  */
 export function getProcessFailureReason(error: unknown, timeoutMs: number): string {

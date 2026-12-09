@@ -818,7 +818,11 @@ Flows: `midTurnAnswerReminderE2e.test.ts` (json-stream, the fake `claude`'s `[mi
   Claude Code lists the skills as `charness:<folder>`, also under a Jira session's `--setting-sources project,local`.
   `foreignKeyGate.test.ts` fails a launch path without it. Two traps when editing a launch argv: a CLI older than
   2.0.25 (`minPluginDirClaudeCodeVersion`) refuses to start with the flag, so it is left out there (also when `claude --version`
-  does not answer within 20 s — a loaded host needs that long; 10 s dropped the skills of a busy CI runner's first sessions); and on
+  does not answer within 20 s — a loaded host needs that long; 10 s dropped the skills of a busy CI runner's first sessions). The
+  version is ONE shared read per binary (`readClaudeCodeVersion`): started at boot, awaited by every launch that comes while it
+  runs, kept for the process once read, dropped on a failure so the next launch reads again; `/version` and `/doctor` show the
+  same read. A launch without a readable version logs why (`timed out after 20000 ms`, `exit ENOENT`) — never «predates
+  --plugin-dir», which is only for a CLI really too old — and the next launch that reads it says the skills are back; and on
   2.0.25–2.1.74 `--plugin-dir` takes several values, so an OPTION must follow it — never the free-text prompt or `args`,
   which would be read as a second plugin folder (the same guard test checks the order).
 
