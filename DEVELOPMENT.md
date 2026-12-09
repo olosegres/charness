@@ -131,6 +131,7 @@ harness writes `settings.json` with `autoUpdate: off` for every instance, so no 
 ```bash
 git clone https://github.com/olosegres/charness && cd charness
 yarn install
+yarn setup-hooks  # once per clone: the commit-msg hook refuses a message that names a real account's folder
 yarn dev          # tsx watch (fast dev — TS errors crash the process)
 yarn typecheck    # strict tsc over all of src/, test code included
                   # (tsconfig.typecheck.json extends tsconfig.json)

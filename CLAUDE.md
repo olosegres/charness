@@ -340,6 +340,10 @@ History was scrubbed of real operator identifiers — keep it that way:
 - Examples use the repo's placeholders (`-1001111111111`, `ExampleGroup`, `/home/user/…`); real values never
   enter the repo.
 - A real-looking identifier anywhere in a diff is a defect.
+- Commit messages are checked by code: an absolute path into an account's folder (`/home/<name>/`, `/data/<name>/`,
+  `/bulk/<name>/`, `/Users/<name>/`, a placeholder or generic account excepted) is refused by `.githooks/commit-msg`
+  (`yarn setup-hooks` once per clone) and fails the Tests workflow for the pushed range (`src/release/commitMessagePrivacy.ts`).
+  Quote a machine's command with placeholders (`$TMPDIR`, `/home/user/…`).
 
 ## Tests & build
 
