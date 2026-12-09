@@ -30,8 +30,9 @@ constants in the code; this README keeps what the code cannot say.
   are not. One shared counter starved the operator's reminders behind 30 agent jobs, and made the agent read
   "maximum of 30" beside a list of 5 and cancel everything it could see.
 - **A run whose job is gone by its write** (`ScheduleDeliveryDeps.checkIsJobPresent`, `postToSession`'s `checkIsStillDue`): a run that
-  waited for a busy turn re-reads its job before the first ensure, before the second (after the busy wait) and right before the write, and is dropped — nothing written, nothing
-  resumed, a failed run in the ledger — when the job was removed meanwhile (`/sleep` removes the job whose fire waits on the turn it
+  waited for a busy turn re-reads its job before the first ensure, before the second (after the busy wait) and right before the write, and
+  before each limit hold, so a dropped run is never held for a limit's resume; it is dropped — nothing written, nothing resumed, a failed
+  run in the ledger — when the job was removed meanwhile (`/sleep` removes the job whose fire waits on the turn it
   interrupts; `schedule_cancel`).
 - **Asked for by the person** (`ScheduleRecord.isUserRequested`, a Telegram topic's `schedule_create` argument of the same name — a tracker's
   tool has none, there is no `/sleep` there): the agent marks a job the

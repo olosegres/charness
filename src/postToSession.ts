@@ -127,8 +127,8 @@ export type PostToSessionResult =
  * is written (a tracker turn watches the turn it started), run before the settled reminders follow it: a reminder that joins the turn
  * is then watched after the post's own request, which started it. Its error is the post's: thrown back, after the reminders.
  * `checkIsStillDue` — whether the post is still wanted (a scheduled run: its job still exists); read before the first ensure, before the
- * second (after the wait for a busy turn) and right before the write, so a run whose job was removed while it waited (`/sleep`'s sweep,
- * `schedule_cancel`) resumes nothing and writes nothing: `no-longer-due`.
+ * second (after the wait for a busy turn) and right before the write, and before each limit hold, so a run whose job was removed while it
+ * waited (`/sleep`'s sweep, `schedule_cancel`) resumes nothing, writes nothing and is never held for a limit's resume: `no-longer-due`.
  */
 export interface PostToSessionOptions {
   heldText?: string;

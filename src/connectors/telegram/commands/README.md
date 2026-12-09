@@ -73,7 +73,8 @@ refuse, already asleep, ask, or sleep at once), the texts, the codec and the age
 MESSAGE (chat + message id) and by drawing, so an older or another drawing's button answers «Out of date» and is consumed. A tap reads the
 topic again (`readSleepTopic`) before it sleeps. The command and a tap take ONE routing (`routeReading`): a turn or a worker to stop that the
 operator was not asked about — running at the tap (`checkIsSleepQuestionCurrent`), or a turn found by `putTopicToSleep` right before its
-window (`turnStarted`, read again through `getSleepEntry`) — is never interrupted or stopped: the question comes (again in place on a tap). The sleep itself is `bot.ts` `putTopicToSleep`: it holds every prompt that comes meanwhile
+window (`turnStarted`, read again and routed against the same question — `getSleepEntry` for the command, `checkIsSleepQuestionCurrent` for a
+tap) — is never interrupted or stopped: the question comes (again in place on a tap). The sleep itself is `bot.ts` `putTopicToSleep`: it holds every prompt that comes meanwhile
 in the startup window for ALL of it (the stop opens and replays no window of its own: `isPromptWindowHeld`) and replays them, with the
 whole note, once it is over; inside (`runTopicSleep`) the armed retry and the open requests
 go, the schedules are swept, a running turn is interrupted, the json-stream compaction runs when due (`compactBeforeSleep` of
