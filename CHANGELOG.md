@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.7.0 — 2026-12-09
+
 **`/doctor` now opens with what a bug report needs: the system, the install, the Telegram server and voice recognition.** Four lines come first: the system — Windows itself (Windows 10 or 11 with its build, «native, without WSL») or Windows through WSL (with its version, 1 or 2, and the distribution), macOS or the Linux distribution, with the version and the CPU; the Charness version, how it is installed (npm, a git checkout, Docker…) and the Node version; whether the bot talks to Telegram's official Bot API server or to a custom one (shown by its address only); and the voice engines in the order a voice note tries them, each that cannot be used with why, plus how the last voice note ended — recognised, or failed with its error (never a key, a token, an id or a full file path). Paths show your home folder as `~`. The Claude Code and OpenCode lines now show their versions, and an OpenCode that is installed but slow to answer is no longer reported as «opencode CLI installed — not found in PATH»: it gets 5 seconds instead of 1.5, a missing one reads «opencode CLI — not found in PATH», and one that gives no version says so, with why. `/version` reads OpenCode the same way.
 
 **A voice note no longer stops a bot that runs on Windows.** The bot saved each voice note to `/tmp` before recognising it — on Windows that is `C:\tmp`, which Windows does not create — and a file it could not save stopped the whole bot. Voice notes now go to a private folder in the system's temp folder (`%TEMP%` on Windows) that no other user of the machine can open, and a voice note that cannot be saved is answered with the reason (a file with «Failed to download the file»): the bot keeps running.
