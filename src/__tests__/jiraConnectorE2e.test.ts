@@ -156,9 +156,16 @@ describe('Jira connector end to end — requests and the session lifecycle: buil
 
   it('an issue the AI assigns to ITSELF is a request like any other: answered, and handed back to the issue\'s reporter — the AI account is not its own requester', async () => {
     // Started here, not with the batch above: it takes a task-agent slot like any hand-over, and the batch fills all five.
+    // A slot frees when its request CLOSES, which follows the hand-back the steps above waited for: wait for the closes
+    // (each final answer is logged after its tool result), or PROJ-5 may be queued behind a request still closing.
+    await waitFor('PROJ-1 and PROJ-2 closed: their slots are free', answerTimeoutMs, () =>
+      ['PROJ-1', 'PROJ-2'].every((key) => getAnswers(key).some((answer) => answer.kind === 'final')));
     fakeJira.assignIssue('PROJ-5', aiAccount, aiAccount);
     const issue = fakeJira.getIssue('PROJ-5');
-    await waitFor('PROJ-5 answered and handed back', answerTimeoutMs, () => issue.assignee?.accountId === requester.accountId);
+    // An answer is logged once its tool result came back, i.e. after the comment, the hand-back and the close. The
+    // hand-back alone shows in Jira before the bot closes the request: a history read right after it can find nothing.
+    await waitFor('PROJ-5 answered', answerTimeoutMs, () => getAnswers('PROJ-5').length > 0);
+    assert.equal(issue.assignee?.accountId, requester.accountId, 'handed back to the issue\'s reporter');
     assert.deepEqual(getCommentTexts(issue), ['Fake final answer for PROJ-5 (answer, turn 1).']);
     assert.deepEqual(getTurns('PROJ-5').map((turn) => turn.isRequestPrompt), [true], 'one turn: the request');
     const [{ text }] = getPrompts('PROJ-5');
