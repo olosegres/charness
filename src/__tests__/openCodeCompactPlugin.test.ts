@@ -32,7 +32,7 @@ import {
   resolveOpenCodeGlobalPluginDir,
 } from '../utils/openCodeCompactPlugin';
 import { resetLegacyNameState } from '../legacyNames';
-import { compactionChecklistGuidance, compactionGapsGuidance, compactionResumeGuidance, compactionResumeGuidanceWithoutGaps, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../utils/compactOnIdle';
+import { compactionChecklistGuidance, compactionGapsGuidance, compactionOpenWorkGuidance, compactionResumeGuidance, compactionResumeGuidanceWithoutGaps, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../utils/compactOnIdle';
 import { skillsRestoreHeader } from '../utils/skillsRestore';
 import { getOpenCodeCompactSelfReviewOffDir, applyCompactSelfReviewOffFlag } from '../utils/compactSelfReviewFlags';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
@@ -69,6 +69,17 @@ test('getOpenCodeCompactPluginContext: the OpenCode server\'s own overflow compa
   const context = getOpenCodeCompactPluginContext(true);
   assert.ok(context.includes(compactionGapsGuidance));
   assert.ok(context.indexOf(compactionGapsGuidance) < context.indexOf(compactionChecklistGuidance));
+});
+
+test('getOpenCodeCompactPluginContext: the OpenCode server\'s own overflow compaction is asked to OPEN the summary with the open work of the whole session, with the self-review section on and off', () => {
+  // The fork's template asks to keep its section order and starts with `## Goals`; the sentence itself says it goes ahead of
+  // any template section, so the plugin carries it and the fork's prompt needs no change.
+  for (const isWithInstructionGaps of [true, false]) {
+    const context = getOpenCodeCompactPluginContext(isWithInstructionGaps);
+    assert.ok(context.includes(compactionOpenWorkGuidance), `section: ${isWithInstructionGaps}`);
+    assert.ok(context.indexOf(compactionOpenWorkGuidance) < context.indexOf(compactionChecklistGuidance));
+  }
+  assert.match(compactionOpenWorkGuidance, /ahead of every other part, heading or template section any other instruction asks for/);
 });
 
 test('getOpenCodeCompactPluginContext: with the section off (`/compact_self_review`) it is the skills and the checklist alone, still kept inside the summary', () => {

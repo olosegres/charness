@@ -30,8 +30,10 @@ import {
   buildCompactionInstruction,
   compactionChecklistGuidance,
   compactionGapsGuidance,
+  compactionOpenWorkGuidance,
   compactionResumeGuidance,
   compactionResumeGuidanceWithoutGaps,
+  compactionSkillsAndChecklistGuidance,
   compactionSkillsGuidance,
   compactionSummaryGuidance,
 } from '../utils/compactOnIdle';
@@ -134,6 +136,44 @@ test('PreCompact hook: a process started BEFORE the self-review section keeps it
   }
 });
 
+test('PreCompact hook: an overflow compaction is asked for the open-work section of the whole session, with the self-review section on and off', () => {
+  const sessionId = 'openWorkSession';
+  const flagPath = path.join(offFlagDir, sessionId);
+  const withSection = runHook(hookCommand, { session_id: sessionId, hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
+  assert.ok(withSection.includes(compactionOpenWorkGuidance));
+  assert.ok(withSection.indexOf(compactionOpenWorkGuidance) < withSection.indexOf(compactionChecklistGuidance), 'the checklist is still the last part');
+  fs.writeFileSync(flagPath, '');
+  try {
+    const withoutSection = runHook(hookCommand, { session_id: sessionId, hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
+    assert.ok(!withoutSection.includes(compactionGapsGuidance), 'the flag is read: no self-review request');
+    assert.ok(withoutSection.includes(compactionOpenWorkGuidance), 'the open work stays');
+  } finally {
+    fs.rmSync(flagPath, { force: true });
+  }
+});
+
+test('PreCompact hook: a process started BEFORE the open-work section keeps its old hook, which still skips a bot-issued instruction of either variant', () => {
+  // Its marker is the older shared text (skills block + skills + checklist); the open-work sentence goes AHEAD of it, so
+  // the current instruction still carries it whole and the old hook adds nothing on top.
+  const oldHookCommand = buildPreCompactHookCommand({
+    instruction: 'the instruction the old hook would print',
+    instructionWithoutGaps: 'the instruction the old hook would print',
+    alreadySentMarker: compactionSkillsAndChecklistGuidance,
+    offFlagDir,
+  });
+  for (const isWithInstructionGaps of [true, false]) {
+    const botIssuedInstruction = buildCompactionInstruction({
+      bakesSummaryGuidance: false,
+      summaryGuidance: compactionSummaryGuidance,
+      bakesResumeGuidance: false,
+      resumeGuidance: isWithInstructionGaps ? compactionResumeGuidance : compactionResumeGuidanceWithoutGaps,
+      closingSectionInstruction: 'CLOSING',
+    });
+    assert.ok(botIssuedInstruction?.includes(compactionOpenWorkGuidance));
+    assert.equal(runHook(oldHookCommand, { hook_event_name: 'PreCompact', trigger: 'manual', custom_instructions: botIssuedInstruction }), '', `section: ${isWithInstructionGaps}`);
+  }
+});
+
 test('PreCompact hook: a bot-issued instruction WITHOUT the self-review section (`/compact_self_review` off) is left alone — the skills and the checklist are not asked for twice', () => {
   // The marker is what both variants of the bot's instruction share: the skills sentence and the checklist. Matching the
   // section as well would make the hook add the whole text on top of the bot's own while the section is off.
@@ -200,7 +240,7 @@ test('PreCompact hook: prints nothing when the bot-issued instruction already ca
 });
 
 test('the resume guidance, with the section and without: JSON leaves each unescaped, so the hook can match the shared part in raw stdin', () => {
-  for (const guidance of [compactionResumeGuidance, compactionResumeGuidanceWithoutGaps]) {
+  for (const guidance of [compactionResumeGuidance, compactionResumeGuidanceWithoutGaps, compactionOpenWorkGuidance]) {
     assert.equal(JSON.stringify(guidance), `"${guidance}"`);
     assert.match(guidance, /^[\x20-\x7e]+$/);
   }

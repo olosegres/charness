@@ -44,6 +44,8 @@ import {
   compactionNoGapsLine,
   compactionResumeGuidance,
   compactionResumeGuidanceWithoutGaps,
+  compactionOpenWorkGuidance,
+  compactionSkillsAndChecklistGuidance,
   getCompactionResumeGuidance,
   formatCompactionSummaryForTopic,
   parseCompactionSummaryLine,
@@ -536,6 +538,40 @@ test('getCompactionResumeGuidance: the self-review section while `/compact_self_
   }
 });
 
+test('compactionOpenWorkGuidance: the summary opens with the open work of the WHOLE session — worked on, unfinished, deferred — before everything else', () => {
+  // The owner's ask: the summary starts with what was worked on, what of it is unfinished and what was deferred, for the
+  // whole session (not only its latest topic), carried over from an earlier summary too, so nothing before it is lost.
+  assert.match(compactionOpenWorkGuidance, /^Begin the summary with a section of its own on the open work of the WHOLE session, as the very FIRST thing in the summary, ahead of every other part, heading or template section/);
+  assert.match(compactionOpenWorkGuidance, /\(1\) what was worked on in this session, at any point and not only in its latest topic;/);
+  assert.match(compactionOpenWorkGuidance, /\(2\) what of that work is still unfinished, item by item, with what is left to do;/);
+  assert.match(compactionOpenWorkGuidance, /\(3\) everything the user deferred or postponed at any point in this session \(asked for later, not dropped\), which is still owed\./);
+  assert.match(compactionOpenWorkGuidance, /Carry over every item an earlier summary of this session still listed as unfinished or deferred/);
+  assert.match(compactionOpenWorkGuidance, /nothing from before the latest topic is lost/);
+  assert.ok(!compactionOpenWorkGuidance.includes('<<<'), 'the bot reads nothing out of it: no markers');
+});
+
+test('getCompactionResumeGuidance: both variants ask for the open-work section, ahead of the skills block and the checklist, the older text kept whole after it', () => {
+  for (const isWithInstructionGaps of [true, false]) {
+    const guidance = getCompactionResumeGuidance(isWithInstructionGaps);
+    assert.ok(guidance.includes(`${compactionOpenWorkGuidance} ${compactionSkillsAndChecklistGuidance}`), `open work, then the older text (section: ${isWithInstructionGaps})`);
+    assert.ok(guidance.indexOf(compactionOpenWorkGuidance) < guidance.indexOf(compactionSkillsBlockGuidance), `open work before the skills block (section: ${isWithInstructionGaps})`);
+    assert.ok(guidance.endsWith(compactionChecklistGuidance), `the checklist still ends it (section: ${isWithInstructionGaps})`);
+  }
+  assert.equal(compactionResumeGuidanceWithoutGaps, `${compactionOpenWorkGuidance} ${compactionSkillsAndChecklistGuidance}`);
+});
+
+test('buildCompactionInstruction: the idle compaction asks for the open-work section too, before its closing section', () => {
+  const instruction = buildCompactionInstruction({
+    bakesSummaryGuidance: false,
+    summaryGuidance: compactionSummaryGuidance,
+    bakesResumeGuidance: false,
+    resumeGuidance: compactionResumeGuidance,
+    closingSectionInstruction: 'CLOSING',
+  });
+  assert.ok(instruction && instruction.includes(compactionOpenWorkGuidance));
+  assert.ok(instruction.indexOf(compactionOpenWorkGuidance) < instruction.indexOf('CLOSING'));
+});
+
 test('buildCompactionInstruction: with the section off the instruction asks for no self-review section but keeps D3, the skills, the checklist and the closing section', () => {
   const instruction = buildCompactionInstruction({
     bakesSummaryGuidance: false,
@@ -686,8 +722,9 @@ test('compactionGapsGuidance: its markers are distinct from the closing section\
   assert.ok(!compactionGapsGuidance.includes(compactionClosingStartMarker) && !compactionGapsGuidance.includes(compactionClosingEndMarker));
 });
 
-test('compactionResumeGuidance: the self-review section, the skills block, the skills sentence, then the checklist — the one text every compaction path carries', () => {
-  assert.equal(compactionResumeGuidanceWithoutGaps, `${compactionSkillsBlockGuidance} ${compactionSkillsGuidance} ${compactionChecklistGuidance}`);
+test('compactionResumeGuidance: the self-review section, the open-work section, the skills block, the skills sentence, then the checklist — the one text every compaction path carries', () => {
+  assert.equal(compactionSkillsAndChecklistGuidance, `${compactionSkillsBlockGuidance} ${compactionSkillsGuidance} ${compactionChecklistGuidance}`);
+  assert.equal(compactionResumeGuidanceWithoutGaps, `${compactionOpenWorkGuidance} ${compactionSkillsAndChecklistGuidance}`);
   assert.equal(compactionResumeGuidance, `${compactionGapsGuidance} ${compactionResumeGuidanceWithoutGaps}`);
   // The hook of the current text skips a compaction by finding the part every variant carries.
   assert.ok(compactionResumeGuidance.includes(compactionResumeGuidanceWithoutGaps), 'the variant without the section is a contiguous substring');

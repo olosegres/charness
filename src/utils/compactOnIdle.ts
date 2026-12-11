@@ -534,22 +534,44 @@ export const compactionGapsGuidance =
   `List the mistakes the agent made in this session, especially REPEATED ones, that a change to its standing instructions (rules, skills, CLAUDE.md / AGENTS.md) could prevent: for each, the mistake, then the concrete instruction change that would prevent it and where that change would go. Put that list in its own section wrapped EXACTLY between a line containing only ${compactionGapsStartMarker} and a line containing only ${compactionGapsEndMarker}, placed before the numbered checklist and before any closing section, and write it in the language the user used in this conversation. If there were no such mistakes, write only the single line ${compactionNoGapsLine} between those two marker lines. The continuing session must only PROPOSE these changes to the user and wait for approval: it must never write or change instructions on its own.`;
 
 /**
- * @description The resume guidance WITHOUT the self-review section: the loaded-skills block, the loaded skills and the
- * next-steps checklist. What a compaction asks for while `/compact_self_review` is off, and the part every variant of
- * {@link compactionResumeGuidance} carries — so the one text the `PreCompact` hook matches to skip a compaction that already
- * holds the guidance, whichever variant the bot sent.
+ * @description The open-work guidance: the summary OPENS with a section on the open work of the WHOLE session — what was
+ * worked on (at any point, not only in its latest topic), what of it is still unfinished, and what the user deferred for
+ * later (still owed, not dropped) — carried over from an earlier summary of the session too, so nothing from before the
+ * latest topic is lost on a compaction. The bot reads nothing out of it, so it has no markers: it is part of the summary the
+ * continuing session and, with `/compact_summary` on, the person read. It says itself that it goes FIRST, ahead of any
+ * template the backend's own compaction prompt prescribes (the OpenCode fork's starts with `## Goals` and asks to keep its
+ * section order), so the order of the sentences in {@link compactionResumeGuidance} stays free. ONE line of printable ASCII
+ * with no double quote or backslash, for the `PreCompact` hook's fixed-string match (see {@link compactionChecklistGuidance}).
  */
-export const compactionResumeGuidanceWithoutGaps = `${compactionSkillsBlockGuidance} ${compactionSkillsGuidance} ${compactionChecklistGuidance}`;
+export const compactionOpenWorkGuidance =
+  'Begin the summary with a section of its own on the open work of the WHOLE session, as the very FIRST thing in the summary, ahead of every other part, heading or template section any other instruction asks for. In it list: (1) what was worked on in this session, at any point and not only in its latest topic; (2) what of that work is still unfinished, item by item, with what is left to do; (3) everything the user deferred or postponed at any point in this session (asked for later, not dropped), which is still owed. Carry over every item an earlier summary of this session still listed as unfinished or deferred, unless the conversation since shows it done or the user dropped it, so that nothing from before the latest topic is lost. If nothing is unfinished and nothing was deferred, say so in one line.';
+
+/**
+ * @description The loaded-skills block, the loaded skills and the next-steps checklist: the shared resume text as it was
+ * before the open-work section, and so the marker the `PreCompact` hook of a process started before that section still
+ * matches (see {@link compactionResumeGuidance}).
+ */
+export const compactionSkillsAndChecklistGuidance = `${compactionSkillsBlockGuidance} ${compactionSkillsGuidance} ${compactionChecklistGuidance}`;
+
+/**
+ * @description The resume guidance WITHOUT the self-review section: the open-work section, the loaded-skills block, the loaded
+ * skills and the next-steps checklist. What a compaction asks for while `/compact_self_review` is off, and the part every variant
+ * of {@link compactionResumeGuidance} carries — so the one text the `PreCompact` hook matches to skip a compaction that already
+ * holds the guidance, whichever variant the bot sent. The open-work sentence goes AHEAD of
+ * {@link compactionSkillsAndChecklistGuidance}, so that older text stays a contiguous part of this one.
+ */
+export const compactionResumeGuidanceWithoutGaps = `${compactionOpenWorkGuidance} ${compactionSkillsAndChecklistGuidance}`;
 
 /**
  * @description What the continuing session needs from EVERY compaction summary — the
- * self-review section, the loaded-skills block, the loaded skills and the next-steps checklist — as the one text each path
+ * self-review section, the open-work section that opens the summary, the loaded-skills block, the loaded skills and the
+ * next-steps checklist — as the one text each path
  * carries: a bot-issued compaction in its instruction ({@link buildCompactionInstruction}),
  * and each backend's own overflow compaction through a bot-installed hook — Claude's
  * `PreCompact` hook (`claudeCompactHook.ts`, which also matches on this exact text to
  * skip a compaction that already carries it) and OpenCode's compaction plugin
- * (`openCodeCompactPlugin.ts`). The checklist stays LAST: each sentence says where it goes in the summary, so the order
- * of the sentences is free.
+ * (`openCodeCompactPlugin.ts`). The open-work section stays FIRST and the checklist LAST: each sentence says where it goes
+ * in the summary, so the order of the sentences is free.
  *
  * A process started before the current text keeps its own hook (adopted across hot reloads, hooks are read at start), and
  * that hook skips a compaction only by finding the text IT carries. The self-review sentence was added ahead of the older
@@ -557,7 +579,9 @@ export const compactionResumeGuidanceWithoutGaps = `${compactionSkillsBlockGuida
  * "load these skills" unconditionally), so such a process's hook no longer finds its text in a bot-issued instruction and
  * appends its own: until that process stops at its idle mark, a `/compact` there reads both texts. Both then lead to the
  * same thing — such a process has no restore hook, so the summary's conditional wording tells it to load the skills again,
- * as its old text does.
+ * as its old text does. The open-work sentence was added ahead of {@link compactionSkillsAndChecklistGuidance} for the same
+ * reason: such a process's hook still finds its text in a bot-issued instruction and adds nothing, but the overflow
+ * compactions its CLI runs by itself get its old text, without the open-work section, until it stops at its idle mark.
  */
 export const compactionResumeGuidance = `${compactionGapsGuidance} ${compactionResumeGuidanceWithoutGaps}`;
 

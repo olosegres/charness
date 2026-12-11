@@ -154,10 +154,13 @@ watchdog with its re-ask, the full-summary post (`postCompactionSummary`) and th
 topic's override. Execution always goes through
 `runThreadCompaction`: only it marks the topic as compacting, so the summary a compaction produces is never
 counted as a turn (a manual compaction used to push the idle stamp back and be compacted again one window
-later). EVERY compaction summary ends with a numbered «what to do next» checklist — item 1 «load these skills» with their exact names
-(left out when none was loaded), then the next steps the summary already records, none invented. ONE text asks for it
-(`compactionResumeGuidance` in `utils/compactOnIdle.ts`: `compactionGapsGuidance` + the skills sentence + `compactionChecklistGuidance`; with `/compact_self_review` OFF
-`compactionResumeGuidanceWithoutGaps`, the last two, picked by `getCompactionResumeGuidance`) and every path carries one of those two:
+later). EVERY compaction summary OPENS with the open work of the WHOLE session (`compactionOpenWorkGuidance`: what was worked on at any
+point, not only in the latest topic, what of it is unfinished, what the user deferred — carried over from an earlier summary too; no markers,
+the bot reads nothing out of it, and the sentence itself says it goes ahead of any template section, e.g. the OpenCode fork's `## Goals`) and
+ends with a numbered «what to do next» checklist — item 1 «load these skills» with their exact names
+(left out when none was loaded), then the next steps the summary already records, none invented. ONE text asks for both
+(`compactionResumeGuidance` in `utils/compactOnIdle.ts`: `compactionGapsGuidance` + the open-work sentence + the skills sentences + `compactionChecklistGuidance`; with `/compact_self_review` OFF
+`compactionResumeGuidanceWithoutGaps`, all but the first, picked by `getCompactionResumeGuidance`) and every path carries one of those two:
 `getCompactionInstruction` here (manual `/compact`, the agent's `compact_conversation`, the idle compaction), the Claude
 `PreCompact` hook and the OpenCode plugin (the CLI's / server's own overflow compactions). Only the idle compaction also asks for the
 closing section (`compact.closingSectionInstruction`, wrapped in the `<<<WHERE_WE_STOPPED>>>` markers), whose LAST part, right before the
@@ -166,9 +169,10 @@ the reply language (`i18n.test.ts` pins that).
 `compactionGapsGuidance` asks for one more section, wrapped in its own `<<<INSTRUCTION_GAPS>>>` markers (one `NO_INSTRUCTION_GAPS` line
 when empty) — the agent's SELF-REVIEW (`/compact_self_review`; the user-facing name, the markers stay internal): its mistakes in the session, repeated ones above all, that a change of its standing instructions could prevent, each
 with the proposed change and where it goes — a PROPOSAL, the agent never edits instructions itself, and it is written in the conversation's
-language (the hook and the plugin are shared by all topics, so no locale is baked in). The older resume text (skills + checklist) stays a
-contiguous substring of the new one — the new sentence goes AHEAD of it — because a process started before a deploy keeps its `PreCompact` hook,
-which skips a compaction by finding exactly that; the current hook's own marker is that same shared part, so it also leaves alone a bot-issued instruction
+language (the hook and the plugin are shared by all topics, so no locale is baked in). The older resume text (skills + checklist,
+`compactionSkillsAndChecklistGuidance`) stays a contiguous substring of the new one — the self-review and open-work sentences go AHEAD of it — because a
+process started before a deploy keeps its `PreCompact` hook, which skips a compaction by finding exactly that (its CLI's own overflow compactions get its
+old text, without the newer sections, until it stops at its idle mark); the current hook's own marker is that same shared part, so it also leaves alone a bot-issued instruction
 WITHOUT the section. **`/compact_self_review` OFF** removes the request from the instruction the bot sends (`runThreadCompaction` reads
 `checkIsCompactSelfReviewEnabled` once and uses it for both the instruction and the posting gate) and from the two prompts the agent's own process builds: the
 hook and the plugin run INSIDE the agent, long after the bot started it, so they cannot be handed the setting — the bot keeps ONE EMPTY FILE per agent session

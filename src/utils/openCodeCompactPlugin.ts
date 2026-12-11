@@ -1,8 +1,11 @@
 /**
  * @description The OpenCode plugin the bot installs so that a compaction OpenCode
  * runs ON ITS OWN when the context overflows also gets the resume guidance — the
- * skills to load again, the self-review section the bot posts to the topic and the
- * next-steps checklist that ends the summary (`compactionResumeGuidance`).
+ * open work of the whole session that opens the summary, the skills to load again,
+ * the self-review section the bot posts to the topic and the next-steps checklist
+ * that ends the summary (`compactionResumeGuidance`). The fork's own template asks
+ * to keep its section order; the open-work sentence says it goes ahead of any
+ * template section, so the fork's prompt needs no change for it.
  *
  * WHY this exists: the resume guidance rides the bot's per-invocation
  * `instruction` (`POST /session/:id/summarize`), which an overflow compaction
@@ -109,7 +112,7 @@ export const legacyOpenCodeCompactPluginId = 'telegramcode-compaction';
  * @description The text the plugin adds to every compaction prompt, with the self-review section (`isWithInstructionGaps`)
  * or without it. OpenCode appends it AFTER the bot's per-invocation instruction, which may end with the
  * F2 closing-section directive ("write nothing after the end marker"), so the text
- * says outright that the skills list and the checklist belong inside the summary.
+ * says outright that the open-work section, the skills list and the checklist belong inside the summary.
  */
 export function getOpenCodeCompactPluginContext(isWithInstructionGaps: boolean): string {
   return `Additional instruction for the summary itself (put it inside the summary, never after a closing section the instructions above require): ${getCompactionResumeGuidance(isWithInstructionGaps)}`;

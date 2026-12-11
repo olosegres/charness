@@ -8,8 +8,8 @@
  * by the CLI itself and has no argument the bot could fill. It summarised with the
  * default prompt: the loaded skills were not named and no next-steps checklist
  * closed the summary, so the continuing session silently stopped following those
- * skills. The hook adds the resume guidance (`compactionResumeGuidance`: the skills
- * to load again, the self-review section the bot posts to the topic, then that checklist). Claude Code runs `PreCompact` hooks before
+ * skills. The hook adds the resume guidance (`compactionResumeGuidance`: the open work of the whole session that opens the
+ * summary, the skills to load again, the self-review section the bot posts to the topic, then that checklist). Claude Code runs `PreCompact` hooks before
  * EVERY compaction (`trigger` `auto` and `manual`) and appends a hook's stdout to
  * that compaction's custom instructions — measured on v2.1.289: an
  * overflow-triggered compaction's summary opened with the line the hook printed.
@@ -19,7 +19,7 @@
  * A bot-issued compaction already carries the same text, so the hook prints
  * nothing when the compaction's `custom_instructions` (part of the JSON the hook
  * reads on stdin) already contain the resume guidance both variants share (the
- * loaded skills and the next-steps checklist) — otherwise the model would get the
+ * open-work section, the loaded skills and the next-steps checklist) — otherwise the model would get the
  * instruction twice.
  *
  * The self-review section is the part `/compact_self_review` switches: the hook runs inside the agent's process, long after
