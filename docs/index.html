@@ -4,8 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Charness (formerly TelegramCode): run Claude Code and OpenCode from Telegram, on your own VPS</title>
-  <meta name="description" content="Self-hosted Telegram bot that runs OpenCode and Claude Code coding agents on your own machine or VPS, driven from your phone. One topic per project, voice input, scheduled prompts, no open ports. Source-available, free for small organizations." />
+  <meta name="description" content="Harness for running Claude Code / OpenCode agents in the cloud or on your laptop, controlled from Telegram or Jira. Every thread is like a terminal tab, plus scheduling and voice control." />
   <link rel="canonical" href="https://github.com/olosegres/charness" />
+  <!-- Everything in <main> down to and including the Quick start steps and its "Full setup" line repeats the top of the repository's README.md (same order and words); change both together. -->
   <style>
     :root { color-scheme: light dark; }
     body {
@@ -17,14 +18,7 @@
       color: #1b1f24;
       background: #ffffff;
     }
-    @media (prefers-color-scheme: dark) {
-      body { color: #e6edf3; background: #0d1117; }
-      a { color: #58a6ff; }
-      code { background: #161b22; }
-      .site-nav { border-bottom-color: #30363d; }
-    }
     h1 { font-size: 2rem; line-height: 1.2; margin-bottom: 0.25rem; }
-    .tagline { font-size: 1.15rem; opacity: 0.85; margin-top: 0; }
     h2 { margin-top: 2.25rem; font-size: 1.3rem; }
     a { color: #0969da; }
     code {
@@ -33,17 +27,50 @@
       border-radius: 4px;
       font-size: 0.9em;
     }
-    ul { padding-left: 1.2rem; }
+    ul, ol { padding-left: 1.2rem; }
     li { margin: 0.35rem 0; }
-    .cta { margin-top: 1.5rem; }
-    footer { margin-top: 3rem; opacity: 0.7; font-size: 0.9rem; }
+
+    .intro { text-align: center; }
+    .intro h1 { font-size: 2.5rem; margin: 0 0 0.5rem; }
+    .intro .tagline { font-size: 1.2rem; line-height: 1.4; font-weight: 600; margin: 0 auto; max-width: 36rem; }
+    .lead { font-size: 1.05rem; }
+    .centered { text-align: center; }
+    .hero { display: block; margin: 1.5rem 0 0; }
+    .hero img {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      height: auto;
+      border: 1px solid #d0d7de;
+      border-radius: 10px;
+    }
+    .jarvis {
+      margin: 1.5rem 0 0;
+      padding: 0.75rem 1rem;
+      border-left: 4px solid #0969da;
+      border-radius: 0 6px 6px 0;
+      background: #f6f8fa;
+    }
+
     .site-nav { padding-bottom: 0.75rem; margin-bottom: 2rem; border-bottom: 1px solid #d0d7de; }
-    .site-nav ul, footer ul { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; list-style: none; margin: 0; padding: 0; }
-    footer ul { margin-bottom: 0.75rem; }
-    .site-nav li, footer li { margin: 0; }
+    .site-nav ul, .site-footer ul { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; list-style: none; margin: 0; padding: 0; }
+    .site-nav li, .site-footer li { margin: 0; }
     .site-nav a[aria-current="page"] { color: inherit; font-weight: 700; text-decoration: none; }
+    .site-footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #d0d7de; font-size: 0.9rem; opacity: 0.85; }
+    /* after the base rules: same specificity, so the later rule wins */
+    @media (prefers-color-scheme: dark) {
+      body { color: #e6edf3; background: #0d1117; }
+      a { color: #58a6ff; }
+      code { background: #161b22; }
+      .site-nav, .site-footer, .hero img { border-color: #30363d; }
+      .jarvis { border-left-color: #1f6feb; background: #161b22; }
+    }
     @media (max-width: 480px) {
+      body { padding: 1.5rem 1rem 3rem; }
       .site-nav ul { gap: 0.3rem 0.8rem; font-size: 0.9rem; }
+      .intro h1 { font-size: 2rem; }
+      .intro .tagline { font-size: 1.05rem; }
+      .lead { font-size: 1rem; }
     }
   </style>
   <script data-goatcounter="https://charness.goatcounter.com/count" async src="//gc.zgo.at/count.v5.js" crossorigin="anonymous" integrity="sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ"></script>
@@ -61,50 +88,71 @@
     </ul>
   </nav>
 
-  <h1>Charness</h1>
-  <p class="tagline">Run OpenCode and Claude Code coding agents on your own machine or VPS, driven from Telegram on your phone.</p>
+  <main>
+  <header class="intro">
+    <h1>Charness</h1>
+    <p class="tagline">Harness for running Claude Code / OpenCode agents in the cloud or on your laptop, controlled from Telegram or Jira.</p>
+  </header>
 
-  <p>
-    Charness (formerly TelegramCode) is a self-hosted Telegram bot that turns Telegram into a terminal
-    for agentic coding CLIs. It runs on your own machine or server and connects out
-    to Telegram only, so there are no open inbound ports. You bind each forum topic
-    (or the bot's own DM) to a project folder, and each topic runs its own isolated
-    OpenCode or Claude Code session that you drive by chat, voice, or file. Topics
-    work like terminal tabs: one topic is one project, and two topics can share a
-    folder for parallel work.
-  </p>
+  <p class="lead"><strong>Charness is a gateway that controls all your Claude Code and OpenCode sessions.</strong> It runs them for you and brings their controls to the entry point you prefer — Telegram and Jira are supported now. In essence, it is a foundation for any AI cloud factory: agents that work around the clock on your own servers, each with its own project, schedule and accounts, handing work to each other and reporting back to you.</p>
 
-  <h2>What it does</h2>
   <ul>
-    <li><strong>Both agents.</strong> OpenCode over its native HTTP+SSE server, and Claude Code via tmux or json-stream.</li>
-    <li><strong>From your phone.</strong> Type, send a voice note (transcribed with Whisper), or drop in a photo, file, or PDF.</li>
-    <li><strong>No open ports.</strong> Outbound-only to Telegram, so it is comfortable to leave on a VPS.</li>
-    <li><strong>Pinned question alerts.</strong> When the agent asks something, the bot pins it so even a muted topic notifies you once.</li>
-    <li><strong>Scheduled and self-driving runs.</strong> Cron, one-shot, or N-times jobs per topic, and the agent can schedule itself.</li>
-    <li><strong>Restart-safe.</strong> Sessions survive both a bot restart and an agent-server restart.</li>
-    <li><strong>Raw terminal.</strong> <code>/terminal</code> binds a topic to a real shell in the project folder.</li>
-    <li><strong>Agent-facing MCP.</strong> The agent sends files, images, and video back to you, posts multiple messages, and schedules itself.</li>
-    <li><strong>12 UI languages.</strong> Source-available, free for small organizations; Node 22.12+.</li>
+    <li><strong>In Telegram</strong> you control your agents through a bot or a group, so it becomes a terminal for OpenCode and Claude Code — every thread is like a terminal tab, plus scheduling and voice control.</li>
+    <li><strong>In Jira</strong> it starts an agent when you assign a ticket to a special user: the agent reads the description, comments and attachments and does the work according to the ticket's status — like a real employee.</li>
   </ul>
 
-  <h2>Install</h2>
-  <p><code>npm install -g charness</code> (the command is <code>charness</code>; the former name, <code>telegramcode</code>, still works)</p>
-  <p>Put your bot token in one <code>.env</code>, launch from your projects folder, and bind a topic. Full setup is in SETUP.md.</p>
+  <p class="centered">It runs fine on your laptop. Put it on a VPS or VDS and your agents keep working while the laptop sleeps. Give an agent a cron schedule and it takes on a recurring task by itself, in the background, while you do something else.</p>
+
+  <picture class="hero">
+    <source srcset="images/hero-v2.webp" type="image/webp" />
+    <img src="images/hero-v2.png" width="1536" height="1024" alt="Charness — all your agents in Telegram; chat, code, ship; powerful slash commands" />
+  </picture>
+
+  <h2 id="use-cases">Use cases</h2>
+  <p>One topic is one AI pipeline: its own project folder, its own agent, its own schedule and checks. Some ways to use it:</p>
+  <ul>
+    <li><strong>Development</strong> — fix bugs, review changes and work through Jira issues: assign a ticket to the agent's user, or drive it from a topic by text or voice.</li>
+    <li><strong>Marketing</strong> — a topic with the product docs and brand notes: the agent drafts copy, landing-page variants and campaign plans and sends the files back.</li>
+    <li><strong>Blogging and content</strong> — draft, edit and illustrate posts in one folder; a scheduled agent can prepare the next draft or the content plan every week.</li>
+    <li><strong>Research</strong> — an agent reads the sources and papers in a notes folder and keeps a running write-up; ask follow-ups in the same topic.</li>
+    <li><strong>Video production</strong> — scripts, cuts, subtitles and renders on a server with the tools installed; the agent sends the finished clips back into the topic.</li>
+    <li><strong>Images</strong> — with an image tool or model connected (an MCP server or a CLI on the server), the agent generates pictures and sends them into the topic.</li>
+    <li><strong>Email and messengers</strong> — with a mail or messenger tool connected (an MCP server), the agent answers an email or sends a message for you; ask it by voice, check the result in the topic.</li>
+    <li><strong>Monitoring and on-call</strong> — a scheduled check runs a command (a service, a deploy, a disk, a URL), stays silent while it passes, and on the first failure tells the topic in one line and wakes the agent with the output.</li>
+    <li><strong>Personal assistant and planning</strong> — reminders and recurring tasks: a morning plan, a weekly review, a "finish this tomorrow at 9" hand-off, all by voice from your phone.</li>
+    <li><strong>Data analysis and reports</strong> — drop a spreadsheet or a CSV into the topic; the agent analyses it and sends back charts and a report, and a cron job rebuilds the report every week.</li>
+    <li><strong>Translation and localization</strong> — an agent keeps a project's locale files in sync: translates new strings and checks the existing ones.</li>
+    <li><strong>Inbox triage and support</strong> — a scheduled agent sorts incoming messages or support requests (through the MCP servers you connect), drafts replies and posts what needs a human.</li>
+    <li><strong>News aggregation</strong> — a morning digest in a topic: the agent collects the sources you list and posts them as one digest message.</li>
+    <li><strong>Tracking new research and publications</strong> — arXiv, blogs, releases of the tools you depend on: a scheduled agent checks them and posts a short summary of what is new.</li>
+  </ul>
+
+  <p class="jarvis">In Telegram it may literally become your J.A.R.V.I.S. 😄 You talk — Charness does the rest. Send a voice note from the street — and an agent on your server opens the browser, calls your APIs, writes code, edits a video, drafts a post, generates an image, answers your email or messages someone for you, and sends you the result. It never sleeps: it keeps working while you do. Plug in a tool — and that becomes one more thing it can do.</p>
+
+  <h2 id="quick-start">Quick start</h2>
+  <ol>
+    <li><code>npm install -g charness</code> (needs Node ≥ 22.12).</li>
+    <li>Put your bot token (from <a href="https://t.me/BotFather">@BotFather</a>) into <code>~/.config/charness/.env</code> as <code>TELEGRAM_BOT_TOKEN=…</code>.</li>
+    <li>Run <code>charness</code> from the folder that holds your projects: <code>cd ~/projects &amp;&amp; charness</code>.</li>
+    <li>In your Telegram group (or the bot's DM): <code>/bind &lt;subfolder&gt;</code> in a topic, then <code>/claude</code> or <code>/opencode</code> and talk to the agent — text or voice.</li>
+  </ol>
+  <p>Full setup — Telegram, Jira, environment, updating: <a href="https://github.com/olosegres/charness/blob/main/SETUP.md">SETUP.md</a></p>
 
   <h2>Links</h2>
-  <ul class="cta">
+  <ul>
     <li><a href="https://github.com/olosegres/charness">GitHub repository</a></li>
     <li><a href="https://github.com/olosegres/charness#readme">README</a> (use cases, quick start, feature map)</li>
     <li><a href="https://github.com/olosegres/charness/blob/main/docs/commands.md">Commands</a> (every command, one section each)</li>
     <li><a href="https://github.com/olosegres/charness/blob/main/docs/troubleshooting.md">Troubleshooting</a></li>
     <li><a href="https://github.com/olosegres/charness/blob/main/SETUP.md">Setup</a> (Telegram, Jira, environment; Docker as an alternative)</li>
     <li><a href="https://github.com/olosegres/charness#faq">FAQ</a></li>
-    <li><a href="https://github.com/olosegres/charness/blob/main/LICENSE">License</a> (source available: free for personal use and small organizations; the prices and how to buy are in the same file)</li>
+    <li><a href="https://github.com/olosegres/charness/blob/main/LICENSE">License</a></li>
     <li><a href="https://www.npmjs.com/package/charness">npm package</a></li>
     <li><a href="https://github.com/olosegres/charness/discussions">Discussions</a></li>
   </ul>
+  </main>
 
-  <footer>
+  <footer class="site-footer">
     <ul>
       <li><a href="index.html">Home</a></li>
       <li><a href="https://github.com/olosegres/charness/blob/main/SETUP.md">Setup</a></li>
@@ -117,7 +165,6 @@
       <li><a href="commercial/privacy.html">Privacy</a></li>
       <li><a href="mailto:charnesshub@gmail.com">Contact</a></li>
     </ul>
-    <p>Source-available, free for small organizations. Built to be driven from a phone.</p>
   </footer>
 </body>
 </html>

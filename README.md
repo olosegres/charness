@@ -1,3 +1,4 @@
+<!-- The top of this file, down to and including the Quick start steps and its "Full setup" line (the badges and the Platforms note excepted), is repeated on the site's home page (docs/index.html) in the same order and words: change both together. -->
 <h1 align="center">Charness</h1>
 
 <p align="center">

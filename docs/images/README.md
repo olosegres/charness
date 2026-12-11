@@ -12,6 +12,10 @@ exact filenames and the portrait `720x1280` size (rendered at `width="360"`).
 | `03-promote-admin.png` | Telegram setup 2. Set up a group | The bot's admin-rights screen with **Manage Topics**, **Delete Messages**, **Pin Messages** ticked. |
 | `04-bind-and-run.png` | Telegram setup 4. Bind a topic | A topic where `/bind <subdir>` then `/claude` (or `/opencode`) was sent and the agent is replying. |
 
+The hero picture is `hero-v2.png` (1536x1024), shown at the top of `README.md`; the site's home page
+(`docs/index.html`) shows `hero-v2.webp`, the same picture compressed for the web, and falls back to the PNG.
+Replace both together.
+
 Notes:
 - Keep every replacement synthetic or fully redact anything private before
   committing (real chat/group/user ids, group name, tokens, home paths). The
