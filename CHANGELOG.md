@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.8.0 — 2026-12-13
+
 **Every compaction summary now opens with the open work of the whole session: what was worked on, what of it is still unfinished, and what you put off for later.** Before, work from earlier in a long session and the things you deferred ("later") could fall out of a summary that dwelt on the latest topic, and the agent then forgot them. Now the summary starts with that section before anything else — for the whole session, not only its latest topic, carrying over what an earlier summary still listed as open until it is done or you drop it. It applies to `/compact`, the idle compaction, the agent's `compact_conversation`, and the compaction Claude Code or OpenCode makes by itself when the context overflows; you see it when the full summary is shown (`/compact_summary`). An agent that was already running when you updated gets it in the compactions the bot starts at once, and in the ones its CLI makes by itself after it is next started (the idle stop does that within an hour).
 
 ## 4.7.0 — 2026-12-09
