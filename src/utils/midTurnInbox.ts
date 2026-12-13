@@ -5,7 +5,6 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { checkIsPidAlive } from './jsonStreamHost';
 import { shellSingleQuote } from './tmuxExec';
 import { dataDirFs } from '../dataDirFs';
-import type { ClaudeEndTurnSend } from '../scheduler/sentReplyRule';
 
 /**
  * @description The per-session mid-turn INBOX of a running Claude agent: text the bot wants the agent to read inside its turn, not
@@ -89,6 +88,16 @@ const endTurnSendLeftLine =
 
 
 /**
+ * The send that ends a turn, as this hook needs it: the send tool's name and the confirmation its result carries. The launch passes
+ * its one `ClaudeEndTurnSend` (`scheduler/sentReplyRule.ts`), which has this shape, to both hooks. Stated here rather than imported:
+ * the inbox stays a leaf that reaches files, the session key, the todo dir and two process helpers only (`limitNotesWiring.test.ts`).
+ */
+export interface MidTurnInboxEndTurnSend {
+  sendToolName: string;
+  confirmation: string;
+}
+
+/**
  * @description The `PostToolUse` hook's shell command. With the inbox dir empty — nearly every tool call — it reads
  * the input whole (the CLI must never write into a closed pipe) and exits; only while an inbox waits does it start
  * `nodePath` (the bot's own, written at every launch) to parse the input ({@link buildInboxHookScript}). It always exits 0 —
@@ -98,7 +107,7 @@ const endTurnSendLeftLine =
  * `agent_id` of its own (measured on Claude Code 2.1.310); taken there, the text would land in the sub-agent's
  * context and count as delivered while the main agent never got it.
  */
-export function buildMidTurnInboxHookCommand(inboxDir: string, nodePath: string = process.execPath, endTurnSend: ClaudeEndTurnSend | null = null): string {
+export function buildMidTurnInboxHookCommand(inboxDir: string, nodePath: string = process.execPath, endTurnSend: MidTurnInboxEndTurnSend | null = null): string {
   const dir = shellSingleQuote(inboxDir);
   const endTurnArguments = endTurnSend === null ? '' : ` ${shellSingleQuote(endTurnSend.sendToolName)} ${shellSingleQuote(endTurnSend.confirmation)}`;
   return [
