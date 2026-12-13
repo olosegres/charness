@@ -886,7 +886,7 @@ const bot = new Telegraf(ENV.botToken, {
 // original, just off-loop and per-thread-serial. MUST be installed before
 // `bot.launch`. The graceful-shutdown path drains it (see `updateDrainTimeoutMs`).
 const updateDispatcher = createUpdateDispatcher({
-  getKey: getUpdateQueueKey,
+  getKey: (update) => getUpdateQueueKey(update, { username: bot.botInfo?.username }),
   onError: (error, update) =>
     console.error(`[dispatch] unhandled error for update ${update.update_id}:`, error),
 });

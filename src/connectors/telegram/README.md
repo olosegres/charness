@@ -27,11 +27,13 @@ documented exemption). It translates telegraf updates into the core's `InboundEv
 ## Incoming updates (`updateDispatcher.ts`)
 
 Long polling enqueues updates without waiting for their handlers. Most updates share the serial
-`"<chatId>:<threadId>"` queue. A new message whose entire text is `/limits`, `/status`, `/whoami` or `/help`
-(with an optional `@botname`) uses `"<chatId>:<threadId>:readOnly"` instead. The four commands run in arrival
-order within that lane but don't wait for long handlers such as `/compact` or `/sleep`. The middleware and
-command routing still run as usual. Commands with arguments, prompts, captions and callback queries stay
-in the normal queue.
+`"<chatId>:<threadId>"` queue. A new message that the bot itself recognises as a bare `/limits`, `/status`, `/whoami`
+or `/help` uses `"<chatId>:<threadId>:readOnly"` instead (`checkIsReadOnlyLaneCommand`). The recognition is the command
+trigger's own, `getTelegramCommand`: a `bot_command` entity at the start, addressed to no other bot (`@botname` of this
+bot is fine), not a forward, no arguments. So a forwarded `/limits` (a prompt for the agent), a `/limits@OtherBot`
+and `/limits switch x` stay in the normal queue. The four commands run in arrival order within the lane but don't wait
+for long handlers such as `/compact` or `/sleep`. The middleware and command routing still run as usual. Prompts,
+captions and callback queries stay in the normal queue.
 
 ## Output transport (`output/`)
 

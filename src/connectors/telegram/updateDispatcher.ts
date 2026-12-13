@@ -25,7 +25,9 @@
 
 import type { ServerResponse } from 'http';
 import type { Update } from 'telegraf/typings/core/types/typegram';
+import type { InboundCommand } from '../../platform/inbound';
 import { createSerialQueue, type SerialQueue } from '../../utils/serialQueue';
+import { getTelegramCommand, type TelegramBotIdentity } from './inbound';
 
 /** Key for updates that carry no chat (inline query, poll, etc.) — one queue. */
 const globalQueueKey = 'global';
@@ -33,7 +35,15 @@ const globalQueueKey = 'global';
 const noThreadId = 0;
 /** Closed list: these commands can bypass the normal queue only without arguments. */
 export const readOnlyCommandNames: readonly string[] = ['limits', 'status', 'whoami', 'help'];
-const bareCommandPattern = /^\/([a-z0-9_]+)(?:@[a-zA-Z0-9_]+)?$/;
+
+/**
+ * @description Whether a command the bot recognised runs in the topic's read-only lane: one of
+ * {@link readOnlyCommandNames} with no argument. The dispatcher's queue choice and the command trigger's «ends no
+ * input step» rule both read this, so the two can never disagree about which commands may overtake the topic's queue.
+ */
+export function checkIsReadOnlyLaneCommand(command: InboundCommand): boolean {
+  return command.args.length === 0 && readOnlyCommandNames.includes(command.name);
+}
 
 function buildQueueKey(chatId: number, threadId: number | undefined): string {
   return `${chatId}:${threadId ?? noThreadId}`;
@@ -46,13 +56,18 @@ function buildQueueKey(chatId: number, threadId: number | undefined): string {
  * ONLY queue serialization and parallelism — routing correctness
  * stays inside the unchanged handler chain, which re-resolves the real
  * `SessionKey` itself. Narrowed on the `Update` union (no `any`).
+ *
+ * The lane is decided by the same recognition the command trigger uses
+ * ({@link getTelegramCommand}): a forwarded `/limits`, a `/limits@OtherBot` or
+ * a text with no command entity is no command of this bot — it is a prompt or
+ * is ignored, so it stays in the normal queue behind a running `/compact`.
  */
-export function getUpdateQueueKey(update: Update): string {
+export function getUpdateQueueKey(update: Update, identity: TelegramBotIdentity): string {
   if ('message' in update) {
     const { message } = update;
     const key = buildQueueKey(message.chat.id, message.message_thread_id);
-    const commandName = 'text' in message ? bareCommandPattern.exec(message.text)?.[1] : undefined;
-    return commandName && readOnlyCommandNames.includes(commandName) ? `${key}:readOnly` : key;
+    const command = 'text' in message ? getTelegramCommand(message, identity) : null;
+    return command && checkIsReadOnlyLaneCommand(command) ? `${key}:readOnly` : key;
   }
   if ('edited_message' in update) {
     return buildQueueKey(update.edited_message.chat.id, update.edited_message.message_thread_id);

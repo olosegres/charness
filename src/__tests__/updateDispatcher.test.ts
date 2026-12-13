@@ -19,13 +19,28 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import type { Message, Update, User } from 'telegraf/typings/core/types/typegram';
-import { createUpdateDispatcher, getUpdateQueueKey, readOnlyCommandNames } from '../connectors/telegram/updateDispatcher';
+import {
+  checkIsReadOnlyLaneCommand,
+  createUpdateDispatcher,
+  getUpdateQueueKey as getQueueKeyForIdentity,
+  readOnlyCommandNames,
+} from '../connectors/telegram/updateDispatcher';
 
 // ── Typed fixture builders (minimal-but-complete Update shapes, no casts) ──
 
 const sender: User = { id: 555, is_bot: false, first_name: 'Tester' };
+/** The bot the dispatcher serves: `/limits@SomeBot` is addressed to it, `/limits@OtherBot` is not. */
+const botIdentity = { username: 'SomeBot' };
+const getUpdateQueueKey = (update: Update): string => getQueueKeyForIdentity(update, botIdentity);
+
+/** The `bot_command` entity Telegram attaches to a typed command: `/name` or `/name@bot`, up to the first space. */
+function getCommandEntities(text: string): Message.TextMessage['entities'] {
+  const match = /^\/\w+(?:@\w+)?/.exec(text);
+  return match ? [{ type: 'bot_command', offset: 0, length: match[0].length }] : undefined;
+}
 
 function buildMessageUpdate(chatId: number, threadId?: number, text = 'hello'): Update.MessageUpdate<Message.TextMessage> {
+  const entities = getCommandEntities(text);
   return {
     update_id: 1,
     message: {
@@ -34,6 +49,7 @@ function buildMessageUpdate(chatId: number, threadId?: number, text = 'hello'): 
       chat: { id: chatId, type: 'supergroup', title: 'Group', is_forum: true },
       from: sender,
       text,
+      ...(entities ? { entities } : {}),
       ...(threadId === undefined ? {} : { message_thread_id: threadId, is_topic_message: true }),
     },
   };
@@ -117,14 +133,15 @@ test('only limits, status, whoami and help are allowlisted for the read-only lan
 });
 
 test('getUpdateQueueKey: bare read-only commands use the topic read-only lane', () => {
-  for (const text of ['/limits', '/limits@SomeBot', '/status', '/whoami', '/help']) {
+  // `/limits ` — the router reads no argument from it, so it is as bare as `/limits`.
+  for (const text of ['/limits', '/limits@SomeBot', '/limits@somebot', '/status', '/whoami', '/help', '/limits ']) {
     assert.equal(getUpdateQueueKey(buildMessageUpdate(-100, 5, text)), '-100:5:readOnly', text);
   }
 });
 
 test('getUpdateQueueKey: arguments, other commands, prompts, captions and taps stay in the normal queue', () => {
   for (const text of [
-    '/limits switch x', '/limits@SomeBot rebuild', '/limits\nclear', '/status now', '/limits ', '/limits\n',
+    '/limits switch x', '/limits@SomeBot rebuild', '/limits\nclear', '/status now',
     '/compact', '/sleep', '/todo', '/topic_status', '/trace', '/limits_autoswitch', 'hello /limits', '/limits@',
   ]) {
     assert.equal(getUpdateQueueKey(buildMessageUpdate(-100, 5, text)), '-100:5', text);
@@ -136,6 +153,32 @@ test('getUpdateQueueKey: arguments, other commands, prompts, captions and taps s
     message: { ...message, photo: [{ file_id: 'photo', file_unique_id: 'unique', width: 10, height: 10 }], caption: '/limits' },
   }), '-100:5', 'photo caption');
   assert.equal(getUpdateQueueKey(buildCallbackQueryUpdate(-100, 5, '/limits')), '-100:5', 'callback query');
+});
+
+test('getUpdateQueueKey: the lane follows the bot\'s own command recognition — what it does not run as a command stays in the normal queue', () => {
+  // Somebody else's `/limits`, forwarded into the topic: the text handler forwards it to the agent as a prompt, so it
+  // must wait in the topic's queue behind a running `/compact` like any prompt.
+  const forwarded = buildMessageUpdate(-100, 5, '/limits');
+  const forwardedUpdate: Update = {
+    update_id: forwarded.update_id,
+    message: { ...forwarded.message, forward_origin: { type: 'user', sender_user: sender } },
+  };
+  assert.equal(getUpdateQueueKey(forwardedUpdate), '-100:5', 'forwarded /limits');
+  // A command the bot is not addressed by is ignored (it falls through), not a read-only command of this bot.
+  assert.equal(getUpdateQueueKey(buildMessageUpdate(-100, 5, '/limits@OtherBot')), '-100:5', '/limits@OtherBot');
+  // Without the `bot_command` entity Telegram attaches to a typed command the text is prose.
+  const { entities: _entities, ...unmarked } = buildMessageUpdate(-100, 5, '/limits').message;
+  assert.equal(getUpdateQueueKey({ update_id: 1, message: unmarked }), '-100:5', '/limits without its command entity');
+  // The bot's username is unknown (not resolved yet): a command addressed to it by name is not recognised.
+  assert.equal(getQueueKeyForIdentity(buildMessageUpdate(-100, 5, '/limits@SomeBot'), {}), '-100:5', 'unknown bot username');
+});
+
+test('checkIsReadOnlyLaneCommand: only an argument-less command of the closed list', () => {
+  for (const name of readOnlyCommandNames) {
+    assert.equal(checkIsReadOnlyLaneCommand({ name, args: [], argsText: '' }), true, `/${name}`);
+    assert.equal(checkIsReadOnlyLaneCommand({ name, args: ['x'], argsText: 'x' }), false, `/${name} x`);
+  }
+  assert.equal(checkIsReadOnlyLaneCommand({ name: 'compact', args: [], argsText: '' }), false, '/compact');
 });
 
 test('getUpdateQueueKey: DM message with no thread → "<chatId>:0"', () => {
