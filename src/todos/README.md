@@ -132,7 +132,9 @@ section. What follows is the board's own use of it.
   call that ENDS the turn (`end_turn: true`, its result confirming a full delivery — the end-turn hook's own test, TGC-69):
   Claude Code runs both hooks of that call, and when the end-turn hook's stop lands first it drops this hook's
   `additionalContext` (measured on 2.1.346: the note was lost in 3 of 6 stopped turns, the file taken every time). Left in
-  place, the inbox is withdrawn at the turn's end like any inbox no tool call can take, and its text stays due.
+  place, the inbox is withdrawn at the turn's end like any inbox no tool call can take, and its text stays due. The tool's name
+  and the confirmation reach this hook and the end-turn hook as arguments of the same launch value, so the two agree by
+  construction (`sendEndTurnHook.test.ts` runs both with a sentence other than the code's).
 - The reminder poll hands every BUSY session what changed since its agent last saw the board (`peekChanges`, never
   marked seen there): Claude gets the inbox written (atomically; the same changes are not rewritten), and the changes
   count as seen once a later poll finds the file gone. OpenCode gets a NOTE INTO ITS RUNNING TURN

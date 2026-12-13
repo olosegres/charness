@@ -151,7 +151,9 @@ prints `{"continue": false}` and Claude Code ends the turn right there — no fu
 sent. Measured on 2.1.346: the turn's `result` is an ordinary success (`stop_reason: tool_use`, `terminal_reason: hook_stopped`,
 an empty `result` text), so the adapter ends it like any other (`claudeJsonStreamSendEndTurn.test.ts`); a failed send never
 reaches `PostToolUse`, and a message written meanwhile runs as the next turn. The inbox hook of the same launch leaves the
-inbox to such a send (the stop can drop that hook's output: `src/todos/README.md`). Then
+inbox to such a send (the stop can drop that hook's output: `src/todos/README.md`). Both hooks get the send tool's name and the
+confirmation sentence as ARGUMENTS from one value of the launch (`ClaudeEndTurnSend`), never from the code they run: the CLI reads its
+settings once while `dist/` changes under it, so a later change of the sentence can only cost an older session the stop, never the note. Then
 the skills restore: 24 `SessionStart` hooks with the matcher `compact` (`hooks/claudeSkillsRestoreHook.ts`, run by the
 bot's own `node`, 30 s `timeout` each), each printing one labelled part (≤ 9,500 characters) of the skills the transcript
 shows were loaded since the previous compaction, every one with its current text read from `<base directory>/SKILL.md`,

@@ -36,6 +36,8 @@ import {
 } from '../utils/claudeCompactHook';
 
 const sendToolName = 'mcp__charness__send_messages_to_user';
+/** The launch's end-turn send as `prepareClaudeCompactHookFlags` builds it: the one value both hooks get. */
+const endTurnSend = { sendToolName, confirmation: sendEndTurnConfirmation };
 const deliveredResult = `Delivered 2 messages: 2 text.\n${sendEndTurnConfirmation} If it goes on, your whole final text is exactly \`Answered via MCP.\``;
 
 /** A `PostToolUse` input as Claude Code writes it for an MCP tool: the result as the tool's content blocks. */
@@ -54,8 +56,8 @@ function buildHookInput(overrides: { toolName?: string; toolInput?: unknown; res
 }
 
 test('the decision: the main agent\'s send marked end_turn whose result confirms a full delivery ends the turn', () => {
-  assert.equal(checkShouldEndTurnAfterSend(buildHookInput(), sendToolName), true);
-  assert.equal(checkShouldEndTurnAfterSend({ ...buildHookInput(), tool_response: { content: [{ type: 'text', text: deliveredResult }] } }, sendToolName), true, 'any response shape that carries the line');
+  assert.equal(checkShouldEndTurnAfterSend(buildHookInput(), endTurnSend), true);
+  assert.equal(checkShouldEndTurnAfterSend({ ...buildHookInput(), tool_response: { content: [{ type: 'text', text: deliveredResult }] } }, endTurnSend), true, 'any response shape that carries the line');
 });
 
 test('the decision: everything else goes on — no mark, end_turn false, a partial delivery, another tool, a sub-agent, another event, a forged line, junk', () => {
@@ -72,7 +74,7 @@ test('the decision: everything else goes on — no mark, end_turn false, a parti
     ['null', null],
     ['an array', [buildHookInput()]],
   ];
-  for (const [label, input] of cases) assert.equal(checkShouldEndTurnAfterSend(input, sendToolName), false, label);
+  for (const [label, input] of cases) assert.equal(checkShouldEndTurnAfterSend(input, endTurnSend), false, label);
 });
 
 test('every end_turn text an OpenCode agent reads too says that only Claude Code ends the turn at the call, and what to write when the turn goes on', () => {
@@ -97,11 +99,11 @@ test('the tool\'s result line: the confirmation only for end_turn with nothing u
 });
 
 test('the hook\'s output: the stop for a confirmed send, nothing for anything else or for input it cannot read', () => {
-  assert.equal(getSendEndTurnHookOutput(JSON.stringify(buildHookInput()), sendToolName), `${sendEndTurnHookOutput}\n`);
+  assert.equal(getSendEndTurnHookOutput(JSON.stringify(buildHookInput()), endTurnSend), `${sendEndTurnHookOutput}\n`);
   assert.deepEqual(JSON.parse(sendEndTurnHookOutput).continue, false);
-  assert.equal(getSendEndTurnHookOutput(JSON.stringify(buildHookInput({ toolInput: { messages: ['x'] } })), sendToolName), '');
-  assert.equal(getSendEndTurnHookOutput('not json', sendToolName), '');
-  assert.equal(getSendEndTurnHookOutput('', sendToolName), '');
+  assert.equal(getSendEndTurnHookOutput(JSON.stringify(buildHookInput({ toolInput: { messages: ['x'] } })), endTurnSend), '');
+  assert.equal(getSendEndTurnHookOutput('not json', endTurnSend), '');
+  assert.equal(getSendEndTurnHookOutput('', endTurnSend), '');
 });
 
 /** Run a hook command through `sh` with `input` on stdin, as Claude Code does: its stdout and exit code. */
@@ -121,7 +123,7 @@ test('the hook command, through a real sh and node: prints the stop for a confir
     const nodeWrapper = path.join(dir, 'node-with-tsx');
     fs.writeFileSync(nodeWrapper, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} --import tsx "$@"\n`, { mode: 0o755 });
     const hookSource = path.join(__dirname, '..', 'hooks', 'claudeSendEndTurnHook.ts');
-    const command = buildSendEndTurnHookCommand({ nodePath: nodeWrapper, hookPath: hookSource, sendToolName });
+    const command = buildSendEndTurnHookCommand({ nodePath: nodeWrapper, hookPath: hookSource, endTurnSend });
     const stopped = runHookCommand(command, JSON.stringify(buildHookInput()));
     assert.deepEqual(stopped, { stdout: `${sendEndTurnHookOutput}\n`, status: 0 });
     const goesOn = runHookCommand(command, JSON.stringify(buildHookInput({ toolInput: { messages: ['progress'] }, resultText: 'Delivered 1 message: 1 text.' })));
@@ -139,7 +141,7 @@ test('the inbox hook beside it (json-stream launch) leaves the inbox to exactly 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'send-end-turn-inbox-'));
   try {
     const inboxDir = path.join(dir, 'inbox');
-    const withEndTurn = buildMidTurnInboxHookCommand(inboxDir, process.execPath, { sendToolName, confirmation: sendEndTurnConfirmation });
+    const withEndTurn = buildMidTurnInboxHookCommand(inboxDir, process.execPath, endTurnSend);
     const plain = buildMidTurnInboxHookCommand(inboxDir);
     const note = buildMidTurnInboxHookOutput('[Accounts note] code word PELICAN-42');
     const runWithInbox = (command: string, input: unknown): { isTaken: boolean; stdout: string } => {
@@ -163,12 +165,12 @@ test('the inbox hook beside it (json-stream launch) leaves the inbox to exactly 
       ['a Bash call', { ...buildHookInput({ toolName: 'Bash', toolInput: { command: 'ls' }, resultText: 'a.txt' }) }],
     ];
     for (const [label, input] of cases) {
-      const isEndingSend = checkShouldEndTurnAfterSend(input, sendToolName);
+      const isEndingSend = checkShouldEndTurnAfterSend(input, endTurnSend);
       const { isTaken, stdout } = runWithInbox(withEndTurn, input);
       assert.equal(isTaken, !isEndingSend, `${label}: taken unless the send ends the turn`);
       assert.equal(stdout, isTaken ? note : '', `${label}: printed only when taken`);
     }
-    assert.equal(checkShouldEndTurnAfterSend(cases[0][1], sendToolName), true, 'precondition: the first case ends the turn');
+    assert.equal(checkShouldEndTurnAfterSend(cases[0][1], endTurnSend), true, 'precondition: the first case ends the turn');
     assert.equal(runWithInbox(plain, buildHookInput()).isTaken, true, 'the tmux launch has no end-turn hook: its inbox hook takes the inbox as before');
     assert.equal(runWithInbox(withEndTurn, buildHookInput({ agentId: 'agent-1' })).isTaken, false, 'a sub-agent never takes it');
   } finally {
@@ -176,8 +178,54 @@ test('the inbox hook beside it (json-stream launch) leaves the inbox to exactly 
   }
 });
 
+test('ROUND 4: both hooks of one launch key on the sentence BAKED into its settings, never on the one in the code they run — after a change of that sentence a session launched before it loses only the stop, never the inbox note', () => {
+  // The review's case: the settings were written with an older sentence, `dist/` (the tool's result, the hook files) now has another.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'send-end-turn-agree-'));
+  try {
+    const nodeWrapper = path.join(dir, 'node-with-tsx');
+    fs.writeFileSync(nodeWrapper, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} --import tsx "$@"\n`, { mode: 0o755 });
+    const hookSource = path.join(__dirname, '..', 'hooks', 'claudeSendEndTurnHook.ts');
+    const inboxDir = path.join(dir, 'inbox');
+    const bakedSend = { sendToolName, confirmation: '[charness] end_turn: the sentence of an older launch.' };
+    assert.notEqual(bakedSend.confirmation, sendEndTurnConfirmation, 'precondition: the code holds another sentence');
+    const endTurnCommand = buildSendEndTurnHookCommand({ nodePath: nodeWrapper, hookPath: hookSource, endTurnSend: bakedSend });
+    const inboxCommand = buildMidTurnInboxHookCommand(inboxDir, process.execPath, bakedSend);
+    const runBoth = (resultSentence: string): { isStopped: boolean; isInboxTaken: boolean } => {
+      fs.mkdirSync(inboxDir, { recursive: true });
+      const file = path.join(inboxDir, 'abc.json');
+      fs.writeFileSync(file, buildMidTurnInboxHookOutput('[Accounts note] code word PELICAN-42'));
+      const input = JSON.stringify(buildHookInput({ resultText: `Delivered 2 messages: 2 text.\n${resultSentence}` }));
+      const isStopped = runHookCommand(endTurnCommand, input).stdout === `${sendEndTurnHookOutput}\n`;
+      runHookCommand(inboxCommand, input);
+      const isInboxTaken = !fs.existsSync(file);
+      fs.rmSync(file, { force: true });
+      return { isStopped, isInboxTaken };
+    };
+    assert.deepEqual(runBoth(bakedSend.confirmation), { isStopped: true, isInboxTaken: false }, 'the baked sentence: the stop, and the note is left for the turn\'s end');
+    assert.deepEqual(runBoth(sendEndTurnConfirmation), { isStopped: false, isInboxTaken: true }, 'the code\'s newer sentence: no stop — so the inbox hook may take the note, which the turn that goes on reads');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a command that passes no confirmation (empty) never stops a turn and never leaves the inbox', () => {
+  const noSentence = { sendToolName, confirmation: '' };
+  assert.equal(checkShouldEndTurnAfterSend(buildHookInput(), noSentence), false);
+  assert.equal(getSendEndTurnHookOutput(JSON.stringify(buildHookInput()), noSentence), '');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'send-end-turn-empty-'));
+  try {
+    const inboxDir = path.join(dir, 'inbox');
+    fs.mkdirSync(inboxDir);
+    fs.writeFileSync(path.join(inboxDir, 'abc.json'), buildMidTurnInboxHookOutput('note'));
+    runHookCommand(buildMidTurnInboxHookCommand(inboxDir, process.execPath, noSentence), JSON.stringify(buildHookInput()));
+    assert.equal(fs.existsSync(path.join(inboxDir, 'abc.json')), false, 'taken as on any call');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the hook command with no hook file (a launch from the sources): reads its input, prints nothing, exits 0', () => {
-  const command = buildSendEndTurnHookCommand({ nodePath: process.execPath, hookPath: '/nonexistent/claudeSendEndTurnHook.js', sendToolName });
+  const command = buildSendEndTurnHookCommand({ nodePath: process.execPath, hookPath: '/nonexistent/claudeSendEndTurnHook.js', endTurnSend });
   assert.deepEqual(runHookCommand(command, JSON.stringify(buildHookInput())), { stdout: '', status: 0 });
 });
 
@@ -198,7 +246,7 @@ test('prepareClaudeCompactHookFlags: every json-stream / per-turn launch kind ca
   try {
     type Groups = Array<{ matcher?: string; hooks: Array<{ command: string; timeout?: number }> }>;
     const readPostToolUse = (flags: string[]): Groups => JSON.parse(fs.readFileSync(flags[1], 'utf-8')).hooks.PostToolUse as Groups;
-    const expectedCommand = buildSendEndTurnHookCommand({ nodePath: process.execPath, hookPath: claudeSendEndTurnHookPath, sendToolName });
+    const expectedCommand = buildSendEndTurnHookCommand({ nodePath: process.execPath, hookPath: claudeSendEndTurnHookPath, endTurnSend });
     for (const unavailableSkillsDir of [null, '/opt/charness/agent-plugin/skills']) {
       for (const isWithFullAutoCompactWindow of [false, true]) {
         const groups = readPostToolUse(prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir }, isWithFullAutoCompactWindow }));
@@ -209,6 +257,11 @@ test('prepareClaudeCompactHookFlags: every json-stream / per-turn launch kind ca
     }
     assert.equal(path.basename(claudeSendEndTurnHookPath), 'claudeSendEndTurnHook.js');
     assert.equal(path.basename(path.dirname(claudeSendEndTurnHookPath)), 'hooks');
+    // Both hooks of the launch carry the same two arguments, the tool's name and the confirmation, in the same quoting.
+    const groups = readPostToolUse(prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: false }));
+    const bakedArguments = `'${sendToolName}' '${sendEndTurnConfirmation}'`;
+    assert.ok(groups[0].hooks[0].command.includes(bakedArguments), 'the inbox hook');
+    assert.ok(groups.find((group) => group.matcher === sendToolName)?.hooks[0].command.includes(bakedArguments), 'the end-turn hook');
     const tmuxGroups = readPostToolUse(prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: null }));
     assert.ok(tmuxGroups.every((group) => group.matcher === undefined), 'the tmux backend is frozen: no end-turn hook');
   } finally {

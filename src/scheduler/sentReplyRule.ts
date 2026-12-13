@@ -47,7 +47,10 @@ export const sendEndTurnArgumentDescription =
 
 /**
  * The sentence the tool's result carries when `end_turn` was set and every item was delivered — the ONLY signal the hook ends the turn on.
- * Text JSON leaves unescaped (no quote, no backslash), so the hook finds it in the raw `tool_response`.
+ * Text JSON leaves unescaped (no quote, no backslash), so the hook finds it in the raw `tool_response`. Both hooks of a launch get it
+ * as an ARGUMENT baked into that launch's settings ({@link ClaudeEndTurnSend}), never from the code they run: Claude Code reads the
+ * settings once at its start while `dist/` changes under it, so a later change of this sentence can only cost a session launched
+ * before it the stop (its baked sentence no longer matches the result), never the inbox note one hook would take and the other drop.
  */
 export const sendEndTurnConfirmation = '[charness] end_turn: every message was delivered; on Claude Code your turn ends here.';
 
@@ -69,6 +72,16 @@ export function getSendEndTurnResultLine(input: { isEndTurn: boolean; undelivere
 /** What the hook prints to end the turn (Claude Code: «If `false`, Claude ends its turn after the hook runs»). */
 export const sendEndTurnHookOutput = JSON.stringify({ continue: false, stopReason: 'The message was delivered; the turn ends here (end_turn).' });
 
+/**
+ * The send that ends a turn, as ONE launch's two `PostToolUse` hooks know it (the end-turn hook and the inbox hook beside it,
+ * `utils/claudeCompactHook.ts`): the send tool's name as Claude Code calls it and the confirmation sentence its result carries. One value
+ * per launch is passed to both, so they always agree on which call ends the turn — the inbox is left exactly where the stop comes.
+ */
+export interface ClaudeEndTurnSend {
+  sendToolName: string;
+  confirmation: string;
+}
+
 /** @description Whether `value` is a plain object. */
 function checkIsObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -76,14 +89,16 @@ function checkIsObject(value: unknown): value is Record<string, unknown> {
 
 /**
  * @description Whether the `PostToolUse` hook input (`hookInput`, the parsed stdin) is a send that ends the turn: the main agent's own
- * (a sub-agent's input carries `agent_id`) call of `sendToolName` with `end_turn: true`, whose result carries
- * {@link sendEndTurnConfirmation} — the tool writes it only when every item was delivered. A failed call never reaches `PostToolUse`.
+ * (a sub-agent's input carries `agent_id`) call of `endTurnSend.sendToolName` with `end_turn: true`, whose result carries
+ * `endTurnSend.confirmation` — the tool writes it only when every item was delivered. A failed call never reaches `PostToolUse`. An
+ * empty confirmation (a command that passed none) matches nothing.
  */
-export function checkShouldEndTurnAfterSend(hookInput: unknown, sendToolName: string): boolean {
-  if (!checkIsObject(hookInput)) return false;
+export function checkShouldEndTurnAfterSend(hookInput: unknown, endTurnSend: ClaudeEndTurnSend): boolean {
+  const { sendToolName, confirmation } = endTurnSend;
+  if (confirmation === '' || !checkIsObject(hookInput)) return false;
   if (hookInput.hook_event_name !== 'PostToolUse' || hookInput.tool_name !== sendToolName) return false;
   if (typeof hookInput.agent_id === 'string' && hookInput.agent_id !== '') return false;
   const toolInput = hookInput.tool_input;
   if (!checkIsObject(toolInput) || toolInput[sendEndTurnArgumentName] !== true) return false;
-  return JSON.stringify(hookInput.tool_response ?? null).includes(sendEndTurnConfirmation);
+  return JSON.stringify(hookInput.tool_response ?? null).includes(confirmation);
 }

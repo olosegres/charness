@@ -5,6 +5,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { checkIsPidAlive } from './jsonStreamHost';
 import { shellSingleQuote } from './tmuxExec';
 import { dataDirFs } from '../dataDirFs';
+import type { ClaudeEndTurnSend } from '../scheduler/sentReplyRule';
 
 /**
  * @description The per-session mid-turn INBOX of a running Claude agent: text the bot wants the agent to read inside its turn, not
@@ -77,19 +78,15 @@ function buildInboxHookScript(isEndTurnSendLeft: boolean): string {
 /**
  * The line that leaves the inbox to a send that ENDS the turn (TGC-69): the call of the tool named by the script's second argument
  * with `end_turn: true` whose result carries the confirmation named by its third — the same test as `scheduler/sentReplyRule.ts`
- * `checkShouldEndTurnAfterSend` (a test runs both on the same inputs). Claude Code runs this hook beside the end-turn hook, and when
+ * `checkShouldEndTurnAfterSend` (a test runs both on the same inputs), on the same two values: the launch passes one
+ * `ClaudeEndTurnSend` to both hooks. Claude Code runs this hook beside the end-turn hook, and when
  * the end-turn hook's stop lands first it drops this hook's `additionalContext` (measured on 2.1.346: lost in 3 of 6 stopped turns,
  * the file taken every time). Left in place, the inbox is withdrawn at the turn's end like any inbox no tool call can take, and its
  * text stays due for the next turn.
  */
 const endTurnSendLeftLine =
-  '    if (process.argv[2] && input.tool_name === process.argv[2] && input.tool_input !== null && typeof input.tool_input === "object" && input.tool_input.end_turn === true && JSON.stringify(input.tool_response === undefined ? null : input.tool_response).includes(process.argv[3])) return;';
+  '    if (process.argv[2] && process.argv[3] && input.tool_name === process.argv[2] && input.tool_input !== null && typeof input.tool_input === "object" && input.tool_input.end_turn === true && JSON.stringify(input.tool_response === undefined ? null : input.tool_response).includes(process.argv[3])) return;';
 
-/** The send that ends a turn, as the end-turn hook knows it: the tool's name and the confirmation its result carries. */
-export interface MidTurnInboxEndTurnSend {
-  sendToolName: string;
-  confirmation: string;
-}
 
 /**
  * @description The `PostToolUse` hook's shell command. With the inbox dir empty — nearly every tool call — it reads
@@ -101,7 +98,7 @@ export interface MidTurnInboxEndTurnSend {
  * `agent_id` of its own (measured on Claude Code 2.1.310); taken there, the text would land in the sub-agent's
  * context and count as delivered while the main agent never got it.
  */
-export function buildMidTurnInboxHookCommand(inboxDir: string, nodePath: string = process.execPath, endTurnSend: MidTurnInboxEndTurnSend | null = null): string {
+export function buildMidTurnInboxHookCommand(inboxDir: string, nodePath: string = process.execPath, endTurnSend: ClaudeEndTurnSend | null = null): string {
   const dir = shellSingleQuote(inboxDir);
   const endTurnArguments = endTurnSend === null ? '' : ` ${shellSingleQuote(endTurnSend.sendToolName)} ${shellSingleQuote(endTurnSend.confirmation)}`;
   return [

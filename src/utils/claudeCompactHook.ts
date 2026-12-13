@@ -59,7 +59,7 @@ import { buildMidTurnInboxHookCommand, getMidTurnInboxDir } from './midTurnInbox
 import { skillsRestoreSlotCount } from './skillsRestore';
 import { claudeFullAutoCompactWindowTokens } from './claudeAutoCompactWindow';
 import { schedulerMcpServerName } from '../scheduler/injection';
-import { sendEndTurnConfirmation } from '../scheduler/sentReplyRule';
+import { sendEndTurnConfirmation, type ClaudeEndTurnSend } from '../scheduler/sentReplyRule';
 import { dataDirFs } from '../dataDirFs';
 
 /**
@@ -182,14 +182,16 @@ export const sendEndTurnHookTimeoutSeconds = 10;
 
 /**
  * @description The shell command of the send's end-turn `PostToolUse` hook (`hooks/claudeSendEndTurnHook.ts`, TGC-69): `nodePath
- * hookPath <send tool name>`, which prints `{"continue": false}` when the send was marked as the turn's last and every item landed. A
- * missing hook file prints nothing; the command reads its input whole and exits 0 — a hook failure must never stop the agent.
+ * hookPath <send tool name> <confirmation>`, which prints `{"continue": false}` when the send was marked as the turn's last and every
+ * item landed. The two values are the launch's `endTurnSend`, the one its inbox hook gets too. A missing hook file prints nothing; the
+ * command reads its input whole and exits 0 — a hook failure must never stop the agent.
  */
-export function buildSendEndTurnHookCommand(input: { nodePath: string; hookPath: string; sendToolName: string }): string {
+export function buildSendEndTurnHookCommand(input: { nodePath: string; hookPath: string; endTurnSend: ClaudeEndTurnSend }): string {
   const hook = shellSingleQuote(input.hookPath);
+  const { sendToolName, confirmation } = input.endTurnSend;
   return [
     `[ -f ${hook} ] || { cat > /dev/null; exit 0; }`,
-    `${shellSingleQuote(input.nodePath)} ${hook} ${shellSingleQuote(input.sendToolName)}`,
+    `${shellSingleQuote(input.nodePath)} ${hook} ${shellSingleQuote(sendToolName)} ${shellSingleQuote(confirmation)}`,
     'exit 0',
   ].join('; ');
 }
@@ -268,6 +270,9 @@ export type ClaudeLaunchHookOptions =
  */
 export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string | null, options: ClaudeLaunchHookOptions): string[] {
   const { skillsRestore } = options;
+  // ONE value for both hooks of this launch, baked into its settings: they agree on which send ends the turn by construction, whatever
+  // `dist/` holds later (a changed sentence then costs a session launched before it the stop, never the inbox note).
+  const endTurnSend: ClaudeEndTurnSend | null = skillsRestore === null ? null : { sendToolName: claudeSendMessagesToolName, confirmation: sendEndTurnConfirmation };
   const isWithFullAutoCompactWindow = options.skillsRestore !== null && options.isWithFullAutoCompactWindow;
   const hookSettings = buildClaudeLaunchHookSettings({
     preCompact: buildPreCompactHookCommand({
@@ -277,14 +282,8 @@ export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string
       offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
     }),
     // Beside the end-turn hook the inbox stays for a send that ends the turn: the stop can drop this hook's output (TGC-69).
-    postToolUse: buildMidTurnInboxHookCommand(
-      getMidTurnInboxDir(dataDir),
-      process.execPath,
-      skillsRestore === null ? null : { sendToolName: claudeSendMessagesToolName, confirmation: sendEndTurnConfirmation },
-    ),
-    sendEndTurn: skillsRestore === null
-      ? null
-      : buildSendEndTurnHookCommand({ nodePath: process.execPath, hookPath: claudeSendEndTurnHookPath, sendToolName: claudeSendMessagesToolName }),
+    postToolUse: buildMidTurnInboxHookCommand(getMidTurnInboxDir(dataDir), process.execPath, endTurnSend),
+    sendEndTurn: endTurnSend === null ? null : buildSendEndTurnHookCommand({ nodePath: process.execPath, hookPath: claudeSendEndTurnHookPath, endTurnSend }),
     sessionStartCompact: skillsRestore === null
       ? []
       : buildSkillsRestoreHookCommands({
