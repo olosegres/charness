@@ -18,6 +18,10 @@
  *     server's does) owes no reminder
  *   → the person's message is posted while the agent is still streaming a sentence (tokens faster than the bot's batch window, nothing
  *     sent yet): the words streamed before the post still reach the topic; the next step sends the answer: no reminder
+ *   → (TGC-69) the agent writes only the start of `Answered via MCP.` and asks a question at once: OpenCode emits no text before its
+ *     question, so the text reaches the bot only when the question lands the streamed text — held by the phrase filter, it still lands
+ *     ABOVE the question (the landing settles the filter); after the answer a step sends and the next closes with the phrase, which
+ *     never reaches the topic
  *
  * Every "no reminder" is read after the next plain message reached the server: a reminder is posted at the turn's idle, ahead of it.
  * The json-stream twin is `midTurnAnswerReminderE2e.test.ts`; the branches no flow reaches (a lost event, a later parent, two posts while
@@ -72,6 +76,10 @@ const sessionIdleLogLine = '[OpenCode] Session idle';
 const abortSwallowedLogLine = '[OpenCode] Swallowed bot-issued abort';
 /** Faster than the bot's 500 ms batch window: each token restarts it, so nothing streamed is sent while the tokens keep coming. */
 const tokenIntervalMs = 100;
+/** The start of the `Answered via MCP.` phrase and no more: the phrase filter holds such a text until it can tell what it is. */
+const phraseStartText = 'Answered';
+const closingPhraseText = '`Answered via MCP.`';
+const secondQuestion = { requestId: 'que_mid_turn_2', header: 'Lexer', question: 'Which lexer should I write?', labels: ['hand-written', 'generated'] } as const;
 const question = { requestId: 'que_mid_turn_1', header: 'Parser', question: 'Which parser should I write?', labels: ['recursive descent', 'table-driven'] } as const;
 
 let layout: IsolatedInstanceLayout | null = null;
@@ -309,5 +317,29 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     await idleAndWait(sessionId);
     await runPlainTurn('OC-21');
     assert.equal(countReminderPrompts(), remindersBefore);
+  });
+
+  it('a text that is only the start of «Answered via MCP.», written right before a question, lands above the question; the closing phrase after a send is hidden', async () => {
+    const sessionId = getTopicSessionId();
+    await sendPrompt('OC-22 write the lexer');
+    fakeOpenCode.emitSessionBusy(sessionId);
+    // In the same instant: the text (still in the adapter's batch window) and the question, which the adapter emits at once.
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-22_a', phraseStartText);
+    fakeOpenCode.emitQuestionAsked(sessionId, secondQuestion.requestId, [{ question: secondQuestion.question, header: secondQuestion.header, options: secondQuestion.labels.map((label) => ({ label })) }]);
+    const questionMessage = await topic.waitForMessage('the question with its buttons', (message) =>
+      message.text.includes(secondQuestion.question) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')));
+    // The held start is settled within the filter's hold at the latest: wait it out, then read where it landed.
+    const startMessage = await topic.waitForMessage('the start of the phrase', (message) => message.text === phraseStartText, replyTimeoutMs);
+    assert.ok(startMessage.message_id < questionMessage.message_id, 'the text written before the question lands above it');
+    await topic.tapAndAwaitAnswer(questionMessage, 'qa_0_0');
+    await getCharness().waitFor('the answer to reach the server', replyTimeoutMs, () => fakeOpenCode.listRequests('POST', `/question/${secondQuestion.requestId}/reply`).length === 1);
+    // The next step sends the answer, and the one after it closes with the phrase.
+    fakeOpenCode.emitToolPart(sessionId, 'msg_OC-22_b', sendMessagesAgentToolName, { status: 'completed', title: 'send' });
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-22_c', closingPhraseText);
+    await idleAndWait(sessionId);
+    await runPlainTurn('OC-23');
+    const phraseMessages = topic.listMessages().filter((message) => /answered via/i.test(message.text));
+    assert.deepEqual(phraseMessages.map((message) => message.text), [], 'the closing phrase never reached the topic');
+    assert.ok(getCharness().output.includes(`[Bot] hid the agent's «Answered via MCP.» final text ${group.id}:${threadId} (${closingPhraseText.length} chars)`), 'the bot logs that it hid it');
   });
 });

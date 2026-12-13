@@ -17243,8 +17243,11 @@ async function landStreamedOutputOfThread(key: SessionKey): Promise<void> {
   // before that queue is landed.
   getThreadAdapter(key).flushPendingOutput?.(key);
   // What lands here goes above messages of their own (a send's, an answer's, a question): a boundary of the agent's text. A text the
-  // `Answered via MCP.` filter holds lands with it (or is hidden), and the agent's next text starts a message — so its closing phrase is
-  // hidden even when the text before the call reached the bot only now, after the tool's status (json-stream: the poll read both at once).
+  // `Answered via MCP.` filter holds lands with it (or is hidden) instead of 2.5 s later BELOW those messages, and the agent's next text
+  // starts a message. It decides where the call has no status of its own ahead of it: OpenCode (its tool status is debounced, its
+  // question comes with none) and a json-stream question (`AskUserQuestion` shows no status), where the text written just before the
+  // call reaches the bot only through the flush above. A json-stream tool call never needs it — the CLI writes its `tool_use` line
+  // before it runs the tool, and the flush reads it first, so the tool's status has already settled the filter.
   answeredPhraseFilter.settle(key);
   await getOutboundFor(key).finalize(key);
 }

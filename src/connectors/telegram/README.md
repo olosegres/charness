@@ -35,8 +35,9 @@ optional — is hidden on every backend, in every view and in DM and group alike
 final text …` (in the output trace it is an `emit` with no `sendTry`). Streamed in parts, a text that STARTS a message and may still
 become the phrase is held (at most 2.5 s after its last part) until a part shows it is something else — then it is posted whole, as
 one text with its first part's hints — or a boundary settles it: a tool's status (json-stream flushes the text written before the call
-first), the landing before a send's, an answer's or a question's own messages (`landStreamedOutputOfThread`: text the poll read only
-then still lands above them, and the closing text after them is a new start), a question, json-stream's turn end, a teardown, a final
+first), the landing before a send's, an answer's or a question's own messages (`landStreamedOutputOfThread`: a text that reaches the
+bot only then — OpenCode, whose tool status is debounced and whose question has none, or a json-stream question — still lands above
+them, and the closing text after them is a new start), a question, json-stream's turn end, a teardown, a final
 frame, a graceful shutdown (the held text joins the final send attempt). Text in the middle of a message (no boundary since the text
 before it; a tmux delta that starts a new paragraph is a new start, as in the group transport) is never held, so the phrase inside a
 longer answer, or with more after it, is posted untouched. Sub-agent chunks and a streamed compaction summary bypass it.
