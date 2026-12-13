@@ -1,7 +1,6 @@
 /**
- * @description Coverage for `src/updateDispatcher.ts` — the off-loop update
- * dispatcher that decouples Telegraf's long-polling intake/ACK from per-handler
- * latency.
+ * @description Coverage for the dispatcher that decouples Telegram long-polling
+ * intake/ACK from per-handler latency.
  *
  * The whole point is: enqueue per-thread-serial, return immediately, run the
  * real chain off the polling loop. These tests pin:
@@ -19,15 +18,14 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import type { Update } from 'telegraf/typings/core/types/typegram';
-import type { User } from 'telegraf/typings/core/types/typegram';
-import { createUpdateDispatcher, getUpdateQueueKey } from '../connectors/telegram/updateDispatcher';
+import type { Message, Update, User } from 'telegraf/typings/core/types/typegram';
+import { createUpdateDispatcher, getUpdateQueueKey, readOnlyCommandNames } from '../connectors/telegram/updateDispatcher';
 
 // ── Typed fixture builders (minimal-but-complete Update shapes, no casts) ──
 
 const sender: User = { id: 555, is_bot: false, first_name: 'Tester' };
 
-function buildMessageUpdate(chatId: number, threadId?: number): Update {
+function buildMessageUpdate(chatId: number, threadId?: number, text = 'hello'): Update.MessageUpdate<Message.TextMessage> {
   return {
     update_id: 1,
     message: {
@@ -35,7 +33,7 @@ function buildMessageUpdate(chatId: number, threadId?: number): Update {
       date: 1_700_000_000,
       chat: { id: chatId, type: 'supergroup', title: 'Group', is_forum: true },
       from: sender,
-      text: 'hello',
+      text,
       ...(threadId === undefined ? {} : { message_thread_id: threadId, is_topic_message: true }),
     },
   };
@@ -54,7 +52,7 @@ function buildDmMessageUpdate(chatId: number): Update {
   };
 }
 
-function buildCallbackQueryUpdate(chatId: number, threadId: number): Update {
+function buildCallbackQueryUpdate(chatId: number, threadId: number, text = 'pick one'): Update {
   return {
     update_id: 3,
     callback_query: {
@@ -68,7 +66,7 @@ function buildCallbackQueryUpdate(chatId: number, threadId: number): Update {
         chat: { id: chatId, type: 'supergroup', title: 'Group', is_forum: true },
         message_thread_id: threadId,
         is_topic_message: true,
-        text: 'pick one',
+        text,
       },
     },
   };
@@ -112,6 +110,32 @@ const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 test('getUpdateQueueKey: message in a forum topic → "<chatId>:<threadId>"', () => {
   assert.equal(getUpdateQueueKey(buildMessageUpdate(-100, 42)), '-100:42');
+});
+
+test('only limits, status, whoami and help are allowlisted for the read-only lane', () => {
+  assert.deepEqual([...readOnlyCommandNames].sort(), ['help', 'limits', 'status', 'whoami']);
+});
+
+test('getUpdateQueueKey: bare read-only commands use the topic read-only lane', () => {
+  for (const text of ['/limits', '/limits@SomeBot', '/status', '/whoami', '/help']) {
+    assert.equal(getUpdateQueueKey(buildMessageUpdate(-100, 5, text)), '-100:5:readOnly', text);
+  }
+});
+
+test('getUpdateQueueKey: arguments, other commands, prompts, captions and taps stay in the normal queue', () => {
+  for (const text of [
+    '/limits switch x', '/limits@SomeBot rebuild', '/limits\nclear', '/status now', '/limits ', '/limits\n',
+    '/compact', '/sleep', '/todo', '/topic_status', '/trace', '/limits_autoswitch', 'hello /limits', '/limits@',
+  ]) {
+    assert.equal(getUpdateQueueKey(buildMessageUpdate(-100, 5, text)), '-100:5', text);
+  }
+
+  const { update_id, message: { text: _text, ...message } } = buildMessageUpdate(-100, 5);
+  assert.equal(getUpdateQueueKey({
+    update_id,
+    message: { ...message, photo: [{ file_id: 'photo', file_unique_id: 'unique', width: 10, height: 10 }], caption: '/limits' },
+  }), '-100:5', 'photo caption');
+  assert.equal(getUpdateQueueKey(buildCallbackQueryUpdate(-100, 5, '/limits')), '-100:5', 'callback query');
 });
 
 test('getUpdateQueueKey: DM message with no thread → "<chatId>:0"', () => {
@@ -177,6 +201,36 @@ test('different-key dispatches run concurrently (second starts before first ends
   releaseFirst();
   await dispatcher.drainIdle(1000);
   assert.equal(firstDone, true);
+});
+
+test('read-only commands run in FIFO order while the normal queue of the same topic is blocked', async () => {
+  const dispatcher = createUpdateDispatcher({ getKey: getUpdateQueueKey });
+  const events: string[] = [];
+  let releaseLimits = () => {};
+  const limitsGate = new Promise<void>((resolve) => { releaseLimits = resolve; });
+  const nextTick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  dispatcher.dispatch(buildMessageUpdate(-100, 5, '/compact'), () => {
+    events.push('compact:start');
+    return new Promise<void>(() => {});
+  });
+  dispatcher.dispatch(buildMessageUpdate(-100, 5, '/limits'), async () => {
+    events.push('limits:start');
+    await limitsGate;
+    events.push('limits:end');
+  });
+  dispatcher.dispatch(buildMessageUpdate(-100, 5, '/help'), async () => {
+    events.push('help');
+  });
+  dispatcher.dispatch(buildMessageUpdate(-100, 5), async () => {
+    events.push('prompt');
+  });
+
+  await nextTick();
+  assert.deepEqual(events, ['compact:start', 'limits:start']);
+  releaseLimits();
+  await nextTick();
+  assert.deepEqual(events, ['compact:start', 'limits:start', 'limits:end', 'help']);
 });
 
 // ── (4) dispatch returns immediately, does not await run ────────────────────

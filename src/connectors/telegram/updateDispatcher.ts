@@ -14,8 +14,8 @@
  * **The fix.** Wrap `bot.handleUpdate` so it ENQUEUES the real work into a
  * per-thread serial queue and resolves immediately. `Promise.all` then resolves
  * at once, the next `getUpdates` (ACK + new batch) fires now, and the real
- * middleware chain runs off the polling loop — per-thread-serial, cross-thread
- * parallel.
+ * middleware chain runs off the polling loop. Each topic's normal queue stays
+ * serial; bare read-only commands run in a separate serial lane for that topic.
  *
  * **ACK-before-process is accepted** (matches the existing `voiceQueue`): the
  * offset is sent as soon as the update is enqueued, so an update queued but not
@@ -31,6 +31,9 @@ import { createSerialQueue, type SerialQueue } from '../../utils/serialQueue';
 const globalQueueKey = 'global';
 /** Stand-in thread id for chats without a forum topic (DMs, basic groups). */
 const noThreadId = 0;
+/** Closed list: these commands can bypass the normal queue only without arguments. */
+export const readOnlyCommandNames: readonly string[] = ['limits', 'status', 'whoami', 'help'];
+const bareCommandPattern = /^\/([a-z0-9_]+)(?:@[a-zA-Z0-9_]+)?$/;
 
 function buildQueueKey(chatId: number, threadId: number | undefined): string {
   return `${chatId}:${threadId ?? noThreadId}`;
@@ -38,14 +41,18 @@ function buildQueueKey(chatId: number, threadId: number | undefined): string {
 
 /**
  * @description Coarse serialization key for a RAW Telegram update:
- * `"<chatId>:<threadId>"`, or `"global"` for updates with no chat. It governs
- * ONLY queue serialization + cross-thread parallelism — routing correctness
+ * `"<chatId>:<threadId>"`, `"<chatId>:<threadId>:readOnly"` for a bare read-only
+ * command, or `"global"` for updates with no chat. It governs
+ * ONLY queue serialization and parallelism — routing correctness
  * stays inside the unchanged handler chain, which re-resolves the real
  * `SessionKey` itself. Narrowed on the `Update` union (no `any`).
  */
 export function getUpdateQueueKey(update: Update): string {
   if ('message' in update) {
-    return buildQueueKey(update.message.chat.id, update.message.message_thread_id);
+    const { message } = update;
+    const key = buildQueueKey(message.chat.id, message.message_thread_id);
+    const commandName = 'text' in message ? bareCommandPattern.exec(message.text)?.[1] : undefined;
+    return commandName && readOnlyCommandNames.includes(commandName) ? `${key}:readOnly` : key;
   }
   if ('edited_message' in update) {
     return buildQueueKey(update.edited_message.chat.id, update.edited_message.message_thread_id);
@@ -120,8 +127,8 @@ export interface UpdateDispatcher {
 }
 
 /**
- * @description Build the per-thread serial dispatcher. One {@link SerialQueue}
- * per key (created lazily; the map is bounded by the number of active topics);
+ * @description Build the per-key serial dispatcher. One {@link SerialQueue}
+ * per key (created lazily; up to two per topic, plus the global queue);
  * different keys run concurrently.
  */
 export function createUpdateDispatcher(deps: UpdateDispatcherDeps): UpdateDispatcher {

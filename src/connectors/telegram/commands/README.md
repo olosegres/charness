@@ -248,7 +248,7 @@ on the predecessor) only once the delivery is known. Until then a re-ask that la
 predecessor alone (`settleReAskedPredecessor` skips a pending answer); a label that reached no session puts the record back and
 finishes what the idle fire skipped (`finishReAskAfterNumberFoundNoSession`): the fire has not run — it asks the question itself;
 its send is in flight — it settles the old message when the copy lands; it ran and sent nothing (the record was taken) — the re-ask
-is posted now and the old message points at it, or ends «not answered» if that send fails. Updates of one topic run one at a time (`updateDispatcher`), so two
+is posted now and the old message points at it, or ends «not answered» if that send fails. Updates that answer questions share the topic's normal serial queue (`updateDispatcher`), so two
 taps never interleave. Whatever else ends the record goes through `closeReAskedQuestion`, which sets the ending `unanswered`: the
 callers are `clearThreadCompaction` (the conversation ended), `notePersonActivity` (a person wrote something else, also into a
 starting or stopping session, and also while the compaction runs — the re-ask is then not posted — a tap or a number has taken its
@@ -636,6 +636,8 @@ OpenCode account as `/accounts` names it, `formatOpenCodeAccountButtonName`; a n
 the active row only, no model, no usage, no ⛔; an account that cannot work and that a sign-in mends (`checkIsClaudeUsabilityMendedBySignIn`: not an organization's switch) is the row `🔑 <program> · <account>` (kind `claudeSignIn`) whose button is NOT an indexed `lim_c_` one but
 `/accounts`' sign-in callback `acct_signin_<name>` (name baked in, handled by `claudeAccounts.ts`: it starts the same sign-in as 🔑 and leaves the message as it is) — never a switch target. «⏭ Skip once» (the shared `buildSkipArmedRetryCallbackData`) ends the board while a limit wait is armed.
 The usage is refreshed through the `refreshUsage` port when the board OPENS (bounded, `refreshUsageWithinBudget`); a tap re-renders off the cache.
+The bare command opens the board in the dispatcher's read-only lane, even while `/compact` holds the normal queue;
+its taps and argument forms stay in the normal queue.
 
 A tap in a topic: an unbound topic is told to bind a folder first; a Claude row goes through the `pickClaudeAccount` port (the `/accounts` pick: login check, then the
 switch path), except the ✓ row, which opens the shared model page of the topic's account (the adapter's aliases, from `listClaudeModels`); an OpenCode row opens

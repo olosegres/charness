@@ -8,6 +8,7 @@
  *   → `/compact`: the agent gets the summary guidance, the loaded skills and the next-steps checklist, the checklist
  *     being the LAST thing it reads (no closing section is asked for, so it ends the summary) — without it the
  *     continuing session skipped reloading its skills and worked without them
+ *   → during that compaction `/limits` posts the board; a plain prompt waits until the compaction is done
  *
  * The idle compaction (which asks for the closing section too) is pinned in `backgroundTaskStopE2e.test.ts`, the one
  * the agent arms itself (`compact_conversation`) in `jiraPromptE2e.test.ts`; the CLI's own overflow compaction goes
@@ -26,7 +27,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeClaudeLogFileNames, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeCompactionDelayFileName, fakeClaudeLogFileNames, type FakeClaudePrompt, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -62,11 +63,14 @@ const projectFolder = 'compaction-instruction';
 const topicKey = `${group.id}:${topicThreadId}`;
 const launchLine = 'Launching Telegraf bot (long polling';
 const firstPromptLabel = 'CMP-1';
+const meanwhilePrompt = 'CMP-2 [fake:answer] what should we do next?';
 
 const bootTimeoutMs = 60 * 1000;
 const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
 const compactionTimeoutMs = 30 * 1000;
+// Longer than the board's refresh budget (2 s) plus a poll and send round trip.
+const compactionDelayMs = 6 * 1000;
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -148,13 +152,38 @@ describe('The instruction a manual /compact gives the agent: built charness, fak
   });
 
   it('a manual /compact tells the agent to end the summary with the skills-first next-steps checklist, and asks for no closing section', async () => {
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeCompactionDelayFileName), String(compactionDelayMs));
     const compactionsBefore = listCompactions().length;
-    fakeTelegram.pushOperatorMessage(topicThreadId, '/compact');
+    await topic.sendAndAwaitReply('/compact', 'Compacting the session context');
+    const sendsBefore = fakeTelegram.listCalls('sendMessage').length;
+    fakeTelegram.pushOperatorMessage(topicThreadId, '/limits');
+    fakeTelegram.pushOperatorMessage(topicThreadId, meanwhilePrompt);
     await getCharness().waitFor('the compaction to reach the agent', compactionTimeoutMs, () => listCompactions().length > compactionsBefore);
 
     const { instruction } = listCompactions()[compactionsBefore];
     assert.equal(instruction, `${compactionSummaryGuidance}\n\n${compactionResumeGuidance}`, 'the summary guidance, then the loaded skills and the checklist');
     assert.ok(instruction.endsWith(compactionChecklistGuidance), 'the checklist is the last thing the agent reads');
     assert.ok(!instruction.includes(compactionClosingStartMarker) && !instruction.includes(compactionClosingEndMarker), 'a manual /compact asks for no closing section');
+
+    const topicSends = () => fakeTelegram.listCalls('sendMessage').slice(sendsBefore)
+      .filter((call) => call.payload.message_thread_id === topicThreadId);
+    const isBoard = (text: unknown) => String(text).includes('Choose the active model:');
+    const isCompacted = (text: unknown) => String(text).startsWith('✅ Context compacted');
+    await getCharness().waitFor('the board and the compaction completion to be sent', replyTimeoutMs, () => {
+      const sends = topicSends();
+      return sends.some((call) => isBoard(call.payload.text)) && sends.some((call) => isCompacted(call.payload.text));
+    });
+    const sends = topicSends();
+    const boardIndex = sends.findIndex((call) => isBoard(call.payload.text));
+    const compactedIndex = sends.findIndex((call) => isCompacted(call.payload.text));
+
+    let prompt: FakeClaudePrompt | undefined;
+    await getCharness().waitFor('the agent to read the prompt typed during compaction', agentStartTimeoutMs, () => {
+      prompt = readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts))
+        .find((record) => record.text.includes(meanwhilePrompt));
+      return prompt !== undefined;
+    });
+    assert.ok(prompt && prompt.readAt >= sends[compactedIndex].receivedAtMs, 'the prompt must reach the agent only after the compaction completion is sent');
+    assert.ok(boardIndex < compactedIndex, `the /limits board must be sent before the compacted line (board #${boardIndex}, compacted #${compactedIndex})`);
   });
 });

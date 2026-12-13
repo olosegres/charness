@@ -24,6 +24,15 @@ documented exemption). It translates telegraf updates into the core's `InboundEv
   `keepVisible` or tappable `options` finalizes in-flight output FIRST, then posts as its own message, then pins.
   `setActivity` `working` drives the typing loader, `starting` is ONE typing ping.
 
+## Incoming updates (`updateDispatcher.ts`)
+
+Long polling enqueues updates without waiting for their handlers. Most updates share the serial
+`"<chatId>:<threadId>"` queue. A new message whose entire text is `/limits`, `/status`, `/whoami` or `/help`
+(with an optional `@botname`) uses `"<chatId>:<threadId>:readOnly"` instead. The four commands run in arrival
+order within that lane but don't wait for long handlers such as `/compact` or `/sleep`. The middleware and
+command routing still run as usual. Commands with arguments, prompts, captions and callback queries stay
+in the normal queue.
+
 ## Output transport (`output/`)
 
 Chosen once at boot by `CHAT_MODE` — an internal detail of this connector, not the platform seam.
