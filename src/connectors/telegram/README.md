@@ -32,8 +32,10 @@ or `/help` uses `"<chatId>:<threadId>:readOnly"` instead (`checkIsReadOnlyLaneCo
 trigger's own, `getTelegramCommand`: a `bot_command` entity at the start, addressed to no other bot (`@botname` of this
 bot is fine), not a forward, no arguments. So a forwarded `/limits` (a prompt for the agent), a `/limits@OtherBot`
 and `/limits switch x` stay in the normal queue. The four commands run in arrival order within the lane but don't wait
-for long handlers such as `/compact` or `/sleep`. The middleware and command routing still run as usual. Prompts,
-captions and callback queries stay in the normal queue.
+for long handlers such as `/compact` or `/sleep`. The middleware and command routing still run as usual, except that
+a lane command ends no pending input step (`handleRoutedCommandMessage` skips `exitPendingInputModes` for it): it can
+overtake the update that is the step's answer — a pasted key, a folder name —, and ending the step first would send
+that answer to the agent as a prompt. Prompts, captions and callback queries stay in the normal queue.
 
 ## Output transport (`output/`)
 

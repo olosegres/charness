@@ -41,6 +41,7 @@ import {
 import type { TopicSpeaker } from '../connectors/telegram/commands/botCore';
 import { getTelegramCommand } from '../connectors/telegram/inbound';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { readOnlyCommandNames } from '../connectors/telegram/updateDispatcher';
 import type { SessionKey } from '../sessionKey';
 
 const identity = { username: 'myCodeBot', userId: 1000 };
@@ -156,7 +157,7 @@ test('`pair` is deliberately NOT on the router, so /pair falls through to its ra
 test('a routed command from an authorised sender runs the full chain, without next()', async () => {
   const run = makeRun(authorisedKey);
 
-  await handleRoutedCommandMessage(makeCommandContext('/status'), run.next, run.deps);
+  await handleRoutedCommandMessage(makeCommandContext('/model'), run.next, run.deps);
 
   assert.deepEqual(run.calls, [
     'authorise',
@@ -236,10 +237,32 @@ test('a talker\'s admin-only command gets the one refusal line and reaches nothi
 });
 
 test('an admin still runs every command — flagged for talkers or not — through the full chain', async () => {
-  for (const name of ['model', 'status', 'bind']) {
+  for (const name of ['model', 'bind', 'compact', 'sleep']) {
     const run = makeRun(authorisedKey, 'admin');
     await handleRoutedCommandMessage(makeCommandContext(`/${name}`), run.next, run.deps);
     assert.deepEqual(run.calls, ['authorise', 'exitPendingInputModes', 'noteActivity', 'deliverInbound'], `/${name}`);
+  }
+});
+
+// ─── the read-only lane: a bare /limits, /status, /whoami, /help may run AHEAD of the topic's earlier updates ───
+
+test('a bare read-only-lane command never ends an input step: it may run ahead of the update that is the step\'s answer (an API key paste, a folder name)', async () => {
+  // The lane lets these four overtake a slow update of the same topic, so a pending `/connect` key or `/bind` name
+  // answered by that earlier update would be cancelled first and the answer would reach the agent as a prompt.
+  for (const name of readOnlyCommandNames) {
+    for (const text of [`/${name}`, `/${name}@myCodeBot`]) {
+      const run = makeRun(authorisedKey, 'admin');
+      await handleRoutedCommandMessage(makeCommandContext(text), run.next, run.deps);
+      assert.deepEqual(run.calls, ['authorise', 'noteActivity', 'deliverInbound'], text);
+    }
+  }
+});
+
+test('the same commands WITH an argument run in the normal queue in order, so they still end an input step', async () => {
+  for (const text of ['/limits switch x', '/limits rebuild', '/status now', '/help limits']) {
+    const run = makeRun(authorisedKey, 'admin');
+    await handleRoutedCommandMessage(makeCommandContext(text), run.next, run.deps);
+    assert.deepEqual(run.calls, ['authorise', 'exitPendingInputModes', 'noteActivity', 'deliverInbound'], text);
   }
 });
 

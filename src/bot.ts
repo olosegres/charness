@@ -148,6 +148,7 @@ import { gracefulShutdown } from './shutdown';
 import {
   createUpdateDispatcher,
   installUpdateDispatcher,
+  checkIsReadOnlyLaneCommand,
   getUpdateQueueKey,
 } from './connectors/telegram/updateDispatcher';
 import { classifyBoot } from './bootClassifier';
@@ -7388,7 +7389,8 @@ function checkIsEscapeCommandText(messageText: string): boolean {
 }
 
 /**
- * @description Running ANY command exits the single-purpose input modes an
+ * @description Running ANY command — except a bare read-only-lane one, which may overtake the
+ * topic's queue (`checkIsReadOnlyLaneCommand`) — exits the single-purpose input modes an
  * earlier command armed:
  *  - `/bind`'s create-folder await-name mode — that flow only expects a plain
  *    folder-name message, never a command (the picker's create button re-arms
@@ -7476,7 +7478,10 @@ export async function handleRoutedCommandMessage<TContext extends { message: Mes
       return;
     }
     // A talker's command never ends an input step an admin armed: it is not the admin's own next word.
-  } else {
+  } else if (!checkIsReadOnlyLaneCommand(parsed)) {
+    // A read-only-lane command (bare `/limits`, `/status`, `/whoami`, `/help`) can run AHEAD of the topic's earlier
+    // updates, so it must change nothing they depend on: ending a pending input step here would cancel the step
+    // before its own answer (a pasted API key, a folder name) is handled, and the answer would reach the agent as a prompt.
     await deps.exitPendingInputModes(key, ctx.message.text);
   }
   deps.noteActivity(key);
