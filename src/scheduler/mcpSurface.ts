@@ -296,7 +296,7 @@ When to use it:
 • You produced a file/chart/screenshot/video to deliver → send_file_to_user (images over ${telegramPhotoMaxSidePx} px go as a file). Videos MUST be H.264 .mp4, never as_file/.webm/.mov (else a GIF or no playback).
 • You deliver SEVERAL discrete messages, or answer a mid-turn message with no [Request] header (plain text may get lost) → send_messages_to_user; a question with buttons in that step repeats the answer briefly. ${sentReplyRuleShortText}
 ${compactConversationInstruction}
-${isTodoToolOffered ? `${todoInstruction}\n` : ''}• You need a watchdog (a service, build, deploy, disk, URL…) → schedule_create with \`checkCommand\` (cron): the bot runs it in this folder, stays silent while it exits 0, and on the first failure says so and wakes you with \`prompt\` + exit code and output tail. NEVER build your own watcher (loop, nohup, sleep, tmux, crontab): it dies with your session or a restart, silently.
+${isTodoToolOffered ? `${todoInstruction}\n` : ''}• You need a watchdog (a service, build, deploy, disk, URL…) → schedule_create with \`checkCommand\` (cron): the bot runs it in this folder, stays silent while it exits 0, and on the first failure says so and wakes you with \`prompt\` + exit code and output tail. NEVER build your own watcher (loop, nohup, sleep, tmux, crontab): it dies with your session or a restart.
 ${buildTelegramOrchestrationInstruction(isBotSkillsEnabled)}
 ${answerRequestInstruction} An "only when you have a result" header may go unanswered. The requester may not see your plain text: anything they must read goes through answer_request — yet plain text shows too: end the turn WITHOUT a recap.
 ${claudeProfilesInstruction}${remoteRunInstructionText === null ? '' : `\n${remoteRunInstructionText}`}`;

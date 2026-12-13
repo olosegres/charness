@@ -128,7 +128,11 @@ section. What follows is the board's own use of it.
   ready hook JSON, `additionalContext` ≤ 10,000 characters — and prints nothing without one; it always exits 0. A
   sub-agent's tool call fires the hook with the SAME `session_id` and an `agent_id` (Claude Code 2.1.310): the hook
   skips it, so only the main agent takes the inbox. Only top-level fields decide, in any order — a tool's input or
-  output naming `agent_id` is never one.
+  output naming `agent_id` is never one. A json-stream / per-turn launch's copy also skips the bot's `send_messages_to_user`
+  call that ENDS the turn (`end_turn: true`, its result confirming a full delivery — the end-turn hook's own test, TGC-69):
+  Claude Code runs both hooks of that call, and when the end-turn hook's stop lands first it drops this hook's
+  `additionalContext` (measured on 2.1.346: the note was lost in 3 of 6 stopped turns, the file taken every time). Left in
+  place, the inbox is withdrawn at the turn's end like any inbox no tool call can take, and its text stays due.
 - The reminder poll hands every BUSY session what changed since its agent last saw the board (`peekChanges`, never
   marked seen there): Claude gets the inbox written (atomically; the same changes are not rewritten), and the changes
   count as seen once a later poll finds the file gone. OpenCode gets a NOTE INTO ITS RUNNING TURN

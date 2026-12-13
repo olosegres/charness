@@ -185,7 +185,7 @@ describe('midTurnAnswerReminderPrompt — what the reminder asks for', () => {
   it('asks for the answer through send_messages_to_user, then carries the delivered-reply rule (TGC-69): never repeat it in text, more to say → the tool again, the last message may end the turn with `end_turn`, else exactly «Answered via MCP.»', () => {
     assert.match(midTurnAnswerReminderPrompt, /Send each such answer \(a short acknowledgement for a message that needs no reply\) now through send_messages_to_user\./);
     assert.ok(midTurnAnswerReminderPrompt.endsWith(sentReplyRuleShortText), 'the short rule, word for word, last');
-    assert.match(midTurnAnswerReminderPrompt, /never repeat, summarise or translate it in text; more to say → call it again\. Last message, no more work → end_turn: true ends the turn there \(never mid-work\); else nothing more to say → your whole final text is exactly `Answered via MCP\.`$/);
+    assert.match(midTurnAnswerReminderPrompt, /never repeat, summarise or translate it in text; more to say → call it again\. Last message, no more work → end_turn: true \(Claude Code ends the turn there; never mid-work\); else nothing more to say → your whole final text is exactly `Answered via MCP\.`$/);
   });
 });
 

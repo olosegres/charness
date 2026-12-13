@@ -22,7 +22,8 @@ import { TodoReminderEngine } from '../todos/reminderEngine';
 import { createTodoRegistry } from '../todos/registry';
 import { TodoStore } from '../todos/store';
 import type { SessionTurnProbe } from '../requests/wakeUpRules';
-import { prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
+import { claudeSendMessagesToolName, prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
+import { sendEndTurnConfirmation } from '../scheduler/sentReplyRule';
 
 const topicKey = makeTelegramKey(-1001111111111, 222);
 const sessionId = '5a836301-382a-444f-8076-26b744c36d01';
@@ -102,7 +103,8 @@ describe('the PostToolUse inbox hook', () => {
     assert.equal([...cut].length, midTurnInboxMaxChars);
     const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: false });
     const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-    assert.equal(settings.hooks.PostToolUse[0].hooks[0].command, buildMidTurnInboxHookCommand(getMidTurnInboxDir(dataDir)));
+    // A json-stream launch: the same hook, leaving the inbox to a send that ends the turn (TGC-69, `sendEndTurnHook.test.ts`).
+    assert.equal(settings.hooks.PostToolUse[0].hooks[0].command, buildMidTurnInboxHookCommand(getMidTurnInboxDir(dataDir), process.execPath, { sendToolName: claudeSendMessagesToolName, confirmation: sendEndTurnConfirmation }));
     assert.equal(settings.hooks.PostToolUse[0].matcher, undefined, 'every tool');
   });
 });

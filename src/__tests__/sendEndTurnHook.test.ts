@@ -17,11 +17,15 @@ import path from 'path';
 import {
   checkShouldEndTurnAfterSend,
   getSendEndTurnResultLine,
+  sendEndTurnArgumentDescription,
+  sentReplyRuleShortText,
+  sentReplyRuleText,
   sendEndTurnConfirmation,
   sendEndTurnHookOutput,
   sendEndTurnNotAppliedText,
 } from '../scheduler/sentReplyRule';
 import { getSendEndTurnHookOutput } from '../hooks/claudeSendEndTurnHook';
+import { buildMidTurnInboxHookCommand, buildMidTurnInboxHookOutput } from '../utils/midTurnInbox';
 import {
   buildClaudeLaunchHookSettings,
   buildSendEndTurnHookCommand,
@@ -32,7 +36,7 @@ import {
 } from '../utils/claudeCompactHook';
 
 const sendToolName = 'mcp__charness__send_messages_to_user';
-const deliveredResult = `Delivered 2 messages: 2 text.\n${sendEndTurnConfirmation} If it goes on anyway, your whole final text is exactly \`Answered via MCP.\``;
+const deliveredResult = `Delivered 2 messages: 2 text.\n${sendEndTurnConfirmation} If it goes on, your whole final text is exactly \`Answered via MCP.\``;
 
 /** A `PostToolUse` input as Claude Code writes it for an MCP tool: the result as the tool's content blocks. */
 function buildHookInput(overrides: { toolName?: string; toolInput?: unknown; resultText?: string; agentId?: string; event?: string } = {}): Record<string, unknown> {
@@ -69,6 +73,20 @@ test('the decision: everything else goes on — no mark, end_turn false, a parti
     ['an array', [buildHookInput()]],
   ];
   for (const [label, input] of cases) assert.equal(checkShouldEndTurnAfterSend(input, sendToolName), false, label);
+});
+
+test('every end_turn text an OpenCode agent reads too says that only Claude Code ends the turn at the call, and what to write when the turn goes on', () => {
+  const texts: Array<[string, string]> = [
+    ['the full rule', sentReplyRuleText],
+    ['the short rule', sentReplyRuleShortText],
+    ['the argument', sendEndTurnArgumentDescription],
+    ['the result line', getSendEndTurnResultLine({ isEndTurn: true, undeliveredCount: 0 }) ?? ''],
+  ];
+  for (const [label, text] of texts) {
+    assert.match(text, /Claude Code/, `${label}: names the CLI the turn ends on`);
+    assert.match(text, /`Answered via MCP\.`/, `${label}: the final text of a turn that goes on`);
+    assert.doesNotMatch(text, /(—|:) your turn ends right/, `${label}: no flat promise`);
+  }
 });
 
 test('the tool\'s result line: the confirmation only for end_turn with nothing undelivered', () => {
@@ -110,6 +128,49 @@ test('the hook command, through a real sh and node: prints the stop for a confir
     assert.deepEqual(goesOn, { stdout: '', status: 0 });
     const junk = runHookCommand(command, '{"broken');
     assert.deepEqual(junk, { stdout: '', status: 0 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the inbox hook beside it (json-stream launch) leaves the inbox to exactly the sends that end the turn — the same inputs, the same answer as the end-turn decision; the tmux launch\'s hook takes it as before', () => {
+  // Measured on Claude Code 2.1.346 (round 3 of the task's report): when the end-turn hook's stop lands first, the CLI drops the
+  // inbox hook's `additionalContext` — the note was lost in 3 of 6 stopped turns while its file was taken every time.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'send-end-turn-inbox-'));
+  try {
+    const inboxDir = path.join(dir, 'inbox');
+    const withEndTurn = buildMidTurnInboxHookCommand(inboxDir, process.execPath, { sendToolName, confirmation: sendEndTurnConfirmation });
+    const plain = buildMidTurnInboxHookCommand(inboxDir);
+    const note = buildMidTurnInboxHookOutput('[Accounts note] code word PELICAN-42');
+    const runWithInbox = (command: string, input: unknown): { isTaken: boolean; stdout: string } => {
+      fs.mkdirSync(inboxDir, { recursive: true });
+      const file = path.join(inboxDir, 'abc.json');
+      fs.writeFileSync(file, note);
+      const { stdout } = runHookCommand(command, JSON.stringify(input));
+      const isTaken = !fs.existsSync(file);
+      fs.rmSync(file, { force: true });
+      return { isTaken, stdout };
+    };
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ['the ending send', buildHookInput()],
+      ['no end_turn', buildHookInput({ toolInput: { messages: ['progress'] }, resultText: 'Delivered 1 message: 1 text.' })],
+      ['end_turn false', buildHookInput({ toolInput: { messages: ['progress'], end_turn: false }, resultText: 'Delivered 1 message: 1 text.' })],
+      ['end_turn as a string', buildHookInput({ toolInput: { messages: ['done'], end_turn: 'true' } })],
+      ['partly delivered', buildHookInput({ resultText: `Delivered 1 of 2 messages: 1 text.\n${sendEndTurnNotAppliedText}` })],
+      ['another tool', buildHookInput({ toolName: 'mcp__charness__send_file_to_user' })],
+      ['another server\'s tool of the same name', buildHookInput({ toolName: 'mcp__other__send_messages_to_user' })],
+      ['the line only in the message text', buildHookInput({ toolInput: { messages: [sendEndTurnConfirmation], end_turn: true }, resultText: 'Delivered 1 of 1 messages; 1 failed.' })],
+      ['a Bash call', { ...buildHookInput({ toolName: 'Bash', toolInput: { command: 'ls' }, resultText: 'a.txt' }) }],
+    ];
+    for (const [label, input] of cases) {
+      const isEndingSend = checkShouldEndTurnAfterSend(input, sendToolName);
+      const { isTaken, stdout } = runWithInbox(withEndTurn, input);
+      assert.equal(isTaken, !isEndingSend, `${label}: taken unless the send ends the turn`);
+      assert.equal(stdout, isTaken ? note : '', `${label}: printed only when taken`);
+    }
+    assert.equal(checkShouldEndTurnAfterSend(cases[0][1], sendToolName), true, 'precondition: the first case ends the turn');
+    assert.equal(runWithInbox(plain, buildHookInput()).isTaken, true, 'the tmux launch has no end-turn hook: its inbox hook takes the inbox as before');
+    assert.equal(runWithInbox(withEndTurn, buildHookInput({ agentId: 'agent-1' })).isTaken, false, 'a sub-agent never takes it');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

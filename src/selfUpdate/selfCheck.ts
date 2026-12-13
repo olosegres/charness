@@ -13,11 +13,11 @@ import { dataDirFs } from '../dataDirFs';
 
 /**
  * Entry points: modules that are meant to be RUN, not imported (the CLI, the bot, the install job, the runner utility's command line, the admin
- * line's root step). Importing `bot.js` or `cli/botEntry.js` starts the bot (the bot reads its settings at module scope and exits without them);
+ * line's root step, the Claude hooks the launch settings run). Importing `bot.js` or `cli/botEntry.js` starts the bot (the bot reads its settings at module scope and exits without them);
  * every other one is guarded by `require.main === module` and starts nothing when imported, so this list is the second line of defence for them.
  * A module that runs a promise chain or `main()` at module scope MUST be here (`entryModules.test.ts` scans the sources for one that is not).
  */
-export const entryModules: ReadonlySet<string> = new Set(['cli.js', 'index.js', 'bot.js', 'cli/botEntry.js', 'stt/sttInstallEntry.js', 'runnerUtility/runnerCli.js', 'runnerUtility/rootServiceCli.js', 'hooks/claudeSkillsRestoreHook.js']);
+export const entryModules: ReadonlySet<string> = new Set(['cli.js', 'index.js', 'bot.js', 'cli/botEntry.js', 'stt/sttInstallEntry.js', 'runnerUtility/runnerCli.js', 'runnerUtility/rootServiceCli.js', 'hooks/claudeSkillsRestoreHook.js', 'hooks/claudeSendEndTurnHook.js']);
 const testsFolderName = '__tests__';
 const botModule = 'bot.js';
 const syntaxCheckTimeoutMs = 30 * 1000;

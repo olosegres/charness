@@ -1611,8 +1611,10 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.ok(description.includes(sentReplyRuleText), 'the whole rule, word for word');
       assert.match(description, /A message delivered through send_messages_to_user IS your reply to the user\. Never repeat, summarise or translate it in plain text\./);
       assert.match(description, /If you have something more to tell the user, call send_messages_to_user again\./);
-      assert.match(description, /When it is your last message and you will do nothing more in this turn, set end_turn: true — your turn ends right at this call, once every item is delivered; never set it on an answer sent in the middle of work\./);
-      assert.match(description, /If your turn goes on after your last send anyway and you have nothing more to say, your whole final text is exactly: `Answered via MCP\.`/);
+      // True on every backend (review, round 3): the mark is the agent's; only on Claude Code does the bot end the turn at the call.
+      assert.match(description, /When it is your last message and you will do nothing more in this turn, set end_turn: true \(never on an answer sent in the middle of work\): on Claude Code the bot then ends your turn right at this call, once every item is delivered\./);
+      assert.match(description, /If your turn goes on after your last send anyway \(no mark, or another CLI\) and you have nothing more to say, your whole final text is exactly: `Answered via MCP\.`/);
+      assert.doesNotMatch(description, /— your turn ends right at this call/, 'no flat promise that holds on Claude Code only');
       assert.match(description, /A turn that delivered nothing through it answers in plain text as usual; a failed delivery is not an answer\./);
       assert.doesNotMatch(description, /does NOT replace your normal reply/, 'the contradicting note is gone');
       const messagesArgument = JSON.stringify(tool?.inputSchema ?? {});
@@ -1641,7 +1643,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.match(instructions, /a question with buttons in that step repeats the answer briefly\./);
       // TGC-69: the delivered message IS the reply, in short with all three parts, in the always-read text too.
       assert.ok(instructions.includes(sentReplyRuleShortText), 'the short rule, word for word');
-      assert.match(instructions, /What it delivers IS your reply: never repeat, summarise or translate it in text; more to say → call it again\. Last message, no more work → end_turn: true ends the turn there \(never mid-work\); else nothing more to say → your whole final text is exactly `Answered via MCP\.`\n/);
+      assert.match(instructions, /What it delivers IS your reply: never repeat, summarise or translate it in text; more to say → call it again\. Last message, no more work → end_turn: true \(Claude Code ends the turn there; never mid-work\); else nothing more to say → your whole final text is exactly `Answered via MCP\.`\n/);
       assert.match(instructions, /Review \/ remove jobs → schedule_list \/ schedule_cancel/);
       // Watchdogs go through a check, never a hand-made watcher.
       assert.match(instructions, /checkCommand/);
@@ -1875,7 +1877,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     it('delivered in full with end_turn: true → the summary, then the confirmation and what to write if the turn goes on anyway', async () => {
       const result = await callSend({ messages: ['done', 'details'], end_turn: true });
       assert.notEqual(result.isError, true, firstText(result));
-      assert.equal(firstText(result), `Delivered 2 messages to the topic.\n${sendEndTurnConfirmation} If it goes on anyway, your whole final text is exactly \`Answered via MCP.\``);
+      assert.equal(firstText(result), `Delivered 2 messages to the topic.\n${sendEndTurnConfirmation} If it goes on, your whole final text is exactly \`Answered via MCP.\``);
     });
 
     it('partly delivered with end_turn: true → no confirmation; the result says the turn goes on', async () => {

@@ -92,7 +92,8 @@ A running Claude turn learns where the limits stand after its NEXT TOOL CALL, no
 
 - **The inbox.** `utils/midTurnInbox.ts` is the project board's per-session inbox (`todos/midTurn.ts`) made sectioned: one file
   `DATA_DIR/todos/inbox/<session id>.json`, the `accounts` section (this feature) joined before the `todoBoard` one. The
-  launch's ONE `PostToolUse` hook for every tool (`utils/claudeCompactHook.ts`, unchanged byte for byte; the only other
+  launch's ONE `PostToolUse` hook for every tool (`utils/claudeCompactHook.ts`; a json-stream / per-turn launch's copy leaves the inbox to a
+  send that ENDS the turn, `src/todos/README.md`; the only other
   `PostToolUse` group runs after the bot's send tool alone — its end-turn hook, `src/adapters/README.md`) prints the file after the agent's tool
   call — `additionalContext`, no stdin, so nothing the CLI's input accounting sees. The FILE is taken whole: every section it held
   counts as taken, each section's `onTaken` fires once; a section's withdrawal rewrites the file without it and never touches the

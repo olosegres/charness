@@ -40,6 +40,7 @@ import {
 import { getClaudeCompactSelfReviewOffDir } from '../utils/compactSelfReviewFlags';
 import { getTestDataDir } from './testOwnedDirectory';
 import { buildMidTurnInboxHookCommand, getMidTurnInboxDir } from '../utils/midTurnInbox';
+import { sendEndTurnConfirmation } from '../scheduler/sentReplyRule';
 
 function runHook(command: string, hookInput: unknown): string {
   return execFileSync('sh', ['-c', command], {
@@ -354,7 +355,9 @@ test('L9: the launch settings of a json-stream launch carry the PreCompact hook,
     assert.equal(hooks.PostToolUse[1].matcher, 'mcp__charness__send_messages_to_user', 'the second group runs only after the bot\'s send tool');
     assert.equal(hooks.PostToolUse[1].hooks.length, 1);
     assert.equal(hooks.PostToolUse[0].matcher, undefined);
-    assert.equal(hooks.PostToolUse[0].hooks[0].command, buildMidTurnInboxHookCommand(path.join(dataDir, 'todos', 'inbox')));
+    assert.equal(hooks.PostToolUse[0].hooks[0].command, buildMidTurnInboxHookCommand(path.join(dataDir, 'todos', 'inbox'), process.execPath, { sendToolName: 'mcp__charness__send_messages_to_user', confirmation: sendEndTurnConfirmation }), 'the same hook, leaving the inbox to a send that ends the turn');
+    const tmuxHooks = JSON.parse(fs.readFileSync(prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: null })[1], 'utf-8')).hooks;
+    assert.equal(tmuxHooks.PostToolUse[0].hooks[0].command, buildMidTurnInboxHookCommand(path.join(dataDir, 'todos', 'inbox')), 'the frozen tmux launch keeps the hook byte for byte');
     assert.equal(hooks.PreCompact.length, 1);
     assert.equal(hooks.SessionStart[0].hooks.length, 24);
     assert.equal(hooks.SessionStart[0].matcher, 'compact');

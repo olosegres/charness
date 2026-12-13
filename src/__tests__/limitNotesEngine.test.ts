@@ -37,6 +37,8 @@ import type { SessionTurnProbe } from '../requests/wakeUpRules';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { StateStore } from '../state';
 import { buildMidTurnInboxHookCommand, createMidTurnInbox, getMidTurnInboxDir, type MidTurnInbox } from '../utils/midTurnInbox';
+import { claudeSendMessagesToolName } from '../utils/claudeCompactHook';
+import { sendEndTurnConfirmation } from '../scheduler/sentReplyRule';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { buildReport, hourMs, minuteMs, nowMs } from './limitNotesFixtures';
 import { removeStoreFolder } from './stateStoreTestKit';
@@ -172,6 +174,26 @@ describe('the engine over fakes: which session is offered a due reminder, and wh
     await engine.poll();
     assert.equal(fs.existsSync(inboxFile()), false, 'the dir is empty between turns');
     assert.deepEqual(records.get(keyToString(key)), orchestrating());
+    probes.set(keyToString(key), busyProbe);
+    await engine.poll();
+    assert.match(readAdditionalContext(fs.readFileSync(inboxFile(), 'utf8')), /^\[Accounts · 14:05\]/, 'still due');
+  });
+
+  it('TGC-69: the agent\'s send that ENDS the turn (end_turn, delivered in full) leaves the note in the inbox — the stop could drop it unread — so the turn\'s end withdraws it unseen and it comes at the next turn', async () => {
+    await engine.poll();
+    assert.equal(fs.existsSync(inboxFile()), true, 'precondition: the note waits');
+    const endingSend = {
+      session_id: sessionId, hook_event_name: 'PostToolUse', tool_name: claudeSendMessagesToolName,
+      tool_input: { messages: ['done'], end_turn: true },
+      tool_response: [{ type: 'text', text: `Delivered 1 message: 1 text.\n${sendEndTurnConfirmation}` }],
+    };
+    const command = buildMidTurnInboxHookCommand(inboxDir(), process.execPath, { sendToolName: claudeSendMessagesToolName, confirmation: sendEndTurnConfirmation });
+    assert.equal(spawnSync('sh', ['-c', command], { input: JSON.stringify(endingSend), encoding: 'utf8' }).stdout, '', 'nothing printed beside the stop');
+    assert.equal(fs.existsSync(inboxFile()), true, 'the note is left in place');
+    probes.set(keyToString(key), { ...busyProbe, isBusy: false });
+    await engine.poll();
+    assert.equal(fs.existsSync(inboxFile()), false, 'withdrawn at the turn\'s end');
+    assert.deepEqual(records.get(keyToString(key)), orchestrating(), 'not recorded as delivered');
     probes.set(keyToString(key), busyProbe);
     await engine.poll();
     assert.match(readAdditionalContext(fs.readFileSync(inboxFile(), 'utf8')), /^\[Accounts · 14:05\]/, 'still due');

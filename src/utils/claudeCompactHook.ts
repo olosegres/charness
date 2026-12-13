@@ -29,7 +29,9 @@
  * The same launch settings carry ONE `PostToolUse` hook for every tool (`utils/midTurnInbox.ts`): it prints the session's mid-turn
  * inbox — the project board's changes and the accounts note (`limitNotes/`), as sections of one file — after a tool call, and nothing
  * when there is none. A json-stream / per-turn launch adds a second `PostToolUse` group for the bot's `send_messages_to_user` only
- * (`hooks/claudeSendEndTurnHook.ts`): a send marked `end_turn` whose every item landed ends the turn right there (TGC-69).
+ * (`hooks/claudeSendEndTurnHook.ts`): a send marked `end_turn` whose every item landed ends the turn right there (TGC-69). Such a
+ * launch's inbox hook leaves the inbox to that send: when the stop lands first, Claude Code drops the other hook's output, so a text
+ * taken there would be lost; left in place, it is withdrawn at the turn's end and stays due (`utils/midTurnInbox.ts`).
  *
  * A json-stream / per-turn launch also carries the skills restore: {@link skillsRestoreSlotCount} `SessionStart` hooks with
  * the matcher `compact`, each printing one part of the skills the session had loaded (`hooks/claudeSkillsRestoreHook.ts`),
@@ -57,6 +59,7 @@ import { buildMidTurnInboxHookCommand, getMidTurnInboxDir } from './midTurnInbox
 import { skillsRestoreSlotCount } from './skillsRestore';
 import { claudeFullAutoCompactWindowTokens } from './claudeAutoCompactWindow';
 import { schedulerMcpServerName } from '../scheduler/injection';
+import { sendEndTurnConfirmation } from '../scheduler/sentReplyRule';
 import { dataDirFs } from '../dataDirFs';
 
 /**
@@ -273,7 +276,12 @@ export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string
       alreadySentMarker: compactionResumeGuidanceWithoutGaps,
       offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
     }),
-    postToolUse: buildMidTurnInboxHookCommand(getMidTurnInboxDir(dataDir)),
+    // Beside the end-turn hook the inbox stays for a send that ends the turn: the stop can drop this hook's output (TGC-69).
+    postToolUse: buildMidTurnInboxHookCommand(
+      getMidTurnInboxDir(dataDir),
+      process.execPath,
+      skillsRestore === null ? null : { sendToolName: claudeSendMessagesToolName, confirmation: sendEndTurnConfirmation },
+    ),
     sendEndTurn: skillsRestore === null
       ? null
       : buildSendEndTurnHookCommand({ nodePath: process.execPath, hookPath: claudeSendEndTurnHookPath, sendToolName: claudeSendMessagesToolName }),

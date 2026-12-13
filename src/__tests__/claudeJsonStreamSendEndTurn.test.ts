@@ -66,7 +66,7 @@ function createAdapter(): { adapter: ClaudeJsonStreamAdapter; session: StreamSes
   return { adapter, session, recorded };
 }
 
-const deliveredWithEndTurn = `Delivered 1 message: 1 text.\n${sendEndTurnConfirmation} If it goes on anyway, your whole final text is exactly \`Answered via MCP.\``;
+const deliveredWithEndTurn = `Delivered 1 message: 1 text.\n${sendEndTurnConfirmation} If it goes on, your whole final text is exactly \`Answered via MCP.\``;
 
 beforeEach(() => {
   mock.timers.enable({ apis: ['setTimeout'] });

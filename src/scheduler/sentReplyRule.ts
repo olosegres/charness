@@ -27,30 +27,32 @@ export const sendEndTurnArgumentName = 'end_turn';
 export const sentReplyRuleText =
   'A message delivered through send_messages_to_user IS your reply to the user. Never repeat, summarise or translate it in plain text. ' +
   'If you have something more to tell the user, call send_messages_to_user again. ' +
-  `When it is your last message and you will do nothing more in this turn, set ${sendEndTurnArgumentName}: true — your turn ends right at ` +
-  'this call, once every item is delivered; never set it on an answer sent in the middle of work. ' +
-  `If your turn goes on after your last send anyway and you have nothing more to say, your whole final text is exactly: \`${answeredViaMcpFinalText}\` ` +
+  `When it is your last message and you will do nothing more in this turn, set ${sendEndTurnArgumentName}: true (never on an answer sent ` +
+  'in the middle of work): on Claude Code the bot then ends your turn right at this call, once every item is delivered. ' +
+  'If your turn goes on after your last send anyway (no mark, or another CLI) and you have nothing more to say, your whole final text ' +
+  `is exactly: \`${answeredViaMcpFinalText}\` ` +
   'A turn that delivered nothing through it answers in plain text as usual; a failed delivery is not an answer.';
 
 /** The rule in short, for the always-read instructions and the mid-turn reminder: never repeat; more → again; last → the mark; else the phrase. */
 export const sentReplyRuleShortText =
   'What it delivers IS your reply: never repeat, summarise or translate it in text; more to say → call it again. ' +
-  `Last message, no more work → ${sendEndTurnArgumentName}: true ends the turn there (never mid-work); ` +
+  `Last message, no more work → ${sendEndTurnArgumentName}: true (Claude Code ends the turn there; never mid-work); ` +
   `else nothing more to say → your whole final text is exactly \`${answeredViaMcpFinalText}\``;
 
 /** What the argument's own description says. */
 export const sendEndTurnArgumentDescription =
-  'true = this is your LAST message and you will do nothing more in this turn: once every item is delivered your turn ends right here, ' +
-  'with no final text. Never on an answer sent in the middle of work. A failed or partial delivery does not end the turn.';
+  'true = this is your LAST message and you will do nothing more in this turn. On Claude Code the bot then ends your turn right here once ' +
+  `every item is delivered, with no final text; if your turn goes on, your whole final text is exactly \`${answeredViaMcpFinalText}\` ` +
+  'Never on an answer sent in the middle of work. A failed or partial delivery does not end the turn.';
 
 /**
  * The sentence the tool's result carries when `end_turn` was set and every item was delivered — the ONLY signal the hook ends the turn on.
  * Text JSON leaves unescaped (no quote, no backslash), so the hook finds it in the raw `tool_response`.
  */
-export const sendEndTurnConfirmation = '[charness] end_turn: every message was delivered, so your turn ends here.';
+export const sendEndTurnConfirmation = '[charness] end_turn: every message was delivered; on Claude Code your turn ends here.';
 
-/** The rest of that result: what to do if the CLI goes on anyway (OpenCode, the tmux backend). */
-const sendEndTurnGoesOnText = `If it goes on anyway, your whole final text is exactly \`${answeredViaMcpFinalText}\``;
+/** The rest of that result: what to do when the turn goes on (OpenCode, the tmux backend). */
+const sendEndTurnGoesOnText = `If it goes on, your whole final text is exactly \`${answeredViaMcpFinalText}\``;
 
 /** What the result says when `end_turn` was set but not every item landed: the turn goes on, the agent decides what to do. */
 export const sendEndTurnNotAppliedText = '[charness] end_turn was not applied: not every message was delivered, so your turn goes on.';
