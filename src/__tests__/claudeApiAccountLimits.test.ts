@@ -416,25 +416,21 @@ describe('what the screens say', () => {
     assert.deepEqual(formatClaudeProfileUsageLines({ billing: 'api', creditExhaustedAt: inHours(-1) }, 'UTC', nowMs), ['    🎁 API credit probably used up — top it up, then pick the account again']);
   });
 
-  it('/status marks the metered account and its used-up credits', () => {
-    const lines = formatThreadStatusAccountLines({
-      current: { name: 'console', email: 'ops@example.com', loggedIn: true, limitedUntil: null, billing: 'api', creditExhaustedAt: inHours(-1) },
-      pending: null,
-      nowMs,
-    }, 'UTC');
-    assert.deepEqual(lines, ['Account: console · ops@example.com · 💳 API · 💸 credits used up']);
+  it('/status names the metered account like /accounts, hangs the credit line under it and points at /limits once it is used up', () => {
+    const lines = formatThreadStatusAccountLines({ kind: 'claude', view: buildView('console', { label: 'console', email: 'ops@example.com', usage: undefined, billing: 'api', creditExhaustedAt: inHours(-1) }), pendingName: null }, 'UTC', nowMs);
+    assert.deepEqual(lines, [
+      '👤 Account: console — ops@example.com, 💳 API · pay per use',
+      '    🎁 API credit probably used up — top it up, then pick the account again',
+      '    Switch: /limits',
+    ]);
   });
 
   it('a used-up mark that landed on a subscription account shows on /accounts and /status too (it keeps the account out of the chain)', () => {
     const usage = { fetchedAt: inHours(-1), source: 'api' as const, isStale: false, buckets: [] };
     assert.deepEqual(formatClaudeProfileUsageLines({ billing: 'subscription', usage, creditExhaustedAt: inHours(-1) }, 'UTC', nowMs), ['    💸 API credits used up — top them up, then pick it again']);
     assert.deepEqual(formatClaudeProfileUsageLines({ billing: null, creditExhaustedAt: null }, 'UTC', nowMs), []);
-    const lines = formatThreadStatusAccountLines({
-      current: { name: 'default', email: 'me@example.com', loggedIn: true, limitedUntil: null, billing: 'subscription', creditExhaustedAt: inHours(-1) },
-      pending: null,
-      nowMs,
-    }, 'UTC');
-    assert.deepEqual(lines, ['Account: default · me@example.com · 💸 credits used up']);
+    const lines = formatThreadStatusAccountLines({ kind: 'claude', view: buildView('default', { label: 'default', email: 'me@example.com', usage, creditExhaustedAt: inHours(-1) }), pendingName: null }, 'UTC', nowMs);
+    assert.deepEqual(lines, ['👤 Account: default — me@example.com, personal max', '    💸 API credits used up — top them up, then pick it again', '    Switch: /limits']);
   });
 
   it('`charness claude-profiles` says the account pays per use and is offered to agents only when the /limits list holds it', () => {

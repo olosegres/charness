@@ -351,8 +351,8 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
   });
 
   it('/status names the view', async () => {
-    const status = await sendAndAwaitReply('/status', 'View: Answers only');
-    assert.match(status.text, /Folder: proj/);
+    const status = await sendAndAwaitReply('/status', '👁 View: Answers only');
+    assert.match(status.text, /^📁 Folder: \S*\/proj$/m, 'the folder by its full path');
   });
 
   it('the typed form sets a view and rejects an unknown word with both vocabularies', async () => {

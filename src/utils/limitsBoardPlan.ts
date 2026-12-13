@@ -50,8 +50,8 @@ const unusableMarkKeys: Readonly<Record<Exclude<ClaudeProfileUsability, 'usable'
   orgDisabled: 'limits.orgDisabledMark',
 };
 
-/** `<mark> <why>` — what the usage block says of an account that cannot work. */
-function formatUnusableMark(usability: Exclude<ClaudeProfileUsability, 'usable'>): string {
+/** `<mark> <why>` — what the usage block (and `/status`'s account line) says of an account that cannot work. */
+export function formatUnusableMark(usability: Exclude<ClaudeProfileUsability, 'usable'>): string {
   return `${checkIsClaudeUsabilityMendedBySignIn(usability) ? signInMark : blockedMark}${t(unusableMarkKeys[usability])}`;
 }
 /** The ChatGPT subscription's name beside its provider id in the usage block: `openai (ChatGPT)`. */

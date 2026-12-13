@@ -187,7 +187,7 @@ describe('/sleep on the per-turn backend removes the idle compaction that would 
     await new Promise((resolve) => setTimeout(resolve, idleWindowMs + afterIdleMarkWatchMs));
     assert.equal(countSessionLaunches(), launchesBefore, 'nothing resumed the conversation');
     assert.equal(countCompactions(), compactionsBefore, 'nothing was compacted');
-    const report = await topic.sendAndAwaitReply('/status', 'Status:');
-    assert.match(report.text, /Session: sleeping — resumes on the next message/);
+    const report = await topic.sendAndAwaitReply('/status', '📊 Status');
+    assert.match(report.text, /^💤 .+ · sleeping, resumes on the next message$/m);
   });
 });

@@ -320,7 +320,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     assert.ok(!fs.readFileSync(getStatePath(getLayout()), 'utf8').includes(botEnvApiKey));
 
     const status = await topic.sendAndAwaitReply('/status', 'Account:');
-    assert.match(status.text, new RegExp(`Account: ${keyAccount} · 💳 API`));
+    assert.match(status.text, new RegExp(`^👤 Account: ${keyAccount} — [^\\n]*💳 API`, 'm'));
   });
 
   it('spend: a subscription turn is not counted; a limit moves the topic onto the included API account, whose notice says it bills, and each of its turns counts only itself — after a hard stop too', async () => {
@@ -362,7 +362,9 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
       readPersistedState(getLayout()).claudeProfiles?.[keyAccount]?.apiSpend?.totalUsd === 2 * fakeTurnCostUsd);
 
     const status = await topic.sendAndAwaitReply('/status', 'Account:');
-    assert.match(status.text, new RegExp(`💳 API spend on ${keyAccount}: \\$0\\.50 since \\d{2}\\.\\d{2} \\(last turn \\$0\\.25\\)`));
+    // The spend hangs under the account line in the /accounts wording (checked against /accounts just below), no line of its own.
+    assert.match(status.text, new RegExp(`^👤 Account: ${keyAccount} — [^\\n]*\\n {4}💳 \\$0\\.50 spent since \\d{2}\\.\\d{2} · last turn \\$0\\.25$`, 'm'), status.text);
+    assert.doesNotMatch(status.text, /API spend on|Switch: \/limits/, status.text);
     const screen = await topic.openAccounts((message) => message.text.includes('This topic runs on'));
     assert.match(screen.text, new RegExp(`${keyAccount} — [^\\n]*\\n {4}💳 \\$0\\.50 spent since \\d{2}\\.\\d{2} · last turn \\$0\\.25`));
   });
@@ -413,7 +415,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     assert.equal(persisted.apiRetries?.[topicKey], undefined, 'no wait, no hourly retry');
     assert.ok(persisted.claudeProfiles?.[keyAccount]?.creditExhaustedAt);
     const status = await topic.sendAndAwaitReply('/status', 'Account:');
-    assert.match(status.text, new RegExp(`Account: ${keyAccount} · 💳 API · 💸 credits used up`));
+    assert.match(status.text, new RegExp(`^👤 Account: ${keyAccount} — [^\\n]*💳 API[^\\n]*\\n(?: {4}[^\\n]*\\n)* {4}🎁 API credit probably used up[^\\n]*\\n {4}Switch: /limits\\n\\n`, 'm'), status.text);
   });
 
   it('with the subscription limited until a known instant, credits used up again: the topic waits for THAT reset and resumes on the subscription', async () => {

@@ -142,15 +142,15 @@ describe('as the screens show it', () => {
     assert.equal(block, 'Usage (% used)\n\nconsole — 💳 API · pay per use\n    💳 $12.35 spent since 20.10 · last turn <$0.01');
   });
 
-  it('/status adds the spend line under an API account — only there', () => {
-    const account = { name: 'console', email: 'ops@example.com', loggedIn: true, limitedUntil: null, billing: 'api' as const, apiSpend: spend };
-    assert.deepEqual(formatThreadStatusAccountLines({ current: account, pending: null, nowMs }, 'UTC'), [
-      'Account: console · ops@example.com · 💳 API',
-      '💳 API spend on console: $12.35 since 20.10 (last turn <$0.01)',
+  it('/status hangs the spend line /accounts prints under an API account — only there', () => {
+    const view = { name: 'console', label: 'console', configDir: null, loggedIn: true, email: 'ops@example.com', subscriptionType: null, usage: undefined, limitedUntil: null, billing: 'api' as const, creditExhaustedAt: null, apiSpend: spend };
+    assert.deepEqual(formatThreadStatusAccountLines({ kind: 'claude', view, pendingName: null }, 'UTC', nowMs), [
+      '👤 Account: console — ops@example.com, 💳 API · pay per use',
+      '    💳 $12.35 spent since 20.10 · last turn <$0.01',
     ]);
     assert.deepEqual(
-      formatThreadStatusAccountLines({ current: { ...account, billing: 'subscription', name: 'work' }, pending: null, nowMs }, 'UTC'),
-      ['Account: work · ops@example.com'],
+      formatThreadStatusAccountLines({ kind: 'claude', view: { ...view, billing: 'subscription', name: 'work', label: 'work' }, pendingName: null }, 'UTC', nowMs),
+      ['👤 Account: work — ops@example.com, plan ?', '    ⏱ no usage figures yet'],
       'a subscription\'s notional figure is never shown as spend',
     );
   });

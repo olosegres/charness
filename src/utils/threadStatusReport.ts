@@ -2,60 +2,83 @@ import { t } from '../i18n';
 import type { AgentRuntimeInfo } from '../types';
 import { getCheckShownName, getCheckStatusElapsedText } from '../scheduler/checkStatus';
 import type { TopicWorkers } from '../scheduler/workerWatch';
-import { formatClaudeUsageResetAt } from './claudeUsage';
-import type { ClaudeProfileBilling } from './claudeProfiles';
-import type { ClaudeApiSpend } from './claudeApiSpend';
-import { formatClaudeApiSpendWords } from './claudeProfileUsageLines';
+import { formatPastInstantAt, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './claudeUsage';
+import { formatClaudeProfileUsageLines } from './claudeProfileUsageLines';
+import { formatClaudeAccountDetail } from './accountsScreenPlan';
+import { formatUnusableMark } from './limitsBoardPlan';
+import { checkIsClaudeUsabilityMendedBySignIn, getClaudeProfileUsability } from './claudeAuthRefusal';
+import { formatTokenCount } from './compactOnIdle';
+import type { OpenCodeAccount } from './openCodeProfiles';
+import { chatGptProviderId } from './openCodeUsage';
 
-/** One Claude account profile as `/status` names it. */
-export interface ThreadStatusAccountSource {
+/** The account a Claude topic runs on, as `/status` shows it. */
+export interface ThreadStatusClaudeAccount {
+  kind: 'claude';
+  /** The profile's usage view — the very one `/limits` and `/accounts` render. */
+  view: ClaudeProfileUsageView;
+  /** The display name of the account the topic is set to while the live process still runs on `view`'s (a deferred switch); `null`: none. */
+  pendingName: string | null;
+}
+
+/**
+ * How the bot knows an OpenCode account's limits: `chatGpt` — a ChatGPT subscription, its windows polled; `notRead` — another
+ * subscription, whose limits the bot does not read; `none` — an API key, an environment key, `opencode.json` or a free provider
+ * (paid per use or free: no windows).
+ */
+export type OpenCodeUsageReader = 'chatGpt' | 'notRead' | 'none';
+
+/** How the bot knows the limits of an OpenCode account: a ChatGPT subscription's are polled; another subscription's are not read; the rest have none. */
+export function getOpenCodeUsageReader(account: Pick<OpenCodeAccount, 'provider' | 'authKind'>): OpenCodeUsageReader {
+  if (account.authKind !== 'subscription') return 'none';
+  return account.provider === chatGptProviderId ? 'chatGpt' : 'notRead';
+}
+
+/** The account an OpenCode topic runs on, as `/status` shows it. */
+export interface ThreadStatusOpenCodeAccount {
+  kind: 'opencode';
+  /** The name every screen gives it (a named login's, or the one kept for the provider's store login). */
   name: string;
-  /** What the account is called (its display name, `utils/claudeProfileLabels.ts`); the id when absent. */
-  label?: string;
-  /** What the last `claude auth status` read said; `null` when never probed. */
-  email: string | null;
-  /** That read's sign-in answer; `undefined` when never probed. A signed-out profile may keep an old email. */
-  loggedIn: boolean | undefined;
-  /** Raw ISO limit mark of the profile record; a mark in the past reads as no limit. */
+  /** How `/accounts` describes it (`OpenAI · ChatGPT plus, second@example.com`); `null` when the accounts could not be read. */
+  detail: string | null;
+  /** A named login without its provider's sign-in cannot work. */
+  isSignedIn: boolean;
+  usageReader: OpenCodeUsageReader;
+  /** What the poller recorded for it (a ChatGPT subscription's windows); absent: nothing yet. */
+  usage?: ClaudeUsageSnapshot;
+  /** The limit mark of the account and model the topic runs on; `null`: none. */
   limitedUntil: string | null;
-  /** How the account pays; `api` is marked on the row (every request costs money). Absent / `null`: a subscription. */
-  billing?: ClaudeProfileBilling | null;
-  /** When its API credits were found used up (marked on the row while it holds); absent / `null`: not marked. */
-  creditExhaustedAt?: string | null;
-  /** What an account billed to API credits spent through the bot (a line of its own under the row). */
-  apiSpend?: ClaudeApiSpend;
+  /** The name of the login a move waits for the current turn's end to go to; `null`: none. */
+  pendingName: string | null;
 }
 
-export interface ThreadStatusAccount {
-  /** The account the live process runs on — or, with no live process, the one its next start uses. */
-  current: ThreadStatusAccountSource;
-  /** The account the topic is now set to while the live process still runs on another (a deferred switch). */
-  pending: ThreadStatusAccountSource | null;
-  nowMs: number;
+/** An OpenCode topic whose model is not known yet (OpenCode runs its default model): which account it runs on cannot be told. */
+export interface ThreadStatusUnknownAccount {
+  kind: 'unknown';
 }
+
+export type ThreadStatusAccount = ThreadStatusClaudeAccount | ThreadStatusOpenCodeAccount | ThreadStatusUnknownAccount;
 
 export interface ThreadStatusReportInput {
-  agentLine: string;
-  subdir: string;
+  /** The backend's label (`Claude Code (stream)`; the tmux one carries its «deprecated» words); `null`: no agent chosen. */
+  agentLabel: string | null;
   isActive: boolean;
   /** No live process, but the session is kept: the next message resumes it (lifecycle plan L3). */
   isSleeping: boolean;
-  workDir: string | null;
+  /** The bound folder's full path (its name when the path cannot be resolved); `null`: the topic is not bound. */
+  folder: string | null;
   model: string | null;
   effort: string | null;
   /** The level the next start will use when it differs from `effort` (the default changed under the running session). */
   effortNextStart?: string | null;
+  /** When the live session started (ISO). */
   startedAt: string | null;
   runtime: AgentRuntimeInfo | null;
-  /**
-   * The Claude profile the topic's agent runs on; `null`/absent for a topic with no agent or a non-Claude one
-   * (an OpenCode model label already names its provider).
-   */
+  /** The account the topic runs on — the live process's, else the one its next start uses; `null`/absent: no agent, or a terminal. */
   account?: ThreadStatusAccount | null;
   /** The workers the topic's agent watches that still run; the `Workers` block is left out with none. */
   workers?: TopicWorkers;
-  /** Now, for each watch's age. */
-  nowMs?: number;
+  /** Now: the start time, the limit marks, the resets and each watch's age are read against it. */
+  nowMs: number;
   /** The topic's view, already localized (`verbosity.view.*`). */
   view: string;
   /** Instance timezone, already resolved (stored pick, else the host zone). */
@@ -65,65 +88,126 @@ export interface ThreadStatusReportInput {
 }
 
 /**
- * @description Render the per-topic `/status` report. Pure (locale comes from
- * the caller's async i18n context) and kept OUT of `bot.ts` so it is unit-testable
- * without importing the bot module, whose module-scope `parseEnv()` exits the
- * process when `TELEGRAM_BOT_TOKEN` is unset.
- *
- * Model / effort / start date / runtime rows are session properties: they are
- * meaningless once the session stopped, so a stopped thread renders only the
- * header, the bound working directory, the topic's view and the timezone.
+ * @description Render the per-topic `/status` report: `📊 Status`, then blocks one blank line apart, each left out when it has no
+ * line —
+ *   1. the agent: its state and backend (`🟢 Claude Code (stream) · running since 19:57`), then, for a live session only, model ·
+ *      effort, context and version — a part the backend cannot report is left out;
+ *   2. the account the topic runs on and its limits, worded by the renderer `/limits` and `/accounts` share;
+ *   3. the workers the agent watches, while any run;
+ *   4. the topic: its folder, view and the instance timezone.
+ * Pure (locale comes from the caller's async i18n context) and kept OUT of `bot.ts` so it is unit-testable without importing
+ * the bot module, whose module-scope `parseEnv()` exits the process when `TELEGRAM_BOT_TOKEN` is unset.
  */
-export function getThreadStatusReport({
-  agentLine,
-  subdir,
-  isActive,
-  isSleeping,
-  workDir,
-  model,
-  effort,
-  effortNextStart,
-  startedAt,
-  runtime,
-  account,
-  workers,
-  nowMs,
-  view,
-  timezone,
-  timezoneNow,
-}: ThreadStatusReportInput): string {
-  const lines = [
-    t('status.thread_report', {
-      agent: agentLine,
-      subdir,
-      session: isActive ? t('status.thread_running') : isSleeping ? t('status.thread_sleeping') : t('status.thread_stopped'),
-    }),
+export function getThreadStatusReport(input: ThreadStatusReportInput): string {
+  const { account, workers, nowMs, timezone } = input;
+  const blocks = [
+    formatAgentLines(input),
+    account ? formatThreadStatusAccountLines(account, timezone, nowMs) : [],
+    workers === undefined ? [] : formatThreadStatusWorkerLines(workers, nowMs),
+    formatTopicLines(input),
   ];
-  // Work goes on while the agent rests: a stopped topic still names the workers it watches.
-  if (workers !== undefined && nowMs !== undefined) lines.push(...formatThreadStatusWorkerLines(workers, nowMs));
-  // A topic property like the folder: a stopped Claude topic still names the profile its next start uses.
-  if (account) lines.push(...formatThreadStatusAccountLines(account, timezone));
-  if (workDir !== null) lines.push(t('status.thread_workdir', { workDir }));
-  // A topic property, not a session one (S6): named whether or not an agent runs.
-  lines.push(t('status.thread_view', { view }));
-  // Instance-wide, not a session property: it belongs ABOVE the early return so
-  // a stopped thread still reports which clock its schedules will fire on.
-  lines.push(t('timezone.status', { zone: timezone, now: timezoneNow }));
-  if (!isActive) return lines.join('\n');
+  return [t('status.title'), ...blocks.filter((lines) => lines.length > 0).map((lines) => lines.join('\n'))].join('\n\n');
+}
 
-  if (model) lines.push(t('status.thread_model', { model }));
-  if (effort) {
-    lines.push(effortNextStart ? t('status.thread_effort_next_start', { effort, next: effortNextStart }) : t('status.thread_effort', { effort }));
+/** The agent's state line: running since when, sleeping, stopped, or no agent at all. */
+function formatAgentStateLine({ agentLabel: agent, isActive, isSleeping, startedAt, timezone, nowMs }: ThreadStatusReportInput): string {
+  if (agent === null) return t('status.noAgent');
+  if (!isActive) return isSleeping ? t('status.agentSleeping', { agent }) : t('status.agentStopped', { agent });
+  const since = startedAt === null ? null : formatPastInstantAt(startedAt, timezone, nowMs);
+  return since === null ? t('status.agentRunningNow', { agent }) : t('status.agentRunning', { agent, since });
+}
+
+/** `Model: … · effort: …` with what is known of the two; `null` when neither is. */
+function formatModelLine({ model, effort, effortNextStart }: ThreadStatusReportInput): string | null {
+  const effortWords = effort && effortNextStart ? t('status.effortNextStart', { effort, next: effortNextStart }) : effort;
+  if (model && effortWords) return t('status.modelLine', { model, effort: effortWords });
+  if (model) return t('status.modelOnlyLine', { model });
+  return effortWords ? t('status.effortOnlyLine', { effort: effortWords }) : null;
+}
+
+/** `Context: 84 321 / 200 000 tokens (42%)`, the used count alone when the window is unknown; `null` when nothing is known. */
+function formatContextLine(runtime: AgentRuntimeInfo | null): string | null {
+  const used = runtime?.contextUsedTokens ?? null;
+  if (used === null) return null;
+  const limit = runtime?.contextWindowTokens ?? null;
+  if (limit === null || limit <= 0) return t('status.contextUsedLine', { used: formatTokenCount(used) });
+  return t('status.contextLine', { used: formatTokenCount(used), limit: formatTokenCount(limit), percent: Math.round((used / limit) * 100) });
+}
+
+/** The agent block: the state line, then — a live session only, as they are its properties — model · effort, context, version. */
+function formatAgentLines(input: ThreadStatusReportInput): string[] {
+  const lines = [formatAgentStateLine(input)];
+  if (!input.isActive) return lines;
+  const version = input.runtime?.version ? t('status.versionLine', { version: input.runtime.version }) : null;
+  for (const line of [formatModelLine(input), formatContextLine(input.runtime), version]) if (line !== null) lines.push(line);
+  return lines;
+}
+
+/** The topic block: its folder (or how to bind one), its view and the instance timezone its schedules fire on. */
+function formatTopicLines({ folder, view, timezone, timezoneNow }: ThreadStatusReportInput): string[] {
+  return [
+    folder === null ? t('status.folderNone') : t('status.folderLine', { workDir: folder }),
+    t('status.viewLine', { view }),
+    t('timezone.status', { zone: timezone, now: timezoneNow }),
+  ];
+}
+
+/** Whether a limit mark still holds (one in the past reads as no limit). */
+function checkIsLimitMarkHolding(limitedUntil: string | null, nowMs: number): boolean {
+  return limitedUntil !== null && Date.parse(limitedUntil) > nowMs;
+}
+
+/** A subscription's usage lines, or the line saying it has no figure yet. */
+function getFiguresOrNoneYet(usageLines: string[]): string[] {
+  return usageLines.length === 0 ? [t('status.usageNoFigures')] : usageLines;
+}
+
+/**
+ * The Claude account's lines: `👤 Account: <name> — <detail>` (its name alone while its sign-in was never read), its usage lines,
+ * a pending switch, and the way out of a problem. One that cannot work says why, as `/limits` does, instead of its figures.
+ */
+function formatClaudeAccountLines({ view, pendingName }: ThreadStatusClaudeAccount, timezone: string, nowMs: number): string[] {
+  const name = view.label ?? view.name;
+  const pending = pendingName === null ? [] : [t('status.accountPending', { name: pendingName })];
+  const usability = getClaudeProfileUsability(view);
+  if (usability !== 'usable') {
+    const hint = checkIsClaudeUsabilityMendedBySignIn(usability) ? t('status.signInOrSwitchHint') : t('status.switchHint');
+    return [t('status.accountLine', { name, detail: formatUnusableMark(usability) }), ...pending, hint];
   }
-  if (startedAt) lines.push(t('status.thread_started', { started: startedAt }));
-  const unavailable = t('version.unknown');
-  lines.push(t('status.thread_runtime_version', { version: runtime?.version ?? unavailable }));
-  lines.push(t('status.thread_context', {
-    used: runtime?.contextUsedTokens ?? unavailable,
-    limit: runtime?.contextWindowTokens ?? unavailable,
-  }));
+  const isNeverProbed = view.loggedIn === undefined && view.email === null && view.billing !== 'api';
+  const head = isNeverProbed ? t('status.accountNameOnly', { name }) : t('status.accountLine', { name, detail: formatClaudeAccountDetail(view) });
+  const usageLines = formatClaudeProfileUsageLines(view, timezone, nowMs);
+  // An account billed to API credits has no windows: its lines are what it spent (none before its first counted turn).
+  const figures = view.billing === 'api' ? usageLines : getFiguresOrNoneYet(usageLines);
+  const isProblem = checkIsLimitMarkHolding(view.limitedUntil, nowMs) || view.creditExhaustedAt !== null;
+  return [head, ...figures, ...pending, ...(isProblem ? [t('status.switchHint')] : [])];
+}
 
-  return lines.join('\n');
+/** An OpenCode account's usage lines by how the bot knows its limits; the limit mark with them while it holds. */
+function formatOpenCodeUsageLines({ usageReader, usage, limitedUntil }: ThreadStatusOpenCodeAccount, timezone: string, nowMs: number): string[] {
+  if (usageReader === 'chatGpt') return getFiguresOrNoneYet(formatClaudeProfileUsageLines({ usage, limitedUntil }, timezone, nowMs));
+  const limitLines = formatClaudeProfileUsageLines({ limitedUntil }, timezone, nowMs);
+  return usageReader === 'notRead' ? [t('status.usageNotRead'), ...limitLines] : limitLines;
+}
+
+/** The OpenCode account's lines: `👤 Account: <name> — <detail>`, its usage lines, a move waiting for the turn's end, the way out of a problem. */
+function formatOpenCodeAccountLines(account: ThreadStatusOpenCodeAccount, timezone: string, nowMs: number): string[] {
+  const { name, detail, pendingName } = account;
+  const head = detail === null ? t('status.accountNameOnly', { name }) : t('status.accountLine', { name, detail });
+  const pending = pendingName === null ? [] : [t('status.openCodeMovePending', { move: t('accounts.openCodeMoveDeferred', { name: pendingName }) })];
+  if (!account.isSignedIn) return [head, ...pending, t('status.signInOrSwitchHint')];
+  const hint = checkIsLimitMarkHolding(account.limitedUntil, nowMs) ? [t('status.switchHint')] : [];
+  return [head, ...formatOpenCodeUsageLines(account, timezone, nowMs), ...pending, ...hint];
+}
+
+/**
+ * @description The account block of the `/status` report: the account the topic runs on, its limits in exactly the `/limits` and
+ * `/accounts` wording (`formatClaudeProfileUsageLines`, the one renderer), a switch waiting for the turn's end, and — in a problem
+ * state (at its limit, API credits used up, cannot work) — `Switch: /limits` (`Sign in again or switch: /limits` where a sign-in mends it).
+ */
+export function formatThreadStatusAccountLines(account: ThreadStatusAccount, timezone: string, nowMs: number): string[] {
+  if (account.kind === 'unknown') return [t('status.accountUnknown')];
+  return account.kind === 'claude' ? formatClaudeAccountLines(account, timezone, nowMs) : formatOpenCodeAccountLines(account, timezone, nowMs);
 }
 
 /**
@@ -155,34 +239,6 @@ export function formatBindingRowState({ isClosed, isActive, workerCount }: Bindi
   if (isClosed) return t('status.row_closed');
   const processState = isActive ? t('status.row_running') : t('status.row_stopped');
   return workerCount > 0 ? `${processState} · ${t('status.workersBadge', { count: workerCount })}` : processState;
-}
-
-/**
- * @description `name · email` like an `/accounts` row — the account's display name — (`name · not signed in` once a probe said so, the name
- * alone when never probed), `· 💳 API` for an account billed to the API, `· 💸 credits used up` while that mark holds,
- * plus the `/accounts` limit mark while it lies in the future, reset in the instance zone.
- */
-function formatAccount({ name: id, label, email, loggedIn, limitedUntil, billing, creditExhaustedAt }: ThreadStatusAccountSource, timezone: string, nowMs: number): string {
-  const name = label ?? id;
-  const detail = loggedIn === false ? t('account.row.loggedOut') : email;
-  const metered = `${billing === 'api' ? t('status.thread_account_api') : ''}${creditExhaustedAt ? t('status.thread_account_exhausted') : ''}`;
-  const limited = limitedUntil !== null && Date.parse(limitedUntil) > nowMs
-    ? t('status.thread_account_limited', { until: formatClaudeUsageResetAt(limitedUntil, timezone, nowMs) })
-    : '';
-  return `${detail ? `${name} · ${detail}` : name}${metered}${limited}`;
-}
-
-/**
- * @description The `Account:` row of the `/status` report, the spend line of an account billed to API credits, and a
- * pending-switch row.
- */
-export function formatThreadStatusAccountLines({ current, pending, nowMs }: ThreadStatusAccount, timezone: string): string[] {
-  const lines = [t('status.thread_account', { account: formatAccount(current, timezone, nowMs) })];
-  if (current.billing === 'api' && current.apiSpend) {
-    lines.push(t('status.thread_api_spend', { name: current.label ?? current.name, ...formatClaudeApiSpendWords(current.apiSpend, timezone, nowMs) }));
-  }
-  if (pending !== null) lines.push(t('status.thread_account_pending', { account: formatAccount(pending, timezone, nowMs) }));
-  return lines;
 }
 
 export interface ThreadStatusModelSources {

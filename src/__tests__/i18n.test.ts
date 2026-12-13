@@ -149,7 +149,7 @@ test('the /verbosity view keys exist in every locale (request/answer plan S6)', 
     'verbosity.view.answers',
     'verbosity.view_set_success',
     'cb.view_set',
-    'status.thread_view',
+    'status.viewLine',
   ]) {
     assert.ok(checkKeyInAllLangs(code), `${code} missing in some locale`);
   }
@@ -702,35 +702,49 @@ test('timestamps toggle keys exist in every locale', () => {
   }
 });
 
-test('per-thread /status keys exist in every locale', () => {
-  for (const code of [
-    'status.thread_report',
-    'status.thread_model',
-    'status.thread_effort',
-    'status.thread_effort_next_start',
-    'status.thread_started',
-    'status.thread_running',
-    'status.thread_stopped',
-    'status.thread_no_agent',
-    'status.thread_no_binding',
-    'status.thread_workdir',
-    'status.thread_runtime_version',
-    'status.thread_context',
-  ]) {
+test('per-thread /status keys exist in every locale, keep their placeholders and hang under the account line like /accounts rows', () => {
+  const placeholders: Record<string, string[]> = {
+    'status.title': [],
+    'status.agentRunning': ['agent', 'since'],
+    'status.agentRunningNow': ['agent'],
+    'status.agentSleeping': ['agent'],
+    'status.agentStopped': ['agent'],
+    'status.noAgent': [],
+    'status.modelLine': ['model', 'effort'],
+    'status.modelOnlyLine': ['model'],
+    'status.effortOnlyLine': ['effort'],
+    'status.effortNextStart': ['effort', 'next'],
+    'status.contextLine': ['used', 'limit', 'percent'],
+    'status.contextUsedLine': ['used'],
+    'status.versionLine': ['version'],
+    'status.accountLine': ['name', 'detail'],
+    'status.accountNameOnly': ['name'],
+    'status.accountUnknown': [],
+    'status.usageNoFigures': [],
+    'status.usageNotRead': [],
+    'status.accountPending': ['name'],
+    'status.openCodeMovePending': ['move'],
+    'status.switchHint': [],
+    'status.signInOrSwitchHint': [],
+    'status.folderLine': ['workDir'],
+    'status.folderNone': [],
+    'status.viewLine': ['view'],
+    'status.thread_workers': ['count'],
+  };
+  const hanging = ['status.usageNoFigures', 'status.usageNotRead', 'status.accountPending', 'status.openCodeMovePending', 'status.switchHint', 'status.signInOrSwitchHint'];
+  for (const [code, names] of Object.entries(placeholders)) {
     assert.ok(checkKeyInAllLangs(code), `${code} missing in some locale`);
+    for (const locale of localeCodes) {
+      const text = getKeyInLang(locale as Locale, code) ?? '';
+      for (const name of names) assert.ok(text.includes(`{${name}}`), `${locale}: ${code} lost {${name}}: "${text}"`);
+      // The hanging lines carry the indent `account.row.*` carry, so they sit under the account line as usage lines do.
+      if (hanging.includes(code)) assert.ok(text.startsWith('    ') && !text.startsWith('     '), `${locale}: ${code} is not indented four spaces: "${text}"`);
+    }
   }
-});
-
-test('status.thread_report substitutes agent / subdir / session placeholders', () => {
-  const out = t('status.thread_report', {
-    agent: 'Claude Code (claude)',
-    subdir: 'overview',
-    session: 'running',
-  });
-  assert.ok(out.includes('Claude Code (claude)'), `expected the agent in "${out}"`);
-  assert.ok(out.includes('overview'), `expected the subdir in "${out}"`);
-  assert.ok(out.includes('running'), `expected the session state in "${out}"`);
-  assert.ok(!out.includes('{'), `placeholders not substituted: "${out}"`);
+  // The retired one-line report and its rows are gone everywhere.
+  for (const code of ['status.thread_report', 'status.thread_view', 'status.thread_account', 'status.thread_api_spend', 'status.thread_workdir', 'status.thread_no_binding', 'status.thread_context']) {
+    assert.ok(!checkKeyInAllLangs(code), `retired key still present: ${code}`);
+  }
 });
 
 test('the deprecated-tmux texts exist in every locale, are translated and keep their placeholders', () => {
@@ -753,23 +767,6 @@ test('the deprecated-tmux texts exist in every locale, are translated and keep t
     assert.equal(pickLines.length, 3, `${locale}: the picker text is the current line, the hint and the prompt: ${JSON.stringify(pickLines)}`);
     assert.equal(pickLines[1], hint, `${locale}: the hint sits between the current line and the prompt`);
   }
-});
-
-test('status.thread_started substitutes the {started} timestamp', () => {
-  const out = t('status.thread_started', { started: '2026-06-27T19:42:10+04:00' });
-  assert.ok(out.includes('2026-06-27T19:42:10+04:00'), `expected the timestamp in "${out}"`);
-  assert.ok(!out.includes('{started}'), `placeholder not substituted: "${out}"`);
-});
-
-test('status runtime keys substitute their values', () => {
-  const workDir = t('status.thread_workdir', { workDir: '/home/user/projects/example' });
-  const version = t('status.thread_runtime_version', { version: '1.2.3' });
-  const context = t('status.thread_context', { used: 12_000, limit: 200_000 });
-  assert.ok(workDir.includes('/home/user/projects/example'));
-  assert.ok(version.includes('1.2.3'));
-  assert.ok(context.includes('12000'));
-  assert.ok(context.includes('200000'));
-  assert.ok(!`${workDir}${version}${context}`.includes('{'));
 });
 
 test('language command keys exist in every locale', () => {

@@ -80,6 +80,16 @@ let pickerSessionId = '';
 let pickerPidBeforeClear = 0;
 let promptCounter = 0;
 
+/**
+ * The operator sends `/status`; asserts the effort it names — after the model on one line, or on its own while the session has not
+ * reported its model yet (the fake agent names it only with its first frame).
+ */
+async function assertStatusEffort(driver: TopicDriver, effort: string): Promise<void> {
+  const report = await driver.sendAndAwaitReply('/status', '📊 Status');
+  const escaped = effort.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(report.text, new RegExp(`^(?:Model: .+ · effort|Effort): ${escaped}$`, 'm'), report.text);
+}
+
 function getLayout(): IsolatedInstanceLayout {
   if (!layout) throw new Error('the instance layout is not created yet');
   return layout;
@@ -247,7 +257,7 @@ describe('The instance default effort end to end: built charness, fake Bot API',
     assert.deepEqual(getFlagValues(argv, '--effort'), ['high'], `--effort in ${argv.join(' ')}`);
     assert.deepEqual(getFlagValues(argv, '--plugin-dir'), [builtAgentPluginDir], 'a new session loads the bot\'s skills');
 
-    await follower.sendAndAwaitReply('/status', 'Effort: high');
+    await assertStatusEffort(follower, 'high');
   });
 
   it('a topic with its own pick launches with it, and keeps it while General changes; the running session of the other topic is not restarted', async () => {
@@ -272,7 +282,7 @@ describe('The instance default effort end to end: built charness, fake Bot API',
     // The follower's process was started on high: that is what it runs, and the screens say so — with the level the
     // next start will take. (Showing «low — as in General» here would name a level nothing runs at.)
     await follower.sendAndAwaitReply('/effort', 'Effort in this topic: high (low from the next start) — as in General');
-    await follower.sendAndAwaitReply('/status', 'Effort: high (low from the next start)');
+    await assertStatusEffort(follower, 'high (low from the next start)');
     assert.equal(getSessionLaunches().length, launchesBefore, 'a change of the default restarts no running session');
   });
 
@@ -319,7 +329,7 @@ describe('The instance default effort end to end: built charness, fake Bot API',
     await restartSession(follower);
     const { argv } = await askAgentAndReadLaunch(followerThreadId);
     assert.deepEqual(getFlagValues(argv, '--effort'), ['medium'], `--effort in ${argv.join(' ')}`);
-    await follower.sendAndAwaitReply('/status', 'Effort: medium');
+    await assertStatusEffort(follower, 'medium');
     assert.equal(getCharness().output.split(reportMarker).length - 1, reportsBefore + 1, 'one named error for the broken file, not one per read');
 
     await general.tapAndAwaitAnswer(generalPicker, 'effort_high');
@@ -339,7 +349,7 @@ describe('The instance default effort end to end: built charness, fake Bot API',
     await getCharness().waitFor('the surviving sessions to be re-adopted', replyTimeoutMs, () => /\[reattach\] claude-json-stream: adopted [1-9]/.test(getCharness().output));
 
     // The adopted process knows nothing but its own command line: the level comes from there.
-    await follower.sendAndAwaitReply('/status', 'Effort: high (low from the next start)');
+    await assertStatusEffort(follower, 'high (low from the next start)');
     await follower.sendAndAwaitReply('/effort', 'Effort in this topic: high (low from the next start) — as in General');
   });
 

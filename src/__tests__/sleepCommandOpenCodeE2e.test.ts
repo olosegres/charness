@@ -149,8 +149,8 @@ describe('/sleep on an OpenCode topic end to end: built charness, fake Bot API, 
     assert.equal(result.text, asleepTitle);
     assert.equal(result.reply_markup, undefined, 'no question: nothing ran');
     assert.equal(fakeOpenCode.listRequests('POST', `/session/${sessionId}/abort`).length, abortsBefore + 1, 'the session was stopped');
-    const report = await topic.sendAndAwaitReply('/status', 'Status:');
-    assert.match(report.text, /Session: sleeping — resumes on the next message/);
+    const report = await topic.sendAndAwaitReply('/status', '📊 Status');
+    assert.match(report.text, /^💤 .+ · sleeping, resumes on the next message$/m);
   });
 
   it('the next message resumes the SAME session, and its prompt carries the sleep\'s note', async () => {

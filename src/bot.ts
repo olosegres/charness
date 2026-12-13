@@ -43,7 +43,7 @@ import {
 import { ClaudeJsonStreamAdapter } from './adapters/claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, checkIsJsonStreamBackend, openCodeAdapterName, terminalAdapterName } from './adapters/adapterNames';
 import { checkShouldPostReattachRecap, formatReattachRecap } from './resumeContext';
-import type { AgentAdapter, AgentRuntimeInfo, AgentSession, DisplayVerbosityMode, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent } from './types';
+import type { AgentAdapter, AgentSession, DisplayVerbosityMode, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent } from './types';
 import { checkIsMidTurnAnswerWatched, midTurnAnswerReminderPrompt } from './utils/midTurnAnswerWatch';
 import type { PlatformId, SessionKey } from './sessionKey';
 import { createOutputTransport } from './connectors/telegram/output/createOutputTransport';
@@ -335,7 +335,8 @@ import { createSendFilesToThread } from './utils/fileSendService';
 import { createSendMessagesToThread, MessageDeliveryUnknownError } from './utils/messageSendService';
 import { createTelegramFileSendGateway } from './connectors/telegram/fileSendGateway';
 import { getStatusFlushAction } from './utils/statusFlushDecision';
-import { formatBindingRowState, getThreadStatusModel, getThreadStatusReport, type ThreadStatusAccount, type ThreadStatusAccountSource } from './utils/threadStatusReport';
+import { formatOpenCodeAccountDetail } from './utils/accountsScreenPlan';
+import { formatBindingRowState, getOpenCodeUsageReader, getThreadStatusModel, getThreadStatusReport, type ThreadStatusAccount, type ThreadStatusOpenCodeAccount } from './utils/threadStatusReport';
 import { createIdenticalOutputGuard } from './utils/identicalOutputGuard';
 import { createAnsweredPhraseFilter } from './utils/answeredPhraseFilter';
 import { answeredViaMcpFinalText } from './scheduler/sentReplyRule';
@@ -519,7 +520,7 @@ import {
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, formatOpenCodeAccountTitle, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
 import { createPendingOpenCodeMoves, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
-import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, readOpenCodeAccounts, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeProfile } from './utils/openCodeProfiles';
+import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, readOpenCodeAccounts, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeAccount, type OpenCodeProfile } from './utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
@@ -567,7 +568,6 @@ import {
   getClaudeAuthRefusalEnd,
   claudeAuthRefusalWords,
   describeClaudeProfileUsability,
-  getClaudeProfileSignedIn,
   getClaudeProfileUsability,
   listClaudeProfileUsabilityLines,
   readClaudeLoginStamp,
@@ -7547,10 +7547,58 @@ command('start', async (_ctx, key) => {
   );
 });
 
-/** The `/status` agent line (`Claude Code (claude)`), flagged when the backend is the deprecated tmux one. */
-function formatStatusAgentLine(label: string, adapterName: string): string {
-  const agentLine = `${label} (${adapterName})`;
-  return adapterName === claudeTmuxAdapterName ? t('status.thread_agentTmuxDeprecated', { agent: agentLine }) : agentLine;
+/** The `/status` agent label: the backend's own (`Claude Code (stream)`), flagged when the backend is the deprecated tmux one. */
+function formatStatusAgentLabel(label: string, adapterName: string): string {
+  return adapterName === claudeTmuxAdapterName ? t('status.thread_agentTmuxDeprecated', { agent: label }) : label;
+}
+
+/** The OpenCode accounts `/status` finds a topic's login among, read without starting the shared server; none when they cannot be read. */
+async function readStatusOpenCodeAccounts(): Promise<OpenCodeAccount[]> {
+  try {
+    return readOpenCodeAccountsOfCatalog(await readOpenCodeProviderCatalog({ isServerStartAllowed: false })).accounts;
+  } catch (error) {
+    console.warn('[Status] the OpenCode accounts are unavailable:', error instanceof Error ? error.message : error);
+    return [];
+  }
+}
+
+/** The OpenCode login an OpenCode topic runs on, with what `/status` shows of it: `/accounts`' words, its usage, its limit mark, a waiting move. */
+function readStatusOpenCodeAccount(key: SessionKey, position: OpenCodeMoveTarget, accounts: readonly OpenCodeAccount[]): ThreadStatusOpenCodeAccount {
+  const target = { provider: position.providerId, ...(position.account === undefined ? {} : { account: position.account }) };
+  const accountId = position.account ?? openCodeStoreAccountId;
+  const account = accounts.find((candidate) => candidate.provider === position.providerId && candidate.id === accountId);
+  const usage = readOpenCodeAccountUsage(target);
+  const pending = pendingOpenCodeMoves.peek(key);
+  return {
+    kind: 'opencode',
+    name: account?.label ?? getOpenCodeAccountName(state.getOpenCodeDefaultLabels(), target),
+    detail: account === undefined ? null : formatOpenCodeAccountDetail(account),
+    isSignedIn: account?.isSignedIn ?? true,
+    // With the accounts unreadable, recorded figures still tell it is a subscription whose windows are read.
+    usageReader: account === undefined ? (usage === undefined ? 'none' : 'chatGpt') : getOpenCodeUsageReader(account),
+    ...(usage === undefined ? {} : { usage }),
+    limitedUntil: state.getOpenCodeModelLimitedUntil(buildOpenCodeLimitKey(position)) ?? null,
+    pendingName: pending === undefined ? null : formatOpenCodeMoveTargetName(pending),
+  };
+}
+
+/**
+ * @description The account `/status` shows: a Claude topic's profile — the live process's, else the one its next start uses — with
+ * the topic's pick while a switch waits; an OpenCode topic's login of the model it runs (the runtime's last model when no label is
+ * known), `unknown` with no model at all; `null` for no agent or a terminal.
+ */
+function readStatusAccount(key: SessionKey, runtimeModel: string | null, openCodeAccounts: readonly OpenCodeAccount[]): ThreadStatusAccount | null {
+  // `getThreadAdapter` falls back to the Claude backend for a topic with NO agent chosen: gate on the raw name, or a fresh topic
+  // would claim an account it never runs on.
+  if (!getThreadAdapterNameRaw(key)) return null;
+  if (checkIsClaudeProfileBackend(key)) {
+    const live = resolveLiveClaudeProfileName(key);
+    const picked = state.resolveClaudeProfileName(key);
+    return { kind: 'claude', view: getClaudeProfileUsageView(live), pendingName: picked === live ? null : getClaudeProfileLabel(picked) };
+  }
+  if (getThreadAdapter(key).name !== openCodeAdapterName) return null;
+  const position = getOpenCodePositionOfLabel(key, getThreadAdapter(key).getCurrentModel?.(key)) ?? getOpenCodePositionOfLabel(key, runtimeModel);
+  return position === null ? { kind: 'unknown' } : readStatusOpenCodeAccount(key, position, openCodeAccounts);
 }
 
 command('status', async (_ctx, key) => {
@@ -7579,19 +7627,31 @@ command('status', async (_ctx, key) => {
   const adapter = getThreadAdapter(key);
   const isActive = adapter.checkIsActive(key);
   const adapterName = getThreadAdapterNameRaw(key);
-  const agentLine = adapterName ? formatStatusAgentLine(adapter.label, adapterName) : t('status.thread_no_agent');
   const binding = state.getBinding(key);
-  const subdir = binding?.subdir ?? t('status.thread_no_binding');
-  let workDir: string | null = null;
+  // The full path ends with the folder's name; the name alone when the path cannot be resolved.
+  let folder: string | null = binding?.subdir ?? null;
   if (binding) {
-    workDir = t('version.unknown');
     try {
       const resolved = resolveBoundWorkDir(ENV.workRoot, binding);
-      if (resolved.kind === 'proceed') workDir = resolved.workDir;
+      if (resolved.kind === 'proceed') folder = resolved.workDir;
     } catch (error) {
       console.warn(`[Status] failed to resolve work directory for ${keyToString(key)}:`, error instanceof Error ? error.message : error);
     }
   }
+  // Only a topic with an account (a Claude or OpenCode agent chosen) waits for its figures.
+  const hasAccount = Boolean(adapterName) && (checkIsClaudeProfileBackend(key) || adapter.name === openCodeAdapterName);
+  // The runtime (version, context, the model it last ran), the OpenCode accounts and the usage figures are read side by side; the
+  // usage refresh is the `/limits` one (a snapshot younger than a minute is kept, a slow endpoint holds the reply at most 2 s).
+  const [runtime, openCodeAccounts] = await Promise.all([
+    isActive && adapter.getRuntimeInfo
+      ? adapter.getRuntimeInfo(key).catch((error: unknown) => {
+        console.warn(`[Status] failed to read runtime info for ${keyToString(key)}:`, error instanceof Error ? error.message : error);
+        return null;
+      })
+      : Promise.resolve(null),
+    hasAccount && adapter.name === openCodeAdapterName ? readStatusOpenCodeAccounts() : Promise.resolve([]),
+    hasAccount ? refreshUsageWithinBudget((options) => claudeUsageRefresher.refreshAll(options)) : Promise.resolve(),
+  ]);
   // Model / effort / start date are session properties — only meaningful while
   // a session is live. Effort resolves exactly like the pinned banner
   // (`computePinnedStatusText`) and the ready notice: the level the running session
@@ -7603,18 +7663,10 @@ command('status', async (_ctx, key) => {
   let model: string | null = null;
   let effortView: ThreadEffortView | null = null;
   let startedAt: string | null = null;
-  let runtime: AgentRuntimeInfo | null = null;
   if (isActive) {
     const agent = state.getAgent(key);
     effortView = getThreadEffortView(adapter, key);
     startedAt = agent?.startedAt ?? null;
-
-    if (adapter.getRuntimeInfo) {
-      runtime = await adapter.getRuntimeInfo(key).catch((error) => {
-        console.warn(`[Status] failed to read runtime info for ${keyToString(key)}:`, error instanceof Error ? error.message : error);
-        return null;
-      });
-    }
     // The runtime is read BEFORE the label is resolved so its self-reported
     // model can serve as the middle fallback (see `getThreadStatusModel`).
     model = getThreadStatusModel({
@@ -7625,16 +7677,17 @@ command('status', async (_ctx, key) => {
   }
   const timezone = getCurrentTimezone();
   const nowMs = Date.now();
-  // A Claude topic runs on an account PROFILE: the live process's, which a deferred switch keeps apart from the
-  // topic's pick. An OpenCode topic gets no row — its `provider/model` label already names the provider.
-  let account: ThreadStatusAccount | null = null;
-  if (adapterName && checkIsClaudeProfileBackend(key)) {
-    const live = resolveLiveClaudeProfileName(key);
-    const picked = state.resolveClaudeProfileName(key);
-    account = { current: readStatusAccountSource(live), pending: picked === live ? null : readStatusAccountSource(picked), nowMs };
-  }
   await replyToThread(key, getThreadStatusReport({
-    agentLine, subdir, isActive, isSleeping: !isActive && getResumableSessionId(key) !== null, workDir, model, effort: effortView?.level ?? null, effortNextStart: effortView?.nextStartLevel ?? null, startedAt, runtime, account,
+    agentLabel: adapterName ? formatStatusAgentLabel(adapter.label, adapterName) : null,
+    isActive,
+    isSleeping: !isActive && getResumableSessionId(key) !== null,
+    folder,
+    model,
+    effort: effortView?.level ?? null,
+    effortNextStart: effortView?.nextStartLevel ?? null,
+    startedAt,
+    runtime,
+    account: readStatusAccount(key, runtime?.model ?? null, openCodeAccounts),
     workers: getTopicWorkers(key),
     nowMs,
     view: formatTopicView(state.getDisplayPrefs(key).view),
@@ -10057,16 +10110,6 @@ function getThreadClaudeModel(key: SessionKey): string | null {
   return getThreadAdapter(key).getCurrentModel?.(key) ?? state.getAgent(key)?.model ?? null;
 }
 
-/** What `/status` names of a Claude profile: its last probed sign-in and email, and its limit mark (none until probed). */
-function readStatusAccountSource(name: string): ThreadStatusAccountSource {
-  syncClaudeApiCreditAnchors();
-  const info = state.getClaudeProfileInfo(name);
-  return {
-    name, label: getClaudeProfileLabel(name), email: info?.email ?? null, loggedIn: getClaudeProfileSignedIn(info), limitedUntil: info?.limitedUntil ?? null,
-    billing: info?.billing ?? null, creditExhaustedAt: info?.creditExhaustedAt ?? null, ...(info?.apiSpend ? { apiSpend: info.apiSpend } : {}),
-  };
-}
-
 /** Whether the topic's agent is a Claude backend (a usage limit there is a limit of its account profile). */
 function checkIsClaudeProfileBackend(key: SessionKey): boolean {
   const adapter = getThreadAdapter(key);
@@ -10215,7 +10258,11 @@ function getTopicFallbackPosition(key: SessionKey): FallbackChainEntry | null {
   if (checkIsClaudeProfileBackend(key)) return { backend: 'claude', profile: resolveLiveClaudeProfileName(key), model: getThreadClaudeModel(key) };
   const adapter = getThreadAdapter(key);
   if (adapter.name !== openCodeAdapterName) return null;
-  const label = adapter.getCurrentModel?.(key);
+  return getOpenCodePositionOfLabel(key, adapter.getCurrentModel?.(key));
+}
+
+/** The rung of an OpenCode `provider/model` label with the named login the topic runs on, if any; `null` for no (or an unparseable) label. */
+function getOpenCodePositionOfLabel(key: SessionKey, label: string | null | undefined): OpenCodeMoveTarget | null {
   const parsed = label ? parseOpenCodeModelLabel(label) : null;
   if (!parsed) return null;
   const account = state.getAgent(key)?.openCodeProfileId;

@@ -31,6 +31,7 @@ import {
   formatClaudeUsageBucket,
   formatClaudeUsageRelativeReset,
   formatClaudeUsageResetAt,
+  formatPastInstantAt,
   getClaudeLaunchOrder,
   getClaudeLaunchPick,
   getClaudeResumeAdvice,
@@ -877,6 +878,18 @@ describe('the human formats', () => {
     assert.equal(formatClaudeUsageResetAt('garbage', zone, nowMs), '?');
     assert.equal(formatClaudeUsageResetAt('2026-10-12T23:30:00Z', 'UTC', nowMs), '23:30', 'same day in UTC');
     assert.equal(formatClaudeUsageResetAt('2026-10-12T23:30:00Z', zone, nowMs), 'Tue 02:30', 'already tomorrow in Kyiv');
+  });
+
+  it('a past instant (a start) reads backwards: a time today, a weekday + time less than six days back, a date older — in the given zone', () => {
+    const zone = 'Europe/Kyiv'; // UTC+3 in October 2026; now is 13:00 there, Mon 12.10
+    assert.equal(formatPastInstantAt('2026-10-12T09:57:40Z', zone, nowMs), '12:57', 'today: the minute it started, never rounded up');
+    assert.equal(formatPastInstantAt('2026-10-11T20:30:00Z', zone, nowMs), 'Sun 23:30', 'yesterday in Kyiv');
+    assert.equal(formatPastInstantAt('2026-10-07T09:00:00Z', zone, nowMs), 'Wed 12:00', 'five days back still a weekday');
+    // The reset formatter's own weekday test (`at - now < 6 days`) is true for EVERY past instant: reused as is, a start
+    // months ago would read as a weekday.
+    assert.equal(formatPastInstantAt('2026-08-05T11:27:00Z', zone, nowMs), '05.08 14:27', 'an old start reads as a date');
+    assert.equal(formatPastInstantAt('2026-10-12T08:00:00Z', 'UTC', nowMs), '08:00', 'today in UTC');
+    assert.equal(formatPastInstantAt('garbage', zone, nowMs), null);
   });
 
   it('a bucket renders as percent, a space and the relative reset (no arrow), a missing one as a dash', () => {

@@ -20,6 +20,7 @@
 
 import { t } from '../i18n';
 import { shortenClaudeProfileLabel } from './claudeProfileLabels';
+import { getClaudeAccountKind } from './claudeProfiles';
 import {
   accountBackCallback,
   accountAddApiCallback,
@@ -130,16 +131,19 @@ export interface OpenCodeScreenAccount {
   usageLines: readonly string[];
 }
 
+/** What a Claude account's detail and sign-in state are read from: a picker row, or a profile's usage view (`/status`). */
+export type ClaudeAccountDetailSource = Pick<AccountPickerRow, 'loggedIn' | 'email' | 'billing' | 'subscriptionType'>;
+
 /** Whether a Claude account's row is a sign-in (it cannot work, a sign-in mends it) rather than a switch. */
-function checkIsClaudeRowSignedOut(row: AccountPickerRow): boolean {
+function checkIsClaudeRowSignedOut(row: ClaudeAccountDetailSource): boolean {
   return row.loggedIn === false || (row.loggedIn === undefined && row.email === null && row.billing !== 'api');
 }
 
 /** What a signed-in Claude account is: `me@example.com, personal max`; billed to the API `ops@example.com, 💳 API · pay per use`. */
-export function formatClaudeAccountDetail(row: AccountPickerRow): string {
+export function formatClaudeAccountDetail(row: ClaudeAccountDetailSource): string {
   if (checkIsClaudeRowSignedOut(row)) return t('account.row.loggedOut');
   if (row.billing === 'api') return row.email === null ? t('account.kind.apiKey') : `${row.email}, ${t('account.kind.api')}`;
-  return `${row.email ?? '?'}, ${t(`account.kind.${row.kind}`, { plan: row.subscriptionType ?? '?' })}`;
+  return `${row.email ?? '?'}, ${t(`account.kind.${getClaudeAccountKind(row.subscriptionType)}`, { plan: row.subscriptionType ?? '?' })}`;
 }
 
 /**

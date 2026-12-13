@@ -4,6 +4,8 @@
 
 **`/limits` now opens during a manual compaction instead of waiting for it to finish.** Bare `/status`, `/whoami` and `/help` also answer without waiting for `/compact`, `/sleep` or another long command in the same Telegram topic. Being read-only, these four also no longer cancel a half-finished step such as a pasted key or a folder name. Prompts, commands with arguments and button taps still wait their turn.
 
+**`/status` now shows the usage limits of the account the topic runs on, and its output is grouped into blocks.** Under the agent's line comes the account the topic runs on — the Claude account or, now also, the OpenCode login — named as in `/accounts`, with its limits in exactly the words of `/limits`: the 5-hour and weekly windows with when they reset (Fable's too on an account that has that window), `(stale)` when they could not be refreshed, `⛔ at its limit until …`, what an account billed to API credits spent and its credit, or why an account cannot work; a problem ends the block with `Switch: /limits`. The figures are refreshed when you send `/status` (it waits at most 2 seconds for them). The rest is grouped too, blocks one blank line apart: the agent (`🟢 Claude Code (stream) · running since 19:57`, then model · effort, the context with its percentage and the version), the account, the running workers, and the topic (its folder by full path — once, instead of twice —, its view and the timezone). The start time reads `19:57` instead of a raw date, and a value the backend cannot report is left out instead of «(unavailable)». General's `/status` is unchanged.
+
 ## 4.9.0 — 2026-12-13
 
 **An agent's answer sent through the bot's send tool no longer reaches you a second time as its closing reply.**

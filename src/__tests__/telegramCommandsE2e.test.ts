@@ -1297,8 +1297,8 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     assert.match(switchReply.text, tmuxDeprecatedHintPattern, 'the switch notice carries the hint');
     assert.doesNotMatch(switchReply.text, /tmux \(deprecated\)/, 'the notice names the backend plainly: the hint is the one place that says it');
 
-    const statusReply = await topic.sendAndAwaitReply('/status', 'Agent:');
-    assert.match(statusReply.text, /Agent: Claude Code \(claude\) — tmux backend, deprecated/, '/status flags a topic on the tmux backend');
+    const statusReply = await topic.sendAndAwaitReply('/status', 'tmux backend');
+    assert.match(statusReply.text, /^⚪ Claude Code — tmux backend, deprecated · stopped$/m, '/status flags a topic on the tmux backend');
 
     const alreadyReply = await topic.sendAndAwaitReply('/claude_mode tmux', 'Already');
     assert.match(alreadyReply.text, tmuxDeprecatedHintPattern, '«already» carries the hint too');

@@ -280,8 +280,8 @@ describe('The idle stop shows as 💤 in the topic name, end to end: built charn
     assert.equal(fakeTelegram.getTopicName(topicThreadId), `${deployBase} 💤`);
     await getCharness().waitFor('the banner to read idle', replyTimeoutMs, () => getBanner().text.includes('⚪ idle'));
     assert.doesNotMatch(getBanner().text, /⏳/, getBanner().text);
-    const report = await topic.sendAndAwaitReply('/status', 'Status:');
-    assert.match(report.text, /Session: sleeping — resumes on the next message/);
+    const report = await topic.sendAndAwaitReply('/status', '📊 Status');
+    assert.match(report.text, /^💤 .+ · sleeping, resumes on the next message$/m);
     assert.doesNotMatch(report.text, /Workers/, report.text);
   });
 
@@ -308,8 +308,10 @@ describe('The idle stop shows as 💤 in the topic name, end to end: built charn
 
     await getCharness().waitFor('the idle stop with the worker running', idleStopTimeoutMs, () => countIdleStops() > stopsBefore);
     await getCharness().waitFor('the banner to name the worker', replyTimeoutMs, () => getBanner().text.endsWith(`· ⚪ idle · ${workerBadge}`));
-    const report = await topic.sendAndAwaitReply('/status', 'Status:');
-    assert.match(report.text, new RegExp(`Session: sleeping — resumes on the next message\\nWorkers running: 1\\n {2}· ${shownWatchName} — \\d+ min\\n`), report.text);
+    const report = await topic.sendAndAwaitReply('/status', '📊 Status');
+    assert.match(report.text, /^💤 .+ · sleeping, resumes on the next message$/m, report.text);
+    // The workers block sits between the account block and the topic's, one blank line apart from each.
+    assert.match(report.text, new RegExp(`\\n\\n⏳ Workers running: 1\\n {2}· ${shownWatchName} — \\d+ min\\n\\n📁 Folder: `), report.text);
     assert.doesNotMatch(report.text, /disk space/, 'the watchdog is no worker');
     const generalStatus = await general.sendAndAwaitReply('/status', 'All threads');
     assert.ok(generalStatus.text.includes(`⚪ stopped · ${workerBadge}`), generalStatus.text);
@@ -338,7 +340,7 @@ describe('The idle stop shows as 💤 in the topic name, end to end: built charn
     worker = null;
     await getCharness().waitFor('the banner to drop the worker', replyTimeoutMs, () => !getBanner().text.includes('⏳'));
     await getCharness().waitFor('the name to leave ⏳', renameTimeoutMs, () => !(fakeTelegram.getTopicName(topicThreadId) ?? '').includes('⏳'));
-    const report = await topic.sendAndAwaitReply('/status', 'Status:');
+    const report = await topic.sendAndAwaitReply('/status', '📊 Status');
     assert.doesNotMatch(report.text, /Workers/, report.text);
     const generalStatus = await general.sendAndAwaitReply('/status', 'All threads');
     assert.ok(!generalStatus.text.includes('⏳'), generalStatus.text);

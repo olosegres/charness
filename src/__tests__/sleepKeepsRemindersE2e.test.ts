@@ -246,8 +246,8 @@ describe('/sleep keeps what the person asked for, end to end: built charness, fa
     await getCharness().waitFor('the reminder to be pinned', replyTimeoutMs, () => fakeTelegram.listPinnedMessageIds().includes(fired.message_id));
     assert.equal(countSessionLaunches(), launchesBefore, 'no agent process started');
     assert.equal(listPrompts().length, promptsBefore, 'the agent read nothing');
-    const report = await topic.sendAndAwaitReply('/status', 'Status:');
-    assert.match(report.text, /Session: sleeping — resumes on the next message/);
+    const report = await topic.sendAndAwaitReply('/status', '📊 Status');
+    assert.match(report.text, /^💤 .+ · sleeping, resumes on the next message$/m);
   });
 
   it('where there is nothing to put to sleep it only answers, in plain words: in General, in a topic with no agent, in a topic on the deprecated tmux mode', async () => {

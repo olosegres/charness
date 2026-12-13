@@ -328,8 +328,8 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
     const compactingAt = output.indexOf(`${sleepStopLine}-1001111111111:${topicThreadId} compacting before the stop`);
     const stoppedAt = output.indexOf(`${sleepStopLine}-1001111111111:${topicThreadId} process stopped`);
     assert.ok(compactingAt >= 0 && compactingAt < stoppedAt, 'compacted BEFORE the stop');
-    const report = await topic.sendAndAwaitReply('/status', 'Status:');
-    assert.match(report.text, /Session: sleeping — resumes on the next message/);
+    const report = await topic.sendAndAwaitReply('/status', '📊 Status');
+    assert.match(report.text, /^💤 .+ · sleeping, resumes on the next message$/m);
     await waitForTopicName(`${deployBase} 💤`);
     const again = await topic.sendAndAwaitReply('/sleep', '💤');
     assert.equal(again.text, '💤 Already asleep — only a message wakes it.');
@@ -424,8 +424,8 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
     const [quiet] = readPersistedSchedules();
     assert.equal(quiet.name, quietWatchName);
     assert.equal(quiet.isWakeQuiet, true);
-    const report = await topic.sendAndAwaitReply('/status', 'Status:');
-    assert.match(report.text, /Session: sleeping — resumes on the next message/);
+    const report = await topic.sendAndAwaitReply('/status', '📊 Status');
+    assert.match(report.text, /^💤 .+ · sleeping, resumes on the next message$/m);
     await waitForTopicName(`${deployBase} ⏳`);
   });
 
@@ -479,8 +479,8 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
     const result = await confirmSleep(confirmation);
     assert.equal(result, asleepTitle);
     assert.throws(() => process.kill(busy.pid, 0), 'the agent\'s process is gone');
-    const report = await topic.sendAndAwaitReply('/status', 'Status:');
-    assert.match(report.text, /Session: sleeping — resumes on the next message/);
+    const report = await topic.sendAndAwaitReply('/status', '📊 Status');
+    assert.match(report.text, /^💤 .+ · sleeping, resumes on the next message$/m);
     assert.ok(!readJsonLines<{ issueKey: string }>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.answers)).some((answer) => answer.issueKey === 'BUSY-1'), 'the interrupted turn never answered');
   });
 

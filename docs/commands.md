@@ -517,8 +517,8 @@ balance), so the bot never uses it without you choosing it.
   removes any `ANTHROPIC_API_KEY` from the environment of every session and of
   every sign-in.
 - **Recognising one:** `/accounts` shows it as `console — you@example.com, 💳 API
-  · pay per use` (`💳 API key · pay per use` for a pasted key), `/status` marks
-  the account `· 💳 API`, and picking it — in a topic, or as the default in
+  · pay per use` (`💳 API key · pay per use` for a pasted key), `/status` names
+  the account the same way, and picking it — in a topic, or as the default in
   General — says that every request is billed. The bot reads the billing from
   `claude auth status` each time it checks the account, so a mistaken
   subscription login shows as a subscription.
@@ -725,7 +725,50 @@ End the current session and start a fresh one (same adapter). A message the agen
 
 ### `/status`
 
-This thread's status: agent, bound folder, the Claude account it runs on and the resolved workdir; a live session also shows the model it is actually running, the effort it runs (when the default moved on under it: «xhigh (medium from the next start)»), start time, runtime version and context use (anything the backend cannot report renders as unknown). On a Claude topic the account is its profile (name · email as in `/accounts`, `· 💳 API` for an account billed to API credits — with a line of what it spent through the bot — marked ⛔ while it is at its limit, with a second row for a switch still pending); an OpenCode topic's model already names its provider. While workers the agent watches run (see [`/topic_status`](#topic_status)), a `Workers running: 2` block names each with how long ago its watch was armed — also when the agent itself sleeps; the pinned banner then reads `⚪ idle · ⏳ workers: 2`. In General: a global view of all topics and the active agents, a topic with running workers marked `⚪ stopped · ⏳ workers: 2`.
+This topic's status, in blocks one blank line apart:
+
+```
+📊 Status
+
+🟢 Claude Code (stream) · running since 19:57
+Model: claude-opus-5-5 · effort: high
+Context: 84 321 / 200 000 tokens (42%)
+Version: 2.1.290
+
+👤 Account: Main — me@example.com, personal max
+    ⏱ 5h 37% 🔄 in 2h · week 61% 🔄 in 3d 4h · Fable 12% 🔄 in 3d 4h
+
+⏳ Workers running: 2
+  · builder S2 — 35 min
+  · reviewer — 1 h 5 min
+
+📁 Folder: /home/user/projects/my-app
+👁 View: Stream only
+🌍 Timezone: Asia/Tbilisi — now 20:27 (+04:00)
+```
+
+- **The agent** — its state and backend: `🟢 … · running since 19:57` (`Sat 14:27` within the week, `05.12 14:27` older), `💤 … ·
+  sleeping, resumes on the next message`, `⚪ … · stopped`, or `⚪ No agent — start /claude or /opencode`; the deprecated tmux backend
+  is marked so. A live session adds the model it actually runs and its effort (when the default moved on under it: `effort: xhigh
+  (medium from the next start)`), the context it uses and the runtime version; a value the backend cannot report is left out.
+- **The account the topic runs on and its usage limits** — the account of the running agent (with none running, the one its next start
+  uses), named and described as in `/accounts`, with its usage in exactly the `/limits` wording: a Claude subscription's 5-hour and
+  weekly windows (and Fable's, on an account that has that window), `(stale)` when the last read could not refresh them, `⛔ at its
+  limit until …` while the limit holds; an account billed to API credits shows what it spent through the bot and its credit; an
+  OpenCode account on a ChatGPT subscription shows its windows, another subscription says the bot does not read its limits, an API key
+  shows none. An account never read yet says `⏱ no usage figures yet`; one that cannot work says why, as `/limits` does (`🔑 sign-in
+  expired`, `🔑 not signed in`, `🔑 refused by the API (401/403)`, `🚫 its organization turned it off`). A switch that waits for the
+  agent's turn to end is one `↪` line. When something is wrong — at its limit, API credits used up, cannot work — the block ends with
+  `Switch: /limits` (`Sign in again or switch: /limits` where a new sign-in mends it). An OpenCode topic whose model is not known yet
+  says the account is not known; a topic with no agent, or a terminal, has no account block. The figures are refreshed when you send
+  `/status` (a reading less than a minute old is kept); a slow usage server holds the answer at most 2 seconds. `/limits` shows every
+  account.
+- **Workers** — while workers the agent watches run (see [`/topic_status`](#topic_status)), each with how long ago its watch was armed,
+  also when the agent itself sleeps; the pinned banner then reads `⚪ idle · ⏳ workers: 2`.
+- **The topic** — its folder by its full path (an unbound topic: `📁 Folder: none — pick one with /bind`), its view and the instance
+  timezone.
+
+In General: a global view of all topics and the active agents, a topic with running workers marked `⚪ stopped · ⏳ workers: 2`.
 
 Sent bare, `/status` answers at once even while the topic runs a long command such as [`/compact`](#compact) or [`/sleep`](#sleep) (see [`/limits`](#limits)).
 

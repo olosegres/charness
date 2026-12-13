@@ -1102,10 +1102,28 @@ export function getClaudeProfileRecordsFromState(stateFile: Readonly<Record<stri
 
 // ── rendering ──
 
+/** How far from now an instant still reads as a weekday (`Sat 00:00`) rather than a date. */
+const weekdayReachMs = 6 * 24 * 3_600_000;
+
+/**
+ * An instant on the minute for a human, in `timezone`: `16:00` on today's date there, `Sat 00:00` when `isWithinWeek`,
+ * `17.10 00:00` otherwise. The weekday is English on purpose (a three-letter token every locale reads; the surrounding line
+ * is localised).
+ */
+function formatInstantNearToday(at: number, timezone: string, nowMs: number, isWithinWeek: boolean): string {
+  const read = (options: Intl.DateTimeFormatOptions, instant: number): string =>
+    new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hourCycle: 'h23', ...options }).format(instant);
+  const time = read({ hour: '2-digit', minute: '2-digit' }, at);
+  const dayOf = (instant: number) => read({ year: 'numeric', month: '2-digit', day: '2-digit' }, instant);
+  if (dayOf(at) === dayOf(nowMs)) return time;
+  if (isWithinWeek) return `${read({ weekday: 'short' }, at)} ${time}`;
+  return `${read({ day: '2-digit' }, at)}.${read({ month: '2-digit' }, at)} ${time}`;
+}
+
 /**
  * @description A reset instant for a human, in the instance zone: `16:00` when it is today there, `Sat 00:00`
  * within the week, `17.10 00:00` beyond. The weekday is English on purpose (a three-letter token every locale
- * reads; the surrounding line is localised).
+ * reads; the surrounding line is localised). For an instant AHEAD — a past one is {@link formatPastInstantAt}'s.
  */
 export function formatClaudeUsageResetAt(resetsAt: string | null, timezone: string, nowMs: number): string {
   if (resetsAt === null) return '?';
@@ -1114,13 +1132,18 @@ export function formatClaudeUsageResetAt(resetsAt: string | null, timezone: stri
   // Windows reset on a minute boundary; the endpoint's instant carries jitter below a second (`13:00:00.40`,
   // once `12:59:59.9`), which must not read as a minute earlier.
   const at = Math.round(exact / 60_000) * 60_000;
-  const read = (options: Intl.DateTimeFormatOptions, instant: number): string =>
-    new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hourCycle: 'h23', ...options }).format(instant);
-  const time = read({ hour: '2-digit', minute: '2-digit' }, at);
-  const dayOf = (instant: number) => read({ year: 'numeric', month: '2-digit', day: '2-digit' }, instant);
-  if (dayOf(at) === dayOf(nowMs)) return time;
-  if (at - nowMs < 6 * 24 * 3_600_000) return `${read({ weekday: 'short' }, at)} ${time}`;
-  return `${read({ day: '2-digit' }, at)}.${read({ month: '2-digit' }, at)} ${time}`;
+  return formatInstantNearToday(at, timezone, nowMs, at - nowMs < weekdayReachMs);
+}
+
+/**
+ * @description A PAST instant (when something started) in the reset times' style, read backwards: `19:57` today in
+ * `timezone`, `Sat 14:27` less than six days back, `05.12 14:27` older. `null` for an unparseable instant.
+ */
+export function formatPastInstantAt(instant: string, timezone: string, nowMs: number): string | null {
+  const exact = Date.parse(instant);
+  if (Number.isNaN(exact)) return null;
+  const at = Math.floor(exact / 60_000) * 60_000;
+  return formatInstantNearToday(at, timezone, nowMs, nowMs - at < weekdayReachMs);
 }
 
 /** The words a relative reset is spelled with: `pattern` carries `{time}`, the units are appended to their numbers. */
