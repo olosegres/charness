@@ -336,7 +336,7 @@ import { createTelegramFileSendGateway } from './connectors/telegram/fileSendGat
 import { getStatusFlushAction } from './utils/statusFlushDecision';
 import { formatBindingRowState, getThreadStatusModel, getThreadStatusReport, type ThreadStatusAccount, type ThreadStatusAccountSource } from './utils/threadStatusReport';
 import { createIdenticalOutputGuard } from './utils/identicalOutputGuard';
-import { createAnsweredPhraseFilter } from './utils/answeredViaMcpFilter';
+import { createAnsweredPhraseFilter } from './utils/answeredPhraseFilter';
 import { answeredViaMcpFinalText } from './scheduler/sentReplyRule';
 import { getTransientFrameIds, deleteTransientMessages, sweepTransientMessages, type TransientSweepThread } from './utils/transientFrames';
 import {
@@ -2067,8 +2067,10 @@ const identicalOutputGuard = createIdenticalOutputGuard();
 /**
  * @description Keeps the agent's `Answered via MCP.` final text (TGC-69: its answer already went out through
  * `send_messages_to_user`) out of the topic, in every view and transport: {@link handleAgentOutput} hands it each agent text, and a
- * text that may still become the phrase waits for its next part or a boundary — a status ({@link handleAdapterStatus}), a question,
- * the turn's end ({@link handleAgentTurnEnded}) or a teardown ({@link clearThreadQueues}). See `utils/answeredViaMcpFilter.ts`.
+ * text that may still become the phrase waits for its next part or a boundary — a status ({@link handleAdapterStatus}), the landing
+ * before a send's, an answer's or a question's own messages ({@link landStreamedOutputOfThread}), a question, json-stream's turn end
+ * ({@link handleAgentTurnEnded}), a teardown ({@link clearThreadQueues}) or a graceful shutdown
+ * ({@link finalizePendingOutputOnShutdown}). See `utils/answeredPhraseFilter.ts`.
  */
 const answeredPhraseFilter = createAnsweredPhraseFilter<SessionKey>({
   getKeyId: keyToString,
@@ -5534,6 +5536,8 @@ async function finalizePendingOutputOnShutdown(): Promise<void> {
   const drainDeadlineMs = Date.now() + shutdownDrainMaxMs;
   let flushedCount = 0;
   const flushWork = (async (): Promise<ShutdownDrainVerdict> => {
+    // A text the `Answered via MCP.` filter holds is the agent's too: released first, it joins the final attempt below (or is hidden).
+    answeredPhraseFilter.settleAll();
     enterShutdownDrain();
     // [A] every group backlog with text queued or being sent — the group topics', and the DM topics' on an adapter without
     // a draft (they coalesce there too) — gets its final attempt; the connectors land their own unfinalized content (the
@@ -17238,6 +17242,10 @@ async function landStreamedOutputOfThread(key: SessionKey): Promise<void> {
   // The text may still sit in the adapter's own batch window (or unread in its output log): it has to reach the output queue
   // before that queue is landed.
   getThreadAdapter(key).flushPendingOutput?.(key);
+  // What lands here goes above messages of their own (a send's, an answer's, a question): a boundary of the agent's text. A text the
+  // `Answered via MCP.` filter holds lands with it (or is hidden), and the agent's next text starts a message — so its closing phrase is
+  // hidden even when the text before the call reached the bot only now, after the tool's status (json-stream: the poll read both at once).
+  answeredPhraseFilter.settle(key);
   await getOutboundFor(key).finalize(key);
 }
 

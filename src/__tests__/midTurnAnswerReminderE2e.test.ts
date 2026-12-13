@@ -7,8 +7,9 @@
  *   → in a text block only: the topic shows it, yet the bot writes ONE reminder line (only a delivered send or answer_request counts:
  *     plain text cannot be told from the narration of the work); the reminder's own turn brings no second
  *   → through `send_messages_to_user` (no text): the topic shows it, no reminder
- *   → through `send_messages_to_user`, then the turn goes on and closes with `Answered via MCP.` in two streamed parts (TGC-69): the
- *     topic shows the answer and the turn's other text, never the phrase (the bot's log says it hid it); no reminder
+ *   → a short line written in one burst with the `send_messages_to_user` call (still in the adapter's batch window when the tool's status
+ *     arrives), the send, then the turn goes on and closes with `Answered via MCP.` in two streamed parts (TGC-69): the topic shows the
+ *     line, the answer and the turn's other text, never the phrase (the bot's log says it hid it); no reminder
  *   → only in a thinking block and a tool call (the live incident): the bot continues the conversation with ONE reminder line; the
  *     agent answers that reminder hidden again, and no second reminder follows after that silent reminder turn
  *
@@ -25,7 +26,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeAnsweredPhraseParts, fakeClaudeLogFileNames, fakeMidTurnAnswerText, fakeMidTurnHoldToken, getFakeMidTurnAnswerToken, type FakeMidTurnAnswer } from './jiraE2e/fakeClaudeContract';
+import { fakeAnsweredPhraseParts, fakeClaudeLogFileNames, fakeTextBeforeSend, fakeMidTurnAnswerText, fakeMidTurnHoldToken, getFakeMidTurnAnswerToken, type FakeMidTurnAnswer } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -181,12 +182,15 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     assert.equal(countReminderPrompts(), remindersBefore);
   });
 
-  it('a message answered through send_messages_to_user, then the turn closes with «Answered via MCP.» streamed in two parts: the topic shows the answer and the turn\'s other text, never the phrase; no reminder', async () => {
+  it('a short line written in one burst with the send, the send, then the turn closes with «Answered via MCP.» in two parts: the topic shows the line, the answer and the turn\'s other text, never the phrase; no reminder', async () => {
     const remindersBefore = countReminderPrompts();
     const answersBefore = countAnswerMessages();
     // `runMidTurnExchange` waits for the turn's own text («Working on MID-7.») to reach the topic: other text of the turn is shown.
     await runMidTurnExchange('MID-7', 'MID-8', 'send-phrase');
     await getCharness().waitFor('the sent answer to reach the topic', replyTimeoutMs, () => countAnswerMessages() > answersBefore);
+    const lineMessage = await topic.waitForMessage('the line written right before the send', (message) => message.text.includes(fakeTextBeforeSend));
+    const sentAnswer = [...topic.listMessages()].reverse().find((message) => message.text.includes(fakeMidTurnAnswerText));
+    assert.ok(sentAnswer && lineMessage.message_id < sentAnswer.message_id, 'the line written before the send lands above the sent answer');
     // A next message's reply lands after anything the closing turn could still have posted.
     await sendPlainMessageAfterTurn('PLAIN-4');
     const phraseMessages = topic.listMessages().filter((message) => /answered via/i.test(message.text) || /^\W*MCP\W*$/i.test(message.text));

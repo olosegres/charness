@@ -9,13 +9,17 @@
  *
  * Streamed text can bring the phrase in parts (`Answered via` in one batch window, ` MCP.` in the next), so an output that STARTS a
  * message and could still become the phrase is held: the parts that continue it are joined to it, and the held text is settled once it
- * can no longer be the phrase (posted at once, as one text, with the first part's hints), at a boundary (a tool's status, a question,
- * the turn's end — hidden when it is the phrase, else posted), at a final frame, or after {@link answeredPhraseHoldMs} with nothing
- * more. Text in the middle of a message (a continuation of text already shown) is never held: the phrase inside a longer answer stays.
+ * can no longer be the phrase (posted at once, as one text, with the first part's hints), at a boundary (a tool's status, the landing
+ * before a send's or answer's own messages, a question, json-stream's turn end, a teardown — hidden when it is the phrase, else
+ * posted), at a final frame, at a graceful shutdown ({@link AnsweredPhraseFilter.settleAll}), or after {@link answeredPhraseHoldMs}
+ * with nothing more. Text in the middle of a message (a continuation of text already shown) is never held: the phrase inside a longer
+ * answer stays. A part continues the text before it the way the group transport reads it ({@link getGroupDeltaContinuation}): a
+ * continuation tail, or a delta that does not start a new paragraph.
  * Pure apart from its timers: the posting and the log are ports.
  */
 
 import { answeredViaMcpFinalText } from '../scheduler/sentReplyRule';
+import { getGroupDeltaContinuation } from '../connectors/telegram/outputFlushPlan';
 import type { OutboundHints } from '../platform/outbound';
 
 /** How long a held text waits for its next part before it is settled: longer than every backend's batch window (≤ 0.5 s) and tmux poll (≤ 1.5 s). */
@@ -59,7 +63,10 @@ export function checkIsAnsweredPhraseText(text: string): boolean {
 
 /** What the filter reads about the conversation an output arrived in, besides the output itself. */
 export interface AnsweredPhraseOutputContext {
-  /** The adapter emits deltas with no continuation hints (Claude json-stream and tmux): every output continues the text before it. */
+  /**
+   * The adapter emits deltas with no continuation hints (Claude json-stream and tmux): every output continues the text before it, unless
+   * it starts a new paragraph (`startsNewParagraph`, the tmux scrape).
+   */
   isDeltaStream: boolean;
   /** The bot marked that the next text opens a message of its own (a forwarded prompt, a turn end). */
   isNewMessageMarked: boolean;
@@ -73,8 +80,6 @@ export interface AnsweredPhraseFilterPorts<K> {
   deliver: (key: K, text: string, meta: OutboundHints | undefined) => void;
   /** The phrase was hidden: `text` is what the agent wrote. */
   onHidden: (key: K, text: string) => void;
-  /** Override of {@link answeredPhraseHoldMs} (tests). */
-  holdMs?: number;
 }
 
 /** The filter as the bot uses it. */
@@ -82,10 +87,13 @@ export interface AnsweredPhraseFilter<K> {
   /** An agent output on its way to the topic: post it, hide it, or hold it until it is known what it is. */
   accept: (key: K, text: string, meta: OutboundHints | undefined, context: AnsweredPhraseOutputContext) => void;
   /**
-   * A boundary of the agent's text (a tool's status, a question, the turn's end, a teardown): a held text is settled — hidden when it
+   * A boundary of the agent's text (a tool's status, the landing before a send's or answer's own messages, a question, json-stream's
+   * turn end, a teardown): a held text is settled — hidden when it
    * is the phrase, else posted — and the next output opens a message of its own.
    */
   settle: (key: K) => void;
+  /** A graceful shutdown: every held text of every conversation is settled now, so it joins the shutdown's final send attempt. */
+  settleAll: () => void;
 }
 
 interface HeldText<K> {
@@ -106,7 +114,6 @@ function joinHints(first: OutboundHints | undefined, next: OutboundHints | undef
  * shown since the last boundary.
  */
 export function createAnsweredPhraseFilter<K>(ports: AnsweredPhraseFilterPorts<K>): AnsweredPhraseFilter<K> {
-  const holdMs = ports.holdMs ?? answeredPhraseHoldMs;
   const heldTexts = new Map<string, HeldText<K>>();
   /** Conversations whose text since the last boundary already reached the output path (or is held): a next part continues it. */
   const midTextKeyIds = new Set<string>();
@@ -128,7 +135,7 @@ export function createAnsweredPhraseFilter<K>(ports: AnsweredPhraseFilterPorts<K
     const timer = setTimeout(() => {
       const held = heldTexts.get(keyId);
       if (held) release(keyId, held);
-    }, holdMs);
+    }, answeredPhraseHoldMs);
     timer.unref?.();
     const held: HeldText<K> = { key, text, meta, timer };
     heldTexts.set(keyId, held);
@@ -139,7 +146,7 @@ export function createAnsweredPhraseFilter<K>(ports: AnsweredPhraseFilterPorts<K
   function accept(key: K, text: string, meta: OutboundHints | undefined, context: AnsweredPhraseOutputContext): void {
     const keyId = ports.getKeyId(key);
     const held = heldTexts.get(keyId);
-    const isContinuing = context.isDeltaStream || meta?.isContinuation === true;
+    const isContinuing = getGroupDeltaContinuation(meta?.isContinuation === true, context.isDeltaStream, meta?.startsNewParagraph === true);
     // A one-shot block is whole: what was held before it is settled, and the block itself is hidden or posted at once.
     if (meta?.isComplete) {
       if (held) release(keyId, held);
@@ -168,5 +175,10 @@ export function createAnsweredPhraseFilter<K>(ports: AnsweredPhraseFilterPorts<K
     midTextKeyIds.delete(keyId);
   }
 
-  return { accept, settle };
+  function settleAll(): void {
+    for (const [keyId, held] of [...heldTexts]) release(keyId, held);
+    midTextKeyIds.clear();
+  }
+
+  return { accept, settle, settleAll };
 }

@@ -10,7 +10,7 @@
  * model request — the repeat is never generated. A failed, partial or unknown delivery carries no confirmation, so the turn goes on and
  * the agent sees the result. Claude Code does not let a turn end without visible text any other way, so a turn that goes on after its
  * last send (no mark, the frozen tmux backend, OpenCode — where the mark is only advice) and has nothing more to say ends with exactly
- * {@link answeredViaMcpFinalText}, which the bot never posts to the topic (`utils/answeredViaMcpFilter.ts`). A turn that delivered nothing through the tool answers in plain text as before; a `[Request]` message
+ * {@link answeredViaMcpFinalText}, which the bot never posts to the topic (`utils/answeredPhraseFilter.ts`). A turn that delivered nothing through the tool answers in plain text as before; a `[Request]` message
  * keeps its `answer_request` rules.
  *
  * The tool description carries the whole rule ({@link sentReplyRuleText}); the always-read instructions and the mid-turn reminder carry

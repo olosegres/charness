@@ -2287,6 +2287,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // an outstanding tool (e.g. a long silent Bash) must NOT trip the idle
     // watchdog even though stdout goes quiet while the tool runs.
     session.outstandingToolUseIds.add(action.toolUseId);
+    // The text written before the call still waits in the batch window when the poll read it together with this line: it goes out
+    // first, so it lands above the tool's status, and the status is the boundary after it (the bot's `Answered via MCP.` filter reads
+    // the text after a status as a new start).
+    this.flushAnswer(session, false);
     // Transient status only; the completed body arrives as a toolResult.
     this.emit('status', session.key, `🔧 ${action.tool}`);
   }

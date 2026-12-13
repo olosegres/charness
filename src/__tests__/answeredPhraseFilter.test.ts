@@ -1,13 +1,14 @@
 /**
- * @description The `Answered via MCP.` filter (TGC-69, `utils/answeredViaMcpFilter.ts`): the final text an agent writes when its
+ * @description The `Answered via MCP.` filter (TGC-69, `utils/answeredPhraseFilter.ts`): the final text an agent writes when its
  * answer already went out through `send_messages_to_user` never reaches the topic, while every other text does, untouched.
  *
  * - the match: the exact phrase and its variants (white space, backticks, quotes, case, a missing final dot) are the phrase; the
  *   phrase inside a longer text, or with more after it, is not; a text that more text could turn into the phrase is a prefix;
  * - the posting path, per backend shape: OpenCode / terminal tails with continuation hints and Claude's delta streams (json-stream,
  *   tmux) with none; the phrase whole or streamed in parts; a part that turns a held text into something else posts it whole with the
- *   first part's hints; a boundary (status, question, turn end), a final frame, a one-shot block and the hold's timeout each settle a
- *   held text; text in the middle of a message is never held.
+ *   first part's hints; a boundary (status, a send's landing, question, turn end), a final frame, a one-shot block, a graceful shutdown
+ *   (`settleAll`) and the hold's timeout each settle a held text; text in the middle of a message is never held; a tmux delta that
+ *   starts a new paragraph is a new start, never glued to a held text.
  *
  * Real timers driven by node:test's mock clock; the ports are recorded fakes.
  */
@@ -23,7 +24,7 @@ import {
   createAnsweredPhraseFilter,
   type AnsweredPhraseFilter,
   type AnsweredPhraseOutputContext,
-} from '../utils/answeredViaMcpFilter';
+} from '../utils/answeredPhraseFilter';
 import { answeredViaMcpFinalText } from '../scheduler/sentReplyRule';
 import type { OutboundHints } from '../platform/outbound';
 
@@ -232,6 +233,46 @@ describe('createAnsweredPhraseFilter: the posting path', () => {
     filter.accept(topic, 'Answ', { isContinuation: false }, tailsContext);
     filter.accept(topic, '↩️ Resumed — last 2 messages', { isComplete: true }, tailsContext);
     assert.deepEqual(delivered.map((item) => item.text), ['Answ', '↩️ Resumed — last 2 messages']);
+  });
+
+  it('json-stream: a line the bot reads only at the send\'s landing (after the tool\'s status) is posted, and the closing phrase after the send is hidden', () => {
+    // The poll read the line and the send's tool_use at once: the status settled first, the landing flushed the line, then settled.
+    filter.accept(topic, 'Working on it.', undefined, markedDeltasContext);
+    filter.settle(topic);
+    filter.accept(topic, 'Sending it.', undefined, deltasContext);
+    filter.settle(topic);
+    filter.accept(topic, 'Answered via', undefined, deltasContext);
+    filter.accept(topic, ' MCP.', { isFinal: true }, deltasContext);
+    assert.deepEqual(delivered.map((item) => item.text), ['Working on it.', 'Sending it.']);
+    assert.deepEqual(hidden.map((item) => item.text), ['Answered via MCP.']);
+  });
+
+  it('settleAll (a graceful shutdown) posts every held start at once and leaves no hold timer behind', () => {
+    filter.accept(topic, 'Answ', { isContinuation: false }, tailsContext);
+    filter.accept(otherTopic, '`Answered via MCP.`', undefined, markedDeltasContext);
+    filter.settleAll();
+    assert.deepEqual(delivered, [{ key: topic, text: 'Answ', meta: { isContinuation: false } }]);
+    assert.deepEqual(hidden, [{ key: otherTopic, text: '`Answered via MCP.`' }]);
+    mock.timers.tick(answeredPhraseHoldMs);
+    assert.equal(delivered.length + hidden.length, 2, 'no timer is left to settle them a second time');
+    // Every conversation starts afresh: the next text is a start again.
+    filter.accept(topic, 'Answered via MCP.', { isFinal: true }, deltasContext);
+    assert.equal(hidden.length, 2);
+  });
+
+  it('tmux deltas: a part that starts a new paragraph is not glued to a held start — the held text is posted alone, the paragraph after it', () => {
+    filter.accept(topic, 'Answered', undefined, markedDeltasContext);
+    filter.accept(topic, 'Next step: run the tests.', { startsNewParagraph: true }, deltasContext);
+    assert.deepEqual(delivered.map((item) => [item.text, item.meta?.startsNewParagraph === true]), [['Answered', false], ['Next step: run the tests.', true]]);
+    assert.deepEqual(hidden, []);
+  });
+
+  it('tmux deltas: the phrase as a paragraph of its own after text already shown is a new start, and is hidden', () => {
+    filter.accept(topic, 'The build is green.', undefined, markedDeltasContext);
+    filter.accept(topic, 'Answered via MCP.', { startsNewParagraph: true }, deltasContext);
+    assert.deepEqual(delivered.map((item) => item.text), ['The build is green.']);
+    mock.timers.tick(answeredPhraseHoldMs);
+    assert.deepEqual(hidden.map((item) => item.text), ['Answered via MCP.']);
   });
 
   it('conversations are apart: a part in one topic never joins a text held in another', () => {

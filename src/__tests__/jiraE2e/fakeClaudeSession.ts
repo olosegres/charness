@@ -12,6 +12,7 @@ import {
   checkHasFlag,
   fakeAnsweredPhrasePartGapMs,
   fakeAnsweredPhraseParts,
+  fakeTextBeforeSend,
   fakeMidTurnAnswerText,
   fakeMidTurnHoldToken,
   type FakeMidTurnAnswer,
@@ -1090,6 +1091,8 @@ async function runMidTurnTurn(argv: readonly string[], sessionId: string, conten
   emitHiddenAnswer(sessionId);
   if (answer === 'text') writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 3, delta: { type: 'text_delta', text: fakeMidTurnAnswerText } } });
   const server = getBotMcpServer(argv);
+  // `send-phrase`: a short line right before the send, in the same burst as its `tool_use` line (no await in between).
+  if (answer === 'send-phrase') writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 4, delta: { type: 'text_delta', text: fakeTextBeforeSend } } });
   if ((answer === 'send' || answer === 'send-phrase') && server) {
     const args = { messages: [fakeMidTurnAnswerText] };
     const outcome = await callBotToolAsAgent(server, sessionId, sendMessagesToolName, args);
@@ -1098,9 +1101,9 @@ async function runMidTurnTurn(argv: readonly string[], sessionId: string, conten
   if (answer === 'send-phrase') {
     // The turn goes on after its send (no `end_turn` mark) and closes with the phrase, streamed in two parts.
     const [firstPart, secondPart] = fakeAnsweredPhraseParts;
-    writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 4, delta: { type: 'text_delta', text: firstPart } } });
+    writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 5, delta: { type: 'text_delta', text: firstPart } } });
     await new Promise<void>((resolve) => setTimeout(resolve, fakeAnsweredPhrasePartGapMs));
-    writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 4, delta: { type: 'text_delta', text: secondPart } } });
+    writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 5, delta: { type: 'text_delta', text: secondPart } } });
     endTurn(sessionId, `${firstPart}${secondPart}`);
     return;
   }

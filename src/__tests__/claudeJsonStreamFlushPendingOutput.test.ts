@@ -4,7 +4,8 @@
  * window, so the bot — which lands its output queue before it posts the answer — asks the adapter to emit that text NOW.
  * The flush must read the tail, emit exactly the unsent tail (never the text twice, with the batch timer disarmed), leave
  * the turn running (it is not a final flush) and be a no-op without a pending tail or a session. The batch window runs on
- * mock timers; the tail is a real `stdout.jsonl` in a temp dir.
+ * mock timers; the tail is a real `stdout.jsonl` in a temp dir. A tool call flushes the batch the same way before its status
+ * (TGC-69): the text written before the call lands above the call's status, which is the boundary after it.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -115,6 +116,20 @@ describe('claude-json-stream flushPendingOutput', () => {
     }
     assert.equal(session.tail.consumedBytes, 0, 'nothing was read from the held tail');
     assert.deepEqual(outputs, []);
+  });
+
+  it('a tool call read right behind the text (one poll): the text is emitted BEFORE the tool\'s status, once — the status is the boundary after it (TGC-69)', () => {
+    const { adapter, session, outputs } = createAdapterWithSession(dir);
+    const events: string[] = [];
+    adapter.on('output', (_key: SessionKey, text: string) => events.push(`output:${text}`));
+    adapter.on('status', (_key: SessionKey, status: string) => events.push(`status:${status}`));
+    adapter['appendAnswerDelta'](session, 'Sending it.');
+
+    adapter['handleToolUse'](session, { kind: 'toolUse', tool: 'mcp__charness__send_messages_to_user', toolUseId: 'toolu_1', isSubagent: false });
+
+    assert.deepEqual(events, ['output:Sending it.', 'status:🔧 mcp__charness__send_messages_to_user']);
+    mock.timers.tick(batchWindowWithMarginMs);
+    assert.deepEqual(outputs.map((output) => output.text), ['Sending it.'], 'the text goes out once');
   });
 
   it('with no text pending, or no session, it emits nothing', () => {
