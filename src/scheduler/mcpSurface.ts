@@ -52,6 +52,13 @@ import {
   type AnswerRequestOutcome,
 } from '../requests/answerRequest';
 import { answerStyleInstruction } from '../requests/answerStyle';
+import {
+  getSendEndTurnResultLine,
+  sendEndTurnArgumentDescription,
+  sendEndTurnArgumentName,
+  sentReplyRuleShortText,
+  sentReplyRuleText,
+} from './sentReplyRule';
 import type { RequestAnswerKind } from '../requests/types';
 import type { TodoUpdateArgs } from '../todos/merge';
 import { todoHistoryMaxItems, todoReadScopes, type TodoReadArgs, type TodoToolOutcome } from '../todos/registry';
@@ -239,7 +246,7 @@ function buildTelegramOrchestrationInstruction(isBotSkillsEnabled: boolean): str
     : `${orchestrationInstructionHead} schedule_create to watch EACH worker — ${workerWatchRecipeText}`;
 }
 const claudeProfilesInstruction =
-  '• Before you start or resume a child worker → claude_profiles with its model, or its role when nothing you follow names one; start a `claude` under the account it names (`CLAUDE_CONFIG_DIR=<configDir>`), else it drains YOUR account. An `[Accounts …]` note means the limits moved: ask again before your next launch. More in the tool description.';
+  '• Before you start or resume a child worker → claude_profiles with its model, or its role when nothing you follow names one; start a `claude` under the account it names (`CLAUDE_CONFIG_DIR=<configDir>`), else it drains YOUR account. An `[Accounts …]` note means the limits moved: ask again before your next launch.';
 
 /** The longest `lastRunEndedAt` the tool takes: an ISO 8601 instant with fractional seconds and an offset is 35 characters. */
 const claudeResumeInstantMaxLength = 40;
@@ -285,16 +292,14 @@ function buildTelegramInstructions(isTodoToolOffered: boolean, remoteRunInstruct
   return `This MCP lets the agent act on its own Telegram topic.
 
 When to use it:
-• The user asks to run/finish a plan or task LATER ("in 2h", "tomorrow 9am", "every weekday") → schedule_create. Put the work in \`prompt\`; the future run is a fresh session with no memory of this chat. Not CronCreate / ScheduleWakeup for anything that must happen: they die with your process, which the bot stops when idle. Review / remove jobs → schedule_list / schedule_cancel.
-• You produced a file/chart/screenshot/video to deliver → send_file_to_user (images over ${telegramPhotoMaxSidePx} px go as a file). Videos MUST be H.264 .mp4, never as_file/document/.webm/.mov (else a GIF or no playback).
-• You deliver SEVERAL discrete messages (e.g. one per item), or answer a mid-turn user message with no [Request] header (plain text may get lost) → send_messages_to_user (an item may attach ONE file, its text the caption); asking a question with buttons in that step → repeat the answer briefly in its text.
+• The user asks to run/finish a plan or task LATER ("in 2h", "every weekday") → schedule_create. Put the work in \`prompt\`; the future run is a fresh session with no memory of this chat. Not CronCreate / ScheduleWakeup for anything that must happen: they die with your process, which the bot stops when idle. Review / remove jobs → schedule_list / schedule_cancel.
+• You produced a file/chart/screenshot/video to deliver → send_file_to_user (images over ${telegramPhotoMaxSidePx} px go as a file). Videos MUST be H.264 .mp4, never as_file/.webm/.mov (else a GIF or no playback).
+• You deliver SEVERAL discrete messages, or answer a mid-turn message with no [Request] header (plain text may get lost) → send_messages_to_user; a question with buttons in that step repeats the answer briefly. ${sentReplyRuleShortText}
 ${compactConversationInstruction}
-${isTodoToolOffered ? `${todoInstruction}\n` : ''}• You need a watchdog (a service, build, deploy, disk, URL…) → schedule_create with \`checkCommand\` (cron): the bot runs it in this folder, stays silent while it exits 0, and on the first failure posts a notice and wakes you with \`prompt\` + exit code and output tail. NEVER build your own watcher (background loop, nohup, sleep loop, tmux pane, crontab): it dies with your session or a restart, silently.
+${isTodoToolOffered ? `${todoInstruction}\n` : ''}• You need a watchdog (a service, build, deploy, disk, URL…) → schedule_create with \`checkCommand\` (cron): the bot runs it in this folder, stays silent while it exits 0, and on the first failure says so and wakes you with \`prompt\` + exit code and output tail. NEVER build your own watcher (loop, nohup, sleep, tmux, crontab): it dies with your session or a restart, silently.
 ${buildTelegramOrchestrationInstruction(isBotSkillsEnabled)}
-${answerRequestInstruction} An "only when you have a result" header may go unanswered. The requester may not see your plain text: anything they must read goes through answer_request — yet plain text reaches the topic too, so end the turn WITHOUT a recap (it would show twice).
-${claudeProfilesInstruction}${remoteRunInstructionText === null ? '' : `\n${remoteRunInstructionText}`}
-
-Tool descriptions hold the argument recipes.`;
+${answerRequestInstruction} An "only when you have a result" header may go unanswered. The requester may not see your plain text: anything they must read goes through answer_request — yet plain text shows too: end the turn WITHOUT a recap.
+${claudeProfilesInstruction}${remoteRunInstructionText === null ? '' : `\n${remoteRunInstructionText}`}`;
 }
 
 /** What a Jira session's instructions add: the tool that reaches the issue's original files (C10). */
@@ -990,9 +995,10 @@ const sendMessageShape = {
         '— send long prose as its OWN ' +
         "text-only item). path is RELATIVE to this topic's bound folder; as_file forces the document override. " +
         'Use this when you deliberately want several distinct messages (e.g. a per-item news digest: one message ' +
-        'per headline). Do NOT also print the same content as your normal reply, or it posts twice. Text supports ' +
+        'per headline). What it delivers IS your reply: never print it again as plain text (the tool\'s Note). Text supports ' +
         'the usual markdown (links, bold); an over-long text item is split automatically.',
     ),
+  [sendEndTurnArgumentName]: z.boolean().optional().describe(sendEndTurnArgumentDescription),
   threadKey: threadKeyArgSchema,
 };
 const sendMessageInput = createStrictToolInput(sendMessageShape);
@@ -1374,13 +1380,11 @@ function registerMessageSendTool(
         'else is a document, and `text` ' +
         'becomes the media caption (trimmed to 1024 chars — send long prose as its OWN text-only item). ' +
         '`as_file:true` forces the document override for that attachment. Markdown (links, bold) works on text ' +
-        'items; an over-long text item is split automatically. Note: this does NOT replace your normal reply at ' +
-        'the end of a turn, EXCEPT the answer to a user message that arrived while you were working (mid-turn) and ' +
-        'carries no [Request] header (one with it is answered through answer_request): send that answer through this ' +
-        'tool (a message that needs no reply too: acknowledge it briefly) — plain text mid-turn can be lost into ' +
-        'hidden reasoning — and if the same step asks a native question, ' +
-        'repeat the answer briefly in the question\'s text. Never also print the same content as your reply text ' +
-        '(that would post it twice).',
+        'items; an over-long text item is split automatically. Note: the answer to a user message that arrived while you ' +
+        'were working (mid-turn) and carries no [Request] header (one with it is answered through answer_request) goes ' +
+        'through this tool (a message that needs no reply too: acknowledge it briefly) — plain text mid-turn can be lost ' +
+        'into hidden reasoning — and if the same step asks a native question, repeat the answer briefly in the ' +
+        `question's text. ${sentReplyRuleText}`,
       inputSchema: sendMessageInput,
     },
     async (args, extra) => {
@@ -1407,7 +1411,12 @@ function registerMessageSendTool(
         ...(scope.kind === 'dir' ? { authorizedWorkDir: scope.directory } : {}),
         signal,
       });
-      if (result.ok) return textResult(addLimitNoteToResult(deps, resolved.threadKey, result.summary));
+      if (result.ok) {
+        // The `end_turn` line: the confirmation the bot's Claude hook ends the turn on, only when every item landed (TGC-69).
+        const endTurnLine = getSendEndTurnResultLine({ isEndTurn: args[sendEndTurnArgumentName] === true, undeliveredCount: result.undeliveredCount });
+        const summary = endTurnLine === null ? result.summary : `${result.summary}\n${endTurnLine}`;
+        return textResult(addLimitNoteToResult(deps, resolved.threadKey, summary));
+      }
       return 'kind' in result && result.kind === 'deliveryUnknown'
         ? deliveryUnknownResult(result.error)
         : errorResult(result.error);

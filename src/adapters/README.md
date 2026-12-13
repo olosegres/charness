@@ -144,6 +144,13 @@ same tmux name and host dir per conversation:
 
 **Launch hooks** (`--settings`, `utils/claudeCompactHook.ts`): a `PreCompact` hook (the summary guidance for the CLI's own
 compaction), the todo lists' `PostToolUse` inbox hook and — json-stream and per-turn only, never the frozen tmux backend —
+the send's end-turn hook and the skills restore. The end-turn hook (TGC-69) is a second `PostToolUse` group whose matcher is
+the bot's `mcp__charness__send_messages_to_user` (`hooks/claudeSendEndTurnHook.ts`, the bot's own `node`, 10 s `timeout`): when
+the agent marked the send `end_turn: true` and the tool's result confirms every item landed (`scheduler/sentReplyRule.ts`), it
+prints `{"continue": false}` and Claude Code ends the turn right there — no further model request, so no repeat of what was
+sent. Measured on 2.1.346: the turn's `result` is an ordinary success (`stop_reason: tool_use`, `terminal_reason: hook_stopped`,
+an empty `result` text), so the adapter ends it like any other (`claudeJsonStreamSendEndTurn.test.ts`); a failed send never
+reaches `PostToolUse`, and a message written meanwhile runs as the next turn. Then
 the skills restore: 24 `SessionStart` hooks with the matcher `compact` (`hooks/claudeSkillsRestoreHook.ts`, run by the
 bot's own `node`, 30 s `timeout` each), each printing one labelled part (≤ 9,500 characters) of the skills the transcript
 shows were loaded since the previous compaction, every one with its current text read from `<base directory>/SKILL.md`,
@@ -787,7 +794,9 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   in a step that read the message) — the channel every agent is told to answer such a message through. The agent's plain text does
   not count (the owner's choice): it cannot tell an answer from the narration of the work, which an orchestrating agent writes in
   nearly every turn (in the live incident a narration line made two unanswered messages read as answered). An agent that answered in
-  plain text anyway gets the reminder and may repeat the answer. A
+  plain text anyway gets the reminder and may repeat the answer; the reminder carries the delivered-reply rule
+  (`scheduler/sentReplyRule.ts`: what the send delivered IS the reply, never repeated in text, the last one may end the turn with
+  `end_turn`, a turn that goes on ends with exactly `Answered via MCP.`). A
   successful `answer_request` is posted, and the agent is told to write no recap of it; with no open request the call fails, so it
   never counts in «Stream only». `checkIsAnswerTool`
   reads the name through `getBotMcpToolBaseName` (`scheduler/injection.ts`): either CLI's form, the current or the pre-rename server

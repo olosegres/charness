@@ -123,6 +123,13 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited"; exit 1; }; [ -n "$(fi
   `send_messages_to_user` (a message that needs no reply too: acknowledge it briefly); if the same step asks a native
   question, repeat the answer briefly in its text. A plain-text answer mid-turn can be lost: the model may write it into a
   hidden reasoning block.
+- A message delivered through `send_messages_to_user` IS your reply to the user. Never repeat, summarise or translate it
+  in plain text. If you have something more to tell the user, call `send_messages_to_user` again. When it is your last
+  message and you will do nothing more in this turn, set `end_turn: true`: the turn ends right at that call once every
+  item is delivered (on Claude Code; elsewhere the mark is only advice). Never set it on an answer sent in the middle of
+  work. If your turn goes on after your last send anyway and you have nothing more to say, your whole final text is
+  exactly: `Answered via MCP.` A turn that delivered nothing through it answers in plain text as usual; a failed delivery
+  is not an answer.
 - The passing-run video of a new e2e test → `send_file_to_user` (H.264 `.mp4`, sent as a video). Several
   separate items, e.g. one per finished scope → `send_messages_to_user`.
 - Work the user wants later → `schedule_create` with `onceAt` and a prompt that stands on its own.

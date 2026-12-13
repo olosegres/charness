@@ -96,6 +96,7 @@ import {
   workerWatchUnreportedMinutes,
 } from '../scheduler/workerWatch';
 import { removeStoreFolder } from './stateStoreTestKit';
+import { sendEndTurnArgumentDescription, sendEndTurnConfirmation, sendEndTurnNotAppliedText, sentReplyRuleShortText, sentReplyRuleText } from '../scheduler/sentReplyRule';
 
 /** The plan's budget for the always-loaded orchestration bullet of the Telegram instructions. */
 const maxOrchestrationBulletLength = 450;
@@ -1594,17 +1595,29 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     }
   });
 
-  it('send_messages_to_user carries the whole mid-turn rule in full (the instructions carry it in short): answer through it, repeat it in a native question of the same step, never a [Request] message', async () => {
+  it('send_messages_to_user carries the whole mid-turn rule and the delivered-reply rule in full (the instructions carry them in short): answer through it, repeat it in a native question of the same step, never a [Request] message; what it delivered is the reply, never repeated, more through it again, else exactly «Answered via MCP.»', async () => {
     const token = buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey });
     const client = await buildClient(fixture.handle.port, token);
     try {
       const tool = (await client.listTools()).tools.find((candidate) => candidate.name === 'send_messages_to_user');
       assert.match(tool?.title ?? '', /or the answer to a mid-turn message/);
       const description = tool?.description ?? '';
-      assert.match(description, /EXCEPT the answer to a user message that arrived while you were working \(mid-turn\) and carries no \[Request\] header \(one with it is answered through answer_request\): send that answer through this tool \(a message that needs no reply too: acknowledge it briefly\)/);
+      assert.match(description, /the answer to a user message that arrived while you were working \(mid-turn\) and carries no \[Request\] header \(one with it is answered through answer_request\) goes through this tool \(a message that needs no reply too: acknowledge it briefly\)/);
       assert.match(description, /if the same step asks a native question, repeat the answer briefly in the question's text/);
       assert.match(description, /or to answer a mid-turn user message \(see the Note\)\./, 'the opening sentence names the one-message use too');
       assert.doesNotMatch(description, /only reach for it when multiple discrete messages are wanted/, 'the old «only for several messages» note no longer contradicts the rule');
+      // TGC-69: what the tool delivered IS the reply — the old «does NOT replace your normal reply at the end of a turn» made nearly every
+      // answer reach the owner twice. All three parts: never repeat; more to say → the tool again; nothing more → exactly the phrase.
+      assert.ok(description.includes(sentReplyRuleText), 'the whole rule, word for word');
+      assert.match(description, /A message delivered through send_messages_to_user IS your reply to the user\. Never repeat, summarise or translate it in plain text\./);
+      assert.match(description, /If you have something more to tell the user, call send_messages_to_user again\./);
+      assert.match(description, /When it is your last message and you will do nothing more in this turn, set end_turn: true — your turn ends right at this call, once every item is delivered; never set it on an answer sent in the middle of work\./);
+      assert.match(description, /If your turn goes on after your last send anyway and you have nothing more to say, your whole final text is exactly: `Answered via MCP\.`/);
+      assert.match(description, /A turn that delivered nothing through it answers in plain text as usual; a failed delivery is not an answer\./);
+      assert.doesNotMatch(description, /does NOT replace your normal reply/, 'the contradicting note is gone');
+      const messagesArgument = JSON.stringify(tool?.inputSchema ?? {});
+      assert.match(messagesArgument, /What it delivers IS your reply: never print it again as plain text/, 'the argument description agrees');
+      assert.doesNotMatch(messagesArgument, /your normal reply/, 'no argument text promises a reply after it');
     } finally {
       await client.close();
     }
@@ -1624,8 +1637,11 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       // A mid-turn answer in plain text can vanish into a hidden reasoning block, so it goes through the send tool; a question with
       // buttons asked in the same step repeats it (the owner's whole rule, in the always-read text). A message with a [Request] header
       // is answered through answer_request, never here.
-      assert.match(instructions, /answer a mid-turn user message with no \[Request\] header \(plain text may get lost\) → send_messages_to_user/);
-      assert.match(instructions, /asking a question with buttons in that step → repeat the answer briefly in its text/);
+      assert.match(instructions, /answer a mid-turn message with no \[Request\] header \(plain text may get lost\) → send_messages_to_user/);
+      assert.match(instructions, /a question with buttons in that step repeats the answer briefly\./);
+      // TGC-69: the delivered message IS the reply, in short with all three parts, in the always-read text too.
+      assert.ok(instructions.includes(sentReplyRuleShortText), 'the short rule, word for word');
+      assert.match(instructions, /What it delivers IS your reply: never repeat, summarise or translate it in text; more to say → call it again\. Last message, no more work → end_turn: true ends the turn there \(never mid-work\); else nothing more to say → your whole final text is exactly `Answered via MCP\.`\n/);
       assert.match(instructions, /Review \/ remove jobs → schedule_list \/ schedule_cancel/);
       // Watchdogs go through a check, never a hand-made watcher.
       assert.match(instructions, /checkCommand/);
@@ -1829,6 +1845,67 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     } finally {
       await client.close();
     }
+  });
+
+  describe('send_messages_to_user `end_turn` (TGC-69): the result confirms the end only when every item landed — the one line the Claude hook ends the turn on', () => {
+    async function callSend(args: Record<string, unknown>): Promise<CallToolResult> {
+      const token = buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey });
+      const client = await buildClient(fixture.handle.port, token);
+      try {
+        return CallToolResultSchema.parse(await client.callTool({ name: 'send_messages_to_user', arguments: args }));
+      } finally {
+        await client.close();
+      }
+    }
+
+    it('the argument is an optional boolean with its own description', async () => {
+      const token = buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey });
+      const client = await buildClient(fixture.handle.port, token);
+      try {
+        const tool = (await client.listTools()).tools.find((candidate) => candidate.name === 'send_messages_to_user');
+        const properties = (tool?.inputSchema.properties ?? {}) as Record<string, { type?: string; description?: string }>;
+        assert.equal(properties.end_turn?.type, 'boolean');
+        assert.equal(properties.end_turn?.description, sendEndTurnArgumentDescription);
+        assert.ok(!(tool?.inputSchema.required ?? []).includes('end_turn'), 'optional');
+      } finally {
+        await client.close();
+      }
+    });
+
+    it('delivered in full with end_turn: true → the summary, then the confirmation and what to write if the turn goes on anyway', async () => {
+      const result = await callSend({ messages: ['done', 'details'], end_turn: true });
+      assert.notEqual(result.isError, true, firstText(result));
+      assert.equal(firstText(result), `Delivered 2 messages to the topic.\n${sendEndTurnConfirmation} If it goes on anyway, your whole final text is exactly \`Answered via MCP.\``);
+    });
+
+    it('partly delivered with end_turn: true → no confirmation; the result says the turn goes on', async () => {
+      fixture.messageSendHandler.current = async () => ({ ok: true, summary: 'Delivered 1 of 2 messages: 1 text.', undeliveredCount: 1, sentMessageIds: [7] });
+      const result = await callSend({ messages: ['done', 'details'], end_turn: true });
+      assert.notEqual(result.isError, true);
+      assert.ok(!firstText(result).includes(sendEndTurnConfirmation));
+      assert.equal(firstText(result), `Delivered 1 of 2 messages: 1 text.\n${sendEndTurnNotAppliedText}`);
+    });
+
+    it('a failed delivery and an unknown one with end_turn: true → an error, no confirmation', async () => {
+      fixture.messageSendHandler.current = async () => ({ ok: false, error: 'Nothing was sent: Telegram refused.' });
+      const failed = await callSend({ messages: ['done'], end_turn: true });
+      assert.equal(failed.isError, true);
+      assert.ok(!JSON.stringify(failed).includes(sendEndTurnConfirmation));
+      fixture.messageSendHandler.current = async () => ({ ok: false, kind: 'deliveryUnknown', error: 'The connection dropped.', sentMessageIds: [] });
+      const unknown = await callSend({ messages: ['done'], end_turn: true });
+      assert.ok(!JSON.stringify(unknown).includes(sendEndTurnConfirmation));
+    });
+
+    it('no end_turn, or end_turn: false → the summary alone', async () => {
+      assert.equal(firstText(await callSend({ messages: ['progress'] })), 'Delivered 1 messages to the topic.');
+      assert.equal(firstText(await callSend({ messages: ['progress'], end_turn: false })), 'Delivered 1 messages to the topic.');
+    });
+
+    it('a non-boolean end_turn is refused and nothing is sent', async () => {
+      const result = await callSend({ messages: ['done'], end_turn: 'yes' });
+      assert.equal(result.isError, true);
+      assert.equal(fixture.messageSendCalls.length, 0);
+    });
   });
 
   it('send_messages_to_user rejects a cross-thread threadKey (scope isolation)', async () => {

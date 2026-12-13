@@ -1,0 +1,87 @@
+/**
+ * @description The one rule on what an agent writes after `send_messages_to_user` delivered something (TGC-69): that message IS its reply,
+ * so the turn's final text never repeats it. Before, the tool said it did «NOT replace your normal reply at the end of a turn», and
+ * nearly every answer reached the owner twice — once through the tool, once as the turn's final text (word for word, summarised, or in
+ * English). Something more to say goes through the tool again.
+ *
+ * The LAST message of a turn may carry `end_turn: true`: once every item is delivered, the tool says so in its result
+ * ({@link sendEndTurnConfirmation}) and the bot's `PostToolUse` hook (`hooks/claudeSendEndTurnHook.ts`, written into the Claude launch
+ * settings by `utils/claudeCompactHook.ts`) answers `{"continue": false}`: Claude Code ends the turn right at the tool, with no further
+ * model request — the repeat is never generated. A failed, partial or unknown delivery carries no confirmation, so the turn goes on and
+ * the agent sees the result. Claude Code does not let a turn end without visible text any other way, so a turn that goes on after its
+ * last send (no mark, the frozen tmux backend, OpenCode — where the mark is only advice) and has nothing more to say ends with exactly
+ * {@link answeredViaMcpFinalText}. A turn that delivered nothing through the tool answers in plain text as before; a `[Request]` message
+ * keeps its `answer_request` rules.
+ *
+ * The tool description carries the whole rule ({@link sentReplyRuleText}); the always-read instructions and the mid-turn reminder carry
+ * it in short ({@link sentReplyRuleShortText}). Agent-facing: English. Pure: imports nothing, so the hook process stays light.
+ */
+
+/** The whole final text of a turn whose answer went out through `send_messages_to_user` and that has nothing more to say. */
+export const answeredViaMcpFinalText = 'Answered via MCP.';
+
+/** The send tool's argument that marks its message as the turn's last. */
+export const sendEndTurnArgumentName = 'end_turn';
+
+/** The rule in full, as the send tool's description states it. */
+export const sentReplyRuleText =
+  'A message delivered through send_messages_to_user IS your reply to the user. Never repeat, summarise or translate it in plain text. ' +
+  'If you have something more to tell the user, call send_messages_to_user again. ' +
+  `When it is your last message and you will do nothing more in this turn, set ${sendEndTurnArgumentName}: true — your turn ends right at ` +
+  'this call, once every item is delivered; never set it on an answer sent in the middle of work. ' +
+  `If your turn goes on after your last send anyway and you have nothing more to say, your whole final text is exactly: \`${answeredViaMcpFinalText}\` ` +
+  'A turn that delivered nothing through it answers in plain text as usual; a failed delivery is not an answer.';
+
+/** The rule in short, for the always-read instructions and the mid-turn reminder: never repeat; more → again; last → the mark; else the phrase. */
+export const sentReplyRuleShortText =
+  'What it delivers IS your reply: never repeat, summarise or translate it in text; more to say → call it again. ' +
+  `Last message, no more work → ${sendEndTurnArgumentName}: true ends the turn there (never mid-work); ` +
+  `else nothing more to say → your whole final text is exactly \`${answeredViaMcpFinalText}\``;
+
+/** What the argument's own description says. */
+export const sendEndTurnArgumentDescription =
+  'true = this is your LAST message and you will do nothing more in this turn: once every item is delivered your turn ends right here, ' +
+  'with no final text. Never on an answer sent in the middle of work. A failed or partial delivery does not end the turn.';
+
+/**
+ * The sentence the tool's result carries when `end_turn` was set and every item was delivered — the ONLY signal the hook ends the turn on.
+ * Text JSON leaves unescaped (no quote, no backslash), so the hook finds it in the raw `tool_response`.
+ */
+export const sendEndTurnConfirmation = '[charness] end_turn: every message was delivered, so your turn ends here.';
+
+/** The rest of that result: what to do if the CLI goes on anyway (OpenCode, the tmux backend). */
+const sendEndTurnGoesOnText = `If it goes on anyway, your whole final text is exactly \`${answeredViaMcpFinalText}\``;
+
+/** What the result says when `end_turn` was set but not every item landed: the turn goes on, the agent decides what to do. */
+export const sendEndTurnNotAppliedText = '[charness] end_turn was not applied: not every message was delivered, so your turn goes on.';
+
+/**
+ * @description The line a delivered send adds to its result for `end_turn`: the confirmation when it was set and nothing is left
+ * undelivered, the not-applied note when it was set and something did not land, nothing when it was not set.
+ */
+export function getSendEndTurnResultLine(input: { isEndTurn: boolean; undeliveredCount: number }): string | null {
+  if (!input.isEndTurn) return null;
+  return input.undeliveredCount === 0 ? `${sendEndTurnConfirmation} ${sendEndTurnGoesOnText}` : sendEndTurnNotAppliedText;
+}
+
+/** What the hook prints to end the turn (Claude Code: «If `false`, Claude ends its turn after the hook runs»). */
+export const sendEndTurnHookOutput = JSON.stringify({ continue: false, stopReason: 'The message was delivered; the turn ends here (end_turn).' });
+
+/** @description Whether `value` is a plain object. */
+function checkIsObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * @description Whether the `PostToolUse` hook input (`hookInput`, the parsed stdin) is a send that ends the turn: the main agent's own
+ * (a sub-agent's input carries `agent_id`) call of `sendToolName` with `end_turn: true`, whose result carries
+ * {@link sendEndTurnConfirmation} — the tool writes it only when every item was delivered. A failed call never reaches `PostToolUse`.
+ */
+export function checkShouldEndTurnAfterSend(hookInput: unknown, sendToolName: string): boolean {
+  if (!checkIsObject(hookInput)) return false;
+  if (hookInput.hook_event_name !== 'PostToolUse' || hookInput.tool_name !== sendToolName) return false;
+  if (typeof hookInput.agent_id === 'string' && hookInput.agent_id !== '') return false;
+  const toolInput = hookInput.tool_input;
+  if (!checkIsObject(toolInput) || toolInput[sendEndTurnArgumentName] !== true) return false;
+  return JSON.stringify(hookInput.tool_response ?? null).includes(sendEndTurnConfirmation);
+}

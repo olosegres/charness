@@ -20,6 +20,7 @@ import {
   workerWatchStatusArguments,
   workerWatchUnreportedMinutes,
 } from '../scheduler/workerWatch';
+import { answeredViaMcpFinalText } from '../scheduler/sentReplyRule';
 
 const pluginDir = path.resolve(__dirname, '..', '..', 'agent-plugin');
 const skillsDir = path.join(pluginDir, 'skills');
@@ -207,6 +208,17 @@ describe('agent-plugin', () => {
     const midTurnRuleIndex = flat.indexOf('arrives while you are working (mid-turn)');
     assert.ok(requestRuleIndex >= 0, 'the request rule is there');
     assert.ok(requestRuleIndex < midTurnRuleIndex, 'the request rule is read first');
+  });
+
+  test('charness-orchestration: a message delivered through send_messages_to_user IS the reply (TGC-69) — never repeated in plain text, more to say through the tool again, the last message may end the turn with `end_turn`, a turn that goes on ends with exactly «Answered via MCP.»; a turn with no delivery answers in plain text', () => {
+    const flat = readSkill('charness-orchestration').replace(/\s+/g, ' ');
+    const section = flat.slice(flat.indexOf('## Talking to the user'), flat.indexOf('## ', flat.indexOf('## Talking to the user') + 3));
+    assert.match(section, /A message delivered through `send_messages_to_user` IS your reply to the user\. Never repeat, summarise or translate it in plain text\. If you have something more to tell the user, call `send_messages_to_user` again\./);
+    // The mark ends the turn at the call (the owner, 2026-12-13): only for the last message, never for an answer sent mid-work.
+    assert.match(section, /When it is your last message and you will do nothing more in this turn, set `end_turn: true`: the turn ends right at that call once every item is delivered \(on Claude Code; elsewhere the mark is only advice\)\. Never set it on an answer sent in the middle of work\./);
+    assert.match(section, /If your turn goes on after your last send anyway and you have nothing more to say, your whole final text is exactly: `Answered via MCP\.` A turn that delivered nothing through it answers in plain text as usual; a failed delivery is not an answer\./);
+    assert.ok(section.includes(`\`${answeredViaMcpFinalText}\``), 'the same phrase the bot\'s tool names');
+    assert.doesNotMatch(flat, /does NOT replace your normal reply/);
   });
 
   test('charness-orchestration is the ONE home of the account rules: ask before EVERY launch or resume, take the answer without asking, hand an old worker\'s work to a NEW worker instead of dragging it onto another account, the mid-run limit exception, the `[Accounts …]` note', () => {

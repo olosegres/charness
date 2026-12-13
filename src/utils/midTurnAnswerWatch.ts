@@ -7,7 +7,10 @@
  * of one of the bot's send tools or of `answer_request`, the channel every agent is told to answer such a message through — and decided
  * at the turn's end. The agent's plain text does not count (the owner's choice): it cannot tell an answer from the narration of the
  * work, which an orchestrating agent writes in nearly every turn — in the live incident a narration line made two unanswered messages
- * read as answered. An agent that answered in plain text anyway gets the reminder and may repeat the answer. A turn that ended normally with the watch still
+ * read as answered. An agent that answered in plain text anyway gets the reminder and may repeat the answer once; the reminder
+ * carries the rule on what follows a delivered answer (`scheduler/sentReplyRule.ts`): no further repeat, the last message may end the
+ * turn with `end_turn`, and a turn that goes on with nothing more to say ends with exactly `Answered via MCP.`. A turn that ended
+ * normally with the watch still
  * unanswered gets ONE reminder (`midTurnAnswerReminderPrompt`), which the bot writes as its own prompt: it is never a watched message,
  * so it arms no watch of its own — no loop. A turn that failed or was interrupted gets none. A native question alone is no answer: it
  * is not one of {@link answerToolNames}. Pure.
@@ -16,6 +19,7 @@
 import { getBotMcpToolBaseName } from '../scheduler/injection';
 import type { TopicView } from '../types';
 import { checkAreRequestsEnabled } from './topicView';
+import { sentReplyRuleShortText } from '../scheduler/sentReplyRule';
 
 /**
  * The bot's tools whose successful call puts something in front of the person: such a call after the message counts as its answer.
@@ -31,7 +35,8 @@ const answerToolNames: readonly string[] = ['send_messages_to_user', 'send_file_
  * Agent-facing: English.
  */
 export const midTurnAnswerReminderPrompt =
-  '[charness] Your answer to the user\'s message(s) that arrived mid-turn was not sent through send_messages_to_user (plain text may not reach the user). Send each such answer (a short acknowledgement for a message that needs no reply) now through send_messages_to_user.';
+  '[charness] Your answer to the user\'s message(s) that arrived mid-turn was not sent through send_messages_to_user (plain text may not reach the user). Send each such answer (a short acknowledgement for a message that needs no reply) now through send_messages_to_user. ' +
+  sentReplyRuleShortText;
 
 /** One session's watch: whether a watched message taken in mid-turn still waits for a delivered answer after it. */
 export interface MidTurnAnswerWatch {

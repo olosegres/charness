@@ -262,7 +262,7 @@ describe('over the real server, with the real runners.json, the hub\'s registry 
     const instructions = await readInstructions(telegramScope);
     assert.ok(instructions.includes('  – box1 — Ubuntu 24.04, android, playwright\n'), instructions);
     assert.ok(instructions.includes('  – box2\n'), 'never probed: only the name');
-    assert.ok(instructions.includes('  – mac — macOS 15.1\n'), 'a paired runner never probed: the OS it reported at pairing');
+    assert.match(instructions, /^ {2}– mac — macOS 15\.1$/m, 'a paired runner never probed: the OS it reported at pairing');
     const order = ['  – box1', '  – box2', '  – mac'].map((marker) => instructions.indexOf(marker));
     assert.deepEqual([...order].sort((left, right) => left - right), order, 'hand-made first, then paired');
   });

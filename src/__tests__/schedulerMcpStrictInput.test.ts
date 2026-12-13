@@ -318,7 +318,7 @@ describe('send_messages_to_user', () => {
     const result = await client.callTool({ name: 'send_messages_to_user', arguments: { message: ['hello'] } });
     const text = getText(result);
     assert.equal(result.isError, true, text);
-    assert.ok(text.includes('unknown key `message` — did you mean `messages`? Allowed: messages, threadKey'), text);
+    assert.ok(text.includes('unknown key `message` — did you mean `messages`? Allowed: messages, end_turn, threadKey'), text);
     assert.deepEqual(fixture.toolBodyCalls, []);
   });
 

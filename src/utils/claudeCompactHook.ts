@@ -26,9 +26,10 @@
  * the bot started it, so it looks for the flag the bot keeps for the session (`utils/compactSelfReviewFlags.ts`, named by the
  * `session_id` of its stdin) and prints the instruction without the section request while the flag exists.
  *
- * The same launch settings carry ONE `PostToolUse` hook (`utils/midTurnInbox.ts`): it prints the session's mid-turn inbox — the
- * project board's changes and the accounts note (`limitNotes/`), as sections of one file — after a tool call, and nothing when
- * there is none.
+ * The same launch settings carry ONE `PostToolUse` hook for every tool (`utils/midTurnInbox.ts`): it prints the session's mid-turn
+ * inbox — the project board's changes and the accounts note (`limitNotes/`), as sections of one file — after a tool call, and nothing
+ * when there is none. A json-stream / per-turn launch adds a second `PostToolUse` group for the bot's `send_messages_to_user` only
+ * (`hooks/claudeSendEndTurnHook.ts`): a send marked `end_turn` whose every item landed ends the turn right there (TGC-69).
  *
  * A json-stream / per-turn launch also carries the skills restore: {@link skillsRestoreSlotCount} `SessionStart` hooks with
  * the matcher `compact`, each printing one part of the skills the session had loaded (`hooks/claudeSkillsRestoreHook.ts`),
@@ -55,6 +56,7 @@ import { buildClaudeApiKeyHelperSettings } from './claudeApiKeyHelper';
 import { buildMidTurnInboxHookCommand, getMidTurnInboxDir } from './midTurnInbox';
 import { skillsRestoreSlotCount } from './skillsRestore';
 import { claudeFullAutoCompactWindowTokens } from './claudeAutoCompactWindow';
+import { schedulerMcpServerName } from '../scheduler/injection';
 import { dataDirFs } from '../dataDirFs';
 
 /**
@@ -160,6 +162,35 @@ export function buildSkillsRestoreHookCommands(input: { nodePath: string; hookPa
   ].join('; '));
 }
 
+/**
+ * Where the send's end-turn hook is: `dist/hooks/claudeSendEndTurnHook.js`, beside this module's `dist/utils/`, run by the bot's own
+ * `node`; the command checks the file first, so a launch from the sources (the test runner, where it is `.ts`) never ends a turn.
+ */
+export const claudeSendEndTurnHookPath = path.join(__dirname, '..', 'hooks', 'claudeSendEndTurnHook.js');
+
+/** The bot's send tool as Claude Code names it: the end-turn hook's matcher, and the one tool name the hook acts on. */
+export const claudeSendMessagesToolName = `mcp__${schedulerMcpServerName}__send_messages_to_user`;
+
+/**
+ * How long the CLI lets the end-turn hook run, in seconds: it reads its stdin and prints one line, and the CLI holds the agent until
+ * it ends — a hook cut off prints nothing, so the turn just goes on.
+ */
+export const sendEndTurnHookTimeoutSeconds = 10;
+
+/**
+ * @description The shell command of the send's end-turn `PostToolUse` hook (`hooks/claudeSendEndTurnHook.ts`, TGC-69): `nodePath
+ * hookPath <send tool name>`, which prints `{"continue": false}` when the send was marked as the turn's last and every item landed. A
+ * missing hook file prints nothing; the command reads its input whole and exits 0 — a hook failure must never stop the agent.
+ */
+export function buildSendEndTurnHookCommand(input: { nodePath: string; hookPath: string; sendToolName: string }): string {
+  const hook = shellSingleQuote(input.hookPath);
+  return [
+    `[ -f ${hook} ] || { cat > /dev/null; exit 0; }`,
+    `${shellSingleQuote(input.nodePath)} ${hook} ${shellSingleQuote(input.sendToolName)}`,
+    'exit 0',
+  ].join('; ');
+}
+
 /** Command hooks under one matcher (none: every compaction, every tool); `timeout` in seconds (none: the CLI's default). */
 type CommandHookGroups = Array<{ matcher?: string; hooks: Array<{ type: 'command'; command: string; timeout?: number }> }>;
 
@@ -177,15 +208,22 @@ export const skillsRestoreHookTimeoutSeconds = 30;
 /**
  * @description The `--settings` payload: the `PreCompact` command hook (auto AND manual compactions), the ONE `PostToolUse`
  * inbox hook (every tool: the project board's changes and the accounts note reach a working agent with its next tool result,
- * `utils/midTurnInbox.ts`) and, when there are any, the restore's `SessionStart` hooks for the `compact` source.
+ * `utils/midTurnInbox.ts`), when given the send's end-turn `PostToolUse` hook under the send tool's own matcher
+ * ({@link claudeSendMessagesToolName}) and, when there are any, the restore's `SessionStart` hooks for the `compact` source.
  */
-export function buildClaudeLaunchHookSettings(commands: { preCompact: string; postToolUse: string; sessionStartCompact: readonly string[] }): {
+export function buildClaudeLaunchHookSettings(commands: { preCompact: string; postToolUse: string; sendEndTurn?: string | null; sessionStartCompact: readonly string[] }): {
   hooks: { PreCompact: CommandHookGroups; PostToolUse: CommandHookGroups; SessionStart?: CommandHookGroups };
 } {
   const hooks: { PreCompact: CommandHookGroups; PostToolUse: CommandHookGroups; SessionStart?: CommandHookGroups } = {
     PreCompact: [{ hooks: [{ type: 'command', command: commands.preCompact }] }],
     PostToolUse: [{ hooks: [{ type: 'command', command: commands.postToolUse }] }],
   };
+  if (commands.sendEndTurn !== undefined && commands.sendEndTurn !== null) {
+    hooks.PostToolUse.push({
+      matcher: claudeSendMessagesToolName,
+      hooks: [{ type: 'command', command: commands.sendEndTurn, timeout: sendEndTurnHookTimeoutSeconds }],
+    });
+  }
   if (commands.sessionStartCompact.length > 0) {
     hooks.SessionStart = [{
       matcher: sessionStartCompactMatcher,
@@ -204,7 +242,8 @@ export function buildClaudeLaunchHookSettings(commands: { preCompact: string; po
  *  - `isWithFullAutoCompactWindow` — `autoCompactWindow` = the full window, so the CLI's own early compaction does not cut short
  *    a conversation the bot compacts on idle (`utils/claudeAutoCompactWindow.ts`).
  *
- * The tmux backend (frozen) gets neither: `skillsRestore: null`.
+ * A json-stream / per-turn launch also carries the send's end-turn hook (TGC-69). The tmux backend (frozen) gets none of these:
+ * `skillsRestore: null`.
  */
 export type ClaudeLaunchHookOptions =
   | { skillsRestore: null }
@@ -235,6 +274,9 @@ export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string
       offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
     }),
     postToolUse: buildMidTurnInboxHookCommand(getMidTurnInboxDir(dataDir)),
+    sendEndTurn: skillsRestore === null
+      ? null
+      : buildSendEndTurnHookCommand({ nodePath: process.execPath, hookPath: claudeSendEndTurnHookPath, sendToolName: claudeSendMessagesToolName }),
     sessionStartCompact: skillsRestore === null
       ? []
       : buildSkillsRestoreHookCommands({

@@ -259,7 +259,14 @@ keys, instead of being dropped unseen. It exposes:
   each item posted as its OWN Telegram message in order (never merged) — for a
   per-item digest and similar, and for the answer to a user message (with no
   `[Request]` header) that arrived mid-turn: plain text written mid-turn can be
-  lost into the model's hidden reasoning. Each item is either a plain text string OR an
+  lost into the model's hidden reasoning. What it delivers IS the agent's reply:
+  the agent never repeats it in plain text, sends anything more through the tool
+  again, and marks its LAST message `end_turn: true` — on Claude Code
+  (json-stream and per-turn) the bot's hook then ends the turn right after a full
+  delivery, with no further model request; a failed or partial delivery never
+  ends it (the result says so). A turn that goes on after its last send anyway
+  (no mark, OpenCode, the tmux backend) ends with exactly `Answered via MCP.`
+  (`src/scheduler/sentReplyRule.ts`). Each item is either a plain text string OR an
   object `{text?, path?, as_file?}` that may carry ONE attachment: a `path` item
   reuses the SAME secure `send_file_to_user` pipeline (path relative to the bound
   folder, photos up to 2560 px inline (a bigger image as a document), `.gif` as animation, `.mp4` as video, everything else a document,

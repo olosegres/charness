@@ -342,15 +342,17 @@ const postToolUseHookSnapshot = [
   `[ -n "$(ls -A '/d/todos/inbox' 2>/dev/null)" ] || { cat > /dev/null; exit 0; }; '/node' -e 'const fs = require("fs"), path = require("path"); let text = ""; process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("end", () => {   try {     const input = JSON.parse(text);     if (input === null || typeof input !== "object" || "agent_id" in input) return;     if (typeof input.session_id !== "string" || !/^[A-Za-z0-9_-]+$/.test(input.session_id)) return;     const file = path.join(process.argv[1], input.session_id + ".json"), taken = file + "." + process.pid;     try { fs.renameSync(file, taken); } catch { return; }     process.stdout.write(fs.readFileSync(taken, "utf8"));     fs.rmSync(taken, { force: true });   } catch {} });' '/d/todos/inbox'; exit 0`,
 ].join('');
 
-test('L9: the launch settings of a json-stream launch carry the PreCompact hook, the 24 SessionStart restore hooks and exactly ONE PostToolUse hook — the one that was there before the accounts note, byte for byte', () => {
+test('L9: the launch settings of a json-stream launch carry the PreCompact hook, the 24 SessionStart restore hooks and exactly ONE PostToolUse hook for every tool — the one that was there before the accounts note, byte for byte; the only other PostToolUse group is the send tool\'s own end-turn hook (TGC-69)', () => {
   assert.equal(buildMidTurnInboxHookCommand(getMidTurnInboxDir('/d'), '/node'), postToolUseHookSnapshot);
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-hook-post-tool-'));
   try {
     const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: false });
     const hooks = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')).hooks;
     assert.deepEqual(Object.keys(hooks).sort(), ['PostToolUse', 'PreCompact', 'SessionStart'], 'no hook event was added for the note');
-    assert.equal(hooks.PostToolUse.length, 1);
+    assert.equal(hooks.PostToolUse.length, 2);
     assert.equal(hooks.PostToolUse[0].hooks.length, 1, 'ONE command: every tool call starts one shell, never two');
+    assert.equal(hooks.PostToolUse[1].matcher, 'mcp__charness__send_messages_to_user', 'the second group runs only after the bot\'s send tool');
+    assert.equal(hooks.PostToolUse[1].hooks.length, 1);
     assert.equal(hooks.PostToolUse[0].matcher, undefined);
     assert.equal(hooks.PostToolUse[0].hooks[0].command, buildMidTurnInboxHookCommand(path.join(dataDir, 'todos', 'inbox')));
     assert.equal(hooks.PreCompact.length, 1);
