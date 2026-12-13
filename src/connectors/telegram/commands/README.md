@@ -88,8 +88,9 @@ bot-LOCAL: nothing reaches an agent, so it works in any topic, General and unbou
 wizards are memory and live in `bot.ts` (`reminderWizards`, passed in) because dropping a topic's wizard is also
 the send-error path's job once the topic is gone. `bot.ts` reaches into the flow from the text and voice
 handlers through `claimReminderTextCapture` (the single-use claim of step 4's wait — two concurrent messages
-must make ONE reminder) and `finishReminderWizard` / `expireReminderWizard`, and from any command through
-`cancelReminderWizard`. The scheduler engine arrives through a getter: it is built after the handlers register.
+must make ONE reminder) and `finishReminderWizard` / `expireReminderWizard`, and from any command but a bare read-only-lane one
+(`checkIsReadOnlyLaneCommand`: `/limits`, `/status`, `/whoami`, `/help`, which may overtake the topic's queue and so end no input step)
+through `cancelReminderWizard`. The scheduler engine arrives through a getter: it is built after the handlers register.
 
 ## `modelProviders.ts`
 
@@ -758,7 +759,8 @@ keyboard is always consumed. The picker is `bindPicker.ts`'s `buildBindKeyboard`
 its buttons re-targeted (`BindPickerCallbacks`) at the wizard; its folders are indexes into the list the wizard listed, so a folder
 created meanwhile cannot shift them. The next plain message of the origin topic is the answer to a name question (the topic's, or the
 new folder's) while the wizard holds the capture: the text handler asks `checkIsAwaitingTopicInput` / `submitTopicInput`; any
-command but `/esc` ends that capture silently (`cancelTopicInput`, called from `exitPendingInputModes`, `armFolderCreation` and the
+command but `/esc` — and but a bare read-only-lane one (`checkIsReadOnlyLaneCommand`), which ends no input step — ends that capture
+silently (`cancelTopicInput`, called from `exitPendingInputModes`, `armFolderCreation` and the
 text handler's slash branch) and leaves a question that waits for a tap alone. The way out of a wizard at ANY step is the «✖️ Cancel»
 row (the picker's last row, the folder question's third) and `/esc`: `cancelTopicWizard` ends the topic's newest wizard that is not yet
 creating its topic, consumes its message into the notice and returns `false` when there is none — then `/esc` is the interrupt of the
