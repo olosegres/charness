@@ -694,9 +694,19 @@ export const fakeMidTurnHoldToken = '[midturn-hold]';
 /**
  * How the fake answers a message taken in mid-turn: `hidden` — a thinking block and a tool call, no text (the live incident: the answer
  * went into a hidden reasoning block); `text` — a text block; `send` — a call of `send_messages_to_user` with
- * {@link fakeMidTurnAnswerText}, no text.
+ * {@link fakeMidTurnAnswerText}, no text; `send-phrase` — the same call, then the turn goes on and its closing text is the
+ * `Answered via MCP.` phrase the bot told it to write, streamed in two parts ({@link fakeAnsweredPhraseParts}) further apart than the
+ * json-stream adapter's batch window, so the bot gets them as two outputs.
  */
-export type FakeMidTurnAnswer = 'hidden' | 'text' | 'send';
+export type FakeMidTurnAnswer = 'hidden' | 'text' | 'send' | 'send-phrase';
+
+/**
+ * The two parts a `send-phrase` turn streams as its closing text, wrapped in backticks as the bot's instructions print it. Written out on
+ * purpose, not imported from the product: a phrase that moves must break the flow that proves the bot hides it.
+ */
+export const fakeAnsweredPhraseParts = ['`Answered via', ' MCP.`'] as const;
+/** How long a `send-phrase` turn waits between the two parts: longer than the json-stream adapter's batch window (350 ms). */
+export const fakeAnsweredPhrasePartGapMs = 900;
 
 /** The token of a message sent into a `[midturn-hold]` turn that says how the fake answers it. */
 export function getFakeMidTurnAnswerToken(answer: FakeMidTurnAnswer): string {

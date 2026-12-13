@@ -266,7 +266,8 @@ keys, instead of being dropped unseen. It exposes:
   delivery, with no further model request; a failed or partial delivery never
   ends it (the result says so). A turn that goes on after its last send anyway
   (no mark, OpenCode, the tmux backend) ends with exactly `Answered via MCP.`
-  (`src/scheduler/sentReplyRule.ts`). Each item is either a plain text string OR an
+  (`src/scheduler/sentReplyRule.ts`); the bot never posts that line to the topic
+  (`src/utils/answeredViaMcpFilter.ts`). Each item is either a plain text string OR an
   object `{text?, path?, as_file?}` that may carry ONE attachment: a `path` item
   reuses the SAME secure `send_file_to_user` pipeline (path relative to the bound
   folder, photos up to 2560 px inline (a bigger image as a document), `.gif` as animation, `.mp4` as video, everything else a document,

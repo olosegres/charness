@@ -141,7 +141,8 @@ the scheduler's would owe an answer nobody asked for.
 - **What `send_messages_to_user` delivered IS the agent's reply** (TGC-69, `sentReplyRule.ts`, the one home of the wording): never
   repeated in plain text, anything more through the tool again; the LAST message may carry `end_turn: true`, and only a full
   delivery puts the confirmation line in the result that the Claude launch hook ends the turn on (`hooks/claudeSendEndTurnHook.ts`,
-  `src/adapters/README.md` § Launch hooks); a turn that goes on after its last send ends with exactly `Answered via MCP.`. The tool
+  `src/adapters/README.md` § Launch hooks); a turn that goes on after its last send ends with exactly `Answered via MCP.`, which the
+  bot never posts (`utils/answeredViaMcpFilter.ts`, `src/connectors/telegram/README.md` § Output transport). The tool
   description carries the rule in full, the Telegram instructions and the mid-turn reminder in short. The Telegram instructions sit
   near Claude Code's 4,096-character cut, so the rule's room came from tighter wording of other bullets and the dropped footer line.
 - Bearer tokens are HMAC-signed and scoped `thread:` (Claude, one conversation) or `dir:` (OpenCode, every

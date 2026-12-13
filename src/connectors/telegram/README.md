@@ -28,6 +28,16 @@ documented exemption). It translates telegraf updates into the core's `InboundEv
 
 Chosen once at boot by `CHAT_MODE` — an internal detail of this connector, not the platform seam.
 
+Before any transport, every agent text passes `bot.ts` `handleAgentOutput`, which drops the one text the owner never sees: the
+`Answered via MCP.` closing line of a turn whose answer already went through `send_messages_to_user` (TGC-69,
+`utils/answeredViaMcpFilter.ts`). A text that is only that phrase — white space, backticks or quotes around it, any case, the final dot
+optional — is hidden on every backend, in every view and in DM and group alike; the bot logs `[Bot] hid the agent's «Answered via MCP.»
+final text …` (in the output trace it is an `emit` with no `sendTry`). Streamed in parts, a text that STARTS a message and may still
+become the phrase is held (at most 2.5 s after its last part) until a part shows it is something else — then it is posted whole, as
+one text with its first part's hints — or a boundary settles it: a tool's status, a question, the turn's end, a teardown, a final
+frame. Text in the middle of a message (no boundary since the text before it) is never held, so the phrase inside a longer answer, or
+with more after it, is posted untouched. Sub-agent chunks and a streamed compaction summary bypass it.
+
 - **group** — the `queueOutput` edit-in-place path. A continuation appends to the message being rendered: the
   FULL accumulated text is re-rendered (so `**` / `` ` `` pairs split across flushes re-pair) and edited in
   place, spilling into a new message past the cap (`outputFlushPlan.ts`). A topic's unsent text is ONE ordered,

@@ -336,6 +336,8 @@ import { createTelegramFileSendGateway } from './connectors/telegram/fileSendGat
 import { getStatusFlushAction } from './utils/statusFlushDecision';
 import { formatBindingRowState, getThreadStatusModel, getThreadStatusReport, type ThreadStatusAccount, type ThreadStatusAccountSource } from './utils/threadStatusReport';
 import { createIdenticalOutputGuard } from './utils/identicalOutputGuard';
+import { createAnsweredPhraseFilter } from './utils/answeredViaMcpFilter';
+import { answeredViaMcpFinalText } from './scheduler/sentReplyRule';
 import { getTransientFrameIds, deleteTransientMessages, sweepTransientMessages, type TransientSweepThread } from './utils/transientFrames';
 import {
   getThinkingEventAction,
@@ -2063,6 +2065,19 @@ const thinkingCoalescers = new Map<string, ThinkingCoalesceState>();
 const identicalOutputGuard = createIdenticalOutputGuard();
 
 /**
+ * @description Keeps the agent's `Answered via MCP.` final text (TGC-69: its answer already went out through
+ * `send_messages_to_user`) out of the topic, in every view and transport: {@link handleAgentOutput} hands it each agent text, and a
+ * text that may still become the phrase waits for its next part or a boundary — a status ({@link handleAdapterStatus}), a question,
+ * the turn's end ({@link handleAgentTurnEnded}) or a teardown ({@link clearThreadQueues}). See `utils/answeredViaMcpFilter.ts`.
+ */
+const answeredPhraseFilter = createAnsweredPhraseFilter<SessionKey>({
+  getKeyId: keyToString,
+  // The hold's timer posts outside the handler's locale scope.
+  deliver: (key, text, meta) => withThreadLocale(key, () => deliverAgentOutput(key, text, meta)),
+  onHidden: (key, text) => console.log(`[Bot] hid the agent's «${answeredViaMcpFinalText}» final text ${keyToString(key)} (${text.length} chars): its answer went through send_messages_to_user`),
+});
+
+/**
  * @description Register/replace a thread's pending interactive question in BOTH
  * the in-memory `pendingQuestions` map and the persisted store, so a restart
  * can restore it (the in-memory map is otherwise lost — see `state.ts`). Single
@@ -3644,6 +3659,8 @@ function clearThinkingMessage(key: SessionKey): void {
  */
 function clearThreadQueues(key: SessionKey): void {
   const k = keyToString(key);
+  // A text held by the `Answered via MCP.` filter joins the final attempt below (or is hidden).
+  answeredPhraseFilter.settle(key);
   // A teardown never discards the agent's last words (S2). This is the convergence point for `/quit` release, session
   // `closed`/`stopped`, `/unbind`, and topic-delete — all route through here. The group backlog (also the one of a DM topic
   // on an adapter without a draft) gives everything queued so far ONE final attempt, in order after the send under way; a
@@ -6607,6 +6624,8 @@ const autoStopUnsupportedLoggedKeys = new Set<string>();
  * and the group transport queues it in the same tick, so the mark set here is the one the next turn's first text takes.
  */
 function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
+  // The turn's closing text is whole now: a held `Answered via MCP.` is hidden, any other held text posted.
+  answeredPhraseFilter.settle(key);
   // No tool call of this turn is left to take a mid-turn accounts note: withdrawn unseen, it stays due.
   withdrawAccountsInbox(key);
   getLimitNotes().noteTurnEnd(key);
@@ -14560,7 +14579,22 @@ function handleAgentOutput(key: SessionKey, output: string, meta?: OutboundHints
     deliverAgentOutput(key, summaryTail.text, { ...meta, isContinuation: summaryTail.isContinuation });
     return;
   }
-  deliverAgentOutput(key, output, meta);
+  // A sub-agent's chunk is its own marked message, outside the agent's text.
+  if (meta?.isSubagent) {
+    deliverAgentOutput(key, output, meta);
+    return;
+  }
+  // A question is a boundary of the agent's text: what was held before it lands first.
+  if (meta?.isQuestion) {
+    answeredPhraseFilter.settle(key);
+    deliverAgentOutput(key, output, meta);
+    return;
+  }
+  // The agent's own text: its `Answered via MCP.` final text never reaches the topic (TGC-69), anything else goes on as it is.
+  answeredPhraseFilter.accept(key, output, meta, {
+    isDeltaStream: checkAdapterOutputsDeltas(key),
+    isNewMessageMarked: getThreadMessageState(key).needsNewMessage,
+  });
 }
 
 /**
@@ -14715,6 +14749,8 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
  * so the frame survives the gaps between scrape emits.
  */
 function handleAdapterStatus(key: SessionKey, status: string): void {
+  // A tool's status is a boundary of the agent's text: a held text lands before it, and the next text starts a message.
+  answeredPhraseFilter.settle(key);
   if (status.trim()) {
     const adapter = getThreadAdapter(key);
     if (adapter instanceof ClaudeCliAdapter) {
@@ -15595,6 +15631,8 @@ function rearmQuestionSetAsideTimers(key: SessionKey | null): void {
 
 function handleAgentQuestion(key: SessionKey, questionData: OpenCodePendingQuestion): void {
   console.log(`[Bot] question ${keyToString(key)} (${questionData.requestId}): ${questionData.questions.length}`);
+  // A question is a boundary of the agent's text: what the `Answered via MCP.` filter held lands first (or is hidden).
+  answeredPhraseFilter.settle(key);
   // Idempotent across restart: this handler ALSO fires from the adapter's
   // `restoreOpenQuestion` on reattach (the server still has the question open).
   // If the SAME question (matched by requestId) is already persisted,

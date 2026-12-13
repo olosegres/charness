@@ -10,6 +10,8 @@ import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import {
   argvViolationExitCode,
   checkHasFlag,
+  fakeAnsweredPhrasePartGapMs,
+  fakeAnsweredPhraseParts,
   fakeMidTurnAnswerText,
   fakeMidTurnHoldToken,
   type FakeMidTurnAnswer,
@@ -400,7 +402,7 @@ const skillTokenRe = /\[skill:([A-Za-z0-9:_-]+)\]/g;
 const toolNameRe = /\[tool-name:([^\]]+)\]/;
 const defaultTurnToolName = 'Read';
 const bgCountRe = /\[bg-count:(\d+)\]/;
-const midTurnAnswerRe = /\[midturn-answer:(hidden|text|send)\]/;
+const midTurnAnswerRe = /\[midturn-answer:(hidden|text|send-phrase|send)\]/;
 const todoUpdateToolName = 'todo_update';
 /** The request header's line that the requester sees neither the agent's plain text nor its thinking (`requests/requestHeader.ts`). */
 const requesterDoesNotSeePlainTextPhrase = 'does not see your plain text output or your thinking';
@@ -1088,10 +1090,19 @@ async function runMidTurnTurn(argv: readonly string[], sessionId: string, conten
   emitHiddenAnswer(sessionId);
   if (answer === 'text') writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 3, delta: { type: 'text_delta', text: fakeMidTurnAnswerText } } });
   const server = getBotMcpServer(argv);
-  if (answer === 'send' && server) {
+  if ((answer === 'send' || answer === 'send-phrase') && server) {
     const args = { messages: [fakeMidTurnAnswerText] };
     const outcome = await callBotToolAsAgent(server, sessionId, sendMessagesToolName, args);
     appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: sendMessagesToolName, args: { messages: fakeMidTurnAnswerText }, outcome });
+  }
+  if (answer === 'send-phrase') {
+    // The turn goes on after its send (no `end_turn` mark) and closes with the phrase, streamed in two parts.
+    const [firstPart, secondPart] = fakeAnsweredPhraseParts;
+    writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 4, delta: { type: 'text_delta', text: firstPart } } });
+    await new Promise<void>((resolve) => setTimeout(resolve, fakeAnsweredPhrasePartGapMs));
+    writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 4, delta: { type: 'text_delta', text: secondPart } } });
+    endTurn(sessionId, `${firstPart}${secondPart}`);
+    return;
   }
   // The real CLI's `result` repeats the turn's last text block: here the one streamed before the message was taken in, or the answer.
   endTurn(sessionId, answer === 'text' ? fakeMidTurnAnswerText : buildStreamText(issueKey, content));

@@ -799,7 +799,7 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   nearly every turn (in the live incident a narration line made two unanswered messages read as answered). An agent that answered in
   plain text anyway gets the reminder and may repeat the answer; the reminder carries the delivered-reply rule
   (`scheduler/sentReplyRule.ts`: what the send delivered IS the reply, never repeated in text, the last one may end the turn with
-  `end_turn`, a turn that goes on ends with exactly `Answered via MCP.`). A
+  `end_turn`, a turn that goes on ends with exactly `Answered via MCP.`, which the bot hides). A
   successful `answer_request` is posted, and the agent is told to write no recap of it; with no open request the call fails, so it
   never counts in «Stream only». `checkIsAnswerTool`
   reads the name through `getBotMcpToolBaseName` (`scheduler/injection.ts`): either CLI's form, the current or the pre-rename server

@@ -90,7 +90,9 @@ per-backend controls are optional methods the bot checks before calling.
   process-wide FCFS gate (1 send / 2 s across all chats) with a 3 s per-topic debounce; only typing and a few
   voice acks are unpaced — agent output never is. HOW output reaches a topic is chosen
   once at boot by `CHAT_MODE`: `group` (edit-in-place), `dm` (native draft cursor), `both` (DEFAULT, decided
-  per chat off the `SessionKey`; `OWNER_USER_ID` required for `dm`, optional for `both`).
+  per chat off the `SessionKey`; `OWNER_USER_ID` required for `dm`, optional for `both`). Before any transport, `handleAgentOutput`
+  hides the agent's `Answered via MCP.` closing line (`utils/answeredViaMcpFilter.ts`; the phrase may stream in parts, so a text that may
+  still become it is held until a part or a boundary settles it).
 - **Bot-injected MCP server `charness`** (HTTP, loopback, per-session HMAC tokens scoped `thread:` /
   `dir:`; the one constant `schedulerMcpServerName`, so the tools read `mcp__charness__<tool>` in Claude Code and `charness_<tool>` in OpenCode;
   the name is the bot's: `mcpConfig.ts` drops an operator's entry of it from the copies it hands Claude, the OpenCode adapter registers its own over a config-defined one) goes into EVERY bot-started session: `schedule_*`, `compact_conversation`, `answer_request`,
