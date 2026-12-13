@@ -35,6 +35,8 @@
  *   → with an EMPTY list and a THIRD signed-in account, the topic that hits its limit continues on the account whose weekly window
  *     resets SOONEST — not on the one with the most headroom (an account's figures reach the bot the way they do from a real
  *     process: the `rate_limit_event` frame its agent streams; the isolated instance has no sign-in to poll with)
+ *   → `/status` in a topic on that third account names it with its email and plan, and its windows in the very words of its
+ *     `/limits` entry
  *
  * What the unit tests cover instead: the board's rows, its model pages and its General face (`limitsBoard.test.ts`), an unknown reset, the deferred notice (a tmux Claude without a resumable
  * session) and every locale (`fallbackSwitchNotice.test.ts`); the switches to and from OpenCode are the other flow,
@@ -698,5 +700,19 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     const profiles = readPersistedState(getLayout()).claudeProfiles;
     assert.equal(profiles?.[takeoverAccount]?.limitedUntil, undefined, 'the account it did not take is not marked');
     assert.equal(profiles?.[exhaustedAccount]?.limitedUntil, resetsAtIso, 'the exhausted account is marked until the reset the error named');
+  });
+
+  it('/status names the account the topic runs on and its windows from the agent\'s frames, in the very words of its /limits entry', async () => {
+    // The eighth topic runs on «spare», whose windows reached the bot as its agent's `rate_limit_event` frame (the step before).
+    const status = await eighthTopic.sendAndAwaitReply('/status', 'Account:');
+    const accountBlock = status.text.split('\n\n').find((block) => block.startsWith('👤 Account: '));
+    assert.ok(accountBlock, status.text);
+    const [accountLine, usageLine, ...rest] = accountBlock.split('\n');
+    assert.equal(accountLine, `👤 Account: ${soonestResetAccount} — spare@example.com, personal max`);
+    assert.match(usageLine, /^ {4}⏱ 5h 30% 🔄 in \d+h · week 70% /, status.text);
+    assert.deepEqual(rest, [], 'no limit mark, no hint: the account has room');
+    const board = await openBoard(eighthTopic, eighthTopicThreadId);
+    const entry = board.message.text.split('\n\n').find((block) => block.startsWith(`${soonestResetAccount} — `));
+    assert.equal(usageLine.trimStart(), entry?.slice(`${soonestResetAccount} — `.length), `the /limits entry: ${board.message.text}`);
   });
 });

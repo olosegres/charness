@@ -19,7 +19,8 @@
  *   8. `/limits`: a named login's row → its model page → a pick moves the topic onto it (same session); a signed-out login's 🔑 row starts
  *      its sign-in (📟 device code); a tap from an older drawing of the board, and one of the old format, are refused; the ChatGPT
  *      usage entries of the named logins, one blank line apart — also of a login whose models cannot be read;
- *   9. ⚙️ Manage → rename; → remove: the confirmation counts the topics; a topic mid-turn, a topic waiting on the removed login's usage
+ *   9. ⚙️ Manage → rename; `/status` in the topic on the renamed ChatGPT login names it as `/accounts` does, with its windows in the
+ *      words of its `/limits` entry; → remove: the confirmation counts the topics; a topic mid-turn, a topic waiting on the removed login's usage
  *      limit (it continues at once) and a topic with an armed retry of a temporary error move to the store login with their
  *      conversations; a sign-in of that login under way stops and leaves no `auth.json`; the topic with the retry keeps it, and it fires
  *      under the store login.
@@ -596,6 +597,19 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const after = await openAccounts(driverA);
     assert.ok(after.text.includes(`\n\n✓ Second Plus — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('second')} · topics: 1\n`), after.text);
     assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, 'second', 'the topic keeps the account');
+  });
+
+  it('/status names the named ChatGPT login the topic runs on as /accounts does, with its windows in the words of its /limits entry', async () => {
+    const status = await driverA.sendAndAwaitReply('/status', 'Account:');
+    const accountBlock = status.text.split('\n\n').find((block) => block.startsWith('👤 Account: '));
+    assert.ok(accountBlock, status.text);
+    const [accountLine, usageLine, ...rest] = accountBlock.split('\n');
+    assert.equal(accountLine, `👤 Account: Second Plus — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('second')}`);
+    assert.match(usageLine, /^ {4}⏱ 5h 91% 🔄 in 1h · week 58% 🔄 in 6d/, status.text);
+    assert.deepEqual(rest, [], 'no limit mark, no hint');
+    const board = await openLimitsBoard(fakeTelegram, driverA, topicA.threadId);
+    const entry = board.message.text.split('\n\n').find((block) => block.startsWith('Second Plus (ChatGPT) — '));
+    assert.equal(usageLine.trimStart(), entry?.slice('Second Plus (ChatGPT) — '.length), `the /limits entry: ${board.message.text}`);
   });
 
   it('⚙️ → 🗑 Remove a named login: its topics — mid-turn, waiting on its usage limit, with an armed retry of a temporary error — move to the store login with their conversations; a sign-in of it under way stops and leaves no auth.json', async () => {
