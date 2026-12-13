@@ -17,6 +17,7 @@ import {
   buildClaudeAccountView,
   buildOpenCodeAccountView,
   buildOpenCodeRemoveView,
+  checkIsClaudeAccountNeverProbed,
   formatOpenCodeAccountSignIn,
   listAddMenuProviders,
   type ClaudeScreenAccount,
@@ -196,4 +197,13 @@ test('callbacks: every one under Telegram\'s 64 bytes; the retired buttons\' pat
   for (const retired of ['acct_addchatgpt', 'acct_chatgpt_use_second', 'acct_chatgpt_login_second', 'acct_chatgpt_default', 'acct_dc_1', 'acct_dcok_1', 'acct_dcre_1', 'acct_ocuse_1', 'acct_renmenu', 'acct_login_menu', 'acct_rm_menu']) {
     assert.equal(accountRetiredCallbackRe.test(retired), true, retired);
   }
+});
+
+test('a Claude account is «never probed» only with no sign-in answer and no email, and never when it is billed to the API', () => {
+  const neverRead = { loggedIn: undefined, email: null, billing: null, subscriptionType: null };
+  assert.equal(checkIsClaudeAccountNeverProbed(neverRead), true);
+  assert.equal(checkIsClaudeAccountNeverProbed({ ...neverRead, email: 'me@example.com' }), false, 'an email was read');
+  assert.equal(checkIsClaudeAccountNeverProbed({ ...neverRead, loggedIn: false }), false, 'a probe answered: signed out');
+  assert.equal(checkIsClaudeAccountNeverProbed({ ...neverRead, loggedIn: true }), false);
+  assert.equal(checkIsClaudeAccountNeverProbed({ ...neverRead, billing: 'api' }), false, 'an API key needs no sign-in');
 });

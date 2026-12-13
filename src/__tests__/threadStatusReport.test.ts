@@ -15,8 +15,9 @@
  *   on another subscription, on an API key, with its accounts unreadable, with no model known;
  * - the model fallback ORDER holds: live adapter value → what the runtime reports it last ran → the persisted pick → nothing, each step
  *   falling through on an EMPTY string too (the Claude tmux backend's `getCurrentModel` is permanently null);
- * - General `/status` still returns its global report BEFORE any per-thread runtime read, and only a topic with an agent chosen claims an
- *   account (asserted against the `bot.ts` source: those orderings have no runtime seam to drive from a unit test).
+ * - General `/status` still returns its global report BEFORE any per-thread runtime read (asserted against the `bot.ts` source: that
+ *   ordering has no runtime seam to drive from a unit test). That a topic with no agent chosen claims no account is a flow's check:
+ *   `telegramViewsE2e.test.ts` › «/status names the view; with no agent chosen yet it claims no account».
  *
  * The formatter and the model chain are imported from `utils/threadStatusReport` rather than `bot.ts`: importing the bot module runs its
  * module-scope `parseEnv()`, which exits the process when `TELEGRAM_BOT_TOKEN` is unset.
@@ -417,14 +418,6 @@ test('General /status returns its global report before thread runtime metadata o
   for (const read of ['const adapter = getThreadAdapter(key);', 'adapter.getRuntimeInfo', 'refreshUsageWithinBudget']) {
     assert.ok(statusCommand.indexOf(read) > globalReturnIndex, `${read} must come only after the General return`);
   }
-});
-
-test('/status claims an account only for a topic whose agent was chosen', () => {
-  // `getThreadAdapter` falls back to the Claude backend for a topic with NO agent chosen, so the account read must be gated on the raw
-  // adapter name — otherwise a fresh topic would claim an account it never runs on.
-  const readAccount = readBotSlice('function readStatusAccount(', '\n}\n');
-  assert.match(readAccount, /^\s*if \(!getThreadAdapterNameRaw\(key\)\) return null;/m);
-  assert.ok(readAccount.indexOf('getThreadAdapterNameRaw(key)') < readAccount.indexOf('checkIsClaudeProfileBackend(key)'));
 });
 
 test('a General /status or /list row says its state in ONE language: the state word with the workers badge, closed included', () => {

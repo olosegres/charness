@@ -4,7 +4,7 @@ import { getCheckShownName, getCheckStatusElapsedText } from '../scheduler/check
 import type { TopicWorkers } from '../scheduler/workerWatch';
 import { formatPastInstantAt, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './claudeUsage';
 import { formatClaudeProfileUsageLines } from './claudeProfileUsageLines';
-import { formatClaudeAccountDetail } from './accountsScreenPlan';
+import { checkIsClaudeAccountNeverProbed, formatClaudeAccountDetail } from './accountsScreenPlan';
 import { formatUnusableMark } from './limitsBoardPlan';
 import { checkIsClaudeUsabilityMendedBySignIn, getClaudeProfileUsability } from './claudeAuthRefusal';
 import { formatTokenCount } from './compactOnIdle';
@@ -174,8 +174,7 @@ function formatClaudeAccountLines({ view, pendingName }: ThreadStatusClaudeAccou
     const hint = checkIsClaudeUsabilityMendedBySignIn(usability) ? t('status.signInOrSwitchHint') : t('status.switchHint');
     return [t('status.accountLine', { name, detail: formatUnusableMark(usability) }), ...pending, hint];
   }
-  const isNeverProbed = view.loggedIn === undefined && view.email === null && view.billing !== 'api';
-  const head = isNeverProbed ? t('status.accountNameOnly', { name }) : t('status.accountLine', { name, detail: formatClaudeAccountDetail(view) });
+  const head = checkIsClaudeAccountNeverProbed(view) ? t('status.accountNameOnly', { name }) : t('status.accountLine', { name, detail: formatClaudeAccountDetail(view) });
   const usageLines = formatClaudeProfileUsageLines(view, timezone, nowMs);
   // An account billed to API credits has no windows: its lines are what it spent (none before its first counted turn).
   const figures = view.billing === 'api' ? usageLines : getFiguresOrNoneYet(usageLines);

@@ -350,9 +350,13 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
     ]);
   });
 
-  it('/status names the view', async () => {
+  it('/status names the view; with no agent chosen yet it claims no account', async () => {
     const status = await sendAndAwaitReply('/status', '👁 View: Answers only');
     assert.match(status.text, /^📁 Folder: \S*\/proj$/m, 'the folder by its full path');
+    assert.match(status.text, /^⚪ No agent — start \/claude or \/opencode$/m, status.text);
+    // The bot falls back to the Claude backend for a topic with no agent chosen: an account read not gated on the chosen agent
+    // would name the Claude account here, one the topic never runs on.
+    assert.doesNotMatch(status.text, /👤 Account/, status.text);
   });
 
   it('the typed form sets a view and rejects an unknown word with both vocabularies', async () => {

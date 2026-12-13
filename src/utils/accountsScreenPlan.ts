@@ -134,9 +134,17 @@ export interface OpenCodeScreenAccount {
 /** What a Claude account's detail and sign-in state are read from: a picker row, or a profile's usage view (`/status`). */
 export type ClaudeAccountDetailSource = Pick<AccountPickerRow, 'loggedIn' | 'email' | 'billing' | 'subscriptionType'>;
 
+/**
+ * Whether the account's sign-in was never read: no probe answer and no email, and not billed to the API (whose key needs no sign-in).
+ * `/accounts` treats it as signed out (its row is a sign-in); `/status` names it alone, never «not signed in» on a guess.
+ */
+export function checkIsClaudeAccountNeverProbed(source: ClaudeAccountDetailSource): boolean {
+  return source.loggedIn === undefined && source.email === null && source.billing !== 'api';
+}
+
 /** Whether a Claude account's row is a sign-in (it cannot work, a sign-in mends it) rather than a switch. */
 function checkIsClaudeRowSignedOut(row: ClaudeAccountDetailSource): boolean {
-  return row.loggedIn === false || (row.loggedIn === undefined && row.email === null && row.billing !== 'api');
+  return row.loggedIn === false || checkIsClaudeAccountNeverProbed(row);
 }
 
 /** What a signed-in Claude account is: `me@example.com, personal max`; billed to the API `ops@example.com, 💳 API · pay per use`. */
