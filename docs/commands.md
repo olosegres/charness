@@ -709,7 +709,7 @@ still matters), each worker stopped with its run folder and worktree, and what i
 - **While it runs.** What reaches the conversation while `/sleep` runs (a job you asked for firing meanwhile, a message from elsewhere)
   waits for it, is told «💤 Putting the agent to sleep — what came meanwhile waits and wakes it right after.», and wakes the agent once
   the sleep is over (the reply says so) — answered by the next process, never cut off by the stop. A message you type in the topic
-  meanwhile is handled after `/sleep` anyway.
+  meanwhile is handled after `/sleep` anyway — except a bare `/limits`, `/status`, `/whoami` or `/help`, which answer at once.
 - **Backends.** Claude json-stream and per-turn and OpenCode (its session is stopped, the next message resumes the same one). A `/terminal`
   topic or one without an agent answers «Nothing to put to sleep here.»; a topic on the deprecated tmux Claude mode is refused (switch it
   with `/claude_mode` first). In General it says to send it in a topic. A topic already asleep with nothing left to remove answers
@@ -726,6 +726,8 @@ End the current session and start a fresh one (same adapter). A message the agen
 ### `/status`
 
 This thread's status: agent, bound folder, the Claude account it runs on and the resolved workdir; a live session also shows the model it is actually running, the effort it runs (when the default moved on under it: «xhigh (medium from the next start)»), start time, runtime version and context use (anything the backend cannot report renders as unknown). On a Claude topic the account is its profile (name · email as in `/accounts`, `· 💳 API` for an account billed to API credits — with a line of what it spent through the bot — marked ⛔ while it is at its limit, with a second row for a switch still pending); an OpenCode topic's model already names its provider. While workers the agent watches run (see [`/topic_status`](#topic_status)), a `Workers running: 2` block names each with how long ago its watch was armed — also when the agent itself sleeps; the pinned banner then reads `⚪ idle · ⏳ workers: 2`. In General: a global view of all topics and the active agents, a topic with running workers marked `⚪ stopped · ⏳ workers: 2`.
+
+Sent bare, `/status` answers at once even while the topic runs a long command such as [`/compact`](#compact) or [`/sleep`](#sleep) (see [`/limits`](#limits)).
 
 ### `/output`
 
@@ -885,7 +887,7 @@ four steps, all in the same message:
 
 Steps 1–3 are buttons only: the reminder text is the one thing you type.
 `‹ Back` changes a pick, `✕ Cancel` drops the wizard, and any command cancels
-it. Picking a time that has already passed says so instead of quietly moving
+it (a bare `/limits`, `/status`, `/whoami` or `/help` excepted). Picking a time that has already passed says so instead of quietly moving
 the reminder to tomorrow, and a text over the limit is refused with nothing
 saved — send a shorter one and the reminder is created from that.
 
@@ -910,7 +912,7 @@ Forwarded to the agent (Claude wipes context; OpenCode plain text) — not a bot
 
 ### `/compact`
 
-Compact the agent's context — a real, confirmed compaction on OpenCode and on the default (stream) Claude backend; the tmux Claude backend has the literal command forwarded (its TUI compacts); terminal: not supported.
+Compact the agent's context — a real, confirmed compaction on OpenCode and on the default (stream) Claude backend; the tmux Claude backend has the literal command forwarded (its TUI compacts); terminal: not supported. While it runs, a bare [`/limits`](#limits), `/status`, `/whoami` or `/help` still answers; any other message waits for it.
 
 ### `/compact_on_idle`
 
@@ -1037,12 +1039,9 @@ The cap on tracker task agents — how many conversations of a connected tracker
 
 ### `/limits`
 
-Send `/limits` without arguments to open the board without waiting for a long command in the same Telegram topic,
-such as `/compact` or `/sleep`. Bare `/status`, `/whoami` and `/help` work the same way, including an optional
-`@botname` suffix on any of the four commands. Forms with arguments (such as `/limits switch …`), board taps,
-and prompts still go through the topic's normal queue in order.
-
 The **switch board**: every Claude account and every OpenCode account (each provider's own sign-in in OpenCode and every named login you added in [`/accounts`](#accounts)) on one screen. The **message** carries the figures — `Usage (% used)` and an entry per account, one blank line apart, in the same wording `/accounts` uses, each account by its display name (`Main — ⏱ 5h 14% 🔄 in 3h · week 3% 🔄 in 6d`; `⛔ at its limit until …` while the account is limited; `(stale)` when the last poll could not refresh), every ChatGPT login after them, each its own entry (`openai (ChatGPT) — ⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d`, `Second (ChatGPT) — ⏱ 5h 91% …`); an account that **cannot work** is not dropped — its line says why, whatever it was last polled at: `work — 🔑 not signed in`, `work — 🔑 sign-in expired` (the CLI refused its login), `work — 🔑 refused by the API (401/403)`, or `work — 🚫 its organization turned it off` —, the two automatic-switching settings' state with a link to `/limits_autoswitch`, and the caption «Choose the active model:». The **buttons** are one full-width name each — `✓ Claude · work`, `Claude · Main`, `OpenCode · openai`, `OpenCode · Second · openai` (a named login, with its provider when the name differs), `Claude · console 💳` for an account billed to API credits; a display name longer than 24 characters is cut there with `…` (the message shows it whole) — with no figure on them (the figures do not fit a phone's button); ✓ marks where the topic runs; an account that cannot work stays as a **`🔑 Claude · work`** row wherever a sign-in mends it (not signed in, expired, refused by the API) — a tap on it signs the account in again exactly like the 🔑 of [`/accounts`](#accounts) (the link, then the pasted code; the board message stays as it is), it never switches a topic or the default and the account stays out of the automatic-switching picks — and has no row where a sign-in does not mend it (its organization turned Claude subscription use off: the line says so); a named OpenCode login that is not signed in is a `🔑 OpenCode · <name> · <provider>` row whose tap signs it in. How often agents are reminded of the limits is not on the board: it is the 🔔 setting of [`/limits_autoswitch`](#limits_autoswitch) (also [`/limits_reminders`](#limits_reminders)). **A tap on an account switches this topic**: another Claude account (the running session restarts under it, same conversation — at the end of its turn when it is working), an OpenCode account (opens that account's own model page, 10 models per page with ⛔ on a limited one; an account with one model switches at once; the pick moves the topic onto that account), the ✓ row (the model page of where the topic runs: change the model). Across backends with a conversation to hand over the bot asks first (✅ Continue / ✖️ Cancel); while a usage-limit wait is armed the tap is the limit move — the wait ends and the work continues, no question — and «⏭ Skip once» is offered. An unbound topic is told to bind a folder first. In **General** a Claude row sets the account for all topics (the caption reads «Choose the Claude account for all topics:»), and an OpenCode row only says that a model is picked inside a topic. The limit notice names this command. The old text forms `/limits rebuild`, `/limits clear`, `/limits switch …`, `/limits wait …` still work (they are `/limits_autoswitch`'s verbs). The setup of the automatic switching is [`/limits_autoswitch`](#limits_autoswitch).
+
+**It answers while the topic is busy.** A bare `/limits` (an optional `@botname` is fine) opens the board at once, even while the topic runs a long command such as [`/compact`](#compact) or [`/sleep`](#sleep) — normally every message of a topic waits for the one before it. Bare [`/status`](#status), [`/whoami`](#whoami) and [`/help`](#help) do the same. They only read, so they also leave a half-finished step alone (a pasted API key, a folder or topic name the bot asked for, a reminder wizard) instead of cancelling it as other commands do. A forwarded `/limits`, the forms with arguments (`/limits switch …`), the board's buttons and ordinary messages still wait their turn in the topic.
 
 #### Usage limits and the fallback models
 
@@ -1200,7 +1199,7 @@ Intro: work root + available agents.
 
 ### `/help`
 
-Context-aware help.
+Context-aware help. Sent bare, it answers at once even while the topic runs a long command such as [`/compact`](#compact) or [`/sleep`](#sleep) (see [`/limits`](#limits)).
 
 ### `/ls`
 
@@ -1235,7 +1234,7 @@ Self-update screen: what this instance runs (npm / git, hot), automatic updates 
 
 ### `/whoami`
 
-Show userId, chatId, threadId, isAllowed (a talker sees «talker in this topic»), binding.
+Show userId, chatId, threadId, isAllowed (a talker sees «talker in this topic»), binding. Sent bare, it answers at once even while the topic runs a long command such as [`/compact`](#compact) or [`/sleep`](#sleep) (see [`/limits`](#limits)).
 
 ### `/trace`
 
