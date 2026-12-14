@@ -101,7 +101,7 @@ describe('the PostToolUse inbox hook', () => {
     assert.deepEqual(JSON.parse(buildMidTurnInboxHookOutput('hello')), { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'hello' } });
     const cut = JSON.parse(buildMidTurnInboxHookOutput('y'.repeat(midTurnInboxMaxChars + 50))).hookSpecificOutput.additionalContext;
     assert.equal([...cut].length, midTurnInboxMaxChars);
-    const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindowTokens: null });
+    const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: null });
     const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
     // A json-stream launch: the same hook, leaving the inbox to a send that ends the turn (TGC-69, `sendEndTurnHook.test.ts`).
     assert.equal(settings.hooks.PostToolUse[0].hooks[0].command, buildMidTurnInboxHookCommand(getMidTurnInboxDir(dataDir), process.execPath, { sendToolName: claudeSendMessagesToolName, confirmation: sendEndTurnConfirmation }));

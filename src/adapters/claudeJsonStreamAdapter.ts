@@ -32,6 +32,7 @@ import { readTranscriptErrorWrittenAtMs } from '../utils/transcriptErrorTime';
 import { checkIsInstalled, installTool } from '../installManager';
 import { prepareMcpFlags, cleanupMcpTempFiles } from '../mcpConfig';
 import { prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
+import { claudeSettingsFlag } from '../utils/claudeApiKeyHelper';
 import type { ClaudeConfigDirApplyResult, ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
 import { checkLoadsUserClaudeSettings, getClaudePlatformEnvironment, getClaudePlatformFlags } from './claudePlatformFlags';
 import { getClaudeAgentPluginFlags, getUnloadedAgentSkillsDir } from '../utils/agentPlugin';
@@ -46,8 +47,9 @@ import {
   getContextCapTokens,
   getLaunchAutoCompactWindow,
   getLocalSettingsRootProbe,
-  readOwnAutoCompactWindowSizes,
+  readOwnAutoCompactWindows,
   type LaunchAutoCompactWindow,
+  type LaunchAutoCompactWindowSetting,
 } from '../utils/claudeAutoCompactWindow';
 import { resolveDataDir } from '../state';
 import { readLatestCompactSummaryFromTranscript } from '../utils/claudeCompactSummary';
@@ -106,7 +108,6 @@ import {
   readWrapperScriptConfigDir,
   readWrapperScriptLaunchFlags,
   readWrapperScriptAutoCompactWindow,
-  claudeSettingsFlag,
   claudeModelFlag,
   claudeEffortFlag,
   checkIsPidAlive,
@@ -799,10 +800,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // the skills restore; a profile that holds a pasted API key gets them in its own settings file, beside the
     // `apiKeyHelper` that reads the key. The auto-compact window rides there too: the context cap, or the full window of a
     // conversation the bot compacts on idle.
-    const autoCompactWindowTokens = this.getLaunchAutoCompactWindowTokens(key, workDir, opts.configDir);
+    const autoCompactWindow = this.getLaunchAutoCompactWindowSetting(key, workDir, opts.configDir);
     const settingsFlags = prepareClaudeCompactHookFlags(resolveDataDir(), opts.configDir, {
       skillsRestore: { unavailableSkillsDir: getUnloadedAgentSkillsDir(pluginFlags) },
-      autoCompactWindowTokens,
+      autoCompactWindow,
     });
     args.push(...settingsFlags);
 
@@ -816,7 +817,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     const sessionDir = resolveJsonStreamSessionDir(resolveDataDir(), key);
     const paths = getJsonStreamSessionPaths(sessionDir);
     const tmuxName = buildJsonStreamTmuxSessionName(key);
-    console.log(`[ClaudeJson] spawn ${keyToString(key)} session=${sessionId} resume=${isResumable} effort=${opts.effort} model=${opts.model ?? 'default'} configDir=${opts.configDir ?? 'default'} autoCompactWindow=${autoCompactWindowTokens ?? 'cli-default'} (tmux ${tmuxName})`);
+    console.log(`[ClaudeJson] spawn ${keyToString(key)} session=${sessionId} resume=${isResumable} effort=${opts.effort} model=${opts.model ?? 'default'} configDir=${opts.configDir ?? 'default'} autoCompactWindow=${autoCompactWindow?.tokens ?? 'cli-default'} (tmux ${tmuxName})`);
 
     let pid: number;
     let fifoFd: number;
@@ -1448,20 +1449,21 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   /**
    * @description The `autoCompactWindow` a launch of `key`'s conversation in `workDir` under `configDir` carries now
    * (`getLaunchAutoCompactWindow`): the instance's context cap, else the full window when the bot compacts the conversation on idle;
-   * the user's own settings files are read for a size of their own (the smaller wins under a cap, theirs alone without one).
+   * the user's own settings files are read for sizes of their own (under a cap the smaller wins, for every model or for the model a
+   * per-model size names; theirs alone without one).
    */
-  private getLaunchAutoCompactWindowTokens(key: SessionKey, workDir: string, configDir: string | null): number | null {
+  private getLaunchAutoCompactWindowSetting(key: SessionKey, workDir: string, configDir: string | null): LaunchAutoCompactWindowSetting | null {
     const isIdleCompactionEnabled = checkIsIdleCompactionEnabled(key);
     const capTokens = getContextCapTokens();
     // Nothing in the user's files can change the answer: neither a cap nor idle compaction.
     if (capTokens === null && !isIdleCompactionEnabled) return null;
-    const ownWindowSizes = readOwnAutoCompactWindowSizes(getClaudeSettingsFilePaths({
+    const ownWindows = readOwnAutoCompactWindows(getClaudeSettingsFilePaths({
       userConfigDir: checkLoadsUserClaudeSettings(key) ? configDir ?? process.env.CLAUDE_CONFIG_DIR ?? resolveHomeClaudeDir() : null,
       workDir,
       localSettingsRoot: getClaudeLocalSettingsRoot(workDir, getLocalSettingsRootProbe()),
       managedSettingsDir: getClaudeManagedSettingsDir(),
     }));
-    return getLaunchAutoCompactWindow({ isIdleCompactionEnabled, capTokens, ownWindowSizes });
+    return getLaunchAutoCompactWindow({ isIdleCompactionEnabled, capTokens, ownWindows });
   }
 
   /**
@@ -1473,7 +1475,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   checkIsLaunchWindowStale(key: SessionKey): boolean {
     const session = this.sessions.get(keyToString(key));
     if (!session?.isActive || !session.launchAutoCompactWindow.isKnown) return false;
-    return checkIsLaunchAutoCompactWindowStale(session.launchAutoCompactWindow, this.getLaunchAutoCompactWindowTokens(key, session.workDir, session.configDir));
+    return checkIsLaunchAutoCompactWindowStale(session.launchAutoCompactWindow, this.getLaunchAutoCompactWindowSetting(key, session.workDir, session.configDir));
   }
 
   /**

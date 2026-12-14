@@ -293,11 +293,13 @@ record (below), so an adopt restores it.
 
 A json-stream / per-turn launch carries an `autoCompactWindow` in the bot's launch `--settings` file (`getLaunchAutoCompactWindow`):
 the instance's context cap (`settings.json` `compaction.contextCapTokens`, set from `/compact_on_idle` in General) whether idle compaction is on or
-not — a smaller window SIZE of the user's own wins (min) —; without a cap, 1M for a conversation with idle compaction on, so the CLI's own early
+not — a smaller window SIZE of the user's own wins (min): a top-level one for every model, a per-model one for its model only — min(cap, its size), which
+beats the user's top level for that model —, written back beside the top level as `modelSettings.<model>.autoCompactWindow` when it differs from it (the bot's top-level value replaces the user's per-model ones — measured on 2.1.304 —, and a
+per-model value in the same file wins for its model, by alias or full id; the file name then carries `-models-<hash>` too) —; without a cap, 1M for a conversation with idle compaction on, so the CLI's own early
 compaction (≈400k on 1M models) does not fire before the idle one (the CLI caps the value at the model's window), and nothing when the user's Claude
 settings set a window size (`utils/claudeAutoCompactWindow.ts`: a number — `"auto"` is the CLI's own default — in user / project / local, also the
 repository root's `settings.local.json` by the CLI's own root rules, / managed, top level or `modelSettings`; a managed `"auto"` still wins, managed
-ranks above `--settings`). The value is in the file's NAME (`claude-launch-hooks[-without-bot-skills]-window-<n>.json`, an API-key profile's
+ranks above `--settings`). The value is in the file's NAME (`claude-launch-hooks[-without-bot-skills]-window-<n>[-models-<hash>].json`, an API-key profile's
 `charness-settings-skills-restore[…]-window-<n>.json`), so a launch under another window never rewrites the file a running process read, and the
 window a LIVE process runs under is known: from its own `--settings` at spawn, from the wrapper script at adopt (`readWrapperScriptAutoCompactWindow`;
 the older `…-full-compact-window…` names read as 1M, inline settings as unknown). A process under another window than a launch would carry now

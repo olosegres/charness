@@ -9,6 +9,12 @@
 import { checkHasClaudeProfileApiKey, resolveClaudeProfileApiKeyFile } from './claudeProfiles';
 import { shellSingleQuote } from './tmuxExec';
 
+/**
+ * The claude flag every settings the bot hands a Claude process ride on: this probe's inline helper and the launch settings file
+ * (`claudeCompactHook.ts`), whose name the adapter reads back at spawn and from a wrapper at adopt (`jsonStreamHost.ts`).
+ */
+export const claudeSettingsFlag = '--settings';
+
 /** The `apiKeyHelper` command: print the key file (the CLI runs it through `/bin/sh` and trims the output). */
 export function buildClaudeApiKeyHelperCommand(configDir: string): string {
   return `cat ${shellSingleQuote(resolveClaudeProfileApiKeyFile(configDir))}`;
@@ -25,5 +31,5 @@ export function buildClaudeApiKeyHelperSettings(configDir: string): { apiKeyHelp
  */
 export function buildClaudeAuthProbeSettingsArgs(configDir: string | null): string[] {
   if (configDir === null || !checkHasClaudeProfileApiKey(configDir)) return [];
-  return ['--settings', JSON.stringify(buildClaudeApiKeyHelperSettings(configDir))];
+  return [claudeSettingsFlag, JSON.stringify(buildClaudeApiKeyHelperSettings(configDir))];
 }

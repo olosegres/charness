@@ -234,7 +234,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     const [launch] = getSessionLaunches(getLayout());
     assert.equal(launch.claudeConfigDir, null, 'the default account');
     assert.ok(!(launch.envNames ?? []).includes('ANTHROPIC_API_KEY'), 'the subscription session never sees an API key');
-    assert.deepEqual(getFlagValues(launch.argv, '--settings'), [path.join(getLayout().dataDir, getClaudeLaunchSettingsFileName(claudeLaunchSettingsFileStems.withBotSkills, claudeFullAutoCompactWindowTokens))], 'the shared settings of a json-stream launch with idle compaction on (the default)');
+    assert.deepEqual(getFlagValues(launch.argv, '--settings'), [path.join(getLayout().dataDir, getClaudeLaunchSettingsFileName(claudeLaunchSettingsFileStems.withBotSkills, { tokens: claudeFullAutoCompactWindowTokens, perModelTokens: {} }))], 'the shared settings of a json-stream launch with idle compaction on (the default)');
     sessionId = getLaunchSessionId(launch.argv) ?? '';
     assert.ok(sessionId);
   });
@@ -306,7 +306,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
 
     await waitForSessionRespawn(getCharness(), getLayout(), 'the session under the key account', keyDir, sessionId, launchesBefore);
     const launch = getSessionLaunches(getLayout()).at(-1);
-    const settingsPath = path.join(keyDir, getClaudeLaunchSettingsFileName(claudeProfileLaunchSettingsFileStems.withBotSkills, claudeFullAutoCompactWindowTokens));
+    const settingsPath = path.join(keyDir, getClaudeLaunchSettingsFileName(claudeProfileLaunchSettingsFileStems.withBotSkills, { tokens: claudeFullAutoCompactWindowTokens, perModelTokens: {} }));
     assert.deepEqual(getFlagValues(launch?.argv ?? [], '--settings'), [settingsPath], 'ONE settings file, the account\'s own');
     assert.equal(launch?.isHelperKeyPlausible, true, 'its helper yields the key');
     assert.ok(!(launch?.envNames ?? []).includes('ANTHROPIC_API_KEY'));

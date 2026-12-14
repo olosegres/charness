@@ -40,6 +40,7 @@ import { shellSingleQuote } from './tmuxExec';
 import { claudeConfigDirVariableName, parseClaudeConfigDirFromCommand } from './claudeProfiles';
 import { dataDirFs } from '../dataDirFs';
 import { getAutoCompactWindowOfSettingsArgument, type LaunchAutoCompactWindow } from './claudeAutoCompactWindow';
+import { claudeSettingsFlag } from './claudeApiKeyHelper';
 
 /** Subdirectory of `DATA_DIR` that holds every thread's json-stream host dir. */
 export const jsonStreamRootDirName = 'jsonstream';
@@ -247,9 +248,6 @@ export function readWrapperScriptLaunchFlags(wrapperFile: string): WrapperScript
     return { model: null, effort: null };
   }
 }
-
-/** The claude flag the bot's launch settings ride on (`utils/claudeCompactHook.ts`). */
-export const claudeSettingsFlag = '--settings';
 
 /**
  * @description The `autoCompactWindow` a persisted wrapper script starts claude under, told by the name of its `--settings` file

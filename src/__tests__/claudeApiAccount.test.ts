@@ -37,6 +37,7 @@ import {
   writeClaudeProfileApiKey,
 } from '../utils/claudeProfiles';
 import { buildClaudeApiKeyHelperCommand, buildClaudeAuthProbeSettingsArgs } from '../utils/claudeApiKeyHelper';
+import type { LaunchAutoCompactWindowSetting } from '../utils/claudeAutoCompactWindow';
 import { claudeCompactHookSettingsFileName, claudeLaunchSettingsFileStems, getClaudeLaunchSettingsFileName, getHookCompactionInstruction, prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
 import { anthropicModelsEndpoint, verifyAnthropicApiKey } from '../utils/anthropicApiKeyCheck';
 import { getRecvTracePreview, redactedAnthropicSecretPreview } from '../utils/recvPreviewRedaction';
@@ -123,10 +124,12 @@ describe('a pasted API key', () => {
     assert.ok(!helper.includes(apiKey), 'the helper names the file, never the key');
     assert.equal(execFileSync('/bin/sh', ['-c', helper], { encoding: 'utf8' }).trim(), apiKey);
 
-    // Every kind and window the bot writes a launch file for, and an older window's name: each points at the key.
+    // Every kind and window the bot writes a launch file for — the user's per-model sizes beside one too —, and an older window's name:
+    // each points at the key.
+    const launchWindows: Array<LaunchAutoCompactWindowSetting | null> = [null, { tokens: 400_000, perModelTokens: {} }, { tokens: 1_000_000, perModelTokens: {} }, { tokens: 400_000, perModelTokens: { haiku: 100_000 } }];
     const launchFileNames = [
       claudeProfileLaunchSettingsFileName,
-      ...Object.values(claudeProfileLaunchSettingsFileStems).flatMap((stem) => [null, 400_000, 1_000_000].map((window) => getClaudeLaunchSettingsFileName(stem, window))),
+      ...Object.values(claudeProfileLaunchSettingsFileStems).flatMap((stem) => launchWindows.map((window) => getClaudeLaunchSettingsFileName(stem, window))),
       'charness-settings-skills-restore-full-compact-window.json',
     ];
     for (const fileName of launchFileNames) fs.writeFileSync(path.join(dir, fileName), '{}');
@@ -177,8 +180,8 @@ describe('launch settings', () => {
     const profileDir = createTempDir();
     writeClaudeProfileApiKey(profileDir, apiKey);
     const tmuxFlags = prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: null });
-    const withBotSkills = prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindowTokens: null });
-    const withoutBotSkills = prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: { unavailableSkillsDir: '/opt/charness/agent-plugin/skills' }, autoCompactWindowTokens: null });
+    const withBotSkills = prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: null });
+    const withoutBotSkills = prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: { unavailableSkillsDir: '/opt/charness/agent-plugin/skills' }, autoCompactWindow: null });
     assert.deepEqual([tmuxFlags[1], withBotSkills[1], withoutBotSkills[1]], [
       path.join(profileDir, claudeProfileLaunchSettingsFileName),
       path.join(profileDir, 'charness-settings-skills-restore.json'),
@@ -196,7 +199,7 @@ describe('launch settings', () => {
   it('a key profile\'s launch with a window gets it in its own file, named by the window; dropping the key drops that file too', () => {
     const profileDir = createTempDir();
     writeClaudeProfileApiKey(profileDir, apiKey);
-    const [, settingsPath] = prepareClaudeCompactHookFlags(createTempDir(), profileDir, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindowTokens: 400_000 });
+    const [, settingsPath] = prepareClaudeCompactHookFlags(createTempDir(), profileDir, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: { tokens: 400_000, perModelTokens: {} } });
     assert.equal(settingsPath, path.join(profileDir, 'charness-settings-skills-restore-window-400000.json'));
     assert.equal(JSON.parse(fs.readFileSync(settingsPath, 'utf8')).autoCompactWindow, 400_000);
     removeClaudeProfileApiKey(profileDir);
@@ -211,7 +214,7 @@ describe('launch settings', () => {
     assert.deepEqual(prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: null }), ['--settings', shared]);
     assert.equal(JSON.parse(fs.readFileSync(shared, 'utf8')).apiKeyHelper, undefined);
     const restoreShared = path.join(dataDir, getClaudeLaunchSettingsFileName(claudeLaunchSettingsFileStems.withBotSkills, null));
-    assert.deepEqual(prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindowTokens: null }), ['--settings', restoreShared]);
+    assert.deepEqual(prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: null }), ['--settings', restoreShared]);
     assert.equal(JSON.parse(fs.readFileSync(restoreShared, 'utf8')).apiKeyHelper, undefined);
   });
 
