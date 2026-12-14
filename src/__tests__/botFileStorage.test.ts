@@ -11,8 +11,11 @@ import {
   purgeThreadFiles,
   sweepExpiredThreadFiles,
   fileRetentionMs,
+  writeFileWhole,
+  buildPartialFileName,
 } from '../botFileStorage';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { buildSavedFileName, findSavedFileName } from '../connectors/telegram/fileIntake';
 
 // Temp dirs live under the project-local ./agent/tmp (never /tmp — no access).
 const tmpBase = path.join(process.cwd(), 'agent', 'tmp', 'botFileStorage-test');
@@ -169,5 +172,44 @@ describe('botFileStorage', () => {
     const result = await sweepExpiredThreadFiles(resolveFilesRoot(dataDir), fileRetentionMs, Date.now());
     assert.equal(result.removedDirs, 1);
     assert.ok(!fs.existsSync(dir));
+  });
+
+  describe('writeFileWhole — a file reaches its saved name only once whole', () => {
+    const meta = { fileUniqueId: 'AgADphoto', kind: 'photo' as const };
+    const savedName = buildSavedFileName(1_700_000_000, meta.fileUniqueId, meta.kind);
+
+    it('while the file is being written, the thread keeps no copy of it by name; once written, it does, and no partial file is left', async () => {
+      const dir = await ensureThreadFilesDir(await makeDataDir(), key);
+      let entriesDuringWrite: string[] = [];
+      const savedPath = await writeFileWhole(dir, savedName, async (partialPath) => {
+        await fsp.writeFile(partialPath, 'half of the');
+        entriesDuringWrite = await fsp.readdir(dir);
+        await fsp.appendFile(partialPath, ' image');
+      });
+      assert.deepEqual(entriesDuringWrite, [buildPartialFileName(savedName)], 'the bytes go to the partial name');
+      assert.equal(findSavedFileName(entriesDuringWrite, meta), undefined, 'a file still on its way is no saved copy');
+      assert.equal(savedPath, path.join(dir, savedName));
+      assert.deepEqual(await fsp.readdir(dir), [savedName]);
+      assert.equal(findSavedFileName(await fsp.readdir(dir), meta), savedName);
+      assert.equal(await fsp.readFile(savedPath, 'utf8'), 'half of the image');
+    });
+
+    it('a write that fails leaves nothing behind — neither the saved name nor the partial one — and rethrows', async () => {
+      const dir = await ensureThreadFilesDir(await makeDataDir(), key);
+      await assert.rejects(writeFileWhole(dir, savedName, async (partialPath) => {
+        await fsp.writeFile(partialPath, 'cut off');
+        throw new Error('connection reset');
+      }), /connection reset/);
+      assert.deepEqual(await fsp.readdir(dir), []);
+    });
+
+    it('a partial file a crash left behind is never found as a saved copy, and the age sweep removes it', async () => {
+      const dir = await ensureThreadFilesDir(await makeDataDir(), key);
+      const now = Date.now();
+      await writeAgedFile(dir, buildPartialFileName(savedName), now, fileRetentionMs + 1000);
+      assert.equal(findSavedFileName(await fsp.readdir(dir), meta), undefined);
+      await sweepExpiredThreadFiles(resolveFilesRoot(path.dirname(path.dirname(dir))), fileRetentionMs, now);
+      assert.equal(fs.existsSync(path.join(dir, buildPartialFileName(savedName))), false);
+    });
   });
 });

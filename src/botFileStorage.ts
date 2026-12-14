@@ -12,6 +12,9 @@
  *      and now-empty dirs pruned — a connector's own folders inside a thread
  *      dir (the Jira connector's `jira/`) are swept the same way.
  *
+ * A file is written under a partial name and renamed into place once whole ({@link writeFileWhole}), so its saved name always means
+ * a complete copy; a partial left by a crash is swept like any other file.
+ *
  * The path helpers and the sweep are pure / injectable (`now` is a parameter)
  * so they can be unit-tested against a temp dir without a clock or a bot.
  */
@@ -56,6 +59,37 @@ export function resolveFilesRoot(dataDir: string): string {
 /** Absolute path of one thread's intake dir under a given data dir. */
 export function resolveThreadFilesDir(dataDir: string, key: SessionKey): string {
   return path.join(resolveFilesRoot(dataDir), threadDirName(key));
+}
+
+/**
+ * @description The name a file is written under while it is still on its way into a thread dir: a leading `.` (so no saved-file
+ * name — `<unixSeconds>-…` — ever matches it) and a `.part` ending. A crash mid-write leaves only such a name, which the age sweep
+ * removes like any other file.
+ */
+export function buildPartialFileName(fileName: string): string {
+  return `.${fileName}${partialFileNameSuffix}`;
+}
+
+/** The ending of a file still being written into a thread dir ({@link buildPartialFileName}). */
+const partialFileNameSuffix = '.part';
+
+/**
+ * @description Write a file into `dir` under `fileName` only once it is whole: `write` fills the partial name
+ * ({@link buildPartialFileName}), and the file is renamed into place when it resolves. A file being written, or left by a failed or
+ * crashed write, is never found under its saved name — which is what tells the bot it already keeps a copy. A failed write
+ * removes its partial file and rethrows. Resolves the saved path.
+ */
+export async function writeFileWhole(dir: string, fileName: string, write: (partialPath: string) => Promise<void>): Promise<string> {
+  const partialPath = path.join(dir, buildPartialFileName(fileName));
+  const savedPath = path.join(dir, fileName);
+  try {
+    await write(partialPath);
+    await dataDirFs.promises.rename(partialPath, savedPath);
+  } catch (err) {
+    await dataDirFs.promises.unlink(partialPath).catch(() => {});
+    throw err;
+  }
+  return savedPath;
 }
 
 /**

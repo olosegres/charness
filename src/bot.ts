@@ -217,7 +217,6 @@ import {
   checkHasLeftGroup,
   getDisplayName,
   getTelegramMessageContext,
-  getRepliedFileMeta,
   getTelegramTalkerContext,
   getTopicCreationName,
   type TelegramMessageAccess,
@@ -406,7 +405,6 @@ import { checkIsForeignWords, checkIsSlashCommandPrompt, getPromptWithMessageCon
 import {
   getTelegramFileMeta,
   getMediaGroupId,
-  checkIsImageFile,
   buildSavedFileName,
   buildFilePromptText,
   buildAlbumPromptText,
@@ -417,6 +415,7 @@ import {
 } from './connectors/telegram/fileIntake';
 import type { TelegramFileMeta, AlbumFile } from './connectors/telegram/fileIntake';
 import { createMediaGroupCollector } from './utils/mediaGroupCollector';
+import { createRepliedImageFetcher } from './connectors/telegram/repliedImageFetch';
 import { sessionTitleSnippetMaxLength } from './openCodeSessionTitle';
 import {
   ensureThreadFilesDir,
@@ -424,6 +423,7 @@ import {
   resolveFilesRoot,
   resolveThreadFilesDir,
   sweepExpiredThreadFiles,
+  writeFileWhole,
   fileRetentionMs,
   fileSweepIntervalMs,
 } from './botFileStorage';
@@ -7137,12 +7137,11 @@ function getPromptWithThreadContext(key: SessionKey, text: string): string {
  * {@link getTelegramMessageContext} decides. The bot's own id
  * (`bot.botInfo.id`) drives the `from: assistant` attribution; a replied-to file
  * is looked up among the files this thread took in — a replied-to IMAGE it has no
- * copy of is fetched first ({@link saveRepliedImage}) — and a replied-to album item
+ * copy of is fetched first ({@link repliedImageFetcher}) — and a replied-to album item
  * in the bot's album records (`state.findMediaGroup`).
  */
 async function getMessageContext(key: SessionKey, message: Message): Promise<MessageContext | undefined> {
-  // Never rejects: a fetch that fails only makes the quote say so (the voice job awaits it long after the handler returned).
-  const repliedImage = await saveRepliedImage(key, message);
+  const repliedImage = await repliedImageFetcher.fetchFor(key, message);
   return getTelegramMessageContext(message, { userId: bot.botInfo?.id }, getMessageAccess(key), {
     findSavedFile: (meta) => {
       const savedPath = findThreadSavedFile(key, meta);
@@ -7153,29 +7152,27 @@ async function getMessageContext(key: SessionKey, message: Message): Promise<Mes
   });
 }
 
-/** Retries of the fetch of an image a reply points at: the text handler waits for it, so a stalled download must give up soon. */
+/**
+ * The fetch of an image a reply points at is optional and the message waits for it (a typed reply, every item of an album sent as a
+ * reply until the first one's fetch settles): a stalled download gives up sooner than a file sent to the bot does.
+ */
+const repliedImageDownloadTimeoutMs = 8_000;
 const repliedImageDownloadRetries = 1;
 
 /**
- * @description When `message` REPLIES to an image (a photo, or an image sent as a file) the bot keeps no copy of — one it sent itself,
- * one of a person it never took in, one the retention sweep removed — fetch a copy into the thread's files folder, so the reply quote
- * hands the agent that very image, the way a photo sent to the bot reaches it: by its saved path. `'fetchFailed'` when the fetch did
- * not succeed (the quote then says so, and the message still goes through), `'none'` when there is nothing to fetch.
+ * @description The bot's one fetcher of replied-to images (`connectors/telegram/repliedImageFetch.ts`): at most one fetch per replied
+ * file at a time, a failure remembered for a minute, through the intake's own download ({@link saveTelegramFileToThread}).
  */
-async function saveRepliedImage(key: SessionKey, message: Message): Promise<'saved' | 'fetchFailed' | 'none'> {
-  const meta = getRepliedFileMeta(message);
-  if (!meta || !checkIsImageFile(meta) || findThreadSavedFile(key, meta) !== undefined) return 'none';
-  let failure: string;
-  try {
-    const saved = await saveTelegramFileToThread(bot.telegram, key, meta, { retries: repliedImageDownloadRetries });
-    if (saved.kind === 'saved') return 'saved';
-    failure = saved.kind;
-  } catch (err) {
-    failure = err instanceof Error ? err.message : String(err);
-  }
-  console.warn(`[Bot] ${keyToString(key)}: the ${meta.kind} a reply points at could not be fetched (${failure}); the reply goes on without it`);
-  return 'fetchFailed';
-}
+const repliedImageFetcher = createRepliedImageFetcher({
+  findSavedFile: (key, meta) => findThreadSavedFile(key, meta),
+  saveFile: async (key, meta) => {
+    const saved = await saveTelegramFileToThread(bot.telegram, key, meta, { retries: repliedImageDownloadRetries, timeoutMs: repliedImageDownloadTimeoutMs });
+    return saved.kind === 'saved';
+  },
+  reportFailure: (key, meta, reason) => {
+    console.warn(`[Bot] ${keyToString(key)}: the ${meta.kind} a reply points at could not be fetched (${reason}); the reply goes on without it`);
+  },
+});
 
 /**
  * @description Who is the operator and who may talk in the conversation `key`: the two sets the agent-facing marks tell the
@@ -12487,6 +12484,9 @@ async function handleTalkerText(ctx: NarrowedContext<Context, Update.MessageUpda
     return;
   }
   if (await refuseTalkerInTerminalTopic(key)) return;
+  // Read BEFORE the route is chosen: a replied-to image may be fetched for it, and the route must be read on the state after that
+  // wait (a session that stopped meanwhile is woken, not written into).
+  const messageContext = await getMessageContext(key, ctx.message);
   const adapter = getThreadAdapter(key);
   // An admin's tmux `/login` paste box is open: a prompt would press Escape first and end the sign-in the admin is in the middle of
   // (the admin's own text is typed into the box instead — that route is not a talker's).
@@ -12497,7 +12497,6 @@ async function handleTalkerText(ctx: NarrowedContext<Context, Update.MessageUpda
   // The talker took over before a pending API-error retry fired, as any sender does — only now: a message that was refused above
   // changed nothing, so a usage-limit wait armed for the topic is still armed (it would otherwise end without its resume).
   cancelApiRetry(key);
-  const messageContext = await getMessageContext(key, ctx.message);
   const intake: TopicRequestIntake = { source: 'text', requesterId: getTopicRequesterId(ctx.from) };
   const sentAtMs = ctx.message.date * 1000;
   if (checkIsArrivalRoutedAtWrite(key)) {
@@ -12695,8 +12694,11 @@ bot.on(message('text'), async (ctx) => {
   // ready, instead of dropping it into the "no agent running" guidance below. A
   // command ending or replacing the conversation → refused at the write, never the
   // guidance nor a write into the agent it ends (review 25 #1).
+  // The message's context is read FIRST, once: a replied-to image may be fetched for it, and every route below is read on the state
+  // after that wait (a session that stopped meanwhile is woken, not written into).
+  const messageContext = await getMessageContext(key, ctx.message);
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, await getMessageContext(key, ctx.message));
+    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, messageContext);
     return;
   }
 
@@ -12841,7 +12843,6 @@ bot.on(message('text'), async (ctx) => {
   // unix seconds) rides along for the `/timestamps` injection, and a Telegram
   // REPLY or FORWARD folds its context into the prompt (see `getMessageContext`).
   if (adapter.checkIsActive(key)) {
-    const messageContext = await getMessageContext(key, ctx.message);
     await deliverActivePrompt(key, adapter, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message) });
     return;
   }
@@ -12849,7 +12850,7 @@ bot.on(message('text'), async (ctx) => {
   // A sleeping conversation (its process stopped, its session kept) is resumed by
   // the message itself (L-D4) — the prompt continues the same conversation.
   if (await resumeSleepingSessionForPrompt(key)) {
-    await deliverActivePrompt(key, getThreadAdapter(key), text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, await getMessageContext(key, ctx.message), { replyToMessageId: getTelegramReplyTargetId(ctx.message) });
+    await deliverActivePrompt(key, getThreadAdapter(key), text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message) });
     return;
   }
 
@@ -12912,9 +12913,14 @@ bot.on(message('voice'), async (ctx) => {
   // A Telegram REPLY on the voice note folds the quoted message into the prompt, a
   // FORWARD of it the mark of its origin. Start it HERE (only the handler has
   // `ctx`); the job runs later off the update loop and only sees `key`/`bot`, and
-  // awaits it there — a replied-to image the bot fetches for it downloads meanwhile,
-  // never holding the update loop.
-  const pendingMessageContext = getMessageContext(key, ctx.message);
+  // awaits it there, after recognition — a replied-to image the bot fetches for it
+  // downloads meanwhile, never holding the update loop nor the recognition. Its failure
+  // is caught HERE, at creation: the job may wait in line behind an earlier voice note,
+  // and a rejection nobody listens to yet would end the process.
+  const pendingMessageContext = getMessageContext(key, ctx.message).catch((err: unknown) => {
+    console.warn(`[Bot] ${keyToString(key)}: the voice note's reply context could not be read: ${err instanceof Error ? err.message : String(err)}`);
+    return undefined;
+  });
   // Armed LAST, right before the job is queued: nothing between here and the queue may throw and strand an armed note. The
   // clock runs from the voice's arrival, so a voice waiting in line behind an earlier one gets its note too; the job finishes it
   // the moment its text arrives, and the `finally` is the backstop for a job that never ran or ended some other way.
@@ -12970,8 +12976,6 @@ async function processVoiceJob(
 ): Promise<void> {
   // Whether this voice note's recognition ended (recorded for `/doctor`); an error before that — the file link — is its end too.
   let isRecognitionSettled = false;
-  // Started by the handler; it never rejects (`getMessageContext`).
-  const messageContext = await pendingMessageContext;
   try {
     // Audit S14 / #33: `getFileLink` builds the bot-token URL in one
     // place inside Telegraf instead of us materialising the token in a
@@ -13031,6 +13035,9 @@ async function processVoiceJob(
     // surfaces immediately instead of queuing behind the thread's streaming
     // agent output (which is what made it arrive minutes late under load).
     void replyToThread(key, t('voice.transcribed', { text: transcript }), {}, { unpaced: true }).catch(() => {});
+    // Started by the handler while the voice was recognised (a replied-to image fetched meanwhile); read only now, inside the job's
+    // error reporting.
+    const messageContext = await pendingMessageContext;
 
     // A voice REPLY to a question the bot set aside is its late answer, as a typed reply is: the transcript is the answer (a topic member's
     // only when it names an option; a forwarded voice note never answers). Taken before any other route, like the typed one — answering the
@@ -13193,14 +13200,15 @@ type TelegramFileSaveOutcome =
 /**
  * @description Fetch one Telegram file into the bot-owned per-thread files folder, under the name {@link buildSavedFileName} gives it
  * (so {@link findThreadSavedFile} finds it later), and say how it went — the one download of every file the bot takes in: a file sent
- * to it ({@link downloadIncomingFile} turns a failure into its notice) and an image a reply points at ({@link saveRepliedImage}).
- * `retries` overrides the download's default number of retries.
+ * to it ({@link downloadIncomingFile} turns a failure into its notice) and an image a reply points at ({@link repliedImageFetcher}).
+ * The file reaches its saved name only once whole ({@link writeFileWhole}): one still downloading, or cut off, is never taken for a
+ * copy the thread keeps. `retries` and `timeoutMs` override the download's defaults.
  */
 async function saveTelegramFileToThread(
   telegram: Telegraf['telegram'],
   key: SessionKey,
   meta: TelegramFileMeta,
-  options: { retries?: number } = {},
+  options: { retries?: number; timeoutMs?: number } = {},
 ): Promise<TelegramFileSaveOutcome> {
   if (checkIsFileTooBig(meta.fileSize)) return { kind: 'tooBig' };
 
@@ -13218,15 +13226,14 @@ async function saveTelegramFileToThread(
     const dir = await ensureThreadFilesDir(getDataDir(), key);
     const unixSeconds = Math.floor(Date.now() / 1000);
     const fileName = buildSavedFileName(unixSeconds, meta.fileUniqueId, meta.kind, meta.fileName);
-    const savedPath = path.join(dir, fileName);
-    await fetchTelegramFile(fileSource, savedPath, {
+    const savedPath = await writeFileWhole(dir, fileName, (partialPath) => fetchTelegramFile(fileSource, partialPath, {
       agent: telegramAgent,
-      timeoutMs: DOWNLOAD_TIMEOUT_MS,
+      timeoutMs: options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS,
       ...(options.retries === undefined ? {} : { retries: options.retries }),
       onRetry: (attempt, err, delayMs) => {
         console.warn(`[Bot] file download attempt ${attempt} failed (${err.message}); retrying in ${delayMs}ms`);
       },
-    });
+    }));
     return { kind: 'saved', savedPath };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

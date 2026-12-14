@@ -176,10 +176,15 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   A reply TO a file names it (`[photo, saved to: …]`): the path is the thread's saved copy
   (`findSavedFileName`, matched exactly by the intake's file name). A reply to an IMAGE the thread has no copy of (a photo the
   bot sent, one never taken in or purged, an image document — `checkIsImageFile`) makes `bot.ts` `getMessageContext` fetch one
-  first (`saveRepliedImage`, the intake's own download `saveTelegramFileToThread`, one retry): the agent gets the image the way a
-  photo sent to it arrives, by its saved path. A failed fetch never drops the message: the quote says `could not be downloaded`
-  (`SavedFileLookup` `isFetchFailed`). The voice handler starts this read and its job awaits it, so a fetch never holds the
-  update loop for a voice note. An ALBUM item is named by its place (`[photo 2 of 7 of an album, …]`) and, with no caption of
+  first (`repliedImageFetch.ts`, through the intake's own download `saveTelegramFileToThread` with a shorter deadline — 8 s, one
+  retry): the agent gets the image the way a photo sent to it arrives, by its saved path. ONE fetch per replied file at a time —
+  the items of an album sent as a reply, or a voice job and the next typed reply, share it — and a failure is remembered for a
+  minute, so an album's other items go on at once instead of each waiting (which split the album past its debounce). A failed
+  fetch never drops the message: the quote says `could not be downloaded` (`SavedFileLookup` `isFetchFailed`). The text and talker
+  handlers read the context BEFORE choosing a route (the route is read on the state after the wait); the voice handler starts the
+  read (its failure caught at creation) and the job awaits it after recognition, inside its own error reporting. Every file the
+  bot takes in reaches its saved name only once whole (`botFileStorage.ts` `writeFileWhole`: a `.…part` name first), so a file
+  still downloading or cut off by a crash is never taken for a kept copy. An ALBUM item is named by its place (`[photo 2 of 7 of an album, …]`) and, with no caption of
   its own, carries the album's (`The album's caption: …`): Telegram embeds only the replied item, so the bot keeps its own
   record per conversation (`state.json` `mediaGroups`, `utils/mediaGroupRecords.ts`, capped at 50 albums) — fed by the album it
   sends (`recordSentMediaGroup`, from `sendMediaGroup`'s answer) and every album item sent to it (before the intake gate). An

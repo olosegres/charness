@@ -23,24 +23,54 @@ import { botSource, getFunctionBody, getSourceSlice } from './botSource';
 
 test('the voice handler starts reading the message-context block off the voice message and hands it to the job, which awaits it', () => {
   const handler = getSourceSlice("bot.on(message('voice')", 'async function processVoiceJob(');
-  // Not awaited in the handler: a replied-to image the bot fetches for the quote must not hold the update loop.
-  assert.match(handler, /const\s+pendingMessageContext\s*=\s*getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)/);
+  // Not awaited in the handler: a replied-to image the bot fetches for the quote must not hold the update loop. Its failure is caught
+  // where it is made: the job may wait in line behind an earlier voice note, and a rejection nobody listens to yet ends the process.
+  assert.match(handler, /const\s+pendingMessageContext\s*=\s*getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)\.catch\(\(err: unknown\)\s*=>\s*\{[\s\S]*?return\s+undefined;\s*\}\);/);
   assert.match(
     handler,
     /processVoiceJob\(\s*key\s*,\s*fileId\s*,.*,\s*pendingMessageContext\s*\)/,
     'the block must ride into the job, which no longer has ctx',
   );
-  assert.match(getFunctionBody('processVoiceJob'), /const\s+messageContext\s*=\s*await\s+pendingMessageContext;/);
+});
+
+test('the voice job reads the message context only after recognition, inside its own error reporting — the fetch and the recognition run side by side', () => {
+  const job = getFunctionBody('processVoiceJob');
+  const awaitAt = job.indexOf('const messageContext = await pendingMessageContext;');
+  assert.ok(awaitAt >= 0, 'the job awaits the context the handler started');
+  assert.equal(job.split('await pendingMessageContext').length - 1, 1, 'once');
+  assert.ok(awaitAt > job.indexOf('try {'), 'inside the job\'s try: a failure is reported to the user, never lost');
+  assert.ok(awaitAt > job.indexOf('result = await transcribeVoiceFile('), 'after recognition, not before the voice is even downloaded');
+  assert.ok(awaitAt < job.indexOf('answerSetAsideQuestionByReply('), 'before the first route that reads it');
+  assert.equal(job.indexOf('messageContext'), awaitAt + 'const '.length, 'nothing reads the context before it is awaited');
+});
+
+test('the text handler and a talker\'s text read the message context BEFORE choosing the route, so the route is read on the state after a fetch', () => {
+  const handler = getSourceSlice("bot.on(message('text'), async (ctx) => {", '//  Voice message handler');
+  const contextAt = handler.indexOf('const messageContext = await getMessageContext(key, ctx.message);');
+  assert.ok(contextAt >= 0);
+  assert.equal(handler.split('getMessageContext(').length - 1, 1, 'read once, every route takes that one');
+  assert.ok(contextAt < handler.indexOf('if (checkIsArrivalRoutedAtWrite(key))'), 'before the start-window route');
+  assert.ok(contextAt < handler.indexOf('const adapter = getThreadAdapter(key);'), 'before the adapter the live routes ask is read');
+  assert.ok(contextAt < handler.indexOf('if (adapter.checkIsActive(key)) {\n    await deliverActivePrompt('), 'before the live route');
+
+  const talker = getFunctionBody('handleTalkerText');
+  const talkerContextAt = talker.indexOf('const messageContext = await getMessageContext(key, ctx.message);');
+  assert.ok(talkerContextAt >= 0);
+  assert.ok(talkerContextAt < talker.indexOf('const adapter = getThreadAdapter(key);'), 'before the adapter is read');
+  assert.ok(talkerContextAt < talker.indexOf('if (checkIsArrivalRoutedAtWrite(key))'), 'before the start-window route');
 });
 
 test('reading a message\'s context first fetches the image a reply points at, and hands the connector the bot\'s copy and its album record', () => {
   const body = getFunctionBody('getMessageContext');
-  assert.match(body, /const\s+repliedImage\s*=\s*await\s+saveRepliedImage\(\s*key\s*,\s*message\s*\)/);
+  assert.match(body, /const\s+repliedImage\s*=\s*await\s+repliedImageFetcher\.fetchFor\(\s*key\s*,\s*message\s*\)/);
   assert.match(body, /findSavedFile:[\s\S]*findThreadSavedFile\(\s*key\s*,\s*meta\s*\)[\s\S]*repliedImage\s*===\s*'fetchFailed'\s*\?\s*\{\s*isFetchFailed:\s*true\s*\}/);
   assert.match(body, /findMediaGroup:\s*\(mediaGroupId\)\s*=>\s*state\.findMediaGroup\(\s*key\s*,\s*mediaGroupId\s*\)/);
-  const fetch = getFunctionBody('saveRepliedImage');
-  assert.match(fetch, /if\s*\(!meta\s*\|\|\s*!checkIsImageFile\(meta\)\s*\|\|\s*findThreadSavedFile\(key,\s*meta\)\s*!==\s*undefined\)\s*return\s*'none'/, 'only an image the bot has no copy of is fetched');
-  assert.match(fetch, /saveTelegramFileToThread\(\s*bot\.telegram\s*,\s*key\s*,\s*meta\s*,/, 'through the one download every file the bot takes in uses');
+  // What is fetched, once per replied file, is `repliedImageFetch.test.ts`; here: the bot's ports.
+  const fetcher = getSourceSlice('const repliedImageFetcher = createRepliedImageFetcher({', '\n});');
+  assert.match(fetcher, /findSavedFile:\s*\(key,\s*meta\)\s*=>\s*findThreadSavedFile\(key,\s*meta\)/);
+  assert.match(fetcher, /saveTelegramFileToThread\(\s*bot\.telegram\s*,\s*key\s*,\s*meta\s*,\s*\{\s*retries:\s*repliedImageDownloadRetries,\s*timeoutMs:\s*repliedImageDownloadTimeoutMs\s*\}\)/, 'through the one download every file the bot takes in uses, with the shorter deadline of an optional fetch');
+  // Every file the bot takes in reaches its saved name only once whole (`botFileStorage.test.ts` proves the rule).
+  assert.match(getFunctionBody('saveTelegramFileToThread'), /const\s+savedPath\s*=\s*await\s+writeFileWhole\(\s*dir\s*,\s*fileName\s*,\s*\(partialPath\)\s*=>\s*fetchTelegramFile\(\s*fileSource\s*,\s*partialPath\s*,/);
   assert.match(getFunctionBody('downloadIncomingFile'), /saveTelegramFileToThread\(\s*ctx\.telegram\s*,\s*key\s*,\s*meta\s*\)/);
 });
 
@@ -100,7 +130,7 @@ test('a voice transcript forwarded to a live session keeps its reply quote', () 
 test('a typed text that arrives in a session\'s start window keeps its reply quote too', () => {
   assert.match(
     botSource,
-    /await\s+deliverPromptDuringStartup\(\s*key\s*,\s*text\s*,\s*\{\s*source:\s*'text'[^}]*\}\s*,\s*await\s+getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)\s*\)/,
+    /await\s+deliverPromptDuringStartup\(\s*key\s*,\s*text\s*,\s*\{\s*source:\s*'text'[^}]*\}\s*,\s*messageContext\s*\)/,
   );
 });
 
