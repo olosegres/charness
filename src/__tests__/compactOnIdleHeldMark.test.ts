@@ -93,6 +93,7 @@ describe('the idle mark of a held process: told once, compacted never later', ()
     const module = createCompaction({
       ...harness.core,
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
+      ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
       forwardPromptToAgent: async () => {},
       pendingQuestions,

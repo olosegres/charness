@@ -570,14 +570,16 @@ export const claudeProfileLaunchSettingsFileName = 'charness-settings.json';
 
 /**
  * The same, for a launch that carries the skills restore (json-stream, per-turn; `utils/claudeCompactHook.ts`): a file per
- * kind, so a tmux launch and a json-stream one of the same profile starting together never read each other's hooks.
+ * kind, so a tmux launch and a json-stream one of the same profile starting together never read each other's hooks. These are
+ * the names' stems: the `autoCompactWindow` the launch carries is added to the name (`getClaudeLaunchSettingsFileName`).
  */
-export const claudeProfileLaunchSettingsFileNamesByKind = {
-  withBotSkills: 'charness-settings-skills-restore.json',
-  withoutBotSkills: 'charness-settings-skills-restore-without-bot-skills.json',
-  withBotSkillsFullCompactWindow: 'charness-settings-skills-restore-full-compact-window.json',
-  withoutBotSkillsFullCompactWindow: 'charness-settings-skills-restore-without-bot-skills-full-compact-window.json',
+export const claudeProfileLaunchSettingsFileStems = {
+  withBotSkills: 'charness-settings-skills-restore',
+  withoutBotSkills: 'charness-settings-skills-restore-without-bot-skills',
 } as const;
+
+/** Every launch settings file the bot writes into a profile's directory starts with this and ends with `.json`. */
+const claudeProfileLaunchSettingsFilePrefix = 'charness-settings';
 
 /** An Anthropic API key: `sk-ant-api03-…` (an admin key `sk-ant-admin…` or an OAuth token `sk-ant-oat…` cannot run Claude Code). */
 const anthropicApiKeyRe = /^sk-ant-api\d{2}-[A-Za-z0-9_-]{20,250}$/;
@@ -690,8 +692,15 @@ export function writeClaudeProfileApiKey(configDir: string, apiKey: string): voi
 /** Drop a profile's pasted key (and the launch settings that point at it); a missing file is fine. */
 export function removeClaudeProfileApiKey(configDir: string): void {
   dataDirFs.rmSync(resolveClaudeProfileApiKeyFile(configDir), { force: true });
-  for (const fileName of [claudeProfileLaunchSettingsFileName, ...Object.values(claudeProfileLaunchSettingsFileNamesByKind)]) {
-    dataDirFs.rmSync(path.join(configDir, fileName), { force: true });
+  let fileNames: string[] = [];
+  try {
+    fileNames = fs.readdirSync(configDir);
+  } catch {
+    return; // no directory: no settings to remove
+  }
+  // Each kind and window has a file of its own (`utils/claudeCompactHook.ts`): every one of them points at the key.
+  for (const fileName of fileNames) {
+    if (fileName.startsWith(claudeProfileLaunchSettingsFilePrefix) && fileName.endsWith('.json')) dataDirFs.rmSync(path.join(configDir, fileName), { force: true });
   }
 }
 

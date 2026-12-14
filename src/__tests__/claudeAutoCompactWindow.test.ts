@@ -1,8 +1,10 @@
 /**
- * @description Which Claude launches carry the full auto-compact window (`utils/claudeAutoCompactWindow.ts`): the settings a
- * user may have set the window in, read the way Claude Code 2.1.337 does (a number at the top level or per model — `"auto"` is no
- * window of the user's; user, project, local — also at the repository root — and managed files). That the value reaches a
- * launched session, and the user's own file in `$HOME`, are the process-level flow `autoCompactWindowE2e.test.ts`.
+ * @description Which `autoCompactWindow` a Claude launch carries (`utils/claudeAutoCompactWindow.ts`): the context cap, or the full
+ * window of a conversation compacted on idle, against the settings a user may have set the window in, read the way Claude Code 2.1.337
+ * does (a number at the top level or per model — `"auto"` is no window of the user's; user, project, local — also at the repository
+ * root — and managed files); and which window a live process runs under, told by its launch file's name. That the value reaches a
+ * launched session, the user's own file in `$HOME`, the cap set from General and the variable no process inherits are the
+ * process-level flow `autoCompactWindowE2e.test.ts`.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -14,8 +16,12 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import {
-  checkHasOwnAutoCompactWindowSize,
-  checkShouldLaunchWithFullAutoCompactWindow,
+  checkIsLaunchAutoCompactWindowStale,
+  claudeFullAutoCompactWindowTokens,
+  getAutoCompactWindowOfSettingsArgument,
+  getLaunchAutoCompactWindow,
+  getOwnAutoCompactWindowSizes,
+  readOwnAutoCompactWindowSizes,
   getClaudeLocalSettingsRoot,
   getLocalSettingsRootProbe,
   getClaudeManagedSettingsDir,
@@ -51,8 +57,13 @@ function createSubFolderLayout(): SettingsLayout {
   return { ...layout, workDir: subFolder, localSettingsRoot: layout.workDir };
 }
 
-function checkLaunchCarriesFullWindow(layout: SettingsLayout): boolean {
-  return checkShouldLaunchWithFullAutoCompactWindow({ isIdleCompactionEnabled: true, settingsFilePaths: getClaudeSettingsFilePaths(layout) });
+/** The window a launch carries in `layout`: idle compaction on unless said, no cap unless given. */
+function getLaunchWindow(layout: SettingsLayout, options: { isIdleCompactionEnabled?: boolean; capTokens?: number | null } = {}): number | null {
+  return getLaunchAutoCompactWindow({
+    isIdleCompactionEnabled: options.isIdleCompactionEnabled ?? true,
+    capTokens: options.capTokens ?? null,
+    ownWindowSizes: readOwnAutoCompactWindowSizes(getClaudeSettingsFilePaths(layout)),
+  });
 }
 
 /** git with no user config of the runner's: a commit needs a name, and nothing else may change what it does. */
@@ -69,24 +80,24 @@ function writeJson(filePath: string, value: unknown): void {
   fs.writeFileSync(filePath, JSON.stringify(value));
 }
 
-describe('checkHasOwnAutoCompactWindowSize', () => {
-  it('a number at the top level or for any model is the user\'s own window', () => {
-    assert.equal(checkHasOwnAutoCompactWindowSize({ autoCompactWindow: 500_000 }), true);
-    assert.equal(checkHasOwnAutoCompactWindowSize({ modelSettings: { 'claude-opus-5-5': { autoCompactWindow: 400_000 } } }), true);
-    assert.equal(checkHasOwnAutoCompactWindowSize({ modelSettings: { opus: { autoCompactWindow: 'auto' }, sonnet: { autoCompactWindow: 600_000 } } }), true);
+describe('getOwnAutoCompactWindowSizes', () => {
+  it('a number at the top level or for any model is a window size of the user\'s own', () => {
+    assert.deepEqual(getOwnAutoCompactWindowSizes({ autoCompactWindow: 500_000 }), [500_000]);
+    assert.deepEqual(getOwnAutoCompactWindowSizes({ modelSettings: { 'claude-opus-5-5': { autoCompactWindow: 400_000 } } }), [400_000]);
+    assert.deepEqual(getOwnAutoCompactWindowSizes({ autoCompactWindow: 700_000, modelSettings: { opus: { autoCompactWindow: 'auto' }, sonnet: { autoCompactWindow: 600_000 } } }), [700_000, 600_000]);
   });
 
   it('"auto" — the CLI\'s own default, which its notice writes when tapped — is no window of the user\'s, at the top level or per model', () => {
-    assert.equal(checkHasOwnAutoCompactWindowSize({ autoCompactWindow: 'auto' }), false);
-    assert.equal(checkHasOwnAutoCompactWindowSize({ modelSettings: { opus: { effortLevel: 'high' }, sonnet: { autoCompactWindow: 'auto' } } }), false);
+    assert.deepEqual(getOwnAutoCompactWindowSizes({ autoCompactWindow: 'auto' }), []);
+    assert.deepEqual(getOwnAutoCompactWindowSizes({ modelSettings: { opus: { effortLevel: 'high' }, sonnet: { autoCompactWindow: 'auto' } } }), []);
   });
 
   it('a file without it — or no settings object at all — sets nothing', () => {
-    assert.equal(checkHasOwnAutoCompactWindowSize({ model: 'opus', modelSettings: { opus: { effortLevel: 'high' } } }), false);
-    assert.equal(checkHasOwnAutoCompactWindowSize({ modelSettings: ['autoCompactWindow'] }), false);
-    assert.equal(checkHasOwnAutoCompactWindowSize({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' } }), false, 'a variable beats the bot\'s settings value by itself');
-    assert.equal(checkHasOwnAutoCompactWindowSize(null), false);
-    assert.equal(checkHasOwnAutoCompactWindowSize(['autoCompactWindow']), false);
+    assert.deepEqual(getOwnAutoCompactWindowSizes({ model: 'opus', modelSettings: { opus: { effortLevel: 'high' } } }), []);
+    assert.deepEqual(getOwnAutoCompactWindowSizes({ modelSettings: ['autoCompactWindow'] }), []);
+    assert.deepEqual(getOwnAutoCompactWindowSizes({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' } }), [], 'a variable beats the bot\'s settings value by itself');
+    assert.deepEqual(getOwnAutoCompactWindowSizes(null), []);
+    assert.deepEqual(getOwnAutoCompactWindowSizes(['autoCompactWindow']), []);
   });
 });
 
@@ -199,19 +210,18 @@ describe('getClaudeSettingsFilePaths', () => {
   });
 });
 
-describe('checkShouldLaunchWithFullAutoCompactWindow', () => {
-  it('idle compaction on and no window set anywhere: the launch carries the full window', () => {
+describe('getLaunchAutoCompactWindow', () => {
+  it('idle compaction on, no cap and no window set anywhere: the launch carries the full window', () => {
     const layout = createLayout();
     writeJson(path.join(layout.userConfigDir, 'settings.json'), { model: 'opus' });
-    assert.equal(checkLaunchCarriesFullWindow(layout), true);
+    assert.equal(getLaunchWindow(layout), claudeFullAutoCompactWindowTokens);
   });
 
-  it('idle compaction off: nothing is set', () => {
-    const layout = createLayout();
-    assert.equal(checkShouldLaunchWithFullAutoCompactWindow({ isIdleCompactionEnabled: false, settingsFilePaths: getClaudeSettingsFilePaths(layout) }), false);
+  it('idle compaction off and no cap: nothing is set', () => {
+    assert.equal(getLaunchWindow(createLayout(), { isIdleCompactionEnabled: false }), null);
   });
 
-  it('a window the user set in ANY of the files is kept: user, project, local, managed and a managed drop-in', () => {
+  it('a window the user set in ANY of the files is kept with no cap (nothing is set): user, project, local, managed and a managed drop-in', () => {
     const placements: Array<(layout: SettingsLayout) => string> = [
       (layout) => path.join(layout.userConfigDir, 'settings.json'),
       (layout) => path.join(layout.workDir, '.claude', 'settings.json'),
@@ -224,20 +234,58 @@ describe('checkShouldLaunchWithFullAutoCompactWindow', () => {
       const layout = createSubFolderLayout();
       const filePath = getFilePath(layout);
       writeJson(filePath, { modelSettings: { opus: { autoCompactWindow: 400_000 } } });
-      assert.equal(checkLaunchCarriesFullWindow(layout), false, `a window set in ${path.relative(rootDir, filePath)}`);
+      assert.equal(getLaunchWindow(layout), null, `a window set in ${path.relative(rootDir, filePath)}`);
     }
   });
 
   it('a user\'s "auto" (the CLI\'s own ~400k default) is no window of theirs: the launch still carries the full one', () => {
     const layout = createLayout();
     writeJson(path.join(layout.userConfigDir, 'settings.json'), { autoCompactWindow: 'auto', modelSettings: { opus: { autoCompactWindow: 'auto' } } });
-    assert.equal(checkLaunchCarriesFullWindow(layout), true);
+    assert.equal(getLaunchWindow(layout), claudeFullAutoCompactWindowTokens);
   });
 
   it('a settings file that is not valid JSON sets no window', () => {
     const layout = createLayout();
     fs.mkdirSync(path.join(layout.workDir, '.claude'), { recursive: true });
     fs.writeFileSync(path.join(layout.workDir, '.claude', 'settings.json'), '{ "autoCompactWindow": ');
-    assert.equal(checkShouldLaunchWithFullAutoCompactWindow({ isIdleCompactionEnabled: true, settingsFilePaths: getClaudeSettingsFilePaths(layout) }), true);
+    assert.equal(getLaunchWindow(layout), claudeFullAutoCompactWindowTokens);
+  });
+
+  it('a context cap: every launch carries it, idle compaction on or off', () => {
+    assert.equal(getLaunchWindow(createLayout(), { capTokens: 400_000 }), 400_000);
+    assert.equal(getLaunchWindow(createLayout(), { capTokens: 400_000, isIdleCompactionEnabled: false }), 400_000);
+  });
+
+  it('a context cap and a size of the user\'s own: the smaller wins — a smaller own number keeps its own, a larger one gets the cap', () => {
+    const smaller = createLayout();
+    writeJson(path.join(smaller.workDir, '.claude', 'settings.json'), { autoCompactWindow: 300_000 });
+    assert.equal(getLaunchWindow(smaller, { capTokens: 400_000 }), 300_000);
+    const larger = createLayout();
+    writeJson(path.join(larger.userConfigDir, 'settings.json'), { modelSettings: { opus: { autoCompactWindow: 800_000 } } });
+    assert.equal(getLaunchWindow(larger, { capTokens: 400_000 }), 400_000);
+  });
+});
+
+describe('getAutoCompactWindowOfSettingsArgument — the window a live process runs under, by its launch file\'s name', () => {
+  it('a `-window-<n>` file carries n; the older full-window files carry the full window; any other bot file the CLI\'s default', () => {
+    assert.deepEqual(getAutoCompactWindowOfSettingsArgument('/home/user/.charness/claude-launch-hooks-window-400000.json'), { isKnown: true, tokens: 400_000 });
+    assert.deepEqual(getAutoCompactWindowOfSettingsArgument('/home/user/.charness/claude-profiles/work/charness-settings-skills-restore-without-bot-skills-window-1000000.json'), { isKnown: true, tokens: 1_000_000 });
+    assert.deepEqual(getAutoCompactWindowOfSettingsArgument('/home/user/.charness/claude-launch-hooks-full-compact-window.json'), { isKnown: true, tokens: claudeFullAutoCompactWindowTokens });
+    assert.deepEqual(getAutoCompactWindowOfSettingsArgument('/home/user/.charness/claude-profiles/work/charness-settings-skills-restore-full-compact-window.json'), { isKnown: true, tokens: claudeFullAutoCompactWindowTokens });
+    assert.deepEqual(getAutoCompactWindowOfSettingsArgument('/home/user/.charness/claude-launch-hooks.json'), { isKnown: true, tokens: null });
+  });
+
+  it('no `--settings`, or settings passed inline (the file could not be written): unknown — and never stale', () => {
+    assert.deepEqual(getAutoCompactWindowOfSettingsArgument(null), { isKnown: false });
+    assert.deepEqual(getAutoCompactWindowOfSettingsArgument('{"hooks":{},"autoCompactWindow":400000}'), { isKnown: false });
+    assert.equal(checkIsLaunchAutoCompactWindowStale({ isKnown: false }, 400_000), false);
+  });
+
+  it('stale: a known window other than the one a launch carries now — the full one under a 400k cap, none under a cap, a cap with none in force', () => {
+    assert.equal(checkIsLaunchAutoCompactWindowStale({ isKnown: true, tokens: claudeFullAutoCompactWindowTokens }, 400_000), true);
+    assert.equal(checkIsLaunchAutoCompactWindowStale({ isKnown: true, tokens: null }, 400_000), true);
+    assert.equal(checkIsLaunchAutoCompactWindowStale({ isKnown: true, tokens: 400_000 }, null), true);
+    assert.equal(checkIsLaunchAutoCompactWindowStale({ isKnown: true, tokens: 400_000 }, 400_000), false);
+    assert.equal(checkIsLaunchAutoCompactWindowStale({ isKnown: true, tokens: null }, null), false);
   });
 });

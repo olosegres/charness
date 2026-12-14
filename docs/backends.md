@@ -17,7 +17,8 @@ backends:
   replays what was produced during the downtime). After ~55 min idle
   (`AGENT_IDLE_MINUTES`) the process is stopped — right after the idle
   compaction when `/compact_on_idle` allows one (its context grew enough; while it is on, Claude Code's own early
-  compaction is moved to the model's full window, see [`/compact_on_idle`](commands.md#compact_on_idle)) — but never while the agent's
+  compaction is moved to the model's full window, or to the context cap General sets, see [`/compact_on_idle`](commands.md#compact_on_idle)); a
+  live process is also compacted 30 min (by default) after a person's last message, worker wakes or not — but never while the agent's
   own work is pending: a background command, Monitor or sub-agent it started, a
   finished task's result it is about to read, a `CronCreate` job or a `/loop`
   wakeup it scheduled.

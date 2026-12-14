@@ -56,6 +56,7 @@ export function createStreamSessionFixture(overrides: Partial<StreamSession> = {
     model: null,
     reportedModel: null,
     configDir: null,
+    launchAutoCompactWindow: { isKnown: false },
     isConfigDirSwitchPending: false,
     isConfigDirSwitchReleased: false,
     startCostUsd: null,

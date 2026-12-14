@@ -248,17 +248,17 @@ test('prepareClaudeCompactHookFlags: every json-stream / per-turn launch kind ca
     const readPostToolUse = (flags: string[]): Groups => JSON.parse(fs.readFileSync(flags[1], 'utf-8')).hooks.PostToolUse as Groups;
     const expectedCommand = buildSendEndTurnHookCommand({ nodePath: process.execPath, hookPath: claudeSendEndTurnHookPath, endTurnSend });
     for (const unavailableSkillsDir of [null, '/opt/charness/agent-plugin/skills']) {
-      for (const isWithFullAutoCompactWindow of [false, true]) {
-        const groups = readPostToolUse(prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir }, isWithFullAutoCompactWindow }));
+      for (const autoCompactWindowTokens of [null, 400_000]) {
+        const groups = readPostToolUse(prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir }, autoCompactWindowTokens }));
         const endTurnGroup = groups.find((group) => group.matcher === sendToolName);
-        assert.equal(endTurnGroup?.hooks[0].command, expectedCommand, `${unavailableSkillsDir ?? 'bot skills'}, full window ${isWithFullAutoCompactWindow}`);
+        assert.equal(endTurnGroup?.hooks[0].command, expectedCommand, `${unavailableSkillsDir ?? 'bot skills'}, window ${autoCompactWindowTokens ?? 'none'}`);
         assert.equal(groups.filter((group) => group.matcher === undefined).length, 1, 'the inbox hook stays the one hook for every tool');
       }
     }
     assert.equal(path.basename(claudeSendEndTurnHookPath), 'claudeSendEndTurnHook.js');
     assert.equal(path.basename(path.dirname(claudeSendEndTurnHookPath)), 'hooks');
     // Both hooks of the launch carry the same two arguments, the tool's name and the confirmation, in the same quoting.
-    const groups = readPostToolUse(prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null }, isWithFullAutoCompactWindow: false }));
+    const groups = readPostToolUse(prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindowTokens: null }));
     const bakedArguments = `'${sendToolName}' '${sendEndTurnConfirmation}'`;
     assert.ok(groups[0].hooks[0].command.includes(bakedArguments), 'the inbox hook');
     assert.ok(groups.find((group) => group.matcher === sendToolName)?.hooks[0].command.includes(bakedArguments), 'the end-turn hook');

@@ -21,6 +21,7 @@ import { checkIsLimitReminderChoice, limitReminderChoices, type LimitReminderCho
 import { todoReminderDefaultMinutes, type TodoReminderSettings } from './todos/nag';
 import { questionWaitChoices, type QuestionWaitChoice } from './utils/questionWaitChoices';
 import type { TopicStatusPrefs } from './utils/topicIndicatorPlan';
+import { defaultUserIdleCompactionMinutes, maxContextCapTokens, maxUserIdleCompactionMinutes, minContextCapTokens } from './utils/compactOnIdle';
 
 /**
  * @description The instance-wide settings: ONE JSON file, `settings.json`, in the charness config directory
@@ -31,8 +32,10 @@ import type { TopicStatusPrefs } from './utils/topicIndicatorPlan';
  * running at once — the way an instance without General sets it), `questionWait` (how long an unanswered agent question waits before it is set aside — the instance default a topic's own choice overrides), `topicStatus` (which status marks and counts the topic list shows after a topic's name — the instance default a topic's own set overrides), `todo` (the shared todo lists: on / off and the
  * staleness reminder's interval — also the way an instance without General sets them), `limitReminders` (how often an agent
  * that launches workers is told where the account limits stand: General's interval, the one a topic's own choice overrides) and
- * `runnerHost` (the address paired runners dial, chosen once in `/runners`) and `workerRoles` (the bot's default CLI, model and
- * effort per worker role, `/workers` — only the roles the operator changed, `utils/workerRoles.ts`).
+ * `runnerHost` (the address paired runners dial, chosen once in `/runners`), `workerRoles` (the bot's default CLI, model and
+ * effort per worker role, `/workers` — only the roles the operator changed, `utils/workerRoles.ts`) and `compaction` (how long after
+ * a person's last message a live conversation is compacted, and the context cap of a conversation's launch — `/compact_on_idle` in
+ * General).
  *
  * Validation is strict and all-or-nothing, like `stt.json`: a typo is an error that NAMES the field. Unlike
  * `stt.json`, an invalid file is NOT served from its last good copy — the built-in defaults apply and one error
@@ -69,6 +72,26 @@ export interface InstanceSettings {
   runnerHost: HubAddress | null;
   /** The worker roles the operator changed (`/workers`, `utils/workerRoles.ts`); a role it does not name holds its built-in value. */
   workerRoles: WorkerRolesSetting;
+  /**
+   * The compaction of the bot's conversations (`/compact_on_idle` in General): `idleMinutes` — how long after a person's last message a
+   * live conversation is compacted (`0` = only at the idle mark), `null` = the built-in default (30); `contextCapTokens` — the
+   * `autoCompactWindow` every Claude launch of a conversation carries, `null` = the model's full window while idle compaction is on.
+   */
+  compaction: CompactionSettingsFile;
+}
+
+/** @name CompactionSettingsFile @description `settings.json`'s `compaction` as the file says it; `null` = not set. */
+export interface CompactionSettingsFile {
+  idleMinutes: number | null;
+  contextCapTokens: number | null;
+}
+
+/** @name CompactionSettings @description The compaction settings in force: the file's, the defaults filled in. */
+export interface CompactionSettings {
+  /** Minutes after a person's last message; `0` = off (only the idle mark compacts). */
+  idleMinutes: number;
+  /** The context cap of a Claude launch, in tokens; `null` = none (the model's full window while idle compaction is on). */
+  contextCapTokens: number | null;
 }
 
 /** The longest reminder interval a hand-edited `settings.json` may name: a day. */
@@ -146,11 +169,17 @@ const rawSettingsSchema = z.strictObject({
   }).optional(),
   runnerHost: z.strictObject({ host: hubHostSchema, port: hubPortSchema }).optional(),
   workerRoles: workerRolesSchema.optional(),
+  compaction: z.strictObject({
+    /** `0` = off: only the idle mark compacts. */
+    idleMinutes: z.number().int().min(0).max(maxUserIdleCompactionMinutes).optional(),
+    /** `null` = no cap, the model's full window while idle compaction is on. */
+    contextCapTokens: z.number().int().min(minContextCapTokens).max(maxContextCapTokens).nullable().optional(),
+  }).optional(),
 });
 
 /** @description The settings of an instance that has no `settings.json`: nothing set. */
 export function createEmptyInstanceSettings(): InstanceSettings {
-  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, workerRoles: {} };
+  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null } };
 }
 
 /**
@@ -179,6 +208,7 @@ export function validateInstanceSettings(parsedJson: object): ConfigValidation<I
       limitReminders: { everyMinutes: parsed.data.limitReminders?.everyMinutes ?? null },
       runnerHost: parsed.data.runnerHost ?? null,
       workerRoles: readStoredWorkerRoles(parsed.data.workerRoles),
+      compaction: { idleMinutes: parsed.data.compaction?.idleMinutes ?? null, contextCapTokens: parsed.data.compaction?.contextCapTokens ?? null },
     },
   };
 }
@@ -236,6 +266,14 @@ export function saveInstanceSettings(filePath: string, settings: InstanceSetting
         const value = settings.workerRoles[role];
         return value === undefined ? [] : [[role, writeStoredWorkerRoleValue(value)]];
       })) }),
+    ...(settings.compaction.idleMinutes === null && settings.compaction.contextCapTokens === null
+      ? {}
+      : {
+        compaction: {
+          ...(settings.compaction.idleMinutes === null ? {} : { idleMinutes: settings.compaction.idleMinutes }),
+          ...(settings.compaction.contextCapTokens === null ? {} : { contextCapTokens: settings.compaction.contextCapTokens }),
+        },
+      }),
   };
   const validation = validateInstanceSettings(body);
   if (!validation.ok) throw new Error(`refusing to write an invalid ${instanceSettingsFileName}: ${validation.errors.join('; ')}`);
@@ -394,4 +432,16 @@ export function createRunnerHostReader(getFilePath: () => string, logError: (lin
  */
 export function createWorkerRolesSettingsReader(getFilePath: () => string, logError: (line: string) => void): () => WorkerRolesSetting {
   return createSettingsPartReader(getFilePath, logError, (settings) => settings.workerRoles);
+}
+
+/**
+ * @description The reader of the compaction settings (`/compact_on_idle` in General): `compaction` with the defaults filled in (30 min
+ * after a person's last message, no context cap), re-read when the file changes — a hand edit applies to the next mark and the next
+ * launch. An invalid file reads as the defaults, and `logError` gets ONE line per distinct broken state (not one per read).
+ */
+export function createCompactionSettingsReader(getFilePath: () => string, logError: (line: string) => void): () => CompactionSettings {
+  return createSettingsPartReader(getFilePath, logError, (settings) => ({
+    idleMinutes: settings.compaction.idleMinutes ?? defaultUserIdleCompactionMinutes,
+    contextCapTokens: settings.compaction.contextCapTokens,
+  }));
 }

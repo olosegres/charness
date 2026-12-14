@@ -328,7 +328,7 @@ import { KeyedTransitionQueue } from './utils/keyedTransitionQueue';
 import { checkIsAdoptedToolListStale } from './utils/adoptedToolList';
 import { buildLostWorkNote, checkHasLostBackgroundWork, checkHasLostWork, type LostWorkRecord, type LostWorkTelling, formatLostWorkTopicLine, getHeldLostWorkPlan, getLostWorkFromTailRecord, getLostWorkPlan, getTailRecordWithoutPendingWork, lostWorkResumeCooldownMs, mergeLostWorkRecords, type LostWork, type LostWorkReason } from './utils/lostWork';
 import { pendingWorkHoldDefaultMs } from './utils/jsonStreamPendingWork';
-import { getAgentIdleMs } from './utils/compactOnIdle';
+import { getAgentIdleMs, userIdleSettleMs } from './utils/compactOnIdle';
 import { getCompactSelfReviewFlagDirs } from './utils/compactSelfReviewFlags';
 import { resolveOpenCodeGlobalPluginDir } from './utils/openCodeCompactPlugin';
 import { createSendFilesToThread } from './utils/fileSendService';
@@ -381,11 +381,11 @@ import {
 } from './utils/claudeLivenessAction';
 import { formatIsoLocalOffset } from './utils/isoTimestamp';
 import { getThreadEffortView, setInstanceDefaultEffortReader, type ThreadEffortView } from './effortLevels';
-import { createBotSkillsSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTodoSettingsReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, saveInstanceSettingsChange } from './instanceSettings';
+import { createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTodoSettingsReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, saveInstanceSettingsChange } from './instanceSettings';
 import { readTaskAgentLimit, type TaskAgentLimitSources } from './trackers/taskAgentLimit';
 import { TaskAgentSlots } from './trackers/taskAgentSlots';
 import { checkIsBotSkillsEnabled, createBotSkillsReader, readBotSkillsInstanceValue, setBotSkillsReader, type BotSkillsSources } from './utils/botSkills';
-import { setIdleCompactionReader } from './utils/claudeAutoCompactWindow';
+import { setContextCapReader, setIdleCompactionReader } from './utils/claudeAutoCompactWindow';
 import { escapeClaudeProfileLabelForMarkdown, getClaudeProfileCommandName, getClaudeProfileLabel, setClaudeProfileLabelReader } from './utils/claudeProfileLabels';
 import { quietPeriodMs } from './selfUpdate/constants';
 import { getLaunchEnvironment } from './selfUpdate/launchEnvironment';
@@ -7307,9 +7307,13 @@ const botCore: BotCore = {
   wakeSleepingSession,
 };
 
+/** `settings.json` `compaction` (the user-idle wait, the context cap), re-read when the file changes. */
+const readCompactionSettings = createCompactionSettingsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
+
 const {
   checkIsThreadCompacting,
   noteThreadActivity,
+  notePersonClock,
   noteThreadTurnContext,
   markThreadTurnProducedOutput,
   postOwnCompactionInstructionGaps,
@@ -7356,6 +7360,10 @@ const {
   closeOrphanQuestionMessage,
   notePersonActivity,
   compactSelfReviewFlagDirs: getCompactSelfReviewFlagDirs(resolveDataDir(), resolveOpenCodeGlobalPluginDir(process.env)),
+  readCompactionSettings,
+  getSettingsPath: () => getInstanceSettingsPath(),
+  userIdleWindowOverrideMs: ENV.testTimings.userIdleCompactionMs ?? null,
+  userIdleSettleMs: ENV.testTimings.userIdleSettleMs ?? userIdleSettleMs,
 });
 
 /** The instance's question wait, re-read from `settings.json` when the file changes (`null`: not set, the default applies). */
@@ -7555,7 +7563,11 @@ export const routedCommandTriggerDeps: RoutedCommandTriggerDeps<CommandContext> 
     await replyToThread(key, t('access.adminOnlyCommandRefusal'));
   },
   exitPendingInputModes,
-  noteActivity: noteThreadActivity,
+  // A command is a person's word too: the user-idle mark counts from it.
+  noteActivity: (key) => {
+    noteThreadActivity(key);
+    notePersonClock(key);
+  },
   deliverInbound: deliverRoutedCommand,
 };
 
@@ -10327,6 +10339,8 @@ function getConversationAccountState(key: SessionKey): { isLimited: boolean; isA
  */
 function notePersonActivity(key: SessionKey): void {
   noteThreadActivity(key);
+  // The user-idle mark counts from a PERSON's last word, never from the agent's own activity.
+  notePersonClock(key);
   getTodoRegistry().notePersonActivity(key);
   closeReAskedQuestion(key);
   // Their words go to the agent now — on an account that works, or back into the wait if none does — so no later resume adds a nudge.
@@ -14520,6 +14534,7 @@ async function deliverLateAnswerPrompt(key: SessionKey, text: string): Promise<L
   // own «continue» nudge would come on top of the answer later).
   cancelApiRetry(key);
   noteThreadActivity(key);
+  notePersonClock(key);
   return deliverPromptByState(key, text, null);
 }
 
@@ -14625,6 +14640,8 @@ async function applyQuestionAnswerInner(key: SessionKey, answerForCurrent: strin
   const kStr = keyToString(key);
   const pending = pendingQuestions.get(kStr);
   if (!pending) return false;
+  // A person answered the agent's question: the user-idle mark counts from it.
+  notePersonClock(key);
 
   const answeredQuestion = pending.data.questions[pending.currentIndex];
   const { nextState, action } = recordAnswerAndAdvance(pending, answeredBy === undefined ? answerForCurrent : getAnswerWithAttribution(answerForCurrent, answeredBy));
@@ -18333,6 +18350,8 @@ export async function startBot(): Promise<void> {
   setBotSkillsReader(botSkillsReader);
   // A Claude launch of a conversation the bot compacts on idle holds back the CLI's own early compaction (`/compact_on_idle`).
   setIdleCompactionReader((key) => state.checkIsCompactOnIdleEnabled(key));
+  // Every Claude launch of a conversation carries the instance's context cap when one is set (`/compact_on_idle` in General).
+  setContextCapReader(() => readCompactionSettings().contextCapTokens);
   // Every screen that names a Claude account shows its display name (`/accounts` ✏️), read live off the registry.
   setClaudeProfileLabelReader(() => state.getAllClaudeProfileInfos());
   // The flags the CLI's and OpenCode's own compactions read for `/compact_self_review` follow the saved settings from the start.

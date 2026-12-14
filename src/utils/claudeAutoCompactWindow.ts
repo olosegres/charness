@@ -1,12 +1,16 @@
 /**
- * @description Claude Code's OWN early compaction, held back for a conversation the bot compacts on idle (`/compact_on_idle`).
+ * @description The `autoCompactWindow` a Claude launch of a bot conversation carries: Claude Code's OWN early compaction, moved for a
+ * conversation the bot compacts on idle (`/compact_on_idle`), and the instance's context cap (`settings.json`
+ * `compaction.contextCapTokens`).
  *
  * WHY: Claude Code 2.1.x may compact a 1M-context model at about 400k tokens («Autocompact is on auto, near 400k, for your 1M
  * models»), well before the model's window is full. The bot already compacts a topic's conversation when it goes idle, inside the
- * prompt-cache window, so the CLI's early compaction only cuts a working session short. A json-stream / per-turn launch of a
- * conversation with idle compaction on therefore carries `autoCompactWindow` = {@link claudeFullAutoCompactWindowTokens} in the
- * bot's own launch `--settings` file (`utils/claudeCompactHook.ts`): the CLI then compacts by itself only as the context nears
- * the model's full window.
+ * prompt-cache window, so the CLI's early compaction only cuts a working session short: a json-stream / per-turn launch of a
+ * conversation with idle compaction on carries `autoCompactWindow` = {@link claudeFullAutoCompactWindowTokens} in the bot's own
+ * launch `--settings` file (`utils/claudeCompactHook.ts`), and the CLI then compacts by itself only as the context nears the model's
+ * full window. But contexts then grew to 600k, and every resume after a sleep re-read them whole; so an instance may CAP the window
+ * (the owner, 2026-12-14, asked to limit the owner's main sessions to 400k tokens): with a cap EVERY launch carries it, idle compaction on or not
+ * ({@link getLaunchAutoCompactWindow}).
  *
  * How the CLI reads it (Claude Code 2.1.337, read from its code and measured with the `get_context_usage` control request):
  *
@@ -18,8 +22,9 @@
  *    your model's maximum context window if that is smaller"), so ONE value — the largest window the CLI knows — means "the
  *    model's full window" for every model, also after a `/model` change, and the bot needs no model → window table;
  *  - across settings files the order is user < project < local < `--settings` < managed, so the bot's value would beat the user's
- *    own: a user who set a window size anywhere keeps it ({@link checkShouldLaunchWithFullAutoCompactWindow} sets nothing then).
- *    A variable — the bot's environment or a settings file's `env` — beats any settings value by itself;
+ *    own: a user who set a window size anywhere keeps it — with no cap the bot sets nothing then, with a cap it sets the smaller of
+ *    the two ({@link getLaunchAutoCompactWindow}). A variable — the bot's environment or a settings file's `env` — beats any settings
+ *    value by itself;
  *  - a file that sets a top-level value replaces the per-model values of the files before it, so the bot's top-level value also
  *    covers a user's per-model `"auto"`. `"auto"` is the CLI's own default — the one that compacts at ~400k — and the CLI's own
  *    notice («Autocompact is on auto…») writes it into the user settings when tapped, so it counts as NO window of the user's:
@@ -32,7 +37,11 @@
  *
  * Why a settings value and not the variable: the variable is inherited by every process the agent starts — measured: a Bash tool
  * call of a session launched with it printed it — so a worker `claude` an orchestrating agent launches from its topic would lose
- * its own early compaction too. The `--settings` file reaches the launched CLI only.
+ * its own early compaction too (or take the cap). The `--settings` file reaches the launched CLI only.
+ *
+ * A process reads its launch file once, at its start: the window a LIVE process runs under is told by the name of the file its
+ * wrapper passes ({@link getAutoCompactWindowOfSettingsArgument}), and one under another window than the one in force is brought to
+ * it at its next user-idle mark (compacted, then stopped: `compactOnIdle.ts` `getUserIdleCompactionDecision`).
  */
 import fs from 'fs';
 import os from 'os';
@@ -87,16 +96,36 @@ export function checkIsIdleCompactionEnabled(key: SessionKey): boolean {
   return idleCompactionReader(key);
 }
 
+/** The instance's context cap (`settings.json` `compaction.contextCapTokens`); `null` = none. */
+export type ContextCapReader = () => number | null;
+
+/** Before the bot registers its reader there is no cap. */
+let contextCapReader: ContextCapReader = () => null;
+
+/** @description Register where {@link getContextCapTokens} reads from (the bot, once, at start-up). */
+export function setContextCapReader(reader: ContextCapReader): void {
+  contextCapReader = reader;
+}
+
+/** @description The instance's context cap in tokens, `null` for none; read at every launch, so a change reaches the next one. */
+export function getContextCapTokens(): number | null {
+  return contextCapReader();
+}
+
 /**
- * @description Whether a parsed Claude Code settings file sets a window size of the user's own: a number as `autoCompactWindow`
- * at its top level or under any model of `modelSettings`. `"auto"` is the CLI's own default, not a size (see the module).
+ * @description The window sizes a parsed Claude Code settings file sets of the user's own: every number given as `autoCompactWindow`
+ * at its top level or under a model of `modelSettings`. `"auto"` is the CLI's own default, not a size (see the module).
  */
-export function checkHasOwnAutoCompactWindowSize(settings: unknown): boolean {
-  if (!checkIsRecord(settings)) return false;
-  if (typeof settings[autoCompactWindowSettingKey] === 'number') return true;
+export function getOwnAutoCompactWindowSizes(settings: unknown): number[] {
+  if (!checkIsRecord(settings)) return [];
+  const topLevel = settings[autoCompactWindowSettingKey];
+  const sizes = typeof topLevel === 'number' ? [topLevel] : [];
   const modelSettings = settings[modelSettingsKey];
-  if (!checkIsRecord(modelSettings)) return false;
-  return Object.values(modelSettings).some((perModel) => checkIsRecord(perModel) && typeof perModel[autoCompactWindowSettingKey] === 'number');
+  if (!checkIsRecord(modelSettings)) return sizes;
+  for (const perModel of Object.values(modelSettings)) {
+    if (checkIsRecord(perModel) && typeof perModel[autoCompactWindowSettingKey] === 'number') sizes.push(perModel[autoCompactWindowSettingKey]);
+  }
+  return sizes;
 }
 
 /** The text of a small pointer file, trimmed; `null` when it is missing, not a regular file or too big to be a pointer. */
@@ -241,27 +270,69 @@ export function getClaudeSettingsFilePaths(input: { userConfigDir: string | null
   ];
 }
 
-/** Whether the settings file at `filePath` sets the window; a missing, unreadable or invalid file sets nothing. */
-function checkDoesSettingsFileSetAutoCompactWindow(filePath: string): boolean {
+/** The window sizes the settings file at `filePath` sets; a missing, unreadable or invalid file sets none. */
+function readSettingsFileAutoCompactWindowSizes(filePath: string): number[] {
   let text: string;
   try {
     text = fs.readFileSync(filePath, 'utf8');
   } catch {
-    return false;
+    return [];
   }
   try {
-    return checkHasOwnAutoCompactWindowSize(JSON.parse(text));
+    return getOwnAutoCompactWindowSizes(JSON.parse(text));
   } catch {
     console.warn(`[auto-compact-window] ${filePath} is not valid JSON: read as setting no window`);
-    return false;
+    return [];
   }
 }
 
+/** @description Every window size of the user's own that `settingsFilePaths` ({@link getClaudeSettingsFilePaths}) set. */
+export function readOwnAutoCompactWindowSizes(settingsFilePaths: readonly string[]): number[] {
+  return settingsFilePaths.flatMap(readSettingsFileAutoCompactWindowSizes);
+}
+
 /**
- * @description Whether a Claude launch carries {@link claudeFullAutoCompactWindowTokens}: the bot compacts the conversation on
- * idle, and none of `settingsFilePaths` ({@link getClaudeSettingsFilePaths}) sets a window size of its own.
+ * @description The `autoCompactWindow` a Claude launch of a bot conversation carries in its `--settings`, `null` for none (the
+ * CLI's own default, or the user's own size):
+ *  - with a context cap (`capTokens`), the cap — or a smaller size of the user's own (the smaller wins), whether idle compaction
+ *    is on or not;
+ *  - without one, {@link claudeFullAutoCompactWindowTokens} for a conversation the bot compacts on idle when none of the user's
+ *    files sets a size of its own, else nothing.
+ * A managed setting still wins over either: it comes after the `--settings` layer.
  */
-export function checkShouldLaunchWithFullAutoCompactWindow(input: { isIdleCompactionEnabled: boolean; settingsFilePaths: readonly string[] }): boolean {
-  if (!input.isIdleCompactionEnabled) return false;
-  return !input.settingsFilePaths.some(checkDoesSettingsFileSetAutoCompactWindow);
+export function getLaunchAutoCompactWindow(input: { isIdleCompactionEnabled: boolean; capTokens: number | null; ownWindowSizes: readonly number[] }): number | null {
+  if (input.capTokens !== null) return Math.min(input.capTokens, ...input.ownWindowSizes);
+  if (!input.isIdleCompactionEnabled || input.ownWindowSizes.length > 0) return null;
+  return claudeFullAutoCompactWindowTokens;
+}
+
+/**
+ * @name LaunchAutoCompactWindow
+ * @description The window a process was launched under: `tokens` (`null` = the CLI's own default) when its launch file's name tells,
+ * else unknown — never taken for stale.
+ */
+export type LaunchAutoCompactWindow = { isKnown: true; tokens: number | null } | { isKnown: false };
+
+/** The part of a launch file's name that carries its window: `-window-<tokens>.json` (`utils/claudeCompactHook.ts`). */
+const launchWindowFileNameRe = /-window-(\d+)\.json$/;
+/** The part of the name the files written before the cap had for the full window. */
+const fullCompactWindowFileNameMarker = '-full-compact-window';
+
+/**
+ * @description The window a launch's `--settings` value tells, by the file's NAME (the bot writes the window into it): `-window-<n>`
+ * is `n`; the older `…-full-compact-window…` names are {@link claudeFullAutoCompactWindowTokens}; any other bot launch file carries
+ * no window (the CLI's default). No `--settings` at all, or settings passed inline (a write that failed) — unknown.
+ */
+export function getAutoCompactWindowOfSettingsArgument(settingsArgument: string | null): LaunchAutoCompactWindow {
+  if (settingsArgument === null || !settingsArgument.endsWith('.json')) return { isKnown: false };
+  const fileName = path.basename(settingsArgument);
+  const windowMatch = launchWindowFileNameRe.exec(fileName);
+  if (windowMatch) return { isKnown: true, tokens: Number(windowMatch[1]) };
+  if (fileName.includes(fullCompactWindowFileNameMarker)) return { isKnown: true, tokens: claudeFullAutoCompactWindowTokens };
+  return { isKnown: true, tokens: null };
+}
+
+/** @description Whether a process launched under `launched` runs under another window than `current`, the one a launch carries now. */
+export function checkIsLaunchAutoCompactWindowStale(launched: LaunchAutoCompactWindow, current: number | null): boolean {
+  return launched.isKnown && launched.tokens !== current;
 }

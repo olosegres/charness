@@ -1,0 +1,257 @@
+/**
+ * @description The user-idle mark (plan `2026-12-14-account-load-and-context-caps`, C and D), through the REAL compaction module
+ * (`connectors/telegram/commands/compaction.ts`) wired to the command harness (`commandModuleHarness.ts`) and a stub json-stream
+ * adapter whose liveness, work and launch window the test sets. The owner's ask (2026-12-14): «faster compaction of the main charness
+ * sessions after 30 minutes of inactivity (no new user messages) — configurable». Proven here, with the window cut to a fraction of a
+ * second:
+ *
+ *   • the mark counts from a PERSON's message (`notePersonClock`): the agent's own turns after it — a worker's wake, a scheduled run —
+ *     neither move it nor hold it back, and at the mark the idle, warm process is compacted once (the idle compaction's own notice),
+ *     not stopped;
+ *   • Off (`compaction.idleMinutes` 0) compacts nothing; a SLEEPING conversation is never woken for it;
+ *   • a working process at the mark is left alone, and its turn end looks again and compacts;
+ *   • a process launched under another window than the one in force is compacted below the growth threshold and then STOPPED —
+ *     never while it works —, and one under the current window is not stopped.
+ *
+ * The decision's own branches are `compactOnIdle.test.ts`'s; the whole thing at process level — the json-stream backend, scheduled
+ * wakes, an adopted process under the full window — is `userIdleCompactionE2e.test.ts`.
+ *
+ * Test case: N/A — Charness has no Jira tracker.
+ */
+
+import { EventEmitter } from 'node:events';
+import { after, afterEach, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createCompaction } from '../connectors/telegram/commands/compaction';
+import { claudeJsonStreamAdapterName } from '../adapters/adapterNames';
+import type { AgentAdapter, AgentSession, CompactionResult, PendingQuestionState } from '../types';
+import { keyToString, type SessionKey } from '../sessionKey';
+import type { BackgroundWorkSignal } from '../utils/workingSignals';
+import { enDict } from '../i18n/en';
+import { createCommandHarness, harnessGroup, harnessThreadId, type CommandHarness } from './commandModuleHarness';
+
+const waitStepMs = 10;
+const waitTimeoutMs = 10_000;
+/** The user-idle window of the module under test (the setting's minutes replaced, as a flow's test timing replaces them). */
+const userIdleWindowMs = 400;
+/** The settle after a turn's end. */
+const settleMs = 40;
+/** How long the test lets the module sit when it expects nothing more: several windows. */
+const quietMs = 3 * userIdleWindowMs;
+/** The idle mark (55 min) stays far away: only the user-idle mark acts in this test. */
+const idleMarkWindowMs = 60 * 60 * 1000;
+
+const key: SessionKey = { platform: 'telegram', space: harnessGroup.id.toString(), thread: harnessThreadId.toString() };
+const idleNotice = enDict['compactOnIdle.notice'];
+
+async function waitUntil(description: string, check: () => boolean): Promise<void> {
+  const deadline = Date.now() + waitTimeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`);
+    await new Promise((resolve) => setTimeout(resolve, waitStepMs));
+  }
+}
+
+/** A json-stream conversation whose liveness, running turn, background work and launch window the test sets. */
+class UserIdleStubAdapter extends EventEmitter implements AgentAdapter {
+  readonly name = claudeJsonStreamAdapterName;
+  readonly label = 'Stub';
+  isActive = true;
+  isBusy = false;
+  backgroundSignals: BackgroundWorkSignal[] = [];
+  isLaunchWindowStale = false;
+  /** When each compaction ran, in ms since the epoch. */
+  compactedAt: number[] = [];
+
+  async startSession(): Promise<void> {}
+  async resumeSession(): Promise<void> {}
+  stopSession(): void {}
+  async suspendSession(): Promise<void> {}
+  checkIsActive(): boolean { return this.isActive; }
+  checkIsBusy(): boolean { return this.isBusy; }
+  getBackgroundWorkSignals(): BackgroundWorkSignal[] { return this.backgroundSignals; }
+  checkIsLaunchWindowStale(): boolean { return this.isLaunchWindowStale; }
+  sendInput(): void {}
+  sendSignal(): void {}
+  async getSessions(): Promise<AgentSession[]> { return []; }
+  async compactContext(): Promise<CompactionResult> {
+    this.compactedAt.push(Date.now());
+    return { ok: true, preTokens: null, postTokens: null };
+  }
+}
+
+describe('the user-idle mark: a live conversation is compacted N minutes after a PERSON\'s last message, through the compaction module', () => {
+  let harness: CommandHarness;
+  let adapter = new UserIdleStubAdapter();
+  let steps: string[] = [];
+  const modules: Array<ReturnType<typeof createCompaction>> = [];
+  const pendingQuestions = new Map<string, PendingQuestionState>();
+  const originalLog = console.log;
+
+  function createModule(): ReturnType<typeof createCompaction> {
+    const module = createCompaction({
+      ...harness.core,
+      compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
+      ...harness.compactionSettingsPorts,
+      userIdleWindowOverrideMs: userIdleWindowMs,
+      userIdleSettleMs: settleMs,
+      startTypingLoader: () => {},
+      forwardPromptToAgent: async () => {},
+      pendingQuestions,
+      clearPendingQuestion: () => {},
+      closeQuestionMessage: async () => true,
+      setQuestionAsideAtIdle: async () => false,
+      idleWindowMs: idleMarkWindowMs,
+      checkIsLimitWaitArmed: () => false,
+      suspendThreadSession: async () => {
+        steps.push('stop');
+        adapter.isActive = false;
+      },
+      readSleepingContext: async () => null,
+      checkIsPutToSleep: () => false,
+      resumeSleepingSessionForCompaction: async () => {
+        steps.push('resume');
+        return false;
+      },
+      getThreadAdapter: () => adapter,
+      deliverLabel: async () => null,
+      resumeSleepingSessionForPrompt: async () => false,
+      checkIsStarting: () => false,
+      closeOrphanQuestionMessage: async () => true,
+      notePersonActivity: () => {},
+    });
+    modules.push(module);
+    return module;
+  }
+
+  /** An agent turn that produced output and ended now — a worker's wake, a scheduled run: no person in it. The context grew enough. */
+  function runAgentTurn(module: ReturnType<typeof createModule>): void {
+    module.markThreadTurnProducedOutput(key);
+    harness.state.noteCompactIdleContext(key, { lastContextTokens: 90_000, firstCallContextTokens: 40_000 });
+    module.noteThreadTurnContext(key);
+  }
+
+  const countIdleNotices = (): number => harness.replies.filter((reply) => reply.text === idleNotice).length;
+
+  before(async () => {
+    harness = await createCommandHarness();
+    // The setting is on (its minutes are replaced by the module's window); each test that wants it Off writes 0.
+    harness.writeSettings({ compaction: { idleMinutes: 30 } });
+    await harness.state.setAgent(key, { name: claudeJsonStreamAdapterName, claudeSessionId: 'session-user-idle' });
+  });
+
+  after(async () => {
+    console.log = originalLog;
+    await harness.stop();
+  });
+
+  afterEach(async () => {
+    console.log = originalLog;
+    for (const module of modules.splice(0)) module.clearThreadCompaction(key);
+    await harness.state.clearCompactIdleTracking(key);
+    harness.writeSettings({ compaction: { idleMinutes: 30 } });
+    steps = [];
+  });
+
+  it('counts from the person\'s message, not from the agent\'s later turns: worker wakes going on past the mark do not hold it back — compacted at the mark, at most once per window, its notice posted, the process kept', async () => {
+    adapter = new UserIdleStubAdapter();
+    // The stamp of each compaction as the bot saved it — what «once per window» is measured on: the bot stamps a compaction right
+    // before it calls the backend, so two calls may be a millisecond closer than their stamps.
+    const compactionStamps: number[] = [];
+    const recordCompaction = adapter.compactContext.bind(adapter);
+    adapter.compactContext = async () => {
+      compactionStamps.push(harness.state.getCompactIdleTracking(key).lastCompactionAt);
+      return recordCompaction();
+    };
+    const module = createModule();
+    console.log = () => {};
+    const personAt = Date.now();
+    module.notePersonClock(key);
+    // Worker wakes keep the agent busy every quarter window for three windows: with a clock the agent's turns moved, the mark could
+    // never come while they go on.
+    const wakesUntil = personAt + 3 * userIdleWindowMs;
+    while (Date.now() < wakesUntil) {
+      runAgentTurn(module);
+      await new Promise((resolve) => setTimeout(resolve, userIdleWindowMs / 4));
+    }
+    assert.ok(adapter.compactedAt.length >= 1, 'compacted while the wakes went on');
+    assert.ok(adapter.compactedAt[0] >= personAt + userIdleWindowMs, 'not before the mark');
+    assert.ok(adapter.compactedAt[0] < personAt + 2 * userIdleWindowMs, 'at the mark, though a wake came every quarter window');
+    for (let index = 1; index < compactionStamps.length; index += 1) {
+      assert.ok(compactionStamps[index] - compactionStamps[index - 1] >= userIdleWindowMs, `at most once per window: ${compactionStamps.join(', ')}`);
+    }
+    assert.ok(harness.state.getCompactIdleTracking(key).lastPersonActivityAt <= personAt + waitStepMs, 'the clock stayed the person\'s');
+    await waitUntil('a notice per compaction', () => countIdleNotices() === adapter.compactedAt.length);
+    assert.deepEqual(steps, [], 'the process is kept: only the idle mark stops it');
+    assert.equal(adapter.isActive, true);
+  });
+
+  it('Off (0 minutes): nothing is compacted however long the person is away', async () => {
+    harness.writeSettings({ compaction: { idleMinutes: 0 } });
+    adapter = new UserIdleStubAdapter();
+    const module = createModule();
+    module.notePersonClock(key);
+    runAgentTurn(module);
+    await new Promise((resolve) => setTimeout(resolve, userIdleWindowMs + quietMs));
+    assert.equal(adapter.compactedAt.length, 0);
+  });
+
+  it('a SLEEPING conversation is never woken for the mark: nothing compacts, nothing resumes', async () => {
+    adapter = new UserIdleStubAdapter();
+    const module = createModule();
+    module.notePersonClock(key);
+    runAgentTurn(module);
+    adapter.isActive = false;
+    await new Promise((resolve) => setTimeout(resolve, userIdleWindowMs + quietMs));
+    assert.equal(adapter.compactedAt.length, 0);
+    assert.deepEqual(steps, [], 'not resumed');
+  });
+
+  it('a process working at the mark is left alone; its turn\'s end looks again and compacts', async () => {
+    adapter = new UserIdleStubAdapter();
+    const module = createModule();
+    console.log = () => {};
+    module.notePersonClock(key);
+    runAgentTurn(module);
+    adapter.isBusy = true;
+    await new Promise((resolve) => setTimeout(resolve, userIdleWindowMs + quietMs));
+    assert.equal(adapter.compactedAt.length, 0, 'not while a turn runs');
+    adapter.isBusy = false;
+    runAgentTurn(module);
+    await waitUntil('the compaction after the turn ended and settled', () => adapter.compactedAt.length === 1);
+  });
+
+  it('a process launched under another window than the one in force: compacted below the growth threshold, then STOPPED; under the current window it is not stopped', async () => {
+    adapter = new UserIdleStubAdapter();
+    adapter.isLaunchWindowStale = true;
+    const module = createModule();
+    console.log = () => {};
+    module.notePersonClock(key);
+    module.markThreadTurnProducedOutput(key);
+    // It grew by 1 000 only: below the threshold, compacted all the same.
+    harness.state.noteCompactIdleContext(key, { lastContextTokens: 41_000, firstCallContextTokens: 40_000 });
+    module.noteThreadTurnContext(key);
+    await waitUntil('the stop after the compaction', () => steps.includes('stop'));
+    assert.equal(adapter.compactedAt.length, 1, 'compacted first');
+    assert.deepEqual(steps, ['stop']);
+  });
+
+  it('a stale process that works when the mark has compacted it is kept: never stopped while it works', async () => {
+    adapter = new UserIdleStubAdapter();
+    adapter.isLaunchWindowStale = true;
+    const originalCompact = adapter.compactContext.bind(adapter);
+    // The agent's own background work starts while the compaction runs.
+    adapter.compactContext = async () => {
+      adapter.backgroundSignals = [{ kind: 'backgroundTasks', count: 1 }];
+      return originalCompact();
+    };
+    const module = createModule();
+    const logs: string[] = [];
+    console.log = (...args: unknown[]) => { logs.push(args.map(String).join(' ')); };
+    module.notePersonClock(key);
+    runAgentTurn(module);
+    await waitUntil('the compaction', () => adapter.compactedAt.length === 1);
+    await waitUntil('the log of the kept process', () => logs.some((line) => line.includes(`${keyToString(key)} process kept after the user-idle mark`)));
+    assert.deepEqual(steps, [], 'not stopped');
+  });
+});

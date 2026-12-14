@@ -868,7 +868,7 @@ const sessionIdA = '11111111-1111-4111-8111-111111111111';
 const sessionIdB = '22222222-2222-4222-8222-222222222222';
 const activityAt = 1_800_000_000_000;
 /** What an untracked thread reads back as: every instant 0, no context reading (a context size has no zero). */
-const noTracking = { lastActivityAt: 0, lastTurnEndAt: 0, lastCompactionAt: 0, lastHeldMarkAt: 0, baselineContextTokens: null, lastContextTokens: null };
+const noTracking = { lastActivityAt: 0, lastTurnEndAt: 0, lastCompactionAt: 0, lastHeldMarkAt: 0, lastPersonActivityAt: 0, baselineContextTokens: null, lastContextTokens: null };
 
 test('compactIdleTracking: an untracked thread reads back as all zeros', async () => {
   // `0` is the explicit "no history" value: the arming path takes it as "use the
@@ -901,6 +901,8 @@ test('compactIdleTracking: the instants survive a reload (THE restart guard)', a
     lastTurnEndAt: turnEndAt,
     lastCompactionAt: compactedAt,
     lastHeldMarkAt: 0,
+    // The entry was made by the first stamp: a session nobody has written to yet counts its person clock from then.
+    lastPersonActivityAt: activityAt,
     baselineContextTokens: null,
     lastContextTokens: null,
   });
@@ -1038,7 +1040,7 @@ test('compactIdleTracking: a compaction stamp under a new session starts the ent
 
   await store.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdB });
   await store.setCompactIdleCompactedAt(key1, activityAt + 120_000);
-  assert.deepEqual(store.getCompactIdleTracking(key1), { ...noTracking, lastCompactionAt: activityAt + 120_000 });
+  assert.deepEqual(store.getCompactIdleTracking(key1), { ...noTracking, lastCompactionAt: activityAt + 120_000, lastPersonActivityAt: activityAt + 120_000 });
 });
 
 test('compactIdleTracking: stamping under a new session overwrites, never merges', async () => {
@@ -1052,7 +1054,7 @@ test('compactIdleTracking: stamping under a new session overwrites, never merges
 
   await store.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdB });
   store.noteCompactIdleActivity(key1, activityAt + 120_000);
-  assert.deepEqual(store.getCompactIdleTracking(key1), { ...noTracking, lastActivityAt: activityAt + 120_000 });
+  assert.deepEqual(store.getCompactIdleTracking(key1), { ...noTracking, lastActivityAt: activityAt + 120_000, lastPersonActivityAt: activityAt + 120_000 });
 });
 
 test('compactIdleTracking: the held idle mark survives a reload, rides beside the other instants, and is reset by a session swap', async () => {
@@ -1066,7 +1068,7 @@ test('compactIdleTracking: the held idle mark survives a reload, rides beside th
   first.noteCompactIdleTurnEnd(key1, activityAt);
   await first.setCompactIdleMarkHeldAt(key1, heldAt);
   first.noteCompactIdleActivity(key1, heldAt + 1_000);
-  assert.deepEqual(first.getCompactIdleTracking(key1), { ...noTracking, lastActivityAt: heldAt + 1_000, lastTurnEndAt: activityAt, lastHeldMarkAt: heldAt }, 'stamping activity leaves the held mark alone');
+  assert.deepEqual(first.getCompactIdleTracking(key1), { ...noTracking, lastActivityAt: heldAt + 1_000, lastTurnEndAt: activityAt, lastHeldMarkAt: heldAt, lastPersonActivityAt: activityAt }, 'stamping activity leaves the held mark alone');
   await first.flush();
 
   const second = createStore({ saveDebounceMs: 5 });
@@ -1076,6 +1078,76 @@ test('compactIdleTracking: the held idle mark survives a reload, rides beside th
   assert.equal(second.getCompactIdleTracking(key1).lastHeldMarkAt, 0, 'a different session starts without it');
   await second.setCompactIdleMarkHeldAt(key2, heldAt);
   assert.equal(second.getCompactIdleTracking(key2).lastHeldMarkAt, 0, 'a thread with no session id has nothing to bind it to');
+});
+
+test('compactIdleTracking: the person clock — stamped by a person only, never moved by the agent\'s activity or turns, kept by a reload', async () => {
+  const first = createStore({ saveDebounceMs: 5 });
+  await first.init();
+  await first.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdA });
+  first.noteCompactIdlePersonActivity(key1, activityAt);
+  first.noteCompactIdleActivity(key1, activityAt + 600_000);
+  first.noteCompactIdleTurnEnd(key1, activityAt + 600_000);
+  await first.setCompactIdleCompactedAt(key1, activityAt + 700_000);
+  assert.equal(first.getCompactIdleTracking(key1).lastPersonActivityAt, activityAt, 'agent output, a turn and a compaction leave it alone');
+  first.noteCompactIdlePersonActivity(key1, activityAt + 900_000);
+  assert.equal(first.getCompactIdleTracking(key1).lastPersonActivityAt, activityAt + 900_000, 'a person\'s message moves it');
+  await first.flush();
+
+  const second = createStore({ saveDebounceMs: 5 });
+  await second.init();
+  assert.equal(second.getCompactIdleTracking(key1).lastPersonActivityAt, activityAt + 900_000, 'persisted');
+  await second.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdB });
+  assert.equal(second.getCompactIdleTracking(key1).lastPersonActivityAt, 0, 'another session has a clock of its own');
+  second.noteCompactIdlePersonActivity(key2, activityAt);
+  assert.equal(second.getCompactIdleTracking(key2).lastPersonActivityAt, 0, 'a thread with no session id has nothing to bind it to');
+});
+
+test('compactIdleTracking: an entry made for a new session starts its person clock at that moment, whichever stamp made it', async () => {
+  const store = createStore({ saveDebounceMs: 5 });
+  await store.init();
+  await store.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdA });
+  store.noteCompactIdleTurnEnd(key1, activityAt);
+  assert.equal(store.getCompactIdleTracking(key1).lastPersonActivityAt, activityAt, 'a turn end');
+  await store.setAgent(key1, { name: 'claude', claudeSessionId: sessionIdB });
+  await store.setCompactIdleMarkHeldAt(key1, activityAt + 5_000);
+  assert.equal(store.getCompactIdleTracking(key1).lastPersonActivityAt, activityAt + 5_000, 'a held mark');
+});
+
+test('compactIdleTracking: the person clock\'s one-time migration gives every existing entry its activity instant (else the boot), once, FROZEN', async () => {
+  const statePath = path.join(dataDir, 'state.json');
+  const firstSessionAt = activityAt - 3_600_000;
+  const before = Date.now();
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(statePath, JSON.stringify({
+    version: 1,
+    bindings: {},
+    messages: {},
+    agents: {
+      [keyToString(key1)]: { name: 'claude', claudeSessionId: sessionIdA },
+      [keyToString(key2)]: { name: 'claude', claudeSessionId: sessionIdB },
+    },
+    compactIdleTracking: {
+      [keyToString(key1)]: { sessionId: sessionIdA, lastActivityAt: firstSessionAt, lastTurnEndAt: firstSessionAt },
+      [keyToString(key2)]: { sessionId: sessionIdB, lastTurnEndAt: firstSessionAt },
+    },
+  }));
+  const first = createStore({ saveDebounceMs: 5 });
+  await first.init();
+  assert.equal(first.getCompactIdleTracking(key1).lastPersonActivityAt, firstSessionAt, 'its activity instant as of the release');
+  const bootStamped = first.getCompactIdleTracking(key2).lastPersonActivityAt;
+  assert.ok(bootStamped >= before && bootStamped <= Date.now(), 'no activity instant: the boot itself — due one window later, never at once');
+  await first.flush();
+
+  // The agent keeps working after the release: its activity moves, the person clock does not — at the next boot neither.
+  const persisted = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  assert.equal(typeof persisted.personActivityTrackingSince, 'number', 'the migration is recorded');
+  persisted.compactIdleTracking[keyToString(key1)].lastActivityAt = activityAt;
+  delete persisted.compactIdleTracking[keyToString(key2)].lastPersonActivityAt;
+  fs.writeFileSync(statePath, JSON.stringify(persisted));
+  const second = createStore({ saveDebounceMs: 5 });
+  await second.init();
+  assert.equal(second.getCompactIdleTracking(key1).lastPersonActivityAt, firstSessionAt, 'never derived from the activity instant again');
+  assert.equal(second.getCompactIdleTracking(key2).lastPersonActivityAt, 0, 'the migration ran once: a later boot fills in nothing');
 });
 
 // ── full-compaction-summary toggle (/compact_summary) ──

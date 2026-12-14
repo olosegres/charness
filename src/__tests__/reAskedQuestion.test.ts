@@ -193,6 +193,7 @@ describe('the question the idle compaction asked again, through the compaction m
     compaction = createCompaction({
       ...harness.core,
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
+      ...harness.compactionSettingsPorts,
       replyToThread: async (replyKey, text, extra) => {
         if (JSON.stringify(extra ?? {}).includes('reask_')) {
           reAskSendStarted.resolve();

@@ -64,6 +64,7 @@ describe('compaction: the compaction flow over its ports', () => {
     compaction = createCompaction({
       ...harness.core,
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
+      ...harness.compactionSettingsPorts,
       replyToThread: async (key, text, extra) => {
         callbackAnswersAtReply.push(harness.fakeTelegram.callbackAnswers.length);
         return harness.core.replyToThread(key, text, extra);
@@ -96,10 +97,10 @@ describe('compaction: the compaction flow over its ports', () => {
     await harness.stop();
   });
 
-  it('registers /compact /compact_on_idle /compact_summary /compact_self_review, the ten switch buttons, the growth buttons and the re-ask buttons, in order', () => {
+  it('registers /compact /compact_on_idle /compact_summary /compact_self_review, the ten switch buttons, the growth, user-idle and cap buttons and the re-ask buttons, in order', () => {
     assert.deepEqual(harness.registeredCommandNames, ['compact', 'compact_on_idle', 'compact_summary', 'compact_self_review']);
     assert.deepEqual(harness.registeredActionPatterns, [
-      'coi_on', 'coi_off', String(/^coi_gr_(\d+)$/), 'coi_sum_on', 'coi_sum_off', 'coi_sr_on', 'coi_sr_off', 'csum_on', 'csum_off', 'csr_on', 'csr_off', String(/^reask_(\d+)$/),
+      'coi_on', 'coi_off', String(/^coi_gr_(\d+)$/), String(/^coi_min_(\d+)$/), String(/^coi_cap_(\d+)$/), 'coi_sum_on', 'coi_sum_off', 'coi_sr_on', 'coi_sr_off', 'csum_on', 'csum_off', 'csr_on', 'csr_off', String(/^reask_(\d+)$/),
     ]);
   });
 
@@ -128,31 +129,33 @@ describe('compaction: the compaction flow over its ports', () => {
     }
   });
 
-  it('in General the bare command shows the instance-wide switch, the growth threshold, the summary row and the self-review row', async () => {
+  it('in General the bare command shows the instance-wide switch, the growth threshold, the user-idle wait, the context cap, the summary row and the self-review row', async () => {
     isGeneralTopic = true;
     await harness.runCommand('compact_on_idle');
     const picker = harness.replies.at(-1);
     assert.deepEqual(harness.getKeyboardData(picker), [
       ['coi_on', 'coi_off'],
+      ['coi_min_15', 'coi_min_30', 'coi_min_45', 'coi_min_0'],
       ['coi_gr_10000', 'coi_gr_20000', 'coi_gr_30000', 'coi_gr_50000', 'coi_gr_100000'],
+      ['coi_cap_0', 'coi_cap_200000', 'coi_cap_300000', 'coi_cap_400000', 'coi_cap_600000'],
       ['coi_sum_on', 'coi_sum_off'],
       ['coi_sr_on', 'coi_sr_off'],
     ]);
-    assert.deepEqual(harness.getKeyboardLabels(picker)[1], ['10k', '20k', '30k ✓', '50k', '100k'], 'the default, 30 000, is checked');
+    assert.deepEqual(harness.getKeyboardLabels(picker)[2], ['10k', '20k', '30k ✓', '50k', '100k'], 'the default, 30 000, is checked');
     assert.ok(picker?.text.includes(`Compacts once the context has grown by ${formatTokenCount(30_000)}+ tokens`), 'the line says the threshold in force');
     assert.ok(picker?.text.includes('send /compact_on_idle 50k for another value'), 'and how to set another one: the command form — a bare number typed in the topic goes to the agent');
     assert.ok(!/type a number/i.test(picker?.text ?? ''), 'it does not tell the user to type a bare number');
-    // The lines follow the rows of the keyboard: the switch, the threshold, the summary, the self-review.
+    // The lines follow the rows of the keyboard: the switch, the user-idle wait, the threshold, the cap, the summary, the self-review.
     const text = picker?.text ?? '';
-    const lineOrder = [': ON\n', 'Compacts once the context', 'Summary after a compaction', 'Agent self-review'].map((line) => text.indexOf(line));
+    const lineOrder = [': ON\n', '⏱', 'Compacts once the context', '📐', 'Summary after a compaction', 'Agent self-review'].map((line) => text.indexOf(line));
     assert.ok(lineOrder.every((index) => index >= 0) && [...lineOrder].sort((left, right) => left - right).join() === lineOrder.join(), `the text's lines are in the order of the keyboard's rows: ${lineOrder.join()}`);
     assert.match(picker?.text ?? '', /: ON\n/, 'the instance-wide default is on until somebody turns it off');
     assert.match(picker?.text ?? '', /Summary after a compaction: OFF/, 'the summary is off until somebody turns it on');
     assert.match(picker?.text ?? '', /Agent self-review: ON/, 'the self-review is on until somebody turns it off');
     const markup = (picker?.extra as { reply_markup?: { inline_keyboard: Array<Array<{ text: string }>> } } | undefined)?.reply_markup;
-    assert.ok(markup?.inline_keyboard[2]?.[1]?.text.endsWith('✓'), 'the ✓ sits on «Hide summary»');
-    assert.ok(markup?.inline_keyboard[3]?.[0]?.text.endsWith('✓'), 'the ✓ sits on «Show self-review»');
-    assert.ok(!markup?.inline_keyboard[3]?.[1]?.text.endsWith('✓'));
+    assert.ok(markup?.inline_keyboard[4]?.[1]?.text.endsWith('✓'), 'the ✓ sits on «Hide summary»');
+    assert.ok(markup?.inline_keyboard[5]?.[0]?.text.endsWith('✓'), 'the ✓ sits on «Show self-review»');
+    assert.ok(!markup?.inline_keyboard[5]?.[1]?.text.endsWith('✓'));
   });
 
   it('in General a tap on the summary row sets the same switch /compact_summary shows', async () => {
@@ -162,11 +165,59 @@ describe('compaction: the compaction flow over its ports', () => {
     assert.match(harness.replies.at(-1)?.text ?? '', /Compaction summary: ON for ALL topics/);
     await waitUntil('both picker rows to be re-rendered', () => {
       const rows = getRenderedPicker(picker)?.rows ?? [];
-      return rows.length === 4 && (rows[2]?.[0]?.text.endsWith('✓') ?? false);
+      return rows.length === 6 && (rows[4]?.[0]?.text.endsWith('✓') ?? false);
     });
 
     await harness.tapButton(picker, 'coi_sum_off');
     assert.equal(harness.state.getCompactSummaryGlobalDefault(), false);
+  });
+
+  it('in General the user-idle wait and the context cap are rows of their own: a tap writes settings.json `compaction`, confirms, and the picker re-renders with its lines and its ✓ moved', async () => {
+    isGeneralTopic = true;
+    harness.writeSettings({ autoUpdate: 'off' });
+    await harness.runCommand('compact_on_idle');
+    const shown = harness.replies.at(-1);
+    assert.deepEqual(harness.getKeyboardLabels(shown)[1], ['15 min', '30 min ✓', '45 min', 'Off'], 'the default, 30 min, is checked');
+    assert.deepEqual(harness.getKeyboardLabels(shown)[3], ['Full ✓', '200k', '300k', '400k', '600k'], 'no cap: the full window');
+    assert.match(shown?.text ?? '', /⏱ Compacts 30 min after the last message from a person \(all topics\)\./);
+    assert.match(shown?.text ?? '', /📐 Context cap: full model window \(all topics\)\./);
+
+    const picker = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'idle picker');
+    await harness.tapButton(picker, 'coi_cap_400000');
+    assert.deepEqual(JSON.parse(fs.readFileSync(harness.settingsPath, 'utf8')), { autoUpdate: 'off', compaction: { contextCapTokens: 400_000 } }, 'the rest of the file is kept');
+    assert.equal(harness.replies.at(-1)?.text, `✅ Context cap: ${formatTokenCount(400_000)} tokens for ALL topics — each conversation gets it at its next start.`);
+    await waitUntil('the cap row to be re-rendered', () => getRenderedPicker(picker)?.rows[3]?.[3]?.text === '400k ✓');
+    assert.match(getRenderedPicker(picker)?.text ?? '', new RegExp(`📐 Context cap: ${formatTokenCount(400_000)} tokens`));
+
+    await harness.tapButton(picker, 'coi_min_15');
+    assert.deepEqual(JSON.parse(fs.readFileSync(harness.settingsPath, 'utf8')).compaction, { idleMinutes: 15, contextCapTokens: 400_000 }, 'the cap stays');
+    assert.equal(harness.replies.at(-1)?.text, '✅ Auto-compact: 15 min after the last message from a person, for ALL topics.');
+    await harness.tapButton(picker, 'coi_min_0');
+    assert.equal(JSON.parse(fs.readFileSync(harness.settingsPath, 'utf8')).compaction.idleMinutes, 0, 'Off is stored as 0');
+    await waitUntil('the user-idle row to be re-rendered', () => getRenderedPicker(picker)?.rows[1]?.[3]?.text === 'Off ✓');
+    await harness.tapButton(picker, 'coi_cap_0');
+    assert.deepEqual(JSON.parse(fs.readFileSync(harness.settingsPath, 'utf8')).compaction, { idleMinutes: 0 }, '«Full» drops the cap');
+
+    // A value the picker does not offer changes nothing.
+    await harness.tapButton(picker, 'coi_cap_123456');
+    await harness.tapButton(picker, 'coi_min_7');
+    assert.deepEqual(JSON.parse(fs.readFileSync(harness.settingsPath, 'utf8')).compaction, { idleMinutes: 0 });
+  });
+
+  it('in a topic the user-idle wait and the cap are read-only lines (they are instance-wide), and a tap from a topic changes nothing', async () => {
+    isGeneralTopic = false;
+    harness.writeSettings({ compaction: { idleMinutes: 45, contextCapTokens: 300_000 } });
+    await harness.runCommand('compact_on_idle');
+    const shown = harness.replies.at(-1);
+    assert.equal(harness.getKeyboardData(shown).flat().some((data) => data.startsWith('coi_min_') || data.startsWith('coi_cap_')), false, 'no instance-wide buttons in a topic');
+    assert.match(shown?.text ?? '', /⏱ Compacts 45 min after the last message from a person/);
+    assert.match(shown?.text ?? '', new RegExp(`📐 Context cap: ${formatTokenCount(300_000)} tokens`));
+    const picker = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'idle picker');
+    await harness.tapButton(picker, 'coi_cap_400000');
+    await harness.tapButton(picker, 'coi_min_15');
+    assert.deepEqual(JSON.parse(fs.readFileSync(harness.settingsPath, 'utf8')), { compaction: { idleMinutes: 45, contextCapTokens: 300_000 } });
+    harness.writeSettings({ compaction: { idleMinutes: 0 } });
+    isGeneralTopic = true;
   });
 
   it('a switch tap is answered before its confirmation waits in the paced send queue', async () => {
@@ -244,7 +295,7 @@ describe('compaction: the compaction flow over its ports', () => {
     assert.equal(harness.fakeTelegram.callbackAnswers.length, answersBefore + 1, 'the tap was answered');
     assert.equal(harness.state.getCompactGrowthGlobalDefault(), 100_000);
     assert.ok(harness.replies.at(-1)?.text.includes(`waits for ${formatTokenCount(100_000)} tokens of context growth, for ALL topics`));
-    await waitUntil('the ✓ to move to 100k', () => (getRenderedPicker(picker)?.rows[1] ?? []).some((button) => button.text === '100k ✓'));
+    await waitUntil('the ✓ to move to 100k', () => (getRenderedPicker(picker)?.rows[2] ?? []).some((button) => button.text === '100k ✓'));
     // The text is re-rendered with the keyboard: its threshold line says the new figure, not the one the picker was opened with.
     await waitUntil('the picker text to say 100 000', () => getRenderedPicker(picker)?.text.includes(`grown by ${formatTokenCount(100_000)}+ tokens`) ?? false);
 
@@ -292,7 +343,7 @@ describe('compaction: the compaction flow over its ports', () => {
     assert.match(harness.replies.at(-1)?.text ?? '', /Agent self-review on compaction: OFF for ALL topics/);
     await waitUntil('the self-review row to show «Hide self-review» checked', () => {
       const rows = getRenderedPicker(picker)?.rows ?? [];
-      return rows.length === 4 && (rows[3]?.[1]?.text.endsWith('✓') ?? false) && !(rows[3]?.[0]?.text.endsWith('✓') ?? true);
+      return rows.length === 6 && (rows[5]?.[1]?.text.endsWith('✓') ?? false) && !(rows[5]?.[0]?.text.endsWith('✓') ?? true);
     });
 
     await harness.tapButton(picker, 'coi_sr_on');

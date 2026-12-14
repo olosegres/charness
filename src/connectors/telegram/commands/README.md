@@ -146,11 +146,17 @@ General change (a burst of edits would queue ahead of agent output).
 
 `/compact`, `/compact_on_idle` (its buttons `coi_on` / `coi_off`, `coi_gr_<tokens>` — a preset of
 `compactGrowthPresetTokens` — for the growth threshold, whose other values are typed (`parseCompactGrowthTokens`; per topic, General's value the default,
-30 000 until set; the one write path is `applyCompactGrowth`), plus `coi_sum_on` / `coi_sum_off` for the
+30 000 until set; the one write path is `applyCompactGrowth`), in General only `coi_min_<minutes>` (`userIdleCompactionMinutePresets`, `0` = Off) and
+`coi_cap_<tokens>` (`contextCapPresetTokens`, `0` = the full window) for the instance-wide `settings.json` `compaction` — written by
+`applyCompactionSetting`, shown in a topic's picker as lines only, a tap from a topic or a value no preset names changes nothing —, plus `coi_sum_on` / `coi_sum_off` for the
 `/compact_summary` switch and `coi_sr_on` / `coi_sr_off` for the `/compact_self_review` switch on the same picker), `/compact_summary` (`csum_on` / `csum_off`; OFF by default; read
 when a compaction finishes, so it needs no live session — and `/compact_on_idle`, whose threshold and toggles are read when the idle mark fires, needs none either: only a plain shell is refused), `/compact_self_review` (`csr_on` / `csr_off`; ON by default;
 read the same way; the one write path is `applyCompactSelfReview`), the compact-on-idle
-watchdog with its re-ask, the full-summary post (`postCompactionSummary`) and the deferred compaction the
+watchdog with its re-ask, the USER-IDLE mark (`armUserIdleTimer` / `onUserIdleTimerFired` over `getUserIdleCompactionDecision`: a live, warm,
+idle conversation is compacted `compaction.idleMinutes` after a PERSON's last message — `notePersonClock`, stamped by the bot's person routes, never
+by agent output, a scheduled run or a worker's wake; armed at a person's message, a session start or re-adopt (staggered when due), each turn end and
+a change of the setting; a process under a stale launch window is compacted and then stopped through `suspendThreadSession`; a sleeping one is never
+woken for it), the full-summary post (`postCompactionSummary`) and the deferred compaction the
 `compact_conversation` MCP tool arms. In General a switch is the instance-wide default, in a regular topic that
 topic's override. Execution always goes through
 `runThreadCompaction`: only it marks the topic as compacting, so the summary a compaction produces is never

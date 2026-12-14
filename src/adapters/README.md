@@ -291,13 +291,19 @@ pending question holds is kept without re-arming (the answer is activity), or th
 stdout) inside its transition before its last look. All of it rides the tail
 record (below), so an adopt restores it.
 
-A json-stream / per-turn launch of a conversation with idle compaction on carries `autoCompactWindow` = 1M in the bot's launch `--settings`
-file (a file kind of its own, `claudeLaunchSettingsFileNames.*FullCompactWindow`), so the CLI's own early compaction (≈400k on 1M
-models) does not fire before the idle one; the CLI caps the value at the model's window. Not when the user's Claude settings set a window SIZE
-(`utils/claudeAutoCompactWindow.ts`: a number — `"auto"` is the CLI's own default — in user / project / local, also the repository root's
-`settings.local.json` by the CLI's own root rules, / managed, top level or `modelSettings`; a managed `"auto"` still wins, managed ranks above
-`--settings`); never as the
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW` variable — every process the agent starts would inherit it.
+A json-stream / per-turn launch carries an `autoCompactWindow` in the bot's launch `--settings` file (`getLaunchAutoCompactWindow`):
+the instance's context cap (`settings.json` `compaction.contextCapTokens`, set from `/compact_on_idle` in General) whether idle compaction is on or
+not — a smaller window SIZE of the user's own wins (min) —; without a cap, 1M for a conversation with idle compaction on, so the CLI's own early
+compaction (≈400k on 1M models) does not fire before the idle one (the CLI caps the value at the model's window), and nothing when the user's Claude
+settings set a window size (`utils/claudeAutoCompactWindow.ts`: a number — `"auto"` is the CLI's own default — in user / project / local, also the
+repository root's `settings.local.json` by the CLI's own root rules, / managed, top level or `modelSettings`; a managed `"auto"` still wins, managed
+ranks above `--settings`). The value is in the file's NAME (`claude-launch-hooks[-without-bot-skills]-window-<n>.json`, an API-key profile's
+`charness-settings-skills-restore[…]-window-<n>.json`), so a launch under another window never rewrites the file a running process read, and the
+window a LIVE process runs under is known: from its own `--settings` at spawn, from the wrapper script at adopt (`readWrapperScriptAutoCompactWindow`;
+the older `…-full-compact-window…` names read as 1M, inline settings as unknown). A process under another window than a launch would carry now
+(`checkIsLaunchWindowStale`) is compacted and stopped at its next user-idle mark (`compaction.ts`), never while it works. Never as the
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` variable — every process the agent starts would inherit it (measured on 2.1.304: a launch with the file reports
+`autocompactSource: "settings"` and the capped window in `get_context_usage`).
 
 **Lost work.** Pending work that dies with a process anyway — the CLI exits by
 itself (`closed`), a re-spawn (`/model`, `/effort`, account; the turn it cuts off

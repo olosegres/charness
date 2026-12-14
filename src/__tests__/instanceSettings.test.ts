@@ -48,6 +48,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   createBotSkillsSettingsReader,
+  createCompactionSettingsReader,
   createEmptyInstanceSettings,
   createInstanceDefaultEffortReader,
   createLimitRemindersSettingsReader,
@@ -519,4 +520,43 @@ test('the worker-roles reader: {} with no file or field, the file\'s roles, a ha
   // A tap rewrites a valid file over the broken one.
   saveInstanceSettings(settingsPath, { ...loadInstanceSettingsForUpdate(settingsPath), workerRoles: { planner: { cli: 'claude', model: 'opus', effort: 'max' } } });
   assert.deepEqual(read(), { planner: { cli: 'claude', model: 'opus', effort: 'max' } });
+});
+
+test('compaction: idleMinutes 0 (off) to 240 and a context cap of 100k to 1M (or null: none); an empty file sets neither; anything else is an error naming the field', () => {
+  assert.deepEqual(createEmptyInstanceSettings().compaction, { idleMinutes: null, contextCapTokens: null });
+  assert.deepEqual(validateInstanceSettings({ compaction: { idleMinutes: 30, contextCapTokens: 400_000 } }), { ok: true, config: createSettings({ compaction: { idleMinutes: 30, contextCapTokens: 400_000 } }) });
+  assert.deepEqual(validateInstanceSettings({ compaction: { idleMinutes: 0 } }), { ok: true, config: createSettings({ compaction: { idleMinutes: 0, contextCapTokens: null } }) }, 'Off is a value');
+  assert.deepEqual(validateInstanceSettings({ compaction: { contextCapTokens: null } }), { ok: true, config: createEmptyInstanceSettings() }, 'a null cap is no cap');
+  assert.deepEqual(validateInstanceSettings({ compaction: {} }), { ok: true, config: createEmptyInstanceSettings() });
+  for (const wrong of [{ idleMinutes: -1 }, { idleMinutes: 241 }, { idleMinutes: 1.5 }, { contextCapTokens: 99_999 }, { contextCapTokens: 1_000_001 }, { contextCapTokens: '400k' }, { idleMinute: 30 }]) {
+    const bad = validateInstanceSettings({ compaction: wrong });
+    assert.equal(bad.ok, false, JSON.stringify(wrong));
+    assert.match(bad.ok ? '' : bad.errors.join('\n'), /^settings\.json compaction/, JSON.stringify(wrong));
+  }
+});
+
+test('compaction is written only with a value — Off (0) included — and a change elsewhere keeps it', () => {
+  saveInstanceSettings(settingsPath, createSettings({ compaction: { idleMinutes: 0, contextCapTokens: null }, autoUpdate: 'off' }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { autoUpdate: 'off', compaction: { idleMinutes: 0 } });
+  saveInstanceSettings(settingsPath, createSettings({ compaction: { idleMinutes: null, contextCapTokens: 400_000 } }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { compaction: { contextCapTokens: 400_000 } });
+  saveInstanceSettings(settingsPath, createSettings({}));
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), {}, 'nothing set: no section');
+});
+
+test('the compaction reader: 30 min and no cap with no file or field, the file\'s values (Off included), a hand edit with no restart, a broken file as the defaults with ONE named error', () => {
+  const errors: string[] = [];
+  const read = createCompactionSettingsReader(() => settingsPath, (line) => errors.push(line));
+  assert.deepEqual(read(), { idleMinutes: 30, contextCapTokens: null }, 'no file');
+  writeRaw('{"compaction":{"contextCapTokens":400000}}');
+  assert.deepEqual(read(), { idleMinutes: 30, contextCapTokens: 400_000 });
+  writeRaw('{"compaction":{"idleMinutes":0,"contextCapTokens":400000}}');
+  assert.deepEqual(read(), { idleMinutes: 0, contextCapTokens: 400_000 }, 'Off is a value, not «not set»');
+  writeRaw('{"compaction":{"idleMinutes":15}}');
+  assert.deepEqual(read(), { idleMinutes: 15, contextCapTokens: null });
+  writeRaw('{"compaction":{"contextCapTokens":50000}}');
+  assert.deepEqual(read(), { idleMinutes: 30, contextCapTokens: null }, 'a broken file: the defaults');
+  read();
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /compaction/);
 });

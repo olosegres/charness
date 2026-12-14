@@ -14,6 +14,9 @@
  *     is the CLI's own default, no window of the user's: the launch still carries the full one
  *   → a topic bound to a sub-folder of a repository keeps the window set in the repository ROOT's `.claude/settings.local.json`
  *   → General's «off» reaches a topic without a choice of its own; the topic's own «on» brings the window back
+ *   → General sets a context cap of 400k (`/compact_on_idle` → `coi_cap_400000`): every launch carries it, in a file named by it —
+ *     a topic whose idle compaction is off too —, a smaller window of the user's own (300k in the project's settings) keeps its own, and
+ *     no launch is handed `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (every process the agent starts would inherit it)
  *
  * The rules of which settings files count are pinned in `claudeAutoCompactWindow.test.ts`.
  *
@@ -49,6 +52,7 @@ import {
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { getSessionLaunches, type FakeLaunch } from './e2e/fallbackFlowKit';
 import { claudeFullAutoCompactWindowTokens } from '../utils/claudeAutoCompactWindow';
+import { getFlagValues } from './jiraE2e/fakeClaudeContract';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const firstThreadId = 111;
@@ -260,5 +264,31 @@ describe('The full auto-compact window end to end: built charness, fake Bot API'
     await second.sendAndAwaitReply('/compact_on_idle on', '✅ Auto-compact on idle: ON for this topic.');
     await restartSession(second);
     assert.equal((await askAgentAndReadLaunch(secondThreadId)).launchSettingsAutoCompactWindow, claudeFullAutoCompactWindowTokens, 'its own «on» over General\'s «off»');
+  });
+
+  it('General sets a 400k context cap: every launch carries it in a file named by it — idle compaction off too —, a smaller window of the user\'s own keeps its own, and no launch gets the variable', async () => {
+    const picker = await general.sendAndAwaitReply('/compact_on_idle', '📐 Context cap: full model window');
+    await general.tapAndAwaitAnswer(picker, 'coi_cap_400000');
+    await general.waitForMessage('the cap confirmation', (message) => message.text.startsWith('✅ Context cap: 400'));
+
+    // The first topic follows General's «off»: with a cap the launch carries it all the same.
+    await restartSession(first);
+    const capped = await askAgentAndReadLaunch(firstThreadId);
+    assert.equal(capped.launchSettingsAutoCompactWindow, 400_000);
+    assert.equal(path.basename(getFlagValues(capped.argv, '--settings').at(-1) ?? ''), 'claude-launch-hooks-window-400000.json');
+
+    const userSettings = `${JSON.stringify({ autoCompactWindow: 300_000 })}\n`;
+    fs.mkdirSync(path.dirname(getProjectClaudeSettingsPath(firstFolder)), { recursive: true });
+    fs.writeFileSync(getProjectClaudeSettingsPath(firstFolder), userSettings);
+    await restartSession(first);
+    assert.equal((await askAgentAndReadLaunch(firstThreadId)).launchSettingsAutoCompactWindow, 300_000, 'the smaller window wins');
+    fs.rmSync(path.dirname(getProjectClaudeSettingsPath(firstFolder)), { recursive: true });
+
+    await restartSession(second);
+    assert.equal((await askAgentAndReadLaunch(secondThreadId)).launchSettingsAutoCompactWindow, 400_000, 'idle compaction on: the cap, not the full window');
+    for (const launch of getSessionLaunches(getLayout())) {
+      assert.ok((launch.envNames ?? []).includes('PATH'), 'precondition: the launch\'s variable names were recorded');
+      assert.ok(!(launch.envNames ?? []).includes('CLAUDE_CODE_AUTO_COMPACT_WINDOW'), `the launch of ${launch.pid} has no window variable`);
+    }
   });
 });

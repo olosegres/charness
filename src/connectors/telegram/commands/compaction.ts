@@ -33,7 +33,16 @@ import {
   getContextGrowthTokens,
   maxCompactGrowthTokens,
   parseCompactGrowthTokens,
+  checkIsBusyForRealTurn,
+  contextCapPresetTokens,
+  getLastModelCallAt,
+  getStaggeredOverdueDelayMs,
+  getUserIdleCompactionDecision,
+  userIdleCompactionMinutePresets,
+  defaultUserIdleCompactionMinutes,
+  type UserIdleCompactionDecision,
 } from '../../../utils/compactOnIdle';
+import { loadInstanceSettingsForUpdate, saveInstanceSettingsChange, type CompactionSettings, type CompactionSettingsFile } from '../../../instanceSettings';
 import { describeWorkingSignals, type IdleHeldNoticeReason, type WorkingSignal } from '../../../utils/workingSignals';
 import { createStreamedSummaryTracker } from '../../../utils/streamedCompactionSummary';
 import { pruneStaleClaudeCompactSelfReviewFlags, syncCompactSelfReviewFlags, type CompactSelfReviewFlagDirs } from '../../../utils/compactSelfReviewFlags';
@@ -181,9 +190,14 @@ export interface ThreadContextReading {
   firstCallContextTokens: number | null;
 }
 
-/** The settings the `/compact_on_idle` picker shows: the idle compaction itself, its growth threshold, the summary post and the self-review section. */
+/**
+ * The settings the `/compact_on_idle` picker shows: the idle compaction itself, the instance's user-idle wait and context cap, its
+ * growth threshold, the summary post and the self-review section.
+ */
 interface CompactOnIdlePickerState {
   isIdleEnabled: boolean;
+  /** `settings.json` `compaction` in force — instance-wide: General edits it, a topic's picker only shows it. */
+  compactionSettings: CompactionSettings;
   /** The context growth, in tokens, an idle compaction waits for (`getCompactGrowthTokens`): the preset in force gets the ✓. */
   growthTokens: number;
   /** The `/compact_summary` setting — the same one, so the two pickers can never disagree. */
@@ -194,19 +208,48 @@ interface CompactOnIdlePickerState {
 
 /** The callback data of a growth-threshold button: `coi_gr_<tokens>` — a preset of {@link compactGrowthPresetTokens}, so the data is short and never a free value. */
 const growthButtonPrefix = 'coi_gr_';
+/** A user-idle wait button (General only): `coi_min_<minutes>`, a preset of {@link userIdleCompactionMinutePresets} or `0` for Off. */
+const idleMinutesButtonPrefix = 'coi_min_';
+/** A context cap button (General only): `coi_cap_<tokens>`, a preset of {@link contextCapPresetTokens} or `0` for the full window. */
+const contextCapButtonPrefix = 'coi_cap_';
+/** The `0` of a `coi_min_` / `coi_cap_` button: Off / the full window. */
+const noValueButtonNumber = 0;
 const tokensPerThousand = 1000;
+const msPerMinute = 60_000;
+
+/** The marked label of a picker button: ` ✓` on the value in force. */
+function getCheckedLabel(label: string, isChecked: boolean): string {
+  return isChecked ? `${label} ✓` : label;
+}
 
 /**
- * Build the `/compact_on_idle` picker keyboard: Enable / Disable, then the growth threshold's presets, then Show / Hide
- * summary, then Show / Hide self-review, ✓ on the current value of each (a threshold typed outside the presets has none).
+ * Build the `/compact_on_idle` picker keyboard, its rows in the order of the picker's lines: Enable / Disable; in General the user-idle
+ * waits; the growth threshold's presets; in General the context caps (the two are instance-wide, so a topic's picker shows them as lines
+ * only); Show / Hide summary; Show / Hide self-review — ✓ on the current value of each (a value typed or hand-edited outside the presets
+ * has none).
  */
-function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState) {
+function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral: boolean) {
+  const { idleMinutes, contextCapTokens } = picker.compactionSettings;
+  const idleMinutesRows = isGeneral
+    ? [[
+      ...userIdleCompactionMinutePresets.map((minutes) => Markup.button.callback(getCheckedLabel(t('compactOnIdle.idleMinutesButton', { minutes }), minutes === idleMinutes), `${idleMinutesButtonPrefix}${minutes}`)),
+      Markup.button.callback(getCheckedLabel(t('compactOnIdle.idleOffButton'), idleMinutes === noValueButtonNumber), `${idleMinutesButtonPrefix}${noValueButtonNumber}`),
+    ]]
+    : [];
+  const contextCapRows = isGeneral
+    ? [[
+      Markup.button.callback(getCheckedLabel(t('compactOnIdle.contextCapFullButton'), contextCapTokens === null), `${contextCapButtonPrefix}${noValueButtonNumber}`),
+      ...contextCapPresetTokens.map((tokens) => Markup.button.callback(getCheckedLabel(`${tokens / tokensPerThousand}k`, tokens === contextCapTokens), `${contextCapButtonPrefix}${tokens}`)),
+    ]]
+    : [];
   return Markup.inlineKeyboard([
     [
       Markup.button.callback(t('compactOnIdle.enableButton') + (picker.isIdleEnabled ? ' ✓' : ''), 'coi_on'),
       Markup.button.callback(t('compactOnIdle.disableButton') + (!picker.isIdleEnabled ? ' ✓' : ''), 'coi_off'),
     ],
+    ...idleMinutesRows,
     compactGrowthPresetTokens.map((tokens) => Markup.button.callback(`${tokens / tokensPerThousand}k${tokens === picker.growthTokens ? ' ✓' : ''}`, `${growthButtonPrefix}${tokens}`)),
+    ...contextCapRows,
     [
       Markup.button.callback(t('compactOnIdle.summaryShowButton') + (picker.isSummaryEnabled ? ' ✓' : ''), 'coi_sum_on'),
       Markup.button.callback(t('compactOnIdle.summaryHideButton') + (!picker.isSummaryEnabled ? ' ✓' : ''), 'coi_sum_off'),
@@ -288,6 +331,14 @@ export interface CompactionPorts
   notePersonActivity: (key: SessionKey) => void;
   /** Where the flags of `/compact_self_review` live, for the compactions the agent's own process runs (`utils/compactSelfReviewFlags.ts`). */
   compactSelfReviewFlagDirs: CompactSelfReviewFlagDirs;
+  /** `settings.json` `compaction` in force (the user-idle wait, the context cap), re-read when the file changes. */
+  readCompactionSettings: () => CompactionSettings;
+  /** Where `settings.json` is: General's taps write `compaction` there. */
+  getSettingsPath: () => string;
+  /** A test's user-idle window in place of the setting's minutes (`CHARNESS_TEST_TIMINGS`; Off stays off); `null` in production. */
+  userIdleWindowOverrideMs: number | null;
+  /** How long after a turn's end the user-idle mark waits (`userIdleSettleMs`, or a test's shorter one). */
+  userIdleSettleMs: number;
 }
 
 /**
@@ -296,7 +347,7 @@ export interface CompactionPorts
  * state the typing loop and the request probe read, and the `register…()` calls.
  */
 export function createCompaction(ports: CompactionPorts) {
-  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, suspendThreadSession, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
+  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, suspendThreadSession, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
 
   /**
    * @description Resolve the `/compact` route for a thread's current backend — the
@@ -611,6 +662,8 @@ export function createCompaction(ports: CompactionPorts) {
    */
   function rearmThreadIdleTimer(key: SessionKey): void {
     armThreadIdleTimer(key, { isRealActivity: false });
+    // A start or a re-adopt is no person's message: the user-idle mark goes on from the saved clock, staggered when it is due already.
+    armUserIdleTimer(key, { isStaggered: true });
   }
 
   /**
@@ -740,18 +793,21 @@ export function createCompaction(ports: CompactionPorts) {
     ]).then(([lastContextTokens, firstCallContextTokens]) => ({ lastContextTokens, firstCallContextTokens }));
   }
 
-  /** A turn of a json-stream conversation ended: read its context size right away — a per-turn process is stopped within moments. */
+  /**
+   * A turn of a json-stream conversation ended: read its context size right away — a per-turn process is stopped within moments —
+   * and let the user-idle mark look again (the turn's end is its next idle moment).
+   */
   function noteThreadTurnContext(key: SessionKey): void {
-    void sampleThreadContext(key);
+    void sampleThreadContext(key).finally(() => armUserIdleTimer(key, { isStaggered: false }));
   }
 
-  /** The debounced read of {@link sampleThreadContext}: every output of the thread moves it back. */
+  /** The debounced read of {@link sampleThreadContext}: every output of the thread moves it back. Its turn has settled: the user-idle mark looks again. */
   function scheduleThreadContextSample(key: SessionKey): void {
     const compactionState = getThreadCompactionState(keyToString(key));
     if (compactionState.contextSampleTimer) clearTimeout(compactionState.contextSampleTimer);
     const timer = setTimeout(() => {
       compactionState.contextSampleTimer = null;
-      void sampleThreadContext(key);
+      void sampleThreadContext(key).finally(() => armUserIdleTimer(key, { isStaggered: false }));
     }, contextSampleDebounceMs);
     timer.unref?.();
     compactionState.contextSampleTimer = timer;
@@ -769,6 +825,8 @@ export function createCompaction(ports: CompactionPorts) {
     if (compactionState?.idleTimer) clearTimeout(compactionState.idleTimer);
     if (compactionState?.contextSampleTimer) clearTimeout(compactionState.contextSampleTimer);
     threadCompactionStates.delete(kStr);
+    clearUserIdleTimer(kStr);
+    userIdleKeys.delete(kStr);
     streamedSummaryTracker.clear(kStr);
     // Drop the persisted instants too, so the NEXT session in this topic starts with
     // no history and therefore gets the FULL idle window — which is why the fresh-start
@@ -788,6 +846,7 @@ export function createCompaction(ports: CompactionPorts) {
   function clearThreadIdleWork(key: SessionKey): void {
     const kStr = keyToString(key);
     clearIdleFireTimer(kStr);
+    clearUserIdleTimer(kStr);
     deferredCompactionArmed.delete(kStr);
     const pollTimer = deferredCompactionPollTimers.get(kStr);
     if (pollTimer) clearTimeout(pollTimer);
@@ -1005,6 +1064,142 @@ export function createCompaction(ports: CompactionPorts) {
     const delayMs = getPendingWorkRecheckDelayMs({ idleWindowMs, holdRemainingMs: adapter.getPendingWorkHoldRemainingMs?.(key) ?? null });
     console.log(`[compact-on-idle] ${kStr} looks again in ${(delayMs / 60_000).toFixed(1)} min: kept only by ${describeWorkingSignals(workingSignals)}, no turn runs`);
     setIdleFireTimer(key, delayMs);
+  }
+
+  // ── the user-idle mark: compaction N minutes after a PERSON's last message (`compaction.idleMinutes`) ──
+
+  /** The armed user-idle timer of each conversation that has one. */
+  const userIdleTimers = new Map<string, NodeJS.Timeout>();
+  /** Every conversation the user-idle mark has looked at, so a change of the setting can look at each again. */
+  const userIdleKeys = new Map<string, SessionKey>();
+
+  /** The user-idle window in force, in ms: the setting's minutes (or a test's window); `0` = off. */
+  function getUserIdleWindowMs(): number {
+    const { idleMinutes } = readCompactionSettings();
+    if (idleMinutes <= 0) return 0;
+    return userIdleWindowOverrideMs ?? idleMinutes * msPerMinute;
+  }
+
+  function clearUserIdleTimer(kStr: string): void {
+    const timer = userIdleTimers.get(kStr);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    userIdleTimers.delete(kStr);
+  }
+
+  /** The user-idle mark's decision for `key` now ({@link getUserIdleCompactionDecision}), from the saved clock and the live process. */
+  function decideUserIdleCompaction(key: SessionKey, adapter: AgentAdapter): UserIdleCompactionDecision {
+    const now = Date.now();
+    const { lastPersonActivityAt, lastTurnEndAt, lastCompactionAt, baselineContextTokens, lastContextTokens } = getState().getCompactIdleTracking(key);
+    const hasPendingQuestion = pendingQuestions.has(keyToString(key));
+    return getUserIdleCompactionDecision({
+      idleWindowMs: getUserIdleWindowMs(),
+      isEnabled: getState().checkIsCompactOnIdleEnabled(key),
+      personClockAt: lastPersonActivityAt,
+      isLive: adapter.checkIsActive(key),
+      // A live process: its last model call is now while a turn runs, else the later of its turn's end and its compaction.
+      lastModelCallAt: getLastModelCallAt({
+        isTurnRunning: checkIsBusyForRealTurn({ isBusy: adapter.checkIsBusy?.(key) ?? false, hasPendingQuestion }),
+        lastTurnEndAt,
+        lastCompactionAt,
+        transcriptLastAssistantAt: null,
+        now,
+      }),
+      lastTurnEndAt,
+      lastCompactionAt,
+      now,
+      settleMs: userIdleSettleMs,
+      workingSignals: getThreadWorkingSignals(key, adapter),
+      hasPendingQuestion,
+      isLimitWaitArmed: checkIsLimitWaitArmed(key),
+      checkIsLaunchWindowStale: () => adapter.checkIsLaunchWindowStale?.(key) ?? false,
+      contextGrowthTokens: getContextGrowthTokens({ baselineContextTokens, lastContextTokens }),
+      growthThresholdTokens: getState().getCompactGrowthTokens(key),
+    });
+  }
+
+  /**
+   * @description Arm (or re-arm) the conversation's user-idle timer from its decision now: at the moment it names, at once when it is
+   * due (`isStaggered`: an arm at a session start or a boot's re-adopt waits a per-conversation stagger first, so a boot does not compact
+   * every due conversation in the same instant), none when the decision is none — the next person message, session start or turn end
+   * looks again. Only a backend whose compaction the bot awaits (json-stream, OpenCode); a compaction in flight is no moment to look.
+   */
+  function armUserIdleTimer(key: SessionKey, opts: { isStaggered: boolean }): void {
+    const kStr = keyToString(key);
+    clearUserIdleTimer(kStr);
+    if (threadsCompacting.has(kStr) || getThreadCompactRoute(key) !== 'adapterCompact') return;
+    userIdleKeys.set(kStr, key);
+    const decision = decideUserIdleCompaction(key, getThreadAdapter(key));
+    if (decision.kind === 'none') return;
+    const windowMs = getUserIdleWindowMs();
+    const delayMs = decision.kind === 'waitUntil'
+      // Never longer than one window: a clock stepped back puts the moment past it.
+      ? Math.min(Math.max(0, decision.atMs - Date.now()), windowMs)
+      : opts.isStaggered
+        ? getStaggeredOverdueDelayMs({ threadKeyString: kStr, windowMs, referenceWindowMs: defaultUserIdleCompactionMinutes * msPerMinute })
+        : 0;
+    const timer = setTimeout(() => {
+      userIdleTimers.delete(kStr);
+      void withThreadLocale(key, () => onUserIdleTimerFired(key));
+    }, delayMs);
+    timer.unref?.();
+    userIdleTimers.set(kStr, timer);
+  }
+
+  /** The setting changed: every conversation the mark has looked at is looked at again with the new window. */
+  function rearmAllUserIdleTimers(): void {
+    for (const key of userIdleKeys.values()) armUserIdleTimer(key, { isStaggered: false });
+  }
+
+  /**
+   * @description A person wrote to `key`'s conversation (a message, a command, a voice, a file, an answer; a tracker requester's
+   * comment): the user-idle mark's clock is stamped — saved, it outlives a restart — and the mark armed from it.
+   */
+  function notePersonClock(key: SessionKey): void {
+    getState().noteCompactIdlePersonActivity(key);
+    armUserIdleTimer(key, { isStaggered: false });
+  }
+
+  /**
+   * @description The user-idle timer fired: decide again on the live state — the context read NOW when the mark may compact — and act:
+   * compact (the idle compaction's own path: its notice, silence in a tracker issue); compact and then stop a process launched under
+   * another window than the one in force; only stop it; look again later; or nothing.
+   */
+  async function onUserIdleTimerFired(key: SessionKey): Promise<void> {
+    const kStr = keyToString(key);
+    const adapter = getThreadAdapter(key);
+    if (adapter.checkIsAdoptReplayPending?.(key)) await waitForAdoptedReplay(adapter, key);
+    if (threadsCompacting.has(kStr)) return;
+    let decision = decideUserIdleCompaction(key, adapter);
+    if (decision.kind !== 'waitUntil' && adapter.checkIsActive(key) && getThreadWorkingSignals(key, adapter).length === 0) {
+      await sampleThreadContext(key);
+      decision = decideUserIdleCompaction(key, adapter);
+    }
+    if (decision.kind === 'waitUntil') {
+      armUserIdleTimer(key, { isStaggered: false });
+      return;
+    }
+    console.log(`[compact-on-idle] ${kStr} user-idle mark (${getUserIdleWindowMs() / msPerMinute} min after a person's last message): ${decision.kind}${decision.reasons.length > 0 ? ` — ${decision.reasons.join(', ')}` : ''}`);
+    if (decision.kind === 'none') return;
+    if (decision.kind !== 'stop') await runIdleCompaction(key, adapter);
+    if (decision.kind === 'compact') {
+      armUserIdleTimer(key, { isStaggered: false });
+      return;
+    }
+    await stopAfterUserIdleMark(key, adapter);
+  }
+
+  /** Stop a process the user-idle mark found under an old launch window, as the idle stop does — never while it works. */
+  async function stopAfterUserIdleMark(key: SessionKey, adapter: AgentAdapter): Promise<void> {
+    const kStr = keyToString(key);
+    if (!adapter.checkIsActive(key) || typeof adapter.suspendSession !== 'function') return;
+    const workingSignals = getThreadWorkingSignals(key, adapter);
+    if (workingSignals.length > 0 || pendingQuestions.has(kStr)) {
+      console.log(`[compact-on-idle] ${kStr} process kept after the user-idle mark: ${workingSignals.length > 0 ? `working (${describeWorkingSignals(workingSignals)})` : 'a question waits'}; its turn end looks again`);
+      return;
+    }
+    console.log(`[compact-on-idle] ${kStr} stopping the process: its next start takes the launch window in force`);
+    await suspendThreadSession(key);
   }
 
   /**
@@ -1626,6 +1821,29 @@ export function createCompaction(ports: CompactionPorts) {
         compactionState.idleTimer = null;
       }
     }
+    armUserIdleTimer(key, { isStaggered: false });
+  }
+
+  /**
+   * @description General's tap on a user-idle wait or a context cap (`coi_min_<n>` / `coi_cap_<n>`): written to `settings.json`
+   * `compaction` (instance-wide — a topic's picker only shows them), confirmed, and every conversation's user-idle mark looks again
+   * with the new wait. A cap reaches each conversation at its next launch. A failed write says so, naming the file.
+   */
+  async function applyCompactionSetting(key: SessionKey, change: Partial<CompactionSettingsFile>): Promise<void> {
+    const current = loadInstanceSettingsForUpdate(getSettingsPath()).compaction;
+    const code = saveInstanceSettingsChange(getSettingsPath(), { compaction: { ...current, ...change } });
+    if (code !== null) {
+      await replyToThread(key, t('update.cmd.writeFailed', { path: getSettingsPath(), code }));
+      return;
+    }
+    const { idleMinutes, contextCapTokens } = readCompactionSettings();
+    if (change.idleMinutes !== undefined) {
+      await replyToThread(key, idleMinutes > 0 ? t('compactOnIdle.setIdleMinutes', { minutes: idleMinutes }) : t('compactOnIdle.setIdleMinutesOff'));
+      rearmAllUserIdleTimers();
+    }
+    if (change.contextCapTokens !== undefined) {
+      await replyToThread(key, contextCapTokens === null ? t('compactOnIdle.setContextCapFull') : t('compactOnIdle.setContextCap', { tokens: formatTokenCount(contextCapTokens) }));
+    }
   }
 
   /**
@@ -1633,14 +1851,17 @@ export function createCompaction(ports: CompactionPorts) {
    * the instance-wide defaults, in a regular topic what applies to that topic.
    */
   function getCompactOnIdlePickerState(key: SessionKey, isGeneral: boolean): CompactOnIdlePickerState {
+    const compactionSettings = readCompactionSettings();
     return isGeneral
       ? {
+        compactionSettings,
         isIdleEnabled: getState().getCompactOnIdleGlobalDefault(),
         growthTokens: getState().getCompactGrowthGlobalDefault(),
         isSummaryEnabled: getState().getCompactSummaryGlobalDefault(),
         isSelfReviewEnabled: getState().getCompactSelfReviewGlobalDefault(),
       }
       : {
+        compactionSettings,
         isIdleEnabled: getState().checkIsCompactOnIdleEnabled(key),
         growthTokens: getState().getCompactGrowthTokens(key),
         isSummaryEnabled: getState().checkIsCompactSummaryEnabled(key),
@@ -1650,8 +1871,11 @@ export function createCompaction(ports: CompactionPorts) {
 
   /** The picker's text: a line for each setting, in the order of its keyboard's rows, from the settings as they stand. */
   function buildCompactOnIdleTitle(isGeneral: boolean, picker: CompactOnIdlePickerState): string {
+    const { idleMinutes, contextCapTokens } = picker.compactionSettings;
     const vars = {
       state: picker.isIdleEnabled ? t('compactOnIdle.on') : t('compactOnIdle.off'),
+      idleLine: idleMinutes > 0 ? t('compactOnIdle.idleMinutesLine', { minutes: idleMinutes }) : t('compactOnIdle.idleMinutesOffLine'),
+      capLine: contextCapTokens === null ? t('compactOnIdle.contextCapFullLine') : t('compactOnIdle.contextCapLine', { tokens: formatTokenCount(contextCapTokens) }),
       growthLine: t('compactOnIdle.growthLine', { tokens: formatTokenCount(picker.growthTokens) }),
       summaryLine: t('compactOnIdle.summaryLine', {
         state: picker.isSummaryEnabled ? t('compactSummary.on') : t('compactSummary.off'),
@@ -1684,7 +1908,7 @@ export function createCompaction(ports: CompactionPorts) {
     if (pickerMessageId !== null) {
       await withThreadLocale(key, async () => {
         const picker = getCompactOnIdlePickerState(key, isGeneral);
-        await editThreadMessage(key, pickerMessageId, buildCompactOnIdleTitle(isGeneral, picker), buildCompactOnIdleKeyboard(picker));
+        await editThreadMessage(key, pickerMessageId, buildCompactOnIdleTitle(isGeneral, picker), buildCompactOnIdleKeyboard(picker, isGeneral));
       });
     }
   }
@@ -1864,7 +2088,7 @@ export function createCompaction(ports: CompactionPorts) {
       }
 
       const picker = getCompactOnIdlePickerState(key, isGeneral);
-      await replyToThread(key, buildCompactOnIdleTitle(isGeneral, picker), buildCompactOnIdleKeyboard(picker));
+      await replyToThread(key, buildCompactOnIdleTitle(isGeneral, picker), buildCompactOnIdleKeyboard(picker, isGeneral));
     });
 
     // `/compact_summary` — toggle writing the agent's FULL compaction summary into the
@@ -1940,6 +2164,22 @@ export function createCompaction(ports: CompactionPorts) {
       });
     });
 
+    // The instance-wide rows: General only (a topic's picker has no such buttons, so a tap from a topic is a stale or forged one), and
+    // only a value the picker offers.
+    bot.action(new RegExp(`^${idleMinutesButtonPrefix}(\\d+)$`), (ctx) => {
+      const minutes = Number(ctx.match[1]);
+      return handleCompactOnIdleCallback(ctx, async (key, isGeneral) => {
+        if (isGeneral && (minutes === noValueButtonNumber || userIdleCompactionMinutePresets.includes(minutes))) await applyCompactionSetting(key, { idleMinutes: minutes });
+      });
+    });
+
+    bot.action(new RegExp(`^${contextCapButtonPrefix}(\\d+)$`), (ctx) => {
+      const tokens = Number(ctx.match[1]);
+      return handleCompactOnIdleCallback(ctx, async (key, isGeneral) => {
+        if (isGeneral && (tokens === noValueButtonNumber || contextCapPresetTokens.includes(tokens))) await applyCompactionSetting(key, { contextCapTokens: tokens === noValueButtonNumber ? null : tokens });
+      });
+    });
+
     bot.action('coi_sum_on', (ctx) => handleCompactOnIdleCallback(ctx, async (key, isGeneral) => {
       await replyToThread(key, await applyCompactSummary(key, isGeneral, true));
     }));
@@ -1970,6 +2210,7 @@ export function createCompaction(ports: CompactionPorts) {
   return {
     checkIsThreadCompacting,
     noteThreadActivity,
+    notePersonClock,
     noteThreadTurnContext,
     markThreadTurnProducedOutput,
     postOwnCompactionInstructionGaps,
