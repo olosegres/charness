@@ -174,7 +174,16 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   (`openTopicRequest` → `buildTopicRequestPrompt`): the stored prompt is what is posted again after a failed post, a restart or a
   usage-limit wait, and a bare text would come back without them.
   A reply TO a file names it (`[photo, saved to: …]`): the path is the thread's saved copy
-  (`findSavedFileName`, matched exactly by the intake's file name), absent once purged or never taken in.
+  (`findSavedFileName`, matched exactly by the intake's file name). A reply to an IMAGE the thread has no copy of (a photo the
+  bot sent, one never taken in or purged, an image document — `checkIsImageFile`) makes `bot.ts` `getMessageContext` fetch one
+  first (`saveRepliedImage`, the intake's own download `saveTelegramFileToThread`, one retry): the agent gets the image the way a
+  photo sent to it arrives, by its saved path. A failed fetch never drops the message: the quote says `could not be downloaded`
+  (`SavedFileLookup` `isFetchFailed`). The voice handler starts this read and its job awaits it, so a fetch never holds the
+  update loop for a voice note. An ALBUM item is named by its place (`[photo 2 of 7 of an album, …]`) and, with no caption of
+  its own, carries the album's (`The album's caption: …`): Telegram embeds only the replied item, so the bot keeps its own
+  record per conversation (`state.json` `mediaGroups`, `utils/mediaGroupRecords.ts`, capped at 50 albums) — fed by the album it
+  sends (`recordSentMediaGroup`, from `sendMediaGroup`'s answer) and every album item sent to it (before the intake gate). An
+  album it never recorded reads as a lone photo.
 - **Message context** (`inbound.ts` `getTelegramMessageContext`, folded by `utils/messageContext.ts`): ONE reader
   turns how a message arrived into the block that leads its prompt — the reply quote (`[Replying to an earlier
   message · from: …]`, `utils/replyQuote.ts`), then, for a FORWARDED message (`forward_origin`: user, hidden user, chat or

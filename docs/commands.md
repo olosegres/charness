@@ -1466,6 +1466,8 @@ the agent:
 
 Reply to a message in a topic and the quoted text is folded into the prompt the agent receives, so it sees what you point at without re-pasting; works for text, voice and files (a photo, a document, an album…), both agents; a reply TO a photo, file or voice note names it, with the path of the bot's saved copy when it has one.
 
+**A reply to an image hands the agent that image.** Reply to a photo — one the agent sent, one you or somebody else posted, a single photo or one item of an album — or to an image sent as a file, and the agent gets that very image, the way it gets a photo you send: the bot saves a copy of it (fetching it from Telegram when it has none) and the quote gives its path, e.g. `> [photo 2 of 7 of an album, saved to: …/files/…/….jpg]`. An album item is named by its place in the album and carries the album's caption (`> The album's caption: …`), since Telegram shows the caption on one item only. The place is known for albums the agent sent and albums sent to the bot; for an album the bot never recorded the quote names just the photo and its own caption. A photo the bot cannot fetch still lets your reply through: the quote names it and says `could not be downloaded`. Videos and voice notes are named, not fetched.
+
 The quote's header also says who wrote the quoted message, so the agent never takes somebody else's words for yours:
 
 | Who wrote the quoted message | Header the agent reads |

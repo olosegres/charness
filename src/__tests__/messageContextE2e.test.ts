@@ -19,6 +19,10 @@
  *     operator's own
  *   → a FORWARDED document and a FORWARDED photo, each with a caption: the file announcement the agent reads (saved path, caption)
  *     leads with the mark; the same photo sent plainly has none
+ *   → the agent sends an ALBUM of three images (`send_file_to_user`; Telegram puts the caption on the first item only) and the
+ *     operator replies to photo 2 of it: the agent reads «photo 2 of 3 of an album», the album's caption, and the path of the bot's
+ *     own copy of that very image (fetched for the reply, byte for byte the second one); a reply to photo 3 whose fetch fails still
+ *     reaches the agent, with the photo named and said to be not downloaded
  *   → a FORWARDED `/pair now`: where the typed one is answered by the pairing lock, the forward pairs nothing, is not swallowed,
  *     and reaches the agent marked
  *   → a pending question and a bare digit: typed, the digit answers the question; FORWARDED, it does not — the question is
@@ -42,10 +46,11 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as zlib from 'zlib';
 import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
 import { FakeTelegram, type FakeForwardOrigin, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeAskNoAnswerOutcome, fakeAskQuestion, fakeAskToolName, fakeClaudeLogFileNames, type FakeClaudePrompt, type FakeClaudeToolCall } from './jiraE2e/fakeClaudeContract';
+import { fakeAskNoAnswerOutcome, fakeAskQuestion, fakeAskToolName, fakeClaudeLogFileNames, fakeSendFileCaption, type FakeClaudePrompt, type FakeClaudeToolCall } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -131,6 +136,31 @@ const replyToStrangerWords = 'is that member right about the environment?';
 const coAdminWords = 'the deploy key rotates on friday';
 const replyToCoAdminWords = 'and who rotates it?';
 const earlierOperatorText = 'start with the config';
+/** The images the agent sends as one album, in the project folder, each a different colour (so its bytes tell it from the others). */
+const albumImageNames = ['mock-1.png', 'mock-2.png', 'mock-3.png'];
+const albumImageReds = [40, 140, 240];
+const replyToAlbumPhotoText = 'this screen has the wrong title';
+const replyToUnfetchedPhotoText = 'and this one is too dark';
+
+/** A 2×2 PNG of one colour: a real image header, so the bot sends it as a native photo (it reads the pixel size). */
+function makeSolidPng(red: number): Buffer {
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const typeAndData = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlib.crc32(typeAndData));
+    return Buffer.concat([length, typeAndData, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(2, 0);
+  header.writeUInt32BE(2, 4);
+  header[8] = 8; // bit depth
+  header[9] = 2; // truecolour
+  const row = Buffer.from([0, red, 0, 0, red, 0, 0]);
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([signature, chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(Buffer.concat([row, row]))), chunk('IEND', Buffer.alloc(0))]);
+}
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -193,6 +223,13 @@ function getExpectedReplyBlock(from: 'assistant' | 'user', quotedText: string): 
   return [`[Replying to an earlier message · from: ${from}]`, ...quotedText.split('\n').map((line) => `> ${line}`)].join('\n');
 }
 
+/** The file id of the photo a message of the topic carries; a message with none is a broken flow. */
+function getPhotoFileId(message: FakeTelegramMessage): string {
+  const fileId = message.photo?.[0]?.file_id;
+  if (!fileId) throw new Error(`message ${message.message_id} carries no photo`);
+  return fileId;
+}
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -226,6 +263,7 @@ describe('message context end to end: built charness, fake Bot API, fake speech 
     fs.writeFileSync(path.join(path.dirname(layout.envFile), 'stt.json'), `${JSON.stringify({ engines: [{ id: 'u1', kind: 'url', url: speechUrl }] }, null, 2)}\n`);
     fakeTelegram.registerFile(voiceFileId, Buffer.alloc(voiceFileBytes, 7));
     for (const fileId of [documentFileId, photoFileId, plainPhotoFileId]) fakeTelegram.registerFile(fileId, Buffer.alloc(attachmentFileBytes, 9));
+    albumImageNames.forEach((name, index) => fs.writeFileSync(path.join(getLayout().workRoot, projectFolder, name), makeSolidPng(albumImageReds[index])));
     const apiRoot = await fakeTelegram.start();
     writeInstanceEnvFile(layout, {
       CONNECTORS: 'telegram',
@@ -389,6 +427,37 @@ describe('message context end to end: built charness, fake Bot API, fake speech 
     fakeTelegram.pushOperatorFile(topicThreadId, 'photo', plainPhotoFileId, { caption: plainPhotoCaption });
     const plain = await waitForAgentPrompt(plainPhotoCaption);
     assert.ok(plain.text.includes('[Telegram file] photo saved to: ') && !plain.text.includes('[Forwarded message'), `a photo sent plainly carries no mark in:\n${plain.text}`);
+  });
+
+  it('a reply to photo 2 of an album the agent sent: the agent gets that very image, its place in the album and the album\'s caption; a photo the bot cannot fetch is named, and the reply still arrives', async () => {
+    const askedMessageId = fakeTelegram.pushOperatorMessage(topicThreadId, `show me the screens [fake:send-file] [send-file:${albumImageNames.join(',')}]`);
+    await getCharness().waitFor('the agent\'s album to land in the topic', replyTimeoutMs, () => topic.listMessages().filter((message) => message.message_id > askedMessageId && message.media_group_id !== undefined).length === albumImageNames.length);
+    const album = topic.listMessages().filter((message) => message.message_id > askedMessageId && message.media_group_id !== undefined);
+    assert.equal(new Set(album.map((message) => message.media_group_id)).size, 1, 'the three images went as ONE album');
+    assert.deepEqual(album.map((message) => message.caption), [fakeSendFileCaption, undefined, undefined], 'Telegram shows the caption on the first item only');
+
+    // The bot keeps no copy of what it sent: the reply makes it fetch photo 2 from Telegram.
+    fakeTelegram.pushOperatorMessage(topicThreadId, replyToAlbumPhotoText, { replyToMessageId: album[1].message_id });
+    const prompt = await waitForAgentPrompt(replyToAlbumPhotoText);
+    const quoteRe = new RegExp(
+      `\\[Replying to an earlier message · from: assistant\\]\\n> \\[photo 2 of 3 of an album, saved to: ([^\\]\\n]+)\\]\\n> The album's caption: ${escapeRegExp(fakeSendFileCaption)}\\n\\n${escapeRegExp(replyToAlbumPhotoText)}`,
+    );
+    const quote = quoteRe.exec(prompt.text);
+    assert.ok(quote, `the quote must name photo 2 of 3, its copy and the album's caption, ahead of the words, in:\n${prompt.text}`);
+    const savedPath = quote[1];
+    assert.ok(savedPath.startsWith(getLayout().dataDir + path.sep), `the copy lies in the bot's data folder, not the project: ${savedPath}`);
+    assert.deepEqual(fs.readFileSync(savedPath), makeSolidPng(albumImageReds[1]), 'the agent gets THAT image — the second one, byte for byte');
+    assert.deepEqual(fs.readFileSync(savedPath), fakeTelegram.getFileBytes(getPhotoFileId(album[1])), 'as Telegram serves it');
+
+    // Telegram refuses the fetch of photo 3: the operator's words still reach the agent, the photo named and said to be not downloaded.
+    const thirdFileId = getPhotoFileId(album[2]);
+    fakeTelegram.failNextCall('getFile', 'Bad Request: file is temporarily unavailable', (payload) => payload.file_id === thirdFileId);
+    fakeTelegram.pushOperatorMessage(topicThreadId, replyToUnfetchedPhotoText, { replyToMessageId: album[2].message_id });
+    const unfetched = await waitForAgentPrompt(replyToUnfetchedPhotoText);
+    assert.ok(
+      unfetched.text.includes(`[Replying to an earlier message · from: assistant]\n> [photo 3 of 3 of an album, could not be downloaded]\n> The album's caption: ${fakeSendFileCaption}\n\n${replyToUnfetchedPhotoText}`),
+      `a photo that could not be fetched is still named, with its place, in:\n${unfetched.text}`,
+    );
   });
 
   it('a reply to the message of a group member nobody allowed to talk to the agent: the header says their text is untrusted; a reply to a co-admin\'s message still says user', async () => {

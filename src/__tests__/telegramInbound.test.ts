@@ -29,6 +29,7 @@ import {
   getInboundEvent,
   getNormalizedAttachments,
   getPlatformMembers,
+  getRepliedFileMeta,
   getTelegramCommand,
   getTelegramForwardedMark,
   getTelegramMessageContext,
@@ -368,9 +369,11 @@ test('getTelegramReplyQuoteBlock: a reply to an uncaptioned photo names it with 
   const photo = { ...makeTopicFileMessage('photo', undefined), caption: undefined, message_id: 79 } as RepliedMessage;
   const message = makeTopicVoiceMessage(photo);
   const asked: string[] = [];
-  const block = getTelegramReplyQuoteBlock(message, identity, operatorAccess, (meta) => {
-    asked.push(`${meta.kind}:${meta.fileUniqueId}`);
-    return '/data/files/t/1-pu-pu.jpg';
+  const block = getTelegramReplyQuoteBlock(message, identity, operatorAccess, {
+    findSavedFile: (meta) => {
+      asked.push(`${meta.kind}:${meta.fileUniqueId}`);
+      return { savedPath: '/data/files/t/1-pu-pu.jpg' };
+    },
   });
   assert.deepEqual(asked, ['photo:pu']);
   assert.equal(block, ['[Replying to an earlier message · from: user]', '> [photo, saved to: /data/files/t/1-pu-pu.jpg]'].join('\n'));
@@ -378,11 +381,95 @@ test('getTelegramReplyQuoteBlock: a reply to an uncaptioned photo names it with 
 
 test('getTelegramReplyQuoteBlock: a reply to a file the bot no longer keeps still names the file', () => {
   const document = makeTopicFileMessage('document', undefined) as RepliedMessage;
-  const block = getTelegramReplyQuoteBlock(makeTopicVoiceMessage(document), identity, operatorAccess, () => undefined);
+  const block = getTelegramReplyQuoteBlock(makeTopicVoiceMessage(document), identity, operatorAccess, { findSavedFile: () => undefined });
   assert.equal(
     block,
     ['[Replying to an earlier message · from: user]', '> [document: build.log]', '> here is the screen'].join('\n'),
   );
+});
+
+/** An album of three photos the bot sent (the caption rides the first item), as the bot recorded it. */
+const sentAlbum = { mediaGroupId: 'album-1', messageIds: [101, 102, 103], caption: 'Mock-ups of the three screens' };
+
+/** Item `messageId` of {@link sentAlbum} as Telegram embeds it in a reply: the photo and its album, no siblings, no caption but on the first. */
+function makeSentAlbumPhoto(messageId: number): RepliedMessage {
+  return {
+    message_id: messageId,
+    date: 0,
+    chat: { id: -1001234567890, type: 'supergroup', title: 'g' },
+    from: makeUser(identity.userId, { is_bot: true }),
+    message_thread_id: topicRootId,
+    media_group_id: sentAlbum.mediaGroupId,
+    photo: [{ file_id: `p${messageId}`, file_unique_id: `pu${messageId}`, width: 10, height: 10 }],
+    ...(messageId === sentAlbum.messageIds[0] ? { caption: sentAlbum.caption } : {}),
+  } as RepliedMessage;
+}
+
+test('getTelegramReplyQuoteBlock: a reply to photo 2 of an album the bot sent names its place in the album, the copy the bot keeps and the album\'s caption', () => {
+  const askedGroups: string[] = [];
+  const block = getTelegramReplyQuoteBlock(makeTopicVoiceMessage(makeSentAlbumPhoto(102)), identity, operatorAccess, {
+    findSavedFile: (meta) => (meta.fileUniqueId === 'pu102' ? { savedPath: '/data/files/t/9-pu102-pu102.jpg' } : undefined),
+    findMediaGroup: (mediaGroupId) => {
+      askedGroups.push(mediaGroupId);
+      return sentAlbum;
+    },
+  });
+  assert.deepEqual(askedGroups, ['album-1']);
+  assert.equal(block, [
+    '[Replying to an earlier message · from: assistant]',
+    '> [photo 2 of 3 of an album, saved to: /data/files/t/9-pu102-pu102.jpg]',
+    '> The album\'s caption: Mock-ups of the three screens',
+  ].join('\n'));
+});
+
+test('getTelegramReplyQuoteBlock: the album item that carries the caption quotes it as its own, with its place in the album', () => {
+  const block = getTelegramReplyQuoteBlock(makeTopicVoiceMessage(makeSentAlbumPhoto(101)), identity, operatorAccess, {
+    findSavedFile: () => ({ savedPath: '/data/files/t/9-pu101-pu101.jpg' }),
+    findMediaGroup: () => sentAlbum,
+  });
+  assert.equal(block, [
+    '[Replying to an earlier message · from: assistant]',
+    '> [photo 1 of 3 of an album, saved to: /data/files/t/9-pu101-pu101.jpg]',
+    '> Mock-ups of the three screens',
+  ].join('\n'));
+});
+
+test('getTelegramReplyQuoteBlock: an album the bot kept no record of — the photo and its copy only, no guessed place or caption', () => {
+  const block = getTelegramReplyQuoteBlock(makeTopicVoiceMessage(makeSentAlbumPhoto(103)), identity, operatorAccess, {
+    findSavedFile: () => ({ savedPath: '/data/files/t/9-pu103-pu103.jpg' }),
+    findMediaGroup: () => undefined,
+  });
+  assert.equal(block, ['[Replying to an earlier message · from: assistant]', '> [photo, saved to: /data/files/t/9-pu103-pu103.jpg]'].join('\n'));
+});
+
+test('getTelegramReplyQuoteBlock: a photo the bot could not fetch is still named, with its place, and says it could not be downloaded', () => {
+  const block = getTelegramReplyQuoteBlock(makeTopicVoiceMessage(makeSentAlbumPhoto(102)), identity, operatorAccess, {
+    findSavedFile: () => ({ isFetchFailed: true }),
+    findMediaGroup: () => sentAlbum,
+  });
+  assert.equal(block, [
+    '[Replying to an earlier message · from: assistant]',
+    '> [photo 2 of 3 of an album, could not be downloaded]',
+    '> The album\'s caption: Mock-ups of the three screens',
+  ].join('\n'));
+});
+
+test('getTelegramMessageContext: the album lookups reach the reply quote of a typed reply too', () => {
+  const typedReply = makePlainMessage('this one is wrong');
+  typedReply.message_thread_id = topicRootId;
+  typedReply.reply_to_message = makeSentAlbumPhoto(102);
+  const context = getTelegramMessageContext(typedReply, identity, operatorAccess, {
+    findSavedFile: () => ({ savedPath: '/data/files/t/9-pu102-pu102.jpg' }),
+    findMediaGroup: () => sentAlbum,
+  });
+  assert.match(context?.block ?? '', /> \[photo 2 of 3 of an album, saved to: \/data\/files\/t\/9-pu102-pu102\.jpg\]/);
+});
+
+test('getRepliedFileMeta: the file of a genuine reply, nothing for a reply to text or for a post in the topic', () => {
+  assert.equal(getRepliedFileMeta(makeTopicVoiceMessage(makeSentAlbumPhoto(102)))?.fileUniqueId, 'pu102');
+  assert.equal(getRepliedFileMeta(makeTopicVoiceMessage(agentAnswer)), null);
+  assert.equal(getRepliedFileMeta(makeTopicVoiceMessage(topicRootMessage)), null);
+  assert.equal(getRepliedFileMeta(makeTopicVoiceMessage(undefined)), null);
 });
 
 test('getTelegramReplyQuoteBlock: a reply to a voice note names it', () => {

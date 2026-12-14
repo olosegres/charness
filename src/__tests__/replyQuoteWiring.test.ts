@@ -21,14 +21,38 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { botSource, getFunctionBody, getSourceSlice } from './botSource';
 
-test('the voice handler reads the message-context block off the voice message and hands it to the job', () => {
+test('the voice handler starts reading the message-context block off the voice message and hands it to the job, which awaits it', () => {
   const handler = getSourceSlice("bot.on(message('voice')", 'async function processVoiceJob(');
-  assert.match(handler, /const\s+messageContext\s*=\s*getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)/);
+  // Not awaited in the handler: a replied-to image the bot fetches for the quote must not hold the update loop.
+  assert.match(handler, /const\s+pendingMessageContext\s*=\s*getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)/);
   assert.match(
     handler,
-    /processVoiceJob\(\s*key\s*,\s*fileId\s*,.*,\s*messageContext\s*\)/,
+    /processVoiceJob\(\s*key\s*,\s*fileId\s*,.*,\s*pendingMessageContext\s*\)/,
     'the block must ride into the job, which no longer has ctx',
   );
+  assert.match(getFunctionBody('processVoiceJob'), /const\s+messageContext\s*=\s*await\s+pendingMessageContext;/);
+});
+
+test('reading a message\'s context first fetches the image a reply points at, and hands the connector the bot\'s copy and its album record', () => {
+  const body = getFunctionBody('getMessageContext');
+  assert.match(body, /const\s+repliedImage\s*=\s*await\s+saveRepliedImage\(\s*key\s*,\s*message\s*\)/);
+  assert.match(body, /findSavedFile:[\s\S]*findThreadSavedFile\(\s*key\s*,\s*meta\s*\)[\s\S]*repliedImage\s*===\s*'fetchFailed'\s*\?\s*\{\s*isFetchFailed:\s*true\s*\}/);
+  assert.match(body, /findMediaGroup:\s*\(mediaGroupId\)\s*=>\s*state\.findMediaGroup\(\s*key\s*,\s*mediaGroupId\s*\)/);
+  const fetch = getFunctionBody('saveRepliedImage');
+  assert.match(fetch, /if\s*\(!meta\s*\|\|\s*!checkIsImageFile\(meta\)\s*\|\|\s*findThreadSavedFile\(key,\s*meta\)\s*!==\s*undefined\)\s*return\s*'none'/, 'only an image the bot has no copy of is fetched');
+  assert.match(fetch, /saveTelegramFileToThread\(\s*bot\.telegram\s*,\s*key\s*,\s*meta\s*,/, 'through the one download every file the bot takes in uses');
+  assert.match(getFunctionBody('downloadIncomingFile'), /saveTelegramFileToThread\(\s*ctx\.telegram\s*,\s*key\s*,\s*meta\s*\)/);
+});
+
+test('every album the bot sees is recorded: one a person sends, before the gate, and one the bot sends, from Telegram\'s answer', () => {
+  const incoming = getFunctionBody('handleIncomingFile');
+  const recordAt = incoming.indexOf('state.recordMediaGroupItems(key, [{ mediaGroupId, messageId: ctx.message.message_id, caption: meta.caption }])');
+  assert.ok(recordAt >= 0, 'a person\'s album item is recorded');
+  assert.ok(recordAt < incoming.indexOf('handleAlbumFile('), 'before the album path, which may stop at the gate');
+  const gateway = getSourceSlice('sendMediaGroup: async (key, mediaGroup, signal) => {', 'recordMessageIds:');
+  assert.match(gateway, /const\s+sent\s*=\s*await\s+bot\.telegram\.callApi\(\s*'sendMediaGroup'/);
+  assert.match(gateway, /await\s+recordSentMediaGroup\(\s*key\s*,\s*sent\s*\);\s*return\s+sent;/);
+  assert.match(getFunctionBody('recordSentMediaGroup'), /catch\s*\(err\)\s*\{\s*console\.warn/, 'a record that cannot be written never fails a send that went out');
 });
 
 test('the bot reads a message\'s context with the connector\'s one reader — the reply quote AND the forwarded mark', () => {
@@ -76,7 +100,7 @@ test('a voice transcript forwarded to a live session keeps its reply quote', () 
 test('a typed text that arrives in a session\'s start window keeps its reply quote too', () => {
   assert.match(
     botSource,
-    /await\s+deliverPromptDuringStartup\(\s*key\s*,\s*text\s*,\s*\{\s*source:\s*'text'[^}]*\}\s*,\s*getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)\s*\)/,
+    /await\s+deliverPromptDuringStartup\(\s*key\s*,\s*text\s*,\s*\{\s*source:\s*'text'[^}]*\}\s*,\s*await\s+getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)\s*\)/,
   );
 });
 
@@ -97,12 +121,12 @@ test('every route folds the block with the one rule', () => {
 
 test('a single file sent as a reply carries the quote into its announcement', () => {
   const body = getFunctionBody('handleIncomingFile');
-  assert.match(body, /const\s+messageContext\s*=\s*getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)/);
+  assert.match(body, /const\s+messageContext\s*=\s*await\s+getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)/);
   assert.match(body, /deliverPromptByState\(\s*key\s*,\s*promptText\s*,\s*\{[^}]*\}\s*,\s*undefined\s*,\s*messageContext\s*\)/);
 });
 
 test('an album sent as a reply carries the quote: each member records it, the flush folds the first', () => {
-  assert.match(getFunctionBody('handleAlbumFile'), /messageContext:\s*getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)/);
+  assert.match(getFunctionBody('handleAlbumFile'), /messageContext:\s*await\s+getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)/);
   const flush = getSourceSlice('const albumCollector = ', 'function buildAlbumGroupKey(');
   assert.match(flush, /const\s+messageContext\s*=\s*orderedItems\.find\(\(item\)\s*=>\s*item\.messageContext\)\?\.messageContext/);
   assert.match(flush, /deliverPromptByState\(\s*key\s*,\s*promptText\s*,\s*\{[^}]*\}\s*,\s*undefined\s*,\s*messageContext\s*\)/);

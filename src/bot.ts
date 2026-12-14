@@ -217,6 +217,7 @@ import {
   checkHasLeftGroup,
   getDisplayName,
   getTelegramMessageContext,
+  getRepliedFileMeta,
   getTelegramTalkerContext,
   getTopicCreationName,
   type TelegramMessageAccess,
@@ -405,6 +406,7 @@ import { checkIsForeignWords, checkIsSlashCommandPrompt, getPromptWithMessageCon
 import {
   getTelegramFileMeta,
   getMediaGroupId,
+  checkIsImageFile,
   buildSavedFileName,
   buildFilePromptText,
   buildAlbumPromptText,
@@ -7134,10 +7136,45 @@ function getPromptWithThreadContext(key: SessionKey, text: string): string {
  * when there is nothing to inject — the connector's
  * {@link getTelegramMessageContext} decides. The bot's own id
  * (`bot.botInfo.id`) drives the `from: assistant` attribution; a replied-to file
- * is looked up among the files this thread took in.
+ * is looked up among the files this thread took in — a replied-to IMAGE it has no
+ * copy of is fetched first ({@link saveRepliedImage}) — and a replied-to album item
+ * in the bot's album records (`state.findMediaGroup`).
  */
-function getMessageContext(key: SessionKey, message: Message): MessageContext | undefined {
-  return getTelegramMessageContext(message, { userId: bot.botInfo?.id }, getMessageAccess(key), (meta) => findThreadSavedFile(key, meta));
+async function getMessageContext(key: SessionKey, message: Message): Promise<MessageContext | undefined> {
+  // Never rejects: a fetch that fails only makes the quote say so (the voice job awaits it long after the handler returned).
+  const repliedImage = await saveRepliedImage(key, message);
+  return getTelegramMessageContext(message, { userId: bot.botInfo?.id }, getMessageAccess(key), {
+    findSavedFile: (meta) => {
+      const savedPath = findThreadSavedFile(key, meta);
+      if (savedPath !== undefined) return { savedPath };
+      return repliedImage === 'fetchFailed' ? { isFetchFailed: true } : undefined;
+    },
+    findMediaGroup: (mediaGroupId) => state.findMediaGroup(key, mediaGroupId),
+  });
+}
+
+/** Retries of the fetch of an image a reply points at: the text handler waits for it, so a stalled download must give up soon. */
+const repliedImageDownloadRetries = 1;
+
+/**
+ * @description When `message` REPLIES to an image (a photo, or an image sent as a file) the bot keeps no copy of — one it sent itself,
+ * one of a person it never took in, one the retention sweep removed — fetch a copy into the thread's files folder, so the reply quote
+ * hands the agent that very image, the way a photo sent to the bot reaches it: by its saved path. `'fetchFailed'` when the fetch did
+ * not succeed (the quote then says so, and the message still goes through), `'none'` when there is nothing to fetch.
+ */
+async function saveRepliedImage(key: SessionKey, message: Message): Promise<'saved' | 'fetchFailed' | 'none'> {
+  const meta = getRepliedFileMeta(message);
+  if (!meta || !checkIsImageFile(meta) || findThreadSavedFile(key, meta) !== undefined) return 'none';
+  let failure: string;
+  try {
+    const saved = await saveTelegramFileToThread(bot.telegram, key, meta, { retries: repliedImageDownloadRetries });
+    if (saved.kind === 'saved') return 'saved';
+    failure = saved.kind;
+  } catch (err) {
+    failure = err instanceof Error ? err.message : String(err);
+  }
+  console.warn(`[Bot] ${keyToString(key)}: the ${meta.kind} a reply points at could not be fetched (${failure}); the reply goes on without it`);
+  return 'fetchFailed';
 }
 
 /**
@@ -12460,7 +12497,7 @@ async function handleTalkerText(ctx: NarrowedContext<Context, Update.MessageUpda
   // The talker took over before a pending API-error retry fired, as any sender does — only now: a message that was refused above
   // changed nothing, so a usage-limit wait armed for the topic is still armed (it would otherwise end without its resume).
   cancelApiRetry(key);
-  const messageContext = getMessageContext(key, ctx.message);
+  const messageContext = await getMessageContext(key, ctx.message);
   const intake: TopicRequestIntake = { source: 'text', requesterId: getTopicRequesterId(ctx.from) };
   const sentAtMs = ctx.message.date * 1000;
   if (checkIsArrivalRoutedAtWrite(key)) {
@@ -12659,7 +12696,7 @@ bot.on(message('text'), async (ctx) => {
   // command ending or replacing the conversation → refused at the write, never the
   // guidance nor a write into the agent it ends (review 25 #1).
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, getMessageContext(key, ctx.message));
+    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, await getMessageContext(key, ctx.message));
     return;
   }
 
@@ -12804,7 +12841,7 @@ bot.on(message('text'), async (ctx) => {
   // unix seconds) rides along for the `/timestamps` injection, and a Telegram
   // REPLY or FORWARD folds its context into the prompt (see `getMessageContext`).
   if (adapter.checkIsActive(key)) {
-    const messageContext = getMessageContext(key, ctx.message);
+    const messageContext = await getMessageContext(key, ctx.message);
     await deliverActivePrompt(key, adapter, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message) });
     return;
   }
@@ -12812,7 +12849,7 @@ bot.on(message('text'), async (ctx) => {
   // A sleeping conversation (its process stopped, its session kept) is resumed by
   // the message itself (L-D4) — the prompt continues the same conversation.
   if (await resumeSleepingSessionForPrompt(key)) {
-    await deliverActivePrompt(key, getThreadAdapter(key), text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, getMessageContext(key, ctx.message), { replyToMessageId: getTelegramReplyTargetId(ctx.message) });
+    await deliverActivePrompt(key, getThreadAdapter(key), text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, await getMessageContext(key, ctx.message), { replyToMessageId: getTelegramReplyTargetId(ctx.message) });
     return;
   }
 
@@ -12873,9 +12910,11 @@ bot.on(message('voice'), async (ctx) => {
   const durationSeconds = ctx.message.voice.duration;
   const sentAtMs = ctx.message.date * 1000;
   // A Telegram REPLY on the voice note folds the quoted message into the prompt, a
-  // FORWARD of it the mark of its origin. Compute it HERE (only the handler has
-  // `ctx`); the job runs later off the update loop and only sees `key`/`bot`.
-  const messageContext = getMessageContext(key, ctx.message);
+  // FORWARD of it the mark of its origin. Start it HERE (only the handler has
+  // `ctx`); the job runs later off the update loop and only sees `key`/`bot`, and
+  // awaits it there — a replied-to image the bot fetches for it downloads meanwhile,
+  // never holding the update loop.
+  const pendingMessageContext = getMessageContext(key, ctx.message);
   // Armed LAST, right before the job is queued: nothing between here and the queue may throw and strand an armed note. The
   // clock runs from the voice's arrival, so a voice waiting in line behind an earlier one gets its note too; the job finishes it
   // the moment its text arrives, and the `finally` is the backstop for a job that never ran or ended some other way.
@@ -12883,7 +12922,7 @@ bot.on(message('voice'), async (ctx) => {
   // What the job needs to treat the transcript as a LATE ANSWER when the voice note is a reply to a set-aside question's message.
   const reply: VoiceReply = { from: ctx.from, role: speaker.role, messageId: ctx.message.message_id, replyToMessageId: getTelegramReplyTargetId(ctx.message) };
   void getVoiceTranscriptionQueue(key)
-    .run(() => processVoiceJob(key, fileId, durationSeconds, getTopicRequesterId(ctx.from), warmedEndpoint, progressNote, reply, sentAtMs, messageContext))
+    .run(() => processVoiceJob(key, fileId, durationSeconds, getTopicRequesterId(ctx.from), warmedEndpoint, progressNote, reply, sentAtMs, pendingMessageContext))
     .catch((err) => {
       console.error('[Bot] Voice job error (already handled):', err);
     })
@@ -12927,10 +12966,12 @@ async function processVoiceJob(
   progressNote: VoiceProgressNote,
   reply: VoiceReply,
   sentAtMs?: number,
-  messageContext?: MessageContext,
+  pendingMessageContext?: Promise<MessageContext | undefined>,
 ): Promise<void> {
   // Whether this voice note's recognition ended (recorded for `/doctor`); an error before that — the file link — is its end too.
   let isRecognitionSettled = false;
+  // Started by the handler; it never rejects (`getMessageContext`).
+  const messageContext = await pendingMessageContext;
   try {
     // Audit S14 / #33: `getFileLink` builds the bot-token URL in one
     // place inside Telegraf instead of us materialising the token in a
@@ -13132,23 +13173,45 @@ async function downloadIncomingFile(
   meta: TelegramFileMeta,
   onError: (text: string) => Promise<unknown>,
 ): Promise<string | null> {
-  if (checkIsFileTooBig(meta.fileSize)) {
+  const saved = await saveTelegramFileToThread(ctx.telegram, key, meta);
+  if (saved.kind === 'saved') return saved.savedPath;
+  if (saved.kind === 'tooBig') {
     await onError(t('file.too_big', { cap: FILE_DOWNLOAD_CAP_MB }));
-    return null;
+  } else {
+    // A `--local` Bot API server's file the bot cannot read: «try again» would not help — say what to fix instead.
+    await onError(saved.localFileReason ? t('file.downloadFailedWithReasonNotice', { reason: saved.localFileReason }) : t('file.download_failed'));
   }
+  return null;
+}
+
+/** How a Telegram file's fetch into the thread's files folder ended: its saved path, too big for the Bot API, or failed. */
+type TelegramFileSaveOutcome =
+  | { kind: 'saved'; savedPath: string }
+  | { kind: 'tooBig' }
+  | { kind: 'failed'; localFileReason?: string };
+
+/**
+ * @description Fetch one Telegram file into the bot-owned per-thread files folder, under the name {@link buildSavedFileName} gives it
+ * (so {@link findThreadSavedFile} finds it later), and say how it went — the one download of every file the bot takes in: a file sent
+ * to it ({@link downloadIncomingFile} turns a failure into its notice) and an image a reply points at ({@link saveRepliedImage}).
+ * `retries` overrides the download's default number of retries.
+ */
+async function saveTelegramFileToThread(
+  telegram: Telegraf['telegram'],
+  key: SessionKey,
+  meta: TelegramFileMeta,
+  options: { retries?: number } = {},
+): Promise<TelegramFileSaveOutcome> {
+  if (checkIsFileTooBig(meta.fileSize)) return { kind: 'tooBig' };
 
   let fileSource: TelegramFileSource;
   try {
-    fileSource = await getTelegramFileSource(ctx.telegram, meta.fileId);
+    fileSource = await getTelegramFileSource(telegram, meta.fileId);
   } catch (err) {
-    if (checkIsFileTooBigApiError(err)) {
-      await onError(t('file.too_big', { cap: FILE_DOWNLOAD_CAP_MB }));
-    } else {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`[Bot] getFile failed for ${meta.kind}: ${msg}`);
-      await onError(t('file.download_failed'));
-    }
-    return null;
+    if (checkIsFileTooBigApiError(err)) return { kind: 'tooBig' };
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[Bot] getFile failed for ${meta.kind}: ${msg}`);
+    return { kind: 'failed' };
   }
 
   try {
@@ -13159,18 +13222,17 @@ async function downloadIncomingFile(
     await fetchTelegramFile(fileSource, savedPath, {
       agent: telegramAgent,
       timeoutMs: DOWNLOAD_TIMEOUT_MS,
+      ...(options.retries === undefined ? {} : { retries: options.retries }),
       onRetry: (attempt, err, delayMs) => {
         console.warn(`[Bot] file download attempt ${attempt} failed (${err.message}); retrying in ${delayMs}ms`);
       },
     });
-    return savedPath;
+    return { kind: 'saved', savedPath };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn(`[Bot] file download failed after retries: ${msg}`);
-    // A `--local` Bot API server's file the bot cannot read: «try again» would not help — say what to fix instead.
     const localFileReason = getLocalBotApiFileFailureReason(err);
-    await onError(localFileReason ? t('file.downloadFailedWithReasonNotice', { reason: localFileReason }) : t('file.download_failed'));
-    return null;
+    return localFileReason ? { kind: 'failed', localFileReason } : { kind: 'failed' };
   }
 }
 
@@ -13339,7 +13401,7 @@ async function handleAlbumFile(
     messageId: ctx.message.message_id,
     albumFile: { kind: meta.kind, savedPath, fileSize: meta.fileSize },
     caption: meta.caption,
-    messageContext: getMessageContext(key, ctx.message),
+    messageContext: await getMessageContext(key, ctx.message),
     requesterId: getTopicRequesterId(ctx.from),
   });
 }
@@ -13356,9 +13418,12 @@ async function handleIncomingFile(
   await state.pushMessageId(key, ctx.message.message_id);
 
   // Album item (shares media_group_id with siblings) → batch them into one
-  // combined prompt instead of N prompts that abort each other.
+  // combined prompt instead of N prompts that abort each other. Its place in the
+  // album is recorded first, whatever the gate decides: a later reply to this one
+  // item names it («photo 2 of 7») and carries the album's caption.
   const mediaGroupId = getMediaGroupId(ctx.message);
   if (mediaGroupId) {
+    await state.recordMediaGroupItems(key, [{ mediaGroupId, messageId: ctx.message.message_id, caption: meta.caption }]);
     await handleAlbumFile(ctx, key, meta, mediaGroupId, isFromTalker);
     return;
   }
@@ -13379,7 +13444,7 @@ async function handleIncomingFile(
   // A user file is genuine user activity: the idle countdown restarts.
   notePersonActivity(key);
   // A file sent as a REPLY carries the message it answers, a forwarded one its origin, as a typed or spoken message does.
-  const messageContext = getMessageContext(key, ctx.message);
+  const messageContext = await getMessageContext(key, ctx.message);
   await deliverPromptByState(key, promptText, { source: 'file', requesterId: getTopicRequesterId(ctx.from) }, undefined, messageContext);
 }
 
@@ -17268,10 +17333,10 @@ const sendFilesToThread = createSendFilesToThread<SessionKey>({
         },
         { signal },
       ),
-    sendMediaGroup: (key, mediaGroup, signal) => {
+    sendMediaGroup: async (key, mediaGroup, signal) => {
       // Album captions already ride the first media item; group-level extra only
       // carries thread routing.
-      return bot.telegram.callApi(
+      const sent = await bot.telegram.callApi(
         'sendMediaGroup',
         {
           chat_id: getTelegramChatId(key),
@@ -17280,10 +17345,30 @@ const sendFilesToThread = createSendFilesToThread<SessionKey>({
         },
         { signal },
       );
+      await recordSentMediaGroup(key, sent);
+      return sent;
     },
   }),
   recordMessageIds: (key, messageIds) => state.pushMessageIds(key, messageIds),
 });
+
+/**
+ * @description Record an album the bot just sent (the messages Telegram answered `sendMediaGroup` with), so a later reply to one of
+ * its items names its place and carries its caption. The album is already sent: a record that cannot be written is logged, never a
+ * failed send — which the agent would be told to retry, posting the album twice.
+ */
+async function recordSentMediaGroup(key: SessionKey, sent: readonly Message[]): Promise<void> {
+  const items = sent.flatMap((message) => {
+    const mediaGroupId = getMediaGroupId(message);
+    if (mediaGroupId === undefined) return [];
+    return [{ mediaGroupId, messageId: message.message_id, caption: 'caption' in message ? message.caption : undefined }];
+  });
+  try {
+    await state.recordMediaGroupItems(key, items);
+  } catch (err) {
+    console.warn(`[Bot] ${keyToString(key)}: the album just sent could not be recorded: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
 
 /**
  * @description Land what the agent streamed before a call it just made — the text its backend still batches (or has written and

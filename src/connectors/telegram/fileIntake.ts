@@ -82,6 +82,8 @@ export interface TelegramFileMeta {
   fileSize?: number;
   /** Caption text accompanying the media, if any. */
   caption?: string;
+  /** The MIME type Telegram reports for a document (it tells an image sent as a file from any other file). */
+  mimeType?: string;
 }
 
 /**
@@ -184,9 +186,25 @@ export function getTelegramFileMeta(message: Message): TelegramFileMeta | null {
       fileName: document.file_name,
       fileSize: document.file_size,
       caption: message.caption,
+      ...(document.mime_type ? { mimeType: document.mime_type } : {}),
     };
   }
   return null;
+}
+
+/** File-name endings of an image sent as a document whose MIME type Telegram did not report. */
+const imageDocumentExtensions: readonly string[] = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'];
+
+/**
+ * @description Whether a file is an image the agent can look at: a photo, or a document that is an image (its MIME type says so,
+ * or — with none reported — its name's ending). What a reply to a file fetches for the agent when the bot has no copy of it.
+ */
+export function checkIsImageFile(meta: Pick<TelegramFileMeta, 'kind' | 'fileName' | 'mimeType'>): boolean {
+  if (meta.kind === 'photo') return true;
+  if (meta.kind !== 'document') return false;
+  if (meta.mimeType) return meta.mimeType.toLowerCase().startsWith('image/');
+  const name = meta.fileName?.toLowerCase() ?? '';
+  return imageDocumentExtensions.some((extension) => name.endsWith(extension));
 }
 
 /**

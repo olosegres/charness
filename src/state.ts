@@ -19,6 +19,7 @@ import { claudeTmuxAdapterName } from './adapters/adapterNames';
 import { resolveDefaultDataDir } from './legacyNames';
 import { stateFileName } from './stateFile';
 import { defaultDisplayVerbosityMode, normalizeDisplayVerbosityMode } from './utils/displayVerbosity';
+import { addMediaGroupItems, getValidMediaGroupRecords, type MediaGroupItem, type MediaGroupRecord } from './utils/mediaGroupRecords';
 import { defaultTopicView, parseTopicView } from './utils/topicView';
 import {
   defaultCompactGrowthTokens,
@@ -875,6 +876,12 @@ export interface StateV1 {
    */
   answerPins?: Record<string, number>;
   /**
+   * Per conversation (serialized {@link SessionKey}), the albums (Telegram media groups) the bot sent there or a person sent to it,
+   * newest last and capped (`utils/mediaGroupRecords.ts`): a reply to one album item names its place in the album and carries the
+   * album's caption, which Telegram's reply alone does not tell. Optional, dropped when empty and with the thread's binding.
+   */
+  mediaGroups?: Record<string, MediaGroupRecord[]>;
+  /**
    * Alerts of CLOSED requests that are not released yet (Telegram: still
    * pinned), keyed by request id. A request that closes while it holds an alert
    * lands here in the same save as its close, and leaves only once the release
@@ -947,7 +954,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'openRequests' | 'sleepNotes';
+type OptionalConversationMapField = 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'mediaGroups' | 'openRequests' | 'sleepNotes';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -1490,6 +1497,7 @@ export class StateStore {
       this.dropLimitEpisodeRecovered(k);
       this.dropOptionalMapEntry('answerPins', k);
       this.dropOptionalMapEntry('limitNotes', k);
+      this.dropOptionalMapEntry('mediaGroups', k);
       this.scheduleSave();
     });
   }
@@ -3965,6 +3973,26 @@ export class StateStore {
     await this.withLock(key, async () => {
       if (this.state.answerPins?.[k] === messageId) return;
       (this.state.answerPins ??= {})[k] = messageId;
+      this.scheduleSave();
+    });
+  }
+
+  // ── album records (a reply to an album item) ──
+
+  /** @description The bot's record of album `mediaGroupId` in `key`'s conversation, or `undefined` when it kept none. */
+  findMediaGroup(key: SessionKey, mediaGroupId: string): MediaGroupRecord | undefined {
+    return getValidMediaGroupRecords(this.state.mediaGroups?.[keyToString(key)]).find((record) => record.mediaGroupId === mediaGroupId);
+  }
+
+  /**
+   * @description Record album items seen in `key`'s conversation — sent by the bot or to it (`addMediaGroupItems`: merged per album,
+   * the oldest albums dropped past the cap). Rides the debounced save: a lost write only leaves a later reply without the item's place.
+   */
+  async recordMediaGroupItems(key: SessionKey, items: readonly MediaGroupItem[]): Promise<void> {
+    if (items.length === 0) return;
+    const k = keyToString(key);
+    await this.withLock(key, async () => {
+      (this.state.mediaGroups ??= {})[k] = addMediaGroupItems(getValidMediaGroupRecords(this.state.mediaGroups[k]), items);
       this.scheduleSave();
     });
   }

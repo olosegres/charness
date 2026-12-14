@@ -122,6 +122,30 @@ test('extractReplyQuote: a file name is flattened to one quoted line', () => {
   assert.equal(buildReplyQuoteBlock(quote), '[Replying to an earlier message · from: user]\n> [document: two lines.txt]');
 });
 
+test('extractReplyQuote: an album item names its place; with no caption of its own it quotes the album\'s, labelled as the album\'s', () => {
+  const quote = extractReplyQuote(makeSource({
+    replyText: undefined,
+    albumCaption: '  Mock-ups  ',
+    replyAttachment: { kind: 'photo', savedPath: '/f/x.jpg', albumPosition: { index: 2, count: 7 } },
+  }));
+  assert.equal(quote?.quotedText, '[photo 2 of 7 of an album, saved to: /f/x.jpg]\nThe album\'s caption: Mock-ups');
+});
+
+test('extractReplyQuote: the item\'s own caption and a highlighted part both win over the album\'s caption', () => {
+  const attachment = { kind: 'photo', albumPosition: { index: 1, count: 3 } };
+  assert.equal(extractReplyQuote(makeSource({ replyText: undefined, replyCaption: 'own', albumCaption: 'album', replyAttachment: attachment }))?.quotedText, '[photo 1 of 3 of an album]\nown');
+  assert.equal(extractReplyQuote(makeSource({ replyText: undefined, manualQuoteText: 'part', albumCaption: 'album', replyAttachment: attachment }))?.quotedText, '[photo 1 of 3 of an album]\npart');
+  assert.equal(extractReplyQuote(makeSource({ replyText: undefined, albumCaption: ' ', replyAttachment: attachment }))?.quotedText, '[photo 1 of 3 of an album]');
+});
+
+test('extractReplyQuote: an image the bot could not fetch says so; a saved copy wins over the failure note', () => {
+  assert.equal(extractReplyQuote(makeSource({ replyText: undefined, replyAttachment: { kind: 'photo', isFetchFailed: true } }))?.quotedText, '[photo, could not be downloaded]');
+  assert.equal(
+    extractReplyQuote(makeSource({ replyText: undefined, replyAttachment: { kind: 'document', fileName: 'a.png', savedPath: '/f/a.png', isFetchFailed: true } }))?.quotedText,
+    '[document: a.png, saved to: /f/a.png]',
+  );
+});
+
 test('extractReplyQuote: DM (no topicRootId) genuine reply → quote (topic-root guard skipped)', () => {
   const quote = extractReplyQuote(
     makeSource({ topicRootId: undefined, replyMessageId: 100, replyText: 'dm reply target' }),

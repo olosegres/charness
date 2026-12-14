@@ -197,7 +197,8 @@ import { midTurnAnswerReminderPrompt } from '../../utils/midTurnAnswerWatch';
  *  - `reply-to`    — answers `final` naming the comments of a `[reply-to:<id>,<id>]` token in the request's text in
  *    `replyToCommentIds` (what the bot then mentions; the answer's outcome is in `answers.jsonl`);
  *  - `send-file`   — calls `send_file_to_user` with the paths of a `[send-file:<path>,<path>]` token and a caption, logs the
- *    outcome to `tool-calls.jsonl`, then answers `final`;
+ *    outcome to `tool-calls.jsonl`, then answers `final` (honoured by a turn without a request too — a Telegram message — which
+ *    then just ends: several image paths make the bot send them as an album);
  *  - in any mode a `[files:<path>,<path>]` token puts those paths in the answers' `files` (what the bot attaches and shows);
  *  - `background`  — answers `final`, then reports a background task that never
  *    ends (`system/background_tasks_changed`), so the process is WORKING between
@@ -809,6 +810,13 @@ async function armWaitingJob(server: McpServerConfig, issueKey: string): Promise
     prompt: `${issueKey} [fake:answer] The run should be over: read it and answer.`,
   };
   appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: 'schedule_create', args, outcome: await callBotTool(server, 'schedule_create', args) });
+}
+
+/** The `send-file` mode: `send_file_to_user` with the paths of the text's `[send-file:<path>,<path>]` token and the fake's caption, logged. */
+async function runSendFileMode(server: McpServerConfig, issueKey: string, content: string): Promise<void> {
+  const paths = (sendFilePathsRe.exec(content)?.[1] ?? '').split(',').filter(Boolean);
+  const outcome = await callBotTool(server, fileSendToolName, { paths, caption: fakeSendFileCaption });
+  appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: fileSendToolName, args: { paths: paths.join(','), caption: fakeSendFileCaption }, outcome });
 }
 
 async function callBotTool(server: McpServerConfig, toolName: string, args: Record<string, unknown>): Promise<string> {
@@ -1592,6 +1600,8 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     // A turn that asks arms its schedule right before its question (below).
     if (!noRequestAskVariant) await armScheduledPrompt(argv, content, noRequestIssueKey);
     if (noRequestMode === 'overflow') await emitOverflowCompaction(argv, sessionId);
+    const noRequestServer = getBotMcpServer(argv);
+    if (noRequestMode === 'send-file' && noRequestServer) await runSendFileMode(noRequestServer, noRequestIssueKey, content);
     if (noRequestMode === 'usage-limit-once') {
       endTurnOnUsageLimit(sessionId, limitResetsRe.exec(content)?.[1] ?? 'in 1h');
       return;
@@ -1748,10 +1758,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
       logToolCall(attachmentToolName, { attachmentId }, await callBotTool(server, attachmentToolName, { attachmentId }));
     }
   }
-  if (state.mode === 'send-file' && server) {
-    const paths = (sendFilePathsRe.exec(content)?.[1] ?? '').split(',').filter(Boolean);
-    logToolCall(fileSendToolName, { paths: paths.join(','), caption: fakeSendFileCaption }, await callBotTool(server, fileSendToolName, { paths, caption: fakeSendFileCaption }));
-  }
+  if (state.mode === 'send-file' && server) await runSendFileMode(server, state.issueKey, content);
   if (state.mode === 'claude-profiles' && server) {
     const args: Record<string, string> = JSON.parse(profilesArgsRe.exec(content)?.[1] ?? '{}');
     logToolCall(claudeProfilesToolName, args, await callBotToolAsAgent(server, sessionId, claudeProfilesToolName, args));

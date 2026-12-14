@@ -26,7 +26,8 @@ import type {
 } from '../../platform/inbound';
 import { getElevatedMemberHandles, getElevatedMemberIds, getSenderRole, type SenderRole } from '../../accessControl';
 import { normaliseUsername } from '../../topicTalkers';
-import { getTelegramFileMeta, type TelegramFileKind, type TelegramFileMeta } from './fileIntake';
+import { getMediaGroupId, getTelegramFileMeta, type TelegramFileKind, type TelegramFileMeta } from './fileIntake';
+import { getMediaGroupPosition, type MediaGroupRecord } from '../../utils/mediaGroupRecords';
 import {
   buildReplyQuoteBlock,
   extractReplyQuote,
@@ -241,22 +242,54 @@ function getInboundAuthor(user: User | undefined): InboundAuthor {
 }
 
 /**
- * @description Finds the bot's saved copy of a file sent to the conversation
- * earlier (the file intake keeps it under `DATA_DIR`), or `undefined` once it is
- * gone or was never taken in.
+ * @description What the bot has of a file a reply points at: its saved copy (taken in when the file was sent to the conversation,
+ * or fetched for this reply), or the word that fetching one failed.
  */
-export type SavedFileFinder = (meta: TelegramFileMeta) => string | undefined;
+export type SavedFileLookup = { savedPath: string } | { isFetchFailed: true };
+
+/**
+ * @description Finds the bot's copy of a file of the conversation (the file intake keeps it under `DATA_DIR`), or `undefined` when it
+ * has none and did not try to fetch one.
+ */
+export type SavedFileFinder = (meta: TelegramFileMeta) => SavedFileLookup | undefined;
+
+/** @description Finds the bot's record of an album of the conversation by its `media_group_id`, or `undefined` when it kept none. */
+export type MediaGroupFinder = (mediaGroupId: string) => MediaGroupRecord | undefined;
+
+/**
+ * @description What the bot knows of a replied-to file beyond the message Telegram embeds: its own copy of the file and its record of
+ * the album the file belongs to. Both optional: without them the quote names the file only.
+ */
+export interface ReplyFileLookups {
+  findSavedFile?: SavedFileFinder;
+  findMediaGroup?: MediaGroupFinder;
+}
 
 /**
  * @description The file a replied-to message carries, for the quote to name: a
  * voice note (never saved, its transcript went to the agent) or one of the six
- * intake kinds, with the bot's saved copy when `findSavedFile` has one.
+ * intake kinds, with the bot's copy (or the word that fetching it failed) and,
+ * for an album item, its place in the album the bot recorded.
  */
-function getReplyQuoteAttachment(replied: Message, findSavedFile?: SavedFileFinder): ReplyQuoteAttachment | undefined {
+function getReplyQuoteAttachment(replied: Message, lookups: ReplyFileLookups, mediaGroup: MediaGroupRecord | undefined): ReplyQuoteAttachment | undefined {
   if ('voice' in replied && replied.voice) return { kind: 'voice' };
   const meta = getTelegramFileMeta(replied);
   if (!meta) return undefined;
-  return { kind: meta.kind, fileName: meta.fileName, savedPath: findSavedFile?.(meta) };
+  const saved = lookups.findSavedFile?.(meta);
+  const albumPosition = mediaGroup ? getMediaGroupPosition(mediaGroup, replied.message_id) : undefined;
+  return {
+    kind: meta.kind,
+    fileName: meta.fileName,
+    ...(saved && 'savedPath' in saved ? { savedPath: saved.savedPath } : {}),
+    ...(saved && 'isFetchFailed' in saved ? { isFetchFailed: true } : {}),
+    ...(albumPosition ? { albumPosition } : {}),
+  };
+}
+
+/** The bot's record of the album the replied-to message belongs to, when it is an album item and the bot kept one. */
+function findRepliedMediaGroup(replied: Message, lookups: ReplyFileLookups): MediaGroupRecord | undefined {
+  const mediaGroupId = getMediaGroupId(replied);
+  return mediaGroupId === undefined ? undefined : lookups.findMediaGroup?.(mediaGroupId);
 }
 
 /** Who first wrote a replied-to message that was itself forwarded into the topic, or `undefined` when it was not. */
@@ -330,6 +363,16 @@ export function getTelegramReplyTargetId(message: Message): number | null {
 }
 
 /**
+ * @description The file a message REPLIES to (a genuine reply, {@link getTelegramReplyTargetId}), or `null` when it replies to no
+ * file — what the bot may fetch a copy of before it reads the message's context.
+ */
+export function getRepliedFileMeta(message: Message): TelegramFileMeta | null {
+  const replied = 'reply_to_message' in message ? message.reply_to_message : undefined;
+  if (!replied || getTelegramReplyTargetId(message) === null) return null;
+  return getTelegramFileMeta(replied);
+}
+
+/**
  * @description The name a forum topic was CREATED with, as the root message a client attaches to a message typed in the topic carries it
  * (`reply_to_message.forum_topic_created`); `null` when the message carries none (General, a private chat, a genuine reply Telegram
  * embeds without it). The topic may have been renamed since — a name to offer, never one to trust.
@@ -350,16 +393,18 @@ function getReplyQuoteSource(
   message: Message,
   identity: TelegramBotIdentity,
   access: TelegramMessageAccess,
-  findSavedFile?: SavedFileFinder,
+  lookups: ReplyFileLookups = {},
 ): ReplyQuoteSource | undefined {
   const replied = 'reply_to_message' in message ? message.reply_to_message : undefined;
   if (!replied) return undefined;
   const author = getReplyQuoteAuthor(replied, identity, access);
+  const mediaGroup = findRepliedMediaGroup(replied, lookups);
   return {
     manualQuoteText: 'quote' in message ? message.quote?.text : undefined,
     replyText: 'text' in replied ? replied.text : undefined,
     replyCaption: 'caption' in replied ? replied.caption : undefined,
-    replyAttachment: getReplyQuoteAttachment(replied, findSavedFile),
+    albumCaption: mediaGroup?.caption,
+    replyAttachment: getReplyQuoteAttachment(replied, lookups, mediaGroup),
     ...getReplyTargetSource(message, replied),
     authorKind: author.kind,
     authorName: author.name,
@@ -399,15 +444,16 @@ function getInboundReplyTo(
  * (no reply, the topic root, a service message, nothing quotable). One reader for
  * all of them, so a spoken reply or a file sent as a reply carries exactly the
  * block a typed reply to the same message does. A reply TO a file names that
- * file, with the path `findSavedFile` returns for it.
+ * file, with the copy `lookups.findSavedFile` returns for it and, for an album
+ * item, its place in the album and the album's caption (`lookups.findMediaGroup`).
  */
 export function getTelegramReplyQuoteBlock(
   message: Message,
   identity: TelegramBotIdentity,
   access: TelegramMessageAccess,
-  findSavedFile?: SavedFileFinder,
+  lookups: ReplyFileLookups = {},
 ): string | undefined {
-  return buildReplyQuoteBlock(extractReplyQuote(getReplyQuoteSource(message, identity, access, findSavedFile))) ?? undefined;
+  return buildReplyQuoteBlock(extractReplyQuote(getReplyQuoteSource(message, identity, access, lookups))) ?? undefined;
 }
 
 /**
@@ -501,12 +547,12 @@ export function getTelegramMessageContext(
   message: Message,
   identity: TelegramBotIdentity,
   access: TelegramMessageAccess,
-  findSavedFile?: SavedFileFinder,
+  lookups: ReplyFileLookups = {},
 ): MessageContext | undefined {
   const sender = getNonOperatorSender(message, access);
   const block = joinMessageContextBlocks([
     sender?.mark,
-    getTelegramReplyQuoteBlock(message, identity, access, findSavedFile),
+    getTelegramReplyQuoteBlock(message, identity, access, lookups),
     getTelegramForwardedMark(message),
   ]);
   if (block === undefined) return undefined;

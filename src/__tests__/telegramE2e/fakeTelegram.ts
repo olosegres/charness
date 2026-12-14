@@ -7,6 +7,8 @@
  * back what the bot posted, edited, pinned and unpinned in each topic. A voice
  * note's file is served the way Telegram serves it (`getFile`, then a download from
  * `/file/bot<token>/<path>`), so the whole voice path can run against a fake engine —
+ * and so are the photos of an album the BOT sends (`sendMediaGroup`, a multipart upload
+ * the fake reads), each stored as a photo message a reply can point at —
  * or, for a fake started in `localMode`, the way a self-hosted Bot API server run with
  * `--local` hands it over: `getFile` answers the absolute path of the file on its own
  * disk, and no file is served over HTTP.
@@ -101,6 +103,12 @@ export interface FakeTelegramMessage {
   entities?: Array<{ type: 'bot_command'; offset: number; length: number } | { type: 'text_mention'; offset: number; length: number; user: TelegramUser }>;
   /** A voice note: its message carries no `text` on the wire (the stored `text` is just ''). */
   voice?: FakeTelegramVoice;
+  /** A photo the bot sent (`sendMediaGroup`): like a voice note, no `text` on the wire; its file is served by `getFile`. */
+  photo?: FakeTelegramPhotoSize[];
+  /** The caption a photo the bot sent carries (an album's rides its first item). */
+  caption?: string;
+  /** The album a photo the bot sent belongs to: every item of one `sendMediaGroup` shares it. */
+  media_group_id?: string;
   reply_markup?: { inline_keyboard: Array<Array<FakeTelegramInlineButton>> };
   /** The `disable_notification` the send carried (bot messages only). */
   isSilent?: boolean;
@@ -147,6 +155,24 @@ export interface FakeOperatorMessageOptions {
   replyToMessageId?: number;
   /** Where the message was first written. */
   forwardOrigin?: FakeForwardOrigin;
+}
+
+/** One size of a photo, as the Bot API lists them (the fake stores one, the upload itself). */
+export interface FakeTelegramPhotoSize {
+  file_id: string;
+  file_unique_id: string;
+  width: number;
+  height: number;
+  file_size: number;
+}
+
+/** The pixel size the fake reports for every photo the bot uploads (it does not read the image). */
+const sentPhotoSidePx = 64;
+
+/** A request body as the fake reads it: the fields, and the files a multipart upload carried, by their part name. */
+interface FakeRequestBody {
+  payload: Record<string, unknown>;
+  uploads: Map<string, Buffer>;
 }
 
 /** The `voice` object of a voice-note message. */
@@ -228,9 +254,9 @@ function getPrivateChat(user: TelegramUser): FakePrivateChat {
 
 /** A stored message as the Bot API embeds it in a reply: a voice note without `text`. */
 function embedAsReplied(message: FakeTelegramMessage): FakeRepliedMessage {
-  if (!message.voice) return message;
-  const { text: _noText, ...voiceOnly } = message;
-  return voiceOnly;
+  if (!message.voice && !message.photo) return message;
+  const { text: _noText, ...fileOnly } = message;
+  return fileOnly;
 }
 
 /** `/command args` → the `bot_command` entity Telegram attaches to a typed command. */
@@ -711,7 +737,7 @@ export class FakeTelegram {
     threadId: number | null,
     text: string,
     from: TelegramUser,
-    extra: Pick<FakeTelegramMessage, 'entities' | 'reply_markup' | 'isSilent' | 'parseMode' | 'voice'> = {},
+    extra: Pick<FakeTelegramMessage, 'entities' | 'reply_markup' | 'isSilent' | 'parseMode' | 'voice' | 'photo' | 'caption' | 'media_group_id'> = {},
     chat: TelegramChat | FakePrivateChat = this.chat,
   ): FakeTelegramMessage {
     const message: FakeTelegramMessage = {
@@ -724,6 +750,9 @@ export class FakeTelegram {
       text,
       ...(extra.entities ? { entities: extra.entities } : {}),
       ...(extra.voice ? { voice: extra.voice } : {}),
+      ...(extra.photo ? { photo: extra.photo } : {}),
+      ...(extra.caption ? { caption: extra.caption } : {}),
+      ...(extra.media_group_id ? { media_group_id: extra.media_group_id } : {}),
       ...(extra.reply_markup ? { reply_markup: extra.reply_markup } : {}),
       ...(extra.isSilent !== undefined ? { isSilent: extra.isSilent } : {}),
       ...(extra.parseMode !== undefined ? { parseMode: extra.parseMode } : {}),
@@ -782,16 +811,61 @@ export class FakeTelegram {
     return message && !message.isDeleted ? message : { ok: false, error_code: 400, description: 'Bad Request: message to edit not found' };
   }
 
-  private async readJsonBody(request: http.IncomingMessage): Promise<Record<string, unknown>> {
+  /**
+   * A request's body: JSON, or the multipart form telegraf sends a file upload as — its text fields as strings (a JSON field like
+   * `media` stays the JSON text) and its files by part name, which `attach://<name>` in a `media` item points at.
+   */
+  private async readBody(request: http.IncomingMessage): Promise<FakeRequestBody> {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
-    const raw = Buffer.concat(chunks).toString('utf8');
-    if (!raw) return {};
+    const raw = Buffer.concat(chunks);
+    const uploads = new Map<string, Buffer>();
+    if (raw.length === 0) return { payload: {}, uploads };
     const contentType = request.headers['content-type'] ?? '';
-    if (!contentType.includes('application/json')) {
-      throw new Error(`the fake Telegram API reads JSON bodies only; got content-type "${contentType}"`);
+    if (contentType.includes('application/json')) return { payload: JSON.parse(raw.toString('utf8')), uploads };
+    if (!contentType.includes('multipart/form-data')) {
+      throw new Error(`the fake Telegram API reads JSON and multipart bodies only; got content-type "${contentType}"`);
     }
-    return JSON.parse(raw);
+    const form = await new Response(raw, { headers: { 'content-type': contentType } }).formData();
+    const payload: Record<string, unknown> = {};
+    for (const [name, value] of form.entries()) {
+      if (typeof value === 'string') payload[name] = value;
+      else uploads.set(name, Buffer.from(await value.arrayBuffer()));
+    }
+    return { payload, uploads };
+  }
+
+  /**
+   * `sendMediaGroup` of photos the bot uploads: each item becomes a photo message of one album (a shared `media_group_id`, the
+   * caption only where the bot put it), its upload a registered file `getFile` serves — the photo a later reply points at. The answer
+   * is the album's messages in order, as the Bot API gives them. Another media type is refused: the fake models photo albums only.
+   */
+  private sendPhotoAlbum(payload: Record<string, unknown>, uploads: Map<string, Buffer>): ApiOk | ApiError {
+    const media: Array<{ type?: string; media?: string; caption?: string }> = JSON.parse(String(payload.media ?? '[]'));
+    if (media.length < 2 || media.some((item) => item.type !== 'photo')) {
+      return { ok: false, error_code: 400, description: 'Bad Request: the fake models albums of 2 or more photos only' };
+    }
+    const threadId = Number(payload.message_thread_id ?? generalTopicThreadId);
+    const chat = this.getGroup(payload).chat;
+    const mediaGroupId = `fake-album-${this.nextMessageId}`;
+    const sent: FakeRepliedMessage[] = [];
+    for (const item of media) {
+      const bytes = uploads.get(String(item.media).replace(/^attach:\/\//, ''));
+      if (!bytes) return { ok: false, error_code: 400, description: `Bad Request: no upload for ${String(item.media)}` };
+      const fileId = `sent-photo-${this.nextMessageId}`;
+      this.registerFile(fileId, bytes);
+      const photo: FakeTelegramPhotoSize = { file_id: fileId, file_unique_id: `unique-${fileId}`, width: sentPhotoSidePx, height: sentPhotoSidePx, file_size: bytes.length };
+      const message = this.storeMessage(threadId, '', this.options.botUser, { photo: [photo], media_group_id: mediaGroupId, ...(item.caption ? { caption: item.caption } : {}) }, chat);
+      sent.push(embedAsReplied(message));
+    }
+    return { ok: true, result: sent };
+  }
+
+  /** @description The bytes the fake serves for file `fileId` (a registered one, or a photo the bot uploaded). */
+  getFileBytes(fileId: string): Buffer {
+    const file = this.files.get(fileId);
+    if (!file) throw new Error(`no file ${fileId}`);
+    return file.bytes;
   }
 
   /** `GET /file/bot<token>/<file_path>`: the bytes of a registered file. */
@@ -834,8 +908,9 @@ export class FakeTelegram {
       return;
     }
     let payload: Record<string, unknown>;
+    let uploads: Map<string, Buffer>;
     try {
-      payload = await this.readJsonBody(request);
+      ({ payload, uploads } = await this.readBody(request));
     } catch (error) {
       response.writeHead(400, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ ok: false, error_code: 400, description: error instanceof Error ? error.message : String(error) }));
@@ -849,7 +924,7 @@ export class FakeTelegram {
       response.end(JSON.stringify({ ok: false, error_code: failure.errorCode, description: failure.description }));
       return;
     }
-    const answer = await this.dispatch(method, payload, request.socket);
+    const answer = await this.dispatch(method, payload, request.socket, uploads);
     const holdIndex = this.responseHolds.findIndex((hold) => hold.method === method && hold.isMatch(payload));
     if (holdIndex >= 0) {
       const [{ release }] = this.responseHolds.splice(holdIndex, 1);
@@ -890,7 +965,7 @@ export class FakeTelegram {
     this.callFailures.push({ method, description, errorCode, isMatch });
   }
 
-  private async dispatch(method: string, payload: Record<string, unknown>, socket: Socket): Promise<ApiOk | ApiError> {
+  private async dispatch(method: string, payload: Record<string, unknown>, socket: Socket, uploads: Map<string, Buffer>): Promise<ApiOk | ApiError> {
     if (this.deletedGroupIds.has(Number(payload.chat_id))) return { ok: false, error_code: 400, description: 'Bad Request: chat not found' };
     switch (method) {
       case 'getMe':
@@ -964,6 +1039,8 @@ export class FakeTelegram {
         }, this.getGroup(payload).chat);
         return { ok: true, result: message };
       }
+      case 'sendMediaGroup':
+        return this.sendPhotoAlbum(payload, uploads);
       case 'editMessageText': {
         const message = this.getMessageOrError(payload);
         if ('ok' in message) return message;
