@@ -524,7 +524,7 @@ export const frDict: Record<string, string> = {
   'compact.done_tokens': '✅ Contexte compacté : {pre} → {post} tokens.',
   'compact.summaryHeader': '📄 Résumé du compactage :',
   'compact.selfReviewHeader': '💡 Auto-analyse de l\'agent : que corriger dans les instructions pour ne pas répéter les erreurs',
-  'compact.skillsGivenTwiceNotice': '🔁 Ce compactage a donné deux fois les mêmes skills à l\'agent : {skills} — environ {tokens} tokens en trop. Rien à faire pour l\'instant ; si vous le voyez souvent, prévenez ceux qui maintiennent le bot. À désactiver dans /compact_on_idle dans General.',
+  'compact.skillsGivenTwiceNotice': '🔁 Lors de ce compactage, l\'agent a reçu deux fois les mêmes skills : {skills} — environ {tokens} tokens en trop. Vous n\'avez rien à faire pour l\'instant ; si vous le voyez souvent, prévenez ceux qui maintiennent le bot. Vous pouvez désactiver cet avis avec /compact_on_idle dans le sujet General.',
   'compact.start_agent_first': 'Aucune session active. Démarrez d\'abord un agent (/claude ou /opencode).',
   'compact.unsupported_backend': 'Le compactage du contexte n\'est pas pris en charge pour {label}.',
   'compact.model_unresolved': '⚠️ Compactage impossible : aucun modèle n\'est résolu pour cette session. Choisissez-en un avec /model puis réessayez.',
