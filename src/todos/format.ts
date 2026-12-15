@@ -85,6 +85,30 @@ export function formatOwnTodoList(items: readonly TodoItem[], nowMs: number): st
   return lines.join('\n');
 }
 
+/** What a changed item's line says of its status (a queued item adds its place in the queue). */
+const todoStatusMarks: Readonly<Record<TodoItem['status'], string>> = { inWork: '▶', queued: '▷', done: '✓', dropped: '✗' };
+const todoStatusWords: Readonly<Record<TodoItem['status'], string>> = { inWork: 'in work', queued: 'queued', done: 'done', dropped: 'dropped' };
+
+/**
+ * @description What a `todo_update` result says after its opening line: one line per item the call changed (`▷ t5 queued #3: Write notes`,
+ * the queued ones with their place), `Queue now: …` when the call reordered the items that stay queued, and the list's counts — never the
+ * whole list, which the agent wrote itself and `todo_read` shows. `previousItems` / `items`: the list before and after the call.
+ */
+export function formatTodoUpdateChanges(previousItems: readonly TodoItem[], items: readonly TodoItem[], changedIds: readonly string[]): string {
+  const queue = getQueuedTodoItems(items);
+  const lines = changedIds.flatMap((id) => items.filter((item) => item.id === id)).map((item) => {
+    const place = item.status === 'queued' ? ` #${queue.indexOf(item) + 1}` : '';
+    return `${todoStatusMarks[item.status]} ${item.id} ${todoStatusWords[item.status]}${place}: ${item.title}${formatOwnItemDetails(item)}`;
+  });
+  // A reorder is what moved among the items queued both before and after; an item that joined or left the queue has its own line.
+  const previousQueueIds = getQueuedTodoItems(previousItems).map((item) => item.id);
+  const queueIds = queue.map((item) => item.id);
+  const isQueueReordered = queueIds.filter((id) => previousQueueIds.includes(id)).join() !== previousQueueIds.filter((id) => queueIds.includes(id)).join();
+  if (isQueueReordered) lines.push(`Queue now: ${queueIds.join(', ')}.`);
+  lines.push(`Your list: ${getInWorkTodoItems(items).length} in work, ${queue.length} queued — todo_read shows it whole.`);
+  return lines.join('\n');
+}
+
 /** @description Older closed items (done and dropped) for `todo_read`'s history, most recent first. */
 export function formatTodoHistory(items: readonly TodoItem[]): string {
   if (items.length === 0) return 'History: nothing closed yet.';

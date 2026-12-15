@@ -29,10 +29,11 @@ export interface TodoUpdateArgs {
 /**
  * @name TodoUpdateResult
  * @description The updated file, or the reasons nothing was applied. `isChanged` = the content moved (a new
- * revision); `createdIds` are the ids given to the new items, in call order.
+ * revision); `createdIds` are the ids given to the new items, in call order; `changedIds` every item the call created or
+ * whose content (title, status, note, ref) it changed, in call order, each once.
  */
 export type TodoUpdateResult =
-  | { ok: true; file: TodoTopicFile; isChanged: boolean; createdIds: string[] }
+  | { ok: true; file: TodoTopicFile; isChanged: boolean; createdIds: string[]; changedIds: string[] }
   | { ok: false; errors: string[] };
 
 /** Line breaks, tabs and the other control characters, in runs, with the spaces around them. */
@@ -85,6 +86,7 @@ export function applyTodoUpdate(file: TodoTopicFile, args: TodoUpdateArgs, nowMs
   let items = [...file.items];
   let nextItemNumber = file.nextItemNumber;
   const createdIds: string[] = [];
+  const changedIds: string[] = [];
   let isOrderChanged = false;
   let isContentChanged = false;
 
@@ -112,6 +114,7 @@ export function applyTodoUpdate(file: TodoTopicFile, args: TodoUpdateArgs, nowMs
       items.push(getItemWithTextField(getItemWithTextField(created, 'note', patch.note), 'ref', patch.ref));
       if (patch.position === 'top') items = getTodoItemsWithMovedItem(items, id, 'top');
       createdIds.push(id);
+      changedIds.push(id);
       return;
     }
     const current = items.find((item) => item.id === patch.id);
@@ -132,6 +135,7 @@ export function applyTodoUpdate(file: TodoTopicFile, args: TodoUpdateArgs, nowMs
     }, 'note', patch.note), 'ref', patch.ref);
     const isItemChanged = !checkIsSameTodoContent(current, patched);
     isContentChanged ||= isItemChanged;
+    if (isItemChanged && !changedIds.includes(current.id)) changedIds.push(current.id);
     const updated = isItemChanged ? { ...patched, updatedAt: nowMs } : patched;
     items = items.map((item) => (item.id === current.id ? updated : item));
     if (patch.position !== undefined && checkIsOpenTodoItem(updated)) {
@@ -161,6 +165,7 @@ export function applyTodoUpdate(file: TodoTopicFile, args: TodoUpdateArgs, nowMs
     ok: true,
     isChanged,
     createdIds,
+    changedIds,
     file: {
       ...file,
       items,

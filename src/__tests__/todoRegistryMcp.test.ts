@@ -157,7 +157,8 @@ describe('todo_update / todo_read over the bot MCP server', () => {
     assert.equal(added.isError, false);
     assert.match(added.text, /^Saved\. New items: t1, t2\./);
     const patched = await callTool(client, 'todo_update', { items: [{ id: 't2', position: 'top', ref: 'PROJ-99' }] });
-    assert.match(patched.text, /1\. t2 Fix the footer \[PROJ-99\]/);
+    assert.match(patched.text, /^Saved\.\n▷ t2 queued #1: Fix the footer \[PROJ-99\]\nYour list: 1 in work, 1 queued — todo_read shows it whole\./, 'only the changed item with its place and the counts — never the whole list');
+    assert.doesNotMatch(patched.text, /t1 Export to PDF/);
     const read = await callTool(client, 'todo_read', {});
     assert.match(read.text, /▶ in work:\n {2}t1 Export to PDF/);
     assert.equal(registry.getTopic(jiraKey).items.length, 2, 'the issue\'s own list');

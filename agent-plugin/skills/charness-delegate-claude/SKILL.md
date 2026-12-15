@@ -13,8 +13,8 @@ effort per role); this one wins on the launch, the account, detaching and the wa
 ## Account, model, effort
 
 - The account is `charness-orchestration` § Accounts and usage limits: call `claude_profiles` first — never launch or resume a worker
-  without it — and start the worker with `CLAUDE_CONFIG_DIR=<configDir>` of the account it names (nothing when its `configDir` is
-  null); without it the worker drains YOUR account.
+  without it — and start the worker with the `CLAUDE_CONFIG_DIR=<dir>` its first line names (nothing for the default profile);
+  without it the worker drains YOUR account.
 - Confirm the login under that directory: `env -u ANTHROPIC_API_KEY claude auth status --text`.
 - The first `system`/`init` event must name the requested model; on a mismatch stop the worker and tell the user.
 
@@ -26,9 +26,9 @@ The first of these that names the worker's model decides its CLI, model and effo
    instructions — or an agent `.md` frontmatter;
 2. a general delegate skill the session lists that names this role's model or effort (what it leaves out is the
    model's own default);
-3. `worker` of `claude_profiles` asked with the worker's `role` (the tool says what each role covers): the bot's
-   default — your own instructions win; `worker.cli: opencode` → launch it with `charness-delegate-opencode`;
-4. `worker.unavailable` set, or the tool refuses `role` → the CLI, model and effort this conversation runs on.
+3. the launch the first line of `claude_profiles` asked with the worker's `role` opens with (the tool says what each role
+   covers): the bot's default — your own instructions win; an `opencode run` launch → launch it with `charness-delegate-opencode`;
+4. the role cannot run here (its first line says why), or the tool refuses `role` → the CLI, model and effort this conversation runs on.
 
 A NEW worker, a hand-over included, takes what this order gives now; a resumed one keeps its first run's model and
 effort (a change empties its prompt cache) — ask `claude_profiles` with that model, not the role.
@@ -43,7 +43,7 @@ effort (a change empties its prompt cache) — ask `claude_profiles` with that m
 2. Run it in the target checkout:
 
 ```bash
-setsid nohup env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR="<configDir>" \
+setsid nohup env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR="<dir>" \
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 BASH_MAX_TIMEOUT_MS=7200000 \
   claude -p --session-id "<uuid>" --model "<model>" --effort "<effort>" \
   --dangerously-skip-permissions \
@@ -93,6 +93,6 @@ printf '%s\n' "<uuid>" > "<run-dir>/session"
   run's log — never from memory or a shortened prefix.
 - Keep the model, effort and flags of the first run.
 - The account of a resume — where it runs, a hand-over to a NEW worker, a run stopped by a usage limit — is
-  `charness-orchestration` § Accounts and usage limits. Launch under the `configDir` of `resume.profile` and record that name.
+  `charness-orchestration` § Accounts and usage limits. Launch under the `CLAUDE_CONFIG_DIR` the answer names and record that account's id.
 - To stop a worker: confirm the PID is that worker (`ps -o args= -p <pid>`), `kill -TERM <pid>`, confirm it is
   gone. Never kill by name, never a process you did not start.

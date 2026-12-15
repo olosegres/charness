@@ -121,7 +121,7 @@ Every account the bot works with, on one screen, in two sections. **Claude Code*
 
 The usage lines give each window's percentage USED and when it resets as a time from now (`5h 5% 🔄 in 4h · week 20% 🔄 in 5d 8h · Fable 4% 🔄 in 5d 8h`; «🔄 in 2h», «🔄 in 2d 1h», «🔄 in 30m»; Fable only on a plan that has its own weekly window); when the 5h window's reset is unknown the weekly one is shown in its place, and with no reset at all only the percentage. Each named OpenCode login has its own usage figures; a usage limit marks only the account that hit it, and the `/limits_autoswitch` list can hold a named login, so a topic can move on to another login of the same model. What happens when an account hits a usage limit is set in `/limits_autoswitch`. Text forms: `/accounts add <name>`, `/accounts add <name> api`, `/accounts add <name> id:<id>` (choose the internal id yourself), `/accounts use <name>`, `/accounts use <provider>/<model>` (an OpenCode model, in a topic), `/accounts login <name>`, `/accounts remove <name>`, `/accounts autoswitch on|off` — `<name>` is any account's display name (Claude first, then OpenCode) or a Claude account's id, case ignored. `/account`, `/connect [provider [key]]` and `/disconnect [provider]` still work as hidden aliases (the menu lists only `/accounts`).
 
-For detached workers, agents read `openCodeAccounts` in `claude_profiles` (or `charness claude-profiles`): every OpenCode account of every provider — OpenCode's own login of each provider and every named login — with a ChatGPT login's email, plan and usage, and the environment a worker on it runs with (a named login's worker never takes its provider's key from the agent's environment). They choose by provider; a worker resumes with the same account environment.
+For detached workers, agents read the OpenCode lines of `claude_profiles` (or `charness claude-profiles`): every signed-in OpenCode account of every provider — OpenCode's own login of each provider and every named login — with a ChatGPT login's plan and usage, and the environment a worker on it runs with: the data home and the variables to unset, the ones every account shares once in the section's header (a named login's worker never takes its provider's key from the agent's environment). The full records (`openCodeAccounts`, with a ChatGPT login's email) come with `verbose: true` or `--json`. They choose by provider; a worker resumes with the same account environment.
 
 #### Several accounts
 
@@ -408,13 +408,22 @@ so one account's usage limit does not stop every topic.
   `claude` (a worker, a reviewer) asks the bot's `claude_profiles` MCP tool
   — optionally with the model it will run, or with the worker's **role** when nothing
   it follows names the model ([`/workers`](#workers): the answer then leads with the
-  role's CLI, model and effort) — and gets every
-  profile with its windows plus `recommended`. **Your `/limits_autoswitch` list says
+  role's CLI, model and effort) — and gets a **short answer**, like your `/limits`: the
+  verdict on its first line (the account to start under with its `CLAUDE_CONFIG_DIR`, a
+  hand-over, or that nothing is usable and which account frees up when), then one line per
+  account — its id, the name you gave it, usable or why not, its windows or API credit — and one
+  line per signed-in OpenCode account with the environment a worker on it needs. No emails, no
+  empty fields. The whole report (every field named below) comes only with `verbose: true`, the
+  shape of `charness claude-profiles --json`. Asked again within the hour with nothing changed that
+  would move a pick (an account's state, a weekly window by 10 points, the five-hour window past
+  90 %), the tool answers the fresh first line and one line saying the accounts are as in that call;
+  a compaction or a new session of that conversation makes the next answer full again.
+  **Your `/limits_autoswitch` list says
   which accounts an agent may be pointed at:** once it holds any Claude account, only
   the accounts with an enabled entry there are recommended (to a new worker and to a
-  resumed one alike); an account the list leaves out or has only 🚫 entries for is shown
-  with `chainExclusion` (`notListed` / `switchedOff`, and the first line of the answer
-  names it) and is never `recommended`. A list with no Claude entry (empty, or OpenCode
+  resumed one alike); an account the list leaves out or has only 🚫 entries for says so on
+  its line (`chainExclusion` `notListed` / `switchedOff` in the report, and the first line of
+  the answer names it) and is never `recommended`. A list with no Claude entry (empty, or OpenCode
   only) restricts nothing: every signed-in subscription account is open, an account billed
   to API credits is not. Among the open accounts, an account billed to API credits goes
   **first** while it is signed in, not limited, its credit is not marked used up and the
@@ -430,7 +439,8 @@ so one account's usage limit does not stop every topic.
   the lower five-hour percent decides; an unknown reset ranks after every known
   one. A **resumed** worker
   passes `currentProfile` (the profile it last ran on) and `lastRunEndedAt` (the last write of its
-  log; left out it counts as cold). The answer carries `resume`: the old worker is **never
+  log; left out it counts as cold). The answer then says `resume: …` or opens with `hand over: …`
+  (`resume` in the report): the old worker is **never
   dragged onto another account** — `handOver` says to give its work to a **new** worker on the
   account named (a reviewer already running there may apply its own findings, then a fresh reviewer
   checks the result), `resume` to continue the session under the account named. It hands over when the
@@ -457,12 +467,12 @@ so one account's usage limit does not stop every topic.
   resumed session leaves is not in it). The first line of the answer states why:
   it stays on the warm account, moved (the account stopped on a limit or can no
   longer run), API credit first, soonest weekly reset, or none usable. The agent then
-  starts the child with `CLAUDE_CONFIG_DIR=<configDir>` (`null` = the default
-  profile: set nothing). Each profile carries its fixed id as `name` (what an agent
-  records and passes back as `currentProfile`) and, as `label`, what you call it in
-  `/accounts` (its display name; «Main» for `~/.claude` until renamed, the id for an
-  account with no display name) — the word an agent uses when it tells you about the
-  account; `charness claude-profiles` prints it as `«label»` after the id. The bot refreshes the usage figures before it answers, and
+  starts the child with the `CLAUDE_CONFIG_DIR=<dir>` that line names (the default
+  profile: set nothing). Each account's line starts with its fixed id (`name` in the report:
+  what an agent records and passes back as `currentProfile`), then, as `«label»`, what you call
+  it in `/accounts` (its display name; «Main» for `~/.claude` until renamed; left out when it
+  is the id) — the word an agent uses when it tells you about the account;
+  `charness claude-profiles` prints it the same way. The bot refreshes the usage figures before it answers, and
   the tool answers within 10 seconds from the last figures instead of hanging: a
   slower refresh goes on in the background, each profile says when its figures
   were read, and a profile whose usage poll was given up on (it ran past 30
@@ -878,7 +888,9 @@ changed since the agent last saw them, and nothing when none did:
   ▶ README "how it works" section
 ```
 
-The agent's own `todo_update` answers the same way, so every update is an overlap check. A change in another topic
+The agent's own `todo_update` answers with the board's changes too, so every update is an overlap check; of its own
+list it repeats only the items that call changed (a queued one with its place) and the counts — the agent wrote the
+rest itself, and `todo_read` shows the whole list. A change in another topic
 never wakes an agent by itself: an idle or sleeping agent learns of it at its next prompt or update, and a **working**
 one in the middle of its turn — Claude with the result of its next tool call (a hook the bot adds to every Claude
 session it starts), OpenCode as a short message it reads between steps. The board is capped (five items of

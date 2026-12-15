@@ -63,6 +63,7 @@ import {
   type SchedulerMcpDeps,
 } from '../scheduler/mcpSurface';
 import { claudeProfileNameMaxLength } from '../utils/claudeProfiles';
+import { createClaudeProfilesAnswerMemo, type ClaudeProfilesAnswerMemo } from '../utils/claudeProfilesAnswer';
 import { resetLegacyNameState } from '../legacyNames';
 import { Agent, request, type ClientRequest } from 'node:http';
 import { connect, Server, Socket } from 'node:net';
@@ -339,9 +340,10 @@ describe('the bot-MCP tool digest (lifecycle plan L4)', () => {
       listClaudeProfiles: async ({ model }) => ({ model, relevantBuckets: [], recommended: null, pickReason: 'none', nextAvailable: null, launchOrder: [], profiles: [] }),
     };
     const takenInputs = getBotMcpToolDefinitions(deps, 'telegram').find((definition) => definition.name === 'claude_profiles')?.inputKeys ?? [];
-    assert.deepEqual(takenInputs, ['currentProfile', 'isStoppedByLimit', 'lastRunEndedAt', 'model', 'role']);
+    assert.deepEqual(takenInputs, ['currentProfile', 'isStoppedByLimit', 'lastRunEndedAt', 'model', 'role', 'verbose']);
     const skillsDir = path.join(__dirname, '..', '..', 'agent-plugin', 'skills');
-    const namedByTheSkills = takenInputs.filter((input) => input !== 'model');
+    // `verbose` is for debugging: no skill needs to teach it.
+    const namedByTheSkills = takenInputs.filter((input) => input !== 'model' && input !== 'verbose');
     const namedInputs = new Set<string>();
     for (const folder of fs.readdirSync(skillsDir)) {
       const text = fs.readFileSync(path.join(skillsDir, folder, 'SKILL.md'), 'utf8');
@@ -354,7 +356,7 @@ describe('the bot-MCP tool digest (lifecycle plan L4)', () => {
   it('the account rules have ONE home: the orchestration add-on says what to do when nothing is usable AND no account names when it frees up; the Claude delegate skill points there and repeats none of it', () => {
     const skillsDir = path.join(__dirname, '..', '..', 'agent-plugin', 'skills');
     const orchestration = fs.readFileSync(path.join(skillsDir, 'charness-orchestration', 'SKILL.md'), 'utf8');
-    assert.match(orchestration, /`nextAvailable`\s+(?:is\s+)?null\s+too/, 'it covers a null nextAvailable');
+    assert.match(orchestration, /`none\s+usable`\s+with\s+no\s+instant/, 'it covers a nothing-usable answer that names no instant');
     assert.match(orchestration, /native\s+question/, 'it sends the user a native question');
     assert.match(orchestration, /30\s+minutes/, 'it schedules the retry');
     const delegate = fs.readFileSync(path.join(skillsDir, 'charness-delegate-claude', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
@@ -885,6 +887,8 @@ interface ServerFixture {
   messageSendHandler: { current: SendMessagesToThread };
   /** What each `claude_profiles` call asked for (`null` = omitted). */
   claudeProfilesCalls: ClaudeProfilesQuery[];
+  /** The memo the surface keys the `claude_profiles` repeat on (what the composition root forgets with an agent's context). */
+  claudeProfilesAnswers: ClaudeProfilesAnswerMemo;
   /** Every `unpinMessages` call the surface made (schedule_cancel of a check that pinned alerts). */
   unpinCalls: Array<{ threadKey: string; messageIds: number[] }>;
   /** The message ids the `unpinMessages` port reports as STILL pinned (Telegram did not answer): the test fills it, empty by default. */
@@ -1158,6 +1162,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     // `authorizedWorkDir` injection) is observable at this boundary.
     const messageSendCalls: Array<{ threadKey: string; options: SendMessagesToThreadOptions }> = [];
     const claudeProfilesCalls: ClaudeProfilesQuery[] = [];
+    const claudeProfilesAnswers = createClaudeProfilesAnswerMemo();
     const unpinCalls: Array<{ threadKey: string; messageIds: number[] }> = [];
     const stillPinnedMessageIds: number[] = [];
     const deleteCalls: Array<{ threadKey: string; messageId: number }> = [];
@@ -1231,6 +1236,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
           ],
         };
       },
+      claudeProfilesAnswers,
       port: 0,
     };
     const handle = createSchedulerMcpServer(deps);
@@ -1240,6 +1246,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       store,
       armed,
       claudeProfilesCalls,
+      claudeProfilesAnswers,
       unpinCalls,
       stillPinnedMessageIds,
       deleteCalls,
@@ -1681,43 +1688,53 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     }
   });
 
-  it('claude_profiles: listed for a thread AND a directory scope, passes the query through, answers a verdict line + the report JSON', async () => {
+  it('claude_profiles: listed for a thread AND a directory scope, passes the query through, answers the verdict line and one short line per account; the JSON only with verbose', async () => {
     const callProfiles = async (client: Awaited<ReturnType<typeof buildClient>>, args: Record<string, string | boolean>): Promise<string> =>
       ((await client.callTool({ name: 'claude_profiles', arguments: args })).content as Array<{ type: string; text: string }>)[0].text;
+    // The JSON of a `verbose` answer (everything after its verdict line).
+    const readVerboseReport = (answer: string): Record<string, unknown> => JSON.parse(answer.split('\n').slice(1).join('\n')) as Record<string, unknown>;
     for (const scope of [{ kind: 'thread' as const, threadKey: threadAKey }, { kind: 'dir' as const, directory: fixture.fileWorkDir }]) {
       const client = await buildClient(fixture.handle.port, buildSchedulerMcpToken(secret, scope));
       try {
         const tool = (await client.listTools()).tools.find((candidate) => candidate.name === 'claude_profiles');
         assert.ok(tool, `claude_profiles is offered to a ${scope.kind} scope`);
         assert.match(tool.description ?? '', /CLAUDE_CONFIG_DIR/);
-        assert.match(tool.description ?? '', /openCodeAccounts[^]*?XDG_DATA_HOME[^]*?--session[^]*?OPENCODE_DB/);
-        assert.match(tool.description ?? '', /`openCodeAccounts` lists every OpenCode account of every provider[^]*?`\(id, provider\)` names one[^]*?by provider, a signed-in account, then `--model <provider>\/<model>`/);
+        assert.match(tool.description ?? '', /OpenCode: one line per signed-in account of every provider[^]*?XDG_DATA_HOME[^]*?--session[^]*?OPENCODE_DB/);
+        assert.match(tool.description ?? '', /`<id>\/<provider>` \(`default` = OpenCode's own login of that provider\) — choose by provider, then `--model <provider>\/<model>`/);
+        assert.match(tool.description ?? '', /`verbose: true`: the whole report as JSON\./);
+        assert.doesNotMatch(tool.description ?? '', /spentUsd|launchOrder|unsetEnv|isEligible/, 'no field of the JSON is explained any more');
         const description = tool.description ?? '';
         // The opening is what an agent reads: the list rule comes first, then the order it implies (API credit, then the soonest weekly reset).
         assert.match(
           description,
-          /^The Claude account profiles[^]*?`recommended` follows the operator's \/limits auto-switch list: once it names a Claude account, only accounts with an enabled rung there are offered[^]*?A NEW agent \(omit `currentProfile`\) goes to an `api`-billed account of the list first while its credit lasts[^]*?, then to the usable subscription whose weekly limit resets SOONEST/,
+          /^Which Claude account a child `claude` you launch or resume runs on[^]*?`recommended` follows the operator's \/limits auto-switch list: once it names a Claude account, only accounts with an enabled rung there are offered[^]*?A NEW agent \(omit `currentProfile`\) goes to an `api`-billed account of the list first while its credit lasts[^]*?, then to the usable subscription whose weekly limit resets SOONEST/,
           'the list rule, then API first, then the soonest weekly reset — in that order',
         );
         assert.ok(description.indexOf('/limits auto-switch list') < description.indexOf('A NEW agent'), 'the list is introduced before any "list" wording and before the new-agent rule');
         assert.doesNotMatch(description, /NEVER picked|unless the operator asked|goes to the usable account whose weekly/, 'the old «never an API account unless asked» opening is gone');
-        assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ['currentProfile', 'isStoppedByLimit', 'lastRunEndedAt', 'model', 'role']);
+        assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ['currentProfile', 'isStoppedByLimit', 'lastRunEndedAt', 'model', 'role', 'verbose']);
         // The resume rules an agent reads: the clock restart of the accounts reminders, the two inputs, the two verdicts, the exception.
         assert.match(description, /Calling it IS looking at the limits: the bot's `\[Accounts …\]` reminders then wait another interval\./);
         assert.match(description, /pass `currentProfile` \(the profile it last ran on\) and `lastRunEndedAt` \(when its last run ended — the last write of its log; omitted = cold\)/);
-        assert.match(description, /`handOver` → do NOT resume that worker on another account: give its work to a NEW worker on `resume\.profile`/);
+        assert.match(description, /`hand over: …` → do NOT resume that worker on another account: give its work to a NEW worker on the account it names/);
         assert.match(description, /a reviewer already running there may apply its own findings, then a fresh reviewer checks/);
         assert.match(description, /last run ended 55 min ago or more \(the prompt cache is cold\) and another account is now the pick; otherwise it resumes where it ran/);
         assert.match(description, /A worker cut off MID-RUN by a usage limit[^]*?is the exception: pass `isStoppedByLimit: true` and resume the SAME session at once/);
         assert.equal((tool.inputSchema.properties?.lastRunEndedAt as { maxLength?: number } | undefined)?.maxLength, 40);
         assert.equal((tool.inputSchema.properties?.currentProfile as { maxLength?: number } | undefined)?.maxLength, claudeProfileNameMaxLength, 'a profile name is never longer than the registry allows');
-        const [verdict, ...rest] = (await callProfiles(client, { model: 'fable' })).split('\n');
-        assert.equal(verdict, 'recommended: work → CLAUDE_CONFIG_DIR=/data/profiles/work (soonest weekly reset)');
-        const report = JSON.parse(rest.join('\n')) as { model: string | null; recommended: string | null; pickReason: string; nextAvailable: unknown; profiles: Array<{ name: string }> };
+        assert.equal(await callProfiles(client, { model: 'fable' }), [
+          'recommended: work → CLAUDE_CONFIG_DIR=/data/profiles/work (soonest weekly reset)',
+          'Claude accounts (✓ next process, • usable, ✗ not; record the id, tell the user the «name»):',
+          '• default «Main»: max · usage not read yet',
+          '✓ work «Work»: pro · usage not read yet',
+          'OpenCode accounts (choose by provider, --model <provider>/<model>; launch AND resume with the line\'s XDG_DATA_HOME, OPENAI_API_KEY OPENCODE_AUTH_CONTENT OPENCODE_DB and the line\'s own unset variables removed):',
+          '• second/openai «Second ChatGPT»: ChatGPT subscription · XDG_DATA_HOME=/data/opencode-profiles/second',
+        ].join('\n'), 'the short answer: no email, no JSON');
+        const report = readVerboseReport(await callProfiles(client, { model: 'fable', verbose: true })) as { model: string | null; recommended: string | null; pickReason: string; nextAvailable: unknown; profiles: Array<{ name: string }> };
         assert.equal(report.model, 'fable');
         assert.equal(report.pickReason, 'soonestWeeklyReset');
         assert.deepEqual(report.profiles.map((profile) => profile.name), ['default', 'work']);
-        assert.deepEqual(JSON.parse(rest.join('\n')).openCodeAccounts, [{
+        assert.deepEqual((report as { openCodeAccounts?: unknown }).openCodeAccounts, [{
           id: 'second', label: 'Second ChatGPT', isDefault: false, provider: 'openai', authKind: 'subscription', loggedIn: true,
           env: { XDG_DATA_HOME: '/data/opencode-profiles/second' }, unsetEnv: ['OPENAI_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], usage: null,
         }]);
@@ -1732,13 +1749,13 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
           /^recommended: default → default profile, set no CLAUDE_CONFIG_DIR \(moved: work stopped on a limit\)\n/,
           'a session stopped by a limit moves, and the name is trimmed',
         );
-        // A hand-over leads the answer; the JSON still carries the whole report with `resume`.
-        const coldAnswer = await callProfiles(client, { model: 'cold', currentProfile: 'work', lastRunEndedAt: '2026-11-21T10:00:00Z' });
+        // A hand-over leads the answer; the verbose JSON carries the whole report with `resume`.
+        const coldAnswer = await callProfiles(client, { model: 'cold', currentProfile: 'work', lastRunEndedAt: '2026-11-21T10:00:00Z', verbose: true });
         assert.equal(
           coldAnswer.split('\n')[0],
           'hand over: work is cold (its last run ended 55 min ago or more, or at an unknown time) and default is the pick now (soonest weekly reset) → start a NEW worker on default (default profile, set no CLAUDE_CONFIG_DIR); a reviewer already on default may apply its own findings, then a fresh reviewer checks.',
         );
-        assert.deepEqual((JSON.parse(coldAnswer.split('\n').slice(1).join('\n')) as { resume: unknown }).resume, { verdict: 'handOver', profile: 'default', reason: 'cold', pickReason: 'soonestWeeklyReset' });
+        assert.deepEqual(readVerboseReport(coldAnswer).resume, { verdict: 'handOver', profile: 'default', reason: 'cold', pickReason: 'soonestWeeklyReset' });
         for (const [args, expected] of [
           [{ lastRunEndedAt: '2026-11-21T10:00:00Z' }, /lastRunEndedAt needs currentProfile/],
           [{ currentProfile: 'work', lastRunEndedAt: 'a while ago' }, /lastRunEndedAt must be an ISO 8601 instant/],
@@ -1747,7 +1764,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
           assert.equal(refusal.isError, true, JSON.stringify(args));
           assert.match((refusal.content as Array<{ type: string; text: string }>)[0].text, expected);
         }
-        const none = await callProfiles(client, { model: 'exhausted' });
+        const none = await callProfiles(client, { model: 'exhausted', verbose: true });
         assert.equal(none.split('\n')[0], 'none usable — next: work at 2026-10-20T10:00:00.000Z');
         assert.equal(
           (await callProfiles(client, { model: 'gone', currentProfile: 'work' })).split('\n')[0],
@@ -1761,7 +1778,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
           'recommended: default → default profile, set no CLAUDE_CONFIG_DIR (soonest weekly reset) [not offered — not in the /limits list: work]',
           'an account the list leaves out is named with its reason on the first line',
         );
-        assert.match(unlisted, /"chainExclusion": "notListed"/);
+        assert.ok(unlisted.split('\n').includes('✗ work «Work»: not in the /limits list · pro · usage not read yet'), 'its line says why');
         for (const args of [{ isStoppedByLimit: true }, { isStoppedByLimit: true, currentProfile: '   ' }]) {
           const refusal = await client.callTool({ name: 'claude_profiles', arguments: args });
           assert.equal(refusal.isError, true, `${JSON.stringify(args)} is refused: a stop on a limit needs the account that was stopped`);
@@ -1769,14 +1786,15 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
         }
         const tooLong = await client.callTool({ name: 'claude_profiles', arguments: { currentProfile: 'x'.repeat(claudeProfileNameMaxLength + 1) } }).catch(() => ({ isError: true }));
         assert.equal(tooLong.isError, true, 'a name over the registry\'s length is refused at the boundary');
-        const noneReport = JSON.parse(none.split('\n').slice(1).join('\n')) as { recommended: string | null; nextAvailable: { profile: string; at: string } | null };
+        const noneReport = readVerboseReport(none);
         assert.equal(noneReport.recommended, null);
-        assert.deepEqual(noneReport.nextAvailable, { profile: 'work', at: '2026-10-20T10:00:00.000Z' }, 'nextAvailable rides in the JSON');
+        assert.deepEqual(noneReport.nextAvailable, { profile: 'work', at: '2026-10-20T10:00:00.000Z' }, 'nextAvailable rides in the verbose JSON');
       } finally {
         await client.close();
       }
     }
     const callsOfOneScope: ClaudeProfilesQuery[] = [
+      { role: null, model: 'fable', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null },
       { role: null, model: 'fable', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null },
       { role: null, model: null, currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null },
       { role: null, model: null, currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: null },
@@ -1790,9 +1808,37 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     assert.deepEqual(fixture.claudeProfilesCalls, [...callsOfOneScope, ...callsOfOneScope], 'the refused calls never reached the port');
   });
 
+  it('claude_profiles asked again with nothing changed answers the fresh verdict and «as in your call N min ago»; verbose, another conversation, a forgotten context or a changed picture get the full answer', async () => {
+    const callProfiles = async (client: Awaited<ReturnType<typeof buildClient>>, args: Record<string, string | boolean>): Promise<string> =>
+      ((await client.callTool({ name: 'claude_profiles', arguments: args })).content as Array<{ type: string; text: string }>)[0].text;
+    const client = await buildClient(fixture.handle.port, buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey }));
+    const other = await buildClient(fixture.handle.port, buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadBKey }));
+    const repeatLine = /^Accounts as in your call \d+ min ago \(nothing that moves a pick changed since\); verbose: true lists every field\.$/;
+    try {
+      const full = await callProfiles(client, {});
+      assert.match(full, /\nClaude accounts \(/);
+      const repeat = (await callProfiles(client, {})).split('\n');
+      assert.equal(repeat[0], 'recommended: default → default profile, set no CLAUDE_CONFIG_DIR (soonest weekly reset)', 'the verdict is always fresh');
+      assert.match(repeat[1] ?? '', repeatLine);
+      assert.equal(repeat.length, 2);
+      // Another query (a warm resume) with the same lists: the fresh verdict for it, and the lists stand.
+      const resumed = (await callProfiles(client, { currentProfile: 'default' })).split('\n');
+      assert.equal(resumed[0], 'recommended: default → default profile, set no CLAUDE_CONFIG_DIR (stays on the warm account)');
+      assert.match(resumed[1] ?? '', repeatLine);
+      assert.match(await callProfiles(other, {}), /\nClaude accounts \(/, 'another conversation never saw the list');
+      assert.match(await callProfiles(client, { verbose: true }), /\n\{\n "model": null/, 'verbose is always the whole report');
+      assert.match(await callProfiles(client, { model: 'unlisted' }), /\n✗ work «Work»: not in the \/limits list/, 'a changed picture: the full answer');
+      fixture.claudeProfilesAnswers.forget(threadAKey);
+      assert.match(await callProfiles(client, { model: 'unlisted' }), /\nClaude accounts \(/, 'the agent lost its context: the full answer again');
+    } finally {
+      await client.close();
+      await other.close();
+    }
+  });
+
   it('claude_profiles by role: the role\'s launch leads the first line with «the bot\'s default — your own instructions win», then the account (Claude), «no Claude account needed» (OpenCode) or the conversation\'s own model (unavailable); role with model is refused', async () => {
     const client = await buildClient(fixture.handle.port, buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey }));
-    const callProfiles = async (args: Record<string, string>): Promise<string> =>
+    const callProfiles = async (args: Record<string, string | boolean>): Promise<string> =>
       ((await client.callTool({ name: 'claude_profiles', arguments: args })).content as Array<{ type: string; text: string }>)[0].text;
     try {
       const tool = (await client.listTools()).tools.find((candidate) => candidate.name === 'claude_profiles');
@@ -1801,13 +1847,14 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.match(roleProperty?.description ?? '', /`storageBuilder` — a builder whose work touches data persistence/, 'the role description is the one home of what each role covers');
       assert.match(roleProperty?.description ?? '', /neither the user nor a general delegate skill you follow names its model \(they do → pass `model` instead\)/);
       assert.match(tool?.description ?? '', /the bot's DEFAULT: a model the user names, or a general delegate skill you follow names for the role, wins/);
-      assert.match(tool?.description ?? '', /`worker\.cli: opencode` with `worker\.unavailable` null needs no Claude account[^]*?`worker\.unavailable` set → launch the worker on the CLI, model and effort this conversation runs on — on Claude, call this tool again with that model and take its account\./);
+      assert.match(tool?.description ?? '', /An OpenCode role needs no Claude account; a role that cannot run here → launch the worker on the CLI, model and effort this conversation runs on — on Claude, call this tool again with that model and take its account\./);
       const builder = await callProfiles({ role: 'builder' });
       assert.equal(
         builder.split('\n')[0],
         'builder: claude -p --model sonnet --effort high — the bot\'s default for this role; a model the user or your general delegate skill names wins | account: recommended: default → default profile, set no CLAUDE_CONFIG_DIR (soonest weekly reset)',
       );
-      assert.deepEqual((JSON.parse(builder.split('\n').slice(1).join('\n')) as { worker: unknown }).worker, { role: 'builder', cli: 'claude', model: 'sonnet', effort: 'high', isBuiltIn: false, unavailable: null });
+      const builderReport = await callProfiles({ role: 'builder', verbose: true });
+      assert.deepEqual((JSON.parse(builderReport.split('\n').slice(1).join('\n')) as { worker: unknown }).worker, { role: 'builder', cli: 'claude', model: 'sonnet', effort: 'high', isBuiltIn: false, unavailable: null });
       assert.equal(
         (await callProfiles({ role: 'reviewer' })).split('\n')[0],
         'reviewer: opencode run --model openai/gpt-6-astra --variant medium — the bot\'s default for this role; a model the user or your general delegate skill names wins; no Claude account needed',
@@ -1824,7 +1871,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     } finally {
       await client.close();
     }
-    assert.deepEqual(fixture.claudeProfilesCalls.map((query) => query.role), ['builder', 'reviewer', 'planner'], 'the refused calls never reached the port');
+    assert.deepEqual(fixture.claudeProfilesCalls.map((query) => query.role), ['builder', 'builder', 'reviewer', 'planner'], 'the refused calls never reached the port');
   });
 
   it('send_messages_to_user routes each message to the scope-resolved thread', async () => {

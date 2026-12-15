@@ -399,7 +399,7 @@ const streamTextFiller = ' lorem ipsum dolor sit amet consectetur';
 const botToolNamePrefix = `mcp__${botMcpServerName}__`;
 const sendMessagesToolName = 'send_messages_to_user';
 const claudeProfilesToolName = 'claude_profiles';
-/** `[profiles-args:{…}]`: the arguments the `claude-profiles` mode hands `claude_profiles` (a flat JSON object of strings). */
+/** `[profiles-args:{…}]`: the arguments the `claude-profiles` mode hands `claude_profiles` (a flat JSON object of strings and booleans). */
 const profilesArgsRe = /\[profiles-args:(\{[^\]]*\})\]/;
 /** `[skill:<name>]`: the turn loads that project skill with the Skill tool. */
 const skillTokenRe = /\[skill:([A-Za-z0-9:_-]+)\]/g;
@@ -1781,7 +1781,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     endTurn(sessionId, await answer(requestId, 'final', state.turnCount));
     return;
   }
-  const logToolCall = (tool: string, args: Record<string, string>, outcome: string): void => {
+  const logToolCall = (tool: string, args: Record<string, string | boolean>, outcome: string): void => {
     appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey: state.issueKey, tool, args, outcome });
   };
   if (state.mode === 'compact' && server) {
@@ -1795,7 +1795,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
   }
   if (state.mode === 'send-file' && server) await runSendFileMode(server, state.issueKey, content);
   if (state.mode === 'claude-profiles' && server) {
-    const args: Record<string, string> = JSON.parse(profilesArgsRe.exec(content)?.[1] ?? '{}');
+    const args: Record<string, string | boolean> = JSON.parse(profilesArgsRe.exec(content)?.[1] ?? '{}');
     logToolCall(claudeProfilesToolName, args, await callBotToolAsAgent(server, sessionId, claudeProfilesToolName, args));
   }
   if (state.mode === 'send-messages' && server) {

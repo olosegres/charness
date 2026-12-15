@@ -1207,6 +1207,14 @@ export function formatClaudeUsageBucket(
   return `${percent}% ${formatClaudeUsageRelativeReset(resetsAt, nowMs, options.words)}`;
 }
 
+/** A used percent moves a limits fingerprint (the accounts note, the repeat of `claude_profiles`) in steps this wide: a point or two is not worth a message. */
+export const claudeUsageFingerprintStepPercent = 10;
+
+/** @description `percent` in {@link claudeUsageFingerprintStepPercent}-point steps (`0`…`10`), for a fingerprint that ignores small moves. */
+export function getClaudeUsagePercentStep(percent: number): string {
+  return Math.floor(percent / claudeUsageFingerprintStepPercent).toString();
+}
+
 // ── small readers ──
 
 function readIso(value: unknown): string | null {

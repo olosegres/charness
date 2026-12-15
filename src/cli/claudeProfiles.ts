@@ -51,6 +51,7 @@ import { formatUsd } from '../utils/claudeApiSpend';
 import { readClaudeApiCreditAnchors } from '../utils/claudeApiCredit';
 import { claudeAuthRefusalWords } from '../utils/claudeAuthRefusal';
 import { buildClaudeProfilesCreditReport, buildClaudeProfileUsageViews } from '../utils/claudeProfileUsageViews';
+import { describeOpenCodeSubscription, formatClaudeUsageWindows } from '../utils/claudeProfilesAnswer';
 import { createWorkerRolesSettingsReader, getInstanceSettingsPath } from '../instanceSettings';
 import {
   buildWorkerRoleReportForQuery,
@@ -66,12 +67,9 @@ import {
   describeClaudeChainExclusions,
   describeClaudeLaunchOutcome,
   describeClaudeResumeHandOver,
-  formatClaudeUsageBucket,
   getClaudeProfileRecordsFromState,
   readStoredClaudeUsageSnapshot,
   type ClaudeProfileReportEntry,
-  type ClaudeUsageBucket,
-  type ClaudeUsageBucketKind,
 } from '../utils/claudeUsage';
 
 export interface ClaudeProfilesCliArgs {
@@ -152,18 +150,6 @@ function formatApiCreditParts(entry: ClaudeProfileReportEntry): string {
   return parts.map((part) => `  ${part}`).join('');
 }
 
-/** The usage windows on one line — `5h 12% 🔄 in 2h · week 40% 🔄 in 2d 1h[ · Fable 3% …][ (stale)]` — or that none was read yet. */
-function formatUsageWindows(buckets: readonly ClaudeUsageBucket[], isStale: boolean, nowMs: number): string {
-  if (buckets.length === 0) return 'usage not read yet';
-  const find = (kind: ClaudeUsageBucketKind) => buckets.find((bucket) => bucket.kind === kind) ?? null;
-  const read = (kind: ClaudeUsageBucketKind) => formatClaudeUsageBucket(find(kind), nowMs, { fallbackBucket: kind === 'session' ? find('weekly_all') : null });
-  return `${[
-    `5h ${read('session')}`,
-    `week ${read('weekly_all')}`,
-    ...(find('weekly_scoped') === null ? [] : [`Fable ${read('weekly_scoped')}`]),
-  ].join(' · ')}${isStale ? ' (stale)' : ''}`;
-}
-
 /**
  * @description One human line per OpenCode account: `• default/openrouter «Team»  XDG_DATA_HOME=/…  API key  unset OPENROUTER_API_KEY OPENCODE_AUTH_CONTENT OPENCODE_DB`
  * — `(id, provider)`, the name when it differs from the id, the environment a worker on it runs with, how it is signed in (a ChatGPT
@@ -174,7 +160,7 @@ export function formatOpenCodeAccountCliLine(account: OpenCodeWorkerAccount, now
   const signIn = !account.loggedIn
     ? 'not signed in'
     : account.authKind === 'subscription'
-      ? [`ChatGPT ${account.plan ?? 'subscription'}`, account.email, formatUsageWindows(account.usage?.buckets ?? [], account.usage?.isStale === true, nowMs)].filter(Boolean).join('  ')
+      ? [describeOpenCodeSubscription(account), account.email, formatClaudeUsageWindows(account.usage?.buckets ?? [], account.usage?.isStale === true, nowMs)].filter(Boolean).join('  ')
       : account.authKind === 'apiKey' ? 'API key (pay per use)' : 'enabled by OpenCode';
   return `${account.loggedIn ? '•' : '✗'} ${account.id}/${account.provider}${label}  XDG_DATA_HOME=${account.env.XDG_DATA_HOME}  ${signIn}  unset ${account.unsetEnv.join(' ')}`;
 }
@@ -228,7 +214,7 @@ export function formatClaudeProfileCliLine(entry: ClaudeProfileReportEntry, nowM
         ? 'not probed yet (open /account once)'
         : `${entry.email ?? '?'} ${entry.kind} ${entry.subscriptionType ?? '?'}`;
   // An account billed to API credits has no windows; its limit is the balance.
-  const usage = isApi ? `no windows${formatApiCreditParts(entry)}` : formatUsageWindows(entry.buckets, entry.isUsageStale, nowMs);
+  const usage = isApi ? `no windows${formatApiCreditParts(entry)}` : formatClaudeUsageWindows(entry.buckets, entry.isUsageStale, nowMs);
   const limited = entry.limitedUntil && Date.parse(entry.limitedUntil) > nowMs ? `  LIMITED until ${entry.limitedUntil}` : '';
   const notOffered = entry.chainExclusion === null ? '' : `  NOT OFFERED: ${claudeChainExclusionWords[entry.chainExclusion]}`;
   const label = entry.label === entry.name ? '' : ` «${entry.label}»`;

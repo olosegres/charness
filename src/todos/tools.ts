@@ -4,9 +4,9 @@ import type { TodoUpdateArgs } from './merge';
 import type { TodoReadArgs, TodoRegistry, TodoToolOutcome } from './registry';
 
 /**
- * @description What `todo_update` and `todo_read` answer (D4, D5): the registry's own-list answer, followed by what
- * changed in the project's other topics since this agent last saw them — every update is an overlap check. With the
- * project scope `todo_read` answers the whole board instead.
+ * @description What `todo_update` and `todo_read` answer (D4, D5): the registry's answer (an update: the items it changed and the
+ * list's counts; a read: the own list), followed by what changed in the project's other topics since this agent last saw them —
+ * every update is an overlap check. With the project scope `todo_read` answers the whole board instead.
  */
 export interface TodoTools {
   update(key: SessionKey, args: TodoUpdateArgs): Promise<TodoToolOutcome>;
@@ -35,7 +35,7 @@ export function createTodoTools(deps: TodoToolsDeps): TodoTools {
     return text;
   }
 
-  /** The own-list answer, then the board's delta; a refusal stays as it is (nothing was seen). */
+  /** The registry's answer, then the board's delta; a refusal stays as it is (nothing was seen). */
   async function withBoard(key: SessionKey, outcome: TodoToolOutcome): Promise<TodoToolOutcome> {
     if (!outcome.ok) return outcome;
     return { ok: true, message: `${outcome.message}\n\n${await takeBoard(key, board.takeToolBoard)}` };

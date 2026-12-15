@@ -14,8 +14,9 @@ variant per role); this one wins on the launch, detaching and the watch.
 
 - The first that names them decides: the model and variant the user named (the conversation, the plan, the brief, their
   own always-loaded instructions); otherwise a general delegate skill the session lists that names the role's model;
-  otherwise `worker` of `claude_profiles` asked with the worker's `role` when it names OpenCode — the bot's default,
-  your own instructions win; otherwise (`worker.unavailable`, a refused `role`) the ones this conversation runs on.
+  otherwise the launch the first line of `claude_profiles` asked with the worker's `role` opens with, when it is an
+  `opencode run` — the bot's default, your own instructions win; otherwise (a role that cannot run here, a refused `role`)
+  the ones this conversation runs on.
   `opencode models` lists what the configured providers offer — pick a listed model and a variant it supports.
 
 ## Launch
@@ -26,9 +27,10 @@ variant per role); this one wins on the launch, detaching and the watch.
    file and how you verified".
 2. Run it:
 
-Choose the account by provider: a `loggedIn` entry of `openCodeAccounts` in `claude_profiles` (or `charness claude-profiles`)
-whose `provider` serves the model — `(id, provider)` names it; `id: default` is OpenCode's own login of that provider. Add
-`-u <name>` for every `unsetEnv` entry and `XDG_DATA_HOME="<account env.XDG_DATA_HOME>"` right after `env` below, and pass
+Choose the account by provider: a signed-in account on an OpenCode line of `claude_profiles` (or `charness claude-profiles`)
+whose provider serves the model — `<id>/<provider>` names it; `default` is OpenCode's own login of that provider. Add
+`-u <name>` for every variable the OpenCode section's header and the account's line say to unset, and
+`XDG_DATA_HOME="<data home>"` — the line's own, else the header's — right after `env` below, and pass
 `--model <provider>/<model>`. Use that same environment for `opencode models` and `opencode export`.
 
 ```bash

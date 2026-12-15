@@ -246,6 +246,33 @@ describe('the registry service', () => {
     assert.equal(createRegistry().getTopic(topicKey).items.length, 1, 'persisted across a new registry');
   });
 
+  it('todo_update answers only the items the call changed and the list\'s counts, never the whole list (todo_read has it)', () => {
+    const registry = createRegistry();
+    registry.updateTodos(topicKey, { items: [
+      { title: 'Fix leak', status: 'inWork' },
+      { title: 'Bump tsx' },
+      { title: 'Speed up flows', note: 'flows only' },
+      { title: 'Old idea' },
+    ] });
+    clockMs = nowMs + minuteMs;
+    const patched = registry.updateTodos(topicKey, { items: [{ id: 't2', status: 'done' }, { id: 't3', ref: 'TGC-9' }, { title: 'Write notes' }, { id: 't4', status: 'queued' }] });
+    assert.equal(patched.ok && patched.message, [
+      'Saved. New item: t5.',
+      '✓ t2 done: Bump tsx',
+      '▷ t3 queued #1: Speed up flows [TGC-9] · note: flows only',
+      '▷ t5 queued #3: Write notes',
+      'Your list: 1 in work, 3 queued — todo_read shows it whole.',
+    ].join('\n'), 'only what changed: t4 named no change, t1 was not named; no «Your published todo list» echo');
+    const reordered = registry.updateTodos(topicKey, { order: ['t5', 't3'] });
+    assert.equal(reordered.ok && reordered.message, 'Saved.\nQueue now: t5, t3, t4.\nYour list: 1 in work, 3 queued — todo_read shows it whole.');
+    const started = registry.updateTodos(topicKey, { items: [{ id: 't4', status: 'inWork', position: 'top' }] });
+    assert.equal(started.ok && started.message, 'Saved.\n▶ t4 in work: Old idea\nYour list: 2 in work, 2 queued — todo_read shows it whole.');
+    const accurate = registry.updateTodos(topicKey, {});
+    assert.equal(accurate.ok && accurate.message, 'Noted: your list is still accurate.\nYour list: 2 in work, 2 queued — todo_read shows it whole.');
+    const read = registry.readTodos(topicKey, {});
+    assert.match(read.ok ? read.message : '', /^Your published todo list:\n▶ in work:/, 'todo_read still answers the whole list');
+  });
+
   it('tells its listener when a todo_update changed the items, and only then — the queued count of the topic\'s name follows them', () => {
     const changedKeys: string[] = [];
     const registry = createTodoRegistry({ store: new TodoStore(dataDir, () => clockMs), getNowMs: () => clockMs, onItemsChanged: (key) => changedKeys.push(key.thread.toString()) });

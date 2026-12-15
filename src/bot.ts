@@ -549,6 +549,7 @@ import { applyRunnerGroups } from './runners/runnerGroups';
 import { probeRunnersOverview, readRunnersOverview } from './runners/runnersOverview';
 import { createClaudeAccounts, type ClaudeProfileApplyOutcome } from './connectors/telegram/commands/claudeAccounts';
 import { checkIsSameClaudeConfigDir, claudeAuthStatusProbeTimeoutMs, createClaudeProfileLayout, defaultClaudeProfileName, getClaudeAuthCommandEnvironment, getProcessFailureReason, parseClaudeAuthStatus, readClaudeProfileApiKey, readDefaultClaudeProfileApiKey, readProcessErrorStdout, repairClaudeProfileFolderForLaunch, resolveClaudeProfileDir, resolveClaudeProfilesRoot, type ClaudeAuthStatus } from './utils/claudeProfiles';
+import { createClaudeProfilesAnswerMemo } from './utils/claudeProfilesAnswer';
 import { checkIsClaudeModelClearOfLimit, checkIsClaudeUsageExhausted, fetchClaudeUsage, readClaudeOAuthToken, type ClaudeLaunchChainScope, type ClaudeProfilesReport, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './utils/claudeUsage';
 import { claudeLaunchRefreshBudgetMs, claudeUsageOnDemandMaxAgeMs, createClaudeUsageRefresher, refreshClaudeUsageForLaunch } from './utils/claudeUsageRefresher';
 import { buildWorkerRoleReportForQuery, getWorkerRolePickModel, resolveWorkerRole } from './utils/workerRoles';
@@ -1507,6 +1508,9 @@ function getLimitNoteWindows(): LimitNoteWindows {
     summaryFloorMs: ENV.testTimings.limitNoteSummaryFloorMs ?? defaultLimitNoteWindows.summaryFloorMs,
   };
 }
+
+/** The last full `claude_profiles` answer each conversation saw, so an unchanged picture is not sent again (`utils/claudeProfilesAnswer.ts`); forgotten with the agent's context. */
+const claudeProfilesAnswers = createClaudeProfilesAnswerMemo();
 
 let limitNotes: LimitNotes | null = null;
 
@@ -3509,6 +3513,8 @@ function clearThreadContextMarker(key: SessionKey): void {
   // longer holds the picture its last note showed (the reminder clock stays).
   withdrawAccountsInbox(key);
   state.clearLimitNoteFingerprint(key);
+  // …and the last `claude_profiles` answer it saw: the next one is full again.
+  claudeProfilesAnswers.forget(keyToString(key));
 }
 
 function getThreadMessageState(key: SessionKey): ThreadMessageState {
@@ -17496,6 +17502,7 @@ function noteConversationContextReset(key: SessionKey, reason: string): void {
   // The accounts note's inbox first (see `clearThreadContextMarker`): a note the hook took before the compaction is recorded, then forgotten.
   withdrawAccountsInbox(key);
   state.clearLimitNoteFingerprint(key);
+  claudeProfilesAnswers.forget(keyToString(key));
   connectorConversationHooks.get(key.platform)?.onContextReset(key, reason);
 }
 
@@ -17970,6 +17977,7 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
     sendMessagesToThread,
     compactConversation: (threadKeyStr) => armDeferredCompaction(keyFromString(threadKeyStr)),
     listClaudeProfiles: listClaudeProfilesForAgent,
+    claudeProfilesAnswers,
     // The accounts note (`limitNotes/`): the send tools' results carry it, and the two calls that mark a conversation as launching workers record it.
     takeLimitNoteForSend: (threadKeyStr) => {
       const key = tryKeyFromString(threadKeyStr);

@@ -20,6 +20,7 @@ import {
   formatClaudeUsageRelativeReset,
   getClaudeUsageBucket,
   getClaudeUsagePercentAsOf,
+  getClaudeUsagePercentStep,
   type ClaudeProfileReportEntry,
   type ClaudeProfilesReport,
   type ClaudeRelativeResetWords,
@@ -63,9 +64,6 @@ export const defaultLimitNoteWindows: LimitNoteWindows = {
   summaryFloorMs: limitNoteSummaryFloorMs,
   orchestrationWindowMs: limitNoteOrchestrationWindowMs,
 };
-
-/** A weekly figure moves the fingerprint in steps this wide: a note is not worth its tokens for a point or two. */
-const fingerprintPercentStep = 10;
 
 /** How many accounts one note names after the pick (three Claude accounts in all). */
 const limitNoteNextAccountCount = 2;
@@ -281,12 +279,8 @@ export function checkHasFreshLimitUsage(report: ClaudeProfilesReport): boolean {
 const unknownStep = '?';
 const noWindowStep = '-';
 
-function getPercentStep(percent: number): string {
-  return Math.floor(percent / fingerprintPercentStep).toString();
-}
-
 function getWeeklyStep(figure: WeeklyFigure | null): string {
-  return figure === null ? unknownStep : getPercentStep(figure.percent);
+  return figure === null ? unknownStep : getClaudeUsagePercentStep(figure.percent);
 }
 
 /**

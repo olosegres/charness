@@ -471,13 +471,13 @@ describe('what each agent has seen (D19, D20) and the todo_* results (D4)', () =
     assert.match(taken ?? '', /^\[Project board · charness · 1 other topic\]/);
   });
 
-  it('todo_update and todo_read answer the own list and the delta; the project scope the whole board', async () => {
+  it('todo_update answers what it changed and the delta, todo_read the own list and the delta; the project scope the whole board', async () => {
     const { registry, tools } = createServices();
     registry.updateTodos(topicB, { items: [{ title: 'Fix the footer' }] });
     const first = await tools.update(topicA, { items: [{ title: 'Speed up flows', status: 'inWork' }] });
-    assert.match(first.ok ? first.message : '', /^Saved\. New item: t1\.\n\nYour published todo list:[\s\S]*\n\n\[Project board · charness · 1 other topic\]\n#222/);
+    assert.match(first.ok ? first.message : '', /^Saved\. New item: t1\.\n▶ t1 in work: Speed up flows\nYour list: 1 in work, 0 queued — todo_read shows it whole\.\n\n\[Project board · charness · 1 other topic\]\n#222/);
     const again = await tools.read(topicA, {});
-    assert.match(again.ok ? again.message : '', /\n\nNo changes in the project's other topics since 12:00\.$/);
+    assert.match(again.ok ? again.message : '', /^Your published todo list:\n▶ in work:\n {2}t1 Speed up flows[\s\S]*\n\nNo changes in the project's other topics since 12:00\.$/);
     const whole = await tools.read(topicA, { scope: 'project' });
     assert.match(whole.ok ? whole.message : '', /^\[Project board · charness · 1 other topic\]\n#222/);
     const refused = await tools.update(topicA, { items: [{ id: 't9' }] });

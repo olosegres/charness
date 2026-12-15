@@ -129,8 +129,8 @@ async function tapScreen(driver: TopicDriver, screen: FakeTelegramMessage, data:
   return getCurrent(driver, screen);
 }
 
-/** A turn in which the topic's agent asks `claude_profiles` with `args`; resolves the answer the bot gave it (verdict line + report). */
-async function askProfilesAsAgent(args: Record<string, string>): Promise<{ verdict: string; report: { worker?: Record<string, unknown>; openCodeAccounts: OpenCodeWorkerAccount[] } }> {
+/** A turn in which the topic's agent asks `claude_profiles` with `args`; resolves the text the bot answered it. */
+async function askProfilesTextAsAgent(args: Record<string, string | boolean>): Promise<string> {
   turnCounter += 1;
   const label = `WR-${turnCounter}`;
   fakeTelegram.pushOperatorMessage(threadId, `${label} [fake:claude-profiles] [profiles-args:${JSON.stringify(args)}] launch a worker`);
@@ -138,7 +138,12 @@ async function askProfilesAsAgent(args: Record<string, string>): Promise<{ verdi
   const call = readJsonLines<FakeClaudeToolCall>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.toolCalls))
     .find((candidate) => candidate.tool === 'claude_profiles' && candidate.issueKey === label);
   assert.ok(call, `the agent called claude_profiles in ${label}`);
-  const [verdict, ...rest] = call.outcome.split('\n');
+  return call.outcome;
+}
+
+/** The same with `verbose: true`: the verdict line and the whole report, for the fields the short answer leaves out. */
+async function askProfilesAsAgent(args: Record<string, string>): Promise<{ verdict: string; report: { worker?: Record<string, unknown>; openCodeAccounts: OpenCodeWorkerAccount[] } }> {
+  const [verdict, ...rest] = (await askProfilesTextAsAgent({ ...args, verbose: true })).split('\n');
   return { verdict, report: JSON.parse(rest.join('\n')) };
 }
 
@@ -268,6 +273,13 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
         writeLogin(createOpenCodeProfile(getLayout().dataDir, 'team', 'Team Router', 'openrouter'), { openrouter: { type: 'api', key: 'fixture-router-key' } }),
       ];
     });
+    // What the agent reads by default: one line per signed-in OpenCode account, a named login with its own data home.
+    const short = (await askProfilesTextAsAgent({ model: 'openai/gpt-6-astra' })).split('\n');
+    assert.ok(short.includes('Claude accounts (✓ next process, • usable, ✗ not; record the id, tell the user the «name»):'), short.join('\n'));
+    assert.ok(short.some((line) => line.startsWith('• default/openai: ')), 'ChatGPT\'s own login');
+    assert.ok(short.some((line) => line.startsWith('• second/openai «Second ChatGPT»: ChatGPT ') && line.includes(` · XDG_DATA_HOME=${profile.dataHome}`)), short.join('\n'));
+    assert.ok(short.some((line) => line.startsWith('• team/openrouter «Team Router»: API key') && line.includes(` · XDG_DATA_HOME=${team.dataHome}`)), short.join('\n'));
+    assert.doesNotMatch(short.join('\n'), /fixture-only|fixture-router-key|"openCodeAccounts"/, 'no key, no JSON');
     const { report } = await askProfilesAsAgent({ model: 'openai/gpt-6-astra' });
     const named = report.openCodeAccounts.filter(({ isDefault }) => !isDefault);
     assert.deepEqual(report.openCodeAccounts[0], { ...report.openCodeAccounts[0], id: 'default', provider: 'openai', isDefault: true }, 'ChatGPT\'s own login comes first');

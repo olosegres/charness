@@ -102,8 +102,10 @@ Jira: the platform-specific parts (the `/todo` view, a topic's name) are injecte
   lost conversation, `noteConversationContextReset`), so the next prompt carries the whole board and the own list.
 - `takePromptBoard` (at `forwardPromptToAgent`, every turn start the bot makes — the standalone reminder included,
   never a slash command or a shell line): whole board on a fresh context, else `[Project board — changes since HH:MM]`
-  with the peers whose `revision` moved, else nothing. `todo_update` / `todo_read` (`tools.ts`) answer the own list
-  and the same delta; `todo_read` with `scope: project` the whole board (a larger cap). A peer that never published is
+  with the peers whose `revision` moved, else nothing. `todo_update` (`tools.ts`) answers only what the call changed — one
+  line per item it created or changed, a queued one with its place (`formatTodoUpdateChanges`), `Queue now: …` when it
+  reordered the items that stay queued, the counts — never the whole own list, which the agent wrote itself; `todo_read`
+  answers the own list. Both add the same delta; `todo_read` with `scope: project` the whole board (a larger cap). A peer that never published is
   left out. A peer change never starts a turn (D21).
 - D18 caps: per peer 5 in work, the first 5 queued (+N), 5 done of the last two local days by date, titles 120
   characters; the block ≤ 3000 characters, the most recently active peers first, the rest named for `todo_read`.

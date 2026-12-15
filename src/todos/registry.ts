@@ -1,5 +1,5 @@
 import { keyToString, type SessionKey } from '../sessionKey';
-import { formatOwnTodoList, formatTodoHistory } from './format';
+import { formatOwnTodoList, formatTodoHistory, formatTodoUpdateChanges } from './format';
 import { applyTodoUpdate, type TodoUpdateArgs } from './merge';
 import {
   buildTodoReminderText,
@@ -102,13 +102,15 @@ export function createTodoRegistry(deps: TodoRegistryDeps): TodoRegistry {
   return {
     updateTodos(key, args) {
       const nowMs = getNowMs();
-      const result = applyTodoUpdate(store.getTopic(key), args, nowMs);
+      const previous = store.getTopic(key);
+      const result = applyTodoUpdate(previous, args, nowMs);
       if (!result.ok) return { ok: false, error: `Nothing was saved:\n${result.errors.map((error) => `• ${error}`).join('\n')}` };
       // Any call says the list is accurate: the reminder's clock waits for the next turn end (D10).
       unsavedWorkMs.delete(keyToString(key));
       const saved = store.saveTopic(key, { ...result.file, nag: createTodoNagState() });
       if (result.isChanged) onItemsChanged?.(key);
-      return { ok: true, message: `${formatUpdateSummary(result.isChanged, result.createdIds)}\n\n${formatOwnTodoList(saved.items, nowMs)}` };
+      // Only what the call changed: the agent wrote the rest itself, and `todo_read` shows the whole list.
+      return { ok: true, message: `${formatUpdateSummary(result.isChanged, result.createdIds)}\n${formatTodoUpdateChanges(previous.items, saved.items, result.changedIds)}` };
     },
 
     readTodos(key, args) {

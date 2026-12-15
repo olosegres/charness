@@ -1,0 +1,283 @@
+/**
+ * @description What the `claude_profiles` MCP tool answers an agent, as text: short by default, in the spirit of the operator's
+ * `/limits` — the verdict it acts on first, then one line per account. The full report (every field, as JSON) only on request
+ * (`verbose`). An agent asks before EVERY worker launch, so the answer is also remembered per conversation: while nothing that moves
+ * a pick changed since the last full answer it saw ({@link buildClaudeProfilesAnswerFingerprint}), the answer is the fresh verdict and
+ * one line saying the list stands ({@link createClaudeProfilesAnswerMemo}).
+ *
+ * Everything here is pure except the memo's in-memory map; the clock is the caller's.
+ */
+
+import { formatUsd } from './claudeApiSpend';
+import {
+  claudeChainExclusionWords,
+  claudeLaunchSessionCeilingPercent,
+  describeClaudeChainExclusions,
+  describeClaudeLaunchOutcome,
+  describeClaudeProfileLaunch,
+  describeClaudeResumeHandOver,
+  formatClaudeUsageBucket,
+  getClaudeUsagePercentAsOf,
+  getClaudeUsagePercentStep,
+  type ClaudeProfileReportEntry,
+  type ClaudeProfilesReport,
+  type ClaudeUsageBucket,
+  type ClaudeUsageBucketKind,
+} from './claudeUsage';
+import type { OpenCodeWorkerAccount } from './openCodeProfiles';
+import { chatGptProviderId } from './openCodeUsage';
+import { describeWorkerRoleVerdict } from './workerRoles';
+
+// ── the verdict ──
+
+/** The account part of the first line: the pick with how to launch it and why, a hand-over, or that nothing is usable and when something is. */
+function buildClaudeAccountVerdict(report: ClaudeProfilesReport, currentProfile: string | null): string {
+  // A worker that must not be resumed on another account: the hand-over leads.
+  const handOver = describeClaudeResumeHandOver(report, currentProfile);
+  if (handOver !== null) return handOver;
+  const outcome = describeClaudeLaunchOutcome(report, currentProfile);
+  const exclusions = describeClaudeChainExclusions(report);
+  const notOffered = exclusions === null ? '' : ` [${exclusions}]`;
+  if (report.recommended === null) return `${outcome}${notOffered}`;
+  return `recommended: ${report.recommended} → ${describeClaudeProfileLaunch(report, report.recommended)} (${outcome})${notOffered}`;
+}
+
+/**
+ * @description The first line of every `claude_profiles` answer: with a `role`, the role's launch leads (`describeWorkerRoleVerdict`);
+ * then the account verdict — the pick and its `CLAUDE_CONFIG_DIR`, a hand-over, or that nothing is usable and which account frees up when.
+ */
+export function buildClaudeProfilesVerdict(report: ClaudeProfilesReport, currentProfile: string | null): string {
+  const accountVerdict = buildClaudeAccountVerdict(report, currentProfile);
+  return report.worker === undefined ? accountVerdict : describeWorkerRoleVerdict(report.worker, accountVerdict);
+}
+
+/** The second line of a resume whose worker goes on (a hand-over is the first line already). `null` for a new agent and a hand-over. */
+function formatClaudeResumeLine(report: ClaudeProfilesReport): string | null {
+  const advice = report.resume;
+  if (advice?.verdict !== 'resume') return null;
+  return advice.reason === 'stoppedByLimit'
+    ? `resume: the SAME session at once under ${advice.profile}`
+    : `resume: continue the session under ${advice.profile}`;
+}
+
+/** The verdict lines: the first line, and the resume line when the call resumes a worker that goes on. */
+function buildClaudeProfilesVerdictLines(report: ClaudeProfilesReport, currentProfile: string | null): string[] {
+  const resumeLine = formatClaudeResumeLine(report);
+  return [buildClaudeProfilesVerdict(report, currentProfile), ...(resumeLine === null ? [] : [resumeLine])];
+}
+
+// ── the account lines ──
+
+/** The usage windows on one line — `5h 12% 🔄 in 2h · week 40% 🔄 in 2d 1h[ · Fable 3% …][ (stale)]` — or that none was read yet. */
+export function formatClaudeUsageWindows(buckets: readonly ClaudeUsageBucket[], isStale: boolean, nowMs: number): string {
+  if (buckets.length === 0) return 'usage not read yet';
+  const find = (kind: ClaudeUsageBucketKind) => buckets.find((bucket) => bucket.kind === kind) ?? null;
+  const read = (kind: ClaudeUsageBucketKind) => formatClaudeUsageBucket(find(kind), nowMs, { fallbackBucket: kind === 'session' ? find('weekly_all') : null });
+  return `${[
+    `5h ${read('session')}`,
+    `week ${read('weekly_all')}`,
+    ...(find('weekly_scoped') === null ? [] : [`Fable ${read('weekly_scoped')}`]),
+  ].join(' · ')}${isStale ? ' (stale)' : ''}`;
+}
+
+/** The account a NEXT process goes to: a hand-over's new worker, else the pick. */
+function getNextProcessProfile(report: ClaudeProfilesReport): string | null {
+  return report.resume?.verdict === 'handOver' ? report.resume.profile : report.recommended;
+}
+
+/** Why an account cannot take a worker, in a few words; `null` when nothing but its figures (a full window) stops it, or it is usable. */
+function describeClaudeAccountBlock(entry: ClaudeProfileReportEntry, nowMs: number): string | null {
+  if (entry.authRefusal !== null) return 'sign-in refused';
+  if (entry.loggedIn === false) return 'signed out';
+  if (entry.chainExclusion !== null) return claudeChainExclusionWords[entry.chainExclusion];
+  if (entry.limitedUntil !== null && Date.parse(entry.limitedUntil) > nowMs) return `limited until ${entry.limitedUntil}`;
+  if (entry.creditExhaustedAt !== null || entry.probablyUsedUp) return 'credit used up';
+  return null;
+}
+
+/** What an account billed to API credits shows: `API credit[ ≈ $61.20 left][ · expires 2026-12-31]`. */
+function formatApiCreditWords(entry: ClaudeProfileReportEntry): string {
+  const left = entry.remainingEstimateUsd === null ? '' : ` ≈ ${formatUsd(entry.remainingEstimateUsd)} left`;
+  const expires = entry.expiresOn === null ? '' : ` · expires ${entry.expiresOn}`;
+  return `API credit${left}${expires}`;
+}
+
+/**
+ * @description One line per Claude account: `✓ console: API credit`, `• default «Main»: max · 5h 3% 🔄 in 2h · week 40% 🔄 in 2d 1h`,
+ * `✗ work: limited until … · max · 5h 100% …` — the fixed id (what the agent records), the display name when it differs, why it cannot
+ * take a worker, its billing and its windows (an API account: its credit). `✓` is where the next process goes.
+ */
+export function formatClaudeAccountLine(entry: ClaudeProfileReportEntry, pickedName: string | null, nowMs: number): string {
+  const marker = entry.name === pickedName ? '✓' : entry.isEligible ? '•' : '✗';
+  const label = entry.label === entry.name ? '' : ` «${entry.label}»`;
+  const block = entry.isEligible ? null : describeClaudeAccountBlock(entry, nowMs);
+  const figures = entry.billing === 'api'
+    ? formatApiCreditWords(entry)
+    : entry.loggedIn === null && entry.buckets.length === 0
+      ? 'not probed yet'
+      : `${entry.subscriptionType ?? 'subscription'} · ${formatClaudeUsageWindows(entry.buckets, entry.isUsageStale, nowMs)}`;
+  return `${marker} ${entry.name}${label}: ${block === null ? '' : `${block} · `}${figures}`;
+}
+
+/** @description A subscription sign-in of an OpenCode account: `ChatGPT team` for OpenAI's (with its plan when known), else `subscription`. */
+export function describeOpenCodeSubscription(account: Pick<OpenCodeWorkerAccount, 'provider' | 'plan'>): string {
+  return account.provider === chatGptProviderId ? `ChatGPT ${account.plan ?? 'subscription'}` : 'subscription';
+}
+
+/** How an OpenCode account is signed in: `ChatGPT team`, `subscription`, `API key`, `enabled by OpenCode`. */
+function describeOpenCodeSignIn(account: OpenCodeWorkerAccount): string {
+  if (account.authKind === 'subscription') return describeOpenCodeSubscription(account);
+  return account.authKind === 'apiKey' ? 'API key' : 'enabled by OpenCode';
+}
+
+/** The launch environment every listed account shares: OpenCode's own logins' data home, and the variables every account unsets. */
+interface OpenCodeSharedEnv {
+  /** The data home of OpenCode's own logins (`id: default`) when they all share one; `null` when there is none. */
+  dataHome: string | null;
+  unsetEnv: string[];
+}
+
+function getOpenCodeSharedEnv(accounts: readonly OpenCodeWorkerAccount[]): OpenCodeSharedEnv {
+  const storeHomes = [...new Set(accounts.filter((account) => account.isDefault).map((account) => account.env.XDG_DATA_HOME))];
+  const [firstAccount, ...otherAccounts] = accounts;
+  const unsetEnv = firstAccount === undefined ? [] : firstAccount.unsetEnv.filter((name) => otherAccounts.every((account) => account.unsetEnv.includes(name)));
+  return { dataHome: storeHomes.length === 1 ? storeHomes[0] : null, unsetEnv };
+}
+
+/**
+ * @description One line per signed-in OpenCode account: `• default/openai: ChatGPT team · 5h 1% 🔄 in 3h · week 98% 🔄 in 3d 20h · unset OPENAI_API_KEY`
+ * — `(id, provider)`, the display name when it is neither, how it is signed in, its windows when read (a ChatGPT login's), then only what its launch
+ * environment adds to the shared one: its own data home, its own variables to unset.
+ */
+export function formatOpenCodeAccountLine(account: OpenCodeWorkerAccount, shared: OpenCodeSharedEnv, nowMs: number): string {
+  const label = account.label === account.id || account.label === account.provider ? '' : ` «${account.label}»`;
+  // Only a ChatGPT login's windows are read: no figures, no words about them.
+  const usage = account.usage === null ? '' : ` · ${formatClaudeUsageWindows(account.usage.buckets, account.usage.isStale === true, nowMs)}`;
+  const home = account.env.XDG_DATA_HOME === shared.dataHome ? '' : ` · XDG_DATA_HOME=${account.env.XDG_DATA_HOME}`;
+  const ownUnset = account.unsetEnv.filter((name) => !shared.unsetEnv.includes(name));
+  const unset = ownUnset.length === 0 ? '' : ` · unset ${ownUnset.join(' ')}`;
+  return `• ${account.id}/${account.provider}${label}: ${describeOpenCodeSignIn(account)}${usage}${home}${unset}`;
+}
+
+/** The OpenCode section: its header with the shared launch environment, then a line per signed-in account; empty without one. */
+function formatOpenCodeSection(accounts: readonly OpenCodeWorkerAccount[], nowMs: number): string[] {
+  const signedIn = accounts.filter((account) => account.loggedIn);
+  if (signedIn.length === 0) return [];
+  const shared = getOpenCodeSharedEnv(signedIn);
+  const home = shared.dataHome === null ? 'the line\'s XDG_DATA_HOME' : `XDG_DATA_HOME=${shared.dataHome} unless the line names its own`;
+  const unset = shared.unsetEnv.length === 0 ? 'the line\'s unset variables removed' : `${shared.unsetEnv.join(' ')} and the line's own unset variables removed`;
+  return [
+    `OpenCode accounts (choose by provider, --model <provider>/<model>; launch AND resume with ${home}, ${unset}):`,
+    ...signedIn.map((account) => formatOpenCodeAccountLine(account, shared, nowMs)),
+  ];
+}
+
+/**
+ * @description The default `claude_profiles` answer: the verdict lines (the pick with its `CLAUDE_CONFIG_DIR`, a hand-over, or nothing
+ * usable and what frees up when; the resume verdict), the Claude accounts one line each, the signed-in OpenCode accounts one line each
+ * with the environment a launch needs. No email, no empty field, nothing the agent cannot act on — the full report is `verbose`.
+ */
+export function formatClaudeProfilesAnswer(report: ClaudeProfilesReport, currentProfile: string | null, nowMs: number): string {
+  const pickedName = getNextProcessProfile(report);
+  return [
+    ...buildClaudeProfilesVerdictLines(report, currentProfile),
+    `Claude accounts (✓ next process, • usable, ✗ not; record the id, tell the user the «name»):`,
+    ...report.profiles.map((entry) => formatClaudeAccountLine(entry, pickedName, nowMs)),
+    ...formatOpenCodeSection(report.openCodeAccounts ?? [], nowMs),
+  ].join('\n');
+}
+
+/** The `verbose` answer: the verdict line, then the whole report as JSON (every field, for debugging). */
+export function formatClaudeProfilesVerboseAnswer(report: ClaudeProfilesReport, currentProfile: string | null): string {
+  return `${buildClaudeProfilesVerdict(report, currentProfile)}\n${JSON.stringify(report, null, 1)}`;
+}
+
+// ── the repeat ──
+
+/** A full answer this recent, with nothing changed that moves a pick, is not sent again: one line says the list stands. */
+export const claudeProfilesRepeatWindowMs = 60 * 60_000;
+
+const msPerMinute = 60_000;
+
+const unknownStep = '?';
+const noWindowStep = '-';
+
+/** A window's used percent in 10-point steps as of `nowMs`, `?` when the figure is stale or missing. */
+function getWindowStep(bucket: ClaudeUsageBucket | undefined, isStale: boolean, nowMs: number): string {
+  return bucket === undefined || isStale ? unknownStep : getClaudeUsagePercentStep(getClaudeUsagePercentAsOf(bucket, nowMs));
+}
+
+/** Whether a NEW worker would not start on it for want of room in its five-hour window (the launch ceiling): `f` / `o`. */
+function getSessionCeilingMark(buckets: readonly ClaudeUsageBucket[], nowMs: number): string {
+  const session = buckets.find((bucket) => bucket.kind === 'session');
+  return session !== undefined && getClaudeUsagePercentAsOf(session, nowMs) >= claudeLaunchSessionCeilingPercent ? 'f' : 'o';
+}
+
+/** The weekly windows of `buckets` (shared and Fable) in steps, `-` for an account with none. */
+function getWeeklySteps(buckets: readonly ClaudeUsageBucket[], isStale: boolean, nowMs: number): string {
+  const weekly = buckets.filter((bucket) => bucket.kind !== 'session');
+  return weekly.length === 0 ? noWindowStep : weekly.map((bucket) => getWindowStep(bucket, isStale, nowMs)).join(',');
+}
+
+/**
+ * @description The picture an agent acts on, as a stable string: two answers whose fingerprints match tell it nothing new. The verdict
+ * itself is always sent fresh, so this covers the account lists only: the model's windows; per Claude account its state (where the next
+ * process goes, usable, why not), its weekly windows in 10-point steps and whether its five-hour window passed the launch ceiling, an
+ * API account's credit marks; per signed-in OpenCode account the same steps and its launch environment.
+ */
+export function buildClaudeProfilesAnswerFingerprint(report: ClaudeProfilesReport, nowMs: number): string {
+  const pickedName = getNextProcessProfile(report);
+  const claude = report.profiles.map((entry) => {
+    const state = `${entry.name === pickedName ? 'p' : entry.isEligible ? 'u' : 'x'}${describeClaudeAccountBlock(entry, nowMs) ?? ''}`;
+    const credit = entry.billing === 'api' ? `${entry.probablyUsedUp ? 'used' : ''}${entry.expiresOn ?? ''}` : '';
+    return `${entry.name}:${state}:${getWeeklySteps(entry.buckets, entry.isUsageStale, nowMs)}${getSessionCeilingMark(entry.buckets, nowMs)}${credit}`;
+  });
+  const openCode = (report.openCodeAccounts ?? []).filter((account) => account.loggedIn).map((account) => {
+    const buckets = account.usage?.buckets ?? [];
+    return `${account.id}/${account.provider}:${getWeeklySteps(buckets, account.usage?.isStale === true, nowMs)}${getSessionCeilingMark(buckets, nowMs)}:${account.env.XDG_DATA_HOME}:${account.unsetEnv.join(',')}`;
+  });
+  return [report.relevantBuckets.join(','), ...claude, '|', ...openCode].join(';');
+}
+
+/** The short answer when the lists stand: the verdict lines, then one line that says since when. */
+export function formatClaudeProfilesRepeatAnswer(report: ClaudeProfilesReport, currentProfile: string | null, sinceMs: number, nowMs: number): string {
+  const minutesAgo = Math.max(0, Math.round((nowMs - sinceMs) / msPerMinute));
+  return [
+    ...buildClaudeProfilesVerdictLines(report, currentProfile),
+    `Accounts as in your call ${minutesAgo} min ago (nothing that moves a pick changed since); verbose: true lists every field.`,
+  ].join('\n');
+}
+
+/**
+ * @name ClaudeProfilesAnswerMemo
+ * @description The last full answer each conversation SAW, in memory: its fingerprint and when. Forgotten where the agent loses its
+ * context (a fresh session, a compaction — `bot.ts`), so a repeat never points at an answer the agent no longer has; a restart forgets
+ * all of them (a full answer then, which is always correct).
+ */
+export interface ClaudeProfilesAnswerMemo {
+  /** When the conversation's last full answer with this fingerprint was given, within {@link claudeProfilesRepeatWindowMs}; else `null`. */
+  getRepeatSince(conversationKey: string, fingerprint: string, nowMs: number): number | null;
+  /** A full answer with `fingerprint` reached the conversation's agent. */
+  noteFullAnswer(conversationKey: string, fingerprint: string, nowMs: number): void;
+  /** The agent lost its context: its next answer is full. */
+  forget(conversationKey: string): void;
+}
+
+export function createClaudeProfilesAnswerMemo(): ClaudeProfilesAnswerMemo {
+  const lastFullAnswers = new Map<string, { fingerprint: string; atMs: number }>();
+  return {
+    getRepeatSince(conversationKey, fingerprint, nowMs) {
+      const last = lastFullAnswers.get(conversationKey);
+      if (last === undefined || last.fingerprint !== fingerprint || nowMs - last.atMs >= claudeProfilesRepeatWindowMs) return null;
+      return last.atMs;
+    },
+    noteFullAnswer(conversationKey, fingerprint, nowMs) {
+      // Expired entries are useless: drop them, so the map stays as small as the conversations that ask.
+      for (const [key, last] of lastFullAnswers) if (nowMs - last.atMs >= claudeProfilesRepeatWindowMs) lastFullAnswers.delete(key);
+      lastFullAnswers.set(conversationKey, { fingerprint, atMs: nowMs });
+    },
+    forget(conversationKey) {
+      lastFullAnswers.delete(conversationKey);
+    },
+  };
+}

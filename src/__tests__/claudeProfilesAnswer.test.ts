@@ -1,0 +1,227 @@
+/**
+ * @description What the `claude_profiles` tool answers an agent (`utils/claudeProfilesAnswer.ts`): the short text by default (the
+ * verdict, one line per Claude account, one line per signed-in OpenCode account with only what its launch adds to the shared
+ * environment — no email, no empty field), the whole report on `verbose`, and the repeat: the picture's fingerprint ignores small moves
+ * and the clock, and the memo answers «as in your call N min ago» only for the same conversation, the same picture, within the hour,
+ * and never after the conversation lost its context — `bot.ts` (which a test cannot import) is read for that wiring. The answer over the
+ * real MCP server: `schedulerMcp.test.ts` › claude_profiles.
+ *
+ * Test case: N/A — Charness has no Jira tracker.
+ */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import {
+  buildClaudeProfilesAnswerFingerprint,
+  claudeProfilesRepeatWindowMs,
+  createClaudeProfilesAnswerMemo,
+  formatClaudeProfilesAnswer,
+  formatClaudeProfilesRepeatAnswer,
+  formatClaudeProfilesVerboseAnswer,
+} from '../utils/claudeProfilesAnswer';
+import type { ClaudeProfileReportEntry, ClaudeProfilesReport } from '../utils/claudeUsage';
+import type { OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
+
+const nowMs = Date.parse('2026-12-15T08:50:00.000Z');
+const minuteMs = 60_000;
+
+/** A report entry with every field empty; a test names what differs. */
+function createEntry(fields: Partial<ClaudeProfileReportEntry> & Pick<ClaudeProfileReportEntry, 'name'>): ClaudeProfileReportEntry {
+  return {
+    label: fields.name, configDir: `/home/user/.charness/claude-profiles/${fields.name}`, email: 'someone@example.com', kind: 'personal',
+    subscriptionType: 'max', billing: 'subscription', loggedIn: true, authRefusal: null, buckets: [], usageFetchedAt: '2026-12-15T08:45:00.000Z',
+    isUsageStale: false, limitedUntil: null, creditExhaustedAt: null, spentUsd: null, remainingEstimateUsd: null, expiresOn: null,
+    probablyUsedUp: false, renewedAt: null, isEligible: true, chainExclusion: null, headroomPercent: null, isRecommended: false,
+    ...fields,
+  };
+}
+
+function createOpenCodeAccount(fields: Partial<OpenCodeWorkerAccount> & Pick<OpenCodeWorkerAccount, 'id' | 'provider'>): OpenCodeWorkerAccount {
+  return {
+    label: fields.provider, isDefault: fields.id === 'default', loggedIn: true, authKind: null,
+    env: { XDG_DATA_HOME: '/home/user/.local/share' }, unsetEnv: [`${fields.provider.toUpperCase()}_API_KEY`, 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], usage: null,
+    ...fields,
+  };
+}
+
+/** The shape of a real manager's answer (2026-12-15): an API account picked, a subscription near its weekly cap, a limited one, a used-up API account, five OpenCode logins. */
+function createReport(): ClaudeProfilesReport {
+  return {
+    model: 'opus',
+    relevantBuckets: ['session', 'weekly_all'],
+    recommended: 'console',
+    pickReason: 'apiCreditFirst',
+    nextAvailable: null,
+    launchOrder: ['console', 'default'],
+    profiles: [
+      createEntry({
+        name: 'default', label: 'Main', configDir: null, headroomPercent: 1,
+        buckets: [
+          { kind: 'weekly_all', percent: 99, resetsAt: '2026-12-19T20:59:59.530Z', scopeModel: null },
+          { kind: 'weekly_scoped', percent: 0, resetsAt: '2026-12-19T21:00:00.000Z', scopeModel: 'Fable' },
+        ],
+      }),
+      createEntry({
+        name: 'team', isEligible: false, isUsageStale: true, limitedUntil: '2026-12-15T15:00:00.000Z', headroomPercent: 0,
+        buckets: [{ kind: 'weekly_all', percent: 100, resetsAt: '2026-12-15T15:00:00.129Z', scopeModel: null }],
+      }),
+      createEntry({
+        name: 'oldconsole', kind: 'unknown', subscriptionType: null, billing: 'api', isEligible: false, usageFetchedAt: null,
+        creditExhaustedAt: '2026-11-07T18:00:37.072Z', spentUsd: 26.72, remainingEstimateUsd: 0, expiresOn: '2026-11-15', probablyUsedUp: true,
+      }),
+      createEntry({ name: 'console', kind: 'unknown', subscriptionType: null, billing: 'api', usageFetchedAt: null, spentUsd: 2.28, renewedAt: '2026-12-15T08:07:28.058Z', isRecommended: true }),
+    ],
+    openCodeAccounts: [
+      createOpenCodeAccount({
+        id: 'default', provider: 'openai', authKind: 'subscription', email: 'chatgpt@example.com', plan: 'team',
+        usage: { fetchedAt: '2026-12-15T08:45:22.631Z', source: 'api', buckets: [
+          { kind: 'session', percent: 1, resetsAt: '2026-12-15T12:20:27.000Z', scopeModel: null },
+          { kind: 'weekly_all', percent: 98, resetsAt: '2026-12-19T04:45:43.000Z', scopeModel: null },
+        ] },
+      }),
+      createOpenCodeAccount({ id: 'default', provider: 'opencode' }),
+      // A Claude subscription signed in to OpenCode: no ChatGPT, and no windows are read for it.
+      createOpenCodeAccount({ id: 'default', provider: 'anthropic', authKind: 'subscription' }),
+      // A store login that lives on its environment variable keeps it: nothing of its own to unset.
+      createOpenCodeAccount({ id: 'default', provider: 'gitlab', authKind: 'apiKey', unsetEnv: ['OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'] }),
+      createOpenCodeAccount({
+        id: 'second', label: 'Second', provider: 'openai', authKind: 'subscription', plan: 'plus', email: 'second@example.com',
+        env: { XDG_DATA_HOME: '/home/user/.charness/opencode-profiles/second' },
+        usage: { fetchedAt: '2026-12-15T08:45:22.529Z', source: 'api', buckets: [{ kind: 'weekly_all', percent: 98, resetsAt: '2026-12-19T05:30:32.000Z', scopeModel: null }] },
+      }),
+      createOpenCodeAccount({ id: 'third', provider: 'openai', loggedIn: false, env: { XDG_DATA_HOME: '/home/user/.charness/opencode-profiles/third' } }),
+    ],
+  };
+}
+
+describe('the short claude_profiles answer', () => {
+  it('the verdict first, one line per Claude account, one per signed-in OpenCode account with what its launch adds — no email, no empty field', () => {
+    const answer = formatClaudeProfilesAnswer(createReport(), null, nowMs);
+    assert.equal(answer, [
+      'recommended: console → CLAUDE_CONFIG_DIR=/home/user/.charness/claude-profiles/console (API credit first, as the /limits list allows)',
+      'Claude accounts (✓ next process, • usable, ✗ not; record the id, tell the user the «name»):',
+      '• default «Main»: max · 5h — · week 99% 🔄 in 4d 12h · Fable 0% 🔄 in 4d 12h',
+      '✗ team: limited until 2026-12-15T15:00:00.000Z · max · 5h — · week 100% 🔄 in 6h (stale)',
+      '✗ oldconsole: credit used up · API credit ≈ $0.00 left · expires 2026-11-15',
+      '✓ console: API credit',
+      'OpenCode accounts (choose by provider, --model <provider>/<model>; launch AND resume with XDG_DATA_HOME=/home/user/.local/share unless the line names its own, OPENCODE_AUTH_CONTENT OPENCODE_DB and the line\'s own unset variables removed):',
+      '• default/openai: ChatGPT team · 5h 1% 🔄 in 4h · week 98% 🔄 in 3d 20h · unset OPENAI_API_KEY',
+      '• default/opencode: enabled by OpenCode · unset OPENCODE_API_KEY',
+      '• default/anthropic: subscription · unset ANTHROPIC_API_KEY',
+      '• default/gitlab: API key',
+      '• second/openai «Second»: ChatGPT plus · 5h — · week 98% 🔄 in 3d 21h · XDG_DATA_HOME=/home/user/.charness/opencode-profiles/second · unset OPENAI_API_KEY',
+    ].join('\n'));
+    assert.doesNotMatch(answer, /@example\.com|null|third/, 'no email, no empty field, no account that is not signed in');
+    // Measured on the real answer of this shape: ~6.4k characters as JSON.
+    assert.ok(answer.length < 1500, `short: ${answer.length} characters`);
+  });
+
+  it('a resume says so on its second line; a hand-over leads with the NEW worker\'s account, which gets the ✓', () => {
+    const resumed = { ...createReport(), recommended: 'default', pickReason: 'warm' as const, resume: { verdict: 'resume' as const, profile: 'default', reason: 'warm' as const, pickReason: 'warm' as const } };
+    const [first, second] = formatClaudeProfilesAnswer(resumed, 'default', nowMs).split('\n');
+    assert.equal(first, 'recommended: default → default profile, set no CLAUDE_CONFIG_DIR (stays on the warm account)');
+    assert.equal(second, 'resume: continue the session under default');
+    const stopped = { ...resumed, recommended: 'console', pickReason: 'movedFromLimited' as const, resume: { verdict: 'resume' as const, profile: 'console', reason: 'stoppedByLimit' as const, pickReason: 'movedFromLimited' as const } };
+    assert.equal(formatClaudeProfilesAnswer(stopped, 'default', nowMs).split('\n')[1], 'resume: the SAME session at once under console');
+    // A cold worker on its own account: `recommended` stays its account, the hand-over names the new one.
+    const handOver = { ...resumed, resume: { verdict: 'handOver' as const, profile: 'console', reason: 'cold' as const, pickReason: 'apiCreditFirst' as const } };
+    const lines = formatClaudeProfilesAnswer(handOver, 'default', nowMs).split('\n');
+    assert.match(lines[0], /^hand over: default is cold .* → start a NEW worker on console \(CLAUDE_CONFIG_DIR=\/home\/user\/\.charness\/claude-profiles\/console\)/);
+    assert.equal(lines[1], 'Claude accounts (✓ next process, • usable, ✗ not; record the id, tell the user the «name»):', 'no resume line under a hand-over');
+    assert.ok(lines.includes('✓ console: API credit') && lines.some((line) => line.startsWith('• default «Main»:')));
+  });
+
+  it('nothing usable: the first line names what frees up first; a signed-out, refused, unlisted or never-probed account says so', () => {
+    const report: ClaudeProfilesReport = {
+      ...createReport(),
+      recommended: null, pickReason: 'none', nextAvailable: { profile: 'work', at: '2026-12-15T15:00:00.000Z' }, launchOrder: [],
+      profiles: [
+        createEntry({ name: 'gone', loggedIn: false, isEligible: false }),
+        createEntry({ name: 'refused', loggedIn: false, isEligible: false, authRefusal: { reason: 'orgDisabled', at: '2026-12-15T08:00:00.000Z' } }),
+        createEntry({ name: 'work', isEligible: false, chainExclusion: 'switchedOff', buckets: [{ kind: 'session', percent: 100, resetsAt: '2026-12-15T15:00:00.000Z', scopeModel: null }] }),
+        createEntry({ name: 'fresh', loggedIn: null, usageFetchedAt: null }),
+      ],
+      openCodeAccounts: [],
+    };
+    assert.equal(formatClaudeProfilesAnswer(report, null, nowMs), [
+      'none usable — next: work at 2026-12-15T15:00:00.000Z [not offered — switched off in the /limits list: work]',
+      'Claude accounts (✓ next process, • usable, ✗ not; record the id, tell the user the «name»):',
+      '✗ gone: signed out · max · usage not read yet',
+      '✗ refused: sign-in refused · max · usage not read yet',
+      '✗ work: switched off in the /limits list · max · 5h 100% 🔄 in 6h · week —',
+      '• fresh: not probed yet',
+    ].join('\n'));
+  });
+
+  it('a query by role opens with the role\'s launch; verbose is the verdict and the whole report as JSON', () => {
+    const report: ClaudeProfilesReport = { ...createReport(), worker: { role: 'reviewer', cli: 'opencode', model: 'openai/gpt-6-astra', effort: 'medium', isBuiltIn: true, unavailable: null } };
+    assert.match(formatClaudeProfilesAnswer(report, null, nowMs), /^reviewer: opencode run --model openai\/gpt-6-astra --variant medium — the bot's default for this role; a model the user or your general delegate skill names wins; no Claude account needed\n/);
+    const verbose = formatClaudeProfilesVerboseAnswer(createReport(), null);
+    const [verdict, ...json] = verbose.split('\n');
+    assert.equal(verdict, 'recommended: console → CLAUDE_CONFIG_DIR=/home/user/.charness/claude-profiles/console (API credit first, as the /limits list allows)');
+    assert.deepEqual(JSON.parse(json.join('\n')), JSON.parse(JSON.stringify(createReport())), 'every field, for debugging');
+  });
+});
+
+describe('the repeat of an unchanged picture', () => {
+  it('the fingerprint ignores the clock and a move inside a 10-point step, and moves with the pick, a step, the five-hour ceiling, an account\'s state, an OpenCode account\'s environment', () => {
+    const report = createReport();
+    const base = buildClaudeProfilesAnswerFingerprint(report, nowMs);
+    assert.equal(buildClaudeProfilesAnswerFingerprint(report, nowMs + 20 * minuteMs), base, 'the countdowns move, the picture does not');
+    const withDefaultWeekly = (percent: number): ClaudeProfilesReport => ({
+      ...report,
+      profiles: report.profiles.map((entry) => (entry.name === 'default' ? { ...entry, buckets: [{ kind: 'weekly_all' as const, percent, resetsAt: '2026-12-19T20:59:59.530Z', scopeModel: null }, ...entry.buckets.slice(1)] } : entry)),
+    });
+    assert.equal(buildClaudeProfilesAnswerFingerprint(withDefaultWeekly(91), nowMs), buildClaudeProfilesAnswerFingerprint(withDefaultWeekly(97), nowMs), 'one step');
+    assert.notEqual(buildClaudeProfilesAnswerFingerprint(withDefaultWeekly(89), nowMs), buildClaudeProfilesAnswerFingerprint(withDefaultWeekly(91), nowMs), 'another step');
+    const changed: ClaudeProfilesReport[] = [
+      { ...report, recommended: 'default', profiles: report.profiles.map((entry) => ({ ...entry, isRecommended: entry.name === 'default' })) },
+      { ...report, profiles: report.profiles.map((entry) => (entry.name === 'default' ? { ...entry, buckets: [...entry.buckets, { kind: 'session' as const, percent: 92, resetsAt: '2026-12-15T10:00:00.000Z', scopeModel: null }] } : entry)) },
+      { ...report, profiles: report.profiles.map((entry) => (entry.name === 'default' ? { ...entry, isEligible: false, loggedIn: false } : entry)) },
+      { ...report, openCodeAccounts: (report.openCodeAccounts ?? []).map((account) => (account.id === 'second' ? { ...account, env: { XDG_DATA_HOME: '/elsewhere' } } : account)) },
+      { ...report, relevantBuckets: ['session', 'weekly_all', 'weekly_scoped'] },
+    ];
+    for (const [index, other] of changed.entries()) assert.notEqual(buildClaudeProfilesAnswerFingerprint(other, nowMs), base, `change #${index}`);
+  });
+
+  it('the memo answers a repeat for the same conversation and picture within the hour, never after a forget, a change or the window', () => {
+    const memo = createClaudeProfilesAnswerMemo();
+    assert.equal(memo.getRepeatSince('-1001111111111:42', 'a', nowMs), null, 'nothing seen yet');
+    memo.noteFullAnswer('-1001111111111:42', 'a', nowMs);
+    assert.equal(memo.getRepeatSince('-1001111111111:42', 'a', nowMs + 3 * minuteMs), nowMs);
+    assert.equal(memo.getRepeatSince('-1001111111111:43', 'a', nowMs + 3 * minuteMs), null, 'another conversation never saw it');
+    assert.equal(memo.getRepeatSince('-1001111111111:42', 'b', nowMs + 3 * minuteMs), null, 'the picture changed');
+    assert.equal(memo.getRepeatSince('-1001111111111:42', 'a', nowMs + claudeProfilesRepeatWindowMs), null, 'an hour on: a full answer again');
+    memo.forget('-1001111111111:42');
+    assert.equal(memo.getRepeatSince('-1001111111111:42', 'a', nowMs + 3 * minuteMs), null, 'the agent lost its context');
+  });
+
+  it('the repeat answer is the fresh verdict and one line that says since when', () => {
+    assert.equal(formatClaudeProfilesRepeatAnswer(createReport(), null, nowMs - 3 * minuteMs, nowMs), [
+      'recommended: console → CLAUDE_CONFIG_DIR=/home/user/.charness/claude-profiles/console (API credit first, as the /limits list allows)',
+      'Accounts as in your call 3 min ago (nothing that moves a pick changed since); verbose: true lists every field.',
+    ].join('\n'));
+  });
+});
+
+describe('bot.ts forgets the answer where the agent loses its context', () => {
+  const botSource = fs.readFileSync(path.join(__dirname, '..', 'bot.ts'), 'utf8');
+
+  /** A top-level function's body — up to the next top-level declaration. */
+  function getFunctionBody(name: string): string {
+    const startIdx = botSource.search(new RegExp(`\\nfunction ${name}\\(`));
+    assert.notEqual(startIdx, -1, `${name} must exist in bot.ts`);
+    const nextIdx = botSource.slice(startIdx + 1).search(/\n(?:async function|function|interface|const|\/\*\*)/);
+    return botSource.slice(startIdx, nextIdx === -1 ? undefined : startIdx + 1 + nextIdx);
+  }
+
+  it('one memo is handed to the MCP surface, and both context boundaries — a session boundary and a compaction or fresh session — forget it', () => {
+    assert.match(botSource, /\nconst claudeProfilesAnswers = createClaudeProfilesAnswerMemo\(\);/);
+    assert.match(botSource, /\n {4}claudeProfilesAnswers,\n/, 'the scheduler MCP deps carry it');
+    for (const boundary of ['clearThreadContextMarker', 'noteConversationContextReset']) {
+      assert.ok(getFunctionBody(boundary).includes('claudeProfilesAnswers.forget(keyToString(key));'), `${boundary} forgets the conversation's last answer`);
+    }
+  });
+});

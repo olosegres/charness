@@ -68,7 +68,7 @@ describe('Shared todo lists in Jira conversations: built charness, fake Jira, fa
     await handOverAndAwaitAnswer('PROJ-1');
     const [call] = getToolCalls('PROJ-1').filter((candidate) => candidate.tool === 'todo_update');
     assert.ok(call, 'the agent called todo_update');
-    assert.match(call.outcome, /^Saved\. New item: t1\.\n\nYour published todo list:\n▶ in work:\n {2}t1 Export to PDF/);
+    assert.match(call.outcome, /^Saved\. New item: t1\.\n▶ t1 in work: Export to PDF\nYour list: 1 in work, 0 queued — todo_read shows it whole\./);
     const stored = JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'todos', 'jira_PROJ_PROJ-1.json'), 'utf8')) as { items: Array<{ title: string }> };
     assert.deepEqual(stored.items.map((item) => item.title), ['Export to PDF']);
   });

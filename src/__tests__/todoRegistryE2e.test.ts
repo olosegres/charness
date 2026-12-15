@@ -6,7 +6,7 @@
  *
  *   isolation checked → boot → topic A bound to a folder; an unbound topic's `/todo` asks for a bind first
  *   → `/todo` before anything is published shows the empty state
- *   → the agent publishes an in-work item and a queued one: the tool answers with the list; `/todo` shows both
+ *   → the agent publishes an in-work item and a queued one: the tool answers with the items it changed; `/todo` shows both
  *   → the agent closes the in-work item: `/todo` lists it under «Done today»
  *   → charness restarted: the list survives (it belongs to the topic, not to the process or the session)
  *   → the staleness reminder (a 4 s interval through the test-timing seam): the agent works longer than the interval
@@ -377,11 +377,11 @@ describe('Shared todo registry end to end: built charness, fake Bot API, fake cl
     assert.deepEqual(getKeyboardLabels(view), [['Project ▸']]);
   });
 
-  it('the agent publishes an in-work and a queued item: the tool answers with the list and /todo shows both', async () => {
+  it('the agent publishes an in-work and a queued item: the tool answers with what it changed and /todo shows both', async () => {
     await sendAndAwaitReply(topicAThreadId, '/claude', 'ready in');
     const call = await publishThroughAgent(topicAThreadId, 'TODO-1', '[todo:inWork:Speed up limits flow tests] [todo:queued:Bump tsx]');
     assert.match(call.outcome, /^Saved\. New items: t1, t2\./);
-    assert.match(call.outcome, /▶ in work:\n {2}t1 Speed up limits flow tests — since \d\d:\d\d/);
+    assert.match(call.outcome, /^Saved\. New items: t1, t2\.\n▶ t1 in work: Speed up limits flow tests\n▷ t2 queued #1: Bump tsx\nYour list: 1 in work, 1 queued — todo_read shows it whole\./);
     const view = await sendAndAwaitReply(topicAThreadId, '/todo', '📋 Todo —');
     assert.match(view.text, /^📋 Todo — proj-a\n\n▶ In work\n {3}Speed up limits flow tests — since \d\d:\d\d\n\n▷ Queue\n {3}1\. Bump tsx\n\nProject: proj-a · topics: 1 \(automatic\)$/);
   });

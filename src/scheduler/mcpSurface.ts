@@ -17,8 +17,15 @@ import { appendLimitNote } from '../limitNotes/noteText';
 import { keyFromString, tryKeyFromString, type PlatformId, type SessionKey } from '../sessionKey';
 import { checkIsBotSkillsEnabled } from '../utils/botSkills';
 import { claudeProfileNameMaxLength } from '../utils/claudeProfiles';
-import { describeClaudeChainExclusions, describeClaudeLaunchOutcome, describeClaudeProfileLaunch, describeClaudeResumeHandOver, type ClaudeProfilesReport } from '../utils/claudeUsage';
-import { describeWorkerRoleVerdict, workerRoleIds, type WorkerRoleId } from '../utils/workerRoles';
+import type { ClaudeProfilesReport } from '../utils/claudeUsage';
+import {
+  buildClaudeProfilesAnswerFingerprint,
+  formatClaudeProfilesAnswer,
+  formatClaudeProfilesRepeatAnswer,
+  formatClaudeProfilesVerboseAnswer,
+  type ClaudeProfilesAnswerMemo,
+} from '../utils/claudeProfilesAnswer';
+import { workerRoleIds, type WorkerRoleId } from '../utils/workerRoles';
 import type { SendFilesToThread } from '../utils/fileSendService';
 import { telegramPhotoMaxSidePx } from '../utils/fileSendPlan';
 import { formatIsoLocalOffset } from '../utils/isoTimestamp';
@@ -573,6 +580,12 @@ export interface SchedulerMcpDeps {
    * delivered: the result goes back to the agent at once. Absent = no note is ever added.
    */
   takeLimitNoteForSend?: (threadKey: string) => string | null;
+  /**
+   * The last full `claude_profiles` answer each conversation saw (`utils/claudeProfilesAnswer.ts`): a call with nothing changed that
+   * moves a pick answers the verdict and «as in your call N min ago». The composition root forgets a conversation where its agent loses
+   * its context. Absent = every answer is full.
+   */
+  claudeProfilesAnswers?: ClaudeProfilesAnswerMemo;
   /** The agent of the conversation `threadKey` called `claude_profiles` (it looked, and it orchestrates workers). */
   noteLimitProfilesCall?: (threadKey: string) => void;
   /** The agent of the conversation `threadKey` armed a worker watch (`schedule_create` of a check `checkIsWorkerWatch` reads as one): it orchestrates workers. */
@@ -1534,7 +1547,8 @@ function registerTodoTools(
         'your own todo tool). Add an item as inWork BEFORE you start any task, self-found fixes included (a failing ' +
         'test, a leak), naming the area concretely; mark it done / dropped as soon as it is. An UPSERT: an item ' +
         'without id is new; with an id only the fields given change. A call with no items and no order confirms the ' +
-        'list is still accurate. The result is your list and what changed in the project\'s other topics since you last saw them.',
+        'list is still accurate. The result names the items this call changed (a queued one with its place), your list\'s counts and ' +
+        'what changed in the project\'s other topics since you last saw them — todo_read shows your whole list.',
       inputSchema: todoUpdateInput,
     },
     async (args) => {
@@ -1970,28 +1984,30 @@ function registerBotTools(
   if (deps.listClaudeProfiles) registerClaudeProfilesTool(server, deps, deps.listClaudeProfiles, scope);
 }
 
-/** The first line of the `claude_profiles` answer: with a `role`, the role's launch leads (`describeWorkerRoleVerdict`); then the account verdict. */
-function buildClaudeProfilesVerdict(report: ClaudeProfilesReport, currentProfile: string | null): string {
-  const accountVerdict = buildClaudeAccountVerdict(report, currentProfile);
-  return report.worker === undefined ? accountVerdict : describeWorkerRoleVerdict(report.worker, accountVerdict);
-}
-
-/** The account part of the first line: the pick with how to launch it and why, a hand-over, or that nothing is usable and when something is. */
-function buildClaudeAccountVerdict(report: ClaudeProfilesReport, currentProfile: string | null): string {
-  // A worker that must not be resumed on another account: the hand-over leads, the pick is in the JSON.
-  const handOver = describeClaudeResumeHandOver(report, currentProfile);
-  if (handOver !== null) return handOver;
-  const outcome = describeClaudeLaunchOutcome(report, currentProfile);
-  const exclusions = describeClaudeChainExclusions(report);
-  const notOffered = exclusions === null ? '' : ` [${exclusions}]`;
-  if (report.recommended === null) return `${outcome}${notOffered}`;
-  return `recommended: ${report.recommended} → ${describeClaudeProfileLaunch(report, report.recommended)} (${outcome})${notOffered}`;
+/**
+ * @description The text of a `claude_profiles` answer (`utils/claudeProfilesAnswer.ts`): the whole report with `verbose`, else the short
+ * answer — or, when the conversation `threadKey` saw a full answer of the same picture within the hour (`memo`), the fresh verdict and
+ * one line that says the lists stand. No conversation (a folder token with several topics) or no memo: always the full short answer.
+ */
+function getClaudeProfilesAnswerText(
+  report: ClaudeProfilesReport,
+  currentProfile: string | null,
+  isVerbose: boolean,
+  threadKey: string | null,
+  memo: ClaudeProfilesAnswerMemo | undefined,
+): string {
+  const nowMs = Date.now();
+  const fingerprint = buildClaudeProfilesAnswerFingerprint(report, nowMs);
+  const repeatSinceMs = isVerbose || threadKey === null ? null : memo?.getRepeatSince(threadKey, fingerprint, nowMs) ?? null;
+  if (repeatSinceMs !== null) return formatClaudeProfilesRepeatAnswer(report, currentProfile, repeatSinceMs, nowMs);
+  if (threadKey !== null) memo?.noteFullAnswer(threadKey, fingerprint, nowMs);
+  return isVerbose ? formatClaudeProfilesVerboseAnswer(report, currentProfile) : formatClaudeProfilesAnswer(report, currentProfile, nowMs);
 }
 
 /**
  * `claude_profiles`: which Claude account a child process should run on. Reads the bot's per-profile usage
- * cache (refreshed on demand by the port); touches no conversation, so it needs no scope resolution. The
- * answer is the report as JSON with a one-line verdict first, so an agent can act on it without parsing.
+ * cache (refreshed on demand by the port). The answer is short text with the verdict first (`getClaudeProfilesAnswerText`), so an
+ * agent acts on it without parsing; the scope's conversation, when it names one, is told of the look and keys the repeat.
  */
 function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDeps, listClaudeProfiles: NonNullable<SchedulerMcpDeps['listClaudeProfiles']>, scope: SchedulerScope): void {
   server.registerTool(
@@ -1999,50 +2015,38 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
     {
       title: 'Claude and OpenCode accounts and their usage',
       description:
-        'The Claude account profiles signed in on this host, each with its usage windows — session (5 h), weekly ' +
-        '(all models) and weekly Fable — as percent used + reset instant, and `recommended`: the account a process of ' +
-        'the model you pass should run on. `recommended` follows the operator\'s /limits auto-switch list: once it names a ' +
-        'Claude account, only accounts with an enabled rung there are offered (the others carry `chainExclusion`, also for a ' +
-        'session you resume). A NEW agent (omit `currentProfile`) goes to an `api`-billed account of the list first while its ' +
-        'credit lasts (a Claude Console balance, no windows), then to the usable subscription whose weekly limit resets ' +
-        'SOONEST — what burns soonest is spent first; an account whose five-hour window is at 90 % or more is skipped until ' +
-        'it resets. Take the account of `recommended` — on a resume, of `resume.profile` (below); no need to ask the operator. A profile\'s `name` is ' +
-        'its fixed id — record it and pass it back as `currentProfile`; its `label` is what the operator calls the account in /accounts — ' +
-        'use that word when you tell the user about it. Calling it IS looking at the limits: ' +
-        'the bot\'s `[Accounts …]` reminders then wait another interval. A worker you RESUME: pass `currentProfile` (the profile it last ran on) ' +
-        'and `lastRunEndedAt` (when its last run ended — the last write of its log; omitted = cold). The answer then carries ' +
-        '`resume`: `resume` → continue the session under `resume.profile`; `handOver` → do NOT resume that worker on another ' +
-        'account: give its work to a NEW worker on `resume.profile` (a reviewer already running there may apply its own findings, ' +
-        'then a fresh reviewer checks). It hands over when the worker\'s account is signed out, limited, out of the list or at 100 % ' +
-        'on a window the model drains, or when its last run ended 55 min ago or more (the prompt cache is cold) and another ' +
-        'account is now the pick; otherwise it resumes where it ran. A worker cut off MID-RUN by a usage limit — or by "Credit ' +
-        'balance is too low" — is the exception: pass `isStoppedByLimit: true` and resume the SAME session at once on the answer ' +
-        '(for an `api` account the bot first checks the balance with one tiny request: it marks the credit used up only if the API ' +
-        'refuses for it, else it keeps the account off agents for an hour). The session window and the shared weekly window bound every model, Fable ' +
-        'included; Fable also drains its own weekly window; signed-out and limited accounts are skipped. An `api` entry ' +
-        'also carries the bot\'s own estimate of its API credit — `spentUsd` through the bot in the current credit period, ' +
-        '`remainingEstimateUsd` and `expiresOn` when the operator gave a Console figure (null otherwise; `expiresOn` stays null ' +
-        'after a renewal), `probablyUsedUp` after a refusal for the balance (the bot cannot be sure; it rechecks daily) and ' +
-        '`renewedAt` once it saw the credit come back — never the Console balance; past a given `expiresOn` it is not put ' +
-        'first. `launchOrder` lists the accounts a launch would go to, best first (`recommended` is its head for a new agent). ' +
-        '`recommended: null` means nothing is usable now: ' +
-        '`nextAvailable` names the account and instant that frees up first — schedule ONE resume at that time instead ' +
-        'of retrying; when `nextAvailable` is null too, tell the user and retry once in about 30 minutes. Call it BEFORE launching or resuming a child `claude` and start the child with ' +
-        'CLAUDE_CONFIG_DIR=<configDir> in its environment — configDir null means the default profile: set nothing. ' +
-        'Without the variable the child inherits the account of this very session. ' +
-        'Pass `role` instead of `model` when nothing you follow names the worker\'s model: `worker` (and the first line) then gives ' +
-        'the operator\'s default CLI, model and effort for it (/workers) — the bot\'s DEFAULT: a model the user names, or a general ' +
-        'delegate skill you follow names for the role, wins. `worker.cli: opencode` with `worker.unavailable` null needs no Claude account ' +
-        '(`recommended`, `resume` and `nextAvailable` do not apply to it); `worker.unavailable` set → launch the worker on the CLI, ' +
-        'model and effort this conversation runs on — on Claude, call this tool again with that model and take its account. A worker you resume keeps its first run\'s ' +
-        'model and effort: pass that `model`, not the role. ' +
-        '`openCodeAccounts` lists every OpenCode account of every provider — OpenCode\'s own login of each provider (`id: "default"`, ' +
-        'ChatGPT\'s first) and every named login; `(id, provider)` names one — with label, `loggedIn`, `authKind`, a ChatGPT login\'s ' +
-        '`email` / `plan` and usage windows when available. Choose separately from the Claude recommendation: by provider, a signed-in ' +
-        'account, then `--model <provider>/<model>`. ' +
-        'For a detached `opencode run`, set `env.XDG_DATA_HOME` and remove every variable in `unsetEnv` from the worker environment. ' +
-        'Record that environment with the session ID and reuse it for `opencode run --session <id>`: the local session database ' +
-        'lives in that data home. Only the bot-managed topic servers set `OPENCODE_DB` to the shared transcript database; do not copy it to a detached worker.',
+        'Which Claude account a child `claude` you launch or resume runs on, and the OpenCode accounts. Call it BEFORE every launch or ' +
+        'resume and take what it names, no need to ask the operator. `recommended` follows the operator\'s /limits auto-switch list: once ' +
+        'it names a Claude account, only accounts with an enabled rung there are offered. A NEW agent (omit `currentProfile`) goes to an ' +
+        '`api`-billed account of the list first while its credit lasts, then to the usable subscription whose weekly limit resets ' +
+        'SOONEST — what burns soonest is spent first; an account whose five-hour window is at 90 % or more is skipped until it resets. ' +
+        'The FIRST line is what you act on: `recommended: <id> → CLAUDE_CONFIG_DIR=<dir>` — start the child with that variable in its ' +
+        'environment (the default profile: set nothing); without it the child inherits the account of this very session. Then one line ' +
+        'per account: ✓ where the next process goes, • usable, ✗ not and why; its windows (5h, week, Fable: percent used + reset) or its ' +
+        'API credit. Record the id and pass it back as `currentProfile`; tell the user the «name». Calling it IS looking at the limits: ' +
+        'the bot\'s `[Accounts …]` reminders then wait another interval. Asked again within the hour with nothing changed that moves a ' +
+        'pick, it answers the fresh first line and «Accounts as in your call N min ago». `verbose: true`: the whole report as JSON. ' +
+        'A worker you RESUME: pass `currentProfile` (the profile it last ran on) and `lastRunEndedAt` (when its last run ended — the last ' +
+        'write of its log; omitted = cold). The answer then says `resume: …` → continue the session under that account, or opens with ' +
+        '`hand over: …` → do NOT resume that worker on another account: give its work to a NEW worker on the account it names (a reviewer ' +
+        'already running there may apply its own findings, then a fresh reviewer checks). It hands over when the worker\'s account is ' +
+        'signed out, limited, out of the list or at 100 % on a window the model drains, or when its last run ended 55 min ago or more ' +
+        '(the prompt cache is cold) and another account is now the pick; otherwise it resumes where it ran. A worker cut off MID-RUN by ' +
+        'a usage limit — or by "Credit balance is too low" — is the exception: pass `isStoppedByLimit: true` and resume the SAME session ' +
+        'at once on the answer (for an `api` account the bot first checks the balance with one tiny request: it marks the credit used up ' +
+        'only if the API refuses for it, else it keeps the account off agents for an hour). ' +
+        '`none usable — next: <id> at <instant>`: nothing is usable now — schedule ONE resume at that instant instead of retrying; with ' +
+        'no instant, tell the user and retry once in about 30 minutes. ' +
+        'Pass `role` instead of `model` when nothing you follow names the worker\'s model: the first line then opens with the operator\'s ' +
+        'default CLI, model and effort for it (/workers) — the bot\'s DEFAULT: a model the user names, or a general delegate skill you ' +
+        'follow names for the role, wins. An OpenCode role needs no Claude account; a role that cannot run here → launch the worker on ' +
+        'the CLI, model and effort this conversation runs on — on Claude, call this tool again with that model and take its account. A ' +
+        'worker you resume keeps its first run\'s model and effort: pass that `model`, not the role. ' +
+        'OpenCode: one line per signed-in account of every provider, `<id>/<provider>` (`default` = OpenCode\'s own login of that ' +
+        'provider) — choose by provider, then `--model <provider>/<model>`. A detached `opencode run` takes the environment the section ' +
+        'names (XDG_DATA_HOME, the variables to unset); record it with the session ID and reuse it for `opencode run --session <id>`: ' +
+        'the local session database lives in that data home. Only the bot-managed topic servers set `OPENCODE_DB` to the shared ' +
+        'transcript database; do not copy it to a detached worker.',
       inputSchema: createStrictToolInput({
         model: z
           .string()
@@ -2075,6 +2079,7 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
           .boolean()
           .optional()
           .describe('The resumed session broke off on a usage limit of `currentProfile`: that account is left out of this answer. Needs `currentProfile`.'),
+        verbose: z.boolean().optional().describe('The whole report as JSON (every field), for debugging. Omit for the short answer.'),
       }),
     },
     async (args) => {
@@ -2097,7 +2102,7 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
       // orchestrates (`limitNotes/`). Resolved like the send tools; a `dir` scope with several bound topics names none: nothing is recorded.
       const resolved = resolveTargetThreadKey(scope, undefined, deps.getThreadsForDirectory);
       if (resolved.ok) deps.noteLimitProfilesCall?.(resolved.threadKey);
-      return textResult(`${buildClaudeProfilesVerdict(report, currentProfile)}\n${JSON.stringify(report, null, 1)}`);
+      return textResult(getClaudeProfilesAnswerText(report, currentProfile, args.verbose === true, resolved.ok ? resolved.threadKey : null, deps.claudeProfilesAnswers));
     },
   );
 }
