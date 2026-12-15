@@ -524,7 +524,7 @@ export const ptDict: Record<string, string> = {
   'compact.done_tokens': '✅ Contexto compactado: {pre} → {post} tokens.',
   'compact.summaryHeader': '📄 Resumo da compactação:',
   'compact.selfReviewHeader': '💡 Autoanálise do agente: o que alterar nas instruções para não repetir os erros',
-  'compact.skillsGivenTwiceNotice': '🔁 Após esta compactação, o agente recebeu os mesmos skills duas vezes: {skills} — cerca de {tokens} tokens a mais. Por agora não é preciso fazer nada; se isto acontecer com frequência, avise quem mantém o bot. É possível desativar este aviso com /compact_on_idle no tópico General.',
+  'compact.skillsGivenTwiceNotice': '🔁 Após esta compactação, o agente recebeu os mesmos skills duas vezes: {skills} — cerca de {tokens} tokens a mais. Por agora não é preciso fazer nada; se isto acontecer com frequência, avisa quem mantém o bot. É possível desativar este aviso com /compact_on_idle no tópico General.',
   'compact.start_agent_first': 'Sem sessão ativa. Inicia um agente primeiro (/claude ou /opencode).',
   'compact.unsupported_backend': 'A compactação de contexto não é suportada para {label}.',
   'compact.model_unresolved': '⚠️ Não é possível compactar: nenhum modelo está resolvido para esta sessão. Escolhe um com /model e tenta novamente.',

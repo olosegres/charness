@@ -524,7 +524,7 @@ export const uzDict: Record<string, string> = {
   'compact.done_tokens': '✅ Kontekst siqildi: {pre} → {post} token.',
   'compact.summaryHeader': '📄 Siqish xulosasi:',
   'compact.selfReviewHeader': '💡 Agentning o‘z-o‘zini tahlili: xatolar takrorlanmasligi uchun ko‘rsatmalarda nimani o‘zgartirish kerak',
-  'compact.skillsGivenTwiceNotice': '🔁 Bu safar siqishdan so‘ng agent bir xil skill’larni ikki marta oldi: {skills} — taxminan {tokens} ta ortiqcha token. Hozir hech narsa qilishingiz shart emas; buni tez-tez ko‘rsangiz, botni qo‘llab-quvvatlovchilarga xabar bering. General mavzusida /compact_on_idle buyrug‘i orqali bu xabarni o‘chirishingiz mumkin.',
+  'compact.skillsGivenTwiceNotice': '🔁 Bu safar siqishdan so‘ng agent bir xil skill’larni ikki marta oldi: {skills} — taxminan {tokens} ta ortiqcha token. Hozir hech narsa qilishingiz shart emas; buni tez-tez ko‘rsangiz, bot ishlab chiquvchilariga xabar bering. General mavzusida /compact_on_idle buyrug‘i orqali bu xabarni o‘chirishingiz mumkin.',
   'compact.start_agent_first': 'Faol seans yo‘q. Avval agentni boshlang (/claude yoki /opencode).',
   'compact.unsupported_backend': '{label} uchun kontekstni siqish qo‘llab-quvvatlanmaydi.',
   'compact.model_unresolved': '⚠️ Siqib bo‘lmaydi: bu seans uchun model aniqlanmadi. /model bilan tanlang va qayta urinib ko‘ring.',
