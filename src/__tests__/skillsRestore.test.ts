@@ -440,6 +440,15 @@ test('buildClaudeSkillsRestoreParts: every part fits a hook\'s cap, carries its 
   assert.ok(parts.slice(1).every((part) => part.split('\n')[1].startsWith('## Skill: ')), 'a part after the first opens with a skill heading');
 });
 
+test('buildClaudeSkillsRestoreParts: a changed skill\'s changes that go on in a later part keep saying they are changes — never read as the skill\'s own text', () => {
+  const changes = ['@@ line 1 @@', ...Array.from({ length: 600 }, (_value, index) => `+Rule ${index}: a new rule of the long skill.`)].join('\n');
+  const parts = buildClaudeSkillsRestoreParts([{ name: 'long', status: 'changedSinceLoad', baseDir: getSkillDir('long'), skillFile: `${getSkillDir('long')}/SKILL.md`, body: changes }], skillsRestoreTexts, skillsRestoreSlotCount, skillsRestorePartMaxChars);
+  assert.ok(parts.length > 2, `the changes take several parts (${parts.length})`);
+  const joined = parts.join('\n');
+  assert.ok(joined.includes('## Changes to skill long (continued from part 2)'), 'a later piece is headed as changes');
+  assert.ok(!joined.includes('## Skill: long'), 'never as the skill\'s text');
+});
+
 test('buildClaudeSkillsRestoreParts: one part needs no label and no note', () => {
   const parts = buildClaudeSkillsRestoreParts([{ name: 'review', status: 'text', baseDir: getSkillDir('review'), skillFile: `${getSkillDir('review')}/SKILL.md`, body: reviewBody }], skillsRestoreTexts, skillsRestoreSlotCount, skillsRestorePartMaxChars);
   assert.equal(parts.length, 1);

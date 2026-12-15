@@ -528,7 +528,7 @@ export const enDict: Record<string, string> = {
   'compact.done_tokens': '✅ Context compacted: {pre} → {post} tokens.',
   'compact.summaryHeader': '📄 Compaction summary:',
   'compact.selfReviewHeader': '💡 Agent self-review: what to change in the instructions so the mistakes are not repeated',
-  'compact.skillsGivenTwiceNotice': '🔁 This compaction gave the agent the same skills twice: {skills} — about {tokens} extra tokens. Nothing to do right now; if you see this often, tell the bot\'s maintainers. Switch it off in /compact_on_idle in General.',
+  'compact.skillsGivenTwiceNotice': '🔁 This compaction gave the agent the same skill(s) twice: {skills} — about {tokens} extra tokens. Nothing to do right now; if you see this often, tell the bot\'s maintainers. Switch it off in /compact_on_idle in General.',
   'compact.start_agent_first': 'No active session. Start an agent first (/claude or /opencode).',
   'compact.unsupported_backend': 'Context compaction is not supported for {label}.',
   'compact.model_unresolved': '⚠️ Cannot compact: no model is resolved for this session. Pick one with /model and try again.',

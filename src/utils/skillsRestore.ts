@@ -51,7 +51,7 @@ export interface SkillsRestoreEntry {
   skillFile: string | null;
   /**
    * The skill's current text (frontmatter stripped) for {@link SkillsRestoreStatus} `text`; what changed since Claude Code's copy
-   * ({@link buildSkillChangesText}) for `changedSinceLoad`; `null` for the others.
+   * ({@link buildSkillChanges}) for `changedSinceLoad`; `null` for the others.
    */
   body: string | null;
 }
@@ -78,6 +78,8 @@ export interface SkillsRestoreTexts {
   /** The heading of a `changedSinceLoad` skill's section: its changes, not its text. */
   changesSectionHeading: string;
   sectionContinued: string;
+  /** A `changedSinceLoad` skill's changes going on in a later part: never read as the skill's own text. */
+  changesSectionContinued: string;
   baseDirLine: string;
   skillFileLine: string;
 }
@@ -107,6 +109,7 @@ export const skillsRestoreTexts: SkillsRestoreTexts = {
   sectionHeading: '## Skill: {name}',
   changesSectionHeading: '## Changes to skill {name} since the copy Claude Code put back (lines with "-" are gone, lines with "+" are new)',
   sectionContinued: '## Skill: {name} (continued from part {previous})',
+  changesSectionContinued: '## Changes to skill {name} (continued from part {previous})',
   baseDirLine: 'Base directory for this skill: {dir}',
   skillFileLine: 'Skill file: {file}',
 };
@@ -190,8 +193,8 @@ export const skillsRestorePartMaxChars = 9_500;
 
 /** A section of the Claude restore before it is cut into parts: the list, or one skill. */
 interface RestoreSection {
-  /** `null`: the list. */
-  skillName: string | null;
+  /** The heading a piece of it opens with in a later part, `{previous}` where that part's predecessor goes. */
+  continuedHeading: string;
   lines: string[];
 }
 
@@ -207,7 +210,7 @@ function getLineCost(line: string): number {
  * opens with a "continued from part N" heading, since the parts reach the agent in no fixed order. The parts' lines, in
  * order; their count may exceed any slot limit (the caller checks).
  */
-function packRestoreSections(sections: readonly RestoreSection[], texts: SkillsRestoreTexts, capacity: number): string[][] {
+function packRestoreSections(sections: readonly RestoreSection[], capacity: number): string[][] {
   const parts: string[][] = [];
   let current: string[] = [];
   let used = 0;
@@ -230,7 +233,7 @@ function packRestoreSections(sections: readonly RestoreSection[], texts: SkillsR
       continue;
     }
     flush();
-    const continuedHeading = section.skillName === null ? texts.listContinuedHeading : texts.sectionContinued.split('{name}').join(section.skillName);
+    const { continuedHeading } = section;
     for (const line of section.lines) {
       let rest = line;
       while (used + getLineCost(rest) > capacity) {
@@ -270,11 +273,13 @@ export function buildClaudeSkillsRestoreParts(entries: readonly SkillsRestoreEnt
   const pack = (decided: readonly SkillsRestoreEntry[], isWithMultiPartNote: boolean): string[][] => {
     const list = renderSkillsRestoreList(decided, texts, claudeSkillToolName);
     if (isWithMultiPartNote) list.splice(1, 0, texts.multiPartNote);
-    const sections: RestoreSection[] = [{ skillName: null, lines: list }];
+    const sections: RestoreSection[] = [{ continuedHeading: texts.listContinuedHeading, lines: list }];
     for (const entry of decided) {
-      if (entry.body !== null) sections.push({ skillName: entry.name, lines: renderSkillsRestoreSection(entry, texts) });
+      if (entry.body === null) continue;
+      const continuedHeading = entry.status === 'changedSinceLoad' ? texts.changesSectionContinued : texts.sectionContinued;
+      sections.push({ continuedHeading: continuedHeading.split('{name}').join(entry.name), lines: renderSkillsRestoreSection(entry, texts) });
     }
-    return packRestoreSections(sections, texts, capacity);
+    return packRestoreSections(sections, capacity);
   };
   const countParts = (decided: readonly SkillsRestoreEntry[]): number => pack(decided, true).length;
   const withoutText = (entry: SkillsRestoreEntry): SkillsRestoreEntry => ({ ...entry, status: 'loadWithTool', body: null });

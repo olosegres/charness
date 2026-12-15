@@ -152,7 +152,7 @@ function findTranscript(sessionId: string): string {
 interface TranscriptRecord {
   type?: string;
   subtype?: string;
-  attachment?: { type?: string; content?: string[]; skills?: Array<{ name?: string }> };
+  attachment?: { type?: string; content?: string[]; skills?: Array<{ name?: string; content?: string }> };
 }
 
 function readTranscriptRecords(sessionId: string): TranscriptRecord[] {
@@ -325,7 +325,16 @@ describe('the skills restore against the real Claude Code CLI (live)', { skip: s
       writeSkill('live-change', `# live-change\n\nLIVE-CHANGE new rule.\n${changeRules}\n`);
       fs.rmSync(path.join(project.workDir, '.claude', 'skills', 'live-delete'), { recursive: true });
       await session.sendTurn('/compact');
-      const restore = readRestoreTexts(readLastEpoch(readTranscriptRecords(getSessionId(session))));
+      const lastEpoch = readLastEpoch(readTranscriptRecords(getSessionId(session)));
+      // The premise of naming them: Claude Code's own re-attach of THIS compaction holds all three, each as it was LOADED — the
+      // changed one with its old text, the deleted one still there. A CLI that stopped doing so would leave a named skill nowhere.
+      const reattached = lastEpoch
+        .filter((record) => record.type === 'attachment' && record.attachment?.type === 'invoked_skills')
+        .flatMap((record) => record.attachment?.skills ?? []);
+      assert.deepEqual(reattached.map((skill) => skill.name).sort(), ['live-change', 'live-delete', 'live-small'], 'Claude Code re-attaches what this process loaded');
+      assert.ok(reattached.find((skill) => skill.name === 'live-change')?.content?.includes('LIVE-CHANGE old rule.'), 'the changed skill as it was loaded');
+      assert.ok(reattached.find((skill) => skill.name === 'live-delete')?.content?.includes('LIVE-DELETE rule.'), 'the deleted skill all the same');
+      const restore = readRestoreTexts(lastEpoch);
       assert.ok(restore.includes('- live-small: its full text is already in your context') && !restore.includes(project.smallTail), `this process loaded it: no second copy — ${restore}`);
       assert.ok(restore.includes('- live-change: Claude Code put back the copy loaded earlier, and the skill has changed since') && restore.includes('\n-LIVE-CHANGE old rule.\n+LIVE-CHANGE new rule.\n') && !restore.includes('Change rule 20 stays.'), `only the changes — ${restore}`);
       assert.ok(restore.includes('- live-delete: Claude Code put back the copy loaded earlier, but the skill has been deleted since: do not follow it any more'), `the deleted one — ${restore}`);

@@ -92,7 +92,7 @@ const topicKey = `${group.id}:${topicThreadId}`;
 const launchLine = 'Launching Telegraf bot (long polling';
 /** What the bot logs when a compaction gave the agent skills twice, and how the topic's line opens. */
 const skillsTwiceLogText = 'a compaction gave the agent skills twice';
-const skillsTwiceNoticeStart = '🔁 This compaction gave the agent the same skills twice:';
+const skillsTwiceNoticeStart = '🔁 This compaction gave the agent the same skill(s) twice:';
 
 const bootTimeoutMs = 60 * 1000;
 const replyTimeoutMs = 20 * 1000;
