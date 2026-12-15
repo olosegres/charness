@@ -11,6 +11,7 @@ import { busyPollIntervalMs, waitIdleTimeoutMs } from './postToSession';
 import { DEFAULT_SAVE_DEBOUNCE_MS } from './state';
 import { pendingWorkHoldDefaultMs } from './utils/jsonStreamPendingWork';
 import { basePollIntervalMs } from './utils/pollBackoff';
+import { maxUserIdleCompactionMinutes, userIdleSettleMs } from './utils/compactOnIdle';
 import { claudeApiCreditRecheckIntervalMs, claudeApiCreditRecheckPollMs } from './utils/claudeApiCreditRecheck';
 import { limitNoteEnginePollMs } from './limitNotes/engine';
 import { limitNoteMinQuietMs, limitNoteSummaryFloorMs } from './limitNotes/plan';
@@ -34,7 +35,7 @@ import { runnerWaitPollMinMs, runnerWaitPollMs } from './remoteRun/runnerWaitTim
  * production windows the process-level flows would otherwise wait out in real time (the Telegram send pacer's 2 s, a send
  * queue call's 30 s deadline, the
  * Jira poll's 10 s floor, the wake-up engine's 10 s turn poll and its sweep's minute, the first re-post retry's minute, the 15 minutes before a progress note is followed up, the 30 s stagger of the wakes after a restart, the two-minute probe of an
- * unconfirmed usage limit, `state.json`'s save debounce, the OpenCode server's 60 s of retries, the 6 h pending-work hold, the 300 ms to the first read of an adopted json-stream session's output, the 15-minute gap of a passing check's status lines, the
+ * unconfirmed usage limit, `state.json`'s save debounce, the OpenCode server's 60 s of retries, the 6 h pending-work hold, the 300 ms to the first read of an adopted json-stream session's output, the 15-minute gap of a passing check's status lines, the user-idle compaction's window and the 2 minutes it waits after a turn's end, the
  * todo reminder's 10 s poll and its interval, the limit reminder's interval and the quiet period and floor of its change summary, the 24 h between two rechecks of a used-up API credit and the 30 min poll that finds one due, the 45 s heartbeat lease of a foreground `charness runners run` and its 10 s poll while it waits for a paired runner, and — a count, not a window —
  * the 200 `/bind` picker claims, the question wait — how long an unanswered agent question waits before it is set aside —, the 5 s / 10 min a prompt the bot delivers waits for a busy session, and the four windows of a topic's status mark: the 20 s a name holds before it is written (a turn runs that long before its ⏳ shows), the 60 s between two renames, the 5-minute sweep and the 5 s the boot's wave waits). It is NOT a setting: no
  * operator sets it and it is documented only for developers (DEVELOPMENT.md); settings live in `settings.json`.
@@ -122,6 +123,10 @@ const testTimingsSchema = z.strictObject({
   remoteRunRunnerPollMs: createShorterWindowSchema(runnerWaitPollMs).min(runnerWaitPollMinMs).optional(),
   /** How long a view of the runners or a pick waits for every runner's answer in all (production: `probeAllTimeoutMs`, 20 s; at least `probeDeadlineMinMs`): a flow that needs a BUSY runner (its probe does not finish in time) cannot wait out 20 s. Read by `charness runners` and by the bot's `/runners` probe. */
   remoteRunProbeDeadlineMs: createShorterWindowSchema(probeAllTimeoutMs).min(probeDeadlineMinMs).optional(),
+  /** The user-idle mark's window, in place of `settings.json`'s `compaction.idleMinutes` (production default: 30 min, at most 240; Off stays off). */
+  userIdleCompactionMs: createShorterWindowSchema(maxUserIdleCompactionMinutes * 60 * msPerSecond).optional(),
+  /** How long after a turn's end the user-idle mark waits before it compacts (production: `userIdleSettleMs`, 2 min). */
+  userIdleSettleMs: createShorterWindowSchema(userIdleSettleMs).optional(),
   /** The shortest gap between two fires of a cron schedule (production: `minFireIntervalMs`, 5 min). */
   scheduleMinFireIntervalMs: createShorterWindowSchema(minFireIntervalMs).optional(),
   /** The gap between two status lines of a passing check, in place of the check's own `statusEveryMinutes` (production: `defaultCheckStatusEveryMinutes`, 15 min; a job's own value is 5–240 min). */

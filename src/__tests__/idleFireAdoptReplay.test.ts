@@ -106,6 +106,7 @@ describe('the idle fire of an adopted session waits for its replay', () => {
     compaction = createCompaction({
       ...harness.core,
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
+      ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
       forwardPromptToAgent: async () => {},
       pendingQuestions,

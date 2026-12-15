@@ -1054,6 +1054,14 @@ export interface AgentAdapter extends EventEmitter {
   getPendingWorkHoldRemainingMs?(key: SessionKey): number | null;
 
   /**
+   * Whether the live process runs under another `autoCompactWindow` than a launch of the conversation would carry now (the
+   * instance's context cap, `utils/claudeAutoCompactWindow.ts`): it read its launch settings once, at its start, so only a new
+   * launch brings the window in force. The user-idle mark compacts such a process and then stops it. `false` for an unknown launch
+   * window and for a conversation that is not live. Optional: only the json-stream backends launch with a window.
+   */
+  checkIsLaunchWindowStale?(key: SessionKey): boolean;
+
+  /**
    * Bring the in-memory working state up to what the process wrote so far (the json-stream tail is polled with a
    * backoff). An automatic stop calls it right before its last look, and an ending command's reading of what the agent took
    * in right before it decides (`RequestWakeUpEngine.readPromptsReachedOrHeld`). An adopted session the boot has not

@@ -37,6 +37,7 @@ import {
   claudeModelFlag,
   readWrapperScriptConfigDir,
   readWrapperScriptLaunchFlags,
+  readWrapperScriptAutoCompactWindow,
   createStdoutTailState,
   decodeStdoutTailChunk,
   getJsonStreamSessionPaths,
@@ -199,6 +200,28 @@ describe('the model and effort a persisted wrapper starts claude with', () => {
       fs.writeFileSync(paths.wrapperFile, buildWrapperScript('/opt/bin/claude', ['-p', '--model', 'opus', '--effort', 'max'], '/work', paths));
       assert.deepEqual(readWrapperScriptLaunchFlags(paths.wrapperFile), { model: 'opus', effort: 'max' });
       assert.deepEqual(readWrapperScriptLaunchFlags(path.join(dir, 'absent.sh')), { model: null, effort: null });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the auto-compact window a persisted wrapper starts claude under', () => {
+  it('is told by the name of its --settings file: a window, an older full-window file, a file with none; no --settings, inline settings or no script — unknown', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsonstream-wrapper-window-'));
+    try {
+      const paths = getJsonStreamSessionPaths(dir);
+      const readWith = (args: string[]): ReturnType<typeof readWrapperScriptAutoCompactWindow> => {
+        fs.writeFileSync(paths.wrapperFile, buildWrapperScript('/opt/bin/claude', ['-p', ...args, '--resume', 'abc'], '/work', paths, null, '/data/dir/claude-profiles/work'));
+        return readWrapperScriptAutoCompactWindow(paths.wrapperFile);
+      };
+      assert.deepEqual(readWith(['--settings', '/data/dir/claude-launch-hooks-window-400000.json']), { isKnown: true, tokens: 400_000 });
+      assert.deepEqual(readWith(['--settings', '/data/dir/claude-launch-hooks-full-compact-window.json']), { isKnown: true, tokens: 1_000_000 });
+      assert.deepEqual(readWith(['--settings', '/data/dir/claude-launch-hooks.json']), { isKnown: true, tokens: null });
+      assert.deepEqual(readWith([]), { isKnown: false });
+      // A key profile whose file could not be written passes its settings inline, quotes and all: nothing to tell by.
+      assert.deepEqual(readWith(['--settings', JSON.stringify({ hooks: { PreCompact: [{ hooks: [{ type: 'command', command: "printf '%s' x" }] }] }, autoCompactWindow: 400_000 })]), { isKnown: false });
+      assert.deepEqual(readWrapperScriptAutoCompactWindow(path.join(dir, 'absent.sh')), { isKnown: false });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

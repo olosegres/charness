@@ -149,6 +149,7 @@ describe('the idle compaction waits for the context to grow, through the compact
     const module = createCompaction({
       ...harness.core,
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
+      ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
       forwardPromptToAgent: async (_key, _adapter, text) => { forwardedPrompts.push(text); },
       pendingQuestions,

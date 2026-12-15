@@ -381,6 +381,12 @@ export const fakeAskSetAsideTurnText = 'Went on without the answer.';
  */
 export const fakeScheduleOnceToken = (seconds: number, label: string): string => `[fake:schedule-once ${seconds} ${label}]`;
 /**
+ * `[fake:detached-worker <seconds>]` in a prompt: the turn starts a worker the way an orchestrating agent does (`setsid nohup …`): a
+ * process of its own session, detached from the agent's, that lives that many seconds and is no work of the agent's process — it is
+ * logged to {@link fakeClaudeLogFileNames.detachedWorkers} with its pid.
+ */
+export const fakeDetachedWorkerToken = (seconds: number): string => `[fake:detached-worker ${seconds}]`;
+/**
  * `[fake:schedule-hourly <label>]` in a prompt: like {@link fakeScheduleOnceToken}, an hourly prompt schedule (`0 * * * *`) named
  * `<label>` with the prompt `<label> [fake:answer] scheduled` — the kind of job an agent arms to look at something every hour.
  */
@@ -492,6 +498,8 @@ export const fakeClaudeLogFileNames = {
   controlRequests: 'control-requests.jsonl',
   /** One record per stop signal a process took, as it took it — its exit may come later (the exit flush): `{ pid, signal }`. */
   stopSignals: 'stop-signals.jsonl',
+  /** One record per detached worker a turn started (`fakeDetachedWorkerToken`): `{ pid, workerPid, seconds }`. */
+  detachedWorkers: 'detached-workers.jsonl',
 } as const;
 
 /**

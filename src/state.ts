@@ -412,6 +412,11 @@ export interface ParkedSession {
  *    to the idle mark (the prompt cache is cold later), so while this is newer than `lastActivityAt` — no activity has
  *    re-warmed the cache since — no later fire compacts, and the topic is not told again. Persisted, so a restart (hot
  *    reload) during the hold neither repeats the notice nor compacts late.
+ *  - `lastPersonActivityAt` — the last time a PERSON wrote to the conversation (a message, a command, a voice, a file; a
+ *    tracker requester's comment or hand-over): the user-idle mark's clock (`getUserIdleCompactionDecision`). Never moved by the
+ *    agent's own output, a scheduled run or a worker's wake. FROZEN, never derived from `lastActivityAt` later: the first boot that
+ *    knows it gives every existing entry `lastActivityAt` once ({@link StateV1.personActivityTrackingSince}), and an entry made
+ *    later for a new session starts with the moment it was made, unless a person's stamp comes first.
  *
  * The fire guard is `lastTurnEndAt > lastCompactionAt`, which used to live in a
  * process-local map: after a restart both were `0`, the comparison was false, and
@@ -429,6 +434,7 @@ export interface CompactIdleTrackingEntry {
   lastTurnEndAt?: number;
   lastCompactionAt?: number;
   lastHeldMarkAt?: number;
+  lastPersonActivityAt?: number;
   /**
    * The context size, in tokens, of the conversation's FIRST model call after its last compaction (input + cache read + cache write
    * of that call: the compacted summary, every instruction and skill loaded again and the prompt — not the compaction's own `post=`
@@ -632,6 +638,12 @@ export interface StateV1 {
    * leaves a clean `state.json`. Optional so older state files stay valid.
    */
   compactIdleTracking?: Record<string, CompactIdleTrackingEntry>;
+  /**
+   * When this state file first got the person clock ({@link CompactIdleTrackingEntry.lastPersonActivityAt}): the one-time
+   * migration at that boot gave every existing entry its `lastActivityAt` as the clock, so a conversation nobody writes to is due
+   * one window after the release — never at once, never never. Absent ⇒ the migration has not run yet.
+   */
+  personActivityTrackingSince?: number;
   /**
    * Limit auto-continue toggle («wait for the reset», `/limits_autoswitch`; the old `/auto_continue_limits` is its alias). `autoContinueOnLimitEnabled` is
    * the INSTANCE-WIDE default, driven from the General topic; absent ⇒ ON (the
@@ -1284,6 +1296,7 @@ export class StateStore {
       this.state.messages ??= {};
       // The idle-compaction user-latch is retired: drop its dead key from an older file.
       delete this.state.compactIdleLatchedThreads;
+      if (!isHeldByOtherInstance) this.migratePersonActivityTracking();
     } else if (loaded.reason === 'missing') {
       this.state = emptyState();
       // No save: nothing yet to persist. First setter will trigger a debounce.
@@ -1297,6 +1310,20 @@ export class StateStore {
       this.state = emptyState();
       await this.flush();
     }
+  }
+
+  /**
+   * @description The person clock's one-time migration: the first boot that knows {@link CompactIdleTrackingEntry.lastPersonActivityAt}
+   * gives every entry without it its `lastActivityAt` as of now (the boot itself when it has none), FROZEN from then on. Guarded by
+   * {@link StateV1.personActivityTrackingSince}, so a later boot never moves a clock again.
+   */
+  private migratePersonActivityTracking(now: number = Date.now()): void {
+    if (this.state.personActivityTrackingSince !== undefined) return;
+    for (const entry of Object.values(this.state.compactIdleTracking ?? {})) {
+      entry.lastPersonActivityAt ??= entry.lastActivityAt !== undefined && entry.lastActivityAt > 0 ? entry.lastActivityAt : now;
+    }
+    this.state.personActivityTrackingSince = now;
+    this.scheduleSave();
   }
 
   /** Path of the live state file (for logging / docs / smoke-tests). */
@@ -2364,6 +2391,8 @@ export class StateStore {
     lastTurnEndAt: number;
     lastCompactionAt: number;
     lastHeldMarkAt: number;
+    /** The user-idle mark's clock (see {@link CompactIdleTrackingEntry.lastPersonActivityAt}); `0` = not known. */
+    lastPersonActivityAt: number;
     /** `null`: no turn since the last compaction has been read yet (the context sizes have no zero: 0 tokens is no reading). */
     baselineContextTokens: number | null;
     lastContextTokens: number | null;
@@ -2372,13 +2401,14 @@ export class StateStore {
     const entry = this.state.compactIdleTracking?.[k];
     const sessionId = this.getAgentSessionId(k);
     if (!entry || !sessionId || entry.sessionId !== sessionId) {
-      return { lastActivityAt: 0, lastTurnEndAt: 0, lastCompactionAt: 0, lastHeldMarkAt: 0, baselineContextTokens: null, lastContextTokens: null };
+      return { lastActivityAt: 0, lastTurnEndAt: 0, lastCompactionAt: 0, lastHeldMarkAt: 0, lastPersonActivityAt: 0, baselineContextTokens: null, lastContextTokens: null };
     }
     return {
       lastActivityAt: entry.lastActivityAt ?? 0,
       lastTurnEndAt: entry.lastTurnEndAt ?? 0,
       lastCompactionAt: entry.lastCompactionAt ?? 0,
       lastHeldMarkAt: entry.lastHeldMarkAt ?? 0,
+      lastPersonActivityAt: entry.lastPersonActivityAt ?? 0,
       baselineContextTokens: entry.baselineContextTokens ?? null,
       lastContextTokens: entry.lastContextTokens ?? null,
     };
@@ -2397,6 +2427,23 @@ export class StateStore {
    */
   noteCompactIdleActivity(key: SessionKey, now: number = Date.now()): void {
     this.stampCompactIdleTracking(key, 'lastActivityAt', now);
+  }
+
+  /**
+   * @description Stamp that a PERSON wrote to `key`'s conversation now: the user-idle mark's clock
+   * ({@link CompactIdleTrackingEntry.lastPersonActivityAt}). Rare — a person's message, not an output chunk — so it always
+   * schedules a save: a restart must keep the clock.
+   */
+  noteCompactIdlePersonActivity(key: SessionKey, now: number = Date.now()): void {
+    const k = keyToString(key);
+    const sessionId = this.getAgentSessionId(k);
+    if (!sessionId) return; // the entry the conversation's session will get starts with its own moment — see `createCompactIdleEntry`
+    const tracking = (this.state.compactIdleTracking ??= {});
+    const existing = tracking[k];
+    const entry = existing?.sessionId === sessionId ? existing : this.createCompactIdleEntry(sessionId, now);
+    entry.lastPersonActivityAt = now;
+    tracking[k] = entry;
+    this.scheduleSave();
   }
 
   /**
@@ -2425,7 +2472,7 @@ export class StateStore {
       const existing = tracking[k];
       // A stamp under a DIFFERENT session starts the entry fresh: the previous
       // session's instants describe a context this one no longer has.
-      const base: CompactIdleTrackingEntry = existing?.sessionId === sessionId ? existing : {};
+      const base: CompactIdleTrackingEntry = existing?.sessionId === sessionId ? existing : this.createCompactIdleEntry(sessionId, now);
       // The context sizes of before the compaction are no longer the conversation's: the next turn that ends starts the baseline over.
       const { baselineContextTokens: droppedBaseline, lastContextTokens: droppedLast, ...kept } = base;
       tracking[k] = { ...kept, sessionId, lastCompactionAt: now };
@@ -2448,7 +2495,7 @@ export class StateStore {
     if (!sessionId) return; // nothing to bind the figures to — see `getAgentSessionId`
     const tracking = (this.state.compactIdleTracking ??= {});
     const existing = tracking[k];
-    const entry: CompactIdleTrackingEntry = existing?.sessionId === sessionId ? existing : { sessionId };
+    const entry: CompactIdleTrackingEntry = existing?.sessionId === sessionId ? existing : this.createCompactIdleEntry(sessionId, Date.now());
     const baseline = getContextBaselineAfterReading({
       baselineContextTokens: entry.baselineContextTokens ?? null,
       lastContextTokens: reading.lastContextTokens,
@@ -2475,7 +2522,7 @@ export class StateStore {
       if (!sessionId) return; // nothing to bind the marker to — see `getAgentSessionId`
       const tracking = (this.state.compactIdleTracking ??= {});
       const existing = tracking[k];
-      const base = existing?.sessionId === sessionId ? existing : {};
+      const base = existing?.sessionId === sessionId ? existing : this.createCompactIdleEntry(sessionId, now);
       tracking[k] = { ...base, sessionId, lastHeldMarkAt: now };
       this.scheduleSave();
     });
@@ -2522,7 +2569,7 @@ export class StateStore {
     // A stamp under a DIFFERENT session REPLACES the entry rather than merging
     // into it — the old session's instants must not survive the swap.
     const isFreshSession = !existing || existing.sessionId !== sessionId;
-    const entry: CompactIdleTrackingEntry = existing && !isFreshSession ? existing : { sessionId };
+    const entry: CompactIdleTrackingEntry = existing && !isFreshSession ? existing : this.createCompactIdleEntry(sessionId, now);
     tracking[k] = entry;
     entry[field] = now;
     // A fresh session's first stamp always persists, so the new binding reaches
@@ -2531,6 +2578,15 @@ export class StateStore {
     if (now - savedAt < compactIdleTrackingPersistStepMs) return;
     this.compactIdleTrackingSavedAt.set(k, now);
     this.scheduleSave();
+  }
+
+  /**
+   * A new entry for `sessionId`, made at `now`: its person clock starts at that moment
+   * ({@link CompactIdleTrackingEntry.lastPersonActivityAt}) — a session nobody has written to yet (a scheduled run started it) is
+   * due one window after it started, never at once and never never.
+   */
+  private createCompactIdleEntry(sessionId: string, now: number): CompactIdleTrackingEntry {
+    return { sessionId, lastPersonActivityAt: now };
   }
 
   /**

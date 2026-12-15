@@ -39,6 +39,8 @@ import { getBotOnlyUnsetArguments } from './agentEnvironment';
 import { shellSingleQuote } from './tmuxExec';
 import { claudeConfigDirVariableName, parseClaudeConfigDirFromCommand } from './claudeProfiles';
 import { dataDirFs } from '../dataDirFs';
+import { getAutoCompactWindowOfSettingsArgument, type LaunchAutoCompactWindow } from './claudeAutoCompactWindow';
+import { claudeSettingsFlag } from './claudeApiKeyHelper';
 
 /** Subdirectory of `DATA_DIR` that holds every thread's json-stream host dir. */
 export const jsonStreamRootDirName = 'jsonstream';
@@ -244,6 +246,19 @@ export function readWrapperScriptLaunchFlags(wrapperFile: string): WrapperScript
     return { model: parseWrapperScriptFlag(script, claudeModelFlag), effort: parseWrapperScriptFlag(script, claudeEffortFlag) };
   } catch {
     return { model: null, effort: null };
+  }
+}
+
+/**
+ * @description The `autoCompactWindow` a persisted wrapper script starts claude under, told by the name of its `--settings` file
+ * (`getAutoCompactWindowOfSettingsArgument`); unknown for an unreadable script. Read at adopt: a process keeps the window it was
+ * launched with, and one under another window than the one in force is brought to it at its next user-idle mark.
+ */
+export function readWrapperScriptAutoCompactWindow(wrapperFile: string): LaunchAutoCompactWindow {
+  try {
+    return getAutoCompactWindowOfSettingsArgument(parseWrapperScriptFlag(fs.readFileSync(wrapperFile, 'utf8'), claudeSettingsFlag));
+  } catch {
+    return { isKnown: false };
   }
 }
 

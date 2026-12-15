@@ -17,6 +17,8 @@ import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { SessionKey } from '../sessionKey';
 import { getStateStore, type StateStore } from '../state';
 import type { CompactSelfReviewFlagDirs } from '../utils/compactSelfReviewFlags';
+import { createCompactionSettingsReader, resetInstanceSettingsCache, type CompactionSettings } from '../instanceSettings';
+import { userIdleSettleMs } from '../utils/compactOnIdle';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
 
 export const harnessGroup = { id: -1001111111111, title: 'ExampleGroup' };
@@ -59,6 +61,23 @@ export class CommandHarness {
     claudeOffDir: path.join(this.flagRoot, 'claude-off'),
     openCodeOffDir: path.join(this.flagRoot, 'opencode-off'),
   };
+  /**
+   * The `settings.json` the compaction module reads and General's taps write (`compaction`): a file of the harness's own. It starts
+   * with the user-idle mark OFF, so a test of the idle mark is never met by it; a test of the user-idle mark writes its own value.
+   */
+  readonly settingsPath = path.join(this.flagRoot, 'settings.json');
+  /** The compaction module's settings ports over {@link settingsPath}, the user-idle window and its settle as a test sets them. */
+  readonly compactionSettingsPorts: {
+    readCompactionSettings: () => CompactionSettings;
+    getSettingsPath: () => string;
+    userIdleWindowOverrideMs: number | null;
+    userIdleSettleMs: number;
+  } = {
+    readCompactionSettings: createCompactionSettingsReader(() => this.settingsPath, (line) => { throw new Error(`the harness settings are invalid: ${line}`); }),
+    getSettingsPath: () => this.settingsPath,
+    userIdleWindowOverrideMs: null,
+    userIdleSettleMs,
+  };
   readonly key: SessionKey = makeTelegramKey(harnessGroup.id, harnessThreadId);
   readonly replies: RecordedSend[] = [];
   readonly edits: RecordedSend[] = [];
@@ -86,6 +105,7 @@ export class CommandHarness {
     readonly state: StateStore,
     apiRoot: string,
   ) {
+    this.writeSettings({ compaction: { idleMinutes: 0 } });
     const bot = new Telegraf(fakeBotToken, { telegram: { apiRoot } });
     bot.botInfo = { ...botUser, can_join_groups: true, can_read_all_group_messages: true, supports_inline_queries: false };
     const originalAction = bot.action.bind(bot);
@@ -146,6 +166,12 @@ export class CommandHarness {
       // The harness has no sleeping session to wake; a command's wake is a no-op here.
       wakeSleepingSession: async () => null,
     };
+  }
+
+  /** @description Replace the harness's `settings.json` with `settings`; the next read sees it. */
+  writeSettings(settings: object): void {
+    fs.writeFileSync(this.settingsPath, JSON.stringify(settings));
+    resetInstanceSettingsCache();
   }
 
   /**

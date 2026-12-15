@@ -139,13 +139,22 @@ export function getIdleCompactionArmDecision(input: {
   // Clamped: a backward clock step makes `lastActivityAt` future-dated, and the
   // remainder must never exceed the window it is a remainder of.
   if (remainingMs > 0) return { delayMs: Math.min(remainingMs, idleWindowMs), kind: 'remainder' };
-  // Never LONGER than the production constants: a window above the default keeps them.
-  const windowRatio = Math.min(1, idleWindowMs / idleCompactMs);
-  const spreadMs = Math.max(1, Math.round(compactIdleOverdueSpreadMs * windowRatio));
   return {
-    delayMs: Math.round(compactIdleOverdueMinDelayMs * windowRatio) + (getStableHash(input.threadKeyString) % spreadMs),
+    delayMs: getStaggeredOverdueDelayMs({ threadKeyString: input.threadKeyString, windowMs: idleWindowMs, referenceWindowMs: idleCompactMs }),
     kind: 'overdue',
   };
+}
+
+/**
+ * @description The delay of a mark found OVERDUE when its countdown is armed at a boot or a session start:
+ * {@link compactIdleOverdueMinDelayMs} plus a stable per-thread offset inside {@link compactIdleOverdueSpreadMs}, so the topics a
+ * boot re-adopts do not all act in the same instant (see {@link getIdleCompactionArmDecision}). At a window shorter than its
+ * production one (`referenceWindowMs`; a test's) both shrink in the same proportion; never longer than the constants.
+ */
+export function getStaggeredOverdueDelayMs(input: { threadKeyString: string; windowMs: number; referenceWindowMs: number }): number {
+  const windowRatio = Math.min(1, input.windowMs / input.referenceWindowMs);
+  const spreadMs = Math.max(1, Math.round(compactIdleOverdueSpreadMs * windowRatio));
+  return Math.round(compactIdleOverdueMinDelayMs * windowRatio) + (getStableHash(input.threadKeyString) % spreadMs);
 }
 
 /**
@@ -435,6 +444,140 @@ export function getIdleFireDecision(input: {
     isIdleMarkHeld: false,
     heldNoticeReason: null,
   };
+}
+
+// ── the user-idle mark: compaction N minutes after a PERSON's last message ──
+
+/**
+ * How long after a person's last message a live conversation is compacted by default (`settings.json` `compaction.idleMinutes`,
+ * `/compact_on_idle` in General). The owner's ask (2026-12-14): «faster compaction of the main charness sessions after 30 minutes
+ * of inactivity (no new user messages) — configurable». Agent output, scheduled runs and worker wakes do not move the clock, so an
+ * orchestrating conversation its workers keep awake — one that never reaches the 55-minute idle mark — is compacted too.
+ */
+export const defaultUserIdleCompactionMinutes = 30;
+
+/** The longest wait the setting may name, in minutes (a hand-edited `settings.json` is checked against it). */
+export const maxUserIdleCompactionMinutes = 240;
+
+/** The waits the `/compact_on_idle` picker offers, in minutes; the picker's «Off» is `0`. */
+export const userIdleCompactionMinutePresets: readonly number[] = [15, 30, 45];
+
+/**
+ * How long after a turn ended the user-idle compaction waits: a turn that ends is often followed at once by the next (a worker's
+ * report, the agent's own follow-up), and a compaction squeezed in between would only delay it.
+ */
+export const userIdleSettleMs = 2 * 60 * 1000;
+
+/**
+ * The smallest and largest context cap `settings.json` may name (`compaction.contextCapTokens`), in tokens: the largest is the largest model
+ * window, as for the growth threshold (this module stays free of the launch-settings module: the connector guards load it before any env file).
+ */
+export const minContextCapTokens = 100_000;
+export const maxContextCapTokens = maxCompactGrowthTokens;
+
+/** The caps the `/compact_on_idle` picker offers, in tokens; its «Full» is no cap. */
+export const contextCapPresetTokens: readonly number[] = [200_000, 300_000, 400_000, 600_000];
+
+/**
+ * @description When the conversation's model was last called — what tells whether its prompt cache is still warm (it is for
+ * {@link idleCompactMs} after the call): NOW while a turn runs; else the later of its last turn's end and its last compaction (both
+ * persisted); else, when neither is known (a sleeping conversation with no tracking for its session), the timestamp of the last
+ * assistant entry of its transcript. `0` when nothing tells.
+ */
+export function getLastModelCallAt(input: {
+  isTurnRunning: boolean;
+  lastTurnEndAt: number;
+  lastCompactionAt: number;
+  /** The last assistant entry of the transcript, read only for a conversation without tracking; `null`: not read or none. */
+  transcriptLastAssistantAt: number | null;
+  now: number;
+}): number {
+  if (input.isTurnRunning) return input.now;
+  const lastTrackedCallAt = Math.max(input.lastTurnEndAt, input.lastCompactionAt);
+  if (lastTrackedCallAt > 0) return lastTrackedCallAt;
+  return input.transcriptLastAssistantAt ?? 0;
+}
+
+/** @description Whether a model call at `lastModelCallAt` left a prompt cache that is still warm `now` (less than {@link idleCompactMs} ago). */
+export function checkIsLastModelCallWarm(lastModelCallAt: number, now: number): boolean {
+  return lastModelCallAt > 0 && now - lastModelCallAt < idleCompactMs;
+}
+
+/**
+ * What the user-idle mark does now: compact; compact, then stop the process (it runs under a launch window that is not the one in
+ * force); only stop it (the same, with nothing new to compress); look again at `atMs`; or nothing — the next person message, session
+ * start or turn end looks again. `reasons` say why, for the bot's log.
+ */
+export type UserIdleCompactionDecision =
+  | { kind: 'compact' | 'compactAndStop' | 'stop'; reasons: string[] }
+  | { kind: 'waitUntil'; atMs: number; reasons: string[] }
+  | { kind: 'none'; reasons: string[] };
+
+/**
+ * @description The user-idle mark's decision (plan `2026-12-14-account-load-and-context-caps`, C). Its clock is the last time a PERSON
+ * wrote to the conversation (`personClockAt`, frozen: never the agent's own activity), and it is due `idleWindowMs` after it. It acts
+ * only on a LIVE process whose prompt cache is still warm (its last model call less than {@link idleCompactMs} ago) — a sleeping one is
+ * never woken for it —, at an idle moment (no working signal; a worker the agent detached is none, its watches live on the bot's side
+ * and survive a compaction) at least {@link userIdleSettleMs} after its last turn ended, with no usage-limit wait armed and no question
+ * waiting for the person, and at most once per `idleWindowMs`. It compacts when the context grew by the threshold since the last
+ * compaction, like the idle mark ({@link checkIsContextGrownEnough}). A process launched under another auto-compact window than the
+ * one in force (`checkIsLaunchWindowStale`) is compacted even below the threshold and then stopped, so its next start reads the current
+ * window — only stopped when it has had no turn since its last compaction. That check reads the user's settings files, so it is asked
+ * only once every gate of time and work has passed.
+ */
+export function getUserIdleCompactionDecision(input: {
+  /** The setting's window in ms; `0` = off (only the idle mark compacts). */
+  idleWindowMs: number;
+  /** `/compact_on_idle` for the conversation (its own choice, else General's). */
+  isEnabled: boolean;
+  /** When a person last wrote to the conversation; `0` = not known. */
+  personClockAt: number;
+  isLive: boolean;
+  /** {@link getLastModelCallAt}. */
+  lastModelCallAt: number;
+  lastTurnEndAt: number;
+  lastCompactionAt: number;
+  now: number;
+  /** {@link userIdleSettleMs}, or a test's shorter one. */
+  settleMs: number;
+  workingSignals: readonly WorkingSignal[];
+  hasPendingQuestion: boolean;
+  isLimitWaitArmed: boolean;
+  /** Whether the process runs under another launch window than the one in force; asked last (it reads files). */
+  checkIsLaunchWindowStale: () => boolean;
+  contextGrowthTokens: number | null;
+  growthThresholdTokens: number;
+}): UserIdleCompactionDecision {
+  if (input.idleWindowMs <= 0) return { kind: 'none', reasons: ['off: only the idle mark compacts'] };
+  if (!input.isEnabled) return { kind: 'none', reasons: ['disabled for the conversation'] };
+  if (input.personClockAt <= 0) return { kind: 'none', reasons: ['no person clock yet'] };
+  if (!input.isLive) return { kind: 'none', reasons: ['no live process: a sleeping conversation is never woken for it'] };
+  const dueAt = input.personClockAt + input.idleWindowMs;
+  if (input.now < dueAt) return { kind: 'waitUntil', atMs: dueAt, reasons: ['the mark is not due yet'] };
+  if (!checkIsLastModelCallWarm(input.lastModelCallAt, input.now)) return { kind: 'none', reasons: ['the prompt cache is cold (no model call in the last 55 min)'] };
+  if (input.isLimitWaitArmed) return { kind: 'none', reasons: ['a usage-limit wait is armed'] };
+  if (input.hasPendingQuestion) return { kind: 'none', reasons: ['a question waits for the person'] };
+  if (input.workingSignals.length > 0) return { kind: 'none', reasons: [`working (${describeWorkingSignals(input.workingSignals)}): its turn end looks again`] };
+  const settledAt = input.lastTurnEndAt + input.settleMs;
+  if (input.now < settledAt) return { kind: 'waitUntil', atMs: settledAt, reasons: ['its last turn ended moments ago'] };
+  const nextAllowedAt = input.lastCompactionAt > 0 ? input.lastCompactionAt + input.idleWindowMs : 0;
+  if (input.now < nextAllowedAt) return { kind: 'waitUntil', atMs: nextAllowedAt, reasons: ['compacted less than one window ago'] };
+  const hasTurnSinceCompaction = input.lastTurnEndAt > input.lastCompactionAt;
+  if (input.checkIsLaunchWindowStale()) {
+    return hasTurnSinceCompaction
+      ? { kind: 'compactAndStop', reasons: ['its launch window is not the one in force'] }
+      : { kind: 'stop', reasons: ['its launch window is not the one in force, and nothing is new since its last compaction'] };
+  }
+  if (!hasTurnSinceCompaction) return { kind: 'none', reasons: ['nothing to compress since the last compaction'] };
+  if (!checkIsContextGrownEnough({ contextGrowthTokens: input.contextGrowthTokens, growthThresholdTokens: input.growthThresholdTokens, hasEarlierCompaction: input.lastCompactionAt > 0 })) {
+    return {
+      kind: 'none',
+      reasons: [input.contextGrowthTokens === null
+        ? 'the context size since the last compaction is not known yet'
+        : `the context grew by ${formatTokenCount(input.contextGrowthTokens)} tokens since the last compaction, ${formatTokenCount(input.growthThresholdTokens)} are needed`],
+    };
+  }
+  return { kind: 'compact', reasons: [] };
 }
 
 /**

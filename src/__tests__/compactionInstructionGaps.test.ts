@@ -141,6 +141,7 @@ describe('the self-review section of a compaction summary, through the compactio
     compaction = createCompaction({
       ...harness.core,
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
+      ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
       forwardPromptToAgent: async () => {},
       pendingQuestions,

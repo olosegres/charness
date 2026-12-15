@@ -12,6 +12,10 @@ import { skillsRestoreHeader } from '../utils/skillsRestore';
 import {
   idleCompactMs,
   getIdleCompactionArmDecision,
+  getUserIdleCompactionDecision,
+  getLastModelCallAt,
+  getStaggeredOverdueDelayMs,
+  userIdleSettleMs,
   compactIdleOverdueMinDelayMs,
   compactIdleOverdueSpreadMs,
   resolveCompactOnIdleEnabled,
@@ -1264,4 +1268,113 @@ test('getPendingWorkRecheckDelayMs: the next idle window, or just past the pendi
   assert.equal(getPendingWorkRecheckDelayMs({ idleWindowMs, holdRemainingMs: 6 * 60 * 60_000 }), idleWindowMs, 'a long hold left: the window');
   assert.equal(getPendingWorkRecheckDelayMs({ idleWindowMs, holdRemainingMs: 10 * 60_000 }), 10 * 60_000 + pendingWorkRecheckMarginMs, 'the hold ends first: just past its end');
   assert.equal(getPendingWorkRecheckDelayMs({ idleWindowMs, holdRemainingMs: 0 }), pendingWorkRecheckMarginMs, 'a spent hold: at once, after the margin');
+});
+
+// ── the user-idle mark: compaction N minutes after a PERSON's last message ──
+
+const userIdleWindowMs = 30 * 60_000;
+const personAt = 1_800_000_000_000;
+
+/** A live, warm, idle conversation the user-idle mark may compact: its person wrote 31 min ago, its last turn ended 5 min ago, it grew 40k. */
+function getUserIdleInput(overrides: Partial<Parameters<typeof getUserIdleCompactionDecision>[0]> = {}): Parameters<typeof getUserIdleCompactionDecision>[0] {
+  const now = personAt + userIdleWindowMs + 60_000;
+  return {
+    idleWindowMs: userIdleWindowMs,
+    isEnabled: true,
+    personClockAt: personAt,
+    isLive: true,
+    lastModelCallAt: now - 5 * 60_000,
+    lastTurnEndAt: now - 5 * 60_000,
+    lastCompactionAt: 0,
+    now,
+    settleMs: userIdleSettleMs,
+    workingSignals: [],
+    hasPendingQuestion: false,
+    isLimitWaitArmed: false,
+    checkIsLaunchWindowStale: () => false,
+    contextGrowthTokens: 40_000,
+    growthThresholdTokens: defaultCompactGrowthTokens,
+    ...overrides,
+  };
+}
+
+test('getUserIdleCompactionDecision: due one window after a PERSON\'s last message — before that it waits for exactly that moment, whatever the agent did meanwhile', () => {
+  assert.deepEqual(getUserIdleCompactionDecision(getUserIdleInput()), { kind: 'compact', reasons: [] });
+  const early = getUserIdleCompactionDecision(getUserIdleInput({ now: personAt + 10 * 60_000, lastTurnEndAt: personAt + 9 * 60_000, lastModelCallAt: personAt + 9 * 60_000 }));
+  assert.equal(early.kind, 'waitUntil');
+  assert.equal(early.kind === 'waitUntil' ? early.atMs : null, personAt + userIdleWindowMs, 'the clock is the person\'s: the agent\'s later turns do not move it');
+  // A 15-minute setting moves the mark to 15 min after the message.
+  const fifteen = getUserIdleCompactionDecision(getUserIdleInput({ idleWindowMs: 15 * 60_000, now: personAt + 16 * 60_000, lastTurnEndAt: personAt + 10 * 60_000, lastModelCallAt: personAt + 10 * 60_000 }));
+  assert.equal(fifteen.kind, 'compact');
+});
+
+test('getUserIdleCompactionDecision: Off, disabled for the conversation, no clock yet — nothing', () => {
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ idleWindowMs: 0 })).kind, 'none');
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ isEnabled: false })).kind, 'none');
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ personClockAt: 0 })).kind, 'none');
+});
+
+test('getUserIdleCompactionDecision: a SLEEPING conversation is never woken for it, and a cold cache (no model call for 55 min) is never compacted by it', () => {
+  assert.deepEqual(getUserIdleCompactionDecision(getUserIdleInput({ isLive: false })), { kind: 'none', reasons: ['no live process: a sleeping conversation is never woken for it'] });
+  const now = getUserIdleInput().now;
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ lastModelCallAt: now - idleCompactMs })).kind, 'none');
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ lastModelCallAt: 0 })).kind, 'none', 'no call known');
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ lastModelCallAt: now - idleCompactMs + 1 })).kind, 'compact', 'just inside the warm window');
+});
+
+test('getUserIdleCompactionDecision: a working process, a waiting question, a limit wait — not now (the turn end looks again); a running detached worker is no working signal', () => {
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ workingSignals: [{ kind: 'turn' }] })).kind, 'none');
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ workingSignals: [{ kind: 'backgroundTasks', count: 1 }] })).kind, 'none');
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ hasPendingQuestion: true })).kind, 'none');
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ isLimitWaitArmed: true })).kind, 'none');
+  // A `setsid` worker the agent launched is not one of the process's signals at all: with none, it compacts.
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ workingSignals: [] })).kind, 'compact');
+});
+
+test('getUserIdleCompactionDecision: at least the settle after a turn ended, at most once per window', () => {
+  const now = getUserIdleInput().now;
+  const settling = getUserIdleCompactionDecision(getUserIdleInput({ lastTurnEndAt: now - 30_000, lastModelCallAt: now - 30_000 }));
+  assert.deepEqual(settling, { kind: 'waitUntil', atMs: now - 30_000 + userIdleSettleMs, reasons: ['its last turn ended moments ago'] });
+  const justCompacted = getUserIdleCompactionDecision(getUserIdleInput({ lastCompactionAt: now - 10 * 60_000, lastTurnEndAt: now - 5 * 60_000 }));
+  assert.deepEqual(justCompacted, { kind: 'waitUntil', atMs: now - 10 * 60_000 + userIdleWindowMs, reasons: ['compacted less than one window ago'] });
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ lastCompactionAt: now - userIdleWindowMs, lastTurnEndAt: now - 5 * 60_000 })).kind, 'compact', 'a window after the last compaction');
+});
+
+test('getUserIdleCompactionDecision: the growth threshold holds it back, as at the idle mark; nothing new since the last compaction — nothing', () => {
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ contextGrowthTokens: 29_999 })).kind, 'none');
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ contextGrowthTokens: null })).kind, 'compact', 'never compacted, not measured: not held back');
+  const now = getUserIdleInput().now;
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ lastCompactionAt: now - userIdleWindowMs, lastTurnEndAt: now - userIdleWindowMs - 1 })).kind, 'none');
+});
+
+test('getUserIdleCompactionDecision: a process under a stale launch window is compacted even below the threshold and then STOPPED; with nothing new it is only stopped', () => {
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ checkIsLaunchWindowStale: () => true, contextGrowthTokens: 1_000 })).kind, 'compactAndStop');
+  const now = getUserIdleInput().now;
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ checkIsLaunchWindowStale: () => true, lastCompactionAt: now - userIdleWindowMs, lastTurnEndAt: now - userIdleWindowMs - 1 })).kind, 'stop');
+  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ checkIsLaunchWindowStale: () => true, workingSignals: [{ kind: 'turn' }] })).kind, 'none', 'never while it works');
+  // The check reads the user's settings files: asked only once the gates of time and work have passed.
+  let staleChecks = 0;
+  const countingCheck = (): boolean => { staleChecks += 1; return true; };
+  getUserIdleCompactionDecision(getUserIdleInput({ checkIsLaunchWindowStale: countingCheck, workingSignals: [{ kind: 'turn' }] }));
+  getUserIdleCompactionDecision(getUserIdleInput({ checkIsLaunchWindowStale: countingCheck, now: personAt + 1 }));
+  assert.equal(staleChecks, 0, 'not asked while working or before the mark');
+  getUserIdleCompactionDecision(getUserIdleInput({ checkIsLaunchWindowStale: countingCheck }));
+  assert.equal(staleChecks, 1);
+});
+
+test('getLastModelCallAt: now while a turn runs; else the later of the turn\'s end and the compaction; else the transcript\'s last assistant entry; 0 when nothing tells', () => {
+  const now = personAt;
+  assert.equal(getLastModelCallAt({ isTurnRunning: true, lastTurnEndAt: 1, lastCompactionAt: 2, transcriptLastAssistantAt: 3, now }), now);
+  assert.equal(getLastModelCallAt({ isTurnRunning: false, lastTurnEndAt: 5, lastCompactionAt: 9, transcriptLastAssistantAt: 3, now }), 9);
+  assert.equal(getLastModelCallAt({ isTurnRunning: false, lastTurnEndAt: 12, lastCompactionAt: 9, transcriptLastAssistantAt: 3, now }), 12);
+  assert.equal(getLastModelCallAt({ isTurnRunning: false, lastTurnEndAt: 0, lastCompactionAt: 0, transcriptLastAssistantAt: 3, now }), 3, 'a sleeping conversation with no tracking');
+  assert.equal(getLastModelCallAt({ isTurnRunning: false, lastTurnEndAt: 0, lastCompactionAt: 0, transcriptLastAssistantAt: null, now }), 0);
+});
+
+test('getStaggeredOverdueDelayMs: the idle mark\'s overdue stagger, reused by the user-idle mark — a shorter window shrinks it, a longer one never stretches it', () => {
+  const full = getStaggeredOverdueDelayMs({ threadKeyString: 'k', windowMs: userIdleWindowMs, referenceWindowMs: userIdleWindowMs });
+  assert.ok(full >= compactIdleOverdueMinDelayMs && full < compactIdleOverdueMinDelayMs + compactIdleOverdueSpreadMs);
+  assert.equal(getStaggeredOverdueDelayMs({ threadKeyString: 'k', windowMs: 2 * userIdleWindowMs, referenceWindowMs: userIdleWindowMs }), full);
+  const shortRatio = 10_000 / userIdleWindowMs;
+  assert.ok(getStaggeredOverdueDelayMs({ threadKeyString: 'k', windowMs: 10_000, referenceWindowMs: userIdleWindowMs }) < Math.round(compactIdleOverdueMinDelayMs * shortRatio) + Math.round(compactIdleOverdueSpreadMs * shortRatio));
 });

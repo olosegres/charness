@@ -32,17 +32,24 @@ import { readTranscriptErrorWrittenAtMs } from '../utils/transcriptErrorTime';
 import { checkIsInstalled, installTool } from '../installManager';
 import { prepareMcpFlags, cleanupMcpTempFiles } from '../mcpConfig';
 import { prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
+import { claudeSettingsFlag } from '../utils/claudeApiKeyHelper';
 import type { ClaudeConfigDirApplyResult, ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
 import { checkLoadsUserClaudeSettings, getClaudePlatformEnvironment, getClaudePlatformFlags } from './claudePlatformFlags';
 import { getClaudeAgentPluginFlags, getUnloadedAgentSkillsDir } from '../utils/agentPlugin';
 import { checkIsBotSkillsEnabled } from '../utils/botSkills';
 import {
   checkIsIdleCompactionEnabled,
-  checkShouldLaunchWithFullAutoCompactWindow,
+  checkIsLaunchAutoCompactWindowStale,
+  getAutoCompactWindowOfSettingsArgument,
   getClaudeLocalSettingsRoot,
   getClaudeManagedSettingsDir,
   getClaudeSettingsFilePaths,
+  getContextCapTokens,
+  getLaunchAutoCompactWindow,
   getLocalSettingsRootProbe,
+  readOwnAutoCompactWindows,
+  type LaunchAutoCompactWindow,
+  type LaunchAutoCompactWindowSetting,
 } from '../utils/claudeAutoCompactWindow';
 import { resolveDataDir } from '../state';
 import { readLatestCompactSummaryFromTranscript } from '../utils/claudeCompactSummary';
@@ -100,6 +107,7 @@ import {
   buildWrapperScript,
   readWrapperScriptConfigDir,
   readWrapperScriptLaunchFlags,
+  readWrapperScriptAutoCompactWindow,
   claudeModelFlag,
   claudeEffortFlag,
   checkIsPidAlive,
@@ -342,6 +350,12 @@ export interface StreamSession {
   /** The `CLAUDE_CONFIG_DIR` this process runs with (its account profile, `utils/claudeProfiles.ts`); `null` =
    *  the default profile. Set at spawn from the reader, recovered from the wrapper script at adopt. */
   configDir: string | null;
+  /**
+   * The `autoCompactWindow` this process was launched under (`utils/claudeAutoCompactWindow.ts`): read from its own `--settings` at
+   * spawn, from the wrapper script at adopt; unknown without one. A window that is not the one a launch carries now makes the process
+   * stale ({@link ClaudeJsonStreamAdapter.checkIsLaunchWindowStale}).
+   */
+  launchAutoCompactWindow: LaunchAutoCompactWindow;
   /** The conversation's running cost this process started from, until its first turn reports one: `0` for a new
    *  conversation, the transcript's last saved total for a resume (what the CLI restores); `null` from then on, for an
    *  adopted process (whose start the bot did not see) and when the transcript could not be read. */
@@ -784,22 +798,14 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     args.push(...mcpFlags);
     // Overflow-triggered compaction gets the bot's summary guidance (see the module), and every compaction is followed by
     // the skills restore; a profile that holds a pasted API key gets them in its own settings file, beside the
-    // `apiKeyHelper` that reads the key. A conversation the bot compacts on idle gets the full auto-compact window there too.
-    // The settings files are read only for a conversation the bot compacts on idle.
-    const isIdleCompactionEnabled = checkIsIdleCompactionEnabled(key);
-    const isWithFullAutoCompactWindow = isIdleCompactionEnabled && checkShouldLaunchWithFullAutoCompactWindow({
-      isIdleCompactionEnabled,
-      settingsFilePaths: getClaudeSettingsFilePaths({
-        userConfigDir: checkLoadsUserClaudeSettings(key) ? opts.configDir ?? process.env.CLAUDE_CONFIG_DIR ?? resolveHomeClaudeDir() : null,
-        workDir,
-        localSettingsRoot: getClaudeLocalSettingsRoot(workDir, getLocalSettingsRootProbe()),
-        managedSettingsDir: getClaudeManagedSettingsDir(),
-      }),
-    });
-    args.push(...prepareClaudeCompactHookFlags(resolveDataDir(), opts.configDir, {
+    // `apiKeyHelper` that reads the key. The auto-compact window rides there too: the context cap, or the full window of a
+    // conversation the bot compacts on idle.
+    const autoCompactWindow = this.getLaunchAutoCompactWindowSetting(key, workDir, opts.configDir);
+    const settingsFlags = prepareClaudeCompactHookFlags(resolveDataDir(), opts.configDir, {
       skillsRestore: { unavailableSkillsDir: getUnloadedAgentSkillsDir(pluginFlags) },
-      isWithFullAutoCompactWindow,
-    }));
+      autoCompactWindow,
+    });
+    args.push(...settingsFlags);
 
     // Subscription billing: the wrapper runs `env -u ANTHROPIC_API_KEY` (a set
     // key would meter the API); a tracker conversation's wrapper starts claude
@@ -811,7 +817,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     const sessionDir = resolveJsonStreamSessionDir(resolveDataDir(), key);
     const paths = getJsonStreamSessionPaths(sessionDir);
     const tmuxName = buildJsonStreamTmuxSessionName(key);
-    console.log(`[ClaudeJson] spawn ${keyToString(key)} session=${sessionId} resume=${isResumable} effort=${opts.effort} model=${opts.model ?? 'default'} configDir=${opts.configDir ?? 'default'} fullCompactWindow=${isWithFullAutoCompactWindow} (tmux ${tmuxName})`);
+    console.log(`[ClaudeJson] spawn ${keyToString(key)} session=${sessionId} resume=${isResumable} effort=${opts.effort} model=${opts.model ?? 'default'} configDir=${opts.configDir ?? 'default'} autoCompactWindow=${autoCompactWindow?.tokens ?? 'cli-default'} (tmux ${tmuxName})`);
 
     let pid: number;
     let fifoFd: number;
@@ -850,6 +856,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       lastStdoutActivityAt: Date.now(), outstandingToolUseIds: new Set(),
       model: opts.model, reportedModel: null, effort: opts.effort,
       configDir: opts.configDir, isConfigDirSwitchPending: false, isConfigDirSwitchReleased: false, startCostUsd,
+      // What the process reads is what its own `--settings` names: a launch file that could not be written leaves it unknown.
+      launchAutoCompactWindow: getAutoCompactWindowOfSettingsArgument(settingsFlags[0] === claudeSettingsFlag ? settingsFlags[1] ?? null : null),
       currentResponseText: '', emittedLength: 0, isAnswerCursorUnknown: false, isAnswerEmittedInTurn: false, outputTimer: null,
       hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
       reasoningText: '', reasoningStartedAt: null, reasoningTimer: null, reasoningActive: false,
@@ -1195,6 +1203,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       // The account the surviving process runs on is in its own wrapper; the bot compares it with the topic's pick.
       // A switch the user picked while the process worked survives the reload: it still applies at the turn's end.
       configDir: readWrapperScriptConfigDir(paths.wrapperFile), isConfigDirSwitchPending: adoptedTail.isConfigDirSwitchPending, isConfigDirSwitchReleased: false, startCostUsd: null,
+      // The window the surviving process runs under is in its own wrapper too: one under an older window is brought to the current one.
+      launchAutoCompactWindow: readWrapperScriptAutoCompactWindow(paths.wrapperFile),
       currentResponseText: '', emittedLength: 0, isAnswerCursorUnknown: adoptedTail.isAnswerEmittedInTurn, isAnswerEmittedInTurn: adoptedTail.isAnswerEmittedInTurn, outputTimer: null,
       // A turn adopted in flight: its earlier output and any message it took in are the old process's — nothing is watched.
       hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
@@ -1434,6 +1444,38 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     const inputsOnTheirWay = getInputsOnTheirWay({ inputs: session.unconsumedInputs, isBusy: session.isBusy, now: Date.now() });
     session.unconsumedInputs = inputsOnTheirWay;
     return inputsOnTheirWay;
+  }
+
+  /**
+   * @description The `autoCompactWindow` a launch of `key`'s conversation in `workDir` under `configDir` carries now
+   * (`getLaunchAutoCompactWindow`): the instance's context cap, else the full window when the bot compacts the conversation on idle;
+   * the user's own settings files are read for sizes of their own (under a cap the smaller wins, for every model or for the model a
+   * per-model size names; theirs alone without one).
+   */
+  private getLaunchAutoCompactWindowSetting(key: SessionKey, workDir: string, configDir: string | null): LaunchAutoCompactWindowSetting | null {
+    const isIdleCompactionEnabled = checkIsIdleCompactionEnabled(key);
+    const capTokens = getContextCapTokens();
+    // Nothing in the user's files can change the answer: neither a cap nor idle compaction.
+    if (capTokens === null && !isIdleCompactionEnabled) return null;
+    const ownWindows = readOwnAutoCompactWindows(getClaudeSettingsFilePaths({
+      userConfigDir: checkLoadsUserClaudeSettings(key) ? configDir ?? process.env.CLAUDE_CONFIG_DIR ?? resolveHomeClaudeDir() : null,
+      workDir,
+      localSettingsRoot: getClaudeLocalSettingsRoot(workDir, getLocalSettingsRootProbe()),
+      managedSettingsDir: getClaudeManagedSettingsDir(),
+    }));
+    return getLaunchAutoCompactWindow({ isIdleCompactionEnabled, capTokens, ownWindows });
+  }
+
+  /**
+   * @description Whether `key`'s live process runs under another `autoCompactWindow` than a launch would carry now — an older launch
+   * file (the full window of every process alive when a context cap was set), or a setting changed since. It reads the window it was
+   * launched with once, at its start, so only a new launch brings the current one: the user-idle mark compacts and stops it
+   * (`compactOnIdle.ts` `getUserIdleCompactionDecision`). An unknown launch window is never stale; nor is a session that is not live.
+   */
+  checkIsLaunchWindowStale(key: SessionKey): boolean {
+    const session = this.sessions.get(keyToString(key));
+    if (!session?.isActive || !session.launchAutoCompactWindow.isKnown) return false;
+    return checkIsLaunchAutoCompactWindowStale(session.launchAutoCompactWindow, this.getLaunchAutoCompactWindowSetting(key, session.workDir, session.configDir));
   }
 
   /**

@@ -43,6 +43,7 @@ import { runnerWaitPollMinMs, runnerWaitPollMs } from '../remoteRun/runnerWaitTi
 import { longestQuestionWaitMs, setAsideRetryDelayMs } from '../utils/questionWaitChoices';
 import { busyPollIntervalMs, waitIdleTimeoutMs } from '../postToSession';
 import { indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs } from '../utils/topicIndicatorPlan';
+import { maxUserIdleCompactionMinutes, userIdleSettleMs } from '../utils/compactOnIdle';
 
 /** Every key with the production window (a count, for `bindPickerClaimLimit`) it may only shorten. */
 const productionWindowsMs: Array<[keyof TestTimings, number]> = [
@@ -86,6 +87,8 @@ const productionWindowsMs: Array<[keyof TestTimings, number]> = [
   ['postWaitForIdleMs', waitIdleTimeoutMs],
   ['tscWatchCheckIntervalMs', tscWatchCheckIntervalMs],
   ['tscWatchStaleGraceMs', tscWatchStaleGraceMs],
+  ['userIdleCompactionMs', maxUserIdleCompactionMinutes * 60 * 1000],
+  ['userIdleSettleMs', userIdleSettleMs],
 ];
 /**
  * The keys the hot supervisor (`charness hot`) reads, not the bot: its guard over `tsc -w` (`cli/tscWatchGuard.ts`). That it reads them

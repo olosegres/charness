@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as readline from 'readline';
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import { randomUUID } from 'crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -1346,7 +1346,7 @@ function endTurnAfterSetAsideQuestion(sessionId: string): void {
  * in a request's turn of any other mode at the turn's start, in a turn without a request after its work — so the bot delivers it
  * later, whether the turn waits on a question or has long ended.
  */
-const scheduleOnceRe = /\[fake:schedule-once (\d+) ([^\]]+)\]/;
+const scheduleOnceRe = /\[fake:schedule-once (\d+) ([^\]]+)\]/g;
 /** `[fake:schedule-hourly <label>]` (see `fakeScheduleHourlyToken`): an hourly prompt schedule, armed where a one-shot is. */
 const scheduleHourlyRe = /\[fake:schedule-hourly ([^\]]+)\]/;
 const hourlyCron = '0 * * * *';
@@ -1354,13 +1354,14 @@ const hourlyCron = '0 * * * *';
 const scheduleAskedRe = /\[fake:schedule-asked (\d+) ([^\]]+)\]/;
 
 async function armScheduledPrompt(argv: readonly string[], content: string, issueKey: string): Promise<void> {
-  const onceToken = scheduleOnceRe.exec(content);
+  // Several one-shots in one prompt are armed in order: a flow's wakes one after another.
+  const onceTokens = [...content.matchAll(scheduleOnceRe)];
   const hourlyToken = scheduleHourlyRe.exec(content);
   const askedToken = scheduleAskedRe.exec(content);
-  if (!onceToken && !hourlyToken && !askedToken) return;
+  if (onceTokens.length === 0 && !hourlyToken && !askedToken) return;
   const server = getBotMcpServer(argv);
   if (!server) throw new Error('schedule-once, schedule-hourly and schedule-asked need the bot MCP server in --mcp-config');
-  if (onceToken) {
+  for (const onceToken of onceTokens) {
     const args = { name: `queued ${onceToken[2]}`, onceAt: new Date(Date.now() + Number(onceToken[1]) * 1000).toISOString(), prompt: `${onceToken[2]} [fake:answer] scheduled` };
     appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: 'schedule_create', args, outcome: await callBotTool(server, 'schedule_create', args) });
   }
@@ -1550,12 +1551,28 @@ function getReportedModel(argv: readonly string[]): string {
  * echoed and recorded as the whole `content`, and answers the request of `answeredContent`, the newest prompt in it — the one
  * a real agent answers, since a newer request covers the older ones it replaces.
  */
+/** `[fake:detached-worker <seconds>]` (see `fakeDetachedWorkerToken`). */
+const detachedWorkerRe = /\[fake:detached-worker (\d+)\]/;
+
+/**
+ * Start the worker a `[fake:detached-worker <seconds>]` prompt names, as an orchestrating agent starts one (`setsid nohup`): a `sleep` in
+ * a session of its own, its stdio closed, not waited for — the agent's process neither holds nor reports it.
+ */
+function startDetachedWorker(content: string): void {
+  const token = detachedWorkerRe.exec(content);
+  if (!token) return;
+  const worker = spawn('sleep', [token[1]], { detached: true, stdio: 'ignore' });
+  worker.unref();
+  appendJsonLine(fakeClaudeLogFileNames.detachedWorkers, { pid: process.pid, workerPid: worker.pid ?? null, seconds: Number(token[1]) });
+}
+
 async function runTurn(argv: readonly string[], sessionId: string, content: string, answeredContent: string = content): Promise<void> {
   recordTranscriptMessage(sessionId, content);
   writeTurnStart(argv, sessionId);
   writeStdout({ type: 'user', message: { role: 'user', content }, session_id: sessionId });
   logRestoreContext(sessionId, 'turn');
   runSkillLoads(sessionId, content);
+  startDetachedWorker(content);
   emitUsageWindows(sessionId);
   const apiErrorOncePath = path.join(getStateDir(), fakeClaudeApiErrorOnceFileName);
   if (fs.existsSync(apiErrorOncePath)) {
