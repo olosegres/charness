@@ -35,6 +35,7 @@ import { fitBlocksToPrompt, standInRequestId } from './promptSpill';
 import { JiraTrustedGroupGoneError, type JiraTrust } from './trustedGroup';
 import type { TaskAgentSlotDecision, TaskAgentSlots } from '../../trackers/taskAgentSlots';
 import type { JiraPriorityOrder } from './priorityOrder';
+import { getTrackerPriorityRank, orderWaitPlaces } from '../../trackers/priority';
 
 /**
  * @description The Jira connector's inbound side (plan J5, D12/D13/D15/D21): a
@@ -484,12 +485,15 @@ export class JiraInbound {
   }
 
   /**
-   * The issues one read returned — a search page, an issue read by its key — each decided into `decisions`, in order. Their
-   * priorities reach the slots FIRST, so a priority changed and a slot freed in one poll are decided with the new priority.
+   * The issues one read returned — a search page, an issue read by its key — each decided into `decisions`. Their priorities
+   * reach the slots FIRST, so a priority changed and a slot freed in one poll are decided with the new priority; and they are
+   * decided in the wait list's order (by priority, then as read), so a higher-priority hand-over new on the page asks for a free
+   * slot before a lower one that waits already — a slot freed in the same poll goes to it.
    */
   private async decideReadIssues(issues: readonly JiraIssue[], mentionWindowMs: number | null, decisions: Map<string, JiraIssueDecision>): Promise<void> {
     await this.notePriorities(issues);
-    for (const issue of issues) {
+    const { priorities } = this.deps;
+    for (const issue of orderWaitPlaces(issues, (read) => getTrackerPriorityRank(priorities.toTrackerPriority(read.fields.priority)))) {
       for (const [decisionKey, decision] of await this.decideIssue(issue, mentionWindowMs)) decisions.set(decisionKey, decision);
     }
   }

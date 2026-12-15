@@ -320,7 +320,7 @@ describe('The cap on task agents on a Jira-only instance: built charness, fake J
     assert.match(getCommentTexts(fakeJira.getIssue('PROJ-11'))[0], /this Low-priority issue is queued \(1 issue is ahead of it\)\. Issues of a higher priority go first, so its place may change\./);
     assert.deepEqual(readPersistedWaitList(), ['PROJ-10', 'PROJ-11']);
 
-    const reorderedLine = '[tasks] jira:PROJ:PROJ-11 priority Low → High, re-ordered';
+    const reorderedLine = '[tasks] jira:PROJ:PROJ-11 priority Low (rank 1) → High (rank -1), re-ordered';
     fakeJira.setPriority('PROJ-11', 'High', requester);
     await waitFor('the re-order of PROJ-11 in the log', answerTimeoutMs, () => getCharness().output.includes(reorderedLine));
     await waitFor('the new priority on disk', answerTimeoutMs, () => readPersistedPriorityLabels()['PROJ-11'] === 'High');

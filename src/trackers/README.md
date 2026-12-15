@@ -60,10 +60,12 @@ raising the priority is the lever. A working conversation is never stopped, re-q
   queued answer's `aheadCount` count from there. The 3-failed-starts move goes to the end of the list, i.e. the end of its own priority.
   `checkIn`, `getStatus` (`waitingByLabel`: the waiting places by priority, highest first) and `listWaiting` read the same order.
 - **`notePriorities(readings)`**: a connector's poll tells the slots each issue's priority as it read it, BEFORE it decides those issues,
-  so a change and a freed slot in one poll are decided with the new priority. A change is stored in `state.json` `trackerPriorities`
-  (by conversation key, with `seenAt`; flushed; absent = no priority), so a restart orders the list the same before the first poll; a
-  waiting conversation whose rank changed is logged (`[tasks] <key> priority Low → High, re-ordered`). A conversation the poll does not
-  read keeps its last-read priority. `prunePriorities` (at boot) drops the record of a conversation with no wait place, no open request
+  so a change and a freed slot in one poll are decided with the new priority — and it asks for the slots in this same order (by
+  priority, then as read), so a higher-priority newcomer is decided before a lower place that waits already and takes a slot freed in
+  that poll. A change is stored in `state.json` `trackerPriorities` (by conversation key, with `seenAt`; flushed; absent = no
+  priority), so a restart orders the list the same before the first poll; a waiting conversation whose rank changed is logged with
+  both ranks (`[tasks] <key> priority Low (rank 1) → High (rank -1), re-ordered`; after the site's list is read at last, only the
+  rank moves: `High (rank 0) → High (rank -1)`). A conversation the poll does not read keeps its last-read priority. `prunePriorities` (at boot) drops the record of a conversation with no wait place, no open request
   and no session record.
 - **`getConversationPriorityRank(key)`**: the rank a conversation waits with — the port other queues order by.
 

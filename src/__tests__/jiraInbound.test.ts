@@ -3048,7 +3048,7 @@ describe('JiraInbound', () => {
         const logs = mock.method(console, 'log', () => {});
         try {
           assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'notMatching'], [`${issueKey}#mention:10240`, 'waiting']], 'read by its key');
-          assert.ok(logs.mock.calls.some((call) => String(call.arguments[0]) === `[tasks] ${keyToString(createJiraConversationKey(issueKey))} priority none → High, re-ordered`));
+          assert.ok(logs.mock.calls.some((call) => String(call.arguments[0]) === `[tasks] ${keyToString(createJiraConversationKey(issueKey))} priority none (rank 0) → High (rank -1), re-ordered`));
         } finally {
           logs.mock.restore();
         }
@@ -3213,8 +3213,16 @@ describe('JiraInbound', () => {
     });
 
     it('the poll reads each issue\'s priority: the queued notice names it, and a higher priority queued later goes ahead of a lower one', async () => {
-      searchPages = [{ issues: [createIssue('PROJ-1'), createIssue('PROJ-2', { priority: lowPriority }), createIssue('PROJ-3', { priority: highPriority }), createIssue('PROJ-4', { priority: null })] }];
-      await createCappedInbound().pollOnce();
+      // PROJ-9 holds the one slot throughout.
+      openRequests = [{ key: createJiraConversationKey('PROJ-9'), kind: 'trackerEvent' }];
+      kit.setOpenRequests(openRequests);
+      searchPages = [
+        { issues: [createIssue('PROJ-2', { priority: lowPriority })] },
+        { issues: [createIssue('PROJ-2', { priority: lowPriority }), createIssue('PROJ-3', { priority: highPriority }), createIssue('PROJ-4', { priority: null })] },
+      ];
+      const inbound = createCappedInbound();
+      await inbound.pollOnce();
+      await inbound.pollOnce();
       assert.ok(recorded.searches[0].fields.includes('priority'), 'the search asks for the priority');
       assert.deepEqual(recorded.queued.map(({ issueKey, aheadCount, priorityLabel }) => [issueKey, aheadCount, priorityLabel]), [
         ['PROJ-2', 0, 'Low'],
@@ -3222,6 +3230,20 @@ describe('JiraInbound', () => {
         ['PROJ-4', 1, null],
       ]);
       assert.deepEqual(kit.slots.listWaiting('jira').map((entry) => entry.key.thread), ['PROJ-3', 'PROJ-4', 'PROJ-2'], 'High, then no priority (as Medium), then Low');
+    });
+
+    it('a NEW higher-priority hand-over and a slot freed in the same poll: the new one takes the slot — the page is decided in wait order — and the older lower one keeps waiting', async () => {
+      searchPages = [
+        { issues: [createIssue('PROJ-1'), createIssue('PROJ-2', { priority: lowPriority })] },
+        { issues: [createIssue('PROJ-1'), createIssue('PROJ-2', { priority: lowPriority }), createIssue('PROJ-5', { priority: highPriority })] },
+      ];
+      const inbound = createCappedInbound();
+      assert.deepEqual([...await inbound.pollOnce()], [['PROJ-1', 'request'], ['PROJ-2', 'queued']]);
+      await flushPosts();
+      closeHandOver('PROJ-1');
+      assert.deepEqual([...await inbound.pollOnce()], [['PROJ-5', 'request'], ['PROJ-1', 'seen'], ['PROJ-2', 'waiting']]);
+      assert.deepEqual(recorded.queued.map(({ issueKey }) => issueKey), ['PROJ-2'], 'the High one never waited');
+      assert.deepEqual(kit.slots.listWaiting('jira').map((entry) => entry.key.thread), ['PROJ-2']);
     });
 
     it('a priority raised between polls: the slot freed in the same poll goes to the raised issue — its priority is read before the issues are decided — and nothing is posted for the move', async () => {
@@ -3235,8 +3257,8 @@ describe('JiraInbound', () => {
       closeHandOver('PROJ-1');
       const logs = mock.method(console, 'log', () => {});
       try {
-        assert.deepEqual([...await inbound.pollOnce()], [['PROJ-1', 'seen'], ['PROJ-3', 'waiting'], ['PROJ-2', 'request']]);
-        assert.ok(logs.mock.calls.some((call) => String(call.arguments[0]) === `[tasks] ${keyToString(createJiraConversationKey('PROJ-2'))} priority Low → High, re-ordered`));
+        assert.deepEqual([...await inbound.pollOnce()], [['PROJ-2', 'request'], ['PROJ-1', 'seen'], ['PROJ-3', 'waiting']], 'decided in wait order: the raised one first');
+        assert.ok(logs.mock.calls.some((call) => String(call.arguments[0]) === `[tasks] ${keyToString(createJiraConversationKey('PROJ-2'))} priority Low (rank 1) → High (rank -1), re-ordered`));
       } finally {
         logs.mock.restore();
       }

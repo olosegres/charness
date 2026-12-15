@@ -8,8 +8,8 @@ import type { StoredTrackerPriority, TaskAgentWaitEntry, TrackerPriority } from 
 
 /**
  * @description The slots of the tracker task agents (decision D10): ONE cap for the whole bot on how many tracker
- * conversations are working on a hand-over at once, and ONE persisted FIFO list of those that wait for a slot. The cap
- * itself is `taskAgentLimit.ts`; this module is the bookkeeping behind it.
+ * conversations are working on a hand-over at once, and ONE persisted wait list (ordered by priority, then FIFO) of those that
+ * wait for a slot. The cap itself is `taskAgentLimit.ts`; this module is the bookkeeping behind it.
  *
  * A slot is a tracker CONVERSATION with an OPEN hand-over request (origin `trackerEvent`), or an open mention request that may
  * act ({@link actingMentionAttribute}: it may start a build like a hand-over) — one agent, however many people's requests it
@@ -51,6 +51,14 @@ export const taskAgentStartFailureLimit = 3;
 
 /** What a log line names when a conversation has no priority. */
 const noPriorityLogLabel = 'none';
+
+/**
+ * A priority as the re-order log line names it: its label (or «none») and its rank — what orders the list, and all that changed
+ * when the site's list is read at last (the label stays, the rank moves from 0).
+ */
+function formatPriorityForLog(priority: Pick<TrackerPriority, 'label' | 'rank'> | null | undefined): string {
+  return `${priority?.label ?? noPriorityLogLabel} (rank ${getTrackerPriorityRank(priority)})`;
+}
 
 /** Whether a stored priority and a read one say the same, the stored one's first-seen time aside; absent and `null` both mean none. */
 function checkIsSamePriority(stored: StoredTrackerPriority | undefined, read: TrackerPriority | null): boolean {
@@ -199,7 +207,7 @@ export class TaskAgentSlots {
       else priorities[conversationKey] = { ...priority, seenAt: this.now() };
       isChanged = true;
       if (waitingKeys.has(conversationKey) && getTrackerPriorityRank(previous) !== getTrackerPriorityRank(priority)) {
-        console.log(`[tasks] ${conversationKey} priority ${previous?.label ?? noPriorityLogLabel} → ${priority?.label ?? noPriorityLogLabel}, re-ordered`);
+        console.log(`[tasks] ${conversationKey} priority ${formatPriorityForLog(previous)} → ${formatPriorityForLog(priority)}, re-ordered`);
       }
     }
     if (!isChanged) return;

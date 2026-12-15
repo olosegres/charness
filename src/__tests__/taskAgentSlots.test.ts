@@ -378,11 +378,11 @@ describe('TaskAgentSlots', () => {
       const kit = createTestSlots({ maxConcurrent: 1, waitList: [createWaitEntry('PROJ-2', 1), createWaitEntry('PROJ-3', 2)], priorities: { [keyToString(second)]: low, [keyToString(third)]: medium } });
       kit.setOpenRequests([{ key: first, kind: 'trackerEvent' }]);
       const raisedLines = await collectConsoleLines('log', () => kit.slots.notePriorities([{ key: second, priority: read(high) }, { key: third, priority: read(medium) }]));
-      assert.deepEqual(raisedLines, [`[tasks] ${keyToString(second)} priority Low → High, re-ordered`]);
+      assert.deepEqual(raisedLines, [`[tasks] ${keyToString(second)} priority Low (rank 1) → High (rank -1), re-ordered`]);
       assert.equal(kit.getFlushCount(), 1, 'a change is flushed');
       assert.deepEqual(kit.slots.listWaiting('jira').map((entry) => entry.key.thread), ['PROJ-2', 'PROJ-3']);
       const loweredLines = await collectConsoleLines('log', () => kit.slots.notePriorities([{ key: second, priority: read(low) }]));
-      assert.deepEqual(loweredLines, [`[tasks] ${keyToString(second)} priority High → Low, re-ordered`]);
+      assert.deepEqual(loweredLines, [`[tasks] ${keyToString(second)} priority High (rank -1) → Low (rank 1), re-ordered`]);
       kit.setOpenRequests([]);
       assert.equal((await kit.slots.checkIn(second, 'trigger')).kind, 'queued', 'lowered again: the Medium one goes first');
       assert.deepEqual(await kit.slots.checkIn(third, 'trigger'), { kind: 'granted' });
@@ -405,7 +405,7 @@ describe('TaskAgentSlots', () => {
         assert.deepEqual(kit.getPriorities()[keyToString(third)], { ...read(high), seenAt: 500 }, 'stored with the moment it was first seen');
         await kit.slots.notePriorities([{ key: second, priority: null }]);
       });
-      assert.deepEqual(lines, [`[tasks] ${keyToString(second)} priority Low → none, re-ordered`], 'only the waiting one is logged');
+      assert.deepEqual(lines, [`[tasks] ${keyToString(second)} priority Low (rank 1) → none (rank 0), re-ordered`], 'only the waiting one is logged');
       assert.deepEqual(Object.keys(kit.getPriorities()), [keyToString(third)], 'no priority: no record');
       assert.equal(kit.getFlushCount(), 2);
     });
@@ -415,6 +415,12 @@ describe('TaskAgentSlots', () => {
       const lines = await collectConsoleLines('log', () => kit.slots.notePriorities([{ key: second, priority: { ...read(low), label: 'Minor' } }]));
       assert.deepEqual(lines, []);
       assert.equal(kit.getPriorities()[keyToString(second)].label, 'Minor');
+    });
+
+    it('a rank-only change — the site\'s list read at last, the name unchanged — is logged with both ranks, so the line says what moved', async () => {
+      const kit = createTestSlots({ maxConcurrent: 1, waitList: [createWaitEntry('PROJ-2', 1)], priorities: { [keyToString(second)]: { ...high, rank: 0 } } });
+      const lines = await collectConsoleLines('log', () => kit.slots.notePriorities([{ key: second, priority: read(high) }]));
+      assert.deepEqual(lines, [`[tasks] ${keyToString(second)} priority High (rank 0) → High (rank -1), re-ordered`]);
     });
 
     it('a High place that fails to start 3 times moves behind the other High places, still ahead of the Medium ones', async () => {
