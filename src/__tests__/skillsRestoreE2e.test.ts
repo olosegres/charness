@@ -13,7 +13,7 @@
  *   → the CLI compacts by itself MID-TURN and the agent goes on alone: that continuation already holds the restore — both skills
  *     only NAMED: this very process loaded them (after the launch time the bot handed it), so Claude Code re-attaches them by
  *     itself; nothing arrived twice, the check logs nothing
- *   → General turns the note ON (`/compact_on_idle` → `coi_st_on`): `settings.json` says so; a topic's `/compact_on_idle` shows the
+ *   → General turns the dev warning ON (`/compact_on_idle` → `coi_st_on`): `settings.json` says so; a topic's `/compact_on_idle` shows the
  *     line only
  *   → `/compact` with the summary SHOWN, then a message: that message's request holds the restore — both skills only NAMED
  *     (Claude's re-attach of the previous compaction carries them unchanged: no second copy); the posted summary has no skills
@@ -93,7 +93,7 @@ const topicKey = `${group.id}:${topicThreadId}`;
 const launchLine = 'Launching Telegraf bot (long polling';
 /** What the bot logs when a compaction gave the agent skills twice, and how the topic's line opens. */
 const skillsTwiceLogText = 'a compaction gave the agent skills twice';
-const skillsTwiceNoticeStart = '🔁 This compaction gave the agent the same skill twice:';
+const skillsTwiceNoticeStart = '⚠️ Dev warning: this compaction gave the agent the same skill twice:';
 
 const bootTimeoutMs = 60 * 1000;
 const replyTimeoutMs = 20 * 1000;
@@ -332,13 +332,13 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     assert.ok(getSessionLaunches(getLayout()).at(-1)?.envNames?.includes(agentLaunchedAtVariableName), 'the launch handed the process its launch time');
   });
 
-  it('General turns the skills-given-twice note ON: settings.json says so; a topic\'s picker shows the line only, with no button', async () => {
-    const picker = await general.sendAndAwaitReply('/compact_on_idle', '🔁 Note when a compaction gives the agent a skill twice: OFF');
+  it('General turns the skills-given-twice dev warning ON: settings.json says so; a topic\'s picker shows the line only, with no button', async () => {
+    const picker = await general.sendAndAwaitReply('/compact_on_idle', '⚠️ Dev warning when a compaction gives the agent a skill twice: OFF');
     await general.tapAndAwaitAnswer(picker, 'coi_st_on');
-    await general.waitForMessage('the confirmation', (message) => message.text === '✅ Note when a compaction gives the agent a skill twice: ON for ALL topics.');
+    await general.waitForMessage('the confirmation', (message) => message.text === '✅ Dev warning when a compaction gives the agent a skill twice: ON for ALL topics.');
     const settings = JSON.parse(fs.readFileSync(path.join(path.dirname(getLayout().envFile), instanceSettingsFileName), 'utf8'));
     assert.equal(settings.compaction?.skillsGivenTwiceAlert, true);
-    const topicPicker = await topic.sendAndAwaitReply('/compact_on_idle', '🔁 Note when a compaction gives the agent a skill twice: ON (all topics).');
+    const topicPicker = await topic.sendAndAwaitReply('/compact_on_idle', '⚠️ Dev warning when a compaction gives the agent a skill twice: ON (all topics).');
     assert.ok(!JSON.stringify(topicPicker.reply_markup ?? {}).includes('coi_st_'), 'the switch is instance-wide: no button in a topic');
   });
 
@@ -398,7 +398,7 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     await runAgentTurn('SR-8', '[fake:overflow] go on');
     assertRestored(getRestoreContextAfter(recordsBefore, 'continuation').contexts, 'the restore on an older CLI', { big: 'text', small: 'text' });
 
-    // The older CLI cut the big skill's copy but carried the small one whole: the small one arrived twice, and the note is ON.
+    // The older CLI cut the big skill's copy but carried the small one whole: the small one arrived twice, and the dev warning is ON.
     const notice = await topic.waitForMessage('the skills-given-twice line', (message) => message.text.startsWith(skillsTwiceNoticeStart), compactionTimeoutMs);
     assert.ok(notice.text.startsWith(`${skillsTwiceNoticeStart} ${smallSkillName} — about `), `the small skill only: ${notice.text}`);
     assert.ok(!notice.text.includes(bigSkillName), 'the big skill\'s copy was cut: no second full text');

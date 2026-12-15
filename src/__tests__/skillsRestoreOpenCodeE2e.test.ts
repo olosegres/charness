@@ -312,8 +312,8 @@ describe('The skills restore after a compaction on OpenCode: built charness, fak
     assertReviewRestored(next, 'the request after the server answers again');
   });
 
-  it('OpenCode restores the skill itself beside the plugin: the topic gets ONE silent line naming it (the note ON); the compactions before posted none', async () => {
-    const noticeStart = '🔁 This compaction gave the agent the same skill twice:';
+  it('OpenCode restores the skill itself beside the plugin: the topic gets ONE silent line naming it (the dev warning ON); the compactions before posted none', async () => {
+    const noticeStart = '⚠️ Dev warning: this compaction gave the agent the same skill twice:';
     assert.deepEqual(topic.listMessages().filter((message) => message.text.startsWith(noticeStart)), [], 'nothing was doubled before');
     // The operator's switch, by hand in settings.json (the reader takes a hand edit at once; the button is pinned by the Claude flow).
     const settingsPath = path.join(path.dirname(getLayout().envFile), instanceSettingsFileName);

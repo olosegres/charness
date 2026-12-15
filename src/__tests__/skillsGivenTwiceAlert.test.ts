@@ -1,5 +1,5 @@
 /**
- * @description The note that a compaction gave the agent a skill twice, through the REAL compaction module
+ * @description The dev warning that a compaction gave the agent a skill twice, through the REAL compaction module
  * (`connectors/telegram/commands/compaction.ts`) wired to ports (`commandModuleHarness.ts`: a real telegraf instance against the fake
  * Bot API, the real state store, recording topic sends, its own `settings.json`):
  *
@@ -28,9 +28,9 @@ const waitStepMs = 25;
 const waitTimeoutMs = 10_000;
 const trackerKey: SessionKey = { platform: 'jira', space: 'PROJ', thread: 'PROJ-1' };
 const skills = [{ name: 'big-skill', chars: 40_000 }, { name: 'small-skill', chars: 2_000 }];
-const expectedNotice = `🔁 This compaction gave the agent the same skills twice: big-skill, small-skill — about ${formatTokenCount(10_500)} extra tokens. Nothing to do right now; if you see this often, tell the bot's developers. Switch it off in /compact_on_idle in General.`;
+const expectedNotice = `⚠️ Dev warning: this compaction gave the agent the same skills twice: big-skill, small-skill — about ${formatTokenCount(10_500)} extra tokens. Nothing to do right now; if you see this often, tell the bot's developers. Switch it off in /compact_on_idle in General.`;
 /** One skill reads in the singular. */
-const expectedOneSkillNotice = "🔁 This compaction gave the agent the same skill twice: small-skill — about 500 extra tokens. Nothing to do right now; if you see this often, tell the bot's developers. Switch it off in /compact_on_idle in General.";
+const expectedOneSkillNotice = "⚠️ Dev warning: this compaction gave the agent the same skill twice: small-skill — about 500 extra tokens. Nothing to do right now; if you see this often, tell the bot's developers. Switch it off in /compact_on_idle in General.";
 
 let harness: CommandHarness;
 let compaction: ReturnType<typeof createCompaction>;
@@ -48,7 +48,7 @@ function readStoredSwitch(): unknown {
   return JSON.parse(fs.readFileSync(harness.settingsPath, 'utf8')).compaction?.skillsGivenTwiceAlert;
 }
 
-describe('the skills-given-twice note: its switch and its line, through the compaction module', () => {
+describe('the skills-given-twice dev warning: its switch and its line, through the compaction module', () => {
   before(async () => {
     harness = await createCommandHarness();
     compaction = createCompaction({
@@ -89,21 +89,21 @@ describe('the skills-given-twice note: its switch and its line, through the comp
     assert.equal(harness.replies.length, repliesBefore);
   });
 
-  it('General\'s picker has the row, ✓ on «Note off»; a tap writes settings.json, confirms and moves the ✓; a topic only shows the line', async () => {
+  it('General\'s picker has the row, ✓ on «Warnings off»; a tap writes settings.json, confirms and moves the ✓; a topic only shows the line', async () => {
     isGeneralTopic = true;
     await harness.runCommand('compact_on_idle');
     const shown = harness.replies.at(-1);
     assert.deepEqual(harness.getKeyboardData(shown).at(-1), ['coi_st_on', 'coi_st_off'], 'the last row');
-    assert.deepEqual(harness.getKeyboardLabels(shown).at(-1), ['🔁 Note on', 'Note off ✓']);
-    assert.match(shown?.text ?? '', /🔁 Note when a compaction gives the agent a skill twice: OFF \(all topics\)\./);
+    assert.deepEqual(harness.getKeyboardLabels(shown).at(-1), ['⚠️ Warnings on', 'Warnings off ✓']);
+    assert.match(shown?.text ?? '', /⚠️ Dev warning when a compaction gives the agent a skill twice: OFF \(all topics\)\./);
 
     const picker = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'idle picker');
     await harness.tapButton(picker, 'coi_st_on');
     assert.equal(readStoredSwitch(), true);
-    assert.equal(harness.replies.at(-1)?.text, '✅ Note when a compaction gives the agent a skill twice: ON for ALL topics.');
+    assert.equal(harness.replies.at(-1)?.text, '✅ Dev warning when a compaction gives the agent a skill twice: ON for ALL topics.');
     await waitUntil('the row to be re-rendered', () => {
       const edit = harness.edits.filter((candidate) => candidate.messageId === picker).at(-1);
-      return harness.getKeyboardLabels(edit).at(-1)?.[0] === '🔁 Note on ✓' && (edit?.text.includes('a skill twice: ON (all topics)') ?? false);
+      return harness.getKeyboardLabels(edit).at(-1)?.[0] === '⚠️ Warnings on ✓' && (edit?.text.includes('a skill twice: ON (all topics)') ?? false);
     });
 
     isGeneralTopic = false;
