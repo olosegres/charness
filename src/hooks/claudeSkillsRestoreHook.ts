@@ -268,10 +268,11 @@ export function sweepStaleSlotMarkers(orderDir: string, olderThanMs: number): vo
 
 /**
  * @description One slot's whole run: work out its part; in a chain, wait for the previous slot, print, leave its own marker and
- * delete the one it waited for (only this slot ever reads it). A slot with no part leaves its marker at once, so nothing waits
- * on it. The slot with the LAST part ends the chain: it leaves no marker and deletes every one of its compaction (the empty
- * slots' too — they started with it and are long done). Slot 1 also sweeps markers older compactions left behind (a slot that
- * ended after the chain did, one cut off by the CLI).
+ * delete the one it waited for (only this slot ever reads it). A slot with no part leaves NO marker: the parts fill slots 1..n,
+ * so every empty slot comes after the last part and no slot waits on it — and a marker of its own could land after the chain
+ * ended (with one part slot 1 ends it at once, while the empty slots may still be starting) and stay behind. The slot with the
+ * LAST part ends the chain: it leaves no marker and deletes every one of its compaction. Slot 1 also sweeps markers older
+ * compactions left behind (a slot that ended after the chain did, one cut off by the CLI).
  */
 export async function runSkillsRestoreSlot(
   inputText: string,
@@ -285,13 +286,13 @@ export async function runSkillsRestoreSlot(
   if (plan.output !== null) {
     if (chain !== null) await waitForPreviousSlot({ ...chain, slot, timings });
     await writeOutput(plan.output);
-  }
-  if (chain !== null) {
-    if (plan.output !== null && slot === plan.partCount) {
-      removeEventMarkers(chain.orderDir, chain.eventId);
-    } else {
-      writeSlotMarker(chain.orderDir, chain.eventId, slot);
-      if (plan.output !== null && slot > 1) fs.rmSync(getSlotMarkerPath(chain.orderDir, chain.eventId, slot - 1), { force: true });
+    if (chain !== null) {
+      if (slot === plan.partCount) {
+        removeEventMarkers(chain.orderDir, chain.eventId);
+      } else {
+        writeSlotMarker(chain.orderDir, chain.eventId, slot);
+        if (slot > 1) fs.rmSync(getSlotMarkerPath(chain.orderDir, chain.eventId, slot - 1), { force: true });
+      }
     }
   }
   if (orderDir !== null && slot === 1) sweepStaleSlotMarkers(orderDir, Date.now() - skillsRestoreMarkerMaxAgeMs);

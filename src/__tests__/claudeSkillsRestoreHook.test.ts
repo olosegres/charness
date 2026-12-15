@@ -3,7 +3,7 @@
  * for a compaction of a transcript shaped like Claude Code 2.1.322's, that it prints NOTHING and exits 0 on any doubt —
  * input that is not a compaction's, a sub-agent's, a transcript that is gone, a command line it does not know — and the chain
  * that makes the parts land by number: a slot waits for the previous one's marker and process, for a bound only, never for a
- * marker of another compaction; an empty slot leaves its marker at once; old markers are swept. The chain over real
+ * marker of another compaction; an empty slot leaves no marker; old markers are swept. The chain over real
  * processes, in the order a CLI takes them, is `skillsRestoreE2e.test.ts`.
  */
 
@@ -272,7 +272,7 @@ test('the chain: a broken slot\'s successor gives up after one bound and the slo
   assert.ok(doneAt[4] - startedAt < 2 * testTimings.slotWaitMs, `slot 4 did not wait its own two bounds: ${doneAt[4] - startedAt} ms`);
 });
 
-test('a slot\'s run: an EMPTY slot leaves its marker at once; a slot with a part prints after the previous one, leaves its marker and deletes the one it read; the LAST part clears the compaction\'s markers', async () => {
+test('a slot\'s run: an EMPTY slot leaves no marker; a slot with a part prints after the previous one, leaves its marker and deletes the one it read; the LAST part clears the compaction\'s markers', async () => {
   const orderDir = createOrderDir();
   const { transcriptPath } = createSession({ small: '# small\n', big: bigBody });
   const input = buildInput(transcriptPath);
@@ -283,13 +283,13 @@ test('a slot\'s run: an EMPTY slot leaves its marker at once; a slot with a part
 
   await runSkillsRestoreSlot(input, getSlotArguments(24, { orderDir }), write, testTimings);
   assert.deepEqual(printed, [], 'slot 24 has no part');
-  assert.ok(fs.existsSync(path.join(orderDir, `${plan.eventId}-24`)), 'the empty slot left its marker at once');
+  assert.deepEqual(fs.readdirSync(orderDir), [], 'the empty slot left no marker: no slot waits on one past the last part');
 
   const gonePid = getGonePid();
   writeSlotMarker(orderDir, plan.eventId, 1, { pid: gonePid, parentPid: gonePid });
   await runSkillsRestoreSlot(input, getSlotArguments(2, { orderDir }), write, testTimings);
   assert.deepEqual(printed, [plan.output]);
-  assert.deepEqual(fs.readdirSync(orderDir).sort(), [`${plan.eventId}-2`, `${plan.eventId}-24`], 'its own marker left, the one it read gone');
+  assert.deepEqual(fs.readdirSync(orderDir), [`${plan.eventId}-2`], 'its own marker left, the one it read gone');
 
   // The last part's slot ends the chain: every marker of this compaction goes; another compaction's stays.
   assert.ok(plan.partCount > 2, `the big skill takes several parts (${plan.partCount})`);
@@ -298,6 +298,20 @@ test('a slot\'s run: an EMPTY slot leaves its marker at once; a slot with a part
   await runSkillsRestoreSlot(input, getSlotArguments(plan.partCount, { orderDir }), write, testTimings);
   assert.equal(printed.length, 2, 'the last part printed');
   assert.deepEqual(fs.readdirSync(orderDir), [`${otherEventId}-1`], 'nothing of this compaction is left behind');
+});
+
+test('a one-part restore: slot 1 ends the chain at once, and an empty slot that finishes AFTER it leaves nothing behind (a slow machine, TGC-75)', async () => {
+  const orderDir = createOrderDir();
+  const input = buildInput(createSession({ small: '# small\n' }).transcriptPath);
+  const plan = planSkillsRestoreSlot(input, getSlotArguments(1, { orderDir }));
+  assert.ok(plan.eventId !== null && plan.output !== null && plan.partCount === 1, `slot 1 holds the one and last part (${plan.partCount})`);
+  const printed: string[] = [];
+  const write = async (output: string): Promise<void> => { printed.push(output); };
+
+  await runSkillsRestoreSlot(input, getSlotArguments(1, { orderDir }), write, testTimings);
+  await runSkillsRestoreSlot(input, getSlotArguments(2, { orderDir }), write, testTimings);
+  assert.deepEqual(printed, [plan.output], 'only slot 1 printed');
+  assert.deepEqual(fs.readdirSync(orderDir), [], 'no marker of this compaction is left');
 });
 
 test('the compaction id: the same for every slot of one compaction, another for the next compaction of the same session; none without a restore', () => {
