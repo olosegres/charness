@@ -304,7 +304,8 @@ import { midTurnAnswerReminderPrompt } from '../../utils/midTurnAnswerWatch';
  * Then its `SessionStart` hooks for the `compact` source run, BEFORE the compaction reaches the transcript (the order measured
  * on the real CLI 2.1.322); what they give as `additionalContext` is logged to `session-start-hooks.jsonl` and stored after
  * the compaction's records as the CLI stores it (`hook_additional_context`), beside Claude's own re-attach of the skills
- * loaded so far (`invoked_skills`: newest first, each cut at 20,000 characters, 100,000 in all — the measured rule). Every
+ * loaded so far (`invoked_skills`: newest first, each cut at 20,000 characters, 100,000 in all — the rule measured on 2.1.322;
+ * 2.1.347 cuts nothing, but the cut keeps a flow's big skill on the restore's "comes back whole" path). Every
  * model request after it holds those contexts: a turn's first one and the continuation after the overflow mode's own
  * compaction log what the transcript's last compaction holds to `restore-contexts.jsonl`, so a resumed process holds it too.
  *

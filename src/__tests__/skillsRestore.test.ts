@@ -210,6 +210,92 @@ test('planClaudeSkillsRestore: skills the previous restore carried come back aga
   ]);
 });
 
+// ── planClaudeSkillsRestore: what Claude Code's own re-attach carries ──
+
+/** Claude Code's carried copy of a skill (its previous re-attach), with the body it carries. */
+function buildCarried(name: string, carriedBody: string, baseDir: string = getSkillDir(name)): ClaudeEpochSkills['reattached'][number] {
+  return { name, baseDir, carriedBody };
+}
+
+test('planClaudeSkillsRestore: a skill Claude Code\'s own re-attach carries whole and unchanged is only named — no second copy of its text; one it does not carry still comes back whole', () => {
+  // Measured on Claude Code 2.1.347: a compaction re-attaches the skills of its previous re-attach (also in a `--resume`d process)
+  // with the text they were loaded with. The bot's restore used to add the same text again (~28k tokens per compaction).
+  const epoch: ClaudeEpochSkills = {
+    loads: [],
+    reattached: [buildCarried('commit', commitBody)],
+    previousRestore: [{ name: 'commit', baseDir: getSkillDir('commit') }, { name: 'review', baseDir: getSkillDir('review') }],
+  };
+  const folders = createFolders({
+    [`${getSkillDir('review')}/SKILL.md`]: `${frontmatter}${reviewBody}`,
+    [`${getSkillDir('commit')}/SKILL.md`]: `${frontmatter}${commitBody}`,
+  });
+  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, null), [
+    { name: 'commit', status: 'inContext', baseDir: getSkillDir('commit'), skillFile: `${getSkillDir('commit')}/SKILL.md`, body: null },
+    { name: 'review', status: 'text', baseDir: getSkillDir('review'), skillFile: `${getSkillDir('review')}/SKILL.md`, body: reviewBody },
+  ]);
+});
+
+test('planClaudeSkillsRestore: the carried copy counts as unchanged when only what Claude Code fills in differs — the arguments, the skill folder, an appended ARGUMENTS line', () => {
+  const body = '# git\n\nIf user provides `$ARGUMENTS`, use it.\nScripts live in ${CLAUDE_SKILL_DIR}/scripts.\n';
+  const carried = `# git\n\nIf user provides \`\`, use it.\nScripts live in ${getSkillDir('git')}/scripts.\n`;
+  const folders = createFolders({
+    [`${getSkillDir('git')}/SKILL.md`]: `${frontmatter}${body}`,
+    [`${getSkillDir('plain')}/SKILL.md`]: `${frontmatter}${reviewBody}`,
+  });
+  const epoch: ClaudeEpochSkills = { loads: [], reattached: [buildCarried('git', carried), buildCarried('plain', `${reviewBody}\n\nARGUMENTS: fix the tests`)], previousRestore: [] };
+  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, null).map((entry) => [entry.name, entry.status]), [['git', 'inContext'], ['plain', 'inContext']]);
+});
+
+test('planClaudeSkillsRestore: the skill CHANGED since Claude Code\'s copy was loaded → a line asking to load it again, no text; loaded again this epoch → its current text', () => {
+  const folders = createFolders({ [`${getSkillDir('review')}/SKILL.md`]: `${frontmatter}${reviewBody.replace('line by line', 'twice, then the tests')}` });
+  const carriedOld: ClaudeEpochSkills = { loads: [], reattached: [buildCarried('review', reviewBody)], previousRestore: [] };
+  assert.deepEqual(planClaudeSkillsRestore(carriedOld, folders, null), [
+    { name: 'review', status: 'changedSinceLoad', baseDir: getSkillDir('review'), skillFile: `${getSkillDir('review')}/SKILL.md`, body: null },
+  ]);
+  // Loaded again since the previous compaction: whether Claude Code carries the old copy or the new load depends on the process that
+  // loaded it, which the transcript does not tell — the current text comes back.
+  const reloaded: ClaudeEpochSkills = { ...carriedOld, loads: [{ name: 'review', baseDir: getSkillDir('review') }] };
+  assert.equal(planClaudeSkillsRestore(reloaded, folders, null)[0].status, 'text');
+  // A skill that only grew at its end is changed too, not cut: its copy closes with no truncation notice.
+  const grown = createFolders({ [`${getSkillDir('review')}/SKILL.md`]: `${frontmatter}${reviewBody}Also check the tests.\n` });
+  assert.equal(planClaudeSkillsRestore(carriedOld, grown, null)[0].status, 'changedSinceLoad');
+});
+
+test('planClaudeSkillsRestore: a copy Claude Code CUT (older CLIs) or carried from another folder comes back whole — loading it again would not help', () => {
+  const bigBody = Array.from({ length: 900 }, (_value, index) => `Rule ${index}: a rule of the big skill.`).join('\n');
+  const cutCopy = `${bigBody.slice(0, 19_000)}\n\n[... skill content truncated for compaction; use Read on the skill path if you need the full text]`;
+  const folders = createFolders({
+    [`${getSkillDir('big')}/SKILL.md`]: `${frontmatter}${bigBody}`,
+    [`${getSkillDir('review')}/SKILL.md`]: `${frontmatter}${reviewBody}`,
+  });
+  const epoch: ClaudeEpochSkills = {
+    loads: [{ name: 'review', baseDir: getSkillDir('review') }],
+    reattached: [buildCarried('big', cutCopy), buildCarried('review', reviewBody, '/home/user/other/.claude/skills/review')],
+    previousRestore: [],
+  };
+  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, null).map((entry) => [entry.name, entry.status, entry.body?.length ?? null]), [
+    ['review', 'text', reviewBody.length],
+    ['big', 'text', bigBody.length],
+  ]);
+});
+
+test('collectClaudeEpochSkills: Claude Code\'s re-attach keeps the text it carries for each skill — its message after the base directory line', () => {
+  const epoch = collectClaudeEpochSkills([buildInvokedSkills([{ name: 'commit', content: buildSkillMessage(getSkillDir('commit'), commitBody) }])]);
+  assert.deepEqual(epoch.reattached, [{ name: 'commit', baseDir: getSkillDir('commit'), carriedBody: commitBody }]);
+});
+
+test('buildClaudeSkillsRestoreParts: every skill already re-attached by Claude Code → ONE short part, the list alone', () => {
+  const entries: SkillsRestoreEntry[] = ['commit', 'review'].map((name) => ({ name, status: 'inContext', baseDir: getSkillDir(name), skillFile: `${getSkillDir(name)}/SKILL.md`, body: null }));
+  entries.push({ name: 'git', status: 'changedSinceLoad', baseDir: getSkillDir('git'), skillFile: `${getSkillDir('git')}/SKILL.md`, body: null });
+  const parts = buildClaudeSkillsRestoreParts(entries, skillsRestoreTexts, skillsRestoreSlotCount, skillsRestorePartMaxChars);
+  assert.equal(parts.length, 1);
+  assert.ok(parts[0].length < 1_500, `a list only: ${parts[0].length} characters`);
+  assert.ok(parts[0].includes(`- commit: its full text is already in your context (skill file: ${getSkillDir('commit')}/SKILL.md)`));
+  assert.ok(parts[0].includes(`- git: Claude Code put back the copy loaded earlier, but the skill has changed since: load it again with the Skill tool before you go on (skill file: ${getSkillDir('git')}/SKILL.md)`));
+  assert.ok(!parts[0].includes('## Skill:'), 'no skill text');
+  assert.deepEqual(parseSkillsRestoreList(parts).map((mention) => mention.name), ['commit', 'review', 'git'], 'the next compaction still reads every name back');
+});
+
 test('planClaudeSkillsRestore: no skill was ever loaded → nothing at all', () => {
   assert.deepEqual(planClaudeSkillsRestore({ loads: [], reattached: [], previousRestore: [] }, createFolders({}), null), []);
   assert.deepEqual(buildClaudeSkillsRestoreParts([], skillsRestoreTexts, skillsRestoreSlotCount, skillsRestorePartMaxChars), []);

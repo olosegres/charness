@@ -1,11 +1,11 @@
 /**
  * @description The skills restore against the REAL Claude Code CLI — the plan's S0 probe as a test (plan
- * `2026-11-12-skills-reload-after-compaction`). A throwaway project with a small skill and one past Claude Code's own
- * re-attach limit (20,000 characters); `claude -p` over stream-json with the bot's restore hooks (the BUILT
+ * `2026-11-12-skills-reload-after-compaction`). A throwaway project with a small skill and one past the 20,000 characters
+ * Claude Code 2.1.322's own re-attach kept whole (2.1.347 cuts nothing); `claude -p` over stream-json with the bot's restore hooks (the BUILT
  * `dist/hooks/claudeSkillsRestoreHook.js`, 24 `SessionStart` `compact` slots) in its `--settings`:
  *
  *   1. the agent loads both skills with the Skill tool → `/compact` → asked, with no tool, for the marker on the LAST line of
- *      the big skill: it can only answer from the restore (Claude Code's own re-attach cuts that skill at 20,000 characters);
+ *      the big skill (Claude Code 2.1.322's own re-attach cut it; the restore gives it whole whatever the CLI does);
  *      then for the full path of the big skill's file, which only the restore's `Skill file:` line gives; the transcript holds
  *      the restore (`hook_additional_context`, what a resumed process sends again) with BOTH skills whole, its parts (at least
  *      three) strictly by number, and no stdout frame that carries it reaches the bot's classifier as anything;
@@ -13,9 +13,14 @@
  *      skills are loaded, the process stops, a NEW process `--resume`s the conversation and compacts. MEASURED: whether
  *      Claude Code's own re-attach of that compaction (`invoked_skills`) still holds the skills the earlier process loaded
  *      (printed as a `[measure]` diagnostic, never failed on); ASSERTED: the bot's restore gives both skills whole anyway, so
- *      the agent reads the last line of each. Measured on 2026-11-13 (Claude Code 2.1.323, the default account): the resumed
- *      process's re-attach held NONE of them ([] of [live-small, live-big]) — why the restore gives every skill in full
- *      (`planClaudeSkillsRestore`). Its parts too arrive strictly by number.
+ *      the agent reads the last line of each. Measured on 2026-11-13 (Claude Code 2.1.323) and again on 2026-12-15 (2.1.347):
+ *      the resumed process's re-attach held NONE of them — skills an earlier process loaded, with no re-attach since, are lost
+ *      to Claude Code. Its parts too arrive strictly by number;
+ *   3. RESUMED AFTER A COMPACTION — the shape of every long-lived conversation: the skills are loaded, `/compact` (Claude Code
+ *      writes its re-attach, `invoked_skills`), the process stops, a NEW process `--resume`s and compacts again. ASSERTED: Claude
+ *      Code re-attaches both skills itself (read back from the transcript), and the bot's restore only NAMES them ("already in
+ *      your context") with no second copy of their text; the agent still reads the last line of each. Measured on 2026-12-15
+ *      (2.1.347): so it is — before, the restore sent both again (`planClaudeSkillsRestore`).
  *
  * Each compaction's part order and the moments the CLI took the parts (`hook_response` frames) are printed as `[measure]`
  * diagnostics. Measured on 2026-11-13 (2.1.323) BEFORE the slots were chained: five parts reached the transcript as
@@ -206,7 +211,7 @@ function assertRestoreInOrder(order: readonly number[], minimumParts: number, la
 /** How many parts the probe's restore takes at least: the big skill alone fills three. */
 const probeMinimumParts = 3;
 
-/** A throwaway project with a small skill and one past Claude Code's own 20,000-character re-attach, and the bot's restore hooks. */
+/** A throwaway project with a small skill and one past 2.1.322's own 20,000-character re-attach, and the bot's restore hooks. */
 function createProbeProject(root: string, name: string): { workDir: string; settingsPath: string; smallTail: string; bigTail: string } {
   const workDir = path.join(root, name);
   const smallTail = `LIVE-SMALL-TAIL-${randomUUID().slice(0, 8)}`;
@@ -299,6 +304,44 @@ describe('the skills restore against the real Claude Code CLI (live)', { skip: s
       assertRestoreInOrder(measureRestoreOrder(resumed, lastEpoch, 'resumed process, /compact', context), probeMinimumParts, 'resumed process');
       const answer = String((await resumed.sendTurn(askTailsPrompt)).result ?? '');
       assert.ok(answer.includes(project.smallTail) && answer.includes(project.bigTail), `the resumed agent reads the end of both skills: ${answer}`);
+    } finally {
+      await resumed.stop();
+    }
+  });
+
+  test('RESUMED AFTER A COMPACTION: Claude Code re-attaches both skills itself, so the restore only names them — no second copy; the agent reads both last lines', { timeout: 5 * turnTimeoutMs }, async (context) => {
+    assert.ok(fs.existsSync(builtHookPath), `the built hook is missing (${builtHookPath}): run \`yarn build\``);
+    const project = createProbeProject(root, 'resumed-after-compaction');
+    const first = startProbeSession(project.workDir, project.settingsPath);
+    let sessionId: string;
+    try {
+      await first.sendTurn(loadBothSkillsPrompt);
+      await first.sendTurn('/compact');
+      sessionId = getSessionId(first);
+    } finally {
+      await first.stop();
+    }
+
+    const resumed = startProbeSession(project.workDir, project.settingsPath, ['--resume', sessionId]);
+    try {
+      await resumed.sendTurn('/compact');
+      const lastEpoch = readLastEpoch(readTranscriptRecords(sessionId));
+      const reattached = lastEpoch
+        .filter((record) => record.type === 'attachment' && record.attachment?.type === 'invoked_skills')
+        .flatMap((record) => (record.attachment?.skills ?? []).map((skill) => skill.name ?? '?'));
+      const measurement = `[measure] Claude Code ${claudeBinary ?? 'claude'} (${model}): resumed after a compaction, /compact — its own re-attach holds [${reattached.join(', ')}]`;
+      context.diagnostic(measurement);
+      console.log(measurement);
+      assert.deepEqual([...reattached].sort(), ['live-big', 'live-small'], 'Claude Code re-attaches both skills itself');
+
+      const restore = readRestoreTexts(lastEpoch);
+      for (const skillName of ['live-small', 'live-big']) {
+        const skillFile = path.join(project.workDir, '.claude', 'skills', skillName, 'SKILL.md');
+        assert.ok(restore.includes(`- ${skillName}: its full text is already in your context (skill file: ${skillFile})`), `${skillName} is only named: ${restore.slice(0, 800)}`);
+      }
+      assert.ok(!restore.includes(project.smallTail) && !restore.includes(project.bigTail) && !restore.includes('## Skill:'), 'no second copy of either skill\'s text');
+      const answer = String((await resumed.sendTurn(askTailsPrompt)).result ?? '');
+      assert.ok(answer.includes(project.smallTail) && answer.includes(project.bigTail), `the agent reads the end of both skills from Claude Code's own re-attach: ${answer}`);
     } finally {
       await resumed.stop();
     }

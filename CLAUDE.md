@@ -164,7 +164,7 @@ per-backend controls are optional methods the bot checks before calling.
   scheduler-MCP reconcile (recreating drops the runtime MCP registration). A `charness` registration or
   reconcile that fails on OpenCode is retried (`schedulerMcpRetryDelaysMs`), reading `GET /mcp` first.
   After EVERY compaction the loaded skills come back by themselves, in full and hidden from the topic
-  (`utils/skillsRestore.ts`): Claude through 24 `SessionStart` `compact` hooks in the launch settings
+  (`utils/skillsRestore.ts`; on Claude a skill the CLI's own re-attach already carries unchanged is only named): Claude through 24 `SessionStart` `compact` hooks in the launch settings
   (`hooks/claudeSkillsRestoreHook.ts`; json-stream and per-turn, never tmux; chained through markers in
   `DATA_DIR/skills-restore-order/` so the parts land by number), OpenCode through the same plugin's
   `experimental.chat.messages.transform` (one synthetic part on the compaction's own message).

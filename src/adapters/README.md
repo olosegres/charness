@@ -156,10 +156,14 @@ confirmation sentence as ARGUMENTS from one value of the launch (`ClaudeEndTurnS
 settings once while `dist/` changes under it, so a later change of the sentence can only cost an older session the stop, never the note. Then
 the skills restore: 24 `SessionStart` hooks with the matcher `compact` (`hooks/claudeSkillsRestoreHook.ts`, run by the
 bot's own `node`, 30 s `timeout` each), each printing one labelled part (≤ 9,500 characters) of the skills the transcript
-shows were loaded since the previous compaction, every one with its current text read from `<base directory>/SKILL.md`,
-which the part names under the base directory as `Skill file: <path>` (`utils/skillsRestore.ts`; Claude's own
-re-attach is not relied on — a `--resume`d process re-attaches none of the skills an earlier process loaded, measured by the
-live probe on 2.1.323). Measured on 2.1.322: they run after EVERY
+shows were loaded since the previous compaction, each with its current text read from `<base directory>/SKILL.md`,
+which the part names under the base directory as `Skill file: <path>` (`utils/skillsRestore.ts`) — except a skill Claude's
+own re-attach of the PREVIOUS compaction (`invoked_skills`, at the start of the epoch the hook reads) carries: unchanged → one
+«already in your context» line, changed since its load → a «load it again» line (`planClaudeSkillsRestore`). Measured on
+2.1.347 (TGC-75): a compaction re-attaches its previous re-attach's skills (a `--resume`d process reads them back from the
+transcript) plus the ones THIS process loaded, each as LOADED and whole; skills an earlier process loaded with no re-attach since
+are lost (what 2.1.323's probe saw), and this compaction's own re-attach reaches the transcript only after the hooks ran, so a
+skill loaded since the previous compaction still comes back whole. Measured on 2.1.322 and again on 2.1.347: they run after EVERY
 compaction (the CLI's own mid-turn ones too) BEFORE the new boundary and summary reach the transcript, all parts reach the
 next model request whole, and the CLI keeps them in the transcript (`hook_additional_context`), so a resumed process sends
 them again. The CLI runs the hooks in parallel and takes each one's output when its process ends, so unchained parts landed

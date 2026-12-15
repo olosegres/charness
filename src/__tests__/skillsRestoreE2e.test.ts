@@ -10,13 +10,15 @@
  *   boot → a topic is bound, the agent loads a small skill and a big one (Claude's own re-attach keeps a skill whole only
  *     up to 20,000 characters) — nothing to restore yet
  *   → the CLI compacts by itself MID-TURN and the agent goes on alone: that continuation already holds the restore — the
- *     whole current text of both skills (Claude's own re-attach of the small one is not relied on: a resumed process may not
- *     know it)
- *   → `/compact` with the summary SHOWN, then a message: that message's request holds the restore; the posted summary has no
- *     skills block, no marker
+ *     whole current text of both skills (nothing shows yet what Claude's own re-attach carries: which process loaded them the
+ *     transcript does not tell)
+ *   → `/compact` with the summary SHOWN, then a message: that message's request holds the restore — the small skill only
+ *     NAMED (Claude's re-attach of the previous compaction carries it unchanged: no second copy), the big one whole (the fake's
+ *     re-attach cuts it, as 2.1.322 did); the posted summary has no skills block, no marker
  *   → `/compact` with the summary HIDDEN, then a message: the same
  *   → per-turn: a compaction in a turn, the process stops after it, the bot restarts, the next message starts a NEW process
  *     that resumes the conversation — and holds the restore, from the transcript
+ *   → the small skill's file changes: the next compaction asks the agent to load it again (Claude's copy is outdated), no text
  *   → the small skill's folder is deleted: the next compaction calls it "not available now" and still restores the big one
  *   → the slots' chain left no marker behind in `DATA_DIR`
  *   → NOTHING of the restore reached the topic, in any message or edit
@@ -166,10 +168,11 @@ function getRestoreContextAfter(recordsBefore: number, phase: FakeClaudeRestoreC
 }
 
 /**
- * A restore that brings both skills back whole — the small one too, whatever Claude's own re-attach does — its parts strictly
- * by number (the fake starts the hooks last slot first and takes them as they finish, as the real CLI takes them).
+ * A restore that brings the big skill back whole, its parts strictly by number (the fake starts the hooks last slot first and
+ * takes them as they finish, as the real CLI takes them), and the small one whole (`text`) or only named (`inContext`: Claude's
+ * own re-attach of the previous compaction carries it unchanged).
  */
-function assertRestored(contexts: readonly string[], description: string): void {
+function assertRestored(contexts: readonly string[], description: string, smallSkill: 'text' | 'inContext'): void {
   assert.ok(contexts.length > 2, `${description}: the big skill takes several parts (${contexts.length})`);
   assert.ok(contexts.every((context) => context.length <= skillsRestorePartMaxChars), `${description}: every part fits a hook's cap`);
   assert.deepEqual(
@@ -179,13 +182,17 @@ function assertRestored(contexts: readonly string[], description: string): void 
   );
   const joined = contexts.join('\n');
   assert.ok(joined.includes(`- ${bigSkillName}: its current full text is below (skill file: ${getSkillFile(bigSkillName)})`), `${description}: the big skill is listed as restored, with its skill file`);
-  assert.ok(joined.includes(`- ${smallSkillName}: its current full text is below (skill file: ${getSkillFile(smallSkillName)})`), `${description}: the small one too`);
-  for (const name of [bigSkillName, smallSkillName]) {
-    assert.ok(joined.includes(`${claudeSkillBaseDirPrefix}${getSkillDir(name)}\nSkill file: ${getSkillFile(name)}\n`), `${description}: ${name} names the full path of its skill file`);
-  }
+  assert.ok(joined.includes(`${claudeSkillBaseDirPrefix}${getSkillDir(bigSkillName)}\nSkill file: ${getSkillFile(bigSkillName)}\n`), `${description}: the big skill names the full path of its skill file`);
   for (const marker of [bigSkillHeadMarker, 'Rule 450: follow the big skill', bigSkillTailMarker]) assert.ok(joined.includes(marker), `${description}: the big skill comes back whole (${marker})`);
   assert.ok(joined.includes(`${claudeSkillBaseDirPrefix}${getSkillDir(bigSkillName)}`), `${description}: with its base directory`);
-  assert.ok(joined.includes(smallSkillMarker), `${description}: the small skill's text is given`);
+  if (smallSkill === 'text') {
+    assert.ok(joined.includes(`- ${smallSkillName}: its current full text is below (skill file: ${getSkillFile(smallSkillName)})`), `${description}: the small one too`);
+    assert.ok(joined.includes(`${claudeSkillBaseDirPrefix}${getSkillDir(smallSkillName)}\nSkill file: ${getSkillFile(smallSkillName)}\n`), `${description}: the small one names its skill file`);
+    assert.ok(joined.includes(smallSkillMarker), `${description}: the small skill's text is given`);
+    return;
+  }
+  assert.ok(joined.includes(`- ${smallSkillName}: its full text is already in your context (skill file: ${getSkillFile(smallSkillName)})`), `${description}: the small one is only named`);
+  assert.ok(!joined.includes(smallSkillMarker) && !joined.includes(`## Skill: ${smallSkillName}`), `${description}: no second copy of the small skill's text`);
 }
 
 /** The summary the fake leaves in its transcript at every compaction: a body, the skills block, the checklist. */
@@ -288,7 +295,7 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     const hookRuns = listSessionStartHookRuns().slice(hookRunsBefore);
     assert.equal(hookRuns.length, 1, 'the overflow compaction ran the SessionStart hooks once');
     assert.equal(hookRuns[0].trigger, 'auto');
-    assertRestored(getRestoreContextAfter(recordsBefore, 'continuation').contexts, 'the continuation after the CLI\'s own compaction');
+    assertRestored(getRestoreContextAfter(recordsBefore, 'continuation').contexts, 'the continuation after the CLI\'s own compaction', 'text');
   });
 
   it('`/compact` with the summary SHOWN, then a message: that message\'s request holds the restore; the posted summary has no skills block', async () => {
@@ -302,7 +309,7 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
 
     const recordsBefore = listRestoreContexts().length;
     await runAgentTurn('SR-3', '[fake:answer] what next');
-    assertRestored(getRestoreContextAfter(recordsBefore, 'turn').contexts, 'the message after /compact (summary shown)');
+    assertRestored(getRestoreContextAfter(recordsBefore, 'turn').contexts, 'the message after /compact (summary shown)', 'inContext');
   });
 
   it('`/compact` with the summary HIDDEN, then a message: the same restore', async () => {
@@ -310,7 +317,7 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     await compactByCommand();
     const recordsBefore = listRestoreContexts().length;
     await runAgentTurn('SR-4', '[fake:answer] what next');
-    assertRestored(getRestoreContextAfter(recordsBefore, 'turn').contexts, 'the message after /compact (summary hidden)');
+    assertRestored(getRestoreContextAfter(recordsBefore, 'turn').contexts, 'the message after /compact (summary hidden)', 'inContext');
   });
 
   it('per-turn: a compaction in a turn, the process stops, the bot restarts — the next message resumes in a NEW process that holds the restore', async () => {
@@ -327,13 +334,23 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     assert.notEqual(record.pid, compactedPid, 'a new process took the message');
     const launch = getSessionLaunches(getLayout()).filter((candidate) => candidate.pid === record.pid).at(-1);
     assert.equal(getFlagValues(launch?.argv ?? [], '--resume').length, 1, 'it resumed the conversation');
-    assertRestored(record.contexts, 'the resumed process after a bot restart');
+    assertRestored(record.contexts, 'the resumed process after a bot restart', 'inContext');
+  });
+
+  it('the small skill\'s file changes since it was loaded: the next restore asks to load it again — no text, Claude\'s copy is outdated', async () => {
+    writeSkill(smallSkillName, smallSkillBody.replace('keep the counter 4242', 'keep the counter 4343'));
+    const recordsBefore = listRestoreContexts().length;
+    await runAgentTurn('SR-7', '[fake:overflow] go on');
+    const joined = getRestoreContextAfter(recordsBefore, 'continuation').contexts.join('\n');
+    assert.ok(joined.includes(`- ${smallSkillName}: Claude Code put back the copy loaded earlier, but the skill has changed since: load it again with the Skill tool before you go on (skill file: ${getSkillFile(smallSkillName)})`), `the changed skill gets the load line: ${joined.slice(0, 1_500)}`);
+    assert.ok(!joined.includes(smallSkillMarker), 'no text of the changed skill');
+    assert.ok(joined.includes(bigSkillHeadMarker) && joined.includes(bigSkillTailMarker), 'the big skill still comes back whole');
   });
 
   it('a skill whose folder is gone since: "not available now", no text, no crash — the big one still comes back', async () => {
     fs.rmSync(getSkillDir(smallSkillName), { recursive: true, force: true });
     const recordsBefore = listRestoreContexts().length;
-    await runAgentTurn('SR-7', '[fake:overflow] go on');
+    await runAgentTurn('SR-8', '[fake:overflow] go on');
     const joined = getRestoreContextAfter(recordsBefore, 'continuation').contexts.join('\n');
     assert.ok(joined.includes(`- ${smallSkillName}: was loaded before but is not available now (skill file: ${getSkillFile(smallSkillName)})`), 'the gone skill is named as not available, with the file it was read from');
     assert.ok(!joined.includes(smallSkillMarker));

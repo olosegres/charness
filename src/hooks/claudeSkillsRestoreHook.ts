@@ -18,7 +18,10 @@
  *
  * Measured on Claude Code 2.1.322 for this design (plan S0): the hooks of one `SessionStart` all run, in parallel; the
  * transcript does not yet hold the compaction's own boundary and summary while they run (`PostCompact` comes after), so the
- * last epoch read back here is exactly what the compaction summarised.
+ * last epoch read back here is exactly what the compaction summarised. Measured again on 2.1.347 (2026-12-15, TGC-75): nor
+ * does it hold the compaction's own re-attach (`invoked_skills`) — a hook that copied the transcript at its start and then
+ * waited 12 s for the boundary never saw it; the CLI writes the boundary, summary and re-attach after its hooks ended. What
+ * Claude Code puts back is therefore judged from its PREVIOUS re-attach, at the start of the epoch (`planClaudeSkillsRestore`).
  */
 
 import { createHash } from 'crypto';

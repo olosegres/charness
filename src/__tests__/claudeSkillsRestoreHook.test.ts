@@ -103,6 +103,31 @@ test('a compaction: slot 1 prints the header and the list; a skill Claude cuts c
   }
 });
 
+test('a later compaction: a skill Claude Code\'s previous re-attach carries unchanged is only NAMED — no second copy; one it carries but that changed since asks for a load; one it does not carry comes back whole', () => {
+  // The shape measured on Claude Code 2.1.347 at a resumed manager's compactions: the epoch opens with the previous compaction's
+  // `invoked_skills`, whose skills the CLI re-attaches again — the restore used to add their text a second time.
+  const { transcriptPath, skillDir } = createSession({ fresh: '# fresh\nFRESH-BODY\n' });
+  const writeSkill = (name: string, body: string): void => {
+    fs.mkdirSync(skillDir(name), { recursive: true });
+    fs.writeFileSync(path.join(skillDir(name), 'SKILL.md'), `---\nname: ${name}\ndescription: d\n---\n\n${body}`);
+  };
+  writeSkill('kept', bigBody);
+  writeSkill('edited', '# edited\nNEW-RULE\n');
+  const carry = (name: string, body: string): { name: string; path: string; content: string } => ({ name, path: `projectSettings:${name}`, content: `${claudeSkillBaseDirPrefix}${skillDir(name)}\n\n${body}` });
+  const lines = fs.readFileSync(transcriptPath, 'utf8').split('\n');
+  // Right after the previous boundary (line 2), before this epoch's own load of `fresh`.
+  lines.splice(2, 0, JSON.stringify({ type: 'attachment', attachment: { type: 'invoked_skills', skills: [carry('kept', bigBody), carry('edited', '# edited\nOLD-RULE\n')] } }));
+  fs.writeFileSync(transcriptPath, lines.join('\n'));
+
+  const printed = Array.from({ length: 24 }, (_value, index) => getSlotOutput(buildInput(transcriptPath), getSlotArguments(index + 1))).filter((output): output is string => output !== null).map(readContext);
+  assert.equal(printed.length, 1, `one short part: the big skill is not sent again (${printed.length} parts)`);
+  const [context] = printed;
+  assert.ok(context.includes(`- kept: its full text is already in your context (skill file: ${skillDir('kept')}/SKILL.md)`));
+  assert.ok(context.includes(`- edited: Claude Code put back the copy loaded earlier, but the skill has changed since: load it again with the Skill tool before you go on (skill file: ${skillDir('edited')}/SKILL.md)`));
+  assert.ok(context.includes(`- fresh: its current full text is below (skill file: ${skillDir('fresh')}/SKILL.md)`) && context.includes('FRESH-BODY'), 'a skill loaded this epoch comes back whole');
+  assert.ok(!context.includes('Rule 0: a rule of the big skill.') && !context.includes('NEW-RULE') && !context.includes('## Skill: kept'), 'no text of a carried skill');
+});
+
 test('the bot\'s skills of a process started without them are not available now', () => {
   const { transcriptPath, skillDir } = createSession({ 'charness-orchestration': '# orchestration\n' });
   const context = readContext(getSlotOutput(buildInput(transcriptPath), getSlotArguments(1, { unavailableSkillsDir: path.dirname(skillDir('x')) })));
