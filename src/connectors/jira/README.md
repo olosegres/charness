@@ -142,11 +142,27 @@ the trust check and the run budget (an untrusted or over-budget hand-over never 
 
 - `checkIn` → `granted`: the request opens (the slot is reserved until it does) and `noteStarted` drops the issue's place;
   a failure while opening it (`noteStartFailed`) gives the reservation back and keeps the place — which no longer holds up the issues
-  behind it, so the free slot goes to the next in line even in the same poll; the third failure in a row moves the place to the end.
-- `queued`: the issue joins the bot's ONE persisted FIFO list (`state.json` `taskAgentWaitList`) and gets ONE short comment
-  (`answerSink.ts` `postQueuedNotice` — no hand-back, the issue stays the AI's). Its trigger is NOT recorded: every poll decides
+  behind it, so the free slot goes to the next in line even in the same poll; the third failure in a row moves the place behind the
+  other places of its priority.
+- `queued`: the issue joins the bot's ONE persisted list (`state.json` `taskAgentWaitList`) and gets ONE short comment
+  (`answerSink.ts` `postQueuedNotice` — no hand-back, the issue stays the AI's — plain text, naming the issue's priority when it has
+  one and saying that a higher priority goes first, so its place may change). Its trigger is NOT recorded: every poll decides
   it again (`waiting`, silent) and it starts when it is within the free slots counted from the head of the list. A newer
   hand-over of a waiting issue keeps its place.
+- The list is ordered by the issues' Jira PRIORITY, then oldest first (`trackers/README.md` «The priority order»). The rank is the
+  priority's place in the site's ordered list (`priorityOrder.ts`: `GET /rest/api/3/priority/search`, every page, in the order Jira
+  returns it — the site's own order, highest first on the default scheme (inferred: Jira's docs do not say); read with the AI
+  account's own credentials), counted from the middle (Medium of
+  Highest … Lowest = 0), never its name: under priority schemes no level is marked default, so the middle stands in for it. No
+  priority, and a priority the list does not hold, rank 0. The list is read in the setup check — a list that cannot be read is NOT a
+  refusal: one warning, every issue ranks 0 (FIFO) until a read works — and logged when it changes (`[jira] priorities: Highest, High,
+  …`); a poll reads it again when it is an hour old, or when an issue names an id it does not hold and the last read is 10 minutes old.
+  `priority` is one of `jiraSearchFields`, so the search and the by-key reads (a waiting acting mention outside the search's window, a
+  held mention) carry it with no extra request; each read's issues are told to the slots (`slots.notePriorities`) BEFORE they are
+  decided, so a priority changed while an issue waits re-orders the list at that poll (logged `[tasks] … re-ordered`, nothing posted),
+  and they are decided in the wait order (`decideReadIssues`: by priority, then as read), so a higher-priority hand-over new on a page
+  takes a slot freed in that poll ahead of a lower one listed before it (across pages, the page order still holds).
+  An issue the poll does not return keeps its last-read priority. A working issue is never stopped for a higher priority.
 - An issue that left the results of a complete poll, or no longer matches, leaves the list at once (`pruneWaiting`, `dropWaiting`). One
   conversation has one place, held by the trigger that waits: a hand-over's decision drops only a hand-over's place (and a comment's
   once the issue is no longer handed); a comment's or a mention's place is decided by its own scan, which reads its comment at every

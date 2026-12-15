@@ -8,7 +8,7 @@
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
-import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -41,6 +41,7 @@ import { buildSupersededRequestsLine } from '../requests/requestHeader';
 import { createJiraTrust, JiraTrustedGroupGoneError, type JiraTrust } from '../connectors/jira/trustedGroup';
 import { refreshStoredPrompt } from '../requests/storedPromptRefresh';
 import { getPromptNotTakenIn } from '../requests/requestHeader';
+import { JiraPriorityOrder } from '../connectors/jira/priorityOrder';
 
 const aiAccountId = 'ai-account';
 const requester: JiraAccount = { accountId: 'requester-account', accountType: 'atlassian', displayName: 'Requester' };
@@ -67,12 +68,20 @@ function createHistory(id: string, minute: number, items: JiraChangelogHistory['
   return { id, created: `2026-10-03T09:${String(minute).padStart(2, '0')}:00.000+0000`, author, items };
 }
 
-function createIssue(issueKey: string, options: { histories?: JiraChangelogHistory[]; total?: number; statusId?: string; assigneeId?: string } = {}): JiraIssue {
+/** The site's priorities, highest first, as `GET /priority/search` lists them. */
+const sitePriorities = [{ id: '1', name: 'Highest' }, { id: '2', name: 'High' }, { id: '3', name: 'Medium' }, { id: '4', name: 'Low' }, { id: '5', name: 'Lowest' }];
+const [, highPriority, mediumPriority, lowPriority] = sitePriorities;
+
+function createIssue(
+  issueKey: string,
+  options: { histories?: JiraChangelogHistory[]; total?: number; statusId?: string; assigneeId?: string; priority?: JiraIssue['fields']['priority'] } = {},
+): JiraIssue {
   const histories = options.histories ?? [createHistory('100', 0, [{ field: 'assignee', to: aiAccountId }])];
   return {
     id: `id-${issueKey}`,
     key: issueKey,
     fields: {
+      ...(options.priority === undefined ? {} : { priority: options.priority }),
       summary: `Summary of ${issueKey}`,
       status: { id: options.statusId ?? '10001', name: 'To Do' },
       assignee: { accountId: options.assigneeId ?? aiAccountId },
@@ -104,7 +113,7 @@ interface Recorded {
   /** Each mention over the run budget that got its park notice. */
   mentionParked: string[];
   /** Each hand-over that waits for a task-agent slot and got its queued notice. */
-  queued: Array<{ issueKey: string; aheadCount: number; maxConcurrent: number }>;
+  queued: Array<{ issueKey: string; aheadCount: number; maxConcurrent: number; priorityLabel: string | null }>;
   /** Each issue update posted: the text built right before the forward, and the request it went to. */
   updates: Array<{ text: string; requestId: string }>;
   /** Each "updates are paused" notice: the issue and until when. */
@@ -116,6 +125,17 @@ interface Recorded {
 }
 
 describe('JiraInbound', () => {
+  /** The site's priority order as the connector holds it; its clock never moves, so no poll reads the list again. */
+  const sitePriorityOrder = new JiraPriorityOrder({ client: { getPriorities: async () => sitePriorities }, now: () => nowMs });
+  before(async () => {
+    const logs = mock.method(console, 'log', () => {});
+    try {
+      await sitePriorityOrder.read();
+    } finally {
+      logs.mock.restore();
+    }
+  });
+
   let dataDir = '';
   let recorded: Recorded;
   let searchPages: JiraSearchResult[];
@@ -292,9 +312,10 @@ describe('JiraInbound', () => {
         recorded.untrusted.push({ issueKey, requester: refusedRequester, groupName });
       },
       slots: createUnlimitedSlots(),
+      priorities: sitePriorityOrder,
       postQueuedNotice: async (issueKey, queue, threadRootId) => {
         recorded.calls.push(`queued ${issueKey}`);
-        recorded.queued.push({ issueKey, aheadCount: queue.aheadCount, maxConcurrent: queue.maxConcurrent });
+        recorded.queued.push({ issueKey, aheadCount: queue.aheadCount, maxConcurrent: queue.maxConcurrent, priorityLabel: queue.priorityLabel });
         recorded.noticeThreads.push({ notice: 'queued', threadRootId });
       },
       noteAnswerThread: (requestId, threadRootId) => {
@@ -778,7 +799,7 @@ describe('JiraInbound', () => {
     it('EVERY comment, oldest first — not the last three — with the fields, links and remote links', async () => {
       const issue = labelledIssue('PROJ-40', {
         issuetype: { name: 'Bug', hierarchyLevel: 0 },
-        priority: { name: 'High' },
+        priority: { id: '2', name: 'High' },
         labels: ['backend', 'export'],
         fixVersions: [{ name: '1.2' }],
         components: [{ name: 'Exporter' }],
@@ -3004,6 +3025,36 @@ describe('JiraInbound', () => {
         assert.equal(recorded.origins[0].attributes.mayAct, 'true');
       });
 
+      it('a waiting acting mention read by its key (outside the search) has its priority read too: a change re-orders its place', async () => {
+        const busySlots = createTestSlots({ maxConcurrent: 1 });
+        busySlots.setOpenRequests([{ key: createJiraConversationKey('PROJ-77'), kind: 'trackerEvent' }]);
+        comments = [createMentionComment('10240', member)];
+        let isSearchReturningIt = true;
+        let priority: JiraIssue['fields']['priority'] = null;
+        const readIssue = (key: string): JiraIssue => {
+          const unhanded = createUnhandedIssue(key);
+          return { ...unhanded, fields: { ...unhanded.fields, priority } };
+        };
+        const inbound = createMentionInbound({
+          mentionMode: 'act',
+          slots: busySlots.slots,
+          client: createMentionClient(() => (isSearchReturningIt ? [readIssue(issueKey)] : []), readIssue),
+        });
+        await inbound.pollOnce();
+        assert.equal(recorded.queued[0].priorityLabel, null);
+        isSearchReturningIt = false;
+        comments = [createMentionComment('10240', member, { minutesAgo: 60 })];
+        priority = highPriority;
+        const logs = mock.method(console, 'log', () => {});
+        try {
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'notMatching'], [`${issueKey}#mention:10240`, 'waiting']], 'read by its key');
+          assert.ok(logs.mock.calls.some((call) => String(call.arguments[0]) === `[tasks] ${keyToString(createJiraConversationKey(issueKey))} priority none (rank 0) → High (rank -1), re-ordered`));
+        } finally {
+          logs.mock.restore();
+        }
+        assert.equal(busySlots.getPriorities()[keyToString(createJiraConversationKey(issueKey))].label, 'High');
+      });
+
       it('an acting mention left waiting on an issue that has since become the OPERATOR issue gives its place up and starts nothing', async () => {
         const busySlots = createTestSlots({ maxConcurrent: 1 });
         busySlots.setOpenRequests([{ key: createJiraConversationKey('PROJ-77'), kind: 'trackerEvent' }]);
@@ -3088,7 +3139,7 @@ describe('JiraInbound', () => {
       const decisions = await createCappedInbound().pollOnce();
       await flushPosts();
       assert.deepEqual([...decisions], [['PROJ-1', 'request'], ['PROJ-2', 'queued']]);
-      assert.deepEqual(recorded.queued, [{ issueKey: 'PROJ-2', aheadCount: 0, maxConcurrent: 1 }]);
+      assert.deepEqual(recorded.queued, [{ issueKey: 'PROJ-2', aheadCount: 0, maxConcurrent: 1, priorityLabel: null }]);
       assert.equal(requestCount, 1, 'only PROJ-1 opened a request');
       assert.equal(triggerLog.checkIsSeen('PROJ-2', '100'), false, 'the trigger waits unrecorded: every poll decides it again');
       assert.deepEqual(kit.getWaitList().map((entry) => entry.conversationKey), [keyToString(createJiraConversationKey('PROJ-2'))]);
@@ -3159,6 +3210,65 @@ describe('JiraInbound', () => {
       assert.deepEqual(recorded.queued.map((entry) => [entry.issueKey, entry.aheadCount]), [['PROJ-2', 0], ['PROJ-3', 1]]);
       closeHandOver('PROJ-1');
       assert.deepEqual([...await inbound.pollOnce()], [['PROJ-3', 'waiting'], ['PROJ-2', 'request']]);
+    });
+
+    it('the poll reads each issue\'s priority: the queued notice names it, and a higher priority queued later goes ahead of a lower one', async () => {
+      // PROJ-9 holds the one slot throughout.
+      openRequests = [{ key: createJiraConversationKey('PROJ-9'), kind: 'trackerEvent' }];
+      kit.setOpenRequests(openRequests);
+      searchPages = [
+        { issues: [createIssue('PROJ-2', { priority: lowPriority })] },
+        { issues: [createIssue('PROJ-2', { priority: lowPriority }), createIssue('PROJ-3', { priority: highPriority }), createIssue('PROJ-4', { priority: null })] },
+      ];
+      const inbound = createCappedInbound();
+      await inbound.pollOnce();
+      await inbound.pollOnce();
+      assert.ok(recorded.searches[0].fields.includes('priority'), 'the search asks for the priority');
+      assert.deepEqual(recorded.queued.map(({ issueKey, aheadCount, priorityLabel }) => [issueKey, aheadCount, priorityLabel]), [
+        ['PROJ-2', 0, 'Low'],
+        ['PROJ-3', 0, 'High'],
+        ['PROJ-4', 1, null],
+      ]);
+      assert.deepEqual(kit.slots.listWaiting('jira').map((entry) => entry.key.thread), ['PROJ-3', 'PROJ-4', 'PROJ-2'], 'High, then no priority (as Medium), then Low');
+    });
+
+    it('a NEW higher-priority hand-over and a slot freed in the same poll: the new one takes the slot — the page is decided in wait order — and the older lower one keeps waiting', async () => {
+      searchPages = [
+        { issues: [createIssue('PROJ-1'), createIssue('PROJ-2', { priority: lowPriority })] },
+        { issues: [createIssue('PROJ-1'), createIssue('PROJ-2', { priority: lowPriority }), createIssue('PROJ-5', { priority: highPriority })] },
+      ];
+      const inbound = createCappedInbound();
+      assert.deepEqual([...await inbound.pollOnce()], [['PROJ-1', 'request'], ['PROJ-2', 'queued']]);
+      await flushPosts();
+      closeHandOver('PROJ-1');
+      assert.deepEqual([...await inbound.pollOnce()], [['PROJ-5', 'request'], ['PROJ-1', 'seen'], ['PROJ-2', 'waiting']]);
+      assert.deepEqual(recorded.queued.map(({ issueKey }) => issueKey), ['PROJ-2'], 'the High one never waited');
+      assert.deepEqual(kit.slots.listWaiting('jira').map((entry) => entry.key.thread), ['PROJ-2']);
+    });
+
+    it('a priority raised between polls: the slot freed in the same poll goes to the raised issue — its priority is read before the issues are decided — and nothing is posted for the move', async () => {
+      searchPages = [
+        { issues: [createIssue('PROJ-1'), createIssue('PROJ-2', { priority: lowPriority }), createIssue('PROJ-3', { priority: mediumPriority })] },
+        { issues: [createIssue('PROJ-1'), createIssue('PROJ-3', { priority: mediumPriority }), createIssue('PROJ-2', { priority: highPriority })] },
+      ];
+      const inbound = createCappedInbound();
+      await inbound.pollOnce();
+      await flushPosts();
+      closeHandOver('PROJ-1');
+      const logs = mock.method(console, 'log', () => {});
+      try {
+        assert.deepEqual([...await inbound.pollOnce()], [['PROJ-2', 'request'], ['PROJ-1', 'seen'], ['PROJ-3', 'waiting']], 'decided in wait order: the raised one first');
+        assert.ok(logs.mock.calls.some((call) => String(call.arguments[0]) === `[tasks] ${keyToString(createJiraConversationKey('PROJ-2'))} priority Low (rank 1) → High (rank -1), re-ordered`));
+      } finally {
+        logs.mock.restore();
+      }
+      assert.equal(recorded.queued.length, 2, 'each was told once that it waits; the move posts nothing');
+    });
+
+    it('an issue outside the allowlist is decided `notAllowed` and its priority is never noted (its key may not even be an issue key)', async () => {
+      searchPages = [{ issues: [{ ...createIssue('OTHER-1', { priority: highPriority }), key: 'not-an-issue-key' }] }];
+      assert.deepEqual([...await createCappedInbound().pollOnce()], [['not-an-issue-key', 'notAllowed']]);
+      assert.deepEqual(kit.getPriorities(), {});
     });
 
     it('a NEW hand-over of an issue that already holds a slot supersedes its request even at the cap — it is not queued behind itself', async () => {

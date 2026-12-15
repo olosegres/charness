@@ -418,7 +418,8 @@ NOW again (`rearmQuestionSetAsideTimers`: one topic's, or every waiting one when
 the precedence and the slots). ONE value for the whole bot, so it is changed in General only — the callback data IS the number, so an old
 keyboard can only set a number it shows. In General the screen reports the value in force and its source (General's own value, `settings.json`'s
 seed, the built-in default), what the cap limits, the slots in use (only on an instance that serves a tracker: the `readTaskAgentStatus` port is
-`null` otherwise; `noteTaskAgentLimitChanged` tells the bot after every write, so a raised cap starts the waiting issues at once) and how to type another number; the picker is a ONE-SHOT picker (a tap writes `setTaskAgentsMaxConcurrentGlobalValue` and EDITS the
+`null` otherwise; while a waiting task has a priority, a line under it counts the waiting ones by priority, highest first, from the status's
+`waitingByLabel` — the tracker's own names, «no priority» for the ones with none; `noteTaskAgentLimitChanged` tells the bot after every write, so a raised cap starts the waiting issues at once) and how to type another number; the picker is a ONE-SHOT picker (a tap writes `setTaskAgentsMaxConcurrentGlobalValue` and EDITS the
 message into its confirmation) with ✓ on the number in force (a number typed by hand is on no button, so none is marked). The typed form takes digits
 only, `0` or `off` for no limit, up to the bound; anything else is refused with the range and changes nothing. In a topic the screen only reports
 the value and says it is changed in General; a typed number or an old picker's tap there is refused. Not gated on an adapter or a session. The text

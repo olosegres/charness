@@ -22,6 +22,7 @@ import { JiraUnconfirmedPosts, jiraUnconfirmedPostsFileName } from './unconfirme
 import { JiraUploadedFiles, jiraUploadedFilesFileName } from './uploadedFiles';
 import { JiraAnswerThreads, jiraAnswerThreadsFileName } from './answerThreads';
 import { JiraProgressComments, jiraProgressCommentsFileName } from './progressComments';
+import { JiraPriorityOrder } from './priorityOrder';
 import { sleep } from '../../utils';
 
 /**
@@ -143,9 +144,10 @@ export const jiraOperatorIssueUnseenError = 'jira.json operatorIssue: the AI acc
 
 /**
  * What the setup check reads from Jira: the token's account, every project's statuses, the site's fields when
- * any project names extra ones, and the trusted group with its members when the config names one.
+ * any project names extra ones, and the trusted group with its members when the config names one. It also reads the site's
+ * priority list into `priorityOrder`, which never refuses or delays the start: a list that cannot be read is one warning.
  */
-async function checkJiraSetup(client: JiraClient, config: JiraConfig, now: () => number): Promise<JiraSetupCheck> {
+async function checkJiraSetup(client: JiraClient, config: JiraConfig, now: () => number, priorityOrder: JiraPriorityOrder): Promise<JiraSetupCheck> {
   const projectEntries = [...config.projects];
   const hasExtraFields = projectEntries.some(([, project]) => project.extraFieldIds.length > 0);
   const { trustedGroupName } = config;
@@ -157,6 +159,7 @@ async function checkJiraSetup(client: JiraClient, config: JiraConfig, now: () =>
     trustedGroupName === null ? null : settle(readJiraTrustedGroup(client, trustedGroupName, now)),
     // The operator issue must be one the AI account can see — it posts the alerts there.
     config.operatorIssueKey === null ? null : settle(client.getIssue(config.operatorIssueKey, ['summary'])),
+    priorityOrder.read(),
   ]);
   const reasons: string[] = [];
   const transientDetails: string[] = [];
@@ -279,9 +282,10 @@ export async function prepareJiraConnector(context: {
   });
 
   const now = (): number => Date.now();
+  const priorityOrder = new JiraPriorityOrder({ client, now });
   // R22: a wrong setup refuses the start; a Jira that does not answer does not —
   // the connector starts and checks again before its first poll.
-  const firstCheck = await checkJiraSetup(client, config, now);
+  const firstCheck = await checkJiraSetup(client, config, now, priorityOrder);
   if (firstCheck.kind === 'refused') throw new JiraConnectorStartError(firstCheck.reasons);
   if (firstCheck.kind === 'unreachable') console.warn(`[jira] Jira unreachable at start (${firstCheck.detail}); polling starts once it answers`);
   if (config.trustedGroupName === null) console.log(jiraNoTrustedGroupLogLine);
@@ -378,6 +382,7 @@ export async function prepareJiraConnector(context: {
       parkMention: (issueKey, threadRootId) => answerSink.parkMention(issueKey, threadRootId),
       postUpdatesPausedNotice: (issueKey, untilMs) => answerSink.postUpdatesPausedNotice(issueKey, jiraIssueUpdatesPer24hMax, untilMs),
       postQueuedNotice: (issueKey, queue, threadRootId) => answerSink.postQueuedNotice(issueKey, queue, threadRootId),
+      priorities: priorityOrder,
       noteAnswerThread: (requestId, threadRootId) => answerSink.noteIssueUpdate(requestId, threadRootId),
       noteShownSummary: (issueKey, summary) => shownSummaries.set(issueKey, summary),
     });
@@ -392,7 +397,7 @@ export async function prepareJiraConnector(context: {
   const retrySetupCheck = (deps: JiraConnectorSessionDeps, failureCount: number): void => {
     // Not unref'd: in a Jira-only instance this timer keeps the process alive (D9).
     setupRetryTimer = setTimeout(() => {
-      void checkJiraSetup(client, config, now).then((check) => {
+      void checkJiraSetup(client, config, now, priorityOrder).then((check) => {
         if (!isStarted) return;
         if (check.kind === 'refused') {
           lateSetupRefusalReasons = check.reasons;

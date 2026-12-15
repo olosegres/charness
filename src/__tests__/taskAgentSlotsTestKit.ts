@@ -5,7 +5,7 @@
  */
 
 import { TaskAgentSlots } from '../trackers/taskAgentSlots';
-import type { TaskAgentWaitEntry } from '../trackers/types';
+import type { StoredTrackerPriority, TaskAgentWaitEntry } from '../trackers/types';
 import type { OpenRequestState, RequestOriginKind } from '../requests/types';
 import { emptyRequester } from '../requests/requestGroup';
 import type { SessionKey } from '../sessionKey';
@@ -29,6 +29,8 @@ export interface TestSlots {
   setOpenRequests: (requests: readonly TestOpenRequest[]) => void;
   /** The persisted wait list (what `state.json` would hold). */
   getWaitList: () => TaskAgentWaitEntry[];
+  /** The persisted priorities by conversation key (what `state.json` would hold). */
+  getPriorities: () => Record<string, StoredTrackerPriority>;
   /** How many times the wait list was flushed to disk. */
   getFlushCount: () => number;
 }
@@ -42,10 +44,13 @@ function createOpenRequestState(kind: RequestOriginKind, isWakeStopped: boolean,
   return { id: 'req_test', origin: { kind, attributes }, createdAt: 0, progressAnswerCount: 0, silentTurnCount: 0, wakeCount: 0, isWakeStopped };
 }
 
-export function createTestSlots(options: { maxConcurrent?: number; waitList?: TaskAgentWaitEntry[]; now?: () => number } = {}): TestSlots {
+export function createTestSlots(
+  options: { maxConcurrent?: number; waitList?: TaskAgentWaitEntry[]; priorities?: Record<string, StoredTrackerPriority>; now?: () => number } = {},
+): TestSlots {
   let maxConcurrent = options.maxConcurrent ?? 0;
   let openRequests: readonly TestOpenRequest[] = [];
   let waitList: TaskAgentWaitEntry[] = options.waitList ?? [];
+  let priorities: Record<string, StoredTrackerPriority> = { ...options.priorities };
   let flushCount = 0;
   const slots = new TaskAgentSlots({
     getMaxConcurrent: () => maxConcurrent,
@@ -60,6 +65,10 @@ export function createTestSlots(options: { maxConcurrent?: number; waitList?: Ta
       getTaskAgentWaitList: () => waitList.map((entry) => ({ ...entry })),
       setTaskAgentWaitList: (list) => {
         waitList = list.map((entry) => ({ ...entry }));
+      },
+      getTrackerPriorities: () => structuredClone(priorities),
+      setTrackerPriorities: (next) => {
+        priorities = structuredClone(next);
       },
       flush: async () => {
         flushCount += 1;
@@ -76,6 +85,7 @@ export function createTestSlots(options: { maxConcurrent?: number; waitList?: Ta
       openRequests = requests;
     },
     getWaitList: () => waitList.map((entry) => ({ ...entry })),
+    getPriorities: () => structuredClone(priorities),
     getFlushCount: () => flushCount,
   };
 }
@@ -88,4 +98,10 @@ export function createUnlimitedSlots(): TaskAgentSlots {
 /** A wait-list entry of a Jira issue, for tests that start from a list. */
 export function createWaitEntry(issueKey: string, queuedAt: number, triggerId = 'trigger'): TaskAgentWaitEntry {
   return { conversationKey: keyToString(createJiraConversationKey(issueKey)), triggerId, queuedAt };
+}
+
+/** A tracker priority of a five-level list (Highest … Lowest) as the Jira connector maps it, stored as first seen at `seenAt`. */
+export function createStoredPriority(label: 'Highest' | 'High' | 'Medium' | 'Low' | 'Lowest', seenAt = 1): StoredTrackerPriority {
+  const rank = { Highest: -2, High: -1, Medium: 0, Low: 1, Lowest: 2 }[label];
+  return { rank, label, isTop: label === 'Highest', seenAt };
 }

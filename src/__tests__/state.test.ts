@@ -1554,6 +1554,24 @@ test('the task-agent wait list: empty by default, kept in order across a restart
   assert.ok(!('taskAgentWaitList' in JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))), 'an idle bot leaves a clean state.json');
 });
 
+test('the tracker priorities: none by default, kept by conversation across a restart, read as a copy, and dropped from the file when emptied', async () => {
+  const store = createStore({ saveDebounceMs: 20 });
+  await store.init();
+  assert.deepEqual(store.getTrackerPriorities(), {});
+  const priorities = { 'jira:PROJ:PROJ-2': { rank: -1, label: 'High', isTop: false, seenAt: 10 } };
+  store.setTrackerPriorities(priorities);
+  await store.flush();
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')).trackerPriorities, priorities);
+  const reloaded = createStore({ saveDebounceMs: 20 });
+  await reloaded.init();
+  assert.deepEqual(reloaded.getTrackerPriorities(), priorities);
+  reloaded.getTrackerPriorities()['jira:PROJ:PROJ-2'].rank = 2;
+  assert.equal(reloaded.getTrackerPriorities()['jira:PROJ:PROJ-2'].rank, -1, 'a read is a copy');
+  reloaded.setTrackerPriorities({});
+  await reloaded.flush();
+  assert.ok(!('trackerPriorities' in JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))), 'none left: no field');
+});
+
 // ─── per-topic talker lists (`/access`) ──────────────────────────────
 
 const talkerAdmin = { userId: '900', name: 'Sam Admin' };

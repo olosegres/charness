@@ -905,7 +905,10 @@ connector behaves is described in [`src/connectors/jira/README.md`](src/connecto
    **How many agents run at once.** The AI works on at most 5 issues at the same time, all projects together — set
    `taskAgents.maxConcurrent` in [`settings.json`](#instance-settings-settingsjson) (`0` = no limit; read without a
    restart). An issue handed over beyond that gets one comment saying it is queued, stays assigned to the AI and starts by
-   itself when an agent hands its issue back, the one that waited longest first — also across a restart. A comment that
+   itself when an agent hands its issue back — the one of the highest Jira priority first (by its place in the site's
+   priority list, which the AI account reads; an issue without a priority counts as the middle one), and of one priority the
+   one that waited longest — also across a restart. A priority changed while an issue waits moves it at the next poll; an
+   agent already working is never stopped for a higher priority. A comment that
    starts a request and an acting mention (`mentionMode: "act"`) wait the same way; an @-mention that only answers is never
    held back, and a lower number never stops an agent that is already working.
 

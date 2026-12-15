@@ -654,6 +654,8 @@ export const jaDict: Record<string, string> = {
   'taskAgents.sourceBuiltIn': '組み込みの既定値',
   'taskAgents.explanationText': 'トラッカーのタスク（Jira の課題）に同時に取り組めるエージェントの最大数です。上限を超えたタスクは 1 つの待ち行列で待ち、エージェントがタスクを返すと自動的に始まります。メンションへの返信は数えません。',
   'taskAgents.statusText': '現在：{running} 件が作業中、{waiting} 件が空きを待っています。',
+  'taskAgents.waitingByPriorityText': '待機中：{count} 件 — {breakdown}',
+  'taskAgents.noPriorityLabel': '優先度なし',
   'taskAgents.manualEntryText': '下の数字を選ぶか、このコマンドの後ろに別の数字を付けて送ってください（0 は無制限）。',
   'taskAgents.topicNote': '上限はボット全体で 1 つです。変更は General で行います。',
   'taskAgents.noLimitButton': '無制限',

@@ -417,28 +417,34 @@ describe('alert and park notice', () => {
   });
 
   describe('the queued notice (D10)', () => {
-    it('says every slot is busy and the issue starts by itself — one comment, and NO hand-back: the issue stays the AI\'s', async () => {
-      await sink().postQueuedNotice(issueKey, { kind: 'queued', isNewlyQueued: true, aheadCount: 2, maxConcurrent: 5 });
-      assert.deepEqual(jira.postedTexts, [buildJiraQueuedText(5, 2)]);
+    it('says every slot is busy, that a higher priority goes first, and the issue starts by itself — one comment, and NO hand-back: the issue stays the AI\'s', async () => {
+      await sink().postQueuedNotice(issueKey, { kind: 'queued', isNewlyQueued: true, aheadCount: 2, maxConcurrent: 5, priorityLabel: 'High' });
+      assert.deepEqual(jira.postedTexts, [buildJiraQueuedText(5, 2, 'High')]);
       assert.equal(
         jira.postedTexts[0],
-        '⏳ The AI is working on 5 tasks at once, its limit, so this issue is queued (2 issues are ahead of it). ' +
-          'It starts by itself when a slot frees up; nothing is needed from you.',
+        '⏳ The AI is working on 5 tasks at once, its limit, so this High-priority issue is queued (2 issues are ahead of it). ' +
+          'Issues of a higher priority go first, so its place may change. It starts by itself when a slot frees up; nothing is needed from you.',
       );
       assert.deepEqual(jira.calls, ['comment PROJ-12'], 'nothing is handed back');
     });
 
-    it('the wording follows the numbers: the next in line, one issue ahead, a cap of one', () => {
-      assert.match(buildJiraQueuedText(5, 0), /\(it is next in line\)/);
-      assert.match(buildJiraQueuedText(5, 1), /\(1 issue is ahead of it\)/);
-      assert.match(buildJiraQueuedText(1, 3), /working on 1 task at once/);
+    it('the wording follows the numbers: the next in line, one issue ahead, a cap of one; an issue without a priority names none', () => {
+      assert.match(buildJiraQueuedText(5, 0, null), /\(it is next in line\)/);
+      assert.match(buildJiraQueuedText(5, 1, null), /\(1 issue is ahead of it\)/);
+      assert.match(buildJiraQueuedText(1, 3, null), /working on 1 task at once/);
+      assert.match(buildJiraQueuedText(5, 0, null), /its limit, so this issue is queued \(it is next in line\)\. Issues of a higher priority go first/);
+    });
+
+    it('a priority name is the site\'s data, posted as it is: never read as Markdown', async () => {
+      await sink().postQueuedNotice(issueKey, { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 5, priorityLabel: '*P1*' });
+      assert.match(jira.postedTexts[0], /so this \*P1\*-priority issue is queued/);
     });
 
     it('a notice Jira refused is a warning, never a throw — the poll goes on', async () => {
       jira.postOutcomes = [new Error('Jira POST failed with 403')];
       const warnings = mock.method(console, 'warn', () => {});
       try {
-        await sink().postQueuedNotice(issueKey, { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 5 });
+        await sink().postQueuedNotice(issueKey, { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 5, priorityLabel: null });
         assert.equal(warnings.mock.calls.length, 1);
         assert.match(String(warnings.mock.calls[0].arguments[0]), /^\[jira\] PROJ-12: queued notice not posted: Jira did not take the comment/);
       } finally {
@@ -930,7 +936,7 @@ describe('comment threads: an answer goes where it was asked, or into the thread
   it('the notices about a trigger that is a reply go into its thread: park, mention park, queued; the untrusted and the updates-paused notices stay top-level', async () => {
     await sink().parkIssue(issueKey, { accountId: 'requester-account' }, '10200');
     await sink().parkMention(issueKey, '10210');
-    await sink().postQueuedNotice(issueKey, { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 5 }, '10220');
+    await sink().postQueuedNotice(issueKey, { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 5, priorityLabel: null }, '10220');
     await sink().refuseUntrusted(issueKey, { accountId: 'requester-account' }, 'ai-trusted');
     await sink().postUpdatesPausedNotice(issueKey, 20, nowMs);
     assert.deepEqual(jira.postedParentIds, ['10200', '10210', '10220', null, null]);

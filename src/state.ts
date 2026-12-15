@@ -47,7 +47,7 @@ import { normaliseFallbackChain, type FallbackChainEntry } from './utils/fallbac
 import type { TodoProjectOverride } from './todos/projects';
 import type { ScheduleRecord } from './scheduler/types';
 import type { OpenRequestState, UnreleasedRequestAlert } from './requests/types';
-import type { TaskAgentWaitEntry } from './trackers/types';
+import type { StoredTrackerPriority, TaskAgentWaitEntry } from './trackers/types';
 import type { LostWorkRecord } from './utils/lostWork';
 import type { SleepNoteRecord } from './utils/sleepPlan';
 import { requestGroupKeyToString, type RequestGroupKey } from './requests/requestGroup';
@@ -614,6 +614,13 @@ export interface StateV1 {
    * tracker connector, so a restart keeps the order. Optional — absent when nobody waits.
    */
   taskAgentWaitList?: TaskAgentWaitEntry[];
+  /**
+   * Per tracker conversation (serialized {@link SessionKey}), the priority its tracker last gave it (`trackers/priority.ts`): what
+   * orders the task-agent wait list before the first poll after a restart, and what the conversation keeps while a poll does not
+   * return its issue. Written only when it changes; absent = no priority (rank 0). Pruned at boot of the conversations with no wait
+   * place, no open request and no session record. Optional — absent when no conversation has one.
+   */
+  trackerPriorities?: Record<string, StoredTrackerPriority>;
   /**
    * Retired: the compact-on-idle user-latch (D2) that let an idle compaction run at most once per user-active period. The growth
    * threshold ({@link compactGrowthTokens}) took its job, so the field is no longer read or written; it stays in the type only so
@@ -2843,6 +2850,19 @@ export class StateStore {
   setTaskAgentWaitList(waitList: readonly TaskAgentWaitEntry[]): void {
     if (waitList.length === 0) delete this.state.taskAgentWaitList;
     else this.state.taskAgentWaitList = waitList.map((entry) => ({ ...entry }));
+    this.scheduleSave();
+  }
+
+  /** @description The tracker conversations' priorities by conversation key (a copy). */
+  getTrackerPriorities(): Record<string, StoredTrackerPriority> {
+    return Object.fromEntries(Object.entries(this.state.trackerPriorities ?? {}).map(([conversationKey, priority]) => [conversationKey, { ...priority }]));
+  }
+
+  /** @description Replace the priorities (none drops the field). Debounced: the caller flushes where a restart right after must not lose them. */
+  setTrackerPriorities(priorities: Readonly<Record<string, StoredTrackerPriority>>): void {
+    const entries = Object.entries(priorities);
+    if (entries.length === 0) delete this.state.trackerPriorities;
+    else this.state.trackerPriorities = Object.fromEntries(entries.map(([conversationKey, priority]) => [conversationKey, { ...priority }]));
     this.scheduleSave();
   }
 

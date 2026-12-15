@@ -11,12 +11,28 @@ import assert from 'node:assert/strict';
 import { keyToString } from '../sessionKey';
 import type { ClosedRequestRecord, RequestCloseReason, RequestOriginKind } from '../requests/types';
 import { actingMentionAttribute, checkIsSlotHoldingOrigin, taskAgentStartFailureLimit } from '../trackers/taskAgentSlots';
-import { createJiraConversationKey, createTestSlots, createWaitEntry } from './taskAgentSlotsTestKit';
+import { createJiraConversationKey, createStoredPriority, createTestSlots, createWaitEntry } from './taskAgentSlotsTestKit';
+import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
 const first = createJiraConversationKey('PROJ-1');
 const second = createJiraConversationKey('PROJ-2');
 const third = createJiraConversationKey('PROJ-3');
 const fourth = createJiraConversationKey('PROJ-4');
+
+/** Everything `console[method]` is told while `run` runs. */
+async function collectConsoleLines(method: 'log' | 'warn', run: () => Promise<void> | void): Promise<string[]> {
+  const original = console[method];
+  const lines: string[] = [];
+  console[method] = (line: string) => {
+    lines.push(line);
+  };
+  try {
+    await run();
+  } finally {
+    console[method] = original;
+  }
+  return lines;
+}
 
 function createClosedRecord(kind: RequestOriginKind, closeReason: RequestCloseReason): ClosedRequestRecord {
   return {
@@ -48,8 +64,8 @@ describe('TaskAgentSlots', () => {
       assert.deepEqual(await kit.slots.checkIn(second, 'trigger'), { kind: 'granted' });
       kit.slots.noteStarted(second);
       kit.setOpenRequests([first, second].map((key) => ({ key, kind: 'trackerEvent' })));
-      assert.deepEqual(await kit.slots.checkIn(third, 'trigger-3'), { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 2 });
-      assert.deepEqual(await kit.slots.checkIn(fourth, 'trigger-4'), { kind: 'queued', isNewlyQueued: true, aheadCount: 1, maxConcurrent: 2 });
+      assert.deepEqual(await kit.slots.checkIn(third, 'trigger-3'), { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 2, priorityLabel: null });
+      assert.deepEqual(await kit.slots.checkIn(fourth, 'trigger-4'), { kind: 'queued', isNewlyQueued: true, aheadCount: 1, maxConcurrent: 2, priorityLabel: null });
     });
 
     it('a conversation with several open hand-overs (two people handed one issue over) holds ONE slot', async () => {
@@ -115,7 +131,7 @@ describe('TaskAgentSlots', () => {
       await kit.slots.checkIn(second, 'trigger-2');
       assert.deepEqual(kit.getWaitList(), [{ conversationKey: keyToString(second), triggerId: 'trigger-2', queuedAt: 1234 }]);
       assert.equal(kit.getFlushCount(), 1);
-      assert.deepEqual(await kit.slots.checkIn(second, 'trigger-2'), { kind: 'queued', isNewlyQueued: false, aheadCount: 0, maxConcurrent: 1 });
+      assert.deepEqual(await kit.slots.checkIn(second, 'trigger-2'), { kind: 'queued', isNewlyQueued: false, aheadCount: 0, maxConcurrent: 1, priorityLabel: null });
       assert.equal(kit.getFlushCount(), 1, 'nothing changed, nothing saved');
     });
 
@@ -124,7 +140,7 @@ describe('TaskAgentSlots', () => {
       kit.setOpenRequests([{ key: first, kind: 'trackerEvent' }]);
       await kit.slots.checkIn(second, 'old');
       await kit.slots.checkIn(third, 'trigger-3');
-      assert.deepEqual(await kit.slots.checkIn(second, 'new'), { kind: 'queued', isNewlyQueued: false, aheadCount: 0, maxConcurrent: 1 });
+      assert.deepEqual(await kit.slots.checkIn(second, 'new'), { kind: 'queued', isNewlyQueued: false, aheadCount: 0, maxConcurrent: 1, priorityLabel: null });
       assert.deepEqual(kit.getWaitList().map((entry) => [entry.conversationKey, entry.triggerId]), [[keyToString(second), 'new'], [keyToString(third), 'trigger-3']]);
     });
 
@@ -149,7 +165,7 @@ describe('TaskAgentSlots', () => {
 
     it('a new hand-over queues BEHIND those already waiting even while a slot is free (the waiting one has not asked again yet)', async () => {
       const kit = createTestSlots({ maxConcurrent: 1, waitList: [createWaitEntry('PROJ-2', 1)] });
-      assert.deepEqual(await kit.slots.checkIn(third, 'trigger'), { kind: 'queued', isNewlyQueued: true, aheadCount: 1, maxConcurrent: 1 });
+      assert.deepEqual(await kit.slots.checkIn(third, 'trigger'), { kind: 'queued', isNewlyQueued: true, aheadCount: 1, maxConcurrent: 1, priorityLabel: null });
       assert.deepEqual(await kit.slots.checkIn(second, 'trigger'), { kind: 'granted' });
     });
 
@@ -157,7 +173,7 @@ describe('TaskAgentSlots', () => {
       const waitList = [createWaitEntry('PROJ-2', 1), createWaitEntry('PROJ-3', 2)];
       const kit = createTestSlots({ maxConcurrent: 1, waitList });
       kit.setOpenRequests([{ key: first, kind: 'trackerEvent' }]);
-      assert.deepEqual(await kit.slots.checkIn(third, 'trigger'), { kind: 'queued', isNewlyQueued: false, aheadCount: 1, maxConcurrent: 1 });
+      assert.deepEqual(await kit.slots.checkIn(third, 'trigger'), { kind: 'queued', isNewlyQueued: false, aheadCount: 1, maxConcurrent: 1, priorityLabel: null });
       assert.equal(kit.slots.getStatus().waitingCount, 2);
     });
 
@@ -194,20 +210,7 @@ describe('TaskAgentSlots', () => {
   });
 
   describe('a waiting issue that fails to start does not hold up the ones behind it', () => {
-    /** Everything `console.warn` is told while `run` runs. */
-    async function collectWarnings(run: () => Promise<void> | void): Promise<string[]> {
-      const warn = console.warn;
-      const warnings: string[] = [];
-      console.warn = (line: string) => {
-        warnings.push(line);
-      };
-      try {
-        await run();
-      } finally {
-        console.warn = warn;
-      }
-      return warnings;
-    }
+    const collectWarnings = (run: () => Promise<void> | void): Promise<string[]> => collectConsoleLines('warn', run);
 
     it('B behind a failing A starts in the SAME poll when A is asked first: A\'s failure gives the slot back and A no longer stands ahead', async () => {
       const kit = createTestSlots({ maxConcurrent: 1, waitList: [createWaitEntry('PROJ-1', 1), createWaitEntry('PROJ-2', 2)] });
@@ -267,10 +270,10 @@ describe('TaskAgentSlots', () => {
       });
       assert.equal(taskAgentStartFailureLimit, 3);
       assert.deepEqual(kit.getWaitList().map((entry) => entry.conversationKey), [second, third, first].map((key) => keyToString(key)), 'moved behind the others');
-      assert.deepEqual(warnings, [`[tasks] ${keyToString(first)} failed to start 3 times in a row; it moves to the end of the wait list`], 'said once');
+      assert.deepEqual(warnings, [`[tasks] ${keyToString(first)} failed to start 3 times in a row; it moves behind the other places of its priority in the wait list`], 'said once');
       // The second starts now (and holds the slot); a newcomer queues behind the third AND the moved first.
       assert.deepEqual(await kit.slots.checkIn(second, 'trigger'), { kind: 'granted' });
-      assert.deepEqual(await kit.slots.checkIn(fourth, 'trigger'), { kind: 'queued', isNewlyQueued: true, aheadCount: 2, maxConcurrent: 1 });
+      assert.deepEqual(await kit.slots.checkIn(fourth, 'trigger'), { kind: 'queued', isNewlyQueued: true, aheadCount: 2, maxConcurrent: 1, priorityLabel: null });
     });
 
     it('with several slots free, the failing A does not use one up: B and C start beside it', async () => {
@@ -316,6 +319,141 @@ describe('TaskAgentSlots', () => {
       });
       assert.deepEqual(warnings, []);
       assert.deepEqual(kit.getWaitList(), []);
+    });
+  });
+
+  describe('the wait list is ordered by priority, then oldest first', () => {
+    const low = createStoredPriority('Low');
+    const medium = createStoredPriority('Medium');
+    const high = createStoredPriority('High');
+    /** As a poll reads them, before it decides the issues: the stored form without its first-seen stamp. */
+    const read = (priority: ReturnType<typeof createStoredPriority>) => ({ rank: priority.rank, label: priority.label, isTop: priority.isTop });
+
+    it('Low at 10:00, High at 10:01, Low at 10:02 → the slots go to the High one, then the Lows in their order; each place says its priority', async () => {
+      const kit = createTestSlots({ maxConcurrent: 1 });
+      kit.setOpenRequests([{ key: first, kind: 'trackerEvent' }]);
+      await kit.slots.notePriorities([{ key: second, priority: read(low) }, { key: third, priority: read(high) }, { key: fourth, priority: read(low) }]);
+      assert.deepEqual(await kit.slots.checkIn(second, 'trigger-2'), { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 1, priorityLabel: 'Low' });
+      assert.deepEqual(await kit.slots.checkIn(third, 'trigger-3'), { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 1, priorityLabel: 'High' }, 'a new High place goes ahead of the Low one');
+      assert.deepEqual(await kit.slots.checkIn(fourth, 'trigger-4'), { kind: 'queued', isNewlyQueued: true, aheadCount: 2, maxConcurrent: 1, priorityLabel: 'Low' }, 'a new Low place goes behind both');
+      assert.deepEqual(kit.getWaitList().map((entry) => entry.conversationKey), [second, third, fourth].map((key) => keyToString(key)), 'the list on disk keeps the order they came in');
+      assert.deepEqual(kit.slots.getStatus().waitingByLabel, [{ label: 'High', count: 1 }, { label: 'Low', count: 2 }]);
+
+      kit.setOpenRequests([]);
+      assert.equal((await kit.slots.checkIn(second, 'trigger-2')).kind, 'queued', 'the older Low one waits behind the High one');
+      assert.equal((await kit.slots.checkIn(fourth, 'trigger-4')).kind, 'queued');
+      assert.deepEqual(await kit.slots.checkIn(third, 'trigger-3'), { kind: 'granted' });
+      kit.slots.noteStarted(third);
+      kit.setOpenRequests([{ key: third, kind: 'trackerEvent' }]);
+      assert.deepEqual(await kit.slots.checkIn(fourth, 'trigger-4'), { kind: 'queued', isNewlyQueued: false, aheadCount: 1, maxConcurrent: 1, priorityLabel: 'Low' });
+
+      kit.setOpenRequests([]);
+      assert.equal((await kit.slots.checkIn(fourth, 'trigger-4')).kind, 'queued', 'two of one priority keep their order');
+      assert.deepEqual(await kit.slots.checkIn(second, 'trigger-2'), { kind: 'granted' });
+    });
+
+    it('a new place goes behind every place of its priority or a higher one: a High newcomer behind two Lows is next in line and takes the next slot', async () => {
+      const kit = createTestSlots({ maxConcurrent: 1, waitList: [createWaitEntry('PROJ-2', 1), createWaitEntry('PROJ-3', 2)], priorities: { [keyToString(second)]: low, [keyToString(third)]: low } });
+      kit.setOpenRequests([{ key: first, kind: 'trackerEvent' }]);
+      await kit.slots.notePriorities([{ key: fourth, priority: read(high) }]);
+      assert.deepEqual(await kit.slots.checkIn(fourth, 'trigger-4'), { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 1, priorityLabel: 'High' });
+      kit.setOpenRequests([]);
+      assert.equal((await kit.slots.checkIn(second, 'trigger-2')).kind, 'queued', 'the oldest Low place asks first and still waits');
+      assert.deepEqual(await kit.slots.checkIn(fourth, 'trigger-4'), { kind: 'granted' });
+    });
+
+    it('no priority ranks with Medium (oldest first between them), behind High and ahead of Low', async () => {
+      const kit = createTestSlots({ maxConcurrent: 1, waitList: [createWaitEntry('PROJ-2', 1), createWaitEntry('PROJ-3', 2), createWaitEntry('PROJ-4', 3)], priorities: { [keyToString(second)]: low, [keyToString(fourth)]: medium } });
+      kit.setOpenRequests([{ key: first, kind: 'trackerEvent' }]);
+      assert.deepEqual(kit.slots.listWaiting('jira').map((entry) => entry.key.thread), ['PROJ-3', 'PROJ-4', 'PROJ-2']);
+      assert.deepEqual(kit.slots.getStatus().waitingByLabel, [{ label: null, count: 1 }, { label: 'Medium', count: 1 }, { label: 'Low', count: 1 }]);
+      const newcomer = createJiraConversationKey('PROJ-5');
+      await kit.slots.notePriorities([{ key: newcomer, priority: read(high) }]);
+      assert.deepEqual(await kit.slots.checkIn(newcomer, 'trigger-5'), { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 1, priorityLabel: 'High' });
+      const unprioritised = createJiraConversationKey('PROJ-6');
+      assert.deepEqual(await kit.slots.checkIn(unprioritised, 'trigger-6'), { kind: 'queued', isNewlyQueued: true, aheadCount: 3, maxConcurrent: 1, priorityLabel: null }, 'behind the High, the no-priority and the Medium one, ahead of the Low one');
+    });
+
+    it('a priority raised while it waits re-orders the list at that poll — logged once, flushed — and lowered again before a slot frees, it waits again; nothing else is said', async () => {
+      const kit = createTestSlots({ maxConcurrent: 1, waitList: [createWaitEntry('PROJ-2', 1), createWaitEntry('PROJ-3', 2)], priorities: { [keyToString(second)]: low, [keyToString(third)]: medium } });
+      kit.setOpenRequests([{ key: first, kind: 'trackerEvent' }]);
+      const raisedLines = await collectConsoleLines('log', () => kit.slots.notePriorities([{ key: second, priority: read(high) }, { key: third, priority: read(medium) }]));
+      assert.deepEqual(raisedLines, [`[tasks] ${keyToString(second)} priority Low (rank 1) → High (rank -1), re-ordered`]);
+      assert.equal(kit.getFlushCount(), 1, 'a change is flushed');
+      assert.deepEqual(kit.slots.listWaiting('jira').map((entry) => entry.key.thread), ['PROJ-2', 'PROJ-3']);
+      const loweredLines = await collectConsoleLines('log', () => kit.slots.notePriorities([{ key: second, priority: read(low) }]));
+      assert.deepEqual(loweredLines, [`[tasks] ${keyToString(second)} priority High (rank -1) → Low (rank 1), re-ordered`]);
+      kit.setOpenRequests([]);
+      assert.equal((await kit.slots.checkIn(second, 'trigger')).kind, 'queued', 'lowered again: the Medium one goes first');
+      assert.deepEqual(await kit.slots.checkIn(third, 'trigger'), { kind: 'granted' });
+      assert.equal(kit.getFlushCount(), 2, 'the check-ins changed nothing on disk');
+    });
+
+    it('a change and a freed slot in the same poll: the priorities are noted first, so the slot goes by the NEW priority', async () => {
+      const kit = createTestSlots({ maxConcurrent: 1, waitList: [createWaitEntry('PROJ-2', 1), createWaitEntry('PROJ-3', 2)], priorities: { [keyToString(second)]: medium, [keyToString(third)]: low } });
+      await kit.slots.notePriorities([{ key: second, priority: read(medium) }, { key: third, priority: read(high) }]);
+      assert.equal((await kit.slots.checkIn(second, 'trigger')).kind, 'queued');
+      assert.deepEqual(await kit.slots.checkIn(third, 'trigger'), { kind: 'granted' });
+    });
+
+    it('notePriorities stores only a change: a reading that says the same writes nothing, none removes the record, and a conversation that waits for nothing is stored without a log line', async () => {
+      const kit = createTestSlots({ maxConcurrent: 1, waitList: [createWaitEntry('PROJ-2', 1)], priorities: { [keyToString(second)]: low }, now: () => 500 });
+      const lines = await collectConsoleLines('log', async () => {
+        await kit.slots.notePriorities([{ key: second, priority: read(low) }]);
+        assert.equal(kit.getFlushCount(), 0, 'nothing changed, nothing saved');
+        await kit.slots.notePriorities([{ key: third, priority: read(high) }]);
+        assert.deepEqual(kit.getPriorities()[keyToString(third)], { ...read(high), seenAt: 500 }, 'stored with the moment it was first seen');
+        await kit.slots.notePriorities([{ key: second, priority: null }]);
+      });
+      assert.deepEqual(lines, [`[tasks] ${keyToString(second)} priority Low (rank 1) → none (rank 0), re-ordered`], 'only the waiting one is logged');
+      assert.deepEqual(Object.keys(kit.getPriorities()), [keyToString(third)], 'no priority: no record');
+      assert.equal(kit.getFlushCount(), 2);
+    });
+
+    it('a renamed priority of the same rank is stored without a log line: the order did not change', async () => {
+      const kit = createTestSlots({ maxConcurrent: 1, waitList: [createWaitEntry('PROJ-2', 1)], priorities: { [keyToString(second)]: low } });
+      const lines = await collectConsoleLines('log', () => kit.slots.notePriorities([{ key: second, priority: { ...read(low), label: 'Minor' } }]));
+      assert.deepEqual(lines, []);
+      assert.equal(kit.getPriorities()[keyToString(second)].label, 'Minor');
+    });
+
+    it('a rank-only change — the site\'s list read at last, the name unchanged — is logged with both ranks, so the line says what moved', async () => {
+      const kit = createTestSlots({ maxConcurrent: 1, waitList: [createWaitEntry('PROJ-2', 1)], priorities: { [keyToString(second)]: { ...high, rank: 0 } } });
+      const lines = await collectConsoleLines('log', () => kit.slots.notePriorities([{ key: second, priority: read(high) }]));
+      assert.deepEqual(lines, [`[tasks] ${keyToString(second)} priority High (rank 0) → High (rank -1), re-ordered`]);
+    });
+
+    it('a High place that fails to start 3 times moves behind the other High places, still ahead of the Medium ones', async () => {
+      const waitList = [createWaitEntry('PROJ-1', 1), createWaitEntry('PROJ-2', 2), createWaitEntry('PROJ-3', 3)];
+      const kit = createTestSlots({ maxConcurrent: 1, waitList, priorities: { [keyToString(first)]: high, [keyToString(second)]: medium, [keyToString(third)]: high } });
+      await collectConsoleLines('warn', async () => {
+        for (let attempt = 0; attempt < taskAgentStartFailureLimit; attempt += 1) {
+          assert.deepEqual(await kit.slots.checkIn(first, 'trigger'), { kind: 'granted' }, `attempt ${attempt + 1}`);
+          kit.slots.noteStartFailed(first);
+        }
+      });
+      assert.deepEqual(kit.slots.listWaiting('jira').map((entry) => entry.key.thread), ['PROJ-3', 'PROJ-1', 'PROJ-2']);
+      assert.equal((await kit.slots.checkIn(second, 'trigger')).kind, 'queued', 'the Medium one is still behind it');
+    });
+
+    it('a restart keeps the order before the first poll: a new slots object over the persisted list and priorities decides as the old one did', async () => {
+      const waitList = [createWaitEntry('PROJ-2', 1), createWaitEntry('PROJ-3', 2)];
+      const kit = createTestSlots({ maxConcurrent: 1, waitList, priorities: { [keyToString(second)]: low, [keyToString(third)]: high } });
+      assert.equal((await kit.slots.checkIn(second, 'trigger')).kind, 'queued');
+      assert.deepEqual(await kit.slots.checkIn(third, 'trigger'), { kind: 'granted' });
+    });
+
+    it('getConversationPriorityRank: the stored rank, 0 with none and for a Telegram topic', () => {
+      const kit = createTestSlots({ priorities: { [keyToString(second)]: high } });
+      assert.equal(kit.slots.getConversationPriorityRank(second), -1);
+      assert.equal(kit.slots.getConversationPriorityRank(third), 0);
+      assert.equal(kit.slots.getConversationPriorityRank(makeTelegramKey(-1001111111111, 7)), 0);
+    });
+
+    it('prunePriorities keeps a waiting conversation\'s priority and the ones the caller keeps; it drops the rest', () => {
+      const kit = createTestSlots({ waitList: [createWaitEntry('PROJ-2', 1)], priorities: { [keyToString(first)]: low, [keyToString(second)]: low, [keyToString(third)]: high } });
+      kit.slots.prunePriorities((key) => key.thread === 'PROJ-3');
+      assert.deepEqual(Object.keys(kit.getPriorities()), [keyToString(second), keyToString(third)]);
     });
   });
 
@@ -491,6 +629,6 @@ describe('TaskAgentSlots', () => {
   it('getStatus: the cap, the conversations working and the conversations waiting', () => {
     const kit = createTestSlots({ maxConcurrent: 2, waitList: [createWaitEntry('PROJ-3', 1), createWaitEntry('PROJ-4', 2)] });
     kit.setOpenRequests([first, second].map((key) => ({ key, kind: 'trackerEvent' })));
-    assert.deepEqual(kit.slots.getStatus(), { maxConcurrent: 2, runningCount: 2, waitingCount: 2 });
+    assert.deepEqual(kit.slots.getStatus(), { maxConcurrent: 2, runningCount: 2, waitingCount: 2, waitingByLabel: [{ label: null, count: 2 }] });
   });
 });
