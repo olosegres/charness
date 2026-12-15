@@ -63,7 +63,9 @@ import {
   checkIsOpenCodeSessionStatusIdle,
   getCompactPluginActivation,
   installOpenCodeCompactPlugin,
+  resolveOpenCodeGlobalPluginDir,
 } from '../utils/openCodeCompactPlugin';
+import { getOpenCodeSkillsGivenTwiceDir, takeOpenCodeSkillsGivenTwiceNote } from '../utils/openCodeSkillsGivenTwiceNote';
 import {
   getOpenCodeAgentSkillsExpectation,
   getOpenCodeAgentSkillsServerAction,
@@ -1850,6 +1852,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * (a server restart that restores it) would start the count over. Dropped with the session ({@link dropSession}).
    */
   private ownCompactionCounts = new Map<string, number>();
+  /** The summary whose skills-given-twice note was told last, by conversation key: a compaction's note is told once. */
+  private readonly skillsNoteSummaryIds = new Map<string, string>();
+  /** Where the bot's compaction plugin leaves its skills-given-twice notes (beside the plugin folder it is installed in). */
+  private readonly skillsGivenTwiceDir = getOpenCodeSkillsGivenTwiceDir(resolveOpenCodeGlobalPluginDir(process.env));
 
   /**
    * The ONE `/global/event` SSE stream for the whole adapter (plan 2026-06-17).
@@ -6009,6 +6015,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // relayed tail; idle still fires in case a `finish` was dropped.
     if (isOwnIdle) {
       this.advanceSeenWatermark(key, { sessionId: session.sessionId, opencodeMessageId: session.lastMessageId });
+      this.takeSkillsGivenTwiceNote(key, session.sessionId);
     }
 
     // Wedged-turn detection: a delivered prompt that produced NO assistant
@@ -6040,6 +6047,20 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       session.newestAnswerParentId = null;
       if (isMidTurnAnswerReminderDue) this.emit('midTurnAnswerMissing', key);
     }
+  }
+
+  /**
+   * @description At the end of a turn, take the note the bot's compaction plugin left when a compaction of the session gave the agent a
+   * skill's full text twice (`utils/openCodeSkillsGivenTwiceNote.ts`) and tell the bot (`skillsGivenTwice`) — once per summary: the
+   * plugin writes the note again for the same summary after a server restart. No note: one failed read, nothing else.
+   */
+  private takeSkillsGivenTwiceNote(key: SessionKey, sessionId: string): void {
+    const note = takeOpenCodeSkillsGivenTwiceNote(this.skillsGivenTwiceDir, sessionId);
+    if (note === null || note.skills.length === 0) return;
+    const conversationKey = keyToString(key);
+    if (this.skillsNoteSummaryIds.get(conversationKey) === note.summaryId) return;
+    this.skillsNoteSummaryIds.set(conversationKey, note.summaryId);
+    this.emit('skillsGivenTwice', key, note.skills);
   }
 
   /**

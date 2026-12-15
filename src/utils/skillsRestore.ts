@@ -27,11 +27,14 @@ import { checkIsClaudeSkillsReattachCarried } from './claudeCodeVersion';
  */
 export const skillsRestoreHeader = '[Charness: skills restored after compaction]';
 
+/** Every way a skill comes back ({@link SkillsRestoreStatus}), so a restore's list can be read back. */
+export const skillsRestoreStatuses = ['text', 'inContext', 'changedSinceLoad', 'unavailable', 'loadWithTool'] as const;
+
 /**
  * How a skill comes back. `changedSinceLoad` is Claude's only: Claude Code put back its own copy, loaded before the skill's file
  * changed — the agent loads it again, so Claude Code carries the current text from then on.
  */
-export type SkillsRestoreStatus = 'text' | 'inContext' | 'changedSinceLoad' | 'unavailable' | 'loadWithTool';
+export type SkillsRestoreStatus = typeof skillsRestoreStatuses[number];
 
 /** One skill of the restore: its name, where its text is, and that text when the restore carries it. */
 export interface SkillsRestoreEntry {
@@ -287,10 +290,11 @@ export interface ClaudeReattachedSkill extends ClaudeSkillLoad {
   carriedBody: string;
 }
 
-/** A skill the bot's previous restore named. */
+/** A skill the bot's previous restore named, and how that restore gave it back (`null`: a wording this code does not know). */
 export interface RestoredSkillMention {
   name: string;
   baseDir: string | null;
+  status: SkillsRestoreStatus | null;
 }
 
 /** What the records since the previous compaction show about the skills. */
@@ -299,7 +303,7 @@ export interface ClaudeEpochSkills {
   loads: ClaudeSkillLoad[];
   /** Claude's own re-attach at the previous compaction (`invoked_skills`), in its order (newest first). */
   reattached: ClaudeReattachedSkill[];
-  /** The bot's previous restore, in its order. */
+  /** The bot's previous restore, in its order (read right after a compaction: the restore of THAT compaction). */
   previousRestore: RestoredSkillMention[];
 }
 
@@ -353,12 +357,17 @@ function readListLineSuffix(line: string, nameEnd: number, suffix: string, place
   return value === '' ? null : value;
 }
 
+/** @description The status a list line's wording after `<name>: ` says, `null` for a wording of none ({@link renderSkillsRestoreList}). */
+function readListLineStatus(statusText: string, texts: SkillsRestoreTexts, toolName: string): SkillsRestoreStatus | null {
+  return skillsRestoreStatuses.find((status) => statusText.startsWith(texts.statuses[status].split('{tool}').join(toolName))) ?? null;
+}
+
 /**
  * @description The skills named by the list of a restore the bot wrote earlier ({@link renderSkillsRestoreList}), from the
  * texts the hook gave (`hook_additional_context`): every `- <name>: …` line under the list's heading, with its base directory
  * when the line gives one — the folder of its skill file (the current wording), or the folder itself (the wording of the
- * restores written before the skill file was named). Lines of a skill's text never count — they come after the list. `[]`
- * for texts that hold no restore of ours.
+ * restores written before the skill file was named) — and how the restore gave it back. Lines of a skill's text never count —
+ * they come after the list. `[]` for texts that hold no restore of ours.
  */
 export function parseSkillsRestoreList(contextTexts: readonly string[], texts: SkillsRestoreTexts = skillsRestoreTexts): RestoredSkillMention[] {
   const mentions: RestoredSkillMention[] = [];
@@ -382,7 +391,7 @@ export function parseSkillsRestoreList(contextTexts: readonly string[], texts: S
       if (name === '' || /\s/.test(name) || mentions.some((mention) => mention.name === name)) continue;
       const skillFile = readListLineSuffix(line, nameEnd, texts.skillFileSuffix, '{file}');
       const baseDir = skillFile === null ? readListLineSuffix(line, nameEnd, texts.baseDirSuffix, '{dir}') : path.dirname(skillFile);
-      mentions.push({ name, baseDir });
+      mentions.push({ name, baseDir, status: readListLineStatus(line.slice(nameEnd + 2), texts, claudeSkillToolName) });
     }
   }
   return mentions;
@@ -534,12 +543,20 @@ const carriedCutNoticeRe = /truncat/i;
  * @description Whether Claude Code's copy is the current text CUT short: shorter, the same as it up to a closing notice that
  * says so. Loading such a skill again would not help (Claude Code cuts it again), so the restore gives its text.
  */
-function checkIsCarriedSkillCut(carriedBody: string, currentBody: string): boolean {
+export function checkIsCarriedSkillCut(carriedBody: string, currentBody: string): boolean {
   if (carriedBody.length >= currentBody.length) return false;
   let common = 0;
   while (common < carriedBody.length && carriedBody[common] === currentBody[common]) common += 1;
   const notice = carriedBody.slice(common);
   return notice.length <= carriedCutNoticeMaxChars && carriedCutNoticeRe.test(notice);
+}
+
+/**
+ * @description The text Claude Code carries for a skill, its line endings made `\n`: line endings never count, and the file's body is
+ * `\n` already ({@link stripSkillFrontmatter}).
+ */
+export function readCarriedSkillBody(carried: ClaudeReattachedSkill): string {
+  return carried.carriedBody.replace(/\r\n/g, '\n');
 }
 
 /**
@@ -575,7 +592,7 @@ export function planClaudeSkillsRestore(
 ): SkillsRestoreEntry[] {
   const { unavailableDir } = options;
   const carriedSkills = checkIsClaudeSkillsReattachCarried(options.cliVersion) ? epoch.reattached : [];
-  const candidates: RestoredSkillMention[] = [];
+  const candidates: LoadedSkillMention[] = [];
   for (const mention of [...epoch.loads, ...epoch.reattached, ...epoch.previousRestore]) {
     const known = candidates.find((candidate) => candidate.name === mention.name);
     if (known === undefined) candidates.push({ name: mention.name, baseDir: mention.baseDir });
@@ -593,8 +610,7 @@ export function planClaudeSkillsRestore(
     const textEntry: SkillsRestoreEntry = { name, status: 'text', baseDir, skillFile, body };
     const carried = carriedSkills.find((skill) => skill.name === name && skill.baseDir === baseDir);
     if (carried === undefined) return textEntry;
-    // Line endings never count: the file's body is `\n` already (`stripSkillFrontmatter`), the copy is made so too.
-    const carriedBody = carried.carriedBody.replace(/\r\n/g, '\n');
+    const carriedBody = readCarriedSkillBody(carried);
     if (checkIsCarriedSkillCurrent(carriedBody, body)) return { ...textEntry, status: 'inContext', body: null };
     const isLoadedThisEpoch = epoch.loads.some((load) => load.name === name);
     if (isLoadedThisEpoch || checkIsCarriedSkillCut(carriedBody, body)) return textEntry;
@@ -606,9 +622,12 @@ export function planClaudeSkillsRestore(
 
 /** One part of an OpenCode message, as far as the restore reads it: a `skill` tool call and how it ended. */
 export interface OpenCodeRestorePart {
+  id?: string;
   type?: string;
+  /** A text part's text. */
+  text?: string;
   tool?: string;
-  state?: { status?: string; input?: { name?: string }; metadata?: { name?: string; dir?: string } };
+  state?: { status?: string; input?: { name?: string }; metadata?: { name?: string; dir?: string }; output?: string };
 }
 
 /** One message of an OpenCode session (the server's `{info, parts}`), as far as the restore reads it. */

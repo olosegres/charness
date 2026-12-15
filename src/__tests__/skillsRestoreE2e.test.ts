@@ -12,7 +12,9 @@
  *   boot → a topic is bound, the agent loads a small skill and a big one — nothing to restore yet
  *   → the CLI compacts by itself MID-TURN and the agent goes on alone: that continuation already holds the restore — the
  *     whole current text of both skills (nothing shows yet what Claude's own re-attach carries: which process loaded them the
- *     transcript does not tell)
+ *     transcript does not tell). Claude Code re-attaches both whole too, so both arrived TWICE: the check after the compaction
+ *     logs it, and with the note OFF (the default) nothing reaches the topic
+ *   → General turns the note ON (`/compact_on_idle` → `coi_st_on`): `settings.json` says so
  *   → `/compact` with the summary SHOWN, then a message: that message's request holds the restore — both skills only NAMED
  *     (Claude's re-attach of the previous compaction carries them unchanged: no second copy); the posted summary has no skills
  *     block, no marker
@@ -21,10 +23,11 @@
  *     that resumes the conversation — and holds the restore, from the transcript
  *   → the small skill's file changes: the next compaction asks the agent to load it again (Claude's copy is outdated), no text
  *   → an OLDER CLI (2.1.322, whose re-attach cuts the big skill and may drop a skill past its budget) takes the conversation:
- *     the next compaction gives both skills whole again, as before
+ *     the next compaction gives both skills whole again, as before — and as the CLI carries the small one whole, the topic gets
+ *     ONE silent line naming the small skill only (the big one's copy was cut: no second full text)
  *   → the small skill's folder is deleted: the next compaction calls it "not available now" and still restores the big one
  *   → the slots' chain left no marker behind in `DATA_DIR`
- *   → NOTHING of the restore reached the topic, in any message or edit
+ *   → NOTHING of the restore reached the topic, in any message or edit; the skills-given-twice line came exactly once
  *
  * The tmux backend's launches carry no restore (`claudeTmuxUsageWarningE2e.test.ts`); the hook itself, the parts and the
  * transcript reading are pinned in `claudeSkillsRestoreHook.test.ts` and `skillsRestore.test.ts`.
@@ -39,7 +42,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
-import { FakeTelegram } from './telegramE2e/fakeTelegram';
+import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { getSessionLaunches, restartCharnessWithState } from './e2e/fallbackFlowKit';
 import {
@@ -74,6 +77,7 @@ import { claudeLaunchSettingsFileStems, getClaudeLaunchSettingsFileName, getSkil
 import { claudeFullAutoCompactWindowTokens } from '../utils/claudeAutoCompactWindow';
 import { claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars, skillsRestoreSlotCount } from '../utils/skillsRestore';
 import { minSkillsReattachCarriedClaudeCodeVersion } from '../utils/claudeCodeVersion';
+import { instanceSettingsFileName } from '../instanceSettings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const topicThreadId = 111;
@@ -84,6 +88,9 @@ const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 const projectFolder = 'skills-restore';
 const topicKey = `${group.id}:${topicThreadId}`;
 const launchLine = 'Launching Telegraf bot (long polling';
+/** What the bot logs when a compaction gave the agent skills twice, and how the topic's line opens. */
+const skillsTwiceLogText = 'a compaction gave the agent skills twice';
+const skillsTwiceNoticeStart = '🔁 This compaction gave the agent the same skills twice:';
 
 const bootTimeoutMs = 60 * 1000;
 const replyTimeoutMs = 20 * 1000;
@@ -107,6 +114,7 @@ let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
 let fakeTelegram: FakeTelegram;
 let topic: TopicDriver;
+let general: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
 
 function getLayout(): IsolatedInstanceLayout {
@@ -230,6 +238,16 @@ async function compactByCommand(): Promise<void> {
   await topic.waitForMessage('the completion notice', (message) => message.message_id > messageBefore && message.text.startsWith('✅ Context compacted'));
 }
 
+/** The bot's console lines that say a compaction gave the agent skills twice. */
+function listSkillsTwiceLogLines(): string[] {
+  return getCharness().output.split('\n').filter((line) => line.includes(skillsTwiceLogText));
+}
+
+/** The skills-given-twice lines the topic got. */
+function listSkillsTwiceNotices(): string[] {
+  return topic.listMessages().map((message) => message.text).filter((text) => text.startsWith(skillsTwiceNoticeStart));
+}
+
 /** Every text the bot sent or edited into the chat, whatever the method. */
 function listEveryBotText(): string[] {
   return ['sendMessage', 'editMessageText', 'sendDocument', 'sendMessageDraft'].flatMap((method) => fakeTelegram.listCalls(method).map((call) => JSON.stringify(call.payload)));
@@ -250,6 +268,7 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
 
     fakeTelegram = new FakeTelegram({ botUser, operator, group });
     topic = new TopicDriver(fakeTelegram, getCharness, topicThreadId, replyTimeoutMs);
+    general = new TopicDriver(fakeTelegram, getCharness, generalTopicThreadId, replyTimeoutMs);
     const apiRoot = await fakeTelegram.start();
     writeInstanceEnvFile(layout, {
       TELEGRAM_BOT_TOKEN: fakeBotToken,
@@ -305,6 +324,19 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     assert.equal(hookRuns.length, 1, 'the overflow compaction ran the SessionStart hooks once');
     assert.equal(hookRuns[0].trigger, 'auto');
     assertRestored(getRestoreContextAfter(recordsBefore, 'continuation').contexts, 'the continuation after the CLI\'s own compaction', { big: 'text', small: 'text' });
+
+    // Claude Code's re-attach of THIS compaction carries both whole as well: both arrived twice. Logged, with the note OFF nothing posted.
+    await getCharness().waitFor('the skills-given-twice check to log the double copy', compactionTimeoutMs, () => listSkillsTwiceLogLines().length === 1);
+    assert.match(listSkillsTwiceLogLines()[0], new RegExp(`${topicKey}.*${bigSkillName} \\(\\d+ chars\\), ${smallSkillName} \\(\\d+ chars\\)`));
+    assert.deepEqual(listSkillsTwiceNotices(), [], 'the note is OFF by default: nothing in the topic');
+  });
+
+  it('General turns the skills-given-twice note ON: settings.json says so', async () => {
+    const picker = await general.sendAndAwaitReply('/compact_on_idle', '🔁 Note when a compaction gives the agent a skill twice: OFF');
+    await general.tapAndAwaitAnswer(picker, 'coi_st_on');
+    await general.waitForMessage('the confirmation', (message) => message.text === '✅ Note when a compaction gives the agent a skill twice: ON for ALL topics.');
+    const settings = JSON.parse(fs.readFileSync(path.join(path.dirname(getLayout().envFile), instanceSettingsFileName), 'utf8'));
+    assert.equal(settings.compaction?.skillsGivenTwiceAlert, true);
   });
 
   it('`/compact` with the summary SHOWN, then a message: that message\'s request holds the restore; the posted summary has no skills block', async () => {
@@ -361,6 +393,13 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     const recordsBefore = listRestoreContexts().length;
     await runAgentTurn('SR-8', '[fake:overflow] go on');
     assertRestored(getRestoreContextAfter(recordsBefore, 'continuation').contexts, 'the restore on an older CLI', { big: 'text', small: 'text' });
+
+    // The older CLI cut the big skill's copy but carried the small one whole: the small one arrived twice, and the note is ON.
+    const notice = await topic.waitForMessage('the skills-given-twice line', (message) => message.text.startsWith(skillsTwiceNoticeStart), compactionTimeoutMs);
+    assert.ok(notice.text.startsWith(`${skillsTwiceNoticeStart} ${smallSkillName} — about `), `the small skill only: ${notice.text}`);
+    assert.ok(!notice.text.includes(bigSkillName), 'the big skill\'s copy was cut: no second full text');
+    assert.equal(notice.isSilent, true, 'a silent line');
+    assert.deepEqual(fakeTelegram.pinEvents.filter((event) => event.messageId === notice.message_id), [], 'never pinned');
   });
 
   it('a skill whose folder is gone since: "not available now", no text, no crash — the big one still comes back', async () => {
@@ -377,6 +416,10 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     const orderDir = getSkillsRestoreOrderDir(getLayout().dataDir);
     assert.ok(fs.existsSync(orderDir), 'the slots chained through the order folder');
     assert.deepEqual(fs.readdirSync(orderDir), [], 'nothing left after the compactions');
+  });
+
+  it('the skills-given-twice line came once: the compactions in between gave no skill twice', () => {
+    assert.equal(listSkillsTwiceNotices().length, 1, listSkillsTwiceNotices().join('\n'));
   });
 
   it('nothing of the restore reached the topic — in no message and no edit', () => {

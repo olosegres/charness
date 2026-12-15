@@ -329,6 +329,7 @@ import { checkIsAdoptedToolListStale } from './utils/adoptedToolList';
 import { buildLostWorkNote, checkHasLostBackgroundWork, checkHasLostWork, type LostWorkRecord, type LostWorkTelling, formatLostWorkTopicLine, getHeldLostWorkPlan, getLostWorkFromTailRecord, getLostWorkPlan, getTailRecordWithoutPendingWork, lostWorkResumeCooldownMs, mergeLostWorkRecords, type LostWork, type LostWorkReason } from './utils/lostWork';
 import { pendingWorkHoldDefaultMs } from './utils/jsonStreamPendingWork';
 import { getAgentIdleMs, userIdleSettleMs } from './utils/compactOnIdle';
+import type { SkillGivenTwice } from './utils/skillsGivenTwice';
 import { getCompactSelfReviewFlagDirs } from './utils/compactSelfReviewFlags';
 import { resolveOpenCodeGlobalPluginDir } from './utils/openCodeCompactPlugin';
 import { createSendFilesToThread } from './utils/fileSendService';
@@ -6636,6 +6637,14 @@ const autoStopUnsupportedLoggedKeys = new Set<string>();
  * (`checkShouldMarkNewMessageAfterTurnEnd`): the adapter emits the turn's closing text synchronously BEFORE this event,
  * and the group transport queues it in the same tick, so the mark set here is the one the next turn's first text takes.
  */
+/**
+ * @description A compaction gave the agent a skill's full text twice: logged, and noted in the topic when the operator has the line on
+ * (the compaction module's `noteSkillsGivenTwice`). A passenger: it never throws into the adapter's event.
+ */
+function noteSkillsGivenTwiceOf(key: SessionKey, skills: SkillGivenTwice[]): void {
+  void noteSkillsGivenTwice(key, skills).catch((e) => console.warn(`[compact] ${keyToString(key)} the skills-given-twice line was not posted:`, e instanceof Error ? e.message : e));
+}
+
 function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
   // The turn's closing text is whole now: a held `Answered via MCP.` is hidden, any other held text posted.
   answeredPhraseFilter.settle(key);
@@ -7323,6 +7332,7 @@ const {
   noteThreadTurnContext,
   markThreadTurnProducedOutput,
   postOwnCompactionInstructionGaps,
+  noteSkillsGivenTwice,
   routeStreamedCompactionSummaryTail,
   clearThreadCompaction,
   clearThreadIdleWork,
@@ -18613,6 +18623,7 @@ export async function startBot(): Promise<void> {
       // The CLI's own overflow compaction: nobody else posts its self-review section (a bot-issued one is its caller's).
       void postOwnCompactionInstructionGaps(key).catch((e) => console.warn(`[compact] ${keyToString(key)} the self-review section of the CLI's own compaction was not posted:`, e instanceof Error ? e.message : e));
     }),
+    onSkillsGivenTwice: (key, skills) => dispatchAdapterEvent(key, 'skillsGivenTwice', () => noteSkillsGivenTwiceOf(key, skills), () => noteSkillsGivenTwiceOf(key, skills)),
     onConversationLost: (key) => dispatchAdapterEvent(key, 'conversationLost', () => withThreadLocale(key, () => handleConversationLost(key)), () => { dropLostConversationWatermark(key); noteConversationContextReset(key, 'its transcript was lost'); }),
     onError: (key, error) => dispatchAdapterEvent(key, 'error', () => withThreadLocale(key, () => handleAgentError(key, error)), () => {
       console.error(`[Bot] adapter error ${keyToString(key)}:`, error.message);

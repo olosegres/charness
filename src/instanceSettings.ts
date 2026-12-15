@@ -75,7 +75,9 @@ export interface InstanceSettings {
   /**
    * The compaction of the bot's conversations (`/compact_on_idle` in General): `idleMinutes` — how long after a person's last message a
    * live conversation is compacted (`0` = only at the idle mark), `null` = the built-in default (30); `contextCapTokens` — the
-   * `autoCompactWindow` every Claude launch of a conversation carries, `null` = the model's full window while idle compaction is on.
+   * `autoCompactWindow` every Claude launch of a conversation carries, `null` = the model's full window while idle compaction is on;
+   * `skillsGivenTwiceAlert` — a silent line in the topic when a compaction gave the agent a skill's full text twice
+   * (`utils/skillsGivenTwice.ts`), `null` = off.
    */
   compaction: CompactionSettingsFile;
 }
@@ -84,6 +86,7 @@ export interface InstanceSettings {
 export interface CompactionSettingsFile {
   idleMinutes: number | null;
   contextCapTokens: number | null;
+  skillsGivenTwiceAlert: boolean | null;
 }
 
 /** @name CompactionSettings @description The compaction settings in force: the file's, the defaults filled in. */
@@ -92,6 +95,8 @@ export interface CompactionSettings {
   idleMinutes: number;
   /** The context cap of a Claude launch, in tokens; `null` = none (the model's full window while idle compaction is on). */
   contextCapTokens: number | null;
+  /** Post a line in the topic when a compaction gave the agent a skill twice; OFF unless the operator turned it on. */
+  isSkillsGivenTwiceAlertEnabled: boolean;
 }
 
 /** The longest reminder interval a hand-edited `settings.json` may name: a day. */
@@ -175,12 +180,13 @@ const rawSettingsSchema = z.strictObject({
     idleMinutes: z.number().int().min(0).max(maxUserIdleCompactionMinutes).optional(),
     /** `null` = no cap, the model's full window while idle compaction is on. */
     contextCapTokens: z.number().int().min(minContextCapTokens).max(maxContextCapTokens).nullable().optional(),
+    skillsGivenTwiceAlert: z.boolean().optional(),
   }).optional(),
 });
 
 /** @description The settings of an instance that has no `settings.json`: nothing set. */
 export function createEmptyInstanceSettings(): InstanceSettings {
-  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null } };
+  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null } };
 }
 
 /**
@@ -209,7 +215,11 @@ export function validateInstanceSettings(parsedJson: object): ConfigValidation<I
       limitReminders: { everyMinutes: parsed.data.limitReminders?.everyMinutes ?? null },
       runnerHost: parsed.data.runnerHost ?? null,
       workerRoles: readStoredWorkerRoles(parsed.data.workerRoles),
-      compaction: { idleMinutes: parsed.data.compaction?.idleMinutes ?? null, contextCapTokens: parsed.data.compaction?.contextCapTokens ?? null },
+      compaction: {
+        idleMinutes: parsed.data.compaction?.idleMinutes ?? null,
+        contextCapTokens: parsed.data.compaction?.contextCapTokens ?? null,
+        skillsGivenTwiceAlert: parsed.data.compaction?.skillsGivenTwiceAlert ?? null,
+      },
     },
   };
 }
@@ -267,12 +277,13 @@ export function saveInstanceSettings(filePath: string, settings: InstanceSetting
         const value = settings.workerRoles[role];
         return value === undefined ? [] : [[role, writeStoredWorkerRoleValue(value)]];
       })) }),
-    ...(settings.compaction.idleMinutes === null && settings.compaction.contextCapTokens === null
+    ...(settings.compaction.idleMinutes === null && settings.compaction.contextCapTokens === null && settings.compaction.skillsGivenTwiceAlert === null
       ? {}
       : {
         compaction: {
           ...(settings.compaction.idleMinutes === null ? {} : { idleMinutes: settings.compaction.idleMinutes }),
           ...(settings.compaction.contextCapTokens === null ? {} : { contextCapTokens: settings.compaction.contextCapTokens }),
+          ...(settings.compaction.skillsGivenTwiceAlert === null ? {} : { skillsGivenTwiceAlert: settings.compaction.skillsGivenTwiceAlert }),
         },
       }),
   };
@@ -437,12 +448,13 @@ export function createWorkerRolesSettingsReader(getFilePath: () => string, logEr
 
 /**
  * @description The reader of the compaction settings (`/compact_on_idle` in General): `compaction` with the defaults filled in (30 min
- * after a person's last message, no context cap), re-read when the file changes — a hand edit applies to the next mark and the next
+ * after a person's last message, no context cap, no skills-given-twice line), re-read when the file changes — a hand edit applies to the next mark and the next
  * launch. An invalid file reads as the defaults, and `logError` gets ONE line per distinct broken state (not one per read).
  */
 export function createCompactionSettingsReader(getFilePath: () => string, logError: (line: string) => void): () => CompactionSettings {
   return createSettingsPartReader(getFilePath, logError, (settings) => ({
     idleMinutes: settings.compaction.idleMinutes ?? defaultUserIdleCompactionMinutes,
     contextCapTokens: settings.compaction.contextCapTokens,
+    isSkillsGivenTwiceAlertEnabled: settings.compaction.skillsGivenTwiceAlert ?? false,
   }));
 }

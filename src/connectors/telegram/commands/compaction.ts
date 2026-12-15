@@ -56,6 +56,7 @@ import { getQuestionReplyRoute, type QuestionEnd } from '../../../openCodeQuesti
 import type { LatePromptOutcome } from '../../../utils/promptDelivery';
 import { waitForAdoptedReplay } from '../../../utils/adoptReplayGate';
 import { getCallbackMessageId, getCallbackMessageText } from './callbackMessage';
+import { getSkillsGivenTwiceTokens, type SkillGivenTwice } from '../../../utils/skillsGivenTwice';
 import { answerCallbackWithFittedText } from './callbackToast';
 
 /** The literal slash command forwarded to backends whose own CLI parses it. */
@@ -212,6 +213,9 @@ const growthButtonPrefix = 'coi_gr_';
 const idleMinutesButtonPrefix = 'coi_min_';
 /** A context cap button (General only): `coi_cap_<tokens>`, a preset of {@link contextCapPresetTokens} or `0` for the full window. */
 const contextCapButtonPrefix = 'coi_cap_';
+/** The skills-given-twice line's switch (General only): on / off. */
+const skillsTwiceOnButtonData = 'coi_st_on';
+const skillsTwiceOffButtonData = 'coi_st_off';
 /** The `0` of a `coi_min_` / `coi_cap_` button: Off / the full window. */
 const noValueButtonNumber = 0;
 const tokensPerThousand = 1000;
@@ -225,8 +229,8 @@ function getCheckedLabel(label: string, isChecked: boolean): string {
 /**
  * Build the `/compact_on_idle` picker keyboard, its rows in the order of the picker's lines: Enable / Disable; in General the user-idle
  * waits; the growth threshold's presets; in General the context caps (the two are instance-wide, so a topic's picker shows them as lines
- * only); Show / Hide summary; Show / Hide self-review — ✓ on the current value of each (a value typed or hand-edited outside the presets
- * has none).
+ * only); Show / Hide summary; Show / Hide self-review; in General the skills-given-twice line's switch (instance-wide too) — ✓ on the
+ * current value of each (a value typed or hand-edited outside the presets has none).
  */
 function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral: boolean) {
   const { idleMinutes, contextCapTokens } = picker.compactionSettings;
@@ -240,6 +244,13 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
     ? [[
       Markup.button.callback(getCheckedLabel(t('compactOnIdle.contextCapFullButton'), contextCapTokens === null), `${contextCapButtonPrefix}${noValueButtonNumber}`),
       ...contextCapPresetTokens.map((tokens) => Markup.button.callback(getCheckedLabel(`${tokens / tokensPerThousand}k`, tokens === contextCapTokens), `${contextCapButtonPrefix}${tokens}`)),
+    ]]
+    : [];
+  const { isSkillsGivenTwiceAlertEnabled } = picker.compactionSettings;
+  const skillsTwiceRows = isGeneral
+    ? [[
+      Markup.button.callback(getCheckedLabel(t('compactOnIdle.skillsTwiceOnButton'), isSkillsGivenTwiceAlertEnabled), skillsTwiceOnButtonData),
+      Markup.button.callback(getCheckedLabel(t('compactOnIdle.skillsTwiceOffButton'), !isSkillsGivenTwiceAlertEnabled), skillsTwiceOffButtonData),
     ]]
     : [];
   return Markup.inlineKeyboard([
@@ -258,6 +269,7 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
       Markup.button.callback(t('compactOnIdle.selfReviewShowButton') + (picker.isSelfReviewEnabled ? ' ✓' : ''), 'coi_sr_on'),
       Markup.button.callback(t('compactOnIdle.selfReviewHideButton') + (!picker.isSelfReviewEnabled ? ' ✓' : ''), 'coi_sr_off'),
     ],
+    ...skillsTwiceRows,
   ]);
 }
 
@@ -573,6 +585,24 @@ export function createCompaction(ports: CompactionPorts) {
     const summary = adapter.getLatestCompactionSummary ? await adapter.getLatestCompactionSummary(key).catch(() => null) : null;
     const instructionGaps = summary ? extractCompactionInstructionGaps(summary) : null;
     if (instructionGaps) await withThreadLocale(key, () => postCompactionInstructionGaps(key, instructionGaps));
+  }
+
+  /**
+   * @description A compaction gave the agent the full text of `skills` twice (the adapters' `skillsGivenTwice`, `utils/skillsGivenTwice.ts`):
+   * always logged; in a topic, while the operator has the line on (`settings.json` `compaction.skillsGivenTwiceAlert`, OFF by default),
+   * also one silent line there — the skills and the extra tokens, roughly. Never pinned: there is nothing for the operator to do. A
+   * conversation of another platform (a tracker issue) only logs it.
+   */
+  async function noteSkillsGivenTwice(key: SessionKey, skills: readonly SkillGivenTwice[]): Promise<void> {
+    if (skills.length === 0) return;
+    const tokens = getSkillsGivenTwiceTokens(skills);
+    console.warn(`[compact] ${keyToString(key)} a compaction gave the agent skills twice (~${tokens} tokens): ${skills.map((skill) => `${skill.name} (${skill.chars} chars)`).join(', ')}`);
+    if (!checkIsTelegramKey(key) || !readCompactionSettings().isSkillsGivenTwiceAlertEnabled) return;
+    await withThreadLocale(key, () => replyToThread(
+      key,
+      t('compact.skillsGivenTwiceNotice', { skills: skills.map((skill) => skill.name).join(', '), tokens: formatTokenCount(tokens) }),
+      { disable_notification: true },
+    ));
   }
 
   /** The summary each thread's backend is streaming (OpenCode): what `streamedCompactionSummary.ts` follows tail by tail. */
@@ -1825,9 +1855,9 @@ export function createCompaction(ports: CompactionPorts) {
   }
 
   /**
-   * @description General's tap on a user-idle wait or a context cap (`coi_min_<n>` / `coi_cap_<n>`): written to `settings.json`
-   * `compaction` (instance-wide — a topic's picker only shows them), confirmed, and every conversation's user-idle mark looks again
-   * with the new wait. A cap reaches each conversation at its next launch. A failed write says so, naming the file.
+   * @description General's tap on a user-idle wait, a context cap or the skills-given-twice line (`coi_min_<n>` / `coi_cap_<n>` /
+   * `coi_st_on|off`): written to `settings.json` `compaction` (instance-wide — a topic's picker only shows them), confirmed, and every
+   * conversation's user-idle mark looks again with the new wait. A cap reaches each conversation at its next launch. A failed write says so, naming the file.
    */
   async function applyCompactionSetting(key: SessionKey, change: Partial<CompactionSettingsFile>): Promise<void> {
     const current = loadInstanceSettingsForUpdate(getSettingsPath()).compaction;
@@ -1836,7 +1866,10 @@ export function createCompaction(ports: CompactionPorts) {
       await replyToThread(key, t('update.cmd.writeFailed', { path: getSettingsPath(), code }));
       return;
     }
-    const { idleMinutes, contextCapTokens } = readCompactionSettings();
+    const { idleMinutes, contextCapTokens, isSkillsGivenTwiceAlertEnabled } = readCompactionSettings();
+    if (change.skillsGivenTwiceAlert !== undefined) {
+      await replyToThread(key, t('compactOnIdle.setSkillsTwice', { state: isSkillsGivenTwiceAlertEnabled ? t('compactOnIdle.on') : t('compactOnIdle.off') }));
+    }
     if (change.idleMinutes !== undefined) {
       await replyToThread(key, idleMinutes > 0 ? t('compactOnIdle.setIdleMinutes', { minutes: idleMinutes }) : t('compactOnIdle.setIdleMinutesOff'));
       rearmAllUserIdleTimers();
@@ -1871,7 +1904,7 @@ export function createCompaction(ports: CompactionPorts) {
 
   /** The picker's text: a line for each setting, in the order of its keyboard's rows, from the settings as they stand. */
   function buildCompactOnIdleTitle(isGeneral: boolean, picker: CompactOnIdlePickerState): string {
-    const { idleMinutes, contextCapTokens } = picker.compactionSettings;
+    const { idleMinutes, contextCapTokens, isSkillsGivenTwiceAlertEnabled } = picker.compactionSettings;
     const vars = {
       state: picker.isIdleEnabled ? t('compactOnIdle.on') : t('compactOnIdle.off'),
       idleLine: idleMinutes > 0 ? t('compactOnIdle.idleMinutesLine', { minutes: idleMinutes }) : t('compactOnIdle.idleMinutesOffLine'),
@@ -1883,6 +1916,7 @@ export function createCompaction(ports: CompactionPorts) {
       selfReviewLine: t('compactOnIdle.selfReviewLine', {
         state: picker.isSelfReviewEnabled ? t('compactSelfReview.on') : t('compactSelfReview.off'),
       }),
+      skillsTwiceLine: t('compactOnIdle.skillsTwiceLine', { state: isSkillsGivenTwiceAlertEnabled ? t('compactOnIdle.on') : t('compactOnIdle.off') }),
     };
     return isGeneral ? t('compactOnIdle.titleGeneral', vars) : t('compactOnIdle.title', vars);
   }
@@ -2196,6 +2230,15 @@ export function createCompaction(ports: CompactionPorts) {
       await replyToThread(key, await applyCompactSelfReview(key, isGeneral, false));
     }));
 
+    // Instance-wide like the wait and the cap: General only, a tap from a topic is a stale or forged one.
+    bot.action(skillsTwiceOnButtonData, (ctx) => handleCompactOnIdleCallback(ctx, async (key, isGeneral) => {
+      if (isGeneral) await applyCompactionSetting(key, { skillsGivenTwiceAlert: true });
+    }));
+
+    bot.action(skillsTwiceOffButtonData, (ctx) => handleCompactOnIdleCallback(ctx, async (key, isGeneral) => {
+      if (isGeneral) await applyCompactionSetting(key, { skillsGivenTwiceAlert: false });
+    }));
+
     bot.action('csum_on', (ctx) => handleCompactSummaryCallback(ctx, true));
 
     bot.action('csum_off', (ctx) => handleCompactSummaryCallback(ctx, false));
@@ -2214,6 +2257,7 @@ export function createCompaction(ports: CompactionPorts) {
     noteThreadTurnContext,
     markThreadTurnProducedOutput,
     postOwnCompactionInstructionGaps,
+    noteSkillsGivenTwice,
     syncThreadCompactSelfReviewFlags,
     syncAllCompactSelfReviewFlags,
     routeStreamedCompactionSummaryTail,

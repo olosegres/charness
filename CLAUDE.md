@@ -170,7 +170,9 @@ per-backend controls are optional methods the bot checks before calling.
   (`utils/skillsRestore.ts`; on Claude a skill the CLI's own re-attach already carries unchanged is only named): Claude through 24 `SessionStart` `compact` hooks in the launch settings
   (`hooks/claudeSkillsRestoreHook.ts`; json-stream and per-turn, never tmux; chained through markers in
   `DATA_DIR/skills-restore-order/` so the parts land by number), OpenCode through the same plugin's
-  `experimental.chat.messages.transform` (one synthetic part on the compaction's own message).
+  `experimental.chat.messages.transform` (one synthetic part on the compaction's own message). Every compaction is then checked for a skill
+  whose full text reached the agent twice (`utils/skillsGivenTwice.ts`; Claude: the transcript a moment later, OpenCode: the plugin's note):
+  logged always, one silent line in the topic only with `settings.json` `compaction.skillsGivenTwiceAlert` (OFF by default; General's `/compact_on_idle`).
 - **OpenCode accounts** (`utils/openCodeProfiles.ts`, the one reader `readOpenCodeAccounts`): one sign-in of one provider = one account, `(id, provider)` its key.
   OpenCode's own store login of a provider (`id: 'default'`; its `auth.json` is never rewritten, its name is the bot's — `state.openCodeDefaultLabels`) or a
   NAMED login in `DATA_DIR/opencode-profiles/<id>/` (`provider`, `label`, its own `auth.json` and OpenCode server; a rung / topic carries `account`).

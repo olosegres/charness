@@ -47,6 +47,8 @@ const expectedJiraRoutes: Record<AdapterEventName, 'telegramHandler' | 'requestS
   midTurnAnswerMissing: 'nothing',
   // A completed compaction resets what an issue's conversation was told: the handler only tells its connector (C6).
   contextCompacted: 'telegramHandler',
+  // A skill given twice by a compaction: only logged for an issue — it has no topic for the operator's note.
+  skillsGivenTwice: 'requestSideHandler',
   // A re-spawn that began a new conversation where one was lost: the topic is told, an issue's connector sends the whole issue next.
   conversationLost: 'requestSideHandler',
   error: 'requestSideHandler',

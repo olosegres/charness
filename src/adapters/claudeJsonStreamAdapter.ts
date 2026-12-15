@@ -53,6 +53,7 @@ import {
 } from '../utils/claudeAutoCompactWindow';
 import { resolveDataDir } from '../state';
 import { readLatestCompactSummaryFromTranscript } from '../utils/claudeCompactSummary';
+import { readClaudeCompactionSkillsGivenTwice } from '../utils/claudeSkillsGivenTwiceReader';
 import { getClaudeBinary } from '../utils/resolveBinary';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
 import { t } from '../i18n';
@@ -222,6 +223,13 @@ export const claudeJsonStreamUsageLogPrefix = '[ClaudeJson] usage ';
 /** How long to wait for the `initialize` control-response handshake before
  *  proceeding without the interactive control channel (questions unavailable). */
 const initializeHandshakeTimeoutMs = 15000;
+
+/**
+ * How long after a compaction the check that it gave a skill twice waits before it reads the transcript: the CLI writes the
+ * compaction's records (its re-attach, the hooks' texts) around the boundary it streams, and the check is a passenger that must
+ * never hold anything up, so it reads a moment later.
+ */
+const skillsGivenTwiceCheckDelayMs = 3_000;
 /** The first request id a prompt names (its header, or a reminder's): what a re-post with rebuilt text has in common. */
 const promptRequestIdRe = /\breq_[A-Za-z0-9_-]+/;
 
@@ -622,6 +630,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * released (`finalizeExternalExit`), never by a suspend or a re-spawn.
    */
   private readonly ownCompactionCounts = new Map<string, number>();
+  /** The records the skills-given-twice check read last, by conversation key: a compaction's are checked (and told) once. */
+  private readonly skillsCheckRecordsIds = new Map<string, string>();
   private readonly claudePath = getClaudeBinary();
   private readonly writeFifo: typeof writeFifoText;
   /** How long a user turn waits for a CLI that reads nothing, and a write for a reader that takes nothing (tests shorten it). */
@@ -2247,6 +2257,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       const conversationKey = keyToString(session.key);
       this.ownCompactionCounts.set(conversationKey, (this.ownCompactionCounts.get(conversationKey) ?? 0) + 1);
       this.emit('contextCompacted', session.key, action.trigger);
+      this.scheduleSkillsGivenTwiceCheck(session);
       return;
     }
     this.resolveCompaction(session, { ok: true, preTokens: action.preTokens, postTokens: action.postTokens }, action.trigger);
@@ -2264,7 +2275,28 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     session.compactionInProgress = false;
     if (pending.timer) clearInterval(pending.timer);
     pending.resolve(result);
-    if (result.ok) this.emit('contextCompacted', session.key, trigger);
+    if (!result.ok) return;
+    this.emit('contextCompacted', session.key, trigger);
+    this.scheduleSkillsGivenTwiceCheck(session);
+  }
+
+  /**
+   * @description After a compaction, read off the hot path whether it gave the agent a skill's full text twice
+   * (`utils/claudeSkillsGivenTwiceReader.ts`) and tell the bot (`skillsGivenTwice`) — once per compaction: records already checked
+   * (read before this compaction's reached the file) are passed over. Never touches the agent; a failed read is logged and ends it.
+   */
+  private scheduleSkillsGivenTwiceCheck(session: StreamSession): void {
+    const { key } = session;
+    const transcriptPath = getClaudeTranscriptPath(session.workDir, session.sessionId);
+    const timer = setTimeout(() => {
+      readClaudeCompactionSkillsGivenTwice(transcriptPath).then((check) => {
+        const conversationKey = keyToString(key);
+        if (check.recordsId === null || this.skillsCheckRecordsIds.get(conversationKey) === check.recordsId) return;
+        this.skillsCheckRecordsIds.set(conversationKey, check.recordsId);
+        if (check.skills.length > 0) this.emit('skillsGivenTwice', key, check.skills);
+      }).catch((e: unknown) => console.warn(`[ClaudeJson] the skills-given-twice check of ${keyToString(key)} failed:`, e instanceof Error ? e.message : e));
+    }, skillsGivenTwiceCheckDelayMs);
+    timer.unref();
   }
 
   // — answer text —

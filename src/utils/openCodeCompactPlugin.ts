@@ -84,6 +84,8 @@ import {
   skillsRestoreTexts,
 } from './skillsRestore';
 import { flagSessionIdPattern, openCodeCompactSelfReviewOffDirName } from './compactSelfReviewFlags';
+import { findOpenCodeSkillsGivenTwice } from './skillsGivenTwice';
+import { openCodeSkillsGivenTwiceDirName } from './openCodeSkillsGivenTwiceNote';
 import { formatDeprecation, warnLegacyNameOnce } from '../legacyNames';
 import { checkHoldsDataDir, checkIsDataDirHeldByOtherInstance, resolveOwnDataDirectory } from '../instanceLock';
 import { dataDirFs } from '../dataDirFs';
@@ -160,6 +162,7 @@ const embeddedSkillsRestoreFunctions = [
   renderSkillsRestoreList,
   renderSkillsRestoreSection,
   buildSkillsRestoreText,
+  findOpenCodeSkillsGivenTwice,
 ];
 
 /**
@@ -185,6 +188,10 @@ const embeddedSkillsRestoreFunctions = [
  * {@link openCodeAncestryLookupTimeoutMs}: a history that does not come is replaced by the calls the list itself holds, a
  * skill list that does not come leaves "load it with the skill tool" lines. Should the SDK's inner client be gone, the skill
  * list is fetched from the server directly (logged once). Nothing ever throws out of it or holds the request longer.
+ *
+ * Building a whole restore, it also looks whether a skill it gives whole already reaches the model in another part after the
+ * summary (OpenCode starting a restore of its own, a read of the skill's file — `findOpenCodeSkillsGivenTwice`): then it logs it
+ * and leaves a note for the bot beside the plugin folder (`openCodeSkillsGivenTwiceNote.ts`), which the bot takes at the turn's end.
  */
 export function buildOpenCodeCompactPluginSource(input: { context: string; contextWithoutInstructionGaps: string }): string {
   return [
@@ -232,6 +239,7 @@ export function buildOpenCodeCompactPluginSource(input: { context: string; conte
     `const restorePartId = ${JSON.stringify(skillsRestorePartId)};`,
     `const maxCachedRestores = ${maxCachedSkillsRestores};`,
     `const historyLookupTimeoutMs = ${openCodeHistoryLookupTimeoutMs};`,
+    `const skillsTwiceDir = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), ${JSON.stringify(openCodeSkillsGivenTwiceDirName)});`,
     'const restoreCache = new Map();',
     'const loggedFallbackKeys = new Set();',
     'let isInnerClientMissingLogged = false;',
@@ -316,7 +324,21 @@ export function buildOpenCodeCompactPluginSource(input: { context: string; conte
     '    logToServer(client, `skills restore of ${sessionID}: ${missing} did not answer; this request gets what is known, the next one asks again`);',
     '  }',
     '  const entries = planOpenCodeSkillsRestore({ loaded, blockNames, inContextNames, available, isHistoryKnown: history !== null });',
-    '  return { text: buildSkillsRestoreText(entries, restoreTexts, restoreToolName), isWhole };',
+    '  return { text: buildSkillsRestoreText(entries, restoreTexts, restoreToolName), entries, isWhole };',
+    '};',
+    // A skill the restore gives whole whose text the model is sent already (OpenCode's own restore, a read of the file): logged, and a
+    // note for the bot, one per session (the newest summary's), written whole (a temporary file renamed). Never throws.
+    'const noteSkillsGivenTwice = (client, sessionID, summaryID, skills) => {',
+    '  if (skills.length === 0) return;',
+    '  logToServer(client, `skills restore of ${sessionID}: these skills reach the model twice: ${skills.map((skill) => skill.name).join(", ")}`);',
+    '  if (!checkIsPlainID(sessionID)) return;',
+    '  const notePath = path.join(skillsTwiceDir, `${sessionID}.json`);',
+    '  const temporaryPath = `${notePath}.${process.pid}.tmp`;',
+    '  try {',
+    '    fs.mkdirSync(skillsTwiceDir, { recursive: true });',
+    '    fs.writeFileSync(temporaryPath, JSON.stringify({ summaryId: summaryID, skills }));',
+    '    fs.renameSync(temporaryPath, notePath);',
+    '  } catch { try { fs.rmSync(temporaryPath, { force: true }); } catch {} }',
     '};',
     // A short, stable revision of a restore text (FNV-1a): the same text, the same revision.
     'const getRestoreRevision = (text) => {',
@@ -341,6 +363,8 @@ export function buildOpenCodeCompactPluginSource(input: { context: string; conte
     '    const restore = await buildRestore(pluginContext, messages, summaryIndex);',
     '    text = restore.text;',
     '    if (restore.isWhole) {',
+    // What the provider is sent from the compaction's own message on, before the restore part is added.
+    '      noteSkillsGivenTwice(pluginContext?.client, summary.info.sessionID, summary.info.id, findOpenCodeSkillsGivenTwice(messages.slice(Math.min(targetIndex, summaryIndex)), restore.entries));',
     '      restoreCache.set(cacheKey, text);',
     '      if (restoreCache.size > maxCachedRestores) restoreCache.delete(restoreCache.keys().next().value);',
     '    }',

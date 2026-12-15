@@ -184,6 +184,17 @@ path (`resolveCompaction`), and the CLI's own overflow compaction — a `compact
 or met while replaying the downtime tail. A connector that tracks what a conversation was already told (Jira)
 starts over from it; a failed compaction tells nothing.
 
+Each such compaction is then checked, off the hot path, for a skill whose full text reached the agent TWICE
+(`scheduleSkillsGivenTwiceCheck`, 3 s later: the CLI writes the compaction's records around the boundary it streams):
+the transcript after the newest boundary — Claude Code's re-attach (`invoked_skills`) and the bot's restore
+(`hook_additional_context`) — read backwards without blocking (`utils/claudeSkillsGivenTwiceReader.ts`), a skill the restore
+gave whole AND the CLI carried from the same folder, not cut short, counted (`utils/skillsGivenTwice.ts`). Found → `skillsGivenTwice`
+(key, skills); the hash of the records read keeps a compaction told once (a read that came before the new records sees the
+previous compaction's again). OpenCode tells the same event from a different source: its compaction plugin, which sees exactly
+what goes to the model, leaves a note beside the plugin folder when a skill it gives whole is already in another part after the
+summary (`utils/openCodeSkillsGivenTwiceNote.ts`), and the adapter takes it at the session's own idle — once per summary. The bot
+logs every report and posts one silent line only while `settings.json` `compaction.skillsGivenTwiceAlert` is on.
+
 A stopped conversation SLEEPS: its session id stays persisted and the next
 trigger (a message, a Jira request, a limit resume, a wake-up, a schedule, a
 command that needs a live agent) resumes it through the bot's one choke point,

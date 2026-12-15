@@ -14,6 +14,9 @@
  *   → `GET /skill` hangs: the request still comes within the lookup timeout, the skills named with load lines; the next
  *     STEP of the same turn, with the server answering again, gets the whole restore — the provider too, although the turn's
  *     conversion of the earlier messages is reused (the fork's `appendOnlyModelMessages`) — and so does a new turn
+ *   → OpenCode starts a restore of its OWN beside the plugin's (the fake adds one; no build does today): the plugin sees the skill's
+ *     text twice in what goes to the model and leaves a note; with the operator's skills-given-twice line on, the topic gets ONE
+ *     silent line naming the skill at the turn's end — the compactions before it gave nothing twice and posted nothing
  *   → NOTHING of the restore reached the topic, in any message or edit
  *
  * The plugin's own branches (no summary, the retained tail, the cache, refusals, the log line) are pinned in
@@ -52,6 +55,7 @@ import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings
 import { compactionChecklistSkillsItem, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../utils/compactOnIdle';
 import { openCodeAncestryLookupTimeoutMs } from '../utils/openCodeCompactPlugin';
 import { claudeSkillBaseDirPrefix, skillsRestoreHeader } from '../utils/skillsRestore';
+import { instanceSettingsFileName } from '../instanceSettings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
@@ -306,6 +310,30 @@ describe('The skills restore after a compaction on OpenCode: built charness, fak
     const next = await sendPromptAndAnswer('OCR-4');
     assert.equal(next.summaryId, 'msg_summary_3');
     assertReviewRestored(next, 'the request after the server answers again');
+  });
+
+  it('OpenCode restores the skill itself beside the plugin: the topic gets ONE silent line naming it (the note ON); the compactions before posted none', async () => {
+    const noticeStart = '🔁 This compaction gave the agent the same skills twice:';
+    assert.deepEqual(topic.listMessages().filter((message) => message.text.startsWith(noticeStart)), [], 'nothing was doubled before');
+    // The operator's switch, by hand in settings.json (the reader takes a hand edit at once; the button is pinned by the Claude flow).
+    const settingsPath = path.join(path.dirname(getLayout().envFile), instanceSettingsFileName);
+    const settings = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath, 'utf8')) : {};
+    fs.writeFileSync(settingsPath, JSON.stringify({ ...settings, compaction: { ...settings.compaction, skillsGivenTwiceAlert: true } }));
+
+    const skillText = `# review\n\n${reviewBodyMarker}: read the diff line by line.\n`;
+    fakeOpenCode.ownSkillsRestoreText = `<skill_content name="${reviewSkillName}">\n${skillText}</skill_content>`;
+    try {
+      const request = await compactByServerAndContinue('msg_summary_5');
+      assertReviewRestored(request, 'the plugin\'s restore, unchanged beside OpenCode\'s own');
+    } finally {
+      fakeOpenCode.ownSkillsRestoreText = null;
+    }
+    assert.ok(fakeOpenCode.pluginLogs.some((line) => line.includes(`these skills reach the model twice: ${reviewSkillName}`)), 'the plugin logged it');
+    const notice = await topic.waitForMessage('the skills-given-twice line', (message) => message.text.startsWith(noticeStart));
+    assert.ok(notice.text.startsWith(`${noticeStart} ${reviewSkillName} — about `), notice.text);
+    assert.equal(notice.isSilent, true, 'a silent line');
+    assert.deepEqual(fakeTelegram.pinEvents.filter((event) => event.messageId === notice.message_id), [], 'never pinned');
+    assert.equal(topic.listMessages().filter((message) => message.text.startsWith(noticeStart)).length, 1, 'once');
   });
 
   it('nothing of the restore reached the topic — in no message and no edit', () => {

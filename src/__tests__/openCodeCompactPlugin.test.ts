@@ -35,6 +35,7 @@ import { resetLegacyNameState } from '../legacyNames';
 import { compactionChecklistGuidance, compactionGapsGuidance, compactionOpenWorkGuidance, compactionResumeGuidance, compactionResumeGuidanceWithoutGaps, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../utils/compactOnIdle';
 import { skillsRestoreHeader } from '../utils/skillsRestore';
 import { getOpenCodeCompactSelfReviewOffDir, applyCompactSelfReviewOffFlag } from '../utils/compactSelfReviewFlags';
+import { getOpenCodeSkillsGivenTwiceDir } from '../utils/openCodeSkillsGivenTwiceNote';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
 
 type CompactingHook = (input: { sessionID: string }, output: { context: string[]; prompt?: string }) => Promise<void>;
@@ -650,6 +651,34 @@ test('installed plugin: a skill whose call is already after the summary (the ret
     assert.ok(text.includes('- commit: its full text is already in your context'));
     assert.ok(!text.includes('COMMIT-BODY-MARK'));
     assert.ok(text.includes('REVIEW-BODY-MARK'));
+  });
+});
+
+test('installed plugin: a skill it gives whole that a part after the summary already holds (OpenCode\'s own restore) → logged, and a note for the bot beside the plugin folder, once per summary; nothing doubled → no note', async () => {
+  await withTempDir(async (dir) => {
+    const noteDir = getOpenCodeSkillsGivenTwiceDir(path.join(dir, 'opencode', 'plugins'));
+    const plain = buildCompactedSession('msg_sum_plain', 'Summary.');
+    const answers = { history: plain.history, skills: [reviewSkill] };
+    const { calls, client } = createRestoreClient(answers);
+    const hook = await loadInstalledTransformHook(dir, client);
+    await hook({}, { messages: plain.list() });
+    assert.equal(fs.existsSync(noteDir), false, 'as measured today: no other copy, no note');
+
+    // OpenCode restores the skill itself, as a synthetic part after the summary (a shape it may take one day).
+    const ownRestore: PluginMessage = { info: { id: 'msg_own_restore', sessionID: sessionId, role: 'user' }, parts: [{ type: 'text', synthetic: true, text: `<skill_content name="review">\n${reviewSkill.content}</skill_content>` }] };
+    const doubled = buildCompactedSession('msg_sum_doubled', 'Summary.', [ownRestore]);
+    answers.history = doubled.history;
+    const list = doubled.list();
+    await hook({}, { messages: list });
+    assert.ok(getRestorePart(list)?.includes('REVIEW-BODY-MARK'), 'the restore itself is unchanged: the check only reports');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(noteDir, `${sessionId}.json`), 'utf8')), { summaryId: 'msg_sum_doubled', skills: [{ name: 'review', chars: reviewSkill.content.trim().length }] });
+    assert.deepEqual(fs.readdirSync(noteDir), [`${sessionId}.json`], 'written whole: no temporary file left');
+    assert.deepEqual(calls.logs.filter((line) => line.includes('twice')), [`skills restore of ${sessionId}: these skills reach the model twice: review`]);
+
+    // Later requests of the same summary come from the cache: no second look, no second note.
+    fs.rmSync(path.join(noteDir, `${sessionId}.json`));
+    await hook({}, { messages: doubled.list() });
+    assert.deepEqual(fs.readdirSync(noteDir), []);
   });
 });
 

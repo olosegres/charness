@@ -11,6 +11,7 @@ import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapte
 import type { SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
 import type { ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
 import { removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
+import type { SkillGivenTwice } from '../utils/skillsGivenTwice';
 
 // The predicate lives with the names (a reader of a name should not load a backend); callers keep importing it here.
 export { checkIsClaudeBackend };
@@ -85,6 +86,7 @@ type ErrorHandler = (key: SessionKey, error: Error) => void;
 /** `trigger` — the CLI's own word for what started the compaction (`manual`, `auto`), when it gave one. */
 type ContextCompactedHandler = (key: SessionKey, trigger: string | null) => void;
 type TurnEndedHandler = (key: SessionKey, event: TurnEndedEvent) => void;
+type SkillsGivenTwiceHandler = (key: SessionKey, skills: SkillGivenTwice[]) => void;
 
 let onOutput: OutputHandler | null = null;
 let onStatus: StatusHandler | null = null;
@@ -102,6 +104,7 @@ let onSuspended: SessionKeyHandler | null = null;
 let onTurnEnded: TurnEndedHandler | null = null;
 let onMidTurnAnswerMissing: SessionKeyHandler | null = null;
 let onContextCompacted: ContextCompactedHandler | null = null;
+let onSkillsGivenTwice: SkillsGivenTwiceHandler | null = null;
 let onConversationLost: SessionKeyHandler | null = null;
 let onError: ErrorHandler | null = null;
 
@@ -285,6 +288,7 @@ function wireAdapterEvents(adapter: AgentAdapter): void {
   if (onTurnEnded) adapter.on('turnEnded', onTurnEnded);
   if (onMidTurnAnswerMissing) adapter.on('midTurnAnswerMissing', onMidTurnAnswerMissing);
   if (onContextCompacted) adapter.on('contextCompacted', onContextCompacted);
+  if (onSkillsGivenTwice) adapter.on('skillsGivenTwice', onSkillsGivenTwice);
   if (onConversationLost) adapter.on('conversationLost', onConversationLost);
   // Always register error handler to prevent ERR_UNHANDLED_ERROR crash.
   adapter.on('error', (key: SessionKey, error: Error) => {
@@ -317,6 +321,7 @@ export function registerAdapterEventHandlers(handlers: {
   onTurnEnded?: TurnEndedHandler;
   onMidTurnAnswerMissing?: SessionKeyHandler;
   onContextCompacted?: ContextCompactedHandler;
+  onSkillsGivenTwice?: SkillsGivenTwiceHandler;
   onConversationLost?: SessionKeyHandler;
   onError?: ErrorHandler;
 }): void {
@@ -336,6 +341,7 @@ export function registerAdapterEventHandlers(handlers: {
   onTurnEnded = handlers.onTurnEnded ?? null;
   onMidTurnAnswerMissing = handlers.onMidTurnAnswerMissing ?? null;
   onContextCompacted = handlers.onContextCompacted ?? null;
+  onSkillsGivenTwice = handlers.onSkillsGivenTwice ?? null;
   onConversationLost = handlers.onConversationLost ?? null;
   onError = handlers.onError ?? null;
 

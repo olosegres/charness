@@ -29,6 +29,7 @@ export const adapterEventNames = [
   'turnEnded',
   'midTurnAnswerMissing',
   'contextCompacted',
+  'skillsGivenTwice',
   'conversationLost',
   'error',
 ] as const;
@@ -69,6 +70,8 @@ export const foreignKeyEventRoutes = {
   midTurnAnswerMissing: 'none',
   // A completed compaction resets what the conversation was told: its connector sends the whole issue next (C6).
   contextCompacted: 'all',
+  // A tracker issue has no topic for the operator's note: the request side only logs it.
+  skillsGivenTwice: 'requestSide',
   // A live re-spawn began a new conversation where one was lost: a connector that tracks what it told starts over (C6); only a topic gets the notice.
   conversationLost: 'requestSide',
   // A started or adopted process arms its idle countdown (compaction, then the stop) whatever the platform; the banner is a topic's.

@@ -142,10 +142,10 @@ test('collectClaudeEpochSkills: the bot\'s previous restore is counted — its l
   // The hook's texts reach the transcript in the order the hooks finished, so the list's part need not come first.
   const epoch = collectClaudeEpochSkills([buildHookContext([...parts].reverse()), buildHookContext(['someone else\'s hook text'])]);
   assert.deepEqual(epoch.previousRestore, [
-    { name: 'test-guru', baseDir: getSkillDir('test-guru') },
-    { name: 'commit', baseDir: getSkillDir('commit') },
-    { name: 'gone', baseDir: getSkillDir('gone') },
-    { name: 'no-dir', baseDir: null },
+    { name: 'test-guru', baseDir: getSkillDir('test-guru'), status: 'text' },
+    { name: 'commit', baseDir: getSkillDir('commit'), status: 'inContext' },
+    { name: 'gone', baseDir: getSkillDir('gone'), status: 'unavailable' },
+    { name: 'no-dir', baseDir: null, status: 'loadWithTool' },
   ], 'a later hook text that holds no restore does not wipe the restore before it');
 });
 
@@ -202,7 +202,7 @@ test('planClaudeSkillsRestore: skills the previous restore carried come back aga
   const epoch: ClaudeEpochSkills = {
     loads: [],
     reattached: [],
-    previousRestore: [{ name: 'test-guru', baseDir: getSkillDir('test-guru') }, { name: 'mystery', baseDir: null }],
+    previousRestore: [{ name: 'test-guru', baseDir: getSkillDir('test-guru'), status: 'text' }, { name: 'mystery', baseDir: null, status: 'loadWithTool' }],
   };
   const folders = createFolders({ [`${getSkillDir('test-guru')}/SKILL.md`]: `${frontmatter}# test-guru\n` });
   assert.deepEqual(planClaudeSkillsRestore(epoch, folders, { unavailableDir: null, cliVersion: carryingVersion }), [
@@ -227,7 +227,7 @@ test('planClaudeSkillsRestore: a skill Claude Code\'s own re-attach carries whol
   const epoch: ClaudeEpochSkills = {
     loads: [],
     reattached: [buildCarried('commit', commitBody)],
-    previousRestore: [{ name: 'commit', baseDir: getSkillDir('commit') }, { name: 'review', baseDir: getSkillDir('review') }],
+    previousRestore: [{ name: 'commit', baseDir: getSkillDir('commit'), status: 'text' }, { name: 'review', baseDir: getSkillDir('review'), status: 'text' }],
   };
   const folders = createFolders({
     [`${getSkillDir('review')}/SKILL.md`]: `${frontmatter}${reviewBody}`,
@@ -426,15 +426,16 @@ test('buildClaudeSkillsRestoreParts: a skill that no longer fits the slots gets 
   assert.ok(!joined.includes('## Skill: oldest'));
 });
 
-test('parseSkillsRestoreList: an earlier restore in either wording — the skill file (current) or the base directory (before it) — gives the folder back', () => {
+test('parseSkillsRestoreList: an earlier restore in either wording — the skill file (current) or the base directory (before it) — gives the folder back, and how the skill came back (a wording it does not know: null)', () => {
   const restoreOf = (lines: readonly string[]): string => [skillsRestoreHeader, 'intro', '', skillsRestoreTexts.listHeading, ...lines, ''].join('\n');
-  assert.deepEqual(parseSkillsRestoreList([restoreOf(['- a: its current full text is below (skill file: /x/a/SKILL.md)', '- b: was loaded before but is not available now (base directory: /x/b)', '- c: not restored here: load it with the Skill tool'])]), [
-    { name: 'a', baseDir: '/x/a' },
-    { name: 'b', baseDir: '/x/b' },
-    { name: 'c', baseDir: null },
+  assert.deepEqual(parseSkillsRestoreList([restoreOf(['- a: its current full text is below (skill file: /x/a/SKILL.md)', '- b: was loaded before but is not available now (base directory: /x/b)', '- c: not restored here: load it with the Skill tool', '- d: a wording of a later release (skill file: /x/d/SKILL.md)'])]), [
+    { name: 'a', baseDir: '/x/a', status: 'text' },
+    { name: 'b', baseDir: '/x/b', status: 'unavailable' },
+    { name: 'c', baseDir: null, status: 'loadWithTool' },
+    { name: 'd', baseDir: '/x/d', status: null },
   ]);
   // A restore written before the skill file was named: the base directory only.
-  assert.deepEqual(parseSkillsRestoreList([restoreOf(['- old: its current full text is below (base directory: /home/user/project/.claude/skills/old)'])]), [{ name: 'old', baseDir: '/home/user/project/.claude/skills/old' }]);
+  assert.deepEqual(parseSkillsRestoreList([restoreOf(['- old: its current full text is below (base directory: /home/user/project/.claude/skills/old)'])]), [{ name: 'old', baseDir: '/home/user/project/.claude/skills/old', status: 'text' }]);
 });
 
 test('parseSkillsRestoreList: reads the names back from the parts in any order, never from a skill\'s own text', () => {
@@ -443,7 +444,7 @@ test('parseSkillsRestoreList: reads the names back from the parts in any order, 
     { name: 'c', status: 'inContext', baseDir: '/x/c', skillFile: '/x/c/SKILL.md', body: null },
   ];
   const parts = buildClaudeSkillsRestoreParts(entries, skillsRestoreTexts, skillsRestoreSlotCount, skillsRestorePartMaxChars);
-  assert.deepEqual(parseSkillsRestoreList([...parts].reverse()), [{ name: 'a', baseDir: '/x/a' }, { name: 'c', baseDir: '/x/c' }]);
+  assert.deepEqual(parseSkillsRestoreList([...parts].reverse()), [{ name: 'a', baseDir: '/x/a', status: 'text' }, { name: 'c', baseDir: '/x/c', status: 'inContext' }]);
   assert.deepEqual(parseSkillsRestoreList(['some other hook text\n- z: no']), []);
 });
 

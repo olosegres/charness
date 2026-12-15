@@ -4,7 +4,7 @@
  * recording topic sends). The default Claude backend has no running session here, so what is pinned is what
  * needs none:
  *
- *   • WIRING — the four commands, the ten switch buttons, the growth-threshold buttons and the re-ask buttons the module registers, in order
+ *   • WIRING — the four commands, the twelve switch buttons, the growth-threshold buttons and the re-ask buttons the module registers, in order
  *     (the re-asked question itself is `reAskedQuestion.test.ts`);
  *   • the compact-on-idle switch as the General topic uses it — the instance-wide default: the picker, the
  *     typed form, a button tap that persists, answers and re-renders the ✓;
@@ -97,10 +97,10 @@ describe('compaction: the compaction flow over its ports', () => {
     await harness.stop();
   });
 
-  it('registers /compact /compact_on_idle /compact_summary /compact_self_review, the ten switch buttons, the growth, user-idle and cap buttons and the re-ask buttons, in order', () => {
+  it('registers /compact /compact_on_idle /compact_summary /compact_self_review, the twelve switch buttons, the growth, user-idle and cap buttons and the re-ask buttons, in order', () => {
     assert.deepEqual(harness.registeredCommandNames, ['compact', 'compact_on_idle', 'compact_summary', 'compact_self_review']);
     assert.deepEqual(harness.registeredActionPatterns, [
-      'coi_on', 'coi_off', String(/^coi_gr_(\d+)$/), String(/^coi_min_(\d+)$/), String(/^coi_cap_(\d+)$/), 'coi_sum_on', 'coi_sum_off', 'coi_sr_on', 'coi_sr_off', 'csum_on', 'csum_off', 'csr_on', 'csr_off', String(/^reask_(\d+)$/),
+      'coi_on', 'coi_off', String(/^coi_gr_(\d+)$/), String(/^coi_min_(\d+)$/), String(/^coi_cap_(\d+)$/), 'coi_sum_on', 'coi_sum_off', 'coi_sr_on', 'coi_sr_off', 'coi_st_on', 'coi_st_off', 'csum_on', 'csum_off', 'csr_on', 'csr_off', String(/^reask_(\d+)$/),
     ]);
   });
 
@@ -129,7 +129,7 @@ describe('compaction: the compaction flow over its ports', () => {
     }
   });
 
-  it('in General the bare command shows the instance-wide switch, the growth threshold, the user-idle wait, the context cap, the summary row and the self-review row', async () => {
+  it('in General the bare command shows the instance-wide switch, the growth threshold, the user-idle wait, the context cap, the summary row, the self-review row and the skills-given-twice row', async () => {
     isGeneralTopic = true;
     await harness.runCommand('compact_on_idle');
     const picker = harness.replies.at(-1);
@@ -140,14 +140,15 @@ describe('compaction: the compaction flow over its ports', () => {
       ['coi_cap_0', 'coi_cap_200000', 'coi_cap_300000', 'coi_cap_400000', 'coi_cap_600000'],
       ['coi_sum_on', 'coi_sum_off'],
       ['coi_sr_on', 'coi_sr_off'],
+      ['coi_st_on', 'coi_st_off'],
     ]);
     assert.deepEqual(harness.getKeyboardLabels(picker)[2], ['10k', '20k', '30k ✓', '50k', '100k'], 'the default, 30 000, is checked');
     assert.ok(picker?.text.includes(`Compacts once the context has grown by ${formatTokenCount(30_000)}+ tokens`), 'the line says the threshold in force');
     assert.ok(picker?.text.includes('send /compact_on_idle 50k for another value'), 'and how to set another one: the command form — a bare number typed in the topic goes to the agent');
     assert.ok(!/type a number/i.test(picker?.text ?? ''), 'it does not tell the user to type a bare number');
-    // The lines follow the rows of the keyboard: the switch, the user-idle wait, the threshold, the cap, the summary, the self-review.
+    // The lines follow the rows of the keyboard: the switch, the user-idle wait, the threshold, the cap, the summary, the self-review, the skills-given-twice note.
     const text = picker?.text ?? '';
-    const lineOrder = [': ON\n', '⏱', 'Compacts once the context', '📐', 'Summary after a compaction', 'Agent self-review'].map((line) => text.indexOf(line));
+    const lineOrder = [': ON\n', '⏱', 'Compacts once the context', '📐', 'Summary after a compaction', 'Agent self-review', 'a skill twice'].map((line) => text.indexOf(line));
     assert.ok(lineOrder.every((index) => index >= 0) && [...lineOrder].sort((left, right) => left - right).join() === lineOrder.join(), `the text's lines are in the order of the keyboard's rows: ${lineOrder.join()}`);
     assert.match(picker?.text ?? '', /: ON\n/, 'the instance-wide default is on until somebody turns it off');
     assert.match(picker?.text ?? '', /Summary after a compaction: OFF/, 'the summary is off until somebody turns it on');
@@ -165,7 +166,7 @@ describe('compaction: the compaction flow over its ports', () => {
     assert.match(harness.replies.at(-1)?.text ?? '', /Compaction summary: ON for ALL topics/);
     await waitUntil('both picker rows to be re-rendered', () => {
       const rows = getRenderedPicker(picker)?.rows ?? [];
-      return rows.length === 6 && (rows[4]?.[0]?.text.endsWith('✓') ?? false);
+      return rows.length === 7 && (rows[4]?.[0]?.text.endsWith('✓') ?? false);
     });
 
     await harness.tapButton(picker, 'coi_sum_off');
@@ -343,7 +344,7 @@ describe('compaction: the compaction flow over its ports', () => {
     assert.match(harness.replies.at(-1)?.text ?? '', /Agent self-review on compaction: OFF for ALL topics/);
     await waitUntil('the self-review row to show «Hide self-review» checked', () => {
       const rows = getRenderedPicker(picker)?.rows ?? [];
-      return rows.length === 6 && (rows[5]?.[1]?.text.endsWith('✓') ?? false) && !(rows[5]?.[0]?.text.endsWith('✓') ?? true);
+      return rows.length === 7 && (rows[5]?.[1]?.text.endsWith('✓') ?? false) && !(rows[5]?.[0]?.text.endsWith('✓') ?? true);
     });
 
     await harness.tapButton(picker, 'coi_sr_on');

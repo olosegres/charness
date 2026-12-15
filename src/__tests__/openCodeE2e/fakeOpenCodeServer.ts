@@ -261,6 +261,11 @@ export class FakeOpenCodeServer {
   readonly modelRequests: FakeOpenCodeModelRequest[] = [];
   /** What the plugin wrote to the server log (`client.app.log`), oldest first. */
   readonly pluginLogs: string[] = [];
+  /**
+   * A restore of the skills OpenCode adds ITSELF after a compaction — no build does today (measured), a later one may: set, every
+   * compaction's own user message carries this text as a synthetic part, beside the one the bot's plugin adds.
+   */
+  ownSkillsRestoreText: string | null = null;
   /** The sessions' stored history in the order it happened, once a flow recorded a skill call in them. */
   private readonly timelines = new Map<string, StoredMessage[]>();
   /** The sessions a flow recorded a skill call in: their history is served from {@link timelines}. */
@@ -454,7 +459,8 @@ export class FakeOpenCodeServer {
     const compactionUserId = `${summary.messageId}_compaction`;
     // A compaction starts the conversion over (the fork resets its snapshot for it).
     this.convertedSnapshots.delete(sessionId);
-    this.pushStoredMessage(sessionId, { info: { id: compactionUserId, sessionID: sessionId, role: 'user' }, parts: [{ type: 'compaction' }] });
+    const ownRestoreParts = this.ownSkillsRestoreText === null ? [] : [{ id: `${compactionUserId}_own_restore`, type: 'text', text: this.ownSkillsRestoreText, synthetic: true }];
+    this.pushStoredMessage(sessionId, { info: { id: compactionUserId, sessionID: sessionId, role: 'user' }, parts: [{ type: 'compaction' }, ...ownRestoreParts] });
     await this.runCompactionPlugin(sessionId);
     const gapMs = summary.chunkGapMs ?? defaultSummaryChunkGapMs;
     this.runningTurns.add(sessionId);

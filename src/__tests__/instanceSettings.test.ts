@@ -523,13 +523,14 @@ test('the worker-roles reader: {} with no file or field, the file\'s roles, a ha
   assert.deepEqual(read(), { planner: { cli: 'claude', model: 'opus', effort: 'max' } });
 });
 
-test('compaction: idleMinutes 0 (off) to 240 and a context cap of 100k to 1M (or null: none); an empty file sets neither; anything else is an error naming the field', () => {
-  assert.deepEqual(createEmptyInstanceSettings().compaction, { idleMinutes: null, contextCapTokens: null });
-  assert.deepEqual(validateInstanceSettings({ compaction: { idleMinutes: 30, contextCapTokens: 400_000 } }), { ok: true, config: createSettings({ compaction: { idleMinutes: 30, contextCapTokens: 400_000 } }) });
-  assert.deepEqual(validateInstanceSettings({ compaction: { idleMinutes: 0 } }), { ok: true, config: createSettings({ compaction: { idleMinutes: 0, contextCapTokens: null } }) }, 'Off is a value');
+test('compaction: idleMinutes 0 (off) to 240, a context cap of 100k to 1M (or null: none) and the skills-given-twice line (a boolean); an empty file sets none; anything else is an error naming the field', () => {
+  assert.deepEqual(createEmptyInstanceSettings().compaction, { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null });
+  assert.deepEqual(validateInstanceSettings({ compaction: { idleMinutes: 30, contextCapTokens: 400_000, skillsGivenTwiceAlert: true } }), { ok: true, config: createSettings({ compaction: { idleMinutes: 30, contextCapTokens: 400_000, skillsGivenTwiceAlert: true } }) });
+  assert.deepEqual(validateInstanceSettings({ compaction: { idleMinutes: 0 } }), { ok: true, config: createSettings({ compaction: { idleMinutes: 0, contextCapTokens: null, skillsGivenTwiceAlert: null } }) }, 'Off is a value');
+  assert.deepEqual(validateInstanceSettings({ compaction: { skillsGivenTwiceAlert: false } }), { ok: true, config: createSettings({ compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: false } }) }, 'the line turned off is a value too');
   assert.deepEqual(validateInstanceSettings({ compaction: { contextCapTokens: null } }), { ok: true, config: createEmptyInstanceSettings() }, 'a null cap is no cap');
   assert.deepEqual(validateInstanceSettings({ compaction: {} }), { ok: true, config: createEmptyInstanceSettings() });
-  for (const wrong of [{ idleMinutes: -1 }, { idleMinutes: 241 }, { idleMinutes: 1.5 }, { contextCapTokens: 99_999 }, { contextCapTokens: 1_000_001 }, { contextCapTokens: '400k' }, { idleMinute: 30 }]) {
+  for (const wrong of [{ idleMinutes: -1 }, { idleMinutes: 241 }, { idleMinutes: 1.5 }, { contextCapTokens: 99_999 }, { contextCapTokens: 1_000_001 }, { contextCapTokens: '400k' }, { idleMinute: 30 }, { skillsGivenTwiceAlert: 'on' }]) {
     const bad = validateInstanceSettings({ compaction: wrong });
     assert.equal(bad.ok, false, JSON.stringify(wrong));
     assert.match(bad.ok ? '' : bad.errors.join('\n'), /^settings\.json compaction/, JSON.stringify(wrong));
@@ -537,26 +538,28 @@ test('compaction: idleMinutes 0 (off) to 240 and a context cap of 100k to 1M (or
 });
 
 test('compaction is written only with a value — Off (0) included — and a change elsewhere keeps it', () => {
-  saveInstanceSettings(settingsPath, createSettings({ compaction: { idleMinutes: 0, contextCapTokens: null }, autoUpdate: 'off' }));
+  saveInstanceSettings(settingsPath, createSettings({ compaction: { idleMinutes: 0, contextCapTokens: null, skillsGivenTwiceAlert: null }, autoUpdate: 'off' }));
   assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { autoUpdate: 'off', compaction: { idleMinutes: 0 } });
-  saveInstanceSettings(settingsPath, createSettings({ compaction: { idleMinutes: null, contextCapTokens: 400_000 } }));
+  saveInstanceSettings(settingsPath, createSettings({ compaction: { idleMinutes: null, contextCapTokens: 400_000, skillsGivenTwiceAlert: null } }));
   assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { compaction: { contextCapTokens: 400_000 } });
+  saveInstanceSettings(settingsPath, createSettings({ compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: false } }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { compaction: { skillsGivenTwiceAlert: false } }, 'the line turned off is written too');
   saveInstanceSettings(settingsPath, createSettings({}));
   assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), {}, 'nothing set: no section');
 });
 
-test('the compaction reader: 30 min and no cap with no file or field, the file\'s values (Off included), a hand edit with no restart, a broken file as the defaults with ONE named error', () => {
+test('the compaction reader: 30 min, no cap and no skills-given-twice line with no file or field, the file\'s values (Off included), a hand edit with no restart, a broken file as the defaults with ONE named error', () => {
   const errors: string[] = [];
   const read = createCompactionSettingsReader(() => settingsPath, (line) => errors.push(line));
-  assert.deepEqual(read(), { idleMinutes: 30, contextCapTokens: null }, 'no file');
-  writeRaw('{"compaction":{"contextCapTokens":400000}}');
-  assert.deepEqual(read(), { idleMinutes: 30, contextCapTokens: 400_000 });
+  assert.deepEqual(read(), { idleMinutes: 30, contextCapTokens: null, isSkillsGivenTwiceAlertEnabled: false }, 'no file');
+  writeRaw('{"compaction":{"contextCapTokens":400000,"skillsGivenTwiceAlert":true}}');
+  assert.deepEqual(read(), { idleMinutes: 30, contextCapTokens: 400_000, isSkillsGivenTwiceAlertEnabled: true });
   writeRaw('{"compaction":{"idleMinutes":0,"contextCapTokens":400000}}');
-  assert.deepEqual(read(), { idleMinutes: 0, contextCapTokens: 400_000 }, 'Off is a value, not «not set»');
+  assert.deepEqual(read(), { idleMinutes: 0, contextCapTokens: 400_000, isSkillsGivenTwiceAlertEnabled: false }, 'Off is a value, not «not set»');
   writeRaw('{"compaction":{"idleMinutes":15}}');
-  assert.deepEqual(read(), { idleMinutes: 15, contextCapTokens: null });
+  assert.deepEqual(read(), { idleMinutes: 15, contextCapTokens: null, isSkillsGivenTwiceAlertEnabled: false });
   writeRaw('{"compaction":{"contextCapTokens":50000}}');
-  assert.deepEqual(read(), { idleMinutes: 30, contextCapTokens: null }, 'a broken file: the defaults');
+  assert.deepEqual(read(), { idleMinutes: 30, contextCapTokens: null, isSkillsGivenTwiceAlertEnabled: false }, 'a broken file: the defaults');
   read();
   assert.equal(errors.length, 1);
   assert.match(errors[0], /compaction/);
