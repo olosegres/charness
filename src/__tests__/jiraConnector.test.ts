@@ -75,6 +75,9 @@ let groupMembers: Array<{ accountId: string; accountType?: string }> = [];
 /** Status of each group call; 200 serves `siteGroups` / `groupMembers`. */
 let groupBulkStatus = 200;
 let groupMemberStatus = 200;
+/** The site's priorities (`GET /priority/search`), highest first, and the status of that read; 200 serves them. */
+const sitePriorities = [{ id: '1', name: 'Highest' }, { id: '2', name: 'High' }, { id: '3', name: 'Medium' }, { id: '4', name: 'Low' }, { id: '5', name: 'Lowest' }];
+let prioritiesStatus = 200;
 
 function sendJson(response: http.ServerResponse, body: object): void {
   response.writeHead(200, { 'Content-Type': 'application/json' });
@@ -141,6 +144,12 @@ describe('prepareJiraConnector', () => {
           return;
         }
         if (url === '/rest/api/3/field') return sendJson(response, siteFields);
+        if (url.startsWith('/rest/api/3/priority/search?') && prioritiesStatus !== 200) {
+          response.writeHead(prioritiesStatus, { 'Content-Type': 'application/json' });
+          response.end(JSON.stringify({ errorMessages: ['priorities refused'] }));
+          return;
+        }
+        if (url.startsWith('/rest/api/3/priority/search?')) return sendJson(response, { isLast: true, values: sitePriorities });
         if (url.startsWith('/rest/api/3/group/bulk?') || url.startsWith('/rest/api/3/group/member?')) {
           const isBulk = url.startsWith('/rest/api/3/group/bulk?');
           const status = isBulk ? groupBulkStatus : groupMemberStatus;
@@ -193,6 +202,7 @@ describe('prepareJiraConnector', () => {
     groupMembers = [];
     groupBulkStatus = 200;
     groupMemberStatus = 200;
+    prioritiesStatus = 200;
     requestPaths.length = 0;
     postedCommentTexts.length = 0;
     assigneeRequests.length = 0;
@@ -437,6 +447,35 @@ describe('prepareJiraConnector', () => {
       fieldsStatus = 400;
       await assert.rejects(prepare(), (error: Error) =>
         error instanceof JiraConnectorStartError && /GET \/rest\/api\/3\/field failed with 400/.test(error.reasons.join('\n')));
+    });
+  });
+
+  describe('the site\'s priority list', () => {
+    it('is read in the setup check and logged once, in the site\'s order', async () => {
+      writeConfig();
+      const logs = mock.method(console, 'log', () => {});
+      try {
+        connector = await prepare();
+        assert.deepEqual(logs.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.startsWith('[jira] priorities:')), ['[jira] priorities: Highest, High, Medium, Low, Lowest']);
+      } finally {
+        logs.mock.restore();
+      }
+      assert.equal(requestPaths.filter((requestPath) => requestPath === 'GET /rest/api/3/priority/search').length, 1);
+    });
+
+    it('a list the site refuses is not the setup\'s fault: one warning, the start goes on and polling begins', async () => {
+      writeConfig();
+      prioritiesStatus = 403;
+      const warnings = mock.method(console, 'warn', () => {});
+      try {
+        connector = await prepare();
+        await startAndWaitForPrompt();
+        const priorityWarnings = warnings.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('priority list'));
+        assert.equal(priorityWarnings.length, 1);
+        assert.match(priorityWarnings[0], /^\[jira\] the site's priority list could not be read, so issues wait for a task-agent slot in the order they came: /);
+      } finally {
+        warnings.mock.restore();
+      }
     });
   });
 

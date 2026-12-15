@@ -654,6 +654,8 @@ export const ptDict: Record<string, string> = {
   'taskAgents.sourceBuiltIn': 'o padrão embutido',
   'taskAgents.explanationText': 'O máximo de agentes que podem trabalhar ao mesmo tempo em tarefas do tracker (issues do Jira). Uma tarefa acima do limite espera em uma única fila e começa sozinha quando um agente devolve a sua tarefa. Respostas a menções não contam.',
   'taskAgents.statusText': 'Agora: {running} trabalhando, {waiting} esperando uma vaga livre.',
+  'taskAgents.waitingByPriorityText': 'Na fila: {count} — {breakdown}',
+  'taskAgents.noPriorityLabel': 'sem prioridade',
   'taskAgents.manualEntryText': 'Escolha um número abaixo ou envie este comando com outro número depois (0 significa sem limite).',
   'taskAgents.topicNote': 'É um único limite para todo o bot — altere em General.',
   'taskAgents.noLimitButton': 'Sem limite',

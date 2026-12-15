@@ -19,6 +19,9 @@
  *   → an agent the wake-up engine gives up on (every turn ends silent) frees its slot: the alert is out, the issue is handed back,
  *     and the issue waiting for the slot starts at once — the instance restarted with the poll at ten minutes, so no regular poll
  *     can be what starts it; only the give-up's own wake-up (the poll back at 2 s afterwards)
+ *   → priorities (the fake site's Highest … Lowest): a Medium and then a Low hand-over wait, each told once with its priority; the
+ *     Low one raised to High in Jira while both wait is re-ordered at the next poll (one log line, no comment), and the freed slots
+ *     go to it first, then to the Medium one that queued before it
  *   → every session launch carried the Jira flags; no Telegram path was reached
  *
  * The General picker and the typed number are `taskAgentsE2e.test.ts`; the queue's logic is `taskAgentSlots.test.ts` and
@@ -32,6 +35,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fakeJiraSearchRequest } from './jiraE2e/fakeJira';
+import type { StoredTrackerPriority } from '../trackers/types';
 import { getPolledDecisions } from './jiraE2e/charnessLog';
 import { isolatedBaselineSettings, isolatedSettingsFileName } from './e2e/isolatedCharness';
 import { buildJiraQueuedText } from '../connectors/jira/answerSink';
@@ -90,6 +94,12 @@ function writeSettingsFileByHand(settings: object): void {
 function readPersistedWaitList(): string[] {
   const persisted: { taskAgentWaitList?: TaskAgentWaitEntry[] } = JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8'));
   return (persisted.taskAgentWaitList ?? []).map((entry) => entry.conversationKey.split(':').at(-1) ?? entry.conversationKey);
+}
+
+/** The priorities `state.json` holds, by issue key (a Jira conversation's thread IS its issue key). */
+function readPersistedPriorityLabels(): Record<string, string> {
+  const persisted: { trackerPriorities?: Record<string, StoredTrackerPriority> } = JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8'));
+  return Object.fromEntries(Object.entries(persisted.trackerPriorities ?? {}).map(([conversationKey, priority]) => [conversationKey.split(':').at(-1) ?? conversationKey, priority.label]));
 }
 
 /** The requests `state.json` holds open. */
@@ -156,8 +166,8 @@ describe('The cap on task agents on a Jira-only instance: built charness, fake J
     await waitFor('PROJ-3\'s queued comment', answerTimeoutMs, () => fakeJira.getIssue('PROJ-3').comments.length === 1);
     handIssueToAi('PROJ-4', requester);
     await waitFor('PROJ-4\'s queued comment', answerTimeoutMs, () => fakeJira.getIssue('PROJ-4').comments.length === 1);
-    assert.deepEqual(getCommentTexts(fakeJira.getIssue('PROJ-3')), [buildJiraQueuedText(maxConcurrent, 0)]);
-    assert.deepEqual(getCommentTexts(fakeJira.getIssue('PROJ-4')), [buildJiraQueuedText(maxConcurrent, 1)]);
+    assert.deepEqual(getCommentTexts(fakeJira.getIssue('PROJ-3')), [buildJiraQueuedText(maxConcurrent, 0, null)]);
+    assert.deepEqual(getCommentTexts(fakeJira.getIssue('PROJ-4')), [buildJiraQueuedText(maxConcurrent, 1, null)]);
     assert.match(getCommentTexts(fakeJira.getIssue('PROJ-3'))[0], /it is next in line/);
     assert.match(getCommentTexts(fakeJira.getIssue('PROJ-4'))[0], /1 issue is ahead of it/);
 
@@ -189,11 +199,11 @@ describe('The cap on task agents on a Jira-only instance: built charness, fake J
     releaseHeldTurn();
     await waitFor('PROJ-1 answered and handed back', answerTimeoutMs, () => fakeJira.getIssue('PROJ-1').assignee?.accountId === requester.accountId);
     await waitFor('PROJ-3 answered and handed back', answerTimeoutMs, () => fakeJira.getIssue('PROJ-3').assignee?.accountId === requester.accountId);
-    assert.deepEqual(getCommentTexts(fakeJira.getIssue('PROJ-3')), [buildJiraQueuedText(maxConcurrent, 0), 'Fake final answer for PROJ-3 (answer, turn 1).']);
+    assert.deepEqual(getCommentTexts(fakeJira.getIssue('PROJ-3')), [buildJiraQueuedText(maxConcurrent, 0, null), 'Fake final answer for PROJ-3 (answer, turn 1).']);
     assert.equal(countAssigneeChanges('PROJ-3'), 1, 'handed back once, by its answer');
     // PROJ-2 never ends, so PROJ-4 had only the slot PROJ-3 gave back to wait for.
     await waitFor('PROJ-4 answered and handed back', answerTimeoutMs, () => fakeJira.getIssue('PROJ-4').assignee?.accountId === requester.accountId);
-    assert.deepEqual(getCommentTexts(fakeJira.getIssue('PROJ-4')), [buildJiraQueuedText(maxConcurrent, 1), 'Fake final answer for PROJ-4 (answer, turn 1).']);
+    assert.deepEqual(getCommentTexts(fakeJira.getIssue('PROJ-4')), [buildJiraQueuedText(maxConcurrent, 1, null), 'Fake final answer for PROJ-4 (answer, turn 1).']);
     // state.json is saved a moment after the change: the read waits for the state it expects, it does not race the save.
     await waitFor('the list empty on disk and PROJ-2 the only open request', answerTimeoutMs, () => readPersistedWaitList().length === 0 && readOpenRequests().length === 1);
 
@@ -236,7 +246,7 @@ describe('The cap on task agents on a Jira-only instance: built charness, fake J
     // PROJ-2 and PROJ-6 hold the two slots again.
     handIssueToAi('PROJ-3', requester);
     await waitFor('PROJ-3\'s second queued comment', answerTimeoutMs, () => fakeJira.getIssue('PROJ-3').comments.length === 3);
-    assert.equal(getCommentTexts(fakeJira.getIssue('PROJ-3')).at(-1), buildJiraQueuedText(maxConcurrent, 0));
+    assert.equal(getCommentTexts(fakeJira.getIssue('PROJ-3')).at(-1), buildJiraQueuedText(maxConcurrent, 0, null));
     await waitForPolls(quietPollCount);
     assert.equal(getTurns('PROJ-3').length, 1, 'no second turn while the slots are taken');
 
@@ -273,7 +283,7 @@ describe('The cap on task agents on a Jira-only instance: built charness, fake J
       // is `stretchedPollSeconds` (ten minutes) after the boot poll, so only the wake-up can start PROJ-8 inside it.
       await waitFor('PROJ-8 answered and handed back', answerTimeoutMs, () => fakeJira.getIssue('PROJ-8').assignee?.accountId === requester.accountId);
       assert.ok(Date.now() - bootedAt < stretchedPollSeconds * 1000, 'PROJ-8 was answered before the next regular poll was due');
-      assert.deepEqual(getCommentTexts(fakeJira.getIssue('PROJ-8')), [buildJiraQueuedText(maxConcurrent, 0), 'Fake final answer for PROJ-8 (answer, turn 1).']);
+      assert.deepEqual(getCommentTexts(fakeJira.getIssue('PROJ-8')), [buildJiraQueuedText(maxConcurrent, 0, null), 'Fake final answer for PROJ-8 (answer, turn 1).']);
       // The given-up request is still open — nothing closed it — and it is what freed the slot.
       await waitFor('the given-up request marked in state.json', answerTimeoutMs, () =>
         readOpenRequests().some((request) => request.origin.attributes.issueKey === 'PROJ-7' && request.isWakeStopped));
@@ -290,6 +300,44 @@ describe('The cap on task agents on a Jira-only instance: built charness, fake J
         console.error(`the poll was not restored after the failed step: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`);
       }
     }
+  });
+
+  it('priorities order the queue: the comment names the priority, and a Low issue raised to High while it waits starts before the Medium one queued ahead of it — no comment for the move', async () => {
+    // PROJ-2 still holds one slot; PROJ-9 takes the other and holds it until released.
+    createIssue('PROJ-9', 'hold-once');
+    handIssueToAi('PROJ-9', requester);
+    await waitFor('PROJ-9\'s agent under way (the second slot)', answerTimeoutMs, () => getTurns('PROJ-9').length === 1);
+    createIssue('PROJ-10', 'answer');
+    fakeJira.setPriority('PROJ-10', 'Medium', requester);
+    createIssue('PROJ-11', 'answer');
+    fakeJira.setPriority('PROJ-11', 'Low', requester);
+    handIssueToAi('PROJ-10', requester);
+    await waitFor('PROJ-10\'s queued comment', answerTimeoutMs, () => fakeJira.getIssue('PROJ-10').comments.length === 1);
+    handIssueToAi('PROJ-11', requester);
+    await waitFor('PROJ-11\'s queued comment', answerTimeoutMs, () => fakeJira.getIssue('PROJ-11').comments.length === 1);
+    assert.deepEqual(getCommentTexts(fakeJira.getIssue('PROJ-10')), [buildJiraQueuedText(maxConcurrent, 0, 'Medium')]);
+    assert.deepEqual(getCommentTexts(fakeJira.getIssue('PROJ-11')), [buildJiraQueuedText(maxConcurrent, 1, 'Low')]);
+    assert.match(getCommentTexts(fakeJira.getIssue('PROJ-11'))[0], /this Low-priority issue is queued \(1 issue is ahead of it\)\. Issues of a higher priority go first, so its place may change\./);
+    assert.deepEqual(readPersistedWaitList(), ['PROJ-10', 'PROJ-11']);
+
+    const reorderedLine = '[tasks] jira:PROJ:PROJ-11 priority Low → High, re-ordered';
+    fakeJira.setPriority('PROJ-11', 'High', requester);
+    await waitFor('the re-order of PROJ-11 in the log', answerTimeoutMs, () => getCharness().output.includes(reorderedLine));
+    await waitFor('the new priority on disk', answerTimeoutMs, () => readPersistedPriorityLabels()['PROJ-11'] === 'High');
+    assert.equal(readPersistedPriorityLabels()['PROJ-10'], 'Medium');
+    await waitForPolls(quietPollCount);
+    assert.equal(getCharness().output.split(reorderedLine).length - 1, 1, 're-ordered once, not at every poll');
+    for (const issueKey of ['PROJ-10', 'PROJ-11']) {
+      assert.equal(fakeJira.getIssue(issueKey).comments.length, 1, `${issueKey}: the move posts nothing`);
+      assert.deepEqual(getTurns(issueKey), [], `${issueKey} still waits`);
+    }
+
+    releaseHeldTurn();
+    await waitFor('PROJ-11 answered and handed back', answerTimeoutMs, () => fakeJira.getIssue('PROJ-11').assignee?.accountId === requester.accountId);
+    await waitFor('PROJ-10 answered and handed back', answerTimeoutMs, () => fakeJira.getIssue('PROJ-10').assignee?.accountId === requester.accountId);
+    const [ninth, medium, raised] = ['PROJ-9', 'PROJ-10', 'PROJ-11'].map(getRequestOf);
+    assert.ok(raised.createdAt >= ninth.closedAt, 'PROJ-11 took the slot PROJ-9 gave back');
+    assert.ok(medium.createdAt >= raised.closedAt, 'PROJ-10, queued first, waited behind the raised PROJ-11 (PROJ-2 still holds the other slot)');
   });
 
   itHoldsTheInstanceInvariants();

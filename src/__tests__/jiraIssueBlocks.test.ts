@@ -34,7 +34,7 @@ describe('the blocks of an issue (C1, C3)', () => {
     const context = createIssueContext({
       fields: {
         issuetype: { name: 'Bug', hierarchyLevel: 0 },
-        priority: { name: 'High' },
+        priority: { id: '2', name: 'High' },
         reporter: { accountId: 'r', displayName: 'Rita Reporter' },
         parent: { key: 'PROJ-1', fields: { summary: 'The big goal', status: { name: 'In Progress' } } },
         fixVersions: [{ name: '1.2' }, { name: '1.3' }],
@@ -460,7 +460,7 @@ describe('a trusted group filters whose text reaches the agent', () => {
     it('a creator outside the group withholds the summary, the description, the labels and every extra field — the rest of the fields stay', () => {
       const context = createIssueContext({
         rawFields,
-        fields: { creator: outsider, reporter: outsider, issuetype: { name: 'Bug', hierarchyLevel: 0 }, priority: { name: 'High' }, labels: ['backend'], components: [{ name: 'Exporter' }], fixVersions: [{ name: '1.2' }] },
+        fields: { creator: outsider, reporter: outsider, issuetype: { name: 'Bug', hierarchyLevel: 0 }, priority: { id: '2', name: 'High' }, labels: ['backend'], components: [{ name: 'Exporter' }], fixVersions: [{ name: '1.2' }] },
       });
       const blocks = build(context, extraFields);
       assert.equal(getIssueBlockText(getBlock(blocks, 'description')), `Description: ${withheldWritten}`);
@@ -496,7 +496,7 @@ describe('a trusted group filters whose text reaches the agent', () => {
         createEntry('3', [{ field: 'Acceptance criteria', fieldId: 'customfield_10042' }], outsider),
         createEntry('4', [{ field: 'priority', fieldId: 'priority' }], outsider),
       ];
-      const context = createMemberIssue({ changelog, rawFields, fields: { labels: ['backend'], priority: { name: 'High' } } });
+      const context = createMemberIssue({ changelog, rawFields, fields: { labels: ['backend'], priority: { id: '2', name: 'High' } } });
       const lines = getBlock(build(context, extraFields), 'fields').body.split('\n');
       assert.deepEqual(lines, [
         `Summary: ${withheldWritten}`,

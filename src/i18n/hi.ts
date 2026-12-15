@@ -654,6 +654,8 @@ export const hiDict: Record<string, string> = {
   'taskAgents.sourceBuiltIn': 'अंतर्निहित डिफ़ॉल्ट',
   'taskAgents.explanationText': 'ट्रैकर के टास्क (Jira इश्यू) पर एक साथ काम कर सकने वाले एजेंटों की अधिकतम संख्या। सीमा से ऊपर का टास्क एक साझा कतार में इंतज़ार करता है और किसी एजेंट के अपना टास्क लौटाते ही अपने-आप शुरू हो जाता है। उल्लेख (mention) के जवाब गिने नहीं जाते।',
   'taskAgents.statusText': 'अभी: {running} काम में, {waiting} खाली जगह का इंतज़ार कर रहे हैं।',
+  'taskAgents.waitingByPriorityText': 'इंतज़ार में: {count} — {breakdown}',
+  'taskAgents.noPriorityLabel': 'बिना प्राथमिकता',
   'taskAgents.manualEntryText': 'नीचे से कोई संख्या चुनें, या इसी कमांड के बाद कोई और संख्या लिखकर भेजें (0 का मतलब कोई सीमा नहीं)।',
   'taskAgents.topicNote': 'यह पूरे बॉट की एक ही सीमा है — इसे General में बदलें।',
   'taskAgents.noLimitButton': 'कोई सीमा नहीं',

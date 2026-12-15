@@ -21,6 +21,7 @@ import {
   jiraBackoffMs,
   jiraCommentPageSize,
   jiraGroupMemberPageSize,
+  jiraPriorityPageSize,
   jiraMaxAttempts,
   jiraRetryAfterCapMs,
   getCommentParentId,
@@ -412,6 +413,18 @@ describe('createJiraClient', () => {
       assert.equal(requests.length, 2, 'a read is safe to repeat');
     });
 
+    it('getPriorities: EVERY priority of the site in the order Jira returns them, page after page until isLast', async () => {
+      respondWith(
+        { status: 200, body: json({ startAt: 0, maxResults: 2, total: 3, isLast: false, values: [{ id: '1', name: 'Highest', isDefault: false, statusColor: '#d04437' }, { id: '2', name: 'High' }] }) },
+        { status: 200, body: json({ startAt: 2, maxResults: 2, total: 3, isLast: true, values: [{ id: '3', name: 'Medium' }] }) },
+      );
+      assert.deepEqual(await createClient().getPriorities(), [{ id: '1', name: 'Highest' }, { id: '2', name: 'High' }, { id: '3', name: 'Medium' }]);
+      assert.deepEqual(requests.map((request) => `${request.method} ${request.url}`), [
+        `GET /rest/api/3/priority/search?startAt=0&maxResults=${jiraPriorityPageSize}`,
+        `GET /rest/api/3/priority/search?startAt=2&maxResults=${jiraPriorityPageSize}`,
+      ]);
+    });
+
     it('getRecentComments reads the issue\'s newest comments, newest first (R18\'s read-back)', async () => {
       respondWith({ status: 200, body: json({ total: 1, comments: [{ id: '5', author: { accountId: 'a' }, created: '2026-10-03T10:00:00.000+0000', body: null }] }) });
       const comments = await createClient().getRecentComments('PROJ-7', 20);
@@ -473,7 +486,7 @@ describe('createJiraClient', () => {
         body: json({
           id: '1', key: 'PROJ-7',
           fields: {
-            summary: 'Do it', issuetype: { name: 'Epic', hierarchyLevel: 1 }, priority: { name: 'High' }, labels: ['a'],
+            summary: 'Do it', issuetype: { name: 'Epic', hierarchyLevel: 1 }, priority: { id: '2', name: 'High', iconUrl: 'https://example.atlassian.net/high.svg' }, labels: ['a'],
             parent: { key: 'PROJ-1', fields: { summary: 'Goal', status: { name: 'Open' } } },
             issuelinks: [{ type: { inward: 'is blocked by', outward: 'blocks' }, outwardIssue: { key: 'PROJ-9' } }],
             attachment: [{ id: '10', filename: 'a.png', mimeType: 'image/png', size: 3 }],
@@ -487,6 +500,7 @@ describe('createJiraClient', () => {
       assert.equal(issue.fields.issuetype?.hierarchyLevel, 1);
       assert.equal(issue.fields.parent?.key, 'PROJ-1');
       assert.equal(issue.fields.attachment?.[0].filename, 'a.png');
+      assert.deepEqual(issue.fields.priority, { id: '2', name: 'High' }, 'the priority\'s id ranks it, its name is shown');
       assert.equal(issue.renderedFields?.description, '<p>x</p>');
       assert.deepEqual(issue.rawFields?.customfield_10043, { value: 'High' });
       assert.equal(issue.rawFields?.customfield_10044, null);

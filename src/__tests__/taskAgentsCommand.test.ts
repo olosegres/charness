@@ -103,12 +103,19 @@ describe('taskAgents: /task_agents over its ports', () => {
     });
 
     it('an instance that serves a tracker shows how many agents work and how many wait; one that serves none says nothing of it', async () => {
-      slotStatus = { maxConcurrent: 15, runningCount: 3, waitingCount: 2 };
+      slotStatus = { maxConcurrent: 15, runningCount: 3, waitingCount: 2, waitingByLabel: [{ label: null, count: 2 }] };
       await harness.runCommand('task_agents');
-      assert.match(lastReply().text, /\n\nNow: 3 working, 2 waiting for a free slot\.\n\n/);
+      assert.match(lastReply().text, /\n\nNow: 3 working, 2 waiting for a free slot\.\n\n/, 'no waiting task has a priority: no line for them');
       slotStatus = null;
       await harness.runCommand('task_agents');
       assert.ok(!lastReply().text.includes('Now:'));
+    });
+
+    it('while a waiting task has a priority, a line under the status counts the waiting ones by priority, highest first — those with none as «no priority»', async () => {
+      slotStatus = { maxConcurrent: 4, runningCount: 4, waitingCount: 4, waitingByLabel: [{ label: 'Highest', count: 1 }, { label: null, count: 1 }, { label: 'Medium', count: 2 }] };
+      await harness.runCommand('task_agents');
+      assert.match(lastReply().text, /\n\nNow: 4 working, 4 waiting for a free slot\.\nWaiting: 4 — Highest 1, no priority 1, Medium 2\n\n/);
+      slotStatus = null;
     });
 
     it('a tap writes General\'s value, answers the tap and edits the picker into its confirmation — keyboard gone', async () => {

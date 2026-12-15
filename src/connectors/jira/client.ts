@@ -41,6 +41,8 @@ export const jiraCommentPageSize = 100;
 export const jiraChangelogPageSize = 100;
 /** The most members of a group one `group/member` page holds; the page actually returned decides where the next one starts. */
 export const jiraGroupMemberPageSize = 50;
+/** The priorities asked for per page of `GET /priority/search` (Jira's documented default; a site has a handful). */
+export const jiraPriorityPageSize = 50;
 /**
  * Network error codes that mean the request never left this host — no
  * connection, no address, no TLS session — so nothing reached Jira.
@@ -170,7 +172,8 @@ const issueFieldsSchema = z.object({
   status: z.object({ id: z.string(), name: z.string() }).optional(),
   /** `hierarchyLevel` 0 is a standard issue, 1 and up hold children (an epic), below 0 is a sub-task. */
   issuetype: z.object({ name: z.string(), hierarchyLevel: z.number().optional() }).optional(),
-  priority: namedSchema.nullable().optional(),
+  /** The id ranks it by its place in the site's priority list (`priorityOrder.ts`); the name is shown. */
+  priority: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
   parent: issueReferenceSchema.nullable().optional(),
   subtasks: z.array(issueReferenceSchema).optional(),
   issuelinks: z.array(issueLinkSchema).optional(),
@@ -250,6 +253,12 @@ const attachmentSettingsSchema = z.object({ enabled: z.boolean().optional(), upl
 /** `POST /issue/{key}/attachments` answers with the attachments it made. */
 const uploadedAttachmentsSchema = z.array(attachmentSchema);
 const myselfSchema = z.object({ accountId: z.string() });
+/** `GET /priority/search`: one page of the site's priorities, in the site's order (the highest first). */
+const priorityPageSchema = z.object({
+  total: z.number().optional(),
+  isLast: z.boolean().optional(),
+  values: z.array(z.object({ id: z.string(), name: z.string() })),
+});
 
 export type JiraAccount = z.infer<typeof accountSchema>;
 export type JiraChangelogHistory = z.infer<typeof changelogHistorySchema>;
@@ -278,6 +287,8 @@ export type JiraChangelogPage = z.infer<typeof changelogPageSchema>;
 export type JiraProjectStatus = z.infer<typeof projectStatusSchema>;
 /** A group as `GET /group/bulk` lists it: its name and the id that stays when the name changes. */
 export type JiraGroup = z.infer<typeof groupPageSchema>['values'][number];
+/** One of the site's priorities, as an issue's `priority` field and the site's list name it. */
+export type JiraPriority = z.infer<typeof priorityPageSchema>['values'][number];
 
 /** @name JiraAttachmentSettings @description Whether the site takes attachments at all, and its upload limit in bytes (`null`: none stated). */
 export interface JiraAttachmentSettings {
@@ -464,6 +475,11 @@ export interface JiraClient {
    * {@link JiraHttpError} with `status` 404; a missing permission is a {@link JiraAuthError}.
    */
   getGroupMembers(groupId: string): Promise<JiraAccount[]>;
+  /**
+   * EVERY priority of the site, read page by page, in the order Jira returns them — the site's own order, the highest first
+   * on the default scheme (`GET /priority/search`; the order is inferred, Jira's docs do not state it).
+   */
+  getPriorities(): Promise<JiraPriority[]>;
 }
 
 /** One page of a read paged by `startAt`, as {@link checkIsLastOffsetPage} judges it. */
@@ -816,6 +832,20 @@ export function createJiraClient(options: JiraClientOptions): JiraClient {
         members.push(...page.values);
         if (checkIsLastOffsetPage({ isLast: page.isLast, total: page.total, pageItemCount: page.values.length, readItemCount: members.length, pageSize: jiraGroupMemberPageSize })) {
           return members;
+        }
+      }
+    },
+
+    getPriorities: async () => {
+      const priorities: JiraPriority[] = [];
+      for (;;) {
+        const page = await sendForJson(
+          { method: 'GET', path: `/rest/api/3/priority/search?startAt=${priorities.length}&maxResults=${jiraPriorityPageSize}`, isIdempotent: true },
+          priorityPageSchema,
+        );
+        priorities.push(...page.values);
+        if (checkIsLastOffsetPage({ isLast: page.isLast, total: page.total, pageItemCount: page.values.length, readItemCount: priorities.length, pageSize: jiraPriorityPageSize })) {
+          return priorities;
         }
       }
     },

@@ -49,6 +49,17 @@ export function createTaskAgents(ports: TaskAgentsPorts) {
 
   const formatLimit = (maxConcurrent: number): string => (maxConcurrent === taskAgentsNoLimit ? t('taskAgents.noLimitValue') : maxConcurrent.toString());
 
+  /**
+   * The slots now and, while a waiting task has a priority, a line under it counting the waiting ones by priority, highest first
+   * (the tracker's own names; the ones with none as «no priority»).
+   */
+  function buildStatusText(status: TaskAgentSlotStatus): string {
+    const statusLine = t('taskAgents.statusText', { running: status.runningCount.toString(), waiting: status.waitingCount.toString() });
+    if (!status.waitingByLabel.some((group) => group.label !== null)) return statusLine;
+    const breakdown = status.waitingByLabel.map(({ label, count }) => `${label ?? t('taskAgents.noPriorityLabel')} ${count}`).join(', ');
+    return `${statusLine}\n${t('taskAgents.waitingByPriorityText', { count: status.waitingCount.toString(), breakdown })}`;
+  }
+
   /** The screen's text: the value in force and where it comes from, what it limits, the slots now, and how to change it. */
   function buildScreenText(isGeneral: boolean): string {
     const limit = readTaskAgentLimit();
@@ -56,7 +67,7 @@ export function createTaskAgents(ports: TaskAgentsPorts) {
     return [
       t('taskAgents.title', { value: formatLimit(limit.maxConcurrent), source: t(sourceKeys[limit.source]) }),
       t('taskAgents.explanationText'),
-      ...(status === null ? [] : [t('taskAgents.statusText', { running: status.runningCount.toString(), waiting: status.waitingCount.toString() })]),
+      ...(status === null ? [] : [buildStatusText(status)]),
       isGeneral ? t('taskAgents.manualEntryText') : t('taskAgents.topicNote'),
     ].join('\n\n');
   }

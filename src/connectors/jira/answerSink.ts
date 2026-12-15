@@ -133,12 +133,15 @@ export function buildJiraUpdatesPausedText(maxUpdates: number, untilMs: number):
 
 /**
  * @description The queued notice (D10): every task-agent slot of the bot is busy, so this hand-over waits and starts by itself.
- * Posted once, when the issue joins the list; `aheadCount` is how many issues were in front of it then.
+ * Posted once, when the issue joins the list; `aheadCount` is how many issues were in front of it then, `priorityLabel` the issue's
+ * priority as Jira names it (`null`: it has none, and the notice names none). A higher priority that comes later goes ahead of it,
+ * which the notice says — a move posts nothing more.
  */
-export function buildJiraQueuedText(maxConcurrent: number, aheadCount: number): string {
+export function buildJiraQueuedText(maxConcurrent: number, aheadCount: number, priorityLabel: string | null): string {
   const place = aheadCount === 0 ? 'it is next in line' : `${aheadCount} ${aheadCount === 1 ? 'issue is' : 'issues are'} ahead of it`;
-  return `⏳ The AI is working on ${maxConcurrent} ${maxConcurrent === 1 ? 'task' : 'tasks'} at once, its limit, so this issue is queued (${place}). ` +
-    'It starts by itself when a slot frees up; nothing is needed from you.';
+  const issue = priorityLabel === null ? 'this issue' : `this ${priorityLabel}-priority issue`;
+  return `⏳ The AI is working on ${maxConcurrent} ${maxConcurrent === 1 ? 'task' : 'tasks'} at once, its limit, so ${issue} is queued (${place}). ` +
+    'Issues of a higher priority go first, so its place may change. It starts by itself when a slot frees up; nothing is needed from you.';
 }
 
 /**
@@ -737,7 +740,8 @@ export function createJiraAnswerSink(deps: JiraAnswerSinkDeps): JiraAnswerSink {
     },
 
     postQueuedNotice: async (issueKey, queue, threadRootId = null) => {
-      await postNotice(issueKey, convertMarkdownToAdf(buildJiraQueuedText(queue.maxConcurrent, queue.aheadCount)), 'queued', threadRootId);
+      // Plain text: the priority's name is the site's data, never Markdown.
+      await postNotice(issueKey, createPlainTextAdf(buildJiraQueuedText(queue.maxConcurrent, queue.aheadCount, queue.priorityLabel)), 'queued', threadRootId);
     },
 
     // A hand-over's: it has no comment, so top-level.

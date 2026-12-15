@@ -654,6 +654,8 @@ export const uzDict: Record<string, string> = {
   'taskAgents.sourceBuiltIn': 'o‘rnatilgan standart',
   'taskAgents.explanationText': 'Tracker vazifalari (Jira issue’lari) ustida bir vaqtda ishlashi mumkin bo‘lgan agentlarning eng ko‘p soni. Limitdan oshgan vazifa bitta umumiy navbatda kutadi va biror agent o‘z vazifasini qaytarishi bilan o‘zi boshlanadi. Eslatmalarga javoblar hisobga olinmaydi.',
   'taskAgents.statusText': 'Hozir: {running} ta ishlayapti, {waiting} ta bo‘sh joyni kutyapti.',
+  'taskAgents.waitingByPriorityText': 'Kutyapti: {count} — {breakdown}',
+  'taskAgents.noPriorityLabel': 'ustuvorliksiz',
   'taskAgents.manualEntryText': 'Quyidan raqamni tanlang yoki shu buyruqni boshqa raqam bilan birga yuboring (0 — cheklovsiz).',
   'taskAgents.topicNote': 'Bu butun bot uchun yagona limit — uni General’da o‘zgartiring.',
   'taskAgents.noLimitButton': 'Cheklovsiz',

@@ -34,12 +34,30 @@ import type { JiraAccount } from '../../connectors/jira/client';
  * A comment edit by the connector (`PUT …/comment/{id}`, the answer sink keeping a request's progress note up to date) is the AI
  * account's own edit: the comment's text, `updated` and `updateAuthor` change and the issue's `updated` moves, as in Jira. The
  * test can make the next edits fail ({@link FakeJira.editRefusals}); every edit is kept in {@link FakeJira.editRequests}.
+ *
+ * Priorities are Jira Cloud's default scheme ({@link fakeJiraPriorities}, Highest … Lowest), listed by `GET /priority/search` (paged)
+ * in that order; an issue has none until the test sets one ({@link FakeJira.setPriority}: a changelog entry, `updated` moves).
  */
 
 export interface FakeJiraStatus {
   id: string;
   name: string;
 }
+
+/** One of the site's priorities, as `GET /priority/search` and an issue's `priority` field name it. */
+export interface FakeJiraPriority {
+  id: string;
+  name: string;
+}
+
+/** The site's priorities in its order, highest first: Jira Cloud's default scheme (its ids too). */
+export const fakeJiraPriorities: readonly FakeJiraPriority[] = [
+  { id: '1', name: 'Highest' },
+  { id: '2', name: 'High' },
+  { id: '3', name: 'Medium' },
+  { id: '4', name: 'Low' },
+  { id: '5', name: 'Lowest' },
+];
 
 export interface FakeJiraComment {
   id: string;
@@ -104,6 +122,8 @@ export interface FakeJiraIssue {
   histories: FakeJiraHistory[];
   comments: FakeJiraComment[];
   attachments: FakeJiraAttachment[];
+  /** One of {@link fakeJiraPriorities}; `null` — the issue has no priority. */
+  priorityId: string | null;
 }
 
 /** What a new issue is made of; the rest is filled in as Jira would. */
@@ -225,7 +245,18 @@ export class FakeJira {
       histories: [],
       comments: [],
       attachments: [],
+      priorityId: null,
     });
+  }
+
+  /** @description Give the issue the site's priority `priorityName`, as `author` does in Jira: a changelog entry, and `updated` moves. */
+  setPriority(issueKey: string, priorityName: FakeJiraPriority['name'], author: JiraAccount): void {
+    const priority = fakeJiraPriorities.find((candidate) => candidate.name === priorityName);
+    if (!priority) throw new Error(`fake Jira has no priority ${priorityName}`);
+    const issue = this.getIssue(issueKey);
+    this.addHistory(issue, author, { field: 'priority', fieldId: 'priority', from: issue.priorityId, to: priority.id });
+    issue.priorityId = priority.id;
+    this.touch(issue);
   }
 
   /** @description A comment by a person (not the AI account) — what a requester writes on the issue. Resolves its id. */
@@ -349,6 +380,7 @@ export class FakeJira {
         description: createAdfParagraph(issue.description),
         comment: { total: issue.comments.length, comments: issue.comments },
         attachment: issue.attachments.map((attachment) => this.getAttachmentJson(issue, attachment)),
+        priority: fakeJiraPriorities.find((priority) => priority.id === issue.priorityId) ?? null,
       },
       ...(isChangelogExpanded
         ? { changelog: { startAt: 0, maxResults: issue.histories.length, total: issue.histories.length, histories: [...issue.histories].reverse() } }
@@ -435,6 +467,11 @@ export class FakeJira {
       const maxResults = Number(url.searchParams.get('maxResults') ?? 50);
       const values = group.members.slice(startAt, startAt + maxResults);
       send(200, { startAt, maxResults, total: group.members.length, isLast: startAt + values.length >= group.members.length, values });
+    } else if (method === 'GET' && route === '/priority/search') {
+      const startAt = Number(url.searchParams.get('startAt') ?? 0);
+      const maxResults = Number(url.searchParams.get('maxResults') ?? 50);
+      const values = fakeJiraPriorities.slice(startAt, startAt + maxResults);
+      send(200, { startAt, maxResults, total: fakeJiraPriorities.length, isLast: startAt + values.length >= fakeJiraPriorities.length, values });
     } else if (method === 'GET' && route === '/attachment/meta') {
       send(200, { enabled: true, uploadLimit: this.attachmentUploadLimitBytes });
     } else if (method === 'GET' && attachmentContentMatch) {

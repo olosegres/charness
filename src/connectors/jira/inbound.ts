@@ -34,6 +34,7 @@ import { clearStoredPromptRefresher, setStoredPromptRefresher } from '../../requ
 import { fitBlocksToPrompt, standInRequestId } from './promptSpill';
 import { JiraTrustedGroupGoneError, type JiraTrust } from './trustedGroup';
 import type { TaskAgentSlotDecision, TaskAgentSlots } from '../../trackers/taskAgentSlots';
+import type { JiraPriorityOrder } from './priorityOrder';
 
 /**
  * @description The Jira connector's inbound side (plan J5, D12/D13/D15/D21): a
@@ -120,9 +121,10 @@ export function getJiraRetryDelayMs(baseMs: number, failureCount: number): numbe
 }
 /**
  * `updated` tells the mention scan whether an issue changed at all since it last read its comments; `created` is the time of an
- * issue made already assigned to the AI account, which has no changelog entry to date it by.
+ * issue made already assigned to the AI account, which has no changelog entry to date it by; `priority` orders the task-agent wait
+ * list, read at every poll (`priorityOrder.ts`).
  */
-export const jiraSearchFields = ['status', 'assignee', 'reporter', 'creator', 'created', 'updated'];
+export const jiraSearchFields = ['status', 'assignee', 'reporter', 'creator', 'created', 'updated', 'priority'];
 
 /**
  * @description D12: the window in which a mention is looked for — `max(5 min, 2 × poll interval)`, so a slow poll
@@ -237,7 +239,9 @@ export interface JiraInboundDeps {
   /** The issue reached the cap on updates: one comment saying they are paused until `untilMs` (the answer side). Never rejects. */
   postUpdatesPausedNotice: (issueKey: string, untilMs: number) => Promise<void>;
   /** The bot's one cap on task agents and its wait list; a mention request that answers only bypasses it. */
-  slots: Pick<TaskAgentSlots, 'checkIn' | 'noteStarted' | 'noteStartFailed' | 'dropWaiting' | 'listWaiting' | 'pruneWaiting' | 'onSlotFreed'>;
+  slots: Pick<TaskAgentSlots, 'checkIn' | 'noteStarted' | 'noteStartFailed' | 'dropWaiting' | 'listWaiting' | 'pruneWaiting' | 'onSlotFreed' | 'notePriorities'>;
+  /** The site's priority order: what each issue's priority ranks as in the wait list. */
+  priorities: Pick<JiraPriorityOrder, 'refreshFor' | 'toTrackerPriority'>;
   /**
    * An issue update reached request `requestId`'s session: its next answer goes into the thread of `threadRootId` — the
    * update's newest comment is a reply there — or, `null`, where its answers go by default (the answer side). Never throws.
@@ -446,8 +450,8 @@ export class JiraInbound {
       for (const issue of page.issues) {
         returnedIssueKeys.add(issue.key);
         returnedIssues.set(issue.key, issue);
-        for (const [decisionKey, decision] of await this.decideIssue(issue, mentionWindowMs)) decisions.set(decisionKey, decision);
       }
+      await this.decideReadIssues(page.issues, mentionWindowMs, decisions);
       nextPageToken = page.isLast ? undefined : (page.nextPageToken ?? undefined);
     } while (nextPageToken);
     for (const [decisionKey, decision] of await this.scanIssuesThatLeftHanded(returnedIssues)) decisions.set(decisionKey, decision);
@@ -457,7 +461,7 @@ export class JiraInbound {
       // Kept in the list even when the read fails: a Jira hiccup must not cost the place.
       returnedIssueKeys.add(issueKey);
       const issue = await this.readWaitingIssue(issueKey);
-      if (issue) for (const [decisionKey, decision] of await this.decideIssue(issue, mentionWindowMs)) decisions.set(decisionKey, decision);
+      if (issue) await this.decideReadIssues([issue], mentionWindowMs, decisions);
     }
     // So may a mention held back from its issue update (the cap on updates, a post that failed) by the time it may go.
     for (const issueKey of mentionWindowMs === null ? [] : this.deps.triggerLog.listHeldMentionIssueKeys(this.deps.now())) {
@@ -466,7 +470,7 @@ export class JiraInbound {
       // Not read while its pause or its post's backoff lasts: the scan would skip it anyway.
       if (this.checkIsUpdateRetryPending(issueKey)) continue;
       const issue = await this.readHeldMentionIssue(issueKey);
-      if (issue) for (const [decisionKey, decision] of await this.decideIssue(issue, mentionWindowMs)) decisions.set(decisionKey, decision);
+      if (issue) await this.decideReadIssues([issue], mentionWindowMs, decisions);
     }
     // An issue that left the results is read from scratch if it comes back; the seen-log keeps that from waking twice.
     for (const issueKey of this.lastUpdatedByIssue.keys()) {
@@ -477,6 +481,29 @@ export class JiraInbound {
     const acted = [...decisions].filter(([, decision]) => !quietDecisions.has(decision));
     if (acted.length > 0) console.log(`[jira] poll: ${acted.map(([issueKey, decision]) => `${issueKey} ${decision}`).join(', ')}`);
     return decisions;
+  }
+
+  /**
+   * The issues one read returned — a search page, an issue read by its key — each decided into `decisions`, in order. Their
+   * priorities reach the slots FIRST, so a priority changed and a slot freed in one poll are decided with the new priority.
+   */
+  private async decideReadIssues(issues: readonly JiraIssue[], mentionWindowMs: number | null, decisions: Map<string, JiraIssueDecision>): Promise<void> {
+    await this.notePriorities(issues);
+    for (const issue of issues) {
+      for (const [decisionKey, decision] of await this.decideIssue(issue, mentionWindowMs)) decisions.set(decisionKey, decision);
+    }
+  }
+
+  /**
+   * Tell the slots the priority of every allowlisted issue in `issues` (one outside the allowlist may not even have an issue key),
+   * the site's list read again first when it is due.
+   */
+  private async notePriorities(issues: readonly JiraIssue[]): Promise<void> {
+    const allowlisted = issues.filter((issue) => this.getAllowlistedProject(issue) !== undefined);
+    if (allowlisted.length === 0) return;
+    const { priorities, slots } = this.deps;
+    await priorities.refreshFor(allowlisted.map((issue) => issue.fields.priority));
+    await slots.notePriorities(allowlisted.map((issue) => ({ key: makeJiraKey(issue.key), priority: priorities.toTrackerPriority(issue.fields.priority) })));
   }
 
   /** The issue's project as the allowlist has it, or `undefined` when the issue is outside it. */

@@ -18414,6 +18414,8 @@ export async function startBot(): Promise<void> {
   });
   // A place held for a connector this process no longer serves could never start, and would hold up the others.
   slots.dropUnserved((key) => checkIsServedConversation(key, ENV.servedPlatforms));
+  // A priority stays with a conversation that waits, has an open request or a session record; the rest are issues a poll once read.
+  slots.prunePriorities((key) => requestLedger.listOpenRequestsOf(key).length > 0 || state.getAgent(key) !== null);
   taskAgentSlots = slots;
   topicRequestLedger = requestLedger;
   // The wake-up engine (S4) watches the turns requests start. It is created now
