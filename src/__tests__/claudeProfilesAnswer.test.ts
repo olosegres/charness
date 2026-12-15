@@ -157,7 +157,16 @@ describe('the short claude_profiles answer', () => {
 
   it('a query by role opens with the role\'s launch; verbose is the verdict and the whole report as JSON', () => {
     const report: ClaudeProfilesReport = { ...createReport(), worker: { role: 'reviewer', cli: 'opencode', model: 'openai/gpt-6-astra', effort: 'medium', isBuiltIn: true, unavailable: null } };
-    assert.match(formatClaudeProfilesAnswer(report, null, nowMs), /^reviewer: opencode run --model openai\/gpt-6-astra --variant medium — the bot's default for this role; a model the user or your general delegate skill names wins; no Claude account needed\n/);
+    const openCodeRole = formatClaudeProfilesAnswer(report, null, nowMs).split('\n');
+    assert.match(openCodeRole[0], /^reviewer: opencode run --model openai\/gpt-6-astra --variant medium — the bot's default for this role; a model the user or your general delegate skill names wins; no Claude account needed$/);
+    // The next process is no Claude account: no ✓, no «next process» in the legend.
+    assert.equal(openCodeRole[1], 'Claude accounts (• usable, ✗ not; record the id, tell the user the «name»):');
+    assert.ok(openCodeRole.includes('• console: API credit'), 'the pick of the Claude list is not marked');
+    assert.ok(!openCodeRole.some((line) => line.startsWith('✓ ')));
+    const unavailableRole = { ...createReport(), worker: { role: 'builder' as const, cli: 'claude' as const, model: 'opus', effort: 'medium', isBuiltIn: true, unavailable: 'noClaudeAccount' as const } };
+    assert.ok(!formatClaudeProfilesAnswer(unavailableRole, null, nowMs).split('\n').some((line) => line.startsWith('✓ ')), 'a role that cannot run here: its account comes from a second call');
+    const claudeRole = { ...createReport(), worker: { role: 'testRunner' as const, cli: 'claude' as const, model: 'haiku', effort: 'low', isBuiltIn: true, unavailable: null } };
+    assert.ok(formatClaudeProfilesAnswer(claudeRole, null, nowMs).split('\n').includes('✓ console: API credit'), 'a Claude role keeps its ✓');
     const verbose = formatClaudeProfilesVerboseAnswer(createReport(), null);
     const [verdict, ...json] = verbose.split('\n');
     assert.equal(verdict, 'recommended: console → CLAUDE_CONFIG_DIR=/home/user/.charness/claude-profiles/console (API credit first, as the /limits list allows)');
@@ -201,7 +210,7 @@ describe('the repeat of an unchanged picture', () => {
   it('the repeat answer is the fresh verdict and one line that says since when', () => {
     assert.equal(formatClaudeProfilesRepeatAnswer(createReport(), null, nowMs - 3 * minuteMs, nowMs), [
       'recommended: console → CLAUDE_CONFIG_DIR=/home/user/.charness/claude-profiles/console (API credit first, as the /limits list allows)',
-      'Accounts as in your call 3 min ago (nothing that moves a pick changed since); verbose: true lists every field.',
+      'Accounts as in your call 3 min ago (nothing that moves a pick changed since); full: true lists them again, verbose: true every field.',
     ].join('\n'));
   });
 });

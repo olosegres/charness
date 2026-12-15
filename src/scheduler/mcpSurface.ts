@@ -1985,23 +1985,25 @@ function registerBotTools(
 }
 
 /**
- * @description The text of a `claude_profiles` answer (`utils/claudeProfilesAnswer.ts`): the whole report with `verbose`, else the short
- * answer — or, when the conversation `threadKey` saw a full answer of the same picture within the hour (`memo`), the fresh verdict and
- * one line that says the lists stand. No conversation (a folder token with several topics) or no memo: always the full short answer.
+ * @description The text of a `claude_profiles` answer (`utils/claudeProfilesAnswer.ts`): `verbose` — the whole report; `full` — the short
+ * answer with its account lines whatever was answered before (an agent that no longer holds them: a sub-agent on the same token, a
+ * dropped result); `short` — the same, or, when the conversation `threadKey` saw a full answer of the same picture within the hour
+ * (`memo`), the fresh verdict and one line that says the lists stand. No conversation (a folder token with several topics) or no memo:
+ * always the lines.
  */
 function getClaudeProfilesAnswerText(
   report: ClaudeProfilesReport,
   currentProfile: string | null,
-  isVerbose: boolean,
+  answerShape: ClaudeProfilesAnswerShape,
   threadKey: string | null,
   memo: ClaudeProfilesAnswerMemo | undefined,
 ): string {
   const nowMs = Date.now();
   const fingerprint = buildClaudeProfilesAnswerFingerprint(report, nowMs);
-  const repeatSinceMs = isVerbose || threadKey === null ? null : memo?.getRepeatSince(threadKey, fingerprint, nowMs) ?? null;
+  const repeatSinceMs = answerShape !== 'short' || threadKey === null ? null : memo?.getRepeatSince(threadKey, fingerprint, nowMs) ?? null;
   if (repeatSinceMs !== null) return formatClaudeProfilesRepeatAnswer(report, currentProfile, repeatSinceMs, nowMs);
   if (threadKey !== null) memo?.noteFullAnswer(threadKey, fingerprint, nowMs);
-  return isVerbose ? formatClaudeProfilesVerboseAnswer(report, currentProfile) : formatClaudeProfilesAnswer(report, currentProfile, nowMs);
+  return answerShape === 'verbose' ? formatClaudeProfilesVerboseAnswer(report, currentProfile) : formatClaudeProfilesAnswer(report, currentProfile, nowMs);
 }
 
 /**
@@ -2025,7 +2027,8 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
         'per account: ✓ where the next process goes, • usable, ✗ not and why; its windows (5h, week, Fable: percent used + reset) or its ' +
         'API credit. Record the id and pass it back as `currentProfile`; tell the user the «name». Calling it IS looking at the limits: ' +
         'the bot\'s `[Accounts …]` reminders then wait another interval. Asked again within the hour with nothing changed that moves a ' +
-        'pick, it answers the fresh first line and «Accounts as in your call N min ago». `verbose: true`: the whole report as JSON. ' +
+        'pick, it answers the fresh first line and «Accounts as in your call N min ago» — `full: true` gives the account lines again ' +
+        '(you no longer have them); `verbose: true`: the whole report as JSON. ' +
         'A worker you RESUME: pass `currentProfile` (the profile it last ran on) and `lastRunEndedAt` (when its last run ended — the last ' +
         'write of its log; omitted = cold). The answer then says `resume: …` → continue the session under that account, or opens with ' +
         '`hand over: …` → do NOT resume that worker on another account: give its work to a NEW worker on the account it names (a reviewer ' +
@@ -2080,6 +2083,7 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
           .boolean()
           .optional()
           .describe('The resumed session broke off on a usage limit of `currentProfile`: that account is left out of this answer. Needs `currentProfile`.'),
+        full: z.boolean().optional().describe('The account lines even when nothing changed since your last call (you no longer have them). Omit to get them only when they changed.'),
         verbose: z.boolean().optional().describe('The whole report as JSON (every field), for debugging. Omit for the short answer.'),
       }),
     },
@@ -2103,10 +2107,14 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
       // orchestrates (`limitNotes/`). Resolved like the send tools; a `dir` scope with several bound topics names none: nothing is recorded.
       const resolved = resolveTargetThreadKey(scope, undefined, deps.getThreadsForDirectory);
       if (resolved.ok) deps.noteLimitProfilesCall?.(resolved.threadKey);
-      return textResult(getClaudeProfilesAnswerText(report, currentProfile, args.verbose === true, resolved.ok ? resolved.threadKey : null, deps.claudeProfilesAnswers));
+      const answerShape = args.verbose === true ? 'verbose' : args.full === true ? 'full' : 'short';
+      return textResult(getClaudeProfilesAnswerText(report, currentProfile, answerShape, resolved.ok ? resolved.threadKey : null, deps.claudeProfilesAnswers));
     },
   );
 }
+
+/** What a `claude_profiles` call asked for: the short answer (a repeat when nothing changed), its account lines always, or the JSON. */
+type ClaudeProfilesAnswerShape = 'short' | 'full' | 'verbose';
 
 /** Read the whole request body into a string (the SDK wants the parsed JSON body). */
 function readRequestBody(req: IncomingMessage): Promise<string> {

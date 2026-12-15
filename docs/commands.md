@@ -417,7 +417,8 @@ so one account's usage limit does not stop every topic.
   shape of `charness claude-profiles --json`. Asked again within the hour with nothing changed that
   would move a pick (an account's state, a weekly window by 10 points, the five-hour window past
   90 %), the tool answers the fresh first line and one line saying the accounts are as in that call;
-  a compaction or a new session of that conversation makes the next answer full again.
+  a compaction or a new session of that conversation makes the next answer full again, and an agent that no longer
+  has the lines (a sub-agent of it, say) gets them back with `full: true`.
   **Your `/limits_autoswitch` list says
   which accounts an agent may be pointed at:** once it holds any Claude account, only
   the accounts with an enabled entry there are recommended (to a new worker and to a

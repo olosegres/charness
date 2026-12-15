@@ -340,10 +340,10 @@ describe('the bot-MCP tool digest (lifecycle plan L4)', () => {
       listClaudeProfiles: async ({ model }) => ({ model, relevantBuckets: [], recommended: null, pickReason: 'none', nextAvailable: null, launchOrder: [], profiles: [] }),
     };
     const takenInputs = getBotMcpToolDefinitions(deps, 'telegram').find((definition) => definition.name === 'claude_profiles')?.inputKeys ?? [];
-    assert.deepEqual(takenInputs, ['currentProfile', 'isStoppedByLimit', 'lastRunEndedAt', 'model', 'role', 'verbose']);
+    assert.deepEqual(takenInputs, ['currentProfile', 'full', 'isStoppedByLimit', 'lastRunEndedAt', 'model', 'role', 'verbose']);
     const skillsDir = path.join(__dirname, '..', '..', 'agent-plugin', 'skills');
-    // `verbose` is for debugging: no skill needs to teach it.
-    const namedByTheSkills = takenInputs.filter((input) => input !== 'model' && input !== 'verbose');
+    // `verbose` is for debugging and `full` is taught by the repeat answer itself: no skill needs to teach them.
+    const namedByTheSkills = takenInputs.filter((input) => input !== 'model' && input !== 'verbose' && input !== 'full');
     const namedInputs = new Set<string>();
     for (const folder of fs.readdirSync(skillsDir)) {
       const text = fs.readFileSync(path.join(skillsDir, folder, 'SKILL.md'), 'utf8');
@@ -1712,7 +1712,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
         );
         assert.ok(description.indexOf('/limits auto-switch list') < description.indexOf('A NEW agent'), 'the list is introduced before any "list" wording and before the new-agent rule');
         assert.doesNotMatch(description, /NEVER picked|unless the operator asked|goes to the usable account whose weekly/, 'the old «never an API account unless asked» opening is gone');
-        assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ['currentProfile', 'isStoppedByLimit', 'lastRunEndedAt', 'model', 'role', 'verbose']);
+        assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ['currentProfile', 'full', 'isStoppedByLimit', 'lastRunEndedAt', 'model', 'role', 'verbose']);
         // The resume rules an agent reads: the clock restart of the accounts reminders, the two inputs, the two verdicts, the exception.
         assert.match(description, /Calling it IS looking at the limits: the bot's `\[Accounts …\]` reminders then wait another interval\./);
         assert.match(description, /pass `currentProfile` \(the profile it last ran on\) and `lastRunEndedAt` \(when its last run ended — the last write of its log; omitted = cold\)/);
@@ -1813,7 +1813,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       ((await client.callTool({ name: 'claude_profiles', arguments: args })).content as Array<{ type: string; text: string }>)[0].text;
     const client = await buildClient(fixture.handle.port, buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey }));
     const other = await buildClient(fixture.handle.port, buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadBKey }));
-    const repeatLine = /^Accounts as in your call \d+ min ago \(nothing that moves a pick changed since\); verbose: true lists every field\.$/;
+    const repeatLine = /^Accounts as in your call \d+ min ago \(nothing that moves a pick changed since\); full: true lists them again, verbose: true every field\.$/;
     try {
       const full = await callProfiles(client, {});
       assert.match(full, /\nClaude accounts \(/);
@@ -1826,6 +1826,10 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.equal(resumed[0], 'recommended: default → default profile, set no CLAUDE_CONFIG_DIR (stays on the warm account)');
       assert.match(resumed[1] ?? '', repeatLine);
       assert.match(await callProfiles(other, {}), /\nClaude accounts \(/, 'another conversation never saw the list');
+      // An agent that does not hold the lists (a sub-agent on the same token, a dropped result) gets the SHORT list back, never the JSON.
+      const again = await callProfiles(client, { full: true });
+      assert.match(again, /\nClaude accounts \(/, 'full: true answers the account lines');
+      assert.doesNotMatch(again, /"profiles"|Accounts as in your call/);
       assert.match(await callProfiles(client, { verbose: true }), /\n\{\n "model": null/, 'verbose is always the whole report');
       assert.match(await callProfiles(client, { model: 'unlisted' }), /\n✗ work «Work»: not in the \/limits list/, 'a changed picture: the full answer');
       fixture.claudeProfilesAnswers.forget(threadAKey);

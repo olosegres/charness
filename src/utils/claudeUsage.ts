@@ -644,9 +644,7 @@ function getRelevantClaudeBucketsAsOf(profile: ClaudeProfileUsageView, model: st
 export function checkIsClaudeProfileLaunchable(profile: ClaudeProfileUsageView, model: string | null, nowMs: number): boolean {
   if (profile.billing === 'api') return false;
   const buckets = getRelevantClaudeBucketsAsOf(profile, model, nowMs);
-  if (!checkIsClaudeProfileEligible(profile, buckets, nowMs)) return false;
-  const session = buckets.find((bucket) => bucket.kind === 'session');
-  return session === undefined || session.percent < claudeLaunchSessionCeilingPercent;
+  return checkIsClaudeProfileEligible(profile, buckets, nowMs) && !checkIsClaudeSessionPastLaunchCeiling(buckets, nowMs);
 }
 
 interface ClaudeLaunchRankKey<T extends ClaudeProfileUsageView> {
@@ -1210,9 +1208,27 @@ export function formatClaudeUsageBucket(
 /** A used percent moves a limits fingerprint (the accounts note, the repeat of `claude_profiles`) in steps this wide: a point or two is not worth a message. */
 export const claudeUsageFingerprintStepPercent = 10;
 
-/** @description `percent` in {@link claudeUsageFingerprintStepPercent}-point steps (`0`…`10`), for a fingerprint that ignores small moves. */
-export function getClaudeUsagePercentStep(percent: number): string {
-  return Math.floor(percent / claudeUsageFingerprintStepPercent).toString();
+/** A fingerprint's step of a window whose figure is unknown (stale, or never read). */
+export const claudeUsageUnknownStep = '?';
+
+/** A fingerprint's step of an account with no window at all (billed to API credits, or no figure recorded). */
+export const claudeUsageNoWindowStep = '-';
+
+/**
+ * @description `percent` in {@link claudeUsageFingerprintStepPercent}-point steps (`0`…`10`), for a fingerprint that ignores small
+ * moves; `null` (unknown) is {@link claudeUsageUnknownStep}.
+ */
+export function getClaudeUsagePercentStep(percent: number | null): string {
+  return percent === null ? claudeUsageUnknownStep : Math.floor(percent / claudeUsageFingerprintStepPercent).toString();
+}
+
+/**
+ * @description Whether a NEW worker would not start on an account for want of room in its five-hour window: the window's used percent as
+ * of `nowMs` is at {@link claudeLaunchSessionCeilingPercent} or more. No five-hour window = room.
+ */
+export function checkIsClaudeSessionPastLaunchCeiling(buckets: readonly ClaudeUsageBucket[], nowMs: number): boolean {
+  const session = buckets.find((bucket) => bucket.kind === 'session');
+  return session !== undefined && getClaudeUsagePercentAsOf(session, nowMs) >= claudeLaunchSessionCeilingPercent;
 }
 
 // ── small readers ──

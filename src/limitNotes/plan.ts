@@ -15,7 +15,8 @@
 
 import { formatUsd } from '../utils/claudeApiSpend';
 import {
-  claudeLaunchSessionCeilingPercent,
+  checkIsClaudeSessionPastLaunchCeiling,
+  claudeUsageNoWindowStep,
   describeClaudeLaunchOutcome,
   formatClaudeUsageRelativeReset,
   getClaudeUsageBucket,
@@ -226,12 +227,6 @@ function getSessionPercent(entry: ClaudeProfileReportEntry, nowMs: number): numb
   return bucket === null ? null : getClaudeUsagePercentAsOf(bucket, nowMs);
 }
 
-/** Whether a NEW worker would not start on the account for want of room in its five-hour window (the launch ceiling). */
-function checkIsSessionFull(entry: ClaudeProfileReportEntry, nowMs: number): boolean {
-  const percent = getSessionPercent(entry, nowMs);
-  return percent !== null && percent >= claudeLaunchSessionCeilingPercent;
-}
-
 /** A weekly window's used percent as of `nowMs` and the time to its reset (`null` when none is ahead). */
 interface WeeklyFigure {
   percent: number;
@@ -276,11 +271,8 @@ export function checkHasFreshLimitUsage(report: ClaudeProfilesReport): boolean {
     && (entry.billing === 'api' ? report.launchOrder.includes(entry.name) : !entry.isUsageStale && entry.buckets.length > 0));
 }
 
-const unknownStep = '?';
-const noWindowStep = '-';
-
 function getWeeklyStep(figure: WeeklyFigure | null): string {
-  return figure === null ? unknownStep : getClaudeUsagePercentStep(figure.percent);
+  return getClaudeUsagePercentStep(figure?.percent ?? null);
 }
 
 /**
@@ -291,11 +283,11 @@ function getWeeklyStep(figure: WeeklyFigure | null): string {
  */
 export function buildLimitNoteFingerprint(report: ClaudeProfilesReport, openCodeUsage: OpenCodeProviderUsages, nowMs: number): string {
   const accounts = listOfferedEntries(report).map((entry) => {
-    const weeklyStep = entry.billing === 'api' ? noWindowStep : getWeeklyStep(getEntryWeeklyFigure(entry, nowMs));
-    return `${entry.name}:${weeklyStep}${entry.isEligible ? 'u' : 'x'}${checkIsSessionFull(entry, nowMs) ? 'f' : 'o'}`;
+    const weeklyStep = entry.billing === 'api' ? claudeUsageNoWindowStep : getWeeklyStep(getEntryWeeklyFigure(entry, nowMs));
+    return `${entry.name}:${weeklyStep}${entry.isEligible ? 'u' : 'x'}${checkIsClaudeSessionPastLaunchCeiling(entry.buckets, nowMs) ? 'f' : 'o'}`;
   });
   const chatGptUsage = getChatGptUsage(openCodeUsage);
-  const chatGptStep = chatGptUsage === undefined ? noWindowStep : getWeeklyStep(getChatGptWeeklyFigure(chatGptUsage, nowMs));
+  const chatGptStep = chatGptUsage === undefined ? claudeUsageNoWindowStep : getWeeklyStep(getChatGptWeeklyFigure(chatGptUsage, nowMs));
   return [`rec=${report.recommended ?? 'none'}`, ...accounts, `gpt=${chatGptStep}`].join('|');
 }
 

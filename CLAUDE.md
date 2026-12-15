@@ -175,7 +175,7 @@ per-backend controls are optional methods the bot checks before calling.
   OpenCode's own store login of a provider (`id: 'default'`; its `auth.json` is never rewritten, its name is the bot's — `state.openCodeDefaultLabels`) or a
   NAMED login in `DATA_DIR/opencode-profiles/<id>/` (`provider`, `label`, its own `auth.json` and OpenCode server; a rung / topic carries `account`).
   `/accounts` lists Claude and OpenCode accounts in one screen (`utils/accountsScreenPlan.ts`); agents get every one, with the environment to launch a
-  worker on it, in `claude_profiles.openCodeAccounts`.
+  worker on it, in the OpenCode lines of `claude_profiles` (`openCodeAccounts` with `verbose`).
 - **Claude account profiles** (`/accounts` — also the OpenCode accounts' switch / add / remove entry; hidden aliases `/account`, `/connect`, `/disconnect`; `utils/claudeProfiles.ts`, `commands/claudeAccounts.ts`). Several
   subscription logins kept side by side: a profile is a config directory under `DATA_DIR/claude-profiles/<name>/`
   handed to the CLI through `CLAUDE_CONFIG_DIR` at EVERY spawn (the `ClaudeConfigDirReader` seam in

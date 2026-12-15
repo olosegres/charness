@@ -11,7 +11,8 @@
 import { formatUsd } from './claudeApiSpend';
 import {
   claudeChainExclusionWords,
-  claudeLaunchSessionCeilingPercent,
+  checkIsClaudeSessionPastLaunchCeiling,
+  claudeUsageNoWindowStep,
   describeClaudeChainExclusions,
   describeClaudeLaunchOutcome,
   describeClaudeProfileLaunch,
@@ -178,10 +179,12 @@ function formatOpenCodeSection(accounts: readonly OpenCodeWorkerAccount[], nowMs
  * with the environment a launch needs. No email, no empty field, nothing the agent cannot act on — the full report is `verbose`.
  */
 export function formatClaudeProfilesAnswer(report: ClaudeProfilesReport, currentProfile: string | null, nowMs: number): string {
-  const pickedName = getNextProcessProfile(report);
+  // A role that launches on OpenCode, or cannot run here (its account comes from a second call), starts no process on this list.
+  const isClaudeLaunch = report.worker === undefined || (report.worker.cli === 'claude' && report.worker.unavailable === null);
+  const pickedName = isClaudeLaunch ? getNextProcessProfile(report) : null;
   return [
     ...buildClaudeProfilesVerdictLines(report, currentProfile),
-    `Claude accounts (✓ next process, • usable, ✗ not; record the id, tell the user the «name»):`,
+    `Claude accounts (${isClaudeLaunch ? '✓ next process, ' : ''}• usable, ✗ not; record the id, tell the user the «name»):`,
     ...report.profiles.map((entry) => formatClaudeAccountLine(entry, pickedName, nowMs)),
     ...formatOpenCodeSection(report.openCodeAccounts ?? [], nowMs),
   ].join('\n');
@@ -199,24 +202,16 @@ export const claudeProfilesRepeatWindowMs = 60 * 60_000;
 
 const msPerMinute = 60_000;
 
-const unknownStep = '?';
-const noWindowStep = '-';
-
-/** A window's used percent in 10-point steps as of `nowMs`, `?` when the figure is stale or missing. */
-function getWindowStep(bucket: ClaudeUsageBucket | undefined, isStale: boolean, nowMs: number): string {
-  return bucket === undefined || isStale ? unknownStep : getClaudeUsagePercentStep(getClaudeUsagePercentAsOf(bucket, nowMs));
-}
-
 /** Whether a NEW worker would not start on it for want of room in its five-hour window (the launch ceiling): `f` / `o`. */
 function getSessionCeilingMark(buckets: readonly ClaudeUsageBucket[], nowMs: number): string {
-  const session = buckets.find((bucket) => bucket.kind === 'session');
-  return session !== undefined && getClaudeUsagePercentAsOf(session, nowMs) >= claudeLaunchSessionCeilingPercent ? 'f' : 'o';
+  return checkIsClaudeSessionPastLaunchCeiling(buckets, nowMs) ? 'f' : 'o';
 }
 
-/** The weekly windows of `buckets` (shared and Fable) in steps, `-` for an account with none. */
+/** The weekly windows of `buckets` (shared and Fable) in steps (`?` stale), `-` for an account with none. */
 function getWeeklySteps(buckets: readonly ClaudeUsageBucket[], isStale: boolean, nowMs: number): string {
   const weekly = buckets.filter((bucket) => bucket.kind !== 'session');
-  return weekly.length === 0 ? noWindowStep : weekly.map((bucket) => getWindowStep(bucket, isStale, nowMs)).join(',');
+  if (weekly.length === 0) return claudeUsageNoWindowStep;
+  return weekly.map((bucket) => getClaudeUsagePercentStep(isStale ? null : getClaudeUsagePercentAsOf(bucket, nowMs))).join(',');
 }
 
 /**
@@ -244,7 +239,7 @@ export function formatClaudeProfilesRepeatAnswer(report: ClaudeProfilesReport, c
   const minutesAgo = Math.max(0, Math.round((nowMs - sinceMs) / msPerMinute));
   return [
     ...buildClaudeProfilesVerdictLines(report, currentProfile),
-    `Accounts as in your call ${minutesAgo} min ago (nothing that moves a pick changed since); verbose: true lists every field.`,
+    `Accounts as in your call ${minutesAgo} min ago (nothing that moves a pick changed since); full: true lists them again, verbose: true every field.`,
   ].join('\n');
 }
 
