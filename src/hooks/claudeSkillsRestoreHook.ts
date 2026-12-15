@@ -36,11 +36,11 @@ import {
   claudeSkillRecordKeys,
   collectClaudeEpochSkills,
   planClaudeSkillsRestore,
-  readAgentLaunchedAtMs,
   skillsRestorePartMaxChars,
   skillsRestoreTexts,
 } from '../utils/skillsRestore';
 import { diskSkillFolderReader } from '../utils/skillFileReader';
+import { readAgentLaunchedAtMs } from '../utils/agentLaunchTime';
 
 /** The `SessionStart` source of a compaction. */
 const compactSource = 'compact';

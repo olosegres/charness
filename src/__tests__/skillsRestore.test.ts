@@ -14,14 +14,12 @@ import {
   buildClaudeSkillsRestoreParts,
   buildSkillsRestoreText,
   claudeSkillBaseDirPrefix,
-  agentLaunchedAtVariableName,
   buildSkillChanges,
   collectClaudeEpochSkills,
   getOpenCodeLoadedSkills,
   parseSkillsRestoreList,
   planClaudeSkillsRestore,
   planOpenCodeSkillsRestore,
-  readAgentLaunchedAtMs,
   renderSkillsRestoreList,
   renderSkillsRestoreSection,
   skillsRestoreHeader,
@@ -35,6 +33,7 @@ import {
   type SkillsRestoreEntry,
 } from '../utils/skillsRestore';
 import { minSkillsReattachCarriedClaudeCodeVersion } from '../utils/claudeCodeVersion';
+import { agentLaunchedAtVariableName, readAgentLaunchedAtMs } from '../utils/agentLaunchTime';
 
 const skillsRoot = '/home/user/project/.claude/skills';
 const pluginSkillsRoot = '/home/user/charness/agent-plugin/skills';

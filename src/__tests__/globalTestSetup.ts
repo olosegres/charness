@@ -42,7 +42,7 @@ import path from 'node:path';
 import '../connectors/telegram/sessionKeyCodec';
 import '../connectors/jira/sessionKeyCodec';
 import { botHandshakeEnvironmentNames } from '../utils/agentEnvironment';
-import { agentLaunchedAtVariableName } from '../utils/skillsRestore';
+import { agentLaunchedAtVariableName } from '../utils/agentLaunchTime';
 
 // A FRESH dir, never a pid-named one: a pid-named path may already exist, left behind by another
 // account's run before a pid wrap, and `mkdirSync({ recursive: true })` would silently adopt that

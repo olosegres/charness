@@ -77,8 +77,9 @@ import { enDict } from '../i18n/en';
 import { compactionChecklistSkillsItem, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../utils/compactOnIdle';
 import { claudeLaunchSettingsFileStems, getClaudeLaunchSettingsFileName, getSkillsRestoreOrderDir } from '../utils/claudeCompactHook';
 import { claudeFullAutoCompactWindowTokens } from '../utils/claudeAutoCompactWindow';
-import { agentLaunchedAtVariableName, claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars, skillsRestoreSlotCount } from '../utils/skillsRestore';
+import { claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars, skillsRestoreSlotCount } from '../utils/skillsRestore';
 import { minSkillsReattachCarriedClaudeCodeVersion } from '../utils/claudeCodeVersion';
+import { agentLaunchedAtVariableName } from '../utils/agentLaunchTime';
 import { instanceSettingsFileName } from '../instanceSettings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -92,7 +93,7 @@ const topicKey = `${group.id}:${topicThreadId}`;
 const launchLine = 'Launching Telegraf bot (long polling';
 /** What the bot logs when a compaction gave the agent skills twice, and how the topic's line opens. */
 const skillsTwiceLogText = 'a compaction gave the agent skills twice';
-const skillsTwiceNoticeStart = '🔁 This compaction gave the agent the same skill(s) twice:';
+const skillsTwiceNoticeStart = '🔁 This compaction gave the agent the same skill twice:';
 
 const bootTimeoutMs = 60 * 1000;
 const replyTimeoutMs = 20 * 1000;

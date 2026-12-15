@@ -28,7 +28,9 @@ const waitStepMs = 25;
 const waitTimeoutMs = 10_000;
 const trackerKey: SessionKey = { platform: 'jira', space: 'PROJ', thread: 'PROJ-1' };
 const skills = [{ name: 'big-skill', chars: 40_000 }, { name: 'small-skill', chars: 2_000 }];
-const expectedNotice = `🔁 This compaction gave the agent the same skill(s) twice: big-skill, small-skill — about ${formatTokenCount(10_500)} extra tokens. Nothing to do right now; if you see this often, tell the bot's maintainers. Switch it off in /compact_on_idle in General.`;
+const expectedNotice = `🔁 This compaction gave the agent the same skills twice: big-skill, small-skill — about ${formatTokenCount(10_500)} extra tokens. Nothing to do right now; if you see this often, tell the bot's developers. Switch it off in /compact_on_idle in General.`;
+/** One skill reads in the singular. */
+const expectedOneSkillNotice = "🔁 This compaction gave the agent the same skill twice: small-skill — about 500 extra tokens. Nothing to do right now; if you see this often, tell the bot's developers. Switch it off in /compact_on_idle in General.";
 
 let harness: CommandHarness;
 let compaction: ReturnType<typeof createCompaction>;
@@ -113,7 +115,7 @@ describe('the skills-given-twice note: its switch and its line, through the comp
     assert.equal(readStoredSwitch(), true, 'a tap from a topic changes nothing');
   });
 
-  it('ON: one silent line in the topic — the skills and the extra tokens, never pinned; a tracker issue and an empty report post nothing', async () => {
+  it('ON: one silent line in the topic — the skills and the extra tokens, never pinned, one skill in the singular; a tracker issue and an empty report post nothing', async () => {
     const repliesBefore = harness.replies.length;
     await compaction.noteSkillsGivenTwice(harness.key, skills);
     const posted = harness.replies.slice(repliesBefore);
@@ -122,9 +124,12 @@ describe('the skills-given-twice note: its switch and its line, through the comp
     assert.deepEqual(posted[0].extra, { disable_notification: true }, 'silent, and no pin option');
     assert.equal(posted[0].options, undefined);
 
+    await compaction.noteSkillsGivenTwice(harness.key, [skills[1]]);
+    assert.equal(harness.replies.at(-1)?.text, expectedOneSkillNotice, 'one skill: the singular');
+
     await compaction.noteSkillsGivenTwice(trackerKey, skills);
     await compaction.noteSkillsGivenTwice(harness.key, []);
-    assert.equal(harness.replies.length, repliesBefore + 1);
+    assert.equal(harness.replies.length, repliesBefore + 2);
   });
 
   it('back OFF from General: nothing reaches the topic again', async () => {

@@ -26,7 +26,8 @@ import {
   type SkillsRestoreHookArguments,
   type SlotChainTimings,
 } from '../hooks/claudeSkillsRestoreHook';
-import { agentLaunchedAtVariableName, claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars } from '../utils/skillsRestore';
+import { claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars } from '../utils/skillsRestore';
+import { agentLaunchedAtVariableName } from '../utils/agentLaunchTime';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-restore-hook-'));

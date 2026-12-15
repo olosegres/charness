@@ -25,7 +25,7 @@
  * — the orchestration lives in `adapters/claudeJsonStreamAdapter.ts`.
  */
 
-import { agentLaunchedAtVariableName } from './skillsRestore';
+import { agentLaunchedAtVariableName } from './agentLaunchTime';
 import * as fs from 'fs';
 import * as path from 'path';
 import { StringDecoder } from 'string_decoder';

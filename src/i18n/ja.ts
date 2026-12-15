@@ -525,6 +525,7 @@ export const jaDict: Record<string, string> = {
   'compact.summaryHeader': '📄 圧縮の要約:',
   'compact.selfReviewHeader': '💡 エージェントの自己分析: 同じミスを繰り返さないために指示で直すべきこと',
   'compact.skillsGivenTwiceNotice': '🔁 今回の圧縮で、エージェントに同じスキルが二重に渡されました：{skills}。その分、約{tokens}トークン余計に消費しました。今は対応不要です。よく見かける場合は、ボットの開発者に伝えてください。このお知らせは General トピックの /compact_on_idle でオフにできます。',
+  'compact.skillsGivenTwiceNoticeOne': '🔁 今回の圧縮で、エージェントに同じスキルが二重に渡されました：{skills}。その分、約{tokens}トークン余計に消費しました。今は対応不要です。よく見かける場合は、ボットの開発者に伝えてください。このお知らせは General トピックの /compact_on_idle でオフにできます。',
   'compact.start_agent_first': 'アクティブなセッションがありません。先にエージェントを起動してください（/claude または /opencode）。',
   'compact.unsupported_backend': '{label} ではコンテキストの圧縮はサポートされていません。',
   'compact.model_unresolved': '⚠️ 圧縮できません: このセッションのモデルが解決できません。/model で選択してから再試行してください。',

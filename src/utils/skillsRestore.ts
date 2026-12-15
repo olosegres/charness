@@ -114,20 +114,6 @@ export const skillsRestoreTexts: SkillsRestoreTexts = {
   skillFileLine: 'Skill file: {file}',
 };
 
-/**
- * The variable the bot launches a Claude process with (`jsonStreamHost.ts` `buildWrapperScript`): the time of the launch, in ms since
- * the epoch. The restore's hook inherits the CLI's environment (measured on 2.1.347) and reads it to tell which skill loads THIS
- * process made — the ones Claude Code re-attaches by itself. Bot-to-hook plumbing, never a setting: nobody sets it by hand.
- */
-export const agentLaunchedAtVariableName = 'CHARNESS_AGENT_LAUNCHED_AT_MS';
-
-/** @description The launch time {@link agentLaunchedAtVariableName} holds, `null` when it is unset or no time. */
-export function readAgentLaunchedAtMs(environment: Readonly<Record<string, string | undefined>>): number | null {
-  const value = environment[agentLaunchedAtVariableName];
-  if (value === undefined || !/^\d+$/.test(value)) return null;
-  return Number(value);
-}
-
 /** The file a Claude skill's text is in, inside its base directory. */
 export const claudeSkillFileName = 'SKILL.md';
 
@@ -732,7 +718,7 @@ function getClaudeCarriedSkillBody(epoch: ClaudeEpochSkills, name: string, baseD
  * The copy is believed only from a CLI measured to carry it (`cliVersion`, the version the transcript's newest record names, at
  * least `minSkillsReattachCarriedClaudeCodeVersion`): 2.1.322 re-attached newest first within ~100,000 characters and could drop a
  * skill, and the versions between were never measured. An older or unknown CLI gets every skill whole, as before.
- * `processLaunchedAtMs` is when the bot launched the process compacting now (`agentLaunchedAtVariableName`), `null` when unknown.
+ * `processLaunchedAtMs` is when the bot launched the process compacting now (`agentLaunchTime.ts`), `null` when unknown.
  */
 export function planClaudeSkillsRestore(
   epoch: ClaudeEpochSkills,

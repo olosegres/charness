@@ -162,7 +162,7 @@ shows were loaded since the previous compaction, each with its current text read
 which the part names under the base directory as `Skill file: <path>` (`utils/skillsRestore.ts`) — except a skill Claude Code
 puts back itself at THIS compaction: one of its re-attach of the PREVIOUS compaction (`invoked_skills`, at the start of the epoch
 the hook reads), or one THIS process loaded — a load record whose `timestamp` is at or after the launch time the wrapper hands the
-process (`CHARNESS_AGENT_LAUNCHED_AT_MS`, `agentLaunchedAtVariableName`; the hook inherits the CLI's environment): unchanged → one
+process (`CHARNESS_AGENT_LAUNCHED_AT_MS`, `utils/agentLaunchTime.ts`; the hook inherits the CLI's environment): unchanged → one
 «already in your context» line, changed since its load → only its changed lines (`buildSkillChanges`), deleted since → a «do not
 follow it» line (the CLI puts its stored copy back whatever the file says; only `/clear` empties its list) (`planClaudeSkillsRestore`) — only on a CLI of
 at least `minSkillsReattachCarriedClaudeCodeVersion` (2.1.347), read from the transcript's newest record (`version`;

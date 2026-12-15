@@ -600,7 +600,8 @@ export function createCompaction(ports: CompactionPorts) {
     if (!checkIsTelegramKey(key) || !readCompactionSettings().isSkillsGivenTwiceAlertEnabled) return;
     await withThreadLocale(key, () => replyToThread(
       key,
-      t('compact.skillsGivenTwiceNotice', { skills: skills.map((skill) => skill.name).join(', '), tokens: formatTokenCount(tokens) }),
+      // One skill reads in the singular: `t` has no plural forms, so the notice is a pair of keys.
+      t(skills.length === 1 ? 'compact.skillsGivenTwiceNoticeOne' : 'compact.skillsGivenTwiceNotice', { skills: skills.map((skill) => skill.name).join(', '), tokens: formatTokenCount(tokens) }),
       { disable_notification: true },
     ));
   }
