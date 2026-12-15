@@ -138,7 +138,7 @@ export async function waitUntil(description: string, check: () => boolean, limit
 
 /**
  * The stand-in for `xcrun simctl`: devices are files under `$FAKE_SIM/dev/<udid>` (name, state, availability); every call is one line of `$FAKE_SIM/calls.log`. `runtime list -j` prints the file
- * `$FAKE_RUNTIME_JSON` (nothing without it), `getenv <udid> SIMULATOR_ROOT` prints `$FAKE_SIM_ROOT` (nothing else of `getenv`).
+ * `$FAKE_RUNTIME_JSON` (nothing without it), `getenv <udid> SIMULATOR_ROOT` prints `$FAKE_SIM_ROOT`, `spawn` fails when its arguments hold the word FAKE_SPAWN_FAIL and does nothing otherwise.
  */
 const fakeXcrun = `#!/bin/bash
 sim=\${FAKE_SIM:?}
@@ -215,6 +215,10 @@ case $command in
   getenv)
     [ "$2" = SIMULATOR_ROOT ] && [ -n "\${FAKE_SIM_ROOT:-}" ] || { echo "Invalid environment variable: $2" >&2; exit 1; }
     printf '%s\\n' "$FAKE_SIM_ROOT"
+    ;;
+  spawn)
+    # FAKE_SPAWN_FAIL: a word of the call that makes it fail (\`launchctl\`: every launchctl call, \`bootout\`: that one only).
+    case " $* " in *" \${FAKE_SPAWN_FAIL:-none} "*) echo "launchctl: Operation not permitted" >&2; exit 1 ;; esac
     ;;
   delete)
     case $1 in

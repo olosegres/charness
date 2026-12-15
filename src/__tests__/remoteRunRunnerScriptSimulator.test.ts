@@ -53,6 +53,8 @@ describe('the device of a project copy, job after job', { skip: rsyncSkip }, () 
       `simctl create charness-${slugA} ${deviceTypeId} ${runtimeId}`,
       `simctl boot ${udidOne}`,
       `simctl bootstatus ${udidOne}`,
+      `simctl spawn ${udidOne} launchctl disable user/foreground/com.apple.PosterBoard`,
+      `simctl spawn ${udidOne} launchctl bootout user/foreground/com.apple.PosterBoard`,
       `simctl shutdown ${udidOne}`,
     ]);
     const allCalls = readFakeCalls(sims);

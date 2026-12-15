@@ -2,11 +2,11 @@
  * @description `runner-scripts/runner.sh` against Xcode 27's runtime remount (Apple's known issue 191574717: a simulator whose runtime disk image is remounted is shut down without warning; on 2026-12-16 its app ran on as a
  * child of launchd at 900 % CPU for an hour and the job waited 40 minutes). This file: the apps a dead simulator leaves behind are ended — matched by the device's own folder in their program's path, never by name, never
  * another device's — after the job's shutdown step and before the next boot; the step waits for the runtimes to settle after the Mac started (and for a runtime of the job's that is not ready at any time); `probe` says
- * so; the look at a running job's simulator tells a lost one from a healthy one and from a job that shuts its own device down.
+ * so; the look at a running job's simulator tells a lost one from a healthy one and from a job that shuts its own device down; the wallpaper extensions are turned off after the boot and a failure there never fails the job.
  * A healthy job under the watch (two real looks) is never stopped; the job that IS stopped because its simulator was lost is `remoteRunRunnerScriptSimulatorLost.test.ts` (its cases wait for the watch's looks, ~10 s each).
  *
  * The Simulator is a stand-in (`remoteRunRunnerJobKit.ts`). The parts that only a real Mac can show — the JSON `simctl runtime list -j` really prints, `simctl getenv <udid> SIMULATOR_ROOT`, the path and parent a real
- * simulator app has in `ps` — are measured by hand on the Mac (`src/remoteRun/README.md` § A simulator's health).
+ * simulator app has in `ps`, `launchctl` inside a simulator — are measured by hand on the Mac (`src/remoteRun/README.md` § A simulator's health).
  *
  * rsync is needed for the jobs (the apply step): a local run without it SKIPS those cases with the reason, CI installs it and fails without.
  *
@@ -19,7 +19,7 @@ import { spawn, spawnSync, type ChildProcess } from 'child_process';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { addFakeDevice, getRunEnvironment, readFakeDevices, runJob, waitUntil } from './remoteRunRunnerJobKit';
+import { addFakeDevice, getRunEnvironment, readFakeCalls, readFakeDevices, runJob, waitUntil } from './remoteRunRunnerJobKit';
 import { scriptPath } from './remoteRunRunnerScriptKit';
 import { iosJob, root, rsyncSkip, sims, slugA, state, udidOne, udidTwo, useSimulatorHarness } from './remoteRunRunnerScriptSimulatorKit';
 
@@ -361,6 +361,25 @@ describe('the watch over a healthy job', { skip: rsyncSkip }, () => {
     assert.ok(!outcome.log.includes('was lost'), outcome.log);
     assert.equal(fs.existsSync(path.join(outcome.jobDir, 'simulator-lost')), false);
     assert.equal(readFakeDevices(sims)[udidOne].state, 'Shutdown');
+  });
+});
+
+describe('the wallpaper extensions of a booted device', { skip: rsyncSkip }, () => {
+  it('are turned off after `bootstatus`; a refusal never costs the job its device or its run, and says what it was', () => {
+    const refused = runJob(state.workDir, iosJob(slugA, 'box1-aaaaaa'), { ...sims.environment, FAKE_SPAWN_FAIL: 'launchctl' });
+    assert.equal(refused.exit, '0', refused.log);
+    assert.equal(fs.readFileSync(path.join(root, 'seen'), 'utf8').trim(), `UDID=${udidOne}`);
+    assert.ok(refused.log.includes("remote-run: could not turn the simulator's wallpaper extensions (PosterBoard) off (launchctl: Operation not permitted): the job goes on with them"), refused.log);
+    assert.ok(!readFakeCalls(sims).some((call) => call.includes('launchctl bootout')), 'no bootout after a refused disable');
+
+    const notRunning = runJob(state.workDir, iosJob(slugA, 'box1-bbbbbb'), { ...sims.environment, FAKE_SPAWN_FAIL: 'bootout' });
+    assert.equal(notRunning.exit, '0', notRunning.log);
+    assert.ok(notRunning.log.includes("remote-run: turned the simulator's wallpaper extensions (PosterBoard) off for its next boots; stopping them in this one said: launchctl: Operation not permitted"), notRunning.log);
+
+    const done = runJob(state.workDir, iosJob(slugA, 'box1-cccccc'), sims.environment);
+    assert.ok(done.log.includes("remote-run: turned the simulator's wallpaper extensions (PosterBoard) off\n"), done.log);
+    const calls = readFakeCalls(sims);
+    assert.ok(calls.lastIndexOf(`simctl bootstatus ${udidOne}`) < calls.lastIndexOf(`simctl spawn ${udidOne} launchctl disable user/foreground/com.apple.PosterBoard`), 'after the boot finished');
   });
 });
 

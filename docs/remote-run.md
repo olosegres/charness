@@ -317,7 +317,7 @@ verified — it may not see it, and then that Simulator is not silenced. Jobs of
 **When Xcode pulls the runtime out from under a simulator.** Xcode 27 shuts a simulator down without warning when the runtime it runs from is remounted
 (Apple's known issue 191574717, still open in the Xcode 27.3 release notes) — on a Mac that has just started, and possibly when another account of the Mac starts
 Xcode. The app under test may then run on alone at full CPU (measured: 9–10 cores for an hour) while the job's tests wait out their timeouts for an app that no longer
-answers. A paired Mac guards against it in three ways:
+answers. A paired Mac guards against it in four ways:
 - **After the Mac starts, iOS jobs wait for the runtimes.** For 20 minutes after a start the step that boots a job's simulator first waits until the job's
   runtime (`xcrun simctl runtime list -j`, asked every 15 s) is Ready, mounted, and has stayed on the same mount for 10 minutes; at any time it waits for a runtime of
   the job's that is listed but not ready or not mounted. It waits 20 minutes at most, then boots anyway and says so; the wait counts against the job's `--timeout`.
@@ -331,6 +331,10 @@ answers. A paired Mac guards against it in three ways:
 - **What a dead simulator leaves running is ended.** After the job's shutdown step, and before the device boots for the next job, every process whose program lies in
   that device's own folder (`~/Library/Developer/CoreSimulator/Devices/<udid>/`, the apps installed on it) gets a TERM, and a KILL 3 s later — matched by the device's
   folder, never by an app's name, so another job's device and the account's own apps are never touched.
+- **The wallpaper extensions are turned off.** Right after the boot the runner runs `xcrun simctl spawn <udid> launchctl disable user/foreground/com.apple.PosterBoard`
+  and `… bootout …`: on every boot PosterBoard otherwise pre-renders its gallery — about 50 extension processes, each near a full core, while the job builds and launches.
+  The disable keeps it off for the device's next boots too. This is a third-party measurement, not Apple documentation; the Lock and Home screens, alerts and the Share
+  sheet still work, but the wallpaper may draw black. A failure is one line in the job's log, never a failed job.
 
 ## Advanced: a runner over plain ssh
 

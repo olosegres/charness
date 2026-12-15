@@ -2002,6 +2002,23 @@ describe_ios_runtime_wait() {
   printf 'iOS jobs wait up to %s min more: the Mac started %s min ago and its Simulator runtimes may still be remounted' "$(((ios_settle_boot_window_sec - age + 59) / 60))" "$((age / 60))"
 }
 
+# Turn off the wallpaper (Poster) extensions inside booted device $1: on every boot PosterBoard pre-renders its gallery — about 50 extension processes on 2026-12-16, each near a full core, while the job builds and launches.
+# `launchctl disable` keeps it off for the device's next boots (a third-party measurement, not Apple documentation: the TPComm and caloryn projects, Xcode 27.0), `bootout` stops it in this one. Never a failure of the job:
+# whatever happens is one line in its log. Output scratch file: $2.
+quiet_device_wallpaper() {
+  local udid=$1 output_file=$2 service=user/foreground/com.apple.PosterBoard
+  if ! run_bounded "$ios_device_spawn_sec" xcrun simctl spawn "$udid" launchctl disable "$service" > "$output_file" 2>&1; then
+    say "could not turn the simulator's wallpaper extensions (PosterBoard) off ($(tail -n 1 "$output_file" | cut -c1-200)): the job goes on with them"
+    return 0
+  fi
+  if run_bounded "$ios_device_spawn_sec" xcrun simctl spawn "$udid" launchctl bootout "$service" > "$output_file" 2>&1; then
+    say "turned the simulator's wallpaper extensions (PosterBoard) off"
+  else
+    say "turned the simulator's wallpaper extensions (PosterBoard) off for its next boots; stopping them in this one said: $(tail -n 1 "$output_file" | cut -c1-200)"
+  fi
+  return 0
+}
+
 # Write down, in `p/<slug>/ios-simulator-root`, the runtime root booted device $1 runs from (`simctl getenv <udid> SIMULATOR_ROOT`, else IPHONE_SIMULATOR_ROOT) — what the watch of the job looks at; no file when it cannot be told.
 # Output scratch file: $2.
 record_simulator_root() {
@@ -2093,6 +2110,7 @@ cmd_ios_device() {
     rm -f "$available_file" "$output_file"
     return 1
   fi
+  quiet_device_wallpaper "$udid" "$output_file"
   record_simulator_root "$udid" "$output_file"
   rm -f "$available_file" "$output_file"
   say "the simulator $device_name ($udid) is booted"
