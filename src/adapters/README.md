@@ -143,7 +143,9 @@ same tmux name and host dir per conversation:
   tasks ~5 s later (probe 2026-10-04).
 
 **Launch hooks** (`--settings`, `utils/claudeCompactHook.ts`): a `PreCompact` hook (the summary guidance for the CLI's own
-compaction), the todo lists' `PostToolUse` inbox hook and — json-stream and per-turn only, never the frozen tmux backend —
+compaction; its script is `DATA_DIR/claude-pre-compact-hook.sh`, rewritten at every launch, and the settings carry only `sh <that
+file>` — the CLI echoes the command into the conversation after every compaction, so an inline script cost ~3k tokens each
+time), the todo lists' `PostToolUse` inbox hook and — json-stream and per-turn only, never the frozen tmux backend —
 the send's end-turn hook and the skills restore. The end-turn hook (TGC-69) is a second `PostToolUse` group whose matcher is
 the bot's `mcp__charness__send_messages_to_user` (`hooks/claudeSendEndTurnHook.ts`, the bot's own `node`, 10 s `timeout`): when
 the agent marked the send `end_turn: true` and the tool's result confirms every item landed (`scheduler/sentReplyRule.ts`), it

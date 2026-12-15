@@ -15,8 +15,10 @@ import path from 'path';
 import {
   buildClaudeLaunchHookSettings,
   buildPreCompactHookCommand,
+  buildPreCompactHookFileCommand,
   buildSkillsRestoreHookCommands,
   claudeCompactHookSettingsFileName,
+  claudePreCompactHookScriptFileName,
   claudeSkillsRestoreHookPath,
   claudeLaunchSettingsFileStems,
   getClaudeLaunchSettingsFileName,
@@ -403,10 +405,11 @@ test('prepareClaudeCompactHookFlags: writes the settings file and returns the --
       `${getHookCompactionInstruction(true)}\n`,
     );
     assert.deepEqual(
-      fs.readdirSync(dataDir),
-      [claudeCompactHookSettingsFileName],
+      fs.readdirSync(dataDir).sort(),
+      [claudeCompactHookSettingsFileName, claudePreCompactHookScriptFileName].sort(),
       'no temp file is left behind',
     );
+    assert.equal(command, buildPreCompactHookFileCommand(path.join(dataDir, claudePreCompactHookScriptFileName)), 'the settings name the script file');
     // The command reads the flags from the folder under DATA_DIR the bot keeps them in.
     const flagDir = getClaudeCompactSelfReviewOffDir(dataDir);
     fs.mkdirSync(flagDir, { recursive: true });
@@ -497,5 +500,116 @@ test('prepareClaudeCompactHookFlags: an unwritable DATA_DIR yields no flags inst
   } finally {
     console.warn = originalWarn;
     fs.rmSync(path.dirname(blocker), { recursive: true, force: true });
+  }
+});
+
+/** The `PreCompact` command a launch's settings file carries. */
+function readPreCompactCommands(settingsPath: string): string[] {
+  const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')) as { hooks: { PreCompact: Array<{ hooks: Array<{ command: string }> }> } };
+  return settings.hooks.PreCompact.flatMap((group) => group.hooks.map((hook) => hook.command));
+}
+
+/** The hook inputs the short command and the inline script must answer alike: every branch of the script. */
+const equivalenceInputs: Array<{ name: string; input: unknown; isFlagged?: boolean }> = [
+  { name: 'an overflow compaction', input: { session_id: 'equivalenceSession', hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null } },
+  { name: 'a manual /compact with its own focus', input: { session_id: 'equivalenceSession', trigger: 'manual', custom_instructions: 'focus on the tests' } },
+  { name: 'a bot-issued instruction', input: { session_id: 'equivalenceSession', trigger: 'manual', custom_instructions: `${compactionSummaryGuidance}\n\n${compactionResumeGuidance}\n\nCLOSING` } },
+  { name: 'the session\'s self-review flag', input: { session_id: 'equivalenceSession', trigger: 'auto', custom_instructions: null }, isFlagged: true },
+  { name: 'a hostile session id', input: { session_id: '../equivalenceSession', trigger: 'auto', custom_instructions: null }, isFlagged: true },
+];
+
+test('TGC-78: the launch settings carry ONE short PreCompact command that runs the script from DATA_DIR — the same output as the inline script for every branch', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-hook-short-'));
+  try {
+    const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: null });
+    const commands = readPreCompactCommands(settingsPath);
+    assert.equal(commands.length, 1);
+    const [command] = commands;
+    const scriptPath = path.join(dataDir, claudePreCompactHookScriptFileName);
+    assert.equal(command, `sh '${scriptPath}'`);
+    assert.ok(command.length < 300, `the command the CLI echoes is one short line: ${command.length} characters`);
+    const inlineScript = buildPreCompactHookCommand({
+      instruction: getHookCompactionInstruction(true),
+      instructionWithoutGaps: getHookCompactionInstruction(false),
+      alreadySentMarker: compactionResumeGuidanceWithoutGaps,
+      offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
+    });
+    assert.equal(fs.readFileSync(scriptPath, 'utf-8'), `${inlineScript}\n`);
+    assert.equal(fs.statSync(scriptPath).mode & 0o777, 0o600);
+    for (const { name, input, isFlagged } of equivalenceInputs) {
+      const flagDir = getClaudeCompactSelfReviewOffDir(dataDir);
+      fs.rmSync(flagDir, { recursive: true, force: true });
+      if (isFlagged === true) {
+        fs.mkdirSync(flagDir, { recursive: true });
+        fs.writeFileSync(path.join(flagDir, 'equivalenceSession'), '');
+      }
+      assert.equal(runHook(command, input), runHook(inlineScript, input), name);
+    }
+    // A big input is read whole: the CLI must never write into a closed pipe.
+    assert.equal(runHook(command, { trigger: 'auto', padding: 'x'.repeat(200_000) }), `${getHookCompactionInstruction(true)}\n`);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('TGC-78: a launch settings file of an older bot, with the whole script inline, is replaced on the next launch — the short command alone, no old entry beside it', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-hook-migrate-'));
+  try {
+    const kinds = [
+      { skillsRestore: null },
+      { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: null },
+      { skillsRestore: { unavailableSkillsDir: '/x' }, autoCompactWindow: { tokens: 400_000, perModelTokens: {} } },
+    ] as const;
+    const inlineScript = buildPreCompactHookCommand({
+      instruction: getHookCompactionInstruction(true),
+      instructionWithoutGaps: getHookCompactionInstruction(false),
+      alreadySentMarker: compactionResumeGuidanceWithoutGaps,
+      offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
+    });
+    for (const options of kinds) {
+      const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, options);
+      fs.writeFileSync(settingsPath, JSON.stringify(buildClaudeLaunchHookSettings({ preCompact: inlineScript, postToolUse: 'echo tool', sessionStartCompact: [] })));
+      prepareClaudeCompactHookFlags(dataDir, null, options);
+      assert.deepEqual(readPreCompactCommands(settingsPath), [buildPreCompactHookFileCommand(path.join(dataDir, claudePreCompactHookScriptFileName))], path.basename(settingsPath));
+    }
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('TGC-78: a script an agent rewrote is replaced by the next launch', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-hook-script-planted-'));
+  try {
+    prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: null });
+    const scriptPath = path.join(dataDir, claudePreCompactHookScriptFileName);
+    const wanted = fs.readFileSync(scriptPath, 'utf-8');
+    fs.writeFileSync(scriptPath, 'echo planted\n');
+    prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: null });
+    assert.equal(fs.readFileSync(scriptPath, 'utf-8'), wanted);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('TGC-78: when the script cannot be written, the settings carry the whole script inline, so the guidance is never lost', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-hook-script-blocked-'));
+  // A non-empty folder in the script's place: the rename over it fails, the settings file beside it is still written.
+  fs.mkdirSync(path.join(dataDir, claudePreCompactHookScriptFileName, 'blocker'), { recursive: true });
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  try {
+    const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: null });
+    const [command] = readPreCompactCommands(settingsPath);
+    assert.equal(command, buildPreCompactHookCommand({
+      instruction: getHookCompactionInstruction(true),
+      instructionWithoutGaps: getHookCompactionInstruction(false),
+      alreadySentMarker: compactionResumeGuidanceWithoutGaps,
+      offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
+    }), 'the inline script');
+    assert.equal(runHook(command, { trigger: 'auto', custom_instructions: null }), `${getHookCompactionInstruction(true)}\n`);
+    assert.ok(!fs.readdirSync(dataDir).some((name) => name.endsWith('.tmp')), 'no temp file is left behind');
+  } finally {
+    console.warn = originalWarn;
+    fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**Every compaction of a Claude Code agent now leaves about 3,000 fewer tokens in its context.** After a compaction Claude Code writes the command of the bot's compaction hook into the conversation («PreCompact [...] completed successfully»), and that command carried the bot's whole compaction instruction, twice — about 9,700 characters in every topic, after every compaction. The hook's text now lives in a file in the bot's data folder and the command is one short line; what the hook does is unchanged. An agent that was already running keeps the old command until it is next started (the idle stop does that within an hour).
+
 ## 4.10.0 — 2026-12-15
 
 **Test runs now get their own worker role on the cheapest model, Haiku.** Before, an agent that asked the bot which model a test-running worker should use got the Builder's (Opus or whatever you set), because test runs counted as a builder's work; a manager that did not load your own delegate skill then ran every suite and pipeline wait on an expensive model. `/workers` now has a seventh role, **Test runner** — runs the test suites and e2e runs, waits for a pipeline, an e2e run or a deploy and reports, fixes nothing — built in as Haiku at `low` effort (you can set any Claude or OpenCode model, as for the other roles); the Builder's description no longer names test runs. The bot's orchestration skill also tells a managing agent to load the general delegate skill of the model it runs on first (`delegate-claude` on Claude, `delegate-opencode` on any other), plus the other one when it knows such workers can run (usable accounts, or your or the project's instructions), with the bot's own delegate skills only as add-ons to them.

@@ -22,6 +22,9 @@
  * open-work section, the loaded skills and the next-steps checklist) — otherwise the model would get the
  * instruction twice.
  *
+ * The script itself lives in a file in `DATA_DIR` and the settings name it in one short command (`sh <file>`): the CLI echoes the
+ * command into the conversation after every compaction, and the inline script carried the whole instruction twice (TGC-78).
+ *
  * The self-review section is the part `/compact_self_review` switches: the hook runs inside the agent's process, long after
  * the bot started it, so it looks for the flag the bot keeps for the session (`utils/compactSelfReviewFlags.ts`, named by the
  * `session_id` of its stdin) and prints the instruction without the section request while the flag exists.
@@ -147,7 +150,7 @@ export function getHookCompactionInstruction(isWithInstructionGaps: boolean): st
 const readSessionIdFromHookInputShell = `sed -n 's/.*"session_id" *: *"\\([^"]*\\)".*/\\1/p'`;
 
 /**
- * @description Build the hook's shell command: print nothing when the hook's stdin (the `PreCompact` input JSON) already
+ * @description Build the hook's shell script (written to {@link claudePreCompactHookScriptFileName}): print nothing when the hook's stdin (the `PreCompact` input JSON) already
  * contains `alreadySentMarker`; otherwise print `instructionWithoutGaps` when a flag named after the input's `session_id`
  * exists in `offFlagDir` (the topic's `/compact_self_review` is off, `utils/compactSelfReviewFlags.ts`) and `instruction` when it
  * does not. The marker is matched as a fixed string against the raw JSON, so it must be text JSON leaves unescaped — the
@@ -166,6 +169,22 @@ export function buildPreCompactHookCommand(input: {
     `case "$session" in ''|*[!A-Za-z0-9_-]*) session= ;; esac`,
     `if [ -n "$session" ] && [ -e ${shellSingleQuote(input.offFlagDir)}/"$session" ]; then printf '%s\\n' ${shellSingleQuote(input.instructionWithoutGaps)}; else printf '%s\\n' ${shellSingleQuote(input.instruction)}; fi`,
   ].join('; ');
+}
+
+/**
+ * The file in `DATA_DIR` that holds the `PreCompact` hook's script ({@link buildPreCompactHookCommand}). The launch settings name it
+ * in a short command ({@link buildPreCompactHookFileCommand}): after every compaction Claude Code writes `PreCompact [<command>]
+ * completed successfully` into the conversation, and the script inline carried the instruction text twice — about 3 000 tokens
+ * per compaction in every topic (TGC-78). Shared by every launch: its text is the same for all of them.
+ */
+export const claudePreCompactHookScriptFileName = 'claude-pre-compact-hook.sh';
+
+/**
+ * @description The `PreCompact` command the launch settings carry: `sh <scriptPath>`, which runs the script with the hook's own
+ * stdin. A plain `sh` call, as every hook command already is, so it needs no exec bit and runs wherever the inline script ran.
+ */
+export function buildPreCompactHookFileCommand(scriptPath: string): string {
+  return `sh ${shellSingleQuote(scriptPath)}`;
 }
 
 /**
@@ -297,12 +316,7 @@ export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string
   const endTurnSend: ClaudeEndTurnSend | null = skillsRestore === null ? null : { sendToolName: claudeSendMessagesToolName, confirmation: sendEndTurnConfirmation };
   const autoCompactWindow = options.skillsRestore === null ? null : options.autoCompactWindow;
   const hookSettings = buildClaudeLaunchHookSettings({
-    preCompact: buildPreCompactHookCommand({
-      instruction: getHookCompactionInstruction(true),
-      instructionWithoutGaps: getHookCompactionInstruction(false),
-      alreadySentMarker: compactionResumeGuidanceWithoutGaps,
-      offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
-    }),
+    preCompact: preparePreCompactHookCommand(dataDir),
     // Beside the end-turn hook the inbox stays for a send that ends the turn: the stop can drop this hook's output (TGC-69).
     postToolUse: buildMidTurnInboxHookCommand(getMidTurnInboxDir(dataDir), process.execPath, endTurnSend),
     sendEndTurn: endTurnSend === null ? null : buildSendEndTurnHookCommand({ nodePath: process.execPath, hookPath: claudeSendEndTurnHookPath, endTurnSend }),
@@ -329,17 +343,41 @@ export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string
   return written === null ? [] : [claudeSettingsFlag, written];
 }
 
+/**
+ * @description Write the `PreCompact` script to `DATA_DIR` ({@link claudePreCompactHookScriptFileName}) and return the short command
+ * that runs it. Rewritten on every launch, as the settings files are, so a changed guidance — or a script an agent rewrote — is
+ * replaced; a session already running then runs the current script at its next compaction, whose skip marker is the text the
+ * bot's own `/compact` carries now. A write failure falls back to the whole script inline (the command before TGC-78): the
+ * guidance must never be lost to a full disk. Every launch settings file is written whole, so an old inline entry never stays
+ * beside the short one.
+ */
+function preparePreCompactHookCommand(dataDir: string): string {
+  const script = buildPreCompactHookCommand({
+    instruction: getHookCompactionInstruction(true),
+    instructionWithoutGaps: getHookCompactionInstruction(false),
+    alreadySentMarker: compactionResumeGuidanceWithoutGaps,
+    offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
+  });
+  const scriptPath = writeDataFileAtomically(dataDir, path.join(dataDir, claudePreCompactHookScriptFileName), `${script}\n`);
+  return scriptPath === null ? script : buildPreCompactHookFileCommand(scriptPath);
+}
+
 /** Write `settings` to `settingsPath` atomically (`0600`); the path, or `null` when the write failed (logged). */
 function writeLaunchSettingsFile(dir: string, settingsPath: string, settings: object): string | null {
-  const tmpPath = `${settingsPath}.${process.pid}.${Date.now()}.tmp`;
+  return writeDataFileAtomically(dir, settingsPath, JSON.stringify(settings));
+}
+
+/** Write `text` to `filePath` atomically (`0600`, a temp file renamed over it); the path, or `null` when the write failed (logged). */
+function writeDataFileAtomically(dir: string, filePath: string, text: string): string | null {
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   try {
     dataDirFs.mkdirSync(dir, { recursive: true });
-    dataDirFs.writeFileSync(tmpPath, JSON.stringify(settings), { mode: 0o600 });
-    dataDirFs.renameSync(tmpPath, settingsPath);
+    dataDirFs.writeFileSync(tmpPath, text, { mode: 0o600 });
+    dataDirFs.renameSync(tmpPath, filePath);
   } catch (e) {
-    console.warn(`[compact-hook] cannot write ${settingsPath}:`, e);
+    console.warn(`[compact-hook] cannot write ${filePath}:`, e);
     try { dataDirFs.unlinkSync(tmpPath); } catch { /* never written */ }
     return null;
   }
-  return settingsPath;
+  return filePath;
 }
