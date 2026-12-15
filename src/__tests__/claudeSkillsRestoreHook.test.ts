@@ -26,7 +26,7 @@ import {
   type SkillsRestoreHookArguments,
   type SlotChainTimings,
 } from '../hooks/claudeSkillsRestoreHook';
-import { claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars } from '../utils/skillsRestore';
+import { agentLaunchedAtVariableName, claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars } from '../utils/skillsRestore';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-restore-hook-'));
@@ -103,6 +103,9 @@ test('a compaction: slot 1 prints the header and the list; a skill Claude cuts c
   }
 });
 
+/** A skill long enough that its one changed line is much shorter than its text. */
+const editedBody = `# edited\n${Array.from({ length: 20 }, (_value, index) => `Step ${index + 1} of the edited skill.`).join('\n')}\nOLD-RULE\n`;
+
 /**
  * A later compaction's transcript, as Claude Code 2.1.347 leaves it at a resumed manager's compactions: the epoch opens with the
  * previous compaction's `invoked_skills` (`kept` unchanged, `edited` changed since), then this epoch loads `fresh`, and the
@@ -116,11 +119,11 @@ function createLaterCompaction(cliVersion: string): { transcriptPath: string; sk
     fs.writeFileSync(path.join(skillDir(name), 'SKILL.md'), `---\nname: ${name}\ndescription: d\n---\n\n${body}`);
   };
   writeSkill('kept', bigBody);
-  writeSkill('edited', '# edited\nNEW-RULE\n');
+  writeSkill('edited', editedBody.replace('OLD-RULE', 'NEW-RULE'));
   const carry = (name: string, body: string): { name: string; path: string; content: string } => ({ name, path: `projectSettings:${name}`, content: `${claudeSkillBaseDirPrefix}${skillDir(name)}\n\n${body}` });
   const lines = fs.readFileSync(transcriptPath, 'utf8').split('\n').filter((line) => line !== '');
   // Right after the previous boundary (line 2), before this epoch's own load of `fresh`.
-  lines.splice(2, 0, JSON.stringify({ type: 'attachment', version: cliVersion, attachment: { type: 'invoked_skills', skills: [carry('kept', bigBody), carry('edited', '# edited\nOLD-RULE\n')] } }));
+  lines.splice(2, 0, JSON.stringify({ type: 'attachment', version: cliVersion, attachment: { type: 'invoked_skills', skills: [carry('kept', bigBody), carry('edited', editedBody)] } }));
   lines.push(JSON.stringify({ type: 'user', version: cliVersion, message: { role: 'user', content: '/compact' } }));
   fs.writeFileSync(transcriptPath, `${lines.join('\n')}\n`);
   return session;
@@ -130,15 +133,40 @@ function printAllSlots(transcriptPath: string): string[] {
   return Array.from({ length: 24 }, (_value, index) => getSlotOutput(buildInput(transcriptPath), getSlotArguments(index + 1))).filter((output): output is string => output !== null).map(readContext);
 }
 
-test('a later compaction on a CLI that carries its previous re-attach (2.1.347): a skill it carries unchanged is only NAMED — no second copy; one it carries but that changed since asks for a load; one it does not carry comes back whole', () => {
+test('a later compaction on a CLI that carries its previous re-attach (2.1.347): a skill it carries unchanged is only NAMED — no second copy; one it carries but that changed since gets only its changes; one it does not carry comes back whole', () => {
   const { transcriptPath, skillDir } = createLaterCompaction('2.1.347');
   const printed = printAllSlots(transcriptPath);
   assert.equal(printed.length, 1, `one short part: the big skill is not sent again (${printed.length} parts)`);
   const [context] = printed;
   assert.ok(context.includes(`- kept: its full text is already in your context (skill file: ${skillDir('kept')}/SKILL.md)`));
-  assert.ok(context.includes(`- edited: Claude Code put back the copy loaded earlier, but the skill has changed since: load it again with the Skill tool before you go on (skill file: ${skillDir('edited')}/SKILL.md)`));
+  assert.ok(context.includes(`- edited: Claude Code put back the copy loaded earlier, and the skill has changed since: only what changed is below — follow the skill with those changes, and do not load it again (skill file: ${skillDir('edited')}/SKILL.md)`));
+  assert.ok(context.includes('## Changes to skill edited since the copy Claude Code put back') && context.includes('\n-OLD-RULE\n+NEW-RULE'), `the changes: ${context}`);
+  assert.ok(!context.includes('Step 1 of the edited skill.'), 'not its whole text');
   assert.ok(context.includes(`- fresh: its current full text is below (skill file: ${skillDir('fresh')}/SKILL.md)`) && context.includes('FRESH-BODY'), 'a skill loaded this epoch comes back whole');
-  assert.ok(!context.includes('Rule 0: a rule of the big skill.') && !context.includes('NEW-RULE') && !context.includes('## Skill: kept'), 'no text of a carried skill');
+  assert.ok(!context.includes('Rule 0: a rule of the big skill.') && !context.includes('## Skill: kept') && !context.includes('## Skill: edited'), 'no text of a carried skill');
+});
+
+test('the FIRST compaction of the process that loaded the skills (2.1.347, the launch time the bot handed it): they are only named — Claude Code re-attaches what this process loaded; launched after the loads (a resumed process), they come back whole', () => {
+  const { transcriptPath, skillDir } = createSession({ first: '# first\nFIRST-BODY\n' });
+  const loadedAt = '2026-12-15T10:00:05.000Z';
+  const stamped = fs.readFileSync(transcriptPath, 'utf8').split('\n').filter((line) => line !== '').map((line) => JSON.stringify({ ...JSON.parse(line), timestamp: loadedAt, version: '2.1.347' }));
+  fs.writeFileSync(transcriptPath, `${stamped.join('\n')}\n`);
+  const printWithLaunch = (launchedAt: string | undefined): string => {
+    const saved = process.env[agentLaunchedAtVariableName];
+    if (launchedAt === undefined) delete process.env[agentLaunchedAtVariableName];
+    else process.env[agentLaunchedAtVariableName] = Date.parse(launchedAt).toString();
+    try {
+      return printAllSlots(transcriptPath).join('\n');
+    } finally {
+      if (saved === undefined) delete process.env[agentLaunchedAtVariableName];
+      else process.env[agentLaunchedAtVariableName] = saved;
+    }
+  };
+  const sameProcess = printWithLaunch('2026-12-15T10:00:00.000Z');
+  assert.ok(sameProcess.includes(`- first: its full text is already in your context (skill file: ${skillDir('first')}/SKILL.md)`) && !sameProcess.includes('FIRST-BODY'), sameProcess);
+  for (const laterOrUnknown of ['2026-12-15T10:05:00.000Z', undefined]) {
+    assert.ok(printWithLaunch(laterOrUnknown).includes('FIRST-BODY'), `launch ${String(laterOrUnknown)}: the text`);
+  }
 });
 
 test('the same compaction on an OLDER CLI (2.1.322, whose re-attach may drop a skill past its budget): every skill comes back whole, as before', () => {

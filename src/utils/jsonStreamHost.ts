@@ -25,6 +25,7 @@
  * — the orchestration lives in `adapters/claudeJsonStreamAdapter.ts`.
  */
 
+import { agentLaunchedAtVariableName } from './skillsRestore';
 import * as fs from 'fs';
 import * as path from 'path';
 import { StringDecoder } from 'string_decoder';
@@ -175,7 +176,9 @@ export const claudeSessionStateEventsVariableName = 'CLAUDE_CODE_EMIT_SESSION_ST
  * either `env` form (`utils/claudeProfiles.ts`); the default profile adds nothing.
  * The variable sits in the process environment — not only in the CLI's own
  * reading of it — so a child `claude` the agent starts inherits the same account.
- * Both forms also set {@link claudeSessionStateEventsVariableName}. All embedded
+ * Both forms also set {@link claudeSessionStateEventsVariableName}, and with `launchedAtMs` the time the bot
+ * launched this process ({@link agentLaunchedAtVariableName}): the skills restore's hook, which inherits the CLI's
+ * environment, tells by it which skill loads this very process made. All embedded
  * strings are single-quoted; `claudePath` must be ABSOLUTE (tmux server PATH differs).
  */
 export function buildWrapperScript(
@@ -185,10 +188,12 @@ export function buildWrapperScript(
   paths: JsonStreamSessionPaths,
   environment: Readonly<Record<string, string>> | null = null,
   configDir: string | null = null,
+  launchedAtMs: number | null = null,
 ): string {
   const command = [claudePath, ...args].map(shellSingleQuote).join(' ');
   const configDirAssignment = configDir === null ? [] : [shellSingleQuote(`${claudeConfigDirVariableName}=${configDir}`)];
-  const ownAssignments = [shellSingleQuote(`${claudeSessionStateEventsVariableName}=1`), ...configDirAssignment];
+  const launchedAtAssignment = launchedAtMs === null ? [] : [shellSingleQuote(`${agentLaunchedAtVariableName}=${launchedAtMs}`)];
+  const ownAssignments = [shellSingleQuote(`${claudeSessionStateEventsVariableName}=1`), ...configDirAssignment, ...launchedAtAssignment];
   const envCommand = environment === null
     ? ['env', '-u', 'ANTHROPIC_API_KEY', ...getBotOnlyUnsetArguments(), ...ownAssignments].join(' ')
     : ['env', '-i', ...Object.entries(environment).map(([name, value]) => shellSingleQuote(`${name}=${value}`)), ...ownAssignments].join(' ');

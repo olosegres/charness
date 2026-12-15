@@ -44,7 +44,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { buildClaudeLaunchHookSettings, buildSkillsRestoreHookCommands } from '../../utils/claudeCompactHook';
 import { classifyClaudeStreamMessage } from '../../utils/claudeStreamJson';
-import { skillsRestoreHeader, skillsRestoreSlotCount } from '../../utils/skillsRestore';
+import { agentLaunchedAtVariableName, skillsRestoreHeader, skillsRestoreSlotCount } from '../../utils/skillsRestore';
 
 const claudeBinary = process.env.SKILLS_RESTORE_LIVE_CLAUDE_BIN;
 const model = process.env.SKILLS_RESTORE_LIVE_MODEL || 'haiku';
@@ -79,11 +79,11 @@ interface ProbeSession {
 /** How long a stopped probe process may take to exit before it is killed. */
 const stopGraceMs = 15_000;
 
-function startProbeSession(workDir: string, settingsPath: string, extraArgs: readonly string[] = []): ProbeSession {
+function startProbeSession(workDir: string, settingsPath: string, extraArgs: readonly string[] = [], extraEnvironment: Readonly<Record<string, string>> = {}): ProbeSession {
   const child = spawn(claudeBinary ?? 'claude', [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages',
     '--dangerously-skip-permissions', '--permission-mode', 'bypassPermissions', '--settings', settingsPath, '--model', model, ...extraArgs,
-  ], { cwd: workDir, env: buildProbeEnvironment(), stdio: ['pipe', 'pipe', 'inherit'] });
+  ], { cwd: workDir, env: { ...buildProbeEnvironment(), ...extraEnvironment }, stdio: ['pipe', 'pipe', 'inherit'] });
   const frames: Array<Record<string, unknown>> = [];
   const frameTimes: number[] = [];
   let pending = '';
@@ -306,6 +306,31 @@ describe('the skills restore against the real Claude Code CLI (live)', { skip: s
       assert.ok(answer.includes(project.smallTail) && answer.includes(project.bigTail), `the resumed agent reads the end of both skills: ${answer}`);
     } finally {
       await resumed.stop();
+    }
+  });
+
+  test('the FIRST compaction of the process that loaded the skills (its launch time handed over as the bot does): Claude Code re-attaches them itself — an unchanged one is only named, a changed one gets only its changes, a deleted one a line not to follow it', { timeout: 4 * turnTimeoutMs }, async () => {
+    assert.ok(fs.existsSync(builtHookPath), `the built hook is missing (${builtHookPath}): run \`yarn build\``);
+    const project = createProbeProject(root, 'first-compaction');
+    const writeSkill = (skillName: string, body: string): void => {
+      fs.mkdirSync(path.join(project.workDir, '.claude', 'skills', skillName), { recursive: true });
+      fs.writeFileSync(path.join(project.workDir, '.claude', 'skills', skillName, 'SKILL.md'), `---\nname: ${skillName}\ndescription: A probe skill. Load it when asked to load ${skillName}.\n---\n\n${body}`);
+    };
+    const changeRules = Array.from({ length: 20 }, (_value, index) => `Change rule ${index + 1} stays.`).join('\n');
+    writeSkill('live-change', `# live-change\n\nLIVE-CHANGE old rule.\n${changeRules}\n`);
+    writeSkill('live-delete', '# live-delete\n\nLIVE-DELETE rule.\n');
+    const session = startProbeSession(project.workDir, project.settingsPath, [], { [agentLaunchedAtVariableName]: Date.now().toString() });
+    try {
+      await session.sendTurn('Use the Skill tool three times: load the skill live-small, then live-change, then live-delete. Then reply only LOADED.');
+      writeSkill('live-change', `# live-change\n\nLIVE-CHANGE new rule.\n${changeRules}\n`);
+      fs.rmSync(path.join(project.workDir, '.claude', 'skills', 'live-delete'), { recursive: true });
+      await session.sendTurn('/compact');
+      const restore = readRestoreTexts(readLastEpoch(readTranscriptRecords(getSessionId(session))));
+      assert.ok(restore.includes('- live-small: its full text is already in your context') && !restore.includes(project.smallTail), `this process loaded it: no second copy — ${restore}`);
+      assert.ok(restore.includes('- live-change: Claude Code put back the copy loaded earlier, and the skill has changed since') && restore.includes('\n-LIVE-CHANGE old rule.\n+LIVE-CHANGE new rule.\n') && !restore.includes('Change rule 20 stays.'), `only the changes — ${restore}`);
+      assert.ok(restore.includes('- live-delete: Claude Code put back the copy loaded earlier, but the skill has been deleted since: do not follow it any more'), `the deleted one — ${restore}`);
+    } finally {
+      await session.stop();
     }
   });
 

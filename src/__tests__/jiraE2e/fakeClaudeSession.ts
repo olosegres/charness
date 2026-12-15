@@ -1418,10 +1418,16 @@ const reattachSkillMaxChars = 20_000;
 const reattachBudgetChars = 100_000;
 
 /**
- * Claude's own re-attach at a compaction: the most recent load of each skill — the current epoch's skill messages, then the
- * previous re-attach — newest first; on the real CLI 2.1.322 (measured) each cut to 20,000 characters, until 100,000 characters
- * are used; from 2.1.347 (measured, {@link fakeClaudeTranscriptVersionFileName}) every one whole. (The real 2.1.347 also loses a
- * skill an EARLIER process loaded with no re-attach since; the fake carries it — the bot's restore never relies on it.)
+ * The Skill tool calls THIS fake process made (their tool use ids): the real CLI keeps the skills it loaded in memory, so only these
+ * reach its next re-attach — a skill an EARLIER process loaded with no re-attach since is lost (measured on 2.1.347).
+ */
+const skillLoadsOfThisProcess = new Set<string>();
+
+/**
+ * Claude's own re-attach at a compaction: the most recent load of each skill — the current epoch's skill messages THIS process loaded,
+ * then the previous re-attach — newest first, each with the text it was LOADED with (a file changed or deleted since changes nothing);
+ * on the real CLI 2.1.322 (measured) each cut to 20,000 characters, until 100,000 characters are used; from 2.1.347 (measured,
+ * {@link fakeClaudeTranscriptVersionFileName}) every one whole.
  */
 function buildReattachedSkills(sessionId: string): Array<{ name: string; path: string; content: string }> {
   const epoch = readCurrentEpochRecords(sessionId);
@@ -1435,7 +1441,7 @@ function buildReattachedSkills(sessionId: string): Array<{ name: string; path: s
       for (const block of blocks) if (block.type === 'tool_use' && block.name === 'Skill' && block.id && block.input?.skill) toolSkillNames.set(block.id, block.input.skill);
     }
     const text = blocks.map((block) => block.text ?? '').join('');
-    if (record.type === 'user' && record.isMeta === true && text.startsWith(skillMessagePrefix) && typeof record.sourceToolUseID === 'string') {
+    if (record.type === 'user' && record.isMeta === true && text.startsWith(skillMessagePrefix) && typeof record.sourceToolUseID === 'string' && skillLoadsOfThisProcess.has(record.sourceToolUseID)) {
       loads.push({ name: toolSkillNames.get(record.sourceToolUseID) ?? 'unknown', content: text });
     }
     const attachment = record.attachment as { type?: string; skills?: Array<{ name: string; content: string }> } | undefined;
@@ -1503,7 +1509,9 @@ function runSkillLoads(sessionId: string, content: string): void {
     const records: object[] = [{ type: 'assistant', sessionId, isSidechain: false, message: toolUse }, { type: 'user', sessionId, isSidechain: false, message: toolResult }];
     if (isFound) {
       const skillMessage = `${skillMessagePrefix}${skillDir}\n\n${readSkillBody(fs.readFileSync(skillFile, 'utf8'))}`;
-      records.push({ type: 'user', sessionId, isSidechain: false, isMeta: true, sourceToolUseID: toolUseId, message: { role: 'user', content: [{ type: 'text', text: skillMessage }] } });
+      // The real CLI stamps every record with its time; the bot's restore tells this process's loads by it.
+      records.push({ type: 'user', sessionId, isSidechain: false, isMeta: true, sourceToolUseID: toolUseId, timestamp: new Date().toISOString(), message: { role: 'user', content: [{ type: 'text', text: skillMessage }] } });
+      skillLoadsOfThisProcess.add(toolUseId);
     }
     fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
     fs.appendFileSync(transcriptPath, records.map((record) => `${JSON.stringify(stampTranscriptRecord(record))}\n`).join(''));

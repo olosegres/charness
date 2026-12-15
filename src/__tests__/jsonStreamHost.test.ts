@@ -153,6 +153,15 @@ describe('buildWrapperScript with a Claude account profile', () => {
     assert.match(trackerScript, /^env -i 'HOME=\/home\/user' 'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1' 'CLAUDE_CONFIG_DIR=\/data\/dir\/claude-profiles\/work' '\/opt\/bin\/claude' '-p' \\$/m);
   });
 
+  it('hands the process the time of its launch (the skills restore\'s hook reads it): in both env forms, after the account', () => {
+    const paths = getJsonStreamSessionPaths('/data/dir/jsonstream/-100_1');
+    const script = buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths, null, '/data/dir/claude-profiles/work', 1_797_339_087_525);
+    assert.match(script, / 'CLAUDE_CONFIG_DIR=\/data\/dir\/claude-profiles\/work' 'CHARNESS_AGENT_LAUNCHED_AT_MS=1797339087525' '\/opt\/bin\/claude' '-p' \\$/m);
+    const trackerScript = buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths, { HOME: '/home/user' }, null, 42);
+    assert.match(trackerScript, /^env -i 'HOME=\/home\/user' 'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1' 'CHARNESS_AGENT_LAUNCHED_AT_MS=42' '\/opt\/bin\/claude' '-p' \\$/m);
+    assert.ok(!buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths).includes('CHARNESS_AGENT_LAUNCHED_AT_MS'), 'none without a time');
+  });
+
   it('readWrapperScriptConfigDir reads a persisted wrapper and tolerates a missing file', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsonstream-wrapper-'));
     try {

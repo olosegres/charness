@@ -12,8 +12,8 @@
  * Claude: the transcript records, read back to the previous compaction — a skill loaded with the Skill tool or a slash
  * command (its `Base directory for this skill: <dir>` message), Claude's own re-attach of the previous compaction
  * (`invoked_skills`, which carries older epochs) and the bot's previous restore (which carries what Claude's re-attach
- * dropped). A skill Claude Code puts back itself, unchanged, is only named; every other comes back whole
- * ({@link planClaudeSkillsRestore} says how that is decided, and what was measured).
+ * dropped). A skill Claude Code puts back itself is only named — changed since: only its changes, deleted since: a line not to
+ * follow it; every other comes back whole ({@link planClaudeSkillsRestore} says how that is decided, and what was measured).
  * OpenCode: a skill whose call is already after the summary is only named.
  */
 
@@ -28,11 +28,13 @@ import { checkIsClaudeSkillsReattachCarried } from './claudeCodeVersion';
 export const skillsRestoreHeader = '[Charness: skills restored after compaction]';
 
 /** Every way a skill comes back ({@link SkillsRestoreStatus}), so a restore's list can be read back. */
-export const skillsRestoreStatuses = ['text', 'inContext', 'changedSinceLoad', 'unavailable', 'loadWithTool'] as const;
+export const skillsRestoreStatuses = ['text', 'inContext', 'changedSinceLoad', 'deletedSinceLoad', 'unavailable', 'loadWithTool'] as const;
 
 /**
- * How a skill comes back. `changedSinceLoad` is Claude's only: Claude Code put back its own copy, loaded before the skill's file
- * changed — the agent loads it again, so Claude Code carries the current text from then on.
+ * How a skill comes back. `changedSinceLoad` and `deletedSinceLoad` are Claude's only: Claude Code put back its own copy, loaded
+ * before the skill's file changed — the restore gives only what changed since (`body` holds those changes) — or was deleted — the
+ * agent is told not to follow it. Claude Code puts its copy back whatever the file says, and nothing but a `/clear` empties its
+ * list, so a deleted skill's copy cannot be kept out; the line keeps the agent from following it.
  */
 export type SkillsRestoreStatus = typeof skillsRestoreStatuses[number];
 
@@ -47,7 +49,10 @@ export interface SkillsRestoreEntry {
    * the server reports) — the file an agent told to change the skill must edit.
    */
   skillFile: string | null;
-  /** The skill's current text (frontmatter stripped), for {@link SkillsRestoreStatus} `text` only. */
+  /**
+   * The skill's current text (frontmatter stripped) for {@link SkillsRestoreStatus} `text`; what changed since Claude Code's copy
+   * ({@link buildSkillChangesText}) for `changedSinceLoad`; `null` for the others.
+   */
   body: string | null;
 }
 
@@ -70,6 +75,8 @@ export interface SkillsRestoreTexts {
   /** After a list line that knows only the folder (and in the restores written before the skill file was named). */
   baseDirSuffix: string;
   sectionHeading: string;
+  /** The heading of a `changedSinceLoad` skill's section: its changes, not its text. */
+  changesSectionHeading: string;
   sectionContinued: string;
   baseDirLine: string;
   skillFileLine: string;
@@ -90,17 +97,33 @@ export const skillsRestoreTexts: SkillsRestoreTexts = {
   statuses: {
     text: 'its current full text is below',
     inContext: 'its full text is already in your context',
-    changedSinceLoad: 'Claude Code put back the copy loaded earlier, but the skill has changed since: load it again with the {tool} tool before you go on',
+    changedSinceLoad: 'Claude Code put back the copy loaded earlier, and the skill has changed since: only what changed is below — follow the skill with those changes, and do not load it again',
+    deletedSinceLoad: 'Claude Code put back the copy loaded earlier, but the skill has been deleted since: do not follow it any more',
     unavailable: 'was loaded before but is not available now',
     loadWithTool: 'not restored here: load it with the {tool} tool',
   },
   skillFileSuffix: ' (skill file: {file})',
   baseDirSuffix: ' (base directory: {dir})',
   sectionHeading: '## Skill: {name}',
+  changesSectionHeading: '## Changes to skill {name} since the copy Claude Code put back (lines with "-" are gone, lines with "+" are new)',
   sectionContinued: '## Skill: {name} (continued from part {previous})',
   baseDirLine: 'Base directory for this skill: {dir}',
   skillFileLine: 'Skill file: {file}',
 };
+
+/**
+ * The variable the bot launches a Claude process with (`jsonStreamHost.ts` `buildWrapperScript`): the time of the launch, in ms since
+ * the epoch. The restore's hook inherits the CLI's environment (measured on 2.1.347) and reads it to tell which skill loads THIS
+ * process made — the ones Claude Code re-attaches by itself. Bot-to-hook plumbing, never a setting: nobody sets it by hand.
+ */
+export const agentLaunchedAtVariableName = 'CHARNESS_AGENT_LAUNCHED_AT_MS';
+
+/** @description The launch time {@link agentLaunchedAtVariableName} holds, `null` when it is unset or no time. */
+export function readAgentLaunchedAtMs(environment: Readonly<Record<string, string | undefined>>): number | null {
+  const value = environment[agentLaunchedAtVariableName];
+  if (value === undefined || !/^\d+$/.test(value)) return null;
+  return Number(value);
+}
 
 /** The file a Claude skill's text is in, inside its base directory. */
 export const claudeSkillFileName = 'SKILL.md';
@@ -132,7 +155,8 @@ export function renderSkillsRestoreList(entries: readonly SkillsRestoreEntry[], 
  * to change the skill edits the right file), and its text. Self-contained, as {@link renderSkillsRestoreList}.
  */
 export function renderSkillsRestoreSection(entry: SkillsRestoreEntry, texts: SkillsRestoreTexts): string[] {
-  const lines = [texts.sectionHeading.split('{name}').join(entry.name)];
+  const heading = entry.status === 'changedSinceLoad' ? texts.changesSectionHeading : texts.sectionHeading;
+  const lines = [heading.split('{name}').join(entry.name)];
   if (entry.baseDir !== null) lines.push(texts.baseDirLine.split('{dir}').join(entry.baseDir));
   if (entry.skillFile !== null) lines.push(texts.skillFileLine.split('{file}').join(entry.skillFile));
   lines.push('');
@@ -148,7 +172,7 @@ export function buildSkillsRestoreText(entries: readonly SkillsRestoreEntry[], t
   if (entries.length === 0) return '';
   const blocks = [[texts.header].concat(renderSkillsRestoreList(entries, texts, toolName)).join('\n')];
   for (const entry of entries) {
-    if (entry.status === 'text') blocks.push(renderSkillsRestoreSection(entry, texts).join('\n'));
+    if (entry.body !== null) blocks.push(renderSkillsRestoreSection(entry, texts).join('\n'));
   }
   return blocks.join('\n\n');
 }
@@ -248,22 +272,22 @@ export function buildClaudeSkillsRestoreParts(entries: readonly SkillsRestoreEnt
     if (isWithMultiPartNote) list.splice(1, 0, texts.multiPartNote);
     const sections: RestoreSection[] = [{ skillName: null, lines: list }];
     for (const entry of decided) {
-      if (entry.status === 'text') sections.push({ skillName: entry.name, lines: renderSkillsRestoreSection(entry, texts) });
+      if (entry.body !== null) sections.push({ skillName: entry.name, lines: renderSkillsRestoreSection(entry, texts) });
     }
     return packRestoreSections(sections, texts, capacity);
   };
   const countParts = (decided: readonly SkillsRestoreEntry[]): number => pack(decided, true).length;
   const withoutText = (entry: SkillsRestoreEntry): SkillsRestoreEntry => ({ ...entry, status: 'loadWithTool', body: null });
-  // Newest first: a skill keeps its text only while the restore with it (and the newer ones kept) still fits the slots.
+  // Newest first: a skill keeps its text (or its changes) only while the restore with it (and the newer ones kept) still fits the slots.
   let decided = entries.map((entry) => ({ ...entry }));
   for (let index = 0; index < decided.length; index += 1) {
-    if (decided[index].status !== 'text') continue;
-    const tried = decided.map((entry, entryIndex) => (entryIndex > index && entry.status === 'text' ? withoutText(entry) : entry));
+    if (decided[index].body === null) continue;
+    const tried = decided.map((entry, entryIndex) => (entryIndex > index && entry.body !== null ? withoutText(entry) : entry));
     if (countParts(tried) > slotCount) decided[index] = withoutText(decided[index]);
   }
   // The list lines changed with the statuses; should that tip the count over, the oldest restored skills go.
   while (countParts(decided) > slotCount) {
-    const oldestTextIndex = decided.map((entry) => entry.status).lastIndexOf('text');
+    const oldestTextIndex = decided.map((entry) => entry.body !== null).lastIndexOf(true);
     if (oldestTextIndex < 0) break;
     decided = decided.map((entry, entryIndex) => (entryIndex === oldestTextIndex ? withoutText(entry) : entry));
   }
@@ -284,6 +308,14 @@ export interface ClaudeSkillLoad {
   baseDir: string;
 }
 
+/** A load the epoch shows: when it happened and the text it loaded. */
+export interface ClaudeEpochSkillLoad extends ClaudeSkillLoad {
+  /** The record's `timestamp` in ms (the CLI writes one on every record), `null` when it has none. */
+  loadedAtMs: number | null;
+  /** The skill's message after its `Base directory…` line: the text the load put in the context. */
+  loadedBody: string;
+}
+
 /** A skill Claude Code's own re-attach carries: its name, its folder, and the text it carries for it. */
 export interface ClaudeReattachedSkill extends ClaudeSkillLoad {
   /** The skill's message after its `Base directory…` line: the text as it was LOADED (Claude Code keeps that copy). */
@@ -300,7 +332,7 @@ export interface RestoredSkillMention {
 /** What the records since the previous compaction show about the skills. */
 export interface ClaudeEpochSkills {
   /** Loads since the previous compaction (Skill tool or slash command), newest first, one per skill. */
-  loads: ClaudeSkillLoad[];
+  loads: ClaudeEpochSkillLoad[];
   /** Claude's own re-attach at the previous compaction (`invoked_skills`), in its order (newest first). */
   reattached: ClaudeReattachedSkill[];
   /** The bot's previous restore, in its order (read right after a compaction: the restore of THAT compaction). */
@@ -440,7 +472,7 @@ function getNewestFirstLoads<T extends ClaudeSkillLoad>(orderedLoads: readonly T
  */
 export function collectClaudeEpochSkills(epochLines: readonly string[]): ClaudeEpochSkills {
   const toolSkillNames = new Map<string, string>();
-  const loads: ClaudeSkillLoad[] = [];
+  const loads: ClaudeEpochSkillLoad[] = [];
   let reattached: ClaudeReattachedSkill[] = [];
   let previousRestore: RestoredSkillMention[] = [];
   let restoredSectionNames: string[] = [];
@@ -470,7 +502,8 @@ export function collectClaudeEpochSkills(epochLines: readonly string[]): ClaudeE
       if (baseDir !== null) {
         const toolName = typeof record.sourceToolUseID === 'string' ? toolSkillNames.get(record.sourceToolUseID) : undefined;
         const commandName = typeof record.parentUuid === 'string' ? commandNamesByUuid.get(record.parentUuid) : undefined;
-        loads.push({ name: toolName ?? commandName ?? path.basename(baseDir), baseDir });
+        const loadedAtMs = typeof record.timestamp === 'string' ? Date.parse(record.timestamp) : Number.NaN;
+        loads.push({ name: toolName ?? commandName ?? path.basename(baseDir), baseDir, loadedAtMs: Number.isNaN(loadedAtMs) ? null : loadedAtMs, loadedBody: readSkillMessageBody(text) });
         continue;
       }
       const commandName = record.isMeta === true ? undefined : commandNameRe.exec(text)?.[1];
@@ -584,39 +617,125 @@ export function readCarriedSkillBody(carried: ClaudeReattachedSkill): string {
   return carried.carriedBody.replace(/\r\n/g, '\n');
 }
 
+/** How a skill changed since the copy Claude Code carries: not at all (blank space aside), these changes, or too much to compare. */
+export type SkillChanges = { kind: 'unchanged' } | { kind: 'changed'; text: string } | { kind: 'notComparable' };
+
+/** Lines of unchanged text kept around each change, so the agent finds where it goes. */
+const skillChangesContextLines = 2;
+/** The most line pairs the comparison looks at once the common start and end are set aside (a 1,000 × 1,000 line rewrite). */
+const skillChangesMaxComparedPairs = 1_000_000;
+
+/** @description The lines a skill's text compares by: trailing blank space never counts. */
+function getComparedLines(text: string): string[] {
+  return text.replace(/\r\n/g, '\n').trimEnd().split('\n').map((line) => line.trimEnd());
+}
+
+/**
+ * @description What changed from `carriedBody` (Claude Code's copy, as loaded) to `currentBody` (the skill's file now), as hunks of a
+ * line diff the agent can read: `@@ line <n> @@` (the line of the current text the hunk starts at), then each line with ` ` (kept),
+ * `-` (gone) or `+` (new), {@link skillChangesContextLines} kept lines around each change. Blank lines and trailing blank space
+ * never count: a change of nothing else is `unchanged`. A rewrite too large to compare is `notComparable`.
+ */
+export function buildSkillChanges(carriedBody: string, currentBody: string): SkillChanges {
+  const before = getComparedLines(carriedBody);
+  const after = getComparedLines(currentBody);
+  const dropBlank = (lines: readonly string[]): string => lines.filter((line) => line.trim() !== '').join('\n');
+  if (dropBlank(before) === dropBlank(after)) return { kind: 'unchanged' };
+  let prefix = 0;
+  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix += 1;
+  let suffix = 0;
+  while (suffix < before.length - prefix && suffix < after.length - prefix && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix += 1;
+  const oldMiddle = before.slice(prefix, before.length - suffix);
+  const newMiddle = after.slice(prefix, after.length - suffix);
+  if ((oldMiddle.length + 1) * (newMiddle.length + 1) > skillChangesMaxComparedPairs) return { kind: 'notComparable' };
+  // The longest common subsequence of the middles, filled from their ends, so the walk below reads it from the start.
+  const width = newMiddle.length + 1;
+  const common = new Uint32Array((oldMiddle.length + 1) * width);
+  for (let oldIndex = oldMiddle.length - 1; oldIndex >= 0; oldIndex -= 1) {
+    for (let newIndex = newMiddle.length - 1; newIndex >= 0; newIndex -= 1) {
+      common[oldIndex * width + newIndex] = oldMiddle[oldIndex] === newMiddle[newIndex]
+        ? common[(oldIndex + 1) * width + newIndex + 1] + 1
+        : Math.max(common[(oldIndex + 1) * width + newIndex], common[oldIndex * width + newIndex + 1]);
+    }
+  }
+  /** Every line of the current text and every gone one, in order: its mark and, for a line of the current text, its number. */
+  const marked: Array<{ mark: ' ' | '-' | '+'; line: string; newLineNumber: number | null }> = before.slice(0, prefix).map((line, index) => ({ mark: ' ', line, newLineNumber: index + 1 }));
+  let oldIndex = 0;
+  let newIndex = 0;
+  while (oldIndex < oldMiddle.length || newIndex < newMiddle.length) {
+    if (oldIndex < oldMiddle.length && newIndex < newMiddle.length && oldMiddle[oldIndex] === newMiddle[newIndex]) {
+      marked.push({ mark: ' ', line: newMiddle[newIndex], newLineNumber: prefix + newIndex + 1 });
+      oldIndex += 1;
+      newIndex += 1;
+    } else if (oldIndex < oldMiddle.length && (newIndex === newMiddle.length || common[(oldIndex + 1) * width + newIndex] >= common[oldIndex * width + newIndex + 1])) {
+      // A replaced line reads as it is gone, then what is new.
+      marked.push({ mark: '-', line: oldMiddle[oldIndex], newLineNumber: null });
+      oldIndex += 1;
+    } else {
+      marked.push({ mark: '+', line: newMiddle[newIndex], newLineNumber: prefix + newIndex + 1 });
+      newIndex += 1;
+    }
+  }
+  after.slice(after.length - suffix).forEach((line, index) => marked.push({ mark: ' ', line, newLineNumber: after.length - suffix + index + 1 }));
+  const isShown = marked.map((_entry, index) => marked.slice(Math.max(0, index - skillChangesContextLines), index + skillChangesContextLines + 1).some((near) => near.mark !== ' '));
+  const lines: string[] = [];
+  for (let index = 0; index < marked.length; index += 1) {
+    if (!isShown[index]) continue;
+    if (index === 0 || !isShown[index - 1]) {
+      const firstNumbered = marked.slice(index).find((entry) => entry.newLineNumber !== null);
+      lines.push(`@@ line ${firstNumbered?.newLineNumber ?? after.length + 1} @@`);
+    }
+    lines.push(`${marked[index].mark}${marked[index].line}`);
+  }
+  return { kind: 'changed', text: lines.join('\n') };
+}
+
+/**
+ * @description The copy of a skill Claude Code puts back at THIS compaction, `null` when it puts back none (or which one cannot be
+ * told). Measured on Claude Code 2.1.347 (2026-12-15, `-p` stream-json, scratch skills, `/compact`; the live probe pins it): a
+ * compaction re-attaches (`invoked_skills`) every skill of its previous re-attach — kept in memory, read back from the transcript by
+ * a `--resume`d process — plus every skill THIS process loaded, each with the text it was LOADED with, whole, whether the file
+ * changed or was deleted since (a skill loaded again replaces its copy). Skills an EARLIER process loaded with no re-attach since are
+ * lost. THIS compaction's re-attach reaches the transcript only after the hooks ran, so it is worked out here:
+ *
+ *   a load of this epoch made by THIS process (`loadedAtMs` at or after `processLaunchedAtMs`) → that load's text
+ *   else the previous re-attach's copy → its text (a load by an earlier process does not replace it: that process is gone)
+ *
+ * With no launch time (a process the bot started before it handed one over) a load of this epoch tells nothing, so a skill loaded
+ * again this epoch gets `null` (its text comes back whole, as before).
+ */
+function getClaudeCarriedSkillBody(epoch: ClaudeEpochSkills, name: string, baseDir: string, processLaunchedAtMs: number | null): string | null {
+  const load = epoch.loads.find((candidate) => candidate.name === name);
+  if (load !== undefined && processLaunchedAtMs === null) return null;
+  if (load !== undefined && load.baseDir === baseDir && load.loadedAtMs !== null && processLaunchedAtMs !== null && load.loadedAtMs >= processLaunchedAtMs) return load.loadedBody.replace(/\r\n/g, '\n');
+  const reattached = epoch.reattached.find((skill) => skill.name === name && skill.baseDir === baseDir);
+  return reattached === undefined ? null : readCarriedSkillBody(reattached);
+}
+
 /**
  * @description The Claude restore's entries, newest first: every skill this epoch loaded, Claude's previous re-attach carried
  * and the bot's previous restore named. A skill whose folder is inside `unavailableDir` (the bot's own skills, when this
- * process was started without them) or whose `SKILL.md` is gone is "not available now"; a name with no known folder gets the
- * "load it with the tool" line. Every other skill comes back with its CURRENT text — unless Claude Code puts it back itself:
+ * process was started without them) is "not available now"; a name with no known folder gets the "load it with the tool" line.
+ * Every other skill comes back with its CURRENT text — unless Claude Code puts its own copy back ({@link getClaudeCarriedSkillBody}):
  *
- *   carried, the copy is the current text            → `inContext`, a line only (no second copy)
- *   carried, the file changed since, not loaded again → `changedSinceLoad`: a line asking to load it again
- *   carried but cut (older CLIs), from another folder,
- *   or loaded again this epoch; not carried at all     → its current text
+ *   the copy is the current text (Claude Code's fill-ins aside)   → `inContext`, a line only (no second copy)
+ *   the file changed since (more than blank space)                 → `changedSinceLoad`: only the changes ({@link buildSkillChanges})
+ *   the file was deleted since                                     → `deletedSinceLoad`: a line not to follow it
+ *   the copy is cut (older CLIs), the changes are no shorter than
+ *   the text, or too large to compare; no copy put back             → its current text (a skill gone with no copy: not available)
  *
- * "Carried" = in Claude Code's re-attach of the PREVIOUS compaction (`epoch.reattached`, at the start of the epoch the hook
- * reads) — believed only from a CLI measured to carry it (`cliVersion`, the version the transcript's newest record names, at
- * least `minSkillsReattachCarriedClaudeCodeVersion`): 2.1.322 re-attached newest first within ~100,000 characters and could drop
- * a skill of its previous re-attach, the versions between were never measured, and the record cannot show which a CLI does. An
- * older or unknown CLI gets every skill whole, as before. Measured on Claude Code 2.1.347 (2026-12-15, `-p` stream-json, scratch skills, then `/compact`): a compaction
- * re-attaches (`invoked_skills`) every skill of its previous re-attach — kept in memory, and read back from the transcript by a
- * `--resume`d process — plus the skills loaded by THIS process, each with the text it was LOADED with (a copy weeks old in a long
- * session) and whole (4 × 55,000 characters, no cut). Skills an EARLIER process loaded with no re-attach since are lost (loaded,
- * stopped, `--resume`, `/compact` → no `invoked_skills` at all — the 2.1.323 measurement of 2026-11-13 too, read then as "a
- * resumed process re-attaches nothing"). And THIS compaction's re-attach cannot be read here: the CLI writes it to the
- * transcript only after its `SessionStart` hooks ran (a hook that waited 12 s never saw it). So the epoch's loads are never
- * taken as carried — which process loaded them the transcript does not tell; such a skill comes back whole (once: the next
- * compaction finds it in the re-attach). A CLI that re-attaches nothing leaves no record: then every skill comes back whole, as
- * before.
+ * The copy is believed only from a CLI measured to carry it (`cliVersion`, the version the transcript's newest record names, at
+ * least `minSkillsReattachCarriedClaudeCodeVersion`): 2.1.322 re-attached newest first within ~100,000 characters and could drop a
+ * skill, and the versions between were never measured. An older or unknown CLI gets every skill whole, as before.
+ * `processLaunchedAtMs` is when the bot launched the process compacting now (`agentLaunchedAtVariableName`), `null` when unknown.
  */
 export function planClaudeSkillsRestore(
   epoch: ClaudeEpochSkills,
   folders: SkillFolderReader,
-  options: { unavailableDir: string | null; cliVersion: string | null },
+  options: { unavailableDir: string | null; cliVersion: string | null; processLaunchedAtMs: number | null },
 ): SkillsRestoreEntry[] {
   const { unavailableDir } = options;
-  const carriedSkills = checkIsClaudeSkillsReattachCarried(options.cliVersion) ? epoch.reattached : [];
+  const isCopyBelieved = checkIsClaudeSkillsReattachCarried(options.cliVersion);
   const candidates: LoadedSkillMention[] = [];
   for (const mention of [...epoch.loads, ...epoch.reattached, ...epoch.previousRestore]) {
     const known = candidates.find((candidate) => candidate.name === mention.name);
@@ -628,18 +747,21 @@ export function planClaudeSkillsRestore(
     if (baseDir === null) return { name, status: 'loadWithTool', baseDir: null, skillFile: null, body: null };
     // The text below is read from exactly the file the restore names.
     const skillFile = path.join(baseDir, claudeSkillFileName);
+    const located = { name, baseDir, skillFile };
     const isInUnavailableDir = unavailableDir !== null && (baseDir === unavailableDir || baseDir.startsWith(`${unavailableDir}${path.sep}`));
-    const fileText = isInUnavailableDir ? null : folders.readSkillFile(skillFile);
-    if (fileText === null) return { name, status: 'unavailable', baseDir, skillFile, body: null };
+    if (isInUnavailableDir) return { ...located, status: 'unavailable', body: null };
+    const carriedBody = isCopyBelieved ? getClaudeCarriedSkillBody(epoch, name, baseDir, options.processLaunchedAtMs) : null;
+    const fileText = folders.readSkillFile(skillFile);
+    if (fileText === null) return { ...located, status: carriedBody === null ? 'unavailable' : 'deletedSinceLoad', body: null };
     const body = stripSkillFrontmatter(fileText);
-    const textEntry: SkillsRestoreEntry = { name, status: 'text', baseDir, skillFile, body };
-    const carried = carriedSkills.find((skill) => skill.name === name && skill.baseDir === baseDir);
-    if (carried === undefined) return textEntry;
-    const carriedBody = readCarriedSkillBody(carried);
-    if (checkIsCarriedSkillCurrent(carriedBody, body)) return { ...textEntry, status: 'inContext', body: null };
-    const isLoadedThisEpoch = epoch.loads.some((load) => load.name === name);
-    if (isLoadedThisEpoch || checkIsCarriedSkillCut(carriedBody, body)) return textEntry;
-    return { ...textEntry, status: 'changedSinceLoad', body: null };
+    const textEntry: SkillsRestoreEntry = { ...located, status: 'text', body };
+    if (carriedBody === null) return textEntry;
+    if (checkIsCarriedSkillCurrent(carriedBody, body)) return { ...located, status: 'inContext', body: null };
+    if (checkIsCarriedSkillCut(carriedBody, body)) return textEntry;
+    const changes = buildSkillChanges(carriedBody, body);
+    if (changes.kind === 'unchanged') return { ...located, status: 'inContext', body: null };
+    if (changes.kind === 'notComparable' || changes.text.length >= body.length) return textEntry;
+    return { ...located, status: 'changedSinceLoad', body: changes.text };
   });
 }
 

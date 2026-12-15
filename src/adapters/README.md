@@ -159,15 +159,18 @@ settings once while `dist/` changes under it, so a later change of the sentence 
 the skills restore: 24 `SessionStart` hooks with the matcher `compact` (`hooks/claudeSkillsRestoreHook.ts`, run by the
 bot's own `node`, 30 s `timeout` each), each printing one labelled part (≤ 9,500 characters) of the skills the transcript
 shows were loaded since the previous compaction, each with its current text read from `<base directory>/SKILL.md`,
-which the part names under the base directory as `Skill file: <path>` (`utils/skillsRestore.ts`) — except a skill Claude's
-own re-attach of the PREVIOUS compaction (`invoked_skills`, at the start of the epoch the hook reads) carries: unchanged → one
-«already in your context» line, changed since its load → a «load it again» line (`planClaudeSkillsRestore`) — only on a CLI of
+which the part names under the base directory as `Skill file: <path>` (`utils/skillsRestore.ts`) — except a skill Claude Code
+puts back itself at THIS compaction: one of its re-attach of the PREVIOUS compaction (`invoked_skills`, at the start of the epoch
+the hook reads), or one THIS process loaded — a load record whose `timestamp` is at or after the launch time the wrapper hands the
+process (`CHARNESS_AGENT_LAUNCHED_AT_MS`, `agentLaunchedAtVariableName`; the hook inherits the CLI's environment): unchanged → one
+«already in your context» line, changed since its load → only its changed lines (`buildSkillChanges`), deleted since → a «do not
+follow it» line (the CLI puts its stored copy back whatever the file says; only `/clear` empties its list) (`planClaudeSkillsRestore`) — only on a CLI of
 at least `minSkillsReattachCarriedClaudeCodeVersion` (2.1.347), read from the transcript's newest record (`version`;
 `readClaudeTranscriptNewestVersion`); an older or unknown one gets every skill whole (2.1.322 could drop one). Measured on
 2.1.347 (TGC-75): a compaction re-attaches its previous re-attach's skills (a `--resume`d process reads them back from the
 transcript) plus the ones THIS process loaded, each as LOADED and whole; skills an earlier process loaded with no re-attach since
-are lost (what 2.1.323's probe saw), and this compaction's own re-attach reaches the transcript only after the hooks ran, so a
-skill loaded since the previous compaction still comes back whole. Measured on 2.1.322 and again on 2.1.347: they run after EVERY
+are lost (what 2.1.323's probe saw), and this compaction's own re-attach reaches the transcript only after the hooks ran — hence
+the launch time: a process the bot launched before it handed one over gets a skill loaded since the previous compaction whole. Measured on 2.1.322 and again on 2.1.347: they run after EVERY
 compaction (the CLI's own mid-turn ones too) BEFORE the new boundary and summary reach the transcript, all parts reach the
 next model request whole, and the CLI keeps them in the transcript (`hook_additional_context`), so a resumed process sends
 them again. The CLI runs the hooks in parallel and takes each one's output when its process ends, so unchained parts landed
@@ -185,12 +188,13 @@ or met while replaying the downtime tail. A connector that tracks what a convers
 starts over from it; a failed compaction tells nothing.
 
 Each such compaction is then checked, off the hot path, for a skill whose full text reached the agent TWICE
-(`scheduleSkillsGivenTwiceCheck`, 3 s later: the CLI writes the compaction's records around the boundary it streams):
+(`scheduleSkillsGivenTwiceCheck`: reads at 3, 10 and 30 s until the compaction's records show — measured on 2.1.347, they reach
+the transcript within ~50 ms of the boundary the CLI streams):
 the transcript after the newest boundary — Claude Code's re-attach (`invoked_skills`) and the bot's restore
 (`hook_additional_context`) — read backwards without blocking (`utils/claudeSkillsGivenTwiceReader.ts`), a skill the restore
 gave whole AND the CLI carried from the same folder, not cut short, counted (`utils/skillsGivenTwice.ts`). Found → `skillsGivenTwice`
-(key, skills); the hash of the records read keeps a compaction told once (a read that came before the new records sees the
-previous compaction's again). OpenCode tells the same event from a different source: its compaction plugin, which sees exactly
+(key, skills); the hash of the re-attach and the bot's restore keeps a compaction told once (a read that came before the new
+records sees the previous compaction's again, and is retried). OpenCode tells the same event from a different source: its compaction plugin, which sees exactly
 what goes to the model, leaves a note beside the plugin folder when a skill it gives whole is already in another part after the
 summary (`utils/openCodeSkillsGivenTwiceNote.ts`), and the adapter takes it at the session's own idle — once per summary. The bot
 logs every report and posts one silent line only while `settings.json` `compaction.skillsGivenTwiceAlert` is on.

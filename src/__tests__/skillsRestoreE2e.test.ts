@@ -10,10 +10,9 @@
  * every restore below arrives with its parts strictly in order 1..n:
  *
  *   boot → a topic is bound, the agent loads a small skill and a big one — nothing to restore yet
- *   → the CLI compacts by itself MID-TURN and the agent goes on alone: that continuation already holds the restore — the
- *     whole current text of both skills (nothing shows yet what Claude's own re-attach carries: which process loaded them the
- *     transcript does not tell). Claude Code re-attaches both whole too, so both arrived TWICE: the check after the compaction
- *     logs it, and with the note OFF (the default) nothing reaches the topic
+ *   → the CLI compacts by itself MID-TURN and the agent goes on alone: that continuation already holds the restore — both skills
+ *     only NAMED: this very process loaded them (after the launch time the bot handed it), so Claude Code re-attaches them by
+ *     itself; nothing arrived twice, the check logs nothing
  *   → General turns the note ON (`/compact_on_idle` → `coi_st_on`): `settings.json` says so
  *   → `/compact` with the summary SHOWN, then a message: that message's request holds the restore — both skills only NAMED
  *     (Claude's re-attach of the previous compaction carries them unchanged: no second copy); the posted summary has no skills
@@ -21,11 +20,13 @@
  *   → `/compact` with the summary HIDDEN, then a message: the same
  *   → per-turn: a compaction in a turn, the process stops after it, the bot restarts, the next message starts a NEW process
  *     that resumes the conversation — and holds the restore, from the transcript
- *   → the small skill's file changes: the next compaction asks the agent to load it again (Claude's copy is outdated), no text
+ *   → the small skill's file changes: the next compaction gives only what changed (Claude's copy is outdated), not its text
  *   → an OLDER CLI (2.1.322, whose re-attach cuts the big skill and may drop a skill past its budget) takes the conversation:
  *     the next compaction gives both skills whole again, as before — and as the CLI carries the small one whole, the topic gets
  *     ONE silent line naming the small skill only (the big one's copy was cut: no second full text)
  *   → the small skill's folder is deleted: the next compaction calls it "not available now" and still restores the big one
+ *   → a CLI that re-attaches (2.1.347) again: Claude Code still puts back its copy of the deleted skill, so the restore tells the
+ *     agent not to follow it (the copy itself cannot be kept out); the big skill, whose copy the older CLI cut, comes back whole
  *   → the slots' chain left no marker behind in `DATA_DIR`
  *   → NOTHING of the restore reached the topic, in any message or edit; the skills-given-twice line came exactly once
  *
@@ -75,7 +76,7 @@ import { enDict } from '../i18n/en';
 import { compactionChecklistSkillsItem, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../utils/compactOnIdle';
 import { claudeLaunchSettingsFileStems, getClaudeLaunchSettingsFileName, getSkillsRestoreOrderDir } from '../utils/claudeCompactHook';
 import { claudeFullAutoCompactWindowTokens } from '../utils/claudeAutoCompactWindow';
-import { claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars, skillsRestoreSlotCount } from '../utils/skillsRestore';
+import { agentLaunchedAtVariableName, claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars, skillsRestoreSlotCount } from '../utils/skillsRestore';
 import { minSkillsReattachCarriedClaudeCodeVersion } from '../utils/claudeCodeVersion';
 import { instanceSettingsFileName } from '../instanceSettings';
 
@@ -104,7 +105,8 @@ const bigSkillHeadMarker = 'BIG-SKILL-HEAD-MARK';
 const bigSkillTailMarker = 'BIG-SKILL-TAIL-MARK';
 /** Longer than Claude 2.1.322's own re-attach kept whole (20,000 characters): several parts of the restore when it comes back. */
 const bigSkillBody = [bigSkillHeadMarker, ...Array.from({ length: 900 }, (_value, index) => `Rule ${index}: follow the big skill's step ${index}.`), bigSkillTailMarker, ''].join('\n');
-const smallSkillBody = `# small\n\n${smallSkillMarker}: keep the counter 4242.\n`;
+/** Twenty rules besides its marker: one changed line is much shorter than the whole text, so a change comes back as the changes alone. */
+const smallSkillBody = `# small\n\n${smallSkillMarker}: keep the counter 4242.\n${Array.from({ length: 20 }, (_value, index) => `Small rule ${index + 1}: keep it.`).join('\n')}\n`;
 
 const summaryBody = 'SR-SUMMARY-BODY: the refactor is half done.';
 /** Item 1 as a model writes it when it follows the guidance: the guidance's own text, then the names. */
@@ -323,12 +325,9 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     const hookRuns = listSessionStartHookRuns().slice(hookRunsBefore);
     assert.equal(hookRuns.length, 1, 'the overflow compaction ran the SessionStart hooks once');
     assert.equal(hookRuns[0].trigger, 'auto');
-    assertRestored(getRestoreContextAfter(recordsBefore, 'continuation').contexts, 'the continuation after the CLI\'s own compaction', { big: 'text', small: 'text' });
-
-    // Claude Code's re-attach of THIS compaction carries both whole as well: both arrived twice. Logged, with the note OFF nothing posted.
-    await getCharness().waitFor('the skills-given-twice check to log the double copy', compactionTimeoutMs, () => listSkillsTwiceLogLines().length === 1);
-    assert.match(listSkillsTwiceLogLines()[0], new RegExp(`${topicKey}.*${bigSkillName} \\(\\d+ chars\\), ${smallSkillName} \\(\\d+ chars\\)`));
-    assert.deepEqual(listSkillsTwiceNotices(), [], 'the note is OFF by default: nothing in the topic');
+    // This process loaded both after its launch: Claude Code re-attaches them by itself, the restore only names them.
+    assertRestored(getRestoreContextAfter(recordsBefore, 'continuation').contexts, 'the continuation after the CLI\'s own compaction', { big: 'inContext', small: 'inContext' });
+    assert.ok(getSessionLaunches(getLayout()).at(-1)?.envNames?.includes(agentLaunchedAtVariableName), 'the launch handed the process its launch time');
   });
 
   it('General turns the skills-given-twice note ON: settings.json says so', async () => {
@@ -378,13 +377,14 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     assertRestored(record.contexts, 'the resumed process after a bot restart', { big: 'inContext', small: 'inContext' });
   });
 
-  it('the small skill\'s file changes since it was loaded: the next restore asks to load it again — no text, Claude\'s copy is outdated', async () => {
+  it('the small skill\'s file changes since it was loaded: the next restore gives only what changed — not its text, Claude\'s copy is outdated', async () => {
     writeSkill(smallSkillName, smallSkillBody.replace('keep the counter 4242', 'keep the counter 4343'));
     const recordsBefore = listRestoreContexts().length;
     await runAgentTurn('SR-7', '[fake:overflow] go on');
     const joined = getRestoreContextAfter(recordsBefore, 'continuation').contexts.join('\n');
-    assert.ok(joined.includes(`- ${smallSkillName}: Claude Code put back the copy loaded earlier, but the skill has changed since: load it again with the Skill tool before you go on (skill file: ${getSkillFile(smallSkillName)})`), `the changed skill gets the load line: ${joined.slice(0, 1_500)}`);
-    assert.ok(!joined.includes(smallSkillMarker), 'no text of the changed skill');
+    assert.ok(joined.includes(`- ${smallSkillName}: Claude Code put back the copy loaded earlier, and the skill has changed since: only what changed is below — follow the skill with those changes, and do not load it again (skill file: ${getSkillFile(smallSkillName)})`), `the changed skill's line: ${joined.slice(0, 1_500)}`);
+    assert.ok(joined.includes(`## Changes to skill ${smallSkillName} since the copy Claude Code put back`) && joined.includes(`\n-${smallSkillMarker}: keep the counter 4242.\n+${smallSkillMarker}: keep the counter 4343.\n`), `the changes: ${joined.slice(0, 2_000)}`);
+    assert.ok(!joined.includes('Small rule 20: keep it.') && !joined.includes(`## Skill: ${smallSkillName}`), 'not the changed skill\'s whole text');
     assert.ok(joined.includes(`- ${bigSkillName}: its full text is already in your context (skill file: ${getSkillFile(bigSkillName)})`), 'the big skill is still only named');
   });
 
@@ -412,6 +412,15 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     assert.ok(joined.includes(bigSkillHeadMarker) && joined.includes(bigSkillTailMarker), 'the big skill still comes back whole');
   });
 
+  it('a CLI that re-attaches (2.1.347) again: Claude Code puts back its copy of the DELETED skill — the agent is told not to follow it; the big one, whose copy was cut, comes back whole', async () => {
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeTranscriptVersionFileName), minSkillsReattachCarriedClaudeCodeVersion);
+    const recordsBefore = listRestoreContexts().length;
+    await runAgentTurn('SR-10', '[fake:overflow] go on');
+    const joined = getRestoreContextAfter(recordsBefore, 'continuation').contexts.join('\n');
+    assert.ok(joined.includes(`- ${smallSkillName}: Claude Code put back the copy loaded earlier, but the skill has been deleted since: do not follow it any more (skill file: ${getSkillFile(smallSkillName)})`), `the deleted skill's line: ${joined.slice(0, 1_500)}`);
+    assert.ok(joined.includes(bigSkillHeadMarker) && joined.includes(bigSkillTailMarker), 'the big skill comes back whole: the copy the older CLI carried is cut');
+  });
+
   it('the chain left no marker behind: the slot with the last part cleared its compaction\'s', () => {
     const orderDir = getSkillsRestoreOrderDir(getLayout().dataDir);
     assert.ok(fs.existsSync(orderDir), 'the slots chained through the order folder');
@@ -420,6 +429,8 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
 
   it('the skills-given-twice line came once: the compactions in between gave no skill twice', () => {
     assert.equal(listSkillsTwiceNotices().length, 1, listSkillsTwiceNotices().join('\n'));
+    // Since the restart (the bot's console starts anew): only the older CLI's compaction logged a double copy.
+    assert.equal(listSkillsTwiceLogLines().length, 1, listSkillsTwiceLogLines().join('\n'));
   });
 
   it('nothing of the restore reached the topic — in no message and no edit', () => {
