@@ -367,7 +367,7 @@ own (an automatic move pins it to the account it moved to, as it does a topic): 
 list and General's «Auto switch» (`claudeAutoSwitchOnLimitEnabled`, ON unless turned OFF) and «Wait for reset»
 (`autoContinueOnLimitEnabled`, ON unless turned OFF) of `/limits_autoswitch`. Telegram's General topic is where they are set (an instance that serves
 Jira and Telegram together uses the same values for both); a Jira-only one keeps them in `state.json`. A launch under an account's directory carries
-`CLAUDE_CONFIG_DIR` — a path, the one variable beyond the agent allowlist (R32). Flows: `jiraFallbackSwitchE2e.test.ts`, and
+`CLAUDE_CONFIG_DIR` — a path, beyond the agent allowlist (R32) like the other variables the wrapper sets itself (§ Isolation). Flows: `jiraFallbackSwitchE2e.test.ts`, and
 `jiraFallbackNoticeE2e.test.ts` for what the requesters are told while the move is under way.
 
 An account that cannot work because of its SIGN-IN is never started or resumed on (`utils/claudeAuthRefusal.ts`): one its last status check
@@ -489,7 +489,10 @@ another platform's state.
   skills), `--strict-mcp-config`, `--disallowedTools AskUserQuestion` (a tracker has no surface for a native
   question; the agent asks through `answer_request` kind `question`), and an environment built from an
   allowlist (`utils/agentEnvironment.ts`) minus anything the instance's `ENV_FILE` set, so the tracker token
-  is not in the agent's ENVIRONMENT. That is all it guarantees: the agent runs as the instance's own OS user
+  is not in the agent's ENVIRONMENT. Beside it the json-stream wrapper sets only its own values, none a secret:
+  `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS`, `CLAUDE_CONFIG_DIR` on a non-default account, and the process's launch time
+  `CHARNESS_AGENT_LAUNCHED_AT_MS`, which the skills restore's hook reads after a compaction (`utils/agentLaunchTime.ts`).
+  That is all it guarantees: the agent runs as the instance's own OS user
   with `--dangerously-skip-permissions`, so it can still read the `ENV_FILE` (which holds the token) and the
   `DATA_DIR` (including the bot MCP's signing secret in `state.json`). Run a Jira instance under an OS user
   that holds nothing else, with an AI account that sees only the allowlisted projects; a production Jira account

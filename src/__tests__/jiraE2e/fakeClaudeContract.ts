@@ -10,6 +10,7 @@ import * as path from 'path';
 import { agentEnvironmentNames } from '../../utils/agentEnvironment';
 import { claudeConfigDirVariableName } from '../../utils/claudeProfiles';
 import { claudeSessionStateEventsVariableName } from '../../utils/jsonStreamHost';
+import { agentLaunchedAtVariableName } from '../../utils/agentLaunchTime';
 import { defaultCompactGrowthTokens } from '../../utils/compactOnIdle';
 
 export const argvViolationExitCode = 3;
@@ -615,10 +616,13 @@ const shellAddedEnvNames: readonly string[] = ['PWD'];
  * @description The variables of an agent's environment R32 does not allow: anything
  * but the agent allowlist, what a shell adds, the wrapper's own opt-in to the CLI's
  * session-state events, the account an agent runs under (`CLAUDE_CONFIG_DIR`: the bot sets it at the spawn of a conversation on a
- * non-default Claude account — a path, no secret) and the fake's own launcher variables.
+ * non-default Claude account — a path, no secret), the time the bot launched the process (`utils/agentLaunchTime.ts`: the skills
+ * restore's hook, which a tracker agent runs too, reads it — a number, no secret) and the fake's own launcher variables.
  */
 export function getForeignAgentEnvNames(envNames: readonly string[]): string[] {
-  const allowedNames: readonly string[] = [...agentEnvironmentNames, ...shellAddedEnvNames, claudeSessionStateEventsVariableName, claudeConfigDirVariableName];
+  const allowedNames: readonly string[] = [
+    ...agentEnvironmentNames, ...shellAddedEnvNames, claudeSessionStateEventsVariableName, claudeConfigDirVariableName, agentLaunchedAtVariableName,
+  ];
   return envNames.filter((name) => !allowedNames.includes(name) && !name.startsWith(fakeClaudeOwnEnvPrefix));
 }
 

@@ -346,7 +346,7 @@ describe('The usage-limit switch of a Jira conversation end to end: built charne
     assert.equal(getSessionLaunches(getLayout()).length, launchesBefore, 'nothing started: not under the adopted account, not on its own');
   });
 
-  it('the launches carried the Jira flags, and an account\'s directory is the only variable a launch adds to the allowlist', () => {
+  it('the launches carried the Jira flags and nothing beyond the allowlist, an account\'s directory only where a launch runs on one', () => {
     const launches = readFakeLog<{ argv: string[]; isSessionLaunch: boolean; envNames: string[]; claudeConfigDir: string | null }>(fakeClaudeLogFileNames.launches).filter((launch) => launch.isSessionLaunch);
     assert.ok(launches.some((launch) => launch.claudeConfigDir !== null), 'a launch under an account\'s directory');
     for (const launch of launches) {

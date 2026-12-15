@@ -59,6 +59,7 @@ import { getAdfText } from '../../connectors/jira/adf';
 import { JiraContextLedger } from '../../connectors/jira/contextLedger';
 import type { ClosedRequestRecord } from '../../requests/types';
 import { testTimingsEnvName, type TestTimings } from '../../testTimings';
+import { agentLaunchedAtVariableName } from '../../utils/agentLaunchTime';
 import { notTelegramChatPhrase } from '../../connectors/telegram/foreignKeyFallbacks';
 import { foreignKeyAccessorErrorPrefix } from '../../connectors/telegram/sessionKeyCodec';
 import { TelegramDisabledError, telegramCallRefusedLogPrefix } from '../../connectors/telegram/telegramCallGuard';
@@ -513,6 +514,8 @@ export function itHoldsTheInstanceInvariants(): void {
       assert.equal(launch.home, getLayout().instanceHome, 'HOME is the launch environment\'s');
       assert.deepEqual(getForeignAgentEnvNames(launch.envNames), [], 'nothing but the allowlist');
       assert.ok(!launch.envNames.includes(instanceTokenEnvName), 'not the tracker token');
+      // TGC-77: the skills restore's hook runs in a tracker agent too and tells this process's skill loads by its launch time.
+      assert.ok(launch.envNames.includes(agentLaunchedAtVariableName), 'the launch time the skills restore reads');
       // E9: the tool folder leads every Jira agent's PATH.
       assert.ok(launch.path.startsWith(`${path.join(getLayout().dataDir, 'agent-bin')}:`), `PATH ${launch.path}`);
     }
