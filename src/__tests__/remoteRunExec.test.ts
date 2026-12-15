@@ -147,6 +147,13 @@ describe('describeEnd', () => {
     assert.equal(exitCode, 4);
     assert.equal(lines, '');
   });
+
+  it('a job stopped because its iOS Simulator was lost says so in one line (the runner\'s reason is in the log above) and keeps the runner\'s 125', () => {
+    let lines = '';
+    const exitCode = describeEnd({ state: 'done', code: 125, reason: 'simulator-lost' }, 'box1-aaaaa1', { stderr: (text) => { lines += text; } });
+    assert.equal(exitCode, 125);
+    assert.match(lines, /iOS Simulator was lost under it .*run it again/);
+  });
 });
 
 describe('describeKillResult', () => {

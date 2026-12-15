@@ -431,6 +431,22 @@ describe('a Mac (the platform is faked, with fake Xcode and caffeinate)', () => 
     assert.equal(lines.cap_ios, 'yes');
   });
 
+  it('iOS: a Mac that started minutes ago says its iOS jobs wait for the Simulator runtimes to settle — still yes (such a job is held, not refused); a step that waits gives its own reason; long after a start nothing is added', () => {
+    const startedSecondsAgo = 180;
+    const writeBootTime = (bootSec: number): void => writeFake('sysctl', `[ "$2" = kern.boottime ] && echo "{ sec = ${bootSec}, usec = 517000 } Wed Dec 16 00:58:00 2026"`);
+    writeBootTime(Math.floor(Date.now() / 1000) - startedSecondsAgo);
+    let lines = readLines(runAsAMac('read_runner_state; probe_slow').stdout);
+    assert.equal(lines.cap_ios, 'yes');
+    assert.equal(lines.cap_ios_detail, 'Xcode 16.2, 1 simulators; iOS jobs wait up to 17 min more: the Mac started 3 min ago and its Simulator runtimes may still be remounted');
+    writeFile(workDir, 'ios-runtimes.wait', 'the Simulator runtime X (Unusable) is not ready yet\n');
+    lines = readLines(runAsAMac('read_runner_state; probe_slow').stdout);
+    assert.equal(lines.cap_ios_detail, 'Xcode 16.2, 1 simulators; iOS jobs wait: the Simulator runtime X (Unusable) is not ready yet');
+    fs.rmSync(path.join(workDir, 'ios-runtimes.wait'));
+    writeBootTime(Math.floor(Date.now() / 1000) - 86_400);
+    lines = readLines(runAsAMac('read_runner_state; probe_slow').stdout);
+    assert.equal(lines.cap_ios_detail, 'Xcode 16.2, 1 simulators');
+  });
+
   /** What the fake caffeinate was asked, once it has written it (it is started in the background and may outlive the script by a moment). */
   async function readCaffeinateLog(): Promise<string> {
     const deadline = Date.now() + 10_000;

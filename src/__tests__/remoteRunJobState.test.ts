@@ -88,6 +88,11 @@ describe('describeJobOutcome', () => {
     assert.deepEqual(describeJobOutcome(facts({ exit: 125, failedStep: 'deps' }), null), { state: 'done', code: 125, reason: 'deps-failed' });
   });
 
+  it('125 after the runner stopped the job because its iOS Simulator was lost under it is that, not a failed command — also when the stop had to SIGKILL it (the runner writes no kill marker then)', () => {
+    assert.deepEqual(describeJobOutcome(facts({ exit: 125, failedStep: 'simulator' }), null), { state: 'done', code: 125, reason: 'simulator-lost' });
+    assert.deepEqual(describeJobOutcome(facts({ exit: 3, failedStep: 'simulator' }), null), { state: 'done', code: 3, reason: 'exit' }, 'only the runner\'s own 125 carries the reason');
+  });
+
   it('a command that itself exits 124 or 137 without the marker is just that code', () => {
     assert.deepEqual(describeJobOutcome(facts({ exit: 124 }), null), { state: 'done', code: 124, reason: 'exit' });
     assert.deepEqual(describeJobOutcome(facts({ exit: 137 }), null), { state: 'done', code: 137, reason: 'exit' });
@@ -116,6 +121,7 @@ describe('describeJobState', () => {
     assert.equal(describeJobState({ state: 'done', code: 124, reason: 'timeout' }), 'timed out');
     assert.equal(describeJobState({ state: 'done', code: 137, reason: 'killed' }), 'killed');
     assert.equal(describeJobState({ state: 'done', code: 125, reason: 'deps-failed' }), 'deps failed');
+    assert.equal(describeJobState({ state: 'done', code: 125, reason: 'simulator-lost' }), 'simulator lost');
     assert.equal(describeJobState({ state: 'running', phase: 'running' }), 'running');
     assert.equal(describeJobState({ state: 'running', phase: 'waiting-lock' }), 'running (waiting-lock)');
     assert.equal(describeJobState({ state: 'queued' }), 'queued');

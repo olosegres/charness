@@ -40,7 +40,8 @@ const readRetired = (): string[] => {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter((line) => line !== '') : [];
 };
 /** The calls of the stand-in that change something (what a test must keep from happening): everything but listing. */
-const readChangingCalls = (): string[] => readFakeCalls(sims).filter((call) => !call.startsWith('simctl list'));
+/** The calls that change something: not the lists (`list`, `runtime list`) nor `getenv`. */
+const readChangingCalls = (): string[] => readFakeCalls(sims).filter((call) => !/^simctl (list|runtime list|getenv) /.test(call));
 
 describe('the device of a project copy, job after job', { skip: rsyncSkip }, () => {
   it('a first iOS job makes `charness-<slug>` of the pair the iOS check booted, records it, boots it and waits, gives the command its id, and shuts it down at the end — never erasing, never `all`', () => {
@@ -54,6 +55,9 @@ describe('the device of a project copy, job after job', { skip: rsyncSkip }, () 
       `simctl bootstatus ${udidOne}`,
       `simctl shutdown ${udidOne}`,
     ]);
+    const allCalls = readFakeCalls(sims);
+    assert.equal(allCalls[0], 'simctl runtime list -j', 'the runtimes are looked at (and waited for after a restart) before anything else');
+    assert.ok(allCalls.indexOf(`simctl getenv ${udidOne} SIMULATOR_ROOT`) > allCalls.indexOf(`simctl bootstatus ${udidOne}`), 'the runtime root is asked of the booted device');
     assert.deepEqual(readFakeDevices(sims), { [udidOne]: { name: `charness-${slugA}`, state: 'Shutdown', isAvailable: true } }, 'the device stays, shut down: its installed app is what the next job reuses');
     assert.match(fs.readFileSync(path.join(outcome.jobDir, 'runner-env'), 'utf8'), new RegExp(`^TMPDIR=.*\\nREMOTE_RUN_PORT_BASE=20000\\nREMOTE_RUN_IOS_SIMULATOR_UDID=${udidOne}\\n$`));
     for (const line of [`made the simulator charness-${slugA} (${udidOne}) for this project's copy`, `the simulator charness-${slugA} (${udidOne}) is booted`, `shut the simulator ${udidOne} down`]) {

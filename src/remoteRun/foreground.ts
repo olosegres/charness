@@ -56,6 +56,7 @@ export function describeEnd(outcome: JobOutcome, jobId: string, io: Pick<CliIo, 
     return remoteRunExitCodes.failed;
   }
   if (outcome.reason === 'deps-failed') sayOwn(io, 'the dependencies step failed — its output is above');
+  else if (outcome.reason === 'simulator-lost') sayOwn(io, 'the job\'s iOS Simulator was lost under it (the reason is above) and the job was stopped — run it again');
   else if (outcome.reason === 'timeout') sayOwn(io, 'the job timed out and was killed');
   else if (outcome.reason === 'killed') sayOwn(io, `job ${jobId} was killed`);
   else if (outcome.reason === 'lost') sayOwn(io, `job ${jobId} ended without a result (its process was lost)`);

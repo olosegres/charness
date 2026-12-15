@@ -314,6 +314,24 @@ says what the silencer did. **A known limit:** every login session has its own C
 (`charness runners exec`, which runs where the link does, or a job while nobody is logged in as the account) looks like to the agent's `simctl list` has not been
 verified — it may not see it, and then that Simulator is not silenced. Jobs of an always-on Mac run in the login session while it exists, so theirs are.
 
+**When Xcode pulls the runtime out from under a simulator.** Xcode 27 shuts a simulator down without warning when the runtime it runs from is remounted
+(Apple's known issue 191574717, still open in the Xcode 27.3 release notes) — on a Mac that has just started, and possibly when another account of the Mac starts
+Xcode. The app under test may then run on alone at full CPU (measured: 9–10 cores for an hour) while the job's tests wait out their timeouts for an app that no longer
+answers. A paired Mac guards against it in three ways:
+- **After the Mac starts, iOS jobs wait for the runtimes.** For 20 minutes after a start the step that boots a job's simulator first waits until the job's
+  runtime (`xcrun simctl runtime list -j`, asked every 15 s) is Ready, mounted, and has stayed on the same mount for 10 minutes; at any time it waits for a runtime of
+  the job's that is listed but not ready or not mounted. It waits 20 minutes at most, then boots anyway and says so; the wait counts against the job's `--timeout`.
+  Meanwhile `runners` and `/runners` show it in the iOS line — «ios (Xcode 27.2, 6 simulators; iOS jobs wait up to 14 min more: the Mac started 6 min ago and its
+  Simulator runtimes may still be remounted)», or the waiting step's own reason. It stays `ios`, not «ios: no»: such a job is held, not refused.
+- **A job whose simulator is lost is stopped at once.** While the command runs, the runner looks at the job's simulator every 10 s: the runtime it booted from no longer
+  mounted (two looks in a row), or an app of the device running on with launchd as its parent, its simulator gone (three looks in a row). Then it stops the job — exit
+  **125**, «the iOS Simulator of this job (<udid>) was lost: … This is Xcode's known issue 191574717 … run it again» in its log, «simulator lost» in `jobs` and `status` —
+  instead of letting every test time out. Run it again. A job that shuts its own device down (a cold-start test) is not taken for a lost one: its runtime stays mounted and
+  its app ends with the simulator.
+- **What a dead simulator leaves running is ended.** After the job's shutdown step, and before the device boots for the next job, every process whose program lies in
+  that device's own folder (`~/Library/Developer/CoreSimulator/Devices/<udid>/`, the apps installed on it) gets a TERM, and a KILL 3 s later — matched by the device's
+  folder, never by an app's name, so another job's device and the account's own apps are never touched.
+
 ## Advanced: a runner over plain ssh
 
 Pairing replaces everything below for a machine that can dial your charness host. Use plain ssh when it cannot (the charness host has
@@ -561,7 +579,7 @@ that keep the call's options (the escape keeps its `--runner` too; in the new-fo
 ### Exit codes
 
 The command's own code passes through. `charness runners` itself uses **125** when it failed (no runner, ssh, the file sync, the
-dependencies step — the message says which), **124** for a timeout, **130 / 143 / 129** when it was interrupted locally (SIGINT /
+dependencies step, the job's iOS Simulator lost under it — the message says which), **124** for a timeout, **130 / 143 / 129** when it was interrupted locally (SIGINT /
 SIGTERM / SIGHUP), **141** when its stdout was closed — `charness runners run … | head` — and it stopped the job it owned (the line on
 stderr says so; to read only a part of a long output, start the job with `--bg` and use `logs <job id> --tail <lines>`), **137** when the
 job was killed (`kill`, a lost lease), **2** for a command line it cannot read (`runners:` heads that line). The job machinery's own lines go to stderr prefixed `remote-run:`; the

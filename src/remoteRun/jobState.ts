@@ -76,7 +76,7 @@ export interface JobFacts {
   isKilled: boolean;
   isStarted: boolean;
   isWithArtifacts: boolean;
-  /** `deps` when the dependencies step failed. */
+  /** `deps` when the dependencies step failed; `simulator` when the job was stopped because its iOS Simulator was lost under it. */
   failedStep: string;
 }
 
@@ -108,7 +108,7 @@ export function parseJobFacts(text: string): JobFacts {
   };
 }
 
-export type JobEndReason = 'exit' | 'timeout' | 'killed' | 'deps-failed' | 'lost';
+export type JobEndReason = 'exit' | 'timeout' | 'killed' | 'deps-failed' | 'simulator-lost' | 'lost';
 
 export type JobOutcome =
   | { state: 'queued' }
@@ -123,6 +123,7 @@ export function describeJobOutcome(facts: JobFacts, task: PueueTask | null): Job
     if (facts.exit === remoteRunExitCodes.timedOut && facts.isTimedOut) reason = 'timeout';
     else if (facts.exit === remoteRunExitCodes.killed && facts.isKilled) reason = 'killed';
     else if (facts.exit === remoteRunExitCodes.failed && facts.failedStep === 'deps') reason = 'deps-failed';
+    else if (facts.exit === remoteRunExitCodes.failed && facts.failedStep === 'simulator') reason = 'simulator-lost';
     return { state: 'done', code: facts.exit, reason };
   }
   if (task === null) return facts.isStarted ? { state: 'done', code: remoteRunExitCodes.failed, reason: 'lost' } : { state: 'unknown' };
@@ -143,6 +144,7 @@ export function describeJobState(outcome: JobOutcome): string {
     if (outcome.reason === 'timeout') return 'timed out';
     if (outcome.reason === 'killed') return 'killed';
     if (outcome.reason === 'deps-failed') return 'deps failed';
+    if (outcome.reason === 'simulator-lost') return 'simulator lost';
     if (outcome.reason === 'lost') return 'lost';
     return outcome.code === 0 ? 'passed' : 'failed';
   }

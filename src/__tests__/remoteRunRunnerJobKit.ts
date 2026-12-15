@@ -136,7 +136,10 @@ export async function waitUntil(description: string, check: () => boolean, limit
   }
 }
 
-/** The stand-in for `xcrun simctl`: devices are files under `$FAKE_SIM/dev/<udid>` (name, state, availability); every call is one line of `$FAKE_SIM/calls.log`. */
+/**
+ * The stand-in for `xcrun simctl`: devices are files under `$FAKE_SIM/dev/<udid>` (name, state, availability); every call is one line of `$FAKE_SIM/calls.log`. `runtime list -j` prints the file
+ * `$FAKE_RUNTIME_JSON` (nothing without it), `getenv <udid> SIMULATOR_ROOT` prints `$FAKE_SIM_ROOT` (nothing else of `getenv`).
+ */
 const fakeXcrun = `#!/bin/bash
 sim=\${FAKE_SIM:?}
 printf '%s\\n' "$*" >> "$sim/calls.log"
@@ -203,6 +206,15 @@ case $command in
       exit 149
     fi
     set_state "$1"
+    ;;
+  runtime)
+    # A file that is not there is a simctl that cannot list the runtimes (exit 1).
+    if [ "$1" = list ] && [ -n "\${FAKE_RUNTIME_JSON:-}" ]; then cat "$FAKE_RUNTIME_JSON" || exit 1; fi
+    exit 0
+    ;;
+  getenv)
+    [ "$2" = SIMULATOR_ROOT ] && [ -n "\${FAKE_SIM_ROOT:-}" ] || { echo "Invalid environment variable: $2" >&2; exit 1; }
+    printf '%s\\n' "$FAKE_SIM_ROOT"
     ;;
   delete)
     case $1 in
