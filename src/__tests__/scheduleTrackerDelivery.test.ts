@@ -257,7 +257,7 @@ test('a check\'s first failure posts no alert: the flag is stored, then the agen
   assert.ok(text.startsWith(`[Scheduled run "watch worker" · ${conversationLabel} · request req_Armed001 is open]\n`), text);
   assert.ok(text.includes('[Scheduled check "watch worker" failed: exit 1]'), text);
   assert.ok(text.includes('worker 4242 exited'), 'the output tail is the agent\'s');
-  assert.ok(!text.includes('topic'), 'no word of a topic');
+  assert.ok(!text.includes('tells the topic'), 'no word of a topic');
   assert.ok(text.endsWith('The worker is done: read its result.'), text);
 });
 

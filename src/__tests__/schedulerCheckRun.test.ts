@@ -247,7 +247,7 @@ test('the worker watch recipe: silent while the worker lives and writes; fails w
     await new Promise((resolve) => worker.once('exit', resolve));
     const exited = await watch(recipe);
     assert.equal(exited.exitCode, 1, 'an exited worker fails — also the "worker finished" signal, ahead of the two other signals (silent and unmarked here)');
-    assert.match(exited.output, new RegExp(`worker ${workerPid} exited`));
+    assert.equal(exited.output.trim(), `worker ${workerPid} exited (${runDir})`, 'the line names the run directory: the agent\'s wake has no command to read it from');
     assert.equal(getWorkerWatchEnd(exited), 'finished');
   });
 });

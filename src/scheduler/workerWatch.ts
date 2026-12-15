@@ -50,12 +50,13 @@ export const workerWatchUnreportedWindowText = `${Math.floor(workerWatchUnreport
  * more (the age of `<run-dir>/`{@link workerWatchArmedFileName}) — and before that third test it fails on a marker that
  * is not there (its own exit code, a mistake of the agent that armed it). A check of `kill -0 <pid>` alone stays green while a
  * worker hangs — the reason this recipe exists. The run dir is quoted: a path with a space would otherwise read as two
- * folders and fire at once as "no change". The third test uses `find -mmin` on the marker, not `ps -o etimes=`, whose
+ * folders and fire at once as "no change". Every failure line names the run directory: the agent's wake carries the output, never
+ * the command, so a worker's end alone tells it where that worker's result is. The third test uses `find -mmin` on the marker, not `ps -o etimes=`, whose
  * `etimes` field a macOS `ps` may lack. The `charness-orchestration` skill (`agent-plugin/`) carries the command
  * verbatim (a unit test holds them equal).
  */
 export const workerWatchCheckCommand =
-  `kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited"; exit ${workerWatchExitCode.processGone}; }; [ -n "$(find "<run-dir>" -mmin -${workerWatchSilenceMinutes} -print -quit)" ] || { echo "<run-dir>: no change for ${workerWatchSilenceMinutes} min"; exit ${workerWatchExitCode.runDirSilent}; }; [ -e "<run-dir>/${workerWatchArmedFileName}" ] || { echo "<run-dir>/${workerWatchArmedFileName}: missing, touch it when you arm the watch"; exit ${workerWatchExitCode.markerMissing}; }; [ -n "$(find "<run-dir>/${workerWatchArmedFileName}" -mmin -${workerWatchUnreportedMinutes} -print -quit)" ] || { echo "<run-dir>/${workerWatchArmedFileName}: older than ${workerWatchUnreportedWindowText}"; exit ${workerWatchExitCode.unreported}; }`;
+  `kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited (<run-dir>)"; exit ${workerWatchExitCode.processGone}; }; [ -n "$(find "<run-dir>" -mmin -${workerWatchSilenceMinutes} -print -quit)" ] || { echo "<run-dir>: no change for ${workerWatchSilenceMinutes} min"; exit ${workerWatchExitCode.runDirSilent}; }; [ -e "<run-dir>/${workerWatchArmedFileName}" ] || { echo "<run-dir>/${workerWatchArmedFileName}: missing, touch it when you arm the watch"; exit ${workerWatchExitCode.markerMissing}; }; [ -n "$(find "<run-dir>/${workerWatchArmedFileName}" -mmin -${workerWatchUnreportedMinutes} -print -quit)" ] || { echo "<run-dir>/${workerWatchArmedFileName}: older than ${workerWatchUnreportedWindowText}"; exit ${workerWatchExitCode.unreported}; }`;
 /**
  * How often a worker watch runs: a hang or an exit is noticed within five minutes. The status line rides the passing runs
  * (`workerWatchStatusArguments`), so a slower tick would stretch its 15-minute rhythm (a 10-minute tick posts every 20).

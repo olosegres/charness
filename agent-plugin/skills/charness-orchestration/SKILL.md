@@ -32,7 +32,7 @@ Right after each launch, `touch "<run-dir>/watch-armed"`, then create ONE check 
 the check runs in the topic's folder, so a relative path or `~` points elsewhere):
 
 ```
-kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited"; exit 1; }; [ -n "$(find "<run-dir>" -mmin -45 -print -quit)" ] || { echo "<run-dir>: no change for 45 min"; exit 2; }; [ -e "<run-dir>/watch-armed" ] || { echo "<run-dir>/watch-armed: missing, touch it when you arm the watch"; exit 4; }; [ -n "$(find "<run-dir>/watch-armed" -mmin -150 -print -quit)" ] || { echo "<run-dir>/watch-armed: older than 2 h 30 min"; exit 3; }
+kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited (<run-dir>)"; exit 1; }; [ -n "$(find "<run-dir>" -mmin -45 -print -quit)" ] || { echo "<run-dir>: no change for 45 min"; exit 2; }; [ -e "<run-dir>/watch-armed" ] || { echo "<run-dir>/watch-armed: missing, touch it when you arm the watch"; exit 4; }; [ -n "$(find "<run-dir>/watch-armed" -mmin -150 -print -quit)" ] || { echo "<run-dir>/watch-armed: older than 2 h 30 min"; exit 3; }
 ```
 
 - It fails on ANY of three signals: the worker's process is gone, nothing in its run directory changed for 45
@@ -46,7 +46,7 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited"; exit 1; }; [ -n "$(fi
   its own exit code 4 (the topic reads «Check fired», the output «watch-armed: missing»): `touch` it and the check
   passes again.
 - One check may cover several runs of one step (parallel reviewers): it fires only when ALL of them have ended —
-  replace the first test with `kill -0 <a> 2>/dev/null || kill -0 <b> 2>/dev/null || { echo "workers <a> <b> exited"; exit 1; }`
+  replace the first test with `kill -0 <a> 2>/dev/null || kill -0 <b> 2>/dev/null || { echo "workers <a> <b> exited (<run-dir-a> <run-dir-b>)"; exit 1; }`
   — and its silence test names every run directory: `find "<run-dir-a>" "<run-dir-b>" -mmin -45 -print -quit`. The
   `watch-armed` marker of the third test goes in the first of them.
 - Runner availability and capability — for a worker that waits on a runner, and for the start of an unattended batch

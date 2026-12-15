@@ -1033,7 +1033,7 @@ test('status: a throwing send, log read or record never turns a passing check in
 
 // ─── the topic notice of a worker watch ──────────────────────────────
 
-const workerGoneRun: CheckRunResult = { exitCode: workerWatchExitCode.processGone, signal: null, isTimedOut: false, output: 'worker 4242 exited\n' };
+const workerGoneRun: CheckRunResult = { exitCode: workerWatchExitCode.processGone, signal: null, isTimedOut: false, output: 'worker 4242 exited (/runs/builder-s2)\n' };
 const workerSilentRun: CheckRunResult = {
   exitCode: workerWatchExitCode.runDirSilent,
   signal: null,
@@ -1112,7 +1112,7 @@ test('worker watch: the agent\'s prompt carries the failure and the output, neve
   assert.equal(forwardedTexts.length, 1);
   assert.doesNotMatch(forwardedTexts[0], /kill -0 4242/);
   assert.match(forwardedTexts[0], /failed: exit 1\]/);
-  assert.match(forwardedTexts[0], /worker 4242 exited/);
+  assert.match(forwardedTexts[0], /worker 4242 exited \(\/runs\/builder-s2\)/, 'the recipe\'s line tells the agent where the result is');
 });
 
 test('worker watch: a failure that is none of the recipe\'s three signals says «fired» with the reason folded; a watch with no worker source never says «worker»', async () => {
@@ -1128,7 +1128,7 @@ test('worker watch: a failure that is none of the recipe\'s three signals says �
   const noWorkerSource = createHarness({ checkResult: workerGoneRun });
   await runWithLocale('en', () => createScheduleDelivery(noWorkerSource.deps)(makeCheck({ name: 'watch something' }), onTime));
   assert.equal(getAnnounced(noWorkerSource.callLog).text, '🔔 Check "watch something" fired — waking the agent.', 'exit 1 of a plain check proves nothing about a worker');
-  assert.equal(getAnnounced(noWorkerSource.callLog).options?.foldedDetail, 'exit 1\n\nworker 4242 exited');
+  assert.equal(getAnnounced(noWorkerSource.callLog).options?.foldedDetail, 'exit 1\n\nworker 4242 exited (/runs/builder-s2)');
 
   const noWorkerSourceUnreported = createHarness({ checkResult: workerUnreportedRun });
   await runWithLocale('en', () => createScheduleDelivery(noWorkerSourceUnreported.deps)(makeCheck({ name: 'watch something' }), onTime));

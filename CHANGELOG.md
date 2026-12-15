@@ -4,7 +4,7 @@
 
 **Every compaction of a Claude Code agent now leaves about 3,000 fewer tokens in its context.** After a compaction Claude Code writes the command of the bot's compaction hook into the conversation («PreCompact [...] completed successfully»), and that command carried the bot's whole compaction instruction, twice — about 9,700 characters in every topic, after every compaction. The hook's text now lives in a file in the bot's data folder and the command is one short line; what the hook does is unchanged. An agent that was already running keeps the old command until it is next started (the idle stop does that within an hour).
 
-**A failed check now wakes its agent with only the result, not the whole command again.** When a check made with `schedule_create` fails, the agent is woken with the check's name, the exit code, the output tail and the job's own prompt; the command itself — often several hundred characters for a worker watch — is no longer repeated on every wake, so an agent that watches many workers keeps more of its context. The agent wrote the command and still sees it in `schedule_list`.
+**A failed check now wakes its agent with only the result, not the whole command again.** When a check made with `schedule_create` fails, the agent is woken with the check's name, the exit code, the output tail and the job's own prompt; the command itself — often several hundred characters for a worker watch — is no longer repeated on every wake, so an agent that watches many workers keeps more of its context. The agent wrote the command and still sees it in `schedule_list`; a worker watch's «worker exited» line now names the worker's run directory, so the wake alone says where the result is.
 
 ## 4.10.0 — 2026-12-15
 

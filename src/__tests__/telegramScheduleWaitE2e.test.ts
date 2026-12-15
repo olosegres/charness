@@ -398,6 +398,7 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
     const wakePrompt = getAgentPrompts()[promptsAfterArming].text;
     assert.ok(wakePrompt.includes(`[Scheduled check "${fakeStatusWatchJobName}" failed: `), wakePrompt);
     assert.ok(!wakePrompt.includes('kill -0'), 'the wake never repeats the watch command');
+    assert.match(wakePrompt, /worker \d+ exited \(\//, 'the recipe\'s line names the run directory the command no longer carries');
     assert.ok(wakePrompt.includes(`[Scheduled run "${fakeStatusWatchJobName}" · request ${openRequestId} is open]`), 'the fire rides the request its watch was armed under');
     assert.ok(!wakePrompt.includes('[Request req_'), 'no request of its own was opened');
     await getCharness().waitFor('the agent to arm the next watch and cancel the old one', agentTimeoutMs, () =>

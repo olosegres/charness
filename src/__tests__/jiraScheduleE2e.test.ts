@@ -272,6 +272,7 @@ describe('Scheduling in a Jira issue end to end: built charness, fake Jira, fake
     assert.ok(wakePrompt.includes('Nothing of this run is shown on the issue.'), wakePrompt);
     assert.ok(wakePrompt.includes(`[Scheduled check "${fakeStatusWatchJobName}" failed: `), wakePrompt);
     assert.ok(!wakePrompt.includes('kill -0'), 'the wake never repeats the watch command');
+    assert.match(wakePrompt, /worker \d+ exited \(\//, 'the recipe\'s line names the run directory the command no longer carries');
     assert.ok(!wakePrompt.includes('tells the topic'), 'no word of a topic');
     const launches = readFakeLog<{ argv: string[]; isSessionLaunch: boolean }>(fakeClaudeLogFileNames.launches).filter((launch) => launch.isSessionLaunch);
     assert.ok(launches.length > launchesBefore, 'a process was launched for the wake');
