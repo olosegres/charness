@@ -164,18 +164,17 @@ test('getCheckAlertDecision: alert only on the passing → failing edge, one lin
   assert.equal(getCheckAlertDecision({ isPassing: true, wasFailing: true }), 'recovered');
 });
 
-test('buildCheckFailurePrompt: marker first, failure details, the job prompt last', () => {
-  const prompt = buildCheckFailurePrompt({
-    name: 'Disk',
-    command: 'df -h /',
-    failure: 'exit 1',
-    output: '  \n',
-    prompt: 'Free some space.',
-  });
-  assert.ok(prompt.startsWith('[Scheduled check "Disk" failed]\n'));
-  assert.match(prompt, /Command \(run by the bot in this folder\): df -h \//);
-  assert.match(prompt, /\(no output\)/);
-  assert.ok(prompt.endsWith('\nFree some space.'));
+test('buildCheckFailurePrompt: the marker with the failure first, the output tail, the job prompt last — no command', () => {
+  const prompt = buildCheckFailurePrompt({ name: 'Disk', failure: 'exit 1', output: 'disk 97% full\n', prompt: 'Free some space.' });
+  assert.equal(
+    prompt,
+    ['[Scheduled check "Disk" failed: exit 1]', 'Output tail:', '```', 'disk 97% full', '```', 'You are not woken again while it keeps failing.', '', 'Free some space.'].join('\n'),
+  );
+});
+
+test('buildCheckFailurePrompt: an empty output says so', () => {
+  const prompt = buildCheckFailurePrompt({ name: 'Disk', failure: 'timeout 60s', output: '  \n', prompt: 'Free some space.' });
+  assert.match(prompt, /```\n\(no output\)\n```/);
 });
 
 /** How long ago a stalled worker's run dir last changed: past the recipe's 45-minute window. */

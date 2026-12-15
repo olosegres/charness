@@ -687,9 +687,8 @@ test('check: the first failure stores the flag, tells the topic silently — no 
   assert.equal(alert.options?.foldedDetail, 'exit 7\n\ncurl: (7) Failed to connect', 'the failure and the output tail are folded under the sentence');
 
   const prompt = (callLog[4].detail as { text: string }).text;
-  assert.ok(prompt.startsWith('[Scheduled check "API health" failed]'));
-  assert.match(prompt, /Command \(run by the bot in this folder\): curl -fsS http:\/\/127\.0\.0\.1:8080\/health/, 'the agent still gets the command');
-  assert.match(prompt, /Result: exit 7/);
+  assert.ok(prompt.startsWith('[Scheduled check "API health" failed: exit 7]\n'), prompt);
+  assert.doesNotMatch(prompt, /curl -fsS|127\.0\.0\.1:8080/, 'the agent wrote the command: the wake does not repeat it');
   assert.match(prompt, /Failed to connect/);
   assert.ok(prompt.endsWith('Find out why the API is down and restart it.'), 'the job prompt comes last');
 });
@@ -772,7 +771,7 @@ test('check: a timeout is a failure and names its limit', async () => {
   await createScheduleDelivery(deps)(makeCheck(), onTime);
 
   const prompt = (callLog.find((entry) => entry.step === 'forward')?.detail as { text: string }).text;
-  assert.match(prompt, /Result: timeout 60s/);
+  assert.match(prompt, /failed: timeout 60s\]/);
   assert.match(prompt, /\(no output\)/);
 });
 
@@ -1106,13 +1105,13 @@ test('worker watch: a missing marker (the `touch` was forgotten, or a resumed wo
   assert.ok(callLog.some((entry) => entry.step === 'forward'), 'the agent is woken: the output tells it what to touch');
 });
 
-test('worker watch: the agent\'s prompt keeps the command and the output exactly as before', async () => {
+test('worker watch: the agent\'s prompt carries the failure and the output, never the watch command', async () => {
   const { deps, forwardedTexts } = createHarness({ checkResult: workerGoneRun });
   await createScheduleDelivery(deps)(makeWorkerWatch(), onTime);
 
   assert.equal(forwardedTexts.length, 1);
-  assert.match(forwardedTexts[0], /Command \(run by the bot in this folder\): kill -0 4242/);
-  assert.match(forwardedTexts[0], /Result: exit 1/);
+  assert.doesNotMatch(forwardedTexts[0], /kill -0 4242/);
+  assert.match(forwardedTexts[0], /failed: exit 1\]/);
   assert.match(forwardedTexts[0], /worker 4242 exited/);
 });
 

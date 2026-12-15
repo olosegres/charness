@@ -173,8 +173,7 @@ test('the watch armed under the answered scheduler\'s request fires and rides it
   assert.equal(requestId, answered.id);
   assert.equal(isRequestJob, true, 'the request\'s own watch');
   assert.ok(text.startsWith('[Scheduled run "watch worker" · request req_Sched0001 is open]\n'), text);
-  assert.ok(text.includes('[Scheduled check "watch worker" failed]'), text);
-  assert.ok(text.includes('tells the topic when it passes again'), 'a topic keeps its own wording');
+  assert.ok(text.includes('[Scheduled check "watch worker" failed: exit 1]'), text);
 });
 
 test('a fire that waited behind the scheduler\'s request\'s RUNNING turn rides it, picked at forward time — a request opened meanwhile is ridden, not replaced (report 11 #3)', async () => {

@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
  * topic's bound folder; exit 0 is a pass and stays silent. The first failure after
  * a pass posts one short silent notice (never the command; the output tail folded
  * under it) and wakes the agent with the job's prompt plus the failure and the
- * output tail; further failures stay silent until a run passes again, which posts
+ * output tail (not the command); further failures stay silent until a run passes again, which posts
  * one "is back to normal" line.
  *
  * WHY the bot runs it: a watcher the agent builds itself (a background loop,
@@ -91,35 +91,22 @@ export function getOutputTail(text: string, maxChars: number): string {
   return `…${text.slice(text.length - maxChars + 1)}`;
 }
 
-/** What the failure prompt says the bot does while a check keeps failing and when it passes again, per kind of conversation. */
-const checkKeepsFailingTopicLine = 'The bot stays silent while the check keeps failing and tells the topic when it passes again.';
-const checkKeepsFailingTrackerLine = 'The bot stays silent while the check keeps failing and posts nothing on the issue when it passes again.';
-
 /**
- * @description The prompt the agent is woken with: what failed and how, the
- * output tail, then the job's own prompt (what to do about it). English, like the
- * `[Scheduled run]` marker — it is read by the agent, never shown in the topic.
- * `isTracker` — the conversation is a tracker issue, where the bot posts nothing for a check (it has no feed).
+ * @description The prompt the agent is woken with: the check's name and how it
+ * failed, the output tail, then the job's own prompt (what to do about it). It
+ * never repeats the command: the agent wrote it and `schedule_list` shows it, so
+ * every wake would only spend its context. English, like the `[Scheduled run]`
+ * marker — it is read by the agent, never shown in the topic.
  */
-export function buildCheckFailurePrompt(input: {
-  name: string;
-  command: string;
-  failure: string;
-  output: string;
-  prompt: string;
-  isTracker?: boolean;
-}): string {
+export function buildCheckFailurePrompt(input: { name: string; failure: string; output: string; prompt: string }): string {
   const output = input.output.trim() || '(no output)';
   return [
-    `[Scheduled check "${input.name}" failed]`,
-    `Command (run by the bot in this folder): ${input.command}`,
-    `Result: ${input.failure}`,
-    'Output (tail):',
+    `[Scheduled check "${input.name}" failed: ${input.failure}]`,
+    'Output tail:',
     '```',
     output,
     '```',
-    '',
-    input.isTracker === true ? checkKeepsFailingTrackerLine : checkKeepsFailingTopicLine,
+    'You are not woken again while it keeps failing.',
     '',
     input.prompt,
   ].join('\n');

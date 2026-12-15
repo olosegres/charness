@@ -644,7 +644,7 @@ async function deliverCheck(deps: ScheduleDeliveryDeps, job: ScheduleRecord, tra
   const posted = await postRunToAgent(
     deps,
     job,
-    buildCheckFailurePrompt({ name: job.name, command, failure, output: result.output, prompt: job.prompt, isTracker: trackerLabel !== null }),
+    buildCheckFailurePrompt({ name: job.name, failure, output: result.output, prompt: job.prompt }),
     { trackerLabel },
   );
   // The wake reached a session but not the agent — a startup window dropped it, its write failed: nothing else tells the agent, and the

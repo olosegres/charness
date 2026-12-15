@@ -396,8 +396,8 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
     worker?.kill('SIGKILL');
     await getCharness().waitFor('the failed check to wake the agent', checkRunTimeoutMs, () => getAgentPrompts().length > promptsAfterArming);
     const wakePrompt = getAgentPrompts()[promptsAfterArming].text;
-    assert.ok(wakePrompt.includes(`[Scheduled check "${fakeStatusWatchJobName}" failed]`), wakePrompt);
-    assert.ok(wakePrompt.includes('tells the topic when it passes again'), 'a topic keeps its own wording');
+    assert.ok(wakePrompt.includes(`[Scheduled check "${fakeStatusWatchJobName}" failed: `), wakePrompt);
+    assert.ok(!wakePrompt.includes('kill -0'), 'the wake never repeats the watch command');
     assert.ok(wakePrompt.includes(`[Scheduled run "${fakeStatusWatchJobName}" · request ${openRequestId} is open]`), 'the fire rides the request its watch was armed under');
     assert.ok(!wakePrompt.includes('[Request req_'), 'no request of its own was opened');
     await getCharness().waitFor('the agent to arm the next watch and cancel the old one', agentTimeoutMs, () =>

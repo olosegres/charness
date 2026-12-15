@@ -81,7 +81,7 @@ the scheduler's would owe an answer nobody asked for.
   it rides («answer through `answer_request` only when you have a result the requester needs; nothing of this run is shown on the
   issue» — or, when the request still owes the requester an answer, «answer it in this turn») or «no request is open», naming the request the job was armed under as finished (an answer to it still becomes a
   comment and hands nothing back; cancel the job if it served only that request). Then the usual `[Scheduled run]` marker and prompt,
-  or the `[Scheduled check "<name>" failed]` block.
+  or the `[Scheduled check "<name>" failed: <exit code, timeout or error>]` block (never the command).
 - **The turn** the fire starts is watched as that request's turn, marked a scheduled run (`trackForwardedTurn`): its silent end is
   no silence while the request owes nobody an answer, and an ordinary silent turn when it does (`requests/README.md` § Wake-ups, rows 11 and 13). A fire never counts against the wake-up cap.
 - **Known limitation: a run held over a usage-limit wait.** Its header is built when the fire is held (`holdForLimitResume`) and is

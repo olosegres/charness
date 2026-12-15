@@ -11,7 +11,7 @@
  *     (a tracker conversation posts nothing), and the agent's idle process stops — the conversation sleeps
  *   → a bot restart while it waits: the job is re-armed and NO `restarted` wake starts a turn
  *   → the worker exits: the check fails, the sleeping session is resumed BY ID (`--resume`), its prompt is the tracker header
- *     naming the open request + the `[Scheduled check … failed]` block; the woken agent only keeps the watch and ends silently:
+ *     naming the open request + the `[Scheduled check … failed: …]` block; the woken agent only keeps the watch and ends silently:
  *     no comment, no reminder, no give-up alert, the request still open
  *   → a second issue: the worker exits, the agent cancels the watch and answers `final` to the request id its header names:
  *     ONE comment, the issue handed back, the request closed, the job gone
@@ -270,8 +270,8 @@ describe('Scheduling in a Jira issue end to end: built charness, fake Jira, fake
     assert.ok(wakePrompt.includes(`[Scheduled run "${fakeStatusWatchJobName}" · Jira issue ${keepIssueKey} (`), wakePrompt);
     assert.ok(wakePrompt.includes(`· request ${keepRequestId} is open]`), 'the header names the open request');
     assert.ok(wakePrompt.includes('Nothing of this run is shown on the issue.'), wakePrompt);
-    assert.ok(wakePrompt.includes(`[Scheduled check "${fakeStatusWatchJobName}" failed]`), wakePrompt);
-    assert.ok(wakePrompt.includes('posts nothing on the issue when it passes again'), 'the tracker wording of the check prompt');
+    assert.ok(wakePrompt.includes(`[Scheduled check "${fakeStatusWatchJobName}" failed: `), wakePrompt);
+    assert.ok(!wakePrompt.includes('kill -0'), 'the wake never repeats the watch command');
     assert.ok(!wakePrompt.includes('tells the topic'), 'no word of a topic');
     const launches = readFakeLog<{ argv: string[]; isSessionLaunch: boolean }>(fakeClaudeLogFileNames.launches).filter((launch) => launch.isSessionLaunch);
     assert.ok(launches.length > launchesBefore, 'a process was launched for the wake');

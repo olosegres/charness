@@ -255,10 +255,9 @@ test('a check\'s first failure posts no alert: the flag is stored, then the agen
   const { text, requestId } = getForwardRun();
   assert.equal(requestId, 'req_Armed001');
   assert.ok(text.startsWith(`[Scheduled run "watch worker" · ${conversationLabel} · request req_Armed001 is open]\n`), text);
-  assert.ok(text.includes('[Scheduled check "watch worker" failed]'), text);
+  assert.ok(text.includes('[Scheduled check "watch worker" failed: exit 1]'), text);
   assert.ok(text.includes('worker 4242 exited'), 'the output tail is the agent\'s');
-  assert.ok(text.includes('The bot stays silent while the check keeps failing and posts nothing on the issue when it passes again.'), text);
-  assert.ok(!text.includes('tells the topic'), 'no word of a topic');
+  assert.ok(!text.includes('topic'), 'no word of a topic');
   assert.ok(text.endsWith('The worker is done: read its result.'), text);
 });
 
@@ -283,7 +282,7 @@ test('a Telegram topic beside it is delivered exactly as before: announced, forw
   await createScheduleDelivery(check.deps)(makeCheckJob({ threadKey: topicThreadKey }), onTime);
   assert.deepEqual(check.getSteps(), ['setCheckFailing', 'announce', 'ensureSession', 'forward'], 'the check alert is announced in a topic');
   const forwarded = check.calls.find((call) => call.step === 'forward')?.detail as { text: string };
-  assert.ok(forwarded.text.includes('tells the topic when it passes again'), 'the topic wording');
+  assert.ok(forwarded.text.includes('[Scheduled check "watch worker" failed: exit 1]'), forwarded.text);
 });
 
 test('without the tracker ports at all every conversation is a topic', async () => {
