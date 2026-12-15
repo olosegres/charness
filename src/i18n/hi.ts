@@ -524,7 +524,7 @@ export const hiDict: Record<string, string> = {
   'compact.done_tokens': '✅ संदर्भ संक्षिप्त कर दिया गया: {pre} → {post} टोकन।',
   'compact.summaryHeader': '📄 संक्षेपण का सारांश:',
   'compact.selfReviewHeader': '💡 एजेंट का आत्म-विश्लेषण: गलतियाँ दोहराई न जाएँ, इसके लिए निर्देशों में क्या बदलें',
-  'compact.skillsGivenTwiceNotice': '🔁 इस संक्षेपण ने एजेंट को वही स्किल दो बार दिए: {skills} — लगभग {tokens} अतिरिक्त टोकन। आपको कुछ नहीं करना है: यह सूचना बॉट के डेवलपर्स के लिए है (General में /compact_on_idle से बदलें)।',
+  'compact.skillsGivenTwiceNotice': '🔁 इस संक्षेपण ने एजेंट को वही स्किल दो बार दिए: {skills} — लगभग {tokens} अतिरिक्त टोकन। अभी कुछ नहीं करना है; अगर यह अक्सर दिखे, तो बॉट को संभालने वालों को बताएँ। General में /compact_on_idle से बंद करें।',
   'compact.start_agent_first': 'कोई सक्रिय सत्र नहीं। पहले एक एजेंट शुरू करें (/claude या /opencode)।',
   'compact.unsupported_backend': '{label} के लिए संदर्भ संक्षेपण समर्थित नहीं।',
   'compact.model_unresolved': '⚠️ संक्षिप्त नहीं कर सकते: इस सत्र के लिए कोई मॉडल तय नहीं है। /model से एक चुनें और फिर प्रयास करें।',

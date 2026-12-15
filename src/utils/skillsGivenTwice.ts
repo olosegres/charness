@@ -21,7 +21,7 @@ import {
   readCarriedSkillBody,
   stripSkillFrontmatter,
   type ClaudeEpochSkills,
-  type OpenCodeRestoreMessage,
+  type OpenCodeRestorePart,
   type SkillFolderReader,
   type SkillsRestoreEntry,
 } from './skillsRestore';
@@ -41,7 +41,8 @@ export interface SkillGivenTwice {
  */
 export function findClaudeSkillsGivenTwice(epoch: ClaudeEpochSkills, folders: SkillFolderReader): SkillGivenTwice[] {
   return epoch.previousRestore.flatMap((restored): SkillGivenTwice[] => {
-    if (restored.status !== 'text' || restored.baseDir === null) return [];
+    // Given whole = listed so AND its section is there: a part a slot never printed holds no text, and the alert must never be false.
+    if (restored.status !== 'text' || restored.baseDir === null || !epoch.restoredSectionNames.includes(restored.name)) return [];
     const carried = epoch.reattached.find((skill) => skill.name === restored.name && skill.baseDir === restored.baseDir);
     if (carried === undefined) return [];
     const fileText = folders.readSkillFile(path.join(restored.baseDir, claudeSkillFileName));
@@ -53,18 +54,30 @@ export function findClaudeSkillsGivenTwice(epoch: ClaudeEpochSkills, folders: Sk
 }
 
 /**
+ * A message as the OpenCode check reads it: what the server hands the plugin is not checked by anyone, so a message, its part
+ * list and a part may each be missing.
+ */
+export interface OpenCodeCheckedMessage {
+  parts?: ReadonlyArray<OpenCodeRestorePart | null> | null;
+}
+
+/**
  * @description The skills the OpenCode restore gives whole (`entries` with status `text`) whose text some other part of `messages`
  * already holds — `messages` being what the provider is sent from the compaction's own message on, before the plugin adds its
  * restore: a text part (a restore OpenCode adds itself), a tool's output. Line endings and surrounding blank space never count; an
- * empty skill is passed over. Self-contained (it reads nothing outside its parameters): the OpenCode plugin embeds its source.
+ * empty skill is passed over; a message or part of an unexpected shape (none, no part list) holds nothing — it never throws, as the
+ * plugin's restore runs beside it. Self-contained (it reads nothing outside its parameters): the OpenCode plugin embeds its source.
  */
-export function findOpenCodeSkillsGivenTwice(messages: readonly OpenCodeRestoreMessage[], entries: readonly SkillsRestoreEntry[]): SkillGivenTwice[] {
+export function findOpenCodeSkillsGivenTwice(messages: ReadonlyArray<OpenCodeCheckedMessage | null>, entries: readonly SkillsRestoreEntry[]): SkillGivenTwice[] {
   const normalize = (text: string): string => text.replace(/\r\n/g, '\n');
   const partTexts: string[] = [];
   for (const message of messages) {
-    for (const part of message.parts ?? []) {
-      if (typeof part.text === 'string') partTexts.push(normalize(part.text));
-      if (typeof part.state?.output === 'string') partTexts.push(normalize(part.state.output));
+    const parts = message?.parts;
+    if (!parts || typeof parts.length !== 'number') continue;
+    for (let index = 0; index < parts.length; index += 1) {
+      const part = parts[index];
+      if (typeof part?.text === 'string') partTexts.push(normalize(part.text));
+      if (typeof part?.state?.output === 'string') partTexts.push(normalize(part.state.output));
     }
   }
   const found: SkillGivenTwice[] = [];

@@ -23,7 +23,7 @@ import {
   type SkillsRestoreEntry,
   type SkillsRestoreStatus,
 } from '../utils/skillsRestore';
-import { findClaudeSkillsGivenTwice, findOpenCodeSkillsGivenTwice, getApproxTokenCount, getSkillsGivenTwiceTokens } from '../utils/skillsGivenTwice';
+import { findClaudeSkillsGivenTwice, findOpenCodeSkillsGivenTwice, getApproxTokenCount, getSkillsGivenTwiceTokens, type OpenCodeCheckedMessage } from '../utils/skillsGivenTwice';
 
 const skillsRoot = '/home/user/project/.claude/skills';
 const frontmatter = '---\nname: x\ndescription: y\n---\n\n';
@@ -108,6 +108,18 @@ test('Claude: an outdated copy re-attached beside the current text is a second f
   ]), []);
 });
 
+test('Claude: listed as given whole but its section never landed (a slot that printed nothing) → not counted: the alert must never be false', () => {
+  const entries: SkillsRestoreEntry[] = [{ name: 'big', status: 'text', baseDir: getSkillDir('big'), skillFile: `${getSkillDir('big')}/SKILL.md`, body: bigBody }];
+  const parts = buildClaudeSkillsRestoreParts(entries, skillsRestoreTexts, skillsRestoreSlotCount, skillsRestorePartMaxChars);
+  assert.ok(parts.length > 2, 'the big skill takes several parts');
+  const listOnly = JSON.stringify({ type: 'attachment', attachment: { type: 'hook_additional_context', content: [parts[0]], hookName: 'SessionStart', hookEvent: 'SessionStart' } });
+  const invoked = buildInvokedSkills([{ name: 'big', dir: getSkillDir('big'), body: bigBody }]);
+  assert.ok(!parts[0].includes('## Skill: big\n'), 'part 1 holds the list only');
+  assert.deepEqual(findInEpoch([invoked, listOnly]), []);
+  const whole = JSON.stringify({ type: 'attachment', attachment: { type: 'hook_additional_context', content: parts, hookName: 'SessionStart', hookEvent: 'SessionStart' } });
+  assert.deepEqual(findInEpoch([invoked, whole]).map((skill) => skill.name), ['big'], 'with every part it counts');
+});
+
 test('Claude: a skill whose file is gone is passed over — whether the copy was cut cannot be told, and the alert must never be false', () => {
   const found = findInEpoch([
     buildInvokedSkills([{ name: 'review', dir: getSkillDir('review'), body: reviewBody }]),
@@ -139,6 +151,11 @@ test('OpenCode: as measured today — nothing else after the summary holds the s
   ];
   assert.deepEqual(findOpenCodeSkillsGivenTwice(messages, offered), []);
   assert.deepEqual(findOpenCodeSkillsGivenTwice(messages, [{ ...offered[0], body: '\n\n' }]), [], 'an empty skill is passed over');
+});
+
+test('OpenCode: a message or part of an unexpected shape holds nothing and never throws — the restore it runs beside must not be lost', () => {
+  const messages: Array<OpenCodeCheckedMessage | null> = [null, { parts: null }, {}, { parts: [null, { type: 'text' }, { type: 'text', text: reviewBody }] }];
+  assert.deepEqual(findOpenCodeSkillsGivenTwice(messages, offered).map((skill) => skill.name), ['review']);
 });
 
 test('OpenCode: a tool output that holds the whole skill (a read of its file) counts as a second copy', () => {

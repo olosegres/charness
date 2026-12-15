@@ -65,7 +65,7 @@ import {
   installOpenCodeCompactPlugin,
   resolveOpenCodeGlobalPluginDir,
 } from '../utils/openCodeCompactPlugin';
-import { getOpenCodeSkillsGivenTwiceDir, takeOpenCodeSkillsGivenTwiceNote } from '../utils/openCodeSkillsGivenTwiceNote';
+import { getOpenCodeSkillsGivenTwiceDir, takeNewOpenCodeSkillsGivenTwiceNote } from '../utils/openCodeSkillsGivenTwiceNote';
 import {
   getOpenCodeAgentSkillsExpectation,
   getOpenCodeAgentSkillsServerAction,
@@ -1852,7 +1852,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * (a server restart that restores it) would start the count over. Dropped with the session ({@link dropSession}).
    */
   private ownCompactionCounts = new Map<string, number>();
-  /** The summary whose skills-given-twice note was told last, by conversation key: a compaction's note is told once. */
+  /** The summary whose skills-given-twice note was told last, by conversation key: a compaction's note is told once. Dropped with the session. */
   private readonly skillsNoteSummaryIds = new Map<string, string>();
   /** Where the bot's compaction plugin leaves its skills-given-twice notes (beside the plugin folder it is installed in). */
   private readonly skillsGivenTwiceDir = getOpenCodeSkillsGivenTwiceDir(resolveOpenCodeGlobalPluginDir(process.env));
@@ -3259,6 +3259,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   private dropSession(conversationKey: string): void {
     this.sessions.delete(conversationKey);
     this.ownCompactionCounts.delete(conversationKey);
+    this.skillsNoteSummaryIds.delete(conversationKey);
   }
 
   /**
@@ -6055,10 +6056,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * plugin writes the note again for the same summary after a server restart. No note: one failed read, nothing else.
    */
   private takeSkillsGivenTwiceNote(key: SessionKey, sessionId: string): void {
-    const note = takeOpenCodeSkillsGivenTwiceNote(this.skillsGivenTwiceDir, sessionId);
-    if (note === null || note.skills.length === 0) return;
     const conversationKey = keyToString(key);
-    if (this.skillsNoteSummaryIds.get(conversationKey) === note.summaryId) return;
+    const note = takeNewOpenCodeSkillsGivenTwiceNote(this.skillsGivenTwiceDir, sessionId, this.skillsNoteSummaryIds.get(conversationKey));
+    if (note === null) return;
     this.skillsNoteSummaryIds.set(conversationKey, note.summaryId);
     this.emit('skillsGivenTwice', key, note.skills);
   }

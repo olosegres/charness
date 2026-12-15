@@ -305,6 +305,8 @@ export interface ClaudeEpochSkills {
   reattached: ClaudeReattachedSkill[];
   /** The bot's previous restore, in its order (read right after a compaction: the restore of THAT compaction). */
   previousRestore: RestoredSkillMention[];
+  /** The skills whose text that restore really holds: a `## Skill: <name>` section in its parts (a part a slot never printed holds none). */
+  restoredSectionNames: string[];
 }
 
 /**
@@ -397,6 +399,24 @@ export function parseSkillsRestoreList(contextTexts: readonly string[], texts: S
   return mentions;
 }
 
+/**
+ * @description The skills whose own section (`## Skill: <name>`, its first piece — never a "continued" one) the texts of a restore the
+ * bot wrote hold, in any part order. `[]` for texts that hold no restore of ours.
+ */
+export function collectSkillsRestoreSectionNames(contextTexts: readonly string[], texts: SkillsRestoreTexts = skillsRestoreTexts): string[] {
+  const [headingStart, headingEnd] = texts.sectionHeading.split('{name}');
+  const names: string[] = [];
+  for (const contextText of contextTexts) {
+    if (!contextText.startsWith(texts.header)) continue;
+    for (const line of contextText.split('\n')) {
+      if (!line.startsWith(headingStart) || !line.endsWith(headingEnd)) continue;
+      const name = line.slice(headingStart.length, line.length - headingEnd.length);
+      if (name !== '' && !/\s/.test(name) && !names.includes(name)) names.push(name);
+    }
+  }
+  return names;
+}
+
 /** @description Keep the LAST load of each name (the records come oldest first) and order them newest first. */
 function getNewestFirstLoads<T extends ClaudeSkillLoad>(orderedLoads: readonly T[]): T[] {
   const seen = new Set<string>();
@@ -423,6 +443,7 @@ export function collectClaudeEpochSkills(epochLines: readonly string[]): ClaudeE
   const loads: ClaudeSkillLoad[] = [];
   let reattached: ClaudeReattachedSkill[] = [];
   let previousRestore: RestoredSkillMention[] = [];
+  let restoredSectionNames: string[] = [];
   /** The slash command each user record holds, by the record's `uuid`: what a skill message's `parentUuid` points at. */
   const commandNamesByUuid = new Map<string, string>();
   for (const line of epochLines) {
@@ -470,11 +491,15 @@ export function collectClaudeEpochSkills(epochLines: readonly string[]): ClaudeE
       );
     }
     if (attachment.type === 'hook_additional_context' && Array.isArray(attachment.content)) {
-      const restored = parseSkillsRestoreList(attachment.content.filter((item): item is string => typeof item === 'string'));
-      if (restored.length > 0) previousRestore = restored;
+      const contextTexts = attachment.content.filter((item): item is string => typeof item === 'string');
+      const restored = parseSkillsRestoreList(contextTexts);
+      if (restored.length > 0) {
+        previousRestore = restored;
+        restoredSectionNames = collectSkillsRestoreSectionNames(contextTexts);
+      }
     }
   }
-  return { loads: getNewestFirstLoads(loads), reattached, previousRestore };
+  return { loads: getNewestFirstLoads(loads), reattached, previousRestore, restoredSectionNames };
 }
 
 /** @description A `SKILL.md`'s body as the CLI loads it: the frontmatter (between the first two `---` lines) and the blank lines after it dropped. */

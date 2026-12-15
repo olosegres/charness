@@ -524,7 +524,7 @@ export const esDict: Record<string, string> = {
   'compact.done_tokens': '✅ Contexto compactado: {pre} → {post} tokens.',
   'compact.summaryHeader': '📄 Resumen de la compactación:',
   'compact.selfReviewHeader': '💡 Autoanálisis del agente: qué cambiar en las instrucciones para no repetir los errores',
-  'compact.skillsGivenTwiceNotice': '🔁 Esta compactación dio al agente las mismas habilidades dos veces: {skills} — unos {tokens} tokens de más. No tienes que hacer nada: este aviso es para los desarrolladores del bot (se cambia en /compact_on_idle en General).',
+  'compact.skillsGivenTwiceNotice': '🔁 Esta compactación dio al agente las mismas habilidades dos veces: {skills} — unos {tokens} tokens de más. Ahora no hay nada que hacer; si lo ves a menudo, avisa a quienes mantienen el bot. Se desactiva en /compact_on_idle en General.',
   'compact.start_agent_first': 'No hay sesión activa. Inicia un agente primero (/claude o /opencode).',
   'compact.unsupported_backend': 'La compactación del contexto no es compatible con {label}.',
   'compact.model_unresolved': '⚠️ No se puede compactar: no hay modelo resuelto para esta sesión. Elige uno con /model e inténtalo de nuevo.',

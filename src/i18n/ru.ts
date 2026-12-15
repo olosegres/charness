@@ -528,7 +528,7 @@ export const ruDict: Record<string, string> = {
   'compact.done_tokens': '✅ Контекст сжат: {pre} → {post} токенов.',
   'compact.summaryHeader': '📄 Выжимка после сжатия:',
   'compact.selfReviewHeader': '💡 Самоанализ агента: что поправить в инструкциях, чтобы не повторять ошибки',
-  'compact.skillsGivenTwiceNotice': '🔁 После этого сжатия агент получил одни и те же навыки дважды: {skills} — примерно {tokens} лишних токенов. Вам делать ничего не нужно: это заметка для разработчиков бота (переключается в /compact_on_idle в General).',
+  'compact.skillsGivenTwiceNotice': '🔁 После этого сжатия агент получил одни и те же навыки дважды: {skills} — примерно {tokens} лишних токенов. Сейчас делать ничего не нужно; если видите это часто, сообщите тем, кто поддерживает бота. Выключается в /compact_on_idle в General.',
   'compact.start_agent_first': 'Нет активной сессии. Сначала запусти агента (/claude или /opencode).',
   'compact.unsupported_backend': 'Сжатие контекста не поддерживается для {label}.',
   'compact.model_unresolved': '⚠️ Нельзя сжать: для этой сессии не определена модель. Выбери её через /model и попробуй снова.',

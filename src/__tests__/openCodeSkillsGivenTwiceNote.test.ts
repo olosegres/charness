@@ -11,7 +11,7 @@ import * as assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { getOpenCodeSkillsGivenTwiceDir, openCodeSkillsGivenTwiceDirName, parseOpenCodeSkillsGivenTwiceNote, takeOpenCodeSkillsGivenTwiceNote } from '../utils/openCodeSkillsGivenTwiceNote';
+import { getOpenCodeSkillsGivenTwiceDir, openCodeSkillsGivenTwiceDirName, parseOpenCodeSkillsGivenTwiceNote, takeNewOpenCodeSkillsGivenTwiceNote, takeOpenCodeSkillsGivenTwiceNote } from '../utils/openCodeSkillsGivenTwiceNote';
 
 function withNoteDir(run: (noteDir: string) => void): void {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-twice-note-'));
@@ -53,4 +53,20 @@ test('parse: a skill entry of the wrong shape is dropped, a note of the wrong sh
   assert.deepEqual(parseOpenCodeSkillsGivenTwiceNote(JSON.stringify({ summaryId: 's', skills: [{ name: 'a', chars: 4 }, { name: 'b' }, 'c'] })), { summaryId: 's', skills: [{ name: 'a', chars: 4 }] });
   assert.equal(parseOpenCodeSkillsGivenTwiceNote(JSON.stringify({ skills: [] })), null);
   assert.equal(parseOpenCodeSkillsGivenTwiceNote('[]'), null);
+});
+
+test('a summary is told once: the note the plugin writes again for the same summary (a server restart) is taken but not told; a new summary is', () => {
+  withNoteDir((noteDir) => {
+    const write = (summaryId: string): void => fs.writeFileSync(path.join(noteDir, 'ses_c.json'), JSON.stringify({ summaryId, skills: [{ name: 'review', chars: 120 }] }));
+    write('msg_s1');
+    const first = takeNewOpenCodeSkillsGivenTwiceNote(noteDir, 'ses_c', undefined);
+    assert.equal(first?.summaryId, 'msg_s1');
+    write('msg_s1');
+    assert.equal(takeNewOpenCodeSkillsGivenTwiceNote(noteDir, 'ses_c', 'msg_s1'), null);
+    assert.deepEqual(fs.readdirSync(noteDir), [], 'taken all the same');
+    write('msg_s2');
+    assert.equal(takeNewOpenCodeSkillsGivenTwiceNote(noteDir, 'ses_c', 'msg_s1')?.summaryId, 'msg_s2');
+    fs.writeFileSync(path.join(noteDir, 'ses_c.json'), JSON.stringify({ summaryId: 'msg_s3', skills: [] }));
+    assert.equal(takeNewOpenCodeSkillsGivenTwiceNote(noteDir, 'ses_c', 'msg_s2'), null, 'a note naming no skill tells nothing');
+  });
 });

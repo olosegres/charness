@@ -38,6 +38,7 @@ import {
   skillsRestorePartMaxChars,
   skillsRestoreTexts,
 } from '../utils/skillsRestore';
+import { diskSkillFolderReader } from '../utils/skillFileReader';
 
 /** The `SessionStart` source of a compaction. */
 const compactSource = 'compact';
@@ -59,15 +60,6 @@ function readHookArguments(argv: readonly string[]): SkillsRestoreHookArguments 
   if (!Number.isInteger(slot) || !Number.isInteger(slotCount) || slot < 1 || slot > slotCount) return null;
   const getPathArgument = (value: string | undefined): string | null => (value === undefined || value === '' ? null : value);
   return { slot, slotCount, unavailableSkillsDir: getPathArgument(unavailableSkillsDir), orderDir: getPathArgument(orderDir) };
-}
-
-/** @description The text of a skill file (its full path), `null` when it is gone or unreadable. */
-function readSkillFile(skillFile: string): string | null {
-  try {
-    return fs.readFileSync(skillFile, 'utf8');
-  } catch {
-    return null;
-  }
 }
 
 /** What one slot does for a compaction. */
@@ -98,7 +90,7 @@ export function planSkillsRestoreSlot(inputText: string, hookArguments: SkillsRe
   }
   if (!checkIsRecord(input) || 'agent_id' in input || input.source !== compactSource || typeof input.transcript_path !== 'string') return nothing;
   const epochLines = readClaudeTranscriptEpochLines(input.transcript_path, claudeSkillRecordKeys);
-  const entries = planClaudeSkillsRestore(collectClaudeEpochSkills(epochLines), { readSkillFile }, {
+  const entries = planClaudeSkillsRestore(collectClaudeEpochSkills(epochLines), diskSkillFolderReader, {
     unavailableDir: hookArguments.unavailableSkillsDir,
     cliVersion: readClaudeTranscriptNewestVersion(input.transcript_path),
   });

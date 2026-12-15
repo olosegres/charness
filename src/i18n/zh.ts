@@ -524,7 +524,7 @@ export const zhDict: Record<string, string> = {
   'compact.done_tokens': '✅ 上下文已压缩：{pre} → {post} tokens。',
   'compact.summaryHeader': '📄 压缩摘要：',
   'compact.selfReviewHeader': '💡 智能体自我复盘：该如何修改指令，避免重复这些错误',
-  'compact.skillsGivenTwiceNotice': '🔁 这次压缩让智能体重复获得了相同的技能：{skills} — 约多出 {tokens} 个 token。你无需做任何事：这条提醒是给机器人开发者的（在 General 的 /compact_on_idle 中切换）。',
+  'compact.skillsGivenTwiceNotice': '🔁 这次压缩让智能体重复获得了相同的技能：{skills} — 约多出 {tokens} 个 token。现在无需处理；如果经常看到，请告诉机器人的维护者。可在 General 的 /compact_on_idle 中关闭。',
   'compact.start_agent_first': '没有活跃会话。请先启动代理（/claude 或 /opencode）。',
   'compact.unsupported_backend': '{label} 不支持压缩上下文。',
   'compact.model_unresolved': '⚠️ 无法压缩：此会话未解析出模型。请用 /model 选择一个后重试。',

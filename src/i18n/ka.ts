@@ -524,7 +524,7 @@ export const kaDict: Record<string, string> = {
   'compact.done_tokens': '✅ კონტექსტი შეიკუმშა: {pre} → {post} ტოკენი.',
   'compact.summaryHeader': '📄 შეკუმშვის შეჯამება:',
   'compact.selfReviewHeader': '💡 აგენტის თვითანალიზი: რა შეიცვალოს ინსტრუქციებში, რომ შეცდომები არ განმეორდეს',
-  'compact.skillsGivenTwiceNotice': '🔁 ამ შეკუმშვამ აგენტს ერთი და იგივე სკილები ორჯერ მისცა: {skills} — დაახლოებით {tokens} ზედმეტი ტოკენი. თქვენ არაფერი გჭირდებათ: ეს შენიშვნა ბოტის დეველოპერებისთვისაა (იცვლება /compact_on_idle-ით General-ში).',
+  'compact.skillsGivenTwiceNotice': '🔁 ამ შეკუმშვამ აგენტს ერთი და იგივე სკილები ორჯერ მისცა: {skills} — დაახლოებით {tokens} ზედმეტი ტოკენი. ახლა არაფერი გჭირდებათ; თუ ამას ხშირად ხედავთ, უთხარით ბოტის მხარდამჭერებს. გამოირთვება /compact_on_idle-ით General-ში.',
   'compact.start_agent_first': 'აქტიური სესია არ არის. ჯერ გაუშვით აგენტი (/claude ან /opencode).',
   'compact.unsupported_backend': '{label}-ისთვის კონტექსტის შეკუმშვა არ არის მხარდაჭერილი.',
   'compact.model_unresolved': '⚠️ შეკუმშვა ვერ ხდება: ამ სესიისთვის მოდელი ვერ დადგინდა. აირჩიეთ /model-ით და სცადეთ ხელახლა.',

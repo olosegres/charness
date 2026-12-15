@@ -53,7 +53,7 @@ import {
 } from '../utils/claudeAutoCompactWindow';
 import { resolveDataDir } from '../state';
 import { readLatestCompactSummaryFromTranscript } from '../utils/claudeCompactSummary';
-import { readClaudeCompactionSkillsGivenTwice } from '../utils/claudeSkillsGivenTwiceReader';
+import { readNewClaudeCompactionSkillsGivenTwice } from '../utils/claudeSkillsGivenTwiceReader';
 import { getClaudeBinary } from '../utils/resolveBinary';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
 import { t } from '../i18n';
@@ -224,12 +224,6 @@ export const claudeJsonStreamUsageLogPrefix = '[ClaudeJson] usage ';
  *  proceeding without the interactive control channel (questions unavailable). */
 const initializeHandshakeTimeoutMs = 15000;
 
-/**
- * How long after a compaction the check that it gave a skill twice waits before it reads the transcript: the CLI writes the
- * compaction's records (its re-attach, the hooks' texts) around the boundary it streams, and the check is a passenger that must
- * never hold anything up, so it reads a moment later.
- */
-const skillsGivenTwiceCheckDelayMs = 3_000;
 /** The first request id a prompt names (its header, or a reminder's): what a re-post with rebuilt text has in common. */
 const promptRequestIdRe = /\breq_[A-Za-z0-9_-]+/;
 
@@ -630,7 +624,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * released (`finalizeExternalExit`), never by a suspend or a re-spawn.
    */
   private readonly ownCompactionCounts = new Map<string, number>();
-  /** The records the skills-given-twice check read last, by conversation key: a compaction's are checked (and told) once. */
+  /**
+   * The records the skills-given-twice check read last, by conversation key: a compaction's are checked (and told) once. Dropped with
+   * `ownCompactionCounts`, when the conversation is released.
+   */
   private readonly skillsCheckRecordsIds = new Map<string, string>();
   private readonly claudePath = getClaudeBinary();
   private readonly writeFifo: typeof writeFifoText;
@@ -1066,7 +1063,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     this.sessions.delete(keyToString(key));
     // The conversation is released (an explicit stop, or a process that died): what was counted of its compactions goes with it. An idle
     // stop (suspend) and a re-spawn keep it — the conversation lives on, and the next process counts on from here.
-    if (!session.isSuspending) this.ownCompactionCounts.delete(keyToString(key));
+    if (!session.isSuspending) {
+      this.ownCompactionCounts.delete(keyToString(key));
+      this.skillsCheckRecordsIds.delete(keyToString(key));
+    }
     this.settleAdoptCatchUp(session, true);
     this.closeFifo(session);
     const stderrTail = session.isStopping ? '' : readStderrTail(session.paths.stderrFile);
@@ -2282,21 +2282,19 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
 
   /**
    * @description After a compaction, read off the hot path whether it gave the agent a skill's full text twice
-   * (`utils/claudeSkillsGivenTwiceReader.ts`) and tell the bot (`skillsGivenTwice`) — once per compaction: records already checked
-   * (read before this compaction's reached the file) are passed over. Never touches the agent; a failed read is logged and ends it.
+   * (`utils/claudeSkillsGivenTwiceReader.ts`: a few unreferenced reads, until the compaction's records show) and tell the bot
+   * (`skillsGivenTwice`) — once per compaction: records already checked are passed over, also by a check that ends after a later one.
+   * Never touches the agent; a failed read is logged and ends it.
    */
   private scheduleSkillsGivenTwiceCheck(session: StreamSession): void {
     const { key } = session;
+    const conversationKey = keyToString(key);
     const transcriptPath = getClaudeTranscriptPath(session.workDir, session.sessionId);
-    const timer = setTimeout(() => {
-      readClaudeCompactionSkillsGivenTwice(transcriptPath).then((check) => {
-        const conversationKey = keyToString(key);
-        if (check.recordsId === null || this.skillsCheckRecordsIds.get(conversationKey) === check.recordsId) return;
-        this.skillsCheckRecordsIds.set(conversationKey, check.recordsId);
-        if (check.skills.length > 0) this.emit('skillsGivenTwice', key, check.skills);
-      }).catch((e: unknown) => console.warn(`[ClaudeJson] the skills-given-twice check of ${keyToString(key)} failed:`, e instanceof Error ? e.message : e));
-    }, skillsGivenTwiceCheckDelayMs);
-    timer.unref();
+    readNewClaudeCompactionSkillsGivenTwice(transcriptPath, this.skillsCheckRecordsIds.get(conversationKey)).then((check) => {
+      if (check === null || this.skillsCheckRecordsIds.get(conversationKey) === check.recordsId) return;
+      this.skillsCheckRecordsIds.set(conversationKey, check.recordsId);
+      if (check.skills.length > 0) this.emit('skillsGivenTwice', key, check.skills);
+    }).catch((e: unknown) => console.warn(`[ClaudeJson] the skills-given-twice check of ${conversationKey} failed:`, e instanceof Error ? e.message : e));
   }
 
   // — answer text —

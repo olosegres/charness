@@ -530,7 +530,7 @@ export const ukDict: Record<string, string> = {
   'compact.done_tokens': '✅ Контекст стиснуто: {pre} → {post} токенів.',
   'compact.summaryHeader': '📄 Підсумок після стиснення:',
   'compact.selfReviewHeader': '💡 Самоаналіз агента: що виправити в інструкціях, щоб не повторювати помилки',
-  'compact.skillsGivenTwiceNotice': '🔁 Після цього стиснення агент отримав ті самі навички двічі: {skills} — приблизно {tokens} зайвих токенів. Вам нічого робити не треба: це нотатка для розробників бота (перемикається в /compact_on_idle у General).',
+  'compact.skillsGivenTwiceNotice': '🔁 Після цього стиснення агент отримав ті самі навички двічі: {skills} — приблизно {tokens} зайвих токенів. Зараз нічого робити не треба; якщо бачите це часто, повідомте тих, хто підтримує бота. Вимикається в /compact_on_idle у General.',
   'compact.start_agent_first': 'Немає активної сесії. Спершу запусти агента (/claude чи /opencode).',
   'compact.unsupported_backend': 'Стиснення контексту не підтримується для {label}.',
   'compact.model_unresolved': '⚠️ Не можу стиснути: для цієї сесії не визначено модель. Вибери її через /model і спробуй знову.',

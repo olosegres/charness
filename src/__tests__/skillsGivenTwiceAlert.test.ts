@@ -28,7 +28,7 @@ const waitStepMs = 25;
 const waitTimeoutMs = 10_000;
 const trackerKey: SessionKey = { platform: 'jira', space: 'PROJ', thread: 'PROJ-1' };
 const skills = [{ name: 'big-skill', chars: 40_000 }, { name: 'small-skill', chars: 2_000 }];
-const expectedNotice = `🔁 This compaction gave the agent the same skills twice: big-skill, small-skill — about ${formatTokenCount(10_500)} extra tokens. Nothing to do on your side: this note is for the bot's developers (switch it in /compact_on_idle in General).`;
+const expectedNotice = `🔁 This compaction gave the agent the same skills twice: big-skill, small-skill — about ${formatTokenCount(10_500)} extra tokens. Nothing to do right now; if you see this often, tell the bot's maintainers. Switch it off in /compact_on_idle in General.`;
 
 let harness: CommandHarness;
 let compaction: ReturnType<typeof createCompaction>;

@@ -328,7 +328,10 @@ export function buildOpenCodeCompactPluginSource(input: { context: string; conte
     '};',
     // A skill the restore gives whole whose text the model is sent already (OpenCode's own restore, a read of the file): logged, and a
     // note for the bot, one per session (the newest summary's), written whole (a temporary file renamed). Never throws.
-    'const noteSkillsGivenTwice = (client, sessionID, summaryID, skills) => {',
+    // `findSkills` runs inside the guard: the check is a passenger and must never cost the restore it watches.
+    'const noteSkillsGivenTwice = (client, sessionID, summaryID, findSkills) => {',
+    '  let skills;',
+    '  try { skills = findSkills(); } catch { return; }',
     '  if (skills.length === 0) return;',
     '  logToServer(client, `skills restore of ${sessionID}: these skills reach the model twice: ${skills.map((skill) => skill.name).join(", ")}`);',
     '  if (!checkIsPlainID(sessionID)) return;',
@@ -364,7 +367,7 @@ export function buildOpenCodeCompactPluginSource(input: { context: string; conte
     '    text = restore.text;',
     '    if (restore.isWhole) {',
     // What the provider is sent from the compaction's own message on, before the restore part is added.
-    '      noteSkillsGivenTwice(pluginContext?.client, summary.info.sessionID, summary.info.id, findOpenCodeSkillsGivenTwice(messages.slice(Math.min(targetIndex, summaryIndex)), restore.entries));',
+    '      noteSkillsGivenTwice(pluginContext?.client, summary.info.sessionID, summary.info.id, () => findOpenCodeSkillsGivenTwice(messages.slice(Math.min(targetIndex, summaryIndex)), restore.entries));',
     '      restoreCache.set(cacheKey, text);',
     '      if (restoreCache.size > maxCachedRestores) restoreCache.delete(restoreCache.keys().next().value);',
     '    }',

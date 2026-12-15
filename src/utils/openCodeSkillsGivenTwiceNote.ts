@@ -60,3 +60,12 @@ export function takeOpenCodeSkillsGivenTwiceNote(noteDir: string, sessionId: str
   }
   return parseOpenCodeSkillsGivenTwiceNote(text);
 }
+
+/**
+ * @description {@link takeOpenCodeSkillsGivenTwiceNote}, `null` also for a note of the summary told already (`toldSummaryId`): the plugin
+ * writes the note again for the same summary after a server restart, and a compaction is told once.
+ */
+export function takeNewOpenCodeSkillsGivenTwiceNote(noteDir: string, sessionId: string, toldSummaryId: string | undefined): OpenCodeSkillsGivenTwiceNote | null {
+  const note = takeOpenCodeSkillsGivenTwiceNote(noteDir, sessionId);
+  return note === null || note.skills.length === 0 || note.summaryId === toldSummaryId ? null : note;
+}

@@ -524,7 +524,7 @@ export const deDict: Record<string, string> = {
   'compact.done_tokens': '✅ Kontext komprimiert: {pre} → {post} Tokens.',
   'compact.summaryHeader': '📄 Zusammenfassung der Komprimierung:',
   'compact.selfReviewHeader': '💡 Selbstanalyse des Agents: was in den Anweisungen geändert werden sollte, damit sich die Fehler nicht wiederholen',
-  'compact.skillsGivenTwiceNotice': '🔁 Diese Komprimierung hat dem Agenten dieselben Skills doppelt gegeben: {skills} — etwa {tokens} zusätzliche Tokens. Für dich ist nichts zu tun: Der Hinweis ist für die Entwickler des Bots (umschalten in /compact_on_idle im General-Thema).',
+  'compact.skillsGivenTwiceNotice': '🔁 Diese Komprimierung hat dem Agenten dieselben Skills doppelt gegeben: {skills} — etwa {tokens} zusätzliche Tokens. Gerade ist nichts zu tun; wenn du das oft siehst, sag es den Betreuern des Bots. Ausschalten mit /compact_on_idle im General-Thema.',
   'compact.start_agent_first': 'Keine aktive Session. Starte zuerst einen Agent (/claude oder /opencode).',
   'compact.unsupported_backend': 'Kontext-Komprimierung wird für {label} nicht unterstützt.',
   'compact.model_unresolved': '⚠️ Komprimieren nicht möglich: für diese Session ist kein Modell ermittelt. Wähle eines mit /model und versuche es erneut.',

@@ -6616,6 +6616,14 @@ async function resumeForHeldPrompts(key: SessionKey): Promise<void> {
 const autoStopUnsupportedLoggedKeys = new Set<string>();
 
 /**
+ * @description A compaction gave the agent a skill's full text twice: logged, and noted in the topic when the operator has the line on
+ * (the compaction module's `noteSkillsGivenTwice`). A passenger: it never throws into the adapter's event.
+ */
+function noteSkillsGivenTwiceOf(key: SessionKey, skills: SkillGivenTwice[]): void {
+  void noteSkillsGivenTwice(key, skills).catch((e) => console.warn(`[compact] ${keyToString(key)} the skills-given-twice line was not posted:`, e instanceof Error ? e.message : e));
+}
+
+/**
  * @description `turnEnded` from a json-stream adapter. The idle countdown runs from
  * the end of the last turn: an idle fire that found the turn still running is not
  * rescheduled (the turn's own end re-arms it), and a turn whose answer went out through `answer_request`
@@ -6637,14 +6645,6 @@ const autoStopUnsupportedLoggedKeys = new Set<string>();
  * (`checkShouldMarkNewMessageAfterTurnEnd`): the adapter emits the turn's closing text synchronously BEFORE this event,
  * and the group transport queues it in the same tick, so the mark set here is the one the next turn's first text takes.
  */
-/**
- * @description A compaction gave the agent a skill's full text twice: logged, and noted in the topic when the operator has the line on
- * (the compaction module's `noteSkillsGivenTwice`). A passenger: it never throws into the adapter's event.
- */
-function noteSkillsGivenTwiceOf(key: SessionKey, skills: SkillGivenTwice[]): void {
-  void noteSkillsGivenTwice(key, skills).catch((e) => console.warn(`[compact] ${keyToString(key)} the skills-given-twice line was not posted:`, e instanceof Error ? e.message : e));
-}
-
 function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
   // The turn's closing text is whole now: a held `Answered via MCP.` is hidden, any other held text posted.
   answeredPhraseFilter.settle(key);
