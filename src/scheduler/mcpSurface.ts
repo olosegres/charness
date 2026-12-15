@@ -2058,12 +2058,13 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
           .optional()
           .describe(
             'The worker\'s role, when neither the user nor a general delegate skill you follow names its model (they do → pass `model` instead): ' +
-            '`builder` — code, tests, debugging, e2e and live runs, rework, fixes after a full run; ' +
+            '`builder` — code and its tests, debugging, rework, the fixes of what a test run found; ' +
             '`storageBuilder` — a builder whose work touches data persistence (storage, DB schema and migrations, sync, merge and conflict resolution, backups — anything that can lose or corrupt user data); ' +
             '`investigator` — a cause still unclear after a builder failed on it twice (also UX or platform behaviour); ' +
             '`reviewer` — the independent review of a task or commit; ' +
             '`miniReviewer` — a small diff, a reviewer\'s own fix, applied fixes; ' +
-            '`planner` — a planner, and the research that feeds a plan (a researcher, an analyst).',
+            '`planner` — a planner, and the research that feeds a plan (a researcher, an analyst); ' +
+            '`testRunner` — runs the suites and e2e runs, waits for a pipeline, an e2e run or a deploy and reports; fixes nothing.',
           ),
         currentProfile: z
           .string()

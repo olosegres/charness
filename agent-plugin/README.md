@@ -32,7 +32,10 @@ conversations, Claude Code and OpenCode. The operator's own sessions outside the
   effort per role); the skills here own only how the bot launches, detaches, watches and wakes, which account to take,
   and how to reach the user. So `charness-orchestration` and the two delegate skills are add-ons — each says it wins only on
   those mechanics — and never tell an agent to use them INSTEAD of another manager. `charness-delivery-loop` is the
-  fallback for a session with no general manager skill and is never loaded beside one.
+  fallback for a session with no general manager skill and is never loaded beside one. The two delegate skills ride the
+  general delegate skill of their CLI (`delegate-claude` / `delegate-opencode`): the manager loads the one of the CLI it runs
+  on, and the other too when it knows workers of that kind can run (`claude_profiles`, the project's or the user's
+  instructions) — `charness-orchestration` § Launching workers.
 - **No model or effort values here.** The bot's default per worker role is the operator's `/workers` setting
   (`settings.json` `workerRoles`), answered by `claude_profiles` asked with a `role`; the skills name only the order — the
   user, then a general delegate skill that names the role, then that answer («the bot's default — your own instructions

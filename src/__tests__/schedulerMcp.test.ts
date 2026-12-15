@@ -1843,7 +1843,11 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     try {
       const tool = (await client.listTools()).tools.find((candidate) => candidate.name === 'claude_profiles');
       const roleProperty = tool?.inputSchema.properties?.role as { enum?: string[]; description?: string } | undefined;
-      assert.deepEqual(roleProperty?.enum, ['builder', 'storageBuilder', 'investigator', 'reviewer', 'miniReviewer', 'planner']);
+      assert.deepEqual(roleProperty?.enum, ['builder', 'storageBuilder', 'investigator', 'reviewer', 'miniReviewer', 'planner', 'testRunner']);
+      // Test runs are the test runner's (the cheapest model), never the builder's.
+      assert.match(roleProperty?.description ?? '', /`builder` — code and its tests, debugging, rework, the fixes of what a test run found;/);
+      assert.match(roleProperty?.description ?? '', /`testRunner` — runs the suites and e2e runs, waits for a pipeline, an e2e run or a deploy and reports; fixes nothing\./);
+      assert.doesNotMatch(roleProperty?.description ?? '', /e2e and live runs/);
       assert.match(roleProperty?.description ?? '', /`storageBuilder` — a builder whose work touches data persistence/, 'the role description is the one home of what each role covers');
       assert.match(roleProperty?.description ?? '', /neither the user nor a general delegate skill you follow names its model \(they do → pass `model` instead\)/);
       assert.match(tool?.description ?? '', /the bot's DEFAULT: a model the user names, or a general delegate skill you follow names for the role, wins/);

@@ -1,14 +1,15 @@
 ---
 name: charness-delegate-claude
-description: "In a Charness-run session, use to launch, watch, finish and resume a builder, reviewer, investigator or planner as a detached `claude -p` process instead of an in-process sub-agent: the account from claude_profiles, the role's model and effort, a full-privilege worker with deny rules, its event log, the bot watch check, resuming the same session. Load charness-orchestration first."
+description: "In a Charness-run session, use to launch, watch, finish and resume a builder, test runner, reviewer, investigator or planner as a detached `claude -p` process instead of an in-process sub-agent: the account from claude_profiles, the role's model and effort, a full-privilege worker with deny rules, its event log, the bot watch check, resuming the same session. Load charness-orchestration first."
 ---
 
 # Detached Claude Code worker (Charness session)
 
 A worker is `claude -p`: one turn per process, the conversation kept between runs by its session id. Load
 `charness-orchestration` first — it holds the watch check this skill arms (the delivery loop is in the session's
-general manager skill, else in `charness-delivery-loop`). A general delegate skill keeps the role policy (model and
-effort per role); this one wins on the launch, the account, detaching and the watch.
+general manager skill, else in `charness-delivery-loop`). Load it beside the general delegate skill `delegate-claude`
+when the session lists it, never instead of it: that one keeps the role policy (model and effort per role); this one
+wins on the launch, the account, detaching and the watch.
 
 ## Account, model, effort
 

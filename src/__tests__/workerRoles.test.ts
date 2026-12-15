@@ -22,8 +22,9 @@ import {
   workerRoleIds,
 } from '../utils/workerRoles';
 
-test('the built-in table: Opus for every role — builder medium, mini-review high, the rest xhigh', () => {
-  assert.deepEqual(workerRoleIds, ['builder', 'storageBuilder', 'investigator', 'reviewer', 'miniReviewer', 'planner']);
+test('the built-in table: Opus for every role that writes or judges — builder medium, mini-review high, the rest xhigh; the test runner the cheapest, Haiku low', () => {
+  // The test runner comes LAST: the screen's buttons carry a role's index, so an old keyboard keeps naming the same roles.
+  assert.deepEqual(workerRoleIds, ['builder', 'storageBuilder', 'investigator', 'reviewer', 'miniReviewer', 'planner', 'testRunner']);
   assert.deepEqual(Object.fromEntries(workerRoleIds.map((role) => [role, `${builtInWorkerRoles[role].cli} ${builtInWorkerRoles[role].model} ${builtInWorkerRoles[role].effort}`])), {
     builder: 'claude opus medium',
     storageBuilder: 'claude opus xhigh',
@@ -31,6 +32,7 @@ test('the built-in table: Opus for every role — builder medium, mini-review hi
     reviewer: 'claude opus xhigh',
     miniReviewer: 'claude opus high',
     planner: 'claude opus xhigh',
+    testRunner: 'claude haiku low',
   });
   assert.equal(checkIsWorkerRoleId('reviewer'), true);
   assert.equal(checkIsWorkerRoleId('coder'), false);

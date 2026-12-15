@@ -1,14 +1,15 @@
 ---
 name: charness-delegate-opencode
-description: "In a Charness-run session, use to launch, watch, finish and resume a builder, reviewer or researcher as a detached `opencode run` process instead of an in-process sub-agent: model and variant, deny rules, its JSON event log, the bot watch check, resuming the same session. Load charness-orchestration first."
+description: "In a Charness-run session, use to launch, watch, finish and resume a builder, test runner, reviewer or researcher as a detached `opencode run` process instead of an in-process sub-agent: model and variant, deny rules, its JSON event log, the bot watch check, resuming the same session. Load charness-orchestration first."
 ---
 
 # Detached OpenCode worker (Charness session)
 
 A worker is `opencode run`: it exits when its turn goes idle and keeps the session for a later run. Load
 `charness-orchestration` first — it holds the watch check this skill arms (the delivery loop is in the session's
-general manager skill, else in `charness-delivery-loop`). A general delegate skill keeps the role policy (model and
-variant per role); this one wins on the launch, detaching and the watch.
+general manager skill, else in `charness-delivery-loop`). Load it beside the general delegate skill `delegate-opencode`
+when the session lists it, never instead of it: that one keeps the role policy (model and variant per role); this one
+wins on the launch, detaching and the watch.
 
 ## Model and variant
 

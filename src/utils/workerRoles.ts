@@ -19,8 +19,11 @@
 
 import type { ClaudeWorkerEffortLevel } from '../effortLevels';
 
-/** The roles, in the order the screen and the tool name them. */
-export const workerRoleIds = ['builder', 'storageBuilder', 'investigator', 'reviewer', 'miniReviewer', 'planner'] as const;
+/**
+ * The roles, in the order the screen and the tool name them. A new role goes LAST: the screen's buttons carry a role's index
+ * (`utils/workerRolesScreenPlan.ts`), so an older keyboard keeps naming the same roles.
+ */
+export const workerRoleIds = ['builder', 'storageBuilder', 'investigator', 'reviewer', 'miniReviewer', 'planner', 'testRunner'] as const;
 
 export type WorkerRoleId = (typeof workerRoleIds)[number];
 
@@ -44,7 +47,10 @@ export type WorkerRoleValue =
 /** The roles the operator changed; a role it does not name holds its built-in value. */
 export type WorkerRolesSetting = Partial<Record<WorkerRoleId, WorkerRoleValue>>;
 
-/** The built-in values (owner, 2026-11-22): Opus for every worker, the effort by how much a mistake of the role costs. */
+/**
+ * The built-in values (owner, 2026-11-22): Opus for every worker that writes or judges, the effort by how much a mistake of the
+ * role costs; the test runner (owner, 2026-12-15) only runs, waits and reports, so it gets the cheapest model.
+ */
 export const builtInWorkerRoles: Readonly<Record<WorkerRoleId, WorkerRoleValue>> = {
   builder: { cli: 'claude', model: 'opus', effort: 'medium' },
   storageBuilder: { cli: 'claude', model: 'opus', effort: 'xhigh' },
@@ -52,6 +58,7 @@ export const builtInWorkerRoles: Readonly<Record<WorkerRoleId, WorkerRoleValue>>
   reviewer: { cli: 'claude', model: 'opus', effort: 'xhigh' },
   miniReviewer: { cli: 'claude', model: 'opus', effort: 'high' },
   planner: { cli: 'claude', model: 'opus', effort: 'xhigh' },
+  testRunner: { cli: 'claude', model: 'haiku', effort: 'low' },
 };
 
 /** @description Whether two values launch the same worker. */

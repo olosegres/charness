@@ -57,8 +57,8 @@ describe('the callback codec', () => {
     }
   });
 
-  it('a hand-made callback names nothing: an unknown role index, model or effort, a Claude-only level, another screen\'s prefix', () => {
-    for (const data of ['wkr_r6', 'wkr_r9', 'wkr_m0_gpt', 'wkr_e0_auto', 'wkr_e0_ultracode', 'wkr_x', 'wkr_p0_', 'wkr_k0_1234', 'wkr_', 'wkr_o ', 'lim_back', 'bsk_wkr']) {
+  it('a hand-made callback names nothing: an unknown role index (the test runner is index 6, the last), model or effort, a Claude-only level, another screen\'s prefix', () => {
+    for (const data of ['wkr_r7', 'wkr_r9', 'wkr_m0_gpt', 'wkr_e0_auto', 'wkr_e0_ultracode', 'wkr_x', 'wkr_p0_', 'wkr_k0_1234', 'wkr_', 'wkr_o ', 'lim_back', 'bsk_wkr']) {
       assert.equal(parseWorkerRolesCallbackData(data), null, data);
     }
     assert.doesNotMatch('bsk_wkr', workerRolesCallbackRe, 'the /bot_skills row is the bot-skills module\'s own button');

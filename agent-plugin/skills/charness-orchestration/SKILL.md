@@ -12,10 +12,14 @@ mechanics below: launching, detaching, watching, waking, accounts and reaching t
 
 ## Launching workers
 
-- Load `charness-delegate-claude` or `charness-delegate-opencode` before the first launch and follow it: the CLI the
-  user named, otherwise the one a general delegate skill names for the role, otherwise the CLI the first line of
-  `claude_profiles` asked with the worker's `role` opens with (the bot's default — your own instructions win), otherwise
-  the CLI you run in.
+- First load the general delegate skill of the CLI you run on, when the session lists it — on Claude `delegate-claude`,
+  on any other model `delegate-opencode` — and also the other one when you know workers of that kind can run:
+  `claude_profiles` shows usable accounts of that kind, or the project's instructions, the user's own instructions or the
+  user's words name such workers.
+- Before the first launch on a CLI load `charness-delegate-claude` or `charness-delegate-opencode` too — an add-on to the
+  general delegate skill, never a replacement — and follow it: the CLI the user named, otherwise the one a general
+  delegate skill names for the role, otherwise the CLI the first line of `claude_profiles` asked with the worker's `role`
+  opens with (the bot's default — your own instructions win), otherwise the CLI you run in.
 - A worker that runs tests on a runner shares it with other jobs: its test scripts bind ports from `$REMOTE_RUN_PORT_BASE`, use
   the simulator `$REMOTE_RUN_IOS_SIMULATOR_UDID` and never run `simctl shutdown all` or name `booted`; the tool's `--help` has the rest.
 - Name every resource another live process holds (a checkout, a port, a device) in the brief.

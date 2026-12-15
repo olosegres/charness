@@ -1042,11 +1042,13 @@ orchestration hint of its OpenCode folder only when the OpenCode server next res
 ### `/workers`
 
 The model and effort of the workers your agents launch, per **role**, for the whole bot — from any topic or General (the same
-values everywhere, Jira issues included). Six roles: **Builder** (code, tests, debugging, e2e and live runs, rework), **Builder, data
-storage** (a builder whose work can lose or corrupt user data: storage, DB schema and migrations, sync, merges, backups),
-**Investigator** (a cause still unclear after a builder failed twice), **Reviewer**, **Mini-review** (a small diff, applied fixes) and
-**Planner** (and the research behind a plan). Built in: Opus for every role — Builder at `medium`, Mini-review at `high`, the rest at
-`xhigh`.
+values everywhere, Jira issues included). Seven roles: **Builder** (code and its tests, debugging, rework, the fixes of what a test
+run found), **Builder, data storage** (a builder whose work can lose or corrupt user data: storage, DB schema and migrations, sync,
+merges, backups), **Investigator** (a cause still unclear after a builder failed twice), **Reviewer**, **Mini-review** (a small diff,
+applied fixes), **Planner** (and the research behind a plan) and **Test runner** (runs the suites and e2e runs, waits for a pipeline, an e2e run or
+a deploy and reports; fixes nothing). Built in: Opus for every role that writes or judges — Builder at `medium`, Mini-review at
+`high`, the rest at `xhigh` — and the cheapest, Haiku at `low`, for the Test runner (on OpenCode pick the provider's cheapest model
+for it).
 
 These are the bot's **defaults**: your own instructions win. A model you name in the conversation, a plan or a brief, or a delegate
 skill of yours or of the project that names a role's model, is what the agent uses; the setting decides only what nothing else

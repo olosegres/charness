@@ -190,15 +190,24 @@ describe('agent-plugin', () => {
     assert.doesNotMatch(flat, /schedule_create|claude_profiles|answer_request/, 'the bot\'s tools are the add-on\'s');
   });
 
-  test('both delegate skills are add-ons of the orchestration skill: they load it first, leave the role policy to a general delegate skill and win only on the launch, the detaching and the watch', () => {
-    for (const folder of ['charness-delegate-claude', 'charness-delegate-opencode']) {
+  test('both delegate skills are add-ons of the orchestration skill and of the general delegate skill of their CLI: they load both, leave the role policy to the general one and win only on the launch, the detaching and the watch', () => {
+    for (const [folder, general] of [['charness-delegate-claude', 'delegate-claude'], ['charness-delegate-opencode', 'delegate-opencode']] as const) {
       const text = readSkill(folder);
       const flat = text.replace(/\s+/g, ' ');
       assert.match(flat, /Load charness-orchestration first/, `${folder}: the description`);
-      assert.match(flat, /Load `charness-orchestration` first — it holds the watch check this skill arms \(the delivery loop is in the session's general manager skill, else in `charness-delivery-loop`\)\. A general delegate skill keeps the role policy/, folder);
+      assert.match(flat, /Load `charness-orchestration` first — it holds the watch check this skill arms \(the delivery loop is in the session's general manager skill, else in `charness-delivery-loop`\)\./, folder);
+      // A manager that loaded only the bot's add-on lost the project's role policy (test runs went to Sonnet, not Haiku: 2026-12-15).
+      assert.ok(flat.includes(`Load it beside the general delegate skill \`${general}\` when the session lists it, never instead of it: that one keeps the role policy`), folder);
       assert.match(flat, /this one wins on the launch, (the account, )?detaching and the watch/, folder);
       assert.match(flat, /arm the watch check from `charness-orchestration`/, folder);
     }
+  });
+
+  test('charness-orchestration: the manager loads the general delegate skill of its own CLI first, the other one too when it knows workers of that kind can run, and the bot\'s delegate skills only beside them', () => {
+    const flat = readSkill('charness-orchestration').replace(/\s+/g, ' ');
+    assert.ok(flat.includes('First load the general delegate skill of the CLI you run on, when the session lists it — on Claude `delegate-claude`, on any other model `delegate-opencode` — and also the other one when you know workers of that kind can run: `claude_profiles` shows usable accounts of that kind, or the project\'s instructions, the user\'s own instructions or the user\'s words name such workers.'));
+    assert.ok(flat.includes('Before the first launch on a CLI load `charness-delegate-claude` or `charness-delegate-opencode` too — an add-on to the general delegate skill, never a replacement — and follow it'));
+    assert.ok(flat.indexOf('First load the general delegate skill') < flat.indexOf('Before the first launch on a CLI'), 'the general one first');
   });
 
   test('charness-orchestration: a mid-turn user message with no [Request] header is answered through send_messages_to_user, and a native question of the same step repeats it; the request bullet comes first', () => {

@@ -6,7 +6,7 @@
  * `claude-profiles` mode) and the answer is checked. One flow, in order:
  *
  *   boot → a topic bound, a signed-in account seeded, its agent started
- *   → `/workers` in General: the six built-in values, «your own instructions win», no «All to built-in values»; nothing written
+ *   → `/workers` in General: the seven built-in values (the test runner on Haiku), «your own instructions win», no «All to built-in values»; nothing written
  *   → Builder → Sonnet, then high: the ✓ moves in place, «(built-in)» goes, `settings.json` holds only the builder; back on the overview
  *     its row reads «Sonnet · high» and «All to built-in values» appears; the topic's own `/workers` shows the same bot-wide values
  *   → the agent asks `claude_profiles {role: builder}`: the launch, «the bot's default — your own instructions win», then the account
@@ -78,6 +78,7 @@ const builtInRows = [
   ['Reviewer: Opus · xhigh'],
   ['Mini-review: Opus · high'],
   ['Planner: Opus · xhigh'],
+  ['Test runner: Haiku · low'],
 ];
 const ownInstructionsWin = 'Your own instructions win: a model you name in the conversation, or a delegate skill of the project or your own that names a role\'s model.';
 
@@ -206,18 +207,18 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
     await topic.sendAndAwaitReply('/claude', 'ready in');
   });
 
-  it('/workers in General: the six built-in values, «your own instructions win», no «All to built-in values»; a look writes nothing', async () => {
+  it('/workers in General: the seven built-in values (the test runner on Haiku), «your own instructions win», no «All to built-in values»; a look writes nothing', async () => {
     const screen = await general.sendAndAwaitReply('/workers', 'Worker models — for the whole bot');
     assert.equal(screen.text, `🛠 Worker models — for the whole bot\n\nThe bot's default model and effort for each worker an agent launches. ${ownInstructionsWin}\n\nA new worker takes the value in force; a running one keeps its own.`);
     assert.deepEqual(general.getKeyboardLabels(screen), builtInRows);
-    assert.deepEqual(general.getKeyboardData(screen), [['wkr_r0'], ['wkr_r1'], ['wkr_r2'], ['wkr_r3'], ['wkr_r4'], ['wkr_r5']]);
+    assert.deepEqual(general.getKeyboardData(screen), [['wkr_r0'], ['wkr_r1'], ['wkr_r2'], ['wkr_r3'], ['wkr_r4'], ['wkr_r5'], ['wkr_r6']]);
     assert.equal('workerRoles' in readSettingsFile(), false);
   });
 
   it('Builder → Sonnet, then high: the ✓ moves in place, «(built-in)» goes, settings.json holds only the builder; the overview shows it and offers «All to built-in values»; a topic sees the same', async () => {
     const opened = await general.sendAndAwaitReply('/workers', 'Worker models — for the whole bot');
     let screen = await tapScreen(general, opened, 'wkr_r0', (text) => text.startsWith('🛠 Builder\n'));
-    assert.equal(screen.text, '🛠 Builder\n\nCode, tests, debugging, e2e and live runs, rework.\n\nNow: Opus · medium (built-in)\nYour own instructions may name another — then they win.');
+    assert.equal(screen.text, '🛠 Builder\n\nCode and its tests, debugging, rework, the fixes of what a test run found.\n\nNow: Opus · medium (built-in)\nYour own instructions may name another — then they win.');
     assert.deepEqual(general.getKeyboardLabels(screen), [['Fable', 'Opus ✓', 'Sonnet', 'Haiku'], ['🔌 OpenCode model…'], ['low', 'medium ✓', 'high'], ['xhigh', 'max'], ['← Back']]);
 
     screen = await tapScreen(general, opened, 'wkr_m0_sonnet', (text) => text.includes('Now: Sonnet · medium\n'));
@@ -233,10 +234,13 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
     assert.deepEqual(topic.getKeyboardLabels(inTopic)[0], ['Builder: Sonnet · high'], 'one value for the whole bot');
   });
 
-  it('the agent asks claude_profiles with the builder role: the launch, «the bot\'s default — your own instructions win», then the account', async () => {
+  it('the agent asks claude_profiles with the builder role, then the test runner\'s: the launch, «the bot\'s default — your own instructions win», then the account', async () => {
     const { verdict, report } = await askProfilesAsAgent({ role: 'builder' });
     assert.ok(verdict.startsWith('builder: claude -p --model sonnet --effort high — the bot\'s default for this role; a model the user or your general delegate skill names wins | account: recommended: '), verdict);
     assert.deepEqual(report.worker, { role: 'builder', cli: 'claude', model: 'sonnet', effort: 'high', isBuiltIn: false, unavailable: null });
+    // A test run is no builder's work: its own role, the cheapest model.
+    const testRunner = await askProfilesAsAgent({ role: 'testRunner' });
+    assert.ok(testRunner.verdict.startsWith('testRunner: claude -p --model haiku --effort low — the bot\'s default for this role; a model the user or your general delegate skill names wins | account: recommended: '), testRunner.verdict);
   });
 
   it('Reviewer → OpenCode → openai → gpt-6-astra → medium: settings.json holds it and the agent is told to run `opencode run … --variant medium`, no account needed', async () => {

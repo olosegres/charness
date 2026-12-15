@@ -467,11 +467,12 @@ test('the limit-reminders reader: null with no file or field, the file\'s choice
 
 test('workerRoles: a Claude role takes an alias and one of the five launch levels, an OpenCode role provider/model with an optional variant; an empty file names none', () => {
   assert.deepEqual(createEmptyInstanceSettings().workerRoles, {});
-  const valid = validateInstanceSettings({ workerRoles: { builder: { cli: 'claude', model: 'sonnet', effort: 'high' }, reviewer: { cli: 'opencode', model: 'openai/gpt-5.6-sol', effort: 'medium' }, planner: { cli: 'opencode', model: 'anthropic/claude-x' } } });
+  const valid = validateInstanceSettings({ workerRoles: { builder: { cli: 'claude', model: 'sonnet', effort: 'high' }, reviewer: { cli: 'opencode', model: 'openai/gpt-5.6-sol', effort: 'medium' }, planner: { cli: 'opencode', model: 'anthropic/claude-x' }, testRunner: { cli: 'opencode', model: 'openai/gpt-5.6-mini' } } });
   assert.deepEqual(valid, { ok: true, config: createSettings({ workerRoles: {
     builder: { cli: 'claude', model: 'sonnet', effort: 'high' },
     reviewer: { cli: 'opencode', model: 'openai/gpt-5.6-sol', effort: 'medium' },
     planner: { cli: 'opencode', model: 'anthropic/claude-x', effort: null },
+    testRunner: { cli: 'opencode', model: 'openai/gpt-5.6-mini', effort: null },
   } }) });
 });
 

@@ -119,6 +119,7 @@ const workerRolesSchema = z.strictObject({
   reviewer: workerRoleValueSchema.optional(),
   miniReviewer: workerRoleValueSchema.optional(),
   planner: workerRoleValueSchema.optional(),
+  testRunner: workerRoleValueSchema.optional(),
 } satisfies Record<WorkerRoleId, z.ZodOptional<typeof workerRoleValueSchema>>);
 
 /** The stored shape of a role's value: an OpenCode role without a variant leaves `effort` out. */

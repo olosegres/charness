@@ -153,7 +153,7 @@ describe('runClaudeProfilesCli', () => {
 
   it('--role: the line and `worker` of the operator\'s default from settings.json (a Fable role counts the Fable window), --best on an OpenCode role exits 4, and --role with --model or an unknown role is refused', async () => {
     assert.deepEqual(parseClaudeProfilesCliArgs(['--role', 'planner']), { ok: true, args: { isBest: false, isJson: false, model: null, role: 'planner', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null } });
-    assert.deepEqual(parseClaudeProfilesCliArgs(['--role', 'coder']), { ok: false, error: '--role needs one of: builder, storageBuilder, investigator, reviewer, miniReviewer, planner' });
+    assert.deepEqual(parseClaudeProfilesCliArgs(['--role', 'coder']), { ok: false, error: '--role needs one of: builder, storageBuilder, investigator, reviewer, miniReviewer, planner, testRunner' });
     assert.deepEqual(parseClaudeProfilesCliArgs(['--role=planner', '--model', 'opus']), { ok: false, error: '--model or --role, not both: --model when the user or a general delegate skill names the worker\'s model, --role when nothing does' });
     // settings.json lives beside the env file the CLI loads: a throwaway one in the test's own folder.
     const previousEnvFile = process.env.ENV_FILE;
