@@ -21,13 +21,14 @@
  * last epoch read back here is exactly what the compaction summarised. Measured again on 2.1.347 (2026-12-15, TGC-75): nor
  * does it hold the compaction's own re-attach (`invoked_skills`) — a hook that copied the transcript at its start and then
  * waited 12 s for the boundary never saw it; the CLI writes the boundary, summary and re-attach after its hooks ended. What
- * Claude Code puts back is therefore judged from its PREVIOUS re-attach, at the start of the epoch (`planClaudeSkillsRestore`).
+ * Claude Code puts back is therefore judged from its PREVIOUS re-attach, at the start of the epoch — and only on a CLI measured to
+ * carry it, by the version the transcript's newest record names (`planClaudeSkillsRestore`).
  */
 
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { readClaudeTranscriptEpochLines } from '../utils/claudeTranscriptEpoch';
+import { readClaudeTranscriptEpochLines, readClaudeTranscriptNewestVersion } from '../utils/claudeTranscriptEpoch';
 import { checkIsRecord } from '../utils/checkIsRecord';
 import {
   buildClaudeSkillsRestoreParts,
@@ -97,7 +98,10 @@ export function planSkillsRestoreSlot(inputText: string, hookArguments: SkillsRe
   }
   if (!checkIsRecord(input) || 'agent_id' in input || input.source !== compactSource || typeof input.transcript_path !== 'string') return nothing;
   const epochLines = readClaudeTranscriptEpochLines(input.transcript_path, claudeSkillRecordKeys);
-  const entries = planClaudeSkillsRestore(collectClaudeEpochSkills(epochLines), { readSkillFile }, hookArguments.unavailableSkillsDir);
+  const entries = planClaudeSkillsRestore(collectClaudeEpochSkills(epochLines), { readSkillFile }, {
+    unavailableDir: hookArguments.unavailableSkillsDir,
+    cliVersion: readClaudeTranscriptNewestVersion(input.transcript_path),
+  });
   const parts = buildClaudeSkillsRestoreParts(entries, skillsRestoreTexts, hookArguments.slotCount, skillsRestorePartMaxChars);
   if (parts.length === 0) return nothing;
   const eventId = createHash('sha256').update(input.transcript_path).update('\n').update(epochLines.join('\n')).digest('hex').slice(0, eventIdLength);

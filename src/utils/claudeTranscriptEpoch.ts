@@ -45,48 +45,84 @@ function takeLinesBackwards(bytes: Buffer, takeLine: (lineBytes: Buffer) => bool
 }
 
 /**
- * @description The lines of `transcriptPath` after its LAST `compact_boundary` record (the whole file when there is none),
- * oldest first, keeping only those that hold one of `wantedKeys` — matched on the RAW bytes, so a line that holds none is never
- * decoded and the reader holds the lines that matter, not the epoch (every slot of the Claude restore runs this at once). A
- * line is split only at newline bytes (never inside a UTF-8 character); a last line without a newline is kept as it is (a
- * reader that parses it skips it if it is half written). `[]` for a file that cannot be read.
+ * @description Walks the lines of `transcriptPath` after its LAST `compact_boundary` record (the whole file when there is none) from the
+ * NEWEST to the oldest, synchronously, handing each non-empty line's bytes to `onLine` until it returns `true` (found) or the boundary
+ * is reached. A line is split only at newline bytes (never inside a UTF-8 character); a last line without a newline is handed as it is.
+ * A file that cannot be opened hands nothing; a read that fails midway (the file truncated under the reader) ends the walk with what
+ * was handed so far.
  */
-export function readClaudeTranscriptEpochLines(transcriptPath: string, wantedKeys: readonly string[]): string[] {
-  const wantedKeyBytes = wantedKeys.map((key) => Buffer.from(key));
+function walkClaudeTranscriptEpochBackwardsSync(transcriptPath: string, onLine: (lineBytes: Buffer) => boolean): void {
   let fd: number;
   try {
     fd = fs.openSync(transcriptPath, 'r');
   } catch {
-    return [];
+    return;
   }
-  const newestFirst: string[] = [];
   try {
     let position = fs.fstatSync(fd).size;
     /** The bytes of a line whose start is in a chunk not read yet. */
     let carry: Buffer = Buffer.alloc(0);
-    const takeLine = (lineBytes: Buffer): boolean => {
-      if (checkIsCompactBoundaryLine(lineBytes)) return true;
-      if (lineBytes.length > 0 && wantedKeyBytes.some((key) => lineBytes.indexOf(key) >= 0)) newestFirst.push(lineBytes.toString('utf8'));
-      return false;
-    };
+    const takeLine = (lineBytes: Buffer): boolean => checkIsCompactBoundaryLine(lineBytes) || (lineBytes.length > 0 && onLine(lineBytes));
     while (position > 0) {
       const length = Math.min(readChunkBytes, position);
       position -= length;
       const chunk = Buffer.alloc(length);
       fs.readSync(fd, chunk, 0, length, position);
       const rest = takeLinesBackwards(Buffer.concat([chunk, carry]), takeLine);
-      if (rest === null) return newestFirst.reverse();
+      if (rest === null) return;
       carry = rest;
     }
     if (carry.length > 0) takeLine(carry);
-    return newestFirst.reverse();
   } catch {
-    // A read that fails midway (the file truncated under the reader) keeps the newer lines it got: a restore of the skills
-    // those name beats none.
-    return newestFirst.reverse();
+    // What was handed before the failure stands.
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/**
+ * @description The lines of `transcriptPath` after its LAST `compact_boundary` record (the whole file when there is none),
+ * oldest first, keeping only those that hold one of `wantedKeys` — matched on the RAW bytes, so a line that holds none is never
+ * decoded and the reader holds the lines that matter, not the epoch (every slot of the Claude restore runs this at once). A
+ * line is split only at newline bytes (never inside a UTF-8 character); a last line without a newline is kept as it is (a
+ * reader that parses it skips it if it is half written). `[]` for a file that cannot be read; a read that fails midway keeps the
+ * newer lines it got (a restore of the skills those name beats none).
+ */
+export function readClaudeTranscriptEpochLines(transcriptPath: string, wantedKeys: readonly string[]): string[] {
+  const wantedKeyBytes = wantedKeys.map((key) => Buffer.from(key));
+  const newestFirst: string[] = [];
+  walkClaudeTranscriptEpochBackwardsSync(transcriptPath, (lineBytes) => {
+    if (wantedKeyBytes.some((key) => lineBytes.indexOf(key) >= 0)) newestFirst.push(lineBytes.toString('utf8'));
+    return false;
+  });
+  return newestFirst.reverse();
+}
+
+/** The key a record that names its CLI version carries (every message and attachment record of Claude Code does). */
+const versionKey = Buffer.from('"version":"');
+
+/**
+ * @description The Claude Code version of the NEWEST record of the last epoch that names one (`version`): the CLI running the
+ * conversation now — its current turn's records are the newest. `null` when no record of the epoch names one, or the file cannot
+ * be read. Only lines that hold the key are decoded; a text that merely quotes it holds it escaped, and a record with no
+ * `version` of its own is passed over.
+ */
+export function readClaudeTranscriptNewestVersion(transcriptPath: string): string | null {
+  let version: string | null = null;
+  walkClaudeTranscriptEpochBackwardsSync(transcriptPath, (lineBytes) => {
+    if (lineBytes.indexOf(versionKey) < 0) return false;
+    try {
+      const record: unknown = JSON.parse(lineBytes.toString('utf8'));
+      if (checkIsRecord(record) && typeof record.version === 'string') {
+        version = record.version;
+        return true;
+      }
+    } catch {
+      // A half-written last line: an older line names the version.
+    }
+    return false;
+  });
+  return version;
 }
 
 /**

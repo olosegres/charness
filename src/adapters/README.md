@@ -159,7 +159,9 @@ bot's own `node`, 30 s `timeout` each), each printing one labelled part (≤ 9,5
 shows were loaded since the previous compaction, each with its current text read from `<base directory>/SKILL.md`,
 which the part names under the base directory as `Skill file: <path>` (`utils/skillsRestore.ts`) — except a skill Claude's
 own re-attach of the PREVIOUS compaction (`invoked_skills`, at the start of the epoch the hook reads) carries: unchanged → one
-«already in your context» line, changed since its load → a «load it again» line (`planClaudeSkillsRestore`). Measured on
+«already in your context» line, changed since its load → a «load it again» line (`planClaudeSkillsRestore`) — only on a CLI of
+at least `minSkillsReattachCarriedClaudeCodeVersion` (2.1.347), read from the transcript's newest record (`version`;
+`readClaudeTranscriptNewestVersion`); an older or unknown one gets every skill whole (2.1.322 could drop one). Measured on
 2.1.347 (TGC-75): a compaction re-attaches its previous re-attach's skills (a `--resume`d process reads them back from the
 transcript) plus the ones THIS process loaded, each as LOADED and whole; skills an earlier process loaded with no re-attach since
 are lost (what 2.1.323's probe saw), and this compaction's own re-attach reaches the transcript only after the hooks ran, so a

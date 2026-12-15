@@ -13,7 +13,16 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkIsClaudeAutoStopSupported, checkIsClaudePluginDirSupported, compareClaudeCodeVersions, getPerTurnRefusedVersion, minAutoStopClaudeCodeVersion, minPluginDirClaudeCodeVersion } from '../utils/claudeCodeVersion';
+import {
+  checkIsClaudeAutoStopSupported,
+  checkIsClaudePluginDirSupported,
+  checkIsClaudeSkillsReattachCarried,
+  compareClaudeCodeVersions,
+  getPerTurnRefusedVersion,
+  minAutoStopClaudeCodeVersion,
+  minPluginDirClaudeCodeVersion,
+  minSkillsReattachCarriedClaudeCodeVersion,
+} from '../utils/claudeCodeVersion';
 
 describe('compareClaudeCodeVersions', () => {
   it('compares numerically per component', () => {
@@ -40,6 +49,19 @@ describe('checkIsClaudePluginDirSupported (the bot\'s skills)', () => {
     assert.equal(checkIsClaudePluginDirSupported('1.0.128'), false);
     assert.equal(checkIsClaudePluginDirSupported(null), false);
     assert.equal(checkIsClaudePluginDirSupported('dev'), false);
+  });
+});
+
+describe('checkIsClaudeSkillsReattachCarried (the skills restore, TGC-75)', () => {
+  it('from 2.1.347 on — the first version measured to carry its previous re-attach; never older, unknown or unparseable', () => {
+    assert.equal(minSkillsReattachCarriedClaudeCodeVersion, '2.1.347');
+    assert.equal(checkIsClaudeSkillsReattachCarried('2.1.347'), true);
+    assert.equal(checkIsClaudeSkillsReattachCarried('2.1.400'), true);
+    assert.equal(checkIsClaudeSkillsReattachCarried('2.2.0'), true);
+    assert.equal(checkIsClaudeSkillsReattachCarried('2.1.346'), false);
+    assert.equal(checkIsClaudeSkillsReattachCarried('2.1.322'), false);
+    assert.equal(checkIsClaudeSkillsReattachCarried(null), false);
+    assert.equal(checkIsClaudeSkillsReattachCarried('dev'), false);
   });
 });
 

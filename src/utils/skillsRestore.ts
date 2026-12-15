@@ -19,6 +19,7 @@
 
 import path from 'path';
 import { checkIsRecord } from './checkIsRecord';
+import { checkIsClaudeSkillsReattachCarried } from './claudeCodeVersion';
 
 /**
  * What opens the context the bot's hook (Claude, `hooks/claudeSkillsRestoreHook.ts`) and plugin (OpenCode,
@@ -553,7 +554,10 @@ function checkIsCarriedSkillCut(carriedBody: string, currentBody: string): boole
  *   or loaded again this epoch; not carried at all     → its current text
  *
  * "Carried" = in Claude Code's re-attach of the PREVIOUS compaction (`epoch.reattached`, at the start of the epoch the hook
- * reads). Measured on Claude Code 2.1.347 (2026-12-15, `-p` stream-json, scratch skills, then `/compact`): a compaction
+ * reads) — believed only from a CLI measured to carry it (`cliVersion`, the version the transcript's newest record names, at
+ * least `minSkillsReattachCarriedClaudeCodeVersion`): 2.1.322 re-attached newest first within ~100,000 characters and could drop
+ * a skill of its previous re-attach, the versions between were never measured, and the record cannot show which a CLI does. An
+ * older or unknown CLI gets every skill whole, as before. Measured on Claude Code 2.1.347 (2026-12-15, `-p` stream-json, scratch skills, then `/compact`): a compaction
  * re-attaches (`invoked_skills`) every skill of its previous re-attach — kept in memory, and read back from the transcript by a
  * `--resume`d process — plus the skills loaded by THIS process, each with the text it was LOADED with (a copy weeks old in a long
  * session) and whole (4 × 55,000 characters, no cut). Skills an EARLIER process loaded with no re-attach since are lost (loaded,
@@ -562,9 +566,15 @@ function checkIsCarriedSkillCut(carriedBody: string, currentBody: string): boole
  * transcript only after its `SessionStart` hooks ran (a hook that waited 12 s never saw it). So the epoch's loads are never
  * taken as carried — which process loaded them the transcript does not tell; such a skill comes back whole (once: the next
  * compaction finds it in the re-attach). A CLI that re-attaches nothing leaves no record: then every skill comes back whole, as
- * before. Keyed on what the record shows, never on a version.
+ * before.
  */
-export function planClaudeSkillsRestore(epoch: ClaudeEpochSkills, folders: SkillFolderReader, unavailableDir: string | null): SkillsRestoreEntry[] {
+export function planClaudeSkillsRestore(
+  epoch: ClaudeEpochSkills,
+  folders: SkillFolderReader,
+  options: { unavailableDir: string | null; cliVersion: string | null },
+): SkillsRestoreEntry[] {
+  const { unavailableDir } = options;
+  const carriedSkills = checkIsClaudeSkillsReattachCarried(options.cliVersion) ? epoch.reattached : [];
   const candidates: RestoredSkillMention[] = [];
   for (const mention of [...epoch.loads, ...epoch.reattached, ...epoch.previousRestore]) {
     const known = candidates.find((candidate) => candidate.name === mention.name);
@@ -580,13 +590,15 @@ export function planClaudeSkillsRestore(epoch: ClaudeEpochSkills, folders: Skill
     const fileText = isInUnavailableDir ? null : folders.readSkillFile(skillFile);
     if (fileText === null) return { name, status: 'unavailable', baseDir, skillFile, body: null };
     const body = stripSkillFrontmatter(fileText);
-    const withText: SkillsRestoreEntry = { name, status: 'text', baseDir, skillFile, body };
-    const carried = epoch.reattached.find((skill) => skill.name === name && skill.baseDir === baseDir);
-    if (carried === undefined) return withText;
-    if (checkIsCarriedSkillCurrent(carried.carriedBody, body)) return { ...withText, status: 'inContext', body: null };
+    const textEntry: SkillsRestoreEntry = { name, status: 'text', baseDir, skillFile, body };
+    const carried = carriedSkills.find((skill) => skill.name === name && skill.baseDir === baseDir);
+    if (carried === undefined) return textEntry;
+    // Line endings never count: the file's body is `\n` already (`stripSkillFrontmatter`), the copy is made so too.
+    const carriedBody = carried.carriedBody.replace(/\r\n/g, '\n');
+    if (checkIsCarriedSkillCurrent(carriedBody, body)) return { ...textEntry, status: 'inContext', body: null };
     const isLoadedThisEpoch = epoch.loads.some((load) => load.name === name);
-    if (isLoadedThisEpoch || checkIsCarriedSkillCut(carried.carriedBody, body)) return withText;
-    return { ...withText, status: 'changedSinceLoad', body: null };
+    if (isLoadedThisEpoch || checkIsCarriedSkillCut(carriedBody, body)) return textEntry;
+    return { ...textEntry, status: 'changedSinceLoad', body: null };
   });
 }
 

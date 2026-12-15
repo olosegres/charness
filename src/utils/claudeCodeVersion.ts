@@ -58,6 +58,21 @@ export function checkIsClaudePluginDirSupported(version: string | null): boolean
 }
 
 /**
+ * The first Claude Code version measured to put back, at a compaction, EVERY skill of its previous compaction's re-attach
+ * (`invoked_skills`), also in a `--resume`d process, whole (TGC-75, measured 2026-12-15). 2.1.322 re-attached newest first within
+ * about 100,000 characters, so a skill of the previous re-attach could be dropped; the versions between were never measured.
+ * The skills restore believes the previous re-attach only from this version on (`utils/skillsRestore.ts`).
+ */
+export const minSkillsReattachCarriedClaudeCodeVersion = '2.1.347';
+
+/** Whether a CLI reporting `version` carries its previous skills re-attach; `null` / unparseable → `false` (restore every skill whole). */
+export function checkIsClaudeSkillsReattachCarried(version: string | null): boolean {
+  if (version === null) return false;
+  const comparison = compareClaudeCodeVersions(version, minSkillsReattachCarriedClaudeCodeVersion);
+  return comparison !== null && comparison >= 0;
+}
+
+/**
  * @description The version a switch of a conversation to the per-turn lifecycle
  * is REFUSED on (L-D10, narrowed): its last known Claude Code version — from the
  * live process or the persisted tail record — when that is below the gate;

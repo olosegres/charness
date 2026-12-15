@@ -12,7 +12,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-import { readClaudeTranscriptEpochLines, scanClaudeTranscriptEpochBackwards } from '../utils/claudeTranscriptEpoch';
+import { readClaudeTranscriptEpochLines, readClaudeTranscriptNewestVersion, scanClaudeTranscriptEpochBackwards } from '../utils/claudeTranscriptEpoch';
 
 const boundaryLine = JSON.stringify({ type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', compactMetadata: { trigger: 'auto' } });
 /** A key every test line holds: the reader keeps them all. */
@@ -73,4 +73,20 @@ test('scanClaudeTranscriptEpochBackwards: hands the lines of the last epoch newe
   assert.deepEqual(handed, ['fourth', 'third'], 'told to stop, the walk hands nothing more');
 
   assert.equal(await scanClaudeTranscriptEpochBackwards('/nonexistent/session.jsonl', () => false), false);
+});
+
+test('readClaudeTranscriptNewestVersion: the CLI version of the epoch\'s NEWEST record that names one — the CLI running now; none in the epoch, or no file → null', () => {
+  const record = (version: string | undefined, text: string): string => JSON.stringify({ type: 'user', ...(version === undefined ? {} : { version }), message: { content: text } });
+  const filePath = writeTranscript([
+    record('2.1.300', 'old epoch'),
+    boundaryLine,
+    record('2.1.322', 'an earlier turn'),
+    record('2.1.347', 'this turn'),
+    // Records with no version of their own (the CLI's metadata lines), and a text that only quotes the key.
+    JSON.stringify({ type: 'last-prompt', lastPrompt: 'x' }),
+    record(undefined, 'a "version":"9.9.9" quoted in a message'),
+  ]);
+  assert.equal(readClaudeTranscriptNewestVersion(filePath), '2.1.347');
+  assert.equal(readClaudeTranscriptNewestVersion(writeTranscript([record('2.1.347', 'old epoch'), boundaryLine, record(undefined, 'no version')])), null, 'never read from an earlier epoch');
+  assert.equal(readClaudeTranscriptNewestVersion('/nonexistent/session.jsonl'), null);
 });

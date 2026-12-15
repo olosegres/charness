@@ -89,6 +89,14 @@ export const fakeClaudeVersion = `${fakeClaudeCodeVersion} (Claude Code)`;
  */
 export const fakeClaudeCodeVersionOverrideFileName = 'claude-code-version';
 /**
+ * A file in the fake's state dir whose content is the CLI version the fake writes on every transcript record (`version`), as the
+ * real CLI does, while it exists — and the rule its own skills re-attach follows: from 2.1.347 (measured) every skill whole, the
+ * previous re-attach carried; below it 2.1.322's cut and budget. Without the file the records name no version (the bot's skills
+ * restore then takes the CLI for an older one). Apart from {@link fakeClaudeCodeVersionOverrideFileName} so a flow that reads the
+ * transcript's version elsewhere is untouched.
+ */
+export const fakeClaudeTranscriptVersionFileName = 'transcript-version';
+/**
  * What one answered turn of the fake costs, and a compaction turn: every `result` frame carries the conversation's
  * running total as `total_cost_usd` (kept per conversation in the state dir, so a resumed process continues it, as the
  * real CLI restores it from the transcript). A refused turn costs nothing.

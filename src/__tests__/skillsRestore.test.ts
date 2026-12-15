@@ -31,6 +31,7 @@ import {
   type SkillFolderReader,
   type SkillsRestoreEntry,
 } from '../utils/skillsRestore';
+import { minSkillsReattachCarriedClaudeCodeVersion } from '../utils/claudeCodeVersion';
 
 const skillsRoot = '/home/user/project/.claude/skills';
 const pluginSkillsRoot = '/home/user/charness/agent-plugin/skills';
@@ -171,7 +172,7 @@ test('planClaudeSkillsRestore: every skill on disk comes back with its CURRENT t
     [`${getSkillDir('review')}/SKILL.md`]: `${frontmatter}${reviewBody}`,
     [`${getSkillDir('commit')}/SKILL.md`]: `${frontmatter}${commitBody}`,
   });
-  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, null), [
+  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, { unavailableDir: null, cliVersion: carryingVersion }), [
     { name: 'review', status: 'text', baseDir: getSkillDir('review'), skillFile: `${getSkillDir('review')}/SKILL.md`, body: reviewBody },
     { name: 'commit', status: 'text', baseDir: getSkillDir('commit'), skillFile: `${getSkillDir('commit')}/SKILL.md`, body: commitBody },
     { name: 'gone', status: 'unavailable', baseDir: getSkillDir('gone'), skillFile: `${getSkillDir('gone')}/SKILL.md`, body: null },
@@ -189,12 +190,12 @@ test('planClaudeSkillsRestore: a skill Claude cuts comes back whole; the bot\'s 
     previousRestore: [],
   };
   const folders = createFolders({ [`${getSkillDir('big')}/SKILL.md`]: bigBody, [`${pluginSkillsRoot}/charness-orchestration/SKILL.md`]: 'o' });
-  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, pluginSkillsRoot).map((entry) => [entry.name, entry.status, entry.body?.length ?? null]), [
+  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, { unavailableDir: pluginSkillsRoot, cliVersion: carryingVersion }).map((entry) => [entry.name, entry.status, entry.body?.length ?? null]), [
     ['big', 'text', 30_000],
     ['charness:charness-orchestration', 'unavailable', null],
   ]);
   // The same process WITH the bot's skills: available, and given whole (Claude's own re-attach is not relied on).
-  assert.equal(planClaudeSkillsRestore(epoch, folders, null)[1].status, 'text');
+  assert.equal(planClaudeSkillsRestore(epoch, folders, { unavailableDir: null, cliVersion: carryingVersion })[1].status, 'text');
 });
 
 test('planClaudeSkillsRestore: skills the previous restore carried come back again; a name with no known folder gets the load line', () => {
@@ -204,13 +205,16 @@ test('planClaudeSkillsRestore: skills the previous restore carried come back aga
     previousRestore: [{ name: 'test-guru', baseDir: getSkillDir('test-guru') }, { name: 'mystery', baseDir: null }],
   };
   const folders = createFolders({ [`${getSkillDir('test-guru')}/SKILL.md`]: `${frontmatter}# test-guru\n` });
-  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, null), [
+  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, { unavailableDir: null, cliVersion: carryingVersion }), [
     { name: 'test-guru', status: 'text', baseDir: getSkillDir('test-guru'), skillFile: `${getSkillDir('test-guru')}/SKILL.md`, body: '# test-guru\n' },
     { name: 'mystery', status: 'loadWithTool', baseDir: null, skillFile: null, body: null },
   ]);
 });
 
 // ── planClaudeSkillsRestore: what Claude Code's own re-attach carries ──
+
+/** A CLI measured to carry its previous re-attach (2.1.347): the carried branches apply. */
+const carryingVersion = minSkillsReattachCarriedClaudeCodeVersion;
 
 /** Claude Code's carried copy of a skill (its previous re-attach), with the body it carries. */
 function buildCarried(name: string, carriedBody: string, baseDir: string = getSkillDir(name)): ClaudeEpochSkills['reattached'][number] {
@@ -229,7 +233,7 @@ test('planClaudeSkillsRestore: a skill Claude Code\'s own re-attach carries whol
     [`${getSkillDir('review')}/SKILL.md`]: `${frontmatter}${reviewBody}`,
     [`${getSkillDir('commit')}/SKILL.md`]: `${frontmatter}${commitBody}`,
   });
-  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, null), [
+  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, { unavailableDir: null, cliVersion: carryingVersion }), [
     { name: 'commit', status: 'inContext', baseDir: getSkillDir('commit'), skillFile: `${getSkillDir('commit')}/SKILL.md`, body: null },
     { name: 'review', status: 'text', baseDir: getSkillDir('review'), skillFile: `${getSkillDir('review')}/SKILL.md`, body: reviewBody },
   ]);
@@ -243,22 +247,22 @@ test('planClaudeSkillsRestore: the carried copy counts as unchanged when only wh
     [`${getSkillDir('plain')}/SKILL.md`]: `${frontmatter}${reviewBody}`,
   });
   const epoch: ClaudeEpochSkills = { loads: [], reattached: [buildCarried('git', carried), buildCarried('plain', `${reviewBody}\n\nARGUMENTS: fix the tests`)], previousRestore: [] };
-  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, null).map((entry) => [entry.name, entry.status]), [['git', 'inContext'], ['plain', 'inContext']]);
+  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, { unavailableDir: null, cliVersion: carryingVersion }).map((entry) => [entry.name, entry.status]), [['git', 'inContext'], ['plain', 'inContext']]);
 });
 
 test('planClaudeSkillsRestore: the skill CHANGED since Claude Code\'s copy was loaded → a line asking to load it again, no text; loaded again this epoch → its current text', () => {
   const folders = createFolders({ [`${getSkillDir('review')}/SKILL.md`]: `${frontmatter}${reviewBody.replace('line by line', 'twice, then the tests')}` });
   const carriedOld: ClaudeEpochSkills = { loads: [], reattached: [buildCarried('review', reviewBody)], previousRestore: [] };
-  assert.deepEqual(planClaudeSkillsRestore(carriedOld, folders, null), [
+  assert.deepEqual(planClaudeSkillsRestore(carriedOld, folders, { unavailableDir: null, cliVersion: carryingVersion }), [
     { name: 'review', status: 'changedSinceLoad', baseDir: getSkillDir('review'), skillFile: `${getSkillDir('review')}/SKILL.md`, body: null },
   ]);
   // Loaded again since the previous compaction: whether Claude Code carries the old copy or the new load depends on the process that
   // loaded it, which the transcript does not tell — the current text comes back.
   const reloaded: ClaudeEpochSkills = { ...carriedOld, loads: [{ name: 'review', baseDir: getSkillDir('review') }] };
-  assert.equal(planClaudeSkillsRestore(reloaded, folders, null)[0].status, 'text');
+  assert.equal(planClaudeSkillsRestore(reloaded, folders, { unavailableDir: null, cliVersion: carryingVersion })[0].status, 'text');
   // A skill that only grew at its end is changed too, not cut: its copy closes with no truncation notice.
   const grown = createFolders({ [`${getSkillDir('review')}/SKILL.md`]: `${frontmatter}${reviewBody}Also check the tests.\n` });
-  assert.equal(planClaudeSkillsRestore(carriedOld, grown, null)[0].status, 'changedSinceLoad');
+  assert.equal(planClaudeSkillsRestore(carriedOld, grown, { unavailableDir: null, cliVersion: carryingVersion })[0].status, 'changedSinceLoad');
 });
 
 test('planClaudeSkillsRestore: a copy Claude Code CUT (older CLIs) or carried from another folder comes back whole — loading it again would not help', () => {
@@ -273,7 +277,7 @@ test('planClaudeSkillsRestore: a copy Claude Code CUT (older CLIs) or carried fr
     reattached: [buildCarried('big', cutCopy), buildCarried('review', reviewBody, '/home/user/other/.claude/skills/review')],
     previousRestore: [],
   };
-  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, null).map((entry) => [entry.name, entry.status, entry.body?.length ?? null]), [
+  assert.deepEqual(planClaudeSkillsRestore(epoch, folders, { unavailableDir: null, cliVersion: carryingVersion }).map((entry) => [entry.name, entry.status, entry.body?.length ?? null]), [
     ['review', 'text', reviewBody.length],
     ['big', 'text', bigBody.length],
   ]);
@@ -296,8 +300,43 @@ test('buildClaudeSkillsRestoreParts: every skill already re-attached by Claude C
   assert.deepEqual(parseSkillsRestoreList(parts).map((mention) => mention.name), ['commit', 'review', 'git'], 'the next compaction still reads every name back');
 });
 
+test('planClaudeSkillsRestore: an OLDER or unknown CLI is never taken to carry its previous re-attach — every carried skill comes back whole, as before', () => {
+  // Claude Code 2.1.322 (measured) re-attached newest first within ~100,000 characters: a skill of the previous re-attach could be
+  // dropped at the next compaction, so the record proves nothing there. Only a CLI measured to carry it (2.1.347 on) is believed.
+  const epoch: ClaudeEpochSkills = { loads: [], reattached: [buildCarried('commit', commitBody), buildCarried('review', reviewBody)], previousRestore: [] };
+  const folders = createFolders({
+    [`${getSkillDir('commit')}/SKILL.md`]: `${frontmatter}${commitBody}`,
+    [`${getSkillDir('review')}/SKILL.md`]: `${frontmatter}${reviewBody.replace('line by line', 'twice')}`,
+  });
+  const statusesAt = (cliVersion: string | null): string[] => planClaudeSkillsRestore(epoch, folders, { unavailableDir: null, cliVersion }).map((entry) => `${entry.name}:${entry.status}`);
+  for (const olderOrUnknown of ['2.1.346', '2.1.322', null, 'dev']) {
+    assert.deepEqual(statusesAt(olderOrUnknown), ['commit:text', 'review:text'], `CLI ${String(olderOrUnknown)}: full restore`);
+  }
+  for (const carrying of ['2.1.347', '2.1.400']) {
+    assert.deepEqual(statusesAt(carrying), ['commit:inContext', 'review:changedSinceLoad'], `CLI ${carrying}: the carried branches`);
+  }
+});
+
+test('planClaudeSkillsRestore: every fill-in Claude Code makes — `$ARGUMENTS[N]`, `$N` (also a shell snippet\'s `$1` or a price), a command\'s output, one at the very start or end — keeps an unchanged skill only named; an edit away from them reads as changed', () => {
+  const body = '$ARGUMENTS[0] first.\nRun `awk \'{print $1}\'`; it costs $5.\nToday: !`date +%F`\nLast: $ARGUMENTS';
+  const carried = 'fix the tests first.\nRun `awk \'{print fix}\'`; it costs .\nToday: 2026-12-15\nLast: fix the tests';
+  const edited = body.replace('first.', 'second.');
+  const epoch: ClaudeEpochSkills = { loads: [], reattached: [buildCarried('fills', carried)], previousRestore: [] };
+  const statusOf = (fileBody: string): string => planClaudeSkillsRestore(epoch, createFolders({ [`${getSkillDir('fills')}/SKILL.md`]: `${frontmatter}${fileBody}` }), { unavailableDir: null, cliVersion: carryingVersion })[0].status;
+  assert.equal(statusOf(body), 'inContext', 'fill-ins at the start, the middle and the end');
+  assert.equal(statusOf(edited), 'changedSinceLoad', 'an edit outside the fill-ins');
+});
+
+test('planClaudeSkillsRestore: line endings never count — a CRLF skill file and its carried copy, in either form, are the same text', () => {
+  const crlfFile = `---\r\nname: x\r\n---\r\n\r\n# crlf\r\nKeep it.\r\n`;
+  for (const carriedBody of ['# crlf\nKeep it.\n', '# crlf\r\nKeep it.\r\n']) {
+    const epoch: ClaudeEpochSkills = { loads: [], reattached: [buildCarried('crlf', carriedBody)], previousRestore: [] };
+    assert.equal(planClaudeSkillsRestore(epoch, createFolders({ [`${getSkillDir('crlf')}/SKILL.md`]: crlfFile }), { unavailableDir: null, cliVersion: carryingVersion })[0].status, 'inContext', JSON.stringify(carriedBody));
+  }
+});
+
 test('planClaudeSkillsRestore: no skill was ever loaded → nothing at all', () => {
-  assert.deepEqual(planClaudeSkillsRestore({ loads: [], reattached: [], previousRestore: [] }, createFolders({}), null), []);
+  assert.deepEqual(planClaudeSkillsRestore({ loads: [], reattached: [], previousRestore: [] }, createFolders({}), { unavailableDir: null, cliVersion: carryingVersion }), []);
   assert.deepEqual(buildClaudeSkillsRestoreParts([], skillsRestoreTexts, skillsRestoreSlotCount, skillsRestorePartMaxChars), []);
   assert.equal(buildSkillsRestoreText([], skillsRestoreTexts, 'skill'), '');
 });

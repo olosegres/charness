@@ -20,6 +20,7 @@ import {
   fakeSendFileCaption,
   fakeClaudeCodeVersion,
   fakeClaudeCodeVersionOverrideFileName,
+  fakeClaudeTranscriptVersionFileName,
   fakeAskLongDescription,
   fakeAskNoAnswerOutcome,
   fakeAskQuestion,
@@ -110,6 +111,7 @@ import { runHookCommand } from './fakeHookRunner';
 import { appendFakeClaudeLaunchRecord, appendJsonLine, getStateDir, readLaunchApiKeySource, readLaunchSettings, waitForDelayFile } from './fakeClaudeLaunch';
 import { workerWatchArmedFileName, workerWatchCheckCommand, workerWatchStatusArguments } from '../../scheduler/workerWatch';
 import { readClaudeTranscriptContent } from '../../utils/claudeTranscriptContent';
+import { checkIsClaudeSkillsReattachCarried } from '../../utils/claudeCodeVersion';
 import { claudeSessionStateEventsVariableName } from '../../utils/jsonStreamHost';
 import { midTurnAnswerReminderPrompt } from '../../utils/midTurnAnswerWatch';
 
@@ -305,7 +307,7 @@ import { midTurnAnswerReminderPrompt } from '../../utils/midTurnAnswerWatch';
  * on the real CLI 2.1.322); what they give as `additionalContext` is logged to `session-start-hooks.jsonl` and stored after
  * the compaction's records as the CLI stores it (`hook_additional_context`), beside Claude's own re-attach of the skills
  * loaded so far (`invoked_skills`: newest first, each cut at 20,000 characters, 100,000 in all — the rule measured on 2.1.322;
- * 2.1.347 cuts nothing, but the cut keeps a flow's big skill on the restore's "comes back whole" path). Every
+ * every one whole while a flow sets a transcript version from 2.1.347 on, `fakeClaudeTranscriptVersionFileName`). Every
  * model request after it holds those contexts: a turn's first one and the continuation after the overflow mode's own
  * compaction log what the transcript's last compaction holds to `restore-contexts.jsonl`, so a resumed process holds it too.
  *
@@ -669,6 +671,18 @@ function getReportedClaudeCodeVersion(): string {
   return fs.existsSync(overridePath) ? fs.readFileSync(overridePath, 'utf8').trim() : fakeClaudeCodeVersion;
 }
 
+/** The version the transcript's records name ({@link fakeClaudeTranscriptVersionFileName}), `null` while no flow sets one. */
+function getTranscriptVersion(): string | null {
+  const versionPath = path.join(getStateDir(), fakeClaudeTranscriptVersionFileName);
+  return fs.existsSync(versionPath) ? fs.readFileSync(versionPath, 'utf8').trim() : null;
+}
+
+/** A record as this fake writes it to the transcript: with the CLI version on it while a flow sets one, as the real CLI writes it. */
+function stampTranscriptRecord<T extends object>(record: T): T & { version?: string } {
+  const version = getTranscriptVersion();
+  return version === null ? record : { ...record, version };
+}
+
 /** The real CLI's on-disk transcript of a conversation ({@link getFakeClaudeTranscriptPath}), a line per message. */
 function getTranscriptPath(sessionId: string): string {
   return getFakeClaudeTranscriptPath({ homeDir: os.homedir(), configDir: process.env.CLAUDE_CONFIG_DIR, workDir: process.cwd(), sessionId });
@@ -686,7 +700,7 @@ function recordTranscriptMessage(sessionId: string, content: string): void {
   lastRecordedPrompt = content;
   const transcriptPath = getTranscriptPath(sessionId);
   fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
-  fs.appendFileSync(transcriptPath, `${JSON.stringify({ type: 'user', sessionId, message: { role: 'user', content } })}\n`);
+  fs.appendFileSync(transcriptPath, `${JSON.stringify(stampTranscriptRecord({ type: 'user', sessionId, message: { role: 'user', content } }))}\n`);
 }
 
 /**
@@ -1396,16 +1410,17 @@ function readCurrentEpochRecords(sessionId: string): Array<Record<string, unknow
   return records.slice(boundaryIndex + 1);
 }
 
-/** The prefix of the real CLI's skill message, and the notice its re-attach puts where it cut a skill (both measured on 2.1.322). */
+/** The prefix of the real CLI's skill message, and the notice its re-attach puts where it cut a skill (both measured on 2.1.322; 2.1.347 cuts nothing). */
 const skillMessagePrefix = 'Base directory for this skill: ';
 const reattachCutNotice = '\n\n[... skill content truncated for compaction; use Read on the skill path if you need the full text]';
 const reattachSkillMaxChars = 20_000;
 const reattachBudgetChars = 100_000;
 
 /**
- * Claude's own re-attach at a compaction, as measured on the real CLI 2.1.322: the most recent load of each skill — the
- * current epoch's skill messages, then the previous re-attach — newest first, each cut to 20,000 characters, until 100,000
- * characters are used.
+ * Claude's own re-attach at a compaction: the most recent load of each skill — the current epoch's skill messages, then the
+ * previous re-attach — newest first; on the real CLI 2.1.322 (measured) each cut to 20,000 characters, until 100,000 characters
+ * are used; from 2.1.347 (measured, {@link fakeClaudeTranscriptVersionFileName}) every one whole. (The real 2.1.347 also loses a
+ * skill an EARLIER process loaded with no re-attach since; the fake carries it — the bot's restore never relies on it.)
  */
 function buildReattachedSkills(sessionId: string): Array<{ name: string; path: string; content: string }> {
   const epoch = readCurrentEpochRecords(sessionId);
@@ -1427,10 +1442,12 @@ function buildReattachedSkills(sessionId: string): Array<{ name: string; path: s
   }
   const reattached: Array<{ name: string; path: string; content: string }> = [];
   let usedChars = 0;
+  const isWhole = checkIsClaudeSkillsReattachCarried(getTranscriptVersion());
   for (const load of [...loads.reverse(), ...previous]) {
     if (reattached.some((skill) => skill.name === load.name)) continue;
-    const content = load.content.length > reattachSkillMaxChars ? `${load.content.slice(0, reattachSkillMaxChars - reattachCutNotice.length)}${reattachCutNotice}` : load.content;
-    if (usedChars + content.length > reattachBudgetChars) break;
+    const isCut = !isWhole && load.content.length > reattachSkillMaxChars;
+    const content = isCut ? `${load.content.slice(0, reattachSkillMaxChars - reattachCutNotice.length)}${reattachCutNotice}` : load.content;
+    if (!isWhole && usedChars + content.length > reattachBudgetChars) break;
     usedChars += content.length;
     reattached.push({ name: load.name, path: `projectSettings:${load.name}`, content });
   }
@@ -1451,7 +1468,7 @@ function recordCompactionInTranscript(sessionId: string, trigger: 'auto' | 'manu
   if (hookContexts.length > 0) records.push({ type: 'attachment', sessionId, attachment: { type: 'hook_additional_context', content: hookContexts, hookName: 'SessionStart', hookEvent: 'SessionStart' } });
   const transcriptPath = getTranscriptPath(sessionId);
   fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
-  fs.appendFileSync(transcriptPath, records.map((record) => `${JSON.stringify(record)}\n`).join(''));
+  fs.appendFileSync(transcriptPath, records.map((record) => `${JSON.stringify(stampTranscriptRecord(record))}\n`).join(''));
 }
 
 /** A model request of the fake: the hook contexts of the last compaction it holds, logged to `restore-contexts.jsonl`. */
@@ -1488,7 +1505,7 @@ function runSkillLoads(sessionId: string, content: string): void {
       records.push({ type: 'user', sessionId, isSidechain: false, isMeta: true, sourceToolUseID: toolUseId, message: { role: 'user', content: [{ type: 'text', text: skillMessage }] } });
     }
     fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
-    fs.appendFileSync(transcriptPath, records.map((record) => `${JSON.stringify(record)}\n`).join(''));
+    fs.appendFileSync(transcriptPath, records.map((record) => `${JSON.stringify(stampTranscriptRecord(record))}\n`).join(''));
   }
 }
 
