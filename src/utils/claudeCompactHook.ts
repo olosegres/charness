@@ -156,7 +156,7 @@ const readSessionIdFromHookInputShell = `sed -n 's/.*"session_id" *: *"\\([^"]*\
  * does not. The marker is matched as a fixed string against the raw JSON, so it must be text JSON leaves unescaped — the
  * caller passes the resume guidance both variants share, and a test pins that it qualifies.
  */
-export function buildPreCompactHookCommand(input: {
+export function buildPreCompactHookScript(input: {
   instruction: string;
   instructionWithoutGaps: string;
   alreadySentMarker: string;
@@ -172,7 +172,7 @@ export function buildPreCompactHookCommand(input: {
 }
 
 /**
- * The file in `DATA_DIR` that holds the `PreCompact` hook's script ({@link buildPreCompactHookCommand}). The launch settings name it
+ * The file in `DATA_DIR` that holds the `PreCompact` hook's script ({@link buildPreCompactHookScript}). The launch settings name it
  * in a short command ({@link buildPreCompactHookFileCommand}): after every compaction Claude Code writes `PreCompact [<command>]
  * completed successfully` into the conversation, and the script inline carried the instruction text twice — about 3 000 tokens
  * per compaction in every topic (TGC-78). Shared by every launch: its text is the same for all of them.
@@ -344,6 +344,19 @@ export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string
 }
 
 /**
+ * @description The `PreCompact` script of an instance whose data folder is `dataDir`: both variants of the instruction, the marker
+ * of a bot-issued one, and the folder of the `/compact_self_review` flags in `dataDir`.
+ */
+export function getPreCompactHookScript(dataDir: string): string {
+  return buildPreCompactHookScript({
+    instruction: getHookCompactionInstruction(true),
+    instructionWithoutGaps: getHookCompactionInstruction(false),
+    alreadySentMarker: compactionResumeGuidanceWithoutGaps,
+    offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
+  });
+}
+
+/**
  * @description Write the `PreCompact` script to `DATA_DIR` ({@link claudePreCompactHookScriptFileName}) and return the short command
  * that runs it. Rewritten on every launch, as the settings files are, so a changed guidance — or a script an agent rewrote — is
  * replaced; a session already running then runs the current script at its next compaction, whose skip marker is the text the
@@ -352,12 +365,7 @@ export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string
  * beside the short one.
  */
 function preparePreCompactHookCommand(dataDir: string): string {
-  const script = buildPreCompactHookCommand({
-    instruction: getHookCompactionInstruction(true),
-    instructionWithoutGaps: getHookCompactionInstruction(false),
-    alreadySentMarker: compactionResumeGuidanceWithoutGaps,
-    offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
-  });
+  const script = getPreCompactHookScript(dataDir);
   const scriptPath = writeDataFileAtomically(dataDir, path.join(dataDir, claudePreCompactHookScriptFileName), `${script}\n`);
   return scriptPath === null ? script : buildPreCompactHookFileCommand(scriptPath);
 }

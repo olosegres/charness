@@ -14,8 +14,9 @@ import path from 'path';
 
 import {
   buildClaudeLaunchHookSettings,
-  buildPreCompactHookCommand,
+  buildPreCompactHookScript,
   buildPreCompactHookFileCommand,
+  getPreCompactHookScript,
   buildSkillsRestoreHookCommands,
   claudeCompactHookSettingsFileName,
   claudePreCompactHookScriptFileName,
@@ -56,7 +57,7 @@ function runHook(command: string, hookInput: unknown): string {
 const offFlagDir = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-hook-flags-'));
 process.on('exit', () => fs.rmSync(offFlagDir, { recursive: true, force: true }));
 
-const hookCommand = buildPreCompactHookCommand({
+const hookScript = buildPreCompactHookScript({
   instruction: getHookCompactionInstruction(true),
   instructionWithoutGaps: getHookCompactionInstruction(false),
   alreadySentMarker: compactionResumeGuidanceWithoutGaps,
@@ -81,7 +82,7 @@ test('getHookCompactionInstruction: with the self-review section off it is D3 an
 });
 
 test('PreCompact hook: an overflow compaction gets the instruction', () => {
-  const output = runHook(hookCommand, {
+  const output = runHook(hookScript, {
     hook_event_name: 'PreCompact',
     trigger: 'auto',
     custom_instructions: null,
@@ -91,7 +92,7 @@ test('PreCompact hook: an overflow compaction gets the instruction', () => {
 });
 
 test('PreCompact hook: a manual /compact with its own focus still gets the instruction, checklist included', () => {
-  const output = runHook(hookCommand, {
+  const output = runHook(hookScript, {
     hook_event_name: 'PreCompact',
     trigger: 'manual',
     custom_instructions: 'focus on the test failures',
@@ -103,7 +104,7 @@ test('PreCompact hook: a manual /compact with its own focus still gets the instr
 test('PreCompact hook: an instruction that carries only the skills sentence still gets the checklist', () => {
   // The marker is the skills sentence AND the checklist, not the skills sentence alone: a compaction whose instruction
   // names the skills but asks for no checklist must not be taken for one that already has everything.
-  const output = runHook(hookCommand, {
+  const output = runHook(hookScript, {
     hook_event_name: 'PreCompact',
     trigger: 'manual',
     custom_instructions: compactionSkillsGuidance,
@@ -112,7 +113,7 @@ test('PreCompact hook: an instruction that carries only the skills sentence stil
 });
 
 test('PreCompact hook: an overflow compaction is asked for the self-review section, ahead of the checklist that ends the summary', () => {
-  const output = runHook(hookCommand, { hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
+  const output = runHook(hookScript, { hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
   assert.ok(output.includes(compactionGapsGuidance), 'the hook asks for the section the bot posts even when the summary is hidden');
   assert.ok(output.indexOf(compactionGapsGuidance) < output.indexOf(compactionChecklistGuidance), 'the checklist is still the last part');
 });
@@ -121,7 +122,7 @@ test('PreCompact hook: a process started BEFORE the self-review section keeps it
   // A json-stream process is adopted across a hot deploy and keeps the hook command it was started with — its marker is the
   // OLD resume guidance (skills + checklist). The new text carries that as a contiguous substring, so the old hook finds it
   // and prints nothing; otherwise the model would read the skills and the checklist instructions twice.
-  const oldHookCommand = buildPreCompactHookCommand({
+  const oldHookScript = buildPreCompactHookScript({
     instruction: 'the instruction the old hook would print',
     instructionWithoutGaps: 'the instruction the old hook would print',
     alreadySentMarker: `${compactionSkillsGuidance} ${compactionChecklistGuidance}`,
@@ -136,19 +137,19 @@ test('PreCompact hook: a process started BEFORE the self-review section keeps it
   });
   assert.ok(botIssuedInstruction);
   for (const trigger of ['manual', 'auto']) {
-    assert.equal(runHook(oldHookCommand, { hook_event_name: 'PreCompact', trigger, custom_instructions: botIssuedInstruction }), '', `trigger ${trigger}`);
+    assert.equal(runHook(oldHookScript, { hook_event_name: 'PreCompact', trigger, custom_instructions: botIssuedInstruction }), '', `trigger ${trigger}`);
   }
 });
 
 test('PreCompact hook: an overflow compaction is asked for the open-work section of the whole session, with the self-review section on and off', () => {
   const sessionId = 'openWorkSession';
   const flagPath = path.join(offFlagDir, sessionId);
-  const withSection = runHook(hookCommand, { session_id: sessionId, hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
+  const withSection = runHook(hookScript, { session_id: sessionId, hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
   assert.ok(withSection.includes(compactionOpenWorkGuidance));
   assert.ok(withSection.indexOf(compactionOpenWorkGuidance) < withSection.indexOf(compactionChecklistGuidance), 'the checklist is still the last part');
   fs.writeFileSync(flagPath, '');
   try {
-    const withoutSection = runHook(hookCommand, { session_id: sessionId, hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
+    const withoutSection = runHook(hookScript, { session_id: sessionId, hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
     assert.ok(!withoutSection.includes(compactionGapsGuidance), 'the flag is read: no self-review request');
     assert.ok(withoutSection.includes(compactionOpenWorkGuidance), 'the open work stays');
   } finally {
@@ -159,7 +160,7 @@ test('PreCompact hook: an overflow compaction is asked for the open-work section
 test('PreCompact hook: a process started BEFORE the open-work section keeps its old hook, which still skips a bot-issued instruction of either variant', () => {
   // Its marker is the older shared text (skills block + skills + checklist); the open-work sentence goes AHEAD of it, so
   // the current instruction still carries it whole and the old hook adds nothing on top.
-  const oldHookCommand = buildPreCompactHookCommand({
+  const oldHookScript = buildPreCompactHookScript({
     instruction: 'the instruction the old hook would print',
     instructionWithoutGaps: 'the instruction the old hook would print',
     alreadySentMarker: compactionSkillsAndChecklistGuidance,
@@ -174,7 +175,7 @@ test('PreCompact hook: a process started BEFORE the open-work section keeps its 
       closingSectionInstruction: 'CLOSING',
     });
     assert.ok(botIssuedInstruction?.includes(compactionOpenWorkGuidance));
-    assert.equal(runHook(oldHookCommand, { hook_event_name: 'PreCompact', trigger: 'manual', custom_instructions: botIssuedInstruction }), '', `section: ${isWithInstructionGaps}`);
+    assert.equal(runHook(oldHookScript, { hook_event_name: 'PreCompact', trigger: 'manual', custom_instructions: botIssuedInstruction }), '', `section: ${isWithInstructionGaps}`);
   }
 });
 
@@ -182,7 +183,7 @@ test('PreCompact hook: a bot-issued instruction WITHOUT the self-review section 
   // The marker is what both variants of the bot's instruction share: the skills sentence and the checklist. Matching the
   // section as well would make the hook add the whole text on top of the bot's own while the section is off.
   for (const trigger of ['manual', 'auto']) {
-    const output = runHook(hookCommand, {
+    const output = runHook(hookScript, {
       hook_event_name: 'PreCompact',
       trigger,
       custom_instructions: `${compactionSummaryGuidance}\n\n${compactionResumeGuidanceWithoutGaps}\n\nCLOSING`,
@@ -198,23 +199,23 @@ function writeOffFlag(sessionId: string): void {
 
 test('PreCompact hook: the flag of the compacting session (`/compact_self_review` off) drops the self-review request — and only that session\'s', () => {
   writeOffFlag('11111111-2222-3333-4444-555555555555');
-  const withFlag = runHook(hookCommand, { session_id: '11111111-2222-3333-4444-555555555555', hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
+  const withFlag = runHook(hookScript, { session_id: '11111111-2222-3333-4444-555555555555', hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
   assert.equal(withFlag, `${getHookCompactionInstruction(false)}\n`);
   assert.ok(!withFlag.includes(compactionGapsGuidance), 'no section request');
   assert.ok(withFlag.trimEnd().endsWith(compactionChecklistGuidance), 'the skills and the checklist stay');
 
-  const otherSession = runHook(hookCommand, { session_id: 'aaaaaaaa-2222-3333-4444-555555555555', hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
+  const otherSession = runHook(hookScript, { session_id: 'aaaaaaaa-2222-3333-4444-555555555555', hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
   assert.equal(otherSession, `${getHookCompactionInstruction(true)}\n`, 'a session without a flag is still asked');
-  const noSessionId = runHook(hookCommand, { hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
+  const noSessionId = runHook(hookScript, { hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
   assert.equal(noSessionId, `${getHookCompactionInstruction(true)}\n`, 'input without a session id is asked, as before the switch');
 });
 
 test('PreCompact hook: the session id is read from pretty-printed JSON too, and a flag never beats an instruction the bot already sent', () => {
   writeOffFlag('prettySession');
   const prettyInput = `{\n  "hook_event_name": "PreCompact",\n  "session_id": "prettySession",\n  "trigger": "auto"\n}`;
-  assert.equal(execFileSync('sh', ['-c', hookCommand], { input: prettyInput, encoding: 'utf-8' }), `${getHookCompactionInstruction(false)}\n`);
+  assert.equal(execFileSync('sh', ['-c', hookScript], { input: prettyInput, encoding: 'utf-8' }), `${getHookCompactionInstruction(false)}\n`);
   assert.equal(
-    runHook(hookCommand, { session_id: 'prettySession', trigger: 'manual', custom_instructions: `${compactionSummaryGuidance}\n\n${compactionResumeGuidance}` }),
+    runHook(hookScript, { session_id: 'prettySession', trigger: 'manual', custom_instructions: `${compactionSummaryGuidance}\n\n${compactionResumeGuidance}` }),
     '',
     'the bot-issued instruction wins: nothing is printed whatever the flag says',
   );
@@ -226,7 +227,7 @@ test('PreCompact hook: a session id that is not a plain id never leaves the flag
   fs.writeFileSync(path.join(path.dirname(offFlagDir), decoyName), '');
   try {
     for (const hostileId of [`../${decoyName}`, `a/../../${decoyName}`, '', ' ', 'bad id', '$(touch /tmp/never)']) {
-      const output = runHook(hookCommand, { session_id: hostileId, hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
+      const output = runHook(hookScript, { session_id: hostileId, hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null });
       assert.equal(output, `${getHookCompactionInstruction(true)}\n`, `session id ${JSON.stringify(hostileId)}`);
     }
   } finally {
@@ -235,7 +236,7 @@ test('PreCompact hook: a session id that is not a plain id never leaves the flag
 });
 
 test('PreCompact hook: prints nothing when the bot-issued instruction already carries it', () => {
-  const output = runHook(hookCommand, {
+  const output = runHook(hookScript, {
     hook_event_name: 'PreCompact',
     trigger: 'manual',
     custom_instructions: `${compactionSummaryGuidance}\n\n${compactionResumeGuidance}\n\nCLOSING`,
@@ -505,8 +506,8 @@ test('prepareClaudeCompactHookFlags: an unwritable DATA_DIR yields no flags inst
 
 /** The `PreCompact` command a launch's settings file carries. */
 function readPreCompactCommands(settingsPath: string): string[] {
-  const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')) as { hooks: { PreCompact: Array<{ hooks: Array<{ command: string }> }> } };
-  return settings.hooks.PreCompact.flatMap((group) => group.hooks.map((hook) => hook.command));
+  const preCompact: Array<{ hooks: Array<{ command: string }> }> = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')).hooks.PreCompact;
+  return preCompact.flatMap((group) => group.hooks.map((hook) => hook.command));
 }
 
 /** The hook inputs the short command and the inline script must answer alike: every branch of the script. */
@@ -528,12 +529,7 @@ test('TGC-78: the launch settings carry ONE short PreCompact command that runs t
     const scriptPath = path.join(dataDir, claudePreCompactHookScriptFileName);
     assert.equal(command, `sh '${scriptPath}'`);
     assert.ok(command.length < 300, `the command the CLI echoes is one short line: ${command.length} characters`);
-    const inlineScript = buildPreCompactHookCommand({
-      instruction: getHookCompactionInstruction(true),
-      instructionWithoutGaps: getHookCompactionInstruction(false),
-      alreadySentMarker: compactionResumeGuidanceWithoutGaps,
-      offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
-    });
+    const inlineScript = getPreCompactHookScript(dataDir);
     assert.equal(fs.readFileSync(scriptPath, 'utf-8'), `${inlineScript}\n`);
     assert.equal(fs.statSync(scriptPath).mode & 0o777, 0o600);
     for (const { name, input, isFlagged } of equivalenceInputs) {
@@ -560,12 +556,7 @@ test('TGC-78: a launch settings file of an older bot, with the whole script inli
       { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: null },
       { skillsRestore: { unavailableSkillsDir: '/x' }, autoCompactWindow: { tokens: 400_000, perModelTokens: {} } },
     ] as const;
-    const inlineScript = buildPreCompactHookCommand({
-      instruction: getHookCompactionInstruction(true),
-      instructionWithoutGaps: getHookCompactionInstruction(false),
-      alreadySentMarker: compactionResumeGuidanceWithoutGaps,
-      offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
-    });
+    const inlineScript = getPreCompactHookScript(dataDir);
     for (const options of kinds) {
       const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, options);
       fs.writeFileSync(settingsPath, JSON.stringify(buildClaudeLaunchHookSettings({ preCompact: inlineScript, postToolUse: 'echo tool', sessionStartCompact: [] })));
@@ -600,12 +591,7 @@ test('TGC-78: when the script cannot be written, the settings carry the whole sc
   try {
     const [, settingsPath] = prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: null });
     const [command] = readPreCompactCommands(settingsPath);
-    assert.equal(command, buildPreCompactHookCommand({
-      instruction: getHookCompactionInstruction(true),
-      instructionWithoutGaps: getHookCompactionInstruction(false),
-      alreadySentMarker: compactionResumeGuidanceWithoutGaps,
-      offFlagDir: getClaudeCompactSelfReviewOffDir(dataDir),
-    }), 'the inline script');
+    assert.equal(command, getPreCompactHookScript(dataDir), 'the inline script');
     assert.equal(runHook(command, { trigger: 'auto', custom_instructions: null }), `${getHookCompactionInstruction(true)}\n`);
     assert.ok(!fs.readdirSync(dataDir).some((name) => name.endsWith('.tmp')), 'no temp file is left behind');
   } finally {
