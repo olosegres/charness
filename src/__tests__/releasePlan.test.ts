@@ -295,7 +295,7 @@ describe('a published version the repository never got (a release that did not f
     assert.deepEqual(getUnfinishedReleaseVersions({ registryVersions: ['3.5.0', '3.5.1'], tagVersions, version: '3.5.1' }), []);
   });
 
-  test('a hand-pushed tag counts the tags without its own: an unfinished version below it is still named', () => {
+  test('a tag of the planned version already in the repository does not hide an unfinished version below it', () => {
     assert.deepEqual(getUnfinishedReleaseVersions({ registryVersions: ['3.5.0', '3.5.1'], tagVersions: [...tagVersions, '3.6.0'], version: '3.6.0' }), ['3.5.1']);
   });
 
@@ -312,7 +312,7 @@ describe('a published version the repository never got (a release that did not f
     );
   });
 
-  test('a tag npm never got (a hand-pushed tag that was refused) does not hide the unfinished version below it from the runs after it', () => {
+  test('a tag npm never got (pushed by hand, never released) does not hide the unfinished version below it from the runs after it', () => {
     assert.deepEqual(getUnfinishedReleaseVersions({ registryVersions: ['3.4.0', '3.5.0', '3.5.1'], tagVersions: [...tagVersions, '3.6.0'], version: '3.6.1' }), ['3.5.1']);
   });
 

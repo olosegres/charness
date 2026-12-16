@@ -252,8 +252,10 @@ tooling: `tsconfig.json` leaves `src/walkthrough/` out of the build, and it is n
 ## Releases
 
 Two workflows. **`.github/workflows/test.yml` (`Tests`)** runs typecheck, build and the FULL `yarn test` on every push to
-`main`. **`.github/workflows/publish.yml`** releases charness to npm without anyone doing anything: every day at 09:17
-(Asia/Tbilisi) it decides by itself: nothing shipped changed → a green run, no tag, no publish; otherwise it checks the tests
+`main`. **`.github/workflows/publish.yml`** releases charness to npm without anyone doing anything, and only from `main`:
+its daily run or a manual dispatch — a pushed tag starts nothing, and the `release` environment (the one npm's trusted publisher
+names) admits the `main` branch only, so no commit outside `main` can reach npm. Every day at 09:17 (Asia/Tbilisi — GitHub
+starts a scheduled run when its load allows, in practice hours later; a release needed now is a dispatch) it decides by itself: nothing shipped changed → a green run, no tag, no publish; otherwise it checks the tests
 of the commit it would release (below), checks and packs the package, publishes it to the `latest` dist-tag with provenance
 (npm trusted publishing from the `release` environment, no npm token anywhere), and only THEN commits `chore(release): X.Y.Z`,
 tags `vX.Y.Z`, pushes `main` and creates the GitHub Release from the CHANGELOG section. Red anywhere before the publish → no
@@ -304,8 +306,7 @@ publish, no tag, no push, the run is red; the next day's run tries again by itse
        (`git tag --list 'license-*'`) —, and `yarn tsx src/release/cli.ts notes X.Y.Z > notes.md`,
        `gh release create vX.Y.Z --verify-tag --title vX.Y.Z --notes-file notes.md`.
   - A version with no release run — published by hand, or its tag only on another remote (a clone whose `origin` is not
-    GitHub) — stops the runs the same way: push its `vX.Y.Z` tag to GitHub.
-  - A hand-pushed tag is in the repository before its publish: when that fails, "Re-run failed jobs" on its run.
+    GitHub) — stops the runs the same way: push its `vX.Y.Z` tag to GitHub (the push only records it; it releases nothing).
 - **The shrinkwrap:** `npm-shrinkwrap.json` (`src/release/hubShrinkwrap.ts`) pins the package's whole run-time tree as
   `yarn.lock` resolved it — every tarball by its sha512, `hasInstallScript` where the registry says so (or npm would not
   run `node-pty`'s install script from it) —, so `npm install -g charness` and the npm self-update install what was tested,
@@ -320,13 +321,10 @@ publish, no tag, no push, the run is red; the next day's run tries again by itse
   `Tests` workflow's runs of that commit's SHA (the newest run of the commit decides): **passed** → go on; **no run at all**
   (a manual dispatch before CI ran) → the release runs the suite itself; **failed or still running** → the daily run
   releases nothing that day and ends green with the reason (a red head is not skipped over to an older green commit), a
-  manual dispatch or a hand-pushed tag fails with it. The release commit may differ from the tested one ONLY in
+  manual dispatch fails with it. The release commit may differ from the tested one ONLY in
   `package.json`'s `"version"` line, the two version lines of `npm-shrinkwrap.json` and `CHANGELOG.md`: `verify-delta` checks
   the diff in `package` before packing, and `commit-release --base` again before it commits (in `check-install` and `release`),
-  and refuses otherwise. A hand-pushed tag (`npm version`, then push `main` with the tag) is gated through its
-  PARENT: when the commit before the tag has a green `Tests` run and the tag differs from it only in the version and the CHANGELOG,
-  that run is the gate — the tag's own run, started by the same push, is not waited for. When the parent is not green or the tag
-  carries more than the bump, the tagged commit's own run decides (still running → refused: re-run the release once it is green).
+  and refuses otherwise.
 - **Version** (Conventional Commits since the last `v*` tag): a `feat` that changes shipped code → minor; any other
   shipped change (`fix`, `perf`, `refactor`, `revert`, `chore`, …) → patch; `chore(release)` commits never count. A `!`
   after the type or a `BREAKING CHANGE:` footer in ANY commit makes the automatic run **fail**, naming the commits: a
@@ -341,9 +339,9 @@ publish, no tag, no push, the run is red; the next day's run tries again by itse
   the skip rules say skip (never past the breaking-change guard of `auto`); `dryRun` does everything but the publish, the
   push and the GitHub Release — it runs `package` and `check-install` (the install and the merge with `main`) — and prints the
   plan, the CHANGELOG diff and the notes.
-- **By hand:** `npm version minor` locally (its `preversion` runs typecheck, build and the tests, its
-  `version` script moves the CHANGELOG heading, `.npmrc` gives the commit npm's message `chore(release): X.Y.Z`), then
-  push `main` with the tag; the workflow gates that tag on its commit's `Tests` run (above) and publishes it.
+- **A chosen level or a release now:** the manual run above with `bump=patch|minor|major` — there is no other way in. A local
+  `npm version` refuses (the `preversion` script says so): a version bumped and tagged outside the workflow would never reach
+  npm, and its tag would mislead the next run's plan.
 - **CHANGELOG:** `## Unreleased` becomes `## X.Y.Z — YYYY-MM-DD` (Tbilisi date) with a fresh empty `## Unreleased`
   above; that section is the GitHub Release text and ships inside the package. Every entry of it — a top-level
   paragraph or `- ` bullet, in any `###` subsection — starts with a bold first sentence (`**…**`); the run fails,
@@ -352,7 +350,7 @@ publish, no tag, no push, the run is red; the next day's run tries again by itse
 - **The licence's fixed tag.** `LICENSE`'s second Required Notice line names the fixed copy of its text,
   `https://github.com/olosegres/charness/blob/license-<version>/LICENSE`, and every copy names its licence by it. Nobody
   tags it by hand: the release creates `license-<version>` on the release commit when GitHub has no such tag yet and
-  pushes it with `main` and the `v*` tag (a hand-pushed `v*` tag's run creates and pushes it too). Before anything is
+  pushes it with `main` and the `v*` tag. Before anything is
   published, `yarn tsx src/release/cli.ts check-license-tag` refuses a notice that names anything but
   `license-<version>` for the version in the title `# Charness License <version>`, and a `license-<version>` tag already
   on GitHub that holds another `LICENSE` text than the release: a commit that changes the

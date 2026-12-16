@@ -1,14 +1,13 @@
 /**
  * @description Coverage for `src/release/cli.ts` — the release workflow's wrapper — run as a real process
  * against a throwaway git repository the test builds (commits, an annotated release tag, a CHANGELOG, a
- * package.json). `plan` and `apply` / `changelog` / `notes` are checked by what they print,
+ * package.json). `plan` and `apply` / `notes` are checked by what they print,
  * write to `$GITHUB_OUTPUT` and change on disk. The child runs with its own HOME and git config and never
  * touches the checkout's repository.
  *
  * The CLI is transpiled ONCE per file and every case runs the plain JavaScript with `node`: a `tsx` start costs ~0.35 s
  * of CPU, and ~60 cases starting it summed to most of the file's work — a loaded machine stretched that past the unit
- * runner's per-file limit. Only the `npm version` case starts the CLI through `tsx`, the way the workflow and the
- * `version` script do.
+ * runner's per-file limit.
  *
  * The sandbox (the transpiled CLI, the throwaway repository and its helpers) is `releaseCliKit.ts`; `commit-release` is `releaseCliCommit.test.ts`, and `check-pack`, `check-publish`, `verify-delta` and `check-registry` are `releaseCliChecks.test.ts` (split because a file runs under one time limit and one ran 60 s, then 93 s,
  * alone on a loaded box).
@@ -18,12 +17,12 @@
 
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import * as http from 'node:http';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { getReleaseDate } from '../release/releasePlan';
-import { tsxCliPath, releaseCliPath, lastTag, cliTimeoutMs, initialPackage, initialChangelog, createFixtureShrinkwrap, transpiledCliPath, sandboxDir, repoDir, githubOutputPath, createChildEnv, createGitEnv, runGit, writeRepoFile, commitFile, runCli, readGithubOutput, useReleaseSandbox } from './releaseCliKit';
+import { lastTag, initialPackage, initialChangelog, createFixtureShrinkwrap, transpiledCliPath, sandboxDir, repoDir, githubOutputPath, createChildEnv, runGit, writeRepoFile, commitFile, runCli, readGithubOutput, useReleaseSandbox } from './releaseCliKit';
 
 useReleaseSandbox();
 
@@ -206,12 +205,6 @@ describe('apply and changelog', () => {
     assert.match(violating.stderr, /Not bold\./);
   });
 
-  test('the version script path: `changelog` moves the heading for the version package.json already carries', () => {
-    writeRepoFile('package.json', readPackageText().replace('"version": "3.2.0"', '"version": "3.3.0"'));
-    assert.equal(runCli('changelog').status, 0);
-    assert.match(readChangelog(), /## Unreleased\n\n## 3\.3\.0 — \d{4}-\d{2}-\d{2}\n\n\*\*A change users see\./);
-  });
-
   test('notes prints the body of the version section; a missing one fails', () => {
     assert.equal(runCli('apply', '3.3.0').status, 0);
     const notes = runCli('notes', '3.3.0');
@@ -322,75 +315,6 @@ describe('test-gate', () => {
     assert.equal(readGithubOutput().proceed, 'false');
   });
 
-  describe('a hand-pushed tag (--through-parent)', () => {
-    /** The tested commit and, on top of it, what `npm version` makes: the version bump and the moved CHANGELOG heading. */
-    function commitVersionBump(extraFile?: { path: string; content: string }): { parent: string; tagged: string } {
-      const parent = runGit('rev-parse', 'HEAD');
-      writeRepoFile('package.json', fs.readFileSync(path.join(repoDir, 'package.json'), 'utf8').replace('"version": "3.2.0"', '"version": "3.3.0"'));
-      writeRepoFile('CHANGELOG.md', initialChangelog.replace('## Unreleased', '## Unreleased\n\n## 3.3.0 — 2026-10-23'));
-      if (extraFile) writeRepoFile(extraFile.path, extraFile.content);
-      runGit('add', '-A');
-      runGit('commit', '-q', '-m', 'chore(release): 3.3.0');
-      return { parent, tagged: runGit('rev-parse', 'HEAD') };
-    }
-
-    test('a green parent and a tag that is only the version bump: the release goes on at once — the tag\'s own run (still going) is not waited for', async () => {
-      const { parent, tagged } = commitVersionBump();
-      apiRuns = [createFakeRun({ head_sha: parent }), createFakeRun({ id: 2, head_sha: tagged, status: 'in_progress', conclusion: null })];
-      const result = await runGateCli('--event', 'push', '--through-parent');
-      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-      assert.deepEqual(
-        [readGithubOutput().state, readGithubOutput().proceed, readGithubOutput().runSuite, readGithubOutput().sha],
-        ['passed', 'true', 'false', parent],
-      );
-      assert.match(result.stdout, /differs from it only in the version and the CHANGELOG/);
-      assert.equal(requests.length, 1, 'only the parent was looked up');
-    });
-
-    test('a tag that carries another change too does not ride on its parent: its own run decides — still running refuses', async () => {
-      const { parent, tagged } = commitVersionBump({ path: 'src/bot.ts', content: 'export const bot = 2;\n' });
-      apiRuns = [createFakeRun({ head_sha: parent }), createFakeRun({ id: 2, head_sha: tagged, status: 'in_progress', conclusion: null })];
-      const result = await runGateCli('--event', 'push', '--through-parent');
-      assert.equal(result.status, 1);
-      assert.match(result.stderr, /Refusing to release: the Tests run for [0-9a-f]{7} is still in progress/);
-      assert.equal(readGithubOutput().sha, tagged);
-      assert.equal(requests.length, 2, 'the parent first, then the tagged commit');
-    });
-
-    test('a parent that is red or still running falls back to the tagged commit\'s own run, which may be green', async () => {
-      const { parent, tagged } = commitVersionBump();
-      apiRuns = [createFakeRun({ head_sha: parent, conclusion: 'failure' }), createFakeRun({ id: 2, head_sha: tagged })];
-      const result = await runGateCli('--event', 'push', '--through-parent');
-      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-      assert.deepEqual([readGithubOutput().state, readGithubOutput().sha], ['passed', tagged]);
-    });
-
-    test('no run for the parent and none for the tag: the suite runs here, as for any commit nobody tested', async () => {
-      const { tagged } = commitVersionBump();
-      const result = await runGateCli('--event', 'push', '--through-parent');
-      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-      assert.deepEqual([readGithubOutput().state, readGithubOutput().runSuite, readGithubOutput().sha], ['none', 'true', tagged]);
-    });
-
-    test('a commit with no parent (nothing to ride on) is gated on itself', async () => {
-      const root = runGit('rev-list', '--max-parents=0', 'HEAD');
-      runGit('checkout', '-q', root);
-      apiRuns = [createFakeRun({ head_sha: root })];
-      const result = await runGateCli('--event', 'push', '--through-parent');
-      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-      assert.deepEqual([readGithubOutput().state, readGithubOutput().sha], ['passed', root]);
-    });
-
-    test('without the flag the parent is never looked at (a dispatch or the daily run gates the head itself)', async () => {
-      const { parent, tagged } = commitVersionBump();
-      apiRuns = [createFakeRun({ head_sha: parent }), createFakeRun({ id: 2, head_sha: tagged, status: 'in_progress', conclusion: null })];
-      const result = await runGateCli('--event', 'push');
-      assert.equal(result.status, 1);
-      assert.equal(readGithubOutput().sha, tagged);
-      assert.equal(requests.length, 1);
-    });
-  });
-
   test('a --sha that is not a full commit SHA is refused before any request', async () => {
     const result = await runGateCli('--sha', 'abc123&per_page=1', '--event', 'schedule');
     assert.equal(result.status, 1);
@@ -427,46 +351,5 @@ describe('test-gate', () => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /GitHub answered 403 for test\.yml \(the job needs `actions: read`\)/);
     assert.equal(readGithubOutput().proceed, undefined);
-  });
-});
-
-describe('the manual `npm version` path', () => {
-  const repoRoot = path.resolve(__dirname, '..', '..');
-
-  test('`npm version minor` commits `chore(release): X.Y.Z` with the moved CHANGELOG heading in it and tags vX.Y.Z', () => {
-    const realManifest: { scripts: { version: string } } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
-    // The repository's own `version` script and `.npmrc`, with `tsx <script>` pointed at this checkout's files.
-    const versionScript = realManifest.scripts.version.replace('tsx src/release/cli.ts', `node ${tsxCliPath} ${releaseCliPath}`);
-    assert.notEqual(versionScript, realManifest.scripts.version, 'the version script no longer runs src/release/cli.ts');
-    writeRepoFile('package.json', `${JSON.stringify({ ...initialPackage, scripts: { version: versionScript } }, null, 2)}\n`);
-    fs.copyFileSync(path.join(repoRoot, '.npmrc'), path.join(repoDir, '.npmrc'));
-    runGit('add', '-A');
-    runGit('commit', '-q', '-m', 'chore: the version script');
-
-    const result = spawnSync('npm', ['version', 'minor'], { cwd: repoDir, env: createGitEnv(), encoding: 'utf8', timeout: cliTimeoutMs });
-    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-
-    assert.equal(runGit('log', '-1', '--format=%s'), 'chore(release): 3.3.0');
-    assert.equal(runGit('tag', '--points-at', 'HEAD'), 'v3.3.0');
-    assert.deepEqual(runGit('show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['CHANGELOG.md', 'package.json']);
-    assert.match(runGit('show', 'HEAD:CHANGELOG.md'), /## Unreleased\n\n## 3\.3\.0 — \d{4}-\d{2}-\d{2}\n\n\*\*A change users see\./);
-  });
-
-  test('with a shrinkwrap, `npm version` bumps it too — and the tag is still its parent plus only the version bump (the gate of a hand-pushed tag)', () => {
-    const realManifest: { scripts: { version: string } } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
-    const versionScript = realManifest.scripts.version.replace('tsx src/release/cli.ts', `node ${tsxCliPath} ${releaseCliPath}`);
-    writeRepoFile('package.json', `${JSON.stringify({ ...initialPackage, scripts: { version: versionScript } }, null, 2)}\n`);
-    writeRepoFile('npm-shrinkwrap.json', createFixtureShrinkwrap(initialPackage.version));
-    fs.copyFileSync(path.join(repoRoot, '.npmrc'), path.join(repoDir, '.npmrc'));
-    runGit('add', '-A');
-    runGit('commit', '-q', '-m', 'chore: the version script and the shrinkwrap');
-
-    const result = spawnSync('npm', ['version', 'minor'], { cwd: repoDir, env: createGitEnv(), encoding: 'utf8', timeout: cliTimeoutMs });
-    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-
-    assert.deepEqual(runGit('show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['CHANGELOG.md', 'npm-shrinkwrap.json', 'package.json']);
-    assert.equal(runGit('show', 'HEAD:npm-shrinkwrap.json'), createFixtureShrinkwrap('3.3.0').trimEnd(), 'the same file the release\'s apply writes');
-    const delta = runCli('verify-delta', '--base', runGit('rev-parse', 'HEAD^'), '--head', 'HEAD');
-    assert.equal(delta.status, 0, `${delta.stdout}\n${delta.stderr}`);
   });
 });

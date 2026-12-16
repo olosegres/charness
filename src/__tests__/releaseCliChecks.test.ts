@@ -1,6 +1,6 @@
 /**
  * @description Coverage for the checks of `src/release/cli.ts` — `check-pack` (the tarball `npm pack` builds), `check-publish` (what `npm publish` says about the manifest), `verify-delta` and `check-registry` —
- * run as real processes against the throwaway git repository of `releaseCliKit.ts`. The rest of the release CLI (`plan`, `apply`, `test-gate`, the manual `npm version` path) is `releaseCli.test.ts` and
+ * run as real processes against the throwaway git repository of `releaseCliKit.ts`. The rest of the release CLI (`plan`, `apply`, `notes`, `test-gate`) is `releaseCli.test.ts` and
  * `commit-release` is `releaseCliCommit.test.ts`; split because a file runs under one time limit and one ran 93 s alone on a loaded box.
  *
  * Test case: N/A — Charness has no Jira tracker.
@@ -255,7 +255,7 @@ describe('check-registry', () => {
     assert.equal(unknown.status, 0, unknown.stderr);
   });
 
-  test('a hand-pushed tag: the tag of the version itself does not hide an unfinished version below it', async () => {
+  test('a tag of the version itself already in the repository does not hide an unfinished version below it', async () => {
     commitFile('src/bot.ts', 'export const bot = 2;\n', 'fix: a');
     runGit('tag', '-a', 'v3.3.0', '-m', 'v3.3.0');
     registryAnswer = { status: 200, versions: ['3.2.0', '3.2.1'] };

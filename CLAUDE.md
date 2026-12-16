@@ -375,7 +375,8 @@ History was scrubbed of real operator identifiers — keep it that way:
 - **Releases:** `.github/workflows/test.yml` runs the FULL suite on every push to `main`; `.github/workflows/publish.yml`
   publishes to npm daily (09:17 Asia/Tbilisi) the head commit whose `Tests` run is green (no re-run; a red head = no release
   that day); a change users see needs its CHANGELOG entry under `## Unreleased` opening with a bold first sentence, or the run
-  fails. Rules, manual dispatch and the `npm version` path: DEVELOPMENT.md § Releases; the planner is `src/release/`.
+  fails. Releases run only from `main` (the daily run or a manual dispatch; a pushed tag starts nothing, `npm version` refuses).
+  Rules and manual dispatch: DEVELOPMENT.md § Releases; the planner is `src/release/`.
 - **tmux safety in tests and by hand.** Run anything that touches tmux as `env -u TMUX -u TMUX_PANE …`. Never
   touch the DEFAULT tmux server: a bare `kill-server` run from inside tmux goes to the server `$TMUX` names,
   whatever `TMUX_TMPDIR` says. A test's own servers are private (`TMUX_SOCKET_NAME` + a `TMUX_TMPDIR` inside

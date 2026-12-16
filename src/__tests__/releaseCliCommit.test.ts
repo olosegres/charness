@@ -396,19 +396,5 @@ describe('commit-release', () => {
       assert.match(result.stderr, /tag license-2\.0 holds another LICENSE text than this commit: a changed licence needs a new version and a new tag/);
       assert.equal(checkHasRemoteTag('v3.3.0'), false);
     });
-
-    test('prepare-license-tag (a hand-pushed v tag): creates the tag on HEAD when the remote has none, and names nothing once it is there', () => {
-      commitFile('LICENSE', licenseText, 'docs: the licence');
-      const first = runCli('prepare-license-tag');
-      assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
-      assert.equal(readGithubOutput().licenseTag, licenseTag);
-      assert.equal(runGit('rev-parse', `${licenseTag}^{commit}`), runGit('rev-parse', 'HEAD'));
-
-      runGit('push', '-q', 'origin', `refs/tags/${licenseTag}`);
-      fs.rmSync(githubOutputPath);
-      const second = runCli('prepare-license-tag');
-      assert.equal(second.status, 0, `${second.stdout}\n${second.stderr}`);
-      assert.equal(readGithubOutput().licenseTag, '');
-    });
   });
 });

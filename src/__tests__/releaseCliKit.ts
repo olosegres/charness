@@ -13,7 +13,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as ts from 'typescript';
 
-export const tsxCliPath = require.resolve('tsx/cli');
 export const sourceRootDir = path.resolve(__dirname, '..');
 export const releaseCliPath = path.join(sourceRootDir, 'release', 'cli.ts');
 export const lastTag = 'v3.2.0';
@@ -121,7 +120,7 @@ export function createChildEnv(): NodeJS.ProcessEnv {
   };
 }
 
-/** The test's own git calls and the `npm version` path: they need an identity the CLI does not provide. */
+/** The test's own git calls: they need an identity the CLI does not provide. */
 export function createGitEnv(): NodeJS.ProcessEnv {
   return {
     ...createChildEnv(),

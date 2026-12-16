@@ -1,18 +1,15 @@
 /**
- * Thin wrapper over `releasePlan.ts` for the release workflow and the `version` script: reads git and the
+ * Thin wrapper over `releasePlan.ts` for the release workflow: reads git and the
  * files of the CURRENT directory (the repository root), asks the pure planner, writes the answer to stdout,
  * `$GITHUB_OUTPUT` and `$GITHUB_STEP_SUMMARY`. Run with `tsx src/release/cli.ts <subcommand>`.
  *
  *   plan [--bump auto|patch|minor|major] [--force true|false]   decide the run; exits 1 on a `fail`
  *   apply <version>                                             write package.json version + CHANGELOG
- *   changelog                                                   CHANGELOG only, version from package.json
  *   notes <version>                                             print the version's CHANGELOG section
  *   check-pack [--version X.Y.Z] [--skip-install]               package contents + bin paths + install smoke test
  *   check-install --tarball <file> [--version X.Y.Z]            the install smoke test of a packed tarball (the release's own job)
  *   check-publish                                               `npm publish --dry-run`: refuses what npm would drop from package.json
- *   test-gate [--sha <commit>] [--event <name>] [--through-parent]
- *                                                               the Tests workflow's result for the exact commit (a hand-pushed tag
- *                                                               also tries its parent); exits 1 on a refusal
+ *   test-gate [--sha <commit>] [--event <name>]                the Tests workflow's result for the exact commit; exits 1 on a refusal
  *   verify-delta --base <commit> [--head <rev>]                 the release commit is the tested one plus its version bump, or exit 1
  *   check-registry --version X.Y.Z [--registry <url>]          refuses while npm holds a version (not this run's) newer than the newest
  *                                                               one both tagged and on npm (a release that published and did not finish)
@@ -52,7 +49,6 @@ import {
 } from './releasePlan';
 import {
   decideTestGate,
-  decideTestGateThroughParent,
   getReleaseDeltaProblems,
   getTestGateVerdict,
   testWorkflowFile,
@@ -296,14 +292,6 @@ function runApply(args: string[]): number {
   return 0;
 }
 
-/** The `npm version` path: package.json already carries the new version, only the CHANGELOG heading moves. */
-function runChangelog(): number {
-  const version = readPackageVersion();
-  writeChangelogRelease(version);
-  process.stdout.write(`${changelogFileName}: ## Unreleased is now ## ${version}.\n`);
-  return 0;
-}
-
 function runNotes(args: string[]): number {
   const { positionals } = parseArgs({ args, allowPositionals: true });
   const version = requireVersionArgument(positionals);
@@ -447,18 +435,10 @@ async function fetchTestWorkflowRuns(sha: string, workflowFile: string): Promise
  * run the suite; no run → it runs it; red or still running → the daily run ends green with the reason, any other entry fails.
  */
 async function runTestGate(args: string[]): Promise<number> {
-  const { values } = parseArgs({ args, options: { sha: { type: 'string' }, event: { type: 'string' }, 'through-parent': { type: 'boolean' } } });
+  const { values } = parseArgs({ args, options: { sha: { type: 'string' }, event: { type: 'string' } } });
   const sha = values.sha ?? git('rev-parse', 'HEAD').trim();
   if (!fullShaPattern.test(sha)) throw new ReleaseError(`--sha must be a full 40-character commit SHA, got "${sha}".`);
   const event = values.event ?? process.env.GITHUB_EVENT_NAME ?? '';
-
-  // A hand-pushed tag: its commit was pushed this very moment, its parent usually was tested long ago.
-  const parentSha = values['through-parent'] ? tryGit('rev-parse', `${sha}^`)?.trim() : undefined;
-  if (parentSha && fullShaPattern.test(parentSha)) {
-    const parentVerdict = getTestGateVerdict(await fetchTestWorkflowRuns(parentSha, testWorkflowFile), parentSha);
-    const throughParent = decideTestGateThroughParent(parentVerdict, getParentDeltaProblems(parentSha, sha));
-    if (throughParent) return reportTestGate({ sha: parentSha, state: 'passed', decision: throughParent });
-  }
 
   const verdict = getTestGateVerdict(await fetchTestWorkflowRuns(sha, testWorkflowFile), sha);
   return reportTestGate({ sha, state: verdict.state, decision: decideTestGate(verdict, event) });
@@ -486,15 +466,6 @@ function getDeltaProblems(base: string, head?: string): string[] {
     manifestDiff: git('diff', '-U0', '--no-color', '--no-renames', ...revisions, '--', manifestFileName),
     shrinkwrapDiff: git('diff', '-U0', '--no-color', '--no-renames', ...revisions, '--', shrinkwrapFileName),
   });
-}
-
-/** {@link getDeltaProblems} for the gate's parent shortcut: a parent that cannot be compared (a shallow checkout) is a problem, not a crash. */
-function getParentDeltaProblems(parentSha: string, sha: string): string[] {
-  try {
-    return getDeltaProblems(parentSha, sha);
-  } catch (error) {
-    return [`the tagged commit cannot be compared with its parent (${error instanceof Error ? error.message.split('\n')[0] : String(error)})`];
-  }
 }
 
 /**
@@ -727,18 +698,6 @@ function runCheckLicenseTag(args: string[]): number {
   return 0;
 }
 
-/**
- * The release of a hand-pushed `v*` tag (the workflow's push event, where `commit-release` does not run): creates the licence's tag
- * on HEAD when the remote has none, and says its name in `$GITHUB_OUTPUT` (`licenseTag`, empty when none is due) for the push step.
- */
-function runPrepareLicenseTag(args: string[]): number {
-  const { values } = parseArgs({ args, options: { remote: { type: 'string' } } });
-  const licenseTag = prepareLicenseTag(values.remote ?? defaultRemote, 'HEAD');
-  writeGithubOutput('licenseTag', licenseTag ?? '');
-  process.stdout.write(licenseTag === null ? 'No licence tag to push.\n' : `Created ${licenseTag}; push it.\n`);
-  return 0;
-}
-
 /** The files a release commit changes; the shrinkwrap only in a repository that has one. */
 function listReleaseFileNames(): string[] {
   return [manifestFileName, changelogFileName, ...(fs.existsSync(shrinkwrapFileName) ? [shrinkwrapFileName] : [])];
@@ -842,8 +801,6 @@ async function main(argv: string[]): Promise<number> {
       return runPlan(args);
     case 'apply':
       return runApply(args);
-    case 'changelog':
-      return runChangelog();
     case 'notes':
       return runNotes(args);
     case 'check-pack':
@@ -854,8 +811,6 @@ async function main(argv: string[]): Promise<number> {
       return runCheckPublish();
     case 'check-license-tag':
       return runCheckLicenseTag(args);
-    case 'prepare-license-tag':
-      return runPrepareLicenseTag(args);
     case 'commit-release':
       return runCommitRelease(args);
     case 'test-gate':
@@ -865,7 +820,7 @@ async function main(argv: string[]): Promise<number> {
     case 'check-registry':
       return runCheckRegistry(args);
     default:
-      throw new ReleaseError(`Unknown subcommand "${subcommand}". Use plan | apply | changelog | notes | check-pack | check-install | check-publish | check-license-tag | prepare-license-tag | test-gate | verify-delta | check-registry | commit-release.`);
+      throw new ReleaseError(`Unknown subcommand "${subcommand}". Use plan | apply | notes | check-pack | check-install | check-publish | check-license-tag | test-gate | verify-delta | check-registry | commit-release.`);
   }
 }
 

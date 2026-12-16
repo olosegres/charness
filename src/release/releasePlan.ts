@@ -237,8 +237,8 @@ export interface RegistryReleaseState {
  * registry (this run's own aside): what a release published and could not finish (its tag and version commit never reached the
  * repository), or what reached npm from outside the workflow. A run that released another version now would leave such a version
  * without its tag, release commit and CHANGELOG section for good — the next version's bump moves `package.json` past it —, so the
- * release refuses while there is one. The baseline must be on the registry too: a tag npm never got (a hand-pushed one that was
- * refused) would otherwise hide the version below it from every later run. This run's own version is not one (npm holding it
+ * release refuses while there is one. The baseline must be on the registry too: a tag npm never got (one pushed by hand, never
+ * released) would otherwise hide the version below it from every later run. This run's own version is not one (npm holding it
  * already is a re-run: the package job compares the tarballs); neither is a version older than the baseline (published before the
  * tags) or a prerelease; with no version both tagged and published there is no baseline and nothing to name. Ascending.
  */
