@@ -109,6 +109,7 @@ A runner is attached in one of two ways:
 | an admin's fresh admin line (above) | always on — a Mac logged out too, across fast user switching: a LaunchDaemon that runs **as the runner account**, with no extra rights (its output goes to `~/.charness-runner/logs/` written by the account itself, never opened by root; each line of `link.log` and `gui-agent.log` starts with the time, in UTC). This is the only way to install it: `service install --system` on the runner is refused, because root must not run the account's own program |
 | `charness-runner status` | whose charness it serves, the link state, how it is kept running, paused or not, running jobs |
 | `charness-runner pause` / `resume` | takes this machine out of rotation, or back in (the hub has its own pause, set in `/runners`) |
+| `charness-runner ios-check` | a Mac: checks the iOS Simulator again now (a failed check is also retried by itself) and prints the new answer |
 | `charness-runner unpair` | tells the charness host to forget it, and stops the link and the queue's jobs here (an always-on service is removed first: see below) |
 
 **Removing an always-on service** (a Mac's LaunchDaemons) takes an admin, with plain commands — no charness program runs as root — and **the commands come from the charness host, never from the runner machine's own program**: the agents run as the runner account and can change what `charness-runner` prints, and an admin would run the line with `sudo`. On the charness host, `charness runners remove <name>` prints them after the removal, the `/runners` **Remove** button sends them in a second message, and `charness runners service-removal <name>` prints them for a runner that stays. They are always these three, with the labels the host derives for that machine (`com.charness.runner.<8 hex digits>` for the link, `com.charness.runner.pueued.<8 hex digits>` for the queue):
@@ -298,6 +299,10 @@ Simulator when it starts and when Xcode changes) and keeps every Simulator silen
   and leaves (no command an admin pastes names the account's folders — what a runner reports about itself never goes into a `sudo` line).
 Android emulators (`-no-window`), Jest, Playwright and Docker work from the daemon as before. If the Simulator refuses to boot even in the session,
 `runners` shows the reason of the check («the iOS Simulator check failed: …»), and while a fresh start's check runs, «the iOS Simulator is being checked».
+A failed check is tried again by itself — 10 minutes later, then 20, 40, … at most every 3 hours while it keeps failing, and at once when simctl
+answers again after it could not run at all (Xcode's first-launch install still waiting for an admin's password, for one) — and whenever the link
+restarts. To check now, run `charness-runner ios-check` on the Mac (any terminal of the runner account, ssh too: it asks the link or the login
+session's agent, which does the check, and prints the answer).
 
 **Silent jobs.** A Simulator plays through the HOST's audio output, whichever account runs it — on the first real run the owner, in a call in another
 account of the same Mac, heard an app's voice preview. So the runner keeps every iOS Simulator silent, by the Simulator's own volume and nothing else:

@@ -18,8 +18,8 @@ import { formatGateAnswerHead } from '../runners/gateProtocol';
 import { encodePairCode } from '../runners/pairCode';
 import { generateEd25519KeyPair } from '../runners/sshKeys';
 import { createPairCodePayload } from './runnersTestKit';
-import { writeIosCheck } from '../runnerUtility/iosCheck';
-import { formatKeepRunningHelp, runPair, runPause, runService, runStatus, runUnpair, type CommandIo, type UnpairDeps } from '../runnerUtility/runnerCommands';
+import { readIosCheckRequest, writeIosCheck } from '../runnerUtility/iosCheck';
+import { formatKeepRunningHelp, runIosRecheck, runPair, runPause, runService, runStatus, runUnpair, type CommandIo, type IosRecheckDeps, type UnpairDeps } from '../runnerUtility/runnerCommands';
 import type { ProcessControl } from '../runnerUtility/localLinkStop';
 import { readRunnerConfig, writeRunnerConfig, writeRunnerStatus, type RunnerConfig } from '../runnerUtility/runnerConfig';
 import { checkIsRunnerPaused } from '../runnerUtility/runnerFlags';
@@ -172,8 +172,69 @@ describe('status', () => {
     assert.match(status(), /ios: the Simulator boots \(Xcode 16\.2 \(16C5032a\)\)/);
     writeIosCheck(paths, { status: 'fail', checkedAtMs: 1, xcode: '16.2 (16C5032a)', reason: 'the Simulator did not boot: no login session' });
     assert.match(status(), /ios: no — needs the runner user's login session \(the Simulator did not boot/);
+    // Any other failure is not cured by a login session: its own reason, and that it is tried again by itself (TGC-85).
+    writeIosCheck(paths, { status: 'fail', checkedAtMs: 1, xcode: '16.2 (16C5032a)', reason: 'simctl list runtimes failed: simctl: cannot execute', failures: 1, isSimctlUnanswered: true });
+    const simctlFailed = status();
+    assert.match(simctlFailed, /ios: no — the iOS Simulator check failed \(simctl list runtimes failed: simctl: cannot execute\); it is tried again by itself — now: charness-runner ios-check/);
+    assert.doesNotMatch(simctlFailed, /login session/);
     writeIosCheck(paths, { status: 'skipped', checkedAtMs: 1, xcode: null, reason: 'not macOS' });
     assert.doesNotMatch(status(), /ios:/);
+  });
+});
+
+describe('ios-check: check the iOS Simulator again now (TGC-85)', () => {
+  /** The link (or the login session's agent) as the command sees it: `answer` is what it does at the command's n-th wait. */
+  function createRecheckDeps(answer: (waitIndex: number) => void, overrides: Partial<IosRecheckDeps> = {}): IosRecheckDeps {
+    let clock = 10_000;
+    let waits = 0;
+    return {
+      platform: 'darwin',
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        answer(waits);
+        waits += 1;
+      },
+      waitMs: 60_000,
+      pollMs: 2_000,
+      ...overrides,
+    };
+  }
+
+  it('asks whoever owns the check for a new one and waits for its answer: a Mac whose simctl works again says `ios` again', async () => {
+    pair();
+    writeIosCheck(paths, { status: 'fail', checkedAtMs: 1, xcode: '16.2 (16C5032a)', reason: 'simctl list runtimes failed: simctl: cannot execute', failures: 1, isSimctlUnanswered: true });
+    const deps = createRecheckDeps((waitIndex) => {
+      // The asking is on disk while the command waits; the owner takes it on its next look and writes the new answer.
+      if (waitIndex === 0) assert.equal(readIosCheckRequest(paths), 10_000);
+      if (waitIndex === 2) {
+        fs.rmSync(paths.iosCheckRequest);
+        writeIosCheck(paths, { status: 'pass', checkedAtMs: 20_000, xcode: '16.2 (16C5032a)', reason: null });
+      }
+    });
+    output = '';
+    assert.equal(await runIosRecheck(io, home, deps), 0, errors);
+    assert.match(output, /ios: the Simulator boots \(Xcode 16\.2 \(16C5032a\)\)/);
+  });
+
+  it('nobody answers in time (no link, no agent running): says so, exits 1 and leaves the asking for the next start', async () => {
+    pair();
+    output = '';
+    errors = '';
+    assert.equal(await runIosRecheck(io, home, createRecheckDeps(() => undefined)), 1);
+    assert.match(errors, /no new answer yet/);
+    assert.equal(readIosCheckRequest(paths), 10_000);
+  });
+
+  it('off a Mac, and on an account that is not paired, there is nothing to check', async () => {
+    output = '';
+    errors = '';
+    assert.equal(await runIosRecheck(io, home, createRecheckDeps(() => undefined)), 1);
+    assert.match(errors, /not paired/);
+    pair();
+    assert.equal(await runIosRecheck(io, home, createRecheckDeps(() => undefined, { platform: 'linux' })), 1);
+    assert.match(errors, /only on a Mac/);
+    assert.equal(readIosCheckRequest(paths), null);
   });
 });
 
@@ -207,6 +268,7 @@ describe('unpair', () => {
     fs.writeFileSync(paths.serviceMarker, 'user-service\n');
     fs.writeFileSync(paths.pausedFlag, '');
     writeIosCheck(paths, { status: 'pass', checkedAtMs: 1, xcode: null, reason: null });
+    fs.writeFileSync(paths.iosCheckRequest, '1\n');
     writeRunnerStatus(paths, { pid: process.pid, state: 'linked', sinceMs: 1, updatedAtMs: 1, lastError: null, activeJobs: 0, packageId: null });
     const commands: string[] = [];
 
@@ -216,7 +278,7 @@ describe('unpair', () => {
     assert.ok(commands.some((line) => line.startsWith('systemctl --user disable --now')), 'the user service is stopped');
     assert.equal(readRunnerConfig(paths), null);
     assert.equal(readRunnerKeys(paths), null);
-    for (const gone of [paths.status, paths.pausedFlag, paths.iosCheck, paths.serviceMarker]) assert.equal(fs.existsSync(gone), false, gone);
+    for (const gone of [paths.status, paths.pausedFlag, paths.iosCheck, paths.iosCheckRequest, paths.serviceMarker]) assert.equal(fs.existsSync(gone), false, gone);
     for (const kept of [path.join(paths.binDir, 'pueue'), paths.workDir, paths.envFile, path.join(paths.root, 'app.aaaaaaaaaaaa')]) assert.equal(fs.existsSync(kept), true, kept);
   });
 

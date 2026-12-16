@@ -771,15 +771,15 @@ describe('`charness-runner gui-agent`, the command a LaunchAgent runs', () => {
 });
 
 describe('who does the Simulator work', () => {
-  it('on an always-on Mac the login session\'s agent does the check and the silencing — the daemon link does neither', () => {
-    assert.deepEqual(planSimulatorWork('darwin', 'system-service'), { linkChecksSimulator: false, linkSilencesSimulators: false });
+  it('on an always-on Mac the login session\'s agent does the check and the silencing — the daemon link does neither, but its start asks the agent for a new check (TGC-85: the agent outlives a link restart)', () => {
+    assert.deepEqual(planSimulatorWork('darwin', 'system-service'), { linkChecksSimulator: false, linkSilencesSimulators: false, linkAsksForIosCheck: true });
   });
 
   it('a Mac link that is in a login session itself (a user service, `charness-runner run`) checks AND silences: jobs and link share the session, so the Simulators a job boots are the ones the silencer lists', () => {
-    for (const kind of ['user-service', null]) assert.deepEqual(planSimulatorWork('darwin', kind), { linkChecksSimulator: true, linkSilencesSimulators: true }, String(kind));
+    for (const kind of ['user-service', null]) assert.deepEqual(planSimulatorWork('darwin', kind), { linkChecksSimulator: true, linkSilencesSimulators: true, linkAsksForIosCheck: false }, String(kind));
   });
 
   it('off a Mac there is no Simulator to silence (the check records «skipped» as before)', () => {
-    for (const kind of ['user-service', 'system-service', null]) assert.deepEqual(planSimulatorWork('linux', kind), { linkChecksSimulator: true, linkSilencesSimulators: false }, String(kind));
+    for (const kind of ['user-service', 'system-service', null]) assert.deepEqual(planSimulatorWork('linux', kind), { linkChecksSimulator: true, linkSilencesSimulators: false, linkAsksForIosCheck: false }, String(kind));
   });
 });
