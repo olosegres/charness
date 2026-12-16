@@ -1,12 +1,13 @@
 /**
  * @description `runnerUtility/iosCheck.ts`: the bounded boot check of the iOS Simulator (create → boot → bootstatus → delete), the choice
- * of runtime and device type out of `simctl`'s JSON, the one-line result file, and when the check runs again (Xcode changed). A
+ * of runtime and device type out of `simctl`'s JSON, the one-line result file, and when the check runs again (Xcode changed, a request, a
+ * failure retried with a backoff or at once when simctl answers again — TGC-85). A
  * LaunchDaemon cannot use the Simulator, so a runner there must report «no» from a real attempt, not from «Xcode is installed».
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
 
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
@@ -15,6 +16,16 @@ import type { CommandResult, CommandRunner } from '../selfUpdate/commandRunner';
 import {
   checkShouldRunIosCheck,
   chooseSimulator,
+  createIosCheckLook,
+  getIosRetryDelayMs,
+  iosRetryFirstDelayMs,
+  iosRetryMaxDelayMs,
+  iosXcodeLookIntervalMs,
+  planIosRecheck,
+  readIosCheckRequest,
+  readIosCheckRequestId,
+  requestIosCheck,
+  takeIosCheckRequest,
   parseXcodeVersion,
   readIosCheck,
   refreshIosCheck,
@@ -120,7 +131,7 @@ describe('the boot check', () => {
     const [, , , , deviceTypeId, runtimeId] = (createCall ?? '').split(' ');
     assert.ok(deviceTypeId !== undefined && runtimeId !== undefined, createCall);
     // A job's own Simulator device is made of the pair the check booted: it is recorded with the pass, and with nothing else.
-    assert.deepEqual(record, { status: 'pass', checkedAtMs: 1_000, xcode: '16.2 (16C5032a)', reason: null, deviceTypeId, runtimeId });
+    assert.deepEqual(record, { status: 'pass', startedAtMs: 1_000, checkedAtMs: 1_000, xcode: '16.2 (16C5032a)', reason: null, deviceTypeId, runtimeId });
     const steps = calls.filter((line) => line.startsWith('xcrun')).map((line) => line.split(' ').slice(2, 3).join(''));
     assert.deepEqual(steps, ['list', 'list', 'create', 'boot', 'bootstatus', 'shutdown', 'delete']);
     assert.ok(calls.includes('xcrun simctl bootstatus udid-1 -b'));
@@ -155,11 +166,14 @@ describe('the boot check', () => {
     const listFails = await runIosBootCheck(createDeps({ runner: createRunner({ 'list runtimes': { ok: false, exitCode: 1, stderr: noCoreSimulator } }) }));
     assert.equal(listFails.status, 'fail');
     assert.equal(listFails.reason, 'simctl list runtimes failed: Unable to locate device set');
+    assert.equal(listFails.isSimctlUnanswered, true, 'marked: a simctl that answers again is worth a check at once');
     const deviceTypesFail = await runIosBootCheck(createDeps({ runner: createRunner({ 'list devicetypes': { ok: false, exitCode: 1, stderr: '', isTimedOut: true } }) }));
     assert.equal(deviceTypesFail.reason, 'simctl list devicetypes failed: no answer in time');
+    assert.equal(deviceTypesFail.isSimctlUnanswered, undefined, 'simctl ran (its runtimes list worked): this failure only follows the backoff');
     calls = [];
     const createFails = await runIosBootCheck(createDeps({ runner: createRunner({ create: { ok: false, exitCode: 164, stderr: 'Invalid runtime: com.apple.CoreSimulator.SimRuntime.iOS-18-2' } }) }));
     assert.equal(createFails.reason, 'simctl create failed: Invalid runtime: com.apple.CoreSimulator.SimRuntime.iOS-18-2');
+    assert.equal(createFails.isSimctlUnanswered, undefined, 'simctl answered: only the backoff retries it');
     assert.ok(!calls.some((line) => line.includes('simctl boot')), 'nothing to boot');
     const emptyButWorking = await runIosBootCheck(createDeps({ runner: createRunner({ 'list devicetypes': { stdout: JSON.stringify({ devicetypes: [] }) } }) }));
     assert.match(emptyButWorking.reason ?? '', /no iOS simulator runtime and iPhone device type are installed/, 'a list that worked and came back empty is the «not installed» case');
@@ -213,7 +227,7 @@ describe('when the check runs again', () => {
       assert.equal(readIosCheck(paths), null);
     });
 
-    it('a new start always checks again; within a run only a different Xcode does; off macOS nothing runs', async () => {
+    it('a new start always checks again; within a run a pass stays until Xcode changes; off macOS nothing runs', async () => {
       const first = await refreshIosCheck(paths, createDeps(), { isStartup: true });
       assert.equal(first?.status, 'pass');
       assert.deepEqual(readIosCheck(paths), first);
@@ -248,5 +262,227 @@ describe('when the check runs again', () => {
       assert.equal(asLogin?.status, 'pass');
       assert.equal(readIosCheck(paths)?.status, 'pass');
     });
+  });
+});
+
+describe('a failed check is tried again by itself (TGC-85)', () => {
+  const minute = 60 * 1000;
+  // What the Mac wrote after a reboot while Xcode's first-launch CoreSimulator install still waited for the admin password.
+  const simctlMissing: IosCheckRecord = {
+    status: 'fail',
+    checkedAtMs: 1_000,
+    xcode: '16.2 (16C5032a)',
+    reason: 'simctl list runtimes failed: xcrun: error: simctl: cannot execute: No such file or directory',
+    failures: 1,
+    isSimctlUnanswered: true,
+  };
+  const bootRefused: IosCheckRecord = { status: 'fail', checkedAtMs: 1_000, xcode: '16.2 (16C5032a)', reason: 'the Simulator did not boot: no login session', failures: 1 };
+  const pass: IosCheckRecord = { status: 'pass', checkedAtMs: 1_000, xcode: '16.2 (16C5032a)', reason: null };
+
+  it('waits 10 minutes after the first failure, doubling while it keeps failing, never longer than 3 hours', () => {
+    assert.equal(iosRetryFirstDelayMs, 10 * minute);
+    assert.equal(iosRetryMaxDelayMs, 180 * minute);
+    assert.deepEqual([1, 2, 3, 4, 5, 6, 40].map(getIosRetryDelayMs), [10, 20, 40, 80, 160, 180, 180].map((value) => value * minute));
+  });
+
+  it('plans: no result → check; a request → check; a failure whose wait is over → check; a pass, a skip, a failure still waiting → nothing', () => {
+    assert.equal(planIosRecheck(null, false, 1_000), 'no-result');
+    assert.equal(planIosRecheck(pass, true, 1_000), 'requested');
+    assert.equal(planIosRecheck(pass, false, 1_000 + 999 * minute), null, 'a pass stays until Xcode changes');
+    assert.equal(planIosRecheck({ status: 'skipped', checkedAtMs: 1_000, xcode: null, reason: 'no Xcode' }, false, 1_000 + 999 * minute), null);
+    assert.equal(planIosRecheck(bootRefused, false, 1_000 + 9 * minute), null);
+    assert.equal(planIosRecheck(bootRefused, false, 1_000 + 10 * minute), 'retry-due');
+    assert.equal(planIosRecheck({ ...bootRefused, failures: 3 }, false, 1_000 + 39 * minute), null, 'the third failure waits 40 minutes');
+    assert.equal(planIosRecheck({ ...bootRefused, failures: undefined }, false, 1_000 + 10 * minute), 'retry-due', 'a record of an older runner counts as one failure');
+  });
+
+  describe('against the result file', () => {
+    let home = '';
+    let paths: RunnerHomePaths;
+    beforeEach(() => {
+      home = fs.mkdtempSync(path.join(os.tmpdir(), 'ios-retry-'));
+      paths = getRunnerHomePaths(home);
+      fs.mkdirSync(paths.root, { recursive: true });
+    });
+    afterEach(() => {
+      fs.rmSync(home, { recursive: true, force: true });
+    });
+
+    it('the reported Mac: simctl was missing, now it answers — the next look checks at once and the Mac says `ios` again, with no link restart', async () => {
+      writeIosCheck(paths, simctlMissing);
+      const record = await refreshIosCheck(paths, createDeps({ now: () => 1_000 + 2 * minute }), { isStartup: false, isXcodeLookDue: false });
+      assert.equal(record?.status, 'pass');
+      assert.equal(readIosCheck(paths)?.status, 'pass');
+      assert.equal(readIosCheck(paths)?.failures, undefined, 'a pass carries no failure count');
+    });
+
+    it('while simctl still cannot run, the look only asks simctl — it boots nothing and keeps the record', async () => {
+      writeIosCheck(paths, simctlMissing);
+      const runner = createRunner({ 'list runtimes': { ok: false, exitCode: 1, stderr: 'xcrun: error: simctl: cannot execute' } });
+      assert.equal(await refreshIosCheck(paths, createDeps({ runner, now: () => 1_000 + 2 * minute }), { isStartup: false, isXcodeLookDue: false }), null);
+      assert.deepEqual(calls, ['xcrun simctl list runtimes -j'], 'exactly the one list that failed — no Xcode look, no device');
+      assert.deepEqual(readIosCheck(paths), simctlMissing);
+    });
+
+    it('a device-type list that keeps failing is not probed early (simctl itself runs): no look before the wait does anything, then one check counts on (review finding 2)', async () => {
+      const deviceTypesTimeout = createRunner({ 'list devicetypes': { ok: false, exitCode: 1, stderr: '', isTimedOut: true } });
+      const first = await refreshIosCheck(paths, createDeps({ runner: deviceTypesTimeout }), { isStartup: true });
+      assert.equal(first?.reason, 'simctl list devicetypes failed: no answer in time');
+      calls = [];
+      for (const look of [2, 4, 6, 8]) assert.equal(await refreshIosCheck(paths, createDeps({ runner: deviceTypesTimeout, now: () => 1_000 + look * minute }), { isStartup: false, isXcodeLookDue: false }), null);
+      assert.equal(calls.join('\n'), '', 'no list, no boot before the wait is over');
+      assert.equal(readIosCheck(paths)?.failures, 1);
+      const due = await refreshIosCheck(paths, createDeps({ runner: deviceTypesTimeout, now: () => 1_000 + 10 * minute }), { isStartup: false, isXcodeLookDue: false });
+      assert.equal(due?.failures, 2);
+      assert.ok(!calls.some((line) => line.includes('simctl boot')));
+    });
+
+    it('a boot refusal is not probed (simctl answers there all day): it waits out its backoff, then checks again and counts the failure', async () => {
+      writeIosCheck(paths, bootRefused);
+      const refusing = createRunner({ boot: { ok: false, stderr: 'no login session' } });
+      assert.equal(await refreshIosCheck(paths, createDeps({ runner: refusing, now: () => 1_000 + 9 * minute }), { isStartup: false, isXcodeLookDue: false }), null);
+      assert.ok(!calls.some((line) => line.includes('simctl')), 'no simctl call before the wait is over');
+      const again = await refreshIosCheck(paths, createDeps({ runner: refusing, now: () => 1_000 + 10 * minute }), { isStartup: false, isXcodeLookDue: false });
+      assert.equal(again?.status, 'fail');
+      assert.equal(again?.failures, 2, 'the next wait is 20 minutes');
+      calls = [];
+      assert.equal(await refreshIosCheck(paths, createDeps({ runner: refusing, now: () => 1_000 + 29 * minute }), { isStartup: false, isXcodeLookDue: false }), null);
+      assert.ok(!calls.some((line) => line.includes('simctl')));
+    });
+
+    it('a request (a link start on an always-on Mac, `charness-runner ios-check`) checks at the next look and is used up; a start-up check uses it up too', async () => {
+      writeIosCheck(paths, pass);
+      requestIosCheck(paths, 5_000);
+      assert.equal(readIosCheckRequest(paths), 5_000);
+      const seenDuringCheck: Array<number | null> = [];
+      const inner = createRunner();
+      const observing: CommandRunner = async (file, args, options) => {
+        if (args.includes('boot')) seenDuringCheck.push(readIosCheckRequest(paths));
+        return inner(file, args, options);
+      };
+      const firstId = fs.readFileSync(paths.iosCheckRequest, 'utf8').trim();
+      const record = await refreshIosCheck(paths, createDeps({ runner: observing, now: () => 6_000 }), { isStartup: false, isXcodeLookDue: false });
+      assert.equal(record?.status, 'pass');
+      assert.equal(record?.answersRequest, firstId, 'the record names the request it took');
+      assert.deepEqual(seenDuringCheck, [null], 'taken when the check starts: a request made while it runs is answered by the next one');
+      assert.equal(await refreshIosCheck(paths, createDeps({ now: () => 7_000 }), { isStartup: false, isXcodeLookDue: false }), null, 'used up');
+      // A request made WHILE a check runs is not used up by it: the next look checks again.
+      const asking: CommandRunner = async (file, args, options) => {
+        if (args.includes('boot')) requestIosCheck(paths, 7_500);
+        return inner(file, args, options);
+      };
+      writeIosCheck(paths, { ...pass, checkedAtMs: 1 });
+      const takenId = requestIosCheck(paths, 7_100);
+      const during = await refreshIosCheck(paths, createDeps({ runner: asking, now: () => 7_600 }), { isStartup: false, isXcodeLookDue: false });
+      assert.equal(during?.startedAtMs, 7_600);
+      assert.equal(during?.answersRequest, takenId, 'it answers the request it took — not the one made while it ran');
+      assert.equal(readIosCheckRequest(paths), 7_500, 'the request made during the check waits');
+      assert.equal(requestIosCheck(paths, 7_700), fs.readFileSync(paths.iosCheckRequest, 'utf8').trim(), 'a second asking while one is pending joins it (review 3, warning 1)');
+      calls = [];
+      assert.equal((await refreshIosCheck(paths, createDeps({ now: () => 9_000 }), { isStartup: false, isXcodeLookDue: false }))?.status, 'pass');
+      assert.ok(calls.some((line) => line.includes('simctl boot')), 'the next look checked again');
+      requestIosCheck(paths, 8_000);
+      await refreshIosCheck(paths, createDeps(), { isStartup: true });
+      assert.equal(readIosCheckRequest(paths), null);
+    });
+  });
+});
+
+describe('the owner\'s look', () => {
+  const pass: IosCheckRecord = { status: 'pass', checkedAtMs: 1, xcode: '16.2 (16C5032a)', reason: null };
+
+  it('runs one check at a time, asks Xcode once an hour, tells a check it ran (not the start-up one)', async () => {
+    let clock = 0;
+    const seen: Array<{ isStartup: boolean; isXcodeLookDue?: boolean }> = [];
+    const checked: IosCheckRecord[] = [];
+    let release: () => void = () => undefined;
+    const look = createIosCheckLook(async (options) => {
+      seen.push(options);
+      if (options.isStartup) await new Promise<void>((resolve) => { release = resolve; });
+      return pass;
+    }, { now: () => clock, onChecked: (record) => { checked.push(record); }, onError: () => assert.fail('no error') });
+    const startup = look(true);
+    clock = 2 * 60 * 1000;
+    await look(false);
+    assert.equal(seen.length, 1, 'a look while the start-up check runs does nothing');
+    release();
+    await startup;
+    assert.deepEqual(checked, [], 'the start-up check is not announced as «checked again»');
+    await look(false);
+    clock = iosXcodeLookIntervalMs;
+    await look(false);
+    assert.deepEqual(seen.map((options) => options.isXcodeLookDue), [false, false, true]);
+    assert.equal(checked.length, 2);
+  });
+
+  it('a record that cannot be written rests the looks for the first retry\'s wait — no boot every two minutes on a full disk', async () => {
+    let clock = 0;
+    let calls = 0;
+    const errors: unknown[] = [];
+    const look = createIosCheckLook(async () => {
+      calls += 1;
+      throw new Error('ENOSPC');
+    }, { now: () => clock, onChecked: () => undefined, onError: (error) => { errors.push(error); } });
+    await look(true);
+    clock = iosRetryFirstDelayMs - 1;
+    await look(false);
+    assert.equal(calls, 1);
+    clock = iosRetryFirstDelayMs;
+    await look(false);
+    assert.equal(calls, 2);
+    assert.equal(errors.length, 2);
+  });
+});
+
+describe('asking while a request is pending (review 3, warning 1)', () => {
+  let home = '';
+  let paths: RunnerHomePaths;
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'ios-ask-'));
+    paths = getRunnerHomePaths(home);
+    fs.mkdirSync(paths.root, { recursive: true });
+  });
+  afterEach(() => {
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('joins the pending request instead of replacing it — the check that has not started yet answers every asker; once taken, a new asking is a new request', () => {
+    const first = requestIosCheck(paths, 5_000);
+    assert.equal(requestIosCheck(paths, 5_000), first, 'same millisecond, still one request');
+    assert.equal(requestIosCheck(paths, 6_000), first, 'a later asking (a link restart) joins it too');
+    assert.equal(readIosCheckRequestId(paths), first);
+    assert.equal(takeIosCheckRequest(paths), first);
+    assert.equal(readIosCheckRequestId(paths), null);
+    const second = requestIosCheck(paths, 7_000);
+    assert.notEqual(second, first);
+    assert.match(second, /^7000-[0-9a-f]{8}$/);
+    assert.deepEqual(fs.readdirSync(paths.root).filter((name) => name.startsWith('ios-check-request')), ['ios-check-request'], 'no temporary file left behind');
+  });
+
+  it('a pending request taken between the failed create and its read is asked for again: the asker gets a NEW request, not a vanished one', () => {
+    const taken = requestIosCheck(paths, 5_000);
+    const realRead = fs.readFileSync;
+    let isFirstRead = true;
+    // The owner takes the request in exactly that moment: the first read finds it gone.
+    const read = mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
+      if (isFirstRead && args[0] === paths.iosCheckRequest) {
+        isFirstRead = false;
+        assert.equal(takeIosCheckRequest(paths), taken);
+      }
+      return realRead(...args);
+    });
+    try {
+      const again = requestIosCheck(paths, 6_000);
+      assert.equal(isFirstRead, false, 'the race was really staged');
+      assert.notEqual(again, taken);
+      assert.equal(fs.readFileSync(paths.iosCheckRequest, 'utf8').trim(), again);
+    } finally {
+      read.mock.restore();
+    }
+  });
+
+  it('an older runner\'s pending request (`<ms>` only) is joined as it is', () => {
+    fs.writeFileSync(paths.iosCheckRequest, '4000\n');
+    assert.equal(requestIosCheck(paths, 5_000), '4000');
   });
 });

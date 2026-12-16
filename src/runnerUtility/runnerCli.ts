@@ -39,6 +39,7 @@ const usage = `Usage:
                                      (always on, also logged out: an admin pastes the admin line from /runners, see docs/remote-run.md)
   charness-runner service uninstall  remove the services (an always-on one: prints the admin's commands)
   charness-runner pause | resume     take this machine out of rotation, or back in
+  charness-runner ios-check          check the iOS Simulator again now (a failed check is also retried by itself)
   charness-runner unpair [--local]   tell the hub and forget the pairing (--local: forget it here only)
 `;
 
@@ -151,6 +152,10 @@ async function main({ writeOut, writeErr }: CommandOutput): Promise<number> {
     case 'service': {
       const { runService } = await import('./runnerCommands');
       return runService(args, io);
+    }
+    case 'ios-check': {
+      const { runIosRecheck } = await import('./runnerCommands');
+      return runIosRecheck(io);
     }
     case 'pause':
     case 'resume': {

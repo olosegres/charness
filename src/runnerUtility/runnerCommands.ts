@@ -17,7 +17,7 @@ import { checkCanReadLid, createIoregReader, createLidWatcher } from './lidState
 import { createGuiAgentHealer, guiAgentHealIntervalMs, writeGuiAgentInstallFailure } from './guiAgentHeal';
 import { describeKeepAwakeMethod } from '../remoteRun/probe';
 import { createKeepAwakeDeps, startKeepAwake, type KeepAwake, type KeepAwakeState } from './keepAwake';
-import { createIosCheckDeps, readIosCheck, refreshIosCheck } from './iosCheck';
+import { createIosCheckDeps, createIosCheckLook, iosBootFailureReasonPrefix, iosCheckLongestMs, iosLookIntervalMs, readIosCheck, readIosCheckRequestId, refreshIosCheck, requestIosCheck, type IosCheckRecord } from './iosCheck';
 import { onStopSignals } from './stopSignals';
 import { createSilencerDeps, createSilencerLook, createSimulatorSilencer, silencerPollMs } from './simulatorSilencer';
 import { checkIsRunnerLinkProcess, createProcessControl, stopLocalLink, type ProcessControl } from './localLinkStop';
@@ -64,8 +64,6 @@ const shutdownGraceMs = 3000;
 const idleRestartPollMs = 15 * 1000;
 /** How long `run` waits for the service-managed Pueue to answer. */
 const pueueServiceWaitMs = 20 * 1000;
-/** How often the link looks at Xcode: a new version is checked again (`iosCheck.ts`). */
-const iosRecheckIntervalMs = 60 * 60 * 1000;
 const packageJsonRelativePath = path.join('..', '..', 'package.json');
 
 function readOwnVersion(): string {
@@ -326,6 +324,8 @@ export interface SimulatorWorkPlan {
   linkChecksSimulator: boolean;
   /** The link runs the silencer: only on a Mac, and only when the link itself is in a login session. */
   linkSilencesSimulators: boolean;
+  /** The link, as it starts, asks the login session's agent for a new check (`requestIosCheck`): the agent outlives a link restart, and a restart is what an operator tries first. */
+  linkAsksForIosCheck: boolean;
 }
 
 /**
@@ -336,7 +336,31 @@ export interface SimulatorWorkPlan {
  */
 export function planSimulatorWork(platform: NodeJS.Platform, serviceKind: string | null): SimulatorWorkPlan {
   const isAgentsWork = platform === 'darwin' && serviceKind === 'system-service';
-  return { linkChecksSimulator: !isAgentsWork, linkSilencesSimulators: platform === 'darwin' && !isAgentsWork };
+  return { linkChecksSimulator: !isAgentsWork, linkSilencesSimulators: platform === 'darwin' && !isAgentsWork, linkAsksForIosCheck: isAgentsWork };
+}
+
+/** What the link's Simulator work starts with (`startLinkSimulatorWork`); a test passes its own. */
+export interface LinkSimulatorStarters {
+  checkSimulator: () => void;
+  silenceSimulators: () => void;
+  now: () => number;
+}
+
+/**
+ * @description The Simulator work of a starting link, by its {@link SimulatorWorkPlan}: the check and the silencer where the link does them, else a request
+ * for the login session's agent to check again (it outlives a link restart; the agent's last result stays visible until its new check replaces it — the
+ * link never deletes it). A request that cannot be written is logged and the link goes on.
+ */
+export function startLinkSimulatorWork(paths: RunnerHomePaths, io: CommandIo, plan: SimulatorWorkPlan, starters: LinkSimulatorStarters): void {
+  if (plan.linkChecksSimulator) starters.checkSimulator();
+  if (plan.linkAsksForIosCheck) {
+    try {
+      requestIosCheck(paths, starters.now());
+    } catch (error) {
+      io.stderr(`charness-runner: the login session's agent could not be asked for a new iOS Simulator check (${error instanceof Error ? error.message : 'unknown error'})\n`);
+    }
+  }
+  if (plan.linkSilencesSimulators) starters.silenceSimulators();
 }
 
 /** @description What the link says of keeping the machine awake as it starts: the method, or that it is not and why (also what `runners` shows). */
@@ -355,14 +379,95 @@ function startSimulatorSilencing(io: CommandIo): void {
 
 /**
  * The record cannot be written (the state folder, a full disk): the Mac then says «being checked» — and why is in the log, not nowhere. Runs the iOS
- * Simulator check now and then once an hour, the way a link in a login session (or the login session's agent) judges the Simulator.
+ * Simulator check now and then looks every {@link iosLookIntervalMs} whether to check again (`createIosCheckLook`), the way a link in a login
+ * session (or the login session's agent) judges the Simulator.
  */
 function startIosCheck(paths: RunnerHomePaths, io: CommandIo): void {
   const iosDeps = createIosCheckDeps();
-  const logIosCheckError = (error: unknown): void => { io.stderr(`charness-runner: the iOS Simulator check could not be recorded (${error instanceof Error ? error.message : 'unknown error'})\n`); };
-  void refreshIosCheck(paths, iosDeps, { isStartup: true }).catch(logIosCheckError);
-  const iosTimer = setInterval(() => { void refreshIosCheck(paths, iosDeps, { isStartup: false }).catch(logIosCheckError); }, iosRecheckIntervalMs);
-  iosTimer.unref();
+  const look = createIosCheckLook((options) => refreshIosCheck(paths, iosDeps, options), {
+    now: Date.now,
+    onChecked: (record) => { io.stderr(`charness-runner: the iOS Simulator was checked again: ${formatIosCheckLine(record)}\n`); },
+    onError: (error) => { io.stderr(`charness-runner: the iOS Simulator check could not be recorded (${error instanceof Error ? error.message : 'unknown error'})\n`); },
+  });
+  void look(true);
+  setInterval(() => { void look(false); }, iosLookIntervalMs).unref();
+}
+
+/** @description The `ios:` line of `status` and `ios-check`: what the last check found, in the words of the probe. */
+export function formatIosCheckLine(ios: IosCheckRecord): string {
+  if (ios.status === 'pass') return `the Simulator boots (Xcode ${ios.xcode ?? 'unknown'})`;
+  if (ios.status === 'skipped') return `not checked (${ios.reason ?? 'no Xcode'})`;
+  // Apple gives no Simulator outside a login session: only the boot refusal is cured by one. Any other failure is said as it is, and is retried by itself.
+  if (ios.reason?.startsWith(iosBootFailureReasonPrefix) === true) return `no — needs the runner user's login session (${ios.reason})`;
+  return `no — the iOS Simulator check failed (${ios.reason ?? 'unknown reason'}); it is tried again by itself — now: charness-runner ios-check`;
+}
+
+/** What `ios-check` waits with: the clock and its sleep, how long the owner may take to pick the asking up, and how long its check may then take. */
+export interface IosRecheckDeps {
+  platform: NodeJS.Platform;
+  now: () => number;
+  sleep: (ms: number) => Promise<void>;
+  pickupWaitMs: number;
+  answerWaitMs: number;
+  pollMs: number;
+}
+
+const iosRecheckMarginMs = 30 * 1000;
+
+export function createIosRecheckDeps(): IosRecheckDeps {
+  return {
+    platform: process.platform,
+    now: Date.now,
+    sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
+    // Asked just after a check started: that check runs to its end, the tick it covered is skipped, and the next tick takes the asking.
+    pickupWaitMs: iosCheckLongestMs + iosLookIntervalMs + iosRecheckMarginMs,
+    answerWaitMs: iosCheckLongestMs + iosRecheckMarginMs,
+    pollMs: 2000,
+  };
+}
+
+/**
+ * @description `charness-runner ios-check`: check the iOS Simulator again now. It asks the check's owner here — the link, or on an always-on Mac the login
+ * session's agent — rather than booting a device itself: whether the Simulator boots depends on who runs the check, and a terminal over ssh is not who runs
+ * jobs. Waits in two stages: for the owner to TAKE the asking (the request file goes as its check starts), then for the record that names THIS request
+ * (`answersRequest`) — never one of a check that was already running, whatever its times. Prints the answer (exit 0). No pickup seen in time → exit 1:
+ * the request stays pending (the owner may be busy, resting after an error, or not running — the command cannot tell) and the message says where to
+ * look; taken but no answer in time → exit 1, the check is under way and `status` shows it later.
+ */
+export async function runIosRecheck(io: CommandIo, homeDir: string = os.homedir(), deps: IosRecheckDeps = createIosRecheckDeps()): Promise<number> {
+  const paths = getRunnerHomePaths(homeDir);
+  if (readRunnerConfig(paths) === null) {
+    io.stderr('charness-runner: this account is not paired. Run the line from /runners on this machine first.\n');
+    return 1;
+  }
+  if (deps.platform !== 'darwin') {
+    io.stderr('charness-runner: the iOS Simulator is only on a Mac: there is nothing to check here.\n');
+    return 1;
+  }
+  const askedAtMs = deps.now();
+  const requestId = requestIosCheck(paths, askedAtMs);
+  io.stdout('charness-runner: asked for a new iOS Simulator check; waiting for it (up to about 11 minutes when a check is already running)…\n');
+  let takenAtMs: number | null = null;
+  for (;;) {
+    await deps.sleep(deps.pollMs);
+    const record = readIosCheck(paths);
+    // Only the record of the check that took THIS request: an older owner names none, so its record never counts.
+    if (record !== null && record.answersRequest === requestId) {
+      io.stdout(`  ios: ${formatIosCheckLine(record)}\n`);
+      return 0;
+    }
+    const now = deps.now();
+    // Taken: the file is gone, or it holds ANOTHER request — ours was taken and a new asking (a link restart) came after it.
+    if (takenAtMs === null && readIosCheckRequestId(paths) !== requestId) takenAtMs = now;
+    if (takenAtMs === null && now - askedAtMs >= deps.pickupWaitMs) {
+      io.stderr(`charness-runner: did not see the request picked up in time. It stays pending: the link (or, on an always-on Mac, the login session's agent) takes it at its next look or start. See \`charness-runner status\` and the log in ${paths.logsDir}.\n`);
+      return 1;
+    }
+    if (takenAtMs !== null && now - takenAtMs >= deps.answerWaitMs) {
+      io.stderr('charness-runner: the check started but gave no answer in time; `charness-runner status` shows it once it ends.\n');
+      return 1;
+    }
+  }
 }
 
 /**
@@ -522,8 +627,7 @@ export async function runLink(io: CommandIo, appDir: string, homeDir: string = o
   if (!isPueueRunning) io.stderr('charness-runner: Pueue is not running; jobs cannot be queued until it is (the link goes up anyway).\n');
   // On an always-on Mac the Simulator work is the login session's agent's (`runGuiAgentCommand`); a link in a login session does it itself.
   const simulatorWork = planSimulatorWork(process.platform, readServiceKind(paths));
-  if (simulatorWork.linkChecksSimulator) startIosCheck(paths, io);
-  if (simulatorWork.linkSilencesSimulators) startSimulatorSilencing(io);
+  startLinkSimulatorWork(paths, io, simulatorWork, { checkSimulator: () => { startIosCheck(paths, io); }, silenceSimulators: () => { startSimulatorSilencing(io); }, now: Date.now });
   const loopRef: { current: ReturnType<typeof createLinkLoop> | null } = { current: null };
   /** Set when the link leaves because the runner's Node changed (see {@link startNodeUpkeep}); the launcher then starts itself again. */
   const leave: { code: number | null } = { code: null };
@@ -601,7 +705,7 @@ export function runStatus(io: CommandIo, homeDir: string = os.homedir(), process
   const serviceKind = readServiceKind(paths);
   lines.push(`  service: ${serviceKind === null ? 'none (run it by hand, or `service install`)' : serviceKind === 'system-service' ? 'system service (always on)' : 'user service'}${checkIsRunnerPaused(paths) ? ' · PAUSED (no jobs are sent here; `resume` ends it)' : ''}`);
   const ios = readIosCheck(paths);
-  if (ios !== null && ios.status !== 'skipped') lines.push(`  ios: ${ios.status === 'pass' ? `the Simulator boots (Xcode ${ios.xcode ?? 'unknown'})` : `no — needs the runner user's login session (${ios.reason ?? 'the boot check failed'})`}`);
+  if (ios !== null && ios.status !== 'skipped') lines.push(`  ios: ${formatIosCheckLine(ios)}`);
   lines.push(`  package: ${config.packageId ?? 'unknown'} · paired ${formatListTimestamp(config.pairedAtMs)}`);
   io.stdout(`${lines.join('\n')}\n`);
   return 0;
@@ -721,7 +825,7 @@ export async function runUnpair(options: UnpairOptions, io: CommandIo, homeDir: 
     return 1;
   }
   if (!(await stopAllPueueJobs(paths, deps.queueRunner))) io.stderr('charness-runner: some jobs of the queue may still be running; check `pueue status` with the runner\'s configuration.\n');
-  for (const file of [paths.config, paths.status, paths.pairing, paths.pausedFlag, paths.iosCheck]) dataDirFs.rmSync(file, { force: true });
+  for (const file of [paths.config, paths.status, paths.pairing, paths.pausedFlag, paths.iosCheck, paths.iosCheckRequest]) dataDirFs.rmSync(file, { force: true });
   dataDirFs.rmSync(paths.keysDir, { recursive: true, force: true });
   io.stdout(`Unpaired from charness ${config.hub.label}${options.isLocalOnly ? ' (here only — the hub was not told)' : ''}. The link on this machine is stopped, and so are its jobs.\n`);
   return 0;

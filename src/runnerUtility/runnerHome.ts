@@ -48,6 +48,8 @@ export interface RunnerHomePaths {
   guiInstallFailure: string;
   /** The iOS Simulator boot check's last result (`iosCheck.ts`). Read by `runner.sh probe` as `ios_boot=`. */
   iosCheck: string;
+  /** Asks for a new iOS check at the next look (`iosCheck.ts` `requestIosCheck`): one line, the request's id `<ms>-<8 hex>`; taken (renamed aside) when a check starts. */
+  iosCheckRequest: string;
   keysDir: string;
   clientKey: string;
   serverKey: string;
@@ -87,6 +89,7 @@ export function getRunnerHomePaths(homeDir: string = os.homedir()): RunnerHomePa
     guiRequestsDir: path.join(root, 'gui', 'requests'),
     guiInstallFailure: path.join(root, 'gui', 'install-failure'),
     iosCheck: path.join(root, 'ios-check.json'),
+    iosCheckRequest: path.join(root, 'ios-check-request'),
     keysDir: path.join(root, 'keys'),
     clientKey: path.join(root, 'keys', 'client_ed25519'),
     serverKey: path.join(root, 'keys', 'server_host_ed25519'),

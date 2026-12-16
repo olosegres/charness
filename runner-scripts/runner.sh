@@ -9,7 +9,7 @@
 # files there and reports them — nothing else in this script knows about pairing. A hand-made runner has none of them:
 #   <state>/paused          exists → paused=yes (written by `charness-runner pause`; the main box never sends a job to a paused runner)
 #   <state>/service         one word: user-service | system-service (no file = run by hand: service=foreground)
-#   <state>/ios-check.json  the runner's iOS Simulator boot check (one JSON line): "status": "pass"|"fail"|"skipped" and "reason": "…"|null; a pass also names the "deviceTypeId" and "runtimeId" it booted
+#   <state>/ios-check.json  the runner's iOS Simulator boot check (one JSON line): "status": "pass"|"fail"|"skipped" and "reason": "…"|null; a pass also names the "deviceTypeId" and "runtimeId" it booted; a fail is retried by itself (runnerUtility/iosCheck.ts)
 #                           (what a job's own Simulator device is made of)
 #   <state>/gui/            the login session's agent of an always-on Mac (service=system-service): agent.json is its heartbeat, requests/<id>/ the steps
 #                           it runs for a job that needs iOS (`needs-ios` in the job folder) — see «the login session» below
