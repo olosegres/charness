@@ -431,16 +431,24 @@ describe('a Mac (the platform is faked, with fake Xcode and caffeinate)', () => 
     assert.equal(lines.cap_ios, 'yes');
   });
 
-  it('iOS: a Mac that started minutes ago says its iOS jobs wait for the Simulator runtimes to settle — still yes (such a job is held, not refused); a step that waits gives its own reason; long after a start nothing is added', () => {
+  it('iOS: a paired Mac that started minutes ago, whose iOS jobs get a device of their own, says first that they are held for the runtimes — still yes (held, not refused); a waiting step\'s own reason; long after a start, or on a runner whose jobs skip that step, nothing is added', () => {
     const startedSecondsAgo = 180;
     const writeBootTime = (bootSec: number): void => writeFake('sysctl', `[ "$2" = kern.boottime ] && echo "{ sec = ${bootSec}, usec = 517000 } Wed Dec 16 00:58:00 2026"`);
     writeBootTime(Math.floor(Date.now() / 1000) - startedSecondsAgo);
+    // A hand-made runner (no state): its iOS jobs run on the simulators that are there, with no wait — nothing to say.
+    assert.equal(readLines(runAsAMac('read_runner_state; probe_slow').stdout).cap_ios_detail, 'Xcode 16.2, 1 simulators');
+    writeFile(workRoot, 'config.json', '{}');
+    fs.mkdirSync(path.join(workRoot, 'keys'));
+    writeFile(workRoot, 'ios-check.json', '{"status":"pass","checkedAtMs":1,"xcode":"16.2 (16C5032a)","reason":null}\n');
+    assert.equal(readLines(runAsAMac('read_runner_state; probe_slow').stdout).cap_ios_detail, 'Xcode 16.2, 1 simulators', 'a check that names no device type: no device of their own, no wait');
+    writeFile(workRoot, 'ios-check.json', '{"status":"pass","checkedAtMs":1,"xcode":"16.2 (16C5032a)","reason":null,"deviceTypeId":"com.apple.CoreSimulator.SimDeviceType.iPhone-16","runtimeId":"com.apple.CoreSimulator.SimRuntime.iOS-18-2"}\n');
     let lines = readLines(runAsAMac('read_runner_state; probe_slow').stdout);
     assert.equal(lines.cap_ios, 'yes');
-    assert.equal(lines.cap_ios_detail, 'Xcode 16.2, 1 simulators; iOS jobs wait up to 17 min more: the Mac started 3 min ago and its Simulator runtimes may still be remounted');
-    writeFile(workDir, 'ios-runtimes.wait', 'the Simulator runtime X (Unusable) is not ready yet\n');
+    assert.equal(lines.cap_ios_detail, 'iOS jobs held up to 17 min: Mac restarted 3 min ago; Xcode 16.2, 1 simulators');
+    assert.ok(lines.cap_ios_detail.indexOf('; Xcode') <= 80, 'the hold is within the 80 characters `runners` shows');
+    writeFile(workDir, 'ios-runtimes.wait', 'runtime iOS-18-2 not ready (Unusable)\n');
     lines = readLines(runAsAMac('read_runner_state; probe_slow').stdout);
-    assert.equal(lines.cap_ios_detail, 'Xcode 16.2, 1 simulators; iOS jobs wait: the Simulator runtime X (Unusable) is not ready yet');
+    assert.equal(lines.cap_ios_detail, 'iOS jobs held: runtime iOS-18-2 not ready (Unusable); Xcode 16.2, 1 simulators');
     fs.rmSync(path.join(workDir, 'ios-runtimes.wait'));
     writeBootTime(Math.floor(Date.now() / 1000) - 86_400);
     lines = readLines(runAsAMac('read_runner_state; probe_slow').stdout);

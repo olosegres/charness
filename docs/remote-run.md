@@ -318,11 +318,14 @@ verified — it may not see it, and then that Simulator is not silenced. Jobs of
 (Apple's known issue 191574717, still open in the Xcode 27.3 release notes) — on a Mac that has just started, and possibly when another account of the Mac starts
 Xcode. The app under test may then run on alone at full CPU (measured: 9–10 cores for an hour) while the job's tests wait out their timeouts for an app that no longer
 answers. A paired Mac guards against it in four ways:
-- **After the Mac starts, iOS jobs wait for the runtimes.** For 20 minutes after a start the step that boots a job's simulator first waits until the job's
-  runtime (`xcrun simctl runtime list -j`, asked every 15 s) is Ready, mounted, and has stayed on the same mount for 10 minutes; at any time it waits for a runtime of
-  the job's that is listed but not ready or not mounted. It waits 20 minutes at most, then boots anyway and says so; the wait counts against the job's `--timeout`.
-  Meanwhile `runners` and `/runners` show it in the iOS line — «ios (Xcode 27.2, 6 simulators; iOS jobs wait up to 14 min more: the Mac started 6 min ago and its
-  Simulator runtimes may still be remounted)», or the waiting step's own reason. It stays `ios`, not «ios: no»: such a job is held, not refused.
+- **After the Mac starts, iOS jobs wait for the runtimes.** For 20 minutes after a start the step that boots a job's simulator first waits until the runtime that
+  simulator runs on (`xcrun simctl runtime list -j`, asked every 15 s) is Ready, mounted, and has stayed on the same mount for 10 minutes of looks — a look that finds it not
+  ready, or a gap of more than a minute between looks, starts the 10 minutes again, and a wait that began in those 20 minutes keeps asking until stable. The runtime is the
+  one of the copy's own device (a device kept from job to job stays on its runtime after a newer one is installed), or the one the iOS check picks for a new device. At any
+  time it waits for that runtime while it has no image Ready and mounted. It waits 20 minutes at most — then boots anyway and says so — and the wait counts against the
+  job's `--timeout`. Meanwhile `runners` and `/runners` put it first in the iOS line, short enough for the 80 characters `/runners` shows: «ios (iOS jobs held up to 14 min:
+  Mac restarted 6 min ago; Xcode 27.2, 6 simulators)», or the waiting step's own reason («iOS jobs held: runtime iOS-27-1 mounted 40 s ago, needs 10 min stable»). Only a
+  paired Mac whose iOS check names a device type says so: its jobs are the ones that wait. It stays `ios`, not «ios: no»: such a job is held, not refused.
 - **A job whose simulator is lost is stopped at once.** While the command runs, the runner looks at the job's simulator every 10 s: the runtime it booted from no longer
   mounted (two looks in a row), or an app it saw running under the device's simulator still running after that simulator is gone, with launchd as its parent (three looks in
   a row). Then it stops the job — exit **125**, «the iOS Simulator of this job (<udid>) was lost: … That is consistent with Xcode's known issue 191574717 … run it again» in its
@@ -332,10 +335,12 @@ answers. A paired Mac guards against it in four ways:
 - **What a dead simulator leaves running is ended.** After the job's shutdown step, and before the device boots for the next job, every process whose program lies in
   an app folder of that device under the runner account's own device set (`~/Library/Developer/CoreSimulator/Devices/<udid>/data/Containers/Bundle/Application/…`) gets a
   TERM, and the same processes a KILL 3 s later — matched by the device's folder, never by an app's name, so another job's device and the account's own apps are never touched.
-- **The wallpaper extensions are turned off.** Right after the boot the runner runs `xcrun simctl spawn <udid> launchctl disable user/foreground/com.apple.PosterBoard`
-  and `… bootout …`: on every boot PosterBoard otherwise pre-renders its gallery — about 50 extension processes, each near a full core, while the job builds and launches.
-  The disable keeps it off for the device's next boots too. This is a third-party measurement, not Apple documentation; the Lock and Home screens, alerts and the Share
-  sheet still work, but the wallpaper may draw black. A failure is one line in the job's log, never a failed job.
+- **The wallpaper extensions are turned off (iOS 27 and newer).** Right after a device on iOS 27 or newer has booted, the runner runs `xcrun simctl spawn <udid> launchctl
+  disable user/foreground/com.apple.PosterBoard` and `… bootout …`. Measured on our Mac (iOS 27.1, 2026-12-16): PosterBoard pre-rendered its gallery on every boot — 51
+  extension processes in the first minutes, each near a full core — while the job built and launched. The calls come after the boot, so they cannot stop the burst of a
+  device's first boot; what they are meant to do — stop it for the rest of that boot and keep it off for the device's next boots — is a third-party measurement (a peak of
+  31 extensions down to 1 on iOS 27.0), not Apple documentation, and is still to be measured on our Mac. The Lock and Home screens, alerts and the Share sheet still work,
+  but the wallpaper may draw black. A device on an older runtime is left as it is. A failure is one line in the job's log, never a failed job.
 
 ## Advanced: a runner over plain ssh
 
@@ -725,7 +730,7 @@ Two jobs of ONE project never run together (they share one copy). Jobs of differ
 |---|---|
 | `REMOTE_RUN_PORT_BASE` | The first of the 100 ports the job owns (`base` … `base + 99`; between 20000 and 29999). Bind a Metro, a Detox server or a stub from there — never a fixed 8081 or 8080: another job may hold it. |
 | `TMPDIR` | A folder of this copy alone, `<work dir>/t/<n>` (short on purpose: a unix socket path is capped at 104 bytes on a Mac). Metro's and Jest's caches land here, so one project's `expo start -c` does not wipe another's. Removed with the copy, and swept while it lives: files not modified for 3 days go while no job of the copy runs, read-only folders of a killed `pod install` included (a detached sweep that `prepare` starts every 6 hours at most; a prune on a short disk does it before it removes a copy, at most every 30 minutes), and the copy's size in `runners` includes it. A job's own `-e TMPDIR=…` wins; `REMOTE_RUN_*` can not be overridden. |
-| `REMOTE_RUN_IOS_SIMULATOR_UDID` | Only for `--needs ios` on a paired Mac whose iOS check passed: the copy's own Simulator device `charness-<project>`, **booted** before the command (made of the device type and runtime the check booted, kept from job to job so the app installed on it is reused, shut down when the job ends — also after a kill or a timeout — and never erased). Use it as the target (Detox: `device: { id }`). Unset, with a line in the job's log saying why, when the runner could not make one: the job then runs on the simulators that are there. |
+| `REMOTE_RUN_IOS_SIMULATOR_UDID` | Only for `--needs ios` on a paired Mac whose iOS check passed: the copy's own Simulator device `charness-<project>`, **booted** before the command (made of the device type and runtime the check booted, kept from job to job so the app installed on it is reused — only while simctl still lists it under that very name: a record that names another copy's device is dropped and that device left alone — shut down when the job ends, also after a kill or a timeout, and never erased). Use it as the target (Detox: `device: { id }`). Unset, with a line in the job's log saying why, when the runner could not make one: the job then runs on the simulators that are there. |
 
 All three reach the dependencies step and the command, in the daemon and, on an always-on Mac, through the login session's agent. **`exec` gets none of them**: it takes no lock and may run beside a job of its own copy. The numbers are at most 100 copies per runner; a copy that gets none (all taken, or the lock of the numbers not had in 30 s) runs
 without a port block and a `TMPDIR` of its own, and its log says so (it still gets `REMOTE_RUN_IOS_SIMULATOR_UDID`: the device does not depend on the number; a `TMPDIR` that cannot be made - a full disk - costs only the `TMPDIR`, the port block stays). A removed copy gives its number back at once and takes its `TMPDIR` with it; the device it had is deleted by the next iOS job (only a device named `charness-…`, never one the operator made).

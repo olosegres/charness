@@ -1,12 +1,14 @@
 /**
  * @description `runner-scripts/runner.sh` against Xcode 27's runtime remount (Apple's known issue 191574717: a simulator whose runtime disk image is remounted is shut down without warning; on 2026-12-16 its app ran on as a
- * child of launchd at 900 % CPU for an hour and the job waited 40 minutes). This file: the apps a dead simulator leaves behind are ended — matched by the device's own folder in their program's path, never by name, never
- * another device's — after the job's shutdown step and before the next boot; the step waits for the runtimes to settle after the Mac started (and for a runtime of the job's that is not ready at any time); `probe` says
- * so; the look at a running job's simulator tells a lost one from a healthy one and from a job that shuts its own device down; the wallpaper extensions are turned off after the boot and a failure there never fails the job.
- * A healthy job under the watch (two real looks) is never stopped; the job that IS stopped because its simulator was lost is `remoteRunRunnerScriptSimulatorLost.test.ts` (its cases wait for the watch's looks, ~10 s each).
+ * child of launchd at 900 % CPU for an hour and the job waited 40 minutes) — the processes. The apps a dead simulator leaves behind are ended: matched by the device's own app folder under the account's device set at the
+ * start of their program's path, never by name, never another device's or a mirrored tree; the KILL goes only to the TERM recipients that are still the same processes. The look at a running job's simulator stops a job
+ * only on ONE tracked app that lost its verified launchd_sim, never on an untracked orphan, a reused pid, a job that rebooted its own device or another device's app; a lost runtime root is the other sign. The watch is
+ * stopped cooperatively and reaped before the shutdown; a forced stop on the login-session path leaves the step to the agent, on the daemon path kills only the command's own processes. A healthy job under the watch
+ * (two real looks) is never stopped. The job that IS stopped is `remoteRunRunnerScriptSimulatorLost.test.ts`; the runtimes' settling, the probe's hold, the wallpaper and the runtime root are
+ * `remoteRunRunnerScriptSimulatorBoot.test.ts`; whose device a job may touch is `remoteRunRunnerScriptSimulatorOwner.test.ts`.
  *
- * The Simulator is a stand-in (`remoteRunRunnerJobKit.ts`). The parts that only a real Mac can show — the JSON `simctl runtime list -j` really prints, `simctl getenv <udid> SIMULATOR_ROOT`, the path and parent a real
- * simulator app has in `ps`, `launchctl` inside a simulator — are measured by hand on the Mac (`src/remoteRun/README.md` § A simulator's health).
+ * The Simulator is a stand-in (`remoteRunRunnerJobKit.ts`). What only a real Mac can show (the path and parent a real simulator app has in `ps`, a launchd_sim's command line) is measured by hand on the Mac
+ * (`src/remoteRun/README.md` § A simulator's health).
  *
  * rsync is needed for the jobs (the apply step): a local run without it SKIPS those cases with the reason, CI installs it and fails without.
  *
@@ -19,19 +21,11 @@ import { spawn, spawnSync, type ChildProcess } from 'child_process';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { addFakeDevice, getRunEnvironment, readFakeCalls, readFakeDevices, runJob, startJob, waitForJobExit, waitUntil } from './remoteRunRunnerJobKit';
+import { addFakeDevice, readFakeDevices, runJob, startJob, waitForJobExit, waitUntil } from './remoteRunRunnerJobKit';
 import { checkIsProcessAlive } from './processTestKit';
-import { scriptPath } from './remoteRunRunnerScriptKit';
-import { iosJob, root, rsyncSkip, sims, slugA, state, udidOne, udidTwo, useSimulatorHarness } from './remoteRunRunnerScriptSimulatorKit';
+import { iosJob, root, rsyncSkip, runSourced, sims, slugA, state, udidOne, udidTwo, useSimulatorHarness } from './remoteRunRunnerScriptSimulatorKit';
 
 useSimulatorHarness();
-
-const jobRuntime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-1';
-const otherRuntime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-0';
-const longAgoSec = 5000;
-const lateStartSec = 120;
-const stableSec = 600;
-const programTimeoutMs = 60_000;
 
 /** The folder of a Simulator device in the device set of the jobs' HOME (as a real Mac has it under the account's home). */
 const getDeviceFolder = (udid: string): string => path.join(sims.home, 'Library', 'Developer', 'CoreSimulator', 'Devices', udid);
@@ -42,188 +36,6 @@ function makeAppProgram(udid: string, appName = 'ExampleApp', container = appCon
   fs.mkdirSync(containerFolder, { recursive: true });
   return `${containerFolder}/${appName}.app/${appName}`;
 }
-
-interface RuntimeEntry {
-  id: string;
-  state: string;
-  mountPath?: string;
-}
-
-/** What `xcrun simctl runtime list -j` prints, in its shape: one key per line, slashes escaped, a nested array and object the reader must not take for the entry's own fields. */
-function buildRuntimeJson(entries: RuntimeEntry[]): string {
-  const body = entries.map((entry, index) => {
-    const lines = [
-      `  "8F7B2C0E-0000-0000-0000-00000000000${index}" : {`,
-      '    "build" : "23B5050a",',
-      '    "kind" : "Disk Image",',
-      ...(entry.mountPath === undefined ? [] : [`    "mountPath" : "${entry.mountPath.replace(/\//g, '\\/')}",`]),
-      `    "runtimeIdentifier" : "${entry.id}",`,
-      '    "signatureState" : { "state" : "Verified" },',
-      `    "state" : "${entry.state}",`,
-      '    "supportedArchitectures" : [',
-      '      "arm64"',
-      '    ]',
-      '  }',
-    ];
-    return lines.join('\n');
-  });
-  return `{\n${body.join(',\n')}\n}\n`;
-}
-
-function writeRuntimeJson(entries: RuntimeEntry[]): string {
-  const file = path.join(root, 'runtimes.json');
-  fs.writeFileSync(file, buildRuntimeJson(entries));
-  return file;
-}
-
-const nowSec = (): number => Math.floor(Date.now() / 1000);
-
-/** `runner.sh` sourced in one bash, the system's start time faked (`read_system_boot_epoch`), the work dir and the job's runtime set, then `lines`. */
-function runSourced(lines: string[], env: NodeJS.ProcessEnv = {}, bootSec: number | null = null): { status: number | null; stdout: string; stderr: string } {
-  const preamble = [
-    `source '${scriptPath}'`,
-    `read_system_boot_epoch() { ${bootSec === null ? ':' : `printf '%s' '${bootSec}'`}; }`,
-    `work='${state.workDir}'`,
-    `ios_runtime='${jobRuntime}'`,
-  ];
-  const result = spawnSync('bash', ['-c', [...preamble, ...lines].join('\n')], { encoding: 'utf8', env: getRunEnvironment({ ...sims.environment, ...env }), timeout: programTimeoutMs });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
-}
-
-function checkSettled(runtimeJson: string | null, bootSec: number | null, extraLines: string[] = []): { code: string; reason: string } {
-  const result = runSourced([...extraLines, 'check_ios_runtimes_settled "$work"; printf "code=%s\\nreason=%s\\n" "$?" "$runtime_settle_reason"'], runtimeJson === null ? {} : { FAKE_RUNTIME_JSON: runtimeJson }, bootSec);
-  const code = /^code=(.*)$/m.exec(result.stdout)?.[1] ?? `none: ${result.stderr}`;
-  return { code, reason: /^reason=(.*)$/m.exec(result.stdout)?.[1] ?? '' };
-}
-
-const getRecordFile = (): string => path.join(state.workDir, 'ios-runtimes.seen');
-const readRecord = (): string[] => fs.readFileSync(getRecordFile(), 'utf8').trim().split(' ');
-
-describe('reading `simctl runtime list -j`', () => {
-  it('gives each runtime with its state and mount, unescaped, from the entry\'s own fields only; only the job\'s runtime when it is named', () => {
-    const file = writeRuntimeJson([
-      { id: jobRuntime, state: 'Ready', mountPath: '/Library/Developer/CoreSimulator/Volumes/iOS_23B5050a' },
-      { id: otherRuntime, state: 'Unusable' },
-    ]);
-    const all = runSourced([`list_simulator_runtime_mounts '${file}'`]);
-    assert.equal(all.stdout, `${jobRuntime}\tReady\t/Library/Developer/CoreSimulator/Volumes/iOS_23B5050a\n${otherRuntime}\tUnusable\t-\n`, all.stderr);
-    assert.equal(runSourced([`list_simulator_runtime_mounts '${file}' '${otherRuntime}'`]).stdout, `${otherRuntime}\tUnusable\t-\n`);
-  });
-});
-
-describe('the runtimes settle before a simulator boots', () => {
-  const readyMount = '/Library/Developer/CoreSimulator/Volumes/iOS_23B5050a';
-
-  it('a Mac that started long ago: a Ready, mounted runtime lets the job go at once, and nothing is recorded', () => {
-    assert.deepEqual(checkSettled(writeRuntimeJson([{ id: jobRuntime, state: 'Ready', mountPath: readyMount }]), nowSec() - longAgoSec), { code: '0', reason: '' });
-    assert.equal(fs.existsSync(getRecordFile()), false);
-  });
-
-  it('right after a start the first look waits and records since when; the same mounts seen the stable time later let the job go', () => {
-    const boot = nowSec() - lateStartSec;
-    const runtimes = writeRuntimeJson([{ id: jobRuntime, state: 'Ready', mountPath: readyMount }]);
-    const first = checkSettled(runtimes, boot);
-    assert.equal(first.code, '1');
-    assert.match(first.reason, /^the Mac started 2 min ago and its Simulator runtimes were last \(re\)mounted 0 s ago - waiting until they stay mounted for 10 min \(Xcode known issue 191574717\)$/);
-    const [recordBoot, , fingerprint] = readRecord();
-    assert.equal(recordBoot, `${boot}`);
-    assert.equal(checkSettled(runtimes, boot).code, '1', 'a second look a moment later still waits');
-    fs.writeFileSync(getRecordFile(), `${boot} ${nowSec() - stableSec - 5} ${fingerprint}\n`);
-    assert.deepEqual(checkSettled(runtimes, boot), { code: '0', reason: '' });
-  });
-
-  it('a remount (the runtime on a new mount path), or a record of an earlier start, starts the count again', () => {
-    const boot = nowSec() - lateStartSec;
-    checkSettled(writeRuntimeJson([{ id: jobRuntime, state: 'Ready', mountPath: readyMount }]), boot);
-    const [, , oldFingerprint] = readRecord();
-    const longStableSince = nowSec() - stableSec - 5;
-    fs.writeFileSync(getRecordFile(), `${boot} ${longStableSince} ${oldFingerprint}\n`);
-    const remounted = writeRuntimeJson([{ id: jobRuntime, state: 'Ready', mountPath: '/Library/Developer/CoreSimulator/Volumes/iOS_23B5050a_GkIv90' }]);
-    assert.equal(checkSettled(remounted, boot).code, '1');
-    const [, since, newFingerprint] = readRecord();
-    assert.notEqual(newFingerprint, oldFingerprint);
-    assert.ok(Number(since) > longStableSince, 'counted from this look');
-    fs.writeFileSync(getRecordFile(), `${boot - 3600} ${longStableSince} ${newFingerprint}\n`);
-    assert.equal(checkSettled(remounted, boot).code, '1', 'the record of an earlier start');
-  });
-
-  it('a runtime of the job\'s that is listed but has no image ready and mounted holds the job at any time; a stale second image of it, or a broken runtime the job does not use, never does', () => {
-    const longAgo = nowSec() - longAgoSec;
-    const unusable = checkSettled(writeRuntimeJson([{ id: jobRuntime, state: 'Unusable', mountPath: readyMount }]), longAgo);
-    assert.deepEqual(unusable, { code: '1', reason: `the Simulator runtime ${jobRuntime} (Unusable) is not ready yet` });
-    const unmounted = checkSettled(writeRuntimeJson([{ id: jobRuntime, state: 'Ready' }]), longAgo);
-    assert.deepEqual(unmounted, { code: '1', reason: `the Simulator runtime ${jobRuntime} (Ready, not mounted) is not ready yet` });
-    const staleSecondImage = writeRuntimeJson([{ id: jobRuntime, state: 'Unusable' }, { id: jobRuntime, state: 'Ready', mountPath: readyMount }]);
-    assert.equal(checkSettled(staleSecondImage, longAgo).code, '0', 'one usable image of the runtime is enough: a stale second one never holds every job');
-    const otherBroken = writeRuntimeJson([{ id: jobRuntime, state: 'Ready', mountPath: readyMount }, { id: otherRuntime, state: 'Unusable' }]);
-    assert.equal(checkSettled(otherBroken, longAgo).code, '0');
-    assert.equal(checkSettled(otherBroken, null, ['ios_runtime=']).code, '0', 'no runtime of the job named, and no start time to go by: nothing holds it');
-  });
-
-  it('a runtime that is not listed, or a simctl that cannot list them: no reason to wait long after a start (nor without a start time), a reason right after one', () => {
-    const missing = path.join(root, 'no-such.json');
-    const notListed = writeRuntimeJson([{ id: otherRuntime, state: 'Ready', mountPath: readyMount }]);
-    assert.equal(checkSettled(notListed, nowSec() - longAgoSec).code, '0');
-    assert.equal(checkSettled(missing, nowSec() - longAgoSec).code, '0');
-    assert.equal(checkSettled(missing, null).code, '0');
-    assert.deepEqual(checkSettled(notListed, nowSec() - lateStartSec), { code: '1', reason: `the Simulator runtime ${jobRuntime} is not mounted yet` });
-    assert.deepEqual(checkSettled(missing, nowSec() - lateStartSec), { code: '1', reason: 'simctl cannot list the Simulator runtimes yet' });
-  });
-
-  it('the wait: says why once, keeps a note for the probe while it waits, goes on when they settle, and the note goes', () => {
-    const runtimes = writeRuntimeJson([{ id: jobRuntime, state: 'Ready', mountPath: readyMount }]);
-    const result = runSourced(
-      [
-        'ios_runtime_stable_sec=1; ios_runtime_poll_sec=0.4',
-        // The note as it is while the step sleeps between two looks.
-        `sleep() { cat "$work/ios-runtimes.wait" >> '${root}/note-seen'; command sleep "$@"; }`,
-        'wait_for_ios_runtimes "$work"; echo "code=$?"',
-      ],
-      { FAKE_RUNTIME_JSON: runtimes },
-      nowSec() - lateStartSec,
-    );
-    assert.match(result.stdout, /code=0/, result.stderr);
-    assert.equal(result.stdout.match(/remote-run: waiting before the simulator boots: the Mac started 2 min ago/g)?.length, 1, result.stdout);
-    assert.match(result.stdout, /remote-run: the Simulator runtimes have settled after \d+ s: booting the simulator\n/);
-    assert.match(fs.readFileSync(path.join(root, 'note-seen'), 'utf8'), /^the Mac started 2 min ago and its Simulator runtimes were last \(re\)mounted/);
-    assert.equal(fs.existsSync(path.join(state.workDir, 'ios-runtimes.wait')), false);
-  });
-
-  it('the wait is bounded: runtimes that never settle let the job go after the limit, and it says so', () => {
-    const startedAt = Date.now();
-    const result = runSourced(
-      ['ios_runtime_settle_max_sec=1; ios_runtime_poll_sec=0.3', 'wait_for_ios_runtimes "$work"; echo "code=$?"'],
-      { FAKE_RUNTIME_JSON: writeRuntimeJson([{ id: jobRuntime, state: 'Unusable', mountPath: readyMount }]) },
-      nowSec() - longAgoSec,
-    );
-    assert.match(result.stdout, /code=0/, result.stderr);
-    assert.match(result.stdout, new RegExp(`remote-run: the Simulator runtimes did not settle in 0 min \\(the Simulator runtime ${jobRuntime.replace(/\./g, '\\.')} \\(Unusable\\) is not ready yet\\): booting the simulator anyway`));
-    assert.ok(Date.now() - startedAt < 20_000, 'bounded by the limit, not by the runtimes');
-    assert.equal(fs.existsSync(path.join(state.workDir, 'ios-runtimes.wait')), false);
-  });
-});
-
-describe('what `probe` says while iOS jobs are held', () => {
-  const describeWait = (bootSec: number | null): string => runSourced(['describe_ios_runtime_wait'], {}, bootSec).stdout;
-  const notePath = (): string => path.join(state.workDir, 'ios-runtimes.wait');
-
-  it('a step that is waiting: its reason; a note a kill left behind minutes ago: nothing', () => {
-    fs.writeFileSync(notePath(), 'the Simulator runtime X (Unusable) is not ready yet\n');
-    assert.equal(describeWait(nowSec() - longAgoSec), 'iOS jobs wait: the Simulator runtime X (Unusable) is not ready yet');
-    const staleSec = nowSec() - 10 * 60;
-    fs.utimesSync(notePath(), staleSec, staleSec);
-    assert.equal(describeWait(nowSec() - longAgoSec), '');
-  });
-
-  it('the Mac started lately and its runtimes were not seen settled since: a job would wait, and up to how long; seen settled, or started long ago: nothing', () => {
-    const boot = nowSec() - lateStartSec;
-    assert.equal(describeWait(boot), 'iOS jobs wait up to 18 min more: the Mac started 2 min ago and its Simulator runtimes may still be remounted');
-    fs.writeFileSync(getRecordFile(), `${boot} ${nowSec() - stableSec - 5} 12345\n`);
-    assert.equal(describeWait(boot), '');
-    assert.equal(describeWait(nowSec() - longAgoSec), '');
-    assert.equal(describeWait(null), '', 'off a Mac, or no start time to read');
-  });
-});
 
 describe('a look at the job\'s simulator while its command runs', () => {
   /** A start as `ps -o lstart` prints it; `second` tells two processes that had the same pid apart. */
@@ -416,7 +228,7 @@ describe('the apps a dead simulator leaves behind', () => {
       const lateProgram = makeAppProgram(ownUdid, 'Late');
       // The first nap of the grace starts a new app of the device, deaf to TERM too.
       const result = runSourced([
-        `nap() { if [ ! -s '${lateFile}' ]; then ( trap '' TERM; exec -a '${lateProgram}' sleep 300 ) & echo $! > '${lateFile}'; fi; command sleep "$1"; }`,
+        `nap() { if [ ! -s '${lateFile}' ]; then ( trap '' TERM; exec -a '${lateProgram}' sleep 300 ) < /dev/null > /dev/null 2>&1 & echo $! > '${lateFile}'; fi; command sleep "$1"; }`,
         `end_device_leftover_processes '${ownUdid}'`,
       ]);
       const late = Number(fs.readFileSync(lateFile, 'utf8').trim());
@@ -507,7 +319,7 @@ describe('stopping the watch', () => {
   }
 
   it('a watch that takes a moment to see the stop finishes its own way, and is reaped before the stop returns', () => {
-    const stop = runStop('while [ ! -f "$jd/simulator-watch.stop" ]; do sleep 0.1; done; sleep 0.8; : > "$jd/finished"');
+    const stop = runStop('while [ ! -f "$jd/simulator-watch.stop" ]; do sleep 0.1; done; sleep 0.8; : > "$jd/finished"; : > "$jd/simulator-watch.done"');
     assert.ok(stop.isFinished, 'it was given its time, not killed');
     assert.ok(stop.isGone, 'not left as a zombie');
   });
@@ -568,37 +380,5 @@ describe('ending a job whose simulator was lost', () => {
     } finally {
       if (job.pid !== undefined) process.kill(-job.pid, 'SIGKILL');
     }
-  });
-});
-
-describe('the wallpaper extensions of a booted device', { skip: rsyncSkip }, () => {
-  it('are turned off after `bootstatus`; a refusal never costs the job its device or its run, and says what it was', () => {
-    const refused = runJob(state.workDir, iosJob(slugA, 'box1-aaaaaa'), { ...sims.environment, FAKE_SPAWN_FAIL: 'launchctl' });
-    assert.equal(refused.exit, '0', refused.log);
-    assert.equal(fs.readFileSync(path.join(root, 'seen'), 'utf8').trim(), `UDID=${udidOne}`);
-    assert.ok(refused.log.includes("remote-run: could not turn the simulator's wallpaper extensions (PosterBoard) off (launchctl: Operation not permitted): the job goes on with them"), refused.log);
-    assert.ok(!readFakeCalls(sims).some((call) => call.includes('launchctl bootout')), 'no bootout after a refused disable');
-
-    const notRunning = runJob(state.workDir, iosJob(slugA, 'box1-bbbbbb'), { ...sims.environment, FAKE_SPAWN_FAIL: 'bootout' });
-    assert.equal(notRunning.exit, '0', notRunning.log);
-    assert.ok(notRunning.log.includes("remote-run: turned the simulator's wallpaper extensions (PosterBoard) off for its next boots; stopping them in this one said: launchctl: Operation not permitted"), notRunning.log);
-
-    const done = runJob(state.workDir, iosJob(slugA, 'box1-cccccc'), sims.environment);
-    assert.ok(done.log.includes("remote-run: turned the simulator's wallpaper extensions (PosterBoard) off\n"), done.log);
-    const calls = readFakeCalls(sims);
-    assert.ok(calls.lastIndexOf(`simctl bootstatus ${udidOne}`) < calls.lastIndexOf(`simctl spawn ${udidOne} launchctl disable user/foreground/com.apple.PosterBoard`), 'after the boot finished');
-  });
-});
-
-describe('the runtime root of a booted device', { skip: rsyncSkip }, () => {
-  it('the runtime root the device runs from is written down for the watch, and a device that cannot tell it leaves no file and a line', () => {
-    const runtimeRoot = path.join(root, 'RuntimeRoot');
-    fs.mkdirSync(runtimeRoot);
-    const told = runJob(state.workDir, iosJob(slugA, 'box1-aaaaaa'), { ...sims.environment, FAKE_SIM_ROOT: runtimeRoot });
-    assert.equal(told.exit, '0', told.log);
-    assert.equal(fs.readFileSync(path.join(told.projectDir, 'ios-simulator-root'), 'utf8'), `${runtimeRoot}\n`);
-    const untold = runJob(state.workDir, iosJob(slugA, 'box1-bbbbbb'), sims.environment);
-    assert.equal(fs.existsSync(path.join(untold.projectDir, 'ios-simulator-root')), false);
-    assert.ok(untold.log.includes('remote-run: the runtime the simulator runs from could not be told'), untold.log);
   });
 });

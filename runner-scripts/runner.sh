@@ -40,7 +40,7 @@
 #   simctl-cleanup  `xcrun simctl delete unavailable` on a Mac, bounded; started detached by the probe of a view of the runners at most once a day, never called by hand
 #   fetched      mark a finished job's results as fetched (`fetched <work> - <job>`): `wait`, `fetch` and a foreground run say so once they have the files, and `clean` then does not keep the copy for them
 #   measure-copies  write down how big each project copy is (p/<slug>/size-kb); the probe of a view of the runners starts it detached, and `prepare` when the disk is short; it is never called by hand
-#   ios-device   `ios-device <work> <slug>`: a job's own Simulator device (create or reuse `charness-<slug>`, boot it); run BY the job as a step, never called by hand
+#   ios-device   `ios-device <work> <slug> <job>`: a job's own Simulator device (create or reuse `charness-<slug>`, pin it for the job, boot it); run BY the job as a step, never called by hand
 #   ios-device-shutdown  `ios-device-shutdown <work> <slug> <udid>`: shut that device down (the step at the end of a job); never called by hand
 #   settle-queue  `settle-queue <work>`: the scheduling safety net (`enqueue_idle_stashed`: end the jobs Pueue lost, enqueue a stashed job whose predecessor died); started detached by every `probe`, so that the probe's answer never waits for a scheduling lock or for Pueue; never called by hand
 #   sweep-tmpdirs  the sweep of idle project copies: remove the files of their TMPDIRs (`<work>/t/<n>`) that were not modified for tmpdir_keep_days, and the Xcode build data (`ios/build`) of the copies nobody used for build_data_keep_hours; `prepare` starts it detached at most every tmpdir_sweep_interval_hours; never called by hand
@@ -175,8 +175,9 @@ ps_call_sec=5
 simulator_watch_stop_sec=3
 # After the Mac starts, CoreSimulator mounts the runtime disk images, and for minutes it may unmount and mount them again (its «scan and personalize» runs every 10 minutes); Xcode 27 shuts a simulator down without warning when
 # its runtime is remounted (Apple's known issue 191574717). An iOS job booted into that window on 2026-12-16 lost its simulator 4 minutes in. So the `ios-device` step waits, while the Mac started less than
-# ios_settle_boot_window_sec ago, until the job's runtime is Ready, mounted, and on the same mount for ios_runtime_stable_sec; at any time for a runtime of the job's that is listed but not Ready or not mounted. It looks every
-# ios_runtime_poll_sec (each look bounded by ios_runtime_list_sec) and never waits longer than ios_runtime_settle_max_sec: then it goes on and says so. See `wait_for_ios_runtimes`.
+# ios_settle_boot_window_sec ago (and, once begun, until stable or its deadline), until the runtime its device runs on is Ready, mounted, and on the same mounts for ios_runtime_stable_sec of looks no more than
+# ios_runtime_max_gap_sec apart; at any time for that runtime while it is listed with no image Ready and mounted. It looks every ios_runtime_poll_sec (each look's queries bounded by ios_runtime_list_sec) and never waits
+# past ios_runtime_settle_max_sec: every query and sleep is cut to what is left, and then it goes on and says so. See `wait_for_ios_runtimes`.
 ios_settle_boot_window_sec=1200
 ios_runtime_stable_sec=600
 ios_runtime_settle_max_sec=1200
@@ -184,6 +185,8 @@ ios_runtime_poll_sec=15
 ios_runtime_list_sec=30
 # A waiting step's note (`<work>/ios-runtimes.wait`) is rewritten at every look; `probe` believes one written this recently (minutes).
 ios_runtime_wait_note_fresh_min=2
+# Two looks that found the runtime usable on the same mounts count as one streak only this close together: a longer gap (a wait that was cancelled, the next job much later) may have hidden a remount and back.
+ios_runtime_max_gap_sec=60
 # While a job's command runs, its simulator is looked at every simulator_watch_sec (`watch_job_simulator`). It is lost when the runtime it booted from has been gone for simulator_lost_root_looks looks in a row, or one
 # app instance that was seen under the device's live launchd_sim has run on with that launchd_sim gone and launchd as its parent for simulator_lost_orphan_looks looks in a row (`look_at_job_simulator`).
 simulator_watch_sec=10
@@ -788,18 +791,18 @@ probe_slow() {
       echo "cap_ios_detail=the iOS Simulator is being checked"
     else
       echo "cap_ios=yes"
-      # Jobs that wait for the runtimes after a restart are held, not refused: `ios` stays yes (a `no` would turn a submit away) and the detail says why they wait.
+      # Jobs that wait for the runtimes after a restart are held, not refused: `ios` stays yes (a `no` would turn a submit away) and the detail says why they wait — first, as `runners` shows 80 characters of it.
       local runtime_wait
       runtime_wait=$(describe_ios_runtime_wait)
       if [ "$(probe_step_status simctl)" = 0 ]; then
-        echo "cap_ios_detail=Xcode $xcode_version, $(probe_step_output simctl | grep -c '(Shutdown)\|(Booted)') simulators${runtime_wait:+; $runtime_wait}"
+        echo "cap_ios_detail=${runtime_wait:+$runtime_wait; }Xcode $xcode_version, $(probe_step_output simctl | grep -c '(Shutdown)\|(Booted)') simulators"
         older_runtimes=$(probe_step_output simctl | list_older_simulator_runtimes)
         [ -z "$older_runtimes" ] || echo "sim_older_runtimes=$older_runtimes"
         # The only place the daily cleanup of the simulators is allowed from: iOS works here (not «no login session», not a failed or running Simulator check) and simctl answered.
         probe_may_clean_simulators=1
       else
         # A slow simctl is no reason to say there is no Xcode, nor to invent a simulator count.
-        echo "cap_ios_detail=Xcode $xcode_version${runtime_wait:+; $runtime_wait}"
+        echo "cap_ios_detail=${runtime_wait:+$runtime_wait; }Xcode $xcode_version"
       fi
     fi
   else
@@ -1677,22 +1680,26 @@ check_is_udid() {
   return 1
 }
 
-# The Simulator device of the project copy in folder $2 goes onto the retired list of work dir $1 when the copy goes (`<work>/ios-devices-retired`, one UDID per line, no UDID twice). The device itself is deleted
-# by the next `ios-device` step, which runs in the session that can see it: an always-on Mac's daemon is not that session.
+# The Simulator device of the project copy in folder $2 (`p/<slug>`, or `p/.trash-<slug>-<pid>` once moved aside) goes onto the retired list of work dir $1 when the copy goes (`<work>/ios-devices-retired`, one
+# `<udid> <slug>` per line, no UDID twice): the device is deleted by the next `ios-device` step — which runs in the session that can see it, an always-on Mac's daemon is not that session — and only while its name is
+# still `charness-<slug>`: a record that pointed at another copy's device never costs that copy its device.
 retire_copy_simulator() {
-  local retired_file="$1/ios-devices-retired" udid mode=${3:-take} is_taken=0
+  local retired_file="$1/ios-devices-retired" udid mode=${3:-take} is_taken=0 owner
   udid=$(read_file "$2/ios-simulator")
   check_is_udid "$udid" || return 0
+  owner=$(basename "$2")
+  case $owner in .trash-*) owner=${owner#.trash-}; owner=${owner%-*} ;; esac
   # The list is rewritten under the index lock (`delete_retired_simulators`), so it is appended to under it too: a line added between that rewrite's read and its `mv` would be lost, and the device with its app data never deleted.
   # $3: `take` (the default: take the lock for the append), `held` (the caller holds it), `unlocked` (the caller could not get it: appended without — rare, and a lost line costs a device left behind, not a failure).
   [ "$mode" = take ] && acquire_index_lock "$1" && is_taken=1
-  grep -qxF "$udid" "$retired_file" 2> /dev/null || printf '%s\n' "$udid" >> "$retired_file"
+  grep -q "^$udid\( \|\$\)" "$retired_file" 2> /dev/null || printf '%s %s\n' "$udid" "$owner" >> "$retired_file"
   [ "$is_taken" -eq 1 ] && release_index_lock "$1"
   return 0
 }
 
-# Delete the devices of the retired list ($1 = work dir) that this runner made: the device must be listed, and its name must start with ios_device_prefix — a device of the operator's is never touched, whatever the
-# list says. A line whose device is gone, or is not ours, is dropped; one whose deletion failed stays for the next time. Silent when simctl cannot list devices (the list stays as it is).
+# Delete the devices of the retired list ($1 = work dir) that this runner made: the device must be listed, and its name must be `charness-<slug>` of the copy the line names (a line of an older runner, a UDID alone:
+# any name that starts with ios_device_prefix) — a device of the operator's, or of another copy, is never touched, whatever the list says. A line whose device is gone, or is not that copy's, is dropped; one whose deletion
+# failed stays for the next time. Silent when simctl cannot list devices (the list stays as it is).
 delete_retired_simulators() {
   local work_dir=$1
   local retired_file="$work_dir/ios-devices-retired"
@@ -1704,24 +1711,30 @@ delete_retired_simulators() {
     rm -f "$all_file" "$done_file"
     return 0
   fi
-  local udid device_name
-  while IFS= read -r udid || [ -n "$udid" ]; do
+  local line udid owner device_name owned_name
+  while IFS= read -r line || [ -n "$line" ]; do
+    udid=${line%% *}
+    owner=
+    [ "$udid" = "$line" ] || owner=${line#* }
     if ! check_is_udid "$udid"; then
-      printf '%s\n' "$udid" >> "$done_file"
+      printf '%s\n' "$line" >> "$done_file"
       continue
     fi
-    device_name=$(sed -n "s/^[[:space:]]*\(.*\) ($udid).*/\1/p" "$all_file" | head -n 1)
+    device_name=$(read_listed_device_name "$all_file" "$udid")
+    owned_name="$ios_device_prefix*"
+    [ -z "$owner" ] || owned_name="$ios_device_prefix$owner"
+    # Unquoted on purpose: an old line's pattern is a glob; a copy's name holds no glob character (check_name).
     case $device_name in
-      '') printf '%s\n' "$udid" >> "$done_file" ;;
-      "$ios_device_prefix"*)
+      '') printf '%s\n' "$line" >> "$done_file" ;;
+      $owned_name)
         if run_bounded "$ios_device_delete_sec" xcrun simctl delete "$udid" > /dev/null 2>&1; then
           say "deleted the simulator $device_name ($udid) of a project copy that was removed"
-          printf '%s\n' "$udid" >> "$done_file"
+          printf '%s\n' "$line" >> "$done_file"
         else
           say "the simulator $device_name ($udid) of a removed project copy could not be deleted now; it is tried again at the next job that needs iOS"
         fi
         ;;
-      *) printf '%s\n' "$udid" >> "$done_file" ;;
+      *) printf '%s\n' "$line" >> "$done_file" ;;
     esac
   done < "$retired_file"
   # The list is rewritten under the index lock, from what it holds NOW: a copy removed meanwhile appends to it under the same lock.
@@ -1952,7 +1965,7 @@ end_job_for_lost_simulator() {
 }
 
 # The watch over the job's simulator ($1 = UDID, $2 = runtime root, $3 = the job script's pid) while its command runs: a look every simulator_watch_sec, for as long as the job is in phase `running`, its script lives and
-# it was not told to stop (`$jd/simulator-watch.stop`, looked at every second and again right before it acts). It runs in the job's own session (on an always-on Mac the System session, whose CoreSimulator may not even
+# it was not told to stop (`$jd/simulator-watch.stop`, looked at every 0.2 s and again right before it acts). It runs in the job's own session (on an always-on Mac the System session, whose CoreSimulator may not even
 # see the device): `ps` and the mount are the same from every session, `simctl` is not.
 watch_job_simulator() {
   local udid=$1 root=$2 owner=$3 watch waited
@@ -1964,10 +1977,11 @@ watch_job_simulator() {
   tracked_parent=
   while :; do
     waited=0
-    while [ "$waited" -lt "$simulator_watch_sec" ]; do
+    # A fifth of a second at a time: the job's end waits for the watch to see its stop, and a `sleep` the watch leaves behind when it is KILLed outlives it by no more.
+    while [ "$waited" -lt $((simulator_watch_sec * 5)) ]; do
       check_simulator_watch_stopped && return 0
       kill -0 "$owner" 2> /dev/null || return 0
-      sleep 1
+      sleep 0.2
       waited=$((waited + 1))
     done
     check_simulator_watch_stopped && return 0
@@ -1986,10 +2000,11 @@ start_simulator_watch() {
   [ -n "${ios_udid:-}" ] || return 0
   local root owner=$$
   root=$(read_file "$proj/ios-simulator-root")
-  rm -f "$jd/simulator-watch.stop"
+  rm -f "$jd/simulator-watch.stop" "$jd/simulator-watch.done"
   (
     trap '' TERM INT HUP
     watch_job_simulator "$ios_udid" "$root" "$owner"
+    : > "$jd/simulator-watch.done"
   ) &
   simulator_watch_pid=$!
   printf '%s\n' "$simulator_watch_pid" > "$jd/simulator-watch.pid"
@@ -2002,17 +2017,17 @@ check_process_runs() {
   [ -n "$state" ] && [ "${state#Z}" = "$state" ]
 }
 
-# Stop the watch and wait for it: it is told to stop (it looks every second), given simulator_watch_stop_sec, and only a watch that is still this script's child after that gets a KILL; then it is reaped (`wait`, its
-# report thrown away). Called first thing in `finish_job`, so the watch never judges a job whose command is over and is gone before the device is shut down.
+# Stop the watch and wait for it: it is told to stop (it looks every 0.2 s) and given simulator_watch_stop_sec to say it ended (`$jd/simulator-watch.done`, its last act); only a watch that did not, and is still this
+# script's child, gets a KILL; then it is reaped (`wait`, its report thrown away). Called first thing in `finish_job`, so the watch never judges a job whose command is over and is gone before the device is shut down.
 stop_simulator_watch() {
   [ -n "${simulator_watch_pid:-}" ] || return 0
   local pid=$simulator_watch_pid started=$SECONDS
   simulator_watch_pid=
   : > "$jd/simulator-watch.stop"
-  while check_process_runs "$pid" && [ $((SECONDS - started)) -lt "$simulator_watch_stop_sec" ]; do
-    nap 0.1
+  while [ ! -f "$jd/simulator-watch.done" ] && [ $((SECONDS - started)) -lt "$simulator_watch_stop_sec" ]; do
+    nap 0.05
   done
-  if check_process_runs "$pid" && [ "$(run_bounded "$ps_call_sec" ps -o ppid= -p "$pid" 2> /dev/null | tr -d ' ')" = "$$" ]; then
+  if [ ! -f "$jd/simulator-watch.done" ] && check_process_runs "$pid" && [ "$(run_bounded "$ps_call_sec" ps -o ppid= -p "$pid" 2> /dev/null | tr -d ' ')" = "$$" ]; then
     kill -KILL "$pid" 2> /dev/null
   fi
   { wait "$pid"; } 2> /dev/null
@@ -2054,92 +2069,198 @@ list_simulator_runtime_mounts() {
   ' "$1"
 }
 
-# `<boot> <since> <fingerprint>` of `<work>/ios-runtimes.seen`: the runtimes as the last look saw them, and since when (record_boot, record_since, record_fingerprint). Fails when there is no such line.
-read_ios_runtime_record() {
-  record_boot=
-  record_since=
-  record_fingerprint=
-  read -r record_boot record_since record_fingerprint < "$1/ios-runtimes.seen" 2> /dev/null
-  case "$record_boot$record_since$record_fingerprint" in '' | *[!0-9]*) return 1 ;; esac
+# `<runtime identifier> <udid> <name>` of the device whose UDID is $2 in `xcrun simctl list devices -j` (file $1): the runtime a device is made of, read from the key of the array that holds it (one key per line, as simctl
+# prints it). Nothing when the device is not listed.
+read_listed_device() {
+  awk -v wanted="$2" '
+    function text_value(line) {
+      sub(/^[^:]*:[ \t]*"/, "", line)
+      sub(/".*$/, "", line)
+      return line
+    }
+    {
+      line = $0; opens = gsub(/\{/, "", line)
+      line = $0; closes = gsub(/\}/, "", line)
+      if (depth == 2 && $0 ~ /^[ \t]*"[^"]+"[ \t]*:[ \t]*\[/) { runtime = $0; sub(/^[ \t]*"/, "", runtime); sub(/".*$/, "", runtime) }
+      if (depth == 3) {
+        if ($0 ~ /^[ \t]*"udid"[ \t]*:/) udid = text_value($0)
+        else if ($0 ~ /^[ \t]*"name"[ \t]*:/) name = text_value($0)
+      }
+      before = depth
+      depth += opens - closes
+      if (before >= 3 && depth < 3) {
+        if (udid == wanted && udid != "") { print runtime, udid, name; exit }
+        udid = ""; name = ""
+      }
+    }
+  ' "$1"
 }
 
-# May an iOS job of work dir $1 boot its simulator now, as far as the runtimes go? Returns 0 (yes) or 1 (wait, with runtime_settle_reason). See ios_settle_boot_window_sec. The job's runtime is ios_runtime (the one its device
-# is made of; every runtime when there is none), and it is usable when one of its images is Ready and mounted. Outside the window after a start, a runtime that is not listed, or a simctl that cannot list them (an Xcode
-# without `simctl runtime`), is no reason to wait.
+# The name `simctl list devices` (text, file $1) gives device $2, or nothing when it does not list it.
+read_listed_device_name() {
+  check_is_udid "$2" || return 0
+  sed -n "s/^[[:space:]]*\(.*\) ($2).*/\1/p" "$1" | head -n 1
+}
+
+# What is left of the time a settling check may take (`ios_settle_deadline`, in $SECONDS), capped at $1 and never below 1: a query or a sleep inside it never runs past the deadline by more than a second.
+get_settle_budget() {
+  local left=$1
+  if [ -n "${ios_settle_deadline:-}" ]; then
+    left=$((ios_settle_deadline - SECONDS))
+    [ "$left" -le "$1" ] || left=$1
+  fi
+  [ "$left" -ge 1 ] || left=1
+  printf '%s' "$left"
+}
+
+# The runtime the job's `ios-device` step will boot (sets settle_runtime): the runtime of the device recorded for this copy when `simctl list devices -j` lists it under this copy's own name — a device kept from job to job
+# stays on its runtime after a newer one is installed — else the runtime the iOS check picked for a new device (ios_runtime). Fails when simctl cannot list the devices.
+resolve_settle_runtime() {
+  local list_file="$work/tmp/ios-devices-json.$$" udid listed
+  settle_runtime=${ios_runtime:-}
+  udid=$(read_file "$proj/ios-simulator")
+  check_is_udid "$udid" || return 0
+  if ! run_bounded "$(get_settle_budget "$ios_runtime_list_sec")" xcrun simctl list devices -j > "$list_file" 2> /dev/null; then
+    rm -f "$list_file"
+    return 1
+  fi
+  listed=$(read_listed_device "$list_file" "$udid")
+  rm -f "$list_file"
+  # `<runtime> <udid> <name>`: the name may hold spaces, the runtime and the UDID do not.
+  if [ -n "$listed" ] && [ "${listed#* * }" = "$ios_device_prefix$slug" ]; then
+    settle_runtime=${listed%% *}
+  fi
+  return 0
+}
+
+# A runtime's identifier as a person reads it: `iOS-27-1` for `com.apple.CoreSimulator.SimRuntime.iOS-27-1`.
+get_short_runtime_name() {
+  printf '%s' "${1##*.}"
+}
+
+# The record of the runtime $2 for work dir $1: `<boot> <since> <last> <fingerprint>` in `<work>/ios-runtimes/<runtime>.seen` — the streak of looks that found it usable on the same mounts (since when, the last look)
+# for the start of the system `<boot>`. Sets record_boot, record_since, record_last, record_fingerprint; fails when there is no whole record.
+read_ios_runtime_record() {
+  local record_file="$1/ios-runtimes/$2.seen"
+  record_boot=
+  record_since=
+  record_last=
+  record_fingerprint=
+  [ -n "$2" ] && [ -f "$record_file" ] || return 1
+  read -r record_boot record_since record_last record_fingerprint < "$record_file" 2> /dev/null
+  local field
+  for field in "$record_boot" "$record_since" "$record_last" "$record_fingerprint"; do
+    case $field in '' | *[!0-9]*) return 1 ;; esac
+  done
+  return 0
+}
+
+# May an iOS job of work dir $1 boot its simulator now, as far as the runtimes go? Returns 0 (yes) or 1 (wait, with runtime_settle_reason, short enough for a line of `runners`). The runtime looked at is the one the job will
+# boot (`resolve_settle_runtime`), usable when one of its images is Ready and mounted (`simctl runtime list -j`). Stability — the same mounts for ios_runtime_stable_sec, in looks no more than ios_runtime_max_gap_sec apart,
+# kept per system start and runtime in `<work>/ios-runtimes/<runtime>.seen` — is asked while the system started less than ios_settle_boot_window_sec ago (runtime_in_window=1), and when $2 is 1: a wait that began in the
+# window keeps asking it after the window closes. Any look that is not a usable runtime (simctl cannot list, the runtime is not listed, no image Ready and mounted) breaks the streak. Outside the window and with
+# no stability asked, a runtime that is not listed or a simctl that cannot list is no reason to wait.
 check_ios_runtimes_settled() {
-  local work_dir=$1 boot now in_window=0 list_file entries unready fingerprint since
+  local work_dir=$1 is_stability_kept=${2:-0} boot now list_file entries fingerprint since short is_stability_asked=0
   runtime_settle_reason=
+  runtime_in_window=0
   boot=$(read_system_boot_epoch)
   now=$(date +%s)
   if [ -n "$boot" ] && [ "$now" -ge "$boot" ] && [ $((now - boot)) -lt "$ios_settle_boot_window_sec" ]; then
-    in_window=1
+    runtime_in_window=1
   fi
-  mkdir -p "$work_dir/tmp" 2> /dev/null
-  list_file="$work_dir/tmp/ios-runtimes.$$"
-  if ! run_bounded "$ios_runtime_list_sec" xcrun simctl runtime list -j > "$list_file" 2> /dev/null; then
-    rm -f "$list_file"
-    [ "$in_window" -eq 1 ] || return 0
-    runtime_settle_reason="simctl cannot list the Simulator runtimes yet"
+  [ "$runtime_in_window" -eq 1 ] || [ "$is_stability_kept" -eq 1 ] && is_stability_asked=1
+  mkdir -p "$work_dir/tmp" "$work_dir/ios-runtimes" 2> /dev/null
+  if ! resolve_settle_runtime; then
+    [ "$is_stability_asked" -eq 1 ] || return 0
+    rm -f "$work_dir/ios-runtimes/${settle_runtime:-all}.seen"
+    runtime_settle_reason="simctl cannot list the devices yet"
     return 1
   fi
-  entries=$(list_simulator_runtime_mounts "$list_file" "${ios_runtime:-}")
+  short=$(get_short_runtime_name "${settle_runtime:-the runtime}")
+  list_file="$work_dir/tmp/ios-runtimes.$$"
+  if ! run_bounded "$(get_settle_budget "$ios_runtime_list_sec")" xcrun simctl runtime list -j > "$list_file" 2> /dev/null; then
+    rm -f "$list_file"
+    [ "$is_stability_asked" -eq 1 ] || return 0
+    rm -f "$work_dir/ios-runtimes/${settle_runtime:-all}.seen"
+    runtime_settle_reason="simctl cannot list the runtimes yet"
+    return 1
+  fi
+  entries=$(list_simulator_runtime_mounts "$list_file" "$settle_runtime")
   rm -f "$list_file"
   if [ -z "$entries" ]; then
-    [ "$in_window" -eq 1 ] || return 0
-    runtime_settle_reason="the Simulator runtime ${ios_runtime:-of the job} is not mounted yet"
+    [ "$is_stability_asked" -eq 1 ] || return 0
+    rm -f "$work_dir/ios-runtimes/${settle_runtime:-all}.seen"
+    runtime_settle_reason="runtime $short not mounted yet"
     return 1
   fi
   # Outside the window only the job's own runtime is waited for: one the job does not use, broken for good, must not hold every job.
-  [ "$in_window" -eq 1 ] || [ -n "${ios_runtime:-}" ] || return 0
+  [ "$is_stability_asked" -eq 1 ] || [ -n "$settle_runtime" ] || return 0
   # One usable image of the runtime is enough: a second, stale one that stays Unusable (two builds of one iOS version) must not hold every job.
   if [ -z "$(printf '%s\n' "$entries" | awk -F '\t' '$2 == "Ready" && $3 != "-" { print; exit }')" ]; then
-    unready=$(printf '%s\n' "$entries" | awk -F '\t' '{ print $1 " (" ($2 == "-" ? "no state" : $2) ($3 == "-" ? ", not mounted" : "") ")"; exit }')
-    runtime_settle_reason="the Simulator runtime $unready is not ready yet"
+    rm -f "$work_dir/ios-runtimes/${settle_runtime:-all}.seen"
+    runtime_settle_reason="runtime $short not ready ($(printf '%s\n' "$entries" | awk -F '\t' '{ print ($2 == "-" ? "no state" : $2) ($3 == "-" ? ", unmounted" : ""); exit }'))"
     return 1
   fi
-  [ "$in_window" -eq 1 ] || return 0
-  # The same runtimes on the same mounts as at the last look: a remount gives a runtime a new mount path, so two looks apart that agree mean none happened in between.
+  [ "$is_stability_asked" -eq 1 ] || return 0
+  # The same images on the same mounts as at the last look: a remount gives a runtime a new mount path. Only looks close enough together count as one streak: a long gap may have hidden a remount and back.
   fingerprint=$(printf '%s\n' "$entries" | sort | cksum | awk '{ print $1 }')
   since=$now
-  if read_ios_runtime_record "$work_dir" && [ "$record_boot" = "$boot" ] && [ "$record_fingerprint" = "$fingerprint" ]; then
+  if read_ios_runtime_record "$work_dir" "${settle_runtime:-all}" && [ "$record_boot" = "${boot:-0}" ] && [ "$record_fingerprint" = "$fingerprint" ] && [ $((now - record_last)) -le "$ios_runtime_max_gap_sec" ]; then
     since=$record_since
-  else
-    printf '%s %s %s\n' "$boot" "$now" "$fingerprint" > "$work_dir/ios-runtimes.seen.$$" && mv "$work_dir/ios-runtimes.seen.$$" "$work_dir/ios-runtimes.seen"
   fi
+  printf '%s %s %s %s\n' "${boot:-0}" "$since" "$now" "$fingerprint" > "$work_dir/ios-runtimes/${settle_runtime:-all}.seen.$$" && mv "$work_dir/ios-runtimes/${settle_runtime:-all}.seen.$$" "$work_dir/ios-runtimes/${settle_runtime:-all}.seen"
   [ $((now - since)) -ge "$ios_runtime_stable_sec" ] && return 0
-  runtime_settle_reason="the Mac started $(((now - boot) / 60)) min ago and its Simulator runtimes were last (re)mounted $((now - since)) s ago - waiting until they stay mounted for $((ios_runtime_stable_sec / 60)) min (Xcode known issue 191574717)"
+  runtime_settle_reason="runtime $short mounted $((now - since)) s ago, needs $((ios_runtime_stable_sec / 60)) min stable"
   return 1
 }
 
-# Hold the `ios-device` step of work dir $1 until the runtimes have settled (`check_ios_runtimes_settled`), looking every ios_runtime_poll_sec, for ios_runtime_settle_max_sec at most. While it waits, the reason is in
-# `<work>/ios-runtimes.wait` (rewritten at every look, so `probe` can tell a live wait from one a kill left behind) and said in the job's log once a minute. Always returns 0: a wait that ran out goes on, and says so.
+# Hold the `ios-device` step of work dir $1 until the runtimes have settled (`check_ios_runtimes_settled`), looking every ios_runtime_poll_sec, never past its own deadline of ios_runtime_settle_max_sec: every query and
+# sleep inside it is cut to what is left (`get_settle_budget`). A wait that began while the system had just started keeps asking for stability after that window closes, until stable or its deadline. While it waits,
+# the reason is in `<work>/ios-runtimes.wait` (rewritten at every look, so `probe` can tell a live wait from one a kill left behind) and said in the job's log once a minute. Always returns 0: a wait that ran out goes on,
+# and says so — in other words than a settled one.
 wait_for_ios_runtimes() {
-  local work_dir=$1 started=$SECONDS said_at=
+  local work_dir=$1 started=$SECONDS said_at= is_stability_kept=0 nap_sec
   local note="$work_dir/ios-runtimes.wait"
-  while ! check_ios_runtimes_settled "$work_dir"; do
-    if [ $((SECONDS - started)) -ge "$ios_runtime_settle_max_sec" ]; then
-      say "the Simulator runtimes did not settle in $((ios_runtime_settle_max_sec / 60)) min ($runtime_settle_reason): booting the simulator anyway"
-      rm -f "$note"
-      return 0
+  ios_settle_deadline=$((SECONDS + ios_runtime_settle_max_sec))
+  while :; do
+    if [ "$SECONDS" -ge "$ios_settle_deadline" ]; then
+      say "the Simulator runtimes did not settle in $((ios_runtime_settle_max_sec / 60)) min (${runtime_settle_reason:-no look finished}): booting the simulator anyway"
+      break
     fi
+    if check_ios_runtimes_settled "$work_dir" "$is_stability_kept"; then
+      [ -z "$said_at" ] || say "the Simulator runtimes have settled after $((SECONDS - started)) s: booting the simulator"
+      break
+    fi
+    [ "$runtime_in_window" -eq 1 ] && is_stability_kept=1
     { printf '%s\n' "$runtime_settle_reason" > "$note.tmp.$$" && mv "$note.tmp.$$" "$note"; } 2> /dev/null
     if [ -z "$said_at" ] || [ $((SECONDS - said_at)) -ge 60 ]; then
       say "waiting before the simulator boots: $runtime_settle_reason"
       said_at=$SECONDS
     fi
-    sleep "$ios_runtime_poll_sec"
+    [ "$SECONDS" -lt "$ios_settle_deadline" ] || continue
+    nap_sec=$(get_settle_budget "$ios_runtime_poll_sec")
+    sleep "$nap_sec"
   done
-  [ -z "$said_at" ] || say "the Simulator runtimes have settled after $((SECONDS - started)) s: booting the simulator"
+  ios_settle_deadline=
   rm -f "$note"
   return 0
 }
 
-# What `probe` adds to an `ios: yes` while iOS jobs are held for the runtimes: the reason a waiting step wrote lately, or — the Mac started within the window and its runtimes have not been seen settled since — that a job
-# would wait now. Nothing otherwise. The probe never asks simctl itself: on an always-on Mac it runs in the System session, which may not see the runtimes.
+# Does this runner give a job that needs iOS a device of its own — the step that waits for the runtimes, boots it and watches it? A paired runner whose iOS check passed and names a device type. `prepare_job_simulator`
+# and `probe` ask the same: only a job that really waits is said to.
+check_runner_gives_job_devices() {
+  [ -n "$runner_state" ] && [ "$ios_boot_status" = ok ] && [ -n "$ios_device_type" ]
+}
+
+# What `probe` puts first in an `ios: yes` while iOS jobs are held for the runtimes (short: `runners` shows 80 characters of the line): the reason a waiting step wrote lately, or — the system started within the
+# window and the check's runtime has not been seen settled since — that a job would wait now. Nothing otherwise, and nothing on a runner whose jobs do not go through that step. The probe never asks simctl itself: on an
+# always-on Mac it runs in the System session, which may not see the runtimes.
 describe_ios_runtime_wait() {
   local note="$work/ios-runtimes.wait" boot now age
+  check_runner_gives_job_devices || return 0
   if [ -f "$note" ] && [ -n "$(find "$note" -maxdepth 0 -mmin -"$ios_runtime_wait_note_fresh_min" 2> /dev/null)" ]; then
-    printf 'iOS jobs wait: %s' "$(head -n 1 "$note" | tr -d '[:cntrl:]' | cut -c1-200)"
+    printf 'iOS jobs held: %s' "$(head -n 1 "$note" | tr -d '[:cntrl:]' | cut -c1-60)"
     return 0
   fi
   boot=$(read_system_boot_epoch)
@@ -2147,10 +2268,21 @@ describe_ios_runtime_wait() {
   now=$(date +%s)
   age=$((now - boot))
   [ "$age" -ge 0 ] && [ "$age" -lt "$ios_settle_boot_window_sec" ] || return 0
-  if read_ios_runtime_record "$work" && [ "$record_boot" = "$boot" ] && [ $((now - record_since)) -ge "$ios_runtime_stable_sec" ]; then
+  if read_ios_runtime_record "$work" "${ios_runtime:-all}" && [ "$record_boot" = "$boot" ] && [ $((record_last - record_since)) -ge "$ios_runtime_stable_sec" ]; then
     return 0
   fi
-  printf 'iOS jobs wait up to %s min more: the Mac started %s min ago and its Simulator runtimes may still be remounted' "$(((ios_settle_boot_window_sec - age + 59) / 60))" "$((age / 60))"
+  printf 'iOS jobs held up to %s min: Mac restarted %s min ago' "$(((ios_settle_boot_window_sec - age + 59) / 60))" "$((age / 60))"
+}
+
+# Is runtime $1 one whose wallpaper extensions are turned off — iOS 27 or newer, where the burst was measured (2026-12-16, iOS 27.1)? An older or unknown runtime is left as it is.
+check_runtime_gets_quiet_wallpaper() {
+  local major
+  case $1 in
+    *.SimRuntime.iOS-[0-9]*) major=${1##*.SimRuntime.iOS-}; major=${major%%-*} ;;
+    *) return 1 ;;
+  esac
+  case $major in '' | *[!0-9]*) return 1 ;; esac
+  [ "$major" -ge 27 ]
 }
 
 # Turn off the wallpaper (Poster) extensions inside booted device $1: on every boot PosterBoard pre-renders its gallery — about 50 extension processes on 2026-12-16, each near a full core, while the job builds and launches.
@@ -2189,12 +2321,14 @@ record_simulator_root() {
   return 0
 }
 
-# `ios-device <work> <slug>`: the project copy's own Simulator device, ready — run BY the job as a step before its command (so on an always-on Mac in the login session, like every iOS step). The retired devices go first;
-# then the device recorded in `p/<slug>/ios-simulator` is kept if `simctl list devices available` still has it, else (never made, or its runtime is gone) a new `charness-<slug>` is made of the device type and runtime the
-# runner's last passing iOS check used, and recorded; it is booted and waited for. Exit 0: the recorded device is booted. Anything else says why on stdout (the job's log) and exits 1: the job then runs without
-# REMOTE_RUN_IOS_SIMULATOR_UDID — a booted device nobody names is no harm, and the `xcrun` guard still protects the others.
+# `ios-device <work> <slug> <job>`: the project copy's own Simulator device, ready — run BY the job as a step before its command (so on an always-on Mac in the login session, like every iOS step). First it waits for the
+# runtime it will boot to settle (`wait_for_ios_runtimes`); the retired devices go next; then the device recorded in `p/<slug>/ios-simulator` is kept if `simctl list devices available` lists it under this copy's own name
+# `charness-<slug>` — a record that names any other device (another copy's) is dropped and that device is left alone — else a new `charness-<slug>` is made of the device type and runtime the runner's last passing iOS
+# check used, and recorded. The device chosen is PINNED for the job (`$jd/ios-udid`) before anything is done to it: the job's command gets it, and the shutdown at the job's end uses it — never the copy's record read
+# again. It is booted and waited for. Exit 0: the pinned device is booted. Anything else says why on stdout (the job's log) and exits 1: the job then runs without REMOTE_RUN_IOS_SIMULATOR_UDID — a booted device nobody
+# names is no harm, and the `xcrun` guard still protects the others.
 cmd_ios_device() {
-  set_paths "$1" "$2" ""
+  set_paths "$1" "$2" "${3:-}"
   read_runner_state
   if [ "$ios_boot_status" != ok ] || [ -z "$ios_device_type" ]; then
     say "no simulator of its own: the runner's iOS check has not passed with a device type"
@@ -2205,20 +2339,24 @@ cmd_ios_device() {
     return 1
   fi
   mkdir -p "$work/tmp" 2> /dev/null
+  local pin_file=
+  [ -z "${jd:-}" ] || { pin_file="$jd/ios-udid"; rm -f "$pin_file"; }
   # Right after the Mac started, its runtimes are still being mounted and remounted: a simulator booted now may die under the job (see ios_settle_boot_window_sec).
   wait_for_ios_runtimes "$work"
   delete_retired_simulators "$work"
-  local device_name="$ios_device_prefix$slug" udid available_file="$work/tmp/ios-available.$$" output_file="$work/tmp/ios-step.$$"
+  local device_name="$ios_device_prefix$slug" udid listed_name all_file="$work/tmp/ios-all.$$" available_file="$work/tmp/ios-available.$$" output_file="$work/tmp/ios-step.$$" device_runtime=
   udid=$(read_file "$proj/ios-simulator")
   if ! run_bounded "$ios_device_list_sec" xcrun simctl list devices available > "$available_file" 2>&1; then
     say "no simulator of its own: simctl cannot list the simulators ($(tail -n 1 "$available_file" | cut -c1-200))"
     rm -f "$available_file"
     return 1
   fi
-  if check_is_udid "$udid" && grep -qF "($udid)" "$available_file"; then
+  listed_name=$(read_listed_device_name "$available_file" "$udid")
+  if check_is_udid "$udid" && [ "$listed_name" = "$device_name" ]; then
     say "using the simulator $device_name ($udid) of this project's copy"
+    device_runtime=${settle_runtime:-}
   else
-    # The device is not listed as available - or there is none yet. A session that sees no runtime lists nothing as available: that is no word for a device being gone, and none for making one.
+    # The device is not listed as available under this copy's name - or there is none yet. A session that sees no runtime lists nothing as available: that is no word for a device being gone, and none for making one.
     count_visible_simulator_runtimes "$work"
     if [ "$simctl_runtime_list_code" -ne 0 ] || [ "${simctl_runtime_count:-0}" -eq 0 ]; then
       say "no simulator of its own: this session sees no Simulator runtime, so no device can be told gone or made (CoreSimulator may still be starting)"
@@ -2226,8 +2364,17 @@ cmd_ios_device() {
       return 1
     fi
     if [ -n "$udid" ]; then
-      say "the simulator of this project's copy ($udid) is gone or unavailable: making a new one"
-      retire_copy_simulator "$work" "$proj"
+      run_bounded "$ios_device_list_sec" xcrun simctl list devices > "$all_file" 2> /dev/null || : > "$all_file"
+      listed_name=$(read_listed_device_name "$all_file" "$udid")
+      rm -f "$all_file"
+      case $listed_name in
+        "$device_name")
+          say "the simulator of this project's copy ($udid) is unavailable: making a new one"
+          retire_copy_simulator "$work" "$proj"
+          ;;
+        '') say "the simulator of this project's copy ($udid) is gone: making a new one" ;;
+        *) say "the recorded simulator ($udid) is $listed_name, not this copy's: it is left alone, and a new one is made" ;;
+      esac
       rm -f "$proj/ios-simulator"
     fi
     if ! run_bounded "$ios_device_create_sec" xcrun simctl create "$device_name" "$ios_device_type" ${ios_runtime:+"$ios_runtime"} > "$output_file" 2>&1; then
@@ -2246,7 +2393,14 @@ cmd_ios_device() {
       rm -f "$available_file" "$output_file" "$proj/ios-simulator.tmp.$$"
       return 1
     fi
+    device_runtime=${ios_runtime:-}
     say "made the simulator $device_name ($udid) for this project's copy"
+  fi
+  # The job's own device from here on: whatever the copy's record says later, the job's end shuts THIS one down (also when the boot below fails).
+  if [ -n "$pin_file" ] && ! { printf '%s\n' "$udid" > "$pin_file.tmp.$$" && mv "$pin_file.tmp.$$" "$pin_file"; } 2> /dev/null; then
+    say "no simulator of its own: the device $udid could not be pinned for this job"
+    rm -f "$available_file" "$output_file" "$pin_file.tmp.$$"
+    return 1
   fi
   # An app a dead simulator of this device left running (a job that was SIGKILLed never reached its shutdown step) goes before the device boots again.
   end_device_leftover_processes "$udid"
@@ -2261,7 +2415,7 @@ cmd_ios_device() {
     rm -f "$available_file" "$output_file"
     return 1
   fi
-  quiet_device_wallpaper "$udid" "$output_file"
+  check_runtime_gets_quiet_wallpaper "$device_runtime" && quiet_device_wallpaper "$udid" "$output_file"
   record_simulator_root "$udid" "$output_file"
   rm -f "$available_file" "$output_file"
   say "the simulator $device_name ($udid) is booted"
@@ -3975,19 +4129,19 @@ prepare_job_simulator() {
   ios_udid=
   [ -f "$jd/needs-ios" ] || return 0
   read_runner_state
-  if [ -z "$runner_state" ] || [ "$ios_boot_status" != ok ] || [ -z "$ios_device_type" ]; then
+  if ! check_runner_gives_job_devices; then
     say "no simulator of its own for this job: this runner has no passing iOS check that names a device type, so REMOTE_RUN_IOS_SIMULATOR_UDID is not set and the job shares the simulators that are there"
     return 0
   fi
   set_phase simulator
   say "preparing the simulator of this project's copy ($ios_device_prefix$slug)"
   ios_device_step_started=1
-  run_step "$tree" "bash $(quote_word "$(get_script_path)") ios-device $(quote_word "$work") $(quote_word "$slug")"
+  run_step "$tree" "bash $(quote_word "$(get_script_path)") ios-device $(quote_word "$work") $(quote_word "$slug") $(quote_word "$job")"
   if [ "$step_code" -ne 0 ]; then
     say "the simulator of this project's copy could not be prepared (exit $step_code, see above): REMOTE_RUN_IOS_SIMULATOR_UDID is not set for this job"
     return 0
   fi
-  ios_udid=$(read_file "$proj/ios-simulator")
+  ios_udid=$(read_file "$jd/ios-udid")
   if ! check_is_udid "$ios_udid"; then
     ios_udid=
     say "the simulator step left no usable device id: REMOTE_RUN_IOS_SIMULATOR_UDID is not set for this job"
@@ -4001,7 +4155,8 @@ shutdown_job_simulator() {
   [ "$ios_device_step_started" -eq 1 ] || return 0
   ios_device_step_started=0
   local udid was_killed=$killed
-  udid=$(read_file "$proj/ios-simulator")
+  # The device the step pinned for this job (`$jd/ios-udid`, written before it booted it — so a boot that failed is shut down too); none pinned, nothing to shut down: never the copy's record, which may name another device by now.
+  udid=$(read_file "$jd/ios-udid")
   check_is_udid "$udid" || return 0
   # The phase tells a `kill` that is about to SIGKILL the group that this step is under way (`kill_job` waits for it).
   set_phase simulator-off

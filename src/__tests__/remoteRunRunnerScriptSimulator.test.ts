@@ -4,7 +4,7 @@
  * its id as REMOTE_RUN_IOS_SIMULATOR_UDID; at the job's end — also after a kill or a timeout — the device is shut down (never erased, never `all`). The devices of copies that were removed (the retired list)
  * are deleted by the next step, and only those whose name starts `charness-`. Anything that goes wrong costs the job its device, not its run: a line in the log and no variable. Every `simctl` call
  * is bounded. The Simulator is a stand-in (`remoteRunRunnerJobKit.ts`) that keeps devices as files, so a test reads their state and the calls made. The cases of the job's END (a timeout, a kill, a TERM at the
- * wrong moment, the shutdown step) are in `remoteRunRunnerScriptSimulatorEnd.test.ts`; the two share `remoteRunRunnerScriptSimulatorKit.ts` (one file ran past 80 s alone, and a loaded box cuts a unit file at 2 minutes).
+ * wrong moment, the shutdown step) are in `remoteRunRunnerScriptSimulatorEnd.test.ts`, those of a device that cannot be had or used the usual way in `remoteRunRunnerScriptSimulatorFallback.test.ts`; they share `remoteRunRunnerScriptSimulatorKit.ts` (one file ran past 80 s alone, and a loaded box cuts a unit file at 2 minutes).
  *
  * rsync is needed for the jobs (the apply step): a local run without it is SKIPPED with the reason, CI installs it and fails without.
  *
@@ -26,7 +26,7 @@ import {
   runtimeId,
 } from './remoteRunRunnerJobKit';
 import { scriptPath, startRunnerStandIn, writeFile } from './remoteRunRunnerScriptKit';
-import { getSeenFile, iosJob, root, rsyncSkip, sims, slugA, slugB, state, udidOne, udidTwo, useSimulatorHarness } from './remoteRunRunnerScriptSimulatorKit';
+import { getSeenFile, iosJob, rsyncSkip, sims, slugA, slugB, state, udidOne, udidTwo, useSimulatorHarness } from './remoteRunRunnerScriptSimulatorKit';
 
 useSimulatorHarness();
 
@@ -52,8 +52,7 @@ describe('the device of a project copy, job after job', { skip: rsyncSkip }, () 
       `simctl create charness-${slugA} ${deviceTypeId} ${runtimeId}`,
       `simctl boot ${udidOne}`,
       `simctl bootstatus ${udidOne}`,
-      `simctl spawn ${udidOne} launchctl disable user/foreground/com.apple.PosterBoard`,
-      `simctl spawn ${udidOne} launchctl bootout user/foreground/com.apple.PosterBoard`,
+      // No wallpaper calls: the check's runtime here is iOS 18.2 (they are for iOS 27 and newer — `remoteRunRunnerScriptSimulatorHealth.test.ts`).
       `simctl shutdown ${udidOne}`,
     ]);
     const allCalls = readFakeCalls(sims);
@@ -99,8 +98,8 @@ describe('the device of a project copy, job after job', { skip: rsyncSkip }, () 
     assert.equal(second.exit, '0', second.log);
     assert.equal(readSeenUdid(), udidTwo);
     assert.equal(readRecordedUdid(slugA), udidTwo);
-    assert.deepEqual(readRetired(), [udidOne]);
-    assert.ok(second.log.includes(`remote-run: the simulator of this project's copy (${udidOne}) is gone or unavailable: making a new one`), second.log);
+    assert.deepEqual(readRetired(), [`${udidOne} ${slugA}`], 'retired with the copy it belongs to');
+    assert.ok(second.log.includes(`remote-run: the simulator of this project's copy (${udidOne}) is unavailable: making a new one`), second.log);
     const third = runJob(state.workDir, iosJob(slugA, 'box1-cccccc'), sims.environment);
     assert.equal(third.exit, '0', third.log);
     assert.ok(readFakeCalls(sims).includes(`simctl delete ${udidOne}`));
@@ -147,69 +146,6 @@ describe('the retired list', { skip: rsyncSkip }, () => {
   });
 });
 
-describe('a job that cannot have a device of its own still runs', { skip: rsyncSkip }, () => {
-  const noDeviceWords = 'REMOTE_RUN_IOS_SIMULATOR_UDID is not set';
-
-  it('a runner with no passing iOS check that names a device type (a hand-made runner, a failed check, a check of an older utility) runs the job on the simulators that are there — said, with no simctl call', () => {
-    const handMade = path.join(root, 'hand-made-work');
-    fs.mkdirSync(handMade, { recursive: true });
-    const cases: Array<[string, string]> = [['hand-made', handMade], ['failed check', state.workDir], ['pass without a pair', state.workDir]];
-    cases.forEach(([title, workDir], index) => {
-      if (title === 'failed check') fs.writeFileSync(path.join(state.stateDir, 'ios-check.json'), `${JSON.stringify({ status: 'fail', checkedAtMs: 1, xcode: '16.2', reason: 'the Simulator did not boot' })}\n`);
-      if (title === 'pass without a pair') fs.writeFileSync(path.join(state.stateDir, 'ios-check.json'), `${JSON.stringify({ status: 'pass', checkedAtMs: 1, xcode: '16.2', reason: null })}\n`);
-      const outcome = runJob(workDir, iosJob(slugA, `box1-aaaaa${index}`), sims.environment);
-      assert.equal(outcome.exit, '0', `${title}: ${outcome.log}`);
-      assert.equal(readSeenUdid(), 'unset', title);
-      assert.ok(outcome.log.includes('remote-run: no simulator of its own for this job: this runner has no passing iOS check that names a device type'), `${title}\n${outcome.log}`);
-      assert.equal(fs.readFileSync(path.join(outcome.jobDir, 'runner-env'), 'utf8').includes('REMOTE_RUN_IOS_SIMULATOR_UDID'), false, title);
-    });
-    assert.deepEqual(readFakeCalls(sims), [], 'no simctl call at all');
-  });
-
-  it('a job that does not need iOS never touches the Simulator', () => {
-    const outcome = runJob(state.workDir, iosJob(slugA, 'box1-aaaaaa', { needsIos: false }), sims.environment);
-    assert.equal(outcome.exit, '0', outcome.log);
-    assert.equal(readSeenUdid(), 'unset');
-    assert.deepEqual(readFakeCalls(sims), []);
-  });
-
-  const failures: Array<[string, NodeJS.ProcessEnv, RegExp]> = [
-    ['simctl create fails', { FAKE_CREATE_FAIL: '1' }, /no simulator of its own: simctl create charness-app-aaaaaaaaaa failed \(Invalid device type/],
-    ['simctl boot fails', { FAKE_BOOT_FAIL: '1' }, /no simulator of its own: simctl boot 00000000-0000-0000-0000-000000000001 failed \(Unable to boot device because no login session\)/],
-    ['the device never finishes booting', { FAKE_BOOTSTATUS_FAIL: '1' }, /no simulator of its own: 00000000-0000-0000-0000-000000000001 did not finish booting in 180s/],
-  ];
-  for (const [title, environment, expected] of failures) {
-    it(`${title}: the job runs, exits 0, has no variable, and says why (and the step\'s failure is in its log)`, () => {
-      const outcome = runJob(state.workDir, iosJob(slugA, 'box1-aaaaaa'), { ...sims.environment, ...environment });
-      assert.equal(outcome.exit, '0', outcome.log);
-      assert.equal(readSeenUdid(), 'unset');
-      assert.match(outcome.log, expected);
-      assert.ok(outcome.log.includes(`could not be prepared (exit 1, see above): ${noDeviceWords} for this job`), outcome.log);
-      assert.equal(fs.readFileSync(path.join(outcome.jobDir, 'runner-env'), 'utf8').includes('REMOTE_RUN_IOS_SIMULATOR_UDID'), false);
-    });
-  }
-
-  it('a device that was made but did not boot is shut down at the end all the same — it is not left booting', () => {
-    runJob(state.workDir, iosJob(slugA, 'box1-aaaaaa'), { ...sims.environment, FAKE_BOOT_FAIL: '1' });
-    assert.ok(readFakeCalls(sims).includes(`simctl shutdown ${udidOne}`));
-  });
-});
-
-describe('a job that was given no number for its copy still knows its own device', { skip: rsyncSkip }, () => {
-  it('with every number taken there is no TMPDIR and no port block, but REMOTE_RUN_IOS_SIMULATOR_UDID is set - the guard and the tests would otherwise fall back to whichever device is booted', () => {
-    for (let number = 0; number < 100; number += 1) writeFile(state.workDir, `p/app-${number.toString().padStart(10, '0')}/index`, `${number}\n`);
-    const spec = iosJob(slugA, 'box1-aaaaaa', {
-      command: `printf '%s\\n' "UDID=\${REMOTE_RUN_IOS_SIMULATOR_UDID-unset}" "PORTS=\${REMOTE_RUN_PORT_BASE-unset}" > '${getSeenFile()}'`,
-    });
-    const outcome = runJob(state.workDir, spec, sims.environment);
-    assert.equal(outcome.exit, '0', outcome.log);
-    const seen = fs.readFileSync(getSeenFile(), 'utf8');
-    assert.match(seen, new RegExp(`^UDID=${udidOne}$`, 'm'));
-    assert.match(seen, /^PORTS=unset$/m);
-    assert.match(outcome.log, /all 100 numbers of project copies are taken/);
-  });
-});
-
 describe('the retired list is appended to under the lock that rewrites it', () => {
   it('a device is put on the list only once nobody holds the index lock: a rewrite in progress cannot drop the line', async () => {
     writeFile(state.workDir, `p/${slugA}/ios-simulator`, `${udidOne}\n`);
@@ -225,7 +161,7 @@ describe('the retired list is appended to under the lock that rewrites it', () =
     assert.deepEqual(readRetired(), [], 'the lock is held: nothing is appended behind the holder\'s back');
     fs.rmSync(path.join(state.workDir, 'tmp', 'index.lock'));
     assert.match(await retiring, /^retired$/m);
-    assert.deepEqual(readRetired(), [udidOne]);
+    assert.deepEqual(readRetired(), [`${udidOne} ${slugA}`]);
     assert.equal(fs.existsSync(path.join(state.workDir, 'tmp', 'index.lock')), false, 'the lock is given back');
   });
 
@@ -237,70 +173,7 @@ describe('the retired list is appended to under the lock that rewrites it', () =
     const startedAt = Date.now();
     const cleaned = spawnSync('bash', [scriptPath, 'clean', state.workDir, slugA], { encoding: 'utf8', env: getRunEnvironment(sims.environment), timeout: 60_000 });
     assert.match(cleaned.stdout, /^removed=/m, cleaned.stdout);
-    assert.deepEqual(readRetired(), [udidOne]);
+    assert.deepEqual(readRetired(), [`${udidOne} ${slugA}`]);
     assert.ok(Date.now() - startedAt < 10_000, `${Date.now() - startedAt} ms`);
-  });
-});
-
-describe('a CoreSimulator that sees no runtime', { skip: rsyncSkip }, () => {
-  it('does not make a job\'s device "gone": the recorded device is neither retired nor replaced, the job runs without one, and says why', () => {
-    runJob(state.workDir, iosJob(slugA, 'box1-aaaaaa'), sims.environment);
-    const callsBefore = readFakeCalls(sims).length;
-    const outcome = runJob(state.workDir, iosJob(slugA, 'box1-bbbbbb'), { ...sims.environment, FAKE_NO_RUNTIMES: '1' });
-    assert.equal(outcome.exit, '0', outcome.log);
-    assert.equal(readSeenUdid(), 'unset');
-    assert.equal(readRecordedUdid(slugA), udidOne, 'the record stays');
-    assert.deepEqual(readRetired(), [], 'nothing is retired, so nothing is deleted later');
-    assert.deepEqual(Object.keys(readFakeDevices(sims)), [udidOne], 'no second device was made');
-    assert.ok(readFakeCalls(sims).slice(callsBefore).every((call) => !/^simctl (create|delete)\b/.test(call)));
-    assert.ok(outcome.log.includes('remote-run: no simulator of its own: this session sees no Simulator runtime, so no device can be told gone or made'), outcome.log);
-  });
-
-  it('a session that sees its runtimes judges the device as before (the earlier case of an unavailable device is the test above)', () => {
-    runJob(state.workDir, iosJob(slugA, 'box1-aaaaaa'), sims.environment);
-    addFakeDevice(sims, udidOne, `charness-${slugA}`, 'Shutdown', false);
-    const outcome = runJob(state.workDir, iosJob(slugA, 'box1-bbbbbb'), sims.environment);
-    assert.equal(readSeenUdid(), udidTwo, outcome.log);
-    assert.deepEqual(readRetired(), [udidOne]);
-  });
-});
-
-describe('`ios-device` and `ios-device-shutdown` as steps', () => {
-  /** A subcommand run on its own, the way a job runs it as a step. */
-  function runSubcommand(args: string[], extraEnv: NodeJS.ProcessEnv = {}): { status: number | null; stdout: string } {
-    const result = spawnSync('bash', [scriptPath, ...args], { encoding: 'utf8', env: getRunEnvironment({ ...sims.environment, ...extraEnv }), timeout: 60_000 });
-    return { status: result.status, stdout: result.stdout };
-  }
-
-  it('shutdown takes a device id and nothing else: a word that is not one is refused before any simctl call', () => {
-    const refused = runSubcommand(['ios-device-shutdown', state.workDir, slugA, 'all']);
-    assert.equal(refused.status, 1);
-    assert.match(refused.stdout, /not shutting a simulator down: all is no device id/);
-    assert.equal(runSubcommand(['ios-device-shutdown', state.workDir, slugA, "x; echo 'oops'"]).status, 1);
-    assert.deepEqual(readFakeCalls(sims), []);
-  });
-
-  it('shutting down a device that is shut down is no failure', () => {
-    addFakeDevice(sims, udidOne, `charness-${slugA}`, 'Shutdown');
-    const done = runSubcommand(['ios-device-shutdown', state.workDir, slugA, udidOne]);
-    assert.equal(done.status, 0, done.stdout);
-  });
-
-  it('the step leaves nothing behind that holds its output: the watchdog of the bounded `simctl` call is ended although the step ignores TERM - a caller that reads the step\'s pipe is not kept waiting for the limit (60 s)', () => {
-    addFakeDevice(sims, udidOne, `charness-${slugA}`, 'Booted');
-    const startedAt = Date.now();
-    const done = runSubcommand(['ios-device-shutdown', state.workDir, slugA, udidOne]);
-    assert.equal(done.status, 0, done.stdout);
-    assert.ok(Date.now() - startedAt < 15_000, `it took ${(Date.now() - startedAt) / 1000} s: something still held the pipe`);
-  });
-
-  it('every simctl call is bounded: a boot that never finishes is cut at its limit and told, not waited for', () => {
-    fs.mkdirSync(path.join(state.workDir, 'p', slugA), { recursive: true });
-    const program = [`source ${scriptPath}`, 'ios_device_bootstatus_sec=1', `cmd_ios_device ${state.workDir} ${slugA}`, 'echo "code=$?"'].join('\n');
-    const startedAt = Date.now();
-    const result = spawnSync('bash', ['-c', program], { encoding: 'utf8', env: getRunEnvironment({ ...sims.environment, FAKE_BOOTSTATUS_SLEEP: '30' }), timeout: 60_000 });
-    assert.match(result.stdout, /no simulator of its own: 00000000-0000-0000-0000-000000000001 did not finish booting in 1s/);
-    assert.match(result.stdout, /code=1/);
-    assert.ok(Date.now() - startedAt < 20_000, `${Date.now() - startedAt} ms`);
   });
 });

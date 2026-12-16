@@ -221,14 +221,14 @@ describe('a copy that goes', { skip: rsyncSkip }, () => {
     assert.match(cleaned.stdout, /^removed=app-bbbbbbbbbb /m, cleaned.stdout);
     assert.equal(fs.existsSync(path.join(state.workDir, 't', '1')), false, 'its TMPDIR is gone');
     assert.equal(fs.existsSync(path.join(state.workDir, 't', '0')), true, 'another copy\'s TMPDIR is not touched');
-    assert.equal(fs.readFileSync(path.join(state.workDir, 'ios-devices-retired'), 'utf8'), `${udid}\n`);
+    assert.equal(fs.readFileSync(path.join(state.workDir, 'ios-devices-retired'), 'utf8'), `${udid} app-bbbbbbbbbb\n`);
     assert.equal(readIndexFile('app-bbbbbbbbbb'), null);
-    // The same device named twice stays one line.
+    // The same device named twice stays one line (the copy that named it first).
     runOnce('app-cccccccccc', 'box1-cccccc');
     writeFile(state.workDir, 'p/app-cccccccccc/ios-simulator', `${udid}\n`);
     fs.utimesSync(path.join(state.workDir, 'p', 'app-cccccccccc', 'jobs', 'box1-cccccc', 'exit'), new Date(0), new Date(0));
     runScript(['clean', state.workDir, 'app-cccccccccc']);
-    assert.equal(fs.readFileSync(path.join(state.workDir, 'ios-devices-retired'), 'utf8'), `${udid}\n`);
+    assert.equal(fs.readFileSync(path.join(state.workDir, 'ios-devices-retired'), 'utf8'), `${udid} app-bbbbbbbbbb\n`);
   });
 
   it('the idle-copy prune does the same for a copy nobody used for days', () => {
@@ -241,7 +241,7 @@ describe('a copy that goes', { skip: rsyncSkip }, () => {
     assert.equal(pruned.status, 0, pruned.stderr);
     assert.equal(fs.existsSync(path.join(state.workDir, 'p', 'app-aaaaaaaaaa')), false);
     assert.equal(fs.existsSync(path.join(state.workDir, 't', '0')), false);
-    assert.equal(fs.readFileSync(path.join(state.workDir, 'ios-devices-retired'), 'utf8'), `${udid}\n`);
+    assert.equal(fs.readFileSync(path.join(state.workDir, 'ios-devices-retired'), 'utf8'), `${udid} app-aaaaaaaaaa\n`);
   });
 
   it('a copy that is in use is refused, and keeps its number, its TMPDIR and its device: nothing is retired', async () => {
@@ -267,7 +267,7 @@ describe('a copy that goes', { skip: rsyncSkip }, () => {
     const cleaned = runScript(['clean', state.workDir, 'app-old0000000']);
     assert.match(cleaned.stdout, /^removed=app-old0000000 /m, cleaned.stdout);
     assert.equal(fs.existsSync(path.join(state.workDir, 'p', '.trash-app-old0000000-99999999')), false);
-    assert.equal(fs.readFileSync(path.join(state.workDir, 'ios-devices-retired'), 'utf8'), `${udid}\n`);
+    assert.equal(fs.readFileSync(path.join(state.workDir, 'ios-devices-retired'), 'utf8'), `${udid} app-old0000000\n`);
     assert.equal(fs.existsSync(path.join(state.workDir, 't', '0')), true, 'copy 0\'s TMPDIR belongs to the live copy that holds 0');
   });
 

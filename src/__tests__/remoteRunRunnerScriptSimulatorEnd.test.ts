@@ -193,7 +193,8 @@ describe('a TERM that reaches the job at the first instant of the shutdown step'
   });
 
   it('`shutdown_job_simulator` ignores a TERM while its step runs - on the agent path `killed` would make the job write `kill` to the step - and listens again afterwards', () => {
-    writeFile(state.workDir, `p/${slugA}/ios-simulator`, `${udidOne}\n`);
+    // The device the step pinned for this job: what the shutdown names.
+    writeFile(state.workDir, `p/${slugA}/jobs/box1-aaaaaa/ios-udid`, `${udidOne}\n`);
     const program = [
       `source ${scriptPath}`,
       `work=${state.workDir}; slug=${slugA}; job=box1-aaaaaa; proj="$work/p/$slug"; jd="$proj/jobs/$job"; tree="$proj/tree"; mkdir -p "$jd" "$tree"; killed=0; ios_device_step_started=1`,
@@ -214,7 +215,8 @@ describe('a TERM that reaches the job at the first instant of the shutdown step'
     const marker = path.join(root, 'shutdown-step-ran');
     const stepScript = path.join(root, 'step-stand-in.sh');
     writeFile(root, 'step-stand-in.sh', `#!/bin/bash\n: > '${marker}'\n`);
-    writeFile(state.workDir, `p/${slugA}/ios-simulator`, `${udidOne}\n`);
+    // The device the step pinned for this job: what the shutdown names.
+    writeFile(state.workDir, `p/${slugA}/jobs/box1-aaaaaa/ios-udid`, `${udidOne}\n`);
     const program = [
       `source ${scriptPath}`,
       `work=${state.workDir}; slug=${slugA}; job=box1-aaaaaa; proj="$work/p/$slug"; jd="$proj/jobs/$job"; tree="$proj/tree"; mkdir -p "$jd" "$tree"; killed=0; ios_device_step_started=1; job_locale=C.UTF-8`,
