@@ -1,7 +1,8 @@
 /**
  * @description The pure decisions of the wake queue (`accountLoad/wakeAdmission.ts`): who made an account pick (and the legacy reading of
  * a pick made before the sources were kept), the two account tests, the source a queue move is recorded with, the accounts a waiting wake
- * may go to (own first; pinned, or auto-switch OFF, keeps it there — also at the five-hour ceiling; a refused own account moves anyway),
+ * may go to (own first; pinned, or auto-switch OFF, keeps it there and goes as soon as it is usable — the five-hour ceiling not counted; a
+ * refused own account moves anyway),
  * and one admission pass (the spacing per account, accounts admitting in parallel, the priority rank before the age, a blocked wake that
  * holds back nobody). The service around it — waiters, timers, cancels, the waiting line — is `wakeQueue.test.ts`; the bot's wiring of
  * every bot wake to it is `coldWakeCallers.test.ts`; the whole herd at process level is `wakeQueueE2e.test.ts`.
@@ -112,7 +113,7 @@ describe('accountLoad/wakeAdmission — whether a waiting wake may move at all',
 
 describe('accountLoad/wakeAdmission — where a waiting wake may go', () => {
   const allTake = (): boolean => true;
-  const base = { ownAccount: 'a', isOwnPinned: false, isMoveAllowed: true, moveOrder: ['c', 'a', 'b'], canTakeWake: allTake };
+  const base = { ownAccount: 'a', isOwnPinned: false, isMoveAllowed: true, moveOrder: ['c', 'a', 'b'], checkIsUsable: allTake, canTakeWake: allTake };
 
   it('its own account first, then the others in the move order, each once', () => {
     assert.deepEqual(getWakeCandidateAccounts(base), ['a', 'c', 'b']);
@@ -124,13 +125,15 @@ describe('accountLoad/wakeAdmission — where a waiting wake may go', () => {
     assert.deepEqual(getWakeCandidateAccounts({ ...base, canTakeWake: (account) => account === 'b' }), ['b']);
   });
 
-  it('pinned by the operator: its own account only — at the five-hour ceiling it waits, never moved', () => {
+  it('pinned by the operator: its own account only, never moved — admitted there as soon as it is usable, the five-hour ceiling not counted', () => {
     assert.deepEqual(getWakeCandidateAccounts({ ...base, isOwnPinned: true }), ['a']);
-    assert.deepEqual(getWakeCandidateAccounts({ ...base, isOwnPinned: true, canTakeWake: (account) => account !== 'a' }), []);
+    assert.deepEqual(getWakeCandidateAccounts({ ...base, isOwnPinned: true, canTakeWake: (account) => account !== 'a' }), ['a'], 'at ≥ 90 % it still goes on its own account');
+    assert.deepEqual(getWakeCandidateAccounts({ ...base, isOwnPinned: true, checkIsUsable: (account) => account !== 'a' }), [], 'limited: it waits for its own');
   });
 
-  it('a move not allowed (auto-switch OFF): its own account only', () => {
-    assert.deepEqual(getWakeCandidateAccounts({ ...base, isMoveAllowed: false, canTakeWake: (account) => account !== 'a' }), []);
+  it('a move not allowed (auto-switch OFF): its own account only, as soon as it is usable', () => {
+    assert.deepEqual(getWakeCandidateAccounts({ ...base, isMoveAllowed: false, canTakeWake: (account) => account !== 'a' }), ['a']);
+    assert.deepEqual(getWakeCandidateAccounts({ ...base, isMoveAllowed: false, checkIsUsable: (account) => account !== 'a' }), []);
   });
 });
 

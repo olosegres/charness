@@ -777,7 +777,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(adopt, /const bufferedOptions: PromptDeliveryOptions = \{[^}]*waitBeforeRoute: options\.waitBeforeRoute \};/);
     const postDeps = getBody('function createSessionPostDeps(', 'function deliverPostPrompt(');
     assert.match(postDeps, /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(keyFromString\(conversationKey\), text, onBufferedSettled, \{ isAccountsNoteCarrier: true \}\)\);/, 'a session post: a tracker post, a stream-view topic fire');
-    assert.match(getBody('function createLostWorkPostDeps(', 'function handleAgentError('), /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(keyFromString\(conversationKey\), text, onBufferedSettled\)\);/, 'the lost-work post');
+    assert.match(getBody('function createLostWorkPostDeps(', 'function handleAgentError('), /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(keyFromString\(conversationKey\), note, onBufferedSettled\)\);/, 'the lost-work post');
     assert.match(getBody('async function forwardScheduledRun(', 'async function forwardTopicSchedulerRequestRun('), /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(key, text, onBufferedSettled, \{ isAccountsNoteCarrier: true, lostWorkTelling \}, headerRequest\)\);/, 'a fire riding a request');
     const ownRequestRun = getBody('async function forwardTopicSchedulerRequestRun(', 'function wireScheduler(');
     assert.ok(ownRequestRun.indexOf('await openTopicRequest(') < ownRequestRun.indexOf('await deliverPostPrompt('), 'a fire opening the scheduler\'s request: the wait after the request is open');

@@ -40,9 +40,9 @@ import {
   type ApiRetryKickDeps,
   type ApiRetryTimerEntry,
   type ApiRetryTopicNotice,
-  type ApiRetryWakeSlot,
   type ResumeOnRungOutcome,
 } from '../apiRetryKick';
+import type { WakeSlotOutcome } from '../accountLoad/wakeQueue';
 import type { ApiRetryState } from '../types';
 import type { UsageLimitWait } from '../requests/limitWaitAnswer';
 import { LimitWaitDecisions, limitDecisionWaitCapMs } from '../requests/limitWaitDecisions';
@@ -952,20 +952,21 @@ describe('a usage limit\'s kick waits for the switch decision about its wait', (
 
 describe('a kick of a sleeping conversation waits for its account\'s slot (the wake queue, plan B)', () => {
   /** The slot ports over a slot the test hands out, and what they were asked: the order shows the move is recorded before the ensure. */
-  function startQueuedKick(record: Partial<ApiRetryState> = {}): {
+  function startQueuedKick(record: Partial<ApiRetryState> = {}, entryFields: Partial<ApiRetryTimerEntry> = {}): {
     entry: ApiRetryTimerEntry;
     kick: Promise<void>;
     slotAsks: Array<{ heldSinceMs: number; targetAccount?: string }>;
     steps: string[];
-    handOutSlot: (slot: ApiRetryWakeSlot) => void;
+    handOutSlot: (slot: WakeSlotOutcome) => void;
   } {
     const slotAsks: Array<{ heldSinceMs: number; targetAccount?: string }> = [];
     const steps: string[] = [];
-    let handOutSlot: (slot: ApiRetryWakeSlot) => void = () => {};
-    const slot = new Promise<ApiRetryWakeSlot>((resolve) => { handOutSlot = resolve; });
+    let handOutSlot: (slot: WakeSlotOutcome) => void = () => {};
+    const slot = new Promise<WakeSlotOutcome>((resolve) => { handOutSlot = resolve; });
     const entry: ApiRetryTimerEntry = {
       timer: setTimeout(() => {}, maxTimeoutMs), attempt: 1, attemptsByKind: { usageLimit: 1 }, kind: 'usageLimit', firedAt: null, fireAt: fireAtInThePast,
       ...(record.resumeOn ? { resumeOn: record.resumeOn } : {}),
+      ...entryFields,
     };
     world.entries.set(keyToString(topicKey), entry);
     const base = createKickDeps();
@@ -1038,6 +1039,33 @@ describe('a kick of a sleeping conversation waits for its account\'s slot (the w
     handOutSlot({ kind: 'admitted', account: 'work' });
     await kick;
     assert.deepEqual(steps, ['record:work', 'ensure']);
+  });
+
+  it('a wait the 30-minute re-check fired ahead of its reset is held since now, not since its future reset', async () => {
+    const futureFireAt = clockMs + 60 * 60 * 1000;
+    const { kick, slotAsks, handOutSlot } = startQueuedKick({}, { fireAt: futureFireAt });
+    await letPendingWorkRun();
+    assert.deepEqual(slotAsks, [{ heldSinceMs: clockMs }]);
+    handOutSlot({ kind: 'goNow' });
+    await kick;
+  });
+
+  it('a wait re-aimed while its wake waited for a slot resumes nothing here: its own new timer resumes it', async () => {
+    const wait: UsageLimitWait = { kind: 'afterReset', resetAt: fireAtInThePast, fireAt: fireAtInThePast };
+    const { entry, kick, steps, handOutSlot } = startQueuedKick({}, { limitWait: wait });
+    await letPendingWorkRun();
+    const retargeted = retargetArmedLimitWait(world.entries, topicKey, fireAtInThePast, { entry: { backend: 'claude', profile: 'work', model: null }, untilMs: clockMs + 600_000 }, {
+      nowMs: clockMs,
+      fire: () => {},
+    });
+    assert.ok(retargeted, 're-aimed while queued');
+    const retargetedTimer = entry.timer;
+    handOutSlot({ kind: 'admitted', account: 'second' });
+    await kick;
+    assert.deepEqual(steps, [], 'no move recorded, no session ensured');
+    assert.deepEqual(world.nudges, []);
+    assert.equal(entry.timer, retargetedTimer, 'the new timer stays armed');
+    assert.equal(world.kicksInFlight.size, 0);
   });
 
   it('a wait aimed at an OpenCode rung is no Claude cold wake: it never waits for a slot', async () => {

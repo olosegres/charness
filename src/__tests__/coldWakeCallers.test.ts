@@ -102,13 +102,32 @@ test('an account pick keeps who made it: only the operator\'s pins', () => {
   assert.doesNotMatch(botSource, /setClaudeProfileOverride\(key, [\w.]+\)/, 'no pick is recorded without saying who made it');
 });
 
-test('the waiting line (`onWaitNotice` after 10 minutes): in a topic only, silent, edited in place when the count changes, deleted once the wait ends', () => {
-  const post = getFunctionBody('postWakeWaitNotice');
-  assert.match(post, /if \(!checkIsTelegramKey\(key\) \|\| !ENV\.isTelegramServed\) return;/, 'nothing at all in a Jira issue');
+test('the waiting line (`onWaitNotice` after 10 minutes): in a topic only, silent, edited in place, its steps in order per topic, its id kept over a restart and the line deleted once the wait ends', () => {
+  const post = getFunctionBody('noteWakeWaitNotice');
+  assert.match(post, /if \(!checkIsTelegramKey\(key\) \|\| !ENV\.isTelegramServed\) return;\s*runWakeWaitNoticeStep\(key, async \(\) => \{/, 'nothing at all in a Jira issue; one step after another');
   assert.match(post, /t\('accountLoad\.wakeWaitNotice', \{ count: aheadCount \}\)/);
-  assert.match(post, /if \(messageId !== undefined\) \{\s*await editThreadMessage\(key, messageId, text\);\s*return;\s*\}/, 'one line, edited in place');
-  assert.match(post, /replyToThread\(key, text, \{ disable_notification: true \}\)/, 'silent, never pinned');
-  assert.match(post, /if \(!wakeQueue\.has\(key\)\) await deleteThreadMessage\(key, postedId\);/, 'a wait that ended while the line was on its way leaves none');
-  assert.match(getFunctionBody('endWakeWaitNotice'), /wakeWaitNoticeIds\.delete\(k\);\s*await deleteThreadMessage\(key, messageId\);/);
-  assert.match(botSource, /onWaitNotice: \(key, aheadCount\) => \{ void postWakeWaitNotice\(key, aheadCount\); \},\s*onWaitEnded: \(key\) => \{ void endWakeWaitNotice\(key\); \},/);
+  assert.match(post, /const messageId = state\.getWakeWaitNotice\(key\);\s*if \(messageId !== undefined && await editThreadMessage\(key, messageId, text\)\) return;/, 'one line, edited in place');
+  assert.match(post, /const postedId = await replyToThread\(key, text, \{ disable_notification: true \}\);\s*state\.setWakeWaitNotice\(key, postedId\);/, 'silent, never pinned; its id kept in the state');
+  assert.match(getFunctionBody('runWakeWaitNoticeStep'), /const next = \(wakeWaitNoticeSteps\.get\(k\) \?\? Promise\.resolve\(\)\)\.then\(step\)/, 'a count change while the first post waits edits that post (review of S2, warning 2 b)');
+  const end = getFunctionBody('endWakeWaitNotice');
+  assert.match(end, /runWakeWaitNoticeStep\(key, async \(\) => \{\s*const messageId = state\.getWakeWaitNotice\(key\);\s*if \(messageId === undefined\) return;\s*state\.setWakeWaitNotice\(key, null\);\s*await deleteThreadMessage\(key, messageId\);/);
+  assert.match(getFunctionBody('removeLeftoverWakeWaitNotices'), /for \(const \{ key \} of state\.listWakeWaitNotices\(\)\) \{\s*if \(!wakeQueue\.has\(key\)\) endWakeWaitNotice\(key\);/, 'a line a restart left goes once the queue is open (review of S2, warning 2 a)');
+  assert.match(botSource, /onWaitNotice: noteWakeWaitNotice,\s*onWaitEnded: endWakeWaitNotice,\s*onOpened: removeLeftoverWakeWaitNotices,/);
+});
+
+test('the lost-work note keeps its record until it is written, and the topic\'s line goes before the resume (review of S2, critical 1)', () => {
+  assert.match(getFunctionBody('resumeConversationForLostWork'), /return resumeConversationWithLostWorkNote\(\{/, 'the behaviour: `lostWorkResume.test.ts`');
+  assert.doesNotMatch(getFunctionBody('resumeConversationForLostWork'), /clearLostWork\(key\);\s*const posted/, 'no clear before the post');
+  assert.match(getFunctionBody('createLostWorkPostDeps'), /forwardPrompt: async \(conversationKey\) => \{\s*const note = await takeNoteForWrite\(\);\s*if \(note === null\) return;/);
+  const note = getFunctionBody('noteLostWork');
+  assert.ok(note.indexOf('replyToThread(key, formatLostWorkTopicLine(record, plan,') < note.indexOf('await resumeConversationForLostWork(key)'), 'the line is posted before the resume, which may wait for a slot');
+  assert.match(note, /if \(messageId !== null\) await editThreadMessage\(key, messageId, formatLostWorkTopicLine\(record, getHeldLostWorkPlan\(\{ reason, isLimitWaitArmed \}\), pendingWorkHoldHours, t\)\);/, 'a resume that failed edits the line to say the note rides the next prompt');
+});
+
+test('every pass reads the accounts once and shares them; a conversation that keeps its own account is offered its own as soon as it is usable', () => {
+  assert.match(botSource, /beginPass: readWakeAccounts,\s*readConversation: readWakeQueueConversation,/);
+  const candidates = getFunctionBody('getWakeCandidatesOf');
+  assert.match(candidates, /const \{ nowMs, views, viewsByName \} = reading;/);
+  assert.doesNotMatch(candidates, /getClaudeProfileUsageViews\(\)/, 'no second reading of every account per conversation');
+  assert.match(candidates, /checkIsUsable: \(account\) => \{/);
 });

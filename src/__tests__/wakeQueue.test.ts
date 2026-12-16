@@ -58,6 +58,13 @@ interface Harness {
   notices: Array<{ key: string; aheadCount: number }>;
   ended: string[];
   nextAccountChangeAtMs: number | null;
+  /** Keys whose reading throws (a bad conversation), and the callbacks that throw. */
+  failingKeys: Set<string>;
+  isAdmissionLogFailing: boolean;
+  isAccountChangeFailing: boolean;
+  passes: number;
+  opened: number;
+  warnings: string[];
   queue: ReturnType<typeof createWakeQueue>;
 }
 
@@ -70,18 +77,36 @@ function createHarness(startMs = 1_000_000): Harness {
     notices: [],
     ended: [],
     nextAccountChangeAtMs: null,
+    failingKeys: new Set(),
+    isAdmissionLogFailing: false,
+    isAccountChangeFailing: false,
+    passes: 0,
+    opened: 0,
+    warnings: [],
   };
   harness.queue = createWakeQueue({
     now: clock.now,
-    readConversation: (key) => harness.conversations.get(keyToString(key)) ?? { isGoNow: true, rank: 0, candidates: [] },
-    getNextAccountChangeAtMs: () => harness.nextAccountChangeAtMs,
-    onAdmitted: (key, account, waitedMs) => { harness.admitted.push({ key: keyToString(key), account, waitedMs }); },
+    beginPass: () => { harness.passes += 1; },
+    readConversation: (key) => {
+      if (harness.failingKeys.has(keyToString(key))) throw new Error('a state file that cannot be read');
+      return harness.conversations.get(keyToString(key)) ?? { isGoNow: true, rank: 0, candidates: [] };
+    },
+    getNextAccountChangeAtMs: () => {
+      if (harness.isAccountChangeFailing) throw new Error('no accounts');
+      return harness.nextAccountChangeAtMs;
+    },
+    onAdmitted: (key, account, waitedMs) => {
+      harness.admitted.push({ key: keyToString(key), account, waitedMs });
+      if (harness.isAdmissionLogFailing) throw new Error('the log is gone');
+    },
     onWaitNotice: (key, aheadCount) => { harness.notices.push({ key: keyToString(key), aheadCount }); },
     onWaitEnded: (key) => { harness.ended.push(keyToString(key)); },
+    onOpened: () => { harness.opened += 1; },
     spacingMs,
     tickMs,
     noticeAfterMs,
     setTimer: clock.setTimer,
+    warn: (line) => { harness.warnings.push(line); },
   });
   return harness as Harness;
 }
@@ -207,12 +232,62 @@ describe('accountLoad/wakeQueue', () => {
     harness.queue.stop();
   });
 
-  it('a wake that never had a line ends with none to remove', async () => {
+  it('every wake that leaves says so — admitted, let go or cancelled —, so a line it shows from before a restart goes too', async () => {
     const harness = createHarness();
     harness.queue.open(0);
     await harness.clock.advance(0);
     await waitOn(harness, topic(1), ['a'], 0);
-    assert.equal(harness.ended.length, 0);
+    const goingNow = waitOn(harness, topic(2), [], 0);
+    harness.conversations.set(keyToString(topic(2)), { isGoNow: true, rank: 0, candidates: [] });
+    harness.queue.requestPass();
+    await goingNow;
+    const cancelled = waitOn(harness, topic(3), [], 0);
+    harness.queue.cancel(topic(3));
+    await cancelled;
+    assert.deepEqual(harness.ended, [topic(1), topic(2), topic(3)].map(keyToString));
+    harness.queue.stop();
+  });
+
+  it('once open: the first pass, then `onOpened` (the bot drops the lines of conversations no longer waiting); one shared reading per pass', async () => {
+    const harness = createHarness();
+    void waitOn(harness, topic(1), ['a'], 0);
+    void waitOn(harness, topic(2), [], 0);
+    assert.equal(harness.passes, 0, 'nothing read before it opens');
+    harness.queue.open(1_000);
+    await harness.clock.advance(1_000);
+    assert.equal(harness.opened, 1);
+    assert.equal(harness.admitted.length, 1, 'the first pass ran before it');
+    assert.equal(harness.passes, 1, 'two conversations, one reading of what they share');
+    harness.queue.stop();
+  });
+
+  it('one conversation whose reading throws is logged and left waiting; the others are admitted, and it is read again on the tick', async () => {
+    const harness = createHarness();
+    harness.queue.open(0);
+    await harness.clock.advance(0);
+    harness.failingKeys.add(keyToString(topic(1)));
+    const failing = waitOn(harness, topic(1), ['a'], 0);
+    const healthy = await waitOn(harness, topic(2), ['b'], 1);
+    assert.deepEqual(healthy, { kind: 'admitted', account: 'b' });
+    assert.equal(harness.queue.has(topic(1)), true, 'still waiting');
+    assert.ok(harness.warnings.some((line) => line.includes(keyToString(topic(1)))), 'named in the log');
+    harness.failingKeys.clear();
+    await harness.clock.advance(tickMs);
+    assert.deepEqual(await failing, { kind: 'admitted', account: 'a' });
+    harness.queue.stop();
+  });
+
+  it('a callback that throws (the admission log, the account change) never stops the queue: the wake still goes, the next pass still comes', async () => {
+    const harness = createHarness();
+    harness.queue.open(0);
+    await harness.clock.advance(0);
+    harness.isAdmissionLogFailing = true;
+    harness.isAccountChangeFailing = true;
+    assert.deepEqual(await waitOn(harness, topic(1), ['a'], 0), { kind: 'admitted', account: 'a' });
+    const second = waitOn(harness, topic(2), ['a'], 1);
+    await harness.clock.advance(spacingMs);
+    assert.deepEqual(await second, { kind: 'admitted', account: 'a' }, 'admitted when A\'s spacing ended: the passes went on');
+    assert.ok(harness.warnings.some((line) => line.includes('admission log')));
     harness.queue.stop();
   });
 });

@@ -109,24 +109,27 @@ export function checkIsWakeMoveAllowed(isAutoSwitchOn: boolean, ownView: WakeAcc
  * @description What decides where ONE waiting wake may be admitted: the account it would resume on (`ownAccount` — its own, or the
  * rung a limit wait was aimed at), whether the operator pinned it there, whether it may move at all (`isMoveAllowed`: its auto-switch is
  * ON, or its own account is signed out or refused: {@link checkIsWakeMoveAllowed}), the order of the other
- * accounts (`moveOrder`: the `/limits` list's Claude accounts, else the launch rank) and the account test.
+ * accounts (`moveOrder`: the `/limits` list's Claude accounts, else the launch rank) and the two account tests: `checkIsUsable`
+ * ({@link checkIsAccountUsable}) and `canTakeWake` ({@link checkCanAccountTakeWake}).
  */
 export interface WakeCandidateInput {
   ownAccount: string;
   isOwnPinned: boolean;
   isMoveAllowed: boolean;
   moveOrder: readonly string[];
+  checkIsUsable: (account: string) => boolean;
   canTakeWake: (account: string) => boolean;
 }
 
 /**
- * @description The accounts a waiting wake may be admitted on, best first: its own while it can take the wake, then — unless it is pinned
- * or may not move — every other account of `moveOrder` that can. Empty: it waits (a pinned conversation waits for its own account, also
- * while that is at the five-hour ceiling, and is never moved).
+ * @description The accounts a waiting wake may be admitted on, best first. A conversation that keeps its own account — the operator
+ * pinned it there, or its automatic switch is OFF on an account it can still sign in to — is admitted only there, and as soon as that
+ * account is usable (not limited): the five-hour ceiling does not hold it back, the toggle means «stay on this account»; its spacing still
+ * applies. Any other: its own while that can take the wake, then every other account of `moveOrder` that can. Empty: it waits.
  */
 export function getWakeCandidateAccounts(input: WakeCandidateInput): string[] {
+  if (input.isOwnPinned || !input.isMoveAllowed) return input.checkIsUsable(input.ownAccount) ? [input.ownAccount] : [];
   const own = input.canTakeWake(input.ownAccount) ? [input.ownAccount] : [];
-  if (input.isOwnPinned || !input.isMoveAllowed) return own;
   const others = input.moveOrder.filter((account, index) => account !== input.ownAccount && input.moveOrder.indexOf(account) === index && input.canTakeWake(account));
   return [...own, ...others];
 }

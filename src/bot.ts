@@ -327,6 +327,7 @@ import { KeyedInFlight } from './utils/keyedInFlight';
 import { KeyedTransitionQueue } from './utils/keyedTransitionQueue';
 import { checkIsAdoptedToolListStale } from './utils/adoptedToolList';
 import { buildLostWorkNote, checkHasLostBackgroundWork, checkHasLostWork, type LostWorkRecord, type LostWorkTelling, formatLostWorkTopicLine, getHeldLostWorkPlan, getLostWorkFromTailRecord, getLostWorkPlan, getTailRecordWithoutPendingWork, lostWorkResumeCooldownMs, mergeLostWorkRecords, type LostWork, type LostWorkReason } from './utils/lostWork';
+import { resumeConversationWithLostWorkNote } from './utils/lostWorkResume';
 import { pendingWorkHoldDefaultMs } from './utils/jsonStreamPendingWork';
 import { checkIsLastModelCallWarm, getAgentIdleMs, getLastModelCallAt, userIdleSettleMs } from './utils/compactOnIdle';
 import type { SkillGivenTwice } from './utils/skillsGivenTwice';
@@ -9867,15 +9868,36 @@ async function releaseAccountWait(key: SessionKey, sinceMs: number): Promise<voi
  */
 const wakeQueue = createWakeQueue({
   now: () => Date.now(),
+  // The accounts' views are read once per pass, for every waiting conversation.
+  beginPass: readWakeAccounts,
   readConversation: readWakeQueueConversation,
   getNextAccountChangeAtMs: getNextClaudeLimitEndMs,
   onAdmitted: noteWakeAdmitted,
-  onWaitNotice: (key, aheadCount) => { void postWakeWaitNotice(key, aheadCount); },
-  onWaitEnded: (key) => { void endWakeWaitNotice(key); },
+  onWaitNotice: noteWakeWaitNotice,
+  onWaitEnded: endWakeWaitNotice,
+  onOpened: removeLeftoverWakeWaitNotices,
   spacingMs: ENV.testTimings.wakeSpacingMs,
   tickMs: ENV.testTimings.wakeQueueTickMs,
   noticeAfterMs: ENV.testTimings.wakeWaitNoticeMs,
 });
+
+/** What the wake queue's readers share for one moment (a pass): the accounts' views, read once, by name, and the instant. */
+interface WakeAccountReading {
+  nowMs: number;
+  views: ClaudeProfileUsageView[];
+  viewsByName: ReadonlyMap<string, ClaudeProfileUsageView>;
+}
+
+/** The accounts' views as of now ({@link WakeAccountReading}). */
+function readWakeAccounts(): WakeAccountReading {
+  const views = getClaudeProfileUsageViews();
+  return { nowMs: Date.now(), views, viewsByName: new Map(views.map((view) => [view.name, view])) };
+}
+
+/** One account's view from a reading; an account the reading has no record of is read on its own. */
+function getWakeAccountView(reading: WakeAccountReading, name: string): ClaudeProfileUsageView {
+  return reading.viewsByName.get(name) ?? getClaudeProfileUsageView(name);
+}
 
 /**
  * @description When the conversation's model was last called — the warm test of a wake: the later of its last turn's end and its last
@@ -9893,12 +9915,30 @@ function getConversationLastModelCallAt(key: SessionKey, nowMs: number): number 
   });
 }
 
-/** The last model call of a sleeping Claude conversation's transcript (by its persisted session id and folder); `null` when none can be read. */
+/** The last model call read from each sleeping conversation's transcript, by its path, with the file's size and time it was read at. */
+const transcriptLastCallReadings = new Map<string, { sizeBytes: number; modifiedAtMs: number; lastCallAtMs: number | null }>();
+
+/**
+ * The last model call of a sleeping Claude conversation's transcript (by its persisted session id and folder); `null` when none can be
+ * read. Read again only when the file changed: a waiting wake is looked at every 30 s, and its tail read is 128 KB.
+ */
 function readSleepingTranscriptLastCallAt(key: SessionKey): number | null {
   const claudeSessionId = state.getAgent(key)?.claudeSessionId;
   const workDirDecision = getWorkDirStartDecision(key);
   if (!claudeSessionId || !workDirDecision.ok) return null;
-  return readClaudeLastModelCallAtMsSync(getClaudeTranscriptPath(workDirDecision.workDir, claudeSessionId));
+  const transcriptPath = getClaudeTranscriptPath(workDirDecision.workDir, claudeSessionId);
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(transcriptPath);
+  } catch {
+    transcriptLastCallReadings.delete(transcriptPath);
+    return null;
+  }
+  const known = transcriptLastCallReadings.get(transcriptPath);
+  if (known && known.sizeBytes === stat.size && known.modifiedAtMs === stat.mtimeMs) return known.lastCallAtMs;
+  const lastCallAtMs = readClaudeLastModelCallAtMsSync(transcriptPath);
+  transcriptLastCallReadings.set(transcriptPath, { sizeBytes: stat.size, modifiedAtMs: stat.mtimeMs, lastCallAtMs });
+  return lastCallAtMs;
 }
 
 /**
@@ -9907,14 +9947,15 @@ function readSleepingTranscriptLastCallAt(key: SessionKey): number | null {
  * (`targetAccount`: the account a limit wait was aimed at; `null` = its own). A live or starting conversation, another backend, one with
  * nothing to resume and a warm one go at once, using no slot.
  */
-function checkNeedsColdWakeSlot(key: SessionKey, targetAccount: string | null = null): boolean {
+function checkNeedsColdWakeSlot(key: SessionKey, targetAccount: string | null = null, reading: WakeAccountReading | null = null): boolean {
   const adapterName = getThreadAdapterNameRaw(key) ?? state.getAgent(key)?.name;
   if (adapterName === undefined || !checkIsClaudeBackend(adapterName) || !checkIsServedConversation(key, ENV.servedPlatforms)) return false;
   if (checkIsAcceptingInput(key) || startupPromptBuffer.checkIsStarting(keyToString(key)) || getResumableSessionId(key) === null) return false;
-  const nowMs = Date.now();
+  const nowMs = reading?.nowMs ?? Date.now();
+  if (!checkIsLastModelCallWarm(getConversationLastModelCallAt(key, nowMs), nowMs)) return true;
   const account = targetAccount ?? state.resolveClaudeProfileName(key);
-  const isWarm = checkIsLastModelCallWarm(getConversationLastModelCallAt(key, nowMs), nowMs);
-  return !(isWarm && checkCanAccountTakeWake(getClaudeProfileUsageView(account), getThreadClaudeModel(key), nowMs));
+  const view = reading === null ? getClaudeProfileUsageView(account) : getWakeAccountView(reading, account);
+  return !checkCanAccountTakeWake(view, getThreadClaudeModel(key), nowMs);
 }
 
 /**
@@ -9924,19 +9965,20 @@ function checkNeedsColdWakeSlot(key: SessionKey, targetAccount: string | null = 
  * automatic switch is OFF on an account it can still sign in to, the other accounts in the `/limits` list's order (no Claude rung in the
  * list: the launch rank of the subscription accounts) that can.
  */
-function readWakeQueueConversation(key: SessionKey, targetAccount: string | null): WakeQueueConversation {
-  if (!checkNeedsColdWakeSlot(key, targetAccount)) return { isGoNow: true, rank: 0, candidates: [] };
-  return { isGoNow: false, rank: taskAgentSlots?.getConversationPriorityRank(key) ?? 0, candidates: getWakeCandidatesOf(key, targetAccount) };
+function readWakeQueueConversation(key: SessionKey, targetAccount: string | null, reading: WakeAccountReading): WakeQueueConversation {
+  if (!checkNeedsColdWakeSlot(key, targetAccount, reading)) return { isGoNow: true, rank: 0, candidates: [] };
+  return { isGoNow: false, rank: taskAgentSlots?.getConversationPriorityRank(key) ?? 0, candidates: getWakeCandidatesOf(key, targetAccount, reading) };
 }
 
-/** The accounts a wake of `key` may be admitted on now, best first ({@link readWakeQueueConversation}); empty: none can take it. */
-function getWakeCandidatesOf(key: SessionKey, targetAccount: string | null): string[] {
-  const nowMs = Date.now();
-  const views = getClaudeProfileUsageViews();
-  const viewsByName = new Map(views.map((view) => [view.name, view]));
+/**
+ * The accounts a wake of `key` may be admitted on now, best first ({@link readWakeQueueConversation}); empty: none can take it. A
+ * conversation the operator pinned, or whose automatic switch is OFF, keeps its own account and goes there as soon as that is usable.
+ */
+function getWakeCandidatesOf(key: SessionKey, targetAccount: string | null, reading: WakeAccountReading = readWakeAccounts()): string[] {
+  const { nowMs, views, viewsByName } = reading;
   const model = getThreadClaudeModel(key);
   const ownAccount = targetAccount ?? state.resolveClaudeProfileName(key);
-  const ownView = viewsByName.get(ownAccount) ?? getClaudeProfileUsageView(ownAccount);
+  const ownView = getWakeAccountView(reading, ownAccount);
   const source = state.getClaudeProfileOverride(key) === undefined ? null : resolveClaudeProfileOverrideSource(state.getClaudeProfileOverrideSource(key), checkIsTelegramKey(key));
   const chainScope = getClaudeLaunchChainScope(state.getFallbackChain());
   return getWakeCandidateAccounts({
@@ -9947,6 +9989,10 @@ function getWakeCandidatesOf(key: SessionKey, targetAccount: string | null): str
     moveOrder: chainScope !== null
       ? [...chainScope.enabledNames]
       : sortClaudeProfilesByLaunchRank(views.filter((view) => view.billing !== 'api'), model, nowMs).map((view) => view.name),
+    checkIsUsable: (account) => {
+      const view = viewsByName.get(account);
+      return view !== undefined && checkIsAccountUsable(view, nowMs);
+    },
     canTakeWake: (account) => {
       const view = viewsByName.get(account);
       return view !== undefined && checkCanAccountTakeWake(view, model, nowMs);
@@ -10033,33 +10079,55 @@ function logColdWakesAtPoll(): void {
   }
 }
 
-/** The silent waiting line of each topic whose wake has waited long, by serialized key: edited in place, deleted once it goes. */
-const wakeWaitNoticeIds = new Map<string, number>();
+/**
+ * The steps of each topic's waiting line (post, edit, delete), by serialized key, run one after another: a count that changes while the
+ * first post still waits in the send pacer edits that post instead of posting a second one, and a delete always finds the line posted.
+ */
+const wakeWaitNoticeSteps = new Map<string, Promise<void>>();
 
-/** Post, or edit in place, the topic's silent «Waiting for a free account: N ahead»; nothing in a tracker conversation. */
-async function postWakeWaitNotice(key: SessionKey, aheadCount: number): Promise<void> {
-  if (!checkIsTelegramKey(key) || !ENV.isTelegramServed) return;
+/** Run `step` of `key`'s waiting line after the steps before it; a failure is logged. */
+function runWakeWaitNoticeStep(key: SessionKey, step: () => Promise<void>): void {
   const k = keyToString(key);
-  const text = withThreadLocale(key, () => t('accountLoad.wakeWaitNotice', { count: aheadCount }));
-  const messageId = wakeWaitNoticeIds.get(k);
-  if (messageId !== undefined) {
-    await editThreadMessage(key, messageId, text);
-    return;
-  }
-  const postedId = await replyToThread(key, text, { disable_notification: true });
-  if (postedId === null) return;
-  // The wait may have ended while the line was on its way: it goes at once.
-  if (!wakeQueue.has(key)) await deleteThreadMessage(key, postedId);
-  else wakeWaitNoticeIds.set(k, postedId);
+  const next = (wakeWaitNoticeSteps.get(k) ?? Promise.resolve()).then(step).catch((e) =>
+    console.warn(`[account-load] ${k}: the waiting line failed:`, e instanceof Error ? e.message : e));
+  wakeWaitNoticeSteps.set(k, next);
+  void next.finally(() => {
+    if (wakeWaitNoticeSteps.get(k) === next) wakeWaitNoticeSteps.delete(k);
+  });
 }
 
-/** The topic's wake left the queue: its waiting line goes. */
-async function endWakeWaitNotice(key: SessionKey): Promise<void> {
-  const k = keyToString(key);
-  const messageId = wakeWaitNoticeIds.get(k);
-  if (messageId === undefined) return;
-  wakeWaitNoticeIds.delete(k);
-  await deleteThreadMessage(key, messageId);
+/**
+ * @description The topic's silent «Waiting for a free account: N ahead» (`onWaitNotice`): posted once, then edited in place; its id is kept
+ * in the state (`wakeWaitNotices`), so it is removed once the wait ends — after a restart too. A line someone deleted is posted again.
+ * Nothing in a tracker conversation.
+ */
+function noteWakeWaitNotice(key: SessionKey, aheadCount: number): void {
+  if (!checkIsTelegramKey(key) || !ENV.isTelegramServed) return;
+  runWakeWaitNoticeStep(key, async () => {
+    const text = withThreadLocale(key, () => t('accountLoad.wakeWaitNotice', { count: aheadCount }));
+    const messageId = state.getWakeWaitNotice(key);
+    if (messageId !== undefined && await editThreadMessage(key, messageId, text)) return;
+    const postedId = await replyToThread(key, text, { disable_notification: true });
+    state.setWakeWaitNotice(key, postedId);
+  });
+}
+
+/** The topic's wake left the queue (`onWaitEnded`): its waiting line — this run's, or one a restart left — goes. */
+function endWakeWaitNotice(key: SessionKey): void {
+  if (!checkIsTelegramKey(key)) return;
+  runWakeWaitNoticeStep(key, async () => {
+    const messageId = state.getWakeWaitNotice(key);
+    if (messageId === undefined) return;
+    state.setWakeWaitNotice(key, null);
+    await deleteThreadMessage(key, messageId);
+  });
+}
+
+/** Once the queue is open after a boot (`onOpened`): the lines of conversations that no longer wait — a restart ended their wait — go. */
+function removeLeftoverWakeWaitNotices(): void {
+  for (const { key } of state.listWakeWaitNotices()) {
+    if (!wakeQueue.has(key)) endWakeWaitNotice(key);
+  }
 }
 
 /** When the bot started: a limit mark set before the marks kept their own moment counts as set then (`listLimitMarksToClear`). */
@@ -16417,13 +16485,14 @@ async function noteLostWork(key: SessionKey, lostWork: LostWork | null, reason: 
   if (plan.isRequestWake) planText = 'its open request is woken, and the note rides that wake';
   console.log(`[lost-work] ${kStr}: the process ended (${reason}) with the agent's own work pending (${record.backgroundTasks.length} background task(s), ${record.scheduledJobCount} scheduled job(s)${record.hasUnreadTaskResult ? ', an unread task result' : ''}${record.wasTurnInFlight ? ', a cut-off turn' : ''}); ${planText}`);
   if (plan.isRequestWake) scheduleTrackerRestartWake(key, `its process ended (${reason}) with its own work pending`, { isLostWork: true });
-  let linePlan = plan;
-  if (plan.isAutoResume) {
-    await state.setLostWorkResumedAt(key, now);
-    // The line says what happened: a resume that failed leaves the note for the next prompt, worded by the same rule.
-    if (!(await resumeConversationForLostWork(key))) linePlan = getHeldLostWorkPlan({ reason, isLimitWaitArmed });
-  }
-  if (checkIsTelegramKey(key)) replyToThread(key, formatLostWorkTopicLine(record, linePlan, pendingWorkHoldHours, t)).catch(() => {});
+  // The topic's line goes now, never behind the resume: that may wait for its account's slot in the wake queue first.
+  const lineMessageId = checkIsTelegramKey(key) ? replyToThread(key, formatLostWorkTopicLine(record, plan, pendingWorkHoldHours, t)).catch(() => null) : Promise.resolve(null);
+  if (!plan.isAutoResume) return;
+  await state.setLostWorkResumedAt(key, now);
+  if (await resumeConversationForLostWork(key)) return;
+  // The line said what was planned: a resume that failed leaves the note for the next prompt, and the line is edited to say so (same rule).
+  const messageId = await lineMessageId;
+  if (messageId !== null) await editThreadMessage(key, messageId, formatLostWorkTopicLine(record, getHeldLostWorkPlan({ reason, isLimitWaitArmed }), pendingWorkHoldHours, t));
 }
 
 /**
@@ -16465,26 +16534,33 @@ function scheduleRestartWakesAtBoot(requestLedger: RequestLedger): void {
 }
 
 /**
- * @description Resume the conversation with the lost-work note as its prompt; `false` when the post failed — the note
- * then stays for the next prompt.
+ * @description Resume the conversation with the lost-work note as its prompt (`utils/lostWorkResume.ts`); `false` when the post failed —
+ * the note then stays for the next prompt. The record stays in the state until the note is written: the post may wait for the
+ * account's slot in the wake queue first, and a restart meanwhile must still find it.
  */
 async function resumeConversationForLostWork(key: SessionKey): Promise<boolean> {
-  const record = state.getLostWork(key);
-  if (!record) return true;
-  await state.clearLostWork(key);
-  const posted = await postToSession(createLostWorkPostDeps(), keyToString(key), buildLostWorkNote(record, getLocaleEndonym(getActiveLang())));
-  if (posted.ok) return true;
-  console.warn(`[lost-work] ${keyToString(key)}: the resume failed (${posted.reason === 'forward-failed' ? posted.error : posted.reason}); the note rides the next prompt`);
-  await state.setLostWork(key, mergeLostWorkRecords(state.getLostWork(key), record));
-  return false;
+  const replyLanguage = getLocaleEndonym(getActiveLang());
+  return resumeConversationWithLostWorkNote({
+    getRecord: () => state.getLostWork(key),
+    clearRecord: () => state.clearLostWork(key),
+    saveRecord: (record) => state.setLostWork(key, record),
+    buildNote: (record) => buildLostWorkNote(record, replyLanguage),
+    post: (note, takeNoteForWrite) => postToSession(createLostWorkPostDeps(takeNoteForWrite), keyToString(key), note),
+    warn: (line) => console.warn(`[lost-work] ${keyToString(key)}: ${line}`),
+  });
 }
 
-/** The session post of a lost-work note: a bot note to the agent, not a request — no request is opened for it. */
-function createLostWorkPostDeps(): PostToSessionDeps {
+/**
+ * The session post of a lost-work note: a bot note to the agent, not a request — no request is opened for it. Its write takes the record
+ * and writes the note built from it then (`takeNoteForWrite`); a record another prompt told meanwhile leaves nothing to write.
+ */
+function createLostWorkPostDeps(takeNoteForWrite: () => Promise<string | null>): PostToSessionDeps {
   return {
     ...createSessionPostDeps('bot'),
-    forwardPrompt: async (conversationKey, text) => {
-      await deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), text, onBufferedSettled));
+    forwardPrompt: async (conversationKey) => {
+      const note = await takeNoteForWrite();
+      if (note === null) return;
+      await deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), note, onBufferedSettled));
     },
   };
 }

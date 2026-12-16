@@ -879,6 +879,11 @@ export interface StateV1 {
    */
   lostWorkResumedAt?: Record<string, number>;
   /**
+   * The silent «Waiting for a free account» line the wake queue posted in a topic (`accountLoad/`), per {@link SessionKey} string: its
+   * message id, so the line is edited in place and removed once the wait ends — after a restart too. Optional — absent when empty.
+   */
+  wakeWaitNotices?: Record<string, number>;
+  /**
    * What `/sleep` did, per {@link SessionKey} string, until the agent is told with the prompt that wakes it (`utils/sleepPlan.ts`):
    * when, the jobs removed, the workers stopped and those left running. Optional — absent when empty.
    */
@@ -993,7 +998,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'mediaGroups' | 'openRequests' | 'sleepNotes';
+type OptionalConversationMapField = 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'mediaGroups' | 'openRequests' | 'sleepNotes' | 'wakeWaitNotices';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -3958,6 +3963,30 @@ export class StateStore {
   /** @description When the bot last resumed `key`'s conversation with a lost-work note ({@link StateV1.lostWorkResumedAt}). */
   getLostWorkResumedAt(key: SessionKey): number | undefined {
     return this.state.lostWorkResumedAt?.[keyToString(key)];
+  }
+
+  /** @description The wake queue's waiting lines still in their topics ({@link StateV1.wakeWaitNotices}): what a boot may have to remove. */
+  listWakeWaitNotices(): Array<{ key: SessionKey; messageId: number }> {
+    return Object.entries(this.state.wakeWaitNotices ?? {}).flatMap(([keyStr, messageId]) => {
+      const key = tryKeyFromString(keyStr);
+      return key === null ? [] : [{ key, messageId }];
+    });
+  }
+
+  /** @description The message id of `key`'s waiting line ({@link StateV1.wakeWaitNotices}), `undefined` when it shows none. */
+  getWakeWaitNotice(key: SessionKey): number | undefined {
+    return this.state.wakeWaitNotices?.[keyToString(key)];
+  }
+
+  /** @description Keep (`messageId`) or drop (`null`) the topic's waiting line ({@link StateV1.wakeWaitNotices}). Debounced. */
+  setWakeWaitNotice(key: SessionKey, messageId: number | null): void {
+    const k = keyToString(key);
+    if (messageId === null) {
+      if (this.dropOptionalMapEntry('wakeWaitNotices', k)) this.scheduleSave();
+      return;
+    }
+    (this.state.wakeWaitNotices ??= {})[k] = messageId;
+    this.scheduleSave();
   }
 
   /** @description Record that the bot resumed `key`'s conversation with a lost-work note at `resumedAt`. Debounced. */

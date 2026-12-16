@@ -27,24 +27,31 @@ export interface WakeQueueConversation {
 
 /**
  * @name WakeQueueDeps
- * @description The queue's ports. `readConversation` answers for one waiting conversation (`targetAccount`: the account its wake is aimed
- * at, `null` = its own). `getNextAccountChangeAtMs` names the earliest instant an account the queue may wait on comes back (a limit mark
- * that ends), so a pass runs then. `onAdmitted` runs as a wake is let go on an account (the admission log), `onWaitNotice` once a wake has
- * waited {@link wakeWaitNoticeAfterMs} and again whenever its count ahead changes, `onWaitEnded` when a wake that had a notice leaves.
- * The windows and the timer are injectable for tests.
+ * @description The queue's ports. `beginPass` reads once what every conversation of one pass shares (the accounts' views, …) and hands it
+ * to each `readConversation`, which answers for one waiting conversation (`targetAccount`: the account its wake is aimed at, `null` = its
+ * own); a conversation whose reading throws is logged and left waiting, so one bad conversation never stalls the queue.
+ * `getNextAccountChangeAtMs` names the earliest instant an account the queue may wait on comes back (a limit mark that ends), so a pass runs
+ * then. `onAdmitted` runs as a wake is let go on an account (the admission log), `onWaitNotice` once a wake has waited
+ * {@link wakeWaitNoticeAfterMs} and again whenever its count ahead changes, `onWaitEnded` whenever a wake leaves the queue (admitted, let
+ * go, cancelled: a line it shows — maybe from before a restart — goes), `onOpened` after the first pass once the queue is open. A throw
+ * from a callback is logged; the queue goes on. The windows and the timer are injectable for tests.
  */
-export interface WakeQueueDeps {
+export interface WakeQueueDeps<TPass> {
   now: () => number;
-  readConversation: (key: SessionKey, targetAccount: string | null) => WakeQueueConversation;
+  beginPass: () => TPass;
+  readConversation: (key: SessionKey, targetAccount: string | null, pass: TPass) => WakeQueueConversation;
   getNextAccountChangeAtMs: () => number | null;
   onAdmitted: (key: SessionKey, account: string, waitedMs: number) => void;
   onWaitNotice?: (key: SessionKey, aheadCount: number) => void;
   onWaitEnded?: (key: SessionKey) => void;
+  onOpened?: () => void;
   spacingMs?: number;
   tickMs?: number;
   noticeAfterMs?: number;
   /** Arm a timer; returns its cancel. Default: an unref'd `setTimeout`. */
   setTimer?: (run: () => void, delayMs: number) => () => void;
+  /** Where a failure is logged; default: `console.warn`. */
+  warn?: (line: string, error: unknown) => void;
 }
 
 /** @name WakeQueueEnqueueOptions @description `heldSinceMs` — when the wake was due (its place in the order); `targetAccount` — the account a limit wait was aimed at, absent for the conversation's own. */
@@ -84,8 +91,13 @@ function setUnrefTimer(run: () => void, delayMs: number): () => void {
   return () => clearTimeout(timer);
 }
 
-export function createWakeQueue(deps: WakeQueueDeps): WakeQueue {
+function warnToConsole(line: string, error: unknown): void {
+  console.warn(line, error instanceof Error ? error.message : error);
+}
+
+export function createWakeQueue<TPass>(deps: WakeQueueDeps<TPass>): WakeQueue {
   const spacingMs = deps.spacingMs ?? wakeSpacingMs;
+  const warn = deps.warn ?? warnToConsole;
   const tickMs = deps.tickMs ?? wakeQueueTickMs;
   const noticeAfterMs = deps.noticeAfterMs ?? wakeWaitNoticeAfterMs;
   const setTimer = deps.setTimer ?? setUnrefTimer;
@@ -98,12 +110,31 @@ export function createWakeQueue(deps: WakeQueueDeps): WakeQueue {
   let cancelPassTimer: (() => void) | null = null;
   let cancelOpenTimer: (() => void) | null = null;
 
+  /** Run a callback of the bot's; a throw is logged and the queue goes on. */
+  function runCallback(what: string, callback: () => void): void {
+    try {
+      callback();
+    } catch (e) {
+      warn(`[account-load] the wake queue's ${what} failed:`, e);
+    }
+  }
+
   function settle(entry: QueueEntry, outcome: WakeSlotOutcome): void {
     const k = keyToString(entry.key);
     if (entries.get(k) !== entry) return;
     entries.delete(k);
-    if (entry.noticedAheadCount !== null) deps.onWaitEnded?.(entry.key);
+    runCallback(`end of the wait of ${k}`, () => deps.onWaitEnded?.(entry.key));
     for (const resolve of entry.resolvers) resolve(outcome);
+  }
+
+  /** When an account the queue may wait on comes back; `null` when none, or when the reading threw (logged: the tick covers it). */
+  function readNextAccountChangeAtMs(): number | null {
+    try {
+      return deps.getNextAccountChangeAtMs();
+    } catch (e) {
+      warn('[account-load] reading when an account comes back failed; the tick covers it:', e);
+      return null;
+    }
   }
 
   function armNextPass(nextSpacingEndMs: number | null): void {
@@ -111,18 +142,30 @@ export function createWakeQueue(deps: WakeQueueDeps): WakeQueue {
     cancelPassTimer = null;
     if (entries.size === 0) return;
     const nowMs = deps.now();
-    const candidates = [nowMs + tickMs, nextSpacingEndMs, deps.getNextAccountChangeAtMs()].filter((atMs): atMs is number => atMs !== null && atMs > nowMs);
+    const candidates = [nowMs + tickMs, nextSpacingEndMs, readNextAccountChangeAtMs()].filter((atMs): atMs is number => atMs !== null && atMs > nowMs);
     cancelPassTimer = setTimer(() => {
       cancelPassTimer = null;
       runPass();
     }, Math.min(...candidates) - nowMs);
   }
 
+  /** One conversation as this pass reads it; `null` when the reading threw — logged, the conversation left waiting. */
+  function readConversationSafely(entry: QueueEntry, pass: TPass): WakeQueueConversation | null {
+    try {
+      return deps.readConversation(entry.key, entry.targetAccount, pass);
+    } catch (e) {
+      warn(`[account-load] reading ${keyToString(entry.key)} for the wake queue failed; it keeps waiting:`, e);
+      return null;
+    }
+  }
+
   function runPassOnce(): void {
     const nowMs = deps.now();
+    const pass = deps.beginPass();
     const wakes = [];
     for (const [k, entry] of [...entries]) {
-      const conversation = deps.readConversation(entry.key, entry.targetAccount);
+      const conversation = readConversationSafely(entry, pass);
+      if (conversation === null) continue;
       if (conversation.isGoNow) {
         settle(entry, { kind: 'goNow' });
         continue;
@@ -134,14 +177,14 @@ export function createWakeQueue(deps: WakeQueueDeps): WakeQueue {
       const entry = entries.get(k);
       if (!entry) continue;
       lastAdmittedAtMs.set(account, nowMs);
-      deps.onAdmitted(entry.key, account, nowMs - entry.heldSinceMs);
+      runCallback(`admission log of ${k}`, () => deps.onAdmitted(entry.key, account, nowMs - entry.heldSinceMs));
       settle(entry, { kind: 'admitted', account });
     }
     for (const { key: k, aheadCount } of plan.waiting) {
       const entry = entries.get(k);
       if (!entry || nowMs - entry.enqueuedAtMs < noticeAfterMs || entry.noticedAheadCount === aheadCount) continue;
       entry.noticedAheadCount = aheadCount;
-      deps.onWaitNotice?.(entry.key, aheadCount);
+      runCallback(`waiting line of ${k}`, () => deps.onWaitNotice?.(entry.key, aheadCount));
     }
     armNextPass(plan.nextSpacingEndMs);
   }
@@ -157,7 +200,13 @@ export function createWakeQueue(deps: WakeQueueDeps): WakeQueue {
     try {
       do {
         isPassRequested = false;
-        runPassOnce();
+        try {
+          runPassOnce();
+        } catch (e) {
+          // Never into a timer callback (an uncaught throw there ends the bot), and the queue keeps ticking.
+          warn('[account-load] a wake queue pass failed; the next one comes on the tick:', e);
+          armNextPass(null);
+        }
       } while (isPassRequested);
     } finally {
       isPassing = false;
@@ -196,6 +245,7 @@ export function createWakeQueue(deps: WakeQueueDeps): WakeQueue {
         cancelOpenTimer = null;
         isOpen = true;
         runPass();
+        runCallback('opening', () => deps.onOpened?.());
       }, settleMs);
     },
     stop: () => {

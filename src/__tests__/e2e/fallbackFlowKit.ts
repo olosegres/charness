@@ -13,6 +13,7 @@ import type { FakeTelegram, FakeTelegramMessage } from '../telegramE2e/fakeTeleg
 import type { TopicDriver } from '../telegramE2e/topicDriver';
 import type { AgentData, BindingData, ClaudeAccountWaitRecord, ClaudeProfileRecord, CompactIdleTrackingEntry, ParkedSession } from '../../state';
 import type { ClaudeProfileOverrideSource } from '../../accountLoad/wakeAdmission';
+import type { ScheduleRecord } from '../../scheduler/types';
 import type { ClaudeAccountAlertState } from '../../utils/claudeAccountAlert';
 import type { FallbackChainEntry } from '../../utils/fallbackChain';
 import type { ClaudeCostBaseline } from '../../utils/claudeApiSpend';
@@ -39,6 +40,8 @@ export interface PersistedState {
   claudeProfileOverrideSources?: Record<string, ClaudeProfileOverrideSource>;
   /** The conversations waiting for a Claude account that can work, with when each wait began (an older bare key is a wait too). */
   claudeAccountWaits?: Array<ClaudeAccountWaitRecord | string>;
+  /** The scheduled jobs, by id (a job names the conversation it belongs to in `threadKey`). */
+  schedules?: Record<string, ScheduleRecord>;
   fallbackChain?: FallbackChainEntry[];
   /** The instance-wide auto-switch choice; absent until an operator chooses (then the default, ON, applies). */
   claudeAutoSwitchOnLimitEnabled?: boolean;

@@ -8,6 +8,7 @@ import type { AgentApiErrorClass, ApiRetryState } from './types';
 import { resetBufferMs, type RetryAttemptsByKind } from './apiErrorRetry';
 import { normaliseFallbackChain, type FallbackChainEntry } from './utils/fallbackChain';
 import { checkIsLimitSwitchPossible, type LimitWaitTarget } from './utils/limitSwitchPlan';
+import type { WakeSlotOutcome } from './accountLoad/wakeQueue';
 
 /**
  * The retry kick and the boot restore of the API-error auto-retry (plan S4–S6),
@@ -72,12 +73,6 @@ export type ApiRetryEnsureOutcome = { ok: true } | { ok: false; reason: string; 
  */
 export type ResumeOnRungOutcome = 'moved' | 'waitingAgain' | 'notMoved';
 
-/**
- * How the kick's wait for its account's slot ended (`accountLoad/wakeQueue.ts`): `admitted` on an account — the one it resumes on —,
- * `goNow` with no slot (the conversation needs none: it is live, or not on a Claude backend), or `cancelled` (the wait was ended).
- */
-export type ApiRetryWakeSlot = { kind: 'admitted'; account: string } | { kind: 'goNow' } | { kind: 'cancelled' };
-
 /** A message the kick posts into a topic (Telegram only — a tracker issue has no topic, R6). */
 export type ApiRetryTopicNotice =
   | { kind: 'noSession'; message: string }
@@ -118,10 +113,11 @@ export interface ApiRetryKickDeps {
   waitForLimitDecision?: (key: SessionKey, wait: UsageLimitWait) => Promise<void>;
   /**
    * The cold wake of a sleeping conversation waits for its account's slot (`accountLoad/wakeQueue.ts`) — `heldSinceMs` is when the wait
-   * fell due, `targetAccount` the Claude account a wait aimed at another rung resumes on. Awaited while the wait stays ARMED (prompts and
-   * scheduled runs keep being held into it). Absent: no queue.
+   * fell due (or now, for a wait fired early), `targetAccount` the Claude account a wait aimed at another rung resumes on. Awaited while the
+   * wait stays ARMED (prompts and scheduled runs keep being held into it); `admitted` names the account it resumes on, `goNow` needs none
+   * (live, or not on a Claude backend), `cancelled` ended the wait. Absent: no queue.
    */
-  awaitWakeSlot?: (key: SessionKey, options: { heldSinceMs: number; targetAccount?: string }) => Promise<ApiRetryWakeSlot>;
+  awaitWakeSlot?: (key: SessionKey, options: { heldSinceMs: number; targetAccount?: string }) => Promise<WakeSlotOutcome>;
   /** Record the move onto the account the queue admitted the wake on, before the session is ensured (nothing when it is the conversation's own). */
   recordAdmittedAccount?: (key: SessionKey, account: string) => Promise<void>;
   /** Drop the retry's saved twin (`state.json`). */
@@ -193,8 +189,15 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
   const aimedAccount = entry.resumeOn?.backend === 'claude' && entry.kind === 'usageLimit' ? entry.resumeOn.profile : undefined;
   let admittedAccount: string | null = null;
   if (deps.awaitWakeSlot && !(entry.resumeOn?.backend === 'opencode' && entry.kind === 'usageLimit')) {
-    const slot = await deps.awaitWakeSlot(key, { heldSinceMs: entry.fireAt, ...(aimedAccount === undefined ? {} : { targetAccount: aimedAccount }) });
+    const waitAtSlot = entry.limitWait;
+    // Held since it fell due — or now, for a wait the 30-minute re-check fired ahead of its reset.
+    const slot = await deps.awaitWakeSlot(key, { heldSinceMs: Math.min(entry.fireAt, deps.now()), ...(aimedAccount === undefined ? {} : { targetAccount: aimedAccount }) });
     if (deps.entries.get(k) !== entry || entry.timer === null) return;
+    // Re-aimed while it waited (a new wait object, its own timer): that timer resumes it, not this kick.
+    if (entry.limitWait !== waitAtSlot) {
+      console.log(`[apiRetry] ${k}: the wait was re-aimed while its wake waited for a slot — its own timer resumes it`);
+      return;
+    }
     if (slot.kind === 'admitted') admittedAccount = slot.account;
   }
   // Claimed in the same tick the retry stops being armed (see `kicksInFlight`).

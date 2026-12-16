@@ -1,25 +1,37 @@
 /**
  * @description The wake queue at PROCESS level (plan `2026-12-14-account-load-and-context-caps` B): the BUILT charness serving Jira only
  * (`CONNECTORS=jira`) on the per-turn lifecycle (every conversation sleeps between its turns), the fake Jira and the fake `claude`
- * (`jiraE2e/jiraFlowKit.ts`), two Claude accounts. One flow, in order:
+ * (`jiraE2e/jiraFlowKit.ts`), two Claude accounts on a `/limits` list of both. One flow, in order:
  *
  *   the boot adopts a second account an operator signed in by hand (idle compaction off, so nothing but the steps wakes a conversation);
- *   four issues are handed over and answered, so four conversations sleep
- *   → the herd after a reset: the bot is stopped, the four conversations are made cold (their last turn two hours ago) and each given a
- *     usage-limit wait that is due — what a reset leaves behind; at the boot every kick joins the queue, which admits nothing until they
- *     all have, then lets go ONE per account at a time, the two accounts in parallel, the next on each account only after the spacing;
- *     the wakes it put on the second account are recorded there as the bot's own move (`spread`) and RESUMED there (the same
- *     conversation, under that account's directory)
+ *   four issues are handed over and answered, and a fifth answers `progress` with a job armed, its request left open — five conversations
+ *   sleep
+ *   → the herd after a reset: the bot is stopped, the five conversations are made cold (their last turn two hours ago), the four answered
+ *     ones each given a usage-limit wait that is due — what a reset leaves behind — and the fifth's job dropped, so the boot's restart wake
+ *     of its open request is a WAKE-UP ENGINE wake; at the boot every wake joins the queue, which admits nothing until they all have, then
+ *     lets go ONE per account at a time, the two accounts in parallel, the next on each account only after the spacing; the wakes it put
+ *     on the second account are recorded there as the bot's own move (`spread`) and RESUMED there (the same conversation, under that
+ *     account's directory); the woken request is answered
+ *   → two issues on two accounts: one runs a long turn on the second account while the other hits its usage limit on `default`: only the
+ *     limited one moves (onto the second account, recorded as a `limit` move, resumed there); the other's turn goes on in the same process
+ *   → a person while a LIMIT wait's kick is queued (automatic switching off, so both kicks wait for their own account): the second kick
+ *     waits for the spacing, its requester hands the issue over meanwhile — the hand-over is held into the armed wait (it does not wake the
+ *     conversation outside the queue), the kick is not cancelled, and its resume carries the hand-over's prompt
  *   → an account wait's release after a restart, and a person who writes while it waits: two conversations wait for an account (the
- *     older wait first), automatic switching is off so both wait for their own account; the older goes first, the other waits for the
- *     spacing — and its requester hands the issue over meanwhile: the hand-over goes at once (a person never waits), the queued release
- *     is gone, and no «continue» follows it; the older one got its «continue»
+ *     older wait first); the older goes first, the other waits for the spacing — and its requester hands the issue over meanwhile: the
+ *     hand-over goes at once (a person never waits), the queued release is gone, and no «continue» follows it; the older one got its
+ *     «continue»
  *   → nothing reached a Telegram path.
  *
+ * Not here: the 30-minute re-check clearing a limit mark. It needs usage figures read AFTER the mark, and an isolated instance has no
+ * sign-in to read them with: every usage poll marks each account's figures stale ahead of the re-check (`claudeUsageRefresher.ts`), and
+ * the endpoint has no test seam — so the clear and the waits it fires are unit-tested (`limitRecheck.test.ts`) and their wiring is pinned
+ * in `coldWakeCallers.test.ts`.
+ *
  * What the unit tests cover instead: the pass (order by priority then age, spacing, candidates, pins, auto-switch OFF —
- * `wakeAdmission.test.ts`), the service (open, join, cancel, waiting line — `wakeQueue.test.ts`), the kick, the post, the wake-up engine
- * (`apiRetryKick.test.ts`, `postToSession.test.ts`, `wakeUpEngine.test.ts`), the re-check (`limitRecheck.test.ts`) and that every bot
- * wake passes the gate (`coldWakeCallers.test.ts`).
+ * `wakeAdmission.test.ts`), the service (open, join, cancel, waiting line, a failing reading — `wakeQueue.test.ts`), the kick, the post,
+ * the wake-up engine, the lost-work note (`apiRetryKick.test.ts`, `postToSession.test.ts`, `wakeUpEngine.test.ts`,
+ * `lostWorkResume.test.ts`) and that every bot wake passes the gate (`coldWakeCallers.test.ts`).
  *
  * Nothing leaves the machine: Jira and the bot MCP are on loopback, the agent is the fake. Everything the test starts is stopped in
  * `after`.
@@ -35,14 +47,16 @@ import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
 import { keyToString } from '../sessionKey';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { fakeClaudeLoginFileName, fakeClaudeLogFileNames, getLaunchSessionId, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
-import { getAccountConfigDir, getSessionLaunches, getStatePath, readPersistedState, waitForBootAuthProbe, type PersistedState } from './e2e/fallbackFlowKit';
+import { getAccountConfigDir, getSessionLaunches, getStatePath, readPersistedState, waitForBootAuthProbe, type FakeLaunch, type PersistedState } from './e2e/fallbackFlowKit';
 import {
   answerTimeoutMs,
   bootJiraOnly,
   createIssue,
   fakeJira,
   getCharness,
+  getCommentTexts,
   getLayout,
+  getTurns,
   handIssueToAi,
   handOverAndAwaitAnswer,
   itHoldsIsolationBeforeBoot,
@@ -58,6 +72,11 @@ import {
 /** The account an operator signed in by hand beside `~/.claude` (`default`). */
 const secondAccount = 'second';
 const herdIssueKeys = ['PROJ-71', 'PROJ-72', 'PROJ-73', 'PROJ-74'];
+/** The issue whose request stays open (`progress` with a job armed): at the herd's boot its restart wake is the wake-up engine's. */
+const openRequestIssueKey = 'PROJ-75';
+/** The issue that hits its usage limit on `default` while {@link longTurnIssueKey} works on the second account. */
+const limitedIssueKey = 'PROJ-76';
+const longTurnIssueKey = 'PROJ-77';
 /** The gap between two cold wakes on one account, shortened (production: two minutes). */
 const spacingMs = 10_000;
 /** How long the queue admits nothing after the boot: past the 5 s catch-up of a due limit wait, so every kick has joined. */
@@ -123,6 +142,30 @@ function checkIsAsleep(issueKey: string): boolean {
   return output.lastIndexOf(`[ClaudeJson] session ${k} suspended`) > output.lastIndexOf(`[ClaudeJson] spawn ${k} `);
 }
 
+/** Every launch of the conversation `sessionId` (a start or a resume). */
+function getLaunchesOfSession(sessionId: string): FakeLaunch[] {
+  return getSessionLaunches(getLayout()).filter((launch) => getLaunchSessionId(launch.argv) === sessionId);
+}
+
+/** The scheduled jobs of the issue's conversation in the state file. */
+function listSchedulesOf(issueKey: string): string[] {
+  if (!fs.existsSync(getStatePath(getLayout()))) return [];
+  const k = keyToString(makeJiraKey(issueKey));
+  return Object.entries(readPersistedState(getLayout()).schedules ?? {}).filter(([, job]) => job.threadKey === k).map(([id]) => id);
+}
+
+/** An account's limit mark is over: what its reset leaves. */
+function clearLimitMark(persisted: PersistedState, account: string): void {
+  const record = persisted.claudeProfiles?.[account];
+  if (!record) return;
+  delete record.limitedUntil;
+  delete record.limitedAt;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /** Make the conversation cold: its last turn and compaction two hours ago (the prompt cache is gone). */
 function makeCold(persisted: PersistedState, k: string): void {
   const tracking = persisted.compactIdleTracking?.[k];
@@ -136,13 +179,14 @@ describe('The wake queue end to end: built charness serving Jira only, per-turn 
     layoutPrefix: 'charness-j-wakeq-',
     config: {
       adapter: 'claude-per-turn',
-      extraTimings: { wakeSpacingMs: spacingMs, wakeQueueTickMs: 500, wakeQueueBootSettleMs: bootSettleMs },
+      // The boot's restart wakes come a second after it (production: 30 s apart), well inside the queue's settle.
+      extraTimings: { wakeSpacingMs: spacingMs, wakeQueueTickMs: 500, wakeQueueBootSettleMs: bootSettleMs, requestRestartWakeStaggerMs: 1_000 },
     },
   });
 
   itHoldsIsolationBeforeBoot();
 
-  it('the boot adopts the second account; four issues are answered, and their conversations sleep', async () => {
+  it('the boot adopts the second account; four issues are answered, a fifth left with an open request, and their conversations sleep', async () => {
     const signedInDir = createClaudeProfileLayout({ dataDir: getLayout().dataDir, name: secondAccount, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') });
     fs.writeFileSync(path.join(signedInDir, fakeClaudeLoginFileName), JSON.stringify({ method: 'claudeai' }));
     await bootJiraOnly();
@@ -157,49 +201,64 @@ describe('The wake queue end to end: built charness serving Jira only, per-turn 
         await startCharness();
       },
     });
-    // No idle compaction: its wake of a sleeping per-turn conversation (warm, outside the queue) would race the steps below.
-    await restartWithState((persisted) => { persisted.compactOnIdleEnabled = false; });
+    await restartWithState((persisted) => {
+      // No idle compaction: its wake of a sleeping per-turn conversation (warm, outside the queue) would race the steps below.
+      persisted.compactOnIdleEnabled = false;
+      // Both accounts on the list: a limit move needs no usage figures to find the second account (none can be read here).
+      persisted.fallbackChain = [{ backend: 'claude', profile: 'default', model: null }, { backend: 'claude', profile: secondAccount, model: null }];
+    });
     for (const issueKey of herdIssueKeys) {
       createIssue(issueKey, 'answer');
       await handOverAndAwaitAnswer(issueKey);
     }
+    createIssue(openRequestIssueKey, 'progress-armed');
+    handIssueToAi(openRequestIssueKey, requester);
+    await waitFor(`${openRequestIssueKey}: its job armed and its progress answered`, answerTimeoutMs, () => listSchedulesOf(openRequestIssueKey).length >= 1
+      && getCommentTexts(fakeJira.getIssue(openRequestIssueKey)).length >= 1);
     // Asleep for good before the next step stops the bot: a per-turn process still running then would be adopted LIVE at the boot.
-    await waitFor('every conversation asleep and recorded', perTurnStopTimeoutMs + answerTimeoutMs, () => herdIssueKeys.every((issueKey) => checkIsAsleep(issueKey)));
+    await waitFor('every conversation asleep and recorded', perTurnStopTimeoutMs + answerTimeoutMs, () => [...herdIssueKeys, openRequestIssueKey].every((issueKey) => checkIsAsleep(issueKey)));
   });
 
-  it('after a reset the herd is let go one per account at a time, the accounts in parallel; a wake put on the second account resumes there', async () => {
+  it('after a reset the herd — limit waits and a wake-up engine wake — is let go one per account at a time, the accounts in parallel; a wake put on the second account resumes there', async () => {
     const restartAt = Date.now();
     const watcher = watchAdmissions();
+    const herdKeys = [...herdIssueKeys, openRequestIssueKey].map((issueKey) => keyToString(makeJiraKey(issueKey)));
     try {
       await restartWithState((persisted) => {
+        for (const k of herdKeys) makeCold(persisted, k);
         for (const issueKey of herdIssueKeys) {
-          const k = keyToString(makeJiraKey(issueKey));
-          makeCold(persisted, k);
           // A limit wait that fell due: what a five-hour reset leaves behind.
-          persisted.apiRetries = { ...persisted.apiRetries, [k]: { kind: 'usageLimit', attempt: 1, fireAt: Date.now() - 1_000 } };
+          persisted.apiRetries = { ...persisted.apiRetries, [keyToString(makeJiraKey(issueKey))]: { kind: 'usageLimit', attempt: 1, fireAt: Date.now() - 1_000 } };
         }
+        // The open request's job gone: nothing holds it, so the boot wakes it — through the wake-up engine's restart wake.
+        const openKey = keyToString(makeJiraKey(openRequestIssueKey));
+        persisted.schedules = Object.fromEntries(Object.entries(persisted.schedules ?? {}).filter(([, job]) => job.threadKey !== openKey));
       });
-      await waitFor('every wake admitted', 4 * spacingMs + answerTimeoutMs, () => watcher.list().length >= herdIssueKeys.length);
+      await waitFor('every wake admitted', 5 * spacingMs + answerTimeoutMs, () => watcher.list().length >= herdKeys.length);
     } finally {
       watcher.stop();
     }
     const admissions = watcher.list();
-    const conversationKeys = herdIssueKeys.map((issueKey) => keyToString(makeJiraKey(issueKey)));
-    assert.deepEqual(admissions.map((admission) => admission.conversationKey).sort(), [...conversationKeys].sort(), 'each conversation admitted once');
+    assert.deepEqual(admissions.map((admission) => admission.conversationKey).sort(), [...herdKeys].sort(), 'each conversation admitted once');
     const byAccount = new Map<string, ObservedAdmission[]>();
     for (const admission of admissions) byAccount.set(admission.account, [...(byAccount.get(admission.account) ?? []), admission]);
     assert.deepEqual([...byAccount.keys()].sort(), ['default', secondAccount], `both accounts took wakes: ${JSON.stringify(admissions)}`);
     for (const [account, onAccount] of byAccount) {
-      assert.equal(onAccount.length, 2, `two on ${account}`);
-      assert.ok(onAccount[1].seenAt - onAccount[0].seenAt >= spacingMs - gapToleranceMs, `${account}: the second wake only after the spacing (${onAccount[1].seenAt - onAccount[0].seenAt} ms)`);
+      for (let index = 1; index < onAccount.length; index += 1) {
+        const gapMs = onAccount[index].seenAt - onAccount[index - 1].seenAt;
+        assert.ok(gapMs >= spacingMs - gapToleranceMs, `${account}: each wake only after the spacing (${gapMs} ms)`);
+      }
     }
     const firsts = [...byAccount.values()].map((onAccount) => onAccount[0].seenAt);
     assert.ok(Math.abs(firsts[0] - firsts[1]) < gapToleranceMs, 'the two accounts admitted their first wake together');
     assert.ok(Math.min(...firsts) - restartAt >= bootSettleMs - gapToleranceMs, 'nothing before the boot\'s waits all joined');
+    // Its admission came last (it joined after the kicks): the engine's forward follows the resume it brought.
+    const restartWokenLine = new RegExp(`\\[requests\\] ${escapeRegExp(keyToString(makeJiraKey(openRequestIssueKey)))}: woken after a restart`);
+    await waitFor(`${openRequestIssueKey}: woken by the wake-up engine's restart wake, after its slot`, answerTimeoutMs, () => restartWokenLine.test(getCharness().output));
 
     const secondDir = getAccountConfigDir(getLayout(), secondAccount);
     for (const admission of byAccount.get(secondAccount) ?? []) {
-      const issueKey = herdIssueKeys[conversationKeys.indexOf(admission.conversationKey)];
+      const issueKey = admission.conversationKey.split(':').at(-1) ?? '';
       const { sessionId } = getConversation(issueKey);
       await waitFor(`${issueKey}: resumed under the second account`, answerTimeoutMs, () => getSessionLaunches(getLayout())
         .some((launch) => launch.claudeConfigDir === secondDir && getLaunchSessionId(launch.argv) === sessionId && launch.argv.includes('--resume')));
@@ -213,7 +272,83 @@ describe('The wake queue end to end: built charness serving Jira only, per-turn 
       const { sessionId } = getConversation(issueKey);
       await waitFor(`${issueKey}: its «continue» read`, answerTimeoutMs, () => getPromptsOfSession(sessionId, restartAt).some((prompt) => prompt.text.includes(continueNudge)));
     }
-    assert.match(getCharness().output, /\[account-load\] jira:PROJ:PROJ-7\d: its wake goes on second, not on default \(spread\)/);
+    await waitFor(`${openRequestIssueKey}: the woken request answered and handed back`, answerTimeoutMs, () => fakeJira.getIssue(openRequestIssueKey).assignee?.accountId === requester.accountId);
+    await waitFor('every conversation asleep again', perTurnStopTimeoutMs + answerTimeoutMs, () => [...herdIssueKeys, openRequestIssueKey].every((issueKey) => checkIsAsleep(issueKey)));
+  });
+
+  it('two issues on two accounts: a limit on `default` moves only the issue there; the other\'s turn on the second account goes on in its process', async () => {
+    await restartWithState((persisted) => {
+      // The long turn runs on the second account (a pick of the bot's own, as a move leaves it).
+      persisted.claudeProfileOverrides = { ...persisted.claudeProfileOverrides, [keyToString(makeJiraKey(longTurnIssueKey))]: secondAccount };
+      persisted.claudeProfileOverrideSources = { ...persisted.claudeProfileOverrideSources, [keyToString(makeJiraKey(longTurnIssueKey))]: 'spread' };
+    });
+    const secondDir = getAccountConfigDir(getLayout(), secondAccount);
+    createIssue(longTurnIssueKey, 'slow-once');
+    handIssueToAi(longTurnIssueKey, requester);
+    await waitFor(`${longTurnIssueKey}: its long turn runs`, answerTimeoutMs, () => getTurns(longTurnIssueKey).length >= 1);
+    const longTurnPid = getTurns(longTurnIssueKey)[0].pid;
+    const longTurnLaunch = getSessionLaunches(getLayout()).filter((launch) => launch.pid === longTurnPid).at(-1);
+    assert.equal(longTurnLaunch?.claudeConfigDir, secondDir, 'on the second account');
+    const longTurnSessionId = getLaunchSessionId(longTurnLaunch?.argv ?? []) ?? '';
+    createIssue(limitedIssueKey, 'usage-limit-once', ` [limit-resets:${new Date(Date.now() + twoHoursMs).toISOString()}]`);
+    handIssueToAi(limitedIssueKey, requester);
+    const limitedKey = keyToString(makeJiraKey(limitedIssueKey));
+    await waitFor(`${limitedIssueKey}: moved to the second account and answered`, answerTimeoutMs * 2, () => fakeJira.getIssue(limitedIssueKey).assignee?.accountId === requester.accountId);
+    const limited = getConversation(limitedIssueKey);
+    assert.ok(getSessionLaunches(getLayout()).some((launch) => launch.claudeConfigDir === secondDir && getLaunchSessionId(launch.argv) === limited.sessionId && launch.argv.includes('--resume')), 'the same conversation resumed under the second account');
+    const persisted = readPersistedState(getLayout());
+    assert.equal(persisted.claudeProfileOverrides?.[limitedKey], secondAccount);
+    assert.equal(persisted.claudeProfileOverrideSources?.[limitedKey], 'limit', 'recorded as the bot\'s limit move: no pin');
+    await waitFor(`${longTurnIssueKey}: answered`, answerTimeoutMs * 2, () => fakeJira.getIssue(longTurnIssueKey).assignee?.accountId === requester.accountId);
+    const longTurnLaunches = getLaunchesOfSession(longTurnSessionId);
+    assert.equal(longTurnLaunches.length, 1, `its process was never replaced: ${JSON.stringify(longTurnLaunches.map((launch) => launch.pid))}`);
+    assert.deepEqual([...new Set(getTurns(longTurnIssueKey).map((turn) => turn.pid))], [longTurnPid], 'every turn of it — the answer included — in the process that ran the long turn');
+    assert.equal(readPersistedState(getLayout()).claudeProfileOverrideSources?.[keyToString(makeJiraKey(longTurnIssueKey))], 'spread', 'its pick untouched');
+    await waitFor('both asleep', perTurnStopTimeoutMs + answerTimeoutMs, () => [limitedIssueKey, longTurnIssueKey].every((issueKey) => checkIsAsleep(issueKey)));
+  });
+
+  it('a person while a LIMIT wait\'s kick is queued: the hand-over is held into the armed wait, the kick is not cancelled, and its resume carries the hand-over\'s prompt', async () => {
+    const [firstIssueKey, personIssueKey] = ['PROJ-73', 'PROJ-74'];
+    const first = getConversation(firstIssueKey);
+    const person = getConversation(personIssueKey);
+    const restartAt = Date.now();
+    const launchesBefore = getLaunchesOfSession(person.sessionId).length;
+    const watcher = watchAdmissions();
+    try {
+      await restartWithState((persisted) => {
+        for (const { k } of [first, person]) {
+          makeCold(persisted, k);
+          delete persisted.claudeProfileOverrides?.[k];
+          delete persisted.claudeProfileOverrideSources?.[k];
+        }
+        // The last step's limit on `default` is over; switching is off, so both kicks wait for their own account.
+        clearLimitMark(persisted, 'default');
+        persisted.claudeAutoSwitchOnLimitEnabled = false;
+        persisted.apiRetries = {
+          [first.k]: { kind: 'usageLimit', attempt: 1, fireAt: Date.now() - 2_000 },
+          [person.k]: { kind: 'usageLimit', attempt: 1, fireAt: Date.now() - 1_000 },
+        };
+      });
+      await waitFor('the first kick admitted', bootSettleMs + answerTimeoutMs, () => watcher.list().length >= 1);
+      assert.equal(watcher.list()[0].conversationKey, first.k, 'the older wait first');
+      // Its requester hands it over while its kick waits for the spacing: held into the armed wait.
+      handIssueToAi(personIssueKey, requester);
+      await waitFor(`${personIssueKey}: the hand-over held into its armed limit wait`, answerTimeoutMs, () => getCharness().output.includes(`[apiRetry] ${person.k}: request held until the usage-limit wait resumes`));
+      assert.equal(watcher.list().length, 1, 'its kick still waits for its slot');
+      assert.equal(getLaunchesOfSession(person.sessionId).length, launchesBefore, 'the hand-over did not wake the conversation outside the queue');
+      await waitFor('the second kick admitted after the spacing', spacingMs + answerTimeoutMs, () => watcher.list().length >= 2);
+    } finally {
+      watcher.stop();
+    }
+    const [firstAdmission, personAdmission] = watcher.list();
+    assert.equal(personAdmission.conversationKey, person.k, 'the queued kick was not cancelled by the person\'s hand-over');
+    assert.equal(personAdmission.account, 'default', 'its own account: switching is off');
+    assert.ok(personAdmission.seenAt - firstAdmission.seenAt >= spacingMs - gapToleranceMs, 'after the spacing');
+    await waitFor(`${personIssueKey}: the hand-over answered after the kick`, answerTimeoutMs, () => fakeJira.getIssue(personIssueKey).assignee?.accountId === requester.accountId);
+    const [resumePrompt] = getPromptsOfSession(person.sessionId, restartAt);
+    assert.ok(resumePrompt !== undefined && resumePrompt.readAt >= personAdmission.seenAt - gapToleranceMs, 'nothing read before its admission');
+    assert.ok(resumePrompt.text.includes('[Request req_') && resumePrompt.text.includes(personIssueKey), `the kick's resume carried the held hand-over: ${resumePrompt.text.slice(0, 160)}`);
+    await waitFor('both asleep', perTurnStopTimeoutMs + answerTimeoutMs, () => [firstIssueKey, personIssueKey].every((issueKey) => checkIsAsleep(issueKey)));
   });
 
   it('an account wait\'s release after a restart: the older wait first; a person who writes in the other while it waits goes at once, and no «continue» follows', async () => {
@@ -251,7 +386,7 @@ describe('The wake queue end to end: built charness serving Jira only, per-turn 
     assert.equal(readPersistedState(getLayout()).claudeAccountWaits, undefined, 'no wait left');
     const personPrompts = getPromptsOfSession(person.sessionId, restartAt);
     assert.ok(personPrompts.every((prompt) => !prompt.text.includes(continueNudge)), `no «continue» after the person's words: ${personPrompts.map((prompt) => prompt.text.slice(0, 80)).join(' | ')}`);
-    assert.match(getCharness().output, new RegExp(`\\[account-load\\] person cold wake: ${person.k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} on default:`), 'the person\'s cold wake is logged, not queued');
+    assert.match(getCharness().output, new RegExp(`\\[account-load\\] person cold wake: ${escapeRegExp(person.k)} on default:`), 'the person\'s cold wake is logged, not queued');
     await waitFor(`${olderIssueKey}: its «continue» read`, answerTimeoutMs, () => getPromptsOfSession(older.sessionId, restartAt).some((prompt) => prompt.text.includes(continueNudge)));
   });
 
