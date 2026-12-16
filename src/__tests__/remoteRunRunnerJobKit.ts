@@ -236,11 +236,26 @@ case $command in
 esac
 `;
 
+/**
+ * The stand-in for `sysctl`: the system started long ago (`kern.boottime`; FAKE_BOOT_EPOCH names another start), so a job on a freshly started Mac does not wait for the runtimes to settle; every other question goes to
+ * the system's own `sysctl`. The script asks it only on a Mac (`uname -s` Darwin).
+ */
+const fakeSysctl = `#!/bin/bash
+if [ "$*" = "-n kern.boottime" ]; then
+  echo "{ sec = \${FAKE_BOOT_EPOCH:-1000000000}, usec = 0 } Sun Sep  9 01:46:40 2001"
+  exit 0
+fi
+for candidate in /usr/sbin/sysctl /sbin/sysctl; do [ -x "$candidate" ] && exec "$candidate" "$@"; done
+exit 1
+`;
+
 export interface FakeSimulators {
   /** The folder the stand-in keeps its devices and its call log in (`FAKE_SIM`). */
   simDir: string;
   /** The folder to put first on the PATH. */
   binDir: string;
+  /** The HOME of the jobs: the device set the script looks at (`<home>/Library/Developer/CoreSimulator/Devices`). */
+  home: string;
   /** The environment a run needs for the stand-in to be the `xcrun` of the PATH. */
   environment: NodeJS.ProcessEnv;
 }
@@ -251,7 +266,10 @@ export function createFakeSimulators(root: string): FakeSimulators {
   fs.mkdirSync(path.join(simDir, 'dev'), { recursive: true });
   fs.mkdirSync(binDir, { recursive: true });
   fs.writeFileSync(path.join(binDir, 'xcrun'), fakeXcrun, { mode: 0o755 });
-  return { simDir, binDir, environment: { FAKE_SIM: simDir, PATH: `${binDir}:${process.env.PATH ?? ''}` } };
+  fs.writeFileSync(path.join(binDir, 'sysctl'), fakeSysctl, { mode: 0o755 });
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  return { simDir, binDir, home, environment: { FAKE_SIM: simDir, HOME: home, PATH: `${binDir}:${process.env.PATH ?? ''}` } };
 }
 
 export type FakeDeviceState = 'Shutdown' | 'Booted';

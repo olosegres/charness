@@ -39,8 +39,7 @@ const readRetired = (): string[] => {
   const file = path.join(state.workDir, 'ios-devices-retired');
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter((line) => line !== '') : [];
 };
-/** The calls of the stand-in that change something (what a test must keep from happening): everything but listing. */
-/** The calls that change something: not the lists (`list`, `runtime list`) nor `getenv`. */
+/** The calls of the stand-in that change something (what a test must keep from happening): not the lists (`list`, `runtime list`) nor `getenv`. */
 const readChangingCalls = (): string[] => readFakeCalls(sims).filter((call) => !/^simctl (list|runtime list|getenv) /.test(call));
 
 describe('the device of a project copy, job after job', { skip: rsyncSkip }, () => {

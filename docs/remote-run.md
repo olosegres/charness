@@ -324,13 +324,14 @@ answers. A paired Mac guards against it in four ways:
   Meanwhile `runners` and `/runners` show it in the iOS line — «ios (Xcode 27.2, 6 simulators; iOS jobs wait up to 14 min more: the Mac started 6 min ago and its
   Simulator runtimes may still be remounted)», or the waiting step's own reason. It stays `ios`, not «ios: no»: such a job is held, not refused.
 - **A job whose simulator is lost is stopped at once.** While the command runs, the runner looks at the job's simulator every 10 s: the runtime it booted from no longer
-  mounted (two looks in a row), or an app of the device running on with launchd as its parent, its simulator gone (three looks in a row). Then it stops the job — exit
-  **125**, «the iOS Simulator of this job (<udid>) was lost: … This is Xcode's known issue 191574717 … run it again» in its log, «simulator lost» in `jobs` and `status` —
-  instead of letting every test time out. Run it again. A job that shuts its own device down (a cold-start test) is not taken for a lost one: its runtime stays mounted and
-  its app ends with the simulator.
+  mounted (two looks in a row), or an app it saw running under the device's simulator still running after that simulator is gone, with launchd as its parent (three looks in
+  a row). Then it stops the job — exit **125**, «the iOS Simulator of this job (<udid>) was lost: … That is consistent with Xcode's known issue 191574717 … run it again» in its
+  log, «simulator lost» in `jobs` and `status` — instead of letting every test time out; the job still shuts its device down and ends what it left running. Run it again.
+  A job that shuts its own device down (a cold-start test) is not taken for a lost one: its runtime stays mounted and its app ends with the simulator. An app the runner never
+  saw under its simulator is only mentioned in the log, never a reason to stop the job.
 - **What a dead simulator leaves running is ended.** After the job's shutdown step, and before the device boots for the next job, every process whose program lies in
-  that device's own folder (`~/Library/Developer/CoreSimulator/Devices/<udid>/`, the apps installed on it) gets a TERM, and a KILL 3 s later — matched by the device's
-  folder, never by an app's name, so another job's device and the account's own apps are never touched.
+  an app folder of that device under the runner account's own device set (`~/Library/Developer/CoreSimulator/Devices/<udid>/data/Containers/Bundle/Application/…`) gets a
+  TERM, and the same processes a KILL 3 s later — matched by the device's folder, never by an app's name, so another job's device and the account's own apps are never touched.
 - **The wallpaper extensions are turned off.** Right after the boot the runner runs `xcrun simctl spawn <udid> launchctl disable user/foreground/com.apple.PosterBoard`
   and `… bootout …`: on every boot PosterBoard otherwise pre-renders its gallery — about 50 extension processes, each near a full core, while the job builds and launches.
   The disable keeps it off for the device's next boots too. This is a third-party measurement, not Apple documentation; the Lock and Home screens, alerts and the Share

@@ -167,8 +167,12 @@ ios_device_shutdown_sec=60
 simulator_shutdown_slack_sec=10
 # A command run inside a booted device (`simctl spawn`, `simctl getenv`) is given this long.
 ios_device_spawn_sec=30
-# The apps a dead simulator leaves behind (`end_device_leftover_processes`) get a TERM, and a KILL when any is still there after this many looks 0.2 s apart.
-leftover_kill_grace_looks=15
+# The apps a dead simulator leaves behind (`end_device_leftover_processes`) get a TERM, and the same processes a KILL when still there after this many seconds.
+leftover_kill_grace_sec=3
+# Every `ps` the script runs for the simulators is given this long (Apple's `ps` sleeps and tries again on a transient error).
+ps_call_sec=5
+# `finish_job` tells the watch to stop and waits this long for it before a KILL.
+simulator_watch_stop_sec=3
 # After the Mac starts, CoreSimulator mounts the runtime disk images, and for minutes it may unmount and mount them again (its «scan and personalize» runs every 10 minutes); Xcode 27 shuts a simulator down without warning when
 # its runtime is remounted (Apple's known issue 191574717). An iOS job booted into that window on 2026-12-16 lost its simulator 4 minutes in. So the `ios-device` step waits, while the Mac started less than
 # ios_settle_boot_window_sec ago, until the job's runtime is Ready, mounted, and on the same mount for ios_runtime_stable_sec; at any time for a runtime of the job's that is listed but not Ready or not mounted. It looks every
@@ -180,8 +184,8 @@ ios_runtime_poll_sec=15
 ios_runtime_list_sec=30
 # A waiting step's note (`<work>/ios-runtimes.wait`) is rewritten at every look; `probe` believes one written this recently (minutes).
 ios_runtime_wait_note_fresh_min=2
-# While a job's command runs, its simulator is looked at every simulator_watch_sec (`watch_job_simulator`). It is lost when the runtime it booted from has been gone for simulator_lost_root_looks looks in a row, or an app of
-# the device has run on without its simulator (its parent is launchd) for simulator_lost_orphan_looks looks in a row.
+# While a job's command runs, its simulator is looked at every simulator_watch_sec (`watch_job_simulator`). It is lost when the runtime it booted from has been gone for simulator_lost_root_looks looks in a row, or one
+# app instance that was seen under the device's live launchd_sim has run on with that launchd_sim gone and launchd as its parent for simulator_lost_orphan_looks looks in a row (`look_at_job_simulator`).
 simulator_watch_sec=10
 simulator_lost_root_looks=2
 simulator_lost_orphan_looks=3
@@ -1741,131 +1745,278 @@ read_last_udid_line() {
 
 # ─────────────────────────── a simulator's health (Xcode 27's runtime remount) ───────────────────────────
 
-# The processes of this account, one `pid ppid args` per line, whole command lines (a separate function, so a unit case can hand in a table of its own).
+# The processes of this account, one `pid ppid <start: 5 words> args` per line, whole command lines, the start as `ps -o lstart` gives it (with the pid, a process's identity: a pid is handed out again). A separate
+# function, so a unit case can hand in a table of its own; bounded, as every `ps` here (Apple's retries a transient error after a sleep).
 list_user_processes() {
-  ps -ww -U "$(id -un)" -o pid= -o ppid= -o args= 2> /dev/null
+  run_bounded "$ps_call_sec" ps -ww -U "$(id -un)" -o pid= -o ppid= -o lstart= -o args= 2> /dev/null
 }
 
-# The processes whose PROGRAM lies in the folder of Simulator device $1 (`…/Library/Developer/CoreSimulator/Devices/<udid>/`: the apps installed on it), one `pid ppid` per line. Matched by the device's own folder in
-# the program's path — never by an app's name — so no other job's device and nothing else of the Mac is named. A process that only mentions the folder in its arguments (a `tail -F` of a log there) is not one.
-list_device_app_processes() {
+# The folder that holds the apps installed on Simulator device $1 under this account's own device set.
+get_device_apps_folder() {
+  printf '%s/Library/Developer/CoreSimulator/Devices/%s/data/Containers/Bundle/Application/' "$HOME" "$1"
+}
+
+# Of a process table on stdin (`list_user_processes`), the apps of Simulator device $1: one `pid ppid <start: 5 words>` line per process whose PROGRAM (the first word of its command line) lies in an app container of
+# that device — `<home>/Library/Developer/CoreSimulator/Devices/<udid>/data/Containers/Bundle/Application/<container>/…`, anchored at the start, the container folder existing. Never by an app's name, so no other device,
+# no mirrored folder elsewhere and nothing else of the Mac is named; a process that only mentions the folder in its arguments (a `tail -F` of a log there) is not one.
+filter_device_apps() {
   check_is_udid "$1" || return 0
-  list_user_processes | awk -v device="/Library/Developer/CoreSimulator/Devices/$1/" -v self="$$" '$1 != self && index($3, device) > 0 { print $1, $2 }'
+  local apps pid ppid s1 s2 s3 s4 s5 container
+  apps=$(get_device_apps_folder "$1")
+  awk -v apps="$apps" -v self="$$" '
+    $1 != self && substr($8, 1, length(apps)) == apps {
+      rest = substr($8, length(apps) + 1)
+      container = rest
+      sub(/\/.*$/, "", container)
+      if (container != "" && container != rest && container !~ /^\.\.?$/) print $1, $2, $3, $4, $5, $6, $7, container
+    }' | while read -r pid ppid s1 s2 s3 s4 s5 container; do
+    [ -d "$apps$container" ] && printf '%s %s %s %s %s %s %s\n' "$pid" "$ppid" "$s1" "$s2" "$s3" "$s4" "$s5"
+  done
+}
+
+list_device_app_processes() {
+  list_user_processes | filter_device_apps "$1"
+}
+
+# Of the `pid <start: 5 words>` lines $1, the pids whose process still runs with that very start, one per line — asked of those pids alone (`ps -p`), not of the whole account. A zombie (ended, not reaped yet) runs no more.
+select_live_processes() {
+  local pids
+  pids=$(printf '%s\n' "$1" | awk 'NF >= 6 { printf "%s%s", separator, $1; separator = "," }')
+  [ -n "$pids" ] || return 0
+  { printf '%s\n--\n' "$1"; run_bounded "$ps_call_sec" ps -o pid= -o stat= -o lstart= -p "$pids" 2> /dev/null; } | awk '
+    $0 == "--" { listed = 1; next }
+    !listed { start[$1] = $2 " " $3 " " $4 " " $5 " " $6; next }
+    ($1 in start) && $2 !~ /^Z/ && start[$1] == $3 " " $4 " " $5 " " $6 " " $7 { print $1 }'
 }
 
 # End what Simulator device $1 left running: the apps of a simulator that died under them (a runtime remount, 2026-12-16: the app ran on as a child of launchd at 900 % CPU for an hour, which `simctl shutdown` cannot reach —
-# the device's launchd_sim is gone). TERM, then KILL for what is still there after leftover_kill_grace_looks looks; the list is read again before each signal, so a pid handed to something else meanwhile is never named.
-# Run after the device's shutdown and before its boot; the device is the job's own (one job of a project copy at a time), so nothing it ends belongs to anyone else.
+# the device's launchd_sim is gone). The apps found now (`filter_device_apps`) get a TERM; those same processes — same pid AND same start, looked at by pid alone — that are still there after leftover_kill_grace_sec get a
+# KILL. A process that appeared meanwhile is never signalled. Run after the device's shutdown and before its boot, on the job's own pinned device (one job of a project copy at a time), so nothing it ends is anyone else's.
 end_device_leftover_processes() {
-  local udid=$1 pids looks=0
-  pids=$(list_device_app_processes "$udid" | awk '{ print $1 }' | tr '\n' ' ')
-  [ -n "${pids// /}" ] || return 0
+  local udid=$1 recipients pids survivors started=$SECONDS
+  recipients=$(list_device_app_processes "$udid" | awk '{ print $1, $3, $4, $5, $6, $7 }')
+  [ -n "$recipients" ] || return 0
+  pids=$(printf '%s\n' "$recipients" | awk '{ print $1 }' | tr '\n' ' ')
   say "ending what the simulator $udid left running: process ${pids% }"
   # Unquoted on purpose: one word per pid.
   kill -TERM $pids 2> /dev/null
-  while [ "$looks" -lt "$leftover_kill_grace_looks" ]; do
-    [ -n "$(list_device_app_processes "$udid")" ] || return 0
+  while [ $((SECONDS - started)) -lt "$leftover_kill_grace_sec" ]; do
+    [ -n "$(select_live_processes "$recipients")" ] || return 0
     nap 0.2
-    looks=$((looks + 1))
   done
-  pids=$(list_device_app_processes "$udid" | awk '{ print $1 }' | tr '\n' ' ')
-  [ -n "${pids// /}" ] || return 0
-  say "process ${pids% } of the simulator $udid did not end on TERM: killed"
-  kill -KILL $pids 2> /dev/null
+  survivors=$(select_live_processes "$recipients" | tr '\n' ' ')
+  [ -n "${survivors// /}" ] || return 0
+  say "process ${survivors% } of the simulator $udid did not end on TERM: killed"
+  kill -KILL $survivors 2> /dev/null
   return 0
 }
 
-# One look at the job's simulator while its command runs: UDID $1 and the runtime root it was booted from, $2 (`p/<slug>/ios-simulator-root`; empty when the boot step could not tell). Counts the looks in a row that found
-# a sign of a lost simulator: the runtime root gone (simulator_root_missing_looks: Apple's known issue 191574717 unmounts it under the running device, which then dies) and an app of the device running on with launchd as its
-# parent (simulator_orphan_looks: its launchd_sim is gone). The second sign counts only once an app of the device was seen with another parent (simulator_app_parented=1) — a Mac where apps always read as launchd's would
-# otherwise lose every job. Sets simulator_lost_reason and returns 0 when a sign has held for its number of looks; 1 otherwise. A job that shuts its own device down (a cold-start test) shows neither sign for long:
-# the runtime stays mounted, and the apps end with their launchd_sim.
+# Is process $1 a Simulator's launchd_sim in the process table on stdin? Prints its start (5 words) when it is. A launchd_sim's own program lies in the runtime's folder, whose name holds spaces («iOS 27.1.simruntime»), so it
+# is told by its command line naming `…/launchd_sim`, not by its first word.
+read_launchd_sim_start() {
+  awk -v pid="$1" '$1 == pid { command = ""; for (field = 8; field <= NF; field++) command = command " " $field; if (command ~ /\/launchd_sim( |$)/) print $3, $4, $5, $6, $7; exit }'
+}
+
+# One look at the job's simulator while its command runs: UDID $1 and the runtime root it was booted from, $2 (`p/<slug>/ios-simulator-root`; empty when the boot step could not tell). Two signs, each counted in looks
+# in a row:
+# - the runtime root gone (simulator_root_missing_looks): Apple's known issue 191574717 unmounts it under the running device, which then dies.
+# - ONE app instance of the device, tracked from a look that saw it as a child of a verified launchd_sim (tracked_app / tracked_parent: pid and start), still there with that launchd_sim gone and launchd as its parent
+#   (simulator_orphan_looks). The tracking starts over when the app is gone or replaced, when it is reparented to anything but launchd, or when another app of the device runs under a live launchd_sim (the device is up
+#   again: a job that rebooted it). An app with launchd as its parent that was never seen under its simulator is only said once in the log (simulator_suspicion_said) — never a reason to stop the job.
+# Sets simulator_lost_reason and returns 0 when a sign has held for its number of looks; 1 otherwise. A job that shuts its own device down (a cold-start test) shows neither sign for long: the runtime stays mounted, and
+# the apps end with their launchd_sim.
 look_at_job_simulator() {
-  local udid=$1 root=$2 processes orphan
+  local udid=$1 root=$2 table apps line pid ppid start parent_start orphan_ppid live_parented=
   simulator_lost_reason=
   if [ -n "$root" ] && [ ! -d "$root" ]; then
     simulator_root_missing_looks=$((simulator_root_missing_looks + 1))
   else
     simulator_root_missing_looks=0
   fi
-  processes=$(list_device_app_processes "$udid")
-  if [ -n "$(printf '%s\n' "$processes" | awk '$2 != "" && $2 != 1 { print $1; exit }')" ]; then
-    simulator_app_parented=1
+  table=$(list_user_processes)
+  apps=$(printf '%s\n' "$table" | filter_device_apps "$udid")
+  # An app of the device under a live launchd_sim of this very table (pid, its start, the parent's pid and start): a device that is up.
+  while read -r pid ppid start; do
+    [ -n "$pid" ] && [ "$ppid" != 1 ] || continue
+    parent_start=$(printf '%s\n' "$table" | read_launchd_sim_start "$ppid")
+    [ -n "$parent_start" ] || continue
+    live_parented="$pid $start|$ppid $parent_start"
+    [ "$pid $start" = "$tracked_app" ] && break
+  done <<EOF
+$(printf '%s\n' "$apps" | awk 'NF >= 7 { print $1, $2, $3 " " $4 " " $5 " " $6 " " $7 }')
+EOF
+  if [ -n "$tracked_app" ]; then
+    line=$(printf '%s\n' "$apps" | awk -v pid="${tracked_app%% *}" -v start="${tracked_app#* }" '$1 == pid && $3 " " $4 " " $5 " " $6 " " $7 == start { print; exit }')
+    if [ -z "$line" ]; then
+      # The tracked app is gone or its pid is someone else's now: start over.
+      tracked_app=
+      tracked_parent=
+      simulator_orphan_looks=0
+    elif [ -n "$(printf '%s\n' "$table" | read_launchd_sim_start "${tracked_parent%% *}" | awk -v start="${tracked_parent#* }" '$0 == start')" ]; then
+      simulator_orphan_looks=0
+    else
+      orphan_ppid=$(printf '%s\n' "$line" | awk '{ print $2 }')
+      if [ "$orphan_ppid" = 1 ] && [ -z "$live_parented" ]; then
+        simulator_orphan_looks=$((simulator_orphan_looks + 1))
+      else
+        # Reparented to something else, or the device is up again under another launchd_sim: no sign.
+        tracked_app=
+        tracked_parent=
+        simulator_orphan_looks=0
+      fi
+    fi
   fi
-  orphan=$(printf '%s\n' "$processes" | awk '$2 == 1 { print $1; exit }')
-  if [ -n "$orphan" ] && [ "$simulator_app_parented" -eq 1 ]; then
-    simulator_orphan_looks=$((simulator_orphan_looks + 1))
-  else
-    simulator_orphan_looks=0
+  if [ -z "$tracked_app" ] && [ -n "$live_parented" ]; then
+    tracked_app=${live_parented%%|*}
+    tracked_parent=${live_parented#*|}
+  fi
+  if [ "$simulator_suspicion_said" -eq 0 ] && [ "$simulator_orphan_looks" -eq 0 ] && [ -n "$(printf '%s\n' "$apps" | awk '$2 == 1 { print; exit }')" ]; then
+    say "an app of the simulator $udid runs with launchd as its parent (process $(printf '%s\n' "$apps" | awk '$2 == 1 { print $1; exit }')), but it was not seen leaving a live simulator: the job is not stopped for it"
+    simulator_suspicion_said=1
   fi
   if [ "$simulator_root_missing_looks" -ge "$simulator_lost_root_looks" ]; then
     simulator_lost_reason="the iOS runtime it was booted from is no longer mounted ($root)"
     return 0
   fi
   if [ "$simulator_orphan_looks" -ge "$simulator_lost_orphan_looks" ]; then
-    simulator_lost_reason="it stopped and left its app running on its own (process $orphan, now a child of launchd)"
+    simulator_lost_reason="its launchd_sim (process ${tracked_parent%% *}) is gone and its app (process ${tracked_app%% *}) has run on alone for $simulator_orphan_looks looks"
     return 0
   fi
   return 1
 }
 
+# Has the job asked its watch to stop (`stop_simulator_watch`)?
+check_simulator_watch_stopped() {
+  [ -f "$jd/simulator-watch.stop" ]
+}
+
+# The processes of the job's COMMAND step (its pid in `$jd/step.pid`, written by `run_step`), as pids: the step and its descendants, and whatever of the job's process group launchd took over (a background process whose
+# parent ended). Never the job script ($1, the group's leader), its watchdog, its caffeinate, nor the watch ($2) and what it runs: they are children of the job script, not of the step.
+list_job_command_processes() {
+  local step_pid
+  step_pid=$(read_file "$jd/step.pid")
+  case $step_pid in '' | *[!0-9]*) return 0 ;; esac
+  run_bounded "$ps_call_sec" ps -A -o pid= -o ppid= -o pgid= 2> /dev/null | awk -v group="$1" -v step="$step_pid" -v watch="$2" '
+    { parent[$1] = $2; process_group[$1] = $3 }
+    END {
+      for (pid in process_group) {
+        if (pid == group || pid == watch) continue
+        is_step = 0
+        ancestor = pid
+        for (depth = 0; depth < 64 && ancestor != "" && ancestor > 1; depth++) {
+          if (ancestor == step) { is_step = 1; break }
+          if (ancestor == watch || ancestor == group) break
+          ancestor = parent[ancestor]
+        }
+        if (is_step || (process_group[pid] == group && parent[pid] == 1)) print pid
+      }
+    }'
+}
+
 # The job's simulator is lost (simulator_lost_reason): the job is stopped now, not after every test has waited out its own timeout for an app that no longer answers (on 2026-12-16 that was 40 minutes, with a job slot held).
-# The reason is written down first (`simulator-lost`, `failed-step`: `finish_job` and a hard kill end the job with 125 and say so), then the group gets TERM — the job ends its own way and shuts its device down — and if the
-# command is still running after the grace, the group is SIGKILLed as a timeout's would be.
+# The reason is written down first (`simulator-lost`, `failed-step`: the job ends with 125 and says so), then the group gets TERM: the job script ends its command and goes through `finish_job` — its device shut down and
+# its leftover apps ended under its own lock. A command that ignores the TERM: on the login-session path the agent ends its step's group itself (TERM, KILL after its own grace), so nothing more is done here; on the
+# daemon path the command's own processes (`list_job_command_processes`) get a KILL after kill_grace_sec, and the job script still finishes the usual way. Only a job script that is itself stuck after another grace is
+# SIGKILLed as a timeout's would be (its result is still 125). A stop asked for meanwhile ($1's watch is told to stop: the job is finishing) ends this at once.
 end_job_for_lost_simulator() {
-  local udid=$1 task started=$SECONDS
+  local udid=$1 owner=$2 watch=$3 task started=$SECONDS command_pids grace_sec=$kill_grace_sec
+  check_simulator_watch_stopped && return 0
+  [ "$(read_file "$jd/phase")" = running ] || return 0
   printf '%s\n' "$simulator_lost_reason" > "$jd/simulator-lost"
   echo simulator > "$jd/failed-step"
-  say "the iOS Simulator of this job ($udid) was lost: $simulator_lost_reason. This is Xcode's known issue 191574717 (a runtime remounted under a running simulator); the tests would only wait for an app that no longer answers, so the job is stopped now - run it again"
+  say "the iOS Simulator of this job ($udid) was lost: $simulator_lost_reason. That is consistent with Xcode's known issue 191574717 (a runtime remounted under a running simulator); the tests would only wait for an app that no longer answers, so the job is stopped now - run it again"
   task=$(read_file "$jd/task-id")
   signal_job_group TERM || kill_pueue_task_of_job "$task"
-  while [ "$(read_file "$jd/phase")" = running ] && [ $((SECONDS - started)) -lt "$kill_grace_sec" ]; do
+  # The agent's own grace starts when it reads the kill, a moment after this TERM: it is given its grace twice over.
+  gui_step_uses_agent && grace_sec=$((kill_grace_sec * 2 + simulator_shutdown_slack_sec))
+  while [ "$(read_file "$jd/phase")" = running ] && [ $((SECONDS - started)) -lt "$grace_sec" ]; do
+    check_simulator_watch_stopped && return 0
     sleep 0.5
   done
-  if [ "$(read_file "$jd/phase")" = running ] && [ ! -f "$jd/exit" ]; then
+  [ "$(read_file "$jd/phase")" = running ] || return 0
+  check_simulator_watch_stopped && return 0
+  gui_step_uses_agent && return 0
+  command_pids=$(list_job_command_processes "$owner" "$watch" | tr '\n' ' ')
+  if [ -n "${command_pids// /}" ]; then
+    say "the command ignored the TERM: killing its processes (${command_pids% }); the job finishes as usual"
+    kill -KILL $command_pids 2> /dev/null
+  fi
+  started=$SECONDS
+  while [ "$(read_file "$jd/phase")" = running ] && [ $((SECONDS - started)) -lt "$kill_grace_sec" ]; do
+    check_simulator_watch_stopped && return 0
+    sleep 0.5
+  done
+  if [ "$(read_file "$jd/phase")" = running ] && [ ! -f "$jd/exit" ] && ! check_simulator_watch_stopped; then
     hard_kill_job "$task"
   fi
 }
 
-# The watch over the job's simulator ($1 = UDID, $2 = runtime root, $3 = the job script's pid) while its command runs: a look every simulator_watch_sec, for as long as the job is in phase `running` and its script lives.
-# It runs in the job's own session (on an always-on Mac the System session, whose CoreSimulator may not even see the device): `ps` and the mount are the same from every session, `simctl` is not.
+# The watch over the job's simulator ($1 = UDID, $2 = runtime root, $3 = the job script's pid) while its command runs: a look every simulator_watch_sec, for as long as the job is in phase `running`, its script lives and
+# it was not told to stop (`$jd/simulator-watch.stop`, looked at every second and again right before it acts). It runs in the job's own session (on an always-on Mac the System session, whose CoreSimulator may not even
+# see the device): `ps` and the mount are the same from every session, `simctl` is not.
 watch_job_simulator() {
-  local udid=$1 root=$2 owner=$3 waited
+  local udid=$1 root=$2 owner=$3 watch waited
+  watch=$(read_file "$jd/simulator-watch.pid")
   simulator_root_missing_looks=0
   simulator_orphan_looks=0
-  simulator_app_parented=0
-  while kill -0 "$owner" 2> /dev/null; do
+  simulator_suspicion_said=0
+  tracked_app=
+  tracked_parent=
+  while :; do
     waited=0
-    # One second at a time: the watch is ended with a KILL (`stop_simulator_watch`), and a `sleep` it leaves behind should not outlive it by much.
     while [ "$waited" -lt "$simulator_watch_sec" ]; do
+      check_simulator_watch_stopped && return 0
+      kill -0 "$owner" 2> /dev/null || return 0
       sleep 1
       waited=$((waited + 1))
     done
+    check_simulator_watch_stopped && return 0
+    kill -0 "$owner" 2> /dev/null || return 0
     [ "$(read_file "$jd/phase")" = running ] || return 0
     if look_at_job_simulator "$udid" "$root"; then
-      end_job_for_lost_simulator "$udid"
+      end_job_for_lost_simulator "$udid" "$owner" "$watch"
       return 0
     fi
   done
 }
 
-# Start the watch for a job that has its own simulator (ios_udid); its pid is in simulator_watch_pid. Deaf to TERM: the job's TERM is for the command.
+# Start the watch for a job that has its own simulator (ios_udid); its pid is in simulator_watch_pid and `$jd/simulator-watch.pid`. Deaf to TERM: the job's TERM is for the command.
 start_simulator_watch() {
   simulator_watch_pid=
   [ -n "${ios_udid:-}" ] || return 0
   local root owner=$$
   root=$(read_file "$proj/ios-simulator-root")
+  rm -f "$jd/simulator-watch.stop"
   (
     trap '' TERM INT HUP
     watch_job_simulator "$ios_udid" "$root" "$owner"
   ) &
   simulator_watch_pid=$!
+  printf '%s\n' "$simulator_watch_pid" > "$jd/simulator-watch.pid"
 }
 
+# Is process $1 alive and no zombie (a child that ended but was not reaped yet still answers `kill -0`)?
+check_process_runs() {
+  local state
+  state=$(run_bounded "$ps_call_sec" ps -o stat= -p "$1" 2> /dev/null | tr -d ' ')
+  [ -n "$state" ] && [ "${state#Z}" = "$state" ]
+}
+
+# Stop the watch and wait for it: it is told to stop (it looks every second), given simulator_watch_stop_sec, and only a watch that is still this script's child after that gets a KILL; then it is reaped (`wait`, its
+# report thrown away). Called first thing in `finish_job`, so the watch never judges a job whose command is over and is gone before the device is shut down.
 stop_simulator_watch() {
   [ -n "${simulator_watch_pid:-}" ] || return 0
-  stop_background_job "$simulator_watch_pid" KILL
+  local pid=$simulator_watch_pid started=$SECONDS
   simulator_watch_pid=
+  : > "$jd/simulator-watch.stop"
+  while check_process_runs "$pid" && [ $((SECONDS - started)) -lt "$simulator_watch_stop_sec" ]; do
+    nap 0.1
+  done
+  if check_process_runs "$pid" && [ "$(run_bounded "$ps_call_sec" ps -o ppid= -p "$pid" 2> /dev/null | tr -d ' ')" = "$$" ]; then
+    kill -KILL "$pid" 2> /dev/null
+  fi
+  { wait "$pid"; } 2> /dev/null
+  return 0
 }
 
 # The time the system started, in seconds since the epoch (a Mac's `kern.boottime`: `{ sec = 1765922280, usec = 0 } …`); nothing elsewhere or when it cannot be read.
@@ -3630,6 +3781,8 @@ run_step() {
     exec bash -c "$command_text"
   ) < /dev/null &
   local step_pid=$!
+  # Who the command step is, for the watch of a lost simulator (`list_job_command_processes`).
+  printf '%s\n' "$step_pid" > "$jd/step.pid"
   keep_awake_while "$step_pid"
   # The notices bash prints when it reaps a signalled child ("Terminated") are not the job's output.
   { wait "$step_pid"; } 2> /dev/null
