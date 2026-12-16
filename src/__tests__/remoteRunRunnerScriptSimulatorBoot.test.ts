@@ -49,6 +49,8 @@ interface Look {
   runtimes: RuntimeEntry[] | null;
   /** A wait that began in the window keeps asking for stability (the check's second argument). */
   isStabilityKept?: boolean;
+  /** How long the look's queries take: the clock reads this much later after its first reading. */
+  queriesTakeSec?: number;
 }
 
 /** Run `check_ios_runtimes_settled` once per look, on a clock the test drives; returns `<code> <reason>` per look. The first look of a work dir must leave nothing on stderr. */
@@ -56,7 +58,8 @@ function runLooksOfRuntimes(bootSec: number, looks: Look[], extraLines: string[]
   const steps = looks.map((look, index) => {
     const file = path.join(root, `runtimes-${randomUUID()}-${index}.json`);
     if (look.runtimes !== null) fs.writeFileSync(file, buildRuntimeJson(look.runtimes));
-    return `export FAKE_RUNTIME_JSON='${file}'; FAKE_NOW=${bootSec + look.at}; check_ios_runtimes_settled "$work" ${look.isStabilityKept === true ? 1 : 0}; code=$?; echo "$code\${runtime_settle_reason:+ $runtime_settle_reason}"`;
+    const clock = `export FAKE_CLOCK_MARK='${path.join(root, `clock-${index}`)}' FAKE_QUERY_SEC='${look.queriesTakeSec ?? ''}'`;
+    return `${clock}; export FAKE_RUNTIME_JSON='${file}'; FAKE_NOW=${bootSec + look.at}; check_ios_runtimes_settled "$work" ${look.isStabilityKept === true ? 1 : 0}; code=$?; echo "$code\${runtime_settle_reason:+ $runtime_settle_reason}"`;
   });
   const result = runSourced([...extraLines, ...steps], {}, bootSec);
   assert.equal(result.stderr, '', 'no shell error, not even at the first look of a work dir');
@@ -124,6 +127,16 @@ describe('the runtimes settle before a simulator boots', () => {
       '1 runtime iOS-27-1 mounted 15 s ago, needs 10 min stable',
     ]);
     assert.deepEqual(runLooksOfRuntimes(boot, [{ at: 1214, runtimes: remounted }]), ['0']);
+  });
+
+  it('looks whose queries take their whole budgets (2 × 30 s, then the 15 s sleep: 75 s from start to start) still make one streak — the gap is the time nobody looked, from the end of one look to the start of the next', () => {
+    const looks: Look[] = [];
+    for (let at = 120; at <= 720; at += 75) looks.push({ at, runtimes: ready, queriesTakeSec: 60 });
+    const verdicts = runLooksOfRuntimes(boot, looks);
+    assert.equal(verdicts[0], '1 runtime iOS-27-1 mounted 60 s ago, needs 10 min stable');
+    assert.equal(verdicts[1], '1 runtime iOS-27-1 mounted 135 s ago, needs 10 min stable', 'the streak goes on: not «0 s ago»');
+    assert.equal(verdicts.at(-2), '1 runtime iOS-27-1 mounted 585 s ago, needs 10 min stable', 'the look at 645 s ended at 705 s');
+    assert.equal(verdicts.at(-1), '0', 'the look at 720 s ended at 780 s: 660 s of looks on the same mounts');
   });
 
   it('a long gap between two looks (a wait that was cancelled, the next job much later) starts the streak again, and so do a remount and a record of an earlier start', () => {
@@ -266,6 +279,26 @@ describe('the wallpaper extensions of a booted device', { skip: rsyncSkip }, () 
     assert.equal(kept.exit, '0', kept.log);
     assert.ok(kept.log.includes(`using the simulator charness-${slugA} (${udidOne})`), kept.log);
     assert.equal(countLaunchctlCalls(), 0, 'the device it boots is still iOS 18.2');
+  });
+
+  it('are left alone on a device newer than iOS 27 (iOS 28: not measured there, and the setting would persist on the device)', () => {
+    writeIosCheck('com.apple.CoreSimulator.SimRuntime.iOS-28-0');
+    const newer = runJob(state.workDir, iosJob(slugA, 'box1-aaaaaa'), sims.environment);
+    assert.equal(newer.exit, '0', newer.log);
+    assert.ok(newer.log.includes(`made the simulator charness-${slugA} (${udidOne})`), newer.log);
+    assert.equal(countLaunchctlCalls(), 0);
+    const scope = runSourced(['for runtime in iOS-27-0 iOS-27-1 iOS-28-0 iOS-26-4 iOS-18-2 watchOS-27-1 iOS-x; do check_runtime_gets_quiet_wallpaper "com.apple.CoreSimulator.SimRuntime.$runtime" && echo "$runtime"; done']);
+    assert.equal(scope.stdout, 'iOS-27-0\niOS-27-1\n');
+  });
+
+  it('a kept device whose runtime the wait could not read (its device list failed) is left as it is, even when the check picked iOS 27 for new devices: the runtime is never guessed from the check', () => {
+    runJob(state.workDir, iosJob(slugA, 'box1-aaaaaa'), sims.environment);
+    writeIosCheck(jobRuntime);
+    const kept = runJob(state.workDir, iosJob(slugA, 'box1-bbbbbb'), { ...sims.environment, FAKE_DEVICE_LIST_FAIL: '1' });
+    assert.equal(kept.exit, '0', kept.log);
+    assert.ok(kept.log.includes(`using the simulator charness-${slugA} (${udidOne})`), kept.log);
+    assert.ok(kept.log.includes('remote-run: the runtime of the kept simulator could not be read: its wallpaper extensions are left as they are'), kept.log);
+    assert.equal(countLaunchctlCalls(), 0);
   });
 
   it('are turned off after `bootstatus` on an iOS 27 device; a refusal never costs the job its device or its run, and says what it was', () => {

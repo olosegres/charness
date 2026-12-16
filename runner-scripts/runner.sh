@@ -185,7 +185,8 @@ ios_runtime_poll_sec=15
 ios_runtime_list_sec=30
 # A waiting step's note (`<work>/ios-runtimes.wait`) is rewritten at every look; `probe` believes one written this recently (minutes).
 ios_runtime_wait_note_fresh_min=2
-# Two looks that found the runtime usable on the same mounts count as one streak only this close together: a longer gap (a wait that was cancelled, the next job much later) may have hidden a remount and back.
+# Two looks that found the runtime usable on the same mounts count as one streak only when nobody stopped looking for longer than this — from the end of one look's queries to the start of the next (the sleep between
+# looks is ios_runtime_poll_sec): a longer gap (a wait that was cancelled, the next job much later) may have hidden a remount and back.
 ios_runtime_max_gap_sec=60
 # While a job's command runs, its simulator is looked at every simulator_watch_sec (`watch_job_simulator`). It is lost when the runtime it booted from has been gone for simulator_lost_root_looks looks in a row, or one
 # app instance that was seen under the device's live launchd_sim has run on with that launchd_sim gone and launchd as its parent for simulator_lost_orphan_looks looks in a row (`look_at_job_simulator`).
@@ -2114,10 +2115,12 @@ get_settle_budget() {
 }
 
 # The runtime the job's `ios-device` step will boot (sets settle_runtime): the runtime of the device recorded for this copy when `simctl list devices -j` lists it under this copy's own name — a device kept from job to job
-# stays on its runtime after a newer one is installed — else the runtime the iOS check picked for a new device (ios_runtime). Fails when simctl cannot list the devices.
+# stays on its runtime after a newer one is installed — else the runtime the iOS check picked for a new device (ios_runtime). settle_runtime_is_devices is 1 only when the runtime was read off the recorded device itself.
+# Fails when simctl cannot list the devices.
 resolve_settle_runtime() {
   local list_file="$work/tmp/ios-devices-json.$$" udid listed
   settle_runtime=${ios_runtime:-}
+  settle_runtime_is_devices=0
   udid=$(read_file "$proj/ios-simulator")
   check_is_udid "$udid" || return 0
   if ! run_bounded "$(get_settle_budget "$ios_runtime_list_sec")" xcrun simctl list devices -j > "$list_file" 2> /dev/null; then
@@ -2129,6 +2132,7 @@ resolve_settle_runtime() {
   # `<runtime> <udid> <name>`: the name may hold spaces, the runtime and the UDID do not.
   if [ -n "$listed" ] && [ "${listed#* * }" = "$ios_device_prefix$slug" ]; then
     settle_runtime=${listed%% *}
+    settle_runtime_is_devices=1
   fi
   return 0
 }
@@ -2161,7 +2165,7 @@ read_ios_runtime_record() {
 # window keeps asking it after the window closes. Any look that is not a usable runtime (simctl cannot list, the runtime is not listed, no image Ready and mounted) breaks the streak. Outside the window and with
 # no stability asked, a runtime that is not listed or a simctl that cannot list is no reason to wait.
 check_ios_runtimes_settled() {
-  local work_dir=$1 is_stability_kept=${2:-0} boot now list_file entries fingerprint since short is_stability_asked=0
+  local work_dir=$1 is_stability_kept=${2:-0} boot now looked_at list_file entries fingerprint since short is_stability_asked=0
   runtime_settle_reason=
   runtime_in_window=0
   boot=$(read_system_boot_epoch)
@@ -2203,15 +2207,17 @@ check_ios_runtimes_settled() {
     return 1
   fi
   [ "$is_stability_asked" -eq 1 ] || return 0
-  # The same images on the same mounts as at the last look: a remount gives a runtime a new mount path. Only looks close enough together count as one streak: a long gap may have hidden a remount and back.
+  # The same images on the same mounts as at the last look: a remount gives a runtime a new mount path. Only looks close enough together count as one streak: a long gap may have hidden a remount and back. The gap is
+  # the time nobody looked — from the END of the last look's queries (`<last>`, stamped after them) to the START of this one (`now`) — so queries that take their whole budgets never break a streak.
   fingerprint=$(printf '%s\n' "$entries" | sort | cksum | awk '{ print $1 }')
+  looked_at=$(date +%s)
   since=$now
   if read_ios_runtime_record "$work_dir" "${settle_runtime:-all}" && [ "$record_boot" = "${boot:-0}" ] && [ "$record_fingerprint" = "$fingerprint" ] && [ $((now - record_last)) -le "$ios_runtime_max_gap_sec" ]; then
     since=$record_since
   fi
-  printf '%s %s %s %s\n' "${boot:-0}" "$since" "$now" "$fingerprint" > "$work_dir/ios-runtimes/${settle_runtime:-all}.seen.$$" && mv "$work_dir/ios-runtimes/${settle_runtime:-all}.seen.$$" "$work_dir/ios-runtimes/${settle_runtime:-all}.seen"
-  [ $((now - since)) -ge "$ios_runtime_stable_sec" ] && return 0
-  runtime_settle_reason="runtime $short mounted $((now - since)) s ago, needs $((ios_runtime_stable_sec / 60)) min stable"
+  printf '%s %s %s %s\n' "${boot:-0}" "$since" "$looked_at" "$fingerprint" > "$work_dir/ios-runtimes/${settle_runtime:-all}.seen.$$" && mv "$work_dir/ios-runtimes/${settle_runtime:-all}.seen.$$" "$work_dir/ios-runtimes/${settle_runtime:-all}.seen"
+  [ $((looked_at - since)) -ge "$ios_runtime_stable_sec" ] && return 0
+  runtime_settle_reason="runtime $short mounted $((looked_at - since)) s ago, needs $((ios_runtime_stable_sec / 60)) min stable"
   return 1
 }
 
@@ -2274,7 +2280,8 @@ describe_ios_runtime_wait() {
   printf 'iOS jobs held up to %s min: Mac restarted %s min ago' "$(((ios_settle_boot_window_sec - age + 59) / 60))" "$((age / 60))"
 }
 
-# Is runtime $1 one whose wallpaper extensions are turned off — iOS 27 or newer, where the burst was measured (2026-12-16, iOS 27.1)? An older or unknown runtime is left as it is.
+# Is runtime $1 one whose wallpaper extensions are turned off — iOS 27.x, where the burst was measured (2026-12-16, iOS 27.1) and the owner approved the change? Any other or unknown runtime is left as it is: the setting
+# persists on the device, and a later iOS gets it only once someone has measured it there.
 check_runtime_gets_quiet_wallpaper() {
   local major
   case $1 in
@@ -2282,7 +2289,7 @@ check_runtime_gets_quiet_wallpaper() {
     *) return 1 ;;
   esac
   case $major in '' | *[!0-9]*) return 1 ;; esac
-  [ "$major" -ge 27 ]
+  [ "$major" -eq 27 ]
 }
 
 # Turn off the wallpaper (Poster) extensions inside booted device $1: on every boot PosterBoard pre-renders its gallery — about 50 extension processes on 2026-12-16, each near a full core, while the job builds and launches.
@@ -2354,7 +2361,12 @@ cmd_ios_device() {
   listed_name=$(read_listed_device_name "$available_file" "$udid")
   if check_is_udid "$udid" && [ "$listed_name" = "$device_name" ]; then
     say "using the simulator $device_name ($udid) of this project's copy"
-    device_runtime=${settle_runtime:-}
+    # Its runtime only as read off the device itself by the last look of the wait; a look whose device list failed fell back to the check's pick, which may not be this device's.
+    if [ "${settle_runtime_is_devices:-0}" -eq 1 ]; then
+      device_runtime=$settle_runtime
+    else
+      say "the runtime of the kept simulator could not be read: its wallpaper extensions are left as they are"
+    fi
   else
     # The device is not listed as available under this copy's name - or there is none yet. A session that sees no runtime lists nothing as available: that is no word for a device being gone, and none for making one.
     count_visible_simulator_runtimes "$work"

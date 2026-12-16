@@ -90,12 +90,13 @@ export function writeRuntimeJson(entries: RuntimeEntry[]): string {
 
 export const nowSec = (): number => Math.floor(Date.now() / 1000);
 
-/** `runner.sh` sourced in one bash — the system's start time faked (`read_system_boot_epoch`), `date +%s` answering $FAKE_NOW when it is set, the work dir, the copy and the job's runtime set — then `lines`. */
+/** `runner.sh` sourced in one bash — the system's start time faked (`read_system_boot_epoch`), `date +%s` answering $FAKE_NOW when it is set (later by $FAKE_QUERY_SEC after a look's first reading), the work dir, the copy and the job's runtime set — then `lines`. */
 export function runSourced(lines: string[], env: NodeJS.ProcessEnv = {}, bootSec: number | null = null): { status: number | null; stdout: string; stderr: string } {
   const preamble = [
     `source '${scriptPath}'`,
     `read_system_boot_epoch() { ${bootSec === null ? ':' : `printf '%s' '${bootSec}'`}; }`,
-    'date() { if [ "$1" = +%s ] && [ -n "${FAKE_NOW:-}" ]; then printf \'%s\\n\' "$FAKE_NOW"; else command date "$@"; fi; }',
+    // With FAKE_QUERY_SEC, the second and later `date +%s` of one look (after the marker file $FAKE_CLOCK_MARK exists) read that much later: the look's queries took that long.
+    'date() { if [ "$1" = +%s ] && [ -n "${FAKE_NOW:-}" ]; then if [ -n "${FAKE_QUERY_SEC:-}" ] && [ -e "${FAKE_CLOCK_MARK:-/nonexistent}" ]; then printf \'%s\\n\' "$((FAKE_NOW + FAKE_QUERY_SEC))"; else [ -z "${FAKE_CLOCK_MARK:-}" ] || : > "$FAKE_CLOCK_MARK"; printf \'%s\\n\' "$FAKE_NOW"; fi; else command date "$@"; fi; }',
     `work='${state.workDir}'; slug='${slugA}'; proj="$work/p/$slug"`,
     `ios_runtime='${jobRuntime}'`,
   ];

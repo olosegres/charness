@@ -320,7 +320,7 @@ Xcode. The app under test may then run on alone at full CPU (measured: 9–10 co
 answers. A paired Mac guards against it in four ways:
 - **After the Mac starts, iOS jobs wait for the runtimes.** For 20 minutes after a start the step that boots a job's simulator first waits until the runtime that
   simulator runs on (`xcrun simctl runtime list -j`, asked every 15 s) is Ready, mounted, and has stayed on the same mount for 10 minutes of looks — a look that finds it not
-  ready, or a gap of more than a minute between looks, starts the 10 minutes again, and a wait that began in those 20 minutes keeps asking until stable. The runtime is the
+  ready, or more than a minute with no look (from the end of one look to the start of the next, so a slow `simctl` never counts), starts the 10 minutes again, and a wait that began in those 20 minutes keeps asking until stable. The runtime is the
   one of the copy's own device (a device kept from job to job stays on its runtime after a newer one is installed), or the one the iOS check picks for a new device. At any
   time it waits for that runtime while it has no image Ready and mounted. It waits 20 minutes at most — then boots anyway and says so — and the wait counts against the
   job's `--timeout`. Meanwhile `runners` and `/runners` put it first in the iOS line, short enough for the 80 characters `/runners` shows: «ios (iOS jobs held up to 14 min:
@@ -335,12 +335,12 @@ answers. A paired Mac guards against it in four ways:
 - **What a dead simulator leaves running is ended.** After the job's shutdown step, and before the device boots for the next job, every process whose program lies in
   an app folder of that device under the runner account's own device set (`~/Library/Developer/CoreSimulator/Devices/<udid>/data/Containers/Bundle/Application/…`) gets a
   TERM, and the same processes a KILL 3 s later — matched by the device's folder, never by an app's name, so another job's device and the account's own apps are never touched.
-- **The wallpaper extensions are turned off (iOS 27 and newer).** Right after a device on iOS 27 or newer has booted, the runner runs `xcrun simctl spawn <udid> launchctl
-  disable user/foreground/com.apple.PosterBoard` and `… bootout …`. Measured on our Mac (iOS 27.1, 2026-12-16): PosterBoard pre-rendered its gallery on every boot — 51
+- **The wallpaper extensions are turned off (iOS 27).** Right after a device on iOS 27.x has booted, the runner runs `xcrun simctl spawn <udid> launchctl
+  disable user/foreground/com.apple.PosterBoard` and `… bootout …`. Measured on a Mac (iOS 27.1, 2026-12-16): PosterBoard pre-rendered its gallery on every boot — 51
   extension processes in the first minutes, each near a full core — while the job built and launched. The calls come after the boot, so they cannot stop the burst of a
   device's first boot; what they are meant to do — stop it for the rest of that boot and keep it off for the device's next boots — is a third-party measurement (a peak of
-  31 extensions down to 1 on iOS 27.0), not Apple documentation, and is still to be measured on our Mac. The Lock and Home screens, alerts and the Share sheet still work,
-  but the wallpaper may draw black. A device on an older runtime is left as it is. A failure is one line in the job's log, never a failed job.
+  31 extensions down to 1 on iOS 27.0), not Apple documentation, and is still to be measured on a Mac. The Lock and Home screens, alerts and the Share sheet still work,
+  but the wallpaper may draw black. A device on any other runtime — older, or a later iOS where nobody has measured it yet — is left as it is: the setting persists on the device. A failure is one line in the job's log, never a failed job.
 
 ## Advanced: a runner over plain ssh
 
