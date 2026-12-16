@@ -30,7 +30,8 @@ import {
 } from '../runnerUtility/guiAgent';
 import { readGuiAgentInstallFailure, writeGuiAgentInstallFailure } from '../runnerUtility/guiAgentHeal';
 import { restartExitCode } from '../runnerUtility/appInstall';
-import { planSimulatorWork, runGuiAgentCommand } from '../runnerUtility/runnerCommands';
+import { planSimulatorWork, runGuiAgentCommand, startLinkSimulatorWork } from '../runnerUtility/runnerCommands';
+import { readIosCheckRequest } from '../runnerUtility/iosCheck';
 import { writeRunnerConfig } from '../runnerUtility/runnerConfig';
 import { getRunnerHomePaths } from '../runnerUtility/runnerHome';
 import { getGuiAgentFile } from '../runnerUtility/serviceCommon';
@@ -777,6 +778,36 @@ describe('who does the Simulator work', () => {
 
   it('a Mac link that is in a login session itself (a user service, `charness-runner run`) checks AND silences: jobs and link share the session, so the Simulators a job boots are the ones the silencer lists', () => {
     for (const kind of ['user-service', null]) assert.deepEqual(planSimulatorWork('darwin', kind), { linkChecksSimulator: true, linkSilencesSimulators: true, linkAsksForIosCheck: false }, String(kind));
+  });
+
+  describe('what the link does with it as it starts (review finding 5)', () => {
+    function start(serviceKind: string | null, platform: NodeJS.Platform = 'darwin'): { started: string[]; errors: string } {
+      const started: string[] = [];
+      let errors = '';
+      startLinkSimulatorWork(paths, { stdout: () => undefined, stderr: (text) => { errors += text; } }, planSimulatorWork(platform, serviceKind), {
+        checkSimulator: () => { started.push('check'); },
+        silenceSimulators: () => { started.push('silence'); },
+        now: () => 42_000,
+      });
+      return { started, errors };
+    }
+
+    it('an always-on Mac\'s link writes the request the agent answers, and checks and silences nothing itself', () => {
+      assert.deepEqual(start('system-service').started, []);
+      assert.equal(readIosCheckRequest(paths), 42_000);
+    });
+
+    it('a link in a login session checks and silences itself and asks nobody', () => {
+      assert.deepEqual(start('user-service').started, ['check', 'silence']);
+      assert.equal(readIosCheckRequest(paths), null);
+      assert.deepEqual(start(null, 'linux').started, ['check']);
+    });
+
+    it('a request that cannot be written is logged and the link goes on', () => {
+      fs.mkdirSync(paths.iosCheckRequest, { recursive: true });
+      fs.writeFileSync(path.join(paths.iosCheckRequest, 'blocker'), '');
+      assert.match(start('system-service').errors, /could not be asked for a new iOS Simulator check/);
+    });
   });
 
   it('off a Mac there is no Simulator to silence (the check records «skipped» as before)', () => {

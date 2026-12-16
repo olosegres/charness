@@ -18,8 +18,8 @@ import { formatGateAnswerHead } from '../runners/gateProtocol';
 import { encodePairCode } from '../runners/pairCode';
 import { generateEd25519KeyPair } from '../runners/sshKeys';
 import { createPairCodePayload } from './runnersTestKit';
-import { readIosCheckRequest, writeIosCheck } from '../runnerUtility/iosCheck';
-import { formatKeepRunningHelp, runIosRecheck, runPair, runPause, runService, runStatus, runUnpair, type CommandIo, type IosRecheckDeps, type UnpairDeps } from '../runnerUtility/runnerCommands';
+import { readIosCheckRequest, writeIosCheck, type IosCheckRecord } from '../runnerUtility/iosCheck';
+import { formatKeepRunningHelp, createIosRecheckDeps, runIosRecheck, runPair, runPause, runService, runStatus, runUnpair, type CommandIo, type IosRecheckDeps, type UnpairDeps } from '../runnerUtility/runnerCommands';
 import type { ProcessControl } from '../runnerUtility/localLinkStop';
 import { readRunnerConfig, writeRunnerConfig, writeRunnerStatus, type RunnerConfig } from '../runnerUtility/runnerConfig';
 import { checkIsRunnerPaused } from '../runnerUtility/runnerFlags';
@@ -183,52 +183,94 @@ describe('status', () => {
 });
 
 describe('ios-check: check the iOS Simulator again now (TGC-85)', () => {
-  /** The link (or the login session's agent) as the command sees it: `answer` is what it does at the command's n-th wait. */
-  function createRecheckDeps(answer: (waitIndex: number) => void, overrides: Partial<IosRecheckDeps> = {}): IosRecheckDeps {
-    let clock = 10_000;
-    let waits = 0;
+  const seconds = 1000;
+  const askedAtMs = 10 * seconds;
+  const xcode = '16.2 (16C5032a)';
+
+  /** The command with a fake clock: `owner` is the link (or the login session's agent) acting at each poll, given the time of that poll. Waits as in production. */
+  function createRecheckDeps(owner: (clockMs: number) => void, overrides: Partial<IosRecheckDeps> = {}): IosRecheckDeps {
+    let clock = askedAtMs;
     return {
+      ...createIosRecheckDeps(),
       platform: 'darwin',
       now: () => clock,
       sleep: async (ms) => {
         clock += ms;
-        answer(waits);
-        waits += 1;
+        owner(clock);
       },
-      waitMs: 60_000,
-      pollMs: 2_000,
       ...overrides,
     };
   }
 
+  /** The owner taking the request: it starts its check (the marker goes) at `takeAtMs` and publishes `result` at `publishAtMs`. */
+  function createOwner(takeAtMs: number, publishAtMs: number, result: Omit<IosCheckRecord, 'checkedAtMs' | 'startedAtMs'>, before: (clockMs: number) => void = () => undefined): (clockMs: number) => void {
+    let isTaken = false;
+    let isPublished = false;
+    return (clockMs) => {
+      before(clockMs);
+      if (!isTaken && clockMs >= takeAtMs) {
+        isTaken = true;
+        fs.rmSync(paths.iosCheckRequest, { force: true });
+      }
+      if (!isPublished && clockMs >= publishAtMs) {
+        isPublished = true;
+        writeIosCheck(paths, { ...result, startedAtMs: takeAtMs, checkedAtMs: publishAtMs });
+      }
+    };
+  }
+
+  beforeEach(() => {
+    output = '';
+    errors = '';
+  });
+
   it('asks whoever owns the check for a new one and waits for its answer: a Mac whose simctl works again says `ios` again', async () => {
     pair();
-    writeIosCheck(paths, { status: 'fail', checkedAtMs: 1, xcode: '16.2 (16C5032a)', reason: 'simctl list runtimes failed: simctl: cannot execute', failures: 1, isSimctlUnanswered: true });
-    const deps = createRecheckDeps((waitIndex) => {
-      // The asking is on disk while the command waits; the owner takes it on its next look and writes the new answer.
-      if (waitIndex === 0) assert.equal(readIosCheckRequest(paths), 10_000);
-      if (waitIndex === 2) {
-        fs.rmSync(paths.iosCheckRequest);
-        writeIosCheck(paths, { status: 'pass', checkedAtMs: 20_000, xcode: '16.2 (16C5032a)', reason: null });
-      }
+    writeIosCheck(paths, { status: 'fail', startedAtMs: 1, checkedAtMs: 1, xcode, reason: 'simctl list runtimes failed: simctl: cannot execute', failures: 1, isSimctlUnanswered: true });
+    const owner = createOwner(14 * seconds, 30 * seconds, { status: 'pass', xcode, reason: null }, (clockMs) => {
+      if (clockMs === askedAtMs + 2 * seconds) assert.equal(readIosCheckRequest(paths), askedAtMs, 'the asking is on disk while the command waits');
     });
-    output = '';
-    assert.equal(await runIosRecheck(io, home, deps), 0, errors);
+    assert.equal(await runIosRecheck(io, home, createRecheckDeps(owner)), 0, errors);
     assert.match(output, /ios: the Simulator boots \(Xcode 16\.2 \(16C5032a\)\)/);
   });
 
-  it('nobody answers in time (no link, no agent running): says so, exits 1 and leaves the asking for the next start', async () => {
+  it('prints only a check that STARTED after the asking — not one that was running and ended after it (review finding 1)', async () => {
     pair();
-    output = '';
-    errors = '';
+    // Check A started before the asking and passes at 20 s, while the request still waits; check B takes the request at 22 s and fails at 40 s.
+    const publishA = (clockMs: number): void => {
+      if (clockMs === 20 * seconds) writeIosCheck(paths, { status: 'pass', startedAtMs: 5 * seconds, checkedAtMs: 20 * seconds, xcode, reason: null });
+    };
+    const owner = createOwner(22 * seconds, 40 * seconds, { status: 'fail', xcode, reason: 'the Simulator did not boot: no login session', failures: 1 }, publishA);
+    assert.equal(await runIosRecheck(io, home, createRecheckDeps(owner)), 0, errors);
+    assert.doesNotMatch(output, /the Simulator boots/, 'A was on disk across several polls while B ran: it is not the answer');
+    assert.match(output, /ios: no — needs the runner user's login session/);
+  });
+
+  it('waits behind a check that was running when asked — the owner\'s tick is skipped, the next one takes it (review finding 3)', async () => {
+    pair();
+    // Ticks every 2 minutes from 0: a check of the longest kind (Xcode's step + the budget, ~250 s) started at 9 s covers the 120- and 240-second
+    // ticks, the 360-second tick takes the request (350 s after the asking — past one interval plus one check), and its own check needs 110 s more.
+    const owner = createOwner(360 * seconds, 470 * seconds, { status: 'pass', xcode, reason: null });
+    assert.equal(await runIosRecheck(io, home, createRecheckDeps(owner)), 0, errors);
+    assert.match(output, /the Simulator boots/);
+  });
+
+  it('nobody takes the asking (no link, no agent running): says so, exits 1 and leaves it for the next start', async () => {
+    pair();
     assert.equal(await runIosRecheck(io, home, createRecheckDeps(() => undefined)), 1);
-    assert.match(errors, /no new answer yet/);
-    assert.equal(readIosCheckRequest(paths), 10_000);
+    assert.match(errors, /nobody took the request/);
+    assert.equal(readIosCheckRequest(paths), askedAtMs);
+  });
+
+  it('taken, but the check gives no answer in time: says the check is under way, exits 1', async () => {
+    pair();
+    const owner = createOwner(20 * seconds, Number.POSITIVE_INFINITY, { status: 'pass', xcode, reason: null });
+    assert.equal(await runIosRecheck(io, home, createRecheckDeps(owner)), 1);
+    assert.match(errors, /the check started but gave no answer in time/);
+    assert.equal(readIosCheckRequest(paths), null);
   });
 
   it('off a Mac, and on an account that is not paired, there is nothing to check', async () => {
-    output = '';
-    errors = '';
     assert.equal(await runIosRecheck(io, home, createRecheckDeps(() => undefined)), 1);
     assert.match(errors, /not paired/);
     pair();

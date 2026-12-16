@@ -129,7 +129,7 @@ describe('the boot check', () => {
     const [, , , , deviceTypeId, runtimeId] = (createCall ?? '').split(' ');
     assert.ok(deviceTypeId !== undefined && runtimeId !== undefined, createCall);
     // A job's own Simulator device is made of the pair the check booted: it is recorded with the pass, and with nothing else.
-    assert.deepEqual(record, { status: 'pass', checkedAtMs: 1_000, xcode: '16.2 (16C5032a)', reason: null, deviceTypeId, runtimeId });
+    assert.deepEqual(record, { status: 'pass', startedAtMs: 1_000, checkedAtMs: 1_000, xcode: '16.2 (16C5032a)', reason: null, deviceTypeId, runtimeId });
     const steps = calls.filter((line) => line.startsWith('xcrun')).map((line) => line.split(' ').slice(2, 3).join(''));
     assert.deepEqual(steps, ['list', 'list', 'create', 'boot', 'bootstatus', 'shutdown', 'delete']);
     assert.ok(calls.includes('xcrun simctl bootstatus udid-1 -b'));
@@ -167,6 +167,7 @@ describe('the boot check', () => {
     assert.equal(listFails.isSimctlUnanswered, true, 'marked: a simctl that answers again is worth a check at once');
     const deviceTypesFail = await runIosBootCheck(createDeps({ runner: createRunner({ 'list devicetypes': { ok: false, exitCode: 1, stderr: '', isTimedOut: true } }) }));
     assert.equal(deviceTypesFail.reason, 'simctl list devicetypes failed: no answer in time');
+    assert.equal(deviceTypesFail.isSimctlUnanswered, undefined, 'simctl ran (its runtimes list worked): this failure only follows the backoff');
     calls = [];
     const createFails = await runIosBootCheck(createDeps({ runner: createRunner({ create: { ok: false, exitCode: 164, stderr: 'Invalid runtime: com.apple.CoreSimulator.SimRuntime.iOS-18-2' } }) }));
     assert.equal(createFails.reason, 'simctl create failed: Invalid runtime: com.apple.CoreSimulator.SimRuntime.iOS-18-2');
@@ -317,8 +318,21 @@ describe('a failed check is tried again by itself (TGC-85)', () => {
       writeIosCheck(paths, simctlMissing);
       const runner = createRunner({ 'list runtimes': { ok: false, exitCode: 1, stderr: 'xcrun: error: simctl: cannot execute' } });
       assert.equal(await refreshIosCheck(paths, createDeps({ runner, now: () => 1_000 + 2 * minute }), { isStartup: false, isXcodeLookDue: false }), null);
-      assert.ok(!calls.some((line) => / (create|boot) /.test(line)), calls.join('\n'));
+      assert.deepEqual(calls, ['xcrun simctl list runtimes -j'], 'exactly the one list that failed — no Xcode look, no device');
       assert.deepEqual(readIosCheck(paths), simctlMissing);
+    });
+
+    it('a device-type list that keeps failing is not probed early (simctl itself runs): no look before the wait does anything, then one check counts on (review finding 2)', async () => {
+      const deviceTypesTimeout = createRunner({ 'list devicetypes': { ok: false, exitCode: 1, stderr: '', isTimedOut: true } });
+      const first = await refreshIosCheck(paths, createDeps({ runner: deviceTypesTimeout }), { isStartup: true });
+      assert.equal(first?.reason, 'simctl list devicetypes failed: no answer in time');
+      calls = [];
+      for (const look of [2, 4, 6, 8]) assert.equal(await refreshIosCheck(paths, createDeps({ runner: deviceTypesTimeout, now: () => 1_000 + look * minute }), { isStartup: false, isXcodeLookDue: false }), null);
+      assert.equal(calls.join('\n'), '', 'no list, no boot before the wait is over');
+      assert.equal(readIosCheck(paths)?.failures, 1);
+      const due = await refreshIosCheck(paths, createDeps({ runner: deviceTypesTimeout, now: () => 1_000 + 10 * minute }), { isStartup: false, isXcodeLookDue: false });
+      assert.equal(due?.failures, 2);
+      assert.ok(!calls.some((line) => line.includes('simctl boot')));
     });
 
     it('a boot refusal is not probed (simctl answers there all day): it waits out its backoff, then checks again and counts the failure', async () => {
@@ -348,6 +362,18 @@ describe('a failed check is tried again by itself (TGC-85)', () => {
       assert.equal(record?.status, 'pass');
       assert.deepEqual(seenDuringCheck, [null], 'taken when the check starts: a request made while it runs is answered by the next one');
       assert.equal(await refreshIosCheck(paths, createDeps({ now: () => 7_000 }), { isStartup: false, isXcodeLookDue: false }), null, 'used up');
+      // A request made WHILE a check runs is not used up by it: the next look checks again.
+      const asking: CommandRunner = async (file, args, options) => {
+        if (args.includes('boot')) requestIosCheck(paths, 7_500);
+        return inner(file, args, options);
+      };
+      writeIosCheck(paths, { ...pass, checkedAtMs: 1 });
+      requestIosCheck(paths, 7_100);
+      assert.equal((await refreshIosCheck(paths, createDeps({ runner: asking, now: () => 7_600 }), { isStartup: false, isXcodeLookDue: false }))?.startedAtMs, 7_600);
+      assert.equal(readIosCheckRequest(paths), 7_500, 'the request made during the check waits');
+      calls = [];
+      assert.equal((await refreshIosCheck(paths, createDeps({ now: () => 9_000 }), { isStartup: false, isXcodeLookDue: false }))?.status, 'pass');
+      assert.ok(calls.some((line) => line.includes('simctl boot')), 'the next look checked again');
       requestIosCheck(paths, 8_000);
       await refreshIosCheck(paths, createDeps(), { isStartup: true });
       assert.equal(readIosCheckRequest(paths), null);

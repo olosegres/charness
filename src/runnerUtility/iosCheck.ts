@@ -25,8 +25,15 @@ const checkDeviceName = 'charness-runner-boot-check';
 /** After the first failed check the next try waits this long, doubling with every failure in a row, up to {@link iosRetryMaxDelayMs}: a boot check boots a device, never all day in a loop. */
 export const iosRetryFirstDelayMs = 10 * 60 * 1000;
 export const iosRetryMaxDelayMs = 3 * 60 * 60 * 1000;
+/** How often the owner of the check (the link, or the login session's agent) looks whether to check again. */
+export const iosLookIntervalMs = 2 * 60 * 1000;
 /** How often a look also asks Xcode its version (a new one is checked again). */
 export const iosXcodeLookIntervalMs = 60 * 60 * 1000;
+/**
+ * The longest one check can take: `xcodebuild -version` (its own step time), the steps' budget, and the cleanup steps that may each overrun the
+ * budget by their 1-second floor (shutdown, delete), with a margin.
+ */
+export const iosCheckLongestMs = stepTimeoutMs + iosCheckBudgetMs + 10 * 1000;
 
 /**
  * How the reason of a `fail` record that is the Simulator's own boot refusal begins. `runner.sh` tells the operator «needs the runner
@@ -37,6 +44,8 @@ export const iosBootFailureReasonPrefix = 'the Simulator did not';
 
 const iosCheckSchema = z.strictObject({
   status: z.enum(['pass', 'fail', 'skipped']),
+  /** When this check started (absent in an older runner's record): `charness-runner ios-check` takes only a check that started after its asking. */
+  startedAtMs: z.number().int().nonnegative().optional(),
   checkedAtMs: z.number().int().nonnegative(),
   /** `16.2 (16C5032a)`: what Xcode was when this was checked; a different one means check again. */
   xcode: z.string().nullable(),
@@ -46,7 +55,7 @@ const iosCheckSchema = z.strictObject({
   runtimeId: z.string().optional(),
   /** On a `fail` only: how many checks in a row failed — the wait before the next try grows with it ({@link getIosRetryDelayMs}). */
   failures: z.number().int().positive().optional(),
-  /** On a `fail` only: simctl itself could not run (CoreSimulator not installed yet, not reachable) — a look that finds it answering checks at once. */
+  /** On a `fail` only: simctl itself could not run — its runtimes list failed (CoreSimulator not installed yet, not reachable): a look that finds that list answering checks at once. */
   isSimctlUnanswered: z.boolean().optional(),
 });
 
@@ -139,9 +148,11 @@ function describeSimctlFailure(stepName: string, result: Awaited<ReturnType<Comm
 
 /** @description Run the boot check: create → boot → bootstatus → delete. Never throws; the device is deleted whatever happened. */
 export async function runIosBootCheck(deps: IosCheckDeps): Promise<IosCheckRecord> {
+  const startedAtMs = deps.now();
   const xcode = await readXcodeVersion(deps);
   const record = (status: IosCheckRecord['status'], reason: string | null, choice?: SimulatorChoice): IosCheckRecord => ({
     status,
+    startedAtMs,
     checkedAtMs: deps.now(),
     xcode,
     reason,
@@ -154,8 +165,9 @@ export async function runIosBootCheck(deps: IosCheckDeps): Promise<IosCheckRecor
   const runtimes = await step(['list', 'runtimes', '-j']);
   const deviceTypes = await step(['list', 'devicetypes', '-j']);
   // A simctl that cannot be run (it cannot reach CoreSimulator, for one) is told as that — «no runtime installed» is only for a list that worked.
+  // Only a failed runtimes list marks simctl as not answering (the early probe asks that list): a device-type list that fails after it worked follows the backoff.
   if (!runtimes.ok) return { ...record('fail', describeSimctlFailure('list runtimes', runtimes)), isSimctlUnanswered: true };
-  if (!deviceTypes.ok) return { ...record('fail', describeSimctlFailure('list devicetypes', deviceTypes)), isSimctlUnanswered: true };
+  if (!deviceTypes.ok) return record('fail', describeSimctlFailure('list devicetypes', deviceTypes));
   const choice = chooseSimulator(runtimes.stdout, deviceTypes.stdout);
   if (choice === null) return record('fail', 'no iOS simulator runtime and iPhone device type are installed');
   const created = await step(['create', checkDeviceName, choice.deviceTypeId, choice.runtimeId]);
@@ -252,7 +264,7 @@ async function runAndRecordIosCheck(paths: RunnerHomePaths, deps: IosCheckDeps, 
   return counted;
 }
 
-/** A failure because simctl could not run: does it answer now? One `simctl list`, no device booted. */
+/** A failure because simctl could not run: does the list that failed (runtimes) answer now? One `simctl list`, no device booted. */
 async function checkDoesSimctlAnswer(deps: IosCheckDeps): Promise<boolean> {
   return (await deps.runner('xcrun', ['simctl', 'list', 'runtimes', '-j'], { timeoutMs: stepTimeoutMs })).ok;
 }

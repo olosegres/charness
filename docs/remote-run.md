@@ -301,8 +301,9 @@ Android emulators (`-no-window`), Jest, Playwright and Docker work from the daem
 `runners` shows the reason of the check («the iOS Simulator check failed: …»), and while a fresh start's check runs, «the iOS Simulator is being checked».
 A failed check is tried again by itself — 10 minutes later, then 20, 40, … at most every 3 hours while it keeps failing, and at once when simctl
 answers again after it could not run at all (Xcode's first-launch install still waiting for an admin's password, for one) — and whenever the link
-restarts. To check now, run `charness-runner ios-check` on the Mac (any terminal of the runner account, ssh too: it asks the link or the login
-session's agent, which does the check, and prints the answer).
+restarts (on an always-on Mac the restart asks the login session's agent, and its last answer stays shown until the new check replaces it). To
+check now, run `charness-runner ios-check` on the Mac (any terminal of the runner account, ssh too: it asks the link or the login session's agent,
+which does the check, and prints the answer; it may take up to about 11 minutes when a check is already running).
 
 **Silent jobs.** A Simulator plays through the HOST's audio output, whichever account runs it — on the first real run the owner, in a call in another
 account of the same Mac, heard an app's voice preview. So the runner keeps every iOS Simulator silent, by the Simulator's own volume and nothing else:

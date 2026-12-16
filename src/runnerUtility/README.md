@@ -200,20 +200,20 @@ it waits for the service's.
 
 `~/.charness-runner/paused` (an empty file; `pause` / `resume`), `~/.charness-runner/service` (one word, `user-service` or
 `system-service`, while a service is installed), `~/.charness-runner/ios-check.json` (one line:
-`{"status":"pass|fail|skipped","checkedAtMs":…,"xcode":"16.2 (16C5032a)","reason":…}`; a `fail` also `"failures":<n>` and, when simctl itself
-could not run, `"isSimctlUnanswered":true`). `~/.charness-runner/ios-check-request` (one line, when it was asked) is not the probe's: it asks the
+`{"status":"pass|fail|skipped","startedAtMs":…,"checkedAtMs":…,"xcode":"16.2 (16C5032a)","reason":…}` — `startedAtMs` absent in an older
+runner's record; a `fail` also `"failures":<n>` and, when its runtimes list failed (simctl itself could not run), `"isSimctlUnanswered":true`). `~/.charness-runner/ios-check-request` (one line, when it was asked) is not the probe's: it asks the
 check's owner for a new check.
 
 ## The iOS Simulator (`iosCheck.ts`)
 
 Apple: the Simulator is not available to a LaunchDaemon or to a process started as another user. So the runner does not infer `ios` from
-«Xcode is installed»: every time the link starts (whoever runs it: a terminal, an agent, a daemon — the answer depends on that), and again whenever Xcode changes (looked at once an hour), it really tries — create a device,
+«Xcode is installed»: every time the check's OWNER starts (the link in a login session — a terminal or a LaunchAgent —, or on an always-on Mac the login session's agent; the answer depends on who that is), and again whenever Xcode changes (looked at once an hour), it really tries — create a device,
 boot it, wait for `bootstatus`, delete it (bounded, 180 s; the device is deleted whatever happened). `pass` → the probe says `ios`;
 `fail` → «ios: no — needs the runner user's login session» when the Simulator itself refused to boot (the reason begins with
 `iosBootFailureReasonPrefix`); any other failed check shows its own reason — `simctl <step> failed: <its error>` when a simctl command does
 not work at all (CoreSimulator cannot be reached), «no iOS simulator runtime and iPhone device type are installed» only for a list that
 worked and came back empty, «the Simulator device could not be created». On an always-on Mac the check is the login session's agent's (below), not the
-daemon's link (which would only write «needs the runner user's login session» over it). The previous record is DELETED when the link starts, and a paired Mac with Xcode and no record answers «ios: no
+daemon's link (which would only write «needs the runner user's login session» over it). The previous record is DELETED when the OWNER starts, and a paired Mac with Xcode and no record answers «ios: no
 — the iOS Simulator is being checked» until the new one is written (`runner.sh`), so an answer given by another account or kind of service is
 never offered meanwhile. A record that cannot be written is logged by `run`, and the Mac then stays «being checked».
 
@@ -224,11 +224,20 @@ checks again when `planIosRecheck` says so: no record; a request (`ios-check-req
 answered by the next); or a `fail` whose wait is over — 10 minutes after the first failure, doubling with each failure in a row (`failures`), at
 most 3 hours (`getIosRetryDelayMs`): a boot check boots a device, so never a tight loop. A `fail` because simctl itself could not run
 (`isSimctlUnanswered`) is also probed at each look with one `simctl list runtimes` — no device booted — and checked at once when simctl answers; a
-boot refusal is not probed (simctl answers there all day). `pass` and `skipped` stay until Xcode changes, as before. On an always-on Mac the login
-session's agent owns the check and outlives a link restart, so the link writes the request as it starts (`planSimulatorWork`
-`linkAsksForIosCheck`). `charness-runner ios-check` (`runIosRecheck`) writes the request too and waits for the owner's new answer (up to the look
-interval plus the check's budget), never booting a device itself — who runs the check decides the answer, and a terminal over ssh is not who runs
-jobs; no answer in time (no link, no agent) exits 1 and leaves the request for the next start. `status` says a non-boot failure as it is, with
+boot refusal is not probed (simctl answers there all day), and neither is a failed device-type list after a runtimes list that worked: it follows
+the backoff alone. `pass` and `skipped` stay until Xcode changes, as before.
+
+Two kinds of start: the OWNER's start deletes the old record and checks (above). A link restart on an always-on Mac is NOT the owner's start: the
+login session's agent outlives it, so the link only writes the request (`startLinkSimulatorWork`, by `planSimulatorWork` `linkAsksForIosCheck`) —
+it never deletes the agent's record, which stays visible until the agent's new check replaces it.
+
+`charness-runner ios-check` (`runIosRecheck`) writes the request too, never booting a device itself — who runs the check decides the answer, and a
+terminal over ssh is not who runs jobs. It waits in two stages: for the owner to TAKE the request (the file goes as its check starts; up to the
+longest check — Xcode's step, the budget, the cleanup's overrun, `iosCheckLongestMs` — plus one look interval, since a check running when asked
+covers the tick it overlaps), then for a record whose `startedAtMs` is not before the asking (up to `iosCheckLongestMs` after the take) — a check
+that was already running and ended after the asking is never taken for the answer. Not taken in time (no link, no agent): exit 1, the request is
+still PENDING and the next start of the owner answers it. Taken but no answer in time: exit 1, the check is IN PROGRESS (the request is used up)
+and `status` shows its result once it ends. `status` says a non-boot failure as it is, with
 «it is tried again by itself — now: charness-runner ios-check»; only a boot refusal says «needs the runner user's login session». A `pass` also names the `deviceTypeId` and `runtimeId` it booted: a job's own Simulator device (`runner.sh ios-device`, `charness-<project>`, one per project copy) is made of that pair, which is known to work on this Mac. The `xcrun` guard (`simctlGuard.ts`, written into `<root>/bin` at every link start and on `check`, Darwin only, over a file of ours only) keeps `simctl shutdown|erase|delete all` of one job from reaching the devices of the others.
 
 ## Keeping the machine awake (`keepAwake.ts`)
