@@ -1,8 +1,10 @@
 /**
  * @description The lost-work note's resume (`utils/lostWorkResume.ts`) through the real `postToSession`: the record stays in the state while
  * the post waits for its account's slot in the wake queue (a restart then still finds it — review of S2, critical 1), and is taken only at
- * the write, the note built from it then; a hold for an armed limit wait, a write that fails, a post that fails before its write, and a
- * record another prompt told meanwhile. Where `bot.ts` wires it: `coldWakeCallers.test.ts`.
+ * the write, the note built from it then; a hold for an armed limit wait (the note as the record is at the hold), a write that fails, a
+ * post that fails before its write, and a record another prompt told meanwhile or carries right now — on the write path, on the hold
+ * path and while the post waits for a busy turn (no second ensure): told once (mini-review of S2 rework 1, critical 1). Where `bot.ts`
+ * wires it: `coldWakeCallers.test.ts`.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -29,10 +31,21 @@ interface World {
   isEnsureFailing: boolean;
   forwardError: Error | null;
   warnings: string[];
+  /** What a limit hold kept, and how often a session was ensured. */
+  held: string[];
+  ensures: number;
+  /** The session runs a turn the post waits for; `onTurnEnd` runs as it ends (the person's turn that told the record). */
+  isBusy: boolean;
+  onTurnEnd: (() => void) | null;
+  /** A person's prompt that carries the note is on its way (its forward read the record, its write not settled). */
+  isNoteInFlight: boolean;
 }
 
 function createWorld(record: LostWorkRecord | undefined): World {
-  return { record, written: [], slotAsked: 0, handOutSlot: () => {}, isLimitWaitArmed: false, isEnsureFailing: false, forwardError: null, warnings: [] };
+  return {
+    record, written: [], slotAsked: 0, handOutSlot: () => {}, isLimitWaitArmed: false, isEnsureFailing: false, forwardError: null, warnings: [],
+    held: [], ensures: 0, isBusy: false, onTurnEnd: null, isNoteInFlight: false,
+  };
 }
 
 /** `postToSession`'s ports as the lost-work post builds them: a bot post (its wake waits for the slot), its write taking the record. */
@@ -42,25 +55,36 @@ function startResume(world: World): Promise<boolean> {
     getRecord: () => world.record,
     clearRecord: async () => { world.record = undefined; },
     saveRecord: async (record) => { world.record = record; },
+    checkIsNoteInFlight: () => world.isNoteInFlight,
     buildNote: (record) => `[lost work: ${record.backgroundTasks.map((task) => task.taskId).join(', ')}]`,
-    post: (note, takeNoteForWrite) => {
+    post: (notePost) => {
       const deps: PostToSessionDeps = {
-        holdForLimitResume: () => world.isLimitWaitArmed,
+        // As `createLostWorkPostDeps`: a hold keeps the note as the record is at the hold.
+        holdForLimitResume: () => {
+          if (world.isLimitWaitArmed) world.held.push(notePost.readNote());
+          return world.isLimitWaitArmed;
+        },
         awaitWakeSlot: async () => {
           world.slotAsked += 1;
           if (world.slotAsked === 1) await slot;
         },
-        checkBusy: () => false,
-        ensureSession: async () => (world.isEnsureFailing ? { ok: false, reason: 'start-failed' } : { ok: true, isFresh: false }),
+        checkBusy: () => world.isBusy,
+        ensureSession: async () => {
+          world.ensures += 1;
+          return world.isEnsureFailing ? { ok: false, reason: 'start-failed' } : { ok: true, isFresh: false };
+        },
         forwardPrompt: async () => {
-          const toWrite = await takeNoteForWrite();
+          const toWrite = await notePost.takeNoteForWrite();
           if (world.forwardError) throw world.forwardError;
           if (toWrite !== null) world.written.push(toWrite);
         },
         now: () => 0,
-        sleep: async () => {},
+        sleep: async () => {
+          world.isBusy = false;
+          world.onTurnEnd?.();
+        },
       };
-      return postToSession(deps, conversationKey, note);
+      return postToSession(deps, conversationKey, notePost.readNote(), undefined, { checkIsStillDue: notePost.checkIsStillDue });
     },
     warn: (line) => { world.warnings.push(line); },
   });
@@ -85,6 +109,31 @@ describe('utils/lostWorkResume', () => {
     assert.equal(world.record, undefined, 'taken at the write: the forward does not carry it a second time');
   });
 
+  it('a record a person\'s prompt told while the post waited for its slot, and a limit wait armed since (that turn hit the limit): nothing is held, nothing written — told once (mini-review of S2 rework 1, critical 1)', async () => {
+    const world = createWorld(createRecord('t1', 1));
+    const resuming = startResume(world);
+    await letPendingWorkRun();
+    world.record = undefined;
+    world.isLimitWaitArmed = true;
+    world.handOutSlot();
+    assert.equal(await resuming, true, 'told: no failure, no warning');
+    assert.deepEqual(world.held, [], 'the stale note is not held for the reset');
+    assert.deepEqual(world.written, []);
+    assert.deepEqual(world.warnings, []);
+  });
+
+  it('a record told while the post waited for a busy turn (a person\'s turn on a per-turn conversation): no second ensure, no resume of a stopped process for nothing', async () => {
+    const world = createWorld(createRecord('t1', 1));
+    world.isBusy = true;
+    world.onTurnEnd = () => { world.record = undefined; };
+    const resuming = startResume(world);
+    await letPendingWorkRun();
+    world.handOutSlot();
+    assert.equal(await resuming, true);
+    assert.equal(world.ensures, 1, 'the ensure before the wait only');
+    assert.deepEqual(world.written, []);
+  });
+
   it('a record another prompt told while the post waited leaves nothing to write', async () => {
     const world = createWorld(createRecord('t1', 1));
     const resuming = startResume(world);
@@ -101,6 +150,29 @@ describe('utils/lostWorkResume', () => {
     assert.equal(await startResume(world), true);
     assert.equal(world.slotAsked, 0, 'held before any slot');
     assert.equal(world.record, undefined);
+  });
+
+  it('held after its slot: the note held is the record as it is at the hold, a loss merged while it waited included', async () => {
+    const world = createWorld(createRecord('t1', 1));
+    const resuming = startResume(world);
+    await letPendingWorkRun();
+    world.record = mergeLostWorkRecords(world.record, createRecord('t2', 2));
+    world.isLimitWaitArmed = true;
+    world.handOutSlot();
+    assert.equal(await resuming, true);
+    assert.deepEqual(world.held, ['[lost work: t1, t2]']);
+    assert.equal(world.record, undefined, 'the held prompt carries it');
+  });
+
+  it('a person\'s prompt carrying the note is on its way when the post reaches its write: nothing written, the record left to that prompt', async () => {
+    const world = createWorld(createRecord('t1', 1));
+    const resuming = startResume(world);
+    await letPendingWorkRun();
+    world.isNoteInFlight = true;
+    world.handOutSlot();
+    assert.equal(await resuming, true);
+    assert.deepEqual(world.written, []);
+    assert.ok(world.record, 'the carrying prompt clears it once delivered');
   });
 
   it('a write that fails puts the record back (merged with a loss recorded meanwhile): the note rides the next prompt', async () => {

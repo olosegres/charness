@@ -327,7 +327,7 @@ import { KeyedInFlight } from './utils/keyedInFlight';
 import { KeyedTransitionQueue } from './utils/keyedTransitionQueue';
 import { checkIsAdoptedToolListStale } from './utils/adoptedToolList';
 import { buildLostWorkNote, checkHasLostBackgroundWork, checkHasLostWork, type LostWorkRecord, type LostWorkTelling, formatLostWorkTopicLine, getHeldLostWorkPlan, getLostWorkFromTailRecord, getLostWorkPlan, getTailRecordWithoutPendingWork, lostWorkResumeCooldownMs, mergeLostWorkRecords, type LostWork, type LostWorkReason } from './utils/lostWork';
-import { resumeConversationWithLostWorkNote } from './utils/lostWorkResume';
+import { resumeConversationWithLostWorkNote, type LostWorkNotePost } from './utils/lostWorkResume';
 import { pendingWorkHoldDefaultMs } from './utils/jsonStreamPendingWork';
 import { checkIsLastModelCallWarm, getAgentIdleMs, getLastModelCallAt, userIdleSettleMs } from './utils/compactOnIdle';
 import type { SkillGivenTwice } from './utils/skillsGivenTwice';
@@ -554,6 +554,7 @@ import { createClaudeProfilesAnswerMemo } from './utils/claudeProfilesAnswer';
 import { checkIsClaudeModelClearOfLimit, checkIsClaudeUsageExhausted, fetchClaudeUsage, getClaudeUsageBucket, getClaudeUsagePercentAsOf, readClaudeOAuthToken, sortClaudeProfilesByLaunchRank, type ClaudeLaunchChainScope, type ClaudeProfilesReport, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './utils/claudeUsage';
 import { createWakeQueue, type WakeQueueConversation, type WakeSlotOutcome } from './accountLoad/wakeQueue';
 import {
+  checkCanAccountTakeKeptWake,
   checkCanAccountTakeWake,
   checkIsAccountUsable,
   checkIsWakeMoveAllowed,
@@ -6995,6 +6996,8 @@ async function forwardPromptToLiveAgent(
   // request's reminder included: the wake of a tracker request whose process a restart left behind is how its agent hears.
   const isLostWorkNoteCarried = (isReplayable || options.isRequestReminder === true) && adapter.name !== 'terminal';
   const lostWorkRecord = isLostWorkNoteCarried ? state.getLostWork(key) : undefined;
+  // The note is in flight from its reading until the record is cleared (or the write failed): a queued lost-work post writes nothing meanwhile.
+  const releaseLostWorkNote = lostWorkRecord ? markLostWorkNoteInFlight(key) : null;
   // What `/sleep` did rides the prompt that wakes the agent the same way, ONE block with the loss of its process merged in.
   const sleepNote = isLostWorkNoteCarried ? state.getSleepNote(key) : undefined;
   const replyLanguage = getLocaleEndonym(getActiveLang());
@@ -7059,17 +7062,23 @@ async function forwardPromptToLiveAgent(
   // persists while output is streaming OR the agent is busy — self-stopping only
   // when the topic drains + idles.
   getOutboundFor(key).setActivity(key, 'working');
-  // A technical prompt is posted only into an idle session: there is no turn to interrupt or sub-agent to detach.
-  if (adapter.interruptAndWaitIdle && !isTechnicalPrompt) {
-    await adapter.interruptAndWaitIdle(key);
-  }
-  // OpenCode: if a sub-agent is synchronously blocking this session, detach it to
-  // the background so this prompt is answered promptly instead of queuing behind
-  // the whole (possibly long) sub-agent run — the sub-agent keeps working and its
-  // result is injected back when it finishes. No-op for other adapters and when
-  // no sub-agent is running. Best-effort; never blocks the forward on failure.
-  if (adapter.detachRunningSubagents && !isTechnicalPrompt) {
-    await adapter.detachRunningSubagents(key);
+  // A forward that fails before its write gives the lost-work note back: it is no longer in flight, the record stays for the next prompt.
+  try {
+    // A technical prompt is posted only into an idle session: there is no turn to interrupt or sub-agent to detach.
+    if (adapter.interruptAndWaitIdle && !isTechnicalPrompt) {
+      await adapter.interruptAndWaitIdle(key);
+    }
+    // OpenCode: if a sub-agent is synchronously blocking this session, detach it to
+    // the background so this prompt is answered promptly instead of queuing behind
+    // the whole (possibly long) sub-agent run — the sub-agent keeps working and its
+    // result is injected back when it finishes. No-op for other adapters and when
+    // no sub-agent is running. Best-effort; never blocks the forward on failure.
+    if (adapter.detachRunningSubagents && !isTechnicalPrompt) {
+      await adapter.detachRunningSubagents(key);
+    }
+  } catch (error) {
+    releaseLostWorkNote?.();
+    throw error;
   }
   // A backend that can tell whether the prompt reached the agent (the json-stream host's stdin write) is asked to: a
   // write that failed rejects this forward, so its caller — a tracker post, a wake-up — knows the prompt never arrived
@@ -7092,7 +7101,8 @@ async function forwardPromptToLiveAgent(
   startClaudeLiveness(key, 'busyOnset');
   // Told only once the prompt carrying the note reached a live session: a forward that failed keeps it for the next.
   const noteToldIfDelivered = (): void => {
-    if (lostWorkRecord && adapter.checkIsActive(key)) void state.clearLostWork(key);
+    if (lostWorkRecord && adapter.checkIsActive(key)) void state.clearLostWork(key).finally(() => releaseLostWorkNote?.());
+    else releaseLostWorkNote?.();
     // The agent is awake and told: the watches `/sleep` made quiet wake it again from here.
     if (sleepNote && adapter.checkIsActive(key)) void state.endSleep(key);
     // The note is in flight until here: recorded when the session got the prompt, given back when it was gone.
@@ -7103,6 +7113,8 @@ async function forwardPromptToLiveAgent(
   };
   // A write that failed gives the note back too: the next carrier prompt carries it (the failure itself is handled below, as ever).
   if (accountsNote !== null) void written.catch(() => accountsNote.release());
+  // A write that failed keeps the lost-work record: the note is no longer in flight, the next prompt (or the queued lost-work post) carries it.
+  if (releaseLostWorkNote !== null) void written.catch(() => releaseLostWorkNote());
   // A person's own message never holds the topic's update queue on its write — a CLI that stops reading its input would
   // keep `/esc` and every tap behind it for minutes —: they are told when it failed. Every other prompt (a tracker's post,
   // a wake-up, a scheduled run, a retry's nudge, the todo reminder) awaits it: one that never arrived is retried.
@@ -9972,7 +9984,8 @@ function readWakeQueueConversation(key: SessionKey, targetAccount: string | null
 
 /**
  * The accounts a wake of `key` may be admitted on now, best first ({@link readWakeQueueConversation}); empty: none can take it. A
- * conversation the operator pinned, or whose automatic switch is OFF, keeps its own account and goes there as soon as that is usable.
+ * conversation the operator pinned, or whose automatic switch is OFF, keeps its own account and goes there as soon as that can take a kept
+ * wake (usable, no weekly window used up: the five-hour ceiling does not hold it back).
  */
 function getWakeCandidatesOf(key: SessionKey, targetAccount: string | null, reading: WakeAccountReading = readWakeAccounts()): string[] {
   const { nowMs, views, viewsByName } = reading;
@@ -9989,9 +10002,9 @@ function getWakeCandidatesOf(key: SessionKey, targetAccount: string | null, read
     moveOrder: chainScope !== null
       ? [...chainScope.enabledNames]
       : sortClaudeProfilesByLaunchRank(views.filter((view) => view.billing !== 'api'), model, nowMs).map((view) => view.name),
-    checkIsUsable: (account) => {
+    canTakeKeptWake: (account) => {
       const view = viewsByName.get(account);
-      return view !== undefined && checkIsAccountUsable(view, nowMs);
+      return view !== undefined && checkCanAccountTakeKeptWake(view, model, nowMs);
     },
     canTakeWake: (account) => {
       const view = viewsByName.get(account);
@@ -10098,7 +10111,8 @@ function runWakeWaitNoticeStep(key: SessionKey, step: () => Promise<void>): void
 
 /**
  * @description The topic's silent «Waiting for a free account: N ahead» (`onWaitNotice`): posted once, then edited in place; its id is kept
- * in the state (`wakeWaitNotices`), so it is removed once the wait ends — after a restart too. A line someone deleted is posted again.
+ * in the state (`wakeWaitNotices`), so it is removed once the wait ends — after a restart too. A line someone deleted (the edit finds it
+ * `gone`) is posted again; an edit that failed otherwise keeps the line's id.
  * Nothing in a tracker conversation.
  */
 function noteWakeWaitNotice(key: SessionKey, aheadCount: number): void {
@@ -10106,7 +10120,9 @@ function noteWakeWaitNotice(key: SessionKey, aheadCount: number): void {
   runWakeWaitNoticeStep(key, async () => {
     const text = withThreadLocale(key, () => t('accountLoad.wakeWaitNotice', { count: aheadCount }));
     const messageId = state.getWakeWaitNotice(key);
-    if (messageId !== undefined && await editThreadMessage(key, messageId, text)) return;
+    // Posted again only when the old line is gone: a failed edit keeps its id, the next count change tries again.
+    const edit = messageId === undefined ? 'gone' : await editThreadMessageDetailed(key, messageId, text);
+    if (edit !== 'gone') return;
     const postedId = await replyToThread(key, text, { disable_notification: true });
     state.setWakeWaitNotice(key, postedId);
   });
@@ -16544,25 +16560,71 @@ async function resumeConversationForLostWork(key: SessionKey): Promise<boolean> 
     getRecord: () => state.getLostWork(key),
     clearRecord: () => state.clearLostWork(key),
     saveRecord: (record) => state.setLostWork(key, record),
+    checkIsNoteInFlight: () => checkIsLostWorkNoteInFlight(key),
     buildNote: (record) => buildLostWorkNote(record, replyLanguage),
-    post: (note, takeNoteForWrite) => postToSession(createLostWorkPostDeps(takeNoteForWrite), keyToString(key), note),
+    // Still due only while the record is there and no other prompt carries it: no ensure, hold or write for a note already told.
+    post: (notePost) => postToSession(createLostWorkPostDeps(notePost), keyToString(key), notePost.readNote(), undefined, { checkIsStillDue: notePost.checkIsStillDue }),
     warn: (line) => console.warn(`[lost-work] ${keyToString(key)}: ${line}`),
   });
 }
 
 /**
- * The session post of a lost-work note: a bot note to the agent, not a request — no request is opened for it. Its write takes the record
- * and writes the note built from it then (`takeNoteForWrite`); a record another prompt told meanwhile leaves nothing to write.
+ * The session post of a lost-work note: a bot note to the agent, not a request — no request is opened for it. A limit hold keeps the note
+ * as the record is at the hold (`readNote`); the write takes the record and writes the note built from it then (`takeNoteForWrite`); a
+ * record another prompt told meanwhile leaves nothing to write.
  */
-function createLostWorkPostDeps(takeNoteForWrite: () => Promise<string | null>): PostToSessionDeps {
+function createLostWorkPostDeps(notePost: LostWorkNotePost): PostToSessionDeps {
   return {
     ...createSessionPostDeps('bot'),
     forwardPrompt: async (conversationKey) => {
-      const note = await takeNoteForWrite();
+      const note = await notePost.takeNoteForWrite();
       if (note === null) return;
       await deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), note, onBufferedSettled));
     },
+    holdForLimitResume: (conversationKey, _text, heldText) => holdPromptForLimitResume(keyFromString(conversationKey), notePost.readNote(), heldText),
   };
+}
+
+/**
+ * The lost-work notes on their way to the agent inside another prompt, by serialized key (a count): from the moment a forward reads the
+ * record until it is cleared — or the write failed. A lost-work post writes nothing meanwhile ({@link resumeConversationForLostWork}).
+ */
+const lostWorkNotesInFlight = new Map<string, number>();
+
+/** Mark `key`'s lost-work note as carried by a prompt on its way; resolves the release (idempotent). */
+function markLostWorkNoteInFlight(key: SessionKey): () => void {
+  const k = keyToString(key);
+  lostWorkNotesInFlight.set(k, (lostWorkNotesInFlight.get(k) ?? 0) + 1);
+  let isReleased = false;
+  return () => {
+    if (isReleased) return;
+    isReleased = true;
+    const left = (lostWorkNotesInFlight.get(k) ?? 1) - 1;
+    if (left > 0) lostWorkNotesInFlight.set(k, left);
+    else lostWorkNotesInFlight.delete(k);
+  };
+}
+
+/** Whether a prompt that carries `key`'s lost-work note is on its way to the agent now. */
+function checkIsLostWorkNoteInFlight(key: SessionKey): boolean {
+  return lostWorkNotesInFlight.has(keyToString(key));
+}
+
+/**
+ * @description At boot: a lost-work resume a restart cut short — its record still there, its resume stamped at or after the loss — is started
+ * again, through the wake queue as before, so the topic's «resuming it with a note» holds; `checkIsStillDue` keeps it told once. Telegram
+ * topics only: a tracker's loss rides its open request's restart wake. A loss the note rides the next prompt for (no resume stamped since)
+ * is left to that prompt.
+ */
+function resumeLostWorkCutByRestart(): void {
+  for (const { key, record } of state.listLostWork()) {
+    if (!checkIsTelegramKey(key) || !checkIsServedConversation(key, ENV.servedPlatforms)) continue;
+    const resumedAt = state.getLostWorkResumedAt(key);
+    if (resumedAt === undefined || resumedAt < record.lostAt) continue;
+    console.log(`[lost-work] ${keyToString(key)}: its resume was cut short by a restart — it goes on, with the note`);
+    void withThreadLocale(key, () => resumeConversationForLostWork(key)).catch((e) =>
+      console.warn(`[lost-work] ${keyToString(key)}: the resume after the restart failed:`, e instanceof Error ? e.message : e));
+  }
 }
 
 function handleAgentError(key: SessionKey, error: Error): void {
@@ -19202,6 +19264,8 @@ export async function startBot(): Promise<void> {
       // The waits the boot re-armed join the wake queue over the next seconds (a limit wait's catch-up kick, the account waits): it
       // admits once they all have, so the oldest still goes first.
       wakeQueue.open(ENV.testTimings.wakeQueueBootSettleMs ?? wakeQueueBootSettleMs);
+      // A lost-work resume a restart cut short goes on, through the queue (it joins with the boot's waits).
+      resumeLostWorkCutByRestart();
     },
     healActiveSessions: () => {
       // When this boot ADOPTED an already-running opencode, that server may

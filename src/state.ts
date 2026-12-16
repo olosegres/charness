@@ -3953,6 +3953,14 @@ export class StateStore {
   }
 
   /** @description Keep `key`'s untold loss (replacing an older one: the caller merges). Debounced. */
+  /** @description Every loss not told yet ({@link StateV1.lostWork}), by conversation: what a boot looks at for a resume a restart cut short. */
+  listLostWork(): Array<{ key: SessionKey; record: LostWorkRecord }> {
+    return Object.entries(this.state.lostWork ?? {}).flatMap(([keyStr, record]) => {
+      const key = tryKeyFromString(keyStr);
+      return key === null ? [] : [{ key, record }];
+    });
+  }
+
   async setLostWork(key: SessionKey, record: LostWorkRecord): Promise<void> {
     await this.withLock(key, async () => {
       (this.state.lostWork ??= {})[keyToString(key)] = record;

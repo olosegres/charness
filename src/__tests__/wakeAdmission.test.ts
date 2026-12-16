@@ -13,6 +13,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  checkCanAccountTakeKeptWake,
   checkCanAccountTakeWake,
   checkIsAccountUsable,
   checkIsWakeMoveAllowed,
@@ -92,6 +93,15 @@ describe('accountLoad/wakeAdmission — the account tests', () => {
     assert.equal(checkCanAccountTakeWake(fableSpent, 'sonnet', nowMs), true, 'and nothing else');
   });
 
+  it('an account a conversation KEEPS (pinned, or auto-switch OFF) takes its wake at the five-hour ceiling, never with a weekly window its model drains used up', () => {
+    assert.equal(checkCanAccountTakeKeptWake(createView('a', {}, [createBucket('session', 95), createBucket('weekly_all', 30)]), null, nowMs), true, 'the 90 % bar is lifted');
+    assert.equal(checkCanAccountTakeKeptWake(createView('a', {}, [createBucket('session', 10), createBucket('weekly_all', 100)]), null, nowMs), false, 'a limit in all but the mark');
+    assert.equal(checkCanAccountTakeKeptWake(createView('a', { limitedUntil: hourAheadIso }), null, nowMs), false, 'limited');
+    const fableSpent = createView('a', {}, [createBucket('session', 10), createBucket('weekly_all', 30), createBucket('weekly_scoped', 100)]);
+    assert.equal(checkCanAccountTakeKeptWake(fableSpent, 'claude-fable-5-1', nowMs), false);
+    assert.equal(checkCanAccountTakeKeptWake(fableSpent, 'sonnet', nowMs), true);
+  });
+
   it('a move off the own account is recorded as a sign-in move when that is signed out or refused, a limit move when limited or out of credit, else spread', () => {
     assert.equal(getWakeMoveSource(createView('a', { loggedIn: false }), nowMs), 'signIn');
     assert.equal(getWakeMoveSource(createView('a', { authRefusal: { at: hourAgoIso, reason: 'signedOut' } }), nowMs), 'signIn');
@@ -113,7 +123,7 @@ describe('accountLoad/wakeAdmission — whether a waiting wake may move at all',
 
 describe('accountLoad/wakeAdmission — where a waiting wake may go', () => {
   const allTake = (): boolean => true;
-  const base = { ownAccount: 'a', isOwnPinned: false, isMoveAllowed: true, moveOrder: ['c', 'a', 'b'], checkIsUsable: allTake, canTakeWake: allTake };
+  const base = { ownAccount: 'a', isOwnPinned: false, isMoveAllowed: true, moveOrder: ['c', 'a', 'b'], canTakeKeptWake: allTake, canTakeWake: allTake };
 
   it('its own account first, then the others in the move order, each once', () => {
     assert.deepEqual(getWakeCandidateAccounts(base), ['a', 'c', 'b']);
@@ -128,12 +138,12 @@ describe('accountLoad/wakeAdmission — where a waiting wake may go', () => {
   it('pinned by the operator: its own account only, never moved — admitted there as soon as it is usable, the five-hour ceiling not counted', () => {
     assert.deepEqual(getWakeCandidateAccounts({ ...base, isOwnPinned: true }), ['a']);
     assert.deepEqual(getWakeCandidateAccounts({ ...base, isOwnPinned: true, canTakeWake: (account) => account !== 'a' }), ['a'], 'at ≥ 90 % it still goes on its own account');
-    assert.deepEqual(getWakeCandidateAccounts({ ...base, isOwnPinned: true, checkIsUsable: (account) => account !== 'a' }), [], 'limited: it waits for its own');
+    assert.deepEqual(getWakeCandidateAccounts({ ...base, isOwnPinned: true, canTakeKeptWake: (account) => account !== 'a' }), [], 'limited, or a weekly window used up: it waits for its own');
   });
 
   it('a move not allowed (auto-switch OFF): its own account only, as soon as it is usable', () => {
     assert.deepEqual(getWakeCandidateAccounts({ ...base, isMoveAllowed: false, canTakeWake: (account) => account !== 'a' }), ['a']);
-    assert.deepEqual(getWakeCandidateAccounts({ ...base, isMoveAllowed: false, checkIsUsable: (account) => account !== 'a' }), []);
+    assert.deepEqual(getWakeCandidateAccounts({ ...base, isMoveAllowed: false, canTakeKeptWake: (account) => account !== 'a' }), []);
   });
 });
 

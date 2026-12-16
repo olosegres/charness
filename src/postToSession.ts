@@ -240,7 +240,12 @@ async function forwardAfterSettle(
     // progress, resumes the session when it is over, and is a no-op on a live one. It cannot slip in BESIDE the stop:
     // the stop is queued in the same tick the turn ends (`handleAgentTurnEnded`), before any poll can see the idle. A conversation
     // the stop put to sleep is warm: its slot is no wait unless its account can no longer take it.
-    await deps.awaitWakeSlot?.(conversationKey);
+    if (deps.awaitWakeSlot) {
+      await deps.awaitWakeSlot(conversationKey);
+      // As after the first slot: the wait may have outlived the post's reason, or a limit wait armed meanwhile holds it now.
+      if (context.checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
+      if (deps.holdForLimitResume?.(conversationKey, text, heldText)) return { ok: true, isHeld: true };
+    }
     const woken = await deps.ensureSession(conversationKey, fallbackAdapterName);
     if (!woken.ok) return { ok: false, reason: woken.reason };
     isFresh = isFresh || woken.isFresh;

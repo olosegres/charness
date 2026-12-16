@@ -39,9 +39,9 @@ the moment the wake was held (a limit wait: when it fell due; an account wait: w
 the first of its candidate accounts that admitted no cold wake in the last two minutes. Several accounts admit in parallel; a wake none of
 whose accounts is free waits and holds back nobody. Its candidates (`getWakeCandidateAccounts`): a conversation that KEEPS its own
 account — the OPERATOR pinned it there (a pick of `/limits`, `/accounts` or during a limit wait, on a usable account), or its automatic
-switch is OFF on an account it can still sign in to — has only its own, as soon as that is usable (not limited): the five-hour ceiling
-does not hold it back, the toggle means «stay on this account»; its spacing still applies (agent, decided by the manager in review 1 of
-S2). Any other: its own account (or, for a limit wait aimed at another rung, that rung's) while it can take the wake, then every other
+switch is OFF on an account it can still sign in to — has only its own, as soon as that can take a kept wake
+(`checkCanAccountTakeKeptWake`: usable, no weekly window the model drains used up): the five-hour ceiling does not hold it back, the
+toggle means «stay on this account»; its spacing still applies (agent, decided by the manager in review 1 of S2). Any other: its own account (or, for a limit wait aimed at another rung, that rung's) while it can take the wake, then every other
 account that can, in the `/limits` list's order (a list with no Claude rung: the launch rank of the subscription accounts).
 
 **Who made an account pick** (`state.json` `claudeProfileOverrideSources`): `operator`, or the bot's `limit`, `signIn`, `spread`. Only
@@ -54,7 +54,7 @@ admitted account with the rung's model.
 **When a pass runs**: on every wake that joins, when an account's two minutes end, when a limit mark ends, after every usage poll, when an
 account is usable again (a sign-in, a refusal ended), when the re-check clears a mark, and every 30 s while anything waits. A conversation
 that needs no slot any more (a person woke it meanwhile) is let go without one. A pass reads the accounts' views once for every waiting
-conversation (`beginPass`); a conversation whose reading throws is logged and left waiting, a callback that throws is logged, and a pass
+conversation (`beginPass`), and nothing when nothing waits; a conversation whose reading throws is logged and left waiting, a callback that throws is logged, and a pass
 that fails arms the next one: nothing a pass meets stops the queue or reaches the bot's process as an uncaught error.
 
 **What ends a wait**: a person's message to a conversation waiting for an account (its wait ends; the queued release resumes nothing),
@@ -72,11 +72,15 @@ while it waits: a queued wake is an await — no failed wake is counted and no g
 **Visible**: nothing in a Jira issue. In a topic, once a wake has waited 10 minutes, ONE silent line, `⏳ Waiting for a free account: N
 ahead`, edited when N changes and deleted when the wait ends. Its steps run one after another per topic (a change while the first post
 still waits for the send pacer edits that post); its message id is kept in `state.json` (`wakeWaitNotices`), so a line a restart left is
-reused by the same conversation's wait, and deleted once the queue opens if that conversation no longer waits.
+reused by the same conversation's wait, and deleted once the queue opens if that conversation no longer waits. A new line is posted only
+when the old one is gone; an edit that failed otherwise keeps the id for the next change.
 
 **The lost-work note** (`utils/lostWorkResume.ts`) is a bot wake too: its record stays in `state.json` while the post waits for its slot
-(a restart then still finds it, and the note rides the next prompt), and is taken only at the write; the topic's lost-work line is posted
-before the resume, never behind the queue.
+and is taken only at the write; the topic's lost-work line is posted before the resume, never behind the queue. It is told ONCE: a
+person's prompt may carry it meanwhile, so the post is still due only while the record is there and no prompt carries it right now
+(`checkIsStillDue`, read before each ensure, each limit hold and the write — a note told meanwhile is neither held, nor written, nor worth
+a second ensure); a limit hold keeps the note as the record is at the hold. A resume a restart cut short (the record still there, its
+resume stamped at or after the loss) is started again at the boot, through the queue.
 
 **Log** (`[account-load]`): each admission (`admitted after <s> s: <key> on <account>: context <n> tokens, five-hour <p> %`) and each
 person's cold wake, then at the next usage poll the account's five-hour window again; each move the queue records; each re-check that

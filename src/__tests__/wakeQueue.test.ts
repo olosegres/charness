@@ -261,6 +261,17 @@ describe('accountLoad/wakeQueue', () => {
     harness.queue.stop();
   });
 
+  it('a pass with nothing waiting reads nothing (a usage poll, a mark that ends, a sign-in all ask for one)', async () => {
+    const harness = createHarness();
+    harness.queue.open(0);
+    await harness.clock.advance(0);
+    const passesAtOpen = harness.passes;
+    harness.queue.requestPass();
+    harness.queue.requestPass();
+    assert.equal(harness.passes, passesAtOpen, 'no reading of the accounts for an empty queue');
+    harness.queue.stop();
+  });
+
   it('one conversation whose reading throws is logged and left waiting; the others are admitted, and it is read again on the tick', async () => {
     const harness = createHarness();
     harness.queue.open(0);

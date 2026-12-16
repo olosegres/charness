@@ -75,6 +75,38 @@ describe('postToSession', () => {
     assert.deepEqual(calls, [], 'nothing ensured, nothing written');
   });
 
+  it('the slot of the second ensure (after a busy turn) came too late: a post no longer due, or one a limit wait armed meanwhile holds, is not ensured again', async () => {
+    const calls: string[] = [];
+    let isBusy = true;
+    let slotCount = 0;
+    let isDue = true;
+    const gone = createDeps(calls, {
+      checkBusy: () => isBusy,
+      sleep: async () => { isBusy = false; },
+      awaitWakeSlot: async () => {
+        slotCount += 1;
+        if (slotCount === 2) isDue = false;
+      },
+    });
+    assert.deepEqual(await postToSession(gone, 'k', 'p', undefined, { checkIsStillDue: () => isDue }), { ok: false, reason: 'no-longer-due' });
+    assert.deepEqual(calls, ['ensure k -'], 'only the ensure before the busy turn');
+    calls.length = 0;
+    isBusy = true;
+    slotCount = 0;
+    let isArmed = false;
+    const held = createDeps(calls, {
+      checkBusy: () => isBusy,
+      sleep: async () => { isBusy = false; },
+      awaitWakeSlot: async () => {
+        slotCount += 1;
+        if (slotCount === 2) isArmed = true;
+      },
+      holdForLimitResume: () => isArmed,
+    });
+    assert.deepEqual(await postToSession(held, 'k', 'p'), { ok: true, isHeld: true });
+    assert.deepEqual(calls, ['ensure k -']);
+  });
+
   it('a prompt the armed limit wait holds never waits for a slot: it is held before', async () => {
     const calls: string[] = [];
     const deps = createDeps(calls, {

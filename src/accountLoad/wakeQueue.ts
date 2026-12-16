@@ -160,6 +160,11 @@ export function createWakeQueue<TPass>(deps: WakeQueueDeps<TPass>): WakeQueue {
   }
 
   function runPassOnce(): void {
+    // Nothing waits: nothing to read (the accounts' views are a file read with side effects), and no timer to keep.
+    if (entries.size === 0) {
+      armNextPass(null);
+      return;
+    }
     const nowMs = deps.now();
     const pass = deps.beginPass();
     const wakes = [];

@@ -72,12 +72,24 @@ export function checkIsAccountUsable(view: WakeAccountView, nowMs: number): bool
  * figures read yet takes it. Decides the admission and whether a WARM wake goes at once without a slot.
  */
 export function checkCanAccountTakeWake(view: ClaudeProfileUsageView, model: string | null, nowMs: number): boolean {
-  if (!checkIsAccountUsable(view, nowMs)) return false;
-  const buckets = getRelevantClaudeUsageKinds(model)
+  return checkCanAccountTakeKeptWake(view, model, nowMs) && !checkIsClaudeSessionPastLaunchCeiling(getRelevantBucketsAsOf(view, model, nowMs), nowMs);
+}
+
+/**
+ * @description Whether the account can take the cold wake of a conversation that KEEPS it (the operator pinned it there, or its automatic
+ * switch is OFF): {@link checkCanAccountTakeWake} without the five-hour ceiling — the toggle means «stay on this account», so a window at
+ * 90 % does not hold it back; a weekly window the model drains at 100 % still does (a limit in all but the mark: the wake would only hit it).
+ */
+export function checkCanAccountTakeKeptWake(view: ClaudeProfileUsageView, model: string | null, nowMs: number): boolean {
+  return checkIsAccountUsable(view, nowMs) && getRelevantBucketsAsOf(view, model, nowMs).every((bucket) => bucket.kind === 'session' || bucket.percent < 100);
+}
+
+/** The windows `model` drains on the account, read as of `nowMs` (a window whose reset passed is empty). */
+function getRelevantBucketsAsOf(view: ClaudeProfileUsageView, model: string | null, nowMs: number): ClaudeUsageBucket[] {
+  return getRelevantClaudeUsageKinds(model)
     .map((kind) => getClaudeUsageBucket(view.usage, kind))
     .filter((bucket): bucket is ClaudeUsageBucket => bucket !== null)
     .map((bucket) => getClaudeUsageBucketAsOf(bucket, nowMs));
-  return buckets.every((bucket) => bucket.kind === 'session' || bucket.percent < 100) && !checkIsClaudeSessionPastLaunchCeiling(buckets, nowMs);
 }
 
 /**
@@ -109,26 +121,27 @@ export function checkIsWakeMoveAllowed(isAutoSwitchOn: boolean, ownView: WakeAcc
  * @description What decides where ONE waiting wake may be admitted: the account it would resume on (`ownAccount` — its own, or the
  * rung a limit wait was aimed at), whether the operator pinned it there, whether it may move at all (`isMoveAllowed`: its auto-switch is
  * ON, or its own account is signed out or refused: {@link checkIsWakeMoveAllowed}), the order of the other
- * accounts (`moveOrder`: the `/limits` list's Claude accounts, else the launch rank) and the two account tests: `checkIsUsable`
- * ({@link checkIsAccountUsable}) and `canTakeWake` ({@link checkCanAccountTakeWake}).
+ * accounts (`moveOrder`: the `/limits` list's Claude accounts, else the launch rank) and the two account tests: `canTakeKeptWake`
+ * ({@link checkCanAccountTakeKeptWake}) for an account the conversation keeps, `canTakeWake` ({@link checkCanAccountTakeWake}) for any other.
  */
 export interface WakeCandidateInput {
   ownAccount: string;
   isOwnPinned: boolean;
   isMoveAllowed: boolean;
   moveOrder: readonly string[];
-  checkIsUsable: (account: string) => boolean;
+  canTakeKeptWake: (account: string) => boolean;
   canTakeWake: (account: string) => boolean;
 }
 
 /**
  * @description The accounts a waiting wake may be admitted on, best first. A conversation that keeps its own account — the operator
- * pinned it there, or its automatic switch is OFF on an account it can still sign in to — is admitted only there, and as soon as that
- * account is usable (not limited): the five-hour ceiling does not hold it back, the toggle means «stay on this account»; its spacing still
- * applies. Any other: its own while that can take the wake, then every other account of `moveOrder` that can. Empty: it waits.
+ * pinned it there, or its automatic switch is OFF on an account it can still sign in to — is admitted only there, as soon as that
+ * account can take a kept wake (usable, no weekly window used up): the five-hour ceiling does not hold it back, the toggle means «stay on
+ * this account»; its spacing still applies. Any other: its own while that can take the wake, then every other account of `moveOrder` that
+ * can. Empty: it waits.
  */
 export function getWakeCandidateAccounts(input: WakeCandidateInput): string[] {
-  if (input.isOwnPinned || !input.isMoveAllowed) return input.checkIsUsable(input.ownAccount) ? [input.ownAccount] : [];
+  if (input.isOwnPinned || !input.isMoveAllowed) return input.canTakeKeptWake(input.ownAccount) ? [input.ownAccount] : [];
   const own = input.canTakeWake(input.ownAccount) ? [input.ownAccount] : [];
   const others = input.moveOrder.filter((account, index) => account !== input.ownAccount && input.moveOrder.indexOf(account) === index && input.canTakeWake(account));
   return [...own, ...others];

@@ -106,7 +106,7 @@ test('the waiting line (`onWaitNotice` after 10 minutes): in a topic only, silen
   const post = getFunctionBody('noteWakeWaitNotice');
   assert.match(post, /if \(!checkIsTelegramKey\(key\) \|\| !ENV\.isTelegramServed\) return;\s*runWakeWaitNoticeStep\(key, async \(\) => \{/, 'nothing at all in a Jira issue; one step after another');
   assert.match(post, /t\('accountLoad\.wakeWaitNotice', \{ count: aheadCount \}\)/);
-  assert.match(post, /const messageId = state\.getWakeWaitNotice\(key\);\s*if \(messageId !== undefined && await editThreadMessage\(key, messageId, text\)\) return;/, 'one line, edited in place');
+  assert.match(post, /const messageId = state\.getWakeWaitNotice\(key\);/, 'one line, edited in place (posted again only when gone: the test below)');
   assert.match(post, /const postedId = await replyToThread\(key, text, \{ disable_notification: true \}\);\s*state\.setWakeWaitNotice\(key, postedId\);/, 'silent, never pinned; its id kept in the state');
   assert.match(getFunctionBody('runWakeWaitNoticeStep'), /const next = \(wakeWaitNoticeSteps\.get\(k\) \?\? Promise\.resolve\(\)\)\.then\(step\)/, 'a count change while the first post waits edits that post (review of S2, warning 2 b)');
   const end = getFunctionBody('endWakeWaitNotice');
@@ -118,16 +118,42 @@ test('the waiting line (`onWaitNotice` after 10 minutes): in a topic only, silen
 test('the lost-work note keeps its record until it is written, and the topic\'s line goes before the resume (review of S2, critical 1)', () => {
   assert.match(getFunctionBody('resumeConversationForLostWork'), /return resumeConversationWithLostWorkNote\(\{/, 'the behaviour: `lostWorkResume.test.ts`');
   assert.doesNotMatch(getFunctionBody('resumeConversationForLostWork'), /clearLostWork\(key\);\s*const posted/, 'no clear before the post');
-  assert.match(getFunctionBody('createLostWorkPostDeps'), /forwardPrompt: async \(conversationKey\) => \{\s*const note = await takeNoteForWrite\(\);\s*if \(note === null\) return;/);
+  assert.match(getFunctionBody('createLostWorkPostDeps'), /forwardPrompt: async \(conversationKey\) => \{\s*const note = await notePost\.takeNoteForWrite\(\);\s*if \(note === null\) return;/);
   const note = getFunctionBody('noteLostWork');
   assert.ok(note.indexOf('replyToThread(key, formatLostWorkTopicLine(record, plan,') < note.indexOf('await resumeConversationForLostWork(key)'), 'the line is posted before the resume, which may wait for a slot');
   assert.match(note, /if \(messageId !== null\) await editThreadMessage\(key, messageId, formatLostWorkTopicLine\(record, getHeldLostWorkPlan\(\{ reason, isLimitWaitArmed \}\), pendingWorkHoldHours, t\)\);/, 'a resume that failed edits the line to say the note rides the next prompt');
 });
 
-test('every pass reads the accounts once and shares them; a conversation that keeps its own account is offered its own as soon as it is usable', () => {
+test('every pass reads the accounts once and shares them; a conversation that keeps its own account is offered its own as soon as it can take the wake (usable, no weekly window used up)', () => {
   assert.match(botSource, /beginPass: readWakeAccounts,\s*readConversation: readWakeQueueConversation,/);
   const candidates = getFunctionBody('getWakeCandidatesOf');
   assert.match(candidates, /const \{ nowMs, views, viewsByName \} = reading;/);
   assert.doesNotMatch(candidates, /getClaudeProfileUsageViews\(\)/, 'no second reading of every account per conversation');
-  assert.match(candidates, /checkIsUsable: \(account\) => \{/);
+  assert.match(candidates, /canTakeKeptWake: \(account\) => \{\n\s*const view = viewsByName\.get\(account\);\n\s*return view !== undefined && checkCanAccountTakeKeptWake\(view, model, nowMs\);/);
+});
+
+test('a lost-work resume a restart cut short is started again at the boot: its record still there, its resume stamped at or after the loss (mini-review of S2 rework 1, warning 1)', () => {
+  const resume = getFunctionBody('resumeLostWorkCutByRestart');
+  assert.match(resume, /for \(const \{ key, record \} of state\.listLostWork\(\)\) \{/);
+  assert.match(resume, /if \(resumedAt === undefined \|\| resumedAt < record\.lostAt\) continue;/, 'only a resume that was in flight: a loss the note rides the next prompt for is left to it');
+  assert.match(resume, /resumeConversationForLostWork\(key\)/, 'through the same post: the wake queue, and told once (`checkIsStillDue`)');
+  const restored = getSourceSlice('onSessionsRestored: () => {', 'healActiveSessions: () => {');
+  assert.ok(restored.indexOf('wakeQueue.open(') < restored.indexOf('resumeLostWorkCutByRestart();'), 'once the queue is opened: it joins the boot\'s waits');
+});
+
+test('the lost-work post is told-aware: still due only while the record is there and no prompt carries it; the hold keeps the note as the record is then (mini-review of S2 rework 1, critical 1)', () => {
+  const post = getFunctionBody('createLostWorkPostDeps');
+  assert.match(post, /holdForLimitResume: \(conversationKey, _text, heldText\) => holdPromptForLimitResume\(keyFromString\(conversationKey\), notePost\.readNote\(\), heldText\),/);
+  assert.match(getFunctionBody('resumeConversationForLostWork'), /checkIsNoteInFlight: \(\) => checkIsLostWorkNoteInFlight\(key\),/);
+  assert.match(getFunctionBody('resumeConversationForLostWork'), /\{ checkIsStillDue: notePost\.checkIsStillDue \}/);
+  const forward = getFunctionBody('forwardPromptToLiveAgent');
+  assert.match(forward, /const releaseLostWorkNote = lostWorkRecord \? markLostWorkNoteInFlight\(key\) : null;/, 'a prompt that carries the note marks it in flight from its reading');
+  assert.match(forward, /void state\.clearLostWork\(key\)\.finally\(\(\) => releaseLostWorkNote\?\.\(\)\)/, 'until the record is gone');
+  assert.match(forward, /\} catch \(error\) \{\n\s*releaseLostWorkNote\?\.\(\);\n\s*throw error;\n\s*\}/, 'or the forward failed before its write');
+  assert.match(forward, /if \(releaseLostWorkNote !== null\) void written\.catch\(\(\) => releaseLostWorkNote\(\)\);/, 'or its write failed: never left in flight for good');
+});
+
+test('the waiting line is posted again only when the old one is gone; a failed edit keeps the id (mini-review of S2 rework 1, warning 2)', () => {
+  const post = getFunctionBody('noteWakeWaitNotice');
+  assert.match(post, /const edit = messageId === undefined \? 'gone' : await editThreadMessageDetailed\(key, messageId, text\);\s*if \(edit !== 'gone'\) return;/);
 });
