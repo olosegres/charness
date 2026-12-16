@@ -253,8 +253,9 @@ tooling: `tsconfig.json` leaves `src/walkthrough/` out of the build, and it is n
 
 Two workflows. **`.github/workflows/test.yml` (`Tests`)** runs typecheck, build and the FULL `yarn test` on every push to
 `main`. **`.github/workflows/publish.yml`** releases charness to npm without anyone doing anything, and only from `main`:
-its daily run or a manual dispatch — a pushed tag starts nothing, and the `release` environment (the one npm's trusted publisher
-names) admits the `main` branch only, so no commit outside `main` can reach npm. Every day at 09:17 (Asia/Tbilisi — GitHub
+its daily run or a manual dispatch. A tag cannot publish: the workflow has no tag trigger, its first step refuses any other event
+and any ref but exactly `refs/heads/main`, and the `release` environment (the one npm's trusted publisher names) admits the `main`
+branch only — which also stops an older copy of the workflow that a tag may still start —, so no commit outside `main` reaches npm. Every day at 09:17 (Asia/Tbilisi — GitHub
 starts a scheduled run when its load allows, in practice hours later; a release needed now is a dispatch) it decides by itself: nothing shipped changed → a green run, no tag, no publish; otherwise it checks the tests
 of the commit it would release (below), checks and packs the package, publishes it to the `latest` dist-tag with provenance
 (npm trusted publishing from the `release` environment, no npm token anywhere), and only THEN commits `chore(release): X.Y.Z`,

@@ -3,7 +3,9 @@ name: Release to npm
 # One workflow, two ways in, both on `main` only (see DEVELOPMENT.md § Releases):
 #   - the daily schedule: decides by itself whether anything shipped changed, tests, packs, publishes, then commits the version and tags;
 #   - a manual dispatch (bump / force / dryRun inputs).
-# A pushed tag starts nothing: npm only ever gets a commit of `main`, and the `release` environment admits the `main` branch only.
+# A tag cannot publish: this file has no tag trigger, the gate's first step refuses any run that is not one of these two events on
+# exactly `refs/heads/main`, and the `release` environment (the only one npm's trusted publisher accepts) admits the `main` branch only
+# — the last also stops an OLDER copy of this file that a tag may still start.
 # Publishing uses npm trusted publishing (OIDC, provenance, no npm token anywhere): the package's Trusted
 # Publisher on npmjs.com names this repository, this file name and the `release` environment.
 #
@@ -73,11 +75,21 @@ jobs:
       proceed: ${{ steps.gate.outputs.proceed }}
       runSuite: ${{ steps.gate.outputs.runSuite }}
     steps:
+      # Always runs, before anything is checked out: the comparison is the shell's, case-sensitive (an expression's `!=` ignores case,
+      # so `refs/heads/Main` would pass it). src/__tests__/releaseEntryGuard.test.ts runs this very script.
       - name: Release only from main
-        if: github.ref != 'refs/heads/main'
         run: |
-          echo "::error::Releases are cut from main only; this run is on ${GITHUB_REF}."
-          exit 1
+          case "${GITHUB_EVENT_NAME:-}" in
+            schedule | workflow_dispatch) ;;
+            *)
+              echo "::error::A release starts only from the daily schedule or a manual dispatch; this run is a '${GITHUB_EVENT_NAME:-}' event."
+              exit 1
+              ;;
+          esac
+          if [ "${GITHUB_REF:-}" != 'refs/heads/main' ]; then
+            echo "::error::Releases are cut from main only; this run is on '${GITHUB_REF:-}'."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The plan reads the commits since the last tag.
