@@ -354,7 +354,10 @@ export function getOpenCodeProfileEnv(env: NodeJS.ProcessEnv, profile: OpenCodeP
 /** A ChatGPT subscription's email and plan, read off its token; nothing for any other sign-in. */
 function getAccountIdentity(provider: string, credential: OpenCodeProviderCredential | undefined): Pick<OpenCodeAccount, 'email' | 'plan'> {
   if (provider !== chatGptProviderId || credential?.kind !== 'subscription' || credential.accessToken === null) return {};
-  return readChatGptTokenProfile(credential.accessToken) ?? {};
+  const identity = readChatGptTokenProfile(credential.accessToken) ?? {};
+  // The weekly-only Pro tier uses the internal plan code `prolite`.
+  if (identity.plan === 'prolite') return { ...identity, plan: 'Pro' };
+  return identity;
 }
 
 /**

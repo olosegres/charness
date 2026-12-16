@@ -77,15 +77,16 @@ test('OpenCode 2 worker logins replace expired Plus figures for both the board a
   for (const [id, home] of [['default', storeDataHome], ['work', work.dataHome]]) {
     const email = `${id}@example.com`;
     writeAuth(home, { openai: { type: 'oauth', access: createFixtureChatGptToken(email, 'plus'), expires: 1 } });
-    writeWorkerLogin(workerRoot, id, { type: 'oauth', access: createFixtureChatGptToken(email, 'pro'), expires: Date.now() + 60000, metadata: { accountID: id } });
+    const plan = id === 'work' ? 'prolite' : 'pro';
+    writeWorkerLogin(workerRoot, id, { type: 'oauth', access: createFixtureChatGptToken(email, plan), expires: Date.now() + 60000, metadata: { accountID: id } });
   }
   fs.writeFileSync(path.join(workerRoot, 'accounts.json'), JSON.stringify([{ id: 'default' }, { id: 'work' }]));
   const board = readOpenCodeAccounts({ dataDir: directory, storeDataHome, catalog: null, env: {}, storeLabels: {}, workerRoot });
-  assert.deepEqual(board.accounts.map(account => account.plan), ['pro', 'pro']);
+  assert.deepEqual(board.accounts.map(account => account.plan), ['pro', 'Pro']);
   const openai: OpenCodeUsageReader = credential => fetchChatGptUsage(credential, {
     fetchImpl: async (_, { headers }) => {
       const id = headers['ChatGPT-Account-Id'];
-      const valid = headers.Authorization === `Bearer ${createFixtureChatGptToken(`${id}@example.com`, 'pro')}`;
+      const valid = headers.Authorization === `Bearer ${createFixtureChatGptToken(`${id}@example.com`, id === 'work' ? 'prolite' : 'pro')}`;
       return { status: valid ? 200 : 401, json: async () => ({ rate_limit: {
         primary_window: { used_percent: 5 }, secondary_window: { used_percent: id === 'work' ? 23 : 42 },
       } }) };
@@ -105,7 +106,7 @@ test('OpenCode 2 worker logins replace expired Plus figures for both the board a
   }).refreshAll();
   await accounts.refreshAll({});
   assert.deepEqual(accounts.getAccounts().map(account => [account.plan, account.usage?.buckets.map(bucket => bucket.percent)]),
-    [['pro', [5, 42]], ['pro', [5, 23]]]);
+    [['pro', [5, 42]], ['Pro', [5, 23]]]);
   assert.equal(accounts.getNamedLoginUsage('work')?.buckets[1].percent, 23);
   assert.doesNotMatch(JSON.stringify([board, accounts.getAccounts(), store, named]), /secret-signature/);
 });

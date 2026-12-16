@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**ChatGPT Pro accounts now show “Pro” instead of the internal plan code “prolite” in account and usage reports.**
+
 **Charness can now show the current ChatGPT plan and limits after you sign in through an OpenCode 2 worker.** Set `openCodeWorkerRoot` in `settings.json` to use matching worker logins for `/limits`, `/accounts` and `claude_profiles` when the original login has expired or still shows the old plan.
 
 ## 4.11.2 — 2026-12-16
