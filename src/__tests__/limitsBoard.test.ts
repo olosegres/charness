@@ -107,7 +107,6 @@ function lastEdit(): { text: string; labels: string[][]; data: string[][] } {
 
 /** The stand-in usage of an OpenCode account, keyed `<account or default>/<provider>`. */
 const openCodeUsage = new Map<string, ClaudeUsageSnapshot>();
-const openCodePlans = new Map<string, string>();
 const openCodeSignIns: Array<{ key: SessionKey; account: string }> = [];
 
 describe('limitsBoard: /limits over its ports', () => {
@@ -137,7 +136,6 @@ describe('limitsBoard: /limits over its ports', () => {
       getArmedLimitRetryFireAt: () => armedFireAt,
       openRemindersPicker: async (key) => { openedReminderPickers.push(key); },
       getOpenCodeAccountUsage: ({ provider, account }) => openCodeUsage.get(`${account ?? 'default'}/${provider}`),
-      getOpenCodePlans: () => openCodePlans,
       startOpenCodeAccountSignIn: async (key, account) => { openCodeSignIns.push({ key, account }); },
       peekOpenCodeProviderCatalog: async () => null,
     });
@@ -225,14 +223,27 @@ describe('limitsBoard: /limits over its ports', () => {
     }
   });
 
+  it('an unreadable profiles directory leaves Claude and brand-only store usage on the board', async () => {
+    detection = { ...detection, openCodeAccounts: [], openCodePlans: new Map() };
+    openCodeUsage.set('default/openai', snapshot(12, 40));
+    try {
+      const { text } = await openBoard();
+      assert.match(text, /perf — ⏱ 5h 5%/);
+      assert.match(text, /openai \(ChatGPT\) — ⏱ 5h 12%/);
+    } finally {
+      openCodeUsage.clear();
+      resetDetection();
+    }
+  });
+
   it('every ChatGPT login\'s usage follows the accounts\' in the message, the store login and a named one each its own entry; an account the pollers recorded no usage for has none', async () => {
     position = claudePerf();
     detection = { ...detection, openCodeAccounts: [{ id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/gpt-5'] }] };
     openCodeUsage.set('default/openai', snapshot(12, 40));
     const weekly = snapshot(0, 1);
     openCodeUsage.set('second/openai', { ...weekly, buckets: weekly.buckets.slice(1) });
-    openCodePlans.set('opencode:default/openai', 'team');
-    openCodePlans.set('opencode:second/openai', 'Pro');
+    const openCodePlans = new Map([['opencode:default/openai', 'team'], ['opencode:second/openai', 'Pro']]);
+    detection = { ...detection, openCodePlans };
     try {
       const board = await openBoard();
       const entries = board.text.split('\n\n');
@@ -243,7 +254,6 @@ describe('limitsBoard: /limits over its ports', () => {
       assert.deepEqual(board.labels.slice(2, 6), ['OpenCode · openai', 'OpenCode · second · openai', 'OpenCode · openrouter', 'OpenCode · solo'], 'the buttons carry none of it');
     } finally {
       openCodeUsage.clear();
-      openCodePlans.clear();
       resetDetection();
     }
   });

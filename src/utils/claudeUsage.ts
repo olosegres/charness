@@ -149,6 +149,8 @@ export async function fetchUsageBuckets(request: UsageEndpointRequest): Promise<
     return { ok: true, buckets };
   } catch (e) {
     if (request.signal?.aborted) return { ok: false, error: cancelledReason, isAuthError: false };
+    // Fetch's TypeErrors can quote the entire offending header, including a bearer token.
+    if (e instanceof TypeError) return { ok: false, error: 'usage request failed', isAuthError: false };
     const reason = e instanceof Error ? (e.name === 'AbortError' ? 'timeout' : e.message) : String(e);
     return { ok: false, error: reason.slice(0, 120), isAuthError: false };
   } finally {

@@ -60,6 +60,8 @@ export interface FallbackDetection {
   openCodeLimits: Readonly<Record<string, string>>;
   /** The named OpenCode logins (absent: none known). */
   openCodeAccounts?: readonly FallbackOpenCodeAccount[];
+  /** Resolved subscription plans by OpenCode account key; empty if the listing failed. */
+  openCodePlans?: ReadonlyMap<string, string | undefined>;
   /** The models topics recently picked on a named login, newest first (absent: none). */
   recentOpenCodeAccountModels?: readonly { account: string; label: string }[];
   /** The providers whose STORE login is billed per use (an API key, or a key from the environment); absent: none known. */

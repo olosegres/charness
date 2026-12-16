@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**`/limits` still opens when the OpenCode accounts folder is unreadable.** A malformed ChatGPT login now produces a generic error without including credential text in logs or saved usage.
+
 **`/limits` now shows the ChatGPT plan next to each account, and `claude_profiles` reports a plan change even when usage stays the same.** If ChatGPT rejects a worker login, Charness tries the original login once to keep the figures current.
 
 **ChatGPT Pro accounts now show “Pro” instead of the internal plan code “prolite” in account and usage reports.**

@@ -180,7 +180,6 @@ export interface LimitsUsageBlockInput {
   getOpenCodeProviderName?: (provider: string) => string;
   /** What the pollers recorded for an OpenCode account (a ChatGPT subscription's windows); `undefined` for none. */
   getOpenCodeAccountUsage: (account: { provider: string; account?: string }) => ClaudeUsageSnapshot | undefined;
-  openCodePlans?: ReadonlyMap<string, string | undefined>;
   nowMs: number;
   /** The instance zone the reset instants are shown in. */
   timezone: string;
@@ -197,7 +196,7 @@ function formatUsageEntry(name: string, usageLines: readonly string[]): string |
 }
 
 /** A ChatGPT login carries the brand and, when known, its plan. */
-function formatUsageAccountName(account: LimitsBoardOpenCodeAccount, plans: LimitsUsageBlockInput['openCodePlans']): string {
+function formatUsageAccountName(account: LimitsBoardOpenCodeAccount, plans: FallbackDetection['openCodePlans']): string {
   if (account.provider !== chatGptProviderId) return account.label;
   const plan = plans?.get(getOpenCodeAccountKey({ id: account.account ?? openCodeStoreAccountId, provider: account.provider }));
   return `${account.label} (${chatGptBrandName}${plan ? ` ${plan}` : ''})`;
@@ -226,7 +225,7 @@ export function formatLimitsUsageBlock(input: LimitsUsageBlockInput): string {
   for (const account of listLimitsBoardOpenCodeAccounts(input.detection, input.getOpenCodeAccountLabel, input.getOpenCodeProviderName)) {
     const usage = account.isSignedIn ? input.getOpenCodeAccountUsage(account) : undefined;
     if (usage === undefined) continue;
-    const entry = formatUsageEntry(formatUsageAccountName(account, input.openCodePlans), formatClaudeProfileUsageLines({ usage }, input.timezone, input.nowMs));
+    const entry = formatUsageEntry(formatUsageAccountName(account, input.detection.openCodePlans), formatClaudeProfileUsageLines({ usage }, input.timezone, input.nowMs));
     if (entry !== null) entries.push(entry);
   }
   return entries.length === 0 ? '' : [t('limits.usageHeading'), ...entries].join('\n\n');

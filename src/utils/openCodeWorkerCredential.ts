@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkIsRecord } from './checkIsRecord';
-import { chatGptProviderId, type OpenCodeProviderCredential } from './openCodeUsage';
+import { chatGptProviderId, checkIsValidChatGptToken, type OpenCodeProviderCredential } from './openCodeUsage';
 
 /**
  * OpenCode 2 stores the active OAuth value in the worker's own SQLite store. Read only that
@@ -23,7 +23,7 @@ export function readOpenCodeWorkerCredential(root: string, id: string): OpenCode
       const row = db.prepare('SELECT value FROM credential WHERE integration_id = ? AND active = 1 LIMIT 1').get(chatGptProviderId);
       if (typeof row?.value !== 'string') return undefined;
       const value = JSON.parse(row.value);
-      if (!checkIsRecord(value) || value.type !== 'oauth' || typeof value.access !== 'string' || !/^[!-~]+$/.test(value.access)
+      if (!checkIsRecord(value) || value.type !== 'oauth' || !checkIsValidChatGptToken(value.access)
         || typeof value.expires !== 'number' || value.expires <= Date.now()) return undefined;
       const accountId = checkIsRecord(value.metadata) ? value.metadata.accountID : null;
       return {

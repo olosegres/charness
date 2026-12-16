@@ -162,6 +162,14 @@ describe('fetchChatGptUsage', () => {
     }
   });
 
+  it('a header construction error cannot expose the offending value', async () => {
+    const result = await fetchChatGptUsage(credential, {
+      fetchImpl: async () => { throw new TypeError(`Headers.append: invalid header value "${secretToken}"`); },
+    });
+    assert.ok(!JSON.stringify(result).includes(secretToken));
+    assert.equal(result.ok, false);
+  });
+
   it('a fetch that throws is a failure, never an exception', async () => {
     const result = await fetchChatGptUsage(credential, { fetchImpl: async () => { throw new Error('socket hang up'); }, nowMs });
     assert.deepEqual(result, { ok: false, error: 'socket hang up', isAuthError: false });
@@ -229,6 +237,27 @@ describe('createOpenCodeUsagePoller', () => {
     assert.equal(record?.authKind, 'subscription');
     assert.deepEqual(record?.usage?.buckets, buckets);
     assert.equal(record?.usage?.isStale, undefined);
+  });
+
+  it('a worker refusal followed by a malformed V1 token never puts bearer material into logs or state', async () => {
+    for (const separator of ['\n', '\0']) {
+      let requests = 0;
+      const fallback = subscription({ accessToken: `synthetic-prefix${separator}synthetic-tail` });
+      const h = createHarness({
+        credentials: { openai: subscription({ fallback }) },
+        read: credential => fetchChatGptUsage(credential, {
+          fetchImpl: async (_, { headers }) => {
+            requests++;
+            new Headers(headers);
+            return { status: 401, json: async () => ({}) };
+          },
+        }),
+      });
+      await h.poller.refreshAll();
+      assert.ok(!JSON.stringify([h.logs, h.saves]).includes('synthetic-'));
+      assert.equal(requests, 1);
+      assert.equal(h.records.get('openai')?.usage?.error, 'invalid access token');
+    }
   });
 
   it('only auth refusals retry; an expired original or cancellation prevents the retry, a cancelled retry saves nothing', async () => {

@@ -117,7 +117,6 @@ export interface LimitsBoardPorts
   openRemindersPicker: (key: SessionKey) => Promise<void>;
   /** What the pollers recorded for an OpenCode account (`account` absent = the store login): a ChatGPT subscription's windows. */
   getOpenCodeAccountUsage: (account: { provider: string; account?: string }) => ClaudeUsageSnapshot | undefined;
-  getOpenCodePlans: (catalog: OpenCodeProviderCatalog | null) => ReadonlyMap<string, string | undefined>;
   /** The shared OpenCode server's provider catalog when known — never starting the server; `null` otherwise. */
   peekOpenCodeProviderCatalog: () => Promise<OpenCodeProviderCatalog | null>;
   /** Start the sign-in of the named OpenCode login `account` (its provider's method menu); says so when the login is gone. */
@@ -212,7 +211,6 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
       getOpenCodeAccountLabel: readOpenCodeAccountLabel,
       getOpenCodeProviderName: getOpenCodeProviderNameOf,
       getOpenCodeAccountUsage,
-      openCodePlans: ports.getOpenCodePlans(catalog),
       nowMs: Date.now(),
       timezone: getInstanceTimezone(),
     });

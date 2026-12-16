@@ -10215,7 +10215,7 @@ async function detectFallbackOptions(): Promise<FallbackDetection> {
     if (account === undefined) recentOpenCodeModels.push(label);
     else recentOpenCodeAccountModels.push({ account, label });
   }
-  const metered = await detectMeteredOpenCodeAccounts();
+  const { metered, plans } = await detectOpenCodeBilling();
   const openCodeAccounts = (await detectOpenCodeAccounts()).map((account) => (metered.namedLogins.has(account.id) ? { ...account, isMetered: true } : account));
   return {
     claudeProfiles: getClaudeProfileUsageViews(),
@@ -10225,6 +10225,7 @@ async function detectFallbackOptions(): Promise<FallbackDetection> {
     openCodeAccounts,
     recentOpenCodeAccountModels,
     meteredOpenCodeProviders: metered.storeProviders,
+    openCodePlans: plans,
   };
 }
 
@@ -10238,18 +10239,21 @@ function readOpenCodeAccountsOfCatalog(catalog: OpenCodeProviderCatalog | null) 
  * the named logins. Read without starting the shared server (a key from the environment is known only while its catalog is); nothing
  * when the accounts cannot be read.
  */
-async function detectMeteredOpenCodeAccounts(): Promise<{ storeProviders: string[]; namedLogins: ReadonlySet<string> }> {
+async function detectOpenCodeBilling() {
   try {
     const catalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
     const { accounts } = readOpenCodeAccountsOfCatalog(catalog);
     const metered = accounts.filter(checkIsOpenCodeAccountMetered);
     return {
-      storeProviders: metered.filter((account) => account.source !== 'named').map((account) => account.provider),
-      namedLogins: new Set(metered.filter((account) => account.source === 'named').map((account) => account.id)),
+      plans: new Map(accounts.map(account => [getOpenCodeAccountKey(account), account.plan])),
+      metered: {
+        storeProviders: metered.filter((account) => account.source !== 'named').map((account) => account.provider),
+        namedLogins: new Set(metered.filter((account) => account.source === 'named').map((account) => account.id)),
+      },
     };
   } catch (e) {
     console.warn('[fallback] the OpenCode accounts\' billing cannot be read:', e instanceof Error ? e.message : e);
-    return { storeProviders: [], namedLogins: new Set() };
+    return { plans: new Map<string, string>(), metered: { storeProviders: [], namedLogins: new Set<string>() } };
   }
 }
 
@@ -11320,7 +11324,6 @@ const { registerLimitsBoardCommands, registerLimitsBoardCallbacks } = createLimi
   getArmedLimitRetryFireAt,
   openRemindersPicker: openLimitRemindersPicker,
   getOpenCodeAccountUsage: readOpenCodeAccountUsage,
-  getOpenCodePlans: catalog => new Map(readOpenCodeAccountsOfCatalog(catalog).accounts.map(account => [getOpenCodeAccountKey(account), account.plan])),
   peekOpenCodeProviderCatalog: () => readOpenCodeProviderCatalog({ isServerStartAllowed: false }),
   startOpenCodeAccountSignIn: async (key, account) => {
     const profile = getOpenCodeProfile(resolveDataDir(), account);

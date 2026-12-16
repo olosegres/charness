@@ -210,6 +210,11 @@ export function parseChatGptUsageResponse(body: unknown, nowMs: number): ClaudeU
   return buckets;
 }
 
+/** Reject malformed credentials before a header error can quote their contents. */
+export function checkIsValidChatGptToken(token: unknown): token is string {
+  return typeof token === 'string' && /^[!-~]+$/.test(token);
+}
+
 /**
  * @description One GET of the ChatGPT usage endpoint with the subscription's token and account id (the id off the record,
  * else off the token). Never throws; the token never appears in the result.
@@ -218,7 +223,8 @@ export function fetchChatGptUsage(
   credential: OpenCodeProviderCredential,
   options: { fetchImpl?: UsageFetchLike; timeoutMs?: number; nowMs?: number; signal?: AbortSignal } = {},
 ): Promise<ClaudeUsageFetchResult> {
-  const accessToken = credential.accessToken ?? '';
+  const accessToken = credential.accessToken;
+  if (!checkIsValidChatGptToken(accessToken)) return Promise.resolve({ ok: false, error: 'invalid access token', isAuthError: true });
   const accountId = credential.accountId ?? readAccountIdFromJwt(accessToken);
   const nowMs = options.nowMs ?? Date.now();
   return fetchUsageBuckets({
