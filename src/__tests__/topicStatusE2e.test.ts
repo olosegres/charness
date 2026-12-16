@@ -18,8 +18,9 @@
  *     tests, no status source) counts two (`⚙️2`)
  *   → the per-turn backend: the process stops after every turn by design and the topic keeps its 🟢 until the next turn (⏳ while it
  *     runs, never 💤); a short reply that wakes it writes nothing (no ⏳ or 🟢 on the way)
- *   → the agent is logged out: ❗️ until it works again; a usage-limit wait with nowhere to switch to: ❗️, leaving it when the wait ends
- *     by itself; a crashed agent: ❗️ until its next turn
+ *   → the agent is logged out: ❗️ until it works again (signed in again: a new login in the account's folder ends the CLI's refusal, so
+ *     the bot's own wakes are no longer held off the account); a usage-limit wait with nowhere to switch to: ❗️, leaving it when the wait
+ *     ends by itself; a crashed agent: ❗️ until its next turn
  *   → a name Telegram does not keep (the fake drops a trailing mark, as Telegram drops ✅): «not modified» for it is logged once, never believed
  *     and not asked again; a switch the owner touches asks once more, and the mark shows once Telegram keeps it
  *   → the same for an ask Telegram answers OK and keeps altered (the title was not the base): its «renamed» line carries the stored name, which
@@ -86,6 +87,7 @@ import { resetBufferMs } from '../apiErrorRetry';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
 import type { BindingData } from '../state';
+import type { ClaudeAuthRefusal } from '../utils/claudeAuthRefusal';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
@@ -203,6 +205,21 @@ function removeInstanceSync(): void {
 /** The binding the bot keeps for a topic of the group, read from `state.json` (written a moment after the change). */
 function readBinding(threadId: number): BindingData | undefined {
   return readPersistedState(getLayout()).bindings?.[`${group.id}:${threadId}`];
+}
+
+/** The CLI's refusal kept on the instance's one Claude account (`default`, `~/.claude`), read from `state.json`; `undefined` when it is usable. */
+function readDefaultAccountRefusal(): ClaudeAuthRefusal | undefined {
+  return readPersistedState(getLayout()).claudeProfiles?.default?.authRefusal;
+}
+
+/**
+ * A new sign-in of that account, as the CLI's `auth login` leaves it in `~/.claude/.credentials.json`: the bot's stamp of the login
+ * (`readClaudeLoginStamp`) changes, which ends a refusal. A refresh token only: with no access token the usage poll reads nothing with it.
+ */
+function writeDefaultAccountNewLogin(): void {
+  const homeClaudeDir = path.join(getLayout().instanceHome, '.claude');
+  fs.mkdirSync(homeClaudeDir, { recursive: true });
+  fs.writeFileSync(path.join(homeClaudeDir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { refreshToken: 'fake-refresh-token-of-a-new-sign-in' } }), { mode: 0o600 });
 }
 
 /** One `editForumTopic` call the bot made, in order. */
@@ -620,12 +637,19 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
     // Each turn here starts a process: the topic runs the per-turn backend since the step before, and the refused turn puts the session to sleep.
     fakeTelegram.pushOperatorMessage(topicThreadId, 'AUTH-1 this turn is refused');
     await waitForTopicName(topicThreadId, `${deployBase} ❗️`, agentTurnRenameTimeoutMs);
-    // It is logged in again: the next turn produces output, the notice is retired, the topic is finished again.
+    // The CLI's refusal is kept on the account until it is signed in again: a NEW login in its folder, which the bot reads before a launch.
+    await getCharness().waitFor('the CLI\'s refusal kept on the account', replyTimeoutMs, () => readDefaultAccountRefusal() !== undefined);
+    // It is logged in again: the next turn produces output, the notice is retired, the topic is finished again — and the account is
+    // usable again, so the bot's own wakes are no longer held off it (the next step's limit resume is one).
+    writeDefaultAccountNewLogin();
     fakeTelegram.pushOperatorMessage(topicThreadId, 'AUTH-2 hello again');
     await waitForTopicName(topicThreadId, `${deployBase} 🟢`, agentTurnRenameTimeoutMs);
+    await getCharness().waitFor('the refusal ended by the new login', replyTimeoutMs, () => readDefaultAccountRefusal() === undefined);
   });
 
   it('a usage-limit wait with no account to switch to is ❗️, and the mark leaves it when the wait ends by itself and the agent goes on', async () => {
+    // The one account is limited and nothing else: an account the CLI refused takes no bot wake (the wake queue), so this wait would never end by itself.
+    assert.equal(readDefaultAccountRefusal(), undefined, 'the account the topic runs on is usable before the limit');
     // The resume starts a per-turn process, slowly — as on a loaded machine. The topic is no longer stuck the moment the wait ends, so
     // the per-turn topic reads 🟢 while the bot is still starting the process for its «continue»: the saved wait is cleared only once
     // that resume has run its course (a restart in between resumes again). So the test waits for the resumed turn and for the record —
@@ -653,6 +677,8 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
   });
 
   it('a crashed agent is ❗️ until its next turn — not stuck for ever, and not hidden by a 🟢 — and the next turn clears it', async () => {
+    // A ❗️ left from the step before would pass the wait below at once, and the crash switch would go before the agent read the prompt.
+    assert.equal(fakeTelegram.getTopicName(topicThreadId), `${deployBase} 🟢`, 'the step starts from a finished topic');
     const crashSwitch = path.join(getLayout().fakeStateDir, fakeClaudeCrashOnPromptFileName);
     fs.writeFileSync(crashSwitch, '');
     try {
