@@ -171,7 +171,7 @@ describe('apply and changelog', () => {
     const changelog = readChangelog();
     assert.match(changelog, /## Unreleased\n\n## 3\.2\.1 — (\d{4}-\d{2}-\d{2})\n\n\*\*A change users see\.\*\* With its details\.\n\n## 3\.2\.0/);
     const date = /## 3\.2\.1 — (\S+)/.exec(changelog)?.[1] ?? '';
-    assert.ok(dates.includes(date), `${date} is not today in Tbilisi (${dates.join(' / ')})`);
+    assert.ok(dates.includes(date), `${date} is not today in UTC (${dates.join(' / ')})`);
   });
 
   test('apply writes the version into npm-shrinkwrap.json too — its own and its root entry\'s, as npm version does —, and the result is the tested commit plus its release', () => {

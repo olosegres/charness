@@ -255,7 +255,7 @@ Two workflows. **`.github/workflows/test.yml` (`Tests`)** runs typecheck, build 
 `main`. **`.github/workflows/publish.yml`** releases charness to npm without anyone doing anything, and only from `main`:
 its daily run or a manual dispatch. A tag cannot publish: the workflow has no tag trigger, its first step refuses any other event
 and any ref but exactly `refs/heads/main`, and the `release` environment (the one npm's trusted publisher names) admits the `main`
-branch only — which also stops an older copy of the workflow that a tag may still start —, so no commit outside `main` reaches npm. Every day at 09:17 (Asia/Tbilisi — GitHub
+branch only — which also stops an older copy of the workflow that a tag may still start —, so no commit outside `main` reaches npm. Every day at 05:17 (UTC — GitHub
 starts a scheduled run when its load allows, in practice hours later; a release needed now is a dispatch) it decides by itself: nothing shipped changed → a green run, no tag, no publish; otherwise it checks the tests
 of the commit it would release (below), checks and packs the package, publishes it to the `latest` dist-tag with provenance
 (npm trusted publishing from the `release` environment, no npm token anywhere), and only THEN commits `chore(release): X.Y.Z`,
@@ -343,7 +343,7 @@ publish, no tag, no push, the run is red; the next day's run tries again by itse
 - **A chosen level or a release now:** the manual run above with `bump=patch|minor|major` — there is no other way in. A local
   `npm version` refuses (the `preversion` script says so): a version bumped and tagged outside the workflow would never reach
   npm, and its tag would mislead the next run's plan.
-- **CHANGELOG:** `## Unreleased` becomes `## X.Y.Z — YYYY-MM-DD` (Tbilisi date) with a fresh empty `## Unreleased`
+- **CHANGELOG:** `## Unreleased` becomes `## X.Y.Z — YYYY-MM-DD` (UTC date) with a fresh empty `## Unreleased`
   above; that section is the GitHub Release text and ships inside the package. Every entry of it — a top-level
   paragraph or `- ` bullet, in any `###` subsection — starts with a bold first sentence (`**…**`); the run fails,
   quoting the line, otherwise (`changelogFormat.test.ts` fails first on a commit that breaks it). An empty

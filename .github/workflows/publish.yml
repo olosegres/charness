@@ -34,10 +34,9 @@ name: Release to npm
 # only in package.json's version line, the shrinkwrap's two and CHANGELOG.md — checked before packing and again before committing.
 on:
   schedule:
-    # 09:17 Tbilisi, off the top of the hour: GitHub delays scheduled runs at :00. GitHub starts a scheduled run when its load
+    # 05:17 UTC, off the top of the hour: GitHub delays scheduled runs at :00. GitHub starts a scheduled run when its load
     # allows, often hours later (DEVELOPMENT.md § Releases); a release needed at a given hour is a dispatch.
-    - cron: '17 9 * * *'
-      timezone: Asia/Tbilisi
+    - cron: '17 5 * * *'
   workflow_dispatch:
     inputs:
       bump:

@@ -322,9 +322,16 @@ describe('a published version the repository never got (a release that did not f
 });
 
 describe('the release date', () => {
-  test('is the Tbilisi calendar day, not the UTC one', () => {
-    assert.equal(getReleaseDate(new Date('2026-10-22T21:00:00Z')), '2026-10-23');
-    assert.equal(getReleaseDate(new Date('2026-10-22T19:59:59Z')), '2026-10-22');
+  test('is the UTC calendar day, whatever the zone of the machine that runs it', () => {
+    const originalTz = process.env.TZ;
+    process.env.TZ = 'Pacific/Kiritimati'; // +14:00: the local date is already the next day
+    try {
+      assert.equal(getReleaseDate(new Date('2026-10-22T23:59:59Z')), '2026-10-22');
+      assert.equal(getReleaseDate(new Date('2026-10-23T00:00:00Z')), '2026-10-23');
+    } finally {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    }
   });
 });
 

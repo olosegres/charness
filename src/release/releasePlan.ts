@@ -7,7 +7,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { checkHasBoldLead, getChangelogEntries } from '../changelogEntries';
 
-export const releaseTimeZone = 'Asia/Tbilisi';
+export const releaseTimeZone = 'UTC';
 export const unreleasedHeading = '## Unreleased';
 export const releaseTagPrefix = 'v';
 
@@ -259,7 +259,7 @@ export function getUnfinishedReleaseVersions({ registryVersions, tagVersions, ve
     .map(({ registryVersion }) => registryVersion);
 }
 
-/** @description The release date as `YYYY-MM-DD` on the Tbilisi calendar — never the runner's UTC date. */
+/** @description The release date as `YYYY-MM-DD` on the UTC calendar — never the local date of the machine that runs it. */
 export function getReleaseDate(now: Date): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: releaseTimeZone,
