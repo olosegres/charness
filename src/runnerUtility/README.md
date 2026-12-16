@@ -204,7 +204,8 @@ it waits for the service's.
 runner's record; `"answersRequest":"<request id>"` when the check took a request; a `fail` also `"failures":<n>` and, when its runtimes list failed
 (simctl itself could not run), `"isSimctlUnanswered":true`). `~/.charness-runner/ios-check-request` (one line, the request's id `<ms>-<8 hex>`) is not
 the probe's: it asks the check's owner for a new check, which takes it by renaming it aside (`takeIosCheckRequest`), so a request written a moment
-later stays pending.
+later stays pending. A request is created whole and exclusively (a temporary file hard-linked into place); an asking that finds one pending JOINS it
+(returns its id) instead of replacing it, so a link restart or a second `ios-check` never leaves a waiting `ios-check` without its answer.
 
 ## The iOS Simulator (`iosCheck.ts`)
 

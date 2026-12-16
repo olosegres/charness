@@ -48,7 +48,7 @@ export interface RunnerHomePaths {
   guiInstallFailure: string;
   /** The iOS Simulator boot check's last result (`iosCheck.ts`). Read by `runner.sh probe` as `ios_boot=`. */
   iosCheck: string;
-  /** Asks for a new iOS check at the next look (`iosCheck.ts` `requestIosCheck`): when it was asked, one line; gone once a check starts. */
+  /** Asks for a new iOS check at the next look (`iosCheck.ts` `requestIosCheck`): one line, the request's id `<ms>-<8 hex>`; taken (renamed aside) when a check starts. */
   iosCheckRequest: string;
   keysDir: string;
   clientKey: string;

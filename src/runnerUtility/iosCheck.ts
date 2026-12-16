@@ -228,16 +228,44 @@ export function planIosRecheck(last: IosCheckRecord | null, isRequested: boolean
   return null;
 }
 
+/** How many times an asking tries again when the pending request it found was taken in between (one retry is the usual case). */
+const requestCreateAttempts = 5;
+
+function getErrorCode(error: unknown): string | undefined {
+  return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+}
+
 /**
- * @description Ask whoever owns the check here (the link, or on an always-on Mac the login session's agent) for a new one at its next look. The file holds
- * the request's id — when it was asked and a random part (`<ms>-<8 hex>`), so two askings in one millisecond are two requests — and the check that takes it
- * names it in its record (`answersRequest`). Written by an always-on Mac's link as it starts (the agent outlives a link restart) and by
- * `charness-runner ios-check`, which waits for the record that names the id returned here.
+ * @description Ask whoever owns the check here (the link, or on an always-on Mac the login session's agent) for a new one at its next look, and return the
+ * id of the request that will answer it. The file holds the request's id — when it was asked and a random part (`<ms>-<8 hex>`) — and the check that
+ * takes it names it in its record (`answersRequest`). A request that is still PENDING is joined, never replaced: the check that has not started yet
+ * answers every asker, so a second asking (an always-on Mac's link restart, `ios-check` in another terminal) cannot leave the first waiting for an
+ * id nobody answers. The file is created whole and exclusively — a full temporary file hard-linked into place, which fails if one is there — and a
+ * pending request that was taken between that failure and its read is asked for again. Written by an always-on Mac's link as it starts (the agent
+ * outlives a link restart) and by `charness-runner ios-check`, which waits for the record that names the id returned here.
  */
 export function requestIosCheck(paths: RunnerHomePaths, nowMs: number): string {
   const id = `${nowMs}-${randomBytes(4).toString('hex')}`;
-  writeTextFileAtomically(paths.iosCheckRequest, `${id}\n`, 0o644);
-  return id;
+  const temporaryPath = `${paths.iosCheckRequest}.${id}.tmp`;
+  dataDirFs.writeFileSync(temporaryPath, `${id}\n`, { mode: 0o644 });
+  try {
+    for (let attempt = 0; attempt < requestCreateAttempts; attempt += 1) {
+      try {
+        dataDirFs.linkSync(temporaryPath, paths.iosCheckRequest);
+        return id;
+      } catch (error) {
+        if (getErrorCode(error) !== 'EEXIST') throw error;
+      }
+      try {
+        return fs.readFileSync(paths.iosCheckRequest, 'utf8').trim();
+      } catch (error) {
+        if (getErrorCode(error) !== 'ENOENT') throw error;
+      }
+    }
+    throw new Error('the pending iOS check request kept changing while it was being joined');
+  } finally {
+    dataDirFs.rmSync(temporaryPath, { force: true });
+  }
 }
 
 /** @description When the pending request was made, or `null` when there is none (a damaged file still counts as asked: its time reads as 0). */

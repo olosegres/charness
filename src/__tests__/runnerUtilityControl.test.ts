@@ -18,7 +18,7 @@ import { formatGateAnswerHead } from '../runners/gateProtocol';
 import { encodePairCode } from '../runners/pairCode';
 import { generateEd25519KeyPair } from '../runners/sshKeys';
 import { createPairCodePayload } from './runnersTestKit';
-import { readIosCheckRequest, takeIosCheckRequest, writeIosCheck, type IosCheckRecord } from '../runnerUtility/iosCheck';
+import { readIosCheckRequest, requestIosCheck, takeIosCheckRequest, writeIosCheck, type IosCheckRecord } from '../runnerUtility/iosCheck';
 import { formatKeepRunningHelp, createIosRecheckDeps, runIosRecheck, runPair, runPause, runService, runStatus, runUnpair, type CommandIo, type IosRecheckDeps, type UnpairDeps } from '../runnerUtility/runnerCommands';
 import type { ProcessControl } from '../runnerUtility/localLinkStop';
 import { readRunnerConfig, writeRunnerConfig, writeRunnerStatus, type RunnerConfig } from '../runnerUtility/runnerConfig';
@@ -260,6 +260,24 @@ describe('ios-check: check the iOS Simulator again now (TGC-85)', () => {
     const owner = createOwner(askedAtMs, 30 * seconds, { status: 'pass', xcode, reason: null });
     assert.equal(await runIosRecheck(io, home, createRecheckDeps(owner)), 0, errors);
     assert.match(output, /the Simulator boots/);
+  });
+
+  it('a second asking while the first waits for pickup — a link restart, or `ios-check` in a second terminal — does not leave the first without its answer (review 3, warning 1)', async () => {
+    pair();
+    // The link restarts at 12 s (it asks the agent again); the agent takes the one pending request at 14 s and answers at 30 s.
+    const owner = createOwner(14 * seconds, 30 * seconds, { status: 'pass', xcode, reason: null }, (clockMs) => {
+      if (clockMs === 12 * seconds) requestIosCheck(paths, clockMs);
+    });
+    assert.equal(await runIosRecheck(io, home, createRecheckDeps(owner)), 0, errors);
+    assert.match(output, /ios: the Simulator boots/);
+  });
+
+  it('two `ios-check` commands waiting at once both print the one answer', async () => {
+    pair();
+    const owner = createOwner(14 * seconds, 30 * seconds, { status: 'pass', xcode, reason: null });
+    const results = await Promise.all([runIosRecheck(io, home, createRecheckDeps(owner)), runIosRecheck(io, home, createRecheckDeps(owner))]);
+    assert.deepEqual(results, [0, 0], errors);
+    assert.equal(output.match(/ios: the Simulator boots/g)?.length, 2, output);
   });
 
   it('waits behind a check that was running when asked — the owner\'s tick is skipped, the next one takes it (review finding 3)', async () => {

@@ -7,7 +7,7 @@
  * Test case: N/A — Charness has no Jira tracker.
  */
 
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
@@ -24,6 +24,7 @@ import {
   planIosRecheck,
   readIosCheckRequest,
   requestIosCheck,
+  takeIosCheckRequest,
   parseXcodeVersion,
   readIosCheck,
   refreshIosCheck,
@@ -375,8 +376,7 @@ describe('a failed check is tried again by itself (TGC-85)', () => {
       assert.equal(during?.startedAtMs, 7_600);
       assert.equal(during?.answersRequest, takenId, 'it answers the request it took — not the one made while it ran');
       assert.equal(readIosCheckRequest(paths), 7_500, 'the request made during the check waits');
-      assert.notEqual(requestIosCheck(paths, 7_500), requestIosCheck(paths, 7_500), 'two askings in one millisecond are two requests');
-      requestIosCheck(paths, 7_500);
+      assert.equal(requestIosCheck(paths, 7_700), fs.readFileSync(paths.iosCheckRequest, 'utf8').trim(), 'a second asking while one is pending joins it (review 3, warning 1)');
       calls = [];
       assert.equal((await refreshIosCheck(paths, createDeps({ now: () => 9_000 }), { isStartup: false, isXcodeLookDue: false }))?.status, 'pass');
       assert.ok(calls.some((line) => line.includes('simctl boot')), 'the next look checked again');
@@ -430,5 +430,57 @@ describe('the owner\'s look', () => {
     await look(false);
     assert.equal(calls, 2);
     assert.equal(errors.length, 2);
+  });
+});
+
+describe('asking while a request is pending (review 3, warning 1)', () => {
+  let home = '';
+  let paths: RunnerHomePaths;
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'ios-ask-'));
+    paths = getRunnerHomePaths(home);
+    fs.mkdirSync(paths.root, { recursive: true });
+  });
+  afterEach(() => {
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('joins the pending request instead of replacing it — the check that has not started yet answers every asker; once taken, a new asking is a new request', () => {
+    const first = requestIosCheck(paths, 5_000);
+    assert.equal(requestIosCheck(paths, 5_000), first, 'same millisecond, still one request');
+    assert.equal(requestIosCheck(paths, 6_000), first, 'a later asking (a link restart) joins it too');
+    assert.equal(fs.readFileSync(paths.iosCheckRequest, 'utf8').trim(), first);
+    assert.equal(takeIosCheckRequest(paths), first);
+    const second = requestIosCheck(paths, 7_000);
+    assert.notEqual(second, first);
+    assert.match(second, /^7000-[0-9a-f]{8}$/);
+    assert.deepEqual(fs.readdirSync(paths.root).filter((name) => name.startsWith('ios-check-request')), ['ios-check-request'], 'no temporary file left behind');
+  });
+
+  it('a pending request taken between the failed create and its read is asked for again: the asker gets a NEW request, not a vanished one', () => {
+    const taken = requestIosCheck(paths, 5_000);
+    const realRead = fs.readFileSync;
+    let isFirstRead = true;
+    // The owner takes the request in exactly that moment: the first read finds it gone.
+    const read = mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
+      if (isFirstRead && args[0] === paths.iosCheckRequest) {
+        isFirstRead = false;
+        assert.equal(takeIosCheckRequest(paths), taken);
+      }
+      return realRead(...args);
+    });
+    try {
+      const again = requestIosCheck(paths, 6_000);
+      assert.equal(isFirstRead, false, 'the race was really staged');
+      assert.notEqual(again, taken);
+      assert.equal(fs.readFileSync(paths.iosCheckRequest, 'utf8').trim(), again);
+    } finally {
+      read.mock.restore();
+    }
+  });
+
+  it('an older runner\'s pending request (`<ms>` only) is joined as it is', () => {
+    fs.writeFileSync(paths.iosCheckRequest, '4000\n');
+    assert.equal(requestIosCheck(paths, 5_000), '4000');
   });
 });
