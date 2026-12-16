@@ -910,8 +910,8 @@ test('a one-shot on an impossible date is reported, never assembled', () => {
 
 /**
  * Europe/Berlin springs forward on 2026-03-29 at 02:00 → 03:00, so 02:30 never
- * happens there that day. Pinned explicitly because the host zone has no DST at all
- * (`Asia/Tbilisi`), which would leave this whole class of bug untested.
+ * happens there that day. Pinned explicitly because the host zone may have no DST at all
+ * (`UTC`, for one), which would leave this whole class of bug untested.
  */
 const dstSpringForwardZone = 'Europe/Berlin';
 const dstSpringForwardDateIso = '2026-03-29';

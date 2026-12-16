@@ -415,7 +415,7 @@ describe('buildLimitNoteText', () => {
   });
 
   it('the clock in the header is the instance zone\'s', () => {
-    const text = buildLimitNoteText('summary', buildReport(twoAccounts()), {}, 'Asia/Tbilisi', nowMs);
+    const text = buildLimitNoteText('summary', buildReport(twoAccounts()), {}, 'Asia/Dubai', nowMs);
     assert.ok(text.startsWith('[Accounts · 18:05 · changed]'), text);
   });
 
@@ -551,7 +551,7 @@ describe('buildLimitNoteText', () => {
     it('a zone with a half-hour offset, and the first minutes after midnight (00:30, never 24:30)', () => {
       const header = (timezone: string, atMs: number) => `${buildLimitNoteText('summary', buildReport(twoAccounts(), { atMs }), {}, timezone, atMs).split(']')[0]}]`;
       assert.equal(header('Asia/Kolkata', nowMs), '[Accounts · 19:35 · changed]');
-      assert.equal(header('Asia/Tbilisi', Date.parse('2026-11-21T20:30:00Z')), '[Accounts · 00:30 · changed]');
+      assert.equal(header('Asia/Dubai', Date.parse('2026-11-21T20:30:00Z')), '[Accounts · 00:30 · changed]');
       assert.equal(header('UTC', Date.parse('2026-11-21T23:59:40Z')), '[Accounts · 23:59 · changed]', 'seconds are cut, not rounded up into the next minute');
     });
   });

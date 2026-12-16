@@ -458,9 +458,9 @@ test('classify: verbatim live session-limit string → usageLimit with the UTC-r
 test('parseResetAt: an explicit zone is load-bearing — (UTC) is NOT read as local time', () => {
   // The process zone MUST be non-UTC here or the assertion proves nothing: a
   // local reading of "10:50pm" on a UTC box lands on the same instant, so the
-  // old zone-blind code would pass. Pin the operator's actual box (+04:00, no
-  // DST), where the local reading would be 18:50Z — four hours early, so the
-  // retry re-errors and burns an attempt. Node re-reads `process.env.TZ` for
+  // old zone-blind code would pass. Pin a fixed +04:00 zone (no DST), where
+  // the local reading would be 18:50Z — four hours early, so the retry
+  // re-errors and burns an attempt. Node re-reads `process.env.TZ` for
   // each new `Date` on POSIX (same technique as `isoTimestamp.test.ts`).
   const originalTz = process.env.TZ;
   process.env.TZ = 'Asia/Dubai';

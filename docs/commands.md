@@ -755,7 +755,7 @@ Version: 2.1.290
 
 📁 Folder: /home/user/projects/my-app
 👁 View: Stream only
-🌍 Timezone: Asia/Tbilisi — now 20:27 (+04:00)
+🌍 Timezone: Europe/Berlin — now 20:27 (+01:00)
 ```
 
 - **The agent** — its state and backend: `🟢 … · running since 19:57` (`Sat 14:27` within the week, `05.12 14:27` older), `💤 … ·

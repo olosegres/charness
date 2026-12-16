@@ -537,7 +537,7 @@ test('checkHasContentAfterLastSharpTable: TUI corner hints BELOW the input box a
     '❯ ',
     '────────────────────────────────────────',
     '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← for agents         88770 tokens',
-    "                                    You've used 77% of your weekly limit · resets 1am (Asia/Tbilisi)",
+    "                                    You've used 77% of your weekly limit · resets 1am (Europe/Berlin)",
     '                                                                                                  /rc',
   ].join('\n');
   assert.equal(checkHasContentAfterLastSharpTable(tableThenFooterWithHints), false);

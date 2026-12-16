@@ -43,8 +43,8 @@ import { formatClaudeProfileUsageLines } from '../utils/claudeProfileUsageLines'
 import type { ClaudeProfileUsageView, ClaudeUsageSnapshot } from '../utils/claudeUsage';
 import { runWithLocale } from '../i18n';
 
-const zone = 'Asia/Tbilisi'; // UTC+4 all year
-const nowMs = Date.parse('2026-12-13T16:27:00Z'); // 20:27 in Tbilisi
+const zone = 'Asia/Dubai'; // UTC+4 all year
+const nowMs = Date.parse('2026-12-13T16:27:00Z'); // 20:27 in Dubai
 const hourMs = 3_600_000;
 const inHours = (hours: number): string => new Date(nowMs + hours * hourMs).toISOString();
 /** The narrow no-break space `formatTokenCount` groups digits with. */
@@ -132,7 +132,7 @@ test('a running Claude topic: the four blocks in order, the account with its lim
     '',
     '📁 Folder: /home/user/projects/my-app',
     '👁 View: Stream only',
-    '🌍 Timezone: Asia/Tbilisi — now 20:27 (+04:00)',
+    '🌍 Timezone: Asia/Dubai — now 20:27 (+04:00)',
   ].join('\n'));
 });
 
@@ -154,7 +154,7 @@ test('the same report in Russian', () => {
     '',
     '📁 Папка: /home/user/projects/my-app',
     '👁 Вид: Только поток',
-    '🌍 Часовой пояс: Asia/Tbilisi — сейчас 20:27 (+04:00)',
+    '🌍 Часовой пояс: Asia/Dubai — сейчас 20:27 (+04:00)',
   ].join('\n'));
 });
 
@@ -177,7 +177,7 @@ test('a running OpenCode topic on a named ChatGPT login, no workers: the workers
     '',
     '📁 Folder: /home/user/projects/site',
     '👁 View: Stream + answers',
-    '🌍 Timezone: Asia/Tbilisi — now 20:27 (+04:00)',
+    '🌍 Timezone: Asia/Dubai — now 20:27 (+04:00)',
   ].join('\n'));
   const ru = renderReport('ru', input);
   assert.match(ru, /^🟢 OpenCode · работает с 20:11$/m);
@@ -207,7 +207,7 @@ test('no agent: its own line and no account block; an unbound topic says to pick
     '',
     '📁 Folder: none — pick one with /bind',
     '👁 View: Stream only',
-    '🌍 Timezone: Asia/Tbilisi — now 20:27 (+04:00)',
+    '🌍 Timezone: Asia/Dubai — now 20:27 (+04:00)',
   ].join('\n'));
   const ru = renderReport('ru', { agentLabel: null, isActive: false, account: null, workers: undefined, folder: null });
   assert.match(ru, /^⚪ Агента нет — запустите \/claude или \/opencode$/m);

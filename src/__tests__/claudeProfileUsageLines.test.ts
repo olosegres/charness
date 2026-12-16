@@ -118,7 +118,7 @@ describe('formatClaudeProfileUsageLines: the bonus API credit of an account bill
 
   it('shows the figure\'s day in the instance zone and the expiry as a plain day, with the year when it is not this one', () => {
     assert.deepEqual(
-      formatClaudeProfileUsageLines({ billing: 'api', creditAnchor: { ...anchor, anchoredAt: '2026-11-07T22:30:00.000Z', expiresOn: '2027-01-15' } }, 'Asia/Tbilisi', creditNowMs),
+      formatClaudeProfileUsageLines({ billing: 'api', creditAnchor: { ...anchor, anchoredAt: '2026-11-07T22:30:00.000Z', expiresOn: '2027-01-15' } }, 'Asia/Dubai', creditNowMs),
       ['    🎁 API credit ≈ $67.71 of $200.00 · $0.00 spent via the bot since 08.11 · expires 15.01.2027'],
     );
   });
