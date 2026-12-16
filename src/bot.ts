@@ -328,7 +328,7 @@ import { KeyedTransitionQueue } from './utils/keyedTransitionQueue';
 import { checkIsAdoptedToolListStale } from './utils/adoptedToolList';
 import { buildLostWorkNote, checkHasLostBackgroundWork, checkHasLostWork, type LostWorkRecord, type LostWorkTelling, formatLostWorkTopicLine, getHeldLostWorkPlan, getLostWorkFromTailRecord, getLostWorkPlan, getTailRecordWithoutPendingWork, lostWorkResumeCooldownMs, mergeLostWorkRecords, type LostWork, type LostWorkReason } from './utils/lostWork';
 import { pendingWorkHoldDefaultMs } from './utils/jsonStreamPendingWork';
-import { getAgentIdleMs, userIdleSettleMs } from './utils/compactOnIdle';
+import { checkIsLastModelCallWarm, getAgentIdleMs, getLastModelCallAt, userIdleSettleMs } from './utils/compactOnIdle';
 import type { SkillGivenTwice } from './utils/skillsGivenTwice';
 import { getCompactSelfReviewFlagDirs } from './utils/compactSelfReviewFlags';
 import { resolveOpenCodeGlobalPluginDir } from './utils/openCodeCompactPlugin';
@@ -531,7 +531,7 @@ import { createReminders, type ReminderWizardSession } from './connectors/telegr
 import { checkIsConnectMenuWaiting, createModelProviders, endWaitingConnectMenus, getWaitingStoreMenuProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
 import { answerCallbackWithFittedText, answerCallbackWithWholeText } from './connectors/telegram/commands/callbackToast';
 import { createCompaction, type ThreadContextReading } from './connectors/telegram/commands/compaction';
-import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens } from './utils/claudeRuntimeInfo';
+import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens, readClaudeLastModelCallAtMsSync } from './utils/claudeRuntimeInfo';
 import { createAutoContinueLimits, appendAutoContinueLimitsHint } from './connectors/telegram/commands/autoContinueLimits';
 import { createBotSkills } from './connectors/telegram/commands/botSkills';
 import { createWorkerRoles } from './connectors/telegram/commands/workerRoles';
@@ -550,7 +550,20 @@ import { probeRunnersOverview, readRunnersOverview } from './runners/runnersOver
 import { createClaudeAccounts, type ClaudeProfileApplyOutcome } from './connectors/telegram/commands/claudeAccounts';
 import { checkIsSameClaudeConfigDir, claudeAuthStatusProbeTimeoutMs, createClaudeProfileLayout, defaultClaudeProfileName, getClaudeAuthCommandEnvironment, getProcessFailureReason, parseClaudeAuthStatus, readClaudeProfileApiKey, readDefaultClaudeProfileApiKey, readProcessErrorStdout, repairClaudeProfileFolderForLaunch, resolveClaudeProfileDir, resolveClaudeProfilesRoot, type ClaudeAuthStatus } from './utils/claudeProfiles';
 import { createClaudeProfilesAnswerMemo } from './utils/claudeProfilesAnswer';
-import { checkIsClaudeModelClearOfLimit, checkIsClaudeUsageExhausted, fetchClaudeUsage, readClaudeOAuthToken, type ClaudeLaunchChainScope, type ClaudeProfilesReport, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './utils/claudeUsage';
+import { checkIsClaudeModelClearOfLimit, checkIsClaudeUsageExhausted, fetchClaudeUsage, getClaudeUsageBucket, getClaudeUsagePercentAsOf, readClaudeOAuthToken, sortClaudeProfilesByLaunchRank, type ClaudeLaunchChainScope, type ClaudeProfilesReport, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './utils/claudeUsage';
+import { createWakeQueue, type WakeQueueConversation, type WakeSlotOutcome } from './accountLoad/wakeQueue';
+import {
+  checkCanAccountTakeWake,
+  checkIsAccountUsable,
+  checkIsWakeMoveAllowed,
+  checkIsWakePinned,
+  getWakeCandidateAccounts,
+  getWakeMoveSource,
+  resolveClaudeProfileOverrideSource,
+  wakeQueueBootSettleMs,
+  type ClaudeProfileOverrideSource,
+} from './accountLoad/wakeAdmission';
+import { limitMarkRecheckIntervalMs, listLimitMarksToClear, listLimitWaitsToFire, type ArmedLimitWait } from './accountLoad/limitRecheck';
 import { claudeLaunchRefreshBudgetMs, claudeUsageOnDemandMaxAgeMs, createClaudeUsageRefresher, refreshClaudeUsageForLaunch } from './utils/claudeUsageRefresher';
 import { buildWorkerRoleReportForQuery, getWorkerRolePickModel, resolveWorkerRole } from './utils/workerRoles';
 import { createClaudeProfileSync, type ClaudeProfileSyncResult } from './utils/claudeProfileSync';
@@ -2805,6 +2818,18 @@ const apiRetryKickDeps: ApiRetryKickDeps = {
     const outcome = await limitWaitDecisions.whenDecided(keyToString(key), wait, limitDecisionWaitCapMs);
     if (outcome === 'capped') console.warn(`[apiRetry] ${keyToString(key)}: the limit's switch decision still runs after ${limitDecisionWaitCapMs} ms — resuming anyway`);
   },
+  // The kick of a sleeping conversation waits for its account's slot; the wait stays armed meanwhile, and the 30-minute re-check does
+  // not fire it again. The kick records the move itself: an aimed rung takes the admitted account.
+  awaitWakeSlot: async (key, options) => {
+    const k = keyToString(key);
+    limitKicksAwaitingSlot.add(k);
+    try {
+      return await awaitColdWakeSlot(key, { ...options, isMoveLeftToCaller: true });
+    } finally {
+      limitKicksAwaitingSlot.delete(k);
+    }
+  },
+  recordAdmittedAccount: recordWakeAdmissionMove,
   clearSavedRetry: clearSavedApiRetry,
   saveFiredLimitProbe: (key, firedAt) => {
     void state.setLimitProbeFired(key, firedAt).catch(e => console.error('[apiRetry] fired-probe persist failed:', e));
@@ -3122,6 +3147,8 @@ function cancelApiRetry(key: SessionKey): void {
   apiRetryTimers.delete(k);
   clearSavedApiRetry(key);
   clearSavedFiredLimitProbe(key);
+  // A kick waiting for its account's slot resumes nothing now (a person took over, the conversation was released).
+  wakeQueue.cancel(key);
   // The limit episode is over for this thread → retire its two one-shot markers.
   // Unlike the logged-out notice below, BOTH are safe to drop here: the pinned
   // "work resumed" message announces a PAST event (nothing re-posts it), and the
@@ -5878,6 +5905,9 @@ async function releaseThreadSession(key: SessionKey): Promise<ReturnType<typeof 
  */
 async function releaseConversationIds(key: SessionKey): Promise<void> {
   await pendingOpenCodeMoves.drop(key);
+  // Nothing resumes a released conversation: its wait for an account and its queued wake end with it.
+  wakeQueue.cancel(key);
+  await state.setWaitingForClaudeAccount(key, false);
   await state.clearAgentSessionIds(key);
   clearThreadCompaction(key);
   closeSetAsideQuestionsInBackground(key);
@@ -6727,6 +6757,8 @@ async function wakeSleepingSessionForPrompt(
   if (checkIsGeneral(key) || !state.getBinding(key) || getResumableSessionId(key) === null) return { isAwake: false, isNoticePosted: false };
   const ensured = await sessionTransitions.run(keyToString(key), async () => {
     if (!state.getBinding(key) || getResumableSessionId(key) === null) return null;
+    // A person's message is never queued for an account's slot: its cold wake is only logged.
+    noteColdWakeByPerson(key);
     return ensureAgentSessionNow(key, {});
   });
   if (ensured === null) return { isAwake: false, isNoticePosted: false, isEnded: true };
@@ -9518,7 +9550,7 @@ function resolveThreadClaudeProfileForLaunch(key: SessionKey): string {
   if (!launch.isMoved) return resolved;
   const reason = describeClaudeProfileUsability(getClaudeProfileUsability(record));
   console.log(`[accounts] ${keyToString(key)}: profile ${resolved} cannot run it (${reason}) — the session starts on ${launch.name}`);
-  void state.setClaudeProfileOverride(key, launch.name).catch((e) => console.warn(`[accounts] ${keyToString(key)}: recording the move to ${launch.name} failed:`, e instanceof Error ? e.message : e));
+  void state.setClaudeProfileOverride(key, launch.name, 'signIn').catch((e) => console.warn(`[accounts] ${keyToString(key)}: recording the move to ${launch.name} failed:`, e instanceof Error ? e.message : e));
   return launch.name;
 }
 
@@ -9598,7 +9630,9 @@ function noteClaudeProfileUsability(): void {
   for (const [name, usability] of current) loggedClaudeProfileUsability.set(name, usability);
   if (!isOperatorAlertOpen) return;
   tellOperatorAboutClaudeAccounts(current, backByStatusCheck);
-  void resumeConversationsWaitingForAccount();
+  resumeConversationsWaitingForAccount();
+  // An account usable again may admit a waiting wake now.
+  wakeQueue.requestPass();
 }
 
 /** The channels besides General that operator alerts go to (a connector's own: Jira's operator issue); set at boot. */
@@ -9779,41 +9813,313 @@ async function markClaudeAccountSignOutDmSignedIn(privateKey: SessionKey, name: 
   else console.warn(`[accounts] the private message about ${name} could not be turned into «signed in again»`);
 }
 
-/** A resume of the conversations waiting for an account runs one at a time. */
-let isResumingAccountWaits = false;
+/** The account waits whose release runs now (waiting for the wake queue's slot, then the resume), by serialized key: one per conversation. */
+const accountWaitReleasesInFlight = new Set<string>();
 
 /**
- * @description The conversations a refused turn left with no account to move to (`claudeAccountWaits`) go on once one can work:
- * each is moved onto the account it resolves to now (the launch pick leaves the refused one) and gets the continue prompt — or its
- * open requests' prompts not taken in — with its requests woken again, as after a usage-limit wait. Run after every round of the
- * accounts' states; nothing happens while no account is usable.
+ * @description The conversations a refused turn left with no account to move to (`claudeAccountWaits`) go on once one can work, each on
+ * its own: its cold wake waits for a slot in the wake queue (`accountLoad/wakeQueue.ts`) — the account it is admitted on is the one it
+ * resumes on, in that account's turn, never all at once — and only then is its wait record cleared (a restart before that finds it
+ * still waiting, in the same order), the conversation moved onto the admitted account and given the continue prompt — or its open
+ * requests' prompts not taken in —, its requests woken again, as after a usage-limit wait. A person who writes in it meanwhile, or a
+ * release (`/new`, `/quit`, `/quitall`, leaving its folder), ends the wait: nothing resumes here then. Run after every round of the
+ * accounts' states and at boot; a conversation already on its way is not started twice.
  */
-async function resumeConversationsWaitingForAccount(): Promise<void> {
-  if (isResumingAccountWaits) return;
-  const waiting = state.listClaudeAccountWaits();
-  if (waiting.length === 0) return;
-  if (pickClaudeProfileInstead({ ...getClaudeConversationPickContext(null), currentProfile: null }) === null) return;
-  isResumingAccountWaits = true;
-  try {
-    for (const key of waiting) {
-      await state.setWaitingForClaudeAccount(key, false);
-      if (!checkIsServedConversation(key, ENV.servedPlatforms) || !checkIsClaudeProfileBackend(key)) continue;
-      try {
-        await applyClaudeProfileToThread(key, { isAfterLimit: true });
-        console.log(`[accounts] ${keyToString(key)}: a Claude account can work again — the conversation goes on (${state.resolveClaudeProfileName(key)})`);
-        await resumeTopicOnNewSession(key, {
-          modelToPin: null,
-          getFirstPrompt: () => getLimitResumeMessage({
-            continueNudge: t('apiRetry.continueNudge'),
-            untakenRequestPrompts: getPromptsNotTakenIn(requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key) ?? []),
-          }),
-        });
-      } catch (e) {
-        console.warn(`[accounts] ${keyToString(key)}: resuming the conversation failed:`, e instanceof Error ? e.message : e);
-      }
-    }
-  } finally {
-    isResumingAccountWaits = false;
+function resumeConversationsWaitingForAccount(): void {
+  for (const { key, sinceMs } of state.listClaudeAccountWaits()) {
+    const k = keyToString(key);
+    if (accountWaitReleasesInFlight.has(k)) continue;
+    accountWaitReleasesInFlight.add(k);
+    void releaseAccountWait(key, sinceMs)
+      .catch((e) => console.warn(`[accounts] ${k}: resuming the conversation failed:`, e instanceof Error ? e.message : e))
+      .finally(() => accountWaitReleasesInFlight.delete(k));
+  }
+}
+
+/** One conversation's release of {@link resumeConversationsWaitingForAccount}: the slot, then the record, the move and the resume. */
+async function releaseAccountWait(key: SessionKey, sinceMs: number): Promise<void> {
+  if (!checkIsServedConversation(key, ENV.servedPlatforms) || !checkIsClaudeProfileBackend(key)) {
+    await state.setWaitingForClaudeAccount(key, false);
+    return;
+  }
+  // A live conversation needs no slot, but its release re-spawns it: with no account that can take it, it keeps waiting for the next round.
+  if (!checkNeedsColdWakeSlot(key) && getWakeCandidatesOf(key, null).length === 0) return;
+  const slot = await awaitColdWakeSlot(key, { heldSinceMs: sinceMs });
+  // Ended meanwhile — a person wrote in it, or it was released: their words went to the agent, nothing to continue here.
+  if (slot.kind === 'cancelled' || !state.checkIsWaitingForClaudeAccount(key)) return;
+  await state.setWaitingForClaudeAccount(key, false);
+  await applyClaudeProfileToThread(key, { isAfterLimit: true });
+  console.log(`[accounts] ${keyToString(key)}: a Claude account can work again — the conversation goes on (${state.resolveClaudeProfileName(key)})`);
+  await resumeTopicOnNewSession(key, {
+    modelToPin: null,
+    getFirstPrompt: () => getLimitResumeMessage({
+      continueNudge: t('apiRetry.continueNudge'),
+      untakenRequestPrompts: getPromptsNotTakenIn(requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key) ?? []),
+    }),
+  });
+}
+
+// ── the wake queue (`accountLoad/`): every cold wake the bot starts of a sleeping Claude conversation waits for its account's slot ──
+
+/**
+ * The one wake queue (`accountLoad/wakeQueue.ts`): a reset never wakes a herd — at most one cold wake per account per two minutes, the
+ * higher priority first, then the oldest, on an account that can take it. Opened at boot once the sessions are restored.
+ */
+const wakeQueue = createWakeQueue({
+  now: () => Date.now(),
+  readConversation: readWakeQueueConversation,
+  getNextAccountChangeAtMs: getNextClaudeLimitEndMs,
+  onAdmitted: noteWakeAdmitted,
+  onWaitNotice: (key, aheadCount) => { void postWakeWaitNotice(key, aheadCount); },
+  onWaitEnded: (key) => { void endWakeWaitNotice(key); },
+  spacingMs: ENV.testTimings.wakeSpacingMs,
+  tickMs: ENV.testTimings.wakeQueueTickMs,
+  noticeAfterMs: ENV.testTimings.wakeWaitNoticeMs,
+});
+
+/**
+ * @description When the conversation's model was last called — the warm test of a wake: the later of its last turn's end and its last
+ * compaction, else (a sleeping conversation the bot keeps no such time for) the last model call of its transcript.
+ */
+function getConversationLastModelCallAt(key: SessionKey, nowMs: number): number {
+  const { lastTurnEndAt, lastCompactionAt } = state.getCompactIdleTracking(key);
+  const isTracked = lastTurnEndAt > 0 || lastCompactionAt > 0;
+  return getLastModelCallAt({
+    isTurnRunning: false,
+    lastTurnEndAt,
+    lastCompactionAt,
+    transcriptLastAssistantAt: isTracked ? null : readSleepingTranscriptLastCallAt(key),
+    now: nowMs,
+  });
+}
+
+/** The last model call of a sleeping Claude conversation's transcript (by its persisted session id and folder); `null` when none can be read. */
+function readSleepingTranscriptLastCallAt(key: SessionKey): number | null {
+  const claudeSessionId = state.getAgent(key)?.claudeSessionId;
+  const workDirDecision = getWorkDirStartDecision(key);
+  if (!claudeSessionId || !workDirDecision.ok) return null;
+  return readClaudeLastModelCallAtMsSync(getClaudeTranscriptPath(workDirDecision.workDir, claudeSessionId));
+}
+
+/**
+ * @description Whether a wake of `key` the bot starts must wait for a slot in the wake queue: a SLEEPING conversation of a served Claude
+ * backend with a session to resume, unless it is WARM (its model called less than 55 minutes ago) on an account that can take the wake
+ * (`targetAccount`: the account a limit wait was aimed at; `null` = its own). A live or starting conversation, another backend, one with
+ * nothing to resume and a warm one go at once, using no slot.
+ */
+function checkNeedsColdWakeSlot(key: SessionKey, targetAccount: string | null = null): boolean {
+  const adapterName = getThreadAdapterNameRaw(key) ?? state.getAgent(key)?.name;
+  if (adapterName === undefined || !checkIsClaudeBackend(adapterName) || !checkIsServedConversation(key, ENV.servedPlatforms)) return false;
+  if (checkIsAcceptingInput(key) || startupPromptBuffer.checkIsStarting(keyToString(key)) || getResumableSessionId(key) === null) return false;
+  const nowMs = Date.now();
+  const account = targetAccount ?? state.resolveClaudeProfileName(key);
+  const isWarm = checkIsLastModelCallWarm(getConversationLastModelCallAt(key, nowMs), nowMs);
+  return !(isWarm && checkCanAccountTakeWake(getClaudeProfileUsageView(account), getThreadClaudeModel(key), nowMs));
+}
+
+/**
+ * @description What a pass of the wake queue reads of one waiting conversation: let go without a slot once it needs none
+ * ({@link checkNeedsColdWakeSlot} — a person woke it meanwhile); else its priority rank (the tracker's, `0` for a topic) and the accounts
+ * it may be admitted on — its own (or the aimed one) while that can take the wake, then, unless the operator pinned it there or its
+ * automatic switch is OFF on an account it can still sign in to, the other accounts in the `/limits` list's order (no Claude rung in the
+ * list: the launch rank of the subscription accounts) that can.
+ */
+function readWakeQueueConversation(key: SessionKey, targetAccount: string | null): WakeQueueConversation {
+  if (!checkNeedsColdWakeSlot(key, targetAccount)) return { isGoNow: true, rank: 0, candidates: [] };
+  return { isGoNow: false, rank: taskAgentSlots?.getConversationPriorityRank(key) ?? 0, candidates: getWakeCandidatesOf(key, targetAccount) };
+}
+
+/** The accounts a wake of `key` may be admitted on now, best first ({@link readWakeQueueConversation}); empty: none can take it. */
+function getWakeCandidatesOf(key: SessionKey, targetAccount: string | null): string[] {
+  const nowMs = Date.now();
+  const views = getClaudeProfileUsageViews();
+  const viewsByName = new Map(views.map((view) => [view.name, view]));
+  const model = getThreadClaudeModel(key);
+  const ownAccount = targetAccount ?? state.resolveClaudeProfileName(key);
+  const ownView = viewsByName.get(ownAccount) ?? getClaudeProfileUsageView(ownAccount);
+  const source = state.getClaudeProfileOverride(key) === undefined ? null : resolveClaudeProfileOverrideSource(state.getClaudeProfileOverrideSource(key), checkIsTelegramKey(key));
+  const chainScope = getClaudeLaunchChainScope(state.getFallbackChain());
+  return getWakeCandidateAccounts({
+    ownAccount,
+    // A wake aimed at another rung goes where the bot aimed it: no pick of the operator's is in play.
+    isOwnPinned: targetAccount === null && checkIsWakePinned(source, checkIsAccountUsable(ownView, nowMs)),
+    isMoveAllowed: checkIsWakeMoveAllowed(state.checkIsClaudeAutoSwitchOnLimitEnabled(key), ownView),
+    moveOrder: chainScope !== null
+      ? [...chainScope.enabledNames]
+      : sortClaudeProfilesByLaunchRank(views.filter((view) => view.billing !== 'api'), model, nowMs).map((view) => view.name),
+    canTakeWake: (account) => {
+      const view = viewsByName.get(account);
+      return view !== undefined && checkCanAccountTakeWake(view, model, nowMs);
+    },
+  });
+}
+
+/** The earliest limit mark still ahead among the accounts: a waiting wake may be admitted once it ends. `null` when none. */
+function getNextClaudeLimitEndMs(): number | null {
+  const nowMs = Date.now();
+  const ends = Object.values(state.getAllClaudeProfileInfos())
+    .map((record) => (record.limitedUntil ? Date.parse(record.limitedUntil) : Number.NaN))
+    .filter((untilMs) => Number.isFinite(untilMs) && untilMs > nowMs);
+  return ends.length === 0 ? null : Math.min(...ends);
+}
+
+/**
+ * @description Wait for `key`'s cold-wake slot when the wake needs one ({@link checkNeedsColdWakeSlot}), else go at once (`goNow`).
+ * Admitted on an account other than the one the conversation resolves to, the move is recorded before the caller ensures the session
+ * ({@link recordWakeAdmissionMove}) — unless the caller makes the move itself (`isMoveLeftToCaller`: the retry kick, whose aimed rung
+ * takes the admitted account). `heldSinceMs` orders it in the queue (default: now).
+ */
+async function awaitColdWakeSlot(key: SessionKey, options: { heldSinceMs?: number; targetAccount?: string; isMoveLeftToCaller?: boolean } = {}): Promise<WakeSlotOutcome> {
+  if (!checkNeedsColdWakeSlot(key, options.targetAccount ?? null)) return { kind: 'goNow' };
+  const outcome = await wakeQueue.enqueue(key, {
+    heldSinceMs: options.heldSinceMs ?? Date.now(),
+    ...(options.targetAccount === undefined ? {} : { targetAccount: options.targetAccount }),
+  });
+  if (outcome.kind === 'admitted' && options.isMoveLeftToCaller !== true) await recordWakeAdmissionMove(key, outcome.account);
+  return outcome;
+}
+
+/**
+ * @description A wake the queue admitted on another account than the one the conversation resolves to: that account becomes its own pick,
+ * recorded as the bot's (`signIn` / `limit` / `spread`, `getWakeMoveSource`) before the spawn — so the per-spawn reader's sign-in move
+ * never fires behind the queue, and the conversation stays there like after a limit move.
+ */
+async function recordWakeAdmissionMove(key: SessionKey, account: string): Promise<void> {
+  const own = state.resolveClaudeProfileName(key);
+  if (account === own) return;
+  const source = getWakeMoveSource(getClaudeProfileUsageView(own), Date.now());
+  console.log(`[account-load] ${keyToString(key)}: its wake goes on ${account}, not on ${own} (${source})`);
+  await state.setClaudeProfileOverride(key, account, source);
+}
+
+/** An account's five-hour window as of now, in percent; `null` when its figures do not have one. */
+function readClaudeSessionPercent(account: string): number | null {
+  const bucket = getClaudeUsageBucket(state.getClaudeProfileInfo(account)?.usage, 'session');
+  return bucket === null ? null : getClaudeUsagePercentAsOf(bucket, Date.now());
+}
+
+/** A percent for the admission log (`?` when unknown). */
+function formatLoadPercent(percent: number | null): string {
+  return percent === null ? '?' : `${percent} %`;
+}
+
+/** The cold wakes logged since the last usage poll: the next poll logs where their account's five-hour window stands then. */
+const coldWakesAwaitingPoll: Array<{ key: string; account: string; percentAtWake: number | null }> = [];
+
+/** Log ONE cold wake — admitted by the queue (`waitedMs`), or a person's — with its account, its context and the account's five-hour window. */
+function logColdWake(key: SessionKey, account: string, why: string): void {
+  const k = keyToString(key);
+  const percentAtWake = readClaudeSessionPercent(account);
+  const contextTokens = state.getCompactIdleTracking(key).lastContextTokens;
+  console.log(`[account-load] ${why} ${k} on ${account}: context ${contextTokens ?? '?'} tokens, five-hour ${formatLoadPercent(percentAtWake)}`);
+  coldWakesAwaitingPoll.push({ key: k, account, percentAtWake });
+}
+
+/** The queue let a wake go on `account` (`onAdmitted`). */
+function noteWakeAdmitted(key: SessionKey, account: string, waitedMs: number): void {
+  logColdWake(key, account, `admitted after ${Math.max(0, Math.round(waitedMs / 1000))} s:`);
+}
+
+/** A person's message wakes a sleeping, cold conversation: never queued, only logged like an admission. */
+function noteColdWakeByPerson(key: SessionKey): void {
+  if (!checkNeedsColdWakeSlot(key)) return;
+  logColdWake(key, state.resolveClaudeProfileName(key), 'person cold wake:');
+}
+
+/** After a usage poll: where each account woken since the last poll stands now. */
+function logColdWakesAtPoll(): void {
+  for (const wake of coldWakesAwaitingPoll.splice(0)) {
+    console.log(`[account-load] ${wake.key} on ${wake.account}: five-hour ${formatLoadPercent(wake.percentAtWake)} at its wake, ${formatLoadPercent(readClaudeSessionPercent(wake.account))} at the next usage poll`);
+  }
+}
+
+/** The silent waiting line of each topic whose wake has waited long, by serialized key: edited in place, deleted once it goes. */
+const wakeWaitNoticeIds = new Map<string, number>();
+
+/** Post, or edit in place, the topic's silent «Waiting for a free account: N ahead»; nothing in a tracker conversation. */
+async function postWakeWaitNotice(key: SessionKey, aheadCount: number): Promise<void> {
+  if (!checkIsTelegramKey(key) || !ENV.isTelegramServed) return;
+  const k = keyToString(key);
+  const text = withThreadLocale(key, () => t('accountLoad.wakeWaitNotice', { count: aheadCount }));
+  const messageId = wakeWaitNoticeIds.get(k);
+  if (messageId !== undefined) {
+    await editThreadMessage(key, messageId, text);
+    return;
+  }
+  const postedId = await replyToThread(key, text, { disable_notification: true });
+  if (postedId === null) return;
+  // The wait may have ended while the line was on its way: it goes at once.
+  if (!wakeQueue.has(key)) await deleteThreadMessage(key, postedId);
+  else wakeWaitNoticeIds.set(k, postedId);
+}
+
+/** The topic's wake left the queue: its waiting line goes. */
+async function endWakeWaitNotice(key: SessionKey): Promise<void> {
+  const k = keyToString(key);
+  const messageId = wakeWaitNoticeIds.get(k);
+  if (messageId === undefined) return;
+  wakeWaitNoticeIds.delete(k);
+  await deleteThreadMessage(key, messageId);
+}
+
+/** When the bot started: a limit mark set before the marks kept their own moment counts as set then (`listLimitMarksToClear`). */
+const botStartedAtMs = Date.now();
+/** When the limit marks were last re-checked; the first re-check comes one interval after the boot. */
+let lastLimitMarkRecheckAtMs = botStartedAtMs;
+
+/**
+ * @description The 30-minute re-check of the limit marks (`accountLoad/limitRecheck.ts`), after a usage poll: an account marked limited
+ * whose figures read since show room loses the mark; the conversations waiting for an account, and every armed limit wait that may
+ * resume on a cleared account ({@link fireLimitWaitsForClearedAccounts}), go on — through the wake queue.
+ */
+function recheckLimitMarksIfDue(): void {
+  const nowMs = Date.now();
+  if (nowMs - lastLimitMarkRecheckAtMs < (ENV.testTimings.limitMarkRecheckMs ?? limitMarkRecheckIntervalMs)) return;
+  lastLimitMarkRecheckAtMs = nowMs;
+  const accounts = Object.entries(state.getAllClaudeProfileInfos()).map(([name, record]) => ({
+    name,
+    limitedUntil: record.limitedUntil ?? null,
+    limitedAt: record.limitedAt ?? null,
+    usage: record.usage,
+  }));
+  const cleared = listLimitMarksToClear({ accounts, nowMs, markTimeFallbackMs: botStartedAtMs });
+  if (cleared.length === 0) return;
+  for (const name of cleared) {
+    console.log(`[account-load] profile ${name}: its usage shows room again — its limit mark (until ${state.getClaudeProfileInfo(name)?.limitedUntil ?? '?'}) is cleared`);
+    state.setClaudeProfileLimitedUntil(name, null);
+  }
+  fireLimitWaitsForClearedAccounts(new Set(cleared));
+  resumeConversationsWaitingForAccount();
+  wakeQueue.requestPass();
+}
+
+/** The limit waits whose kick waits for the wake queue's slot now, by serialized key: already on their way, not fired again. */
+const limitKicksAwaitingSlot = new Set<string>();
+
+/**
+ * @description The armed limit waits that may resume on an account whose mark was cleared (`listLimitWaitsToFire`: on it, aimed at it, or
+ * — auto-switch ON — with it in their chain) fire now: their kick joins the wake queue, which admits each in its account's turn. A wait
+ * whose kick already waits for its slot is left as it is.
+ */
+function fireLimitWaitsForClearedAccounts(clearedAccounts: ReadonlySet<string>): void {
+  const waits: ArmedLimitWait[] = [];
+  for (const [k, entry] of apiRetryTimers) {
+    if (entry.kind !== 'usageLimit' || entry.timer === null || limitKicksAwaitingSlot.has(k)) continue;
+    const key = tryKeyFromString(k);
+    const from = key === null ? null : getTopicFallbackPosition(key);
+    if (key === null || from?.backend !== 'claude') continue;
+    waits.push({ key: k, ownAccount: from.profile, resumeOnAccount: entry.resumeOn?.backend === 'claude' ? entry.resumeOn.profile : null, isAutoSwitchOn: state.checkIsClaudeAutoSwitchOnLimitEnabled(key) });
+  }
+  const chainScope = getClaudeLaunchChainScope(state.getFallbackChain());
+  const chainAccounts = chainScope?.enabledNames ?? new Set(getClaudeProfileUsageViews().filter((view) => view.billing !== 'api').map((view) => view.name));
+  for (const k of listLimitWaitsToFire({ waits, clearedAccounts, chainAccounts })) {
+    const entry = apiRetryTimers.get(k);
+    const key = tryKeyFromString(k);
+    if (!entry || entry.timer === null || key === null) continue;
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => { void fireApiRetry(key); }, 0);
+    entry.timer.unref?.();
+    console.log(`[account-load] ${k}: an account its limit wait may resume on has room again — the wait goes on now, through the wake queue`);
   }
 }
 
@@ -10032,6 +10338,12 @@ const claudeUsageRefresher = createClaudeUsageRefresher({
   markOpenCodeStale: (reason) => {
     openCodeUsagePoller.markAllStale(reason);
     openCodeWorkerAccounts.markAllStale(reason);
+  },
+  // New figures may let a waiting wake go (a five-hour window under 90 % again) and, every 30 minutes, clear a limit mark.
+  onPollEnded: () => {
+    logColdWakesAtPoll();
+    recheckLimitMarksIfDue();
+    wakeQueue.requestPass();
   },
 });
 
@@ -10363,8 +10675,10 @@ function notePersonActivity(key: SessionKey): void {
   notePersonClock(key);
   getTodoRegistry().notePersonActivity(key);
   closeReAskedQuestion(key);
-  // Their words go to the agent now — on an account that works, or back into the wait if none does — so no later resume adds a nudge.
+  // Their words go to the agent now — on an account that works, or back into the wait if none does — so no later resume adds a nudge,
+  // and the wait's queued wake goes with it.
   if (state.checkIsWaitingForClaudeAccount(key)) {
+    wakeQueue.cancel(key);
     void state.setWaitingForClaudeAccount(key, false).catch((e) => console.warn(`[accounts] ${keyToString(key)}: ending the wait for an account failed:`, e instanceof Error ? e.message : e));
   }
 }
@@ -10598,6 +10912,8 @@ async function switchTopicToFallbackEntryNow(
   options: { isAnnounced: boolean; isAutomatic?: boolean; reason?: FallbackSwitchReason; ending?: ConversationEnding },
 ): Promise<{ isSwitched: boolean; notice: string; isFailed?: boolean }> {
   const reason = options.reason ?? 'limit';
+  // Who the move's account pick is recorded as made by: the bot's automatic move (a limit, a refused account), else the operator's pick.
+  const overrideSource: ClaudeProfileOverrideSource = options.isAutomatic === true ? (reason === 'signIn' ? 'signIn' : 'limit') : 'operator';
   const k = keyToString(key);
   const toLabel = formatFallbackEntry(to);
   const runningModel = readRunningModelBeforeMove(key, from, to);
@@ -10615,7 +10931,7 @@ async function switchTopicToFallbackEntryNow(
   let isStoppingBackground = false;
   if (from?.backend === 'claude' && to.backend === 'claude') {
     // The same account on another model (a pick beyond the limit's scope) is no account pick: the topic keeps following General.
-    if (from.profile !== to.profile) await state.setClaudeProfileOverride(key, to.profile);
+    if (from.profile !== to.profile) await state.setClaudeProfileOverride(key, to.profile, overrideSource);
     // The turn is dead after a limit: re-spawn now, even over background work (it is stopped; the notice says so).
     lostWorkFoldingKeys.add(k);
     let outcome: ClaudeProfileApplyOutcome;
@@ -10659,7 +10975,7 @@ async function switchTopicToFallbackEntryNow(
         resetsAtText: getFallbackResetTime(from),
       });
       // An automatic fallback keeps the conversation (parked, bridged): the questions it had set aside stay open for a late answer.
-      isStoppingBackground = await moveTopicToOtherBackend(key, ending, to.backend, to.backend === 'claude' ? to.profile : null, {
+      isStoppingBackground = await moveTopicToOtherBackend(key, ending, to.backend, to.backend === 'claude' ? { name: to.profile, source: overrideSource } : null, {
         isConversationKept: options.isAutomatic === true,
         promptsReachedOrHeld,
         openCodeAccount: to.backend === 'opencode' ? to.account ?? null : undefined,
@@ -10710,7 +11026,7 @@ function checkIsFallbackMoveAcrossBackends(key: SessionKey, from: FallbackChainE
 
 /**
  * @description The move ACROSS backends both the usage-limit switch and the operator's manual switch make, first
- * half: record `account` as the topic's own Claude pick when one is given (the chain's rung, the operator's pick — a
+ * half: record `account` as the topic's own Claude pick, with who made it, when one is given (the chain's rung, the operator's pick — a
  * switch that only names the account the topic follows passes `null`), then `switchThreadAdapter` stops the old
  * session, parks its id and brings back the target family's parked one. The context bridge is built BEFORE this, while
  * the adapter being left still runs, and the caller's `ending` holds the conversation from before the bridge.
@@ -10719,8 +11035,8 @@ function checkIsFallbackMoveAcrossBackends(key: SessionKey, from: FallbackChainE
  * whether the stop took background work with it — the caller tells the operator (the agent is told by the next prompt,
  * `switchThreadAdapter`).
  */
-async function moveTopicToOtherBackend(key: SessionKey, ending: ConversationEnding, backend: BackendFamily, account: string | null, options: { isConversationKept?: boolean; promptsReachedOrHeld?: ReadonlySet<string>; openCodeAccount?: string | null } = {}): Promise<boolean> {
-  if (account !== null) await state.setClaudeProfileOverride(key, account);
+async function moveTopicToOtherBackend(key: SessionKey, ending: ConversationEnding, backend: BackendFamily, account: { name: string; source: ClaudeProfileOverrideSource } | null, options: { isConversationKept?: boolean; promptsReachedOrHeld?: ReadonlySet<string>; openCodeAccount?: string | null } = {}): Promise<boolean> {
+  if (account !== null) await state.setClaudeProfileOverride(key, account.name, account.source);
   // The old backend's stop and the id parking run as the conversation's one transition, after a re-spawn: a start or resume of the
   // old backend in flight is over first, and none comes back beside the new one (review 22, own pass). Held as ending the conversation
   // it leaves: what a stop queued ahead held is dropped with the line, never resumed into the backend being left — the bridge was built
@@ -10850,7 +11166,7 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
           userMessage: options.userMessage,
         })
         : null;
-      isStoppingBackground = await moveTopicToOtherBackend(key, ending, target.backend, target.backend === 'claude' && target.isProfilePicked ? target.profile : null, {
+      isStoppingBackground = await moveTopicToOtherBackend(key, ending, target.backend, target.backend === 'claude' && target.isProfilePicked ? { name: target.profile, source: 'operator' } : null, {
         promptsReachedOrHeld,
         // A picked login (`null`: the store's) wins, and `/opencode` names none: it comes back to the parked session's login.
         openCodeAccount: target.backend === 'opencode' ? target.account : undefined,
@@ -11162,7 +11478,7 @@ async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): P
       const isModelChangeOnly = to.model !== null && to.profile === resolveLiveClaudeProfileName(key);
       let switchedText = '';
       if (!isModelChangeOnly) {
-        await state.setClaudeProfileOverride(key, to.profile);
+        await state.setClaudeProfileOverride(key, to.profile, 'operator');
         const outcome = await applyClaudeProfileToThread(key);
         switchedText = t('account.setThisTopic', { name: getClaudeProfileLabel(to.profile), apply: t(`account.applied.${outcome}`) });
       }
@@ -16166,7 +16482,7 @@ async function resumeConversationForLostWork(key: SessionKey): Promise<boolean> 
 /** The session post of a lost-work note: a bot note to the agent, not a request — no request is opened for it. */
 function createLostWorkPostDeps(): PostToSessionDeps {
   return {
-    ...createSessionPostDeps(),
+    ...createSessionPostDeps('bot'),
     forwardPrompt: async (conversationKey, text) => {
       await deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), text, onBufferedSettled));
     },
@@ -17686,11 +18002,18 @@ interface SchedulerWiringDeps {
  * {@link postToSession}, shared by the scheduler's fire and the Jira connector's
  * requests (Jira plan J5, D21). The forward opens no request: a Jira request arrives with its request open and its header in the
  * text, and a scheduled run meets a topic's requests through the scheduler's own topic ports ({@link forwardScheduledRun},
- * {@link forwardTopicSchedulerRequestRun}).
+ * {@link forwardTopicSchedulerRequestRun}). `wakeOrigin` — whose post it is: a `bot` post's cold wake of a sleeping conversation waits
+ * for its account's slot in the wake queue ({@link awaitColdWakeSlot}: a scheduled run, the lost-work note); a `person`'s (a tracker
+ * requester's comment or hand-over) is never queued, its cold wake only logged.
  */
-function createSessionPostDeps(): PostToSessionDeps {
+function createSessionPostDeps(wakeOrigin: 'bot' | 'person'): PostToSessionDeps {
   return {
     holdForLimitResume: (conversationKey, text, heldText) => holdPromptForLimitResume(keyFromString(conversationKey), text, heldText),
+    awaitWakeSlot: async (conversationKey) => {
+      const key = keyFromString(conversationKey);
+      if (wakeOrigin === 'person') noteColdWakeByPerson(key);
+      else await awaitColdWakeSlot(key);
+    },
     checkBusy: (conversationKey) => {
       const key = keyFromString(conversationKey);
       return getThreadAdapter(key).checkIsBusy?.(key) ?? false;
@@ -17855,7 +18178,7 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
   const { jiraConnector } = wiring;
   const ledger = new RunLedger();
   const delivery = createScheduleDelivery({
-    ...createSessionPostDeps(),
+    ...createSessionPostDeps('bot'),
     ...checkStatusLinePorts,
     // A run that waited on a busy turn is dropped when its job is gone by its write: `/sleep` removes it while the run waits on the turn
     // it interrupts, and the run must neither be held for the sleep's end nor wake the agent then.
@@ -18290,8 +18613,9 @@ async function prepareJiraConnectorOrExit(): Promise<JiraConnector> {
  * after which the wake-up engine watches the turn the request started.
  */
 function createJiraSessionDeps(requestLedger: RequestLedger, slots: TaskAgentSlots, adapterName: string): Parameters<JiraConnector['start']>[0] {
-  // D5: one conversation per issue — a session that sleeps between requests is resumed by the ensure (L-D4).
-  const sessionPostDeps = createSessionPostDeps();
+  // D5: one conversation per issue — a session that sleeps between requests is resumed by the ensure (L-D4). A requester's post is a
+  // person's: never queued for an account's slot.
+  const sessionPostDeps = createSessionPostDeps('person');
   return {
     slots,
     bindConversation: async (key, folder) => {
@@ -18466,6 +18790,11 @@ export async function startBot(): Promise<void> {
     // Only a Telegram topic in the answers-only view hides the stream from someone who expects to see the work.
     checkIsAnswerTailWatched: (key) => checkIsTelegramKey(key) && !checkIsStreamShown(state.getDisplayPrefs(key).view),
     remindAnswerTail,
+    // A wake-up of a sleeping, cold conversation waits for its account's slot, outside the sweep that decided it.
+    coldWakeGate: {
+      checkIsNeeded: (key) => checkNeedsColdWakeSlot(key),
+      awaitSlot: async (key) => { await awaitColdWakeSlot(key); },
+    },
   });
   requestLimitWaitAnswerDeps = { ledger: requestLedger, engine: requestWakeUpEngine, answerSinks };
   // The todo list's staleness reminder (D10–D12) polls the same turns; started once the sessions are restored.
@@ -18794,6 +19123,9 @@ export async function startBot(): Promise<void> {
       jiraConnector?.start(createJiraSessionDeps(requestLedger, slots, jiraConnector.adapterName));
       // The accounts' changes found while booting are told now, and the conversations waiting for an account may go on.
       openOperatorAlerts();
+      // The waits the boot re-armed join the wake queue over the next seconds (a limit wait's catch-up kick, the account waits): it
+      // admits once they all have, so the oldest still goes first.
+      wakeQueue.open(ENV.testTimings.wakeQueueBootSettleMs ?? wakeQueueBootSettleMs);
     },
     healActiveSessions: () => {
       // When this boot ADOPTED an already-running opencode, that server may

@@ -109,6 +109,14 @@ export interface RequestWakeUpEngineDeps {
   /** Bring the session up (resume only) and forward the answer-tail reminder; `false` when it could not be reached. */
   remindAnswerTail?: (key: SessionKey, text: string) => Promise<boolean>;
   /**
+   * The cold wake of a sleeping conversation waits for its account's slot (`accountLoad/wakeQueue.ts`): `checkIsNeeded` tells at once
+   * whether a wake of `key` must wait (its conversation sleeps and is cold, or its account cannot take a wake now), `awaitSlot` waits for
+   * it. Such a wake is delivered on its own, never inside the sweep that decided it, and the conversation is neither swept nor woken again
+   * while it waits: a queued wake is an await, never a failed attempt — no failed wake is counted and no give-up raised meanwhile. Absent:
+   * no queue.
+   */
+  coldWakeGate?: ColdWakeGate;
+  /**
    * What the request's armed jobs say about it (`scheduleWait.ts`), read when a decision is made — never cached. Absent: a
    * request never waits for a schedule.
    */
@@ -116,6 +124,12 @@ export interface RequestWakeUpEngineDeps {
   /** The rule set a conversation's turns end under (`WakeUpRuleSet`: a tracker's has no follow-up on a clock). Absent: a topic's for every conversation. */
   getWakeUpRules?: (key: SessionKey) => WakeUpRuleSet;
   now?: () => number;
+}
+
+/** @name ColdWakeGate @description The wake queue as the engine sees it ({@link RequestWakeUpEngineDeps.coldWakeGate}). */
+export interface ColdWakeGate {
+  checkIsNeeded: (key: SessionKey) => boolean;
+  awaitSlot: (key: SessionKey) => Promise<void>;
 }
 
 /** `moot` — the wake would post the request's prompt again, and that prompt reached the live process since the wake was decided. */
@@ -215,6 +229,8 @@ export class RequestWakeUpEngine {
   private readonly postsInFlight = new KeyedInFlight();
   /** The wake-up deliveries handed to a post in flight, by serialized conversation key, in the order they were decided. */
   private readonly wakesHandedToPost = new Map<string, Array<() => Promise<void>>>();
+  /** The conversations whose wake waits for its account's slot ({@link RequestWakeUpEngineDeps.coldWakeGate}), by serialized key: not swept meanwhile. */
+  private readonly wakesAwaitingSlot = new Set<string>();
   private pollTimer: NodeJS.Timeout | null = null;
   private sweepTimer: NodeJS.Timeout | null = null;
   private isPolling = false;
@@ -300,6 +316,8 @@ export class RequestWakeUpEngine {
    * left to the backstop (counted from now): no alert of its own. Exported for tests (the timer calls it).
    */
   async wakeAfterRestart(key: SessionKey, options: { isLostWork?: boolean } = {}): Promise<void> {
+    // Another wake of the conversation already waits for its account's slot: it is woken by that one.
+    if (this.wakesAwaitingSlot.has(keyToString(key))) return;
     const probe = this.deps.probeTurn(key);
     const nowMs = this.now();
     const woken: OpenRequestState[] = [];
@@ -339,7 +357,7 @@ export class RequestWakeUpEngine {
       };
     };
     try {
-      if (!(await this.deps.prepareWakeUpSession(key, buildMessage(woken)))) {
+      if (!(await this.prepareRestartWakeSession(key, buildMessage(woken)))) {
         console.warn(`[requests] the restart wake of ${keyToString(key)} could not reach a session; the backstop takes it`);
         return;
       }
@@ -744,14 +762,46 @@ export class RequestWakeUpEngine {
     };
   }
 
-  /** @description Deliver a decided wake-up now, or hand it to a post in flight in `key`'s conversation ({@link notePostInFlight}). Never rejects. */
+  /**
+   * @description Deliver a decided wake-up now, or hand it to a post in flight in `key`'s conversation ({@link notePostInFlight}), or —
+   * a cold wake of a sleeping conversation — once its account's slot comes ({@link deliverAfterWakeSlot}). Never rejects.
+   */
   async deliverOrHandOverWake(key: SessionKey, deliver: () => Promise<void>): Promise<void> {
     const conversationKey = keyToString(key);
     if (this.postsInFlight.has(conversationKey)) {
       this.wakesHandedToPost.set(conversationKey, [...(this.wakesHandedToPost.get(conversationKey) ?? []), deliver]);
       return;
     }
+    if (this.deliverAfterWakeSlot(key, deliver)) return;
     await deliver().catch((e) => logWakeUpFailure(`delivering a wake-up in ${conversationKey}`, e));
+  }
+
+  /** @description Whether a wake of `key`'s conversation waits for its account's slot now (tests and the bot's log read it). */
+  checkIsAwaitingWakeSlot(key: SessionKey): boolean {
+    return this.wakesAwaitingSlot.has(keyToString(key));
+  }
+
+  /**
+   * A cold wake of `key`'s sleeping conversation: `deliver` runs once its account's slot comes, on its own — the sweep that decided it
+   * goes on with the other conversations — and the conversation is not swept until it ran. `false`: no slot is needed, deliver now.
+   */
+  private deliverAfterWakeSlot(key: SessionKey, deliver: () => Promise<void>): boolean {
+    const gate = this.deps.coldWakeGate;
+    if (!gate?.checkIsNeeded(key)) return false;
+    void this.runAfterWakeSlot(gate, key, deliver).catch((e) => logWakeUpFailure(`delivering a wake-up in ${keyToString(key)} after its account's slot`, e));
+    return true;
+  }
+
+  /** Wait for `key`'s slot, then `run` — the conversation left out of the sweeps from the first step to the last. */
+  private async runAfterWakeSlot<TResult>(gate: ColdWakeGate, key: SessionKey, run: () => Promise<TResult>): Promise<TResult> {
+    const conversationKey = keyToString(key);
+    this.wakesAwaitingSlot.add(conversationKey);
+    try {
+      await gate.awaitSlot(key);
+      return await run();
+    } finally {
+      this.wakesAwaitingSlot.delete(conversationKey);
+    }
   }
 
   /**
@@ -887,7 +937,8 @@ export class RequestWakeUpEngine {
         if (!openIds.has(requestId)) this.activityPersistedAt.delete(requestId);
       }
       for (const { key, request } of openRequests) {
-        if (this.watched.has(request.id)) continue;
+        // A conversation whose wake waits for its account's slot is decided nothing meanwhile: no second wake, no give-up.
+        if (this.watched.has(request.id) || this.wakesAwaitingSlot.has(keyToString(key))) continue;
         // One conversation's failure must not stop the others from being swept.
         await this.sweepOpenRequest(key, request).catch((e) => logWakeUpFailure(`sweeping ${keyToString(key)}`, e));
       }
@@ -938,6 +989,16 @@ export class RequestWakeUpEngine {
     return true;
   }
 
+  /**
+   * The session of a `restarted` wake: a cold wake of a sleeping conversation waits for its account's slot first — the timer that runs
+   * this wake is no sweep, so it waits here, the conversation left out of the sweeps meanwhile.
+   */
+  private prepareRestartWakeSession(key: SessionKey, message: WakeUpMessage): Promise<boolean> {
+    const gate = this.deps.coldWakeGate;
+    const prepare = (): Promise<boolean> => this.deps.prepareWakeUpSession(key, message);
+    return gate?.checkIsNeeded(key) ? this.runAfterWakeSlot(gate, key, prepare) : prepare();
+  }
+
   /** The rule set `key`'s conversation is woken under; a topic's when the port is not wired. */
   private getRules(key: SessionKey): WakeUpRuleSet {
     return this.deps.getWakeUpRules?.(key) ?? 'topic';
@@ -962,8 +1023,13 @@ export class RequestWakeUpEngine {
     const { requestId } = entry.tail;
     const reminded = this.answerTailReminders.get(conversationKey);
     this.answerTailReminders.set(conversationKey, { requestId, count: reminded?.requestId === requestId ? reminded.count + 1 : 1 });
-    const isDelivered = (await this.deps.remindAnswerTail?.(entry.key, buildAnswerTailReminder(requestId))) ?? false;
-    console.log(`[requests] answer-tail reminder for ${requestId} ${isDelivered ? 'forwarded' : 'NOT delivered (the session could not be reached)'}`);
+    const remind = async (): Promise<void> => {
+      const isDelivered = (await this.deps.remindAnswerTail?.(entry.key, buildAnswerTailReminder(requestId))) ?? false;
+      console.log(`[requests] answer-tail reminder for ${requestId} ${isDelivered ? 'forwarded' : 'NOT delivered (the session could not be reached)'}`);
+    };
+    // A sleeping conversation's reminder waits for its account's slot, outside this sweep.
+    if (this.deliverAfterWakeSlot(entry.key, remind)) return;
+    await remind();
   }
 
   /** Persist that the agent is working on it, at most once per step unless forced. */

@@ -1118,6 +1118,7 @@ export const kaDict: Record<string, string> = {
   'apiRetry.usageLimitResetNotice':
     '🚧 გამოყენების ზღვარს მიაღწია — ავტომატური გაგრძელება გადატვირთვის შემდეგ (~{time}).',
   'apiRetry.resuming': '↻ გაგრძელება…',
+  'accountLoad.wakeWaitNotice': '⏳ თავისუფალი ანგარიშის მოლოდინი: წინ {count}',
   'apiRetry.conversationTailNotice': '↻ პროვაიდერმა ბოლო ნაბიჯი უარყო — ვაგრძელებ…',
   'apiRetry.limitResetResuming': '✅ ლიმიტის ფანႻარა განულდა — ამ თემაში მუშაობას განვაგრჯობ.',
   'apiRetry.giveUp':

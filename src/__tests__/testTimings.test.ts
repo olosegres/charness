@@ -44,6 +44,8 @@ import { longestQuestionWaitMs, setAsideRetryDelayMs } from '../utils/questionWa
 import { busyPollIntervalMs, waitIdleTimeoutMs } from '../postToSession';
 import { indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs } from '../utils/topicIndicatorPlan';
 import { maxUserIdleCompactionMinutes, userIdleSettleMs } from '../utils/compactOnIdle';
+import { wakeQueueBootSettleMs, wakeQueueTickMs, wakeSpacingMs, wakeWaitNoticeAfterMs } from '../accountLoad/wakeAdmission';
+import { limitMarkRecheckIntervalMs } from '../accountLoad/limitRecheck';
 
 /** Every key with the production window (a count, for `bindPickerClaimLimit`) it may only shorten. */
 const productionWindowsMs: Array<[keyof TestTimings, number]> = [
@@ -89,6 +91,11 @@ const productionWindowsMs: Array<[keyof TestTimings, number]> = [
   ['tscWatchStaleGraceMs', tscWatchStaleGraceMs],
   ['userIdleCompactionMs', maxUserIdleCompactionMinutes * 60 * 1000],
   ['userIdleSettleMs', userIdleSettleMs],
+  ['wakeSpacingMs', wakeSpacingMs],
+  ['wakeQueueTickMs', wakeQueueTickMs],
+  ['wakeWaitNoticeMs', wakeWaitNoticeAfterMs],
+  ['wakeQueueBootSettleMs', wakeQueueBootSettleMs],
+  ['limitMarkRecheckMs', limitMarkRecheckIntervalMs],
 ];
 /**
  * The keys the hot supervisor (`charness hot`) reads, not the bot: its guard over `tsc -w` (`cli/tscWatchGuard.ts`). That it reads them

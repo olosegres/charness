@@ -1119,6 +1119,7 @@ export const ptDict: Record<string, string> = {
   'apiRetry.usageLimitResetNotice':
     '🚧 Limite de uso atingido — retoma automática após reset (~{time}).',
   'apiRetry.resuming': '↻ A retomar…',
+  'accountLoad.wakeWaitNotice': '⏳ À espera de uma conta livre: {count} à frente',
   'apiRetry.conversationTailNotice': '↻ O fornecedor recusou o último passo — a continuar…',
   'apiRetry.limitResetResuming': '✅ A janela do limite foi reiniciada — retomo o trabalho neste tópico.',
   'apiRetry.giveUp':

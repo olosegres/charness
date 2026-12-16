@@ -36,6 +36,7 @@ import type { ClaudeApiSpend, ClaudeCostBaseline } from './utils/claudeApiSpend'
 import type { ClaudeApiCreditSpend } from './utils/claudeApiCredit';
 import type { ClaudeAuthRefusal, ClaudeAuthRefusalStatusCheckEnd } from './utils/claudeAuthRefusal';
 import type { ClaudeAccountAlertState } from './utils/claudeAccountAlert';
+import type { ClaudeProfileOverrideSource } from './accountLoad/wakeAdmission';
 import type { OpenCodeProviderUsageRecord } from './utils/openCodeUsage';
 import type { OpenCodeAccountUsageRecord } from './utils/openCodeProfiles';
 import { pushRecentModel } from './utils/modelRecentPlan';
@@ -268,6 +269,12 @@ export interface AgentData {
   startedAt?: string;
 }
 
+/** One conversation waiting for a Claude account that can work (`StateV1.claudeAccountWaits`): its key and when the wait began. */
+export interface ClaudeAccountWaitRecord {
+  key: string;
+  sinceMs: number;
+}
+
 /**
  * One added Claude account profile (`/account add <name>`): the directory is
  * `DATA_DIR/claude-profiles/<name>/`; this record is what the picker shows about it
@@ -303,6 +310,11 @@ export interface ClaudeProfileRecord {
    * auto-switch phase will act on it; nothing else writes it.
    */
   limitedUntil?: string;
+  /**
+   * When {@link limitedUntil} was set: the 30-minute re-check (`accountLoad/limitRecheck.ts`) clears a mark only on figures read
+   * after it. Absent for a mark set before it was kept.
+   */
+  limitedAt?: string;
   /**
    * An API account only: until this instant `claude_profiles` does not point AGENTS at it (a worker's stop report the bot could
    * not prove a used-up balance for, `utils/claudeApiAgentStop.ts`). Deliberately not `limitedUntil`: that mark is the topics' —
@@ -678,15 +690,23 @@ export interface StateV1 {
   claudeProfileDefault?: string;
   claudeProfileOverrides?: Record<string, string>;
   /**
+   * Who made each per-thread pick of {@link claudeProfileOverrides}, keyed alike (`accountLoad/wakeAdmission.ts`): only the operator's
+   * pick pins a conversation to its account; the bot's own moves (a limit move, a sign-in move, the wake queue's) do not. Absent for a
+   * pick made before the sources were kept: read as the operator's in a Telegram topic, the bot's in a tracker conversation.
+   */
+  claudeProfileOverrideSources?: Record<string, ClaudeProfileOverrideSource>;
+  /**
    * What the operator was told about the Claude accounts that cannot work (`utils/claudeAccountAlert.ts`): every account's last
    * state, the accounts told unusable and the alert pinned in General — kept so a restart never tells it again.
    */
   claudeAccountAlerts?: ClaudeAccountAlertState;
   /**
    * The conversations (keyed by {@link SessionKey} string) a refused turn left with no Claude account to move to: their requests are
-   * not woken meanwhile, and they go on by themselves once an account can work again (`bot.ts` `resumeConversationsWaitingForAccount`).
+   * not woken meanwhile, and they go on by themselves once an account can work again (`bot.ts` `resumeConversationsWaitingForAccount`),
+   * through the wake queue in the order their waits began — so each keeps when its wait began, and its record stays until the queue
+   * admits it. A bare key (written before the moment was kept) reads as a wait begun at the boot.
    */
-  claudeAccountWaits?: string[];
+  claudeAccountWaits?: Array<ClaudeAccountWaitRecord | string>;
   /**
    * Auto-switch of the Claude account on a usage limit (`/account`, `utils/claudeLimitSwitch.ts`): whether a
    * topic whose profile hits a limit is moved to the next entry of the fallback list with room by itself (another signed-in
@@ -1258,6 +1278,9 @@ export class StateStore {
 
   /** Whether the "another instance holds this data dir" notice was printed: once per store, not per save. */
   private isHeldDataDirReported = false;
+
+  /** When this store was made: the boot an old account wait without its own moment is read as begun at. */
+  private readonly bootAtMs = Date.now();
 
   constructor(dataDir: string, options: StateStoreOptions = {}) {
     this.dataDir = dataDir;
@@ -3086,12 +3109,17 @@ export class StateStore {
     this.scheduleSave();
   }
 
-  /** The limit mark (`null` clears it); same record rules as the usage. Debounced. */
+  /** The limit mark (`null` clears it) and when it was set ({@link ClaudeProfileRecord.limitedAt}); same record rules as the usage. Debounced. */
   setClaudeProfileLimitedUntil(name: string, limitedUntil: string | null): void {
     const record = this.touchClaudeProfileInfo(name);
     if (!record) return;
-    if (limitedUntil === null) delete record.limitedUntil;
-    else record.limitedUntil = limitedUntil;
+    if (limitedUntil === null) {
+      delete record.limitedUntil;
+      delete record.limitedAt;
+    } else if (record.limitedUntil !== limitedUntil) {
+      record.limitedUntil = limitedUntil;
+      record.limitedAt = new Date().toISOString();
+    }
     this.scheduleSave();
   }
 
@@ -3164,25 +3192,40 @@ export class StateStore {
     await this.flush();
   }
 
-  /** The conversations waiting for a Claude account that can work (see the persisted field), oldest first. */
-  listClaudeAccountWaits(): SessionKey[] {
-    return (this.state.claudeAccountWaits ?? []).map((keyStr) => tryKeyFromString(keyStr)).filter((key): key is SessionKey => key !== null);
+  /**
+   * The conversations waiting for a Claude account that can work (see the persisted field), each with the moment its wait began — its
+   * place in the wake queue's order. A wait stored before the moment was kept (a bare key) reads as begun at this store's boot.
+   */
+  listClaudeAccountWaits(): Array<{ key: SessionKey; sinceMs: number }> {
+    return this.readClaudeAccountWaits().flatMap((wait) => {
+      const key = tryKeyFromString(wait.key);
+      return key === null ? [] : [{ key, sinceMs: wait.sinceMs }];
+    });
   }
 
   /** Whether the conversation waits for a Claude account that can work. */
   checkIsWaitingForClaudeAccount(key: SessionKey): boolean {
-    return this.state.claudeAccountWaits?.includes(keyToString(key)) === true;
+    const k = keyToString(key);
+    return this.readClaudeAccountWaits().some((wait) => wait.key === k);
   }
 
-  /** Mark (`true`) or end (`false`) the conversation's wait for a Claude account. Flushed at once: a restart must still resume it. */
+  /**
+   * Mark (`true`, the wait beginning now) or end (`false`) the conversation's wait for a Claude account; a wait already marked keeps the
+   * moment it began. Flushed at once: a restart must still resume it.
+   */
   async setWaitingForClaudeAccount(key: SessionKey, isWaiting: boolean): Promise<void> {
     const k = keyToString(key);
-    const waits = this.state.claudeAccountWaits ?? [];
-    if (waits.includes(k) === isWaiting) return;
-    const next = isWaiting ? [...waits, k] : waits.filter((entry) => entry !== k);
+    const waits = this.readClaudeAccountWaits();
+    if (waits.some((wait) => wait.key === k) === isWaiting) return;
+    const next = isWaiting ? [...waits, { key: k, sinceMs: Date.now() }] : waits.filter((wait) => wait.key !== k);
     if (next.length === 0) delete this.state.claudeAccountWaits;
     else this.state.claudeAccountWaits = next;
     await this.flush();
+  }
+
+  /** The stored account waits, an old bare key read as a wait begun at this store's boot. */
+  private readClaudeAccountWaits(): ClaudeAccountWaitRecord[] {
+    return (this.state.claudeAccountWaits ?? []).map((wait) => (typeof wait === 'string' ? { key: wait, sinceMs: this.bootAtMs } : wait));
   }
 
   /** The agents-only hold (`null` clears it; see {@link ClaudeProfileRecord.agentHoldUntil}); same record rules as the usage. Debounced. */
@@ -3342,6 +3385,7 @@ export class StateStore {
     for (const [keyStr, picked] of Object.entries(this.state.claudeProfileOverrides ?? {})) {
       if (picked !== name) continue;
       delete this.state.claudeProfileOverrides![keyStr];
+      this.setClaudeProfileOverrideSource(keyStr, undefined);
       // A key of an unregistered platform is dropped from the map; there is nothing to re-point.
       const key = tryKeyFromString(keyStr);
       if (key) dropped.push(key);
@@ -3397,13 +3441,15 @@ export class StateStore {
   }
 
   /**
-   * @description Set the thread's own pick; `null` makes the thread follow the instance default again. A pick
-   * of `default` is stored EXPLICITLY (it must win over a non-default instance default). Debounced.
+   * @description Set the thread's own pick and who made it (`source`, {@link StateV1.claudeProfileOverrideSources}); `null` makes the
+   * thread follow the instance default again. A pick of `default` is stored EXPLICITLY (it must win over a non-default instance
+   * default). The same account picked again by someone else changes only who made it. Debounced.
    */
-  async setClaudeProfileOverride(key: SessionKey, name: string | null): Promise<void> {
+  async setClaudeProfileOverride(key: SessionKey, name: string | null, source?: ClaudeProfileOverrideSource): Promise<void> {
     const k = keyToString(key);
     await this.withLock(key, async () => {
-      if ((this.state.claudeProfileOverrides?.[k] ?? null) === name) return;
+      const isSameName = (this.state.claudeProfileOverrides?.[k] ?? null) === name;
+      if (isSameName && (name === null || this.state.claudeProfileOverrideSources?.[k] === source)) return;
       if (name === null) {
         delete this.state.claudeProfileOverrides?.[k];
         if (this.state.claudeProfileOverrides && Object.keys(this.state.claudeProfileOverrides).length === 0) {
@@ -3412,8 +3458,24 @@ export class StateStore {
       } else {
         (this.state.claudeProfileOverrides ??= {})[k] = name;
       }
+      this.setClaudeProfileOverrideSource(k, name === null ? undefined : source);
       this.scheduleSave();
     });
+  }
+
+  /** Who made the thread's own pick, as stored; `undefined` for no pick, or one made before the sources were kept. */
+  getClaudeProfileOverrideSource(key: SessionKey): ClaudeProfileOverrideSource | undefined {
+    const k = keyToString(key);
+    return this.state.claudeProfileOverrides?.[k] === undefined ? undefined : this.state.claudeProfileOverrideSources?.[k];
+  }
+
+  /** Keep (`source`) or drop (`undefined`) who made the pick stored under `keyStr`; the map goes once empty. */
+  private setClaudeProfileOverrideSource(keyStr: string, source: ClaudeProfileOverrideSource | undefined): void {
+    if (source === undefined) delete this.state.claudeProfileOverrideSources?.[keyStr];
+    else (this.state.claudeProfileOverrideSources ??= {})[keyStr] = source;
+    if (this.state.claudeProfileOverrideSources && Object.keys(this.state.claudeProfileOverrideSources).length === 0) {
+      delete this.state.claudeProfileOverrideSources;
+    }
   }
 
   // ── instance-wide timezone (`/timezone`) ──

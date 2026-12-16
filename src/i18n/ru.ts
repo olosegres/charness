@@ -1122,6 +1122,7 @@ export const ruDict: Record<string, string> = {
   'apiRetry.usageLimitResetNotice':
     '🚧 Лимит исчерпан — продолжу автоматически после сброса (~{time}).',
   'apiRetry.resuming': '↻ Продолжаю…',
+  'accountLoad.wakeWaitNotice': '⏳ Жду свободный аккаунт: впереди {count}',
   'apiRetry.conversationTailNotice': '↻ Провайдер отклонил последний шаг — продолжаю…',
   'apiRetry.limitResetResuming': '✅ Окно лимита сброшено — продолжаю работу в этом топике.',
   'apiRetry.giveUp':

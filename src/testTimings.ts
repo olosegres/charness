@@ -29,6 +29,8 @@ import { runnerVersionPollMinMs, runnerVersionPollMs } from './runnerUtility/ver
 import { pairingLifetimeMinMs, pairingLifetimeMs } from './runners/pairingTiming';
 import { probeAllTimeoutMs, probeDeadlineMinMs } from './remoteRun/probeTiming';
 import { runnerWaitPollMinMs, runnerWaitPollMs } from './remoteRun/runnerWaitTiming';
+import { wakeQueueBootSettleMs, wakeQueueTickMs, wakeSpacingMs, wakeWaitNoticeAfterMs } from './accountLoad/wakeAdmission';
+import { limitMarkRecheckIntervalMs } from './accountLoad/limitRecheck';
 
 /**
  * @description The ONE test-only timing seam: `CHARNESS_TEST_TIMINGS`, a JSON object of named overrides for the
@@ -151,6 +153,16 @@ const testTimingsSchema = z.strictObject({
   topicIndicatorSweepMs: createShorterWindowSchema(indicatorSweepIntervalMs).optional(),
   /** How long after the polling starts the boot's rename wave waits for the first pending updates (production: `indicatorBootWaveDelayMs`, 5 s). */
   topicIndicatorBootWaveDelayMs: createShorterWindowSchema(indicatorBootWaveDelayMs).optional(),
+  /** The shortest gap between two cold wakes the wake queue admits on one account (production: `wakeSpacingMs`, 2 min). */
+  wakeSpacingMs: createShorterWindowSchema(wakeSpacingMs).optional(),
+  /** How often the wake queue looks again while a wake waits (production: `wakeQueueTickMs`, 30 s). */
+  wakeQueueTickMs: createShorterWindowSchema(wakeQueueTickMs).optional(),
+  /** How long a wake waits before its topic gets the silent waiting line (production: `wakeWaitNoticeAfterMs`, 10 min). */
+  wakeWaitNoticeMs: createShorterWindowSchema(wakeWaitNoticeAfterMs).optional(),
+  /** How long after the boot the wake queue admits nothing, so the re-armed waits all join first (production: `wakeQueueBootSettleMs`, 10 s). */
+  wakeQueueBootSettleMs: createShorterWindowSchema(wakeQueueBootSettleMs).optional(),
+  /** How often, at most, a usage poll re-checks the accounts' limit marks (production: `limitMarkRecheckIntervalMs`, 30 min). */
+  limitMarkRecheckMs: createShorterWindowSchema(limitMarkRecheckIntervalMs).optional(),
   /** How often the hot supervisor compares its `tsc -w` with the sources (production: `tscWatchCheckIntervalMs`, 30 s). Read by `charness hot`, not by the bot. */
   tscWatchCheckIntervalMs: createShorterWindowSchema(tscWatchCheckIntervalMs).optional(),
   /** How long a source may stay newer than its output before the hot supervisor blames its `tsc -w` (production: `tscWatchStaleGraceMs`, 1 min). Read by `charness hot`, not by the bot. */

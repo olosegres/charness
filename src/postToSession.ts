@@ -77,6 +77,12 @@ export interface PostToSessionDeps {
   holdForLimitResume?: (conversationKey: string, text: string, heldText?: string) => boolean;
   /** Whether the conversation's agent is mid-turn right now (sync, in-memory probe). */
   checkBusy: (conversationKey: string) => boolean;
+  /**
+   * Optional: awaited right before each ensure — a BOT post's cold wake of a sleeping conversation waits for its account's slot there
+   * (`accountLoad/wakeQueue.ts`: a scheduled run, the lost-work note); it resolves at once when the conversation needs none (live, warm on
+   * an account that can take it). A person's post (a tracker requester's comment) is never queued: its port only logs the cold wake.
+   */
+  awaitWakeSlot?: (conversationKey: string) => Promise<void>;
   /** Ensure a session is ready: a sleeping one is resumed by its id (a tracker issue keeps one conversation for
    *  good, Jira plan D5); one with nothing to resume is started with `fallbackAdapterName`. */
   ensureSession: (conversationKey: string, fallbackAdapterName?: string) => Promise<EnsureSessionResult>;
@@ -176,6 +182,12 @@ async function postWhileInFlight(
   if (checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
   // Checked first: no session is started or resumed into a limit.
   if (deps.holdForLimitResume?.(conversationKey, text, heldText)) return { ok: true, isHeld: true };
+  if (deps.awaitWakeSlot) {
+    await deps.awaitWakeSlot(conversationKey);
+    // The wait for the slot may have outlived the post's reason, or a limit wait armed meanwhile holds it now.
+    if (checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
+    if (deps.holdForLimitResume?.(conversationKey, text, heldText)) return { ok: true, isHeld: true };
+  }
   const session = await deps.ensureSession(conversationKey, fallbackAdapterName);
   if (!session.ok) return { ok: false, reason: session.reason };
   const isWaitingForTurn = deps.checkBusy(conversationKey);
@@ -226,7 +238,9 @@ async function forwardAfterSettle(
     // The session found live may be asleep by now: a per-turn conversation stops its process right after the turn
     // waited out above, and a prompt written to the stopped process is dropped. The ensure queues behind a stop in
     // progress, resumes the session when it is over, and is a no-op on a live one. It cannot slip in BESIDE the stop:
-    // the stop is queued in the same tick the turn ends (`handleAgentTurnEnded`), before any poll can see the idle.
+    // the stop is queued in the same tick the turn ends (`handleAgentTurnEnded`), before any poll can see the idle. A conversation
+    // the stop put to sleep is warm: its slot is no wait unless its account can no longer take it.
+    await deps.awaitWakeSlot?.(conversationKey);
     const woken = await deps.ensureSession(conversationKey, fallbackAdapterName);
     if (!woken.ok) return { ok: false, reason: woken.reason };
     isFresh = isFresh || woken.isFresh;

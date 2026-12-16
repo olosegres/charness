@@ -224,12 +224,54 @@ async function readClaudeTranscriptTail(filePath: string): Promise<string> {
     const offset = size - bytesToRead;
     const buffer = Buffer.alloc(bytesToRead);
     const { bytesRead } = await fileHandle.read(buffer, 0, bytesToRead, offset);
-    const text = buffer.toString('utf8', 0, bytesRead);
-    if (offset === 0) return text;
-
-    const firstLineBreak = text.indexOf('\n');
-    return firstLineBreak === -1 ? '' : text.slice(firstLineBreak + 1);
+    return getTranscriptTailText(buffer.toString('utf8', 0, bytesRead), offset);
   } finally {
     if (fileHandle) await fileHandle.close();
+  }
+}
+
+/** The tail read at `offset` from its first complete line: a nonzero offset can start inside a JSONL record. */
+function getTranscriptTailText(text: string, offset: number): string {
+  if (offset === 0) return text;
+  const firstLineBreak = text.indexOf('\n');
+  return firstLineBreak === -1 ? '' : text.slice(firstLineBreak + 1);
+}
+
+/**
+ * @description When the newest main-conversation model call of a transcript TAIL was written (its record's `timestamp`, epoch ms) — the
+ * same records {@link parseClaudeNewestCallContextUsedTokens} counts. `null` when the tail holds none, or it carries no readable time.
+ */
+export function parseClaudeNewestCallAtMs(transcriptTail: string): number | null {
+  const lines = transcriptTail.split('\n');
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (parseClaudeModelCallLine(lines[index]) === null) continue;
+    const entry: unknown = JSON.parse(lines[index]);
+    const writtenAtMs = checkIsRecord(entry) && typeof entry.timestamp === 'string' ? Date.parse(entry.timestamp) : Number.NaN;
+    return Number.isFinite(writtenAtMs) ? writtenAtMs : null;
+  }
+  return null;
+}
+
+/**
+ * @description When a SLEEPING conversation's model was last called, from its transcript's last {@link claudeRuntimeInfoTailBytes}
+ * ({@link parseClaudeNewestCallAtMs}) — read synchronously: the wake queue's warm test asks it in the step that decides whether a wake
+ * waits, and only for a conversation the bot keeps no turn or compaction time for. `null` when the file cannot be read or its tail
+ * holds no model call.
+ */
+export function readClaudeLastModelCallAtMsSync(filePath: string): number | null {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const { size } = fs.fstatSync(fd);
+    const bytesToRead = Math.min(size, claudeRuntimeInfoTailBytes);
+    if (bytesToRead === 0) return null;
+    const offset = size - bytesToRead;
+    const buffer = Buffer.alloc(bytesToRead);
+    const bytesRead = fs.readSync(fd, buffer, 0, bytesToRead, offset);
+    return parseClaudeNewestCallAtMs(getTranscriptTailText(buffer.toString('utf8', 0, bytesRead), offset));
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
   }
 }

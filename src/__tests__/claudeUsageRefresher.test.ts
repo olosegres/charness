@@ -19,6 +19,7 @@ function createHarness(options: {
   snapshots?: Record<string, ClaudeUsageSnapshot>;
   pollDeadlineMs?: number;
   markOpenCodeStale?: ClaudeUsageRefresherDeps['markOpenCodeStale'];
+  onPollEnded?: ClaudeUsageRefresherDeps['onPollEnded'];
 }) {
   let nowMs = Date.parse('2026-10-12T10:00:00Z');
   const snapshots = new Map<string, ClaudeUsageSnapshot>(Object.entries(options.snapshots ?? {}));
@@ -42,6 +43,7 @@ function createHarness(options: {
     },
     refreshOpenCode: options.refreshOpenCode,
     markOpenCodeStale: options.markOpenCodeStale,
+    onPollEnded: options.onPollEnded,
     pollDeadlineMs: options.pollDeadlineMs,
     now: () => nowMs,
     log: (line) => logs.push(line),
@@ -167,6 +169,29 @@ describe('refreshAll', () => {
     await h.refresher.refreshOne('work');
     await h.refresher.refreshOne('nobody');
     assert.deepEqual(h.fetched, ['tok-/p/work']);
+  });
+});
+
+describe('refreshAll: what follows a poll', () => {
+  it('runs once every profile\'s poll has ended — the new figures are in — once per refresh, not per caller', async () => {
+    const events: string[] = [];
+    const h = createHarness({
+      profiles: [defaultProfile, workProfile],
+      fetch: async (token) => {
+        events.push(`fetched ${token}`);
+        return { ok: true, buckets: [session(42)] };
+      },
+      onPollEnded: () => { events.push(`ended with ${h.snapshots.size} snapshots`); },
+    });
+    await Promise.all([h.refresher.refreshAll(), h.refresher.refreshAll()]);
+    assert.deepEqual(events.slice(-1), ['ended with 2 snapshots']);
+    assert.equal(events.filter((event) => event.startsWith('ended')).length, 1);
+  });
+
+  it('a throw there is logged and never fails the poll', async () => {
+    const h = createHarness({ profiles: [defaultProfile], onPollEnded: () => { throw new Error('queue gone'); } });
+    await h.refresher.refreshAll();
+    assert.ok(h.logs.some((line) => line.includes('what follows a poll threw: queue gone')));
   });
 });
 

@@ -40,6 +40,7 @@ import {
   type ApiRetryKickDeps,
   type ApiRetryTimerEntry,
   type ApiRetryTopicNotice,
+  type ApiRetryWakeSlot,
   type ResumeOnRungOutcome,
 } from '../apiRetryKick';
 import type { ApiRetryState } from '../types';
@@ -945,6 +946,105 @@ describe('a usage limit\'s kick waits for the switch decision about its wait', (
     assert.deepEqual(world.nudges, [], 'not before the cap');
     mock.timers.tick(1);
     await kick;
+    assert.deepEqual(world.nudges, [{ key: keyToString(topicKey), text: continueNudge }]);
+  });
+});
+
+describe('a kick of a sleeping conversation waits for its account\'s slot (the wake queue, plan B)', () => {
+  /** The slot ports over a slot the test hands out, and what they were asked: the order shows the move is recorded before the ensure. */
+  function startQueuedKick(record: Partial<ApiRetryState> = {}): {
+    entry: ApiRetryTimerEntry;
+    kick: Promise<void>;
+    slotAsks: Array<{ heldSinceMs: number; targetAccount?: string }>;
+    steps: string[];
+    handOutSlot: (slot: ApiRetryWakeSlot) => void;
+  } {
+    const slotAsks: Array<{ heldSinceMs: number; targetAccount?: string }> = [];
+    const steps: string[] = [];
+    let handOutSlot: (slot: ApiRetryWakeSlot) => void = () => {};
+    const slot = new Promise<ApiRetryWakeSlot>((resolve) => { handOutSlot = resolve; });
+    const entry: ApiRetryTimerEntry = {
+      timer: setTimeout(() => {}, maxTimeoutMs), attempt: 1, attemptsByKind: { usageLimit: 1 }, kind: 'usageLimit', firedAt: null, fireAt: fireAtInThePast,
+      ...(record.resumeOn ? { resumeOn: record.resumeOn } : {}),
+    };
+    world.entries.set(keyToString(topicKey), entry);
+    const base = createKickDeps();
+    const deps: ApiRetryKickDeps = {
+      ...base,
+      ensureSession: async (key) => {
+        steps.push('ensure');
+        return base.ensureSession(key);
+      },
+      awaitWakeSlot: async (_key, options) => {
+        slotAsks.push(options);
+        return slot;
+      },
+      recordAdmittedAccount: async (_key, account) => { steps.push(`record:${account}`); },
+    };
+    return { entry, kick: runApiRetryKick(deps, topicKey), slotAsks, steps, handOutSlot };
+  }
+
+  async function letPendingWorkRun(): Promise<void> {
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+  }
+
+  it('resumes nothing while it waits — the wait stays ARMED, so prompts are still held into it — then resumes on the account admitted, recorded first', async () => {
+    const { entry, kick, slotAsks, steps, handOutSlot } = startQueuedKick();
+    await letPendingWorkRun();
+    assert.deepEqual(slotAsks, [{ heldSinceMs: fireAtInThePast }], 'it waits in the order of the moment the wait fell due');
+    assert.notEqual(entry.timer, null, 'still armed while queued');
+    assert.equal(world.kicksInFlight.size, 0, 'not claimed yet');
+    assert.deepEqual(world.nudges, []);
+    handOutSlot({ kind: 'admitted', account: 'second' });
+    await kick;
+    assert.deepEqual(steps, ['record:second', 'ensure'], 'the move is recorded before the session is ensured');
+    assert.deepEqual(world.nudges, [{ key: keyToString(topicKey), text: continueNudge }]);
+    assert.equal(entry.timer, null);
+  });
+
+  it('a person who writes while it waits takes over: the wait is cancelled, and nothing resumes here — no ensure, no nudge, no notice', async () => {
+    const { kick, steps, handOutSlot } = startQueuedKick();
+    await letPendingWorkRun();
+    world.entries.delete(keyToString(topicKey)); // `cancelApiRetry` on the person's message — which cancels the queued wake too
+    handOutSlot({ kind: 'cancelled' });
+    await kick;
+    assert.deepEqual(steps, []);
+    assert.deepEqual(world.nudges, []);
+    assert.deepEqual(world.notices, []);
+  });
+
+  it('let go without a slot (the conversation needs none now): no move is recorded, the resume is the plain one', async () => {
+    const { kick, steps, handOutSlot } = startQueuedKick();
+    handOutSlot({ kind: 'goNow' });
+    await kick;
+    assert.deepEqual(steps, ['ensure']);
+    assert.deepEqual(world.nudges, [{ key: keyToString(topicKey), text: continueNudge }]);
+  });
+
+  it('a wait aimed at a Claude rung waits for that rung\'s account, and resumes on the account admitted with the rung\'s model', async () => {
+    const rung: FallbackChainEntry = { backend: 'claude', profile: 'work', model: 'opus' };
+    const { kick, slotAsks, steps, handOutSlot } = startQueuedKick({ resumeOn: rung });
+    await letPendingWorkRun();
+    assert.deepEqual(slotAsks, [{ heldSinceMs: fireAtInThePast, targetAccount: 'work' }]);
+    handOutSlot({ kind: 'admitted', account: 'third' });
+    await kick;
+    assert.deepEqual(world.resumes, [{ key: keyToString(topicKey), rung: { backend: 'claude', profile: 'third', model: 'opus' } }]);
+    assert.deepEqual(steps, [], 'the switch records the move and brings its own session up');
+  });
+
+  it('an aimed resume that did not move (already on that account) records the admitted account before its plain resume', async () => {
+    world.resumeResult = 'notMoved';
+    const { kick, steps, handOutSlot } = startQueuedKick({ resumeOn: { backend: 'claude', profile: 'work', model: null } });
+    handOutSlot({ kind: 'admitted', account: 'work' });
+    await kick;
+    assert.deepEqual(steps, ['record:work', 'ensure']);
+  });
+
+  it('a wait aimed at an OpenCode rung is no Claude cold wake: it never waits for a slot', async () => {
+    world.resumeResult = 'notMoved';
+    const { kick, slotAsks } = startQueuedKick({ resumeOn: { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' } });
+    await kick;
+    assert.deepEqual(slotAsks, []);
     assert.deepEqual(world.nudges, [{ key: keyToString(topicKey), text: continueNudge }]);
   });
 });

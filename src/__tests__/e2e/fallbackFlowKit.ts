@@ -11,7 +11,8 @@ import { fakeClaudeLogFileNames, getFlagValues, getLaunchSessionId, type FakeCla
 import { IsolatedCharness, readJsonLines, type IsolatedInstanceLayout } from './isolatedCharness';
 import type { FakeTelegram, FakeTelegramMessage } from '../telegramE2e/fakeTelegram';
 import type { TopicDriver } from '../telegramE2e/topicDriver';
-import type { AgentData, BindingData, ClaudeProfileRecord, CompactIdleTrackingEntry, ParkedSession } from '../../state';
+import type { AgentData, BindingData, ClaudeAccountWaitRecord, ClaudeProfileRecord, CompactIdleTrackingEntry, ParkedSession } from '../../state';
+import type { ClaudeProfileOverrideSource } from '../../accountLoad/wakeAdmission';
 import type { ClaudeAccountAlertState } from '../../utils/claudeAccountAlert';
 import type { FallbackChainEntry } from '../../utils/fallbackChain';
 import type { ClaudeCostBaseline } from '../../utils/claudeApiSpend';
@@ -34,6 +35,10 @@ export interface PersistedState {
   claudeAccountAlerts?: ClaudeAccountAlertState;
   /** The per-topic account picks, keyed by the topic. */
   claudeProfileOverrides?: Record<string, string>;
+  /** Who made each of those picks (`accountLoad/wakeAdmission.ts`), keyed alike. */
+  claudeProfileOverrideSources?: Record<string, ClaudeProfileOverrideSource>;
+  /** The conversations waiting for a Claude account that can work, with when each wait began (an older bare key is a wait too). */
+  claudeAccountWaits?: Array<ClaudeAccountWaitRecord | string>;
   fallbackChain?: FallbackChainEntry[];
   /** The instance-wide auto-switch choice; absent until an operator chooses (then the default, ON, applies). */
   claudeAutoSwitchOnLimitEnabled?: boolean;

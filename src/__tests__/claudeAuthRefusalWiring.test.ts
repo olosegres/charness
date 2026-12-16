@@ -34,7 +34,7 @@ test('every spawn reads its account through the launch pick, which records a mov
   const launch = getFunctionBody('resolveThreadClaudeProfileForLaunch');
   assertOrder(launch, 'settleClaudeAuthRefusal(resolved)', 'checkIsClaudeProfileKnownUnusable(record)', 'a sign-in since the refusal is read first');
   assert.match(launch, /resolveClaudeProfileForLaunch\(/);
-  assert.match(launch, /state\.setClaudeProfileOverride\(key, launch\.name\)/);
+  assert.match(launch, /state\.setClaudeProfileOverride\(key, launch\.name, 'signIn'\)/, 'recorded as the bot\'s sign-in move: it pins nothing');
 });
 
 test('an `auth` error of a json-stream conversation is the move; every other backend keeps the pinned notice', () => {
@@ -63,7 +63,7 @@ test('with nowhere to go the conversation waits: marked, its requests no longer 
 
 test('every round of the accounts\' states tells the operator and resumes the waiting conversations — from the end of the boot on', () => {
   const round = getFunctionBody('noteClaudeProfileUsability');
-  assert.match(round, /if \(!isOperatorAlertOpen\) return;\s*tellOperatorAboutClaudeAccounts\(current, backByStatusCheck\);\s*void resumeConversationsWaitingForAccount\(\);/);
+  assert.match(round, /if \(!isOperatorAlertOpen\) return;\s*tellOperatorAboutClaudeAccounts\(current, backByStatusCheck\);\s*resumeConversationsWaitingForAccount\(\);[^]*?wakeQueue\.requestPass\(\);/);
   const restored = botSource.slice(botSource.indexOf('onSessionsRestored: () => {'));
   assertOrder(restored, 'jiraConnector?.start(', 'openOperatorAlerts();', 'the connectors\' channels are known first');
   assert.match(botSource, /operatorAlertChannels = jiraConnector\?\.operatorChannel \? \[jiraConnector\.operatorChannel\] : \[\];/);
@@ -80,8 +80,12 @@ test('every round of the accounts\' states tells the operator and resumes the wa
     /renderClaudeAccountAlert\(alert, \(name\) => `\/accounts login \$\{getClaudeProfileCommandName\(name\)\}`, renderOptions\)/,
     'General\'s alert asks for a command that reaches the very account it is about (its name, or its id where the name finds another account)',
   );
-  const resume = getFunctionBody('resumeConversationsWaitingForAccount');
+  const resume = getFunctionBody('releaseAccountWait');
+  // The wait record is kept until the wake queue admits it (a restart finds it still waiting); a person who wrote meanwhile, or a
+  // release, ends it: no continue prompt.
+  assert.match(resume, /const slot = await awaitColdWakeSlot\(key, \{ heldSinceMs: sinceMs \}\);[^]*?if \(slot\.kind === 'cancelled' \|\| !state\.checkIsWaitingForClaudeAccount\(key\)\) return;\s*await state\.setWaitingForClaudeAccount\(key, false\);\s*await applyClaudeProfileToThread\(key, \{ isAfterLimit: true \}\);/);
   assertOrder(resume, 'applyClaudeProfileToThread(key, { isAfterLimit: true })', 'resumeTopicOnNewSession(key,', 'moved onto an account that works before the continue prompt');
+  assert.match(resume, /if \(!checkNeedsColdWakeSlot\(key\) && getWakeCandidatesOf\(key, null\)\.length === 0\) return;/, 'a live one with no account to go to keeps waiting');
 });
 
 test('the profile scan of the usage poll and of /accounts ends the refusals of accounts signed in again and logs the changes', () => {

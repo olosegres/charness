@@ -535,6 +535,12 @@ match a process the prompt was not written to:
 
 ## Wake-ups (`wakeUpRules.ts` = pure decisions, `wakeUpEngine.ts` = timers)
 
+- **A wake of a sleeping, cold Claude conversation waits for its account's slot** (`coldWakeGate`, the wake queue of
+  `../accountLoad/README.md`): a decided wake-up, a restart wake and an answer-tail reminder are then delivered on their own, never
+  inside the sweep that decided them (the sweep goes on with the other conversations), and the conversation is not swept until the
+  wake ran — a queued wake is an await, never a failed attempt: no second wake is decided, no failed wake counted, no give-up raised
+  while it waits. A wake the gate says needs no slot (a live conversation, a warm one on an account that can take it) is delivered
+  within the sweep, as before.
 - **One watch per REQUEST**, not per conversation: with two requesters' requests open in one topic, each is
   followed to its own turn end — the answered one closes, the silent one is woken. The sweep skips only
   requests that are watched.

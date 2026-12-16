@@ -49,6 +49,42 @@ describe('postToSession', () => {
     assert.deepEqual(calls, ['wait k', 'move over', 'ensure k -', 'wait k', 'forward k p']);
   });
 
+  it('a bot post\'s cold wake waits for its account\'s slot right before EACH ensure — the second one too, once the waited-out turn ended (plan B)', async () => {
+    const calls: string[] = [];
+    let isBusy = true;
+    const deps = createDeps(calls, {
+      checkBusy: () => isBusy,
+      sleep: async () => { isBusy = false; },
+      awaitWakeSlot: async (conversationKey) => { calls.push(`slot ${conversationKey}`); },
+    });
+    assert.deepEqual(await postToSession(deps, 'k', 'p'), { ok: true, isHeld: false });
+    assert.deepEqual(calls, ['slot k', 'ensure k -', 'slot k', 'ensure k -', 'forward k p']);
+  });
+
+  it('a slot that came too late: a run whose job went meanwhile writes nothing (`no-longer-due`), and a limit wait armed meanwhile holds it — no ensure either way', async () => {
+    const calls: string[] = [];
+    let isDue = true;
+    const gone = createDeps(calls, { awaitWakeSlot: async () => { isDue = false; } });
+    assert.deepEqual(await postToSession(gone, 'k', 'p', undefined, { checkIsStillDue: () => isDue }), { ok: false, reason: 'no-longer-due' });
+    let isArmed = false;
+    const held = createDeps(calls, {
+      awaitWakeSlot: async () => { isArmed = true; },
+      holdForLimitResume: () => isArmed,
+    });
+    assert.deepEqual(await postToSession(held, 'k', 'p'), { ok: true, isHeld: true });
+    assert.deepEqual(calls, [], 'nothing ensured, nothing written');
+  });
+
+  it('a prompt the armed limit wait holds never waits for a slot: it is held before', async () => {
+    const calls: string[] = [];
+    const deps = createDeps(calls, {
+      holdForLimitResume: () => true,
+      awaitWakeSlot: async (conversationKey) => { calls.push(`slot ${conversationKey}`); },
+    });
+    assert.deepEqual(await postToSession(deps, 'k', 'p'), { ok: true, isHeld: true });
+    assert.deepEqual(calls, []);
+  });
+
   it('ensures a session (with the caller\'s fallback adapter), then forwards — one session step, no separate resume', async () => {
     const calls: string[] = [];
     assert.deepEqual(await postToSession(createDeps(calls), 'jira:PROJ:PROJ-1', 'the prompt', 'claude-json-stream'), { ok: true, isHeld: false });

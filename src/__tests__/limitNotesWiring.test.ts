@@ -93,7 +93,7 @@ describe('L8: which callers of the forward mark their prompt a carrier of the ac
     assert.match(postDeps, /, text, onBufferedSettled, \{ isAccountsNoteCarrier: true \}\)\);/);
     assert.match(getFunctionBody('forwardScheduledRun'), /, text, onBufferedSettled, \{ isAccountsNoteCarrier: true, lostWorkTelling \}, headerRequest\)\);/);
     assert.match(getFunctionBody('forwardTopicSchedulerRequestRun'), /\$\{text\}`, buffered\.settle, \{ isAccountsNoteCarrier: true \}, headerRequest\);/);
-    assert.match(getFunctionBody('createLostWorkPostDeps'), /\.\.\.createSessionPostDeps\(\),\n\s*forwardPrompt: async \(conversationKey, text\) => \{/);
+    assert.match(getFunctionBody('createLostWorkPostDeps'), /\.\.\.createSessionPostDeps\('bot'\),\n\s*forwardPrompt: async \(conversationKey, text\) => \{/);
   });
 });
 

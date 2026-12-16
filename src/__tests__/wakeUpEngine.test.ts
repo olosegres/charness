@@ -3497,3 +3497,192 @@ describe('a tracker\'s rules: no reminder on a clock — a progress note with no
     assert.equal(ledger.getOpenRequestById(request.id)?.request.nextWakeAt, nowMs + progressFollowUpDelayMs);
   });
 });
+
+describe('a wake of a sleeping, cold conversation waits for its account\'s slot (the wake queue, plan B)', () => {
+  const otherKey: SessionKey = makeTelegramKey(-1001234567890, 43);
+  const issueKey = makeJiraKey('PROJ-3');
+
+  /** The gate: `topicKey`'s wakes need a slot, which the test hands out; any other conversation goes at once. */
+  function createGate(): { gate: { checkIsNeeded: (key: SessionKey) => boolean; awaitSlot: (key: SessionKey) => Promise<void> }; asked: string[]; handOutSlot: () => void } {
+    const asked: string[] = [];
+    let handOutSlot = (): void => {};
+    const slot = new Promise<void>((resolve) => { handOutSlot = resolve; });
+    return {
+      asked,
+      handOutSlot: () => { handOutSlot(); },
+      gate: {
+        checkIsNeeded: (key) => keyToString(key) === keyToString(topicKey) || keyToString(key) === keyToString(issueKey),
+        awaitSlot: async (key) => {
+          asked.push(keyToString(key));
+          await slot;
+        },
+      },
+    };
+  }
+
+  async function letPendingWorkRun(): Promise<void> {
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  it('the sweep does not wait for it: another conversation\'s wake goes at once, and the queued one is delivered once its slot comes', async () => {
+    const ledger = await createLedger();
+    const { gate, asked, handOutSlot } = createGate();
+    const engine = new RequestWakeUpEngine({
+      ledger,
+      probeTurn: () => probe,
+      prepareWakeUpSession: async (_key, message) => {
+        preparedFor.push(message);
+        return true;
+      },
+      forwardWakeUp: recordWakeUp,
+      deliverAlert: async (_key, request, reason) => {
+        alerts.push({ requestId: request.id, reason });
+        return alertMessageRef;
+      },
+      backstopMs,
+      coldWakeGate: gate,
+      now: () => nowMs,
+    });
+    probe = { isActive: false, isBusy: false, hasUnconsumedInput: null, isTurnEndBlocked: false };
+    const queued = await ledger.createRequest(topicKey, { kind: 'message', attributes: {} });
+    const other = await ledger.createRequest(otherKey, { kind: 'message', attributes: {} });
+
+    nowMs += backstopMs;
+    await engine.sweepUnwatchedRequests();
+    assert.deepEqual(asked, [keyToString(topicKey)]);
+    assert.equal(engine.checkIsAwaitingWakeSlot(topicKey), true);
+    assert.deepEqual(wakeUps, [{ requestId: other.id, reason: 'backstop' }], 'the sweep went on: the other conversation was woken');
+
+    handOutSlot();
+    await letPendingWorkRun();
+    assert.deepEqual(wakeUps, [{ requestId: other.id, reason: 'backstop' }, { requestId: queued.id, reason: 'backstop' }]);
+    assert.equal(engine.checkIsAwaitingWakeSlot(topicKey), false);
+  });
+
+  it('a queued wake is an await, never a failed attempt: while it waits nothing is decided for it — no second wake, no give-up', async () => {
+    const ledger = await createLedger();
+    const { gate, asked, handOutSlot } = createGate();
+    const gatedEngine = new RequestWakeUpEngine({
+      ledger,
+      probeTurn: () => probe,
+      prepareWakeUpSession: async () => true,
+      forwardWakeUp: recordWakeUp,
+      deliverAlert: async (_key, request, reason) => {
+        alerts.push({ requestId: request.id, reason });
+        return alertMessageRef;
+      },
+      backstopMs,
+      coldWakeGate: gate,
+      now: () => nowMs,
+    });
+    probe = { isActive: false, isBusy: false, hasUnconsumedInput: null, isTurnEndBlocked: false };
+    const request = await ledger.createRequest(topicKey, { kind: 'message', attributes: {} });
+    nowMs += backstopMs;
+    await gatedEngine.sweepUnwatchedRequests();
+    for (let sweep = 0; sweep < maxWakeUpsPerRequest + 2; sweep += 1) {
+      nowMs += backstopMs;
+      await gatedEngine.sweepUnwatchedRequests();
+    }
+    assert.deepEqual(asked, [keyToString(topicKey)], 'one wake waits; no other was decided');
+    assert.deepEqual(alerts, [], 'no give-up while it waits');
+    assert.equal(ledger.getNewestOpenRequest(topicKey)?.wakeCount, 1);
+    handOutSlot();
+    await letPendingWorkRun();
+    assert.deepEqual(wakeUps, [{ requestId: request.id, reason: 'backstop' }]);
+  });
+
+  it('a restart wake waits for the slot too, and the conversation is not swept meanwhile', async () => {
+    const ledger = await createLedger();
+    const { gate, asked, handOutSlot } = createGate();
+    const engine = new RequestWakeUpEngine({
+      ledger,
+      probeTurn: () => probe,
+      prepareWakeUpSession: async (_key, message) => {
+        preparedFor.push(message);
+        return true;
+      },
+      forwardWakeUp: recordWakeUp,
+      deliverAlert: async (_key, request, reason) => {
+        alerts.push({ requestId: request.id, reason });
+        return alertMessageRef;
+      },
+      backstopMs,
+      coldWakeGate: gate,
+      now: () => nowMs,
+    });
+    probe = { isActive: false, isBusy: false, hasUnconsumedInput: null, isTurnEndBlocked: false };
+    const request = await ledger.createRequest(issueKey, { kind: 'trackerEvent', attributes: { issueKey: 'PROJ-3', triggerId: '1', requester: 'ann' } });
+    const waking = engine.wakeAfterRestart(issueKey);
+    await letPendingWorkRun();
+    assert.deepEqual(asked, [keyToString(issueKey)]);
+    assert.deepEqual(preparedFor, [], 'no session before the slot');
+    nowMs += 2 * backstopMs;
+    await engine.sweepUnwatchedRequests();
+    assert.deepEqual(asked, [keyToString(issueKey)], 'the sweep left it alone');
+    assert.deepEqual(alerts, []);
+    handOutSlot();
+    await waking;
+    assert.deepEqual(wakeUps.map((wakeUp) => [wakeUp.requestId, wakeUp.reason]), [[request.id, 'restarted']]);
+  });
+
+  it('a wake the gate says needs no slot (live, or warm on an account that can take it) is delivered within the sweep, as before', async () => {
+    const ledger = await createLedger();
+    const { gate, asked } = createGate();
+    const engine = new RequestWakeUpEngine({
+      ledger,
+      probeTurn: () => probe,
+      prepareWakeUpSession: async () => true,
+      forwardWakeUp: recordWakeUp,
+      deliverAlert: async () => null,
+      backstopMs,
+      coldWakeGate: gate,
+      now: () => nowMs,
+    });
+    const request = await ledger.createRequest(otherKey, { kind: 'message', attributes: {} });
+    nowMs += backstopMs;
+    await engine.sweepUnwatchedRequests();
+    assert.deepEqual(asked, []);
+    assert.deepEqual(wakeUps, [{ requestId: request.id, reason: 'backstop' }], 'delivered by the time the sweep returned');
+  });
+});
+
+describe('an answer-tail reminder of a conversation whose wake needs a slot waits for it outside the sweep', () => {
+  it('decided at the sweep, forwarded only once the slot came', async () => {
+    const ledger = await createLedger();
+    const reminders: string[] = [];
+    let handOutSlot = (): void => {};
+    const slot = new Promise<void>((resolve) => { handOutSlot = resolve; });
+    const engine = new RequestWakeUpEngine({
+      ledger,
+      probeTurn: () => probe,
+      prepareWakeUpSession: async () => true,
+      forwardWakeUp: recordWakeUp,
+      deliverAlert: async () => null,
+      backstopMs,
+      checkIsAnswerTailWatched: () => true,
+      remindAnswerTail: async (key) => {
+        reminders.push(keyToString(key));
+        return true;
+      },
+      coldWakeGate: { checkIsNeeded: () => true, awaitSlot: () => slot },
+      now: () => nowMs,
+    });
+    const request = await ledger.createRequest(topicKey, { kind: 'message', attributes: {} });
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await ledger.closeRequest(request.id, 'final');
+    engine.noteAnswerDelivered(topicKey, request.id, 'final');
+    nowMs += 2_000;
+    engine.noteAnswerTailOutput(topicKey);
+    nowMs += 15_000;
+    engine.noteAnswerTailOutput(topicKey);
+    probe = { ...probe, isBusy: false };
+    await engine.sweepUnwatchedRequests();
+    assert.deepEqual(reminders, [], 'the sweep returned without it');
+    assert.equal(engine.checkIsAwaitingWakeSlot(topicKey), true);
+    handOutSlot();
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(reminders, [keyToString(topicKey)]);
+  });
+});

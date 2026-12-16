@@ -713,7 +713,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('a person\'s wake decides inside the queue whether there is a conversation to wake: a release ahead leaves none, nothing is started, and the person is told the release ended it (review 25 #2)', () => {
     const wake = getBody('async function wakeSleepingSessionForPrompt(', 'async function replayBufferedPrompts(');
-    assert.match(wake, /const ensured = await sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\n\s*if \(!state\.getBinding\(key\) \|\| getResumableSessionId\(key\) === null\) return null;\n\s*return ensureAgentSessionNow\(key, \{\}\);\n\s*\}\);\n\s*if \(ensured === null\) return \{ isAwake: false, isNoticePosted: false, isEnded: true \};/, 'read again once the transitions ahead are over; the ensure inside is the queue\'s own; a failed resume still starts fresh');
+    assert.match(wake, /const ensured = await sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\n\s*if \(!state\.getBinding\(key\) \|\| getResumableSessionId\(key\) === null\) return null;\n(?:\s*\/\/[^\n]*\n)*\s*noteColdWakeByPerson\(key\);\n\s*return ensureAgentSessionNow\(key, \{\}\);\n\s*\}\);\n\s*if \(ensured === null\) return \{ isAwake: false, isNoticePosted: false, isEnded: true \};/, 'read again once the transitions ahead are over; the ensure inside is the queue\'s own; a failed resume still starts fresh');
     assert.doesNotMatch(wake, /ensureAgentSession\(key\)|isResumeOnly/, 'no ensure queued with its decision read before the wait');
   });
 
@@ -749,7 +749,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   it('a bot-made post waits while a command ends or replaces the conversation, and a replay during one leaves the limit-held prompts for the command\'s first prompt — so nothing reaches the new agent ahead of a move\'s bridge (review 26 #5)', () => {
     const postDeps = getBody('function createSessionPostDeps(', '/**\n * @description Write a scheduled run\'s prompt');
     assert.match(postDeps, /waitForConversationChange: \(conversationKey\) => conversationEndings\.waitForMessagesAccepted\(conversationKey\),/, 'every session post — a fire, a check\'s wake, a tracker post, the lost-work post — builds on these deps (`postToSession.test.ts` pins where the post waits)');
-    assert.match(getBody('function createLostWorkPostDeps(', 'function handleAgentError('), /\.\.\.createSessionPostDeps\(\),/);
+    assert.match(getBody('function createLostWorkPostDeps(', 'function handleAgentError('), /\.\.\.createSessionPostDeps\('bot'\),/);
     const replay = getBody('async function replayBufferedPrompts(', 'async function forwardPromptToLiveAgent(');
     const afterReplay = replay.slice(replay.indexOf('afterReplay: async () => {'));
     assert.ok(afterReplay.indexOf('if (conversationEndings.checkIsRefusingMessages(keyToString(key))) return;') >= 0, 'the held prompts are left for the command\'s first prompt');

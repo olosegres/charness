@@ -146,3 +146,86 @@ describe('StateStore: Claude account profiles', () => {
     assert.equal(turnedOff.checkIsClaudeAutoSwitchOnLimitEnabled(topicB), false);
   });
 });
+
+describe('StateStore: who made an account pick, and the waits for an account (the wake queue, plan B)', () => {
+  const topicC = makeTelegramKey(-1001111111111, 21);
+  const topicD = makeTelegramKey(-1001111111111, 22);
+
+  before(async () => {
+    // The first suite's stores are flushed and their folder gone: this suite tears down its own.
+    openStores.splice(0);
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-profiles-sources-'));
+    store = createStore();
+    await store.init();
+  });
+
+  after(() => removeStoreFolder(dataDir, openStores));
+
+  it('a pick keeps who made it; the same account picked by someone else changes only that; a cleared pick drops it; all survive a reload', async () => {
+    await store.upsertClaudeProfileRecord('work', { createdAt: '2026-10-01T00:00:00.000Z' });
+    await store.setClaudeProfileOverride(topicC, 'work', 'limit');
+    assert.equal(store.getClaudeProfileOverrideSource(topicC), 'limit');
+    await store.setClaudeProfileOverride(topicC, 'work', 'operator');
+    assert.equal(store.getClaudeProfileOverride(topicC), 'work');
+    assert.equal(store.getClaudeProfileOverrideSource(topicC), 'operator', 'the operator\'s pick of the same account pins it now');
+    await store.setClaudeProfileOverride(topicD, 'work');
+    assert.equal(store.getClaudeProfileOverrideSource(topicD), undefined, 'a pick with no source reads as before the sources were kept');
+    await store.flush();
+    const reloaded = createStore();
+    await reloaded.init();
+    assert.equal(reloaded.getClaudeProfileOverrideSource(topicC), 'operator');
+    await store.setClaudeProfileOverride(topicC, null);
+    assert.equal(store.getClaudeProfileOverrideSource(topicC), undefined);
+    await store.setClaudeProfileOverride(topicC, 'work', 'spread');
+    await store.removeClaudeProfileRecord('work');
+    assert.equal(store.getClaudeProfileOverrideSource(topicC), undefined, 'removing the account drops its picks and their sources');
+    await store.flush();
+    const onDisk = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
+    assert.equal(onDisk.claudeProfileOverrideSources, undefined, 'the empty map goes');
+  });
+
+  it('a wait for an account keeps when it began — its place in the queue — across a reload; marking it again keeps the first moment', async () => {
+    const before = Date.now();
+    await store.setWaitingForClaudeAccount(topicC, true);
+    const [first] = store.listClaudeAccountWaits();
+    assert.equal(keyToString(first.key), keyToString(topicC));
+    assert.ok(first.sinceMs >= before && first.sinceMs <= Date.now());
+    await store.setWaitingForClaudeAccount(topicC, true);
+    assert.equal(store.listClaudeAccountWaits()[0].sinceMs, first.sinceMs);
+    const reloaded = createStore();
+    await reloaded.init();
+    assert.deepEqual(reloaded.listClaudeAccountWaits().map((wait) => [keyToString(wait.key), wait.sinceMs]), [[keyToString(topicC), first.sinceMs]]);
+    assert.equal(reloaded.checkIsWaitingForClaudeAccount(topicC), true);
+    await store.setWaitingForClaudeAccount(topicC, false);
+    assert.equal(store.checkIsWaitingForClaudeAccount(topicC), false);
+    assert.deepEqual(store.listClaudeAccountWaits(), []);
+  });
+
+  it('a wait stored as a bare key (before the moment was kept) reads as begun at this boot, and ends like any', async () => {
+    await store.flush();
+    const statePath = path.join(dataDir, 'state.json');
+    const stored = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    stored.claudeAccountWaits = [keyToString(topicD)];
+    fs.writeFileSync(statePath, JSON.stringify(stored));
+    const bootAt = Date.now();
+    const reloaded = createStore();
+    await reloaded.init();
+    const [wait] = reloaded.listClaudeAccountWaits();
+    assert.equal(keyToString(wait.key), keyToString(topicD));
+    assert.ok(wait.sinceMs >= bootAt - 1_000 && wait.sinceMs <= Date.now());
+    await reloaded.setWaitingForClaudeAccount(topicD, false);
+    assert.deepEqual(reloaded.listClaudeAccountWaits(), []);
+  });
+
+  it('a limit mark keeps when it was set; the same mark again keeps that moment; clearing it drops both', async () => {
+    await store.upsertClaudeProfileRecord('team', { createdAt: '2026-10-01T00:00:00.000Z' });
+    store.setClaudeProfileLimitedUntil('team', '2026-12-16T15:00:00.000Z');
+    const setAt = store.getClaudeProfileRecord('team')?.limitedAt;
+    assert.ok(setAt !== undefined && Math.abs(Date.parse(setAt) - Date.now()) < 5_000);
+    store.setClaudeProfileLimitedUntil('team', '2026-12-16T15:00:00.000Z');
+    assert.equal(store.getClaudeProfileRecord('team')?.limitedAt, setAt);
+    store.setClaudeProfileLimitedUntil('team', null);
+    assert.equal(store.getClaudeProfileRecord('team')?.limitedUntil, undefined);
+    assert.equal(store.getClaudeProfileRecord('team')?.limitedAt, undefined);
+  });
+});

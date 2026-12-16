@@ -1161,6 +1161,7 @@ export const enDict: Record<string, string> = {
   'apiRetry.usageLimitResetNotice':
     '🚧 Usage limit reached — will auto-resume after reset (~{time}).',
   'apiRetry.resuming': '↻ Resuming…',
+  'accountLoad.wakeWaitNotice': '⏳ Waiting for a free account: {count} ahead',
   'apiRetry.conversationTailNotice': '↻ The provider rejected the last step — continuing…',
   'apiRetry.limitResetResuming':
     '✅ The limit window has reset — resuming work in this topic.',

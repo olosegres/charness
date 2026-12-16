@@ -1112,6 +1112,7 @@ export const zhDict: Record<string, string> = {
   'apiRetry.usageLimitResetNotice':
     '🚧 用量限制已达到 — 重置后自动恢复（~{time}）。',
   'apiRetry.resuming': '↻ 恢复中…',
+  'accountLoad.wakeWaitNotice': '⏳ 正在等待空闲账户：前面还有 {count} 个',
   'apiRetry.conversationTailNotice': '↻ 服务商拒绝了上一步 — 继续中…',
   'apiRetry.limitResetResuming': '✅ 限额窗口已重置——我继续本话题的工作。',
   'apiRetry.giveUp':

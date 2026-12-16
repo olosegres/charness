@@ -1117,6 +1117,7 @@ export const hiDict: Record<string, string> = {
   'apiRetry.usageLimitResetNotice':
     '🚧 उपयोग सीमा पहुँची — रीसेट के बाद स्वतः पुनः ( ~{time})।',
   'apiRetry.resuming': '↻ पुनः शुरू…',
+  'accountLoad.wakeWaitNotice': '⏳ खाली खाते की प्रतीक्षा: आगे {count}',
   'apiRetry.conversationTailNotice': '↻ प्रदाता ने पिछला चरण अस्वीकार कर दिया — जारी रखा जा रहा है…',
   'apiRetry.limitResetResuming': '✅ सीमा की अवधि रीसेट हो गई — मैं इस विषय में काम फिर शुरू कर रहा हूँ।',
   'apiRetry.giveUp':

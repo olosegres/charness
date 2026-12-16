@@ -72,6 +72,12 @@ export type ApiRetryEnsureOutcome = { ok: true } | { ok: false; reason: string; 
  */
 export type ResumeOnRungOutcome = 'moved' | 'waitingAgain' | 'notMoved';
 
+/**
+ * How the kick's wait for its account's slot ended (`accountLoad/wakeQueue.ts`): `admitted` on an account — the one it resumes on —,
+ * `goNow` with no slot (the conversation needs none: it is live, or not on a Claude backend), or `cancelled` (the wait was ended).
+ */
+export type ApiRetryWakeSlot = { kind: 'admitted'; account: string } | { kind: 'goNow' } | { kind: 'cancelled' };
+
 /** A message the kick posts into a topic (Telegram only — a tracker issue has no topic, R6). */
 export type ApiRetryTopicNotice =
   | { kind: 'noSession'; message: string }
@@ -110,6 +116,14 @@ export interface ApiRetryKickDeps {
    * limit waits for it before it resumes anything. Absent: no decision to wait for.
    */
   waitForLimitDecision?: (key: SessionKey, wait: UsageLimitWait) => Promise<void>;
+  /**
+   * The cold wake of a sleeping conversation waits for its account's slot (`accountLoad/wakeQueue.ts`) — `heldSinceMs` is when the wait
+   * fell due, `targetAccount` the Claude account a wait aimed at another rung resumes on. Awaited while the wait stays ARMED (prompts and
+   * scheduled runs keep being held into it). Absent: no queue.
+   */
+  awaitWakeSlot?: (key: SessionKey, options: { heldSinceMs: number; targetAccount?: string }) => Promise<ApiRetryWakeSlot>;
+  /** Record the move onto the account the queue admitted the wake on, before the session is ensured (nothing when it is the conversation's own). */
+  recordAdmittedAccount?: (key: SessionKey, account: string) => Promise<void>;
   /** Drop the retry's saved twin (`state.json`). */
   clearSavedRetry: (key: SessionKey) => void;
   /** Save when a limit probe ({@link ApiRetryTimerEntry.isLimitProbe}) fired: its saved twin goes, the memory must not. */
@@ -141,6 +155,12 @@ export interface ApiRetryKickDeps {
  * engine, and a record kept for a start that failed would only fire the kick again at
  * the next restart).
  *
+ * A kick of a SLEEPING Claude conversation first waits for its account's slot in the wake queue (`accountLoad/wakeQueue.ts`, plan
+ * `2026-12-14-account-load-and-context-caps` B), in the order of the moment the wait fell due: a reset never wakes a herd. The wait stays
+ * ARMED meanwhile — prompts and scheduled runs are still held into it, and a person who writes cancels it (and the queued wake) as
+ * before, so nothing resumes here. The account the queue admits is the one it resumes on: a wait aimed at a Claude rung resumes there
+ * with the rung's model, a plain one has the move recorded before its ensure. An OpenCode rung needs no slot.
+ *
  * It goes only if `entries` still holds THIS entry: a recurrence armed meanwhile (a
  * newer entry and its own saved record) or a cancel / give-up (entry gone, record
  * already cleared) must not be undone by an older kick. The in-memory entry itself is
@@ -167,6 +187,16 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
       return;
     }
   }
+  // The cold wake waits for its account's slot while the wait stays armed; a person who writes meanwhile cancels the wait (and the queued
+  // wake with it), and nothing resumes here. A wait aimed at a Claude rung resumes on the account the queue admits, with the rung's model.
+  const isTelegram = checkIsTelegramKey(key);
+  const aimedAccount = entry.resumeOn?.backend === 'claude' && entry.kind === 'usageLimit' ? entry.resumeOn.profile : undefined;
+  let admittedAccount: string | null = null;
+  if (deps.awaitWakeSlot && !(entry.resumeOn?.backend === 'opencode' && entry.kind === 'usageLimit')) {
+    const slot = await deps.awaitWakeSlot(key, { heldSinceMs: entry.fireAt, ...(aimedAccount === undefined ? {} : { targetAccount: aimedAccount }) });
+    if (deps.entries.get(k) !== entry || entry.timer === null) return;
+    if (slot.kind === 'admitted') admittedAccount = slot.account;
+  }
   // Claimed in the same tick the retry stops being armed (see `kicksInFlight`).
   deps.kicksInFlight.add(k);
   entry.timer = null;
@@ -184,13 +214,15 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
     // The switch posts its own plain notice and continue prompt; in a topic the pinned «resuming» notice still follows, so
     // a muted topic hears that the work resumed after the wait, as on the plain path. A tracker issue moves silently
     // (R6), and only onto a Claude account: the answer itself is what its requester waits for.
-    const isTelegram = checkIsTelegramKey(key);
     if (entry.resumeOn && entry.kind === 'usageLimit' && deps.resumeOnRung && checkIsLimitSwitchPossible(isTelegram, entry.resumeOn)) {
-      const outcome = await deps.resumeOnRung(key, entry.resumeOn);
+      const rung = entry.resumeOn.backend === 'claude' && admittedAccount !== null ? { ...entry.resumeOn, profile: admittedAccount } : entry.resumeOn;
+      const outcome = await deps.resumeOnRung(key, rung);
       if (outcome === 'moved' && isTelegram) deps.postTopicNotice(key, { kind: 'resuming', retryKind: entry.kind });
       // Waiting again, a new record replaced this one: nothing resumes now, and the `finally` below leaves that record alone.
       if (outcome !== 'notMoved') return;
     }
+    // The plain resume runs on the account the queue admitted it on: the move is recorded before the session is ensured.
+    if (admittedAccount !== null) await deps.recordAdmittedAccount?.(key, admittedAccount);
     // R26: the conversation the limit interrupted is the one resumed — the ensure brings a sleeping
     // session back by its id, for a topic as for a tracker issue (a fresh session would not know the work).
     const ensured = await deps.ensureSession(key);

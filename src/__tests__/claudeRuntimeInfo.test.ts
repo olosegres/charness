@@ -6,10 +6,12 @@ import * as path from 'node:path';
 import {
   claudeRuntimeInfoTailBytes,
   getClaudeContextWindowTokens,
+  parseClaudeNewestCallAtMs,
   parseClaudeNewestCallContextUsedTokens,
   parseClaudeRuntimeInfo,
   readClaudeContextUsedTokens,
   readClaudeFirstCallContextTokens,
+  readClaudeLastModelCallAtMsSync,
   readClaudeRuntimeInfo,
 } from '../utils/claudeRuntimeInfo';
 
@@ -356,4 +358,35 @@ test('the newest-call readers stop at the last compaction boundary: a big call, 
   // The same with the error record the fire meets after an interrupted turn (still behind the boundary's epoch, not before it).
   const errorAfterBoundary = JSON.stringify({ type: 'assistant', isApiErrorMessage: true, message: { role: 'assistant', model: '<synthetic>', content: [], usage: { input_tokens: 0, output_tokens: 0 } } });
   assert.equal(await readClaudeContextUsedTokens(writeLines([bigCall, boundaryRecord, summaryRecord, errorAfterBoundary])), null);
+});
+
+test('the last model call of a sleeping conversation (the wake queue\'s warm test): the newest real call\'s time — not a synthetic record, a sidechain or a user line after it', () => {
+  const call = (timestamp: string, extra: object = {}): string => JSON.stringify({
+    type: 'assistant', timestamp, message: { model: 'claude-opus-5-5', usage: { input_tokens: 10, cache_read_input_tokens: 1000, output_tokens: 5 } }, ...extra,
+  });
+  const tail = [
+    call('2026-12-16T09:00:00.000Z'),
+    call('2026-12-16T09:30:00.000Z'),
+    call('2026-12-16T09:40:00.000Z', { isSidechain: true }),
+    JSON.stringify({ type: 'assistant', timestamp: '2026-12-16T09:45:00.000Z', message: { model: '<synthetic>', usage: { input_tokens: 0 } } }),
+    JSON.stringify({ type: 'user', timestamp: '2026-12-16T09:50:00.000Z', message: { content: 'hi' } }),
+  ].join('\n');
+  assert.equal(parseClaudeNewestCallAtMs(tail), Date.parse('2026-12-16T09:30:00.000Z'));
+  assert.equal(parseClaudeNewestCallAtMs(JSON.stringify({ type: 'user', message: { content: 'x' } })), null, 'no call');
+  assert.equal(parseClaudeNewestCallAtMs(call('not a time')), null, 'a call without a readable time tells nothing');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-last-call-'));
+  try {
+    const transcript = path.join(dir, 'session.jsonl');
+    // The call far behind a long tail of other lines is past the tail the reader looks at: unknown, never a stale guess.
+    fs.writeFileSync(transcript, [call('2026-12-16T08:00:00.000Z'), createClaudeTailPaddingRecord(claudeRuntimeInfoTailBytes)].join('\n'));
+    assert.equal(readClaudeLastModelCallAtMsSync(transcript), null);
+    fs.appendFileSync(transcript, `\n${call('2026-12-16T09:30:00.000Z')}\n`);
+    assert.equal(readClaudeLastModelCallAtMsSync(transcript), Date.parse('2026-12-16T09:30:00.000Z'));
+    assert.equal(readClaudeLastModelCallAtMsSync(path.join(dir, 'missing.jsonl')), null, 'no file');
+    fs.writeFileSync(path.join(dir, 'empty.jsonl'), '');
+    assert.equal(readClaudeLastModelCallAtMsSync(path.join(dir, 'empty.jsonl')), null, 'an empty file');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

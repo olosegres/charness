@@ -1123,7 +1123,7 @@ describe('bot.ts wires the Jira connector (J5)', () => {
   it('an issue\'s next request resumes the issue\'s own session (D5) through the shared ensure, and counts as its user message (L-D5)', () => {
     const deps = botSource.slice(botSource.indexOf('function createJiraSessionDeps('), botSource.indexOf('export async function startBot('));
     assert.ok(!deps.includes('resumeSession:'), 'no Jira-only resume path: the ensure resumes a sleeping conversation for every platform');
-    assert.ok(deps.includes('const sessionPostDeps = createSessionPostDeps();'));
+    assert.ok(deps.includes("const sessionPostDeps = createSessionPostDeps('person');"), 'a requester\'s post is a person\'s: never queued for an account\'s slot');
     const personActivity = botSource.slice(botSource.indexOf('function notePersonActivity('));
     assert.match(personActivity, /^function notePersonActivity\(key: SessionKey\): void \{\n {2}noteThreadActivity\(key\);/, 'the person\'s activity restarts the idle countdown');
     assert.ok(!botSource.includes('async function ensureSessionByResume('), 'the separate resume helper is gone');

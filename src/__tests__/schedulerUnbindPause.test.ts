@@ -273,7 +273,7 @@ describe('the composition root wires the pause over the one clearing', () => {
   });
 
   it('the scheduler\'s delivery and the cancel tool delete through the same ports', () => {
-    assert.match(botSource, /createScheduleDelivery\(\{\s*\.\.\.createSessionPostDeps\(\),\s*\.\.\.checkStatusLinePorts,/);
+    assert.match(botSource, /createScheduleDelivery\(\{\s*\.\.\.createSessionPostDeps\('bot'\),\s*\.\.\.checkStatusLinePorts,/);
     assert.match(botSource, /deleteMessage: checkStatusLinePorts\.deleteMessage,/);
   });
 });

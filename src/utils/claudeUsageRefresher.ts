@@ -78,6 +78,11 @@ export interface ClaudeUsageRefresherDeps {
   refreshOpenCode?: (options: { maxAgeMs?: number; signal?: AbortSignal }) => Promise<void>;
   /** The OpenCode twin of a profile's give-up mark: their stored figures are marked stale with `reason`. */
   markOpenCodeStale?: (reason: string) => void;
+  /**
+   * Run once every poll of all profiles has ended (`refreshAll`, whoever asked for it): the new figures may let a waiting wake go
+   * (`accountLoad/wakeQueue.ts`) or clear a limit mark (`accountLoad/limitRecheck.ts`). Never throws into the poll: a throw is logged.
+   */
+  onPollEnded?: () => void;
   /** {@link claudeUsagePollDeadlineMs} unless a test sets it. */
   pollDeadlineMs?: number;
   now?: () => number;
@@ -234,6 +239,11 @@ export function createClaudeUsageRefresher(deps: ClaudeUsageRefresherDeps): Clau
           () => deps.markOpenCodeStale?.(usagePollGaveUpReason),
         ),
       ]);
+      try {
+        deps.onPollEnded?.();
+      } catch (e) {
+        log(`[usage] what follows a poll threw: ${e instanceof Error ? e.message : String(e)}`);
+      }
     })().finally(() => { inFlight = null; });
     return inFlight;
   }

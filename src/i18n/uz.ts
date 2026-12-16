@@ -1118,6 +1118,7 @@ export const uzDict: Record<string, string> = {
   'apiRetry.usageLimitResetNotice':
     '🚧 Foydalanish chegarasiga yetdi — reset dan keyin avtomatik davom etish (~{time}).',
   'apiRetry.resuming': '↻ Davom etilmoqda…',
+  'accountLoad.wakeWaitNotice': '⏳ Bo‘sh hisob kutilmoqda: oldinda {count}',
   'apiRetry.conversationTailNotice': '↻ Provayder oxirgi qadamni rad etdi — davom etyapman…',
   'apiRetry.limitResetResuming': '✅ Limit oynasi qayta tiklandi — bu mavzudagi ishni davom ettiraman.',
   'apiRetry.giveUp':

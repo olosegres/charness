@@ -1124,6 +1124,7 @@ export const ukDict: Record<string, string> = {
   'apiRetry.usageLimitResetNotice':
     '🚧 Ліміт вичерпано — продовжу автоматично після скидання (~{time}).',
   'apiRetry.resuming': '↻ Продовжую…',
+  'accountLoad.wakeWaitNotice': '⏳ Чекаю на вільний акаунт: попереду {count}',
   'apiRetry.conversationTailNotice': '↻ Провайдер відхилив останній крок — продовжую…',
   'apiRetry.limitResetResuming': '✅ Вікно ліміту скинуто — продовжую роботу в цій темі.',
   'apiRetry.giveUp':
