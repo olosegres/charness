@@ -1,9 +1,11 @@
 name: Release to npm
 
-# One workflow, three ways in (see DEVELOPMENT.md § Releases):
+# One workflow, two ways in, both on `main` only (see DEVELOPMENT.md § Releases):
 #   - the daily schedule: decides by itself whether anything shipped changed, tests, packs, publishes, then commits the version and tags;
-#   - a manual dispatch (bump / force / dryRun inputs);
-#   - a `v*` tag pushed by hand (`npm version <level>` locally, then push main with the tag).
+#   - a manual dispatch (bump / force / dryRun inputs).
+# A tag cannot publish: this file has no tag trigger, the gate's first step refuses any run that is not one of these two events on
+# exactly `refs/heads/main`, and the `release` environment (the only one npm's trusted publisher accepts) admits the `main` branch only
+# — the last also stops an OLDER copy of this file that a tag may still start.
 # Publishing uses npm trusted publishing (OIDC, provenance, no npm token anywhere): the package's Trusted
 # Publisher on npmjs.com names this repository, this file name and the `release` environment.
 #
@@ -23,18 +25,17 @@ name: Release to npm
 # actions by commit), but a process an earlier step left behind runs as the same user and could still read a later step's token: the
 # job is the boundary, not the step. npm is pinned to an exact version.
 #
-# The jobs are ONE run on purpose: a tag pushed with GITHUB_TOKEN does not start another workflow run, so the release's own tag push
-# cannot publish twice.
+# The jobs are ONE run on purpose: a push made with GITHUB_TOKEN starts no other workflow run, so the release's own push of `main` and
+# the tag starts nothing.
 #
 # The suite is not run here when the exact commit already passed in the `Tests` workflow (test.yml, every push to main): the
 # release looks that run up by the commit's SHA. Passed → go on; no run at all → run the suite here; red or still running → the
-# daily run releases nothing that day (green, with the reason), a dispatch or a hand-pushed tag fails. The release commit may
-# differ from the tested one only in package.json's version line, the shrinkwrap's two and CHANGELOG.md — checked before packing and
-# again before committing. A hand-pushed tag is gated through its PARENT's run when the tag is only that bump (its own run is
-# usually still going).
+# daily run releases nothing that day (green, with the reason), a dispatch fails. The release commit may differ from the tested one
+# only in package.json's version line, the shrinkwrap's two and CHANGELOG.md — checked before packing and again before committing.
 on:
   schedule:
-    # 09:17 Tbilisi, off the top of the hour: GitHub delays scheduled runs at :00.
+    # 09:17 Tbilisi, off the top of the hour: GitHub delays scheduled runs at :00. GitHub starts a scheduled run when its load
+    # allows, often hours later (DEVELOPMENT.md § Releases); a release needed at a given hour is a dispatch.
     - cron: '17 9 * * *'
       timezone: Asia/Tbilisi
   workflow_dispatch:
@@ -52,9 +53,6 @@ on:
         description: 'Everything except the npm publish, the push and the GitHub Release; prints the plan, the CHANGELOG diff, the notes and the package and install checks.'
         type: boolean
         default: false
-  push:
-    tags:
-      - 'v*'
 
 concurrency:
   group: release
@@ -77,14 +75,24 @@ jobs:
       proceed: ${{ steps.gate.outputs.proceed }}
       runSuite: ${{ steps.gate.outputs.runSuite }}
     steps:
+      # Always runs, before anything is checked out: the comparison is the shell's, case-sensitive (an expression's `!=` ignores case,
+      # so `refs/heads/Main` would pass it). src/__tests__/releaseEntryGuard.test.ts runs this very script.
       - name: Release only from main
-        if: github.event_name != 'push' && github.ref != 'refs/heads/main'
         run: |
-          echo "::error::Releases are cut from main only; this run is on ${GITHUB_REF}."
-          exit 1
+          case "${GITHUB_EVENT_NAME:-}" in
+            schedule | workflow_dispatch) ;;
+            *)
+              echo "::error::A release starts only from the daily schedule or a manual dispatch; this run is a '${GITHUB_EVENT_NAME:-}' event."
+              exit 1
+              ;;
+          esac
+          if [ "${GITHUB_REF:-}" != 'refs/heads/main' ]; then
+            echo "::error::Releases are cut from main only; this run is on '${GITHUB_REF:-}'."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The plan reads the commits since the last tag; a hand-pushed tag is gated through its parent.
+          # The plan reads the commits since the last tag.
           fetch-depth: 0
           persist-credentials: false
       # corepack BEFORE setup-node: the repo pins Yarn 4 in `packageManager`, the runner's global Yarn is 1.x.
@@ -97,28 +105,18 @@ jobs:
       - run: yarn install --immutable --mode=skip-build
       - name: Plan the release
         id: plan
-        if: github.event_name != 'push'
         env:
           INPUT_BUMP: ${{ inputs.bump }}
           INPUT_FORCE: ${{ inputs.force }}
         run: yarn tsx src/release/cli.ts plan --bump "${INPUT_BUMP:-auto}" --force "${INPUT_FORCE:-false}"
       - name: The version and the tag
         id: release
-        if: github.event_name == 'push' || steps.plan.outputs.kind == 'release'
+        if: steps.plan.outputs.kind == 'release'
         env:
           PLANNED: ${{ steps.plan.outputs.version }}
         run: |
-          if [ "${GITHUB_EVENT_NAME}" = push ]; then
-            version="$(node -p "require('./package.json').version")"
-            if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-              echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${version}."
-              exit 1
-            fi
-          else
-            version="${PLANNED}"
-          fi
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+          echo "version=${PLANNED}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${PLANNED}" >> "$GITHUB_OUTPUT"
       # npm holding a version (not this run's) newer than the newest one both tagged and on npm means a release published and did not
       # finish: releasing another version now would lose that one for good (its bump moves package.json past it). The run stops until
       # it is finished.
@@ -127,20 +125,13 @@ jobs:
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: yarn tsx src/release/cli.ts check-registry --version "${VERSION}"
-      # The exact commit this run releases: what the Tests workflow says about it decides everything below. A hand-pushed tag's commit was
-      # pushed this very moment, so its own Tests run is usually still going: when its PARENT passed and the tag differs from it only in
-      # the version and the CHANGELOG, the parent's run is the gate (otherwise the tagged commit's own run decides).
+      # The exact commit this run releases: what the Tests workflow says about it decides everything below.
       - name: Tests of this commit (the Tests workflow's result)
         id: gate
         if: steps.release.outcome == 'success'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          if [ "${GITHUB_EVENT_NAME}" = push ]; then
-            yarn tsx src/release/cli.ts test-gate --through-parent
-          else
-            yarn tsx src/release/cli.ts test-gate
-          fi
+        run: yarn tsx src/release/cli.ts test-gate
 
   test:
     # The suite, only when no Tests run covers the commit: the Tests workflow itself, so it has every tool its flows need. It installs
@@ -186,10 +177,8 @@ jobs:
       # The lockfile only, and no package's install script: the build needs none (tsc), the tarball holds none of node_modules.
       - run: yarn install --immutable --mode=skip-build
       - name: Apply the version (package.json, npm-shrinkwrap.json, CHANGELOG.md)
-        if: github.event_name != 'push'
         run: yarn tsx src/release/cli.ts apply "$VERSION"
       - name: The release is the tested commit plus its version bump
-        if: github.event_name != 'push'
         run: yarn tsx src/release/cli.ts verify-delta --base "${GITHUB_SHA}"
       - name: The package carries the release's version
         id: manifest
@@ -207,7 +196,6 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/release-package"
           yarn tsx src/release/cli.ts notes "$VERSION" > "${RUNNER_TEMP}/release-package/release-notes.md"
       - name: What the release changes
-        if: github.event_name != 'push'
         run: |
           {
             echo "### Release ${VERSION}"
@@ -304,7 +292,6 @@ jobs:
       - name: The tarball is the one the package job packed
         run: echo "${SHA256}  ${RUNNER_TEMP}/release-package/${TARBALL}" | sha256sum -c -
       - name: The release commit merges into main (here only; nothing is pushed)
-        if: github.event_name != 'push'
         run: yarn tsx src/release/cli.ts commit-release "$VERSION" --check --tarball "${RUNNER_TEMP}/release-package/${TARBALL}" --base "${GITHUB_SHA}"
       - name: Install check
         run: yarn tsx src/release/cli.ts check-install --tarball "${RUNNER_TEMP}/release-package/${TARBALL}" --version "$VERSION"
@@ -356,8 +343,7 @@ jobs:
   release:
     # Once npm has the version, the repository gets it: the release commit (the tested commit plus the version files out of the very
     # tarball npm has), the tag, main, then the GitHub Release. The only job that can write; it runs no install script, its checkout keeps
-    # no credentials, and the token is in the environment of the plain-git push steps and the Release step only. A hand-pushed tag is in
-    # the repository already: only the licence's fixed-text tag (when GitHub has none yet) and its GitHub Release are made here.
+    # no credentials, and the token is in the environment of the plain-git push step and the Release step only.
     needs: [gate, package, publish]
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
@@ -377,7 +363,6 @@ jobs:
           path: ${{ runner.temp }}/release-package
       - name: The tarball is the one npm has (the one the package job packed)
         run: echo "${SHA256}  ${RUNNER_TEMP}/release-package/${TARBALL}" | sha256sum -c -
-      # Also for a hand-pushed v* tag: its release creates the licence's fixed-text tag when GitHub has none yet.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the merge with main
@@ -393,13 +378,12 @@ jobs:
       # main, all locally; it says whether a re-run finds the tag pushed already.
       - name: Commit the version, tag it, merge main if it moved (locally, no token)
         id: prepare
-        if: github.event_name != 'push'
         run: yarn tsx src/release/cli.ts commit-release "$VERSION" --prepare --tarball "${RUNNER_TEMP}/release-package/${TARBALL}" --base "${GITHUB_SHA}"
       # The only step with the push token: plain git, no package's code. The token reaches git as an http header through this step's
       # environment (masked); no file keeps it. A push refused because main moved in the seconds since the merge: re-run failed jobs.
       # The licence's fixed-text tag (LICENSE's Required Notice names it) goes in the same atomic push when GitHub has none yet.
       - name: Push main and the tags
-        if: github.event_name != 'push' && steps.prepare.outputs.isPushed != 'true'
+        if: steps.prepare.outputs.isPushed != 'true'
         env:
           PUSH_TOKEN: ${{ github.token }}
           LICENSE_TAG: ${{ steps.prepare.outputs.licenseTag }}
@@ -411,22 +395,6 @@ jobs:
             echo "::error title=npm has ${VERSION}, the repository not yet::The push of ${TAG} was refused. npm has ${VERSION} already: re-run this run's failed jobs (the release job merges main again and pushes), or finish by hand (DEVELOPMENT.md § Releases, npm has a version the repository does not)."
             exit 1
           fi
-      # A hand-pushed v* tag: the release CLI (no token) creates the licence's tag on the tagged commit when GitHub has none yet,
-      # refusing one that holds another text; the next step (plain git, the token) pushes it.
-      - name: The licence's fixed-text tag (hand-pushed release)
-        id: licenseTagOnPush
-        if: github.event_name == 'push'
-        run: yarn tsx src/release/cli.ts prepare-license-tag
-      - name: Push the licence's tag (hand-pushed release)
-        if: github.event_name == 'push' && steps.licenseTagOnPush.outputs.licenseTag != ''
-        env:
-          PUSH_TOKEN: ${{ github.token }}
-          LICENSE_TAG: ${{ steps.licenseTagOnPush.outputs.licenseTag }}
-        run: |
-          basic="$(printf 'x-access-token:%s' "${PUSH_TOKEN}" | base64 -w0)"
-          echo "::add-mask::${basic}"
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic}"
-          git push origin "refs/tags/${LICENSE_TAG}"
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
