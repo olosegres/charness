@@ -382,7 +382,7 @@ import {
 } from './utils/claudeLivenessAction';
 import { formatIsoLocalOffset } from './utils/isoTimestamp';
 import { getThreadEffortView, setInstanceDefaultEffortReader, type ThreadEffortView } from './effortLevels';
-import { createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTodoSettingsReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, saveInstanceSettingsChange } from './instanceSettings';
+import { createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTodoSettingsReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot, saveInstanceSettingsChange } from './instanceSettings';
 import { readTaskAgentLimit, type TaskAgentLimitSources } from './trackers/taskAgentLimit';
 import { TaskAgentSlots } from './trackers/taskAgentSlots';
 import { checkIsBotSkillsEnabled, createBotSkillsReader, readBotSkillsInstanceValue, setBotSkillsReader, type BotSkillsSources } from './utils/botSkills';
@@ -517,13 +517,12 @@ import {
   skipArmedRetryCallbackPrefix,
 } from './utils/autoContinueOnLimit';
 import {
-  getOpenCodeAuthFilePath,
   getOpenCodeStoreDataHome,
   parseOAuthCallbackFromReply,
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, formatOpenCodeAccountTitle, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
 import { createPendingOpenCodeMoves, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
-import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, readOpenCodeAccounts, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeAccount, type OpenCodeProfile } from './utils/openCodeProfiles';
+import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, readOpenCodeAccounts, readOpenCodeStoreUsageCredentials, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeAccount, type OpenCodeProfile } from './utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
@@ -579,7 +578,7 @@ import {
   type ClaudeProfileUsability,
 } from './utils/claudeAuthRefusal';
 import { createNewOpenCodeLogins } from './utils/openCodeNewLogins';
-import { createOpenCodeUsagePoller, readOpenCodeCredentials } from './utils/openCodeUsage';
+import { createOpenCodeUsagePoller } from './utils/openCodeUsage';
 import { refreshUsageWithinBudget } from './utils/usageRefreshBudget';
 import { resolveClaudeLimitedUntil } from './utils/claudeLimitSwitch';
 import { checkIsLimitSwitchPossible, decideAimedWaitEnd, decideLimitSwitch, type LimitWaitTarget } from './utils/limitSwitchPlan';
@@ -9970,11 +9969,12 @@ async function applyClaudeProfileEverywhere(): Promise<void> {
 
 /** The OpenCode providers' usage (`utils/openCodeUsage.ts`): polled with the Claude profiles below, cached in `state.json`. */
 const openCodeUsagePoller = createOpenCodeUsagePoller({
-  readCredentials: () => readOpenCodeCredentials(getOpenCodeAuthFilePath({ XDG_DATA_HOME: getOpenCodeStoreDataHome() })),
+  readCredentials: () => readOpenCodeStoreUsageCredentials(getOpenCodeStoreDataHome(), readOpenCodeWorkerRoot()),
   getRecord: (providerId) => state.getOpenCodeProviderUsage(providerId),
   saveRecord: (providerId, record) => state.setOpenCodeProviderUsage(providerId, record),
 });
 const openCodeWorkerAccounts = createOpenCodeWorkerAccounts({
+  getWorkerRoot: readOpenCodeWorkerRoot,
   getDataDir: resolveDataDir,
   getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeStoreDataHome() }),
   getStoreUsage: (provider) => state.getOpenCodeProviderUsage(provider),
@@ -10230,7 +10230,7 @@ async function detectFallbackOptions(): Promise<FallbackDetection> {
 
 /** Every OpenCode account of this instance (`readOpenCodeAccounts`), with the provider catalog read (or peeked) by the caller. */
 function readOpenCodeAccountsOfCatalog(catalog: OpenCodeProviderCatalog | null): ReturnType<typeof readOpenCodeAccounts> {
-  return readOpenCodeAccounts({ dataDir: resolveDataDir(), storeDataHome: getOpenCodeStoreDataHome(), catalog, env: process.env, storeLabels: state.getOpenCodeDefaultLabels() });
+  return readOpenCodeAccounts({ dataDir: resolveDataDir(), storeDataHome: getOpenCodeStoreDataHome(), workerRoot: readOpenCodeWorkerRoot(), catalog, env: process.env, storeLabels: state.getOpenCodeDefaultLabels() });
 }
 
 /**

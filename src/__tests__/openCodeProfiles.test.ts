@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { getOpenCodeAuthFilePath } from '../utils/openCodeAuthLogin';
 import { checkClaudeProfileLabel } from '../utils/claudeProfileLabels';
@@ -27,6 +28,7 @@ import {
   listOpenCodeProviderKeyVariables,
   listOpenCodeAccounts,
   readOpenCodeAccounts,
+  readOpenCodeStoreUsageCredentials,
   listOpenCodeProfiles,
   readOpenCodeProfiles,
   removeOpenCodeProfile,
@@ -36,6 +38,7 @@ import {
 } from '../utils/openCodeProfiles';
 import { parseOpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import { mergeClaudeUsageSnapshot } from '../utils/claudeUsage';
+import { createOpenCodeUsagePoller, fetchChatGptUsage, type OpenCodeProviderUsageRecord, type OpenCodeUsageReader } from '../utils/openCodeUsage';
 
 function createTempDirectory(context: { after: (fn: () => void) => void }, prefix: string): string {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -53,6 +56,86 @@ function createFixtureChatGptToken(email: string, plan: string): string {
   const claims = { 'https://api.openai.com/profile': { email }, 'https://api.openai.com/auth': { chatgpt_plan_type: plan, chatgpt_account_id: `acc-${email}` } };
   return `fixture.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.secret-signature`;
 }
+
+function writeWorkerLogin(root: string, id: string, value: object, active = 1): void {
+  const directory = path.join(root, id, 'data', 'opencode');
+  fs.mkdirSync(directory, { recursive: true });
+  const db = new DatabaseSync(path.join(directory, 'opencode.db'));
+  try {
+    db.exec('CREATE TABLE credential (integration_id TEXT, active INTEGER, value TEXT)');
+    db.prepare('INSERT INTO credential VALUES (?, ?, ?)').run('openai', active, JSON.stringify(value));
+  } finally {
+    db.close();
+  }
+}
+
+test('OpenCode 2 worker logins replace expired Plus figures for both the board and worker report', async (context) => {
+  const directory = createTempDirectory(context, 'worker-limits-');
+  const storeDataHome = path.join(directory, 'store');
+  const work = createOpenCodeProfile(directory, 'work', 'Work', 'openai');
+  const workerRoot = path.join(directory, 'workers');
+  for (const [id, home] of [['default', storeDataHome], ['work', work.dataHome]]) {
+    const email = `${id}@example.com`;
+    writeAuth(home, { openai: { type: 'oauth', access: createFixtureChatGptToken(email, 'plus'), expires: 1 } });
+    writeWorkerLogin(workerRoot, id, { type: 'oauth', access: createFixtureChatGptToken(email, 'pro'), expires: Date.now() + 60000, metadata: { accountID: id } });
+  }
+  fs.writeFileSync(path.join(workerRoot, 'accounts.json'), JSON.stringify([{ id: 'default' }, { id: 'work' }]));
+  const board = readOpenCodeAccounts({ dataDir: directory, storeDataHome, catalog: null, env: {}, storeLabels: {}, workerRoot });
+  assert.deepEqual(board.accounts.map(account => account.plan), ['pro', 'pro']);
+  const openai: OpenCodeUsageReader = credential => fetchChatGptUsage(credential, {
+    fetchImpl: async (_, { headers }) => {
+      const id = headers['ChatGPT-Account-Id'];
+      const valid = headers.Authorization === `Bearer ${createFixtureChatGptToken(`${id}@example.com`, 'pro')}`;
+      return { status: valid ? 200 : 401, json: async () => ({ rate_limit: {
+        primary_window: { used_percent: 5 }, secondary_window: { used_percent: id === 'work' ? 23 : 42 },
+      } }) };
+    },
+  });
+  let store: OpenCodeProviderUsageRecord | undefined;
+  const named: Record<string, OpenCodeAccountUsageRecord> = {};
+  const accounts = createOpenCodeWorkerAccounts({
+    getDataDir: () => directory, getDefaultEnv: () => ({ XDG_DATA_HOME: storeDataHome }), getWorkerRoot: () => workerRoot,
+    getStoreUsage: () => store, getStoreLabels: () => ({}), getEnv: () => ({ XDG_CACHE_HOME: directory }),
+    usageStore: { getAll: () => named, save: (id, record) => { named[id] = record; }, remove: id => { delete named[id]; } },
+    readers: { openai },
+  });
+  await createOpenCodeUsagePoller({
+    readCredentials: () => readOpenCodeStoreUsageCredentials(storeDataHome, workerRoot),
+    getRecord: () => store, saveRecord: (_, record) => { store = record; }, readers: { openai },
+  }).refreshAll();
+  await accounts.refreshAll({});
+  assert.deepEqual(accounts.getAccounts().map(account => [account.plan, account.usage?.buckets.map(bucket => bucket.percent)]),
+    [['pro', [5, 42]], ['pro', [5, 23]]]);
+  assert.equal(accounts.getNamedLoginUsage('work')?.buckets[1].percent, 23);
+  assert.doesNotMatch(JSON.stringify([board, accounts.getAccounts(), store, named]), /secret-signature/);
+});
+
+test('unusable or unregistered OpenCode 2 homes leave the V1 subscription in effect', (context) => {
+  const directory = createTempDirectory(context, 'worker-fallback-');
+  const storeDataHome = path.join(directory, 'store');
+  const original = createFixtureChatGptToken('user@example.com', 'plus');
+  writeAuth(storeDataHome, { openai: { type: 'oauth', access: original } });
+  const valid = { type: 'oauth', access: createFixtureChatGptToken('user@example.com', 'pro'), expires: Date.now() + 60000 };
+  for (const [scenario, value] of Object.entries({
+    expired: { ...valid, expires: 1 }, inactive: valid, key: { type: 'key' }, missing: valid, removed: valid, disabled: valid, malformed: {},
+    linked: valid, corrupt: valid, invalidHeader: { ...valid, access: 'invalid\nvalue' },
+  })) {
+    const workerRoot = path.join(directory, scenario);
+    fs.mkdirSync(workerRoot);
+    if (scenario === 'linked') {
+      writeWorkerLogin(workerRoot, 'another', value);
+      fs.symlinkSync('another', path.join(workerRoot, 'default'), 'dir');
+    } else if (scenario !== 'missing') {
+      writeWorkerLogin(workerRoot, 'default', value, scenario === 'inactive' ? 0 : 1);
+    }
+    fs.writeFileSync(path.join(workerRoot, 'accounts.json'), JSON.stringify(scenario === 'removed' ? [] : [{ id: 'default' }]));
+    if (scenario === 'disabled') fs.writeFileSync(path.join(workerRoot, 'disabled'), '');
+    if (scenario === 'corrupt') fs.writeFileSync(path.join(workerRoot, 'accounts.json'), '{');
+    const accounts = listOpenCodeAccounts({ dataDir: directory, storeDataHome, catalog: null, env: {}, storeLabels: {}, workerRoot });
+    assert.equal(accounts[0].plan, 'plus', scenario);
+    assert.ok(readOpenCodeStoreUsageCredentials(storeDataHome, workerRoot)?.openai.accessToken === original, scenario);
+  }
+});
 
 test('named OpenCode profiles reject unsafe ids and providers and never reuse a credential directory', (context) => {
   const directory = createTempDirectory(context, 'open-code-profiles-');

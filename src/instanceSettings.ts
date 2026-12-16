@@ -1,4 +1,5 @@
 import * as os from 'os';
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import {
   assertMayWriteConfigDirFile,
@@ -70,6 +71,8 @@ export interface InstanceSettings {
   limitReminders: { everyMinutes: LimitReminderChoice | null };
   /** The address paired runners dial to reach this machine's sshd (`/runners` asks once); `null` = not chosen yet. */
   runnerHost: HubAddress | null;
+  /** Optional parent of the OpenCode 2 worker homes, for ChatGPT usage only. */
+  openCodeWorkerRoot: string | null;
   /** The worker roles the operator changed (`/workers`, `utils/workerRoles.ts`); a role it does not name holds its built-in value. */
   workerRoles: WorkerRolesSetting;
   /**
@@ -174,6 +177,7 @@ const rawSettingsSchema = z.strictObject({
     everyMinutes: z.number().refine(checkIsLimitReminderChoice, { message: `must be one of ${limitReminderChoices.join(', ')} (minutes; 0 = off)` }).optional(),
   }).optional(),
   runnerHost: z.strictObject({ host: hubHostSchema, port: hubPortSchema }).optional(),
+  openCodeWorkerRoot: z.string().refine(isAbsolute, 'must be an absolute path').optional(),
   workerRoles: workerRolesSchema.optional(),
   compaction: z.strictObject({
     /** `0` = off: only the idle mark compacts. */
@@ -186,7 +190,7 @@ const rawSettingsSchema = z.strictObject({
 
 /** @description The settings of an instance that has no `settings.json`: nothing set. */
 export function createEmptyInstanceSettings(): InstanceSettings {
-  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null } };
+  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, openCodeWorkerRoot: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null } };
 }
 
 /**
@@ -214,6 +218,7 @@ export function validateInstanceSettings(parsedJson: object): ConfigValidation<I
       todo: { isEnabled: parsed.data.todo?.isEnabled ?? null, reminderMinutes: parsed.data.todo?.reminderMinutes ?? null },
       limitReminders: { everyMinutes: parsed.data.limitReminders?.everyMinutes ?? null },
       runnerHost: parsed.data.runnerHost ?? null,
+      openCodeWorkerRoot: parsed.data.openCodeWorkerRoot ?? null,
       workerRoles: readStoredWorkerRoles(parsed.data.workerRoles),
       compaction: {
         idleMinutes: parsed.data.compaction?.idleMinutes ?? null,
@@ -271,6 +276,7 @@ export function saveInstanceSettings(filePath: string, settings: InstanceSetting
       }),
     ...(settings.limitReminders.everyMinutes === null ? {} : { limitReminders: { everyMinutes: settings.limitReminders.everyMinutes } }),
     ...(settings.runnerHost === null ? {} : { runnerHost: { host: settings.runnerHost.host, port: settings.runnerHost.port } }),
+    ...(settings.openCodeWorkerRoot === null ? {} : { openCodeWorkerRoot: settings.openCodeWorkerRoot }),
     ...(Object.keys(settings.workerRoles).length === 0
       ? {}
       : { workerRoles: Object.fromEntries(workerRoleIds.flatMap((role) => {
@@ -436,6 +442,8 @@ export function createLimitRemindersSettingsReader(getFilePath: () => string, lo
 export function createRunnerHostReader(getFilePath: () => string, logError: (line: string) => void): () => HubAddress | null {
   return createSettingsPartReader(getFilePath, logError, (settings) => settings.runnerHost);
 }
+
+export const readOpenCodeWorkerRoot = createSettingsPartReader(() => getInstanceSettingsPath(), (line) => console.error(line), settings => settings.openCodeWorkerRoot);
 
 /**
  * @description The reader of the worker roles (`/workers`, `utils/workerRoles.ts`): `workerRoles`, re-read when the file changes — a

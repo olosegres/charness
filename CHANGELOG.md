@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**Charness can now show the current ChatGPT plan and limits after you sign in through an OpenCode 2 worker.** Set `openCodeWorkerRoot` in `settings.json` to use matching worker logins for `/limits`, `/accounts` and `claude_profiles` when the original login has expired or still shows the old plan.
+
 ## 4.11.2 — 2026-12-16
 
 **A Mac runner whose iOS Simulator check failed once now tries again by itself, so it takes iOS jobs again as soon as the Simulator works.** Before, one failed check kept the Mac off iOS jobs until Xcode's version changed: after an Xcode update, a check that ran before an admin entered the password for Xcode's first-launch install found no `simctl`, and `charness runners` went on saying «ios: no (the iOS Simulator check failed …)» and refused `--needs ios` long after the Simulator worked — a restart of the link did not help on an always-on Mac. Now a failed check is retried 10 minutes later, then after 20, 40, … minutes, at most every 3 hours while it keeps failing; when the check failed because `simctl` could not run at all, the runner asks `simctl` every 2 minutes and checks at once when it answers. A restart of the link checks again on every Mac, and `charness-runner ios-check` on the Mac checks now and prints the answer.

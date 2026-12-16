@@ -382,6 +382,14 @@ test('the task-agents reader: null with no file or field, the file\'s value (0 i
   assert.match(errors[0], /taskAgents\.maxConcurrent/);
 });
 
+test('openCodeWorkerRoot is opt-in, absolute and preserved when other settings change', () => {
+  assert.equal(createEmptyInstanceSettings().openCodeWorkerRoot, null);
+  assert.equal(validateInstanceSettings({ openCodeWorkerRoot: 'relative' }).ok, false);
+  saveInstanceSettings(settingsPath, createSettings({ openCodeWorkerRoot: os.tmpdir() }));
+  saveInstanceSettings(settingsPath, { ...loadInstanceSettingsForUpdate(settingsPath), autoUpdate: 'off' });
+  assert.equal(loadInstanceSettingsForUpdate(settingsPath).openCodeWorkerRoot, os.tmpdir());
+});
+
 test('runnerHost: the address paired runners dial — absent is null, a host and port round-trip through the file, a bad one is a named error', () => {
   assert.equal(createEmptyInstanceSettings().runnerHost, null);
   assert.deepEqual(validateInstanceSettings({}), { ok: true, config: createSettings({}) });

@@ -24,6 +24,7 @@ import { deriveClaudeProfileId, type ClaudeProfileNameEntry } from './claudeProf
 import { checkIsValidClaudeProfileName } from './claudeProfiles';
 import type { ClaudeUsageSnapshot } from './claudeUsage';
 import { getOpenCodeAuthFilePath, getOpenCodeDataHome } from './openCodeAuthLogin';
+import { readOpenCodeWorkerCredential } from './openCodeWorkerCredential';
 import { checkIsValidProviderId, compareOpenCodeProviders, getOpenCodeProviderName, type OpenCodeProviderCatalog } from './openCodeProviderCatalog';
 import {
   chatGptProviderId,
@@ -255,6 +256,23 @@ function getOpenCodeCredential(dataHome: string, provider: string): OpenCodeProv
   return readOpenCodeCredentials(getOpenCodeAuthFilePath({ XDG_DATA_HOME: dataHome }))?.[provider];
 }
 
+/** Only the usage and plan of an existing ChatGPT subscription use the worker login. */
+function getUsageCredential(id: string, provider: string, credential: OpenCodeProviderCredential | undefined, workerRoot?: string | null) {
+  if (!workerRoot || provider !== chatGptProviderId || credential?.kind !== 'subscription') return credential;
+  return readOpenCodeWorkerCredential(workerRoot, id) ?? credential;
+}
+
+function getNamedUsageCredential(profile: OpenCodeProfile, workerRoot?: string | null) {
+  return getUsageCredential(profile.id, profile.provider, getOpenCodeCredential(profile.dataHome, profile.provider), workerRoot);
+}
+
+export function readOpenCodeStoreUsageCredentials(storeDataHome: string, workerRoot: string | null) {
+  const credentials = readOpenCodeCredentials(getOpenCodeAuthFilePath({ XDG_DATA_HOME: storeDataHome }));
+  const subscription = getUsageCredential(openCodeStoreAccountId, chatGptProviderId, credentials?.[chatGptProviderId], workerRoot);
+  if (credentials && subscription) credentials[chatGptProviderId] = subscription;
+  return credentials;
+}
+
 /** @description Whether a named login holds a sign-in of its provider (a subscription, an API key or any other record). */
 export function checkIsOpenCodeProfileSignedIn(profile: OpenCodeProfile): boolean {
   return getOpenCodeCredential(profile.dataHome, profile.provider) !== undefined;
@@ -369,6 +387,7 @@ function getProviderEnvVar(catalog: OpenCodeProviderCatalog | null, provider: st
 
 export interface ListOpenCodeAccountsInput {
   dataDir: string;
+  workerRoot?: string | null;
   /** The `XDG_DATA_HOME` of OpenCode's own store (the shared server's). */
   storeDataHome: string;
   /** `GET /provider` of the shared server; `null` when it is not known — then only stored sign-ins and named logins are listed. */
@@ -439,7 +458,7 @@ export function readOpenCodeAccounts(input: ListOpenCodeAccountsInput): { accoun
   const storeCredentials = store.credentials ?? {};
   const storeProviders = new Set([...Object.keys(storeCredentials).filter(checkIsValidProviderId), ...(catalog?.connected ?? [])]);
   const storeAccounts = [...storeProviders].map((provider): OpenCodeAccount => {
-    const credential = storeCredentials[provider];
+    const credential = getUsageCredential(openCodeStoreAccountId, provider, storeCredentials[provider], input.workerRoot);
     const source = credential === undefined ? getStoreAccountSource(catalog, provider) : 'store';
     const envVar = source === 'env' ? getProviderEnvVar(catalog, provider, input.env) : undefined;
     return {
@@ -457,7 +476,7 @@ export function readOpenCodeAccounts(input: ListOpenCodeAccountsInput): { accoun
   });
   const named = readOpenCodeProfiles(input.dataDir);
   const namedAccounts = named.profiles.map((profile): OpenCodeAccount => {
-    const credential = getOpenCodeCredential(profile.dataHome, profile.provider);
+    const credential = getNamedUsageCredential(profile, input.workerRoot);
     return {
       id: profile.id,
       provider: profile.provider,
@@ -519,6 +538,7 @@ export function getOpenCodeAccountNameEntries(accounts: readonly OpenCodeAccount
  */
 export function createOpenCodeWorkerAccounts(options: {
   getDataDir: () => string;
+  getWorkerRoot?: () => string | null;
   getDefaultEnv: () => { XDG_DATA_HOME?: string; HOME?: string };
   /** What the pollers recorded for a provider's STORE login (`state.json` `openCodeProviderUsage`). */
   getStoreUsage: (provider: string) => OpenCodeProviderUsageRecord | undefined;
@@ -545,8 +565,9 @@ export function createOpenCodeWorkerAccounts(options: {
   }
 
   function getNamedLogins(profiles: readonly OpenCodeProfile[]) {
+    const workerRoot = options.getWorkerRoot?.();
     return profiles.map((profile) => {
-      const credential = getOpenCodeCredential(profile.dataHome, profile.provider);
+      const credential = getNamedUsageCredential(profile, workerRoot);
       const loginKey = credential === undefined ? null : getOpenCodeLoginKey(credential);
       const stored = options.usageStore.getAll()[profile.id];
       // The poller compares records by their JSON: it gets the record without the key, so an unchanged one is not saved again.
@@ -579,7 +600,7 @@ export function createOpenCodeWorkerAccounts(options: {
   function getAccounts(catalog: OpenCodeProviderCatalog | null = null): OpenCodeWorkerAccount[] {
     const storeDataHome = getOpenCodeDataHome(options.getDefaultEnv());
     const env = options.getEnv();
-    const { accounts } = readOpenCodeAccounts({ dataDir: options.getDataDir(), storeDataHome, catalog, env, storeLabels: options.getStoreLabels() });
+    const { accounts } = readOpenCodeAccounts({ dataDir: options.getDataDir(), storeDataHome, workerRoot: options.getWorkerRoot?.(), catalog, env, storeLabels: options.getStoreLabels() });
     const named = new Map(getNamedLogins(readNamedProfiles().profiles).map((login) => [login.profile.id, login]));
     const toWorkerAccount = (account: OpenCodeAccount): OpenCodeWorkerAccount => {
       const isStore = account.source !== 'named';

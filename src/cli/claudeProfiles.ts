@@ -52,7 +52,7 @@ import { readClaudeApiCreditAnchors } from '../utils/claudeApiCredit';
 import { claudeAuthRefusalWords } from '../utils/claudeAuthRefusal';
 import { buildClaudeProfilesCreditReport, buildClaudeProfileUsageViews } from '../utils/claudeProfileUsageViews';
 import { describeOpenCodeSubscription, formatClaudeUsageWindows } from '../utils/claudeProfilesAnswer';
-import { createWorkerRolesSettingsReader, getInstanceSettingsPath } from '../instanceSettings';
+import { createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot } from '../instanceSettings';
 import {
   buildWorkerRoleReportForQuery,
   checkIsWorkerRoleId,
@@ -186,6 +186,7 @@ function readOpenCodeWorkerAccounts(dataDir: string, stateFile: Readonly<Record<
     if (read !== undefined && checkIsRecord(record) && typeof record.loginKey === 'string') accountUsage[id] = { ...read, loginKey: record.loginKey };
   }
   return createOpenCodeWorkerAccounts({
+    getWorkerRoot: readOpenCodeWorkerRoot,
     getDataDir: () => dataDir,
     getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeStoreDataHome() }),
     getStoreUsage: (provider) => storeUsage.get(provider),
