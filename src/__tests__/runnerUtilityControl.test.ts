@@ -308,6 +308,19 @@ describe('ios-check: check the iOS Simulator again now (TGC-85)', () => {
     assert.equal(readIosCheckRequest(paths), null);
   });
 
+  it('taken, and a NEW request (a link restart) is pending before the next poll: still counted as taken — the wait is for the answer, not for a pickup (review 4, nit 1)', async () => {
+    pair();
+    const owner = createOwner(20 * seconds, Number.POSITIVE_INFINITY, { status: 'pass', xcode, reason: null });
+    const ownerThenRestart = (clockMs: number): void => {
+      owner(clockMs);
+      // In the same moment the owner took ours, the link restarts and asks again: the file is back, with another id.
+      if (clockMs === 20 * seconds) requestIosCheck(paths, clockMs);
+    };
+    assert.equal(await runIosRecheck(io, home, createRecheckDeps(ownerThenRestart)), 1);
+    assert.match(errors, /the check started but gave no answer in time/);
+    assert.doesNotMatch(errors, /did not see the request picked up/);
+  });
+
   it('off a Mac, and on an account that is not paired, there is nothing to check', async () => {
     assert.equal(await runIosRecheck(io, home, createRecheckDeps(() => undefined)), 1);
     assert.match(errors, /not paired/);

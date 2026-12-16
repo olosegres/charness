@@ -17,7 +17,7 @@ import { checkCanReadLid, createIoregReader, createLidWatcher } from './lidState
 import { createGuiAgentHealer, guiAgentHealIntervalMs, writeGuiAgentInstallFailure } from './guiAgentHeal';
 import { describeKeepAwakeMethod } from '../remoteRun/probe';
 import { createKeepAwakeDeps, startKeepAwake, type KeepAwake, type KeepAwakeState } from './keepAwake';
-import { createIosCheckDeps, createIosCheckLook, iosBootFailureReasonPrefix, iosCheckLongestMs, iosLookIntervalMs, readIosCheck, readIosCheckRequest, refreshIosCheck, requestIosCheck, type IosCheckRecord } from './iosCheck';
+import { createIosCheckDeps, createIosCheckLook, iosBootFailureReasonPrefix, iosCheckLongestMs, iosLookIntervalMs, readIosCheck, readIosCheckRequestId, refreshIosCheck, requestIosCheck, type IosCheckRecord } from './iosCheck';
 import { onStopSignals } from './stopSignals';
 import { createSilencerDeps, createSilencerLook, createSimulatorSilencer, silencerPollMs } from './simulatorSilencer';
 import { checkIsRunnerLinkProcess, createProcessControl, stopLocalLink, type ProcessControl } from './localLinkStop';
@@ -457,7 +457,8 @@ export async function runIosRecheck(io: CommandIo, homeDir: string = os.homedir(
       return 0;
     }
     const now = deps.now();
-    if (takenAtMs === null && readIosCheckRequest(paths) === null) takenAtMs = now;
+    // Taken: the file is gone, or it holds ANOTHER request — ours was taken and a new asking (a link restart) came after it.
+    if (takenAtMs === null && readIosCheckRequestId(paths) !== requestId) takenAtMs = now;
     if (takenAtMs === null && now - askedAtMs >= deps.pickupWaitMs) {
       io.stderr(`charness-runner: did not see the request picked up in time. It stays pending: the link (or, on an always-on Mac, the login session's agent) takes it at its next look or start. See \`charness-runner status\` and the log in ${paths.logsDir}.\n`);
       return 1;

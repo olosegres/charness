@@ -23,6 +23,7 @@ import {
   iosXcodeLookIntervalMs,
   planIosRecheck,
   readIosCheckRequest,
+  readIosCheckRequestId,
   requestIosCheck,
   takeIosCheckRequest,
   parseXcodeVersion,
@@ -449,8 +450,9 @@ describe('asking while a request is pending (review 3, warning 1)', () => {
     const first = requestIosCheck(paths, 5_000);
     assert.equal(requestIosCheck(paths, 5_000), first, 'same millisecond, still one request');
     assert.equal(requestIosCheck(paths, 6_000), first, 'a later asking (a link restart) joins it too');
-    assert.equal(fs.readFileSync(paths.iosCheckRequest, 'utf8').trim(), first);
+    assert.equal(readIosCheckRequestId(paths), first);
     assert.equal(takeIosCheckRequest(paths), first);
+    assert.equal(readIosCheckRequestId(paths), null);
     const second = requestIosCheck(paths, 7_000);
     assert.notEqual(second, first);
     assert.match(second, /^7000-[0-9a-f]{8}$/);

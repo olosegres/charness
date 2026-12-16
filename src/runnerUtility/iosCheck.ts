@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto';
 import { z } from 'zod';
 import { writeTextFileAtomically } from '../configDirFile';
 import { runCommand, type CommandRunner } from '../selfUpdate/commandRunner';
+import { getErrnoCode } from '../utils/errnoCode';
 import type { RunnerHomePaths } from './runnerHome';
 
 import { dataDirFs } from '../dataDirFs';
@@ -231,10 +232,6 @@ export function planIosRecheck(last: IosCheckRecord | null, isRequested: boolean
 /** How many times an asking tries again when the pending request it found was taken in between (one retry is the usual case). */
 const requestCreateAttempts = 5;
 
-function getErrorCode(error: unknown): string | undefined {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
-}
-
 /**
  * @description Ask whoever owns the check here (the link, or on an always-on Mac the login session's agent) for a new one at its next look, and return the
  * id of the request that will answer it. The file holds the request's id — when it was asked and a random part (`<ms>-<8 hex>`) — and the check that
@@ -254,17 +251,26 @@ export function requestIosCheck(paths: RunnerHomePaths, nowMs: number): string {
         dataDirFs.linkSync(temporaryPath, paths.iosCheckRequest);
         return id;
       } catch (error) {
-        if (getErrorCode(error) !== 'EEXIST') throw error;
+        if (getErrnoCode(error) !== 'EEXIST') throw error;
       }
       try {
         return fs.readFileSync(paths.iosCheckRequest, 'utf8').trim();
       } catch (error) {
-        if (getErrorCode(error) !== 'ENOENT') throw error;
+        if (getErrnoCode(error) !== 'ENOENT') throw error;
       }
     }
     throw new Error('the pending iOS check request kept changing while it was being joined');
   } finally {
     dataDirFs.rmSync(temporaryPath, { force: true });
+  }
+}
+
+/** @description The pending request's id as it is written (`<ms>-<8 hex>`, or an older runner's `<ms>`), or `null` when there is none. */
+export function readIosCheckRequestId(paths: RunnerHomePaths): string | null {
+  try {
+    return fs.readFileSync(paths.iosCheckRequest, 'utf8').trim();
+  } catch {
+    return null;
   }
 }
 
