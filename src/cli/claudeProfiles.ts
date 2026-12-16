@@ -173,7 +173,8 @@ function readOpenCodeWorkerAccounts(dataDir: string, stateFile: Readonly<Record<
   const readUsageRecord = (record: unknown): OpenCodeProviderUsageRecord | undefined => {
     if (!checkIsRecord(record) || (record.authKind !== 'subscription' && record.authKind !== 'apiKey' && record.authKind !== 'unknown')) return undefined;
     const usage = readStoredClaudeUsageSnapshot(record.usage);
-    return { authKind: record.authKind, ...(usage === undefined ? {} : { usage }) };
+    const rejectedWorkerTokenHash = typeof record.rejectedWorkerTokenHash === 'string' ? record.rejectedWorkerTokenHash : undefined;
+    return { authKind: record.authKind, ...(usage === undefined ? {} : { usage }), rejectedWorkerTokenHash };
   };
   const storeUsage = new Map<string, OpenCodeProviderUsageRecord>();
   for (const [provider, record] of Object.entries(readMap(stateFile.openCodeProviderUsage))) {

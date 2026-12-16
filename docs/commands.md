@@ -1133,13 +1133,19 @@ and the two settings (auto switch, wait for the reset):
   at once; a pick still inside the limit's scope (Fable again, or any model while the session or
   the shared weekly window is exhausted — Fable drains both too — or when the windows are unknown)
   only changes the model and the wait stays. A tap that switched answers with a short «✅ This topic runs on …».
-- **OpenCode usage.** A provider signed in through a **ChatGPT subscription** (the `openai`
-  provider with an `oauth` record in OpenCode's `auth.json`) shows its ~5 h and ~7 d
-  windows in the `/limits` message and in `/accounts`, read the way a Claude account's are: the stored
-  token as it is (never refreshed by the bot; an expired one marks the figures out of date),
-  every 10 minutes and when a screen opens, cached in `state.json`. API-key providers and
-  other subscriptions show only how they are signed in (`/accounts`); a model that hit a limit carries `⛔ <reset>` on its model page.
-  A failed read just leaves the provider without a usage line.
+- **OpenCode usage.** For each ChatGPT subscription (`openai` with an `oauth` record in OpenCode’s `auth.json`),
+  `/limits` shows the plan beside the account name, e.g. `Work (ChatGPT Pro)` or `Work (ChatGPT)` when the plan is unknown.
+  `/limits` and `/accounts` show the five-hour and weekly windows the provider reports; some plans have only a weekly window.
+  Charness checks every 10 minutes and when a screen opens, caching figures in `state.json`. It never refreshes tokens.
+  If a check fails, previous figures are marked stale; without figures there is no usage line.
+
+  With [`openCodeWorkerRoot`](../SETUP.md#instance-settings-settingsjson) set, these screens and `claude_profiles` prefer the
+  active OpenCode 2 worker login registered under the same ID (`default` for the store or the named login’s folder ID).
+  Charness reads the worker database read-only using Node’s built-in SQLite (enabled by default from 22.13).
+  If SQLite or the login is unavailable, disabled or expired, Charness uses the original login. If ChatGPT rejects
+  the worker token (401/403), Charness tries a valid original login once. On success it uses that login’s plan and
+  figures until the worker token changes. API keys and other subscriptions show only how they are signed in
+  (`/accounts`); a model that hit a limit carries `⛔ <reset>` on its model page.
 
 ### `/limits_autoswitch`
 

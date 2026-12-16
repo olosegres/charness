@@ -562,9 +562,9 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
       persisted.openCodeAccountUsage = accountUsage;
     });
     const board = await openLimitsBoard(fakeTelegram, driverA, topicA.threadId);
-    assert.match(board.message.text, /\n\nSecond \(ChatGPT\) — ⏱ 5h 91% 🔄 in 1h · week 58% 🔄 in 6d[^\n]*\n\n/, 'Second\'s windows, one blank line from the other entries');
+    assert.match(board.message.text, /\n\nSecond \(ChatGPT plus\) — ⏱ 5h 91% 🔄 in 1h · week 58% 🔄 in 6d[^\n]*\n\n/, 'Second\'s windows, one blank line from the other entries');
     assert.ok(!driverA.getKeyboardLabels(board.message).flat().some((label) => label.includes('Third')), 'a login with no models has no row');
-    assert.match(board.message.text, /\n\nThird \(ChatGPT\) — ⏱ 5h 33% 🔄 in 1h · week 12% 🔄 in 6d[^\n]*\n\n/, 'but keeps its usage entry (D23) — the main builder\'s fix of the S6 review\'s Warning 2');
+    assert.match(board.message.text, /\n\nThird \(ChatGPT plus\) — ⏱ 5h 33% 🔄 in 1h · week 12% 🔄 in 6d[^\n]*\n\n/, 'but keeps its usage entry (D23) — the main builder\'s fix of the S6 review\'s Warning 2');
   });
 
   it('/limits: a row button of the format before the revision (`lim_o_<i>`) answers «out of date» and acts on nothing (after the main builder\'s S6 fix)', async () => {
@@ -608,8 +608,8 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.match(usageLine, /^ {4}⏱ 5h 91% 🔄 in 1h · week 58% 🔄 in 6d/, status.text);
     assert.deepEqual(rest, [], 'no limit mark, no hint');
     const board = await openLimitsBoard(fakeTelegram, driverA, topicA.threadId);
-    const entry = board.message.text.split('\n\n').find((block) => block.startsWith('Second Plus (ChatGPT) — '));
-    assert.equal(usageLine.trimStart(), entry?.slice('Second Plus (ChatGPT) — '.length), `the /limits entry: ${board.message.text}`);
+    const entry = board.message.text.split('\n\n').find((block) => block.startsWith('Second Plus (ChatGPT plus) — '));
+    assert.equal(usageLine.trimStart(), entry?.slice('Second Plus (ChatGPT plus) — '.length), `the /limits entry: ${board.message.text}`);
   });
 
   it('⚙️ → 🗑 Remove a named login: its topics — mid-turn, waiting on its usage limit, with an armed retry of a temporary error — move to the store login with their conversations; a sign-in of it under way stops and leaves no auth.json', async () => {

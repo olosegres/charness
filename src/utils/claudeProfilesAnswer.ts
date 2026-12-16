@@ -218,7 +218,7 @@ function getWeeklySteps(buckets: readonly ClaudeUsageBucket[], isStale: boolean,
  * @description The picture an agent acts on, as a stable string: two answers whose fingerprints match tell it nothing new. The verdict
  * itself is always sent fresh, so this covers the account lists only: the model's windows; per Claude account its state (where the next
  * process goes, usable, why not), its weekly windows in 10-point steps and whether its five-hour window passed the launch ceiling, an
- * API account's credit marks; per signed-in OpenCode account the same steps and its launch environment.
+ * API account's credit marks; per signed-in OpenCode account its resolved plan, the same steps and its launch environment.
  */
 export function buildClaudeProfilesAnswerFingerprint(report: ClaudeProfilesReport, nowMs: number): string {
   const pickedName = getNextProcessProfile(report);
@@ -229,7 +229,7 @@ export function buildClaudeProfilesAnswerFingerprint(report: ClaudeProfilesRepor
   });
   const openCode = (report.openCodeAccounts ?? []).filter((account) => account.loggedIn).map((account) => {
     const buckets = account.usage?.buckets ?? [];
-    return `${account.id}/${account.provider}:${getWeeklySteps(buckets, account.usage?.isStale === true, nowMs)}${getSessionCeilingMark(buckets, nowMs)}:${account.env.XDG_DATA_HOME}:${account.unsetEnv.join(',')}`;
+    return `${account.id}/${account.provider}:${account.plan ?? ''}:${getWeeklySteps(buckets, account.usage?.isStale === true, nowMs)}${getSessionCeilingMark(buckets, nowMs)}:${account.env.XDG_DATA_HOME}:${account.unsetEnv.join(',')}`;
   });
   return [report.relevantBuckets.join(','), ...claude, '|', ...openCode].join(';');
 }

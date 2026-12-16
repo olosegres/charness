@@ -45,6 +45,8 @@ export type OpenCodeAuthKind = 'subscription' | 'apiKey' | 'unknown';
 export interface OpenCodeProviderUsageRecord {
   authKind: OpenCodeAuthKind;
   usage?: ClaudeUsageSnapshot;
+  /** V1 answered after a worker refusal. Only that exact worker token is bypassed. */
+  rejectedWorkerTokenHash?: string;
 }
 
 /** A window up to this long counts as the short (5-hour) one, a longer window as the weekly one. */
@@ -60,6 +62,8 @@ export interface OpenCodeProviderCredential {
   /** Epoch ms; `null` when the record carries none. */
   expiresAtMs: number | null;
   accountId: string | null;
+  /** Original subscription to try once if the worker token is refused. */
+  fallback?: OpenCodeProviderCredential;
 }
 
 function readAuthKind(type: unknown): OpenCodeAuthKind {
@@ -169,6 +173,11 @@ export function getOpenCodeLoginKey(credential: OpenCodeProviderCredential): str
   return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 }
 
+/** Unlike a login key, this changes as soon as the worker renews its token. */
+export function getWorkerTokenHash(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
 function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
@@ -240,7 +249,7 @@ export interface OpenCodeUsagePollerDeps {
   /** `auth.json` as parsed; `null` when it is missing or unreadable (nothing is touched then). */
   readCredentials: () => Record<string, OpenCodeProviderCredential> | null;
   getRecord: (providerId: string) => OpenCodeProviderUsageRecord | undefined;
-  saveRecord: (providerId: string, record: OpenCodeProviderUsageRecord) => void;
+  saveRecord: (providerId: string, record: OpenCodeProviderUsageRecord, fallbackLoginKey?: string) => void;
   /** The reader of a provider's subscription usage; absent ⇒ none exists. Injectable so a test never reaches a network. */
   readers?: Readonly<Record<string, OpenCodeUsageReader>>;
   now?: () => number;
@@ -291,14 +300,27 @@ export function createOpenCodeUsagePoller(deps: OpenCodeUsagePollerDeps): OpenCo
     }
     const markStale = (reason: string): void => {
       logFailureOnce(providerId, previous, reason);
-      saveIfChanged(providerId, previous, { authKind: 'subscription', usage: markClaudeUsageSnapshotStale(previous?.usage, reason, now()) });
+      saveIfChanged(providerId, previous, { ...previous, authKind: 'subscription', usage: markClaudeUsageSnapshotStale(previous?.usage, reason, now()) });
     };
     if (credential.accessToken === null) { markStale('not signed in'); return; }
     if (credential.expiresAtMs !== null && credential.expiresAtMs <= now()) { markStale('token expired'); return; }
-    const result = await reader(credential, signal);
+    let result = await reader(credential, signal);
     if (signal?.aborted) return;
+    const fallback = credential.fallback;
+    let fallbackLoginKey: string | undefined;
+    let rejectedWorkerTokenHash = fallback ? undefined : previous?.rejectedWorkerTokenHash;
+    if (!result.ok && result.isAuthError && fallback?.accessToken && fallback.accessToken !== credential.accessToken
+      && (fallback.expiresAtMs === null || fallback.expiresAtMs > now())) {
+      result = await reader(fallback, signal);
+      if (signal?.aborted) return;
+      fallbackLoginKey = getOpenCodeLoginKey(fallback);
+      rejectedWorkerTokenHash = getWorkerTokenHash(credential.accessToken);
+    }
     if (!result.ok) { markStale(result.error); return; }
-    deps.saveRecord(providerId, { authKind: 'subscription', usage: mergeClaudeUsageSnapshot(previous?.usage, result.buckets, 'api', now()) });
+    deps.saveRecord(providerId, {
+      authKind: 'subscription', usage: mergeClaudeUsageSnapshot(previous?.usage, result.buckets, 'api', now()),
+      ...(rejectedWorkerTokenHash ? { rejectedWorkerTokenHash } : {}),
+    }, fallbackLoginKey);
   }
 
   function checkNeedsPoll(previous: OpenCodeProviderUsageRecord | undefined, maxAgeMs: number | undefined): boolean {
@@ -329,7 +351,7 @@ export function createOpenCodeUsagePoller(deps: OpenCodeUsagePollerDeps): OpenCo
     for (const [providerId, credential] of Object.entries(credentials)) {
       if (credential.kind !== 'subscription' || readers[providerId] === undefined) continue;
       const previous = deps.getRecord(providerId);
-      saveIfChanged(providerId, previous, { authKind: 'subscription', usage: markClaudeUsageSnapshotStale(previous?.usage, reason, now()) });
+      saveIfChanged(providerId, previous, { ...previous, authKind: 'subscription', usage: markClaudeUsageSnapshotStale(previous?.usage, reason, now()) });
     }
   }
 

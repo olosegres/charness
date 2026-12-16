@@ -175,6 +175,15 @@ describe('the short claude_profiles answer', () => {
 });
 
 describe('the repeat of an unchanged picture', () => {
+  it('a plan-only upgrade gets a fresh list on the next call even in the same usage band', () => {
+    const memo = createClaudeProfilesAnswerMemo();
+    const report = createReport();
+    memo.noteFullAnswer('topic', buildClaudeProfilesAnswerFingerprint(report, nowMs), nowMs);
+    const upgraded = { ...report, openCodeAccounts: report.openCodeAccounts?.map(account => account.id === 'second' ? { ...account, plan: 'Pro' } : account) };
+    const next = nowMs + minuteMs;
+    assert.equal(memo.getRepeatSince('topic', buildClaudeProfilesAnswerFingerprint(upgraded, next), next), null);
+  });
+
   it('the fingerprint ignores the clock and a move inside a 10-point step, and moves with the pick, a step, the five-hour ceiling, an account\'s state, an OpenCode account\'s environment', () => {
     const report = createReport();
     const base = buildClaudeProfilesAnswerFingerprint(report, nowMs);

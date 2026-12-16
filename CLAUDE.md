@@ -239,9 +239,11 @@ per-backend controls are optional methods the bot checks before calling.
   or the `/model` apply (a model named for the account it already runs does NOT pin an account pick); the other backend ⇒ the hand-over question
   (`backendSwitch.ts`, naming the model, which `executeBackendSwitch` pins) or the switch at once. The model list is the shared
   `commands/modelPage.ts` (`/model`, the add step, the board and `/accounts` provider pages feed it their own callbacks). OpenCode usage:
-  `utils/openCodeUsage.ts` reads a ChatGPT subscription's windows (an `oauth` record for `openai` in an `auth.json`; the token is
-  never refreshed or logged) into `state.openCodeProviderUsage` (the store login) and `state.openCodeAccountUsage` (each named login), polled with the Claude profiles; a failed read is a row without figures,
-  never an error report.
+  `utils/openCodeUsage.ts` polls ChatGPT subscriptions (`openai` OAuth in `auth.json`) with the Claude profiles into `state.openCodeProviderUsage`
+  (store) and `state.openCodeAccountUsage` (named). `/limits` shows `ChatGPT <plan>` or just `ChatGPT`. With `settings.json` `openCodeWorkerRoot`,
+  `utils/openCodeWorkerCredential.ts` prefers the same registered ID (`default` or named folder) in OpenCode 2 via read-only `node:sqlite`
+  (default from Node 22.13); unavailable SQLite or an unusable login falls back to V1. A worker 401/403 tries V1 once under the same signal;
+  success pins the plan, windows and login key to V1 until that worker token changes (`rejectedWorkerTokenHash`). Never refresh or log tokens.
 - **Display prefs.** `/thinking`, `/tool_results`, `/subagent` (+ `/verbosity`) are per-topic rendering prefs
   (`minimal|short|full`), never sent to the agent; only the sub-agent mode is read BY the adapters.
 - **Jira connector** (`src/connectors/jira/`). One issue = one conversation (`jira:<PROJECT>:<ISSUE-KEY>`);

@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { getOpenCodeAuthFilePath } from '../utils/openCodeAuthLogin';
 import { checkClaudeProfileLabel } from '../utils/claudeProfileLabels';
@@ -38,7 +38,7 @@ import {
 } from '../utils/openCodeProfiles';
 import { parseOpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import { mergeClaudeUsageSnapshot } from '../utils/claudeUsage';
-import { createOpenCodeUsagePoller, fetchChatGptUsage, type OpenCodeProviderUsageRecord, type OpenCodeUsageReader } from '../utils/openCodeUsage';
+import { createOpenCodeUsagePoller, fetchChatGptUsage, getOpenCodeLoginKey, type OpenCodeProviderUsageRecord, type OpenCodeUsageReader } from '../utils/openCodeUsage';
 
 function createTempDirectory(context: { after: (fn: () => void) => void }, prefix: string): string {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -57,10 +57,14 @@ function createFixtureChatGptToken(email: string, plan: string): string {
   return `fixture.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.secret-signature`;
 }
 
+const sqlite = process.getBuiltinModule('node:sqlite');
+const needsSqlite = { skip: sqlite ? false : 'worker fixtures require node:sqlite' };
+
 function writeWorkerLogin(root: string, id: string, value: object, active = 1): void {
+  assert.ok(sqlite);
   const directory = path.join(root, id, 'data', 'opencode');
   fs.mkdirSync(directory, { recursive: true });
-  const db = new DatabaseSync(path.join(directory, 'opencode.db'));
+  const db = new sqlite.DatabaseSync(path.join(directory, 'opencode.db'));
   try {
     db.exec('CREATE TABLE credential (integration_id TEXT, active INTEGER, value TEXT)');
     db.prepare('INSERT INTO credential VALUES (?, ?, ?)').run('openai', active, JSON.stringify(value));
@@ -69,7 +73,29 @@ function writeWorkerLogin(root: string, id: string, value: object, active = 1): 
   }
 }
 
-test('OpenCode 2 worker logins replace expired Plus figures for both the board and worker report', async (context) => {
+function createWorkerPollers(directory: string, openai: OpenCodeUsageReader) {
+  let store: OpenCodeProviderUsageRecord | undefined;
+  const named: Record<string, OpenCodeAccountUsageRecord> = {};
+  const accounts = createOpenCodeWorkerAccounts({
+    getDataDir: () => directory, getDefaultEnv: () => ({ XDG_DATA_HOME: path.join(directory, 'store') }),
+    getWorkerRoot: () => path.join(directory, 'workers'),
+    getStoreUsage: () => store, getStoreLabels: () => ({}), getEnv: () => ({ XDG_CACHE_HOME: directory }),
+    usageStore: { getAll: () => named, save: (id, record) => { named[id] = record; }, remove: id => { delete named[id]; } },
+    readers: { openai },
+  });
+  const poller = createOpenCodeUsagePoller({
+    readCredentials: accounts.readStoreUsageCredentials,
+    getRecord: () => store, saveRecord: (_, record) => { store = record; }, readers: { openai },
+  });
+  async function refresh(signal?: AbortSignal) {
+    await poller.refreshAll({ signal });
+    await accounts.refreshAll({ signal });
+    assert.doesNotMatch(JSON.stringify([accounts.getAccounts(), store, named]), /secret-signature/);
+  }
+  return { accounts, named, refresh };
+}
+
+test('OpenCode 2 worker logins replace expired Plus figures for the account list and worker report', needsSqlite, async (context) => {
   const directory = createTempDirectory(context, 'worker-limits-');
   const storeDataHome = path.join(directory, 'store');
   const work = createOpenCodeProfile(directory, 'work', 'Work', 'openai');
@@ -81,8 +107,8 @@ test('OpenCode 2 worker logins replace expired Plus figures for both the board a
     writeWorkerLogin(workerRoot, id, { type: 'oauth', access: createFixtureChatGptToken(email, plan), expires: Date.now() + 60000, metadata: { accountID: id } });
   }
   fs.writeFileSync(path.join(workerRoot, 'accounts.json'), JSON.stringify([{ id: 'default' }, { id: 'work' }]));
-  const board = readOpenCodeAccounts({ dataDir: directory, storeDataHome, catalog: null, env: {}, storeLabels: {}, workerRoot });
-  assert.deepEqual(board.accounts.map(account => account.plan), ['pro', 'Pro']);
+  const accountList = readOpenCodeAccounts({ dataDir: directory, storeDataHome, catalog: null, env: {}, storeLabels: {}, workerRoot });
+  assert.deepEqual(accountList.accounts.map(account => account.plan), ['pro', 'Pro']);
   const openai: OpenCodeUsageReader = credential => fetchChatGptUsage(credential, {
     fetchImpl: async (_, { headers }) => {
       const id = headers['ChatGPT-Account-Id'];
@@ -92,26 +118,66 @@ test('OpenCode 2 worker logins replace expired Plus figures for both the board a
       } }) };
     },
   });
-  let store: OpenCodeProviderUsageRecord | undefined;
-  const named: Record<string, OpenCodeAccountUsageRecord> = {};
-  const accounts = createOpenCodeWorkerAccounts({
-    getDataDir: () => directory, getDefaultEnv: () => ({ XDG_DATA_HOME: storeDataHome }), getWorkerRoot: () => workerRoot,
-    getStoreUsage: () => store, getStoreLabels: () => ({}), getEnv: () => ({ XDG_CACHE_HOME: directory }),
-    usageStore: { getAll: () => named, save: (id, record) => { named[id] = record; }, remove: id => { delete named[id]; } },
-    readers: { openai },
-  });
-  await createOpenCodeUsagePoller({
-    readCredentials: () => readOpenCodeStoreUsageCredentials(storeDataHome, workerRoot),
-    getRecord: () => store, saveRecord: (_, record) => { store = record; }, readers: { openai },
-  }).refreshAll();
-  await accounts.refreshAll({});
+  const { accounts, refresh } = createWorkerPollers(directory, openai);
+  await refresh();
   assert.deepEqual(accounts.getAccounts().map(account => [account.plan, account.usage?.buckets.map(bucket => bucket.percent)]),
     [['pro', [5, 42]], ['Pro', [5, 23]]]);
   assert.equal(accounts.getNamedLoginUsage('work')?.buckets[1].percent, 23);
-  assert.doesNotMatch(JSON.stringify([board, accounts.getAccounts(), store, named]), /secret-signature/);
+  assert.doesNotMatch(JSON.stringify(accountList), /secret-signature/);
 });
 
-test('unusable or unregistered OpenCode 2 homes leave the V1 subscription in effect', (context) => {
+test('a refused worker login retries V1 once and reports its identity, plan, usage and login key', needsSqlite, async context => {
+  const directory = createTempDirectory(context, 'worker-refused-');
+  const workerRoot = path.join(directory, 'workers');
+  const storeDataHome = path.join(directory, 'store');
+  const work = createOpenCodeProfile(directory, 'work', 'Work', 'openai');
+  for (const [id, home] of [['default', storeDataHome], ['work', work.dataHome]]) {
+    writeAuth(home, { openai: { type: 'oauth', access: createFixtureChatGptToken(`${id}@example.com`, 'plus'), accountId: id } });
+    writeWorkerLogin(workerRoot, id, { type: 'oauth', access: createFixtureChatGptToken('other@example.com', 'prolite'), expires: Date.now() + 60000, metadata: { accountID: `worker-${id}` } });
+  }
+  fs.writeFileSync(path.join(workerRoot, 'accounts.json'), JSON.stringify([{ id: 'default' }, { id: 'work' }]));
+  const calls: string[] = [];
+  const controller = new AbortController();
+  const openai: OpenCodeUsageReader = (credential, signal) => fetchChatGptUsage(credential, {
+    signal, fetchImpl: async (_, { headers }) => {
+      const id = headers['ChatGPT-Account-Id'];
+      calls.push(signal === controller.signal ? id : 'wrong signal');
+      const status = id === 'worker-default' ? 401 : id === 'worker-work' ? 403 : 200;
+      return { status, json: async () => ({ rate_limit: { secondary_window: { used_percent: id === 'work' ? 11 : 22 } } }) };
+    },
+  });
+  const { accounts, named, refresh } = createWorkerPollers(directory, openai);
+  await refresh(controller.signal);
+  assert.deepEqual(calls, ['worker-default', 'default', 'worker-work', 'work']);
+  assert.deepEqual(accounts.getAccounts().map(account => [account.email, account.plan, account.usage?.buckets[0]?.percent]),
+    [['default@example.com', 'plus', 22], ['work@example.com', 'plus', 11]]);
+  assert.equal(named.work.loginKey, getOpenCodeLoginKey({ kind: 'subscription', accessToken: createFixtureChatGptToken('work@example.com', 'plus'), accountId: 'work', expiresAtMs: null }));
+  assert.equal(accounts.getNamedLoginUsage('work')?.buckets[0].percent, 11);
+  calls.length = 0;
+  await refresh(controller.signal);
+  assert.deepEqual(calls, ['default', 'work'], 'the refused token is bypassed');
+  fs.renameSync(path.join(workerRoot, 'work'), path.join(workerRoot, 'old'));
+  writeWorkerLogin(workerRoot, 'work', { type: 'oauth', access: createFixtureChatGptToken('renewed@example.com', 'prolite'), expires: Date.now() + 60000, metadata: { accountID: 'renewed' } });
+  calls.length = 0;
+  await refresh(controller.signal);
+  assert.deepEqual(calls, ['default', 'renewed']);
+  assert.deepEqual(accounts.readAccounts(null).accounts.map(account => account.plan), ['plus', 'Pro']);
+});
+
+test('a Node process without SQLite uses V1 even with an active registered worker', needsSqlite, context => {
+  const directory = createTempDirectory(context, 'worker-no-sqlite-');
+  writeAuth(directory, { openai: { type: 'oauth', access: 'original' } });
+  writeWorkerLogin(directory, 'default', { type: 'oauth', access: 'worker', expires: Date.now() + 60000 });
+  fs.writeFileSync(path.join(directory, 'accounts.json'), '[{"id":"default"}]');
+  const result = spawnSync(process.execPath, ['--no-experimental-sqlite', '--import', 'tsx', '--import', './src/__tests__/globalTestSetup.ts', '-e', `
+    const { readOpenCodeStoreUsageCredentials } = require('./src/utils/openCodeProfiles.ts');
+    const root = process.argv[1];
+    if (process.getBuiltinModule('node:sqlite') || readOpenCodeStoreUsageCredentials(root, root)?.openai.accessToken !== 'original') process.exitCode = 1;
+  `, directory], { timeout: 30000 });
+  assert.equal(result.status, 0, result.stderr.toString());
+});
+
+test('unusable or unregistered OpenCode 2 homes leave the V1 subscription in effect', needsSqlite, (context) => {
   const directory = createTempDirectory(context, 'worker-fallback-');
   const storeDataHome = path.join(directory, 'store');
   const original = createFixtureChatGptToken('user@example.com', 'plus');

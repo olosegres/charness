@@ -522,7 +522,7 @@ import {
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, formatOpenCodeAccountTitle, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
 import { createPendingOpenCodeMoves, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
-import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, readOpenCodeAccounts, readOpenCodeStoreUsageCredentials, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeAccount, type OpenCodeProfile } from './utils/openCodeProfiles';
+import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountKey, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeAccount, type OpenCodeProfile } from './utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
@@ -9969,7 +9969,7 @@ async function applyClaudeProfileEverywhere(): Promise<void> {
 
 /** The OpenCode providers' usage (`utils/openCodeUsage.ts`): polled with the Claude profiles below, cached in `state.json`. */
 const openCodeUsagePoller = createOpenCodeUsagePoller({
-  readCredentials: () => readOpenCodeStoreUsageCredentials(getOpenCodeStoreDataHome(), readOpenCodeWorkerRoot()),
+  readCredentials: () => openCodeWorkerAccounts.readStoreUsageCredentials(),
   getRecord: (providerId) => state.getOpenCodeProviderUsage(providerId),
   saveRecord: (providerId, record) => state.setOpenCodeProviderUsage(providerId, record),
 });
@@ -10229,8 +10229,8 @@ async function detectFallbackOptions(): Promise<FallbackDetection> {
 }
 
 /** Every OpenCode account of this instance (`readOpenCodeAccounts`), with the provider catalog read (or peeked) by the caller. */
-function readOpenCodeAccountsOfCatalog(catalog: OpenCodeProviderCatalog | null): ReturnType<typeof readOpenCodeAccounts> {
-  return readOpenCodeAccounts({ dataDir: resolveDataDir(), storeDataHome: getOpenCodeStoreDataHome(), workerRoot: readOpenCodeWorkerRoot(), catalog, env: process.env, storeLabels: state.getOpenCodeDefaultLabels() });
+function readOpenCodeAccountsOfCatalog(catalog: OpenCodeProviderCatalog | null) {
+  return openCodeWorkerAccounts.readAccounts(catalog);
 }
 
 /**
@@ -11320,6 +11320,7 @@ const { registerLimitsBoardCommands, registerLimitsBoardCallbacks } = createLimi
   getArmedLimitRetryFireAt,
   openRemindersPicker: openLimitRemindersPicker,
   getOpenCodeAccountUsage: readOpenCodeAccountUsage,
+  getOpenCodePlans: catalog => new Map(readOpenCodeAccountsOfCatalog(catalog).accounts.map(account => [getOpenCodeAccountKey(account), account.plan])),
   peekOpenCodeProviderCatalog: () => readOpenCodeProviderCatalog({ isServerStartAllowed: false }),
   startOpenCodeAccountSignIn: async (key, account) => {
     const profile = getOpenCodeProfile(resolveDataDir(), account);

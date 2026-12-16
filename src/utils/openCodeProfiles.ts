@@ -30,6 +30,7 @@ import {
   chatGptProviderId,
   createOpenCodeUsagePoller,
   getOpenCodeLoginKey,
+  getWorkerTokenHash,
   readChatGptTokenProfile,
   readOpenCodeCredentials,
   readOpenCodeCredentialsFile,
@@ -257,18 +258,20 @@ function getOpenCodeCredential(dataHome: string, provider: string): OpenCodeProv
 }
 
 /** Only the usage and plan of an existing ChatGPT subscription use the worker login. */
-function getUsageCredential(id: string, provider: string, credential: OpenCodeProviderCredential | undefined, workerRoot?: string | null) {
+function getUsageCredential(id: string, provider: string, credential: OpenCodeProviderCredential | undefined, workerRoot?: string | null, rejectedHash?: string) {
   if (!workerRoot || provider !== chatGptProviderId || credential?.kind !== 'subscription') return credential;
-  return readOpenCodeWorkerCredential(workerRoot, id) ?? credential;
+  const worker = readOpenCodeWorkerCredential(workerRoot, id);
+  if (!worker?.accessToken || (rejectedHash && getWorkerTokenHash(worker.accessToken) === rejectedHash)) return credential;
+  return { ...worker, fallback: credential };
 }
 
-function getNamedUsageCredential(profile: OpenCodeProfile, workerRoot?: string | null) {
-  return getUsageCredential(profile.id, profile.provider, getOpenCodeCredential(profile.dataHome, profile.provider), workerRoot);
+function getNamedUsageCredential(profile: OpenCodeProfile, workerRoot?: string | null, rejectedHash?: string) {
+  return getUsageCredential(profile.id, profile.provider, getOpenCodeCredential(profile.dataHome, profile.provider), workerRoot, rejectedHash);
 }
 
-export function readOpenCodeStoreUsageCredentials(storeDataHome: string, workerRoot: string | null) {
+export function readOpenCodeStoreUsageCredentials(storeDataHome: string, workerRoot: string | null, rejectedHash?: string) {
   const credentials = readOpenCodeCredentials(getOpenCodeAuthFilePath({ XDG_DATA_HOME: storeDataHome }));
-  const subscription = getUsageCredential(openCodeStoreAccountId, chatGptProviderId, credentials?.[chatGptProviderId], workerRoot);
+  const subscription = getUsageCredential(openCodeStoreAccountId, chatGptProviderId, credentials?.[chatGptProviderId], workerRoot, rejectedHash);
   if (credentials && subscription) credentials[chatGptProviderId] = subscription;
   return credentials;
 }
@@ -391,6 +394,7 @@ function getProviderEnvVar(catalog: OpenCodeProviderCatalog | null, provider: st
 export interface ListOpenCodeAccountsInput {
   dataDir: string;
   workerRoot?: string | null;
+  getRejectedWorkerTokenHash?: (id: string) => string | undefined;
   /** The `XDG_DATA_HOME` of OpenCode's own store (the shared server's). */
   storeDataHome: string;
   /** `GET /provider` of the shared server; `null` when it is not known — then only stored sign-ins and named logins are listed. */
@@ -461,7 +465,7 @@ export function readOpenCodeAccounts(input: ListOpenCodeAccountsInput): { accoun
   const storeCredentials = store.credentials ?? {};
   const storeProviders = new Set([...Object.keys(storeCredentials).filter(checkIsValidProviderId), ...(catalog?.connected ?? [])]);
   const storeAccounts = [...storeProviders].map((provider): OpenCodeAccount => {
-    const credential = getUsageCredential(openCodeStoreAccountId, provider, storeCredentials[provider], input.workerRoot);
+    const credential = getUsageCredential(openCodeStoreAccountId, provider, storeCredentials[provider], input.workerRoot, input.getRejectedWorkerTokenHash?.(openCodeStoreAccountId));
     const source = credential === undefined ? getStoreAccountSource(catalog, provider) : 'store';
     const envVar = source === 'env' ? getProviderEnvVar(catalog, provider, input.env) : undefined;
     return {
@@ -479,7 +483,7 @@ export function readOpenCodeAccounts(input: ListOpenCodeAccountsInput): { accoun
   });
   const named = readOpenCodeProfiles(input.dataDir);
   const namedAccounts = named.profiles.map((profile): OpenCodeAccount => {
-    const credential = getNamedUsageCredential(profile, input.workerRoot);
+    const credential = getNamedUsageCredential(profile, input.workerRoot, input.getRejectedWorkerTokenHash?.(profile.id));
     return {
       id: profile.id,
       provider: profile.provider,
@@ -567,16 +571,27 @@ export function createOpenCodeWorkerAccounts(options: {
     }
   }
 
+  function getRejectedWorkerTokenHash(id: string) {
+    const record = id === openCodeStoreAccountId ? options.getStoreUsage(chatGptProviderId) : options.usageStore.getAll()[id];
+    return record?.rejectedWorkerTokenHash;
+  }
+
+  function readAccounts(catalog: OpenCodeProviderCatalog | null) {
+    return readOpenCodeAccounts({
+      dataDir: options.getDataDir(), storeDataHome: getOpenCodeDataHome(options.getDefaultEnv()),
+      workerRoot: options.getWorkerRoot?.(), getRejectedWorkerTokenHash, catalog, env: options.getEnv(), storeLabels: options.getStoreLabels(),
+    });
+  }
+
   function getNamedLogins(profiles: readonly OpenCodeProfile[]) {
     const workerRoot = options.getWorkerRoot?.();
     return profiles.map((profile) => {
-      const credential = getNamedUsageCredential(profile, workerRoot);
+      const credential = getNamedUsageCredential(profile, workerRoot, getRejectedWorkerTokenHash(profile.id));
       const loginKey = credential === undefined ? null : getOpenCodeLoginKey(credential);
       const stored = options.usageStore.getAll()[profile.id];
       // The poller compares records by their JSON: it gets the record without the key, so an unchanged one is not saved again.
-      const record: OpenCodeProviderUsageRecord | undefined = stored !== undefined && stored.loginKey === loginKey
-        ? { authKind: stored.authKind, ...(stored.usage === undefined ? {} : { usage: stored.usage }) }
-        : undefined;
+      const { loginKey: storedKey, ...usageRecord } = stored ?? {};
+      const record = storedKey === loginKey ? usageRecord : undefined;
       return { profile, credential, loginKey, record };
     });
   }
@@ -591,7 +606,9 @@ export function createOpenCodeWorkerAccounts(options: {
     return getNamedLogins(profiles).flatMap(({ profile, credential, loginKey, record }) => credential === undefined || loginKey === null ? [] : [createOpenCodeUsagePoller({
       readCredentials: () => ({ [profile.provider]: credential }),
       getRecord: () => record,
-      saveRecord: (_provider, next) => { options.usageStore.save(profile.id, { ...next, loginKey }); },
+      saveRecord: (_provider, next, fallbackLoginKey) => {
+        options.usageStore.save(profile.id, { ...next, loginKey: fallbackLoginKey ?? loginKey });
+      },
       readers: options.readers,
     })]);
   }
@@ -603,7 +620,7 @@ export function createOpenCodeWorkerAccounts(options: {
   function getAccounts(catalog: OpenCodeProviderCatalog | null = null): OpenCodeWorkerAccount[] {
     const storeDataHome = getOpenCodeDataHome(options.getDefaultEnv());
     const env = options.getEnv();
-    const { accounts } = readOpenCodeAccounts({ dataDir: options.getDataDir(), storeDataHome, workerRoot: options.getWorkerRoot?.(), catalog, env, storeLabels: options.getStoreLabels() });
+    const { accounts } = readAccounts(catalog);
     const named = new Map(getNamedLogins(readNamedProfiles().profiles).map((login) => [login.profile.id, login]));
     const toWorkerAccount = (account: OpenCodeAccount): OpenCodeWorkerAccount => {
       const isStore = account.source !== 'named';
@@ -644,6 +661,8 @@ export function createOpenCodeWorkerAccounts(options: {
 
   return {
     getAccounts,
+    readAccounts,
+    readStoreUsageCredentials: () => readOpenCodeStoreUsageCredentials(getOpenCodeDataHome(options.getDefaultEnv()), options.getWorkerRoot?.() ?? null, getRejectedWorkerTokenHash(openCodeStoreAccountId)),
     getNamedLoginUsage,
     refreshAll: async (refreshOptions: { maxAgeMs?: number; signal?: AbortSignal }) => {
       await Promise.all(getNamedPollers().map((poller) => poller.refreshAll(refreshOptions)));

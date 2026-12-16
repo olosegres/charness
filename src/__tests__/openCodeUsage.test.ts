@@ -231,6 +231,24 @@ describe('createOpenCodeUsagePoller', () => {
     assert.equal(record?.usage?.isStale, undefined);
   });
 
+  it('only auth refusals retry; an expired original or cancellation prevents the retry, a cancelled retry saves nothing', async () => {
+    for (const scenario of ['transient', 'expired', 'cancelFirst', 'cancelRetry', 'bothRefused']) {
+      const controller = new AbortController();
+      const fallback = subscription({ accessToken: 'original', expiresAtMs: scenario === 'expired' ? nowMs : null });
+      const h = createHarness({
+        credentials: { openai: subscription({ fallback }) },
+        read: async credential => {
+          if (scenario === 'cancelFirst' || (scenario === 'cancelRetry' && credential === fallback)) controller.abort();
+          return { ok: false, error: 'unavailable', isAuthError: scenario !== 'transient' };
+        },
+      });
+      await h.poller.refreshAll({ signal: controller.signal });
+      assert.equal(h.reads.length, scenario === 'cancelRetry' || scenario === 'bothRefused' ? 2 : 1, scenario);
+      assert.equal(h.saves.length, controller.signal.aborted ? 0 : 1, scenario);
+      if (!controller.signal.aborted) assert.equal(h.records.get('openai')?.usage?.isStale, true);
+    }
+  });
+
   it('an API key is stored as its kind alone and never polled', async () => {
     const h = createHarness({ credentials: { openrouter: apiKey } });
     await h.poller.refreshAll();

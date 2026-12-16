@@ -107,6 +107,7 @@ function lastEdit(): { text: string; labels: string[][]; data: string[][] } {
 
 /** The stand-in usage of an OpenCode account, keyed `<account or default>/<provider>`. */
 const openCodeUsage = new Map<string, ClaudeUsageSnapshot>();
+const openCodePlans = new Map<string, string>();
 const openCodeSignIns: Array<{ key: SessionKey; account: string }> = [];
 
 describe('limitsBoard: /limits over its ports', () => {
@@ -136,6 +137,7 @@ describe('limitsBoard: /limits over its ports', () => {
       getArmedLimitRetryFireAt: () => armedFireAt,
       openRemindersPicker: async (key) => { openedReminderPickers.push(key); },
       getOpenCodeAccountUsage: ({ provider, account }) => openCodeUsage.get(`${account ?? 'default'}/${provider}`),
+      getOpenCodePlans: () => openCodePlans,
       startOpenCodeAccountSignIn: async (key, account) => { openCodeSignIns.push({ key, account }); },
       peekOpenCodeProviderCatalog: async () => null,
     });
@@ -227,15 +229,21 @@ describe('limitsBoard: /limits over its ports', () => {
     position = claudePerf();
     detection = { ...detection, openCodeAccounts: [{ id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/gpt-5'] }] };
     openCodeUsage.set('default/openai', snapshot(12, 40));
-    openCodeUsage.set('second/openai', snapshot(91, 58));
+    const weekly = snapshot(0, 1);
+    openCodeUsage.set('second/openai', { ...weekly, buckets: weekly.buckets.slice(1) });
+    openCodePlans.set('opencode:default/openai', 'team');
+    openCodePlans.set('opencode:second/openai', 'Pro');
     try {
       const board = await openBoard();
       const entries = board.text.split('\n\n');
-      assert.deepEqual(entries.slice(3, 5), ['openai (ChatGPT) — ⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d', 'second (ChatGPT) — ⏱ 5h 91% 🔄 in 3h · week 58% 🔄 in 4d']);
+      assert.deepEqual(entries.slice(3, 5), ['openai (ChatGPT team) — ⏱ 5h 12% 🔄 in 3h · week 40% 🔄 in 4d', 'second (ChatGPT Pro) — ⏱ 5h — · week 1% 🔄 in 4d']);
+      openCodePlans.clear();
+      assert.match((await openBoard()).text, /second \(ChatGPT\) — ⏱ 5h — · week 1%/);
       assert.equal(entries.some((entry) => entry.startsWith('openrouter')), false);
       assert.deepEqual(board.labels.slice(2, 6), ['OpenCode · openai', 'OpenCode · second · openai', 'OpenCode · openrouter', 'OpenCode · solo'], 'the buttons carry none of it');
     } finally {
       openCodeUsage.clear();
+      openCodePlans.clear();
       resetDetection();
     }
   });
