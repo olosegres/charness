@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.11.1 — 2026-12-16
+
 **A Mac runner now stops an iOS job as soon as Xcode pulls the Simulator out from under it, instead of letting its tests wait out their timeouts.** Xcode 27 has a known bug (Apple's 191574717) that shuts a simulator down when the runtime it runs from is remounted — on a Mac we measured, in the first minutes after it started. The app under test then ran on alone at full CPU (once 9–10 cores for an hour), and the job waited 40 minutes for an app that no longer answered. Now the runner watches each iOS job's simulator and stops a job within about half a minute once the runtime it booted from is unmounted, or the app it saw running under its simulator runs on after that simulator is gone — exit 125, «simulator lost» in `charness runners jobs`, the reason in its log — so you can run it again at once; the job still shuts its device down. After a Mac starts, iOS jobs wait (20 minutes at most) until the runtime their simulator runs on has stayed mounted for 10 minutes, and `charness runners` and `/runners` say so at the start of the iOS line. Whatever app a dead simulator leaves running is ended after the job and before the device's next boot, matched by that device's own folder, never by name — and a job only ever touches its own copy's device. And on iOS 27 the simulator's wallpaper extensions — about 50 processes that started on every boot on a Mac running iOS 27.1 — are turned off right after the boot, which is meant to keep them off for the rest of that boot and the device's next boots; if that fails, the job just goes on.
 
 ## 4.11.0 — 2026-12-16
