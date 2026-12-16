@@ -18,7 +18,7 @@ import { formatGateAnswerHead } from '../runners/gateProtocol';
 import { encodePairCode } from '../runners/pairCode';
 import { generateEd25519KeyPair } from '../runners/sshKeys';
 import { createPairCodePayload } from './runnersTestKit';
-import { readIosCheckRequest, writeIosCheck, type IosCheckRecord } from '../runnerUtility/iosCheck';
+import { readIosCheckRequest, takeIosCheckRequest, writeIosCheck, type IosCheckRecord } from '../runnerUtility/iosCheck';
 import { formatKeepRunningHelp, createIosRecheckDeps, runIosRecheck, runPair, runPause, runService, runStatus, runUnpair, type CommandIo, type IosRecheckDeps, type UnpairDeps } from '../runnerUtility/runnerCommands';
 import type { ProcessControl } from '../runnerUtility/localLinkStop';
 import { readRunnerConfig, writeRunnerConfig, writeRunnerStatus, type RunnerConfig } from '../runnerUtility/runnerConfig';
@@ -202,19 +202,16 @@ describe('ios-check: check the iOS Simulator again now (TGC-85)', () => {
     };
   }
 
-  /** The owner taking the request: it starts its check (the marker goes) at `takeAtMs` and publishes `result` at `publishAtMs`. */
+  /** The owner taking the request as the real one does (`takeIosCheckRequest`) at `takeAtMs`, and publishing `result` with the request it took at `publishAtMs`. */
   function createOwner(takeAtMs: number, publishAtMs: number, result: Omit<IosCheckRecord, 'checkedAtMs' | 'startedAtMs'>, before: (clockMs: number) => void = () => undefined): (clockMs: number) => void {
-    let isTaken = false;
+    let taken: string | null = null;
     let isPublished = false;
     return (clockMs) => {
       before(clockMs);
-      if (!isTaken && clockMs >= takeAtMs) {
-        isTaken = true;
-        fs.rmSync(paths.iosCheckRequest, { force: true });
-      }
+      if (taken === null && clockMs >= takeAtMs) taken = takeIosCheckRequest(paths);
       if (!isPublished && clockMs >= publishAtMs) {
         isPublished = true;
-        writeIosCheck(paths, { ...result, startedAtMs: takeAtMs, checkedAtMs: publishAtMs });
+        writeIosCheck(paths, { ...result, startedAtMs: takeAtMs, checkedAtMs: publishAtMs, ...(taken === null ? {} : { answersRequest: taken }) });
       }
     };
   }
@@ -246,6 +243,25 @@ describe('ios-check: check the iOS Simulator again now (TGC-85)', () => {
     assert.match(output, /ios: no — needs the runner user's login session/);
   });
 
+  it('a check that started in the very millisecond of the asking, but took an earlier request, is not the answer either (review 2, finding 1)', async () => {
+    pair();
+    // A started at 10 s — the same millisecond as the asking — for a request made before; it passes at 20 s. B takes THIS request at 22 s and fails at 40 s.
+    const publishA = (clockMs: number): void => {
+      if (clockMs === 20 * seconds) writeIosCheck(paths, { status: 'pass', startedAtMs: askedAtMs, checkedAtMs: 20 * seconds, xcode, reason: null, answersRequest: '9999-00000000' });
+    };
+    const owner = createOwner(22 * seconds, 40 * seconds, { status: 'fail', xcode, reason: 'the Simulator did not boot: no login session', failures: 1 }, publishA);
+    assert.equal(await runIosRecheck(io, home, createRecheckDeps(owner)), 0, errors);
+    assert.doesNotMatch(output, /the Simulator boots/);
+    assert.match(output, /ios: no — needs the runner user's login session/);
+  });
+
+  it('a check that took this request in the same millisecond as the asking IS the answer', async () => {
+    pair();
+    const owner = createOwner(askedAtMs, 30 * seconds, { status: 'pass', xcode, reason: null });
+    assert.equal(await runIosRecheck(io, home, createRecheckDeps(owner)), 0, errors);
+    assert.match(output, /the Simulator boots/);
+  });
+
   it('waits behind a check that was running when asked — the owner\'s tick is skipped, the next one takes it (review finding 3)', async () => {
     pair();
     // Ticks every 2 minutes from 0: a check of the longest kind (Xcode's step + the budget, ~250 s) started at 9 s covers the 120- and 240-second
@@ -255,10 +271,14 @@ describe('ios-check: check the iOS Simulator again now (TGC-85)', () => {
     assert.match(output, /the Simulator boots/);
   });
 
-  it('nobody takes the asking (no link, no agent running): says so, exits 1 and leaves it for the next start', async () => {
+  it('no pickup seen in time: says only that, that the request stays pending, and where to look — it does not claim the owner is down (review 2, finding 2)', async () => {
     pair();
     assert.equal(await runIosRecheck(io, home, createRecheckDeps(() => undefined)), 1);
-    assert.match(errors, /nobody took the request/);
+    assert.match(errors, /did not see the request picked up/);
+    assert.match(errors, /stays pending/);
+    assert.ok(errors.includes('charness-runner status') && errors.includes(paths.logsDir), errors);
+    // The owner may be busy, or resting after a record it could not write: nothing here says it is not running.
+    assert.doesNotMatch(errors, /not running|nobody|is down|stopped/);
     assert.equal(readIosCheckRequest(paths), askedAtMs);
   });
 

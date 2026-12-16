@@ -429,9 +429,10 @@ export function createIosRecheckDeps(): IosRecheckDeps {
 /**
  * @description `charness-runner ios-check`: check the iOS Simulator again now. It asks the check's owner here — the link, or on an always-on Mac the login
  * session's agent — rather than booting a device itself: whether the Simulator boots depends on who runs the check, and a terminal over ssh is not who runs
- * jobs. Waits in two stages: for the owner to TAKE the asking (the request file goes as its check starts), then for a result of a check that STARTED after
- * the asking — never a check that was already running and only ended after it. Prints the answer (exit 0). Not taken in time (no link and no agent
- * running) → exit 1 and the asking stays for the next start; taken but no answer in time → exit 1, the check is under way and `status` shows it later.
+ * jobs. Waits in two stages: for the owner to TAKE the asking (the request file goes as its check starts), then for the record that names THIS request
+ * (`answersRequest`) — never one of a check that was already running, whatever its times. Prints the answer (exit 0). No pickup seen in time → exit 1:
+ * the request stays pending (the owner may be busy, resting after an error, or not running — the command cannot tell) and the message says where to
+ * look; taken but no answer in time → exit 1, the check is under way and `status` shows it later.
  */
 export async function runIosRecheck(io: CommandIo, homeDir: string = os.homedir(), deps: IosRecheckDeps = createIosRecheckDeps()): Promise<number> {
   const paths = getRunnerHomePaths(homeDir);
@@ -444,21 +445,21 @@ export async function runIosRecheck(io: CommandIo, homeDir: string = os.homedir(
     return 1;
   }
   const askedAtMs = deps.now();
-  requestIosCheck(paths, askedAtMs);
+  const requestId = requestIosCheck(paths, askedAtMs);
   io.stdout('charness-runner: asked for a new iOS Simulator check; waiting for it (up to about 11 minutes when a check is already running)…\n');
   let takenAtMs: number | null = null;
   for (;;) {
     await deps.sleep(deps.pollMs);
     const record = readIosCheck(paths);
-    // An older owner writes no start: its record never counts as an answer to this asking.
-    if (record !== null && (record.startedAtMs ?? -1) >= askedAtMs) {
+    // Only the record of the check that took THIS request: an older owner names none, so its record never counts.
+    if (record !== null && record.answersRequest === requestId) {
       io.stdout(`  ios: ${formatIosCheckLine(record)}\n`);
       return 0;
     }
     const now = deps.now();
     if (takenAtMs === null && readIosCheckRequest(paths) === null) takenAtMs = now;
     if (takenAtMs === null && now - askedAtMs >= deps.pickupWaitMs) {
-      io.stderr('charness-runner: nobody took the request — neither the link nor, on an always-on Mac, the login session\'s agent is running. It stays asked for: the next start of either checks, and `charness-runner status` shows the result.\n');
+      io.stderr(`charness-runner: did not see the request picked up in time. It stays pending: the link (or, on an always-on Mac, the login session's agent) takes it at its next look or start. See \`charness-runner status\` and the log in ${paths.logsDir}.\n`);
       return 1;
     }
     if (takenAtMs !== null && now - takenAtMs >= deps.answerWaitMs) {

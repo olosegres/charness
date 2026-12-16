@@ -201,8 +201,10 @@ it waits for the service's.
 `~/.charness-runner/paused` (an empty file; `pause` / `resume`), `~/.charness-runner/service` (one word, `user-service` or
 `system-service`, while a service is installed), `~/.charness-runner/ios-check.json` (one line:
 `{"status":"pass|fail|skipped","startedAtMs":…,"checkedAtMs":…,"xcode":"16.2 (16C5032a)","reason":…}` — `startedAtMs` absent in an older
-runner's record; a `fail` also `"failures":<n>` and, when its runtimes list failed (simctl itself could not run), `"isSimctlUnanswered":true`). `~/.charness-runner/ios-check-request` (one line, when it was asked) is not the probe's: it asks the
-check's owner for a new check.
+runner's record; `"answersRequest":"<request id>"` when the check took a request; a `fail` also `"failures":<n>` and, when its runtimes list failed
+(simctl itself could not run), `"isSimctlUnanswered":true`). `~/.charness-runner/ios-check-request` (one line, the request's id `<ms>-<8 hex>`) is not
+the probe's: it asks the check's owner for a new check, which takes it by renaming it aside (`takeIosCheckRequest`), so a request written a moment
+later stays pending.
 
 ## The iOS Simulator (`iosCheck.ts`)
 
@@ -234,9 +236,10 @@ it never deletes the agent's record, which stays visible until the agent's new c
 `charness-runner ios-check` (`runIosRecheck`) writes the request too, never booting a device itself — who runs the check decides the answer, and a
 terminal over ssh is not who runs jobs. It waits in two stages: for the owner to TAKE the request (the file goes as its check starts; up to the
 longest check — Xcode's step, the budget, the cleanup's overrun, `iosCheckLongestMs` — plus one look interval, since a check running when asked
-covers the tick it overlaps), then for a record whose `startedAtMs` is not before the asking (up to `iosCheckLongestMs` after the take) — a check
-that was already running and ended after the asking is never taken for the answer. Not taken in time (no link, no agent): exit 1, the request is
-still PENDING and the next start of the owner answers it. Taken but no answer in time: exit 1, the check is IN PROGRESS (the request is used up)
+covers the tick it overlaps), then for the record that names ITS request id in `answersRequest` (up to `iosCheckLongestMs` after the take) — a check
+that was already running is never taken for the answer, not even one that started in the same millisecond as the asking. No pickup seen in time:
+exit 1, the request is still PENDING; the command cannot tell a busy owner, one resting after an error and one that is not running apart, so it
+says only that, and points at `status` and the owner's log (`~/.charness-runner/logs/`). Taken but no answer in time: exit 1, the check is IN PROGRESS (the request is used up)
 and `status` shows its result once it ends. `status` says a non-boot failure as it is, with
 «it is tried again by itself — now: charness-runner ios-check»; only a boot refusal says «needs the runner user's login session». A `pass` also names the `deviceTypeId` and `runtimeId` it booted: a job's own Simulator device (`runner.sh ios-device`, `charness-<project>`, one per project copy) is made of that pair, which is known to work on this Mac. The `xcrun` guard (`simctlGuard.ts`, written into `<root>/bin` at every link start and on `check`, Darwin only, over a file of ours only) keeps `simctl shutdown|erase|delete all` of one job from reaching the devices of the others.
 

@@ -358,8 +358,10 @@ describe('a failed check is tried again by itself (TGC-85)', () => {
         if (args.includes('boot')) seenDuringCheck.push(readIosCheckRequest(paths));
         return inner(file, args, options);
       };
+      const firstId = fs.readFileSync(paths.iosCheckRequest, 'utf8').trim();
       const record = await refreshIosCheck(paths, createDeps({ runner: observing, now: () => 6_000 }), { isStartup: false, isXcodeLookDue: false });
       assert.equal(record?.status, 'pass');
+      assert.equal(record?.answersRequest, firstId, 'the record names the request it took');
       assert.deepEqual(seenDuringCheck, [null], 'taken when the check starts: a request made while it runs is answered by the next one');
       assert.equal(await refreshIosCheck(paths, createDeps({ now: () => 7_000 }), { isStartup: false, isXcodeLookDue: false }), null, 'used up');
       // A request made WHILE a check runs is not used up by it: the next look checks again.
@@ -368,9 +370,13 @@ describe('a failed check is tried again by itself (TGC-85)', () => {
         return inner(file, args, options);
       };
       writeIosCheck(paths, { ...pass, checkedAtMs: 1 });
-      requestIosCheck(paths, 7_100);
-      assert.equal((await refreshIosCheck(paths, createDeps({ runner: asking, now: () => 7_600 }), { isStartup: false, isXcodeLookDue: false }))?.startedAtMs, 7_600);
+      const takenId = requestIosCheck(paths, 7_100);
+      const during = await refreshIosCheck(paths, createDeps({ runner: asking, now: () => 7_600 }), { isStartup: false, isXcodeLookDue: false });
+      assert.equal(during?.startedAtMs, 7_600);
+      assert.equal(during?.answersRequest, takenId, 'it answers the request it took — not the one made while it ran');
       assert.equal(readIosCheckRequest(paths), 7_500, 'the request made during the check waits');
+      assert.notEqual(requestIosCheck(paths, 7_500), requestIosCheck(paths, 7_500), 'two askings in one millisecond are two requests');
+      requestIosCheck(paths, 7_500);
       calls = [];
       assert.equal((await refreshIosCheck(paths, createDeps({ now: () => 9_000 }), { isStartup: false, isXcodeLookDue: false }))?.status, 'pass');
       assert.ok(calls.some((line) => line.includes('simctl boot')), 'the next look checked again');

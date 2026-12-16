@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { randomBytes } from 'crypto';
 import { z } from 'zod';
 import { writeTextFileAtomically } from '../configDirFile';
 import { runCommand, type CommandRunner } from '../selfUpdate/commandRunner';
@@ -44,8 +45,10 @@ export const iosBootFailureReasonPrefix = 'the Simulator did not';
 
 const iosCheckSchema = z.strictObject({
   status: z.enum(['pass', 'fail', 'skipped']),
-  /** When this check started (absent in an older runner's record): `charness-runner ios-check` takes only a check that started after its asking. */
+  /** When this check started (absent in an older runner's record). */
   startedAtMs: z.number().int().nonnegative().optional(),
+  /** The request this check took as it started ({@link takeIosCheckRequest}): `charness-runner ios-check` takes only the record that names ITS request. */
+  answersRequest: z.string().optional(),
   checkedAtMs: z.number().int().nonnegative(),
   /** `16.2 (16C5032a)`: what Xcode was when this was checked; a different one means check again. */
   xcode: z.string().nullable(),
@@ -226,20 +229,44 @@ export function planIosRecheck(last: IosCheckRecord | null, isRequested: boolean
 }
 
 /**
- * @description Ask whoever owns the check here (the link, or on an always-on Mac the login session's agent) for a new one at its next look: the file
- * holds when it was asked. Written by an always-on Mac's link as it starts (the agent outlives a link restart) and by `charness-runner ios-check`.
+ * @description Ask whoever owns the check here (the link, or on an always-on Mac the login session's agent) for a new one at its next look. The file holds
+ * the request's id — when it was asked and a random part (`<ms>-<8 hex>`), so two askings in one millisecond are two requests — and the check that takes it
+ * names it in its record (`answersRequest`). Written by an always-on Mac's link as it starts (the agent outlives a link restart) and by
+ * `charness-runner ios-check`, which waits for the record that names the id returned here.
  */
-export function requestIosCheck(paths: RunnerHomePaths, nowMs: number): void {
-  writeTextFileAtomically(paths.iosCheckRequest, `${nowMs}\n`, 0o644);
+export function requestIosCheck(paths: RunnerHomePaths, nowMs: number): string {
+  const id = `${nowMs}-${randomBytes(4).toString('hex')}`;
+  writeTextFileAtomically(paths.iosCheckRequest, `${id}\n`, 0o644);
+  return id;
 }
 
 /** @description When the pending request was made, or `null` when there is none (a damaged file still counts as asked: its time reads as 0). */
 export function readIosCheckRequest(paths: RunnerHomePaths): number | null {
   try {
-    const value = Number(fs.readFileSync(paths.iosCheckRequest, 'utf8').trim());
+    const value = Number.parseInt(fs.readFileSync(paths.iosCheckRequest, 'utf8').trim(), 10);
     return Number.isFinite(value) ? value : 0;
   } catch {
     return null;
+  }
+}
+
+/**
+ * @description Take the pending request, if any, and return its id: the file is first RENAMED aside (atomic), so a request written a moment later is a new
+ * file that stays pending — never deleted unanswered — and only then read and removed.
+ */
+export function takeIosCheckRequest(paths: RunnerHomePaths): string | null {
+  const takenPath = `${paths.iosCheckRequest}.taken`;
+  try {
+    dataDirFs.renameSync(paths.iosCheckRequest, takenPath);
+  } catch {
+    return null;
+  }
+  try {
+    return fs.readFileSync(takenPath, 'utf8').trim();
+  } catch {
+    return null;
+  } finally {
+    dataDirFs.rmSync(takenPath, { force: true });
   }
 }
 
@@ -255,10 +282,14 @@ export interface IosRefreshOptions {
   isXcodeLookDue?: boolean;
 }
 
-/** One check, recorded: a request is used up as it STARTS (one made while it runs is answered by the next), and a failure in a row counts on. */
+/**
+ * One check, recorded: a request is taken as it STARTS and named in its record (one made while it runs is answered by the next), and a failure in a
+ * row counts on.
+ */
 async function runAndRecordIosCheck(paths: RunnerHomePaths, deps: IosCheckDeps, last: IosCheckRecord | null): Promise<IosCheckRecord> {
-  dataDirFs.rmSync(paths.iosCheckRequest, { force: true });
-  const record = await runIosBootCheck(deps);
+  const takenRequest = takeIosCheckRequest(paths);
+  const checked = await runIosBootCheck(deps);
+  const record = takenRequest === null ? checked : { ...checked, answersRequest: takenRequest };
   const counted = record.status === 'fail' ? { ...record, failures: last?.status === 'fail' ? (last.failures ?? 1) + 1 : 1 } : record;
   writeIosCheck(paths, counted);
   return counted;
