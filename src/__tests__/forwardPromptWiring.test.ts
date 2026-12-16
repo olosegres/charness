@@ -68,12 +68,12 @@ test('the live forward awaits nothing between its start and the write to the age
 test('the live forward awaits the write\'s outcome — except for a person\'s own message, whose write never holds the topic\'s queue and whose failure is told in the topic', () => {
   // A json-stream stdin write that failed was only logged once, and a hand-over prompt counted as delivered was never read.
   const body = getFunctionBody('forwardPromptToLiveAgent');
-  assert.match(body, /const written = adapter\.sendInputAndWait \? adapter\.sendInputAndWait\(key, promptText, sendInputOptions\) : \(adapter\.sendInput\(key, promptText, sendInputOptions\), Promise\.resolve\(\)\);/);
+  assert.match(body, /\n\s*written = adapter\.sendInputAndWait \? adapter\.sendInputAndWait\(key, promptText, sendInputOptions\) : \(adapter\.sendInput\(key, promptText, sendInputOptions\), Promise\.resolve\(\)\);/);
   // The write carries the mid-turn answer watch decided at the person's write (`utils/midTurnAnswerWatch.ts`), never re-derived here.
   assert.ok(body.includes('const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true };'));
   const personBranch = body.indexOf('if (options.isPersonInput === true) {');
   const awaitWritten = body.indexOf('await written;');
-  assert.ok(personBranch > body.indexOf('const written ='), 'the write is handed over first');
+  assert.ok(personBranch > body.indexOf('written = adapter.sendInputAndWait'), 'the write is handed over first');
   assert.match(body.slice(personBranch), /^if \(options\.isPersonInput === true\) \{\n\s*void written\.then\(noteToldIfDelivered, \(error: unknown\) => reportUndeliveredTopicPrompt\(key, error\)\);\n\s*return;\n\s*\}/, 'a person\'s message: not awaited, the person told on failure');
   assert.ok(!body.includes('checkIsTelegramKey(key)'), 'decided by who wrote the prompt, never by the platform: a wake-up, a scheduled run, a retry\'s nudge in a topic await it');
   assert.ok(awaitWritten > personBranch, 'every other prompt awaits it');

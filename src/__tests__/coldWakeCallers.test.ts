@@ -132,13 +132,39 @@ test('every pass reads the accounts once and shares them; a conversation that ke
   assert.match(candidates, /canTakeKeptWake: \(account\) => \{\n\s*const view = viewsByName\.get\(account\);\n\s*return view !== undefined && checkCanAccountTakeKeptWake\(view, model, nowMs\);/);
 });
 
-test('a lost-work resume a restart cut short is started again at the boot: its record still there, its resume stamped at or after the loss (mini-review of S2 rework 1, warning 1)', () => {
+test('a lost-work resume a restart cut short is started again at the boot — only one still marked in flight, never one that failed (mini-review of S2 rework 1, warning 1; mini-review 2, critical 1)', () => {
   const resume = getFunctionBody('resumeLostWorkCutByRestart');
-  assert.match(resume, /for \(const \{ key, record \} of state\.listLostWork\(\)\) \{/);
-  assert.match(resume, /if \(resumedAt === undefined \|\| resumedAt < record\.lostAt\) continue;/, 'only a resume that was in flight: a loss the note rides the next prompt for is left to it');
-  assert.match(resume, /resumeConversationForLostWork\(key\)/, 'through the same post: the wake queue, and told once (`checkIsStillDue`)');
+  assert.match(resume, /const marked = state\.listLostWorkResumesInFlight\(\)\.filter\(\(key\) => checkIsTelegramKey\(key\) && checkIsServedConversation\(key, ENV\.servedPlatforms\)\);/);
+  assert.match(resume, /checkHasRecord: \(key\) => state\.getLostWork\(key\) !== undefined,/, 'a mark and its record: the resume was in flight');
+  assert.match(resume, /checkIsRunning: \(key\) => lostWorkResumesRunning\.has\(keyToString\(key\)\),/, 'a resume started since the boot (a process found dead) clears its own mark');
+  assert.match(resume, /for \(const key of drop\) void state\.setLostWorkResumeInFlight\(key, null\);/, 'a mark without its record goes');
+  assert.match(resume, /for \(const key of redo\) \{[\s\S]*resumeConversationForLostWork\(key\)/, 'through the same post: the wake queue, and told once (`checkIsStillDue`)');
+  assert.doesNotMatch(resume, /getLostWorkResumedAt/, 'the stamp is the cooldown\'s: a resume that ended (and failed) carries it too');
   const restored = getSourceSlice('onSessionsRestored: () => {', 'healActiveSessions: () => {');
   assert.ok(restored.indexOf('wakeQueue.open(') < restored.indexOf('resumeLostWorkCutByRestart();'), 'once the queue is opened: it joins the boot\'s waits');
+});
+
+test('every lost-work resume is marked in flight while it runs, and the persisted mark goes when the last one ends, whatever the outcome (mini-review of S2 rework 2, critical 1)', () => {
+  assert.match(getFunctionBody('resumeConversationForLostWork'), /setResumeInFlight: \(isInFlight\) => noteLostWorkResumeRunning\(key, isInFlight\),/);
+  const running = getFunctionBody('noteLostWorkResumeRunning');
+  assert.match(running, /if \(isRunning && count === 1\) await state\.setLostWorkResumeInFlight\(key, Date\.now\(\)\);/, 'set by the first');
+  assert.match(running, /else if \(!isRunning && count === 0\) await state\.setLostWorkResumeInFlight\(key, null\);/, 'dropped by the last');
+});
+
+test('the forward marks the lost-work note in flight right before its try, which ends only once the write\'s outcome is attached: any throw between releases it (mini-review of S2 rework 2, warning 1)', () => {
+  const forward = getFunctionBody('forwardPromptToLiveAgent');
+  const markAt = forward.indexOf('const releaseLostWorkNote = lostWorkRecord ? markLostWorkNoteInFlight(key) : null;');
+  const tryAt = forward.indexOf('  try {\n', markAt);
+  const catchAt = forward.indexOf('  } catch (error) {\n', tryAt);
+  assert.ok(markAt > 0 && tryAt > markAt && catchAt > tryAt, 'the mark, its try, its catch');
+  assert.ok(forward.indexOf("getOutboundFor(key).setActivity(key, 'working');") < markAt, 'every sync step that builds the prompt runs before the mark');
+  const between = forward.slice(markAt, tryAt).split('\n').slice(1).map((line) => line.trim()).filter((line) => line !== '' && !line.startsWith('//'));
+  assert.deepEqual(between, ['let written: Promise<void>;'], 'nothing that may throw between the mark and the try');
+  const tried = forward.slice(tryAt, catchAt);
+  for (const step of ['await adapter.interruptAndWaitIdle(key);', 'getLimitNotes().noteTurnStart(', 'written = adapter.sendInputAndWait ? ', 'if (releaseLostWorkNote !== null) void written.catch(() => releaseLostWorkNote());', "startClaudeLiveness(key, 'busyOnset');"]) {
+    assert.ok(tried.includes(step), `inside the try: ${step}`);
+  }
+  assert.ok(tried.indexOf('void written.catch(() => releaseLostWorkNote())') > tried.indexOf('written = adapter.sendInputAndWait'), 'the write\'s failure is attached at once');
 });
 
 test('the lost-work post is told-aware: still due only while the record is there and no prompt carries it; the hold keeps the note as the record is then (mini-review of S2 rework 1, critical 1)', () => {

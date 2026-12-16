@@ -879,6 +879,12 @@ export interface StateV1 {
    */
   lostWorkResumedAt?: Record<string, number>;
   /**
+   * The lost-work resumes in flight, per {@link SessionKey} string: when the resume began (epoch ms). Set while the bot's resume of a
+   * conversation with its lost-work note runs (it may wait long in the wake queue) and dropped when it ends, whatever the outcome — so a boot
+   * redoes exactly a resume a restart cut short (`utils/lostWorkResume.ts`). Optional — absent when empty.
+   */
+  lostWorkResumesInFlight?: Record<string, number>;
+  /**
    * The silent «Waiting for a free account» line the wake queue posted in a topic (`accountLoad/`), per {@link SessionKey} string: its
    * message id, so the line is edited in place and removed once the wait ends — after a restart too. Optional — absent when empty.
    */
@@ -998,7 +1004,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'mediaGroups' | 'openRequests' | 'sleepNotes' | 'wakeWaitNotices';
+type OptionalConversationMapField = 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openRequests' | 'sleepNotes' | 'wakeWaitNotices';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -1797,6 +1803,7 @@ export class StateStore {
       this.dropParkedSession(k);
       this.dropOptionalMapEntry('lostWork', k);
       this.dropOptionalMapEntry('lostWorkResumedAt', k);
+      this.dropOptionalMapEntry('lostWorkResumesInFlight', k);
       // A `/sleep` of the conversation ends with it: its note, and the quiet its watches were put under (a still-running watch would
       // otherwise never wake the NEXT conversation of the topic).
       this.dropOptionalMapEntry('sleepNotes', k);
@@ -3953,17 +3960,30 @@ export class StateStore {
   }
 
   /** @description Keep `key`'s untold loss (replacing an older one: the caller merges). Debounced. */
-  /** @description Every loss not told yet ({@link StateV1.lostWork}), by conversation: what a boot looks at for a resume a restart cut short. */
-  listLostWork(): Array<{ key: SessionKey; record: LostWorkRecord }> {
-    return Object.entries(this.state.lostWork ?? {}).flatMap(([keyStr, record]) => {
-      const key = tryKeyFromString(keyStr);
-      return key === null ? [] : [{ key, record }];
-    });
-  }
-
   async setLostWork(key: SessionKey, record: LostWorkRecord): Promise<void> {
     await this.withLock(key, async () => {
       (this.state.lostWork ??= {})[keyToString(key)] = record;
+      this.scheduleSave();
+    });
+  }
+
+  /** @description The conversations whose lost-work resume is in flight ({@link StateV1.lostWorkResumesInFlight}): what a boot redoes. */
+  listLostWorkResumesInFlight(): SessionKey[] {
+    return Object.keys(this.state.lostWorkResumesInFlight ?? {}).flatMap((keyStr) => {
+      const key = tryKeyFromString(keyStr);
+      return key === null ? [] : [key];
+    });
+  }
+
+  /** @description Mark `key`'s lost-work resume in flight since `startedAt`, or drop the mark (`null`). Debounced. */
+  async setLostWorkResumeInFlight(key: SessionKey, startedAt: number | null): Promise<void> {
+    await this.withLock(key, async () => {
+      const k = keyToString(key);
+      if (startedAt === null) {
+        if (this.dropOptionalMapEntry('lostWorkResumesInFlight', k)) this.scheduleSave();
+        return;
+      }
+      (this.state.lostWorkResumesInFlight ??= {})[k] = startedAt;
       this.scheduleSave();
     });
   }

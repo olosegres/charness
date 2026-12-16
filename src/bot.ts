@@ -327,7 +327,7 @@ import { KeyedInFlight } from './utils/keyedInFlight';
 import { KeyedTransitionQueue } from './utils/keyedTransitionQueue';
 import { checkIsAdoptedToolListStale } from './utils/adoptedToolList';
 import { buildLostWorkNote, checkHasLostBackgroundWork, checkHasLostWork, type LostWorkRecord, type LostWorkTelling, formatLostWorkTopicLine, getHeldLostWorkPlan, getLostWorkFromTailRecord, getLostWorkPlan, getTailRecordWithoutPendingWork, lostWorkResumeCooldownMs, mergeLostWorkRecords, type LostWork, type LostWorkReason } from './utils/lostWork';
-import { resumeConversationWithLostWorkNote, type LostWorkNotePost } from './utils/lostWorkResume';
+import { planLostWorkResumesAtBoot, resumeConversationWithLostWorkNote, type LostWorkNotePost } from './utils/lostWorkResume';
 import { pendingWorkHoldDefaultMs } from './utils/jsonStreamPendingWork';
 import { checkIsLastModelCallWarm, getAgentIdleMs, getLastModelCallAt, userIdleSettleMs } from './utils/compactOnIdle';
 import type { SkillGivenTwice } from './utils/skillsGivenTwice';
@@ -6996,8 +6996,6 @@ async function forwardPromptToLiveAgent(
   // request's reminder included: the wake of a tracker request whose process a restart left behind is how its agent hears.
   const isLostWorkNoteCarried = (isReplayable || options.isRequestReminder === true) && adapter.name !== 'terminal';
   const lostWorkRecord = isLostWorkNoteCarried ? state.getLostWork(key) : undefined;
-  // The note is in flight from its reading until the record is cleared (or the write failed): a queued lost-work post writes nothing meanwhile.
-  const releaseLostWorkNote = lostWorkRecord ? markLostWorkNoteInFlight(key) : null;
   // What `/sleep` did rides the prompt that wakes the agent the same way, ONE block with the loss of its process merged in.
   const sleepNote = isLostWorkNoteCarried ? state.getSleepNote(key) : undefined;
   const replyLanguage = getLocaleEndonym(getActiveLang());
@@ -7062,7 +7060,11 @@ async function forwardPromptToLiveAgent(
   // persists while output is streaming OR the agent is busy — self-stopping only
   // when the topic drains + idles.
   getOutboundFor(key).setActivity(key, 'working');
-  // A forward that fails before its write gives the lost-work note back: it is no longer in flight, the record stays for the next prompt.
+  // The note is in flight from here — the first await, before which no queued lost-work post can run — until the record is cleared or
+  // the write failed: such a post writes nothing meanwhile. A throw before the write's outcome is attached gives it back (the record
+  // stays for the next prompt).
+  const releaseLostWorkNote = lostWorkRecord ? markLostWorkNoteInFlight(key) : null;
+  let written: Promise<void>;
   try {
     // A technical prompt is posted only into an idle session: there is no turn to interrupt or sub-agent to detach.
     if (adapter.interruptAndWaitIdle && !isTechnicalPrompt) {
@@ -7076,29 +7078,31 @@ async function forwardPromptToLiveAgent(
     if (adapter.detachRunningSubagents && !isTechnicalPrompt) {
       await adapter.detachRunningSubagents(key);
     }
+    // A backend that can tell whether the prompt reached the agent (the json-stream host's stdin write) is asked to: a
+    // write that failed rejects this forward, so its caller — a tracker post, a wake-up — knows the prompt never arrived
+    // and retries, instead of believing it delivered. The input is handed over synchronously either way; only its outcome is awaited.
+    // The turn this prompt opens on an idle session is a BOOKKEEPING turn unless a person, a tracker or the scheduler started it (a slash
+    // command is neither: a skill's turn does real work, a compaction's is held open anyway): the mid-turn engine gives such a turn no
+    // reminder, as its start carried none. Read after the interrupt above, so a person's prompt that ended a bookkeeping turn is judged
+    // on its own.
+    getLimitNotes().noteTurnStart(key, { isBookkeeping: options.isAccountsNoteCarrier !== true && !isSlashCommand, isSessionIdle: adapter.checkIsBusy?.(key) === false });
+    // A watched message (decided at the person's write) that the backend takes into a running turn has its answer watched.
+    const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true };
+    written = adapter.sendInputAndWait ? adapter.sendInputAndWait(key, promptText, sendInputOptions) : (adapter.sendInput(key, promptText, sendInputOptions), Promise.resolve());
+    // A write that failed keeps the lost-work record: the note is no longer in flight, the next prompt (or the queued lost-work post) carries it.
+    if (releaseLostWorkNote !== null) void written.catch(() => releaseLostWorkNote());
+    // S2 busy-onset arm: start the Claude liveness loop the moment the prompt is
+    // forwarded — driven by `checkIsBusy`, not by waiting for an opportunistic
+    // scrape emit that may never come during a long quiet think. The arming grace
+    // keeps the loop alive until Claude flips busy. Claude-only + idempotent
+    // (no-op for OpenCode / an already-armed loop). This is the single prompt
+    // choke point (user text, voice, scheduled run, api-retry continue, buffered
+    // replay), so every path that makes Claude busy now raises the working frame.
+    startClaudeLiveness(key, 'busyOnset');
   } catch (error) {
     releaseLostWorkNote?.();
     throw error;
   }
-  // A backend that can tell whether the prompt reached the agent (the json-stream host's stdin write) is asked to: a
-  // write that failed rejects this forward, so its caller — a tracker post, a wake-up — knows the prompt never arrived
-  // and retries, instead of believing it delivered. The input is handed over synchronously either way; only its outcome is awaited.
-  // The turn this prompt opens on an idle session is a BOOKKEEPING turn unless a person, a tracker or the scheduler started it (a slash
-  // command is neither: a skill's turn does real work, a compaction's is held open anyway): the mid-turn engine gives such a turn no
-  // reminder, as its start carried none. Read after the interrupt above, so a person's prompt that ended a bookkeeping turn is judged
-  // on its own.
-  getLimitNotes().noteTurnStart(key, { isBookkeeping: options.isAccountsNoteCarrier !== true && !isSlashCommand, isSessionIdle: adapter.checkIsBusy?.(key) === false });
-  // A watched message (decided at the person's write) that the backend takes into a running turn has its answer watched.
-  const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true };
-  const written = adapter.sendInputAndWait ? adapter.sendInputAndWait(key, promptText, sendInputOptions) : (adapter.sendInput(key, promptText, sendInputOptions), Promise.resolve());
-  // S2 busy-onset arm: start the Claude liveness loop the moment the prompt is
-  // forwarded — driven by `checkIsBusy`, not by waiting for an opportunistic
-  // scrape emit that may never come during a long quiet think. The arming grace
-  // keeps the loop alive until Claude flips busy. Claude-only + idempotent
-  // (no-op for OpenCode / an already-armed loop). This is the single prompt
-  // choke point (user text, voice, scheduled run, api-retry continue, buffered
-  // replay), so every path that makes Claude busy now raises the working frame.
-  startClaudeLiveness(key, 'busyOnset');
   // Told only once the prompt carrying the note reached a live session: a forward that failed keeps it for the next.
   const noteToldIfDelivered = (): void => {
     if (lostWorkRecord && adapter.checkIsActive(key)) void state.clearLostWork(key).finally(() => releaseLostWorkNote?.());
@@ -7113,8 +7117,6 @@ async function forwardPromptToLiveAgent(
   };
   // A write that failed gives the note back too: the next carrier prompt carries it (the failure itself is handled below, as ever).
   if (accountsNote !== null) void written.catch(() => accountsNote.release());
-  // A write that failed keeps the lost-work record: the note is no longer in flight, the next prompt (or the queued lost-work post) carries it.
-  if (releaseLostWorkNote !== null) void written.catch(() => releaseLostWorkNote());
   // A person's own message never holds the topic's update queue on its write — a CLI that stops reading its input would
   // keep `/esc` and every tap behind it for minutes —: they are told when it failed. Every other prompt (a tracker's post,
   // a wake-up, a scheduled run, a retry's nudge, the todo reminder) awaits it: one that never arrived is retried.
@@ -16561,6 +16563,7 @@ async function resumeConversationForLostWork(key: SessionKey): Promise<boolean> 
     clearRecord: () => state.clearLostWork(key),
     saveRecord: (record) => state.setLostWork(key, record),
     checkIsNoteInFlight: () => checkIsLostWorkNoteInFlight(key),
+    setResumeInFlight: (isInFlight) => noteLostWorkResumeRunning(key, isInFlight),
     buildNote: (record) => buildLostWorkNote(record, replyLanguage),
     // Still due only while the record is there and no other prompt carries it: no ensure, hold or write for a note already told.
     post: (notePost) => postToSession(createLostWorkPostDeps(notePost), keyToString(key), notePost.readNote(), undefined, { checkIsStillDue: notePost.checkIsStillDue }),
@@ -16610,17 +16613,38 @@ function checkIsLostWorkNoteInFlight(key: SessionKey): boolean {
   return lostWorkNotesInFlight.has(keyToString(key));
 }
 
+/** The lost-work resumes this process runs, by serialized key (a count): the persisted mark goes when the last one ends. */
+const lostWorkResumesRunning = new Map<string, number>();
+
 /**
- * @description At boot: a lost-work resume a restart cut short — its record still there, its resume stamped at or after the loss — is started
- * again, through the wake queue as before, so the topic's «resuming it with a note» holds; `checkIsStillDue` keeps it told once. Telegram
- * topics only: a tracker's loss rides its open request's restart wake. A loss the note rides the next prompt for (no resume stamped since)
- * is left to that prompt.
+ * A lost-work resume of `key` starts (`isRunning`) or ends, whatever its outcome: the first one marks it in flight in `state.json`, the
+ * last one drops the mark — so a boot redoes only a resume a restart cut short ({@link resumeLostWorkCutByRestart}).
+ */
+async function noteLostWorkResumeRunning(key: SessionKey, isRunning: boolean): Promise<void> {
+  const k = keyToString(key);
+  const count = Math.max(0, (lostWorkResumesRunning.get(k) ?? 0) + (isRunning ? 1 : -1));
+  if (count > 0) lostWorkResumesRunning.set(k, count);
+  else lostWorkResumesRunning.delete(k);
+  if (isRunning && count === 1) await state.setLostWorkResumeInFlight(key, Date.now());
+  else if (!isRunning && count === 0) await state.setLostWorkResumeInFlight(key, null);
+}
+
+/**
+ * @description At boot: a lost-work resume a restart cut short — still marked in flight, its record still there — is started again, through
+ * the wake queue as before, so the topic's «resuming it with a note» holds; `checkIsStillDue` keeps it told once. A resume that ended left no
+ * mark: one that failed leaves the note to the next prompt, as its edited topic line says. A mark whose record is gone (told meanwhile) is
+ * dropped; a resume started since the boot (a process found dead) clears its own. Telegram topics only: a tracker's loss rides its open
+ * request's restart wake.
  */
 function resumeLostWorkCutByRestart(): void {
-  for (const { key, record } of state.listLostWork()) {
-    if (!checkIsTelegramKey(key) || !checkIsServedConversation(key, ENV.servedPlatforms)) continue;
-    const resumedAt = state.getLostWorkResumedAt(key);
-    if (resumedAt === undefined || resumedAt < record.lostAt) continue;
+  const marked = state.listLostWorkResumesInFlight().filter((key) => checkIsTelegramKey(key) && checkIsServedConversation(key, ENV.servedPlatforms));
+  const { redo, drop } = planLostWorkResumesAtBoot({
+    markedKeys: marked,
+    checkHasRecord: (key) => state.getLostWork(key) !== undefined,
+    checkIsRunning: (key) => lostWorkResumesRunning.has(keyToString(key)),
+  });
+  for (const key of drop) void state.setLostWorkResumeInFlight(key, null);
+  for (const key of redo) {
     console.log(`[lost-work] ${keyToString(key)}: its resume was cut short by a restart — it goes on, with the note`);
     void withThreadLocale(key, () => resumeConversationForLostWork(key)).catch((e) =>
       console.warn(`[lost-work] ${keyToString(key)}: the resume after the restart failed:`, e instanceof Error ? e.message : e));

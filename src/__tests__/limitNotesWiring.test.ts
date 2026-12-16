@@ -104,7 +104,7 @@ describe('where the forward attaches the note, and when it counts as delivered',
     const todoReminder = body.indexOf('if (todoReminderLine !== null) promptText =');
     const note = body.indexOf('const accountsNote = checkIsAccountsNoteCarried({ isCarrier: options.isAccountsNoteCarrier, isSlashCommand, adapterName: adapter.name })');
     const append = body.indexOf('if (accountsNote !== null) promptText = appendLimitNote(promptText, accountsNote.text);');
-    const write = body.indexOf('const written = adapter.sendInputAndWait');
+    const write = body.indexOf('written = adapter.sendInputAndWait');
     assert.ok(todoReminder > 0 && note > todoReminder && append > note && write > append, 'todo lines, then the note, then the one write');
     assert.equal(body.slice(note, append).includes('await'), false, 'the note is worked out in the caller\'s tick');
   });
@@ -249,8 +249,8 @@ describe('L13: the turn a bookkeeping prompt opens is marked at the forward and 
     const mark = body.indexOf('getLimitNotes().noteTurnStart(key, { isBookkeeping: options.isAccountsNoteCarrier !== true && !isSlashCommand, isSessionIdle: adapter.checkIsBusy?.(key) === false });');
     assert.ok(mark > 0, 'the mark is set from the carrier flag, the slash test and the idle read');
     assert.ok(mark > body.indexOf('await adapter.interruptAndWaitIdle(key);') && mark > body.indexOf('await adapter.detachRunningSubagents(key);'), 'after the awaits that may end a running turn');
-    assert.ok(mark < body.indexOf('const written = adapter.sendInputAndWait'), 'before the write');
-    assert.equal(body.slice(mark, body.indexOf('const written = adapter.sendInputAndWait')).includes('await'), false, 'no await between the read of idle and the write');
+    assert.ok(mark < body.indexOf('written = adapter.sendInputAndWait'), 'before the write');
+    assert.equal(body.slice(mark, body.indexOf('written = adapter.sendInputAndWait')).includes('await'), false, 'no await between the read of idle and the write');
   });
 
   it('it is set in the forward alone and cleared in the turn end alone, which clears it before the activity stamp the person-facing handler makes', () => {

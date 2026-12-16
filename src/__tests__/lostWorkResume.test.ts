@@ -3,8 +3,9 @@
  * the post waits for its account's slot in the wake queue (a restart then still finds it — review of S2, critical 1), and is taken only at
  * the write, the note built from it then; a hold for an armed limit wait (the note as the record is at the hold), a write that fails, a
  * post that fails before its write, and a record another prompt told meanwhile or carries right now — on the write path, on the hold
- * path and while the post waits for a busy turn (no second ensure): told once (mini-review of S2 rework 1, critical 1). Where `bot.ts`
- * wires it: `coldWakeCallers.test.ts`.
+ * path and while the post waits for a busy turn (no second ensure): told once (mini-review of S2 rework 1, critical 1). The resume is marked
+ * in flight while it runs and the mark goes whatever its outcome, so the boot redoes only a resume a restart cut short — never one that
+ * failed (mini-review of S2 rework 2, critical 1: `planLostWorkResumesAtBoot`). Where `bot.ts` wires it: `coldWakeCallers.test.ts`.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -12,7 +13,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { postToSession, type PostToSessionDeps } from '../postToSession';
-import { resumeConversationWithLostWorkNote } from '../utils/lostWorkResume';
+import { planLostWorkResumesAtBoot, resumeConversationWithLostWorkNote } from '../utils/lostWorkResume';
 import { mergeLostWorkRecords, type LostWorkRecord } from '../utils/lostWork';
 
 const conversationKey = 'jira:PROJ:PROJ-1';
@@ -39,12 +40,16 @@ interface World {
   onTurnEnd: (() => void) | null;
   /** A person's prompt that carries the note is on its way (its forward read the record, its write not settled). */
   isNoteInFlight: boolean;
+  /** The persisted mark that this resume is in flight (a restart before it ends redoes it at boot). */
+  isResumeMarked: boolean;
+  /** The post throws instead of answering (a bug in a port): the mark goes all the same. */
+  postError: Error | null;
 }
 
 function createWorld(record: LostWorkRecord | undefined): World {
   return {
     record, written: [], slotAsked: 0, handOutSlot: () => {}, isLimitWaitArmed: false, isEnsureFailing: false, forwardError: null, warnings: [],
-    held: [], ensures: 0, isBusy: false, onTurnEnd: null, isNoteInFlight: false,
+    held: [], ensures: 0, isBusy: false, onTurnEnd: null, isNoteInFlight: false, isResumeMarked: false, postError: null,
   };
 }
 
@@ -56,8 +61,10 @@ function startResume(world: World): Promise<boolean> {
     clearRecord: async () => { world.record = undefined; },
     saveRecord: async (record) => { world.record = record; },
     checkIsNoteInFlight: () => world.isNoteInFlight,
+    setResumeInFlight: async (isInFlight) => { world.isResumeMarked = isInFlight; },
     buildNote: (record) => `[lost work: ${record.backgroundTasks.map((task) => task.taskId).join(', ')}]`,
     post: (notePost) => {
+      if (world.postError) return Promise.reject(world.postError);
       const deps: PostToSessionDeps = {
         // As `createLostWorkPostDeps`: a hold keeps the note as the record is at the hold.
         holdForLimitResume: () => {
@@ -92,6 +99,15 @@ function startResume(world: World): Promise<boolean> {
 
 async function letPendingWorkRun(): Promise<void> {
   for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+}
+
+/** What the boot does with the world's mark: the one conversation redone, dropped or left. */
+function planBoot(world: World, isRunning = false): { redo: string[]; drop: string[] } {
+  return planLostWorkResumesAtBoot({
+    markedKeys: world.isResumeMarked ? [conversationKey] : [],
+    checkHasRecord: () => world.record !== undefined,
+    checkIsRunning: () => isRunning,
+  });
 }
 
 describe('utils/lostWorkResume', () => {
@@ -164,7 +180,7 @@ describe('utils/lostWorkResume', () => {
     assert.equal(world.record, undefined, 'the held prompt carries it');
   });
 
-  it('a person\'s prompt carrying the note is on its way when the post reaches its write: nothing written, the record left to that prompt', async () => {
+  it('a person\'s prompt carrying the note is on its way when the post\'s slot comes: nothing written, the record left to that prompt', async () => {
     const world = createWorld(createRecord('t1', 1));
     const resuming = startResume(world);
     await letPendingWorkRun();
@@ -201,5 +217,66 @@ describe('utils/lostWorkResume', () => {
     const world = createWorld(undefined);
     assert.equal(await startResume(world), true);
     assert.equal(world.slotAsked, 0);
+    assert.equal(world.isResumeMarked, false);
+  });
+
+  it('the resume is marked in flight while it waits for its slot — a restart now redoes it at boot — and the mark goes once it told the note', async () => {
+    const world = createWorld(createRecord('t1', 1));
+    const resuming = startResume(world);
+    await letPendingWorkRun();
+    assert.equal(world.isResumeMarked, true);
+    assert.deepEqual(planBoot(world), { redo: [conversationKey], drop: [] }, 'cut short by a restart here: redone');
+    world.handOutSlot();
+    assert.equal(await resuming, true);
+    assert.equal(world.isResumeMarked, false);
+  });
+
+  it('a resume that FAILED leaves no mark: the boot does not redo it — the note rides the next prompt, as the edited topic line says (mini-review of S2 rework 2, critical 1)', async () => {
+    const world = createWorld(createRecord('t1', 1));
+    world.isEnsureFailing = true;
+    const resuming = startResume(world);
+    await letPendingWorkRun();
+    world.handOutSlot();
+    assert.equal(await resuming, false);
+    assert.ok(world.record, 'the record stays for the next prompt');
+    assert.equal(world.isResumeMarked, false);
+    assert.deepEqual(planBoot(world), { redo: [], drop: [] }, 'no resume at the next boot: no cooldown bypassed, no slot spent');
+  });
+
+  it('every other end leaves no mark either: a failed write, a note told meanwhile, a hold for a limit wait, a post that throws', async () => {
+    const failedWrite = createWorld(createRecord('t1', 1));
+    failedWrite.forwardError = new Error('stdin closed');
+    const writing = startResume(failedWrite);
+    await letPendingWorkRun();
+    failedWrite.handOutSlot();
+    assert.equal(await writing, false);
+    assert.equal(failedWrite.isResumeMarked, false, 'a failed write');
+    const toldMeanwhile = createWorld(createRecord('t1', 1));
+    toldMeanwhile.isNoteInFlight = true;
+    const telling = startResume(toldMeanwhile);
+    await letPendingWorkRun();
+    toldMeanwhile.handOutSlot();
+    assert.equal(await telling, true);
+    assert.equal(toldMeanwhile.isResumeMarked, false, 'no longer due');
+    const held = createWorld(createRecord('t1', 1));
+    held.isLimitWaitArmed = true;
+    assert.equal(await startResume(held), true);
+    assert.equal(held.isResumeMarked, false, 'held: the held prompt carries the note');
+    const throwing = createWorld(createRecord('t1', 1));
+    throwing.postError = new Error('port bug');
+    await assert.rejects(startResume(throwing), /port bug/);
+    assert.equal(throwing.isResumeMarked, false, 'a post that throws');
+  });
+
+  it('the boot: a mark with its record is redone, a mark whose record is gone (told meanwhile) is dropped, a resume this process runs already is left to it', () => {
+    const marked = ['topic-a', 'topic-b', 'topic-c'];
+    const records = new Set(['topic-a', 'topic-c']);
+    const plan = planLostWorkResumesAtBoot({
+      markedKeys: marked,
+      checkHasRecord: (key) => records.has(key),
+      // A process found dead at boot was resumed before the boot pass: that resume clears its own mark.
+      checkIsRunning: (key) => key === 'topic-c',
+    });
+    assert.deepEqual(plan, { redo: ['topic-a'], drop: ['topic-b'] });
   });
 });

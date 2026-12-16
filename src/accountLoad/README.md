@@ -79,8 +79,10 @@ when the old one is gone; an edit that failed otherwise keeps the id for the nex
 and is taken only at the write; the topic's lost-work line is posted before the resume, never behind the queue. It is told ONCE: a
 person's prompt may carry it meanwhile, so the post is still due only while the record is there and no prompt carries it right now
 (`checkIsStillDue`, read before each ensure, each limit hold and the write — a note told meanwhile is neither held, nor written, nor worth
-a second ensure); a limit hold keeps the note as the record is at the hold. A resume a restart cut short (the record still there, its
-resume stamped at or after the loss) is started again at the boot, through the queue.
+a second ensure); a limit hold keeps the note as the record is at the hold. A resume is marked in flight in `state.json`
+(`lostWorkResumesInFlight`) while it runs, and the mark goes when it ends, whatever the outcome: a boot starts again, through the queue,
+exactly a resume a restart cut short (the mark and the record still there) — never one that failed, whose note the topic's edited line
+leaves to the next prompt; a mark whose record is gone is dropped.
 
 **Log** (`[account-load]`): each admission (`admitted after <s> s: <key> on <account>: context <n> tokens, five-hour <p> %`) and each
 person's cold wake, then at the next usage poll the account's five-hour window again; each move the queue records; each re-check that
