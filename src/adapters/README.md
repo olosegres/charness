@@ -434,7 +434,8 @@ restarts — every hot reload — never touch it. Per-thread host dir
   Its optional `modelAnswer` proves account recovery only for an error-free turn with output tokens and known error history.
   Main-thread API error codes are captured even during bot-issued compaction and consumed at every terminal result. An adopt
   starts with unknown error history (an error may precede the saved offset), so a partial turn carries no recovery evidence;
-  an observed `init` or terminal result makes the following history known. The process's own config directory and launch time
+  an observed `init` or terminal result makes the following history known. A new `init` clears the previous turn's error code
+  even when an interrupt or missed result left no terminal frame, so the next clean turn can prove recovery. The process's own config directory and launch time
   accompany the proof; the bot applies the later-process, same-login refusal rule (`utils/claudeAuthRefusal.ts`).
   `flushPendingOutput` (optional
   on `AgentAdapter`, also OpenCode's) does the same mid-turn on demand: it reads the tail

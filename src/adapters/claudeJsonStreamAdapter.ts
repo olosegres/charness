@@ -2207,6 +2207,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   }
 
   private handleInit(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'init' }>): void {
+    // A definitive new turn: the previous one may have ended without a terminal result to consume its error.
+    session.turnApiErrorCode = null;
     session.isTurnErrorHistoryKnown = true;
     if (action.model) session.reportedModel = action.model;
     if (action.claudeCodeVersion) session.claudeCodeVersion = action.claudeCodeVersion;

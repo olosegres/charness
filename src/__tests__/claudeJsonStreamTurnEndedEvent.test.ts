@@ -135,4 +135,15 @@ describe('json-stream adapter — the turnEnded event names the process that gav
     adapter['onStdout'](session, initFrame + echoFrame('after compaction') + answerResultFrame(usageFields));
     assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }, 'a clean following turn is not held by the previous error');
   });
+
+  it('a new init ends the previous turn\'s API-error veto even when that turn emitted no result', () => {
+    const { adapter, session, turnEnds } = createAdapter({ configDir: processConfigDir, launchedAtMs: processLaunchedAtMs });
+    adapter['onStdout'](session, initFrame + apiErrorFrame('authentication_failed'));
+    assert.equal(session.turnApiErrorCode, 'authentication_failed', 'the unfinished turn has an API error');
+    assert.deepEqual(turnEnds, [], 'no terminal result consumed the error');
+
+    // An interrupt or missed result can leave no terminal frame; the next init is still a definitive new turn.
+    adapter['onStdout'](session, initFrame + answerResultFrame(usageFields));
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }], 'the clean following turn proves recovery without another person turn');
+  });
 });
