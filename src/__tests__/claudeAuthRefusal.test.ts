@@ -7,8 +7,10 @@
  *     API-credit one of it first, then the soonest weekly reset); with no other usable account it stays;
  *   • the move after a refused turn: the account is marked, the pick reads the mark at once, a replayed error marks nothing;
  *   • the mark: counted as signed out by every view, and over only when the account is signed in again (the stored login
- *     changed) — or, for a bare 401 / 403, when a probe after it finds the account signed in; but the same login refused that way
- *     again soon after is held until a new login, and a return by a status check alone is no «signed in again»;
+ *     changed), when a process the bot started after the refusal answered on the same login (signed-out and bare 401 / 403 refusals;
+ *     never the organization's switch) — or, for a bare 401 / 403, when a probe after it finds the account signed in; but the same
+ *     login refused that way again soon after is held until a new login (a model answer still ends it: it is proof, the probe is not),
+ *     and a return by a status check alone is no «signed in again»;
  *   • the log: one line per change of an account's state.
  *
  * Test case: N/A — Charness has no Jira tracker.
@@ -183,6 +185,53 @@ describe('the mark', () => {
     assert.equal(getClaudeAuthRefusalEnd({ refusal: refusal('rejected', 'aaaa'), loginStamp: 'aaaa', loggedIn: true, statusCheckedAt: '2026-11-20T08:30:00.000Z' }), 'statusCheck');
     assert.equal(getClaudeAuthRefusalEnd({ refusal: refusal('rejected', 'aaaa'), loginStamp: 'aaaa', loggedIn: true, statusCheckedAt: '2026-11-20T07:30:00.000Z' }), null);
     assert.equal(getClaudeAuthRefusalEnd({ refusal: refusal('rejected', 'aaaa'), loginStamp: 'aaaa', loggedIn: false, statusCheckedAt: '2026-11-20T08:30:00.000Z' }), null);
+  });
+});
+
+describe('a model answer of a process started after the refusal ends it — the login works', () => {
+  const afterRefusalMs = Date.parse(refusedAt) + 60_000;
+  const answer = { processLaunchedAtMs: afterRefusalMs };
+  const end = (reason: ClaudeAuthRefusal['reason'], overrides: { login?: string; loginStamp?: string | null; modelAnswer?: { processLaunchedAtMs: number | null }; isHeldUntilNewLogin?: boolean } = {}) => getClaudeAuthRefusalEnd({
+    refusal: { ...refusal(reason, overrides.login ?? 'aaaa'), ...(overrides.isHeldUntilNewLogin ? { isHeldUntilNewLogin: true } : {}) },
+    loginStamp: overrides.loginStamp === undefined ? 'aaaa' : overrides.loginStamp,
+    loggedIn: undefined,
+    statusCheckedAt: undefined,
+    ...(overrides.modelAnswer === undefined ? {} : { modelAnswer: overrides.modelAnswer }),
+  });
+
+  it('a signed-out or bare 401 / 403 refusal ends on the answer of a process launched after it, under the same login', () => {
+    assert.equal(end('signedOut', { modelAnswer: answer }), 'modelAnswer');
+    assert.equal(end('rejected', { modelAnswer: answer }), 'modelAnswer');
+  });
+
+  it('with no answer given — a launch, a profile scan — nothing changes', () => {
+    assert.equal(end('signedOut'), null);
+    assert.equal(end('rejected'), null);
+  });
+
+  it('the organization\'s switch stays: the CLI refuses it on every turn, so an answer is not about it', () => {
+    assert.equal(end('orgDisabled', { modelAnswer: answer }), null);
+  });
+
+  it('a process launched before the refusal — or at it, or of an unknown launch — proves nothing: it may run on credentials it read earlier', () => {
+    assert.equal(end('signedOut', { modelAnswer: { processLaunchedAtMs: Date.parse(refusedAt) - 1 } }), null);
+    assert.equal(end('signedOut', { modelAnswer: { processLaunchedAtMs: Date.parse(refusedAt) } }), null);
+    assert.equal(end('signedOut', { modelAnswer: { processLaunchedAtMs: null } }), null);
+  });
+
+  it('the stamp must be the refused one: another login is a sign-in (its own end), a login that is gone proves nothing', () => {
+    assert.equal(end('signedOut', { loginStamp: 'bbbb', modelAnswer: answer }), 'newLogin');
+    assert.equal(end('signedOut', { loginStamp: null, modelAnswer: answer }), null, 'no login in the folder now, one refused then');
+  });
+
+  it('no stamp then and none now is the same login (a folder that holds no sign-in file, a login kept elsewhere)', () => {
+    const noStampRefusal = { at: refusedAt, reason: 'signedOut' } as const;
+    assert.equal(getClaudeAuthRefusalEnd({ refusal: noStampRefusal, loginStamp: null, loggedIn: undefined, statusCheckedAt: undefined, modelAnswer: answer }), 'modelAnswer');
+  });
+
+  it('it ends a refusal held until a new login too: a status probe is weak evidence, a turn that produced output is not', () => {
+    assert.equal(end('rejected', { isHeldUntilNewLogin: true }), null, 'the held refusal does stand against a probe');
+    assert.equal(end('rejected', { isHeldUntilNewLogin: true, modelAnswer: answer }), 'modelAnswer');
   });
 });
 

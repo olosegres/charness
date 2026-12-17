@@ -226,7 +226,11 @@ so one account's usage limit does not stop every topic.
   (`/accounts`, `/limits`, the recommendation; `charness claude-profiles` prints
   `sign-in refused at <time>: <why>`): signed in again means a new login in its folder
   (`/accounts login <name>`, or `claude auth login` by hand), which the usage poll
-  notices within ten minutes, or at once when you sign it in through `/accounts`. A bare
+  notices within ten minutes, or at once when you sign it in through `/accounts`. A
+  signed-out or bare 401 / 403 refusal also ends by itself once a process the bot started
+  after it ends a turn with real model output on the same login — a refusal the CLI gave
+  wrongly then holds nothing, not even the bot's own wakes on an instance with one account
+  (an organization's switch never ends so: the CLI refuses it on every turn). A bare
   401 / 403 also ends once the hourly status check finds the account signed in — but only
   once: the same login refused that way again within six hours is held until a new sign-in
   (the CLI reports some refused logins as signed in, so the account could otherwise swing

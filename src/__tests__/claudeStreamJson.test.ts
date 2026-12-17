@@ -22,6 +22,7 @@ import {
   classifyClaudeStreamMessage,
   buildCanUseToolAllow,
   buildCanUseToolDeny,
+  checkIsModelAnswerTurnEnd,
   type ClaudeStreamAction,
 } from '../utils/claudeStreamJson';
 
@@ -307,6 +308,36 @@ describe('classifyClaudeStreamMessage — real captured events', () => {
         { name: 'seven_day_overage_included', utilization: 0.33, resetsAtMs: null },
       ],
     }]);
+  });
+});
+
+describe('checkIsModelAnswerTurnEnd — a turn that ended on real model output', () => {
+  const turnEnd = (msg: Record<string, unknown>): { isError: boolean; usage: Extract<ClaudeStreamAction, { kind: 'turnEnd' }>['usage'] } => {
+    const [action] = classify({ type: 'result', ...msg });
+    assert.equal(action.kind, 'turnEnd');
+    return action as Extract<ClaudeStreamAction, { kind: 'turnEnd' }>;
+  };
+
+  it('a success whose usage holds output tokens is an answer', () => {
+    assert.equal(checkIsModelAnswerTurnEnd(turnEnd({ subtype: 'success', is_error: false, result: 'done', usage: { input_tokens: 7, cache_read_input_tokens: 24601, cache_creation_input_tokens: 1301, output_tokens: 43 } })), true);
+  });
+
+  it('a /compact turn — an all-zero usage, the summary call under modelUsage — is one too: the model was called', () => {
+    assert.equal(checkIsModelAnswerTurnEnd(turnEnd({
+      subtype: 'success',
+      is_error: false,
+      usage: { input_tokens: 0, output_tokens: 0 },
+      modelUsage: { 'claude-opus-4-5': { inputTokens: 5, outputTokens: 3200, cacheReadInputTokens: 100000, cacheCreationInputTokens: 0 } },
+    })), true);
+  });
+
+  it('an error result is none, whatever its usage says — the refused turn itself', () => {
+    assert.equal(checkIsModelAnswerTurnEnd(turnEnd({ subtype: 'success', is_error: true, result: 'Invalid API key · Please run /login', usage: { input_tokens: 0, output_tokens: 43 } })), false);
+  });
+
+  it('a turn with no model output is none: no usage at all, or none produced (a local command)', () => {
+    assert.equal(checkIsModelAnswerTurnEnd(turnEnd({ subtype: 'success', is_error: false, result: 'done' })), false);
+    assert.equal(checkIsModelAnswerTurnEnd(turnEnd({ subtype: 'success', is_error: false, usage: { input_tokens: 0, output_tokens: 0 } })), false);
   });
 });
 

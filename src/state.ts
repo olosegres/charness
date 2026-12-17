@@ -354,7 +354,9 @@ export interface ClaudeProfileRecord {
    * The CLI refused the account on a turn — signed out, its login expired or revoked, its organization turned Claude
    * subscription use in Claude Code off, a bare 401 / 403 (`utils/claudeAuthRefusal.ts`). While it stands the account counts as
    * not signed in everywhere: no conversation starts or resumes on it, the rankings leave it out. It ends when the account is
-   * signed in again (the stored login changed), or for a bare 401 / 403 when a status probe after it finds the account signed in.
+   * signed in again (the stored login changed), when a turn of a process started after it ends on a real model answer under the
+   * same login (a signed-out or bare 401 / 403 refusal only), or for a bare 401 / 403 when a status probe after it finds the account
+   * signed in.
    */
   authRefusal?: ClaudeAuthRefusal;
   /**

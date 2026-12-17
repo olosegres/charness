@@ -221,6 +221,20 @@ export function readWrapperScriptConfigDir(wrapperFile: string): string | null {
   }
 }
 
+/**
+ * @description The time the bot launched the process a persisted wrapper script starts (the {@link agentLaunchedAtVariableName}
+ * assignment `buildWrapperScript` wrote), `null` when the script has none or cannot be read. Read at adopt: the surviving process keeps
+ * the launch time it was given, which says whether it started before or after something (a CLI refusal of its account).
+ */
+export function readWrapperScriptLaunchedAtMs(wrapperFile: string): number | null {
+  try {
+    const launchedAt = fs.readFileSync(wrapperFile, 'utf8').match(new RegExp(`(?:^|\\s)'${agentLaunchedAtVariableName}=(\\d+)'`))?.[1];
+    return launchedAt === undefined ? null : Number(launchedAt);
+  } catch {
+    return null;
+  }
+}
+
 /** The claude flags a session's model and effort ride on — written by the spawn, read back from the wrapper at adopt. */
 export const claudeModelFlag = '--model';
 export const claudeEffortFlag = '--effort';

@@ -52,7 +52,7 @@ and the per-spawn sign-in move never fires behind the queue. The retry kick reco
 admitted account with the rung's model.
 
 **When a pass runs**: on every wake that joins, when an account's two minutes end, when a limit mark ends, after every usage poll, when an
-account is usable again (a sign-in, a refusal ended), when the re-check clears a mark, and every 30 s while anything waits. A conversation
+account is usable again (a sign-in, a refusal ended — a new login, or a real model answer of a process started after a signed-out / bare 401 / 403 refusal: on a one-account instance a wrongly refused account would otherwise hold every bot wake until a sign-in), when the re-check clears a mark, and every 30 s while anything waits. A conversation
 that needs no slot any more (a person woke it meanwhile) is let go without one. A pass reads the accounts' views once for every waiting
 conversation (`beginPass`), and nothing when nothing waits; a conversation whose reading throws is logged and left waiting, a callback that throws is logged, and a pass
 that fails arms the next one: nothing a pass meets stops the queue or reaches the bot's process as an uncaught error.

@@ -36,6 +36,7 @@ import {
   claudeEffortFlag,
   claudeModelFlag,
   readWrapperScriptConfigDir,
+  readWrapperScriptLaunchedAtMs,
   readWrapperScriptLaunchFlags,
   readWrapperScriptAutoCompactWindow,
   createStdoutTailState,
@@ -171,6 +172,26 @@ describe('buildWrapperScript with a Claude account profile', () => {
       fs.writeFileSync(paths.wrapperFile, buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths));
       assert.equal(readWrapperScriptConfigDir(paths.wrapperFile), null);
       assert.equal(readWrapperScriptConfigDir(path.join(dir, 'absent.sh')), null);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the launch time a persisted wrapper hands claude', () => {
+  it('reads back the time buildWrapperScript wrote, in either env form; none without one, for an unreadable script or a missing file', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsonstream-wrapper-launched-'));
+    try {
+      const paths = getJsonStreamSessionPaths(dir);
+      fs.writeFileSync(paths.wrapperFile, buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths, null, '/data/dir/claude-profiles/work', 1_797_339_087_525));
+      assert.equal(readWrapperScriptLaunchedAtMs(paths.wrapperFile), 1_797_339_087_525);
+      fs.writeFileSync(paths.wrapperFile, buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths, { HOME: '/home/user' }, null, 42));
+      assert.equal(readWrapperScriptLaunchedAtMs(paths.wrapperFile), 42);
+      fs.writeFileSync(paths.wrapperFile, buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths));
+      assert.equal(readWrapperScriptLaunchedAtMs(paths.wrapperFile), null, 'a wrapper written without a time');
+      fs.writeFileSync(paths.wrapperFile, buildWrapperScript('/opt/bin/claude', ['-p', '--append-system-prompt', 'note CHARNESS_AGENT_LAUNCHED_AT_MS=7'], '/work', paths));
+      assert.equal(readWrapperScriptLaunchedAtMs(paths.wrapperFile), null, 'text inside another argument is no assignment');
+      assert.equal(readWrapperScriptLaunchedAtMs(path.join(dir, 'absent.sh')), null);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

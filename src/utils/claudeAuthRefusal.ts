@@ -12,6 +12,12 @@
  *     refused that way again within {@link claudeRejectedRepeatWindowMs} of such an end is held until a new login
  *     (`isHeldUntilNewLogin`), since the CLI reports a revoked login signed in all the same — an account must not swing between
  *     «refused» and «usable» every hour. An end by a status check alone is no sign-in, so nobody is told «signed in again».
+ *     A `signedOut` or `rejected` refusal also ends on real proof the login works: a turn that ended on a model answer, run by a process
+ *     the bot started AFTER the refusal, under the SAME login stamp ({@link getClaudeAuthRefusalEnd}, `modelAnswer`) — a process that
+ *     started later read the credentials as they are now, which a status probe cannot say. Without it a refusal the CLI gave wrongly
+ *     (one `signedOut` turn on a login that works) held every wake the bot starts by itself on a one-account instance until someone
+ *     signed in again, while the person's own messages kept working. `orgDisabled` never ends so (the CLI refuses it on every turn, so
+ *     no process answers), and nor does a login that was revoked.
  *   - A conversation never starts or resumes on such an account: it goes where `claude_profiles` would send a session leaving
  *     it (`pickClaudeProfileInstead`, `utils/claudeProfileUsageViews.ts`: the accounts the `/limits` list holds, an API-credit
  *     account of it first, then the subscription whose weekly window resets soonest).
@@ -25,7 +31,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { ClaudeProfileRecord } from '../state';
-import type { AgentAuthErrorReason } from '../types';
+import type { AgentAuthErrorReason, TurnModelAnswer } from '../types';
 import { checkIsRecord } from './checkIsRecord';
 import { readClaudeProfileApiKey, readDefaultClaudeProfileApiKey, resolveHomeClaudeDir } from './claudeProfiles';
 
@@ -38,7 +44,7 @@ export interface ClaudeAuthRefusal {
   login?: string;
   /** The CLI's own words of the refusal, one line (`Not logged in · Please run /login`); absent when none were read. */
   detail?: string;
-  /** Only a new login ends it — a status check that finds the account signed in does not (see {@link buildClaudeAuthRefusalMark}). */
+  /** Only a new login or a model answer of a later process ends it — a status check that finds the account signed in does not (see {@link buildClaudeAuthRefusalMark}). */
   isHeldUntilNewLogin?: boolean;
 }
 
@@ -114,15 +120,22 @@ function readOAuthLoginSecret(file: string): string | null {
   return typeof oauth.accessToken === 'string' && oauth.accessToken !== '' ? oauth.accessToken : null;
 }
 
-/** How a refusal ended: a new login in the folder (a sign-in), or a status check alone (a bare 401 / 403 that may have been the API's moment). */
-export type ClaudeAuthRefusalEnd = 'newLogin' | 'statusCheck';
+/**
+ * How a refusal ended: a new login in the folder (a sign-in), a model answer of a process started after it (the login works), or a
+ * status check alone (a bare 401 / 403 that may have been the API's moment).
+ */
+export type ClaudeAuthRefusalEnd = 'newLogin' | 'modelAnswer' | 'statusCheck';
 
 /**
  * @description Whether the refusal is over, and how: `newLogin` — the folder holds a login other than the refused one (a sign-in
- * since; `loginStamp` is {@link readClaudeLoginStamp} now); `statusCheck` — a `rejected` one (a bare 401 / 403) not held until a new
- * login, and a status probe after it found the account signed in; `null` — it stands. A refusal the CLI named (`signedOut`,
- * `orgDisabled`) outlives such a probe: the CLI reports a revoked login and an organization's switch as signed in all the same, and
- * believing it would send the next conversation into the same refusal.
+ * since; `loginStamp` is {@link readClaudeLoginStamp} now); `modelAnswer` — a `signedOut` or `rejected` refusal and a turn that ended
+ * on a model answer (`modelAnswer`, only given where one just did) of a process launched after the refusal, with the folder still
+ * holding the refused login (the stamp is the same; no stamp then and now counts as the same): direct proof the login works — held
+ * until a new login or not, the proof is stronger than the probe that `isHeldUntilNewLogin` distrusts; `orgDisabled` is the
+ * organization's switch and no process answers under it, so it never ends so; `statusCheck` — a `rejected` one (a bare 401 / 403) not
+ * held until a new login, and a status probe after it found the account signed in; `null` — it stands. A refusal the CLI named
+ * (`signedOut`, `orgDisabled`) outlives such a probe: the CLI reports a revoked login and an organization's switch as signed in all
+ * the same, and believing it would send the next conversation into the same refusal.
  */
 export function getClaudeAuthRefusalEnd(input: {
   refusal: ClaudeAuthRefusal;
@@ -130,12 +143,22 @@ export function getClaudeAuthRefusalEnd(input: {
   /** The record's last probe. */
   loggedIn: boolean | undefined;
   statusCheckedAt: string | undefined;
+  /** A turn that just ended on a real model answer, as far as ending a refusal reads it ({@link TurnModelAnswer}); absent = none did. */
+  modelAnswer?: Pick<TurnModelAnswer, 'processLaunchedAtMs'>;
 }): ClaudeAuthRefusalEnd | null {
-  const { refusal, loginStamp } = input;
+  const { refusal, loginStamp, modelAnswer } = input;
   if (loginStamp !== null && loginStamp !== (refusal.login ?? null)) return 'newLogin';
+  if (modelAnswer !== undefined && checkIsRefusalProvenWrongByModelAnswer(refusal, loginStamp, modelAnswer)) return 'modelAnswer';
   if (refusal.reason !== 'rejected' || refusal.isHeldUntilNewLogin === true) return null;
   if (input.loggedIn !== true || input.statusCheckedAt === undefined) return null;
   return Date.parse(input.statusCheckedAt) > Date.parse(refusal.at) ? 'statusCheck' : null;
+}
+
+/** See {@link getClaudeAuthRefusalEnd}: the refusal is of a kind a working login can outlive, and the answering process read the login as it is now. */
+function checkIsRefusalProvenWrongByModelAnswer(refusal: ClaudeAuthRefusal, loginStamp: string | null, modelAnswer: Pick<TurnModelAnswer, 'processLaunchedAtMs'>): boolean {
+  if (refusal.reason === 'orgDisabled') return false;
+  if (loginStamp !== (refusal.login ?? null)) return false;
+  return modelAnswer.processLaunchedAtMs !== null && modelAnswer.processLaunchedAtMs > Date.parse(refusal.at);
 }
 
 /**

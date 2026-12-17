@@ -43,7 +43,7 @@ import {
 import { ClaudeJsonStreamAdapter } from './adapters/claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, checkIsJsonStreamBackend, openCodeAdapterName, terminalAdapterName } from './adapters/adapterNames';
 import { checkShouldPostReattachRecap, formatReattachRecap } from './resumeContext';
-import type { AgentAdapter, AgentSession, DisplayVerbosityMode, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent } from './types';
+import type { AgentAdapter, AgentSession, DisplayVerbosityMode, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
 import { checkIsMidTurnAnswerWatched, midTurnAnswerReminderPrompt } from './utils/midTurnAnswerWatch';
 import type { PlatformId, SessionKey } from './sessionKey';
 import { createOutputTransport } from './connectors/telegram/output/createOutputTransport';
@@ -6677,6 +6677,8 @@ function noteSkillsGivenTwiceOf(key: SessionKey, skills: SkillGivenTwice[]): voi
  * and the group transport queues it in the same tick, so the mark set here is the one the next turn's first text takes.
  */
 function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
+  // A real model answer proves its account's login works: a refusal of it the process started after ends here, and the wake queue looks again.
+  if (turnEnd.modelAnswer) settleClaudeAuthRefusalOfAnswer(turnEnd.modelAnswer);
   // The turn's closing text is whole now: a held `Answered via MCP.` is hidden, any other held text posted.
   answeredPhraseFilter.settle(key);
   // No tool call of this turn is left to take a mid-turn accounts note: withdrawn unseen, it stays due.
@@ -9584,23 +9586,36 @@ function getClaudeConversationPickContext(key: SessionKey | null): { views: Clau
 }
 
 /**
- * @description End the CLI's refusal of the account `name` once it is over (`getClaudeAuthRefusalEnd`): a new login in its folder, or —
- * a bare 401 / 403 not held until a new login — a probe after it that found the account signed in, which is kept as such (no sign-in
- * happened: a repeat is held, and nobody is told «signed in again»). Cheap — one small file read, only for a refused account — so every
- * launch on the account and every profile scan run it.
+ * @description End the CLI's refusal of the account `name` once it is over (`getClaudeAuthRefusalEnd`): a new login in its folder,
+ * `modelAnswer` — a turn that just ended on a real model answer ({@link settleClaudeAuthRefusalOfAnswer}) of a process started after the
+ * refusal, which proves the login works — or, a bare 401 / 403 not held until a new login, a probe after it that found the account
+ * signed in, which is kept as such (no sign-in happened: a repeat is held, and nobody is told «signed in again»). Cheap — one small file
+ * read, only for a refused account — so every launch on the account, every profile scan and every model answer run it.
  */
-function settleClaudeAuthRefusal(name: string): void {
+function settleClaudeAuthRefusal(name: string, modelAnswer?: TurnModelAnswer): void {
   const record = state.getClaudeProfileInfo(name);
   const refusal = record?.authRefusal;
   if (!record || !refusal) return;
   const loginStamp = readClaudeLoginStamp(resolveClaudeProfileDir(resolveDataDir(), name));
-  const end = getClaudeAuthRefusalEnd({ refusal, loginStamp, loggedIn: record.loggedIn, statusCheckedAt: record.statusCheckedAt });
+  const end = getClaudeAuthRefusalEnd({ refusal, loginStamp, loggedIn: record.loggedIn, statusCheckedAt: record.statusCheckedAt, ...(modelAnswer ? { modelAnswer } : {}) });
   if (end === null) return;
+  if (end === 'modelAnswer') console.log(`[accounts] profile ${name}: a process started after the refusal (${refusal.reason}, ${refusal.at}) answered — the login works, the refusal ends`);
   const ending = end === 'statusCheck'
     ? state.endClaudeProfileAuthRefusalByStatusCheck(name, new Date().toISOString())
     : state.setClaudeProfileAuthRefusal(name, null);
   void ending.catch((e) => console.warn(`[accounts] profile ${name}: ending its refusal failed:`, e instanceof Error ? e.message : e));
   noteClaudeProfileUsability();
+}
+
+/**
+ * @description A json-stream turn ended on a real model answer (`TurnEndedEvent.modelAnswer`): the process it ran in proves the login of
+ * its account works, which ends a `signedOut` / `rejected` refusal of that account the process was started after
+ * ({@link settleClaudeAuthRefusal}). The account is the one the PROCESS runs on, not the one its conversation resolves to now: a switch
+ * the person picked may still wait for the turn's end.
+ */
+function settleClaudeAuthRefusalOfAnswer(answer: TurnModelAnswer): void {
+  const name = resolveClaudeProfileNameForDir(answer.configDir);
+  if (name !== null) settleClaudeAuthRefusal(name, answer);
 }
 
 /**

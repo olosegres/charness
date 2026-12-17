@@ -139,6 +139,20 @@ export interface TurnEndedEvent {
    * its next turn (`getInputsAfterTurnEnd`).
    */
   hasInputOnItsWay: boolean;
+  /** Set only when the turn ended on a real model answer ({@link TurnModelAnswer}); absent for a failed turn and one that called no model. */
+  modelAnswer?: TurnModelAnswer;
+}
+
+/**
+ * @description What a turn that ended on a real model answer — no error, the model produced tokens — says of the account it ran on:
+ * the login of that account works for a process launched at `processLaunchedAtMs`. The bot ends a refusal of the account with it
+ * (`getClaudeAuthRefusalEnd`).
+ */
+export interface TurnModelAnswer {
+  /** The config directory the answering process runs under (`null` = the default profile). */
+  configDir: string | null;
+  /** When the bot launched that process (ms since the epoch); `null` when unknown (an adopted process whose wrapper holds none). */
+  processLaunchedAtMs: number | null;
 }
 
 /**

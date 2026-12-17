@@ -21,6 +21,9 @@
  *     older wait first); the older goes first, the other waits for the spacing — and its requester hands the issue over meanwhile: the
  *     hand-over goes at once (a person never waits), the queued release is gone, and no «continue» follows it; the older one got its
  *     «continue»
+ *   → a refusal the CLI gave WRONGLY on the instance's only account: the conversation it left waiting for an account stays queued (no
+ *     account can take it); a person's hand-over runs on the refused account (nowhere else to go) and works — its process started after
+ *     the refusal and answered, with no new sign-in — so the refusal ends and the queued wake is admitted and got its «continue»
  *   → nothing reached a Telegram path.
  *
  * Not here: the 30-minute re-check clearing a limit mark. It needs usage figures read AFTER the mark, and an isolated instance has no
@@ -388,6 +391,58 @@ describe('The wake queue end to end: built charness serving Jira only, per-turn 
     assert.ok(personPrompts.every((prompt) => !prompt.text.includes(continueNudge)), `no «continue» after the person's words: ${personPrompts.map((prompt) => prompt.text.slice(0, 80)).join(' | ')}`);
     assert.match(getCharness().output, new RegExp(`\\[account-load\\] person cold wake: ${escapeRegExp(person.k)} on default:`), 'the person\'s cold wake is logged, not queued');
     await waitFor(`${olderIssueKey}: its «continue» read`, answerTimeoutMs, () => getPromptsOfSession(older.sessionId, restartAt).some((prompt) => prompt.text.includes(continueNudge)));
+  });
+
+  it('a refusal the CLI gave wrongly on the only account holds a bot wake until a process started after it answers for a person — no sign-in — and the wake is then admitted', async () => {
+    const [waitingIssueKey, personIssueKey] = ['PROJ-72', 'PROJ-71'];
+    const waiting = getConversation(waitingIssueKey);
+    const person = getConversation(personIssueKey);
+    const restartAt = Date.now();
+    const watcher = watchAdmissions();
+    try {
+      await restartWithState((persisted) => {
+        // One account: the second is gone, as on an instance that never had it, so no other account can take a wake.
+        fs.rmSync(getAccountConfigDir(getLayout(), secondAccount), { recursive: true, force: true });
+        delete persisted.claudeProfiles?.[secondAccount];
+        persisted.fallbackChain = [{ backend: 'claude', profile: 'default', model: null }];
+        for (const { k } of [waiting, person]) {
+          makeCold(persisted, k);
+          delete persisted.claudeProfileOverrides?.[k];
+          delete persisted.claudeProfileOverrideSources?.[k];
+        }
+        delete persisted.apiRetries;
+        // One turn the CLI refused as signed out although the login is fine, a minute ago; its conversation was left waiting for an account.
+        // The login stamp is not recorded: this folder holds no sign-in file, so it reads the same now.
+        persisted.claudeProfiles = {
+          ...persisted.claudeProfiles,
+          default: {
+            createdAt: new Date().toISOString(),
+            ...persisted.claudeProfiles?.default,
+            authRefusal: { at: new Date(Date.now() - 60_000).toISOString(), reason: 'signedOut', detail: 'Not logged in · Please run /login' },
+          },
+        };
+        persisted.claudeAccountWaits = [{ key: waiting.k, sinceMs: Date.now() - 20 * 60_000 }];
+      });
+      // The queue admits a wake a moment after the boot's wakes have joined: past that moment, a refused only account takes none.
+      await new Promise((resolve) => setTimeout(resolve, bootSettleMs + gapToleranceMs));
+      assert.deepEqual(watcher.list(), [], 'the only account is refused: the wait is not admitted');
+      assert.equal(readPersistedState(getLayout()).claudeProfiles?.default?.authRefusal?.reason, 'signedOut', 'the refusal still stands');
+
+      // Its requester hands the other issue over: a person never waits, and the only account is where it runs. Nobody signs in.
+      handIssueToAi(personIssueKey, requester);
+      await waitFor(`${personIssueKey}: the hand-over answered by a process started after the refusal`, answerTimeoutMs, () => fakeJira.getIssue(personIssueKey).assignee?.accountId === requester.accountId
+        && getPromptsOfSession(person.sessionId, restartAt).length >= 1);
+      await waitFor('the refusal ended by that answer', answerTimeoutMs, () => readPersistedState(getLayout()).claudeProfiles?.default?.authRefusal === undefined);
+      await waitFor('the waiting conversation admitted on the only account', answerTimeoutMs, () => watcher.list().length >= 1);
+    } finally {
+      watcher.stop();
+    }
+    const [admission] = watcher.list();
+    assert.equal(admission.conversationKey, waiting.k, 'the wake that waited');
+    assert.equal(admission.account, 'default');
+    assert.match(getCharness().output, /\[accounts\] profile default: a process started after the refusal \(signedOut, [^)]+\) answered — the login works, the refusal ends/, 'the end is told as what it was, not as a sign-in');
+    await waitFor(`${waitingIssueKey}: its «continue» read`, answerTimeoutMs, () => getPromptsOfSession(waiting.sessionId, restartAt).some((prompt) => prompt.text.includes(continueNudge)));
+    assert.equal(readPersistedState(getLayout()).claudeAccountWaits, undefined, 'no wait left');
   });
 
   itReachedNoTelegramPath();

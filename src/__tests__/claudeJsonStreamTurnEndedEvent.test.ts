@@ -8,6 +8,10 @@
  * says input is on its way after it too — or the next turn's first text would be glued to the error line. A turn's end leaves marked
  * entries (taken in by that turn, in a shape nothing matches) out of the reading, as it drops them.
  *
+ * It also says whether the turn ended on a real model answer (no error, output tokens, no API error code on the turn) and then names the
+ * process that gave it: the config directory it runs under and when the bot launched it — the proof an account's login works, which ends a
+ * CLI refusal of the account (`getClaudeAuthRefusalEnd`).
+ *
  * Frames are the shapes of the CLI's stream-json; the FIFO write is the adapter's test seam, no `claude` process is involved.
  *
  * Test case: N/A — Charness has no Jira tracker.
@@ -34,9 +38,9 @@ afterEach(() => {
   for (const { adapter, session } of created.splice(0)) adapter['clearTimers'](session);
 });
 
-function createAdapter(): { adapter: ClaudeJsonStreamAdapter; session: StreamSession; turnEnds: Array<TurnEndedEvent | undefined> } {
+function createAdapter(overrides: Partial<StreamSession> = {}): { adapter: ClaudeJsonStreamAdapter; session: StreamSession; turnEnds: Array<TurnEndedEvent | undefined> } {
   const adapter = new ClaudeJsonStreamAdapter({ lifecycle: 'idle', writeFifo: async () => {} });
-  const session = createStreamSessionFixture({ key, pid: process.pid, sessionId: 'sess-turn-ended' });
+  const session = createStreamSessionFixture({ key, pid: process.pid, sessionId: 'sess-turn-ended', ...overrides });
   adapter['sessions'].set(keyToString(key), session);
   created.push({ adapter, session });
   const turnEnds: Array<TurnEndedEvent | undefined> = [];
@@ -71,5 +75,50 @@ describe('json-stream adapter — the turnEnded event says whether input is on i
     await adapter.sendInputAndWait(key, 'second');
     adapter['onStdout'](session, initFrame + echoFrame('second') + resultFrame(true));
     assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false }, { hasInputOnItsWay: false }]);
+  });
+});
+
+describe('json-stream adapter — the turnEnded event names the process that gave a real model answer', () => {
+  const processConfigDir = '/data/dir/claude-profiles/work';
+  const processLaunchedAtMs = 1_797_339_087_525;
+  const usageFields = { usage: { input_tokens: 7, cache_read_input_tokens: 24601, cache_creation_input_tokens: 1301, output_tokens: 43 } };
+  const answerResultFrame = (fields: Record<string, unknown>): string => JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done', ...fields }) + '\n';
+  const apiErrorFrame = (code: string): string => JSON.stringify({ type: 'assistant', error: code, message: { role: 'assistant', content: [{ type: 'text', text: 'Invalid API key · Please run /login' }] } }) + '\n';
+
+  async function endTurnWith(frames: string): Promise<Array<TurnEndedEvent | undefined>> {
+    const { adapter, session, turnEnds } = createAdapter({ configDir: processConfigDir, launchedAtMs: processLaunchedAtMs });
+    await adapter.sendInputAndWait(key, 'first');
+    adapter['onStdout'](session, initFrame + echoFrame('first') + frames);
+    return turnEnds;
+  }
+
+  it('a turn that produced model output carries its process\' account folder and launch time', async () => {
+    assert.deepEqual(await endTurnWith(answerResultFrame(usageFields)), [{ hasInputOnItsWay: false, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }]);
+  });
+
+  it('a process whose launch time is unknown (an adopted one with an old wrapper) still reports the answer, with no time', async () => {
+    const { adapter, session, turnEnds } = createAdapter({ configDir: null, launchedAtMs: null });
+    await adapter.sendInputAndWait(key, 'first');
+    adapter['onStdout'](session, initFrame + echoFrame('first') + answerResultFrame(usageFields));
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, modelAnswer: { configDir: null, processLaunchedAtMs: null } }]);
+  });
+
+  it('an error result — the refused turn itself — carries none', async () => {
+    assert.deepEqual(await endTurnWith(answerResultFrame({ is_error: true, result: 'Invalid API key · Please run /login', ...usageFields })), [{ hasInputOnItsWay: false }]);
+  });
+
+  it('a turn that produced no model output carries none (no usage, or no output tokens)', async () => {
+    assert.deepEqual(await endTurnWith(answerResultFrame({})), [{ hasInputOnItsWay: false }]);
+    assert.deepEqual(await endTurnWith(answerResultFrame({ usage: { input_tokens: 0, output_tokens: 0 } })), [{ hasInputOnItsWay: false }]);
+  });
+
+  it('a turn the CLI flagged with an API error code carries none, whatever its result says; the flag is that turn\'s only', async () => {
+    const { adapter, session, turnEnds } = createAdapter({ configDir: processConfigDir, launchedAtMs: processLaunchedAtMs });
+    await adapter.sendInputAndWait(key, 'first');
+    adapter['onStdout'](session, initFrame + echoFrame('first') + apiErrorFrame('authentication_failed') + answerResultFrame(usageFields));
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false }]);
+    await adapter.sendInputAndWait(key, 'second');
+    adapter['onStdout'](session, initFrame + echoFrame('second') + answerResultFrame(usageFields));
+    assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }, 'the next turn is judged by itself');
   });
 });

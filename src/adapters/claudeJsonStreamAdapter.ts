@@ -77,6 +77,7 @@ import {
   buildCanUseToolAllow,
   buildCanUseToolDeny,
   getClaudeAuthErrorCodeReason,
+  checkIsModelAnswerTurnEnd,
   type ClaudeStreamAction,
 } from '../utils/claudeStreamJson';
 import {
@@ -107,6 +108,7 @@ import {
   buildJsonStreamTmuxSessionName,
   buildWrapperScript,
   readWrapperScriptConfigDir,
+  readWrapperScriptLaunchedAtMs,
   readWrapperScriptLaunchFlags,
   readWrapperScriptAutoCompactWindow,
   claudeModelFlag,
@@ -352,6 +354,12 @@ export interface StreamSession {
   /** The `CLAUDE_CONFIG_DIR` this process runs with (its account profile, `utils/claudeProfiles.ts`); `null` =
    *  the default profile. Set at spawn from the reader, recovered from the wrapper script at adopt. */
   configDir: string | null;
+  /**
+   * When the bot launched this process (ms since the epoch): taken at spawn, read back from the wrapper script at adopt, `null` when
+   * the wrapper holds none. What a turn's model answer tells of an account's login is told by it (`TurnModelAnswer`): a process
+   * launched after a refusal read the credentials as they are now.
+   */
+  launchedAtMs: number | null;
   /**
    * The `autoCompactWindow` this process was launched under (`utils/claudeAutoCompactWindow.ts`): read from its own `--settings` at
    * spawn, from the wrapper script at adopt; unknown without one. A window that is not the one a launch carries now makes the process
@@ -826,6 +834,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     const tmuxName = buildJsonStreamTmuxSessionName(key);
     console.log(`[ClaudeJson] spawn ${keyToString(key)} session=${sessionId} resume=${isResumable} effort=${opts.effort} model=${opts.model ?? 'default'} configDir=${opts.configDir ?? 'default'} autoCompactWindow=${autoCompactWindow?.tokens ?? 'cli-default'} (tmux ${tmuxName})`);
 
+    const launchedAtMs = Date.now();
     let pid: number;
     let fifoFd: number;
     try {
@@ -833,7 +842,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       dataDirFs.rmSync(sessionDir, { recursive: true, force: true });
       dataDirFs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
       await execFilePromise('mkfifo', [paths.stdinFifo]);
-      dataDirFs.writeFileSync(paths.wrapperFile, buildWrapperScript(this.claudePath, args, workDir, paths, getClaudePlatformEnvironment(key), opts.configDir, Date.now()), { mode: 0o755 });
+      dataDirFs.writeFileSync(paths.wrapperFile, buildWrapperScript(this.claudePath, args, workDir, paths, getClaudePlatformEnvironment(key), opts.configDir, launchedAtMs), { mode: 0o755 });
       // A stale same-name tmux session (crashed bot / pre-adopt build) would make
       // `new-session` fail — and must not keep running unowned next to ours.
       await tmuxAsync('kill-session', '-t', getTmuxSessionTarget(tmuxName));
@@ -862,7 +871,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       isActive: true, isStopping: false, isSuspending: false, isRespawning: false, processGeneration: this.createProcessGeneration(), isBusy: false, unconsumedInputs: [],
       lastStdoutActivityAt: Date.now(), outstandingToolUseIds: new Set(),
       model: opts.model, reportedModel: null, effort: opts.effort,
-      configDir: opts.configDir, isConfigDirSwitchPending: false, isConfigDirSwitchReleased: false, startCostUsd,
+      configDir: opts.configDir, launchedAtMs, isConfigDirSwitchPending: false, isConfigDirSwitchReleased: false, startCostUsd,
       // What the process reads is what its own `--settings` names: a launch file that could not be written leaves it unknown.
       launchAutoCompactWindow: getAutoCompactWindowOfSettingsArgument(settingsFlags[0] === claudeSettingsFlag ? settingsFlags[1] ?? null : null),
       currentResponseText: '', emittedLength: 0, isAnswerCursorUnknown: false, isAnswerEmittedInTurn: false, outputTimer: null,
@@ -1212,7 +1221,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       model: launchFlags.model, reportedModel: null, effort: launchFlags.effort,
       // The account the surviving process runs on is in its own wrapper; the bot compares it with the topic's pick.
       // A switch the user picked while the process worked survives the reload: it still applies at the turn's end.
-      configDir: readWrapperScriptConfigDir(paths.wrapperFile), isConfigDirSwitchPending: adoptedTail.isConfigDirSwitchPending, isConfigDirSwitchReleased: false, startCostUsd: null,
+      configDir: readWrapperScriptConfigDir(paths.wrapperFile), launchedAtMs: readWrapperScriptLaunchedAtMs(paths.wrapperFile), isConfigDirSwitchPending: adoptedTail.isConfigDirSwitchPending, isConfigDirSwitchReleased: false, startCostUsd: null,
       // The window the surviving process runs under is in its own wrapper too: one under an older window is brought to the current one.
       launchAutoCompactWindow: readWrapperScriptAutoCompactWindow(paths.wrapperFile),
       currentResponseText: '', emittedLength: 0, isAnswerCursorUnknown: adoptedTail.isAnswerEmittedInTurn, isAnswerEmittedInTurn: adoptedTail.isAnswerEmittedInTurn, outputTimer: null,
@@ -2453,6 +2462,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     });
     session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
     session.hasAgentOutputInTurn = false;
+    // Read before `applyTurnEnd` clears the turn's error code: a turn the CLI flagged with an API error is no answer, whatever its result says.
+    const isModelAnswer = checkIsModelAnswerTurnEnd(action) && session.turnApiErrorCode === null;
     this.applyTurnEnd(session, action);
     // The turn's text has been emitted (or dropped) by now: the next turn starts from an empty cursor, whenever its prompt was written.
     this.resetAnswerCursor(session);
@@ -2461,7 +2472,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // Ahead of `turnEnded`: the bot writes the reminder before the per-turn stop is decided there.
     if (isMidTurnAnswerReminderDue) this.emit('midTurnAnswerMissing', session.key);
     // After the handlers above: the bot's per-turn stop (L5) reads the session's state as settled here.
-    this.emit('turnEnded', session.key, { hasInputOnItsWay } satisfies TurnEndedEvent);
+    this.emit('turnEnded', session.key, {
+      hasInputOnItsWay,
+      ...(isModelAnswer ? { modelAnswer: { configDir: session.configDir, processLaunchedAtMs: session.launchedAtMs } } : {}),
+    } satisfies TurnEndedEvent);
     this.applyPendingConfigDirSwitch(session);
   }
 

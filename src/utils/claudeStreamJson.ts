@@ -262,6 +262,15 @@ function readTurnUsage(usage: unknown, modelUsage: unknown): ClaudeTurnUsage | n
   return readModelUsageTotal(modelUsage) ?? resultUsage;
 }
 
+/**
+ * @description Whether a turn's terminal `result` is a real model answer: it ended with no error and the model produced tokens (a turn
+ * that ran only a local command, or a refused request, reports none). The one reading of «the login works» the bot trusts to end an
+ * account's refusal (`getClaudeAuthRefusalEnd`).
+ */
+export function checkIsModelAnswerTurnEnd(turnEnd: { isError: boolean; usage: ClaudeTurnUsage | null }): boolean {
+  return !turnEnd.isError && turnEnd.usage !== null && turnEnd.usage.outputTokens > 0;
+}
+
 /** @name ClaudeBackgroundTask @description One entry of the CLI's background-task list: its id and the description the agent gave it. */
 export interface ClaudeBackgroundTask {
   taskId: string;

@@ -7,7 +7,8 @@
  *     account it goes to as the conversation's own pick;
  *   • an `auth` error of a json-stream conversation is the move (the limit move's own function, the sign-in notice), not only the
  *     pinned notice — which stays for every other backend and for nowhere to go;
- *   • the profile scan the usage poll and `/accounts` run ends the refusals of accounts signed in again and logs the changes.
+ *   • the profile scan the usage poll and `/accounts` run ends the refusals of accounts signed in again and logs the changes;
+ *   • a turn that ended on a real model answer ends the refusal of the account its PROCESS runs on, when the process started after it.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -94,6 +95,16 @@ test('the profile scan of the usage poll and of /accounts ends the refusals of a
   const scan = getFunctionBody('syncClaudeProfilesAndRefusals');
   assertOrder(scan, 'claudeProfileSync.sync(options)', 'settleClaudeAuthRefusal(name)', 'the probes first, then the refusals they may end');
   assert.match(scan, /noteClaudeProfileUsability\(\);/);
+});
+
+test('a turn that ended on a real model answer settles the refusal of the account its process runs on, and the end tells the wake queue like any end', () => {
+  assert.match(getFunctionBody('handleAgentTurnEnded'), /if \(turnEnd\.modelAnswer\) settleClaudeAuthRefusalOfAnswer\(turnEnd\.modelAnswer\);/);
+  const answer = getFunctionBody('settleClaudeAuthRefusalOfAnswer');
+  assert.match(answer, /const name = resolveClaudeProfileNameForDir\(answer\.configDir\);\s*if \(name !== null\) settleClaudeAuthRefusal\(name, answer\);/, 'the process\'s own folder: a switch the person picked may still wait for the turn\'s end');
+  const settle = getFunctionBody('settleClaudeAuthRefusal');
+  assert.match(settle, /\.\.\.\(modelAnswer \? \{ modelAnswer \} : \{\}\)/, 'only an answer that just happened is given to the rule');
+  assertOrder(settle, "end === 'modelAnswer'", 'state.setClaudeProfileAuthRefusal(name, null)', 'the end is told as what it was, then recorded like a new login');
+  assertOrder(settle, 'state.setClaudeProfileAuthRefusal(name, null)', 'noteClaudeProfileUsability();', 'the round that tells the operator and the wake queue runs after the end');
 });
 
 test('the private sign-out messages go BEFORE General\'s post (it must know a refusal), write back only their own ids, and an account signed in again turns its message', () => {
