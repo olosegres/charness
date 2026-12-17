@@ -139,7 +139,7 @@ export interface TurnEndedEvent {
    * its next turn (`getInputsAfterTurnEnd`).
    */
   hasInputOnItsWay: boolean;
-  /** Set only when the turn ended on a real model answer ({@link TurnModelAnswer}); absent for a failed turn and one that called no model. */
+  /** Set only when the turn ended on a real model answer ({@link TurnModelAnswer}); absent for failed/model-free turns and adopted partial turns with unknown error history. */
   modelAnswer?: TurnModelAnswer;
 }
 

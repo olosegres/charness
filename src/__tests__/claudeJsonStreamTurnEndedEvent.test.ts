@@ -121,4 +121,18 @@ describe('json-stream adapter — the turnEnded event names the process that gav
     adapter['onStdout'](session, initFrame + echoFrame('second') + answerResultFrame(usageFields));
     assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }, 'the next turn is judged by itself');
   });
+
+  it('a bot-issued compaction keeps the API-error veto and consumes it before a following clean turn', async () => {
+    const { adapter, session, turnEnds } = createAdapter({ configDir: processConfigDir, launchedAtMs: processLaunchedAtMs });
+    const compacted = adapter.compactContext(key);
+    assert.equal(session.compactionInProgress, true, 'the real compaction path suppresses ordinary output');
+    adapter['onStdout'](session, apiErrorFrame('authentication_failed') + answerResultFrame(usageFields));
+    await compacted;
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false }], 'a nominally successful result cannot erase the compaction turn\'s API error');
+    assert.equal(session.turnApiErrorCode, null, 'the compaction early return consumes the error code too');
+
+    await adapter.sendInputAndWait(key, 'after compaction');
+    adapter['onStdout'](session, initFrame + echoFrame('after compaction') + answerResultFrame(usageFields));
+    assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }, 'a clean following turn is not held by the previous error');
+  });
 });

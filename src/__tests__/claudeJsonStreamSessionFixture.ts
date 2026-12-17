@@ -89,6 +89,7 @@ export function createStreamSessionFixture(overrides: Partial<StreamSession> = {
     apiErrorFired: false,
     rejectedResetAtMs: null,
     turnApiErrorCode: null,
+    isTurnErrorHistoryKnown: true,
     swallowNextAbortError: false,
     lastWatermarkOffset: -1,
     unconsumedInputs: [],

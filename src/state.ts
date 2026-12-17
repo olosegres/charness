@@ -3146,7 +3146,8 @@ export class StateStore {
     const record = this.touchClaudeProfileInfo(name);
     if (!record || (refusal === null && record.authRefusal === undefined && record.authRefusalEndedByStatusCheck === undefined)) return;
     if (refusal === null) {
-      // `null` is a new login (a sign-in, or the folder's login changed): what a status check ended before no longer counts either.
+      // `null` is a new login or proven recovery: real model output from a later process on the same login stamp ends only
+      // signedOut/rejected, never orgDisabled. The caller runs the usable-again admission pass; the old probe's end no longer counts.
       delete record.authRefusal;
       delete record.authRefusalEndedByStatusCheck;
     } else {

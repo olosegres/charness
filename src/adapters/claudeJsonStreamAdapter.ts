@@ -447,6 +447,8 @@ export interface StreamSession {
    * by it, whatever the text says) and cleared at every turn end.
    */
   turnApiErrorCode: string | null;
+  /** False after adopt until an init or terminal result: an error before the saved tail offset cannot be ruled out. */
+  isTurnErrorHistoryKnown: boolean;
   /**
    * One-shot: swallow the NEXT terminal `result{is_error}` because it is the
    * direct consequence of an interrupt WE issued (`sendInterrupt`), not a real
@@ -881,7 +883,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       subagentActive: false, childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
       pendingInitResolve: null, startExitDetail: null, initRequestId: null, pendingControlRequests: new Map(),
       compactionInProgress: false, pendingCompaction: null,
-      pendingQuestion: null, apiErrorFired: false, rejectedResetAtMs: null, turnApiErrorCode: null, swallowNextAbortError: false,
+      pendingQuestion: null, apiErrorFired: false, rejectedResetAtMs: null, turnApiErrorCode: null, isTurnErrorHistoryKnown: true, swallowNextAbortError: false,
       lastWatermarkOffset: -1,
       backgroundTasks: new Map(), notificationTurnPendingSince: null, isCliOwnTurn: false, lastTurnEndedAt: Date.now(), isCompactionResultPending: false, scheduledJobs: new Map(),
       claudeCodeVersion: null, applyingChunk: null,
@@ -1233,7 +1235,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       pendingInitResolve: null, startExitDetail: null, initRequestId: null, pendingControlRequests: new Map(),
       compactionInProgress: false, pendingCompaction: null,
       pendingQuestion: this.readQuestionSidecar(paths),
-      apiErrorFired: false, rejectedResetAtMs: null, turnApiErrorCode: null, swallowNextAbortError: false,
+      apiErrorFired: false, rejectedResetAtMs: null, turnApiErrorCode: null, isTurnErrorHistoryKnown: false, swallowNextAbortError: false,
       lastWatermarkOffset: -1,
       // The frames that built the list and reported the version lie before the
       // tail offset (not replayed): both come from the persisted record, with the
@@ -2086,6 +2088,11 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   }
 
   private applyAction(session: StreamSession, action: ClaudeStreamAction): void {
+    // Error evidence is not output: compaction suppression must not hide it from the recovery decision.
+    if (action.kind === 'apiErrorCode') {
+      session.turnApiErrorCode = action.code;
+      return;
+    }
     // A bot-issued `/compact` turn produces its own noise ("Not enough messages
     // to compact.", the summarisation itself) — suppress ALL of it so only the
     // bot's confirmation shows. The compact_* frames + turn end still drive the
@@ -2177,9 +2184,6 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       case 'rateLimit':
         this.handleRateLimit(session, action);
         return;
-      case 'apiErrorCode':
-        session.turnApiErrorCode = action.code;
-        return;
       case 'userEcho':
         // Claude has read one or SEVERAL of our user messages (those it takes in together are one echo). A message written
         // mid-turn is taken into the RUNNING turn, so the session is busy from here until the turn's `result`, even if an
@@ -2203,6 +2207,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   }
 
   private handleInit(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'init' }>): void {
+    session.isTurnErrorHistoryKnown = true;
     if (action.model) session.reportedModel = action.model;
     if (action.claudeCodeVersion) session.claudeCodeVersion = action.claudeCodeVersion;
   }
@@ -2463,7 +2468,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
     session.hasAgentOutputInTurn = false;
     // Read before `applyTurnEnd` clears the turn's error code: a turn the CLI flagged with an API error is no answer, whatever its result says.
-    const isModelAnswer = checkIsModelAnswerTurnEnd(action) && session.turnApiErrorCode === null;
+    const isModelAnswer = session.isTurnErrorHistoryKnown && checkIsModelAnswerTurnEnd(action) && session.turnApiErrorCode === null;
     this.applyTurnEnd(session, action);
     // The turn's text has been emitted (or dropped) by now: the next turn starts from an empty cursor, whenever its prompt was written.
     this.resetAnswerCursor(session);
@@ -2480,6 +2485,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   }
 
   private applyTurnEnd(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'turnEnd' }>): void {
+    // Every terminal result consumes its error evidence, including compaction's early return below.
+    const apiErrorCode = session.turnApiErrorCode;
+    session.turnApiErrorCode = null;
+    session.isTurnErrorHistoryKnown = true;
     // L-D11: every turn's accounting, the compaction turn included — the
     // cross-process prompt-cache check reads these lines, so they must be real
     // and repeatable, never reconstructed from a transcript afterwards.
@@ -2531,10 +2540,6 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // (read-and-clear so it can never leak onto a later, unrelated turn).
     const swallowAbortError = session.swallowNextAbortError;
     session.swallowNextAbortError = false;
-    // The error code belongs to THIS turn only, read-and-clear like the flag above.
-    const apiErrorCode = session.turnApiErrorCode;
-    session.turnApiErrorCode = null;
-
     if (action.isError && action.errorText) {
       // The turn is over, whatever it ended on: the text it streamed goes out FIRST and at once (a debounced flush would
       // let the notice overtake it), and the saved offset moves past the turn. A text left in the 350 ms batch held the

@@ -8,7 +8,9 @@
  *   • the real adopt of a live process leaves its tail held — no read armed — and the replay comes only after the release;
  *   • nothing reads a held tail: `refreshWorkingState` (the automatic stop's last look) waits for the release like the poll;
  *   • `whenAdoptReplayed` — what the forward, the per-turn stop of an adopted process and the idle fire wait for — waits for
- *     the release also when nothing was behind the tail, and lets go when the session ends while held.
+ *     the release also when nothing was behind the tail, and lets go when the session ends while held;
+ *   • a partial turn cannot prove its account recovered: an API error before the saved offset is not replayed, so only a
+ *     following fully observed turn can carry `modelAnswer` (compaction's error veto: `claudeJsonStreamTurnEndedEvent.test.ts`).
  *
  * `tmux` is a stub first on PATH that names the one session, so no server is touched; the process is a real `sleep`, its
  * stdin FIFO is held open for reading by the test (as the CLI holds it). The adapter's private parts are reached via bracket
@@ -27,8 +29,8 @@ import * as path from 'path';
 import { ClaudeJsonStreamAdapter, type StreamSession } from '../adapters/claudeJsonStreamAdapter';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
-import { buildJsonStreamTmuxSessionName, getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
-import type { JsonStreamTailOffset } from '../types';
+import { buildJsonStreamTmuxSessionName, buildWrapperScript, getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
+import type { JsonStreamTailOffset, TurnEndedEvent } from '../types';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 
 const key: SessionKey = makeTelegramKey(-100999781, 81);
@@ -44,6 +46,9 @@ const finalResultLine = JSON.stringify({ type: 'result', subtype: 'success', is_
 /** What the stream delivered of a turn's final message before it stopped short, and the `result` that carries the whole message. */
 const partialDeltaLine = JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'The ans' } } }) + '\n';
 const underDeliveredResultLine = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'The answer is 42.' }) + '\n';
+const initLine = JSON.stringify({ type: 'system', subtype: 'init', session_id: claudeSessionId }) + '\n';
+const modelAnswerResultLine = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done', usage: { output_tokens: 43 } }) + '\n';
+const processLaunchedAtMs = 1_797_339_087_525;
 /** A release whose first read never comes within a test: what the release itself does is looked at, not the poll. */
 const distantFirstReadMs = 60_000;
 /** The bound of a wait that must settle at once; a hang fails the test instead of the file's timeout. */
@@ -119,7 +124,7 @@ describe('a json-stream session adopted at a restart is read only from the boot\
   });
 
   /** The real adopt of a live stand-in process whose stdout log holds `log`, resuming from `persistedTail`: the held session it leaves. */
-  async function adoptLiveProcess(adapter: ClaudeJsonStreamAdapter, log: string, persistedTail: JsonStreamTailOffset): Promise<StreamSession> {
+  async function adoptLiveProcess(adapter: ClaudeJsonStreamAdapter, log: string, persistedTail: JsonStreamTailOffset, launchedAtMs: number | null = null): Promise<StreamSession> {
     const paths = getJsonStreamSessionPaths(resolveJsonStreamSessionDir(dataDir, key));
     fs.mkdirSync(paths.dir, { recursive: true });
     // The session folder is the key's own, shared by the tests of this file: removed after each, so the next one makes its FIFO afresh.
@@ -132,6 +137,7 @@ describe('a json-stream session adopted at a restart is read only from the boot\
     // The CLI holds its stdin FIFO open: without a reader the adopt reads the process as dead.
     openFds.push(fs.openSync(paths.stdinFifo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK));
     fs.writeFileSync(paths.stdoutFile, log);
+    fs.writeFileSync(paths.wrapperFile, buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths, null, null, launchedAtMs));
     const isAdopted = await adapter.adoptExistingTmuxSession(key, sessionName, '/tmp/jsonstream-adopthold-work', claudeSessionId, persistedTail);
     assert.equal(isAdopted, true, 'the live process is adopted');
     const session: StreamSession | undefined = adapter['sessions'].get(keyToString(key));
@@ -216,6 +222,48 @@ describe('a json-stream session adopted at a restart is read only from the boot\
     const adapter = new ClaudeJsonStreamAdapter();
     const session = await adoptLiveProcess(adapter, '', { sessionId: claudeSessionId, offsetBytes: 0, isTurnInFlight: false });
     assert.equal(session.isAnswerCursorUnknown, false);
+  });
+
+  for (const isLegacyRecord of [false, true]) {
+    it(`an API error consumed before adoption cannot become recovery evidence (${isLegacyRecord ? 'legacy' : 'current'} tail record); the following clean turn qualifies`, async () => {
+      const errorLine = JSON.stringify({ type: 'assistant', error: 'authentication_failed', message: { role: 'assistant', content: [] } }) + '\n';
+      const beforeRestart = new ClaudeJsonStreamAdapter();
+      const original = createHeldSession(beforeRestart, initLine + errorLine, null);
+      const saved: JsonStreamTailOffset[] = [];
+      beforeRestart.setJsonStreamTailWriter((_key, tail) => saved.push(tail));
+      beforeRestart['drainStdoutTail'](original);
+      assert.equal(original.turnApiErrorCode, 'authentication_failed', 'the old bot consumed the API error');
+      const tail = saved.at(-1);
+      assert.ok(tail, 'the consumed offset was persisted');
+      assert.equal(tail.offsetBytes, Buffer.byteLength(initLine + errorLine));
+      assert.equal(tail.isTurnInFlight, true);
+      const tailFile = path.join(original.paths.dir, 'tail.json');
+      fs.writeFileSync(tailFile, JSON.stringify(isLegacyRecord ? { sessionId: tail.sessionId, offsetBytes: tail.offsetBytes } : tail));
+      const persistedTail: JsonStreamTailOffset = JSON.parse(fs.readFileSync(tailFile, 'utf8'));
+
+      const adapter = new ClaudeJsonStreamAdapter();
+      const turnEnds: TurnEndedEvent[] = [];
+      adapter.on('turnEnded', (_key: SessionKey, event: TurnEndedEvent) => turnEnds.push(event));
+      const session = await adoptLiveProcess(adapter, initLine + errorLine + modelAnswerResultLine, persistedTail, processLaunchedAtMs);
+      assert.equal(session.launchedAtMs, processLaunchedAtMs, 'a known process launch must not stand in for unknown turn history');
+      adapter.releaseAdoptedTails(distantFirstReadMs);
+      adapter.refreshWorkingState(key);
+      assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false }], 'the partial turn has no recovery proof, even with a successful result and tokens');
+
+      fs.appendFileSync(session.paths.stdoutFile, initLine + modelAnswerResultLine);
+      adapter.refreshWorkingState(key);
+      assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, modelAnswer: { configDir: null, processLaunchedAtMs } }, 'the next fully observed turn can prove recovery');
+    });
+  }
+
+  it('a fresh init after adoption makes the first fully observed turn eligible for recovery', async () => {
+    const adapter = new ClaudeJsonStreamAdapter();
+    const turnEnds: TurnEndedEvent[] = [];
+    adapter.on('turnEnded', (_key: SessionKey, event: TurnEndedEvent) => turnEnds.push(event));
+    await adoptLiveProcess(adapter, initLine + modelAnswerResultLine, { sessionId: claudeSessionId, offsetBytes: 0 }, processLaunchedAtMs);
+    adapter.releaseAdoptedTails(distantFirstReadMs);
+    adapter.refreshWorkingState(key);
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, modelAnswer: { configDir: null, processLaunchedAtMs } }]);
   });
 
   it('refreshWorkingState — the automatic stop\'s last look — reads nothing of a held tail; once released it reads the replay', () => {

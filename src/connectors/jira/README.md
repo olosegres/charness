@@ -382,7 +382,11 @@ An account that cannot work because of its SIGN-IN is never started or resumed o
 found signed out, or one the CLI refused on a turn — the stream's `authentication_failed` / `oauth_org_not_allowed` code, or its words (signed
 out, a login expired or revoked, «Your organization has disabled Claude subscription access for Claude Code», a bare 401 / 403 — which a status
 check that finds the account signed in may end once; the same login refused that way again within six hours is held until a new login,
-`claudeRejectedRepeatWindowMs`). The issue's
+`claudeRejectedRepeatWindowMs`). A `signedOut` or `rejected` refusal also ends when a process started on that account AFTER the refusal
+ends a turn with real model output under the same login stamp: positive output tokens, no error result and no main-thread API error code,
+including during bot-issued compaction. An adopted partial turn whose earlier error history is unknown proves nothing; a following fully
+observed turn can qualify. This proof can end a repeated refusal held until a new login, but never an `orgDisabled` refusal. The end runs
+the existing "usable again" pass and releases waiting conversations through the admission queue (`../../accountLoad/README.md`). The issue's
 conversation goes to the account `claude_profiles` recommends and keeps it. A turn refused that way is moved at once and goes on, and the issue
 hears it from the bot in plain words, as a `progress` answer to its open requests (`requests.account.movedAnswer`, through the same sink as a
 limit notice): «The AI's Claude account «default» is signed out: its sign-in expired or was revoked. I moved this issue to «second» and will
