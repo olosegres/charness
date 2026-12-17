@@ -21,7 +21,7 @@ import {
   updatesPausedTriggerIdPrefix,
   type JiraIssueTrigger,
 } from './trigger';
-import type { JiraTriggerLog, JiraTriggerRecord } from './triggerLog';
+import type { JiraTriggerLog, JiraTriggerRecord, JiraUpdateCapWindow } from './triggerLog';
 import { buildIssueBlocks, checkIsCommentTrusted, getShownIssueSummary, type JiraBlockTrust, type JiraExtraField } from './issueBlocks';
 import { fetchJiraIssueContext, findAccountInContext, type JiraIssueContext } from './issueContext';
 import { buildJiraDeltaPrompt, buildJiraRequestPrompt, buildJiraUpdatePrompt, type JiraNewComment, type JiraOpenHandOver, type JiraUpdatePromptBase } from './prompt';
@@ -98,12 +98,74 @@ export const jiraMentionWindowMinMs = 5 * 60 * 1000;
 export const jiraMentionScanCommentCount = 100;
 const msPerMinute = 60 * 1000;
 const msPerDay = 24 * 60 * msPerMinute;
+const msPerHour = 60 * msPerMinute;
 /**
- * The issue updates one issue may get in a rolling 24 h. A person's comment is one; an account that comments as the agent's
- * own tooling would loop (each comment the next poll's update), and the cap ends that: past it, comments wait until the
- * oldest update of the window leaves it, with one log line per pause.
+ * The issue updates one issue may get in a rolling hour, by default (`settings.json` `jiraIssueUpdates.perHour`). A person's
+ * comment is one; an account that comments as the agent's own tooling would loop (each comment the next poll's update), and
+ * the cap ends that: past it, comments wait until the oldest update of the window leaves it, with one log line per pause. It
+ * guards a rare failure, so a busy issue never reaches it.
  */
-export const jiraIssueUpdatesPer24hMax = 20;
+export const jiraIssueUpdatesPerHourDefault = 20;
+/**
+ * The issue updates one issue may get in a rolling 24 h, by default (`settings.json` `jiraIssueUpdates.per24h`): the ceiling only
+ * a real loop reaches — one at the hourly rate alone would make ~480 a day.
+ */
+export const jiraIssueUpdatesPer24hDefault = 100;
+
+/** @name JiraIssueUpdateCaps @description The caps on one issue's updates in force: both rolling windows must have room. */
+export interface JiraIssueUpdateCaps {
+  perHour: number;
+  per24h: number;
+}
+
+/** @name JiraIssueUpdateCapHit @description The window whose cap paused an issue's updates, and that cap. */
+export interface JiraIssueUpdateCapHit {
+  window: JiraUpdateCapWindow;
+  maxUpdates: number;
+}
+
+/** @name JiraIssueUpdatePause @description A pause of an issue's updates: the cap that caused it, and when the issue may get one again. */
+export interface JiraIssueUpdatePause {
+  hit: JiraIssueUpdateCapHit;
+  untilMs: number;
+}
+
+/** @description The built-in caps on one issue's updates. */
+export function getDefaultJiraIssueUpdateCaps(): JiraIssueUpdateCaps {
+  return { perHour: jiraIssueUpdatesPerHourDefault, per24h: jiraIssueUpdatesPer24hDefault };
+}
+
+/**
+ * @description The caps in force from what `settings.json` says (`jiraIssueUpdates`): each field it does not set (`null`) is its
+ * built-in default.
+ */
+export function getJiraIssueUpdateCaps(file: { perHour: number | null; per24h: number | null }): JiraIssueUpdateCaps {
+  const defaults = getDefaultJiraIssueUpdateCaps();
+  return { perHour: file.perHour ?? defaults.perHour, per24h: file.per24h ?? defaults.per24h };
+}
+
+/**
+ * @description The window of the caps `caps` that is full at `nowMs` and frees LAST, with the moment it frees — when its count
+ * drops below its cap and the issue may get an update again — or `null` when both windows have room.
+ */
+export function getJiraIssueUpdatePause(
+  triggerLog: Pick<JiraTriggerLog, 'getUpdateWindowEnd'>,
+  issueKey: string,
+  nowMs: number,
+  caps: JiraIssueUpdateCaps,
+): JiraIssueUpdatePause | null {
+  let pause: JiraIssueUpdatePause | null = null;
+  const windows = [
+    { window: 'hour' as const, windowMs: msPerHour, maxUpdates: caps.perHour },
+    { window: 'day' as const, windowMs: msPerDay, maxUpdates: caps.per24h },
+  ];
+  for (const { window, windowMs, maxUpdates } of windows) {
+    const untilMs = triggerLog.getUpdateWindowEnd(issueKey, nowMs, windowMs, maxUpdates);
+    if (untilMs === null) continue;
+    if (pause === null || untilMs > pause.untilMs) pause = { hit: { window, maxUpdates }, untilMs };
+  }
+  return pause;
+}
 /**
  * How long after a request closed the AI account's own change of its issue still counts as made in that run. An edit is made
  * BEFORE the answer that closes the run, so only Jira's clock running ahead of the bot's can put it after the close.
@@ -237,8 +299,10 @@ export interface JiraInboundDeps {
   refuseUntrusted: (issueKey: string, requester: JiraAccount | null, groupName: string) => Promise<void>;
   /** A mention over the run budget: the park notice, no hand-back (the answer side); in the mention's thread when it is a reply. */
   parkMention: (issueKey: string, threadRootId: string | null) => Promise<void>;
-  /** The issue reached the cap on updates: one comment saying they are paused until `untilMs` (the answer side). Never rejects. */
-  postUpdatesPausedNotice: (issueKey: string, untilMs: number) => Promise<void>;
+  /** The issue reached the cap `hit` on updates: one comment saying they are paused until `untilMs` (the answer side). Never rejects. */
+  postUpdatesPausedNotice: (issueKey: string, hit: JiraIssueUpdateCapHit, untilMs: number) => Promise<void>;
+  /** The caps on one issue's updates in force (`settings.json`, re-read on every check); absent = the built-in ones. */
+  getIssueUpdateCaps?: () => JiraIssueUpdateCaps;
   /** The bot's one cap on task agents and its wait list; a mention request that answers only bypasses it. */
   slots: Pick<TaskAgentSlots, 'checkIn' | 'noteStarted' | 'noteStartFailed' | 'dropWaiting' | 'listWaiting' | 'pruneWaiting' | 'onSlotFreed' | 'notePriorities'>;
   /** The site's priority order: what each issue's priority ranks as in the wait list. */
@@ -343,8 +407,11 @@ export class JiraInbound {
   private readonly postingIssueKeys = new Set<string>();
   /** Per issue, its `updated` as of the last comment or mention scan that decided every comment — in memory only: a restart scans once more. */
   private readonly lastUpdatedByIssue = new Map<string, string>();
-  /** Per issue, the issue updates in a row that did not reach the session, and when the next may be tried — in memory only. */
-  private readonly updateRetries = new Map<string, { failureCount: number; retryAt: number }>();
+  /**
+   * Per issue, in memory only: the issue updates in a row that did not reach the session and when the next may be tried — or,
+   * `isCapPause`, a pause past a cap on updates until `retryAt`, judged again against the current caps at every poll.
+   */
+  private readonly updateRetries = new Map<string, { failureCount: number; retryAt: number; isCapPause?: boolean }>();
   /**
    * The issues handed to the AI account (their hand-over seen) at the last poll, each with the request its last update went
    * to or would have gone to — in memory only. One that leaves the handed state gets one last comment scan.
@@ -1095,26 +1162,34 @@ export class JiraInbound {
   }
 
   /**
-   * Past the cap on issue updates: the comments stay undecided and are delivered once the oldest update of the last 24 h
-   * leaves that window (the scan waits until then; a mention, found only inside the mention window, is held back so the
-   * scan keeps it). One log line per pause says until when; the issue gets ONE comment by the AI account saying so at most
-   * once per rolling 24 h — a steady stream of comments pauses it again at every window end — and the AI account's own
-   * comments are never delivered, so the notice starts no loop.
+   * Past a cap on issue updates: the comments stay undecided and are delivered once the full window's count drops below its
+   * cap — the window that frees last when both are full (the scan waits until then, judging the pause again with the caps in
+   * force at every poll; a mention, found only inside the mention window, is held back so the scan keeps it). One log line per
+   * pause says until when; the issue gets ONE comment by the AI account saying so at most once per rolling 24 h for each window
+   * — a steady stream of comments pauses it again at every window end — and the AI account's own comments are never
+   * delivered, so the notice starts no loop.
    */
-  private async pauseUpdates(issueKey: string, comments: readonly JiraComment[], prefix: string): Promise<JiraIssueDecision> {
+  private async pauseUpdates(
+    issueKey: string,
+    comments: readonly JiraComment[],
+    prefix: string,
+    at: number,
+    caps: JiraIssueUpdateCaps,
+    pause: JiraIssueUpdatePause,
+  ): Promise<JiraIssueDecision> {
     const { deps } = this;
-    const at = deps.now();
-    const until = deps.triggerLog.getUpdateWindowEnd(issueKey, at) ?? at + msPerDay;
-    this.updateRetries.set(issueKey, { failureCount: 0, retryAt: until });
+    const { hit, untilMs: until } = pause;
+    this.updateRetries.set(issueKey, { failureCount: 0, retryAt: until, isCapPause: true });
     if (prefix === mentionTriggerIdPrefix) this.holdMentionsBack(issueKey, comments, at);
     const pauseTriggerId = `${updatesPausedTriggerIdPrefix}${until}`;
     if (deps.triggerLog.checkIsSeen(issueKey, pauseTriggerId)) return 'waiting';
     // Recorded first, like a mention's park notice: never logged or posted again after a failed post or a restart.
-    const isNoticeDue = !deps.triggerLog.checkIsUpdatesPausedNoticePostedLastDay(issueKey, at);
-    if (!this.recordOrWarn({ issueKey, triggerId: pauseTriggerId, outcome: 'parked', at, isNoticePosted: isNoticeDue })) return 'failed';
-    const noticeText = isNoticeDue ? 'the issue says so in one comment' : 'the issue got its one comment about a pause in the last 24 h, so it gets none now';
-    console.warn(`[jira] ${issueKey}: ${jiraIssueUpdatesPer24hMax} issue updates in 24 h, the cap: comments ${comments.map((comment) => comment.id).join(', ')} and later ones wait until ${new Date(until).toISOString()} and are delivered then; ${noticeText}. Does the agent comment under a person's account instead of the AI account?`);
-    if (isNoticeDue) await deps.postUpdatesPausedNotice(issueKey, until);
+    const isNoticeDue = !deps.triggerLog.checkIsUpdatesPausedNoticePostedLastDay(issueKey, at, hit.window);
+    if (!this.recordOrWarn({ issueKey, triggerId: pauseTriggerId, outcome: 'parked', at, isNoticePosted: isNoticeDue, capWindow: hit.window })) return 'failed';
+    const noticeText = isNoticeDue ? 'the issue says so in one comment' : 'the issue got its one comment about a pause of this window in the last 24 h, so it gets none now';
+    const windowText = hit.window === 'hour' ? 'the last hour' : 'the last 24 h';
+    console.warn(`[jira] ${issueKey}: ${hit.maxUpdates} issue updates in ${windowText}, its cap (${caps.perHour} per hour, ${caps.per24h} per 24 h): comments ${comments.map((comment) => comment.id).join(', ')} and later ones wait until ${new Date(until).toISOString()} and are delivered then; ${noticeText}. Does the agent comment under a person's account instead of the AI account?`);
+    if (isNoticeDue) await deps.postUpdatesPausedNotice(issueKey, hit, until);
     return 'waiting';
   }
 
@@ -1131,10 +1206,27 @@ export class JiraInbound {
     }
   }
 
-  /** A failed issue update of the issue waits for its retry. */
+  /**
+   * A failed issue update of the issue waits for its retry; a pause past a cap waits for its end, judged again with the caps in
+   * force now — a cap the operator raised releases it (or brings its end closer) at the next poll.
+   */
   private checkIsUpdateRetryPending(issueKey: string): boolean {
     const retry = this.updateRetries.get(issueKey);
-    return retry !== undefined && this.deps.now() < retry.retryAt;
+    const at = this.deps.now();
+    if (retry === undefined || at >= retry.retryAt) return false;
+    if (!retry.isCapPause) return true;
+    const pause = getJiraIssueUpdatePause(this.deps.triggerLog, issueKey, at, this.getIssueUpdateCaps());
+    if (pause === null) {
+      this.updateRetries.delete(issueKey);
+      return false;
+    }
+    retry.retryAt = Math.min(retry.retryAt, pause.untilMs);
+    return at < retry.retryAt;
+  }
+
+  /** The caps on one issue's updates in force now (`settings.json` through the dep; the built-in ones without it). */
+  private getIssueUpdateCaps(): JiraIssueUpdateCaps {
+    return this.deps.getIssueUpdateCaps?.() ?? getDefaultJiraIssueUpdateCaps();
   }
 
   /**
@@ -1158,7 +1250,9 @@ export class JiraInbound {
     const { trust } = deps;
     // A trusted account that is not the AI account may write as the agent's own tooling (an operator token in its MCP
     // config): every comment it writes would be the next poll's update, one turn per poll for ever. Updates are capped.
-    if (deps.triggerLog.getUpdateCountLastDay(issue.key, at) >= jiraIssueUpdatesPer24hMax) return this.pauseUpdates(issue.key, comments, prefix);
+    const caps = this.getIssueUpdateCaps();
+    const pause = getJiraIssueUpdatePause(deps.triggerLog, issue.key, at, caps);
+    if (pause !== null) return this.pauseUpdates(issue.key, comments, prefix, at, caps, pause);
     const context = await fetchJiraIssueContext(deps.client, issue.key, project.extraFields.map((extraField) => extraField.id), trust !== null);
     const blockTrust: JiraBlockTrust | null = trust && {
       checkIsTrusted: (account) => trust.checkIsTrusted(account),

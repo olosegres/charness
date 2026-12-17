@@ -24,6 +24,7 @@ import type { SendFilesToThreadResult } from '../../utils/fileSendService';
 import { appendNodesToBodies, type JiraFilesAttachResult } from './outgoingFiles';
 import type { JiraAnswerThreads } from './answerThreads';
 import { getJiraNoticeSlot, jiraProgressSlot, type JiraProgressComments } from './progressComments';
+import type { JiraIssueUpdateCapHit } from './inbound';
 
 /**
  * @description The Jira connector's answer sink (plan J6, D20, R18): an answer
@@ -120,13 +121,14 @@ export function buildJiraMentionParkText(runBudgetPer24h: number): string {
 }
 
 /**
- * @description The notice of an issue whose updates reached the cap (`jiraIssueUpdatesPer24hMax` in a rolling 24 h): new comments
- * wait until `untilMs` and reach the AI then. Posted by the AI account, so it is never an update itself — and at most once per
- * issue per rolling 24 h, so it says that a pause soon after is not told again.
+ * @description The notice of an issue whose updates reached a cap (`hit`: so many in a rolling hour, or in a rolling 24 h): new
+ * comments wait until `untilMs` and reach the AI then. Posted by the AI account, so it is never an update itself — and at most
+ * once per issue per rolling 24 h for each window, so it says that a pause of that window soon after is not told again.
  */
-export function buildJiraUpdatesPausedText(maxUpdates: number, untilMs: number): string {
+export function buildJiraUpdatesPausedText(hit: JiraIssueUpdateCapHit, untilMs: number): string {
   const until = new Date(untilMs).toISOString().slice(0, 16).replace('T', ' ');
-  return `⏸ The AI got ${maxUpdates} updates from comments on this issue in the last 24 hours, its limit, so new comments reach it from ${until} UTC on — ` +
+  const window = hit.window === 'hour' ? 'the last hour' : 'the last 24 hours';
+  return `⏸ The AI got ${hit.maxUpdates} updates from comments on this issue in ${window}, its limit, so new comments reach it from ${until} UTC on — ` +
     'nothing is lost. If the limit is reached again within a day, comments wait the same way without another note. ' +
     'If you did not write that many, check that the AI posts only as its own account.';
 }
@@ -316,7 +318,7 @@ export interface JiraAnswerSink extends AnswerSink {
   /** A mention over the run budget (D10): the park notice, no hand-back (nothing was handed over). Never rejects. */
   parkMention(issueKey: string, threadRootId?: string | null): Promise<void>;
   /** The issue's comments wait past the cap on updates: the notice saying until when (`untilMs`). Never rejects. */
-  postUpdatesPausedNotice(issueKey: string, maxUpdates: number, untilMs: number): Promise<void>;
+  postUpdatesPausedNotice(issueKey: string, hit: JiraIssueUpdateCapHit, untilMs: number): Promise<void>;
   /** A hand-over that waits for a task-agent slot (D10): the notice saying so, no hand-back — the issue stays the AI's. Never rejects. */
   postQueuedNotice(issueKey: string, queue: Extract<TaskAgentSlotDecision, { kind: 'queued' }>, threadRootId?: string | null): Promise<void>;
   /** A hand-over the trusted group `groupName` does not back: the fixed notice, then the hand-back. Never rejects. */
@@ -735,8 +737,8 @@ export function createJiraAnswerSink(deps: JiraAnswerSinkDeps): JiraAnswerSink {
     },
 
     // The issue's, not a trigger's: top-level.
-    postUpdatesPausedNotice: async (issueKey, maxUpdates, untilMs) => {
-      await postNotice(issueKey, createPlainTextAdf(buildJiraUpdatesPausedText(maxUpdates, untilMs)), 'updates paused', null);
+    postUpdatesPausedNotice: async (issueKey, hit, untilMs) => {
+      await postNotice(issueKey, createPlainTextAdf(buildJiraUpdatesPausedText(hit, untilMs)), 'updates paused', null);
     },
 
     postQueuedNotice: async (issueKey, queue, threadRootId = null) => {

@@ -36,7 +36,7 @@ import { defaultUserIdleCompactionMinutes, maxContextCapTokens, maxUserIdleCompa
  * `runnerHost` (the address paired runners dial, chosen once in `/runners`), `workerRoles` (the bot's default CLI, model and
  * effort per worker role, `/workers` — only the roles the operator changed, `utils/workerRoles.ts`) and `compaction` (how long after
  * a person's last message a live conversation is compacted, and the context cap of a conversation's launch — `/compact_on_idle` in
- * General).
+ * General) and `jiraIssueUpdates` (the caps on one Jira issue's updates from comments, per rolling hour and 24 h — hand-edited only).
  *
  * Validation is strict and all-or-nothing, like `stt.json`: a typo is an error that NAMES the field. Unlike
  * `stt.json`, an invalid file is NOT served from its last good copy — the built-in defaults apply and one error
@@ -83,7 +83,21 @@ export interface InstanceSettings {
    * (`utils/skillsGivenTwice.ts`), `null` = off.
    */
   compaction: CompactionSettingsFile;
+  /**
+   * The caps on one Jira issue's updates from comments (`connectors/jira/inbound.ts`): at most `perHour` in a rolling hour and
+   * `per24h` in a rolling 24 h; a field that is `null` = its built-in default (20, 100).
+   */
+  jiraIssueUpdates: JiraIssueUpdateCapsFile;
 }
+
+/** @name JiraIssueUpdateCapsFile @description `settings.json`'s `jiraIssueUpdates` as the file says it; `null` = not set. */
+export interface JiraIssueUpdateCapsFile {
+  perHour: number | null;
+  per24h: number | null;
+}
+
+/** The highest cap on a Jira issue's updates a hand-edited `settings.json` may name. */
+const jiraIssueUpdatesMax = 10_000;
 
 /** @name CompactionSettingsFile @description `settings.json`'s `compaction` as the file says it; `null` = not set. */
 export interface CompactionSettingsFile {
@@ -186,11 +200,15 @@ const rawSettingsSchema = z.strictObject({
     contextCapTokens: z.number().int().min(minContextCapTokens).max(maxContextCapTokens).nullable().optional(),
     skillsGivenTwiceAlert: z.boolean().optional(),
   }).optional(),
+  jiraIssueUpdates: z.strictObject({
+    perHour: z.number().int().min(1).max(jiraIssueUpdatesMax).optional(),
+    per24h: z.number().int().min(1).max(jiraIssueUpdatesMax).optional(),
+  }).optional(),
 });
 
 /** @description The settings of an instance that has no `settings.json`: nothing set. */
 export function createEmptyInstanceSettings(): InstanceSettings {
-  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, openCodeWorkerRoot: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null } };
+  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, openCodeWorkerRoot: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null }, jiraIssueUpdates: { perHour: null, per24h: null } };
 }
 
 /**
@@ -225,6 +243,7 @@ export function validateInstanceSettings(parsedJson: object): ConfigValidation<I
         contextCapTokens: parsed.data.compaction?.contextCapTokens ?? null,
         skillsGivenTwiceAlert: parsed.data.compaction?.skillsGivenTwiceAlert ?? null,
       },
+      jiraIssueUpdates: { perHour: parsed.data.jiraIssueUpdates?.perHour ?? null, per24h: parsed.data.jiraIssueUpdates?.per24h ?? null },
     },
   };
 }
@@ -290,6 +309,14 @@ export function saveInstanceSettings(filePath: string, settings: InstanceSetting
           ...(settings.compaction.idleMinutes === null ? {} : { idleMinutes: settings.compaction.idleMinutes }),
           ...(settings.compaction.contextCapTokens === null ? {} : { contextCapTokens: settings.compaction.contextCapTokens }),
           ...(settings.compaction.skillsGivenTwiceAlert === null ? {} : { skillsGivenTwiceAlert: settings.compaction.skillsGivenTwiceAlert }),
+        },
+      }),
+    ...(settings.jiraIssueUpdates.perHour === null && settings.jiraIssueUpdates.per24h === null
+      ? {}
+      : {
+        jiraIssueUpdates: {
+          ...(settings.jiraIssueUpdates.perHour === null ? {} : { perHour: settings.jiraIssueUpdates.perHour }),
+          ...(settings.jiraIssueUpdates.per24h === null ? {} : { per24h: settings.jiraIssueUpdates.per24h }),
         },
       }),
   };
@@ -465,4 +492,14 @@ export function createCompactionSettingsReader(getFilePath: () => string, logErr
     contextCapTokens: settings.compaction.contextCapTokens,
     isSkillsGivenTwiceAlertEnabled: settings.compaction.skillsGivenTwiceAlert ?? false,
   }));
+}
+
+/**
+ * @description The reader of the caps on one Jira issue's updates (`connectors/jira/inbound.ts`): `jiraIssueUpdates`, re-read when
+ * the file changes — a hand edit applies at the next poll, to a running pause too. A field that is `null` = the file does not say (the Jira connector
+ * fills in its built-in default; this module never loads Jira code). An invalid file reads as both `null`, and `logError` gets ONE
+ * line per distinct broken state (not one per read).
+ */
+export function createJiraIssueUpdateCapsReader(getFilePath: () => string, logError: (line: string) => void): () => JiraIssueUpdateCapsFile {
+  return createSettingsPartReader(getFilePath, logError, (settings) => settings.jiraIssueUpdates);
 }

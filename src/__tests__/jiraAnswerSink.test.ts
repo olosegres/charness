@@ -769,18 +769,22 @@ describe('whom an answer notifies: the requester of a mention request, and the a
   });
 });
 
-describe('the "updates paused" notice of an issue past the cap on updates', () => {
-  it('says until when (UTC, to the minute), that nothing is lost and that a pause within a day is not told again; posted as plain text, nothing handed back', async () => {
+describe('the "updates paused" notice of an issue past a cap on updates', () => {
+  it('names the window hit and says until when (UTC, to the minute), that nothing is lost and that a pause within a day is not told again; posted as plain text, nothing handed back', async () => {
     const untilMs = Date.parse('2026-11-14T09:30:41Z');
+    const hourHit = { window: 'hour', maxUpdates: 20 } as const;
     assert.equal(
-      buildJiraUpdatesPausedText(20, untilMs),
-      '⏸ The AI got 20 updates from comments on this issue in the last 24 hours, its limit, so new comments reach it from 2026-11-14 09:30 UTC on — ' +
+      buildJiraUpdatesPausedText(hourHit, untilMs),
+      '⏸ The AI got 20 updates from comments on this issue in the last hour, its limit, so new comments reach it from 2026-11-14 09:30 UTC on — ' +
         'nothing is lost. If the limit is reached again within a day, comments wait the same way without another note. ' +
         'If you did not write that many, check that the AI posts only as its own account.',
     );
-    await sink().postUpdatesPausedNotice(issueKey, 20, untilMs);
+    assert.ok(buildJiraUpdatesPausedText({ window: 'day', maxUpdates: 100 }, untilMs).startsWith(
+      '⏸ The AI got 100 updates from comments on this issue in the last 24 hours, its limit, so new comments reach it from 2026-11-14 09:30 UTC on — ',
+    ));
+    await sink().postUpdatesPausedNotice(issueKey, hourHit, untilMs);
     assert.deepEqual(jira.calls, ['comment PROJ-12']);
-    assert.deepEqual(jira.postedTexts, [buildJiraUpdatesPausedText(20, untilMs)]);
+    assert.deepEqual(jira.postedTexts, [buildJiraUpdatesPausedText(hourHit, untilMs)]);
   });
 });
 
@@ -938,7 +942,7 @@ describe('comment threads: an answer goes where it was asked, or into the thread
     await sink().parkMention(issueKey, '10210');
     await sink().postQueuedNotice(issueKey, { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 5, priorityLabel: null }, '10220');
     await sink().refuseUntrusted(issueKey, { accountId: 'requester-account' }, 'ai-trusted');
-    await sink().postUpdatesPausedNotice(issueKey, 20, nowMs);
+    await sink().postUpdatesPausedNotice(issueKey, { window: 'hour', maxUpdates: 20 }, nowMs);
     assert.deepEqual(jira.postedParentIds, ['10200', '10210', '10220', null, null]);
     // A notice without a thread, as every caller before threads: top-level.
     await sink().parkMention(issueKey);

@@ -49,6 +49,7 @@ import * as path from 'path';
 import {
   createBotSkillsSettingsReader,
   createCompactionSettingsReader,
+  createJiraIssueUpdateCapsReader,
   createEmptyInstanceSettings,
   createInstanceDefaultEffortReader,
   createLimitRemindersSettingsReader,
@@ -571,4 +572,35 @@ test('the compaction reader: 30 min, no cap and no skills-given-twice line with 
   read();
   assert.equal(errors.length, 1);
   assert.match(errors[0], /compaction/);
+});
+
+test('jiraIssueUpdates: whole numbers from 1 to 10 000 per hour and per 24 h, each optional, written only with a value; anything else is an error naming the field', () => {
+  assert.deepEqual(createEmptyInstanceSettings().jiraIssueUpdates, { perHour: null, per24h: null });
+  assert.deepEqual(validateInstanceSettings({ jiraIssueUpdates: { perHour: 30, per24h: 200 } }), { ok: true, config: createSettings({ jiraIssueUpdates: { perHour: 30, per24h: 200 } }) });
+  assert.deepEqual(validateInstanceSettings({ jiraIssueUpdates: { per24h: 150 } }), { ok: true, config: createSettings({ jiraIssueUpdates: { perHour: null, per24h: 150 } }) });
+  assert.deepEqual(validateInstanceSettings({ jiraIssueUpdates: {} }), { ok: true, config: createEmptyInstanceSettings() });
+  for (const wrong of [{ perHour: 0 }, { perHour: -1 }, { perHour: 2.5 }, { per24h: 10_001 }, { per24h: '100' }, { perDay: 100 }]) {
+    const bad = validateInstanceSettings({ jiraIssueUpdates: wrong });
+    assert.equal(bad.ok, false, JSON.stringify(wrong));
+    assert.match(bad.ok ? '' : bad.errors.join('\n'), /^settings\.json jiraIssueUpdates/, JSON.stringify(wrong));
+  }
+  saveInstanceSettings(settingsPath, createSettings({ jiraIssueUpdates: { perHour: 40, per24h: null } }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { jiraIssueUpdates: { perHour: 40 } });
+  saveInstanceSettings(settingsPath, createSettings({}));
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), {}, 'nothing set: no section');
+});
+
+test('the Jira issue update caps reader: nothing set with no file or field, the file\'s values, a hand edit with no restart, a broken file as nothing set with ONE named error', () => {
+  const errors: string[] = [];
+  const read = createJiraIssueUpdateCapsReader(() => settingsPath, (line) => errors.push(line));
+  assert.deepEqual(read(), { perHour: null, per24h: null }, 'no file');
+  writeRaw('{"jiraIssueUpdates":{"perHour":50}}');
+  assert.deepEqual(read(), { perHour: 50, per24h: null });
+  writeRaw('{"jiraIssueUpdates":{"perHour":50,"per24h":300}}');
+  assert.deepEqual(read(), { perHour: 50, per24h: 300 });
+  writeRaw('{"jiraIssueUpdates":{"perHour":0}}');
+  assert.deepEqual(read(), { perHour: null, per24h: null }, 'a broken file: the defaults apply');
+  read();
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /jiraIssueUpdates\.perHour/);
 });
