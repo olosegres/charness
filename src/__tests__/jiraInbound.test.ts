@@ -16,9 +16,12 @@ import * as path from 'path';
 import {
   buildJiraTriggerJql,
   getJiraMentionWindowMs,
+  getJiraIssueUpdateCaps,
   getJiraRetryDelayMs,
   JiraInbound,
-  jiraIssueUpdatesPer24hMax,
+  jiraIssueUpdatesPer24hDefault,
+  jiraIssueUpdatesPerHourDefault,
+  type JiraIssueUpdateCapHit,
   jiraMentionScanCommentCount,
   jiraRetryBackoffCapMs,
   type JiraInboundDeps,
@@ -117,7 +120,7 @@ interface Recorded {
   /** Each issue update posted: the text built right before the forward, and the request it went to. */
   updates: Array<{ text: string; requestId: string }>;
   /** Each "updates are paused" notice: the issue and until when. */
-  pausedNotices: Array<{ issueKey: string; untilMs: number }>;
+  pausedNotices: Array<{ issueKey: string; hit: JiraIssueUpdateCapHit; untilMs: number }>;
   /** The thread each park, mention park and queued notice was asked to go into (`null`: top-level), in order. */
   noticeThreads: Array<{ notice: 'park' | 'mentionPark' | 'queued'; threadRootId: string | null }>;
   /** Each issue update that reached its session: the request it went to and the thread its next answer goes into. */
@@ -299,8 +302,8 @@ describe('JiraInbound', () => {
         recorded.mentionParked.push(issueKey);
         recorded.noticeThreads.push({ notice: 'mentionPark', threadRootId });
       },
-      postUpdatesPausedNotice: async (issueKey, untilMs) => {
-        recorded.pausedNotices.push({ issueKey, untilMs });
+      postUpdatesPausedNotice: async (issueKey, hit, untilMs) => {
+        recorded.pausedNotices.push({ issueKey, hit, untilMs });
       },
       parkIssue: async (issueKey, parkedRequester, threadRootId) => {
         recorded.calls.push(`park ${issueKey}`);
@@ -1593,6 +1596,7 @@ describe('JiraInbound', () => {
     const owner: JiraAccount = { accountId: 'owner-account', accountType: 'atlassian', displayName: 'Owner' };
     const issueKey = 'PROJ-30';
     const minuteMs = 60 * 1000;
+    const hourMs = 60 * minuteMs;
     const agoIso = (minutes: number): string => new Date(nowMs - minutes * minuteMs).toISOString();
 
     /** What the issue answers a search with, and the comments it answers a scan with. */
@@ -2161,10 +2165,10 @@ describe('JiraInbound', () => {
 
       it('past the cap: held — outside the mention window, across a restart, its issue read by its key once the search no longer returns it, never read during the pause — and delivered when the pause ends', async () => {
         openActingMention();
-        for (let index = 0; index < jiraIssueUpdatesPer24hMax; index += 1) {
+        for (let index = 0; index < jiraIssueUpdatesPerHourDefault; index += 1) {
           triggerLog.record({ issueKey, triggerId: `mention:${9000 + index}`, outcome: 'update', at: nowMs - (index + 1) * minuteMs, requestId: 'req_open_1' });
         }
-        const pausedUntil = nowMs - jiraIssueUpdatesPer24hMax * minuteMs + 24 * 60 * minuteMs;
+        const pausedUntil = nowMs - jiraIssueUpdatesPerHourDefault * minuteMs + 60 * minuteMs;
         let clockMs = nowMs;
         let isSearched = true;
         comments = [createMentionComment('10240', member)];
@@ -2178,7 +2182,7 @@ describe('JiraInbound', () => {
 
           // The search no longer returns the issue (its mention is older than the window), and during the pause it is not read either.
           isSearched = false;
-          clockMs = nowMs + 60 * minuteMs;
+          clockMs = nowMs + 30 * minuteMs;
           assert.deepEqual([...await inbound.pollOnce()], []);
           assert.ok(!recorded.calls.includes(`getIssue ${issueKey}`), recorded.calls.join('\n'));
 
@@ -2781,22 +2785,22 @@ describe('JiraInbound', () => {
         assert.deepEqual([...await selfInbound.pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10241`, 'request']]);
       });
 
-      it('W3: issue updates are capped per issue per rolling 24 h — past the cap the comments WAIT (undecided), the issue is told once until when, and they are delivered when the oldest update leaves the window', async () => {
+      it('W3: issue updates are capped per issue per rolling hour — past the cap the comments WAIT (undecided), the issue is told once until when, and they are delivered when the oldest update leaves the hour', async () => {
         openHandOver();
-        for (let index = 0; index < jiraIssueUpdatesPer24hMax; index += 1) {
+        for (let index = 0; index < jiraIssueUpdatesPerHourDefault; index += 1) {
           triggerLog.record({ issueKey, triggerId: `comment:${9000 + index}`, outcome: 'update', at: nowMs - (index + 1) * minuteMs, requestId: handOverRequestId });
         }
-        assert.equal(triggerLog.getUpdateCountLastDay(issueKey, nowMs), jiraIssueUpdatesPer24hMax);
-        const pausedUntil = nowMs - jiraIssueUpdatesPer24hMax * minuteMs + 24 * 60 * minuteMs;
+        assert.notEqual(triggerLog.getUpdateWindowEnd(issueKey, nowMs, hourMs, jiraIssueUpdatesPerHourDefault), null, 'the hour is full');
+        const pausedUntil = nowMs - jiraIssueUpdatesPerHourDefault * minuteMs + hourMs;
         let clockMs = nowMs;
         comments = [plain('10240', member)];
         const warn = mock.method(console, 'warn', () => {});
         try {
           const inbound = createCommentInbound({ now: () => clockMs });
           assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10240`, 'waiting']]);
-          assert.deepEqual(recorded.pausedNotices, [{ issueKey, untilMs: pausedUntil }], 'the issue is told, once, until when');
+          assert.deepEqual(recorded.pausedNotices, [{ issueKey, hit: { window: 'hour', maxUpdates: jiraIssueUpdatesPerHourDefault }, untilMs: pausedUntil }], 'the issue is told, once, until when');
           assert.equal(triggerLog.checkIsSeen(issueKey, 'comment:10240'), false, 'undecided: it is delivered later, never dropped');
-          const capLines = warn.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('issue updates in 24 h, the cap'));
+          const capLines = warn.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('issue updates in the last hour, its cap (20 per hour, 100 per 24 h)'));
           assert.equal(capLines.length, 1);
           assert.ok(capLines[0].includes(`wait until ${new Date(pausedUntil).toISOString()} and are delivered then`), capLines[0]);
           // A new comment during the pause: not even read, no second notice.
@@ -2816,12 +2820,12 @@ describe('JiraInbound', () => {
         }
       });
 
-      it('the "updates paused" notice goes out at most once per issue per rolling 24 h: comments that fill the window again at its end pause the issue again — one log line with its own end — and post no second notice', async () => {
+      it('the "updates paused" notice goes out at most once per issue per rolling 24 h: comments that fill the hour again at its end pause the issue again — one log line with its own end — and post no second notice', async () => {
         openHandOver();
-        for (let index = 0; index < jiraIssueUpdatesPer24hMax; index += 1) {
+        for (let index = 0; index < jiraIssueUpdatesPerHourDefault; index += 1) {
           triggerLog.record({ issueKey, triggerId: `comment:${9000 + index}`, outcome: 'update', at: nowMs - (index + 1) * minuteMs, requestId: handOverRequestId });
         }
-        const firstEnd = nowMs - jiraIssueUpdatesPer24hMax * minuteMs + 24 * 60 * minuteMs;
+        const firstEnd = nowMs - jiraIssueUpdatesPerHourDefault * minuteMs + hourMs;
         let clockMs = nowMs;
         comments = [plain('10240', member)];
         const warn = mock.method(console, 'warn', () => {});
@@ -2835,23 +2839,171 @@ describe('JiraInbound', () => {
           issueUpdated = 'updated-2';
           comments = [plain('10240', member), plain('10241', colleague)];
           assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10241`, 'waiting']]);
-          const secondEnd = nowMs - (jiraIssueUpdatesPer24hMax - 1) * minuteMs + 24 * 60 * minuteMs;
-          assert.deepEqual(recorded.pausedNotices, [{ issueKey, untilMs: firstEnd }], 'one notice in 24 h');
-          const capLines = warn.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('issue updates in 24 h, the cap'));
+          const secondEnd = nowMs - (jiraIssueUpdatesPerHourDefault - 1) * minuteMs + hourMs;
+          assert.deepEqual(recorded.pausedNotices, [{ issueKey, hit: { window: 'hour', maxUpdates: jiraIssueUpdatesPerHourDefault }, untilMs: firstEnd }], 'one notice in 24 h');
+          const capLines = warn.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('issue updates in the last hour, its cap (20 per hour, 100 per 24 h)'));
           assert.equal(capLines.length, 2, 'one log line per pause');
           assert.ok(capLines[0].includes('the issue says so in one comment'), capLines[0]);
           assert.ok(capLines[1].includes(`wait until ${new Date(secondEnd).toISOString()}`) && capLines[1].includes('so it gets none now'), capLines[1]);
-          assert.equal(triggerLog.checkIsUpdatesPausedNoticePostedLastDay(issueKey, nowMs + 24 * 60 * minuteMs - 1), true);
-          assert.equal(triggerLog.checkIsUpdatesPausedNoticePostedLastDay(issueKey, nowMs + 24 * 60 * minuteMs), false, 'a day after the notice the next pause is told again');
+          assert.equal(triggerLog.checkIsUpdatesPausedNoticePostedLastDay(issueKey, nowMs + 24 * 60 * minuteMs - 1, 'hour'), true);
+          assert.equal(triggerLog.checkIsUpdatesPausedNoticePostedLastDay(issueKey, nowMs + 24 * 60 * minuteMs, 'hour'), false, 'a day after the notice the next pause is told again');
 
           // The same holds after a restart: the silent pause is in the log, and the notice's time with it.
           const reloaded = await createLoadedTriggerLog();
-          assert.equal(reloaded.checkIsUpdatesPausedNoticePostedLastDay(issueKey, clockMs), true);
+          assert.equal(reloaded.checkIsUpdatesPausedNoticePostedLastDay(issueKey, clockMs, 'hour'), true);
           assert.equal(reloaded.checkIsSeen(issueKey, `updates-paused:${secondEnd}`), true);
         } finally {
           warn.mock.restore();
         }
       });
+
+      it('updates spread out never reach the hourly cap: 21 updates over two hours, at most 20 in any hour, and the next comment is delivered at once — no pause, no notice', async () => {
+        openHandOver();
+        for (let index = 0; index < jiraIssueUpdatesPerHourDefault + 1; index += 1) {
+          triggerLog.record({ issueKey, triggerId: `comment:${9000 + index}`, outcome: 'update', at: nowMs - (index + 1) * 5 * minuteMs, requestId: handOverRequestId });
+        }
+        assert.equal(triggerLog.getUpdateWindowEnd(issueKey, nowMs, hourMs, jiraIssueUpdatesPerHourDefault), null, 'the hour has room');
+        comments = [plain('10240', member)];
+        assert.deepEqual([...await createCommentInbound().pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10240`, 'update']]);
+        await flushPosts();
+        assert.deepEqual(recorded.pausedNotices, []);
+      });
+
+      it('the daily ceiling: 100 updates in 24 h, never 20 in an hour, make the next comment wait until the oldest leaves the 24 h — the notice says so', async () => {
+        openHandOver();
+        const spacingMs = 13 * minuteMs;
+        for (let index = 0; index < jiraIssueUpdatesPer24hDefault; index += 1) {
+          triggerLog.record({ issueKey, triggerId: `comment:${9000 + index}`, outcome: 'update', at: nowMs - (index + 1) * spacingMs, requestId: handOverRequestId });
+        }
+        assert.equal(triggerLog.getUpdateWindowEnd(issueKey, nowMs, hourMs, jiraIssueUpdatesPerHourDefault), null, 'the hour has room');
+        const pausedUntil = nowMs - jiraIssueUpdatesPer24hDefault * spacingMs + 24 * hourMs;
+        let clockMs = nowMs;
+        comments = [plain('10240', member)];
+        const warn = mock.method(console, 'warn', () => {});
+        try {
+          const inbound = createCommentInbound({ now: () => clockMs });
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10240`, 'waiting']]);
+          assert.deepEqual(recorded.pausedNotices, [{ issueKey, hit: { window: 'day', maxUpdates: jiraIssueUpdatesPer24hDefault }, untilMs: pausedUntil }]);
+          const capLines = warn.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('issue updates in the last 24 h, its cap'));
+          assert.equal(capLines.length, 1);
+          clockMs = pausedUntil - 1;
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen']], 'still paused a moment before');
+          clockMs = pausedUntil;
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10240`, 'update']]);
+        } finally {
+          warn.mock.restore();
+        }
+      });
+
+      it('both windows full: the pause lasts until the one that frees last, and the notice names it', async () => {
+        openHandOver();
+        const caps = { perHour: 2, per24h: 3 };
+        triggerLog.record({ issueKey, triggerId: 'comment:9000', outcome: 'update', at: nowMs - 5 * hourMs, requestId: handOverRequestId });
+        triggerLog.record({ issueKey, triggerId: 'comment:9001', outcome: 'update', at: nowMs - 2 * minuteMs, requestId: handOverRequestId });
+        triggerLog.record({ issueKey, triggerId: 'comment:9002', outcome: 'update', at: nowMs - minuteMs, requestId: handOverRequestId });
+        comments = [plain('10240', member)];
+        const warn = mock.method(console, 'warn', () => {});
+        try {
+          assert.deepEqual([...await createCommentInbound({ getIssueUpdateCaps: () => caps }).pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10240`, 'waiting']]);
+          assert.deepEqual(recorded.pausedNotices, [{ issueKey, hit: { window: 'day', maxUpdates: 3 }, untilMs: nowMs - 5 * hourMs + 24 * hourMs }]);
+        } finally {
+          warn.mock.restore();
+        }
+      });
+
+      it('the caps the settings name apply, read at every check: 3 an hour pause the 4th; a cap raised during the pause releases it at the next poll of the same inbound', async () => {
+        openHandOver();
+        let caps = { perHour: 3, per24h: jiraIssueUpdatesPer24hDefault };
+        for (let index = 0; index < 3; index += 1) {
+          triggerLog.record({ issueKey, triggerId: `comment:${9000 + index}`, outcome: 'update', at: nowMs - (index + 1) * minuteMs, requestId: handOverRequestId });
+        }
+        comments = [plain('10240', member)];
+        const warn = mock.method(console, 'warn', () => {});
+        try {
+          const inbound = createCommentInbound({ getIssueUpdateCaps: () => caps });
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10240`, 'waiting']]);
+          assert.deepEqual(recorded.pausedNotices, [{ issueKey, hit: { window: 'hour', maxUpdates: 3 }, untilMs: nowMs - 3 * minuteMs + hourMs }]);
+          const readsBefore = countCommentReads();
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen']], 'the same caps: still paused, not read');
+          assert.equal(countCommentReads(), readsBefore);
+          caps = { perHour: 4, per24h: jiraIssueUpdatesPer24hDefault };
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10240`, 'update']]);
+          await flushPosts();
+          assert.equal(recorded.updates.length, 1);
+        } finally {
+          warn.mock.restore();
+        }
+      });
+
+      it('a cap raised during a pause that still leaves the window full brings the pause\'s end closer: the issue is read at the new end, not the old one', async () => {
+        openHandOver();
+        let caps = { perHour: 2, per24h: jiraIssueUpdatesPer24hDefault };
+        for (let index = 0; index < 4; index += 1) {
+          triggerLog.record({ issueKey, triggerId: `comment:${9000 + index}`, outcome: 'update', at: nowMs - (index + 1) * minuteMs, requestId: handOverRequestId });
+        }
+        let clockMs = nowMs;
+        comments = [plain('10240', member)];
+        const warn = mock.method(console, 'warn', () => {});
+        try {
+          const inbound = createCommentInbound({ getIssueUpdateCaps: () => caps, now: () => clockMs });
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10240`, 'waiting']]);
+          // 4 counted over a cap of 2: free when the 3rd oldest (2 min ago) leaves the hour.
+          assert.equal(recorded.pausedNotices[0].untilMs, nowMs - 2 * minuteMs + hourMs);
+          caps = { perHour: 3, per24h: jiraIssueUpdatesPer24hDefault };
+          clockMs = nowMs + 56 * minuteMs;
+          const readsBefore = countCommentReads();
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen']], 'still full under the raised cap');
+          assert.equal(countCommentReads(), readsBefore);
+          // The raised cap frees the hour once the 2nd oldest (3 min ago) leaves — before the old end.
+          clockMs = nowMs + 57 * minuteMs;
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10240`, 'update']]);
+        } finally {
+          warn.mock.restore();
+        }
+      });
+
+      it('both windows full and the HOUR frees last: the pause lasts until the hour has room, and the notice names the hour', async () => {
+        openHandOver();
+        const caps = { perHour: 1, per24h: 2 };
+        triggerLog.record({ issueKey, triggerId: 'comment:9000', outcome: 'update', at: nowMs - (23 * hourMs + 55 * minuteMs), requestId: handOverRequestId });
+        triggerLog.record({ issueKey, triggerId: 'comment:9001', outcome: 'update', at: nowMs - minuteMs, requestId: handOverRequestId });
+        comments = [plain('10240', member)];
+        const warn = mock.method(console, 'warn', () => {});
+        try {
+          assert.deepEqual([...await createCommentInbound({ getIssueUpdateCaps: () => caps }).pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10240`, 'waiting']]);
+          assert.deepEqual(recorded.pausedNotices, [{ issueKey, hit: { window: 'hour', maxUpdates: 1 }, untilMs: nowMs + 59 * minuteMs }]);
+        } finally {
+          warn.mock.restore();
+        }
+      });
+
+      it('the notice goes out once per 24 h FOR EACH WINDOW: a ceiling pause after an hourly notice is still told', async () => {
+        openHandOver();
+        const caps = { perHour: 2, per24h: 3 };
+        triggerLog.record({ issueKey, triggerId: 'comment:9000', outcome: 'update', at: nowMs - 2 * minuteMs, requestId: handOverRequestId });
+        triggerLog.record({ issueKey, triggerId: 'comment:9001', outcome: 'update', at: nowMs - minuteMs, requestId: handOverRequestId });
+        let clockMs = nowMs;
+        comments = [plain('10240', member)];
+        const warn = mock.method(console, 'warn', () => {});
+        try {
+          const inbound = createCommentInbound({ getIssueUpdateCaps: () => caps, now: () => clockMs });
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10240`, 'waiting']]);
+          const hourEnd = nowMs - 2 * minuteMs + hourMs;
+          assert.deepEqual(recorded.pausedNotices, [{ issueKey, hit: { window: 'hour', maxUpdates: 2 }, untilMs: hourEnd }]);
+          // The hour frees: delivered (3 in the 24 h now, the ceiling full).
+          clockMs = hourEnd;
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10240`, 'update']]);
+          await flushPosts();
+          issueUpdated = 'updated-2';
+          comments = [plain('10240', member), plain('10241', colleague)];
+          assert.deepEqual([...await inbound.pollOnce()], [[issueKey, 'seen'], [`${issueKey}#comment:10241`, 'waiting']]);
+          assert.deepEqual(recorded.pausedNotices.map((notice) => notice.hit.window), ['hour', 'day'], 'the ceiling is told too');
+          assert.equal(recorded.pausedNotices[1].untilMs, nowMs - 2 * minuteMs + 24 * hourMs);
+        } finally {
+          warn.mock.restore();
+        }
+      });
+
 
       describe('another issue\'s run is never the target of a comment on a self-handed issue (the AI account\'s run on PROJ-29 created it or took it up)', () => {
         const otherIssueKey = 'PROJ-29';
@@ -3663,5 +3815,14 @@ describe('JiraInbound', () => {
       assert.ok(flaky.getPolls() >= controlPollsWindow, `any other failure retries: ${flaky.getPolls()} polls`);
       assert.equal(authPolls, 1, 'a rejected token is polled once and never again');
     });
+  });
+});
+
+describe('getJiraIssueUpdateCaps: the caps in force from settings.json', () => {
+  it('a field the file sets wins, a field it leaves out is its default', () => {
+    assert.deepEqual(getJiraIssueUpdateCaps({ perHour: null, per24h: null }), { perHour: jiraIssueUpdatesPerHourDefault, per24h: jiraIssueUpdatesPer24hDefault });
+    assert.deepEqual(getJiraIssueUpdateCaps({ perHour: 50, per24h: null }), { perHour: 50, per24h: jiraIssueUpdatesPer24hDefault });
+    assert.deepEqual(getJiraIssueUpdateCaps({ perHour: null, per24h: 300 }), { perHour: jiraIssueUpdatesPerHourDefault, per24h: 300 });
+    assert.deepEqual(getJiraIssueUpdateCaps({ perHour: 5, per24h: 30 }), { perHour: 5, per24h: 30 });
   });
 });

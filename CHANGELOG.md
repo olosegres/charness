@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**A busy Jira issue no longer stops reaching the AI after 20 comments a day: the guard now allows 20 updates an hour and 100 a day.** The guard is there for a rare failure — an account that comments as the agent's own tools and loops —, but people working on one issue reached its 20-a-day cap and their comments waited for hours. Now an issue's comments wait only past 20 updates in an hour or 100 in 24 hours, until that window has room again, and the issue's note says which limit was hit — once a day for each limit, so a long 24-hour wait is announced even after an hourly one. Nothing is lost: the waiting comments reach the AI together. Both numbers can be changed in `settings.json` (`jiraIssueUpdates`: `perHour`, `per24h`); a raised number releases an issue that is already waiting at the next poll.
+
 **`/limits` still opens when the OpenCode accounts folder is unreadable.** A malformed ChatGPT login now produces a generic error without including credential text in logs or saved usage.
 
 **`/limits` now shows the ChatGPT plan next to each account, and `claude_profiles` reports a plan change even when usage stays the same.** If ChatGPT rejects a worker login, Charness tries the original login once to keep the figures current.

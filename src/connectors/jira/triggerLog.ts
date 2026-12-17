@@ -55,9 +55,16 @@ const triggerRecordSchema = z.object({
    * per rolling 24 h, the others are recorded silently). Absent → posted, as every older line was.
    */
   isNoticePosted: z.boolean().optional(),
+  /**
+   * A pause of the issue's updates: the window whose cap it hit — its notice is counted per window. Absent → `day`: every older
+   * pause line was one of the 24 h cap.
+   */
+  capWindow: z.enum(['hour', 'day']).optional(),
 });
 
 export type JiraTriggerRecord = z.infer<typeof triggerRecordSchema>;
+/** The window whose cap a pause of an issue's updates hit (`capWindow`): the rolling hour, or the rolling 24 h. */
+export type JiraUpdateCapWindow = NonNullable<JiraTriggerRecord['capWindow']>;
 
 function getTriggerIdentity(issueKey: string, triggerId: string): string {
   return `${issueKey}\u0000${triggerId}`;
@@ -67,7 +74,8 @@ export class JiraTriggerLog {
   private readonly seen = new Set<string>();
   private readonly requestTimesByIssue = new Map<string, number[]>();
   private readonly mentionParkNoticeTimesByIssue = new Map<string, number[]>();
-  private readonly updatesPausedNoticeTimesByIssue = new Map<string, number[]>();
+  /** Per cap window, per issue, the "updates paused" notices of a pause past that window's cap. */
+  private readonly pausedNoticeTimesByWindow: Record<JiraUpdateCapWindow, Map<string, number[]>> = { hour: new Map(), day: new Map() };
   /** Per issue, the mentions held back from their issue update and not decided since: comment id → when first held. */
   private readonly heldMentionsByIssue = new Map<string, Map<string, number>>();
   private readonly newestCommentIdByIssue = new Map<string, string>();
@@ -117,7 +125,8 @@ export class JiraTriggerLog {
   private getNoticeTimesByIssue(record: JiraTriggerRecord): Map<string, number[]> | null {
     if (record.outcome !== 'parked' || record.isNoticePosted === false) return null;
     if (record.triggerId.startsWith(mentionTriggerIdPrefix)) return this.mentionParkNoticeTimesByIssue;
-    return record.triggerId.startsWith(updatesPausedTriggerIdPrefix) ? this.updatesPausedNoticeTimesByIssue : null;
+    if (!record.triggerId.startsWith(updatesPausedTriggerIdPrefix)) return null;
+    return this.pausedNoticeTimesByWindow[record.capWindow ?? 'day'];
   }
 
   /** A held mention joins the issue's list unless its comment was decided already; a comment's or a mention's decision ends it. */
@@ -158,20 +167,14 @@ export class JiraTriggerLog {
   }
 
   /**
-   * @description Issue updates posted on the issue in the rolling 24 h before `nowMs` — one per post, however many comments
-   * it carried (they are recorded with its time) — for the cap on updates.
+   * @description For the caps on updates: when the count of issue updates in the rolling window of `windowMs` — one per post,
+   * however many comments it carried (they are recorded with its time) — drops below `maxUpdates`: the moment an
+   * issue capped by that window may get an update again (with more counted than the cap allows, a lowered cap, not the oldest
+   * one's leaving but the one that brings the count under it) — or `null` when the window has room at `nowMs`.
    */
-  getUpdateCountLastDay(issueKey: string, nowMs: number): number {
-    return [...(this.updateTimesByIssue.get(issueKey) ?? [])].filter((at) => at > nowMs - msPerDay).length;
-  }
-
-  /**
-   * @description When the oldest issue update of the rolling 24 h before `nowMs` leaves that window — the moment a capped
-   * issue may get an update again — or `null` when there is none.
-   */
-  getUpdateWindowEnd(issueKey: string, nowMs: number): number | null {
-    const inWindow = [...(this.updateTimesByIssue.get(issueKey) ?? [])].filter((at) => at > nowMs - msPerDay);
-    return inWindow.length === 0 ? null : Math.min(...inWindow) + msPerDay;
+  getUpdateWindowEnd(issueKey: string, nowMs: number, windowMs: number, maxUpdates: number): number | null {
+    const inWindow = [...(this.updateTimesByIssue.get(issueKey) ?? [])].filter((at) => at > nowMs - windowMs).sort((left, right) => left - right);
+    return inWindow.length < maxUpdates ? null : inWindow[inWindow.length - maxUpdates] + windowMs;
   }
 
   /** @description Was a mention park notice posted on the issue in the rolling 24 h before `nowMs`? */
@@ -179,9 +182,12 @@ export class JiraTriggerLog {
     return (this.mentionParkNoticeTimesByIssue.get(issueKey) ?? []).some((at) => at > nowMs - msPerDay);
   }
 
-  /** @description Was an "updates are paused" notice posted on the issue in the rolling 24 h before `nowMs`? */
-  checkIsUpdatesPausedNoticePostedLastDay(issueKey: string, nowMs: number): boolean {
-    return (this.updatesPausedNoticeTimesByIssue.get(issueKey) ?? []).some((at) => at > nowMs - msPerDay);
+  /**
+   * @description Was an "updates are paused" notice of a pause past the cap of `window` (the hourly one, the 24 h one) posted on
+   * the issue in the rolling 24 h before `nowMs`? Each window's notice is counted apart: a 24 h pause after an hourly one is told.
+   */
+  checkIsUpdatesPausedNoticePostedLastDay(issueKey: string, nowMs: number, window: JiraUpdateCapWindow): boolean {
+    return (this.pausedNoticeTimesByWindow[window].get(issueKey) ?? []).some((at) => at > nowMs - msPerDay);
   }
 
   /**

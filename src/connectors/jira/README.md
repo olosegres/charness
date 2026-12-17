@@ -212,14 +212,22 @@ requester was recorded `covered` with nothing posted — so people unassigned an
   comment whenever the hand-back left the issue no longer handed. The comments are recorded `update` once the post
   settled; an update that did not reach the session is decided again after a backoff (the poll interval doubled per
   failure, up to 15 minutes), so a session that cannot be started is not started at every poll.
-- **The cap.** An issue gets at most `jiraIssueUpdatesPer24hMax` (20) updates in a rolling 24 h (one per post, counted
-  off the trigger log's `update` lines). An account of the trusted group that comments as the agent's own tooling would
-  otherwise loop — each comment the next poll's update, each answer another comment —; past the cap the comments stay
-  undecided (`waiting`) and the issue is not scanned until the oldest counted update leaves the window
-  (`getUpdateWindowEnd`); then they are delivered in one update. Each pause gets one log line saying until when, recorded
-  under `updates-paused:<end>` so a restart does not repeat it. The issue gets ONE comment by the AI account about it at
-  most once per rolling 24 h (`buildJiraUpdatesPausedText`: until when, nothing lost, a pause within a day is not told
-  again; the record's `isNoticePosted`) — a steady stream of comments fills the window again at every end and pauses it
+- **The cap.** An issue gets at most `jiraIssueUpdates.perHour` (20) updates in a rolling hour AND `jiraIssueUpdates.per24h`
+  (100) in a rolling 24 h (`settings.json`, re-read at every check, a running pause's included; a field left out, or an
+  invalid file, = the default — `getJiraIssueUpdateCaps`), one per post, counted off the trigger log's `update`
+  lines. An account of the trusted group that comments as the agent's own tooling would otherwise loop — each comment the
+  next poll's update, each answer another comment —; the hourly cap ends it soon, the daily ceiling bounds a loop that runs
+  at the hourly rate (that alone would be ~480 a day), and busy human work reaches neither. Past a cap the comments stay
+  undecided (`waiting`) and the issue is not scanned until the full window's count drops below its cap — of the two, the
+  one that frees last (`getJiraIssueUpdatePause` over `getUpdateWindowEnd`; with more counted than the cap, a lowered
+  cap, that is not the oldest update's leaving); then they are delivered in one update. The pause is marked in
+  `updateRetries` (`isCapPause`) and judged again at every poll with the caps in force: a raised cap releases it, or brings
+  its end closer, at once. Each pause gets one log line saying until when, recorded under `updates-paused:<end>` (with
+  its `capWindow`) so a restart does not repeat it. The issue gets ONE comment by the AI account about it at most once per
+  rolling 24 h FOR EACH WINDOW (`buildJiraUpdatesPausedText`: the window hit — «the last hour» or «the last 24 hours» —,
+  until when, nothing lost, a pause within a day is not told again; the record's `isNoticePosted` and `capWindow`, an
+  older line without it counts as the 24 h window's): a loop hits the hourly cap first and the ceiling hours later, and the
+  ceiling's much longer pause is told too — a steady stream of comments fills a window again at every end and pauses it
   again, silently. The AI account's own comments are never delivered, so the notice starts no loop. A mention held back
   by the cap — on an issue not handed to the AI, a follow-up mention is an update too — is marked `held-mention:<id>` in the
   trigger log, so the mention scan keeps it outside the mention window, across a restart, and reads its issue by its key

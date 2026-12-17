@@ -149,16 +149,49 @@ describe('JiraTriggerLog', () => {
   it('the "updates paused" notice: at most once per issue per rolling 24 h — a silent pause is not one, and neither notice kind reads as the other', async () => {
     const log = await createLoadedLog();
     log.record({ issueKey: 'PROJ-12', triggerId: 'updates-paused:1', outcome: 'parked', at: nowMs - 2 * hourMs, isNoticePosted: false });
-    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs), false, 'a pause without a notice');
+    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs, 'day'), false, 'a pause without a notice');
     log.record({ issueKey: 'PROJ-12', triggerId: 'mention:7', outcome: 'parked', at: nowMs - hourMs });
-    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs), false, 'a mention park notice is not this one');
+    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs, 'day'), false, 'a mention park notice is not this one');
     log.record({ issueKey: 'PROJ-12', triggerId: 'updates-paused:2', outcome: 'parked', at: nowMs - hourMs, isNoticePosted: true });
-    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs), true);
-    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-13', nowMs), false, 'per issue');
-    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs + 23 * hourMs), false, 'a day after it, due again');
-    assert.equal((await createLoadedLog()).checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs), true, 'the same after a reload');
+    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs, 'day'), true);
+    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-13', nowMs, 'day'), false, 'per issue');
+    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs + 23 * hourMs, 'day'), false, 'a day after it, due again');
+    assert.equal((await createLoadedLog()).checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs, 'day'), true, 'the same after a reload');
     log.record({ issueKey: 'PROJ-14', triggerId: 'updates-paused:3', outcome: 'parked', at: nowMs - hourMs });
     assert.equal(log.checkIsMentionParkNoticePostedLastDay('PROJ-14', nowMs), false, 'a pause is no mention park notice');
+  });
+
+  it('the "updates paused" notice is counted per window: an hourly pause\'s notice does not silence a 24 h pause\'s, nor the other way; a line without a window is the 24 h one\'s', async () => {
+    const log = await createLoadedLog();
+    log.record({ issueKey: 'PROJ-12', triggerId: 'updates-paused:1', outcome: 'parked', at: nowMs - hourMs, isNoticePosted: true, capWindow: 'hour' });
+    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs, 'hour'), true);
+    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs, 'day'), false, 'the ceiling is still told');
+    log.record({ issueKey: 'PROJ-13', triggerId: 'updates-paused:2', outcome: 'parked', at: nowMs - hourMs, isNoticePosted: true, capWindow: 'day' });
+    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-13', nowMs, 'day'), true);
+    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-13', nowMs, 'hour'), false);
+    log.record({ issueKey: 'PROJ-14', triggerId: 'updates-paused:3', outcome: 'parked', at: nowMs - hourMs, isNoticePosted: true });
+    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-14', nowMs, 'day'), true, 'an older line: the 24 h cap\'s');
+    assert.equal(log.checkIsUpdatesPausedNoticePostedLastDay('PROJ-14', nowMs, 'hour'), false);
+    const reloaded = await createLoadedLog();
+    assert.equal(reloaded.checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs, 'hour'), true, 'the window survives a reload');
+    assert.equal(reloaded.checkIsUpdatesPausedNoticePostedLastDay('PROJ-12', nowMs, 'day'), false);
+  });
+
+  it('issue updates are counted per window — an hour, 24 h — and a full window ends when its count drops below the cap: the oldest update\'s leaving at the cap, a later one above it', async () => {
+    const log = await createLoadedLog();
+    const dayMs = 24 * hourMs;
+    log.record({ issueKey: 'PROJ-12', triggerId: 'comment:1', outcome: 'update', at: nowMs - 5 * hourMs, requestId: 'req_1' });
+    log.record({ issueKey: 'PROJ-12', triggerId: 'comment:2', outcome: 'update', at: nowMs - 30 * 60 * 1000, requestId: 'req_1' });
+    log.record({ issueKey: 'PROJ-12', triggerId: 'comment:3', outcome: 'update', at: nowMs - 10 * 60 * 1000, requestId: 'req_1' });
+    log.record({ issueKey: 'PROJ-12', triggerId: 'comment:4', outcome: 'update', at: nowMs - 2 * dayMs, requestId: 'req_1' });
+    assert.equal(log.getUpdateWindowEnd('PROJ-12', nowMs, hourMs, 2), nowMs - 30 * 60 * 1000 + hourMs, 'at the cap: when the oldest leaves');
+    assert.equal(log.getUpdateWindowEnd('PROJ-12', nowMs, dayMs, 3), nowMs - 5 * hourMs + dayMs, 'the update 2 days ago is not counted');
+    assert.equal(log.getUpdateWindowEnd('PROJ-12', nowMs, dayMs, 4), null);
+    assert.equal(log.getUpdateWindowEnd('PROJ-12', nowMs, hourMs, 3), null, 'room under the cap: no end');
+    assert.equal(log.getUpdateWindowEnd('PROJ-12', nowMs, dayMs, 1), nowMs - 10 * 60 * 1000 + dayMs, 'above the cap (lowered to 1): when the count drops below it, not when the oldest leaves');
+    assert.equal(log.getUpdateWindowEnd('PROJ-12', nowMs, dayMs, 2), nowMs - 30 * 60 * 1000 + dayMs);
+    assert.equal(log.getUpdateWindowEnd('PROJ-13', nowMs, hourMs, 1), null, 'per issue');
+    assert.equal((await createLoadedLog()).getUpdateWindowEnd('PROJ-12', nowMs, dayMs, 3), nowMs - 5 * hourMs + dayMs, 'the same after a reload');
   });
 
   it('a held mention is listed until its comment is decided (as a mention or a comment), for two days at most, and after a reload too', async () => {

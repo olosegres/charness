@@ -7,7 +7,7 @@ import { getJiraIssueProjectKey } from './sessionKeyCodec';
 import { resolveBoundWorkDir } from '../../validation';
 import type { OutboundFileRequest, OutboundFileResult } from '../../platform/outbound';
 import { loadJiraConfig, resolveExtraFields, resolveTriggerStatusIds, type JiraConfig } from './config';
-import { buildJiraTriggerJql, getJiraMentionWindowMs, getJiraRetryDelayMs, JiraInbound, jiraIssueUpdatesPer24hMax, type JiraInboundDeps, type JiraProjectTrigger } from './inbound';
+import { buildJiraTriggerJql, getJiraIssueUpdateCaps, getJiraMentionWindowMs, getJiraRetryDelayMs, JiraInbound, type JiraInboundDeps, type JiraIssueUpdateCaps, type JiraProjectTrigger } from './inbound';
 import { JiraTriggerLog, jiraTriggerLogFileName } from './triggerLog';
 import { createJiraOperatorChannel, hideJiraOperatorIssue } from './operatorIssue';
 import type { OperatorAlertChannel } from '../../platform/operatorAlert';
@@ -24,6 +24,7 @@ import { JiraAnswerThreads, jiraAnswerThreadsFileName } from './answerThreads';
 import { JiraProgressComments, jiraProgressCommentsFileName } from './progressComments';
 import { JiraPriorityOrder } from './priorityOrder';
 import { sleep } from '../../utils';
+import { createJiraIssueUpdateCapsReader, getInstanceSettingsPath } from '../../instanceSettings';
 
 /**
  * @description The Jira connector's entry point, loaded by `bot.ts` through a
@@ -282,6 +283,9 @@ export async function prepareJiraConnector(context: {
   });
 
   const now = (): number => Date.now();
+  const readIssueUpdateCapsFile = createJiraIssueUpdateCapsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
+  /** The caps on one issue's updates: `settings.json`'s, the built-in ones where it names none (or is invalid). */
+  const readIssueUpdateCaps = (): JiraIssueUpdateCaps => getJiraIssueUpdateCaps(readIssueUpdateCapsFile());
   const priorityOrder = new JiraPriorityOrder({ client, now });
   // R22: a wrong setup refuses the start; a Jira that does not answer does not —
   // the connector starts and checks again before its first poll.
@@ -380,7 +384,8 @@ export async function prepareJiraConnector(context: {
       parkIssue: (issueKey, requester, threadRootId) => answerSink.parkIssue(issueKey, requester, threadRootId),
       refuseUntrusted: (issueKey, requester, groupName) => answerSink.refuseUntrusted(issueKey, requester, groupName),
       parkMention: (issueKey, threadRootId) => answerSink.parkMention(issueKey, threadRootId),
-      postUpdatesPausedNotice: (issueKey, untilMs) => answerSink.postUpdatesPausedNotice(issueKey, jiraIssueUpdatesPer24hMax, untilMs),
+      postUpdatesPausedNotice: (issueKey, hit, untilMs) => answerSink.postUpdatesPausedNotice(issueKey, hit, untilMs),
+      getIssueUpdateCaps: readIssueUpdateCaps,
       postQueuedNotice: (issueKey, queue, threadRootId) => answerSink.postQueuedNotice(issueKey, queue, threadRootId),
       priorities: priorityOrder,
       noteAnswerThread: (requestId, threadRootId) => answerSink.noteIssueUpdate(requestId, threadRootId),
