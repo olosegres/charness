@@ -74,6 +74,7 @@ import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getSttPaths } from '../stt/sttInstall';
 import { enDict } from '../i18n/en';
+import { defaultLocale, getKeyInLang, localeCodes } from '../i18n';
 import { appendInstallProgress, holdInstallLock, releaseInstallLock, writeInstalledMarker } from './fixtures/sttInstallFiles';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
 import type { ScheduleRecord } from '../scheduler/types';
@@ -522,6 +523,21 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     const version = await sendUntilClaudeLineSettles('/version', 'Charness', `claude: ${enDict['version.reading']}`);
     assert.ok(version.text.includes(`claude: ${fakeClaudeVersion}`), `once the CLI answers, it is read again:\n${version.text}`);
     await topic.sendAndAwaitReply(`/bind ${projectFolder}`, `Bound to \`${projectFolder}\``);
+  });
+
+  it('startup publishes the compaction timer and Claude window in the default and localized command menus', async () => {
+    // Translated menus are registered in the background after the default menu.
+    await getCharness().waitFor('all startup menus', replyTimeoutMs, () => fakeTelegram.listCalls('setMyCommands').length >= localeCodes.length);
+    const menus = new Map(fakeTelegram.listCalls('setMyCommands').map(({ payload }) => [payload.language_code, payload.commands]));
+    const defaultCommands = menus.get(undefined);
+    assert.ok(Array.isArray(defaultCommands), 'missing default menu');
+    for (const locale of localeCodes) {
+      const commands = menus.get(locale === defaultLocale ? undefined : locale);
+      assert.ok(Array.isArray(commands), `missing menu for ${locale}`);
+      assert.deepEqual(commands.map((item) => item.command), defaultCommands.map((item) => item.command), locale);
+      const entry = commands.find((item) => item.command === 'compact_on_idle');
+      assert.equal(entry?.description, `🧹 ${getKeyInLang(locale, 'compactOnIdle.commandDescription')}`, locale);
+    }
   });
 
   // ── /reminders ───────────────────────────────────────────────────────

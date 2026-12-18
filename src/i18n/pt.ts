@@ -102,14 +102,14 @@ export const ptDict: Record<string, string> = {
     '/sleep — pôr o agente a dormir agora: pará-lo e retirar o que o acordaria\n' +
     '/compact — compactar o contexto do agente\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
-    '/compact_self_review — a autoanálise do agente na compactação (alternar)\n' +
-    '/bot_skills — skills do bot para os agentes (ligar / desligar neste tópico)\n' +
-    '/question_wait — quanto tempo o agente espera pela sua resposta à pergunta antes de seguir\n' +
-    '/topic_status — marcas no fim dos nomes dos tópicos (pergunta, trabalhando, concluído, dormindo)\n' +
+    '/compact\\_self\\_review — a autoanálise do agente na compactação (alternar)\n' +
+    '/bot\\_skills — skills do bot para os agentes (ligar / desligar neste tópico)\n' +
+    '/question\\_wait — quanto tempo o agente espera pela sua resposta à pergunta antes de seguir\n' +
+    '/topic\\_status — marcas no fim dos nomes dos tópicos (pergunta, trabalhando, concluído, dormindo)\n' +
     '/todo — a lista de tarefas publicada do agente e o seu projeto\n' +
     '/limits — uso de cada conta e fornecedor; toca num para trocar este tópico\n' +
-    '/limits_autoswitch — troca automática de modelo ao atingir um limite de uso (lista de reserva, troca, espera)\n' +
-    '/limits_reminders — com que frequência os agentes que lançam workers são avisados do estado dos limites das contas (1 / 2 / 4 h / desligado)\n' +
+    '/limits\\_autoswitch — troca automática de modelo ao atingir um limite de uso (lista de reserva, troca, espera)\n' +
+    '/limits\\_reminders — com que frequência os agentes que lançam workers são avisados do estado dos limites das contas (1 / 2 / 4 h / desligado)\n' +
     '/workers — o modelo e o esforço dos workers que os agentes lançam, por papel: para todo o bot\n' +
     '/accounts — contas Claude e fornecedores OpenCode (trocar, adicionar, renomear, reiniciar sessão, remover, ligar, desligar)\n' +
     '/access — quem, além dos admins, pode falar com o agente neste tópico\n' +

@@ -163,21 +163,25 @@ describe('the idle mark of a held process: told once, compacted never later', ()
   const heldNotices = (): string[] => harness.replies.map((reply) => reply.text).filter((text) => text === enDict['compactOnIdle.skipped.unconsumedInputNotice']);
 
   for (const kind of ['failed', 'unknown'] as const) {
-    it(`a ${kind} skip send followed by reload: only a definite refusal needs a silent sleep explanation`, async () => {
+    it(`${kind} skip send followed by reload: only a definite refusal needs a silent sleep explanation`, async () => {
       harness.replies.length = 0;
+      const atSend: ReturnType<StateStore['getCompactIdleTracking']>[] = [];
       const module = createModule(harness.state, async () => {
-        const held = harness.state.getCompactIdleTracking(key);
-        assert.ok(held.isHeldMarkAnnounced && held.lastHeldMarkAt > held.lastActivityAt);
+        const reader = new StateStore(getTestDataDir());
+        await reader.init();
+        atSend.push(reader.getCompactIdleTracking(key));
         return kind === 'failed' ? { kind, isRetryable: true } : { kind };
       });
       await armHeldTopic(module, [{ kind: 'backgroundTasks', count: 1 }]);
       await waitUntil('the held fire finishes', () => logs.some((line) => line.includes('process kept: working')));
       module.clearThreadIdleWork(key);
-      await harness.state.flush();
+      assert.equal(atSend.length, 1);
+      assert.equal(atSend[0].isHeldMarkAnnounced, true, 'the announcement must be durable before sending');
+      assert.ok(atSend[0].lastHeldMarkAt > atSend[0].lastActivityAt);
       const reopened = new StateStore(getTestDataDir());
       await reopened.init();
       const saved = reopened.getCompactIdleTracking(key);
-      assert.ok(saved.lastHeldMarkAt > saved.lastActivityAt, 'never retry the skip notice');
+      assert.equal(saved.lastHeldMarkAt, atSend[0].lastHeldMarkAt, 'the same idle mark stays spent');
       assert.equal(Boolean(saved.isHeldMarkAnnounced), kind === 'unknown');
       adapter.signals = [];
       createModule(reopened).rearmThreadIdleTimer(key);
@@ -185,7 +189,7 @@ describe('the idle mark of a held process: told once, compacted never later', ()
       assert.deepEqual(harness.replies.map(({ text, extra }) => ({ text, extra })), kind === 'failed'
         ? [{ text: enDict['compactOnIdle.uncompactedSleep.momentMissed'], extra: { disable_notification: true } }]
         : []);
-      await reopened.flush();
+      await reopened.flush(); // Drain the new store's post-stop writes before the next test.
     });
   }
 

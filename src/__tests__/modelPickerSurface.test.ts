@@ -432,22 +432,25 @@ describe('/disconnect adapter resolution', () => {
 });
 
 describe('Telegram command menu', () => {
-  it('advertises the timer and Claude context window in the default menu and every translated menu', async () => {
+  it('continues registering translated menus after one language is refused', async ({ mock }) => {
+    const warning = mock.method(console, 'warn', () => {});
     const descriptions = new Map<string, string>();
     await setLocalizedCommandMenus({
       setMyCommands: async (commands, options) => {
-        assert.deepEqual(commands.map(({ command }) => command), COMMANDS_MENU.map(({ command }) => command));
+        if (options?.language_code === 'de') throw new Error('registration refused');
         descriptions.set(options?.language_code ?? '', commands.find(({ command }) => command === 'compact_on_idle')?.description ?? '');
         return true as const;
       },
     });
+    assert.equal(warning.mock.callCount(), 1);
+    assert.match(String(warning.mock.calls[0].arguments[0]), /de\b/);
     const english = COMMANDS_MENU.find(({ command }) => command === 'compact_on_idle')?.description ?? '';
     assert.match(english, /timer.*Claude context window/i);
-    descriptions.set(defaultLocale, english);
     for (const locale of localeCodes) {
+      if (locale === defaultLocale || locale === 'de') continue;
       assert.equal(descriptions.get(locale), `🧹 ${getKeyInLang(locale, 'compactOnIdle.commandDescription')}`, locale);
     }
-    assert.equal(new Set(descriptions.values()).size, localeCodes.length);
+    assert.equal(descriptions.size, localeCodes.length - 2);
   });
 
   it('lists /accounts and hides its three aliases (/account, /connect, /disconnect) — they still work', () => {

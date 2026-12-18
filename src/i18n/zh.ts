@@ -102,14 +102,14 @@ export const zhDict: Record<string, string> = {
     '/sleep — 立即让代理休眠：停止它并移除会唤醒它的一切\n' +
     '/compact — 压缩代理上下文\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
-    '/compact_self_review — 压缩时的智能体自我复盘（开关）\n' +
-    '/bot_skills — 机器人提供给智能体的技能（本话题开启 / 关闭）\n' +
-    '/question_wait — 智能体等待你回答其提问多久后继续工作\n' +
-    '/topic_status — 主题名称末尾的标记（提问、工作中、已完成、休眠）\n' +
+    '/compact\\_self\\_review — 压缩时的智能体自我复盘（开关）\n' +
+    '/bot\\_skills — 机器人提供给智能体的技能（本话题开启 / 关闭）\n' +
+    '/question\\_wait — 智能体等待你回答其提问多久后继续工作\n' +
+    '/topic\\_status — 主题名称末尾的标记（提问、工作中、已完成、休眠）\n' +
     '/todo — 智能体发布的任务列表及其所在项目\n' +
     '/limits — 各账号和提供方的用量；点按其中一个即可切换此话题\n' +
-    '/limits_autoswitch — 达到用量上限时自动切换模型（备用列表、切换、等待）\n' +
-    '/limits_reminders — 启动 worker 的智能体多久被告知一次账号用量上限的情况（1 / 2 / 4 小时 / 关闭）\n' +
+    '/limits\\_autoswitch — 达到用量上限时自动切换模型（备用列表、切换、等待）\n' +
+    '/limits\\_reminders — 启动 worker 的智能体多久被告知一次账号用量上限的情况（1 / 2 / 4 小时 / 关闭）\n' +
     '/workers — 智能体启动的 worker 的模型和推理强度，按角色：适用于整个机器人\n' +
     '/accounts — Claude 账号与 OpenCode 提供商（切换、添加、重命名、重新登录、移除、连接、断开）\n' +
     '/access — 除管理员外，谁可以在此话题与代理对话\n' +

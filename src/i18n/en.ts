@@ -106,14 +106,14 @@ export const enDict: Record<string, string> = {
     '/sleep — put the agent to sleep now: stop it and drop what would wake it\n' +
     '/compact — compact agent context\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
-    '/compact_self_review — the agent\'s self-review on compaction (toggle)\n' +
-    '/bot_skills — the bot\'s own skills for agents (on / off for this topic)\n' +
-    '/question_wait — how long the agent waits for your answer to its question before it goes on\n' +
-    '/topic_status — marks at the end of topic names (question, working, finished, asleep)\n' +
+    '/compact\\_self\\_review — the agent\'s self-review on compaction (toggle)\n' +
+    '/bot\\_skills — the bot\'s own skills for agents (on / off for this topic)\n' +
+    '/question\\_wait — how long the agent waits for your answer to its question before it goes on\n' +
+    '/topic\\_status — marks at the end of topic names (question, working, finished, asleep)\n' +
     '/todo — the agent\'s published todo list and the project it shares a board with\n' +
     '/limits — usage of every account and provider; tap one to switch this topic\n' +
-    '/limits_autoswitch — automatic model switching on a usage limit (fallback list, switch, wait)\n' +
-    '/limits_reminders — how often agents that launch workers are told where the accounts\' limits stand (1 h / 2 h / 4 h / off)\n' +
+    '/limits\\_autoswitch — automatic model switching on a usage limit (fallback list, switch, wait)\n' +
+    '/limits\\_reminders — how often agents that launch workers are told where the accounts\' limits stand (1 h / 2 h / 4 h / off)\n' +
     '/workers — the model and effort of the workers agents launch, per role (the whole bot)\n' +
     '/accounts — Claude accounts and OpenCode providers (switch, add, rename, re-login, remove, connect, disconnect)\n' +
     '/access — who besides the admins may talk to the agent in this topic\n' +

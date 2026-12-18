@@ -102,14 +102,14 @@ export const uzDict: Record<string, string> = {
     '/sleep — agentni hozir uxlatish: to‘xtatish va uni uyg‘otadigan narsalarni olib tashlash\n' +
     '/compact — agent kontekstini siqish\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
-    '/compact_self_review — siqishda agentning o‘z-o‘zini tahlili (almashtirgich)\n' +
-    '/bot_skills — botning agentlar uchun skills’lari (bu mavzu uchun yoqish / o‘chirish)\n' +
-    '/question_wait — agent savoliga javobingizni qancha kutib, so‘ng davom etadi\n' +
-    '/topic_status — mavzu nomlari oxiridagi belgilar (savol, ishlamoqda, tugadi, uxlayapti)\n' +
+    '/compact\\_self\\_review — siqishda agentning o‘z-o‘zini tahlili (almashtirgich)\n' +
+    '/bot\\_skills — botning agentlar uchun skills’lari (bu mavzu uchun yoqish / o‘chirish)\n' +
+    '/question\\_wait — agent savoliga javobingizni qancha kutib, so‘ng davom etadi\n' +
+    '/topic\\_status — mavzu nomlari oxiridagi belgilar (savol, ishlamoqda, tugadi, uxlayapti)\n' +
     '/todo — agentning e\'lon qilingan vazifalar ro\'yxati va uning loyihasi\n' +
     '/limits — har bir hisob va provayderning sarfi; bu mavzuni almashtirish uchun birini bosing\n' +
-    '/limits_autoswitch — foydalanish limitida modelni avtomatik almashtirish (zaxira ro‘yxat, almashtirish, kutish)\n' +
-    '/limits_reminders — workers ishga tushiradigan agentlarga akkauntlar limitlari holati qanchalik tez-tez aytilishi (1 / 2 / 4 soat / o‘chirilgan)\n' +
+    '/limits\\_autoswitch — foydalanish limitida modelni avtomatik almashtirish (zaxira ro‘yxat, almashtirish, kutish)\n' +
+    '/limits\\_reminders — workers ishga tushiradigan agentlarga akkauntlar limitlari holati qanchalik tez-tez aytilishi (1 / 2 / 4 soat / o‘chirilgan)\n' +
     '/workers — agentlar ishga tushiradigan workerlarning modeli va harakat darajasi, rollar bo‘yicha: butun bot uchun\n' +
     '/accounts — Claude hisoblari va OpenCode provayderlari (almashtirish, qo‘shish, qayta nomlash, qayta kirish, olib tashlash, ulash, uzish)\n' +
     '/access — adminlardan tashqari kim shu mavzuda agent bilan gaplasha oladi\n' +

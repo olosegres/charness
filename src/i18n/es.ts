@@ -102,14 +102,14 @@ export const esDict: Record<string, string> = {
     '/sleep — dormir al agente ahora: detenerlo y quitar lo que lo despertaría\n' +
     '/compact — compactar el contexto del agente\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
-    '/compact_self_review — el autoanálisis del agente en la compactación (conmutador)\n' +
-    '/bot_skills — skills del bot para los agentes (activar / desactivar en este tema)\n' +
-    '/question_wait — cuánto espera el agente tu respuesta a su pregunta antes de seguir\n' +
-    '/topic_status — marcas al final de los nombres de los temas (pregunta, trabajando, terminado, dormido)\n' +
+    '/compact\\_self\\_review — el autoanálisis del agente en la compactación (conmutador)\n' +
+    '/bot\\_skills — skills del bot para los agentes (activar / desactivar en este tema)\n' +
+    '/question\\_wait — cuánto espera el agente tu respuesta a su pregunta antes de seguir\n' +
+    '/topic\\_status — marcas al final de los nombres de los temas (pregunta, trabajando, terminado, dormido)\n' +
     '/todo — la lista de tareas publicada del agente y su proyecto\n' +
     '/limits — uso de cada cuenta y proveedor; toca uno para cambiar este tema\n' +
-    '/limits_autoswitch — cambio automático de modelo al alcanzar un límite de uso (lista de reserva, cambio, espera)\n' +
-    '/limits_reminders — cada cuánto se avisa a los agentes que lanzan workers del estado de los límites de las cuentas (1 / 2 / 4 h / desactivado)\n' +
+    '/limits\\_autoswitch — cambio automático de modelo al alcanzar un límite de uso (lista de reserva, cambio, espera)\n' +
+    '/limits\\_reminders — cada cuánto se avisa a los agentes que lanzan workers del estado de los límites de las cuentas (1 / 2 / 4 h / desactivado)\n' +
     '/workers — el modelo y el esfuerzo de los workers que lanzan los agentes, por rol: para todo el bot\n' +
     '/accounts — cuentas de Claude y proveedores de OpenCode (cambiar, añadir, renombrar, reiniciar sesión, quitar, conectar, desconectar)\n' +
     '/access — quién, además de los administradores, puede hablar con el agente en este tema\n' +

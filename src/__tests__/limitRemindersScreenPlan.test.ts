@@ -140,8 +140,10 @@ describe('in every locale', () => {
 
   it('/help names the command in General (where it sets every topic\'s default) and in a bound topic, in every locale', () => {
     for (const locale of localeCodes) {
-      assert.ok(runWithLocale(locale, () => t('help.general')).includes('/limits\\_reminders'), `${locale}: help.general`);
-      assert.ok(runWithLocale(locale, () => t('help.thread_bound', { subdir: 'x' })).includes('/limits_reminders'), `${locale}: help.thread_bound`);
+      for (const code of ['help.general', 'help.thread_bound']) {
+        const help = runWithLocale(locale, () => t(code, { subdir: 'x' }));
+        assert.ok(help.replace(/\\_/g, '_').includes('/limits_reminders'), `${locale}: ${code}`);
+      }
     }
   });
 

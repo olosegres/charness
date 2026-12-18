@@ -304,8 +304,6 @@ test('compact-self-review setting keys exist in every locale, substitute {state}
       assert.ok(!out.includes('{state}'), `placeholder not substituted in ${locale} ${code}: "${out}"`);
       if (locale !== defaultLocale) assert.notEqual(out, enDict[code].replace('{state}', 'ON'), `${locale} ${code} still carries the English text`);
     }
-    const help = getKeyInLang(locale, 'help.thread_bound') ?? '';
-    assert.ok(help.includes('/compact_self_review — '), `help.thread_bound in ${locale} does not name /compact_self_review`);
   }
 });
 
@@ -625,15 +623,19 @@ test('/topic keys exist in every locale and keep their placeholders', () => {
   }
 });
 
-test('General\'s help is sent as legacy Markdown: every underscore in it is escaped, and it names /task_agents in every locale', () => {
+test('General and bound help render as legacy Markdown with literal command names in every locale', () => {
   for (const locale of localeCodes) {
-    const help = getKeyInLang(locale, 'help.general') ?? '';
-    // An unescaped underscore pairs up with the next one into italics (eating both) or, alone, fails the whole message;
-    // inside a `code span` (`WORK_ROOT`) it is literal.
-    assert.ok(!help.replace(/`[^`]*`/g, '').replace(/\\_/g, '').includes('_'), `help.general in ${locale} has an unescaped underscore`);
-    assert.ok(help.includes('/task\\_agents — '), `help.general in ${locale} does not name /task_agents`);
-    assert.ok(help.includes('/bot\\_skills — '), `help.general in ${locale} does not name /bot_skills`);
-    assert.ok(help.includes('/runners — '), `help.general in ${locale} does not name /runners`);
+    for (const code of ['help.general', 'help.thread_bound']) {
+      const help = runWithLocale(locale, () => t(code, { subdir: 'my_project' }));
+      // These templates use a bold heading, literal code spans and escaped command underscores only.
+      const outsideCode = help.replace(/`[^`\n]+`/g, '').replace(/^\*[^*\n]+\*/, (heading) => heading.slice(1, -1));
+      assert.doesNotMatch(outsideCode.replace(/\\_/g, ''), /[_*`\[]/, `${code} in ${locale} has stray Markdown`);
+      const displayed = outsideCode.replace(/\\_/g, '_');
+      const specific = code === 'help.general' ? ['task_agents', 'runners'] : ['compact_self_review', 'topic_status', 'limits_autoswitch'];
+      for (const command of ['compact_on_idle', 'bot_skills', 'question_wait', 'limits_reminders', ...specific]) {
+        assert.ok(displayed.includes(`\n/${command} — `), `${code} in ${locale} does not display /${command}`);
+      }
+    }
   }
 });
 
@@ -643,7 +645,7 @@ test('General and topic help both advertise the same compaction settings as the 
     assert.ok(description?.includes('Claude'), locale);
     for (const code of ['help.general', 'help.thread_bound']) {
       const help = getKeyInLang(locale, code) ?? '';
-      assert.ok(help.includes(`/compact\\_on\\_idle — ${description}\n`), `${locale} ${code}`);
+      assert.ok(help.replace(/\\_/g, '_').includes(`/compact_on_idle — ${description}\n`), `${locale} ${code}`);
     }
   }
 });

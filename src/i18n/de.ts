@@ -102,14 +102,14 @@ export const deDict: Record<string, string> = {
     '/sleep — den Agenten jetzt schlafen legen: stoppen und alles entfernen, was ihn weckt\n' +
     '/compact — Agent-Kontext komprimieren\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
-    '/compact_self_review — Selbstanalyse des Agents bei der Komprimierung (Umschalter)\n' +
-    '/bot_skills — Skills des Bots für Agenten (ein / aus für dieses Thema)\n' +
-    '/question_wait — wie lange der Agent auf deine Antwort auf seine Frage wartet, bevor er weitermacht\n' +
-    '/topic_status — Zeichen am Ende der Themennamen (Frage, arbeitet, fertig, schläft)\n' +
+    '/compact\\_self\\_review — Selbstanalyse des Agents bei der Komprimierung (Umschalter)\n' +
+    '/bot\\_skills — Skills des Bots für Agenten (ein / aus für dieses Thema)\n' +
+    '/question\\_wait — wie lange der Agent auf deine Antwort auf seine Frage wartet, bevor er weitermacht\n' +
+    '/topic\\_status — Zeichen am Ende der Themennamen (Frage, arbeitet, fertig, schläft)\n' +
     '/todo — die veröffentlichte Aufgabenliste des Agenten und sein Projekt\n' +
     '/limits — Verbrauch aller Konten und Provider; tippe auf eines, um dieses Thema umzustellen\n' +
-    '/limits_autoswitch — automatischer Modellwechsel bei Nutzungslimit (Ersatzliste, Wechsel, Warten)\n' +
-    '/limits_reminders — wie oft Agenten, die Worker starten, über den Stand der Konto-Limits informiert werden (1 / 2 / 4 Std. / aus)\n' +
+    '/limits\\_autoswitch — automatischer Modellwechsel bei Nutzungslimit (Ersatzliste, Wechsel, Warten)\n' +
+    '/limits\\_reminders — wie oft Agenten, die Worker starten, über den Stand der Konto-Limits informiert werden (1 / 2 / 4 Std. / aus)\n' +
     '/workers — Modell und Aufwand der Worker, die Agenten starten, je Rolle: für den ganzen Bot\n' +
     '/accounts — Claude-Konten und OpenCode-Provider (wechseln, hinzufügen, umbenennen, neu anmelden, entfernen, verbinden, trennen)\n' +
     '/access — wer außer den Admins in diesem Thema mit dem Agenten sprechen darf\n' +

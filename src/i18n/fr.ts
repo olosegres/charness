@@ -102,14 +102,14 @@ export const frDict: Record<string, string> = {
     '/sleep — endormir l’agent maintenant : l’arrêter et retirer ce qui le réveillerait\n' +
     '/compact — compacter le contexte de l\'agent\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
-    '/compact_self_review — l\'auto-analyse de l\'agent au compactage (bascule)\n' +
-    '/bot_skills — skills du bot pour les agents (activer / désactiver pour ce sujet)\n' +
-    '/question_wait — combien de temps l’agent attend votre réponse à sa question avant de continuer\n' +
-    '/topic_status — marques à la fin des noms de sujets (question, travaille, terminé, en veille)\n' +
+    '/compact\\_self\\_review — l\'auto-analyse de l\'agent au compactage (bascule)\n' +
+    '/bot\\_skills — skills du bot pour les agents (activer / désactiver pour ce sujet)\n' +
+    '/question\\_wait — combien de temps l’agent attend votre réponse à sa question avant de continuer\n' +
+    '/topic\\_status — marques à la fin des noms de sujets (question, travaille, terminé, en veille)\n' +
     '/todo — la liste de tâches publiée de l\'agent et son projet\n' +
     '/limits — usage de chaque compte et fournisseur ; touchez-en un pour y basculer ce sujet\n' +
-    '/limits_autoswitch — bascule automatique de modèle en cas de limite d’usage (liste de secours, bascule, attente)\n' +
-    '/limits_reminders — à quelle fréquence les agents qui lancent des workers sont informés de l’état des limites des comptes (1 / 2 / 4 h / désactivé)\n' +
+    '/limits\\_autoswitch — bascule automatique de modèle en cas de limite d’usage (liste de secours, bascule, attente)\n' +
+    '/limits\\_reminders — à quelle fréquence les agents qui lancent des workers sont informés de l’état des limites des comptes (1 / 2 / 4 h / désactivé)\n' +
     '/workers — le modèle et l’effort des workers que lancent les agents, par rôle : pour tout le bot\n' +
     '/accounts — comptes Claude et fournisseurs OpenCode (basculer, ajouter, renommer, reconnecter, retirer, connecter, déconnecter)\n' +
     '/access — qui, en plus des admins, peut parler à l’agent dans ce sujet\n' +

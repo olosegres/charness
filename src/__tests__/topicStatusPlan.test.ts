@@ -232,6 +232,6 @@ describe('the words', () => {
   });
 
   it('every locale lists /topic_status in its help', () => {
-    for (const locale of localeCodes) assert.ok((getKeyInLang(locale, 'help.thread_bound') ?? '').includes('/topic_status'), locale);
+    for (const locale of localeCodes) assert.ok(getKeyInLang(locale, 'help.thread_bound')?.replace(/\\_/g, '_').includes('/topic_status'), locale);
   });
 });
