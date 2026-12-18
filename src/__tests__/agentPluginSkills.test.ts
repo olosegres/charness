@@ -143,6 +143,7 @@ describe('agent-plugin', () => {
     const flat = readSkill('charness-orchestration').replace(/\s+/g, ' ');
     const section = flat.slice(flat.indexOf('## Talking to the user'), flat.indexOf('## ', flat.indexOf('## Talking to the user') + 3));
     assert.match(section, /A header that says to answer only when you have a result \(a scheduled run\) may be left unanswered: with nothing to report, end the turn silently\./);
+    assert.match(section, /Never say “I'm watching” or promise a reminder until `schedule_create` succeeds\./);
   });
 
   test('charness-orchestration cleans the runner copy when the LAST open task of a project folder is done — in that folder, before the folder goes, before the report — and leaves the copies of other tasks alone', () => {
