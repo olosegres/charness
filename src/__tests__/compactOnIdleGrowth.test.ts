@@ -29,6 +29,9 @@ import { EventEmitter } from 'node:events';
 import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCompaction } from '../connectors/telegram/commands/compaction';
+import { ClaudeJsonStreamAdapter } from '../adapters/claudeJsonStreamAdapter';
+import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
+import { sendEndTurnConfirmation } from '../scheduler/sentReplyRule';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, openCodeAdapterName } from '../adapters/adapterNames';
 import type { AgentAdapter, AgentSession, CompactionResult, PendingQuestionState } from '../types';
 import type { ThreadContextReading } from '../connectors/telegram/commands/compaction';
@@ -55,6 +58,7 @@ const baselineTokens = 41_000;
 const grownTokens = baselineTokens + defaultCompactGrowthTokens;
 const bigFirstTurnEndTokens = 120_000;
 
+const completedTurn = { isCompletedAgentTurn: true, hasInputOnItsWay: false };
 const key: SessionKey = { platform: 'telegram', space: harnessGroup.id.toString(), thread: harnessThreadId.toString() };
 
 async function waitUntil(description: string, check: () => boolean): Promise<void> {
@@ -237,14 +241,14 @@ describe('the idle compaction waits for the context to grow, through the compact
     // The first turn after a compaction read half a repository: it ended at 120 000, its first call saw 41 000.
     stub.contextTokens = bigFirstTurnEndTokens;
     stub.firstCallTokens = baselineTokens;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the first reading', () => getTracking().lastContextTokens === bigFirstTurnEndTokens);
     assert.deepEqual(getFigures(), [baselineTokens, bigFirstTurnEndTokens], 'the baseline is what the first call saw, not where the turn ended');
     assert.equal(stub.firstCallReads, 1);
 
     stub.contextTokens = bigFirstTurnEndTokens + 5_000;
     stub.firstCallTokens = 99_999;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the second reading', () => getTracking().lastContextTokens === bigFirstTurnEndTokens + 5_000);
     assert.deepEqual(getFigures(), [baselineTokens, bigFirstTurnEndTokens + 5_000], 'growth moves the newest figure only');
     assert.equal(stub.firstCallReads, 1, 'the history is read only while there is no baseline');
@@ -257,25 +261,25 @@ describe('the idle compaction waits for the context to grow, through the compact
 
     stub.contextTokens = bigFirstTurnEndTokens;
     stub.firstCallTokens = null;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the reading', () => getTracking().lastContextTokens === bigFirstTurnEndTokens);
     assert.deepEqual(getFigures(), [null, bigFirstTurnEndTokens]);
 
     stub.contextTokens = bigFirstTurnEndTokens + 1_000;
     stub.firstCallTokens = baselineTokens;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the later reading', () => getTracking().baselineContextTokens === baselineTokens);
     assert.deepEqual(getFigures(), [baselineTokens, bigFirstTurnEndTokens + 1_000]);
 
     // The CLI compacted by itself: the context is far below the baseline, which belonged to the older epoch.
     stub.contextTokens = 20_000;
     stub.firstCallTokens = null;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the shrunk reading', () => getTracking().lastContextTokens === 20_000);
     assert.deepEqual(getFigures(), [null, 20_000]);
     stub.contextTokens = 61_000;
     stub.firstCallTokens = 18_000;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the new epoch\'s baseline', () => getTracking().baselineContextTokens === 18_000);
     assert.deepEqual(getFigures(), [18_000, 61_000]);
   });
@@ -283,11 +287,11 @@ describe('the idle compaction waits for the context to grow, through the compact
   it('a backend that cannot say (no figure of the context, or no such method at all) leaves the figures absent', async () => {
     adapter = new GrowthStubAdapter(claudeJsonStreamAdapterName);
     const module = createModule();
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await new Promise((resolve) => setTimeout(resolve, 3 * waitStepMs));
     assert.deepEqual(getFigures(), [null, null]);
     adapter = new TmuxStyleStubAdapter();
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await new Promise((resolve) => setTimeout(resolve, 3 * waitStepMs));
     assert.deepEqual(getFigures(), [null, null]);
   });
@@ -300,14 +304,15 @@ describe('the idle compaction waits for the context to grow, through the compact
     stub.firstCallTokens = baselineTokens;
 
     module.threadsCompacting.add(keyToString(key));
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
+    assert.equal(getTracking().lastTurnEndAt, 0, 'the compaction cannot count as new work');
     await new Promise((resolve) => setTimeout(resolve, 3 * waitStepMs));
     assert.deepEqual(getFigures(), [null, null], 'a compaction in flight: its turn is no turn of the conversation');
     module.threadsCompacting.delete(keyToString(key));
 
     // The backend is slow to answer; a compaction stamps itself meanwhile: what it brings is the context of BEFORE it.
     stub.readingDelayMs = slowReadingMs;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await harness.state.setCompactIdleCompactedAt(key);
     await new Promise((resolve) => setTimeout(resolve, slowReadingMs + 3 * waitStepMs));
     assert.deepEqual(getFigures(), [null, null], 'the overtaken reading did not become the new baseline');
@@ -315,7 +320,7 @@ describe('the idle compaction waits for the context to grow, through the compact
     stub.readingDelayMs = 0;
     stub.contextTokens = 52_000;
     stub.firstCallTokens = 24_000;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the first reading after the compaction', () => getTracking().lastContextTokens === 52_000);
     assert.equal(getTracking().baselineContextTokens, 24_000, 'the first call after the compaction, instructions and skills reloaded');
   });
@@ -333,6 +338,46 @@ describe('the idle compaction waits for the context to grow, through the compact
     assert.deepEqual(getFigures(), [null, null], 'the second chunk moved the read back: nothing yet');
     await waitUntil('the settled read', () => getTracking().lastContextTokens === baselineTokens + 9_000);
     assert.deepEqual(getFigures(), [baselineTokens, baselineTokens + 9_000]);
+  });
+
+  it('compacts before sleep after a scheduled turn answered only through the end_turn send, with no prose', async () => {
+    adapter = new GrowthStubAdapter(claudeJsonStreamAdapterName);
+    const stub = growthAdapter();
+    stub.firstCallTokens = baselineTokens;
+    stub.contextTokens = grownTokens;
+    const module = createModule();
+    steps = [];
+    const compactedAt = Date.now() - compactedAgoMs;
+    harness.state.noteCompactIdleTurnEnd(key, compactedAt - 1);
+    await harness.state.setCompactIdleCompactedAt(key, compactedAt);
+
+    // Drive the real adapter's two event paths into the module. Only the context reads and lifecycle are stubbed.
+    const stream = new ClaudeJsonStreamAdapter({ lifecycle: 'idle', writeFifo: async () => {} });
+    const session = createStreamSessionFixture({ key, pid: process.pid });
+    stream['sessions'].set(keyToString(key), session);
+    stream.on('output', () => assert.fail('the send was the whole answer'));
+    stream.on('turnEnded', module.noteThreadActivity);
+    stream.on('turnEnded', module.noteThreadTurnContext);
+    try {
+      const prompt = 'Scheduled check';
+      await stream.sendInputAndWait(key, prompt);
+      const frames = [
+        { type: 'system', subtype: 'init', session_id: session.sessionId },
+        { type: 'user', isReplay: true, message: { role: 'user', content: prompt } },
+        { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'send', name: 'mcp__charness__send_messages_to_user', input: { messages: ['Done'], end_turn: true } }] } },
+        { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'send', content: [{ type: 'text', text: sendEndTurnConfirmation }] }] } },
+      ];
+      stream['onStdout'](session, frames.map((frame) => JSON.stringify(frame) + '\n').join(''));
+      assert.equal(getTracking().lastTurnEndAt, compactedAt - 1, 'a tool call alone is not a turn end');
+      stream['onStdout'](session, '{"type":"result","subtype":"success","is_error":false,"stop_reason":"tool_use","terminal_reason":"hook_stopped","result":""}\n');
+      assert.equal(stream.checkIsBusy(key), false);
+      await waitUntil('the turn-end context reading', () => getTracking().lastContextTokens === grownTokens);
+      await waitUntil('the idle stop', () => steps.includes('stop'));
+      assert.equal(stub.compactions, 1, 'the completed turn grew enough to compact before sleep');
+      assert.ok(getTracking().lastTurnEndAt > compactedAt);
+    } finally {
+      stream['clearTimers'](session);
+    }
   });
 
   it('the fire compacts a conversation that grew by the threshold since its baseline — also when its FIRST turn did all the growing — then stops it', async () => {
@@ -506,7 +551,7 @@ describe('the idle compaction waits for the context to grow, through the compact
     // The conversation's first call saw 20 000; the first turn ended at 24 000.
     stub.contextTokens = 24_000;
     stub.firstCallTokens = 20_000;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the first reading', () => getTracking().lastContextTokens === 24_000);
     assert.deepEqual(getFigures(), [20_000, 24_000]);
 
@@ -514,7 +559,7 @@ describe('the idle compaction waits for the context to grow, through the compact
     stub.ownCompactions = 1;
     stub.contextTokens = 52_000;
     stub.firstCallTokens = 45_000;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the reading after the CLI\'s compaction', () => getTracking().lastContextTokens === 52_000);
     assert.deepEqual(getFigures(), [45_000, 52_000], 'measured from the new epoch: growth is 7 000, not 32 000');
 
@@ -522,7 +567,7 @@ describe('the idle compaction waits for the context to grow, through the compact
     stub.contextTokens = 60_000;
     stub.firstCallTokens = 99_999;
     const readsBefore = stub.firstCallReads;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the later reading', () => getTracking().lastContextTokens === 60_000);
     assert.deepEqual(getFigures(), [45_000, 60_000]);
     assert.equal(stub.firstCallReads, readsBefore, 'the history is not read again');
@@ -539,7 +584,7 @@ describe('the idle compaction waits for the context to grow, through the compact
     stub.ownCompactions = 1;
     stub.contextTokens = 62_000;
     stub.firstCallTokens = 60_000;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the first reading after the restart', () => getTracking().lastContextTokens === 62_000);
     assert.deepEqual(getFigures(), [60_000, 62_000], 'the new epoch\'s baseline: growth is 2 000, not 42 000');
     assert.equal(stub.firstCallReads, 1);
@@ -555,7 +600,7 @@ describe('the idle compaction waits for the context to grow, through the compact
     stub.ownCompactions = 0;
     stub.contextTokens = 70_000;
     stub.firstCallTokens = 60_000;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the first reading after the restart', () => getTracking().lastContextTokens === 70_000);
     assert.deepEqual(getFigures(), [60_000, 70_000], 'growth is 10 000, not 50 000');
     assert.equal(stub.firstCallReads, 1);
@@ -563,7 +608,7 @@ describe('the idle compaction waits for the context to grow, through the compact
     // Once per lifetime: the baseline that is there now is not read again.
     stub.contextTokens = 75_000;
     stub.firstCallTokens = 1_234;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the next reading', () => getTracking().lastContextTokens === 75_000);
     assert.deepEqual(getFigures(), [60_000, 75_000]);
     assert.equal(stub.firstCallReads, 1, 'no second history read');
@@ -576,13 +621,13 @@ describe('the idle compaction waits for the context to grow, through the compact
     noteFigures(20_000, 24_000);
     stub.contextTokens = 70_000;
     stub.firstCallTokens = null;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the first reading after the restart', () => getTracking().lastContextTokens === 70_000);
     assert.deepEqual(getFigures(), [20_000, 70_000], 'the history could not be read: the baseline stays');
     assert.equal(stub.firstCallReads, 1, 'it was asked for');
 
     stub.contextTokens = 71_000;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the next reading', () => getTracking().lastContextTokens === 71_000);
     assert.equal(stub.firstCallReads, 1, 'once per bot lifetime, not at every turn');
   });
@@ -594,7 +639,7 @@ describe('the idle compaction waits for the context to grow, through the compact
     const readLastContext = async (contextTokens: number, firstCallTokens: number): Promise<void> => {
       stub.contextTokens = contextTokens;
       stub.firstCallTokens = firstCallTokens;
-      module.noteThreadTurnContext(key);
+      module.noteThreadTurnContext(key, completedTurn);
       await waitUntil(`the reading of ${contextTokens}`, () => getTracking().lastContextTokens === contextTokens);
     };
 
@@ -626,13 +671,13 @@ describe('the idle compaction waits for the context to grow, through the compact
     stub.ownCompactions = 1;
     stub.contextTokens = 15_000;
     stub.firstCallTokens = 12_000;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the reading after the compaction', () => getTracking().lastContextTokens === 15_000);
     assert.deepEqual(getFigures(), [12_000, 15_000]);
     assert.equal(stub.firstCallReads, 1, 'read once, not twice');
 
     stub.contextTokens = 21_000;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the next reading', () => getTracking().lastContextTokens === 21_000);
     assert.deepEqual(getFigures(), [12_000, 21_000], 'and kept: the count did not move again');
     assert.equal(stub.firstCallReads, 1);
@@ -674,7 +719,7 @@ describe('the idle compaction waits for the context to grow, through the compact
     // A live turn ends: the first call is 20 000, the module has now seen this conversation (its count is recorded).
     stub.contextTokens = 24_000;
     stub.firstCallTokens = 20_000;
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the live reading', () => getTracking().lastContextTokens === 24_000);
     assert.deepEqual(getFigures(), [20_000, 24_000]);
 

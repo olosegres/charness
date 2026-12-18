@@ -418,8 +418,7 @@ export interface ParkedSession {
  *  - `lastActivityAt`  — last REAL activity (user message, command, forwarded
  *    prompt, agent output). The countdown is armed from this, so a restart
  *    continues where it left off instead of re-arming a flat 55 minutes.
- *  - `lastTurnEndAt`   — last agent turn that produced output, i.e. the proof
- *    there is something to compress.
+ *  - `lastTurnEndAt`   — last agent output or completed json-stream turn (including a tool-only reply).
  *  - `lastCompactionAt` — last compaction of this thread (any trigger: manual
  *    `/compact`, the F1 tool, or an F2 idle fire).
  *  - `lastHeldMarkAt`  — last idle mark that found the process WORKING and forwent its compaction. The compaction belongs
@@ -2491,7 +2490,7 @@ export class StateStore {
   }
 
   /**
-   * @description Stamp that an agent turn produced output for `key` — the proof
+   * @description Stamp agent output or a completed json-stream turn for `key` — the proof
    * there is something to compress (the fire guard compares this against
    * `lastCompactionAt`). Same per-chunk call frequency and therefore the same
    * coarse-save rule as {@link noteCompactIdleActivity}.

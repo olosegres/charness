@@ -6686,7 +6686,7 @@ function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
   getLimitNotes().noteTurnEnd(key);
   noteThreadActivity(key);
   // Started here, before the per-turn stop below is queued: the process is read while it is still the session's.
-  noteThreadTurnContext(key);
+  noteThreadTurnContext(key, turnEnd);
   topicIndicator.requestRefresh(key);
   const adapter = getThreadAdapter(key);
   // The boundary of the next turn, reported by the adapter: the turn's closing text was queued before this event (the adapter emits it first,

@@ -41,6 +41,7 @@ const quietMs = 3 * userIdleWindowMs;
 /** The idle mark (55 min) stays far away: only the user-idle mark acts in this test. */
 const idleMarkWindowMs = 60 * 60 * 1000;
 
+const completedTurn = { isCompletedAgentTurn: true, hasInputOnItsWay: false };
 const key: SessionKey = { platform: 'telegram', space: harnessGroup.id.toString(), thread: harnessThreadId.toString() };
 const idleNotice = enDict['compactOnIdle.notice'];
 
@@ -124,11 +125,10 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
     return module;
   }
 
-  /** An agent turn that produced output and ended now — a worker's wake, a scheduled run: no person in it. The context grew enough. */
+  /** A tool-only turn ended now — a worker's wake, a scheduled run: no person in it. The context grew enough. */
   function runAgentTurn(module: ReturnType<typeof createModule>): void {
-    module.markThreadTurnProducedOutput(key);
     harness.state.noteCompactIdleContext(key, { lastContextTokens: 90_000, firstCallContextTokens: 40_000 });
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
   }
 
   const countIdleNotices = (): number => harness.replies.filter((reply) => reply.text === idleNotice).length;
@@ -230,7 +230,7 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
     module.markThreadTurnProducedOutput(key);
     // It grew by 1 000 only: below the threshold, compacted all the same.
     harness.state.noteCompactIdleContext(key, { lastContextTokens: 41_000, firstCallContextTokens: 40_000 });
-    module.noteThreadTurnContext(key);
+    module.noteThreadTurnContext(key, completedTurn);
     await waitUntil('the stop after the compaction', () => steps.includes('stop'));
     assert.equal(adapter.compactedAt.length, 1, 'compacted first');
     assert.deepEqual(steps, ['stop']);

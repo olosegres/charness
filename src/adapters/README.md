@@ -151,7 +151,9 @@ the bot's `mcp__charness__send_messages_to_user` (`hooks/claudeSendEndTurnHook.t
 the agent marked the send `end_turn: true` and the tool's result confirms every item landed (`scheduler/sentReplyRule.ts`), it
 prints `{"continue": false}` and Claude Code ends the turn right there — no further model request, so no repeat of what was
 sent. Measured on 2.1.346: the turn's `result` is an ordinary success (`stop_reason: tool_use`, `terminal_reason: hook_stopped`,
-an empty `result` text), so the adapter ends it like any other (`claudeJsonStreamSendEndTurn.test.ts`); a failed send never
+an empty `result` text), so the adapter ends it like any other (`claudeJsonStreamSendEndTurn.test.ts`). The bot stamps
+`lastTurnEndAt` on `turnEnded` for completed agent turns even without streamed prose, so both idle marks see tool-only replies.
+A failed send never
 reaches `PostToolUse`, and a message written meanwhile runs as the next turn. The inbox hook of the same launch leaves the
 inbox to such a send (the stop can drop that hook's output: `src/todos/README.md`). Both hooks get the send tool's name and the
 confirmation sentence as ARGUMENTS from one value of the launch (`ClaudeEndTurnSend`), never from the code they run: the CLI reads its

@@ -134,6 +134,8 @@ export interface JsonStreamTailOffset {
  * processed and the bot cannot read afterwards.
  */
 export interface TurnEndedEvent {
+  /** The agent finished work (possibly just a tool call), not a failure, interrupt or the bot's own `/compact`. */
+  isCompletedAgentTurn: boolean;
   /**
    * Input the bot wrote is still on its way to the CLI: the next turn's — also after a turn that failed, whose queue the CLI runs as
    * its next turn (`getInputsAfterTurnEnd`).

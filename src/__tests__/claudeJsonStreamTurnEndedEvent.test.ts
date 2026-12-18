@@ -55,7 +55,7 @@ describe('json-stream adapter — the turnEnded event says whether input is on i
     adapter['onStdout'](session, initFrame + echoFrame('first'));
     await adapter.sendInputAndWait(key, 'second');
     adapter['onStdout'](session, resultFrame(false));
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: true }]);
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: true, isCompletedAgentTurn: true }]);
   });
 
   it('after a turn that ended in an ERROR the message queued behind it is still on its way (the error keeps the queue for the next turn)', async () => {
@@ -64,7 +64,7 @@ describe('json-stream adapter — the turnEnded event says whether input is on i
     adapter['onStdout'](session, initFrame + echoFrame('first'));
     await adapter.sendInputAndWait(key, 'second');
     adapter['onStdout'](session, resultFrame(true));
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: true }]);
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: true, isCompletedAgentTurn: false }]);
     assert.equal(adapter.checkHasUnconsumedInput(key), true, 'the error kept the queue: the CLI runs that message as its next turn');
   });
 
@@ -74,7 +74,21 @@ describe('json-stream adapter — the turnEnded event says whether input is on i
     adapter['onStdout'](session, initFrame + echoFrame('first') + resultFrame(false));
     await adapter.sendInputAndWait(key, 'second');
     adapter['onStdout'](session, initFrame + echoFrame('second') + resultFrame(true));
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false }, { hasInputOnItsWay: false }]);
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true }, { hasInputOnItsWay: false, isCompletedAgentTurn: false }]);
+  });
+
+  it('distinguishes a tool turn adopted at its result from an empty control, an interrupt and a late compaction result', () => {
+    const { adapter, session, turnEnds } = createAdapter();
+    const usage = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+    const result = { type: 'result', subtype: 'success', is_error: false, result: '' };
+    const toolResult = JSON.stringify({ ...result, usage, stop_reason: 'tool_use', terminal_reason: 'hook_stopped' }) + '\n';
+    adapter['onStdout'](session, toolResult);
+    adapter['onStdout'](session, JSON.stringify(result) + '\n');
+    session.swallowNextAbortError = true;
+    adapter['onStdout'](session, toolResult);
+    session.isCompactionResultPending = true;
+    adapter['onStdout'](session, toolResult);
+    assert.deepEqual(turnEnds.map((event) => event?.isCompletedAgentTurn), [true, false, false, false]);
   });
 });
 
@@ -93,33 +107,33 @@ describe('json-stream adapter — the turnEnded event names the process that gav
   }
 
   it('a turn that produced model output carries its process\' account folder and launch time', async () => {
-    assert.deepEqual(await endTurnWith(answerResultFrame(usageFields)), [{ hasInputOnItsWay: false, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }]);
+    assert.deepEqual(await endTurnWith(answerResultFrame(usageFields)), [{ hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }]);
   });
 
   it('a process whose launch time is unknown (an adopted one with an old wrapper) still reports the answer, with no time', async () => {
     const { adapter, session, turnEnds } = createAdapter({ configDir: null, launchedAtMs: null });
     await adapter.sendInputAndWait(key, 'first');
     adapter['onStdout'](session, initFrame + echoFrame('first') + answerResultFrame(usageFields));
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, modelAnswer: { configDir: null, processLaunchedAtMs: null } }]);
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: null, processLaunchedAtMs: null } }]);
   });
 
   it('an error result — the refused turn itself — carries none', async () => {
-    assert.deepEqual(await endTurnWith(answerResultFrame({ is_error: true, result: 'Invalid API key · Please run /login', ...usageFields })), [{ hasInputOnItsWay: false }]);
+    assert.deepEqual(await endTurnWith(answerResultFrame({ is_error: true, result: 'Invalid API key · Please run /login', ...usageFields })), [{ hasInputOnItsWay: false, isCompletedAgentTurn: false }]);
   });
 
   it('a turn that produced no model output carries none (no usage, or no output tokens)', async () => {
-    assert.deepEqual(await endTurnWith(answerResultFrame({})), [{ hasInputOnItsWay: false }]);
-    assert.deepEqual(await endTurnWith(answerResultFrame({ usage: { input_tokens: 0, output_tokens: 0 } })), [{ hasInputOnItsWay: false }]);
+    assert.deepEqual(await endTurnWith(answerResultFrame({})), [{ hasInputOnItsWay: false, isCompletedAgentTurn: true }]);
+    assert.deepEqual(await endTurnWith(answerResultFrame({ usage: { input_tokens: 0, output_tokens: 0 } })), [{ hasInputOnItsWay: false, isCompletedAgentTurn: true }]);
   });
 
   it('a turn the CLI flagged with an API error code carries none, whatever its result says; the flag is that turn\'s only', async () => {
     const { adapter, session, turnEnds } = createAdapter({ configDir: processConfigDir, launchedAtMs: processLaunchedAtMs });
     await adapter.sendInputAndWait(key, 'first');
     adapter['onStdout'](session, initFrame + echoFrame('first') + apiErrorFrame('authentication_failed') + answerResultFrame(usageFields));
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false }]);
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: false }]);
     await adapter.sendInputAndWait(key, 'second');
     adapter['onStdout'](session, initFrame + echoFrame('second') + answerResultFrame(usageFields));
-    assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }, 'the next turn is judged by itself');
+    assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }, 'the next turn is judged by itself');
   });
 
   it('a bot-issued compaction keeps the API-error veto and consumes it before a following clean turn', async () => {
@@ -128,12 +142,12 @@ describe('json-stream adapter — the turnEnded event names the process that gav
     assert.equal(session.compactionInProgress, true, 'the real compaction path suppresses ordinary output');
     adapter['onStdout'](session, apiErrorFrame('authentication_failed') + answerResultFrame(usageFields));
     await compacted;
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false }], 'a nominally successful result cannot erase the compaction turn\'s API error');
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: false }], 'a nominally successful result cannot erase the compaction turn\'s API error');
     assert.equal(session.turnApiErrorCode, null, 'the compaction early return consumes the error code too');
 
     await adapter.sendInputAndWait(key, 'after compaction');
     adapter['onStdout'](session, initFrame + echoFrame('after compaction') + answerResultFrame(usageFields));
-    assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }, 'a clean following turn is not held by the previous error');
+    assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }, 'a clean following turn is not held by the previous error');
   });
 
   it('a new init ends the previous turn\'s API-error veto even when that turn emitted no result', () => {
@@ -144,6 +158,6 @@ describe('json-stream adapter — the turnEnded event names the process that gav
 
     // An interrupt or missed result can leave no terminal frame; the next init is still a definitive new turn.
     adapter['onStdout'](session, initFrame + answerResultFrame(usageFields));
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }], 'the clean following turn proves recovery without another person turn');
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }], 'the clean following turn proves recovery without another person turn');
   });
 });

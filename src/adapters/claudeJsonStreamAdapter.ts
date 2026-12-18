@@ -2463,14 +2463,19 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // What was queued behind the turn is the next turn's, an error `result`'s included (`applyTurnEnd` keeps that queue): read as the
     // turn end leaves it — the entries this turn took in, in a shape nothing matches, dropped.
     const hasInputOnItsWay = getInputsAfterTurnEnd(session.unconsumedInputs, Date.now()).length > 0;
+    // Read before `applyTurnEnd` clears the error code. Only a fully observed answer proves account recovery.
+    const hasModelOutput = checkIsModelAnswerTurnEnd(action);
+    const isModelAnswer = session.isTurnErrorHistoryKnown && hasModelOutput && session.turnApiErrorCode === null;
+    // Idle tracking also counts a replayed result or a tool-only turn with no usage. A `/compact` result
+    // can outlive its boundary, so use the pending-result flag even after the compaction has settled.
+    const isCompletedAgentTurn = !session.isCompactionResultPending && !session.swallowNextAbortError
+      && !action.isError && session.turnApiErrorCode === null && (hasModelOutput || session.hasAgentOutputInTurn || !!action.resultText);
     // Read before `applyTurnEnd` consumes the interrupt's flag: an interrupted, failed or compaction turn owes no reminder.
     const isMidTurnAnswerReminderDue = checkIsMidTurnAnswerReminderDue(session.midTurnAnswerWatch, {
       isFailedOrInterrupted: action.isError || session.swallowNextAbortError || session.compactionInProgress,
     });
     session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
     session.hasAgentOutputInTurn = false;
-    // Read before `applyTurnEnd` clears the turn's error code: a turn the CLI flagged with an API error is no answer, whatever its result says.
-    const isModelAnswer = session.isTurnErrorHistoryKnown && checkIsModelAnswerTurnEnd(action) && session.turnApiErrorCode === null;
     this.applyTurnEnd(session, action);
     // The turn's text has been emitted (or dropped) by now: the next turn starts from an empty cursor, whenever its prompt was written.
     this.resetAnswerCursor(session);
@@ -2481,6 +2486,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // After the handlers above: the bot's per-turn stop (L5) reads the session's state as settled here.
     this.emit('turnEnded', session.key, {
       hasInputOnItsWay,
+      isCompletedAgentTurn,
       ...(isModelAnswer ? { modelAnswer: { configDir: session.configDir, processLaunchedAtMs: session.launchedAtMs } } : {}),
     } satisfies TurnEndedEvent);
     this.applyPendingConfigDirSwitch(session);

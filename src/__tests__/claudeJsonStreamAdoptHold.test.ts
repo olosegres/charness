@@ -248,11 +248,11 @@ describe('a json-stream session adopted at a restart is read only from the boot\
       assert.equal(session.launchedAtMs, processLaunchedAtMs, 'a known process launch must not stand in for unknown turn history');
       adapter.releaseAdoptedTails(distantFirstReadMs);
       adapter.refreshWorkingState(key);
-      assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false }], 'the partial turn has no recovery proof, even with a successful result and tokens');
+      assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true }], 'the partial turn has no recovery proof, even with a successful result and tokens');
 
       fs.appendFileSync(session.paths.stdoutFile, initLine + modelAnswerResultLine);
       adapter.refreshWorkingState(key);
-      assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, modelAnswer: { configDir: null, processLaunchedAtMs } }, 'the next fully observed turn can prove recovery');
+      assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: null, processLaunchedAtMs } }, 'the next fully observed turn can prove recovery');
     });
   }
 
@@ -263,7 +263,7 @@ describe('a json-stream session adopted at a restart is read only from the boot\
     await adoptLiveProcess(adapter, initLine + modelAnswerResultLine, { sessionId: claudeSessionId, offsetBytes: 0 }, processLaunchedAtMs);
     adapter.releaseAdoptedTails(distantFirstReadMs);
     adapter.refreshWorkingState(key);
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, modelAnswer: { configDir: null, processLaunchedAtMs } }]);
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: null, processLaunchedAtMs } }]);
   });
 
   it('refreshWorkingState — the automatic stop\'s last look — reads nothing of a held tail; once released it reads the replay', () => {

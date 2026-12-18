@@ -2,7 +2,7 @@ import { Markup, type Context } from 'telegraf';
 // Decides whether the D3 summary guidance rides the compaction instruction: OpenCode bakes it into its fork
 // compaction prompt (covering auto/overflow compaction too), the Claude backends need it every time.
 import { checkIsJsonStreamBackend, claudeJsonStreamAdapterName, claudePerTurnAdapterName, openCodeAdapterName } from '../../../adapters/adapterNames';
-import type { AgentAdapter, PendingQuestionState, OpenCodeQuestion, ReAskedQuestionRecord } from '../../../types';
+import type { AgentAdapter, PendingQuestionState, OpenCodeQuestion, ReAskedQuestionRecord, TurnEndedEvent } from '../../../types';
 import type { SessionKey } from '../../../sessionKey';
 import { keyToString } from '../../../sessionKey';
 import { checkIsTelegramKey } from '../sessionKeyCodec';
@@ -825,10 +825,12 @@ export function createCompaction(ports: CompactionPorts) {
   }
 
   /**
-   * A turn of a json-stream conversation ended: read its context size right away — a per-turn process is stopped within moments —
+   * Stamp completed json-stream turns even when the answer went entirely through a tool. Read the context
+   * right away — a per-turn process is stopped within moments —
    * and let the user-idle mark look again (the turn's end is its next idle moment).
    */
-  function noteThreadTurnContext(key: SessionKey): void {
+  function noteThreadTurnContext(key: SessionKey, turnEnd: TurnEndedEvent): void {
+    if (turnEnd.isCompletedAgentTurn && !threadsCompacting.has(keyToString(key))) getState().noteCompactIdleTurnEnd(key);
     void sampleThreadContext(key).finally(() => armUserIdleTimer(key, { isStaggered: false }));
   }
 
