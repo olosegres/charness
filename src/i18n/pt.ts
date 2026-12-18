@@ -113,7 +113,7 @@ export const ptDict: Record<string, string> = {
     '/workers — o modelo e o esforço dos workers que os agentes lançam, por papel: para todo o bot\n' +
     '/accounts — contas Claude e fornecedores OpenCode (trocar, adicionar, renomear, reiniciar sessão, remover, ligar, desligar)\n' +
     '/access — quem, além dos admins, pode falar com o agente neste tópico\n' +
-    '/clear — apagar mensagens do tópico\n' +
+    '/clear\\_messages — apagar mensagens do tópico\n' +
     '/interrupt (/esc) — interromper o trabalho em curso; a próxima mensagem redireciona o agente\n' +
     '/c /y /n /enter /up /down /tab — teclas TUI (Claude)\n' +
     '/bind — gerir vínculo\n' +

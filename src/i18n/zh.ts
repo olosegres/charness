@@ -113,7 +113,7 @@ export const zhDict: Record<string, string> = {
     '/workers — 智能体启动的 worker 的模型和推理强度，按角色：适用于整个机器人\n' +
     '/accounts — Claude 账号与 OpenCode 提供商（切换、添加、重命名、重新登录、移除、连接、断开）\n' +
     '/access — 除管理员外，谁可以在此话题与代理对话\n' +
-    '/clear — 删除话题消息\n' +
+    '/clear\\_messages — 删除话题消息\n' +
     '/interrupt (/esc) — 中断正在进行的任务；下一条消息会改变其方向\n' +
     '/c /y /n /enter /up /down /tab — TUI 按键（Claude）\n' +
     '/bind — 管理绑定\n' +

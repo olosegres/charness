@@ -631,7 +631,8 @@ test('General and bound help render as legacy Markdown with literal command name
       const outsideCode = help.replace(/`[^`\n]+`/g, '').replace(/^\*[^*\n]+\*/, (heading) => heading.slice(1, -1));
       assert.doesNotMatch(outsideCode.replace(/\\_/g, ''), /[_*`\[]/, `${code} in ${locale} has stray Markdown`);
       const displayed = outsideCode.replace(/\\_/g, '_');
-      const specific = code === 'help.general' ? ['task_agents', 'runners'] : ['compact_self_review', 'topic_status', 'limits_autoswitch'];
+      const specific = code === 'help.general' ? ['task_agents', 'runners'] : ['compact_self_review', 'topic_status', 'limits_autoswitch', 'clear_messages'];
+      assert.doesNotMatch(displayed, /^\/clear — /m, `${code} in ${locale} advertises the agent's /clear command`);
       for (const command of ['compact_on_idle', 'bot_skills', 'question_wait', 'limits_reminders', ...specific]) {
         assert.ok(displayed.includes(`\n/${command} — `), `${code} in ${locale} does not display /${command}`);
       }

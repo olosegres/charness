@@ -113,7 +113,7 @@ export const jaDict: Record<string, string> = {
     '/workers — エージェントが起動するワーカーのモデルと推論レベル（ロールごと、ボット全体）\n' +
     '/accounts — Claude アカウントと OpenCode プロバイダー（切り替え、追加、名前変更、再ログイン、削除、接続、切断）\n' +
     '/access — 管理者以外で、このトピックでエージェントと話せる人\n' +
-    '/clear — スレッドのメッセージを削除\n' +
+    '/clear\\_messages — スレッドのメッセージを削除\n' +
     '/interrupt (/esc) — 実行中の作業を中断（次のメッセージで進む方向を修正）\n' +
     '/c /y /n /enter /up /down /tab — TUI キー（Claude）\n' +
     '/bind — バインドを管理\n' +

@@ -113,7 +113,7 @@ export const esDict: Record<string, string> = {
     '/workers — el modelo y el esfuerzo de los workers que lanzan los agentes, por rol: para todo el bot\n' +
     '/accounts — cuentas de Claude y proveedores de OpenCode (cambiar, añadir, renombrar, reiniciar sesión, quitar, conectar, desconectar)\n' +
     '/access — quién, además de los administradores, puede hablar con el agente en este tema\n' +
-    '/clear — eliminar mensajes del hilo\n' +
+    '/clear\\_messages — eliminar mensajes del hilo\n' +
     '/interrupt (/esc) — interrumpir el trabajo en curso; el siguiente mensaje lo reorienta\n' +
     '/c /y /n /enter /up /down /tab — teclas TUI (Claude)\n' +
     '/bind — gestionar vínculo\n' +

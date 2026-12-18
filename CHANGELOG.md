@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**`/help` now points to `/clear_messages` to delete a topic’s Telegram messages.** The separate `/clear` command goes to the agent.
+
 **`/help` in a bound topic now shows commands such as `/compact_on_idle` with their literal underscores in every language.**
 
 **The Telegram menu and `/help` now point to `/compact_on_idle` for the timer and Claude context window.** The picker and sleep messages also explain the growth threshold more clearly.

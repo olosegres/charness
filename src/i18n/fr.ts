@@ -113,7 +113,7 @@ export const frDict: Record<string, string> = {
     '/workers — le modèle et l’effort des workers que lancent les agents, par rôle : pour tout le bot\n' +
     '/accounts — comptes Claude et fournisseurs OpenCode (basculer, ajouter, renommer, reconnecter, retirer, connecter, déconnecter)\n' +
     '/access — qui, en plus des admins, peut parler à l’agent dans ce sujet\n' +
-    '/clear — supprimer les messages du fil\n' +
+    '/clear\\_messages — supprimer les messages du fil\n' +
     '/interrupt (/esc) — interrompre le travail en cours ; le message suivant réoriente l\'agent\n' +
     '/c /y /n /enter /up /down /tab — touches TUI (Claude)\n' +
     '/bind — gérer la liaison\n' +

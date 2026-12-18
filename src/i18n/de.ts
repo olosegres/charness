@@ -113,7 +113,7 @@ export const deDict: Record<string, string> = {
     '/workers — Modell und Aufwand der Worker, die Agenten starten, je Rolle: für den ganzen Bot\n' +
     '/accounts — Claude-Konten und OpenCode-Provider (wechseln, hinzufügen, umbenennen, neu anmelden, entfernen, verbinden, trennen)\n' +
     '/access — wer außer den Admins in diesem Thema mit dem Agenten sprechen darf\n' +
-    '/clear — Thread-Nachrichten löschen\n' +
+    '/clear\\_messages — Thread-Nachrichten löschen\n' +
     '/interrupt (/esc) — laufende Arbeit des Agenten stoppen; die nächste Nachricht steuert ihn um\n' +
     '/c /y /n /enter /up /down /tab — TUI-Tasten (Claude)\n' +
     '/bind — Verknüpfung verwalten\n' +

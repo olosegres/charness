@@ -113,7 +113,7 @@ export const uzDict: Record<string, string> = {
     '/workers — agentlar ishga tushiradigan workerlarning modeli va harakat darajasi, rollar bo‘yicha: butun bot uchun\n' +
     '/accounts — Claude hisoblari va OpenCode provayderlari (almashtirish, qo‘shish, qayta nomlash, qayta kirish, olib tashlash, ulash, uzish)\n' +
     '/access — adminlardan tashqari kim shu mavzuda agent bilan gaplasha oladi\n' +
-    '/clear — mavzu xabarlarini o‘chirish\n' +
+    '/clear\\_messages — mavzu xabarlarini o‘chirish\n' +
     '/interrupt (/esc) — davom etayotgan ishni to\'xtatish; keyingi xabar uni yo\'naltiradi\n' +
     '/c /y /n /enter /up /down /tab — TUI tugmalar (Claude)\n' +
     '/bind — bog‘lanishni boshqarish\n' +

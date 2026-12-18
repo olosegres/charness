@@ -117,7 +117,7 @@ export const enDict: Record<string, string> = {
     '/workers — the model and effort of the workers agents launch, per role (the whole bot)\n' +
     '/accounts — Claude accounts and OpenCode providers (switch, add, rename, re-login, remove, connect, disconnect)\n' +
     '/access — who besides the admins may talk to the agent in this topic\n' +
-    '/clear — delete thread messages\n' +
+    '/clear\\_messages — delete thread messages\n' +
     '/interrupt (/esc) — stop the running turn; the next message steers it\n' +
     '/c /y /n /enter /up /down /tab — TUI keys (Claude)\n' +
     '/bind — manage binding\n' +
