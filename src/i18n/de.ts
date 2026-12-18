@@ -1,5 +1,7 @@
 // Machine-translated from en. Native review welcome.
 
+const compactOnIdleDescription = 'Auto-Komprimierung: Timer, Wachstumsschwelle und Kontextfenster von Claude';
+
 export const deDict: Record<string, string> = {
   'access.denied': 'Zugriff verweigert.',
   'access.group_only': 'Ich arbeite nur in der konfigurierten Forum-Supergroup.',
@@ -70,6 +72,7 @@ export const deDict: Record<string, string> = {
     '/list — Threads auflisten\n' +
     '/status — Status aller Threads\n' +
     '/quitall — jeden laufenden Agent beenden\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — Spracherkennung einstellen\n' +
     '/update — Bot-Updates: automatisch, nur benachrichtigen, aus\n' +
     '/bot\\_skills — Skills des Bots für Agenten: ein / aus\n' +
@@ -98,7 +101,7 @@ export const deDict: Record<string, string> = {
     '/quit /status /output — Steuerung\n' +
     '/sleep — den Agenten jetzt schlafen legen: stoppen und alles entfernen, was ihn weckt\n' +
     '/compact — Agent-Kontext komprimieren\n' +
-    '/compact_on_idle — bei Leerlauf automatisch komprimieren (Umschalter)\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact_self_review — Selbstanalyse des Agents bei der Komprimierung (Umschalter)\n' +
     '/bot_skills — Skills des Bots für Agenten (ein / aus für dieses Thema)\n' +
     '/question_wait — wie lange der Agent auf deine Antwort auf seine Frage wartet, bevor er weitermacht\n' +
@@ -532,14 +535,15 @@ export const deDict: Record<string, string> = {
   'compact.failed': '⚠️ Session-Kontext konnte nicht komprimiert werden: {reason}',
   'compact.busy': '⚠️ Der Agent ist gerade beschäftigt — führe /compact erneut aus, sobald der aktuelle Vorgang fertig ist.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN GERMAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
+  'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 Bei Leerlauf automatisch komprimiert, um Tokens über den Cache zu sparen.\n/compact_on_idle — abschalten oder die Zusammenfassung zeigen.',
   'compactOnIdle.sleepNotice': '🧹 Vor /sleep komprimiert, um Tokens über den Cache zu sparen.\n/compact_on_idle — abschalten oder die Zusammenfassung zeigen.',
   'compactOnIdle.uncompactedSleep.off': '💤 Ohne Komprimierung im Ruhezustand: Die Auto-Komprimierung ist aus. Ändern: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.limitWait': '💤 Ohne Komprimierung im Ruhezustand: Das Nutzungslimit des Kontos ist erreicht.',
   'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 Ohne Komprimierung im Ruhezustand: Es gab noch keine neuen Antworten.',
-  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Ohne Komprimierung im Ruhezustand: Der Kontext wuchs um {growth} Tokens. Ich komprimiere ab {threshold}. Ändern: /compact_on_idle',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Ohne Komprimierung im Ruhezustand: Der Kontext ist um {growth} Tokens gewachsen. Die Schwelle liegt bei {threshold}. Ändern: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.attemptFailed': '💤 Ohne Komprimierung im Ruhezustand: Beim Komprimieren ist ein Fehler aufgetreten.',
-  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Ohne Komprimierung im Ruhezustand: Der Bot hat den richtigen Zeitpunkt verpasst. Später ist die Komprimierung teuer.',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Ohne Komprimierung im Ruhezustand: Der Bot hat den richtigen Zeitpunkt verpasst. Eine spätere Komprimierung kostet mehr.',
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 Ohne Komprimierung im Ruhezustand: Der Zuwachs des Kontexts ließ sich nicht messen.',
   'compactOnIdle.on': 'AN',
   'compactOnIdle.off': 'AUS',
@@ -569,13 +573,13 @@ export const deDict: Record<string, string> = {
   'compactOnIdle.noteTimerStart': 'Der Timer läuft ab der letzten Nachricht einer Person.',
   'compactOnIdle.noteClaudeTimer': 'Nach ~55 Min. ohne Arbeit schläft Claude ein, auch bei längerem Timer. Bei mindestens {tokens} zusätzlichen Tokens komprimiere ich nach Ablauf des Timers und vor dem Einschlafen.',
   'compactOnIdle.noteClaudeNoTimer': 'Nach ~55 Min. ohne Arbeit schläft Claude ein. Bei mindestens {tokens} zusätzlichen Tokens komprimiere ich vor dem Einschlafen.',
-  'compactOnIdle.noteClaudeOff': 'Nach ~55 Min. ohne Arbeit schläft Claude ein ohne Komprimierung. Manuell komprimieren: /compact.',
+  'compactOnIdle.noteClaudeOff': 'Nach ~55 Min. Leerlauf wechselt Claude ohne Komprimierung in den Ruhezustand. Manuell komprimieren: /compact.',
   'compactOnIdle.noteOtherTimer': 'Bei mindestens {tokens} zusätzlichen Tokens komprimiere ich nach Ablauf des Timers oder nach ~55 Min. Leerlauf.',
   'compactOnIdle.noteOtherNoTimer': 'Bei mindestens {tokens} zusätzlichen Tokens komprimiere ich nach ~55 Min. Leerlauf.',
   'compactOnIdle.noteOtherOff': 'Ich komprimiere nicht automatisch. Manuell komprimieren: /compact.',
   'compactOnIdle.noteCap': 'Das neue Limit gilt ab dem nächsten Start. Ist das Modellfenster kleiner, komprimiert Claude früher.',
   'compactOnIdle.noteCapAuto': 'Bei „Auto“ entscheidet Claude selbst, wann komprimiert wird.',
-  'compactOnIdle.noteGrowth': 'Anderer Zuwachs: /compact_on_idle 45k',
+  'compactOnIdle.noteGrowth': 'Eigene Schwelle: /compact_on_idle 45k',
   'compactOnIdle.noteGeneral': 'Jedes Thema kann eigene Werte wählen.',
   'compactOnIdle.appliedForAll': '✅ {line} — für alle Themen ohne eigene Auswahl.',
   'compactOnIdle.setSameAsGeneral': '✅ Dieses Thema folgt wieder General.',

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**The Telegram menu and `/help` now point to `/compact_on_idle` for the timer and Claude context window.** The picker and sleep messages also explain the growth threshold more clearly.
+
 **A topic now explains a skipped compaction at sleep if Telegram refused the earlier notice.** Changing General’s timer also preserves staggered context updates in topics with their own timer.
 
 **Claude topics now explain why they went to sleep without compacting.** One silent message shows the reason, including the actual and required growth when the context grew too little. Charness removes the previous explanation when Telegram allows it.

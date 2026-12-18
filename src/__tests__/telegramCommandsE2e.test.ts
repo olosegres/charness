@@ -735,8 +735,8 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
 
   it('/compact says an agent session is needed; /compact_on_idle needs none — its picker and threshold work in a topic whose agent sleeps or was never started (only a plain shell is refused: compaction.test.ts)', async () => {
     await topic.sendAndAwaitReply('/compact', 'No active session. Start an agent first');
-    const picker = await topic.sendAndAwaitReply('/compact_on_idle', 'Auto-compact on idle for this topic');
-    assert.deepEqual(topic.getKeyboardData(picker).map((row) => row.length), [2, 5, 2, 2], 'all four rows: the switch, the threshold presets, the summary, the self-review');
+    const picker = await topic.sendAndAwaitReply('/compact_on_idle', 'Auto-compact in this topic');
+    assert.deepEqual(topic.getKeyboardData(picker).map((row) => row.length), [2, 3, 3, 5, 4, 2, 2, 1], 'switch, two timer rows, growth, cap, summary, self-review and reset');
     await topic.sendAndAwaitReply('/compact_on_idle 50k', 'waits for');
   });
 

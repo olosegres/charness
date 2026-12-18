@@ -1,5 +1,7 @@
 // Machine-translated from en. Native review welcome.
 
+const compactOnIdleDescription = '自动压缩：计时器、增长阈值和 Claude 上下文窗口';
+
 export const zhDict: Record<string, string> = {
   'access.denied': '访问被拒绝。',
   'access.group_only': '我只在配置的论坛超级群组中工作。',
@@ -70,6 +72,7 @@ export const zhDict: Record<string, string> = {
     '/list — 列出话题\n' +
     '/status — 所有话题的状态\n' +
     '/quitall — 退出所有运行中的代理\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — 语音识别设置\n' +
     '/update — 机器人更新：自动、仅通知、关闭\n' +
     '/bot\\_skills — 机器人提供给智能体的技能：开启 / 关闭\n' +
@@ -98,7 +101,7 @@ export const zhDict: Record<string, string> = {
     '/quit /status /output — 控制\n' +
     '/sleep — 立即让代理休眠：停止它并移除会唤醒它的一切\n' +
     '/compact — 压缩代理上下文\n' +
-    '/compact_on_idle — 空闲后自动压缩（开关）\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact_self_review — 压缩时的智能体自我复盘（开关）\n' +
     '/bot_skills — 机器人提供给智能体的技能（本话题开启 / 关闭）\n' +
     '/question_wait — 智能体等待你回答其提问多久后继续工作\n' +
@@ -532,14 +535,15 @@ export const zhDict: Record<string, string> = {
   'compact.failed': '⚠️ 压缩会话上下文失败：{reason}',
   'compact.busy': '⚠️ 代理正忙——请在当前回合结束后再次运行 /compact。',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN CHINESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
+  'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 空闲时已自动压缩，借助缓存节省 token。\n/compact_on_idle — 关闭此功能或显示摘要。',
   'compactOnIdle.sleepNotice': '🧹 已在 /sleep 前压缩，借助缓存节省 token。\n/compact_on_idle — 关闭此功能或显示摘要。',
   'compactOnIdle.uncompactedSleep.off': '💤 未压缩就休眠了：自动压缩已关闭。 更改：/compact_on_idle',
   'compactOnIdle.uncompactedSleep.limitWait': '💤 未压缩就休眠了：已达到账号使用上限。',
   'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 未压缩就休眠了：还没有新回复。',
-  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 未压缩就休眠了：上下文增加了 {growth} 个 token，达到 {threshold} 才压缩。 更改：/compact_on_idle',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 未压缩就休眠了：上下文增加了 {growth} 个 token，压缩阈值为 {threshold}。更改：/compact_on_idle',
   'compactOnIdle.uncompactedSleep.attemptFailed': '💤 未压缩就休眠了：尝试压缩时出错。',
-  'compactOnIdle.uncompactedSleep.momentMissed': '💤 未压缩就休眠了：机器人错过了合适的时机，稍后压缩成本很高。',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 未压缩就休眠了：机器人错过了合适的时机。稍后压缩的成本更高。',
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 未压缩就休眠了：无法测量上下文的增量。',
   'compactOnIdle.on': '开',
   'compactOnIdle.off': '关',
@@ -575,7 +579,7 @@ export const zhDict: Record<string, string> = {
   'compactOnIdle.noteOtherOff': '我不会自动压缩。 手动压缩：/compact。',
   'compactOnIdle.noteCap': '新上限从下次启动起生效。若模型容量更小，Claude 会提前压缩。',
   'compactOnIdle.noteCapAuto': '上限为“自动”时，Claude 自行决定何时压缩。',
-  'compactOnIdle.noteGrowth': '其他增量：/compact_on_idle 45k',
+  'compactOnIdle.noteGrowth': '自定义增长阈值：/compact_on_idle 45k',
   'compactOnIdle.noteGeneral': '每个话题都可以单独设置。',
   'compactOnIdle.appliedForAll': '✅ {line} — 适用于所有未单独设置的话题。',
   'compactOnIdle.setSameAsGeneral': '✅ 此话题已恢复使用 General 的设置。',

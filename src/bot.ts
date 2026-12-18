@@ -16844,7 +16844,7 @@ export const COMMANDS_MENU = [
   { command: 'sleep', description: '💤 Put the agent to sleep now: stop it, drop what would wake it' },
   { command: 'quitall', description: '🚪 Quit ALL agents (General-only)' },
   { command: 'compact', description: '🧹 Compact agent context' },
-  { command: 'compact_on_idle', description: '🧹 Auto-compact after idle (toggle)' },
+  { command: 'compact_on_idle', description: `🧹 ${t('compactOnIdle.commandDescription')}` },
   { command: 'compact_summary', description: '📄 Post the compaction summary (toggle)' },
   { command: 'compact_self_review', description: '💡 Agent self-review on compaction: its mistakes and what to change in its instructions' },
   { command: 'bot_skills', description: '🧰 The bot\'s own skills for agents (on/off)' },
@@ -16883,6 +16883,20 @@ export const COMMANDS_MENU = [
   { command: 'c', description: '🛑 Ctrl+C' },
   { command: 'clear_messages', description: '🗑 Delete this thread\'s messages' },
 ];
+
+/** Telegram replaces the entire menu for a language, even when only one description differs. */
+export async function setLocalizedCommandMenus(telegram: Pick<typeof bot.telegram, 'setMyCommands'>): Promise<void> {
+  for (const locale of localeCodes) {
+    if (locale === defaultLocale) continue;
+    const description = runWithLocale(locale, () => `🧹 ${t('compactOnIdle.commandDescription')}`);
+    const commands = COMMANDS_MENU.map((entry) => entry.command === 'compact_on_idle' ? { ...entry, description } : entry);
+    try {
+      await telegram.setMyCommands(commands, { language_code: locale });
+    } catch {
+      console.warn(`Could not register the Telegram command menu for ${locale}`);
+    }
+  }
+}
 
 /**
  * @description Post the silent-reattach recap for one thread after a successful
@@ -19195,6 +19209,8 @@ export async function startBot(): Promise<void> {
       console.log(`Bot info: @${botInfo.username} (${botInfo.id})`);
       await bot.telegram.setMyCommands(COMMANDS_MENU);
       console.log('Bot commands menu set');
+      // The default is already usable. Do not delay polling or fail boot on an optional translated menu.
+      void setLocalizedCommandMenus(bot.telegram);
     } catch (err) {
       console.error('Failed to connect to Telegram API:', err);
       throw err;

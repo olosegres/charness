@@ -4,6 +4,8 @@
  * key, add it here FIRST, then mirror it in every other locale file.
  */
 
+const compactOnIdleDescription = 'Auto-compact: timer, growth threshold and Claude context window';
+
 export const enDict: Record<string, string> = {
   'access.denied': 'Access denied.',
   'access.group_only': 'I only work in the configured forum supergroup.',
@@ -74,6 +76,7 @@ export const enDict: Record<string, string> = {
     '/list — list threads\n' +
     '/status — status of all threads\n' +
     '/quitall — quit every running agent\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — voice recognition settings\n' +
     '/update — bot updates: automatic, notify only, off\n' +
     '/bot\\_skills — the bot\'s own skills for agents: on / off\n' +
@@ -102,7 +105,7 @@ export const enDict: Record<string, string> = {
     '/quit /status /output — control\n' +
     '/sleep — put the agent to sleep now: stop it and drop what would wake it\n' +
     '/compact — compact agent context\n' +
-    '/compact_on_idle — auto-compact after idle (toggle)\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact_self_review — the agent\'s self-review on compaction (toggle)\n' +
     '/bot_skills — the bot\'s own skills for agents (on / off for this topic)\n' +
     '/question_wait — how long the agent waits for your answer to its question before it goes on\n' +
@@ -540,15 +543,16 @@ export const enDict: Record<string, string> = {
   'compact.closingSectionInstruction':
     'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN ENGLISH: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
 
+  'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice':
     '🧹 Auto compacted on idle to save tokens via cache.\n/compact_on_idle — turn it off or show the summary.',
   'compactOnIdle.sleepNotice': '🧹 Compacted before /sleep to save tokens via cache.\n/compact_on_idle — turn it off or show the summary.',
   'compactOnIdle.uncompactedSleep.off': '💤 Asleep without compacting: auto-compact is off. Change it: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.limitWait': '💤 Asleep without compacting: the account’s usage limit is reached.',
   'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 Asleep without compacting: there were no new answers yet.',
-  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Asleep without compacting: the context grew by {growth} tokens, I compact from {threshold}. Change it: /compact_on_idle',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Asleep without compacting: the context grew by {growth} tokens; the threshold is {threshold}. Change it: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.attemptFailed': '💤 Asleep without compacting: the attempt to compact ended in an error.',
-  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Asleep without compacting: the bot missed the right moment, and later it is expensive.',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Asleep without compacting: the bot missed the idle window. Compacting later costs more.',
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 Asleep without compacting: could not measure how much the context grew.',
   'compactOnIdle.on': 'ON',
   'compactOnIdle.off': 'OFF',
@@ -575,17 +579,17 @@ export const enDict: Record<string, string> = {
   'compactOnIdle.idleOffButton': 'No timer',
   'compactOnIdle.contextCapAutoButton': 'Auto',
   'compactOnIdle.sameAsGeneralButton': 'All as in General',
-  'compactOnIdle.noteTimerStart': 'The timer runs from the last message of any person.',
-  'compactOnIdle.noteClaudeTimer': 'After ~55 min without work Claude goes to sleep, even if the timer is longer. I compact by the timer and before the sleep, if the context grew by {tokens}+ tokens.',
-  'compactOnIdle.noteClaudeNoTimer': 'After ~55 min without work Claude goes to sleep. I compact before the sleep, if the context grew by {tokens}+ tokens.',
-  'compactOnIdle.noteClaudeOff': 'After ~55 min without work Claude goes to sleep without compacting. Compact by hand: /compact.',
-  'compactOnIdle.noteOtherTimer': 'I compact by the timer or after ~55 min without work, if the context grew by {tokens}+ tokens.',
-  'compactOnIdle.noteOtherNoTimer': 'I compact after ~55 min without work, if the context grew by {tokens}+ tokens.',
-  'compactOnIdle.noteOtherOff': 'I do not compact by myself. Compact by hand: /compact.',
-  'compactOnIdle.noteCap': 'A new cap applies from the next start; if the model holds less, Claude compacts earlier.',
-  'compactOnIdle.noteCapAuto': 'Cap «auto»: Claude decides by itself when to compact.',
-  'compactOnIdle.noteGrowth': 'Another growth: /compact_on_idle 45k',
-  'compactOnIdle.noteGeneral': 'Any topic can choose its own.',
+  'compactOnIdle.noteTimerStart': 'The timer starts with the last message from anyone in the topic.',
+  'compactOnIdle.noteClaudeTimer': 'Claude goes to sleep after ~55 min of inactivity, even if the timer is longer. I compact when the timer expires and before sleep if the context has grown by at least {tokens} tokens.',
+  'compactOnIdle.noteClaudeNoTimer': 'Claude goes to sleep after ~55 min of inactivity. I compact before sleep if the context has grown by at least {tokens} tokens.',
+  'compactOnIdle.noteClaudeOff': 'After ~55 min of inactivity, Claude goes to sleep without compacting. Compact manually: /compact.',
+  'compactOnIdle.noteOtherTimer': 'I compact when the timer expires or after ~55 min of inactivity if the context has grown by at least {tokens} tokens.',
+  'compactOnIdle.noteOtherNoTimer': 'I compact after ~55 min of inactivity if the context has grown by at least {tokens} tokens.',
+  'compactOnIdle.noteOtherOff': 'Automatic compaction is off. Compact manually: /compact.',
+  'compactOnIdle.noteCap': 'The new cap applies at the next start. If the model has a smaller window, Claude compacts sooner.',
+  'compactOnIdle.noteCapAuto': 'With Auto, Claude decides when to compact.',
+  'compactOnIdle.noteGrowth': 'Custom threshold: /compact_on_idle 45k',
+  'compactOnIdle.noteGeneral': 'Each topic can override these defaults.',
   'compactOnIdle.appliedForAll': '✅ {line} — for all topics without their own choice.',
   'compactOnIdle.setSameAsGeneral': '✅ This topic follows General again.',
   'compactOnIdle.skillsTwiceLine': '⚠️ Dev warning when a compaction gives the agent a skill twice: {state} (all topics).',

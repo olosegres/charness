@@ -472,7 +472,7 @@ describe('the idle compaction waits for the context to grow, through the compact
     assert.equal(growthAdapter().compactions, 0, 'a context that did not grow enough is not compacted');
     assert.ok(logs.some((line) => line.includes('timer fired but the compaction is skipped: the context grew by')), `the log says why:\n${logs.join('\n')}`);
     assert.equal(harness.replies.length, 1);
-    assert.match(harness.replies[0].text, /^💤 .*29\s999 tokens, I compact from 30k.*\/compact_on_idle$/);
+    assert.match(harness.replies[0].text, /^💤 .*29\s999 tokens; the threshold is 30k.*\/compact_on_idle$/);
     assert.deepEqual(harness.replies[0].extra, { disable_notification: true });
     assert.deepEqual(getFigures(), [baselineTokens, grownTokens - 1], 'the figures are kept for the next idle mark');
   });
@@ -486,6 +486,8 @@ describe('the idle compaction waits for the context to grow, through the compact
 
     // Compacted just now (the figures were dropped), a turn since — but its history is not readable yet.
     adapter = new GrowthStubAdapter(claudeJsonStreamAdapterName);
+    // A turn stamped in the same millisecond is still covered by the first compaction.
+    await waitUntil('a later turn timestamp', () => Date.now() > getTracking().lastCompactionAt);
     armTopicAfterTurn(module, null);
     await waitUntil('the second stop', () => steps.includes('stop'));
     assert.equal(growthAdapter().compactions, 0, 'compacted before and unknown: only the stop');

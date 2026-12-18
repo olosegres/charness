@@ -195,8 +195,8 @@ export interface ThreadContextReading {
 
 interface CompactOnIdlePickerState {
   isIdleEnabled: boolean;
-  hasTimer: boolean;
-  hasCap: boolean;
+  showsTimer: boolean;
+  showsCap: boolean;
   isOpenCode: boolean;
   own: { enabled: boolean; timer: boolean; growth: boolean; cap: boolean; summary: boolean; selfReview: boolean };
   compactionSettings: CompactionSettings;
@@ -244,11 +244,11 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
     const label = minutes ? t('compactOnIdle.idleMinutesButton', { minutes }) : t('compactOnIdle.idleOffButton');
     return Markup.button.callback(getCheckedLabel(label, minutes === idleMinutes), `${idleMinutesButtonPrefix}${minutes}`);
   });
-  const idleMinutesRows = picker.hasTimer ? [waits.slice(0, minutesPerRow), waits.slice(minutesPerRow)] : [];
+  const idleMinutesRows = picker.showsTimer ? [waits.slice(0, minutesPerRow), waits.slice(minutesPerRow)] : [];
   const cap = getDisplayedCap(picker);
   const lastLabel = isGeneral && !picker.isIdleEnabled ? t('compactOnIdle.contextCapAutoButton') : formatCompactionTokens(maxContextCapTokens);
   const isLastChecked = isGeneral ? contextCapTokens === null || (picker.isIdleEnabled && cap === maxContextCapTokens) : cap === maxContextCapTokens;
-  const contextCapRows = picker.hasCap ? [[
+  const contextCapRows = picker.showsCap ? [[
     ...contextCapPresetTokens.map((tokens) => Markup.button.callback(getCheckedLabel(formatCompactionTokens(tokens), tokens === cap), `${contextCapButtonPrefix}${tokens}`)),
     Markup.button.callback(getCheckedLabel(lastLabel, isLastChecked), `${contextCapButtonPrefix}${isGeneral ? noValueButtonNumber : maxContextCapTokens}`),
   ]] : [];
@@ -261,19 +261,19 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
     : [];
   return Markup.inlineKeyboard([
     [
-      Markup.button.callback(t('compactOnIdle.enableButton') + (picker.isIdleEnabled ? ' ✓' : ''), 'coi_on'),
-      Markup.button.callback(t('compactOnIdle.disableButton') + (!picker.isIdleEnabled ? ' ✓' : ''), 'coi_off'),
+      Markup.button.callback(getCheckedLabel(t('compactOnIdle.enableButton'), picker.isIdleEnabled), 'coi_on'),
+      Markup.button.callback(getCheckedLabel(t('compactOnIdle.disableButton'), !picker.isIdleEnabled), 'coi_off'),
     ],
     ...idleMinutesRows,
-    compactGrowthPresetTokens.map((tokens) => Markup.button.callback(`+${formatCompactionTokens(tokens)}${tokens === picker.growthTokens ? ' ✓' : ''}`, `${growthButtonPrefix}${tokens}`)),
+    compactGrowthPresetTokens.map((tokens) => Markup.button.callback(getCheckedLabel(`+${formatCompactionTokens(tokens)}`, tokens === picker.growthTokens), `${growthButtonPrefix}${tokens}`)),
     ...contextCapRows,
     [
-      Markup.button.callback(t('compactOnIdle.summaryShowButton') + (picker.isSummaryEnabled ? ' ✓' : ''), 'coi_sum_on'),
-      Markup.button.callback(t('compactOnIdle.summaryHideButton') + (!picker.isSummaryEnabled ? ' ✓' : ''), 'coi_sum_off'),
+      Markup.button.callback(getCheckedLabel(t('compactOnIdle.summaryShowButton'), picker.isSummaryEnabled), 'coi_sum_on'),
+      Markup.button.callback(getCheckedLabel(t('compactOnIdle.summaryHideButton'), !picker.isSummaryEnabled), 'coi_sum_off'),
     ],
     [
-      Markup.button.callback(t('compactOnIdle.selfReviewShowButton') + (picker.isSelfReviewEnabled ? ' ✓' : ''), 'coi_sr_on'),
-      Markup.button.callback(t('compactOnIdle.selfReviewHideButton') + (!picker.isSelfReviewEnabled ? ' ✓' : ''), 'coi_sr_off'),
+      Markup.button.callback(getCheckedLabel(t('compactOnIdle.selfReviewShowButton'), picker.isSelfReviewEnabled), 'coi_sr_on'),
+      Markup.button.callback(getCheckedLabel(t('compactOnIdle.selfReviewHideButton'), !picker.isSelfReviewEnabled), 'coi_sr_off'),
     ],
     ...skillsTwiceRows,
     ...(isGeneral ? [] : [[Markup.button.callback(getCheckedLabel(t('compactOnIdle.sameAsGeneralButton'), !Object.values(picker.own).some(Boolean)), 'coi_same')]]),
@@ -1940,8 +1940,8 @@ export function createCompaction(ports: CompactionPorts) {
     const state = getState();
     const name = isGeneral ? claudeJsonStreamAdapterName : getThreadAdapter(key).name;
     return {
-      hasTimer: name === claudeJsonStreamAdapterName || name === openCodeAdapterName,
-      hasCap: checkIsJsonStreamBackend(name),
+      showsTimer: name === claudeJsonStreamAdapterName || name === openCodeAdapterName,
+      showsCap: checkIsJsonStreamBackend(name),
       isOpenCode: name === openCodeAdapterName,
       compactionSettings: getCompactionSettings(key),
       isIdleEnabled: isGeneral ? state.getCompactOnIdleGlobalDefault() : state.checkIsCompactOnIdleEnabled(key),
@@ -1975,18 +1975,18 @@ export function createCompaction(ports: CompactionPorts) {
 
   /** Lines follow the keyboard. The explanation distinguishes sleeping Claude from backends with no idle stop. */
   function buildCompactOnIdleTitle(isGeneral: boolean, picker: CompactOnIdlePickerState): string {
-    const { own, isIdleEnabled, hasTimer, hasCap, compactionSettings } = picker;
+    const { own, isIdleEnabled, showsTimer, showsCap, compactionSettings } = picker;
     const tokens = formatCompactionTokens(picker.growthTokens);
-    const isTimed = hasTimer && compactionSettings.idleMinutes > 0;
-    const isSleepingClaude = hasTimer && hasCap;
+    const isTimed = showsTimer && compactionSettings.idleMinutes > 0;
+    const isSleepingClaude = showsTimer && showsCap;
     const note = isSleepingClaude
       ? !isIdleEnabled ? 'compactOnIdle.noteClaudeOff' : isTimed ? 'compactOnIdle.noteClaudeTimer' : 'compactOnIdle.noteClaudeNoTimer'
       : !isIdleEnabled ? 'compactOnIdle.noteOtherOff' : isTimed ? 'compactOnIdle.noteOtherTimer' : 'compactOnIdle.noteOtherNoTimer';
     const heading = t(isGeneral ? 'compactOnIdle.titleGeneral' : 'compactOnIdle.title', { state: t(isIdleEnabled ? 'compactOnIdle.on' : 'compactOnIdle.off') });
     const lines = [
-      hasTimer && getTimerLine(picker),
+      showsTimer && getTimerLine(picker),
       getSettingLine(t('compactOnIdle.growthLine', { tokens }), own.growth),
-      hasCap ? getCapLine(picker) : picker.isOpenCode && t('compactOnIdle.contextCapClaudeOnlyLine'),
+      showsCap ? getCapLine(picker) : picker.isOpenCode && t('compactOnIdle.contextCapClaudeOnlyLine'),
       getSettingLine(t('compactOnIdle.summaryLine', { state: t(picker.isSummaryEnabled ? 'compactOnIdle.yes' : 'compactOnIdle.no') }), own.summary),
       getSettingLine(t('compactOnIdle.selfReviewLine', { state: t(picker.isSelfReviewEnabled ? 'compactOnIdle.yes' : 'compactOnIdle.no') }), own.selfReview),
       isGeneral && t('compactOnIdle.skillsTwiceLine', { state: t(compactionSettings.isSkillsGivenTwiceAlertEnabled ? 'compactOnIdle.on' : 'compactOnIdle.off') }),
@@ -1994,7 +1994,7 @@ export function createCompaction(ports: CompactionPorts) {
     const notes = [
       isIdleEnabled && isTimed && t('compactOnIdle.noteTimerStart'),
       t(note, { tokens }),
-      hasCap && t(getDisplayedCap(picker) === null ? 'compactOnIdle.noteCapAuto' : 'compactOnIdle.noteCap'),
+      showsCap && t(getDisplayedCap(picker) === null ? 'compactOnIdle.noteCapAuto' : 'compactOnIdle.noteCap'),
       t('compactOnIdle.noteGrowth'),
       isGeneral && t('compactOnIdle.noteGeneral'),
     ];
@@ -2053,8 +2053,8 @@ export function createCompaction(ports: CompactionPorts) {
   /** Build the `/compact_summary` picker keyboard (Enable / Disable, ✓ on current). */
   function buildCompactSummaryKeyboard(isEnabled: boolean) {
     return Markup.inlineKeyboard([
-      Markup.button.callback(t('compactSummary.enableButton') + (isEnabled ? ' ✓' : ''), 'csum_on'),
-      Markup.button.callback(t('compactSummary.disableButton') + (!isEnabled ? ' ✓' : ''), 'csum_off'),
+      Markup.button.callback(getCheckedLabel(t('compactSummary.enableButton'), isEnabled), 'csum_on'),
+      Markup.button.callback(getCheckedLabel(t('compactSummary.disableButton'), !isEnabled), 'csum_off'),
     ]);
   }
 
@@ -2121,8 +2121,8 @@ export function createCompaction(ports: CompactionPorts) {
   /** Build the `/compact_self_review` picker keyboard (Enable / Disable, ✓ on current). */
   function buildCompactSelfReviewKeyboard(isEnabled: boolean) {
     return Markup.inlineKeyboard([
-      Markup.button.callback(t('compactSelfReview.enableButton') + (isEnabled ? ' ✓' : ''), 'csr_on'),
-      Markup.button.callback(t('compactSelfReview.disableButton') + (!isEnabled ? ' ✓' : ''), 'csr_off'),
+      Markup.button.callback(getCheckedLabel(t('compactSelfReview.enableButton'), isEnabled), 'csr_on'),
+      Markup.button.callback(getCheckedLabel(t('compactSelfReview.disableButton'), !isEnabled), 'csr_off'),
     ]);
   }
 
@@ -2285,14 +2285,14 @@ export function createCompaction(ports: CompactionPorts) {
     bot.action(new RegExp(`^${idleMinutesButtonPrefix}(\\d+)$`), (ctx) => {
       const minutes = Number(ctx.match[1]);
       return handleCompactOnIdleCallback(ctx, async (key, isGeneral) => {
-        if (getCompactOnIdlePickerState(key, isGeneral).hasTimer && (minutes === noValueButtonNumber || userIdleCompactionMinutePresets.includes(minutes))) await applyCompactionSetting(key, { idleMinutes: minutes });
+        if (getCompactOnIdlePickerState(key, isGeneral).showsTimer && (minutes === noValueButtonNumber || userIdleCompactionMinutePresets.includes(minutes))) await applyCompactionSetting(key, { idleMinutes: minutes });
       });
     });
 
     bot.action(new RegExp(`^${contextCapButtonPrefix}(\\d+)$`), (ctx) => {
       const tokens = Number(ctx.match[1]);
       return handleCompactOnIdleCallback(ctx, async (key, isGeneral) => {
-        if (!getCompactOnIdlePickerState(key, isGeneral).hasCap) return;
+        if (!getCompactOnIdlePickerState(key, isGeneral).showsCap) return;
         if (tokens === (isGeneral ? noValueButtonNumber : maxContextCapTokens) || contextCapPresetTokens.includes(tokens)) {
           await applyCompactionSetting(key, { contextCapTokens: tokens === noValueButtonNumber ? null : tokens });
         }

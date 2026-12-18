@@ -5,6 +5,8 @@
  * instruction skeleton, but the reply-language directive baked as "IN UKRAINIAN".
  */
 
+const compactOnIdleDescription = 'Автостиснення: таймер, поріг приросту та розмір вікна контексту Claude';
+
 export const ukDict: Record<string, string> = {
   'access.denied': 'Доступ заборонено.',
   'access.group_only': 'Я працюю лише в налаштованій forum-супергрупі.',
@@ -76,6 +78,7 @@ export const ukDict: Record<string, string> = {
     '/list — список тредів\n' +
     '/status — статус усіх тредів\n' +
     '/quitall — завершити всіх агентів\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — налаштування розпізнавання голосу\n' +
     '/update — оновлення бота: автоматично, лише сповіщати, вимк\n' +
     '/bot\\_skills — скіли бота для агентів: увімк / вимк\n' +
@@ -104,7 +107,7 @@ export const ukDict: Record<string, string> = {
     '/quit /status /output — контроль\n' +
     '/sleep — приспати агента зараз: зупинити й прибрати все, що його будить\n' +
     '/compact — стиснути контекст агента\n' +
-    '/compact_on_idle — авто-стиснення після простою (перемикач)\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact_self_review — самоаналіз агента під час стиснення (перемикач)\n' +
     '/bot_skills — скіли бота для агентів (увімк / вимк для цього топіка)\n' +
     '/question_wait — скільки агент чекає вашої відповіді на своє запитання, перш ніж продовжити\n' +
@@ -538,14 +541,15 @@ export const ukDict: Record<string, string> = {
   'compact.failed': '⚠️ Не вдалося стиснути контекст сесії: {reason}',
   'compact.busy': '⚠️ Агент зараз зайнятий — запусти /compact знову, коли поточний хід завершиться.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN UKRAINIAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
+  'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 Контекст автоматично стиснуто під час простою, щоб заощадити токени завдяки кешу.\n/compact_on_idle — вимкнути або показувати підсумок.',
   'compactOnIdle.sleepNotice': '🧹 Контекст стиснуто перед /sleep, щоб заощадити токени завдяки кешу.\n/compact_on_idle — вимкнути або показувати підсумок.',
   'compactOnIdle.uncompactedSleep.off': '💤 Заснув без стиснення: автостиснення вимкнено. Змінити: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.limitWait': '💤 Заснув без стиснення: ліміт облікового запису вичерпано.',
   'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 Заснув без стиснення: нових відповідей ще не було.',
-  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Заснув без стиснення: контекст зріс на {growth} токенів, стискаю від {threshold}. Змінити: /compact_on_idle',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Заснув без стиснення: контекст зріс на {growth} токенів, поріг стиснення — {threshold}. Змінити: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.attemptFailed': '💤 Заснув без стиснення: спроба стиснення завершилася помилкою.',
-  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Заснув без стиснення: бот пропустив потрібний момент, а пізніше стискати дорого.',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Заснув без стиснення: бот пропустив потрібний момент. Пізніше стискати дорожче.',
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 Заснув без стиснення: не вдалося виміряти приріст контексту.',
   'compactOnIdle.on': 'УВІМК',
   'compactOnIdle.off': 'ВИМК',
@@ -569,7 +573,7 @@ export const ukDict: Record<string, string> = {
   'compactOnIdle.contextCapAutoLine': '📐 Межа: авто',
   'compactOnIdle.contextCapClaudeOnlyLine': '📐 Межа: лише для Claude',
   'compactOnIdle.idleMinutesButton': '{minutes} хв',
-  'compactOnIdle.idleOffButton': 'Без таймера',
+  'compactOnIdle.idleOffButton': '⏱ Немає',
   'compactOnIdle.contextCapAutoButton': 'Авто',
   'compactOnIdle.sameAsGeneralButton': 'Усе як у General',
   'compactOnIdle.noteTimerStart': 'Таймер відраховує час від останнього повідомлення будь-якого учасника.',
@@ -581,7 +585,7 @@ export const ukDict: Record<string, string> = {
   'compactOnIdle.noteOtherOff': 'Сам не стискаю. Стиснути вручну: /compact.',
   'compactOnIdle.noteCap': 'Нова межа діє з наступного запуску. Якщо модель вміщує менше, Claude стисне раніше.',
   'compactOnIdle.noteCapAuto': 'Межа «авто»: Claude сам вирішує, коли стискати.',
-  'compactOnIdle.noteGrowth': 'Інший приріст: /compact_on_idle 45k',
+  'compactOnIdle.noteGrowth': 'Власний поріг приросту: /compact_on_idle 45k',
   'compactOnIdle.noteGeneral': 'Кожна тема може мати свої налаштування.',
   'compactOnIdle.appliedForAll': '✅ {line} — для всіх тем без власного вибору.',
   'compactOnIdle.setSameAsGeneral': '✅ Ця тема знову як у General.',

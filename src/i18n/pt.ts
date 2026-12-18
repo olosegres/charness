@@ -1,5 +1,7 @@
 // Machine-translated from en. Native review welcome.
 
+const compactOnIdleDescription = 'Compactação automática: temporizador, limite de crescimento e janela de contexto do Claude';
+
 export const ptDict: Record<string, string> = {
   'access.denied': 'Acesso negado.',
   'access.group_only': 'Só funciono no supergrupo fórum configurado.',
@@ -70,6 +72,7 @@ export const ptDict: Record<string, string> = {
     '/list — listar tópicos\n' +
     '/status — estado de todos os tópicos\n' +
     '/quitall — parar todos os agentes em execução\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — configurações de reconhecimento de voz\n' +
     '/update — atualizações do bot: automáticas, só avisar, desligadas\n' +
     '/bot\\_skills — skills do bot para os agentes: ligar / desligar\n' +
@@ -98,7 +101,7 @@ export const ptDict: Record<string, string> = {
     '/quit /status /output — controlo\n' +
     '/sleep — pôr o agente a dormir agora: pará-lo e retirar o que o acordaria\n' +
     '/compact — compactar o contexto do agente\n' +
-    '/compact_on_idle — compactar automaticamente após inatividade (alternar)\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact_self_review — a autoanálise do agente na compactação (alternar)\n' +
     '/bot_skills — skills do bot para os agentes (ligar / desligar neste tópico)\n' +
     '/question_wait — quanto tempo o agente espera pela sua resposta à pergunta antes de seguir\n' +
@@ -532,14 +535,15 @@ export const ptDict: Record<string, string> = {
   'compact.failed': '⚠️ Falha ao compactar o contexto da sessão: {reason}',
   'compact.busy': '⚠️ O agente está ocupado agora — execute /compact de novo quando o turno atual terminar.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN PORTUGUESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
+  'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 Compactado automaticamente por inatividade para economizar tokens via cache.\n/compact_on_idle — desativar ou mostrar o resumo.',
   'compactOnIdle.sleepNotice': '🧹 Compactado antes do /sleep para economizar tokens via cache.\n/compact_on_idle — desativar ou mostrar o resumo.',
   'compactOnIdle.uncompactedSleep.off': '💤 Em repouso sem compactar: a compactação automática está desativada. Alterar: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.limitWait': '💤 Em repouso sem compactar: o limite de uso da conta foi atingido.',
   'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 Em repouso sem compactar: ainda não houve novas respostas.',
-  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Em repouso sem compactar: o contexto cresceu {growth} tokens, compacto a partir de {threshold}. Alterar: /compact_on_idle',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Em repouso sem compactar: o contexto cresceu {growth} tokens; o limite é de {threshold}. Alterar: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.attemptFailed': '💤 Em repouso sem compactar: a tentativa de compactar terminou com erro.',
-  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Em repouso sem compactar: o bot perdeu o momento certo e compactar depois custa caro.',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Em repouso sem compactar: o bot perdeu o momento certo. Compactar depois custa mais.',
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 Em repouso sem compactar: não foi possível medir o aumento do contexto.',
   'compactOnIdle.on': 'LIGADO',
   'compactOnIdle.off': 'DESLIGADO',
@@ -575,7 +579,7 @@ export const ptDict: Record<string, string> = {
   'compactOnIdle.noteOtherOff': 'Não compacto automaticamente. Compactar manualmente: /compact.',
   'compactOnIdle.noteCap': 'O novo limite vale a partir da próxima inicialização. Se o modelo comportar menos, Claude compacta antes.',
   'compactOnIdle.noteCapAuto': 'Com «Auto», Claude decide quando compactar.',
-  'compactOnIdle.noteGrowth': 'Outro aumento: /compact_on_idle 45k',
+  'compactOnIdle.noteGrowth': 'Definir o limite de crescimento: /compact_on_idle 45k',
   'compactOnIdle.noteGeneral': 'Cada tópico pode escolher seus valores.',
   'compactOnIdle.appliedForAll': '✅ {line} — para todos os tópicos sem escolha própria.',
   'compactOnIdle.setSameAsGeneral': '✅ Este tópico volta a seguir General.',

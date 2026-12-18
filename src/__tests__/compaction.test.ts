@@ -145,7 +145,8 @@ describe('compaction: the compaction flow over its ports', () => {
     ]);
     assert.deepEqual(harness.getKeyboardLabels(picker)[3], ['+10k', '+20k', '+30k ✓', '+50k', '+100k']);
     assert.match(picker?.text ?? '', /: ON\n\n⏱ Timer: none\n📏 Growth: \+30k\n📐 Cap: 1000k\n📄 Summary: no\n💡 Self-review: yes\n⚠️/);
-    assert.match(picker?.text ?? '', /I compact before the sleep, if the context grew by 30k\+ tokens/);
+    assert.match(picker?.text ?? '', /before sleep if the context has grown by at least 30k tokens/);
+    assert.match(picker?.text ?? '', /Custom threshold: \/compact_on_idle 45k/);
     assert.ok(picker?.text.includes('/compact_on_idle 45k'));
     assert.deepEqual(harness.getKeyboardLabels(picker).slice(5, 7), [['Summary: yes', 'Summary: no ✓'], ['Self-review: yes ✓', 'Self-review: no']]);
   });
@@ -222,7 +223,7 @@ describe('compaction: the compaction flow over its ports', () => {
     assert.equal(harness.replies.at(-1)?.text, '✅ ⏱ Timer: 120 min (only here)');
     const text = getRenderedPicker(picker)?.text ?? '';
     assert.equal(text.match(/\(only here\)/g)?.length, 6);
-    assert.match(text, /Cap: 1000k[\s\S]*even if the timer is longer[\s\S]*grew by 10k\+/);
+    assert.match(text, /Cap: 1000k[\s\S]*even if the timer is longer[\s\S]*grown by at least 10k tokens/);
     assert.doesNotMatch(text, /Dev warning/);
     assert.deepEqual(JSON.parse(fs.readFileSync(harness.settingsPath, 'utf8')), { compaction: { idleMinutes: 45, contextCapTokens: 300_000 } });
     try {
@@ -237,9 +238,9 @@ describe('compaction: the compaction flow over its ports', () => {
         const labels = harness.getKeyboardLabels(shown).flat();
         assert.equal(labels.length, new Set(labels).size);
         if (timer) {
-          assert.match(shown?.text ?? '', /Cap: Claude only[\s\S]*by the timer or after ~55/);
+          assert.match(shown?.text ?? '', /Cap: Claude only[\s\S]*when the timer expires or after ~55/);
           await harness.tapButton(picker, 'coi_off');
-          assert.match(getRenderedPicker(picker)?.text ?? '', /I do not compact by myself/);
+          assert.match(getRenderedPicker(picker)?.text ?? '', /Automatic compaction is off/);
           await harness.tapButton(picker, 'coi_on');
         } else assert.match(shown?.text ?? '', /I compact after ~55/);
       }

@@ -1,5 +1,7 @@
 // Machine-translated from en. Native review welcome.
 
+const compactOnIdleDescription = 'Avtosiqish: taymer, o‘sish chegarasi va Claude kontekst oynasi';
+
 export const uzDict: Record<string, string> = {
   'access.denied': 'Kirish rad etildi.',
   'access.group_only': 'Men faqat sozlangan forum supergruppada ishlayman.',
@@ -70,6 +72,7 @@ export const uzDict: Record<string, string> = {
     '/list — mavzularni sanab o‘ting\n' +
     '/status — barcha mavzular holati\n' +
     '/quitall — har bir ishlayotgan agentni to‘xtating\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — ovozni aniqlash sozlamalari\n' +
     '/update — bot yangilanishlari: avtomatik, faqat xabar, o‘chiq\n' +
     '/bot\\_skills — botning agentlar uchun skills’lari: yoqish / o‘chirish\n' +
@@ -98,7 +101,7 @@ export const uzDict: Record<string, string> = {
     '/quit /status /output — boshqaruv\n' +
     '/sleep — agentni hozir uxlatish: to‘xtatish va uni uyg‘otadigan narsalarni olib tashlash\n' +
     '/compact — agent kontekstini siqish\n' +
-    '/compact_on_idle — bo‘sh turgandan keyin avtosiqish (almashtirgich)\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact_self_review — siqishda agentning o‘z-o‘zini tahlili (almashtirgich)\n' +
     '/bot_skills — botning agentlar uchun skills’lari (bu mavzu uchun yoqish / o‘chirish)\n' +
     '/question_wait — agent savoliga javobingizni qancha kutib, so‘ng davom etadi\n' +
@@ -532,14 +535,15 @@ export const uzDict: Record<string, string> = {
   'compact.failed': '⚠️ Seans kontekstini siqib bo‘lmadi: {reason}',
   'compact.busy': '⚠️ Agent hozir band — joriy navbat tugagach /compact ni qayta ishga tushiring.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN UZBEK: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
+  'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 Bo‘sh turganda kesh orqali tokenlarni tejash uchun avtomatik siqildi.\n/compact_on_idle — o‘chirish yoki xulosani ko‘rsatish.',
   'compactOnIdle.sleepNotice': '🧹 /sleep oldidan kesh orqali tokenlarni tejash uchun siqildi.\n/compact_on_idle — o‘chirish yoki xulosani ko‘rsatish.',
   'compactOnIdle.uncompactedSleep.off': '💤 Siqmasdan uyquga o‘tdim: avtosiqish o‘chirilgan. O‘zgartirish: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.limitWait': '💤 Siqmasdan uyquga o‘tdim: hisob limiti tugadi.',
   'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 Siqmasdan uyquga o‘tdim: hali yangi javoblar yo‘q.',
-  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Siqmasdan uyquga o‘tdim: kontekst {growth} tokenga o‘sdi, {threshold} dan boshlab siqaman. O‘zgartirish: /compact_on_idle',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Siqmasdan uyquga o‘tdim: kontekst {growth} tokenga o‘sdi, siqish chegarasi esa {threshold}. O‘zgartirish: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.attemptFailed': '💤 Siqmasdan uyquga o‘tdim: siqishga urinish xato bilan tugadi.',
-  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Siqmasdan uyquga o‘tdim: bot qulay paytni o‘tkazib yubordi, keyinroq siqish esa qimmatga tushadi.',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Siqmasdan uyquga o‘tdim: bot qulay paytni o‘tkazib yubordi. Keyinroq siqish qimmatroq bo‘ladi.',
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 Siqmasdan uyquga o‘tdim: kontekst qancha o‘sganini o‘lchab bo‘lmadi.',
   'compactOnIdle.on': 'YONIQ',
   'compactOnIdle.off': 'O‘CHIQ',
@@ -575,7 +579,7 @@ export const uzDict: Record<string, string> = {
   'compactOnIdle.noteOtherOff': 'Avtomatik siqmayman. Qo‘lda siqish: /compact.',
   'compactOnIdle.noteCap': 'Yangi chegara keyingi ishga tushirishdan amal qiladi. Model kamroq sig‘dirsa, Claude ertaroq siqadi.',
   'compactOnIdle.noteCapAuto': '«Avto» rejimida qachon siqishni Claude hal qiladi.',
-  'compactOnIdle.noteGrowth': 'Boshqa o‘sish: /compact_on_idle 45k',
+  'compactOnIdle.noteGrowth': 'O‘sish chegarasini o‘zgartirish: /compact_on_idle 45k',
   'compactOnIdle.noteGeneral': 'Har bir mavzu o‘zi tanlashi mumkin.',
   'compactOnIdle.appliedForAll': '✅ {line} — o‘z tanlovi yo‘q barcha mavzular uchun.',
   'compactOnIdle.setSameAsGeneral': '✅ Bu mavzu yana General sozlamalariga amal qiladi.',

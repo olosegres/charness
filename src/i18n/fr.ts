@@ -1,5 +1,7 @@
 // Machine-translated from en. Native review welcome.
 
+const compactOnIdleDescription = 'Compactage auto : minuteur, seuil de croissance et fenêtre de contexte de Claude';
+
 export const frDict: Record<string, string> = {
   'access.denied': 'Accès refusé.',
   'access.group_only': 'Je ne fonctionne que dans le super-groupe forum configuré.',
@@ -70,6 +72,7 @@ export const frDict: Record<string, string> = {
     '/list — lister les fils\n' +
     '/status — état de tous les fils\n' +
     '/quitall — arrêter tous les agents en cours\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — réglages de la reconnaissance vocale\n' +
     '/update — mises à jour du bot : automatiques, notifier seulement, désactivées\n' +
     '/bot\\_skills — skills du bot pour les agents : activer / désactiver\n' +
@@ -98,7 +101,7 @@ export const frDict: Record<string, string> = {
     '/quit /status /output — contrôle\n' +
     '/sleep — endormir l’agent maintenant : l’arrêter et retirer ce qui le réveillerait\n' +
     '/compact — compacter le contexte de l\'agent\n' +
-    '/compact_on_idle — compactage auto après inactivité (bascule)\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact_self_review — l\'auto-analyse de l\'agent au compactage (bascule)\n' +
     '/bot_skills — skills du bot pour les agents (activer / désactiver pour ce sujet)\n' +
     '/question_wait — combien de temps l’agent attend votre réponse à sa question avant de continuer\n' +
@@ -532,14 +535,15 @@ export const frDict: Record<string, string> = {
   'compact.failed': '⚠️ Échec du compactage du contexte de la session : {reason}',
   'compact.busy': '⚠️ L\'agent est occupé pour le moment — relance /compact une fois le tour en cours terminé.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN FRENCH: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
+  'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 Compacté automatiquement en cas d’inactivité pour économiser des tokens via le cache.\n/compact_on_idle — le désactiver ou afficher le résumé.',
   'compactOnIdle.sleepNotice': '🧹 Compacté avant /sleep pour économiser des tokens via le cache.\n/compact_on_idle — le désactiver ou afficher le résumé.',
   'compactOnIdle.uncompactedSleep.off': '💤 En veille sans compactage : le compactage automatique est désactivé. Modifier : /compact_on_idle',
   'compactOnIdle.uncompactedSleep.limitWait': '💤 En veille sans compactage : la limite d’utilisation du compte est atteinte.',
   'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 En veille sans compactage : il n’y a pas encore eu de nouvelle réponse.',
-  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 En veille sans compactage : le contexte a augmenté de {growth} tokens, je compacte à partir de {threshold}. Modifier : /compact_on_idle',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 En veille sans compactage : le contexte a augmenté de {growth} tokens, mais le seuil est de {threshold}. Modifier : /compact_on_idle',
   'compactOnIdle.uncompactedSleep.attemptFailed': '💤 En veille sans compactage : une erreur a interrompu le compactage.',
-  'compactOnIdle.uncompactedSleep.momentMissed': '💤 En veille sans compactage : le bot a manqué le bon moment et compacter plus tard coûte cher.',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 En veille sans compactage : le bot a manqué le bon moment. Compacter plus tard coûte plus cher.',
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 En veille sans compactage : impossible de mesurer la hausse du contexte.',
   'compactOnIdle.on': 'ACTIVÉ',
   'compactOnIdle.off': 'DÉSACTIVÉ',
@@ -563,7 +567,7 @@ export const frDict: Record<string, string> = {
   'compactOnIdle.contextCapAutoLine': '📐 Plafond : auto',
   'compactOnIdle.contextCapClaudeOnlyLine': '📐 Plafond : Claude uniquement',
   'compactOnIdle.idleMinutesButton': '{minutes} min',
-  'compactOnIdle.idleOffButton': 'Sans minuteur',
+  'compactOnIdle.idleOffButton': '⏱ Aucun',
   'compactOnIdle.contextCapAutoButton': 'Auto',
   'compactOnIdle.sameAsGeneralButton': 'Tout comme dans General',
   'compactOnIdle.noteTimerStart': 'Le minuteur part du dernier message d’une personne.',
@@ -575,7 +579,7 @@ export const frDict: Record<string, string> = {
   'compactOnIdle.noteOtherOff': 'Je ne compacte pas automatiquement. Compacter à la main : /compact.',
   'compactOnIdle.noteCap': 'Le nouveau plafond s’applique au prochain démarrage. Si le modèle accepte moins, Claude compacte plus tôt.',
   'compactOnIdle.noteCapAuto': 'En mode « Auto », Claude décide quand compacter.',
-  'compactOnIdle.noteGrowth': 'Autre hausse : /compact_on_idle 45k',
+  'compactOnIdle.noteGrowth': 'Seuil personnalisé : /compact_on_idle 45k',
   'compactOnIdle.noteGeneral': 'Chaque sujet peut choisir ses valeurs.',
   'compactOnIdle.appliedForAll': '✅ {line} — pour tous les sujets sans choix propre.',
   'compactOnIdle.setSameAsGeneral': '✅ Ce sujet suit de nouveau General.',

@@ -1,5 +1,7 @@
 // Machine-translated from en. Native review welcome.
 
+const compactOnIdleDescription = 'स्वतः संक्षेपण: टाइमर, वृद्धि की सीमा और Claude की संदर्भ विंडो';
+
 export const hiDict: Record<string, string> = {
   'access.denied': 'पहुँच अस्वीकृत।',
   'access.group_only': 'मैं केवल कॉन्फ़िगर किए गए फ़ोरम सुपरग्रुप में काम करता हूँ।',
@@ -70,6 +72,7 @@ export const hiDict: Record<string, string> = {
     '/list — थ्रेड सूचीबद्ध करें\n' +
     '/status — सभी थ्रेड्स की स्थिति\n' +
     '/quitall — हर चल रहे एजेंट को बंद करें\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — वॉइस रिकग्निशन सेटिंग्स\n' +
     '/update — बॉट अपडेट: ऑटोमैटिक, सिर्फ़ सूचना, बंद\n' +
     '/bot\\_skills — एजेंटों के लिए बॉट के skills: चालू / बंद\n' +
@@ -98,7 +101,7 @@ export const hiDict: Record<string, string> = {
     '/quit /status /output — नियंत्रण\n' +
     '/sleep — एजेंट को अभी सुलाएँ: उसे रोकें और जो उसे जगाए वह हटाएँ\n' +
     '/compact — एजेंट संदर्भ संक्षिप्त करें\n' +
-    '/compact_on_idle — निष्क्रियता के बाद स्वतः संक्षेपण (टॉगल)\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact_self_review — संक्षेपण पर एजेंट का आत्म-विश्लेषण (टॉगल)\n' +
     '/bot_skills — एजेंटों के लिए बॉट के skills (इस विषय के लिए चालू / बंद)\n' +
     '/question_wait — एजेंट अपने प्रश्न पर आपके उत्तर का कितना इंतज़ार करता है, फिर आगे बढ़ता है\n' +
@@ -532,14 +535,15 @@ export const hiDict: Record<string, string> = {
   'compact.failed': '⚠️ सत्र का संदर्भ संक्षिप्त करने में विफल: {reason}',
   'compact.busy': '⚠️ एजेंट अभी व्यस्त है — वर्तमान टर्न पूरा होने पर फिर से /compact चलाएँ।',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN HINDI: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
+  'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 निष्क्रिय रहने पर कैश के ज़रिए टोकन बचाने के लिए स्वतः संक्षिप्त कर दिया गया।\n/compact_on_idle — बंद करें या सारांश दिखाएँ।',
   'compactOnIdle.sleepNotice': '🧹 /sleep से पहले कैश के ज़रिए टोकन बचाने के लिए संक्षिप्त कर दिया गया।\n/compact_on_idle — बंद करें या सारांश दिखाएँ।',
   'compactOnIdle.uncompactedSleep.off': '💤 बिना संक्षेप किए सो गया: स्वतः संक्षेपण बंद है। बदलें: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.limitWait': '💤 बिना संक्षेप किए सो गया: खाते की उपयोग सीमा पूरी हो गई है।',
   'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 बिना संक्षेप किए सो गया: अभी कोई नया जवाब नहीं आया था।',
-  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 बिना संक्षेप किए सो गया: संदर्भ {growth} टोकन बढ़ा, मैं {threshold} से संक्षेप करता हूँ। बदलें: /compact_on_idle',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 बिना संक्षेप किए सो गया: संदर्भ {growth} टोकन बढ़ा, जबकि संक्षेपण की सीमा {threshold} है। बदलें: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.attemptFailed': '💤 बिना संक्षेप किए सो गया: संक्षेप करने की कोशिश में त्रुटि हुई।',
-  'compactOnIdle.uncompactedSleep.momentMissed': '💤 बिना संक्षेप किए सो गया: बॉट सही समय चूक गया और बाद में संक्षेप करना महँगा है।',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 बिना संक्षेप किए सो गया: बॉट सही समय चूक गया। बाद में संक्षेप करने की लागत ज़्यादा है।',
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 बिना संक्षेप किए सो गया: संदर्भ की वृद्धि माप नहीं सका।',
   'compactOnIdle.on': 'चालू',
   'compactOnIdle.off': 'बंद',
@@ -575,7 +579,7 @@ export const hiDict: Record<string, string> = {
   'compactOnIdle.noteOtherOff': 'अपने आप संक्षेप नहीं करता। खुद संक्षेप करें: /compact।',
   'compactOnIdle.noteCap': 'नई सीमा अगली बार शुरू होने पर लागू होगी। मॉडल की क्षमता कम हो तो Claude पहले संक्षेप करेगा।',
   'compactOnIdle.noteCapAuto': 'ऑटो में Claude तय करता है कि कब संक्षेप करना है।',
-  'compactOnIdle.noteGrowth': 'दूसरी वृद्धि: /compact_on_idle 45k',
+  'compactOnIdle.noteGrowth': 'वृद्धि की सीमा बदलें: /compact_on_idle 45k',
   'compactOnIdle.noteGeneral': 'हर विषय अलग मान चुन सकता है।',
   'compactOnIdle.appliedForAll': '✅ {line} — उन सभी विषयों के लिए जिनकी अपनी सेटिंग नहीं है।',
   'compactOnIdle.setSameAsGeneral': '✅ यह विषय फिर से General की सेटिंग पर है।',

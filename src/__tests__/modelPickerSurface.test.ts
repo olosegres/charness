@@ -22,7 +22,8 @@ import './modelPickerSurface.testSetup';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Markup } from 'telegraf';
-import { COMMANDS_MENU } from '../bot';
+import { COMMANDS_MENU, setLocalizedCommandMenus } from '../bot';
+import { defaultLocale, getKeyInLang, localeCodes } from '../i18n';
 import {
   buildModelPageRender,
   buildModelProviderRender,
@@ -431,6 +432,24 @@ describe('/disconnect adapter resolution', () => {
 });
 
 describe('Telegram command menu', () => {
+  it('advertises the timer and Claude context window in the default menu and every translated menu', async () => {
+    const descriptions = new Map<string, string>();
+    await setLocalizedCommandMenus({
+      setMyCommands: async (commands, options) => {
+        assert.deepEqual(commands.map(({ command }) => command), COMMANDS_MENU.map(({ command }) => command));
+        descriptions.set(options?.language_code ?? '', commands.find(({ command }) => command === 'compact_on_idle')?.description ?? '');
+        return true as const;
+      },
+    });
+    const english = COMMANDS_MENU.find(({ command }) => command === 'compact_on_idle')?.description ?? '';
+    assert.match(english, /timer.*Claude context window/i);
+    descriptions.set(defaultLocale, english);
+    for (const locale of localeCodes) {
+      assert.equal(descriptions.get(locale), `🧹 ${getKeyInLang(locale, 'compactOnIdle.commandDescription')}`, locale);
+    }
+    assert.equal(new Set(descriptions.values()).size, localeCodes.length);
+  });
+
   it('lists /accounts and hides its three aliases (/account, /connect, /disconnect) — they still work', () => {
     const commands = COMMANDS_MENU.map((entry) => entry.command);
     assert.ok(commands.includes('accounts'), '/accounts must be in the menu');

@@ -248,7 +248,7 @@ describe('The idle compaction waits for the context to grow, and a topic woken o
     const lines = getSleepExplanations();
     assert.equal(lines.length, 1);
     assert.equal(lines[0].payload.disable_notification, true);
-    assert.match(String(lines[0].payload.text), /grew by 0 tokens, I compact from 30k/);
+    assert.match(String(lines[0].payload.text), /grew by 0 tokens; the threshold is 30k/);
     await getCharness().waitFor(`the topic to be called «${sleepingName}»`, renameTimeoutMs, () => fakeTelegram.getTopicName(topicThreadId) === sleepingName);
     assert.deepEqual(listNoticeAndSleepCalls(), ['sleep']);
     assert.ok(

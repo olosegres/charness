@@ -1,5 +1,7 @@
 // Machine-translated from en. Native review welcome.
 
+const compactOnIdleDescription = 'Compactación automática: temporizador, umbral de crecimiento y ventana de contexto de Claude';
+
 export const esDict: Record<string, string> = {
   'access.denied': 'Acceso denegado.',
   'access.group_only': 'Solo funciono en el supergrupo foro configurado.',
@@ -70,6 +72,7 @@ export const esDict: Record<string, string> = {
     '/list — listar hilos\n' +
     '/status — estado de todos los hilos\n' +
     '/quitall — detener todos los agentes en ejecución\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — ajustes del reconocimiento de voz\n' +
     '/update — actualizaciones del bot: automáticas, solo avisar, apagadas\n' +
     '/bot\\_skills — skills del bot para los agentes: activar / desactivar\n' +
@@ -98,7 +101,7 @@ export const esDict: Record<string, string> = {
     '/quit /status /output — control\n' +
     '/sleep — dormir al agente ahora: detenerlo y quitar lo que lo despertaría\n' +
     '/compact — compactar el contexto del agente\n' +
-    '/compact_on_idle — compactar automáticamente tras inactividad (conmutador)\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact_self_review — el autoanálisis del agente en la compactación (conmutador)\n' +
     '/bot_skills — skills del bot para los agentes (activar / desactivar en este tema)\n' +
     '/question_wait — cuánto espera el agente tu respuesta a su pregunta antes de seguir\n' +
@@ -532,14 +535,15 @@ export const esDict: Record<string, string> = {
   'compact.failed': '⚠️ Error al compactar el contexto de la sesión: {reason}',
   'compact.busy': '⚠️ El agente está ocupado ahora — vuelve a ejecutar /compact cuando termine el turno actual.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN SPANISH: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
+  'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 Compactado automáticamente por inactividad para ahorrar tokens mediante la caché.\n/compact_on_idle — desactivarlo o mostrar el resumen.',
   'compactOnIdle.sleepNotice': '🧹 Compactado antes de /sleep para ahorrar tokens mediante la caché.\n/compact_on_idle — desactivarlo o mostrar el resumen.',
   'compactOnIdle.uncompactedSleep.off': '💤 En reposo sin compactar: la compactación automática está desactivada. Cambiar: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.limitWait': '💤 En reposo sin compactar: se alcanzó el límite de uso de la cuenta.',
   'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 En reposo sin compactar: aún no había respuestas nuevas.',
-  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 En reposo sin compactar: el contexto creció {growth} tokens y compacto a partir de {threshold}. Cambiar: /compact_on_idle',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 En reposo sin compactar: el contexto creció {growth} tokens; el umbral es de {threshold}. Cambiar: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.attemptFailed': '💤 En reposo sin compactar: el intento de compactación terminó con un error.',
-  'compactOnIdle.uncompactedSleep.momentMissed': '💤 En reposo sin compactar: el bot dejó pasar el momento adecuado y compactar después cuesta más.',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 En reposo sin compactar: el bot dejó pasar el momento adecuado. Compactar después cuesta más.',
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 En reposo sin compactar: no se pudo medir el aumento del contexto.',
   'compactOnIdle.on': 'ACTIVADO',
   'compactOnIdle.off': 'DESACTIVADO',
@@ -563,7 +567,7 @@ export const esDict: Record<string, string> = {
   'compactOnIdle.contextCapAutoLine': '📐 Límite: auto',
   'compactOnIdle.contextCapClaudeOnlyLine': '📐 Límite: solo para Claude',
   'compactOnIdle.idleMinutesButton': '{minutes} min',
-  'compactOnIdle.idleOffButton': 'Sin temporizador',
+  'compactOnIdle.idleOffButton': '⏱ Ninguno',
   'compactOnIdle.contextCapAutoButton': 'Auto',
   'compactOnIdle.sameAsGeneralButton': 'Todo como en General',
   'compactOnIdle.noteTimerStart': 'El tiempo cuenta desde el último mensaje de cualquier persona.',
@@ -575,7 +579,7 @@ export const esDict: Record<string, string> = {
   'compactOnIdle.noteOtherOff': 'No compacto automáticamente. Compactar a mano: /compact.',
   'compactOnIdle.noteCap': 'El nuevo límite se aplica al volver a iniciar. Si el modelo admite menos, Claude compacta antes.',
   'compactOnIdle.noteCapAuto': 'Con «Auto», Claude decide cuándo compactar.',
-  'compactOnIdle.noteGrowth': 'Otro aumento: /compact_on_idle 45k',
+  'compactOnIdle.noteGrowth': 'Otro umbral: /compact_on_idle 45k',
   'compactOnIdle.noteGeneral': 'Cada tema puede elegir sus valores.',
   'compactOnIdle.appliedForAll': '✅ {line} — para todos los temas sin elección propia.',
   'compactOnIdle.setSameAsGeneral': '✅ Este tema vuelve a seguir a General.',

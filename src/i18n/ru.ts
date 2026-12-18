@@ -3,6 +3,8 @@
  * machine-translated; kept as the reference set the project shipped with.
  */
 
+const compactOnIdleDescription = 'Авто-сжатие: таймер, порог роста и размер окна контекста Claude';
+
 export const ruDict: Record<string, string> = {
   'access.denied': 'Доступ запрещён.',
   'access.group_only': 'Я работаю только в настроенной forum-супергруппе.',
@@ -74,6 +76,7 @@ export const ruDict: Record<string, string> = {
     '/list — список тредов\n' +
     '/status — статус всех тредов\n' +
     '/quitall — завершить всех агентов\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — настройки распознавания голоса\n' +
     '/update — обновления бота: автоматически, только уведомлять, выкл\n' +
     '/bot\\_skills — скиллы бота для агентов: вкл / выкл\n' +
@@ -102,7 +105,7 @@ export const ruDict: Record<string, string> = {
     '/quit /status /output — контроль\n' +
     '/sleep — усыпить агента сейчас: остановить и убрать всё, что его будит\n' +
     '/compact — сжать контекст агента\n' +
-    '/compact_on_idle — авто-сжатие после простоя (переключатель)\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact_self_review — самоанализ агента при сжатии (переключатель)\n' +
     '/bot_skills — скиллы бота для агентов (вкл / выкл для этого топика)\n' +
     '/question_wait — сколько агент ждёт вашего ответа на свой вопрос, прежде чем продолжить\n' +
@@ -536,14 +539,15 @@ export const ruDict: Record<string, string> = {
   'compact.failed': '⚠️ Не удалось сжать контекст сессии: {reason}',
   'compact.busy': '⚠️ Агент сейчас занят — запусти /compact снова, когда текущий ход завершится.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN RUSSIAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
+  'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 Контекст автоматически сжат при простое, чтобы сэкономить токены за счёт кэша.\n/compact_on_idle — отключить или показывать выжимку.',
   'compactOnIdle.sleepNotice': '🧹 Контекст сжат перед /sleep, чтобы сэкономить токены за счёт кэша.\n/compact_on_idle — отключить или показывать выжимку.',
   'compactOnIdle.uncompactedSleep.off': '💤 Уснул без сжатия: авто-сжатие выключено. Изменить: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.limitWait': '💤 Уснул без сжатия: исчерпан лимит аккаунта.',
   'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 Уснул без сжатия: новых ответов ещё не было.',
-  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Уснул без сжатия: контекст вырос на {growth} токенов, сжимаю от {threshold}. Изменить: /compact_on_idle',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Уснул без сжатия: контекст вырос на {growth} токенов, порог сжатия — {threshold}. Изменить: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.attemptFailed': '💤 Уснул без сжатия: попытка сжать закончилась ошибкой.',
-  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Уснул без сжатия: бот пропустил нужный момент, а позже сжимать дорого.',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Уснул без сжатия: бот пропустил нужный момент. Позже сжимать дороже.',
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 Уснул без сжатия: не удалось измерить, насколько вырос контекст.',
   'compactOnIdle.on': 'ВКЛ',
   'compactOnIdle.off': 'ВЫКЛ',
@@ -567,7 +571,7 @@ export const ruDict: Record<string, string> = {
   'compactOnIdle.contextCapAutoLine': '📐 Предел: авто',
   'compactOnIdle.contextCapClaudeOnlyLine': '📐 Предел: только для Claude',
   'compactOnIdle.idleMinutesButton': '{minutes} мин',
-  'compactOnIdle.idleOffButton': 'Без таймера',
+  'compactOnIdle.idleOffButton': '⏱ Нет',
   'compactOnIdle.contextCapAutoButton': 'Авто',
   'compactOnIdle.sameAsGeneralButton': 'Всё как в General',
   'compactOnIdle.noteTimerStart': 'Таймер — от последнего сообщения любого участника.',
@@ -579,7 +583,7 @@ export const ruDict: Record<string, string> = {
   'compactOnIdle.noteOtherOff': 'Сам не сжимаю. Сжать вручную: /compact.',
   'compactOnIdle.noteCap': 'Новый предел — со следующего запуска; если модель вмещает меньше, Claude сожмёт раньше.',
   'compactOnIdle.noteCapAuto': 'Предел «авто»: когда сжимать, решает сам Claude.',
-  'compactOnIdle.noteGrowth': 'Другой рост: /compact_on_idle 45k',
+  'compactOnIdle.noteGrowth': 'Свой порог роста: /compact_on_idle 45k',
   'compactOnIdle.noteGeneral': 'Любой топик может выбрать своё.',
   'compactOnIdle.appliedForAll': '✅ {line} — для всех топиков без своего выбора.',
   'compactOnIdle.setSameAsGeneral': '✅ Этот топик снова как в General.',

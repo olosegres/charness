@@ -1,5 +1,7 @@
 // Machine-translated from en. Native review welcome.
 
+const compactOnIdleDescription = '自動圧縮：タイマー、増加量のしきい値、Claude のコンテキストウィンドウ';
+
 export const jaDict: Record<string, string> = {
   'access.denied': 'アクセスが拒否されました。',
   'access.group_only': '設定されたフォーラムスーパーグループでのみ動作します。',
@@ -70,6 +72,7 @@ export const jaDict: Record<string, string> = {
     '/list — スレッド一覧\n' +
     '/status — 全スレッドの状態\n' +
     '/quitall — 実行中の全エージェントを終了\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — 音声認識の設定\n' +
     '/update — ボットの更新：自動、通知のみ、オフ\n' +
     '/bot\\_skills — エージェント向けボットのスキル：オン / オフ\n' +
@@ -98,7 +101,7 @@ export const jaDict: Record<string, string> = {
     '/quit /status /output — 制御\n' +
     '/sleep — エージェントを今すぐ眠らせる：停止し、起こすものを取り除く\n' +
     '/compact — エージェントのコンテキストを圧縮\n' +
-    '/compact_on_idle — アイドル後に自動圧縮（切り替え）\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact_self_review — 圧縮時のエージェントの自己分析（切り替え）\n' +
     '/bot_skills — エージェント向けボットのスキル（このトピックのオン / オフ）\n' +
     '/question_wait — エージェントが質問への回答を待ってから先へ進むまでの時間\n' +
@@ -532,14 +535,15 @@ export const jaDict: Record<string, string> = {
   'compact.failed': '⚠️ セッションのコンテキスト圧縮に失敗: {reason}',
   'compact.busy': '⚠️ エージェントは処理中です。現在のターンが終わってから /compact を再実行してください。',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN JAPANESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
+  'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 アイドル時に自動圧縮しました（キャッシュ活用でトークン節約）。\n/compact_on_idle — 無効化、または要約の表示。',
   'compactOnIdle.sleepNotice': '🧹 /sleep の前に圧縮しました（キャッシュ活用でトークン節約）。\n/compact_on_idle — 無効化、または要約の表示。',
   'compactOnIdle.uncompactedSleep.off': '💤 圧縮せずにスリープしました：自動圧縮がオフです。 変更：/compact_on_idle',
   'compactOnIdle.uncompactedSleep.limitWait': '💤 圧縮せずにスリープしました：アカウントの利用上限に達しました。',
   'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 圧縮せずにスリープしました：まだ新しい回答がありません。',
-  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 圧縮せずにスリープしました：コンテキストの増加は {growth} トークンで、圧縮は {threshold} からです。 変更：/compact_on_idle',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 圧縮せずにスリープしました：コンテキストの増加量は {growth} トークンで、しきい値は {threshold} です。変更：/compact_on_idle',
   'compactOnIdle.uncompactedSleep.attemptFailed': '💤 圧縮せずにスリープしました：圧縮中にエラーが発生しました。',
-  'compactOnIdle.uncompactedSleep.momentMissed': '💤 圧縮せずにスリープしました：ボットがタイミングを逃し、後からの圧縮は高くつきます。',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 圧縮せずにスリープしました：圧縮のタイミングを逃しました。後から圧縮するとコストが高くなります。',
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 圧縮せずにスリープしました：コンテキストの増加量を測定できませんでした。',
   'compactOnIdle.on': 'オン',
   'compactOnIdle.off': 'オフ',
@@ -563,7 +567,7 @@ export const jaDict: Record<string, string> = {
   'compactOnIdle.contextCapAutoLine': '📐 上限：自動',
   'compactOnIdle.contextCapClaudeOnlyLine': '📐 上限：Claude のみ',
   'compactOnIdle.idleMinutesButton': '{minutes}分',
-  'compactOnIdle.idleOffButton': '設定なし',
+  'compactOnIdle.idleOffButton': '⏱ なし',
   'compactOnIdle.contextCapAutoButton': '自動',
   'compactOnIdle.sameAsGeneralButton': 'すべて General と同じ',
   'compactOnIdle.noteTimerStart': '最後に誰かが送ったメッセージから計測します。',
@@ -575,7 +579,7 @@ export const jaDict: Record<string, string> = {
   'compactOnIdle.noteOtherOff': '自動では圧縮しません。 手動圧縮：/compact。',
   'compactOnIdle.noteCap': '新しい上限は次回の起動から有効です。モデルの容量が小さい場合、Claude は早めに圧縮します。',
   'compactOnIdle.noteCapAuto': '自動の場合、圧縮のタイミングは Claude が決めます。',
-  'compactOnIdle.noteGrowth': '別の増加量：/compact_on_idle 45k',
+  'compactOnIdle.noteGrowth': 'しきい値の変更：/compact_on_idle 45k',
   'compactOnIdle.noteGeneral': 'トピックごとに変更できます。',
   'compactOnIdle.appliedForAll': '✅ {line} — 独自の設定がない全トピックに適用します。',
   'compactOnIdle.setSameAsGeneral': '✅ このトピックは再び General の設定に従います。',

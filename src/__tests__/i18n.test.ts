@@ -637,6 +637,17 @@ test('General\'s help is sent as legacy Markdown: every underscore in it is esca
   }
 });
 
+test('General and topic help both advertise the same compaction settings as the command menu', () => {
+  for (const locale of localeCodes) {
+    const description = getKeyInLang(locale, 'compactOnIdle.commandDescription');
+    assert.ok(description?.includes('Claude'), locale);
+    for (const code of ['help.general', 'help.thread_bound']) {
+      const help = getKeyInLang(locale, code) ?? '';
+      assert.ok(help.includes(`/compact\\_on\\_idle — ${description}\n`), `${locale} ${code}`);
+    }
+  }
+});
+
 test('/topic is named by the help of a bound topic and of General in every locale', () => {
   for (const locale of localeCodes) {
     for (const code of ['help.general', 'help.thread_bound']) {

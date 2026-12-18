@@ -1,5 +1,7 @@
 // Machine-translated from en. Native review welcome.
 
+const compactOnIdleDescription = 'ავტოშეკუმშვა: ტაიმერი, ზრდის ზღვარი და Claude-ის კონტექსტის ფანჯარა';
+
 export const kaDict: Record<string, string> = {
   'access.denied': 'წვდომა უარყოფილია.',
   'access.group_only': 'მე მხოლოდ კონფიგურირებულ ფორუმ სუპერჯგუფში ვმუშაობ.',
@@ -70,6 +72,7 @@ export const kaDict: Record<string, string> = {
     '/list — თემების სია\n' +
     '/status — ყველა თემის სტატუსი\n' +
     '/quitall — ყველა მომუშავე აგენტის გამორთვა\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — ხმის ამოცნობის პარამეტრები\n' +
     '/update — ბოტის განახლებები: ავტომატური, მხოლოდ შეტყობინება, გამორთული\n' +
     '/bot\\_skills — ბოტის skills აგენტებისთვის: ჩართვა / გამორთვა\n' +
@@ -98,7 +101,7 @@ export const kaDict: Record<string, string> = {
     '/quit /status /output — კონტროლი\n' +
     '/sleep — დააძინე აგენტი ახლავე: გააჩერე და მოაშორე ყველაფერი, რაც მას აღვიძებს\n' +
     '/compact — აგენტის კონტექსტის შეკუმშვა\n' +
-    '/compact_on_idle — უმოქმედობის შემდეგ ავტო-შეკუმშვა (გადამრთველი)\n' +
+    `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact_self_review — აგენტის თვითანალიზი შეკუმშვისას (გადამრთველი)\n' +
     '/bot_skills — ბოტის skills აგენტებისთვის (ჩართვა / გამორთვა ამ თემისთვის)\n' +
     '/question_wait — რამდენ ხანს ელოდება აგენტი პასუხს თავის კითხვაზე, სანამ გააგრძელებს\n' +
@@ -532,14 +535,15 @@ export const kaDict: Record<string, string> = {
   'compact.failed': '⚠️ სესიის კონტექსტის შეკუმშვა ვერ მოხერხდა: {reason}',
   'compact.busy': '⚠️ აგენტი ამჟამად დაკავებულია — ხელახლა გაუშვი /compact მიმდინარე რაუნდის დასრულების შემდეგ.',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN GEORGIAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
+  'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 უმოქმედობისას ავტომატურად შეიკუმშა, ქეშის ხარჯზე ტოკენების დასაზოგად.\n/compact_on_idle — გამორთვა ან შეჯამების ჩვენება.',
   'compactOnIdle.sleepNotice': '🧹 /sleep-მდე შეიკუმშა, ქეშის ხარჯზე ტოკენების დასაზოგად.\n/compact_on_idle — გამორთვა ან შეჯამების ჩვენება.',
   'compactOnIdle.uncompactedSleep.off': '💤 შეკუმშვის გარეშე დავიძინე: ავტოშეკუმშვა გამორთულია. შეცვლა: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.limitWait': '💤 შეკუმშვის გარეშე დავიძინე: ანგარიშის ლიმიტი ამოიწურა.',
   'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 შეკუმშვის გარეშე დავიძინე: ახალი პასუხები ჯერ არ ყოფილა.',
-  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 შეკუმშვის გარეშე დავიძინე: კონტექსტი გაიზარდა {growth} ტოკენით, ვკუმშავ {threshold}-დან. შეცვლა: /compact_on_idle',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 შეკუმშვის გარეშე დავიძინე: კონტექსტი გაიზარდა {growth} ტოკენით, შეკუმშვის ზღვარია {threshold}. შეცვლა: /compact_on_idle',
   'compactOnIdle.uncompactedSleep.attemptFailed': '💤 შეკუმშვის გარეშე დავიძინე: შეკუმშვის მცდელობა შეცდომით დასრულდა.',
-  'compactOnIdle.uncompactedSleep.momentMissed': '💤 შეკუმშვის გარეშე დავიძინე: ბოტმა ხელიდან გაუშვა შესაფერისი მომენტი, მოგვიანებით კი შეკუმშვა ძვირია.',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 შეკუმშვის გარეშე დავიძინე: ბოტმა შესაფერისი მომენტი გამოტოვა. მოგვიანებით შეკუმშვა უფრო ძვირი ჯდება.',
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 შეკუმშვის გარეშე დავიძინე: კონტექსტის ზრდა ვერ გავზომე.',
   'compactOnIdle.on': 'ჩართ.',
   'compactOnIdle.off': 'გამორთ.',
@@ -563,7 +567,7 @@ export const kaDict: Record<string, string> = {
   'compactOnIdle.contextCapAutoLine': '📐 ზღვარი: ავტო',
   'compactOnIdle.contextCapClaudeOnlyLine': '📐 ზღვარი: მხოლოდ Claude-ისთვის',
   'compactOnIdle.idleMinutesButton': '{minutes} წთ',
-  'compactOnIdle.idleOffButton': 'უტაიმეროდ',
+  'compactOnIdle.idleOffButton': '⏱ არა',
   'compactOnIdle.contextCapAutoButton': 'ავტო',
   'compactOnIdle.sameAsGeneralButton': 'ყველაფერი როგორც General-ში',
   'compactOnIdle.noteTimerStart': 'ტაიმერი ითვლის დროს ნებისმიერი მონაწილის ბოლო შეტყობინებიდან.',
@@ -575,7 +579,7 @@ export const kaDict: Record<string, string> = {
   'compactOnIdle.noteOtherOff': 'ავტომატურად არ ვკუმშავ. ხელით შეკუმშვა: /compact.',
   'compactOnIdle.noteCap': 'ახალი ზღვარი შემდეგი გაშვებიდან მოქმედებს. თუ მოდელი ნაკლებს იტევს, Claude ადრე შეკუმშავს.',
   'compactOnIdle.noteCapAuto': 'ავტორეჟიმში Claude თავად წყვეტს, როდის შეკუმშოს.',
-  'compactOnIdle.noteGrowth': 'სხვა ზრდა: /compact_on_idle 45k',
+  'compactOnIdle.noteGrowth': 'ზრდის ზღვრის შეცვლა: /compact_on_idle 45k',
   'compactOnIdle.noteGeneral': 'თითოეულ თემას შეუძლია თავისი მნიშვნელობის არჩევა.',
   'compactOnIdle.appliedForAll': '✅ {line} — ყველა თემისთვის საკუთარი არჩევანის გარეშე.',
   'compactOnIdle.setSameAsGeneral': '✅ ეს თემა ისევ General-ის პარამეტრებს იყენებს.',
