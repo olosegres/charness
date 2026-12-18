@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**Claude topics no longer skip automatic compaction before sleep when the agent replies only through the send tool.** Charness counts those replies even after an interrupted turn. If a reply arrived while Charness was restarting, the restart no longer makes an old reply look recent.
+**Claude topics no longer skip automatic compaction before sleep when the agent replies only through the send tool.** Charness counts those replies even after an interrupted turn. Replies that finish while Charness restarts also count, using their original time.
 
 ## 4.13.0 — 2026-12-18
 

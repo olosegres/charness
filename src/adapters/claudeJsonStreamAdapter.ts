@@ -2470,11 +2470,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // Read before `applyTurnEnd` clears the error code. Only a fully observed answer proves account recovery.
     const hasModelOutput = checkIsModelAnswerTurnEnd(action);
     const isModelAnswer = session.isTurnErrorHistoryKnown && hasModelOutput && session.turnApiErrorCode === null;
-    // A partial turn may hide an API error or a manual compact boundary before the saved offset. Only an
-    // explicit tool-hook stop identifies completed work on its own; even that cannot prove account recovery.
+    // A successful replay counts even if all the output preceded the saved offset. Only recovery needs full history.
+    const isReplay = session.adoptCatchUpOffset !== null;
     const isCompletedAgentTurn = !session.isCompactionResultPending && !session.swallowNextAbortError
-      && !action.isError && session.turnApiErrorCode === null
-      && (action.isToolHookStop === true || (session.isTurnErrorHistoryKnown && (hasModelOutput || session.hasAgentOutputInTurn || !!action.resultText)));
+      && !action.isError && session.turnApiErrorCode === null && (isReplay || hasModelOutput || session.hasAgentOutputInTurn || !!action.resultText);
     // Read before `applyTurnEnd` consumes the interrupt's flag: an interrupted, failed or compaction turn owes no reminder.
     const isMidTurnAnswerReminderDue = checkIsMidTurnAnswerReminderDue(session.midTurnAnswerWatch, {
       isFailedOrInterrupted: action.isError || session.swallowNextAbortError || session.compactionInProgress,
@@ -2492,7 +2491,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     this.emit('turnEnded', session.key, {
       hasInputOnItsWay,
       isCompletedAgentTurn,
-      ...(isCompletedAgentTurn && session.adoptCatchUpOffset !== null ? {
+      ...(isCompletedAgentTurn && isReplay ? {
         replayedTurnEndAtMs: readClaudeLastModelCallAtMsSync(getClaudeTranscriptPath(session.workDir, session.sessionId)) ?? this.getStdoutModifiedAtMs(session),
       } : {}),
       ...(isModelAnswer ? { modelAnswer: { configDir: session.configDir, processLaunchedAtMs: session.launchedAtMs } } : {}),

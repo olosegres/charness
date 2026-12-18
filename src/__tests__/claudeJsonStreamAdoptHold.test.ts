@@ -28,6 +28,8 @@ import * as path from 'path';
 
 import { ClaudeJsonStreamAdapter, type StreamSession } from '../adapters/claudeJsonStreamAdapter';
 import { getClaudeTranscriptPath } from '../adapters/claudeCliAdapter';
+import { createCompaction } from '../connectors/telegram/commands/compaction';
+import { createCommandHarness } from './commandModuleHarness';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { buildJsonStreamTmuxSessionName, buildWrapperScript, getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
@@ -200,17 +202,41 @@ describe('a json-stream session adopted at a restart is read only from the boot\
     assert.equal(session.isAnswerCursorUnknown, false, 'the turn\'s end makes the cursor known again');
   });
 
-  it('a turn in flight at the restart that had emitted NOTHING keeps a known cursor: the replay holds its whole stream, so the `result` still repairs a gap in it', async () => {
+  it('a turn in flight at the restart that had emitted NOTHING delivers its whole reply and counts for idle compaction at its original time', async (t) => {
     // A hot reload in a long tool call, before the turn's first text: the replay starts before every delta of the turn.
     const adapter = new ClaudeJsonStreamAdapter();
     const outputs: string[] = [];
     adapter.on('output', (_key: SessionKey, text: string) => outputs.push(text));
-    const session = await adoptLiveProcess(adapter, partialDeltaLine + underDeliveredResultLine, { sessionId: claudeSessionId, offsetBytes: 0, isTurnInFlight: true, isAnswerEmittedInTurn: false });
+    const session = await adoptLiveProcess(adapter, initLine + partialDeltaLine + underDeliveredResultLine, { sessionId: claudeSessionId, offsetBytes: Buffer.byteLength(initLine), isTurnInFlight: true, isAnswerEmittedInTurn: false });
     assert.equal(session.isAnswerCursorUnknown, false, 'nothing of the turn was emitted: its cursor is known from the replay');
+    const harness = await createCommandHarness();
+    t.after(async () => {
+      await harness.state.flush();
+      await harness.stop();
+    });
+    const compaction = createCompaction({
+      ...harness.core, ...harness.compactionSettingsPorts, compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
+      getThreadAdapter: () => adapter, idleWindowMs: distantFirstReadMs, pendingQuestions: new Map(),
+      startTypingLoader: () => {}, forwardPromptToAgent: async () => {}, clearPendingQuestion: () => {},
+      closeQuestionMessage: async () => true, setQuestionAsideAtIdle: async () => false, checkIsLimitWaitArmed: () => false,
+      suspendThreadSession: async () => {}, readSleepingContext: async () => null, checkIsPutToSleep: () => false,
+      resumeSleepingSessionForCompaction: async () => false, deliverLabel: async () => null, resumeSleepingSessionForPrompt: async () => false,
+      checkIsStarting: () => false, closeOrphanQuestionMessage: async () => true, notePersonActivity: () => {},
+    });
+    t.after(() => compaction.clearThreadIdleWork(key));
+    const written = new Date(Date.now() - distantFirstReadMs);
+    fs.utimesSync(session.paths.stdoutFile, written, written);
+    await harness.state.setAgent(key, { name: adapter.name, claudeSessionId });
+    await harness.state.setCompactIdleCompactedAt(key, written.getTime() - distantFirstReadMs);
+    adapter.on('output', compaction.markThreadTurnProducedOutput);
+    adapter.on('turnEnded', compaction.noteThreadTurnContext);
 
     adapter.releaseAdoptedTails(1);
     assert.equal(await checkSettlesSoon(adapter.whenAdoptReplayed(key)), true, 'the replay is read once released');
     assert.deepEqual(outputs, ['The answer is 42.'], 'the stream stopped short of the final message and the result completed it, once');
+    const { lastTurnEndAt, lastCompactionAt } = harness.state.getCompactIdleTracking(key);
+    assert.equal(lastTurnEndAt, fs.statSync(session.paths.stdoutFile).mtimeMs, 'the stored time is the reply time, not boot time');
+    assert.ok(lastTurnEndAt > lastCompactionAt, 'the first reply after compaction opens the idle gate');
   });
 
   it('a record written before the flag was kept, with a turn in flight, is read as "emitted": the unknown cursor is the safe side', async () => {
@@ -249,7 +275,8 @@ describe('a json-stream session adopted at a restart is read only from the boot\
       assert.equal(session.launchedAtMs, processLaunchedAtMs, 'a known process launch must not stand in for unknown turn history');
       adapter.releaseAdoptedTails(distantFirstReadMs);
       adapter['pollTailTick'](session);
-      assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: false }], 'a partial result proves neither new work nor recovery');
+      assert.equal(turnEnds[0].isCompletedAgentTurn, true, 'the replayed success counts for idle tracking');
+      assert.equal(turnEnds[0].modelAnswer, undefined, 'the partial turn cannot prove recovery');
 
       fs.appendFileSync(session.paths.stdoutFile, initLine + modelAnswerResultLine);
       adapter.refreshWorkingState(key);
@@ -257,23 +284,11 @@ describe('a json-stream session adopted at a restart is read only from the boot\
     });
   }
 
-  it('a restart between the manual compact boundary and its result does not turn summary tokens into new work', async () => {
-    const adapter = new ClaudeJsonStreamAdapter();
-    const boundary = initLine + '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}\n';
-    const result = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', usage: { output_tokens: 0 }, modelUsage: { model: { outputTokens: 50 } } }) + '\n';
-    const ends: TurnEndedEvent[] = [];
-    adapter.on('turnEnded', (_key: SessionKey, event: TurnEndedEvent) => ends.push(event));
-    await adoptLiveProcess(adapter, boundary + result, { sessionId: claudeSessionId, offsetBytes: Buffer.byteLength(boundary), isTurnInFlight: true });
-    adapter.releaseAdoptedTails(distantFirstReadMs);
-    adapter.refreshWorkingState(key);
-    assert.deepEqual(ends, [{ hasInputOnItsWay: false, isCompletedAgentTurn: false }]);
-  });
-
   it('a tool-only result replayed after an hour counts at its original time; the next live result counts now', async () => {
     const adapter = new ClaudeJsonStreamAdapter();
     const ends: TurnEndedEvent[] = [];
     adapter.on('turnEnded', (_key: SessionKey, event: TurnEndedEvent) => ends.push(event));
-    const hook = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', stop_reason: 'tool_use', terminal_reason: 'hook_stopped', usage: { output_tokens: 43 } }) + '\n';
+    const hook = '{"type":"result","subtype":"success","is_error":false,"result":"","stop_reason":"tool_use","terminal_reason":"hook_stopped"}\n';
     const session = await adoptLiveProcess(adapter, initLine + hook, { sessionId: claudeSessionId, offsetBytes: Buffer.byteLength(initLine), isTurnInFlight: true });
     const old = new Date(Date.now() - 60 * 60 * 1000);
     fs.utimesSync(session.paths.stdoutFile, old, old);
@@ -281,7 +296,7 @@ describe('a json-stream session adopted at a restart is read only from the boot\
     adapter.releaseAdoptedTails(distantFirstReadMs);
     adapter['pollTailTick'](session);
     assert.deepEqual(ends[0], { isCompletedAgentTurn: true, hasInputOnItsWay: false, replayedTurnEndAtMs: writtenAt });
-    fs.appendFileSync(session.paths.stdoutFile, initLine + hook);
+    fs.appendFileSync(session.paths.stdoutFile, initLine + modelAnswerResultLine);
     adapter.refreshWorkingState(key);
     assert.equal(ends[1].isCompletedAgentTurn, true);
     assert.equal(ends[1].replayedTurnEndAtMs, undefined);

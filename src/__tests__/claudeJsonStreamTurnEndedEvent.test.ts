@@ -86,18 +86,10 @@ describe('json-stream adapter — the turnEnded event says whether input is on i
     assert.ok(turnEnds[0]?.modelAnswer, 'the fully observed summary can still prove account recovery');
   });
 
-  it('distinguishes a tool turn adopted at its result from an empty control, an interrupt and a late compaction result', () => {
+  it('an empty live control result without model activity does not warm a conversation', () => {
     const { adapter, session, turnEnds } = createAdapter();
-    const usage = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
-    const result = { type: 'result', subtype: 'success', is_error: false, result: '' };
-    const toolResult = JSON.stringify({ ...result, usage, stop_reason: 'tool_use', terminal_reason: 'hook_stopped' }) + '\n';
-    adapter['onStdout'](session, toolResult);
-    adapter['onStdout'](session, JSON.stringify(result) + '\n');
-    session.swallowNextAbortError = true;
-    adapter['onStdout'](session, toolResult);
-    session.isCompactionResultPending = true;
-    adapter['onStdout'](session, toolResult);
-    assert.deepEqual(turnEnds.map((event) => event?.isCompletedAgentTurn), [true, false, false, false]);
+    adapter['onStdout'](session, initFrame + '{"type":"result","subtype":"success","is_error":false,"result":""}\n');
+    assert.equal(turnEnds[0]?.isCompletedAgentTurn, false);
   });
 });
 

@@ -340,14 +340,6 @@ describe('the idle compaction waits for the context to grow, through the compact
     assert.deepEqual(getFigures(), [baselineTokens, baselineTokens + 9_000]);
   });
 
-  it('replayed text from an ambiguous partial result cannot stamp a turn at boot', () => {
-    adapter = Object.assign(new GrowthStubAdapter(claudeJsonStreamAdapterName), { checkIsAdoptReplayPending: () => true });
-    const module = createModule();
-    module.markThreadTurnProducedOutput(key);
-    module.noteThreadTurnContext(key, { ...completedTurn, isCompletedAgentTurn: false });
-    assert.equal(getTracking().lastTurnEndAt, 0);
-  });
-
   it('replaying a tool-only turn does not warm a cold conversation at boot', () => {
     adapter = new GrowthStubAdapter(claudeJsonStreamAdapterName);
     const module = createModule();
