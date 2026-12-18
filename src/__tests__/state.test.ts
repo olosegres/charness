@@ -822,6 +822,36 @@ test('timestamps: off removes the thread and drops an empty list on disk', async
 
 // ── compact-on-idle growth threshold (/compact_on_idle) ──
 
+test('compaction choices persist, ignore invalid numbers and reset together for one topic only', async () => {
+  const first = createStore();
+  await first.init();
+  await first.setCompactIdleMinutesOverride(key1, 0);
+  await first.setCompactContextCapOverride(key1, 1_000_000);
+  await first.setCompactOnIdleOverride(key1, false);
+  await first.setCompactSummaryOverride(key1, true);
+  await first.setCompactSelfReviewOverride(key1, false);
+  await first.setCompactGrowthOverride(key1, 0);
+  await first.setCompactIdleMinutesOverride(key2, 120);
+  await first.setCompactContextCapOverride(key2, 200_000);
+  await first.flush();
+  const second = createStore();
+  await second.init();
+  assert.equal(second.getCompactIdleMinutesOverride(key1), 0);
+  assert.equal(second.getCompactContextCapOverride(key1), 1_000_000);
+  await second.clearCompactionOverrides(key1);
+  assert.deepEqual([second.getCompactIdleMinutesOverride(key1), second.getCompactContextCapOverride(key1),
+    second.getCompactOnIdleOverride(key1), second.getCompactGrowthOverride(key1), second.getCompactSummaryOverride(key1),
+    second.getCompactSelfReviewOverride(key1)], Array(6).fill(undefined));
+  assert.equal(second.getCompactIdleMinutesOverride(key2), 120);
+  assert.equal(second.getCompactContextCapOverride(key2), 200_000);
+  for (const [minutes, tokens] of [[-1, 0], [241, 1_000_001], [1.5, 200_000.5]]) {
+    await second.setCompactIdleMinutesOverride(key2, minutes);
+    await second.setCompactContextCapOverride(key2, tokens);
+    assert.equal(second.getCompactIdleMinutesOverride(key2), undefined);
+    assert.equal(second.getCompactContextCapOverride(key2), undefined);
+  }
+});
+
 test('compactGrowth: 30 000 on a fresh state file; the General value is the default of every topic, a topic\'s own wins, both survive a reload', async () => {
   const first = createStore({ saveDebounceMs: 5 });
   await first.init();

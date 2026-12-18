@@ -1469,13 +1469,13 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
 
   /**
    * @description The `autoCompactWindow` a launch of `key`'s conversation in `workDir` under `configDir` carries now
-   * (`getLaunchAutoCompactWindow`): the instance's context cap, else the full window when the bot compacts the conversation on idle;
+   * (`getLaunchAutoCompactWindow`): the conversation's context cap, else the full window when the bot compacts the conversation on idle;
    * the user's own settings files are read for sizes of their own (under a cap the smaller wins, for every model or for the model a
    * per-model size names; theirs alone without one).
    */
   private getLaunchAutoCompactWindowSetting(key: SessionKey, workDir: string, configDir: string | null): LaunchAutoCompactWindowSetting | null {
     const isIdleCompactionEnabled = checkIsIdleCompactionEnabled(key);
-    const capTokens = getContextCapTokens();
+    const capTokens = getContextCapTokens(key);
     // Nothing in the user's files can change the answer: neither a cap nor idle compaction.
     if (capTokens === null && !isIdleCompactionEnabled) return null;
     const ownWindows = readOwnAutoCompactWindows(getClaudeSettingsFilePaths({

@@ -460,7 +460,7 @@ export const defaultUserIdleCompactionMinutes = 30;
 export const maxUserIdleCompactionMinutes = 240;
 
 /** The waits the `/compact_on_idle` picker offers, in minutes; the picker's «Off» is `0`. */
-export const userIdleCompactionMinutePresets: readonly number[] = [15, 30, 45];
+export const userIdleCompactionMinutePresets: readonly number[] = [15, 30, 45, 60, 120];
 
 /**
  * How long after a turn ended the user-idle compaction waits: a turn that ends is often followed at once by the next (a worker's
@@ -475,8 +475,8 @@ export const userIdleSettleMs = 2 * 60 * 1000;
 export const minContextCapTokens = 100_000;
 export const maxContextCapTokens = maxCompactGrowthTokens;
 
-/** The caps the `/compact_on_idle` picker offers, in tokens; its «Full» is no cap. */
-export const contextCapPresetTokens: readonly number[] = [200_000, 300_000, 400_000, 600_000];
+/** Before the last button: no cap in General, an explicit full window in a topic. */
+export const contextCapPresetTokens: readonly number[] = [200_000, 400_000, 600_000];
 
 /**
  * @description When the conversation's model was last called — what tells whether its prompt cache is still warm (it is for

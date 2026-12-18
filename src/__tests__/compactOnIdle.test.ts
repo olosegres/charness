@@ -66,7 +66,13 @@ import {
   compactionClosingEndMarker,
   getPendingWorkRecheckDelayMs,
   pendingWorkRecheckMarginMs,
+  userIdleCompactionMinutePresets, contextCapPresetTokens,
 } from '../utils/compactOnIdle';
+
+test('timer and cap presets before the scope-specific last button', () => {
+  assert.deepEqual(userIdleCompactionMinutePresets, [15, 30, 45, 60, 120]);
+  assert.deepEqual(contextCapPresetTokens, [200_000, 400_000, 600_000]);
+});
 import { t } from '../i18n';
 
 type IdleFireInput = Parameters<typeof getIdleFireDecision>[0];

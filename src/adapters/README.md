@@ -319,7 +319,7 @@ stdout) inside its transition before its last look. All of it rides the tail
 record (below), so an adopt restores it.
 
 A json-stream / per-turn launch carries an `autoCompactWindow` in the bot's launch `--settings` file (`getLaunchAutoCompactWindow`):
-the instance's context cap (`settings.json` `compaction.contextCapTokens`, set from `/compact_on_idle` in General) whether idle compaction is on or
+the topic's context cap (`/compact_on_idle`, defaulting to General's `settings.json` `compaction.contextCapTokens`) whether idle compaction is on or
 not — a smaller window SIZE of the user's own wins (min): a top-level one for every model, a per-model one for its model only — min(cap, its size), which
 beats the user's top level for that model —, written back beside the top level as `modelSettings.<model>.autoCompactWindow` when it differs from it (the bot's top-level value replaces the user's per-model ones — measured on 2.1.304 —, and a
 per-model value in the same file wins for its model, by alias or full id; the file name then carries `-models-<hash>` too) —; without a cap, 1M for a conversation with idle compaction on, so the CLI's own early

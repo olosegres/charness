@@ -78,7 +78,7 @@ export interface InstanceSettings {
   /**
    * The compaction of the bot's conversations (`/compact_on_idle` in General): `idleMinutes` — how long after a person's last message a
    * live conversation is compacted (`0` = only at the idle mark), `null` = the built-in default (30); `contextCapTokens` — the
-   * `autoCompactWindow` every Claude launch of a conversation carries, `null` = the model's full window while idle compaction is on;
+   * default `autoCompactWindow` of Claude launches without a topic override, `null` = the model's full window while idle compaction is on;
    * `skillsGivenTwiceAlert` — a silent line in the topic when a compaction gave the agent a skill's full text twice
    * (`utils/skillsGivenTwice.ts`), `null` = off.
    */

@@ -283,7 +283,7 @@ test('compact-summary setting keys exist in every locale and substitute {state}'
   }
 });
 
-test('compact-self-review setting keys exist in every locale, substitute {state}, are translated, and the idle picker\'s self-review row carries the line', () => {
+test('compact-self-review setting keys exist in every locale, substitute {state}, are translated', () => {
   const stateKeys = ['compactSelfReview.title', 'compactSelfReview.titleGeneral', 'compactSelfReview.setThisTopic', 'compactSelfReview.setGlobal', 'compactOnIdle.selfReviewLine'] as const;
   for (const code of [
     'compactSelfReview.on',
@@ -304,21 +304,16 @@ test('compact-self-review setting keys exist in every locale, substitute {state}
       assert.ok(!out.includes('{state}'), `placeholder not substituted in ${locale} ${code}: "${out}"`);
       if (locale !== defaultLocale) assert.notEqual(out, enDict[code].replace('{state}', 'ON'), `${locale} ${code} still carries the English text`);
     }
-    // The idle picker's title names both switch lines; a locale that lost the placeholder would show it literally.
-    for (const code of ['compactOnIdle.title', 'compactOnIdle.titleGeneral']) {
-      const out = runWithLocale(locale, () => t(code, { state: 'ON', summaryLine: 'SUMMARY-LINE', selfReviewLine: 'SELF-REVIEW-LINE' }));
-      assert.ok(out.includes('SUMMARY-LINE\nSELF-REVIEW-LINE'), `${code} in ${locale} shows the summary line and the self-review line: "${out}"`);
-    }
     const help = getKeyInLang(locale, 'help.thread_bound') ?? '';
     assert.ok(help.includes('/compact_self_review — '), `help.thread_bound in ${locale} does not name /compact_self_review`);
   }
 });
 
-test('the idle picker\'s growth line names the typed form `/compact_on_idle 50k` in every locale — a bare number typed in the topic goes to the agent, never to the setting', () => {
+test('the idle picker names the typed form `/compact_on_idle 45k` in every locale — a bare number typed in the topic goes to the agent, never to the setting', () => {
   for (const locale of localeCodes) {
     const line = runWithLocale(locale, () => t('compactOnIdle.growthLine', { tokens: '30 000' }));
     assert.ok(line.includes('30 000'), `the threshold in force is named in ${locale}: "${line}"`);
-    assert.ok(line.includes('/compact_on_idle 50k'), `the growth line in ${locale} does not name the command form: "${line}"`);
+    assert.ok(runWithLocale(locale, () => t('compactOnIdle.noteGrowth')).includes('/compact_on_idle 45k'), `the growth line in ${locale} does not name the command form: "${line}"`);
   }
 });
 
@@ -1583,4 +1578,15 @@ test('the «Bot skills» screen texts no longer call the bot\'s skill «the mana
     'four skills ship, not three, and the hint loads the add-on',
   );
   assert.match(runWithLocale('en', () => t('botSkills.openCodeTopicNote')), /this switch only changes the hint to load the orchestration add-on, and only when the OpenCode server next restarts/);
+});
+
+test('all locales have the compaction picker labels and preserve their placeholders', () => {
+  for (const [code, english] of Object.entries(enDict)) {
+    if (!code.startsWith('compactOnIdle.')) continue;
+    for (const locale of localeCodes) {
+      const text = getKeyInLang(locale, code);
+      assert.ok(text, `${locale}: ${code}`);
+      assert.deepEqual(text.match(/\{\w+\}/g)?.sort(), english.match(/\{\w+\}/g)?.sort(), `${locale}: ${code}`);
+    }
+  }
 });

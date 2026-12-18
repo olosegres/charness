@@ -23,6 +23,9 @@ import { addMediaGroupItems, getValidMediaGroupRecords, type MediaGroupItem, typ
 import { defaultTopicView, parseTopicView } from './utils/topicView';
 import {
   defaultCompactGrowthTokens,
+  maxUserIdleCompactionMinutes,
+  minContextCapTokens,
+  maxContextCapTokens,
   getContextBaselineAfterReading,
   resolveCompactGrowthTokens,
   resolveCompactOnIdleEnabled,
@@ -649,6 +652,9 @@ export interface StateV1 {
    */
   compactGrowthTokens?: number;
   compactGrowthOverrides?: Record<string, number>;
+  compactIdleMinutesOverrides?: Record<string, number>;
+  compactContextCapOverrides?: Record<string, number>;
+
   /**
    * Per-thread compact-on-idle bookkeeping keyed by {@link SessionKey} string —
    * the idle COUNTDOWN's restart guard (see {@link CompactIdleTrackingEntry} for
@@ -2409,6 +2415,39 @@ export class StateStore {
       if (this.state.compactGrowthOverrides?.[k] === tokens) return;
       (this.state.compactGrowthOverrides ??= {})[k] = tokens;
       this.scheduleSave();
+    });
+  }
+
+  getCompactIdleMinutesOverride(key: SessionKey): number | undefined {
+    const minutes = this.state.compactIdleMinutesOverrides?.[keyToString(key)];
+    return minutes !== undefined && Number.isInteger(minutes) && minutes >= 0 && minutes <= maxUserIdleCompactionMinutes ? minutes : undefined;
+  }
+
+  async setCompactIdleMinutesOverride(key: SessionKey, minutes: number | null): Promise<void> {
+    await this.setTopicChoiceOverride<'compactIdleMinutesOverrides', number>('compactIdleMinutesOverrides', key, minutes, this.state);
+  }
+
+  getCompactContextCapOverride(key: SessionKey): number | undefined {
+    const tokens = this.state.compactContextCapOverrides?.[keyToString(key)];
+    return tokens !== undefined && Number.isInteger(tokens) && tokens >= minContextCapTokens && tokens <= maxContextCapTokens ? tokens : undefined;
+  }
+
+  async setCompactContextCapOverride(key: SessionKey, tokens: number | null): Promise<void> {
+    await this.setTopicChoiceOverride<'compactContextCapOverrides', number>('compactContextCapOverrides', key, tokens, this.state);
+  }
+
+  /** Drop all six together, including choices hidden by the current backend. */
+  async clearCompactionOverrides(key: SessionKey): Promise<void> {
+    const k = keyToString(key);
+    await this.withLock(key, async () => {
+      for (const field of ['compactIdleMinutesOverrides', 'compactContextCapOverrides', 'compactOnIdleOverrides',
+        'compactGrowthOverrides', 'compactSummaryOverrides', 'compactSelfReviewOverrides'] as const) {
+        const choices = this.state[field];
+        if (!choices || !(k in choices)) continue;
+        delete choices[k];
+        if (!Object.keys(choices).length) delete this.state[field];
+        this.scheduleSave();
+      }
     });
   }
 

@@ -35,6 +35,7 @@ import {
   parseCompactGrowthTokens,
   checkIsBusyForRealTurn,
   contextCapPresetTokens,
+  maxContextCapTokens,
   getLastModelCallAt,
   getStaggeredOverdueDelayMs,
   getUserIdleCompactionDecision,
@@ -191,13 +192,12 @@ export interface ThreadContextReading {
   firstCallContextTokens: number | null;
 }
 
-/**
- * The settings the `/compact_on_idle` picker shows: the idle compaction itself, the instance's user-idle wait and context cap, its
- * growth threshold, the summary post and the self-review section.
- */
 interface CompactOnIdlePickerState {
   isIdleEnabled: boolean;
-  /** `settings.json` `compaction` in force — instance-wide: General edits it, a topic's picker only shows it. */
+  hasTimer: boolean;
+  hasCap: boolean;
+  isOpenCode: boolean;
+  own: { enabled: boolean; timer: boolean; growth: boolean; cap: boolean; summary: boolean; selfReview: boolean };
   compactionSettings: CompactionSettings;
   /** The context growth, in tokens, an idle compaction waits for (`getCompactGrowthTokens`): the preset in force gets the ✓. */
   growthTokens: number;
@@ -209,9 +209,9 @@ interface CompactOnIdlePickerState {
 
 /** The callback data of a growth-threshold button: `coi_gr_<tokens>` — a preset of {@link compactGrowthPresetTokens}, so the data is short and never a free value. */
 const growthButtonPrefix = 'coi_gr_';
-/** A user-idle wait button (General only): `coi_min_<minutes>`, a preset of {@link userIdleCompactionMinutePresets} or `0` for Off. */
+/** A user-idle wait button: `coi_min_<minutes>`, a preset of {@link userIdleCompactionMinutePresets} or `0` for Off. */
 const idleMinutesButtonPrefix = 'coi_min_';
-/** A context cap button (General only): `coi_cap_<tokens>`, a preset of {@link contextCapPresetTokens} or `0` for the full window. */
+/** A context cap button: `coi_cap_<tokens>`, a preset of {@link contextCapPresetTokens} or the scope-specific last choice. */
 const contextCapButtonPrefix = 'coi_cap_';
 /** The skills-given-twice line's switch (General only): on / off. */
 const skillsTwiceOnButtonData = 'coi_st_on';
@@ -226,26 +226,31 @@ function getCheckedLabel(label: string, isChecked: boolean): string {
   return isChecked ? `${label} ✓` : label;
 }
 
-/**
- * Build the `/compact_on_idle` picker keyboard, its rows in the order of the picker's lines: Enable / Disable; in General the user-idle
- * waits; the growth threshold's presets; in General the context caps (the two are instance-wide, so a topic's picker shows them as lines
- * only); Show / Hide summary; Show / Hide self-review; in General the skills-given-twice line's switch (instance-wide too) — ✓ on the
- * current value of each (a value typed or hand-edited outside the presets has none).
- */
+/** Use k only for exact thousands: a custom threshold must never look like a different preset. */
+function formatPickerTokens(tokens: number): string {
+  return tokens > 0 && tokens % tokensPerThousand === 0 ? `${tokens / tokensPerThousand}k` : formatTokenCount(tokens);
+}
+
+function getDisplayedCap(picker: CompactOnIdlePickerState): number | null {
+  return picker.compactionSettings.contextCapTokens ?? (picker.isIdleEnabled ? maxContextCapTokens : null);
+}
+
+/** General sets defaults. A topic shows only applicable controls, but reset includes hidden choices too. */
 function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral: boolean) {
   const { idleMinutes, contextCapTokens } = picker.compactionSettings;
-  const idleMinutesRows = isGeneral
-    ? [[
-      ...userIdleCompactionMinutePresets.map((minutes) => Markup.button.callback(getCheckedLabel(t('compactOnIdle.idleMinutesButton', { minutes }), minutes === idleMinutes), `${idleMinutesButtonPrefix}${minutes}`)),
-      Markup.button.callback(getCheckedLabel(t('compactOnIdle.idleOffButton'), idleMinutes === noValueButtonNumber), `${idleMinutesButtonPrefix}${noValueButtonNumber}`),
-    ]]
-    : [];
-  const contextCapRows = isGeneral
-    ? [[
-      Markup.button.callback(getCheckedLabel(t('compactOnIdle.contextCapFullButton'), contextCapTokens === null), `${contextCapButtonPrefix}${noValueButtonNumber}`),
-      ...contextCapPresetTokens.map((tokens) => Markup.button.callback(getCheckedLabel(`${tokens / tokensPerThousand}k`, tokens === contextCapTokens), `${contextCapButtonPrefix}${tokens}`)),
-    ]]
-    : [];
+  const minutesPerRow = 3;
+  const waits = [...userIdleCompactionMinutePresets, noValueButtonNumber].map((minutes) => {
+    const label = minutes ? t('compactOnIdle.idleMinutesButton', { minutes }) : t('compactOnIdle.idleOffButton');
+    return Markup.button.callback(getCheckedLabel(label, minutes === idleMinutes), `${idleMinutesButtonPrefix}${minutes}`);
+  });
+  const idleMinutesRows = picker.hasTimer ? [waits.slice(0, minutesPerRow), waits.slice(minutesPerRow)] : [];
+  const cap = getDisplayedCap(picker);
+  const lastLabel = isGeneral && !picker.isIdleEnabled ? t('compactOnIdle.contextCapAutoButton') : formatPickerTokens(maxContextCapTokens);
+  const isLastChecked = isGeneral ? contextCapTokens === null || (picker.isIdleEnabled && cap === maxContextCapTokens) : cap === maxContextCapTokens;
+  const contextCapRows = picker.hasCap ? [[
+    ...contextCapPresetTokens.map((tokens) => Markup.button.callback(getCheckedLabel(formatPickerTokens(tokens), tokens === cap), `${contextCapButtonPrefix}${tokens}`)),
+    Markup.button.callback(getCheckedLabel(lastLabel, isLastChecked), `${contextCapButtonPrefix}${isGeneral ? noValueButtonNumber : maxContextCapTokens}`),
+  ]] : [];
   const { isSkillsGivenTwiceAlertEnabled } = picker.compactionSettings;
   const skillsTwiceRows = isGeneral
     ? [[
@@ -259,7 +264,7 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
       Markup.button.callback(t('compactOnIdle.disableButton') + (!picker.isIdleEnabled ? ' ✓' : ''), 'coi_off'),
     ],
     ...idleMinutesRows,
-    compactGrowthPresetTokens.map((tokens) => Markup.button.callback(`${tokens / tokensPerThousand}k${tokens === picker.growthTokens ? ' ✓' : ''}`, `${growthButtonPrefix}${tokens}`)),
+    compactGrowthPresetTokens.map((tokens) => Markup.button.callback(`+${formatPickerTokens(tokens)}${tokens === picker.growthTokens ? ' ✓' : ''}`, `${growthButtonPrefix}${tokens}`)),
     ...contextCapRows,
     [
       Markup.button.callback(t('compactOnIdle.summaryShowButton') + (picker.isSummaryEnabled ? ' ✓' : ''), 'coi_sum_on'),
@@ -270,6 +275,7 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
       Markup.button.callback(t('compactOnIdle.selfReviewHideButton') + (!picker.isSelfReviewEnabled ? ' ✓' : ''), 'coi_sr_off'),
     ],
     ...skillsTwiceRows,
+    ...(isGeneral ? [] : [[Markup.button.callback(getCheckedLabel(t('compactOnIdle.sameAsGeneralButton'), !Object.values(picker.own).some(Boolean)), 'coi_same')]]),
   ]);
 }
 
@@ -1112,8 +1118,8 @@ export function createCompaction(ports: CompactionPorts) {
   const userIdleKeys = new Map<string, SessionKey>();
 
   /** The user-idle window in force, in ms: the setting's minutes (or a test's window); `0` = off. */
-  function getUserIdleWindowMs(): number {
-    const { idleMinutes } = readCompactionSettings();
+  function getUserIdleWindowMs(key: SessionKey): number {
+    const { idleMinutes } = getCompactionSettings(key);
     if (idleMinutes <= 0) return 0;
     return userIdleWindowOverrideMs ?? idleMinutes * msPerMinute;
   }
@@ -1131,7 +1137,7 @@ export function createCompaction(ports: CompactionPorts) {
     const { lastPersonActivityAt, lastTurnEndAt, lastCompactionAt, baselineContextTokens, lastContextTokens } = getState().getCompactIdleTracking(key);
     const hasPendingQuestion = pendingQuestions.has(keyToString(key));
     return getUserIdleCompactionDecision({
-      idleWindowMs: getUserIdleWindowMs(),
+      idleWindowMs: getUserIdleWindowMs(key),
       isEnabled: getState().checkIsCompactOnIdleEnabled(key),
       personClockAt: lastPersonActivityAt,
       isLive: adapter.checkIsActive(key),
@@ -1169,7 +1175,7 @@ export function createCompaction(ports: CompactionPorts) {
     userIdleKeys.set(kStr, key);
     const decision = decideUserIdleCompaction(key, getThreadAdapter(key));
     if (decision.kind === 'none') return;
-    const windowMs = getUserIdleWindowMs();
+    const windowMs = getUserIdleWindowMs(key);
     const delayMs = decision.kind === 'waitUntil'
       // Never longer than one window: a clock stepped back puts the moment past it.
       ? Math.min(Math.max(0, decision.atMs - Date.now()), windowMs)
@@ -1185,8 +1191,11 @@ export function createCompaction(ports: CompactionPorts) {
   }
 
   /** The setting changed: every conversation the mark has looked at is looked at again with the new window. */
-  function rearmAllUserIdleTimers(): void {
-    for (const key of userIdleKeys.values()) armUserIdleTimer(key, { isStaggered: false });
+  function rearmAllUserIdleTimers(isCapChange: boolean): void {
+    for (const key of userIdleKeys.values()) {
+      if (isCapChange && getState().getCompactContextCapOverride(key) !== undefined) continue;
+      armUserIdleTimer(key, { isStaggered: isCapChange });
+    }
   }
 
   /**
@@ -1217,7 +1226,7 @@ export function createCompaction(ports: CompactionPorts) {
       armUserIdleTimer(key, { isStaggered: false });
       return;
     }
-    console.log(`[compact-on-idle] ${kStr} user-idle mark (${getUserIdleWindowMs() / msPerMinute} min after a person's last message): ${decision.kind}${decision.reasons.length > 0 ? ` — ${decision.reasons.join(', ')}` : ''}`);
+    console.log(`[compact-on-idle] ${kStr} user-idle mark (${getUserIdleWindowMs(key) / msPerMinute} min after a person's last message): ${decision.kind}${decision.reasons.length > 0 ? ` — ${decision.reasons.join(', ')}` : ''}`);
     if (decision.kind === 'none') return;
     if (decision.kind !== 'stop') await runIdleCompaction(key, adapter);
     if (decision.kind === 'compact') {
@@ -1839,7 +1848,7 @@ export function createCompaction(ports: CompactionPorts) {
   /**
    * @description Shared core of the `/compact_on_idle` command + its inline
    * callback. Regular topic → the per-thread override; General topic → the
-   * instance-wide default. Applies the toggle, confirms, and re-arms/disarms the
+   * instance-wide default. Applies the toggle, confirms, and rechecks the
    * idle watchdog for a regular topic.
    */
   async function applyCompactOnIdle(key: SessionKey, isGeneral: boolean, enabled: boolean): Promise<void> {
@@ -1851,82 +1860,109 @@ export function createCompaction(ports: CompactionPorts) {
     }
     await getState().setCompactOnIdleOverride(key, enabled);
     await replyToThread(key, t('compactOnIdle.setThisTopic', { state: stateWord }));
-    if (enabled) noteThreadActivity(key);
-    else {
-      const compactionState = threadCompactionStates.get(keyToString(key));
-      if (compactionState?.idleTimer) {
-        clearTimeout(compactionState.idleTimer);
-        compactionState.idleTimer = null;
-      }
-    }
+    armThreadIdleTimer(key, { isRealActivity: false });
     armUserIdleTimer(key, { isStaggered: false });
   }
 
-  /**
-   * @description General's tap on a user-idle wait, a context cap or the skills-given-twice line (`coi_min_<n>` / `coi_cap_<n>` /
-   * `coi_st_on|off`): written to `settings.json` `compaction` (instance-wide — a topic's picker only shows them), confirmed, and every
-   * conversation's user-idle mark looks again with the new wait. A cap reaches each conversation at its next launch. A failed write says so, naming the file.
-   */
-  async function applyCompactionSetting(key: SessionKey, change: Partial<CompactionSettingsFile>): Promise<void> {
-    const current = loadInstanceSettingsForUpdate(getSettingsPath()).compaction;
-    const code = saveInstanceSettingsChange(getSettingsPath(), { compaction: { ...current, ...change } });
-    if (code !== null) {
-      await replyToThread(key, t('update.cmd.writeFailed', { path: getSettingsPath(), code }));
-      return;
-    }
-    const { idleMinutes, contextCapTokens, isSkillsGivenTwiceAlertEnabled } = readCompactionSettings();
-    if (change.skillsGivenTwiceAlert !== undefined) {
-      await replyToThread(key, t('compactOnIdle.setSkillsTwice', { state: isSkillsGivenTwiceAlertEnabled ? t('compactOnIdle.on') : t('compactOnIdle.off') }));
-    }
-    if (change.idleMinutes !== undefined) {
-      await replyToThread(key, idleMinutes > 0 ? t('compactOnIdle.setIdleMinutes', { minutes: idleMinutes }) : t('compactOnIdle.setIdleMinutesOff'));
-      rearmAllUserIdleTimers();
-    }
-    if (change.contextCapTokens !== undefined) {
-      await replyToThread(key, contextCapTokens === null ? t('compactOnIdle.setContextCapFull') : t('compactOnIdle.setContextCap', { tokens: formatTokenCount(contextCapTokens) }));
-    }
-  }
-
-  /**
-   * @description The switches as the `/compact_on_idle` picker shows them: in General
-   * the instance-wide defaults, in a regular topic what applies to that topic.
-   */
-  function getCompactOnIdlePickerState(key: SessionKey, isGeneral: boolean): CompactOnIdlePickerState {
-    const compactionSettings = readCompactionSettings();
-    return isGeneral
-      ? {
-        compactionSettings,
-        isIdleEnabled: getState().getCompactOnIdleGlobalDefault(),
-        growthTokens: getState().getCompactGrowthGlobalDefault(),
-        isSummaryEnabled: getState().getCompactSummaryGlobalDefault(),
-        isSelfReviewEnabled: getState().getCompactSelfReviewGlobalDefault(),
-      }
-      : {
-        compactionSettings,
-        isIdleEnabled: getState().checkIsCompactOnIdleEnabled(key),
-        growthTokens: getState().getCompactGrowthTokens(key),
-        isSummaryEnabled: getState().checkIsCompactSummaryEnabled(key),
-        isSelfReviewEnabled: getState().checkIsCompactSelfReviewEnabled(key),
-      };
-  }
-
-  /** The picker's text: a line for each setting, in the order of its keyboard's rows, from the settings as they stand. */
-  function buildCompactOnIdleTitle(isGeneral: boolean, picker: CompactOnIdlePickerState): string {
-    const { idleMinutes, contextCapTokens, isSkillsGivenTwiceAlertEnabled } = picker.compactionSettings;
-    const vars = {
-      state: picker.isIdleEnabled ? t('compactOnIdle.on') : t('compactOnIdle.off'),
-      idleLine: idleMinutes > 0 ? t('compactOnIdle.idleMinutesLine', { minutes: idleMinutes }) : t('compactOnIdle.idleMinutesOffLine'),
-      capLine: contextCapTokens === null ? t('compactOnIdle.contextCapFullLine') : t('compactOnIdle.contextCapLine', { tokens: formatTokenCount(contextCapTokens) }),
-      growthLine: t('compactOnIdle.growthLine', { tokens: formatTokenCount(picker.growthTokens) }),
-      summaryLine: t('compactOnIdle.summaryLine', {
-        state: picker.isSummaryEnabled ? t('compactSummary.on') : t('compactSummary.off'),
-      }),
-      selfReviewLine: t('compactOnIdle.selfReviewLine', {
-        state: picker.isSelfReviewEnabled ? t('compactSelfReview.on') : t('compactSelfReview.off'),
-      }),
-      skillsTwiceLine: t('compactOnIdle.skillsTwiceLine', { state: isSkillsGivenTwiceAlertEnabled ? t('compactOnIdle.on') : t('compactOnIdle.off') }),
+  function getCompactionSettings(key: SessionKey): CompactionSettings {
+    const defaults = readCompactionSettings();
+    if (!checkIsTelegramKey(key) || checkIsGeneral(key)) return defaults;
+    return {
+      ...defaults,
+      idleMinutes: getState().getCompactIdleMinutesOverride(key) ?? defaults.idleMinutes,
+      contextCapTokens: getState().getCompactContextCapOverride(key) ?? defaults.contextCapTokens,
     };
-    return isGeneral ? t('compactOnIdle.titleGeneral', vars) : t('compactOnIdle.title', vars);
+  }
+
+  /** Only General writes settings.json. A topic's full window is an explicit cap, not a reset. */
+  async function applyCompactionSetting(key: SessionKey, change: Partial<CompactionSettingsFile>): Promise<void> {
+    const isGeneral = checkIsGeneral(key);
+    const isCapChange = change.contextCapTokens !== undefined;
+    if (isGeneral) {
+      const current = loadInstanceSettingsForUpdate(getSettingsPath()).compaction;
+      const code = saveInstanceSettingsChange(getSettingsPath(), { compaction: { ...current, ...change } });
+      if (code !== null) {
+        await replyToThread(key, t('update.cmd.writeFailed', { path: getSettingsPath(), code }));
+        return;
+      }
+      if (change.skillsGivenTwiceAlert !== undefined) {
+        await replyToThread(key, t('compactOnIdle.setSkillsTwice', { state: change.skillsGivenTwiceAlert ? t('compactOnIdle.on') : t('compactOnIdle.off') }));
+        return;
+      }
+      rearmAllUserIdleTimers(isCapChange);
+    } else {
+      if (change.idleMinutes !== undefined) await getState().setCompactIdleMinutesOverride(key, change.idleMinutes);
+      if (change.contextCapTokens !== undefined) await getState().setCompactContextCapOverride(key, change.contextCapTokens);
+      armUserIdleTimer(key, { isStaggered: false });
+    }
+    const picker = getCompactOnIdlePickerState(key, isGeneral);
+    const line = isCapChange ? getCapLine(picker) : getTimerLine(picker);
+    await replyToThread(key, isGeneral ? t('compactOnIdle.appliedForAll', { line }) : `✅ ${line}`);
+  }
+
+  function getCompactOnIdlePickerState(key: SessionKey, isGeneral: boolean): CompactOnIdlePickerState {
+    const state = getState();
+    const name = isGeneral ? claudeJsonStreamAdapterName : getThreadAdapter(key).name;
+    return {
+      hasTimer: name === claudeJsonStreamAdapterName || name === openCodeAdapterName,
+      hasCap: checkIsJsonStreamBackend(name),
+      isOpenCode: name === openCodeAdapterName,
+      compactionSettings: getCompactionSettings(key),
+      isIdleEnabled: isGeneral ? state.getCompactOnIdleGlobalDefault() : state.checkIsCompactOnIdleEnabled(key),
+      growthTokens: isGeneral ? state.getCompactGrowthGlobalDefault() : state.getCompactGrowthTokens(key),
+      isSummaryEnabled: isGeneral ? state.getCompactSummaryGlobalDefault() : state.checkIsCompactSummaryEnabled(key),
+      isSelfReviewEnabled: isGeneral ? state.getCompactSelfReviewGlobalDefault() : state.checkIsCompactSelfReviewEnabled(key),
+      own: {
+        enabled: !isGeneral && state.getCompactOnIdleOverride(key) !== undefined,
+        timer: !isGeneral && state.getCompactIdleMinutesOverride(key) !== undefined,
+        growth: !isGeneral && state.getCompactGrowthOverride(key) !== undefined,
+        cap: !isGeneral && state.getCompactContextCapOverride(key) !== undefined,
+        summary: !isGeneral && state.getCompactSummaryOverride(key) !== undefined,
+        selfReview: !isGeneral && state.getCompactSelfReviewOverride(key) !== undefined,
+      },
+    };
+  }
+
+  function getSettingLine(line: string, isOwn: boolean): string {
+    return isOwn ? t('compactOnIdle.ownLine', { line }) : line;
+  }
+
+  function getTimerLine(picker: CompactOnIdlePickerState): string {
+    const minutes = picker.compactionSettings.idleMinutes;
+    return getSettingLine(minutes ? t('compactOnIdle.idleMinutesLine', { minutes }) : t('compactOnIdle.idleMinutesOffLine'), picker.own.timer);
+  }
+
+  function getCapLine(picker: CompactOnIdlePickerState): string {
+    const cap = getDisplayedCap(picker);
+    return getSettingLine(cap === null ? t('compactOnIdle.contextCapAutoLine') : t('compactOnIdle.contextCapLine', { tokens: formatPickerTokens(cap) }), picker.own.cap);
+  }
+
+  /** Lines follow the keyboard. The explanation distinguishes sleeping Claude from backends with no idle stop. */
+  function buildCompactOnIdleTitle(isGeneral: boolean, picker: CompactOnIdlePickerState): string {
+    const { own, isIdleEnabled, hasTimer, hasCap, compactionSettings } = picker;
+    const tokens = formatPickerTokens(picker.growthTokens);
+    const isTimed = hasTimer && compactionSettings.idleMinutes > 0;
+    const isSleepingClaude = hasTimer && hasCap;
+    const note = isSleepingClaude
+      ? !isIdleEnabled ? 'compactOnIdle.noteClaudeOff' : isTimed ? 'compactOnIdle.noteClaudeTimer' : 'compactOnIdle.noteClaudeNoTimer'
+      : !isIdleEnabled ? 'compactOnIdle.noteOtherOff' : isTimed ? 'compactOnIdle.noteOtherTimer' : 'compactOnIdle.noteOtherNoTimer';
+    const heading = t(isGeneral ? 'compactOnIdle.titleGeneral' : 'compactOnIdle.title', { state: t(isIdleEnabled ? 'compactOnIdle.on' : 'compactOnIdle.off') });
+    const lines = [
+      hasTimer && getTimerLine(picker),
+      getSettingLine(t('compactOnIdle.growthLine', { tokens }), own.growth),
+      hasCap ? getCapLine(picker) : picker.isOpenCode && t('compactOnIdle.contextCapClaudeOnlyLine'),
+      getSettingLine(t('compactOnIdle.summaryLine', { state: t(picker.isSummaryEnabled ? 'compactOnIdle.yes' : 'compactOnIdle.no') }), own.summary),
+      getSettingLine(t('compactOnIdle.selfReviewLine', { state: t(picker.isSelfReviewEnabled ? 'compactOnIdle.yes' : 'compactOnIdle.no') }), own.selfReview),
+      isGeneral && t('compactOnIdle.skillsTwiceLine', { state: t(compactionSettings.isSkillsGivenTwiceAlertEnabled ? 'compactOnIdle.on' : 'compactOnIdle.off') }),
+    ];
+    const notes = [
+      isIdleEnabled && isTimed && t('compactOnIdle.noteTimerStart'),
+      t(note, { tokens }),
+      hasCap && t(getDisplayedCap(picker) === null ? 'compactOnIdle.noteCapAuto' : 'compactOnIdle.noteCap'),
+      t('compactOnIdle.noteGrowth'),
+      isGeneral && t('compactOnIdle.noteGeneral'),
+    ];
+    return [getSettingLine(heading, own.enabled), lines.filter(Boolean).join('\n'), notes.filter(Boolean).join('\n')].join('\n\n');
   }
 
   /**
@@ -1941,6 +1977,10 @@ export function createCompaction(ports: CompactionPorts) {
     const key = await authoriseContext(ctx);
     if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
     const isGeneral = checkIsGeneral(key);
+    if (!isGeneral && getThreadCompactRoute(key) === 'notSupported') {
+      await ctx.answerCbQuery(t('compactOnIdle.unsupported'));
+      return;
+    }
     // Answer the tap BEFORE the confirmation: it waits in the paced send queue, which under a 429 can
     // outlive the callback, and a late answer throws — skipping the keyboard re-render below.
     await ctx.answerCbQuery();
@@ -2098,10 +2138,9 @@ export function createCompaction(ports: CompactionPorts) {
 
     // `/compact_on_idle` — toggle auto-compaction after ~55 min idle. Regular topic
     // → per-thread override; General → the instance-wide default. Bare → a picker:
-    // Enable/Disable, plus a Show/Hide row for the `/compact_summary` setting, which
+    // Timer, cap, growth, Enable/Disable, plus a row for the `/compact_summary` setting, which
     // is what decides whether an idle compaction ends in one line or with the whole
-    // summary, and one for `/compact_self_review` (the self-review section; ✓ on current). Only meaningful for an agent topic with an active
-    // session (terminal / unbound → the "nothing to compact" reply).
+    // summary, and one for `/compact_self_review` (the self-review section; ✓ on current). Available in sleeping topics too.
     command('compact_on_idle', async (_ctx, key, parsed) => {
       const arg = parsed.args.join(' ').toLowerCase();
       const isGeneral = checkIsGeneral(key);
@@ -2206,21 +2245,32 @@ export function createCompaction(ports: CompactionPorts) {
       });
     });
 
-    // The instance-wide rows: General only (a topic's picker has no such buttons, so a tap from a topic is a stale or forged one), and
-    // only a value the picker offers.
+    // Check both the preset and the current backend: an old keyboard can outlive an adapter switch.
     bot.action(new RegExp(`^${idleMinutesButtonPrefix}(\\d+)$`), (ctx) => {
       const minutes = Number(ctx.match[1]);
       return handleCompactOnIdleCallback(ctx, async (key, isGeneral) => {
-        if (isGeneral && (minutes === noValueButtonNumber || userIdleCompactionMinutePresets.includes(minutes))) await applyCompactionSetting(key, { idleMinutes: minutes });
+        if (getCompactOnIdlePickerState(key, isGeneral).hasTimer && (minutes === noValueButtonNumber || userIdleCompactionMinutePresets.includes(minutes))) await applyCompactionSetting(key, { idleMinutes: minutes });
       });
     });
 
     bot.action(new RegExp(`^${contextCapButtonPrefix}(\\d+)$`), (ctx) => {
       const tokens = Number(ctx.match[1]);
       return handleCompactOnIdleCallback(ctx, async (key, isGeneral) => {
-        if (isGeneral && (tokens === noValueButtonNumber || contextCapPresetTokens.includes(tokens))) await applyCompactionSetting(key, { contextCapTokens: tokens === noValueButtonNumber ? null : tokens });
+        if (!getCompactOnIdlePickerState(key, isGeneral).hasCap) return;
+        if (tokens === (isGeneral ? noValueButtonNumber : maxContextCapTokens) || contextCapPresetTokens.includes(tokens)) {
+          await applyCompactionSetting(key, { contextCapTokens: tokens === noValueButtonNumber ? null : tokens });
+        }
       });
     });
+
+    bot.action('coi_same', (ctx) => handleCompactOnIdleCallback(ctx, async (key, isGeneral) => {
+      if (isGeneral || !Object.values(getCompactOnIdlePickerState(key, false).own).some(Boolean)) return;
+      await getState().clearCompactionOverrides(key);
+      armThreadIdleTimer(key, { isRealActivity: false });
+      armUserIdleTimer(key, { isStaggered: false });
+      syncThreadCompactSelfReviewFlags(key);
+      await replyToThread(key, t('compactOnIdle.setSameAsGeneral'));
+    }));
 
     bot.action('coi_sum_on', (ctx) => handleCompactOnIdleCallback(ctx, async (key, isGeneral) => {
       await replyToThread(key, await applyCompactSummary(key, isGeneral, true));
@@ -2238,7 +2288,7 @@ export function createCompaction(ports: CompactionPorts) {
       await replyToThread(key, await applyCompactSelfReview(key, isGeneral, false));
     }));
 
-    // Instance-wide like the wait and the cap: General only, a tap from a topic is a stale or forged one.
+    // Instance-wide: General only, a tap from a topic is a stale or forged one.
     bot.action(skillsTwiceOnButtonData, (ctx) => handleCompactOnIdleCallback(ctx, async (key, isGeneral) => {
       if (isGeneral) await applyCompactionSetting(key, { skillsGivenTwiceAlert: true });
     }));
@@ -2259,6 +2309,7 @@ export function createCompaction(ports: CompactionPorts) {
   }
 
   return {
+    getCompactionSettings,
     checkIsThreadCompacting,
     noteThreadActivity,
     notePersonClock,

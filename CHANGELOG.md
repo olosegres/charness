@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**Each topic can now choose its own compaction timer and Claude context cap in `/compact_on_idle`.** Choose up to 120 minutes or the full 1000k window, or reset all six choices to General’s defaults. A quiet Claude session still sleeps after about 55 minutes.
+
 **Claude topics no longer skip automatic compaction before sleep when the agent replies only through the send tool.** Charness counts those replies even after an interrupted turn. Replies that finish while Charness restarts also count, using their original time.
 
 **Charness now tells agents to set up a check or reminder before promising you one.** A note in a task alone won’t wake the agent when a release ships or someone replies to a comment.

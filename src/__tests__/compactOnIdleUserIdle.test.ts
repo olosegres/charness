@@ -3,7 +3,7 @@
  * (`connectors/telegram/commands/compaction.ts`) wired to the command harness (`commandModuleHarness.ts`) and a stub json-stream
  * adapter whose liveness, work and launch window the test sets. The owner's ask (2026-12-14): «faster compaction of the main charness
  * sessions after 30 minutes of inactivity (no new user messages) — configurable». Proven here, with the window cut to a fraction of a
- * second:
+ * second, and in fake time with the actual per-topic minutes and a reloaded store:
  *
  *   • the mark counts from a PERSON's message (`notePersonClock`): the agent's own turns after it — a worker's wake, a scheduled run —
  *     neither move it nor hold it back, and at the mark the idle, warm process is compacted once (the idle compaction's own notice),
@@ -28,6 +28,8 @@ import type { AgentAdapter, AgentSession, CompactionResult, PendingQuestionState
 import { keyToString, type SessionKey } from '../sessionKey';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { enDict } from '../i18n/en';
+import { StateStore } from '../state';
+import { getTestDataDir } from './testOwnedDirectory';
 import { createCommandHarness, harnessGroup, harnessThreadId, type CommandHarness } from './commandModuleHarness';
 
 const waitStepMs = 10;
@@ -89,12 +91,14 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
   const pendingQuestions = new Map<string, PendingQuestionState>();
   const originalLog = console.log;
 
-  function createModule(): ReturnType<typeof createCompaction> {
+  function createModule(isRealWindow = false, state = harness.state): ReturnType<typeof createCompaction> {
     const module = createCompaction({
       ...harness.core,
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
       ...harness.compactionSettingsPorts,
-      userIdleWindowOverrideMs: userIdleWindowMs,
+      getState: () => state,
+      checkIsGeneral: (topic) => topic.space !== key.space,
+      userIdleWindowOverrideMs: isRealWindow ? null : userIdleWindowMs,
       userIdleSettleMs: settleMs,
       startTypingLoader: () => {},
       forwardPromptToAgent: async () => {},
@@ -102,7 +106,7 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
       clearPendingQuestion: () => {},
       closeQuestionMessage: async () => true,
       setQuestionAsideAtIdle: async () => false,
-      idleWindowMs: idleMarkWindowMs,
+      idleWindowMs: isRealWindow ? 55 * 60_000 : idleMarkWindowMs,
       checkIsLimitWaitArmed: () => false,
       suspendThreadSession: async () => {
         steps.push('stop');
@@ -149,8 +153,95 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
     console.log = originalLog;
     for (const module of modules.splice(0)) module.clearThreadCompaction(key);
     await harness.state.clearCompactIdleTracking(key);
+    harness.replies.length = 0;
+    await harness.state.clearCompactionOverrides(key);
+    // A native debounce handle must never be cleared inside the next mock clock (their timer IDs can overlap).
+    await harness.state.flush();
     harness.writeSettings({ compaction: { idleMinutes: 30 } });
     steps = [];
+  });
+
+  for (const [minutes, general, expected] of [[15, 0, 15], [60, 30, 60], [120, 30, 120], [0, 15, 0], [null, 30, 30]] as const) {
+    it(`a warm conversation after restart: topic ${minutes}, General ${general}, first compaction at ${expected || 'no timer'}`, async ({ mock }) => {
+      const topic: SessionKey = minutes === null ? { platform: 'jira', space: 'TEST', thread: 'TEST-1' } : key;
+      await harness.state.setAgent(topic, { name: claudeJsonStreamAdapterName, claudeSessionId: 'saved' });
+      await harness.state.setCompactIdleMinutesOverride(topic, minutes);
+      await harness.state.flush();
+      const state = new StateStore(getTestDataDir());
+      await state.init();
+      harness.writeSettings({ compaction: { idleMinutes: general } });
+      adapter = new UserIdleStubAdapter();
+      const module = createModule(true, state);
+      const start = Date.now();
+      mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+      module.notePersonClock(topic);
+      const minute = 60_000;
+      for (let elapsed = 0; elapsed < (expected || 120); elapsed += 15) {
+        module.noteThreadActivity(topic);
+        state.noteCompactIdleTurnEnd(topic);
+        state.noteCompactIdleContext(topic, { firstCallContextTokens: 10_000, lastContextTokens: 80_000 });
+        mock.timers.tick(15 * minute - 1);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.deepEqual(adapter.compactedAt, []);
+        mock.timers.tick(1);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      assert.deepEqual(adapter.compactedAt, expected ? [start + expected * minute] : []);
+      module.clearThreadCompaction(topic);
+      await state.flush();
+    });
+  }
+
+  it('a quiet 120-minute topic compacts and sleeps at 55 minutes', async ({ mock }) => {
+    mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+    await harness.state.setCompactIdleMinutesOverride(key, 120);
+    adapter = new UserIdleStubAdapter();
+    const module = createModule(true);
+    module.notePersonClock(key);
+    module.noteThreadActivity(key);
+    runAgentTurn(module);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    mock.timers.tick(55 * 60_000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(adapter.compactedAt.length, 1);
+    assert.deepEqual(steps, ['stop']);
+    await harness.state.flush();
+  });
+
+  it('old picker taps recheck a passed timer on shortening, reset, and a staggered General cap change after a small turn', async ({ mock }) => {
+    mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+    const module = createModule(true);
+    module.registerCompactionCallbacks();
+    const picker = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'settings');
+    for (const data of ['coi_min_15', 'coi_same', 'coi_cap_400000', 'coi_cap_600000', 'coi_cap_200000']) {
+      adapter = new UserIdleStubAdapter();
+      const isCap = data.startsWith('coi_cap');
+      await harness.state.clearCompactIdleTracking(key);
+      await harness.state.setCompactIdleMinutesOverride(key, isCap ? 15 : 120);
+      const hasOwnCap = data === 'coi_cap_600000';
+      await harness.state.setCompactContextCapOverride(key, hasOwnCap ? 400_000 : null);
+      module.notePersonClock(key);
+      module.noteThreadActivity(key);
+      harness.state.noteCompactIdleTurnEnd(key);
+      harness.state.noteCompactIdleContext(key, { firstCallContextTokens: 10_000, lastContextTokens: isCap ? 11_000 : 90_000 });
+      mock.timers.tick(31 * 60_000);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(adapter.compactedAt.length, 0);
+      adapter.isBusy = data === 'coi_cap_200000';
+      adapter.checkIsLaunchWindowStale = () => (harness.state.getCompactContextCapOverride(key) ??
+        harness.compactionSettingsPorts.readCompactionSettings().contextCapTokens) !== (hasOwnCap ? 400_000 : null);
+      if (isCap) await harness.asForeignChat(() => harness.tapButton(picker, data));
+      else await harness.tapButton(picker, data);
+      mock.timers.tick(1);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(adapter.compactedAt.length, isCap ? 0 : 1, data);
+      mock.timers.tick(12 * 60_000);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(adapter.isActive, data !== 'coi_cap_400000', data);
+      assert.equal(adapter.compactedAt.length, hasOwnCap || adapter.isBusy ? 0 : 1, data);
+      module.clearThreadCompaction(key);
+    }
+    await harness.state.flush();
   });
 
   it('counts from the person\'s message, not from the agent\'s later turns: worker wakes going on past the mark do not hold it back — compacted at the mark, at most once per window, its notice posted, the process kept', async () => {

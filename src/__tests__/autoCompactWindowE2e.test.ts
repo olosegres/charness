@@ -14,6 +14,7 @@
  *     is the CLI's own default, no window of the user's: the launch still carries the full one
  *   → a topic bound to a sub-folder of a repository keeps the window set in the repository ROOT's `.claude/settings.local.json`
  *   → General's «off» reaches a topic without a choice of its own; the topic's own «on» brings the window back
+ *   → A topic overrides the cap, then returns to General; General can clear it with Auto.
  *   → General sets a context cap of 400k (`/compact_on_idle` → `coi_cap_400000`): every launch carries it, in a file named by it —
  *     a topic whose idle compaction is off too —, a smaller window of the user's own (300k in the project's settings) keeps its own, and
  *     no launch is handed `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (every process the agent starts would inherit it)
@@ -35,6 +36,7 @@ import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { fakeClaudeLogFileNames, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
 import {
+  isolatedSettingsFileName,
   builtCliPath,
   createIsolatedInstanceLayout,
   exitOnSignal,
@@ -267,9 +269,9 @@ describe('The full auto-compact window end to end: built charness, fake Bot API'
   });
 
   it('General sets a 400k context cap: every launch carries it in a file named by it — idle compaction off too —, a smaller window of the user\'s own keeps its own, and no launch gets the variable', async () => {
-    const picker = await general.sendAndAwaitReply('/compact_on_idle', '📐 Context cap: full model window');
+    const picker = await general.sendAndAwaitReply('/compact_on_idle', '📐 Cap: auto');
     await general.tapAndAwaitAnswer(picker, 'coi_cap_400000');
-    await general.waitForMessage('the cap confirmation', (message) => message.text.startsWith('✅ Context cap: 400'));
+    await general.waitForMessage('the cap confirmation', (message) => message.text.startsWith('✅ 📐 Cap: 400k'));
 
     // The first topic follows General's «off»: with a cap the launch carries it all the same.
     await restartSession(first);
@@ -290,5 +292,30 @@ describe('The full auto-compact window end to end: built charness, fake Bot API'
       assert.ok((launch.envNames ?? []).includes('PATH'), 'precondition: the launch\'s variable names were recorded');
       assert.ok(!(launch.envNames ?? []).includes('CLAUDE_CODE_AUTO_COMPACT_WINDOW'), `the launch of ${launch.pid} has no window variable`);
     }
+  });
+
+  it('one topic can choose a smaller or full window and reset; General can restore the CLI default', async () => {
+    const picker = await first.sendAndAwaitReply('/compact_on_idle', '📐 Cap: 400k');
+    for (const [button, tokens] of [['200k', 200_000], ['1000k', 1_000_000], ['All as in General', 400_000]] as const) {
+      await first.tapAndAwaitAnswer(picker, first.getButtonData(picker, button));
+      await first.waitForMessageText(`picker shows ${tokens}`, picker, (text) => text.includes(`📐 Cap: ${tokens / 1000}k`) && text.includes('(only here)') === (tokens !== 400_000));
+      await restartSession(first);
+      assert.equal((await askAgentAndReadLaunch(firstThreadId)).launchSettingsAutoCompactWindow, tokens);
+      const saved = JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8'));
+      assert.equal(saved.compactContextCapOverrides?.[`${group.id}:${firstThreadId}`], tokens === 400_000 ? undefined : tokens);
+      if (tokens === 200_000) {
+        await restartSession(second);
+        assert.equal((await askAgentAndReadLaunch(secondThreadId)).launchSettingsAutoCompactWindow, 400_000);
+      }
+    }
+    assert.ok(first.getKeyboardLabels(picker).flat().includes('All as in General ✓'));
+    const defaults = await general.sendAndAwaitReply('/compact_on_idle', '📐 Cap: 400k');
+    await general.tapAndAwaitAnswer(defaults, general.getButtonData(defaults, 'Auto'));
+    await general.waitForMessageText('no cap when off', defaults, (text) => text.includes('📐 Cap: auto'));
+    assert.ok(general.getKeyboardLabels(defaults).flat().includes('Auto ✓'));
+    const settings = JSON.parse(fs.readFileSync(path.join(path.dirname(getLayout().envFile), isolatedSettingsFileName), 'utf8'));
+    assert.equal(settings.compaction?.contextCapTokens, undefined);
+    await restartSession(first);
+    assert.equal((await askAgentAndReadLaunch(firstThreadId)).launchSettingsAutoCompactWindow, null);
   });
 });

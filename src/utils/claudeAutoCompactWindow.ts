@@ -1,6 +1,6 @@
 /**
  * @description The `autoCompactWindow` a Claude launch of a bot conversation carries: Claude Code's OWN early compaction, moved for a
- * conversation the bot compacts on idle (`/compact_on_idle`), and the instance's context cap (`settings.json`
+ * conversation the bot compacts on idle (`/compact_on_idle`), and its context cap (topic, else `settings.json`
  * `compaction.contextCapTokens`).
  *
  * WHY: Claude Code 2.1.x may compact a 1M-context model at about 400k tokens («Autocompact is on auto, near 400k, for your 1M
@@ -96,8 +96,8 @@ export function checkIsIdleCompactionEnabled(key: SessionKey): boolean {
   return idleCompactionReader(key);
 }
 
-/** The instance's context cap (`settings.json` `compaction.contextCapTokens`); `null` = none. */
-export type ContextCapReader = () => number | null;
+/** The conversation's context cap (topic, else General); `null` = none. */
+export type ContextCapReader = (key: SessionKey) => number | null;
 
 /** Before the bot registers its reader there is no cap. */
 let contextCapReader: ContextCapReader = () => null;
@@ -107,9 +107,9 @@ export function setContextCapReader(reader: ContextCapReader): void {
   contextCapReader = reader;
 }
 
-/** @description The instance's context cap in tokens, `null` for none; read at every launch, so a change reaches the next one. */
-export function getContextCapTokens(): number | null {
-  return contextCapReader();
+/** @description Read at every launch and when checking for a stale launch window. */
+export function getContextCapTokens(key: SessionKey): number | null {
+  return contextCapReader(key);
 }
 
 /**

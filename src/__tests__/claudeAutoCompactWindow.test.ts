@@ -16,6 +16,7 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import {
+  getContextCapTokens, setContextCapReader,
   checkIsLaunchAutoCompactWindowStale,
   claudeFullAutoCompactWindowTokens,
   getAutoCompactWindowOfSettingsArgument,
@@ -29,6 +30,20 @@ import {
   getClaudeManagedSettingsDir,
   getClaudeSettingsFilePaths,
 } from '../utils/claudeAutoCompactWindow';
+
+it('reads the cap for this conversation, keeping a smaller personal window even under an explicit 1000k', () => {
+  const topic = { platform: 'telegram', space: '1', thread: '2' } as const;
+  setContextCapReader((key) => key === topic ? 1_000_000 : 400_000);
+  try {
+    assert.equal(getContextCapTokens({ ...topic, thread: '3' }), 400_000);
+    const capTokens = getContextCapTokens(topic);
+    assert.equal(capTokens, 1_000_000);
+    const ownWindows = getOwnAutoCompactWindows([getSettingsFileAutoCompactWindows({ autoCompactWindow: 500_000 })]);
+    assert.equal(getLaunchAutoCompactWindow({ capTokens, ownWindows, isIdleCompactionEnabled: false })?.tokens, 500_000);
+  } finally {
+    setContextCapReader(() => null);
+  }
+});
 
 const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-compact-window-'));
 after(() => fs.rmSync(rootDir, { recursive: true, force: true }));

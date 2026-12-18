@@ -250,9 +250,9 @@ describe('The user-idle mark and the context cap end to end: built charness, fak
   });
 
   it('General sets the context cap to 400k: settings.json says so; the live process still runs under the full window it was launched with', async () => {
-    const picker = await general.sendAndAwaitReply('/compact_on_idle', '📐 Context cap: full model window');
+    const picker = await general.sendAndAwaitReply('/compact_on_idle', '📐 Cap: 1000k');
     await general.tapAndAwaitAnswer(picker, 'coi_cap_400000');
-    await general.waitForMessage('the cap confirmation', (message) => message.text.startsWith('✅ Context cap: 400'));
+    await general.waitForMessage('the cap confirmation', (message) => message.text.startsWith('✅ 📐 Cap: 400k'));
     assert.equal(readInstanceSettings().compaction?.contextCapTokens, contextCapTokens);
     assert.equal(getLatestLaunch().launchSettingsAutoCompactWindow, claudeFullAutoCompactWindowTokens, 'no relaunch: the cap waits for the next start');
   });

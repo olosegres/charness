@@ -7397,6 +7397,7 @@ const {
   closeReAskedQuestion,
   syncThreadCompactSelfReviewFlags,
   syncAllCompactSelfReviewFlags,
+  getCompactionSettings,
   registerCompactionCommands,
   registerCompactionCallbacks,
 } = createCompaction({
@@ -18873,8 +18874,7 @@ export async function startBot(): Promise<void> {
   setBotSkillsReader(botSkillsReader);
   // A Claude launch of a conversation the bot compacts on idle holds back the CLI's own early compaction (`/compact_on_idle`).
   setIdleCompactionReader((key) => state.checkIsCompactOnIdleEnabled(key));
-  // Every Claude launch of a conversation carries the instance's context cap when one is set (`/compact_on_idle` in General).
-  setContextCapReader(() => readCompactionSettings().contextCapTokens);
+  setContextCapReader((key) => getCompactionSettings(key).contextCapTokens);
   // Every screen that names a Claude account shows its display name (`/accounts` ✏️), read live off the registry.
   setClaudeProfileLabelReader(() => state.getAllClaudeProfileInfos());
   // The flags the CLI's and OpenCode's own compactions read for `/compact_self_review` follow the saved settings from the start.

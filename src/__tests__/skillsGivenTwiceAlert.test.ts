@@ -4,8 +4,8 @@
  * Bot API, the real state store, recording topic sends, its own `settings.json`):
  *
  *   • the switch is OFF until the operator turns it on: a report from the adapters is then only logged, nothing reaches the topic;
- *   • General's `/compact_on_idle` has its row (instance-wide, like the wait and the cap): a tap writes `settings.json`
- *     `compaction.skillsGivenTwiceAlert`, confirms, re-renders the ✓; a topic's picker shows the line only, and a tap from a topic
+ *   • General's `/compact_on_idle` has its row (instance-wide): a tap writes `settings.json`
+ *     `compaction.skillsGivenTwiceAlert`, confirms, re-renders the ✓; a topic's picker hides the line, and a tap from a topic
  *     changes nothing;
  *   • ON: ONE silent line in the topic — the skills, the extra tokens, roughly — never pinned; a tracker issue's conversation and an
  *     empty report post nothing.
@@ -89,7 +89,7 @@ describe('the skills-given-twice dev warning: its switch and its line, through t
     assert.equal(harness.replies.length, repliesBefore);
   });
 
-  it('General\'s picker has the row, ✓ on «Warnings off»; a tap writes settings.json, confirms and moves the ✓; a topic only shows the line', async () => {
+  it('General\'s picker has the row, ✓ on «Warnings off»; a tap writes settings.json, confirms and moves the ✓; a topic hides the line', async () => {
     isGeneralTopic = true;
     await harness.runCommand('compact_on_idle');
     const shown = harness.replies.at(-1);
@@ -110,7 +110,7 @@ describe('the skills-given-twice dev warning: its switch and its line, through t
     await harness.runCommand('compact_on_idle');
     const topicPicker = harness.replies.at(-1);
     assert.equal(harness.getKeyboardData(topicPicker).flat().some((data) => data.startsWith('coi_st_')), false, 'no instance-wide button in a topic');
-    assert.match(topicPicker?.text ?? '', /a skill twice: ON \(all topics\)/, 'but the line');
+    assert.doesNotMatch(topicPicker?.text ?? '', /Dev warning/);
     await harness.tapButton(picker, 'coi_st_off');
     assert.equal(readStoredSwitch(), true, 'a tap from a topic changes nothing');
   });
