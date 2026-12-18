@@ -13,8 +13,8 @@
  *     compaction of the CLI's or the server's own replaces it, a smaller context drops it, to be read from the new epoch; the
  *     compaction's own turn is never read, and a reading a compaction overtook while the backend answered is dropped;
  *   • a backend that signals no turn end (OpenCode, the tmux Claude) is read once its output has settled;
- *   • the fire compacts a conversation that grew enough and only sleeps one that did not (the stop follows either way, nothing is
- *     posted); a conversation never compacted with no reading is not held back, one that WAS compacted is — a tmux-style topic whose
+ *   • the fire compacts a conversation that grew enough and explains an uncompacted sleep with one silent line;
+ *     a conversation never compacted with no reading is not held back, one that WAS compacted is — a tmux-style topic whose
  *     compaction raises no signal and whose own output re-arms the countdown is compacted once, not at every idle mark;
  *   • a SLEEPING per-turn session woken only by the bot is resumed for its compaction only when the growth is there, and no
  *     countdown is armed once that compaction closed the guard.
@@ -26,6 +26,7 @@
  */
 
 import { EventEmitter } from 'node:events';
+import { enDict } from '../i18n/en';
 import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCompaction } from '../connectors/telegram/commands/compaction';
@@ -149,7 +150,7 @@ describe('the idle compaction waits for the context to grow, through the compact
   const originalLog = console.log;
   const originalWarn = console.warn;
 
-  function createModule(): ReturnType<typeof createCompaction> {
+  function createModule(options: { isWoken?: boolean; isStarting?: boolean; isLimitWait?: boolean } = {}): ReturnType<typeof createCompaction> {
     const module = createCompaction({
       ...harness.core,
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
@@ -161,11 +162,11 @@ describe('the idle compaction waits for the context to grow, through the compact
       closeQuestionMessage: async () => true,
       setQuestionAsideAtIdle: async () => false,
       idleWindowMs,
-      checkIsLimitWaitArmed: () => false,
+      checkIsLimitWaitArmed: () => options.isLimitWait ?? false,
       // The stop after the fire (and a per-turn session's own `turnEnded` stop): the session sleeps.
       suspendThreadSession: async () => {
         steps.push('stop');
-        if (adapter instanceof GrowthStubAdapter) adapter.isActive = false;
+        if (adapter instanceof GrowthStubAdapter) adapter.isActive = options.isWoken ?? false;
       },
       readSleepingContext: async (_key, isBaselineNeeded) => readSleepingContext(isBaselineNeeded),
       checkIsPutToSleep: () => false,
@@ -177,7 +178,7 @@ describe('the idle compaction waits for the context to grow, through the compact
       getThreadAdapter: () => adapter,
       deliverLabel: async () => null,
       resumeSleepingSessionForPrompt: async () => false,
-      checkIsStarting: () => false,
+      checkIsStarting: () => options.isStarting ?? false,
       closeOrphanQuestionMessage: async () => true,
       notePersonActivity: () => {},
     });
@@ -227,6 +228,8 @@ describe('the idle compaction waits for the context to grow, through the compact
     console.warn = originalWarn;
     for (const module of modules.splice(0)) module.clearThreadCompaction(key);
     await harness.state.clearCompactIdleTracking(key);
+    harness.replies.length = 0;
+    harness.deletedMessageIds.length = 0;
     forwardedPrompts = [];
     sleepingReading = null;
     sleepingReads = 0;
@@ -401,9 +404,46 @@ describe('the idle compaction waits for the context to grow, through the compact
     assert.equal(growthAdapter().compactions, 1, `compacted before the sleep; the fire's log: ${logs.join(' | ')}`);
     assert.equal(getTracking().baselineContextTokens, null, 'the compaction dropped the baseline: the next turn that ends reads it again');
     assert.equal(getTracking().lastContextTokens, null);
+    assert.ok(!harness.replies.some(({ text }) => text.startsWith('💤')));
   });
 
-  it('the fire only stops a conversation that grew less than the threshold — nothing compacted, one line in the log saying why, nothing posted, the figures kept for the next idle mark', async () => {
+  it('a new line replaces only this conversation’s previous one, also after a restart', async () => {
+    for (let index = 0; index < 3; index++) {
+      if (index === 2) await harness.state.clearCompactIdleTracking(key);
+      adapter = new GrowthStubAdapter(claudeJsonStreamAdapterName);
+      armTopicAfterTurn(createModule(), { baseline: baselineTokens, last: baselineTokens + 13_056 });
+      await waitUntil('idle stop', () => steps.includes('stop'));
+      assert.match(harness.replies[index].text, /13\s056 tokens/);
+      assert.deepEqual(harness.deletedMessageIds, index ? [harness.replies[0].messageId] : []);
+    }
+  });
+
+  it('no explanation for a wake during the stop, a start underway, OpenCode or per-turn', async () => {
+    for (const options of [{ isWoken: true }, { isStarting: true }, { name: openCodeAdapterName }, { name: claudePerTurnAdapterName }]) {
+      adapter = new GrowthStubAdapter(options.name ?? claudeJsonStreamAdapterName);
+      armTopicAfterTurn(createModule(options), { baseline: baselineTokens, last: baselineTokens });
+      await waitUntil('stop call', () => steps.includes('stop'));
+      assert.equal(harness.replies.length, 0);
+    }
+  });
+
+  it('a first sleep distinguishes no answer, a limit and inherited off', async () => {
+    try {
+      for (const reason of ['noNewAnswers', 'limitWait', 'off'] as const) {
+        steps = [];
+        adapter = new GrowthStubAdapter(claudeJsonStreamAdapterName);
+        await harness.state.setCompactOnIdleGlobalDefault(reason !== 'off');
+        harness.state.noteCompactIdleActivity(key, Date.now() - idleWindowMs + windowLeftMs);
+        createModule({ isLimitWait: reason === 'limitWait' }).rearmThreadIdleTimer(key);
+        await waitUntil('stop', () => steps.includes('stop'));
+        assert.equal(harness.replies.at(-1)?.text, enDict[`compactOnIdle.uncompactedSleep.${reason}`]);
+      }
+    } finally {
+      await harness.state.setCompactOnIdleGlobalDefault(true);
+    }
+  });
+
+  it('the fire only stops a conversation that grew less than the threshold — nothing compacted, one silent explanation, the figures kept for the next idle mark', async () => {
     adapter = new GrowthStubAdapter(claudeJsonStreamAdapterName);
     const module = createModule();
     harness.replies.length = 0;
@@ -412,7 +452,9 @@ describe('the idle compaction waits for the context to grow, through the compact
     await waitUntil('the stop', () => steps.includes('stop'));
     assert.equal(growthAdapter().compactions, 0, 'a context that did not grow enough is not compacted');
     assert.ok(logs.some((line) => line.includes('timer fired but the compaction is skipped: the context grew by')), `the log says why:\n${logs.join('\n')}`);
-    assert.ok(harness.replies.every((reply) => !reply.text.startsWith('🧹')), 'nothing is posted to the topic');
+    assert.equal(harness.replies.length, 1);
+    assert.match(harness.replies[0].text, /^💤 .*29\s999 tokens, I compact from 30k.*\/compact_on_idle$/);
+    assert.deepEqual(harness.replies[0].extra, { disable_notification: true });
     assert.deepEqual(getFigures(), [baselineTokens, grownTokens - 1], 'the figures are kept for the next idle mark');
   });
 
@@ -428,6 +470,7 @@ describe('the idle compaction waits for the context to grow, through the compact
     armTopicAfterTurn(module, null);
     await waitUntil('the second stop', () => steps.includes('stop'));
     assert.equal(growthAdapter().compactions, 0, 'compacted before and unknown: only the stop');
+    assert.equal(harness.replies.at(-1)?.text, enDict['compactOnIdle.uncompactedSleep.growthUnknown']);
     assert.ok(logs.some((line) => line.includes('the context size since the last compaction is not known yet')), `the log says why:\n${logs.join('\n')}`);
   });
 

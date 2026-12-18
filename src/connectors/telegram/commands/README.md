@@ -161,7 +161,9 @@ by agent output, a scheduled run or a worker's wake; armed at a person's message
 a change of the setting; a process under a stale launch window is compacted and then stopped through `suspendThreadSession`; a sleeping one is never
 woken for it), the full-summary post (`postCompactionSummary`) and the deferred compaction the
 `compact_conversation` MCP tool arms. In General a switch is the instance-wide default, in a regular topic that
-topic's override. Execution always goes through
+topic's override. Both automatic stops go through `suspendAtIdle`: only a Telegram json-stream conversation still asleep after the stop
+gets a silent explanation (`getUncompactedSleepReason`). The tracking entry remembers a failed attempt, whether a hold was announced,
+and the last explanation's message id for best-effort replacement after the next successful send. Execution always goes through
 `runThreadCompaction`: only it marks the topic as compacting, so the summary a compaction produces is never
 counted as a turn (a manual compaction used to push the idle stamp back and be compacted again one window
 later). EVERY compaction summary OPENS with the open work of the WHOLE session (`compactionOpenWorkGuidance`: what was worked on at any

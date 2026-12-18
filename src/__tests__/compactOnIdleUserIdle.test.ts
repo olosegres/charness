@@ -208,6 +208,55 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
     await harness.state.flush();
   });
 
+  for (const outcome of ['failed', 'manual recovery', 'success'] as const) {
+    it(`a timer compaction (${outcome}) followed by restart and sleep explains only a failure`, async ({ mock }) => {
+      mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+      adapter = new UserIdleStubAdapter();
+      const compact = adapter.compactContext.bind(adapter);
+      if (outcome !== 'success') adapter.compactContext = async () => ({ ok: false, error: 'test failure' });
+      const module = createModule(true);
+      module.notePersonClock(key);
+      runAgentTurn(module);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      mock.timers.tick(30 * 60_000);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.ok(harness.state.getCompactIdleTracking(key).lastCompactionAt > 0);
+      if (outcome === 'manual recovery') {
+        adapter.compactContext = compact;
+        module.registerCompactionCommands();
+        await harness.runCommand('compact');
+      }
+      module.clearThreadIdleWork(key);
+      await harness.state.flush();
+      const state = new StateStore(getTestDataDir());
+      await state.init();
+      const restarted = createModule(true, state);
+      restarted.rearmThreadIdleTimer(key);
+      mock.timers.tick(55 * 60_000);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.deepEqual(steps, ['stop']);
+      const lines = harness.replies.filter(({ text }) => text.startsWith('💤'));
+      assert.deepEqual(lines.map(({ text }) => text), outcome === 'failed' ? [enDict['compactOnIdle.uncompactedSleep.attemptFailed']] : []);
+      await state.flush();
+    });
+  }
+
+  it('a stale window stop explains a failed timer attempt immediately', async ({ mock }) => {
+    mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+    adapter = new UserIdleStubAdapter();
+    adapter.isLaunchWindowStale = true;
+    adapter.compactContext = async () => ({ ok: false, error: 'failed' });
+    const module = createModule(true);
+    module.notePersonClock(key);
+    runAgentTurn(module);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    mock.timers.tick(30 * 60_000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(steps, ['stop']);
+    assert.deepEqual(harness.replies.map(({ text }) => text), [enDict['compactOnIdle.uncompactedSleep.attemptFailed']]);
+    await harness.state.flush();
+  });
+
   it('old picker taps recheck a passed timer on shortening, reset, and a staggered General cap change after a small turn', async ({ mock }) => {
     mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
     const module = createModule(true);

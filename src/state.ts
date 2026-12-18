@@ -450,6 +450,11 @@ export interface CompactIdleTrackingEntry {
   lastTurnEndAt?: number;
   lastCompactionAt?: number;
   lastHeldMarkAt?: number;
+  /** A silent hold still needs an explanation at sleep; an announced hold already has one. */
+  isHeldMarkAnnounced?: boolean;
+  /** The idle attempt is stamped before it starts; only a known failure needs a correction. */
+  isLastCompactionFailed?: boolean;
+  uncompactedSleepMessageId?: number;
   lastPersonActivityAt?: number;
   /**
    * The context size, in tokens, of the conversation's FIRST model call after its last compaction (input + cache read + cache write
@@ -2473,6 +2478,9 @@ export class StateStore {
     lastTurnEndAt: number;
     lastCompactionAt: number;
     lastHeldMarkAt: number;
+    isHeldMarkAnnounced?: boolean;
+    isLastCompactionFailed?: boolean;
+    uncompactedSleepMessageId?: number;
     /** The user-idle mark's clock (see {@link CompactIdleTrackingEntry.lastPersonActivityAt}); `0` = not known. */
     lastPersonActivityAt: number;
     /** `null`: no turn since the last compaction has been read yet (the context sizes have no zero: 0 tokens is no reading). */
@@ -2490,6 +2498,9 @@ export class StateStore {
       lastTurnEndAt: entry.lastTurnEndAt ?? 0,
       lastCompactionAt: entry.lastCompactionAt ?? 0,
       lastHeldMarkAt: entry.lastHeldMarkAt ?? 0,
+      ...(entry.isHeldMarkAnnounced && { isHeldMarkAnnounced: true }),
+      ...(entry.isLastCompactionFailed && { isLastCompactionFailed: true }),
+      ...(entry.uncompactedSleepMessageId && { uncompactedSleepMessageId: entry.uncompactedSleepMessageId }),
       lastPersonActivityAt: entry.lastPersonActivityAt ?? 0,
       baselineContextTokens: entry.baselineContextTokens ?? null,
       lastContextTokens: entry.lastContextTokens ?? null,
@@ -2556,7 +2567,7 @@ export class StateStore {
       // session's instants describe a context this one no longer has.
       const base: CompactIdleTrackingEntry = existing?.sessionId === sessionId ? existing : this.createCompactIdleEntry(sessionId, now);
       // The context sizes of before the compaction are no longer the conversation's: the next turn that ends starts the baseline over.
-      const { baselineContextTokens: droppedBaseline, lastContextTokens: droppedLast, ...kept } = base;
+      const { baselineContextTokens: droppedBaseline, lastContextTokens: droppedLast, isLastCompactionFailed: droppedFailure, ...kept } = base;
       tracking[k] = { ...kept, sessionId, lastCompactionAt: now };
       this.scheduleSave();
     });
@@ -2585,6 +2596,7 @@ export class StateStore {
       isNewEpoch: reading.isNewEpoch ?? false,
       isBaselineRecheck: reading.isBaselineRecheck ?? false,
     });
+    if (reading.isNewEpoch) delete entry.isLastCompactionFailed;
     if (baseline === null) delete entry.baselineContextTokens;
     else entry.baselineContextTokens = baseline;
     entry.lastContextTokens = reading.lastContextTokens;
@@ -2597,7 +2609,7 @@ export class StateStore {
    * {@link CompactIdleTrackingEntry.lastHeldMarkAt}). Rare — once per held idle period — so it always schedules a save: a
    * restart right after must still know the mark was spent.
    */
-  async setCompactIdleMarkHeldAt(key: SessionKey, now: number = Date.now()): Promise<void> {
+  async setCompactIdleMarkHeldAt(key: SessionKey, now: number = Date.now(), isHeldMarkAnnounced = false): Promise<void> {
     const k = keyToString(key);
     await this.withLock(key, async () => {
       const sessionId = this.getAgentSessionId(k);
@@ -2605,9 +2617,28 @@ export class StateStore {
       const tracking = (this.state.compactIdleTracking ??= {});
       const existing = tracking[k];
       const base = existing?.sessionId === sessionId ? existing : this.createCompactIdleEntry(sessionId, now);
-      tracking[k] = { ...base, sessionId, lastHeldMarkAt: now };
+      tracking[k] = { ...base, sessionId, lastHeldMarkAt: now, isHeldMarkAnnounced };
       this.scheduleSave();
     });
+  }
+
+  /** A newer compaction or a session change can overtake the result. */
+  noteCompactIdleFailure(key: SessionKey, attemptedAt: number): void {
+    const k = keyToString(key);
+    const entry = this.state.compactIdleTracking?.[k];
+    if (!entry || entry.sessionId !== this.getAgentSessionId(k) || entry.lastCompactionAt !== attemptedAt) return;
+    entry.isLastCompactionFailed = true;
+    this.scheduleSave();
+  }
+
+  /** A paced send can finish after /new. Never carry its id into the new conversation. */
+  noteUncompactedSleepMessage(key: SessionKey, sessionId: string, messageId: number): void {
+    const k = keyToString(key);
+    if (sessionId !== this.getAgentSessionId(k)) return;
+    const tracking = (this.state.compactIdleTracking ??= {});
+    if (tracking[k]?.sessionId !== sessionId) tracking[k] = this.createCompactIdleEntry(sessionId, Date.now());
+    tracking[k].uncompactedSleepMessageId = messageId;
+    this.scheduleSave();
   }
 
   /**

@@ -26,6 +26,7 @@ import {
   getWorkingSignalsAtIdle,
   checkIsIdleMarkSpent,
   getIdleFireDecision,
+  getUncompactedSleepReason,
   getPendingWorkRecheckDelayMs,
   checkIsContextGrownEnough,
   compactGrowthPresetTokens,
@@ -227,7 +228,7 @@ function getCheckedLabel(label: string, isChecked: boolean): string {
 }
 
 /** Use k only for exact thousands: a custom threshold must never look like a different preset. */
-function formatPickerTokens(tokens: number): string {
+function formatCompactionTokens(tokens: number): string {
   return tokens > 0 && tokens % tokensPerThousand === 0 ? `${tokens / tokensPerThousand}k` : formatTokenCount(tokens);
 }
 
@@ -245,10 +246,10 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
   });
   const idleMinutesRows = picker.hasTimer ? [waits.slice(0, minutesPerRow), waits.slice(minutesPerRow)] : [];
   const cap = getDisplayedCap(picker);
-  const lastLabel = isGeneral && !picker.isIdleEnabled ? t('compactOnIdle.contextCapAutoButton') : formatPickerTokens(maxContextCapTokens);
+  const lastLabel = isGeneral && !picker.isIdleEnabled ? t('compactOnIdle.contextCapAutoButton') : formatCompactionTokens(maxContextCapTokens);
   const isLastChecked = isGeneral ? contextCapTokens === null || (picker.isIdleEnabled && cap === maxContextCapTokens) : cap === maxContextCapTokens;
   const contextCapRows = picker.hasCap ? [[
-    ...contextCapPresetTokens.map((tokens) => Markup.button.callback(getCheckedLabel(formatPickerTokens(tokens), tokens === cap), `${contextCapButtonPrefix}${tokens}`)),
+    ...contextCapPresetTokens.map((tokens) => Markup.button.callback(getCheckedLabel(formatCompactionTokens(tokens), tokens === cap), `${contextCapButtonPrefix}${tokens}`)),
     Markup.button.callback(getCheckedLabel(lastLabel, isLastChecked), `${contextCapButtonPrefix}${isGeneral ? noValueButtonNumber : maxContextCapTokens}`),
   ]] : [];
   const { isSkillsGivenTwiceAlertEnabled } = picker.compactionSettings;
@@ -264,7 +265,7 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
       Markup.button.callback(t('compactOnIdle.disableButton') + (!picker.isIdleEnabled ? ' ✓' : ''), 'coi_off'),
     ],
     ...idleMinutesRows,
-    compactGrowthPresetTokens.map((tokens) => Markup.button.callback(`+${formatPickerTokens(tokens)}${tokens === picker.growthTokens ? ' ✓' : ''}`, `${growthButtonPrefix}${tokens}`)),
+    compactGrowthPresetTokens.map((tokens) => Markup.button.callback(`+${formatCompactionTokens(tokens)}${tokens === picker.growthTokens ? ' ✓' : ''}`, `${growthButtonPrefix}${tokens}`)),
     ...contextCapRows,
     [
       Markup.button.callback(t('compactOnIdle.summaryShowButton') + (picker.isSummaryEnabled ? ' ✓' : ''), 'coi_sum_on'),
@@ -286,7 +287,7 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
 export interface CompactionPorts
   extends Pick<
     BotCore,
-    'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'editThreadKeyboard' | 'authoriseContext' | 'authoriseSpeaker' | 'withThreadLocale' | 'checkIsGeneral' | 'wakeSleepingSession'
+    'bot' | 'command' | 'getState' | 'replyToThread' | 'deleteThreadMessage' | 'editThreadMessage' | 'editThreadKeyboard' | 'authoriseContext' | 'authoriseSpeaker' | 'withThreadLocale' | 'checkIsGeneral' | 'wakeSleepingSession'
   > {
   startTypingLoader: (key: SessionKey) => void;
   /**
@@ -1038,8 +1039,9 @@ export function createCompaction(ports: CompactionPorts) {
       canSuspend: typeof adapter.suspendSession === 'function',
     });
     if (decision.isIdleMarkHeld) await noteIdleMarkHeld(key, decision.heldNoticeReason);
+    let isCompacted = false;
     if (decision.shouldCompact) {
-      await runIdleCompaction(key, adapter);
+      isCompacted = await runIdleCompaction(key, adapter);
     } else {
       // Log WHICH condition blocked it: this branch was the feature's blind spot —
       // it returned silently, which is why nothing in any log showed the watchdog
@@ -1072,7 +1074,33 @@ export function createCompaction(ports: CompactionPorts) {
       console.log(`[compact-on-idle] ${kStr} process kept: its turn waits on a pending question; the answer re-arms the countdown`);
       return;
     }
+    await suspendAtIdle(key, adapter, { isCompacted, isIdleMarkMissed });
+  }
+
+  /** The stop may keep a busy process or immediately resume it for buffered input. Only explain an actual sleep. */
+  async function suspendAtIdle(key: SessionKey, adapter: AgentAdapter, fire: { isCompacted: boolean; isIdleMarkMissed: boolean }): Promise<void> {
+    const sessionId = getState().getAgent(key)?.claudeSessionId;
     await suspendThreadSession(key);
+    if (fire.isCompacted || !checkIsTelegramKey(key) || adapter.name !== claudeJsonStreamAdapterName) return;
+    if (!sessionId || getState().getAgent(key)?.claudeSessionId !== sessionId || adapter.checkIsActive(key) || checkIsStarting(key)) return;
+    const tracking = getState().getCompactIdleTracking(key);
+    const contextGrowthTokens = getContextGrowthTokens(tracking);
+    const growthThresholdTokens = getState().getCompactGrowthTokens(key);
+    const reason = getUncompactedSleepReason({
+      ...tracking, contextGrowthTokens, growthThresholdTokens,
+      isIdleMarkMissed: fire.isIdleMarkMissed,
+      isEnabled: getState().checkIsCompactOnIdleEnabled(key),
+      isLimitWaitArmed: checkIsLimitWaitArmed(key),
+    });
+    if (!reason) return;
+    const text = t(`compactOnIdle.uncompactedSleep.${reason}`, {
+      growth: contextGrowthTokens === null ? '' : formatCompactionTokens(contextGrowthTokens),
+      threshold: formatCompactionTokens(growthThresholdTokens),
+    });
+    const messageId = await replyToThread(key, text, { disable_notification: true });
+    if (messageId === null || getState().getAgent(key)?.claudeSessionId !== sessionId) return;
+    getState().noteUncompactedSleepMessage(key, sessionId, messageId);
+    if (tracking.uncompactedSleepMessageId) await ports.deleteThreadMessage(key, tracking.uncompactedSleepMessageId);
   }
 
   /**
@@ -1082,10 +1110,11 @@ export function createCompaction(ports: CompactionPorts) {
    */
   async function noteIdleMarkHeld(key: SessionKey, noticeReason: IdleHeldNoticeReason | null): Promise<void> {
     // Remembered — and flushed to disk, the save is debounced — BEFORE the post: a restart or a crash between the two must not post it twice.
-    await getState().setCompactIdleMarkHeldAt(key);
+    const isAnnounced = noticeReason !== null && checkIsTelegramKey(key);
+    await getState().setCompactIdleMarkHeldAt(key, Date.now(), isAnnounced);
     await getState().flush();
     // A tracker issue has no topic to narrate into (R6): the mark is held there all the same, silently.
-    if (noticeReason === null || !checkIsTelegramKey(key)) {
+    if (!isAnnounced) {
       console.log(`[compact-on-idle] ${keyToString(key)} the idle mark is held: its compaction is forgone, nothing to tell the topic`);
       return;
     }
@@ -1228,16 +1257,16 @@ export function createCompaction(ports: CompactionPorts) {
     }
     console.log(`[compact-on-idle] ${kStr} user-idle mark (${getUserIdleWindowMs(key) / msPerMinute} min after a person's last message): ${decision.kind}${decision.reasons.length > 0 ? ` — ${decision.reasons.join(', ')}` : ''}`);
     if (decision.kind === 'none') return;
-    if (decision.kind !== 'stop') await runIdleCompaction(key, adapter);
+    const isCompacted = decision.kind !== 'stop' && await runIdleCompaction(key, adapter);
     if (decision.kind === 'compact') {
       armUserIdleTimer(key, { isStaggered: false });
       return;
     }
-    await stopAfterUserIdleMark(key, adapter);
+    await stopAfterUserIdleMark(key, adapter, isCompacted);
   }
 
   /** Stop a process the user-idle mark found under an old launch window, as the idle stop does — never while it works. */
-  async function stopAfterUserIdleMark(key: SessionKey, adapter: AgentAdapter): Promise<void> {
+  async function stopAfterUserIdleMark(key: SessionKey, adapter: AgentAdapter, isCompacted: boolean): Promise<void> {
     const kStr = keyToString(key);
     if (!adapter.checkIsActive(key) || typeof adapter.suspendSession !== 'function') return;
     const workingSignals = getThreadWorkingSignals(key, adapter);
@@ -1246,21 +1275,22 @@ export function createCompaction(ports: CompactionPorts) {
       return;
     }
     console.log(`[compact-on-idle] ${kStr} stopping the process: its next start takes the launch window in force`);
-    await suspendThreadSession(key);
+    await suspendAtIdle(key, adapter, { isCompacted, isIdleMarkMissed: false });
   }
 
   /**
    * The idle compaction itself (D1): stamp, re-ask a pending question after it, post the outcome. `isForSleep`: the compaction `/sleep` runs
    * before its stop ({@link compactBeforeSleep}) — the same compaction, its notice told as `/sleep`'s, not as the idle mark's.
    */
-  async function runIdleCompaction(key: SessionKey, adapter: AgentAdapter, options: { isForSleep?: boolean } = {}): Promise<void> {
+  async function runIdleCompaction(key: SessionKey, adapter: AgentAdapter, options: { isForSleep?: boolean } = {}): Promise<boolean> {
     const kStr = keyToString(key);
     const hasPendingQuestion = pendingQuestions.has(kStr);
 
     // Stamp `lastCompactionAt` the instant the fire is decided (BEFORE any output), persisted, so a bot restart or a compaction
     // that runs long can't fire a second one: the stamp closes the «has an un-compacted turn» guard, and clears the growth
     // baseline — the next turn that ends starts it over. Awaited: it must be in place BEFORE the compaction starts.
-    await getState().setCompactIdleCompactedAt(key);
+    const attemptedAt = Date.now();
+    await getState().setCompactIdleCompactedAt(key, attemptedAt);
 
     // D1: a pending question at idle → reject it server-side to UNBLOCK the turn
     // (reusing each backend's abort-error swallow via rejectQuestion + SIGINT),
@@ -1288,12 +1318,13 @@ export function createCompaction(ports: CompactionPorts) {
 
     const result = await runThreadCompaction(key, { withClosingSection: true });
     if (!result.ok) {
+      getState().noteCompactIdleFailure(key, attemptedAt);
       console.warn(`[compact-on-idle] ${kStr} compaction failed: ${result.error ?? 'unknown'}`);
       // The compaction failed but the question is already rejected — re-ask it so
       // the user isn't left without the pending decision (no notice: nothing was
       // compacted).
       await postIdleCompactionResult(key, { noticeText: null, summary: null, instructionGaps: null }, reAsked);
-      return;
+      return false;
     }
     await postIdleCompactionResult(
       key,
@@ -1304,6 +1335,7 @@ export function createCompaction(ports: CompactionPorts) {
       },
       reAsked,
     );
+    return true;
   }
 
   /**
@@ -1934,13 +1966,13 @@ export function createCompaction(ports: CompactionPorts) {
 
   function getCapLine(picker: CompactOnIdlePickerState): string {
     const cap = getDisplayedCap(picker);
-    return getSettingLine(cap === null ? t('compactOnIdle.contextCapAutoLine') : t('compactOnIdle.contextCapLine', { tokens: formatPickerTokens(cap) }), picker.own.cap);
+    return getSettingLine(cap === null ? t('compactOnIdle.contextCapAutoLine') : t('compactOnIdle.contextCapLine', { tokens: formatCompactionTokens(cap) }), picker.own.cap);
   }
 
   /** Lines follow the keyboard. The explanation distinguishes sleeping Claude from backends with no idle stop. */
   function buildCompactOnIdleTitle(isGeneral: boolean, picker: CompactOnIdlePickerState): string {
     const { own, isIdleEnabled, hasTimer, hasCap, compactionSettings } = picker;
-    const tokens = formatPickerTokens(picker.growthTokens);
+    const tokens = formatCompactionTokens(picker.growthTokens);
     const isTimed = hasTimer && compactionSettings.idleMinutes > 0;
     const isSleepingClaude = hasTimer && hasCap;
     const note = isSleepingClaude

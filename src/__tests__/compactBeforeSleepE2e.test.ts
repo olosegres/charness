@@ -13,8 +13,7 @@
  *   boot → the topic is bound, its agent started, and one answered turn of a PERSON (context 40 000) is the baseline; the same turn
  *     arms a one-shot scheduler job (the fake agent creates it on the bot's MCP, as an orchestrating agent arms a check) that fires
  *     long after the first sleep
- *   → the topic sits idle: it has not grown, so the idle mark does NOT compact — one line in the console says why, nothing is posted
- *     to the topic — and it only stops the process: the name takes 💤
+ *   → the topic sits idle: it has not grown, so the idle mark does NOT compact. A silent line explains why and the name takes 💤
  *   → the context grows to 80 000 and the scheduler job — not a person — wakes the sleeping conversation: the agent takes one turn
  *   → the topic sits idle again: it grew by 40 000, so the idle mark compacts it (a notice, the agent's `/compact`) BEFORE the second
  *     stop and the second 💤; the baseline is dropped with the compaction
@@ -143,6 +142,8 @@ function countConsoleLines(line: string): number {
 
 /** The notice the idle compaction posts into the topic (its first line). */
 const idleNoticeStart = enDict['compactOnIdle.notice'].split('\n')[0];
+const getSleepExplanations = () => fakeTelegram.calls.filter(({ method, payload }) => method === 'sendMessage' &&
+  payload.message_thread_id === topicThreadId && String(payload.text).startsWith('💤 Asleep without compacting:'));
 
 function countIdleNotices(): number {
   return topic.listMessages().filter((message) => message.text.startsWith(idleNoticeStart)).length;
@@ -237,14 +238,19 @@ describe('The idle compaction waits for the context to grow, and a topic woken o
     assert.equal(readTracking()?.lastContextTokens, baselineContextTokens, 'the first turn of a conversation never compacted is its baseline');
   });
 
-  it('the first idle mark finds no growth: nothing is compacted or posted, one console line says why, and the process is only stopped — the name takes 💤', async () => {
+  it('the first idle mark finds no growth: the process stops, one silent line says why, and the name takes 💤', async () => {
     await getCharness().waitFor('the first idle stop', idleStopTimeoutMs, () => countConsoleLines(getStopLine()) === 1);
     assert.equal(countCompactions(), 0, 'the agent was not asked to /compact');
     assert.equal(countConsoleLines(getCompactedLine()), 0);
     assert.equal(countConsoleLines(getNotGrownSkipLine()), 1, 'the console says the context did not grow');
-    assert.equal(countIdleNotices(), 0, 'nothing is posted to the topic');
+    assert.equal(countIdleNotices(), 0, 'no compaction notice');
+    await getCharness().waitFor('the sleep explanation', replyTimeoutMs, () => getSleepExplanations().length > 0);
+    const lines = getSleepExplanations();
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].payload.disable_notification, true);
+    assert.match(String(lines[0].payload.text), /grew by 0 tokens, I compact from 30k/);
     await getCharness().waitFor(`the topic to be called «${sleepingName}»`, renameTimeoutMs, () => fakeTelegram.getTopicName(topicThreadId) === sleepingName);
-    assert.deepEqual(listNoticeAndSleepCalls(), ['sleep'], 'the first thing of this idle period the topic saw is the sleep');
+    assert.deepEqual(listNoticeAndSleepCalls(), ['sleep']);
     assert.ok(
       !listPrompts().some((prompt) => prompt.text.includes(schedulerJobPrompt)),
       'precondition not met: the scheduler job fired before the first sleep — the box is too loaded for this flow\'s window',
@@ -274,6 +280,7 @@ describe('The idle compaction waits for the context to grow, and a topic woken o
     await getCharness().waitFor('the second 💤', renameTimeoutMs, () => listNoticeAndSleepCalls().filter((call) => call === 'sleep').length >= 2);
     // In the Bot API's order: 💤 (1), the job's turn, the notice, 💤 (2) — the notice is before the second 💤.
     assert.deepEqual(listNoticeAndSleepCalls(), ['sleep', 'notice', 'sleep']);
+    assert.equal(getSleepExplanations().length, 1, 'no second explanation after a compaction');
     const tracking = readTracking();
     assert.equal(tracking?.baselineContextTokens, undefined, 'the compaction dropped the baseline: the next turn that ends starts it over');
     assert.equal(tracking?.lastContextTokens, undefined);
@@ -288,6 +295,7 @@ describe('The idle compaction waits for the context to grow, and a topic woken o
 
     await getCharness().waitFor('the third idle stop', idleStopTimeoutMs, () => countConsoleLines(getStopLine()) === 3);
     assert.equal(countCompactions(), 2, 'the context grew by 75 000 since the first call: compacted again before the sleep');
+    assert.equal(getSleepExplanations().length, 1);
     assert.equal(countConsoleLines(getCompactedLine()), 2);
     assert.equal(countIdleNotices(), 2);
     assert.equal(countConsoleLines(getNotGrownSkipLine()), 1, 'only the first idle mark found no growth');
@@ -319,6 +327,7 @@ describe('The idle compaction waits for the context to grow, and a topic woken o
     await getCharness().waitFor('the compaction at the idle mark, from the figures it measured', idleStopTimeoutMs, () => countConsoleLines(getCompactedLine()) === 1);
     await getCharness().waitFor('the stop after it', idleStopTimeoutMs, () => countConsoleLines(getStopLine()) === 1);
     assert.equal(countCompactions(), 3, 'compacted at the mark although it had no figures: it was measured there');
+    assert.equal(getSleepExplanations().length, 1);
     assert.equal(countIdleNotices(), 3);
     assert.equal(countConsoleLines('the context size since the last compaction is not known yet'), 0, 'never held back as «not measured»');
   });

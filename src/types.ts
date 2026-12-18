@@ -1074,7 +1074,7 @@ export interface AgentAdapter extends EventEmitter {
 
   /**
    * Whether the live process runs under another `autoCompactWindow` than a launch of the conversation would carry now (the
-   * instance's context cap, `utils/claudeAutoCompactWindow.ts`): it read its launch settings once, at its start, so only a new
+   * conversation's context cap, `utils/claudeAutoCompactWindow.ts`): it read its launch settings once, at its start, so only a new
    * launch brings the window in force. The user-idle mark compacts such a process and then stops it. `false` for an unknown launch
    * window and for a conversation that is not live. Optional: only the json-stream backends launch with a window.
    */

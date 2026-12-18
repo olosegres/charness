@@ -1793,3 +1793,25 @@ test('talkers: a re-pair empties the lists of the old group, flushed; the revisi
   assert.ok(store.getTopicTalkers(otherGroupKey).revision > revisionOfTheOldKeyboard + 1, 'an old keyboard of that group stays stale');
   await store.dropTopicTalkersOfOtherChats(getTelegramChatId(key1));
 });
+
+test('idle failure and held announcement survive a restart; later stamps replace them', async () => {
+  const first = createStore();
+  await first.init();
+  await first.setAgent(key1, { name: 'claude-json-stream', claudeSessionId: sessionIdA });
+  await first.setCompactIdleCompactedAt(key1, activityAt);
+  first.noteCompactIdleFailure(key1, activityAt);
+  await first.setCompactIdleMarkHeldAt(key1, activityAt + 1, true);
+  await first.flush();
+  const second = createStore();
+  await second.init();
+  assert.equal(second.getCompactIdleTracking(key1).isLastCompactionFailed, true);
+  assert.equal(second.getCompactIdleTracking(key1).isHeldMarkAnnounced, true);
+  await second.setCompactIdleMarkHeldAt(key1, activityAt + 2, false);
+  assert.ok(!second.getCompactIdleTracking(key1).isHeldMarkAnnounced);
+  await second.setCompactIdleCompactedAt(key1, activityAt + 3);
+  second.noteCompactIdleFailure(key1, activityAt);
+  assert.ok(!second.getCompactIdleTracking(key1).isLastCompactionFailed);
+  second.noteCompactIdleFailure(key1, activityAt + 3);
+  second.noteCompactIdleContext(key1, { firstCallContextTokens: 100, lastContextTokens: 200, isNewEpoch: true });
+  assert.ok(!second.getCompactIdleTracking(key1).isLastCompactionFailed);
+});

@@ -39,7 +39,7 @@
  * A json-stream / per-turn launch also carries the skills restore: {@link skillsRestoreSlotCount} `SessionStart` hooks with
  * the matcher `compact`, each printing one part of the skills the session had loaded (`hooks/claudeSkillsRestoreHook.ts`),
  * chained so the parts land by number. Such a launch also carries the `autoCompactWindow` of `utils/claudeAutoCompactWindow.ts`: the
- * instance's context cap, or — for a conversation the bot compacts on idle — the full window, so the CLI's own early compaction does
+ * conversation's context cap, or — for a conversation the bot compacts on idle — the full window, so the CLI's own early compaction does
  * not cut it short; the value is in the file's name, which is how the bot tells the window a live process runs under.
  * Measured on Claude Code 2.1.322 (`-p`, stream-json): a `SessionStart` `compact` hook runs after EVERY compaction — the
  * CLI's own mid-turn ones and a `/compact` turn — and what it gives as `additionalContext` is in the very next model request,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**Claude topics now explain why they went to sleep without compacting.** One silent message shows the reason, including the actual and required growth when the context grew too little. Charness removes the previous explanation when Telegram allows it.
+
 **Each topic can now choose its own compaction timer and Claude context cap in `/compact_on_idle`.** Choose up to 120 minutes or the full 1000k window, or reset all six choices to General’s defaults. A quiet Claude session still sleeps after about 55 minutes.
 
 **Claude topics no longer skip automatic compaction before sleep when the agent replies only through the send tool.** Charness counts those replies even after an interrupted turn. Replies that finish while Charness restarts also count, using their original time.

@@ -543,6 +543,13 @@ export const enDict: Record<string, string> = {
   'compactOnIdle.notice':
     '🧹 Auto compacted on idle to save tokens via cache.\n/compact_on_idle — turn it off or show the summary.',
   'compactOnIdle.sleepNotice': '🧹 Compacted before /sleep to save tokens via cache.\n/compact_on_idle — turn it off or show the summary.',
+  'compactOnIdle.uncompactedSleep.off': '💤 Asleep without compacting: auto-compact is off. Change it: /compact_on_idle',
+  'compactOnIdle.uncompactedSleep.limitWait': '💤 Asleep without compacting: the account’s usage limit is reached.',
+  'compactOnIdle.uncompactedSleep.noNewAnswers': '💤 Asleep without compacting: there were no new answers yet.',
+  'compactOnIdle.uncompactedSleep.smallGrowth': '💤 Asleep without compacting: the context grew by {growth} tokens, I compact from {threshold}. Change it: /compact_on_idle',
+  'compactOnIdle.uncompactedSleep.attemptFailed': '💤 Asleep without compacting: the attempt to compact ended in an error.',
+  'compactOnIdle.uncompactedSleep.momentMissed': '💤 Asleep without compacting: the bot missed the right moment, and later it is expensive.',
+  'compactOnIdle.uncompactedSleep.growthUnknown': '💤 Asleep without compacting: could not measure how much the context grew.',
   'compactOnIdle.on': 'ON',
   'compactOnIdle.off': 'OFF',
   'compactOnIdle.title': '🧹 Auto-compact in this topic: {state}',

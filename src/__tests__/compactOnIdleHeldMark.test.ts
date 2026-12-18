@@ -14,7 +14,7 @@
  *     mark spent: no second line, no late compaction — the stamp's own survival of a reload is `state.test.ts`'s;
  *   • activity after the held mark opens a new idle period: its mark compacts again;
  *   • a real turn still running at the mark holds it too, but says nothing: its end opens a new idle period anyway;
- *   • the overdue boot fire — the bot was down past the idle window — never compacts either, and only stops the idle process
+ *   • the overdue boot fire — the bot was down past the idle window — never compacts either, and explains the sleep
  *     (the owner's rule again: after the window the cache is cold); with a question that waits for an answer the process is kept and
  *     the countdown is NOT re-armed, or the fire would come back every few minutes for as long as the question waits.
  *
@@ -56,7 +56,8 @@ async function waitUntil(description: string, check: () => boolean): Promise<voi
 
 /** A live conversation whose working signals the test sets: able to compact and to be stopped. */
 class HeldStubAdapter extends EventEmitter implements AgentAdapter {
-  readonly name = 'stub-held-adapter';
+  readonly name = 'claude-json-stream';
+  isActive = true;
   readonly label = 'Stub';
   signals: BackgroundWorkSignal[] = [];
   isBusy = false;
@@ -66,7 +67,7 @@ class HeldStubAdapter extends EventEmitter implements AgentAdapter {
   async resumeSession(): Promise<void> {}
   stopSession(): void {}
   async suspendSession(): Promise<void> {}
-  checkIsActive(): boolean { return true; }
+  checkIsActive(): boolean { return this.isActive; }
   checkIsBusy(): boolean { return this.isBusy; }
   sendInput(): void {}
   sendSignal(): void {}
@@ -107,6 +108,7 @@ describe('the idle mark of a held process: told once, compacted never later', ()
       suspendThreadSession: async (suspendedKey) => {
         steps.push('stop');
         if (adapter.isBusy) module.rearmThreadIdleTimer(suspendedKey);
+        else adapter.isActive = false;
       },
       readSleepingContext: async () => null,
       checkIsPutToSleep: () => false,
@@ -138,6 +140,7 @@ describe('the idle mark of a held process: told once, compacted never later', ()
     await harness.state.clearCompactIdleTracking(key);
     adapter.signals = [];
     adapter.isBusy = false;
+    adapter.isActive = true;
     pendingQuestions.clear();
   });
 
@@ -189,10 +192,12 @@ describe('the idle mark of a held process: told once, compacted never later', ()
     assert.ok(lastHeldMarkAt > lastActivityAt, 'precondition: the mark was held');
     adapter.signals = [];
     harness.state.noteCompactIdleActivity(key, lastHeldMarkAt - 1);
-    module.rearmThreadIdleTimer(key);
+    module.clearThreadIdleWork(key);
+    createModule().rearmThreadIdleTimer(key);
     await waitUntil('the stop after the re-adopt', () => steps.includes('stop'));
     assert.equal(adapter.compactions, 0, 'no compaction long after the mark');
     assert.equal(heldNotices().length, 1, 'the line is not posted again');
+    assert.equal(harness.replies.length, 1, 'no sleep line after an announced hold');
   });
 
   it('activity after a held mark opens a new idle period: its mark compacts again', async () => {
@@ -223,9 +228,13 @@ describe('the idle mark of a held process: told once, compacted never later', ()
     await new Promise((resolve) => setTimeout(resolve, quietMs / 4));
     assert.deepEqual(harness.replies.map((reply) => reply.text), [], 'nothing posted for a turn that is merely still running');
     assert.equal(adapter.compactions, 0);
+    adapter.isBusy = false;
+    createModule().rearmThreadIdleTimer(key);
+    await waitUntil('silent hold followed by sleep', () => steps.includes('stop'));
+    assert.deepEqual(harness.replies.map((reply) => reply.text), [enDict['compactOnIdle.uncompactedSleep.momentMissed']]);
   });
 
-  it('the overdue boot fire (the bot was down past the idle window) never compacts: the idle process is only stopped, and nothing is posted', async () => {
+  it('the overdue boot fire (the bot was down past the idle window) never compacts: the idle process stops and the topic is told why', async () => {
     const module = createModule();
     harness.replies.length = 0;
     steps = [];
@@ -239,7 +248,7 @@ describe('the idle mark of a held process: told once, compacted never later', ()
     await waitUntil('the stop of the overdue fire', () => steps.includes('stop'));
     assert.equal(adapter.compactions, 0, 'no compaction: the cache has been cold since the window ended');
     assert.ok(logs.some((line) => line.includes('the idle mark had already passed when the countdown was armed')), `the log says why:\n${logs.join('\n')}`);
-    assert.deepEqual(harness.replies.map((reply) => reply.text), [], 'nothing posted: no skip the person would care about');
+    assert.deepEqual(harness.replies.map((reply) => reply.text), [enDict['compactOnIdle.uncompactedSleep.momentMissed']]);
   });
 
   it('an overdue fire with a question that WAITS for an answer keeps the busy process and does not re-arm: the fire does not come back every few minutes for as long as the question waits (review)', async () => {
@@ -307,6 +316,8 @@ describe('the idle mark of a held process: told once, compacted never later', ()
       await waitUntil('the held fire', () => logs.some((line) => line.includes('nothing to tell the topic')));
       const tracking = harness.state.getCompactIdleTracking(trackerKey);
       assert.ok(tracking.lastHeldMarkAt > tracking.lastActivityAt, 'held');
+      adapter.signals = [];
+      await waitUntil('the tracker process stops', () => steps.includes('stop'));
       assert.deepEqual(harness.replies.map((reply) => reply.text), [], 'nothing posted for a tracker issue');
     } finally {
       module.clearThreadCompaction(trackerKey);

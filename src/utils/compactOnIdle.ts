@@ -334,6 +334,32 @@ export function checkIsIdleMarkSpent(input: { lastActivityAt: number; lastHeldMa
   return input.lastHeldMarkAt > input.lastActivityAt;
 }
 
+/** After an automatic stop, explain this pause only if no compaction or hold notice already did. */
+export function getUncompactedSleepReason(input: {
+  lastActivityAt: number;
+  lastHeldMarkAt: number;
+  lastCompactionAt: number;
+  lastTurnEndAt: number;
+  isHeldMarkAnnounced?: boolean;
+  isLastCompactionFailed?: boolean;
+  isEnabled: boolean;
+  isLimitWaitArmed: boolean;
+  isIdleMarkMissed: boolean;
+  contextGrowthTokens: number | null;
+  growthThresholdTokens: number;
+}) {
+  const isHeld = checkIsIdleMarkSpent(input);
+  if (isHeld && input.isHeldMarkAnnounced) return null;
+  const hasNewAnswer = input.lastTurnEndAt > input.lastCompactionAt;
+  if (input.lastCompactionAt > 0 && !input.isLastCompactionFailed && !hasNewAnswer && !input.isLimitWaitArmed) return null;
+  if (!input.isEnabled) return 'off';
+  if (input.isLimitWaitArmed) return 'limitWait';
+  if (!hasNewAnswer) return input.isLastCompactionFailed ? 'attemptFailed' : 'noNewAnswers';
+  if (input.contextGrowthTokens !== null && input.contextGrowthTokens < input.growthThresholdTokens) return 'smallGrowth';
+  if (input.isIdleMarkMissed || isHeld) return 'momentMissed';
+  return 'growthUnknown';
+}
+
 /** What the idle timer does when it fires: the compaction half and the stop half, each with its reasons. */
 export interface IdleFireDecision {
   /** Run the idle compaction (D1). */

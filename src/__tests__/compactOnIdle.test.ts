@@ -66,7 +66,7 @@ import {
   compactionClosingEndMarker,
   getPendingWorkRecheckDelayMs,
   pendingWorkRecheckMarginMs,
-  userIdleCompactionMinutePresets, contextCapPresetTokens,
+  getUncompactedSleepReason, userIdleCompactionMinutePresets, contextCapPresetTokens,
 } from '../utils/compactOnIdle';
 
 test('timer and cap presets before the scope-specific last button', () => {
@@ -1383,4 +1383,28 @@ test('getStaggeredOverdueDelayMs: the idle mark\'s overdue stagger, reused by th
   assert.equal(getStaggeredOverdueDelayMs({ threadKeyString: 'k', windowMs: 2 * userIdleWindowMs, referenceWindowMs: userIdleWindowMs }), full);
   const shortRatio = 10_000 / userIdleWindowMs;
   assert.ok(getStaggeredOverdueDelayMs({ threadKeyString: 'k', windowMs: 10_000, referenceWindowMs: userIdleWindowMs }) < Math.round(compactIdleOverdueMinDelayMs * shortRatio) + Math.round(compactIdleOverdueSpreadMs * shortRatio));
+});
+
+
+test('a sleep explains the first applicable cause unless the chat already explains this pause', () => {
+  const base = {
+    lastTurnEndAt: 0, lastCompactionAt: 0, lastActivityAt: 2, lastHeldMarkAt: 0,
+    isEnabled: true, isLimitWaitArmed: false, isIdleMarkMissed: false,
+    contextGrowthTokens: null, growthThresholdTokens: 30_000,
+  };
+  const compacted = { ...base, lastCompactionAt: 1 };
+  const answered = { ...compacted, lastTurnEndAt: 2 };
+  const held = { ...answered, lastHeldMarkAt: 3 };
+  assert.equal(getUncompactedSleepReason(base), 'noNewAnswers');
+  assert.equal(getUncompactedSleepReason({ ...base, isLimitWaitArmed: true }), 'limitWait');
+  assert.equal(getUncompactedSleepReason({ ...base, isLimitWaitArmed: true, isEnabled: false }), 'off');
+  assert.equal(getUncompactedSleepReason({ ...compacted, isEnabled: false }), null);
+  assert.equal(getUncompactedSleepReason({ ...compacted, isLastCompactionFailed: true }), 'attemptFailed');
+  assert.equal(getUncompactedSleepReason({ ...compacted, isLastCompactionFailed: true, isLimitWaitArmed: true }), 'limitWait');
+  assert.equal(getUncompactedSleepReason({ ...answered, isLastCompactionFailed: true }), 'growthUnknown');
+  assert.equal(getUncompactedSleepReason({ ...answered, isIdleMarkMissed: true }), 'momentMissed');
+  assert.equal(getUncompactedSleepReason(held), 'momentMissed');
+  assert.equal(getUncompactedSleepReason({ ...held, contextGrowthTokens: 29_999 }), 'smallGrowth');
+  assert.equal(getUncompactedSleepReason({ ...held, isHeldMarkAnnounced: true, isEnabled: false }), null);
+  assert.equal(getUncompactedSleepReason({ ...held, lastActivityAt: 4, isHeldMarkAnnounced: true, contextGrowthTokens: 0 }), 'smallGrowth');
 });
