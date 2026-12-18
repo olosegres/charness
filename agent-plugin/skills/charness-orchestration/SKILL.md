@@ -139,6 +139,7 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited (<run-dir>)"; exit 1; }
 - The passing-run video of a new e2e test → `send_file_to_user` (H.264 `.mp4`, sent as a video). Several
   separate items, e.g. one per finished scope → `send_messages_to_user`.
 - Work the user wants later → `schedule_create` with `onceAt` and a prompt that stands on its own.
+- Never say “I'm watching” or promise a reminder until `schedule_create` succeeds.
 - Write for a non-technical reader: the status, then the next steps as a short numbered list of who does what.
 
 ## Talking to peers

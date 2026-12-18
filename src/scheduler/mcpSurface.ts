@@ -45,7 +45,7 @@ import {
   minCheckStatusEveryMinutes,
 } from './checkStatus';
 import { checkIsCheckSchedule, checkIsReminderSchedule } from './deliveryKind';
-import { checkTimeoutSecondsDescription, getScheduleToolWording, isUserRequestedDescription, type ScheduleToolPlatform, type ScheduleToolWording } from './scheduleToolWording';
+import { checkTimeoutSecondsDescription, getScheduleToolWording, isUserRequestedDescription, type ScheduleToolPlatform, type ScheduleToolWording, watchPromiseRule } from './scheduleToolWording';
 import { describePhrasedSchedule, describeSchedule, validateScheduleSpec } from './recurrence';
 import { createStrictToolInput, getUnknownKeysMessageOfUnion, runWithRefusalLogging, type StrictToolInput } from './strictToolInput';
 import { createScheduleForThread } from './store';
@@ -299,11 +299,11 @@ function buildTelegramInstructions(isTodoToolOffered: boolean, remoteRunInstruct
   return `This MCP lets the agent act on its own Telegram topic.
 
 When to use it:
-• The user asks to run/finish a plan or task LATER ("in 2h", "every weekday") → schedule_create. Put the work in \`prompt\`; the future run is a fresh session with no memory of this chat. Not CronCreate / ScheduleWakeup for anything that must happen: they die with your process, which the bot stops when idle. Review / remove jobs → schedule_list / schedule_cancel.
+• Run or finish a plan or task LATER → schedule_create with a self-contained \`prompt\` (fresh session). Not CronCreate / ScheduleWakeup for anything that must happen: they die with your process, which the bot stops when idle. Review / remove jobs → schedule_list / schedule_cancel.
 • You produced a file/chart/screenshot/video to deliver → send_file_to_user (images over ${telegramPhotoMaxSidePx} px go as a file). Videos MUST be H.264 .mp4, never as_file/.webm/.mov (else a GIF or no playback).
 • You deliver SEVERAL discrete messages, or answer a mid-turn message with no [Request] header (plain text may get lost) → send_messages_to_user; a question with buttons in that step repeats the answer briefly. ${sentReplyRuleShortText}
 ${compactConversationInstruction}
-${isTodoToolOffered ? `${todoInstruction}\n` : ''}• You need a watchdog (a service, build, deploy, disk, URL…) → schedule_create with \`checkCommand\` (cron): the bot runs it in this folder, stays silent while it exits 0, and on the first failure says so and wakes you with \`prompt\` + exit code and output tail. NEVER build your own watcher (loop, nohup, sleep, tmux, crontab): it dies with your session or a restart.
+${isTodoToolOffered ? `${todoInstruction}\n` : ''}• ${watchPromiseRule} Watchdog: cron in this folder, silent on 0; first failure alerts and wakes you with \`prompt\`, exit code and output tail. NEVER build your own watcher (loop, nohup, sleep, tmux, crontab): it dies with your session or a restart.
 ${buildTelegramOrchestrationInstruction(isBotSkillsEnabled)}
 ${answerRequestInstruction} An "only when you have a result" header may go unanswered. The requester may not see your plain text: anything they must read goes through answer_request — yet plain text shows too: end the turn WITHOUT a recap.
 ${claudeProfilesInstruction}${remoteRunInstructionText === null ? '' : `\n${remoteRunInstructionText}`}`;
@@ -319,7 +319,8 @@ const jiraFileSendInstruction =
 
 /** What a Jira session's instructions add for scheduling: nothing a fire, a check or a status does is shown on the issue. */
 const jiraScheduleInstruction =
-  '• Something must happen LATER, or you need a watchdog (a service, build, deploy, URL…) → schedule_create (`onceAt` / `cron` + `prompt`; `checkCommand` runs in this folder, silent while it exits 0, wakes you on the first failure): it resumes you in this issue. The bot posts nothing on the issue for it; answer the open request only with a result the requester needs. schedule_list / schedule_cancel. NEVER build your own watcher (loop, nohup, sleep, tmux, crontab): it dies with your session or a restart. Not CronCreate / ScheduleWakeup.';
+  '• Something must happen LATER, or you need a watchdog (a service, build, deploy, URL…) → schedule_create (`onceAt` / `cron` + `prompt`; `checkCommand` runs in this folder, silent while it exits 0, wakes you on the first failure): it resumes you in this issue. ' +
+  `${watchPromiseRule} The bot posts nothing on the issue for it; answer the open request only with a result the requester needs. schedule_list / schedule_cancel. NEVER build your own watcher (loop, nohup, sleep, tmux, crontab): it dies with your session or a restart. Not CronCreate / ScheduleWakeup.`;
 
 /** For a conversation on a tracker: the requester sees nothing but the answers; `extraInstructions` name the platform's own tools. */
 function buildTrackerInstructions(extraInstructions: readonly string[], orchestrationInstruction: string | null): string {
@@ -354,7 +355,10 @@ export function buildMcpServerInstructions(platform: PlatformId | null, offered:
   const render = (remoteRunInstructionText: string | null): string => {
     if (platform === 'telegram') return buildTelegramInstructions(offered.isTodoToolOffered, remoteRunInstructionText, isBotSkillsEnabled);
     const remoteRunInstructions = remoteRunInstructionText === null ? [] : [remoteRunInstructionText];
-    if (platform !== 'jira') return buildTrackerInstructions(remoteRunInstructions, buildTrackerOrchestrationInstruction(isBotSkillsEnabled));
+    if (platform !== 'jira') return buildTrackerInstructions([
+      "• No scheduler here: never say “I'm watching” (a release, a reply to a comment) or promise to notify or remind.",
+      ...remoteRunInstructions,
+    ], buildTrackerOrchestrationInstruction(isBotSkillsEnabled));
     return buildTrackerInstructions([
       ...(offered.isJiraAttachmentToolOffered ? [jiraAttachmentInstruction] : []),
       ...(offered.isJiraFileSendOffered ? [jiraFileSendInstruction] : []),

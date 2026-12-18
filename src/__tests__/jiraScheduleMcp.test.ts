@@ -210,7 +210,7 @@ describe('the schedule tools of a Jira issue: their shape and their words', () =
     const tools = (await (await connectAgent(topicKey)).listTools()).tools;
     const create = findTool(tools, 'schedule_create');
     assert.deepEqual(Object.keys(create.inputSchema.properties ?? {}).slice(-4), ['statusEveryMinutes', 'isUserRequested', 'isPinSilent', 'threadKey']);
-    assert.match(create.description ?? '', /^Schedule a prompt to be delivered to this topic later\./);
+    assert.match(create.description ?? '', /^Schedule a prompt to be delivered to this topic later\./m);
     assert.match(create.description ?? '', /the BOT post a silent status line into the topic every 15 min/);
     assert.deepEqual(Object.keys(findTool(tools, 'schedule_list').inputSchema.properties ?? {}), ['threadKey']);
     assert.equal(findTool(tools, 'schedule_list').description, 'List the scheduled prompts for this topic (id, name, schedule, next run, paused flag).');

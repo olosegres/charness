@@ -20,6 +20,7 @@ import {
   buildSchedulerMcpToken,
   createSchedulerMcpServer,
   getBotMcpToolDigest,
+  getBotMcpToolDefinitions,
   type OptionalBotTools,
   type SchedulerMcpDeps,
   type SchedulerMcpHandle,
@@ -100,6 +101,29 @@ async function readInstructions(scope: SchedulerScope): Promise<string> {
 const threadScope = (key: SessionKey): SchedulerScope => ({ kind: 'thread', threadKey: keyToString(key) });
 
 describe('the instructions built for a platform', () => {
+  for (const platform of ['telegram', 'jira', 'test', null] as const) {
+    it(`${platform ?? 'neutral'}: no watch or reminder promise without a scheduled job, even without skills`, () => {
+      const create = getBotMcpToolDefinitions(buildDeps(), platform).find((tool) => tool.name === 'schedule_create');
+      const promiseRule = /never say “I'm watching” or promise to notify or remind until schedule_create succeeds/i;
+      for (const isBotSkillsEnabled of [true, false]) {
+        const instructions = buildMcpServerInstructions(platform, offered, isBotSkillsEnabled);
+        if (platform === 'telegram' || platform === 'jira') {
+          assert.match(instructions, promiseRule);
+          assert.match(instructions, /watch an event .*a release, a reply to a comment.*checkCommand.*recurring or one-off prompt/i);
+        } else {
+          assert.equal(create, undefined);
+          assert.doesNotMatch(instructions, /schedule_create/);
+          assert.match(instructions, /no scheduler.*never say “I'm watching”.*or promise to notify or remind/i);
+        }
+      }
+      if (platform === 'telegram' || platform === 'jira') {
+        const firstSentence = create?.description?.split('.')[0] ?? '';
+        assert.match(firstSentence, /\bwatch\b/i);
+        assert.match(firstSentence, promiseRule);
+      }
+    });
+  }
+
   it('a Telegram session with the skills on is told to load charness-orchestration TOGETHER WITH its own manager skill — never instead of it — and to watch its workers', () => {
     const instructions = buildMcpServerInstructions('telegram', offered, true);
     assert.ok(instructions.includes(managerSkillHint));

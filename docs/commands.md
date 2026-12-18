@@ -821,6 +821,7 @@ with the thread's last-used backend.
   `schedule_list` / `schedule_cancel` MCP tools (cron, one-shot, or
   N-times; min interval 5 min; up to 30 agent jobs per topic — reminders are
   counted separately, see [`/reminders`](#reminders)).
+- Charness tells the agent to create the job before saying it’s watching for a release or a reply to a comment, or promising a reminder.
 - Restart-safe: timers re-arm at boot; a run missed during downtime fires
   one catch-up annotated with the missed time.
 - **When the woken agent has nothing to say** — a scheduled prompt such as «every hour check the deploy, say only if it is broken» — it may simply end its turn: in a topic that shows answers the run closes without a word, with no reminder and no «could not finish» notice (a message of yours that the agent leaves unanswered is still followed up).

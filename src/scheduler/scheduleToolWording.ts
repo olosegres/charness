@@ -17,8 +17,7 @@ import {
 } from './workerWatch';
 
 /**
- * @description What the three `schedule_*` tools say, per platform. A Telegram topic's wording is the original and stays
- * byte-identical (a moved word changes the tool digest and would reconnect every adopted Telegram process for nothing); a
+ * @description What the three `schedule_*` tools say, per platform. Wording changes affect the tool digest. A
  * tracker conversation (a Jira issue) gets its own: it speaks of «this issue's conversation», never of a topic or a pin,
  * and tells the agent that the bot posts NOTHING on the issue for a scheduled run, a check or a status — a Jira comment
  * always notifies the requester and the issue's watchers, there is no silent one. The sentences both platforms share are
@@ -51,6 +50,10 @@ export const isUserRequestedDescription =
   'true whenever the USER asked for this job — asked to be reminded, ordered a run for later or a repeating one, used /schedule. ' +
   'The operator\'s /sleep, which silences the topic and removes every job that would wake you, keeps such a job. Leave it out for a ' +
   'job you arm for your own work (a continuation, a check-in, a worker watch, a loop).';
+
+/** Keep this first in the tool description so a search finds it even when the client cuts the recipe. */
+export const watchPromiseRule =
+  "To watch an event (a release, a reply to a comment), never say “I'm watching” or promise to notify or remind until schedule_create succeeds (checkCommand if a command can test it, else a recurring or one-off prompt).";
 
 /** The three modes of a schedule and when to pick which — one text for every platform. */
 const scheduleModesText =
@@ -91,6 +94,7 @@ const inferredRunDirText =
 
 const telegramWording: ScheduleToolWording = {
   createDescription:
+    watchPromiseRule + '\n' +
     'Schedule a prompt to be delivered to this topic later. At fire time the bot posts a short silent line ' +
     '(name and schedule, the prompt folded under it) and forwards the prompt to the agent. The line is never pinned.\n\n' +
     scheduleModesText +
@@ -137,6 +141,7 @@ const trackerNoStatusLineText = 'no status line is ever posted on a tracker issu
 
 const jiraWording: ScheduleToolWording = {
   createDescription:
+    watchPromiseRule + '\n' +
     'Schedule a prompt to be delivered to this issue\'s conversation later. At fire time the bot resumes your session here and ' +
     'forwards the prompt to you under a header that names the request it rides. It posts NOTHING on the issue — a comment would ' +
     'notify the requester and the issue\'s watchers — so answer through answer_request only when you have a result the requester needs ' +
