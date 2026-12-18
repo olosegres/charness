@@ -78,6 +78,23 @@ afterEach(() => {
 });
 
 describe('json-stream adapter — a turn the end-turn hook stopped at the send (TGC-69)', () => {
+  it('an interrupt excludes its own result, but a missing abort result cannot veto the next tool-only reply', async () => {
+    const { adapter, session, recorded } = createAdapter();
+    const send = toolUseFrame(sendToolName, 'send', { messages: ['Done'], end_turn: true }) + toolResultFrame('send', deliveredWithEndTurn);
+    await adapter.sendInputAndWait(key, 'first');
+    adapter['onStdout'](session, initFrame + echoFrame('first'));
+    adapter.sendEscape(key);
+    adapter['onStdout'](session, '{"type":"system","subtype":"session_state_changed","state":"running"}\n' + send + hookStoppedResultFrame);
+    assert.equal(recorded.turnEnds[0].isCompletedAgentTurn, false, 'running alone does not clear the interrupt');
+
+    await adapter.sendInputAndWait(key, 'second');
+    adapter['onStdout'](session, initFrame + echoFrame('second'));
+    adapter.sendEscape(key);
+    await adapter.sendInputAndWait(key, 'third');
+    adapter['onStdout'](session, initFrame + echoFrame('third') + send + hookStoppedResultFrame);
+    assert.equal(recorded.turnEnds[1].isCompletedAgentTurn, true, 'the new init retires the previous interrupt');
+  });
+
   it('ends like any finished turn: one turnEnded, not busy, nothing posted after the send, the text streamed before it once', async () => {
     const { adapter, session, recorded } = createAdapter();
     await adapter.sendInputAndWait(key, 'what is the status?');

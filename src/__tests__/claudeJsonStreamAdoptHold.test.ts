@@ -27,6 +27,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { ClaudeJsonStreamAdapter, type StreamSession } from '../adapters/claudeJsonStreamAdapter';
+import { getClaudeTranscriptPath } from '../adapters/claudeCliAdapter';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { buildJsonStreamTmuxSessionName, buildWrapperScript, getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
@@ -247,8 +248,8 @@ describe('a json-stream session adopted at a restart is read only from the boot\
       const session = await adoptLiveProcess(adapter, initLine + errorLine + modelAnswerResultLine, persistedTail, processLaunchedAtMs);
       assert.equal(session.launchedAtMs, processLaunchedAtMs, 'a known process launch must not stand in for unknown turn history');
       adapter.releaseAdoptedTails(distantFirstReadMs);
-      adapter.refreshWorkingState(key);
-      assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true }], 'the partial turn has no recovery proof, even with a successful result and tokens');
+      adapter['pollTailTick'](session);
+      assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: false }], 'a partial result proves neither new work nor recovery');
 
       fs.appendFileSync(session.paths.stdoutFile, initLine + modelAnswerResultLine);
       adapter.refreshWorkingState(key);
@@ -256,14 +257,56 @@ describe('a json-stream session adopted at a restart is read only from the boot\
     });
   }
 
+  it('a restart between the manual compact boundary and its result does not turn summary tokens into new work', async () => {
+    const adapter = new ClaudeJsonStreamAdapter();
+    const boundary = initLine + '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}\n';
+    const result = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', usage: { output_tokens: 0 }, modelUsage: { model: { outputTokens: 50 } } }) + '\n';
+    const ends: TurnEndedEvent[] = [];
+    adapter.on('turnEnded', (_key: SessionKey, event: TurnEndedEvent) => ends.push(event));
+    await adoptLiveProcess(adapter, boundary + result, { sessionId: claudeSessionId, offsetBytes: Buffer.byteLength(boundary), isTurnInFlight: true });
+    adapter.releaseAdoptedTails(distantFirstReadMs);
+    adapter.refreshWorkingState(key);
+    assert.deepEqual(ends, [{ hasInputOnItsWay: false, isCompletedAgentTurn: false }]);
+  });
+
+  it('a tool-only result replayed after an hour counts at its original time; the next live result counts now', async () => {
+    const adapter = new ClaudeJsonStreamAdapter();
+    const ends: TurnEndedEvent[] = [];
+    adapter.on('turnEnded', (_key: SessionKey, event: TurnEndedEvent) => ends.push(event));
+    const hook = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', stop_reason: 'tool_use', terminal_reason: 'hook_stopped', usage: { output_tokens: 43 } }) + '\n';
+    const session = await adoptLiveProcess(adapter, initLine + hook, { sessionId: claudeSessionId, offsetBytes: Buffer.byteLength(initLine), isTurnInFlight: true });
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    fs.utimesSync(session.paths.stdoutFile, old, old);
+    const writtenAt = fs.statSync(session.paths.stdoutFile).mtimeMs;
+    adapter.releaseAdoptedTails(distantFirstReadMs);
+    adapter['pollTailTick'](session);
+    assert.deepEqual(ends[0], { isCompletedAgentTurn: true, hasInputOnItsWay: false, replayedTurnEndAtMs: writtenAt });
+    fs.appendFileSync(session.paths.stdoutFile, initLine + hook);
+    adapter.refreshWorkingState(key);
+    assert.equal(ends[1].isCompletedAgentTurn, true);
+    assert.equal(ends[1].replayedTurnEndAtMs, undefined);
+    assert.ok(ends[1].modelAnswer, 'only the fully observed turn can prove account recovery');
+  });
+
   it('a fresh init after adoption makes the first fully observed turn eligible for recovery', async () => {
     const adapter = new ClaudeJsonStreamAdapter();
     const turnEnds: TurnEndedEvent[] = [];
     adapter.on('turnEnded', (_key: SessionKey, event: TurnEndedEvent) => turnEnds.push(event));
-    await adoptLiveProcess(adapter, initLine + modelAnswerResultLine, { sessionId: claudeSessionId, offsetBytes: 0 }, processLaunchedAtMs);
+    const session = await adoptLiveProcess(adapter, initLine + modelAnswerResultLine, { sessionId: claudeSessionId, offsetBytes: 0 }, processLaunchedAtMs);
     adapter.releaseAdoptedTails(distantFirstReadMs);
-    adapter.refreshWorkingState(key);
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: null, processLaunchedAtMs } }]);
+    const originalHome = process.env.HOME;
+    const timestamp = new Date(Date.now() - 60 * 60 * 1000);
+    try {
+      process.env.HOME = session.paths.dir;
+      const transcript = getClaudeTranscriptPath(session.workDir, session.sessionId);
+      fs.mkdirSync(path.dirname(transcript), { recursive: true });
+      fs.writeFileSync(transcript, JSON.stringify({ type: 'assistant', timestamp, message: { model: 'test', usage: { input_tokens: 10, output_tokens: 43 } } }) + '\n');
+      adapter.refreshWorkingState(key);
+    } finally {
+      if (originalHome === undefined) delete process.env.HOME;
+      else process.env.HOME = originalHome;
+    }
+    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true, replayedTurnEndAtMs: timestamp.getTime(), modelAnswer: { configDir: null, processLaunchedAtMs } }]);
   });
 
   it('refreshWorkingState — the automatic stop\'s last look — reads nothing of a held tail; once released it reads the replay', () => {

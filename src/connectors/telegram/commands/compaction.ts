@@ -767,10 +767,13 @@ export function createCompaction(ports: CompactionPorts) {
   function markThreadTurnProducedOutput(key: SessionKey): void {
     const kStr = keyToString(key);
     if (threadsCompacting.has(kStr)) return; // the compaction's own output isn't a turn
+    const adapter = getThreadAdapter(key);
+    // Downtime prose is delivered now but belongs to the replayed result's clock, not the boot's.
+    if (adapter.checkIsAdoptReplayPending?.(key)) return;
     getState().noteCompactIdleTurnEnd(key);
     // The json-stream backends say when a turn ends (`noteThreadTurnContext`); the others only stream output, so the context size
     // is read once that output has settled.
-    if (!checkIsJsonStreamBackend(getThreadAdapter(key).name)) scheduleThreadContextSample(key);
+    if (!checkIsJsonStreamBackend(adapter.name)) scheduleThreadContextSample(key);
   }
 
   /**
@@ -830,7 +833,9 @@ export function createCompaction(ports: CompactionPorts) {
    * and let the user-idle mark look again (the turn's end is its next idle moment).
    */
   function noteThreadTurnContext(key: SessionKey, turnEnd: TurnEndedEvent): void {
-    if (turnEnd.isCompletedAgentTurn && !threadsCompacting.has(keyToString(key))) getState().noteCompactIdleTurnEnd(key);
+    if (turnEnd.isCompletedAgentTurn && turnEnd.replayedTurnEndAtMs !== null && !threadsCompacting.has(keyToString(key))) {
+      getState().noteCompactIdleTurnEnd(key, turnEnd.replayedTurnEndAtMs);
+    }
     void sampleThreadContext(key).finally(() => armUserIdleTimer(key, { isStaggered: false }));
   }
 

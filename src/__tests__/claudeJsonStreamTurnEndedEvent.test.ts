@@ -77,6 +77,15 @@ describe('json-stream adapter — the turnEnded event says whether input is on i
     assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true }, { hasInputOnItsWay: false, isCompletedAgentTurn: false }]);
   });
 
+  it('a replayed manual boundary excludes its result even when the summary has output tokens', () => {
+    const { adapter, session, turnEnds } = createAdapter();
+    const boundary = '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}\n';
+    const result = '{"type":"result","subtype":"success","result":"","usage":{"output_tokens":0},"modelUsage":{"model":{"outputTokens":50}}}\n';
+    adapter['onStdout'](session, initFrame + boundary + result);
+    assert.equal(turnEnds[0]?.isCompletedAgentTurn, false);
+    assert.ok(turnEnds[0]?.modelAnswer, 'the fully observed summary can still prove account recovery');
+  });
+
   it('distinguishes a tool turn adopted at its result from an empty control, an interrupt and a late compaction result', () => {
     const { adapter, session, turnEnds } = createAdapter();
     const usage = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };

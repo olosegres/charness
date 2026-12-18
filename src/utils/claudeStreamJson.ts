@@ -87,7 +87,7 @@ export type ClaudeStreamAction =
    *  is the turn's token accounting (`null` when the frame carries none);
    *  `totalCostUsd` is the CLI's `total_cost_usd` — the CONVERSATION's running
    *  cost (restored from the transcript on `--resume`), `null` when absent. */
-  | { kind: 'turnEnd'; isError: boolean; errorText: string | null; resultText: string | null; usage: ClaudeTurnUsage | null; totalCostUsd: number | null }
+  | { kind: 'turnEnd'; isError: boolean; isToolHookStop?: true; errorText: string | null; resultText: string | null; usage: ClaudeTurnUsage | null; totalCostUsd: number | null }
   /**
    * `system/background_tasks_changed` — the CLI's CURRENT list of background
    * tasks (a background Bash / Monitor = `local_bash`, a background sub-agent =
@@ -472,6 +472,7 @@ export function classifyClaudeStreamMessage(msg: Record<string, unknown>): Claud
     return [{
       kind: 'turnEnd',
       isError: msg.is_error === true,
+      ...(msg.subtype === 'success' && msg.stop_reason === 'tool_use' && msg.terminal_reason === 'hook_stopped' ? { isToolHookStop: true } : {}),
       errorText: readString(msg, 'api_error_status') ?? (msg.is_error === true ? (readString(msg, 'result') ?? 'API error') : null),
       resultText: readString(msg, 'result'),
       usage: readTurnUsage(msg.usage, msg.modelUsage),

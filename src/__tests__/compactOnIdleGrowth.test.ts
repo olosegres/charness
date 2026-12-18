@@ -340,6 +340,24 @@ describe('the idle compaction waits for the context to grow, through the compact
     assert.deepEqual(getFigures(), [baselineTokens, baselineTokens + 9_000]);
   });
 
+  it('replayed text from an ambiguous partial result cannot stamp a turn at boot', () => {
+    adapter = Object.assign(new GrowthStubAdapter(claudeJsonStreamAdapterName), { checkIsAdoptReplayPending: () => true });
+    const module = createModule();
+    module.markThreadTurnProducedOutput(key);
+    module.noteThreadTurnContext(key, { ...completedTurn, isCompletedAgentTurn: false });
+    assert.equal(getTracking().lastTurnEndAt, 0);
+  });
+
+  it('replaying a tool-only turn does not warm a cold conversation at boot', () => {
+    adapter = new GrowthStubAdapter(claudeJsonStreamAdapterName);
+    const module = createModule();
+    const replayedTurnEndAtMs = Date.now() - 60 * 60 * 1000;
+    module.noteThreadTurnContext(key, { ...completedTurn, replayedTurnEndAtMs });
+    assert.equal(getTracking().lastTurnEndAt, replayedTurnEndAtMs);
+    module.noteThreadTurnContext(key, { ...completedTurn, replayedTurnEndAtMs: null });
+    assert.equal(getTracking().lastTurnEndAt, replayedTurnEndAtMs, 'an unreadable replay time cannot become now');
+  });
+
   it('compacts before sleep after a scheduled turn answered only through the end_turn send, with no prose', async () => {
     adapter = new GrowthStubAdapter(claudeJsonStreamAdapterName);
     const stub = growthAdapter();

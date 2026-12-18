@@ -136,6 +136,8 @@ export interface JsonStreamTailOffset {
 export interface TurnEndedEvent {
   /** The agent finished work (possibly just a tool call), not a failure, interrupt or the bot's own `/compact`. */
   isCompletedAgentTurn: boolean;
+  /** A downtime result must not warm the conversation at boot. Null means no reliable time was found. */
+  replayedTurnEndAtMs?: number | null;
   /**
    * Input the bot wrote is still on its way to the CLI: the next turn's — also after a turn that failed, whose queue the CLI runs as
    * its next turn (`getInputsAfterTurnEnd`).

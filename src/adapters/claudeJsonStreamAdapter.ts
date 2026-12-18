@@ -92,7 +92,7 @@ import {
 } from '../utils/claudeMcpHeal';
 import { execFilePromise, getTmuxSessionTarget, startAgentTmuxSession, tmuxAsync } from '../utils/tmuxExec';
 import { basePollIntervalMs, getNextPollDelay } from '../utils/pollBackoff';
-import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens, readClaudeRuntimeInfo } from '../utils/claudeRuntimeInfo';
+import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens, readClaudeLastModelCallAtMsSync, readClaudeRuntimeInfo } from '../utils/claudeRuntimeInfo';
 import { checkIsRecord } from '../utils/checkIsRecord';
 import { prepareClaudeSessionLaunch, readClaudeTranscriptRestoredCostUsd } from '../utils/claudeTranscriptContent';
 import {
@@ -456,7 +456,7 @@ export interface StreamSession {
    * question-cancel path's SIGINT — surfaces the CLI's contentless error result
    * as a bogus "Claude error: API error" line (`claudeStreamJson` falls back to
    * the literal `'API error'` for an `is_error` result carrying no text).
-   * Consumed by the first `handleTurnEnd` after the interrupt.
+   * Consumed by the aborted turn's result, or retired by the next definitive `init`.
    */
   swallowNextAbortError: boolean;
   /** Last transcript byte offset persisted as the seen-watermark (S7 monotonic
@@ -1856,7 +1856,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // carries no text → `claudeStreamJson` labels it the literal `'API error'`.
     // Arm the one-shot so `handleTurnEnd` swallows it instead of relaying a bogus
     // "Claude error: API error" (the reported triple-message on question-cancel,
-    // and any bare `/esc` mid-turn). Consumed by the next `handleTurnEnd`.
+    // and any bare `/esc` mid-turn). A new `init` retires it if the result never arrives.
     session.swallowNextAbortError = true;
   }
 
@@ -2207,7 +2207,9 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   }
 
   private handleInit(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'init' }>): void {
-    // A definitive new turn: the previous one may have ended without a terminal result to consume its error.
+    // A definitive new turn: the previous one may have ended without a result to consume its error or interrupt.
+    session.swallowNextAbortError = false;
+    if (!session.compactionInProgress) session.isCompactionResultPending = false;
     session.turnApiErrorCode = null;
     session.isTurnErrorHistoryKnown = true;
     if (action.model) session.reportedModel = action.model;
@@ -2267,6 +2269,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   }
 
   private handleCompactBoundary(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'compactBoundary' }>): void {
+    // A replay can include the whole manual compaction, without the old worker's awaiter.
+    if (action.trigger === 'manual') session.isCompactionResultPending = true;
     if (!session.pendingCompaction) {
       // The CLI's own compaction (a context overflow mid-turn, or one met while replaying the downtime tail):
       // nobody waits for it, but the conversation's context was replaced all the same.
@@ -2466,10 +2470,11 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // Read before `applyTurnEnd` clears the error code. Only a fully observed answer proves account recovery.
     const hasModelOutput = checkIsModelAnswerTurnEnd(action);
     const isModelAnswer = session.isTurnErrorHistoryKnown && hasModelOutput && session.turnApiErrorCode === null;
-    // Idle tracking also counts a replayed result or a tool-only turn with no usage. A `/compact` result
-    // can outlive its boundary, so use the pending-result flag even after the compaction has settled.
+    // A partial turn may hide an API error or a manual compact boundary before the saved offset. Only an
+    // explicit tool-hook stop identifies completed work on its own; even that cannot prove account recovery.
     const isCompletedAgentTurn = !session.isCompactionResultPending && !session.swallowNextAbortError
-      && !action.isError && session.turnApiErrorCode === null && (hasModelOutput || session.hasAgentOutputInTurn || !!action.resultText);
+      && !action.isError && session.turnApiErrorCode === null
+      && (action.isToolHookStop === true || (session.isTurnErrorHistoryKnown && (hasModelOutput || session.hasAgentOutputInTurn || !!action.resultText)));
     // Read before `applyTurnEnd` consumes the interrupt's flag: an interrupted, failed or compaction turn owes no reminder.
     const isMidTurnAnswerReminderDue = checkIsMidTurnAnswerReminderDue(session.midTurnAnswerWatch, {
       isFailedOrInterrupted: action.isError || session.swallowNextAbortError || session.compactionInProgress,
@@ -2487,6 +2492,9 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     this.emit('turnEnded', session.key, {
       hasInputOnItsWay,
       isCompletedAgentTurn,
+      ...(isCompletedAgentTurn && session.adoptCatchUpOffset !== null ? {
+        replayedTurnEndAtMs: readClaudeLastModelCallAtMsSync(getClaudeTranscriptPath(session.workDir, session.sessionId)) ?? this.getStdoutModifiedAtMs(session),
+      } : {}),
       ...(isModelAnswer ? { modelAnswer: { configDir: session.configDir, processLaunchedAtMs: session.launchedAtMs } } : {}),
     } satisfies TurnEndedEvent);
     this.applyPendingConfigDirSwitch(session);
@@ -2623,7 +2631,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    */
   private getReplayedErrorWrittenAtMs(session: StreamSession, text: string): number | null {
     const fromTranscript = readTranscriptErrorWrittenAtMs(getClaudeTranscriptPath(session.workDir, session.sessionId), text);
-    if (fromTranscript !== null) return fromTranscript;
+    return fromTranscript ?? this.getStdoutModifiedAtMs(session);
+  }
+
+  private getStdoutModifiedAtMs(session: StreamSession): number | null {
     try {
       return fs.statSync(session.paths.stdoutFile).mtimeMs;
     } catch {
