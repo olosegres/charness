@@ -32,6 +32,8 @@ import { createCompaction } from '../connectors/telegram/commands/compaction';
 import type { AgentAdapter, AgentSession, CompactionResult, PendingQuestionState } from '../types';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { enDict } from '../i18n/en';
+import { StateStore } from '../state';
+import { getTestDataDir } from './testOwnedDirectory';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { createCommandHarness, harnessGroup, harnessThreadId, type CommandHarness } from './commandModuleHarness';
 
@@ -90,9 +92,11 @@ describe('the idle mark of a held process: told once, compacted never later', ()
   const originalLog = console.log;
 
   /** A module over the harness' saved state — a second one stands for the bot after a restart. */
-  function createModule(): ReturnType<typeof createCompaction> {
+  function createModule(state = harness.state, sendDetailed = harness.core.replyToThreadDetailed): ReturnType<typeof createCompaction> {
     const module = createCompaction({
       ...harness.core,
+      getState: () => state,
+      replyToThreadDetailed: sendDetailed,
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
       ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
@@ -157,6 +161,33 @@ describe('the idle mark of a held process: told once, compacted never later', ()
   }
 
   const heldNotices = (): string[] => harness.replies.map((reply) => reply.text).filter((text) => text === enDict['compactOnIdle.skipped.unconsumedInputNotice']);
+
+  for (const kind of ['failed', 'unknown'] as const) {
+    it(`a ${kind} skip send followed by reload: only a definite refusal needs a silent sleep explanation`, async () => {
+      harness.replies.length = 0;
+      const module = createModule(harness.state, async () => {
+        const held = harness.state.getCompactIdleTracking(key);
+        assert.ok(held.isHeldMarkAnnounced && held.lastHeldMarkAt > held.lastActivityAt);
+        return kind === 'failed' ? { kind, isRetryable: true } : { kind };
+      });
+      await armHeldTopic(module, [{ kind: 'backgroundTasks', count: 1 }]);
+      await waitUntil('the held fire finishes', () => logs.some((line) => line.includes('process kept: working')));
+      module.clearThreadIdleWork(key);
+      await harness.state.flush();
+      const reopened = new StateStore(getTestDataDir());
+      await reopened.init();
+      const saved = reopened.getCompactIdleTracking(key);
+      assert.ok(saved.lastHeldMarkAt > saved.lastActivityAt, 'never retry the skip notice');
+      assert.equal(Boolean(saved.isHeldMarkAnnounced), kind === 'unknown');
+      adapter.signals = [];
+      createModule(reopened).rearmThreadIdleTimer(key);
+      await waitUntil('stop after reload', () => steps.includes('stop'));
+      assert.deepEqual(harness.replies.map(({ text, extra }) => ({ text, extra })), kind === 'failed'
+        ? [{ text: enDict['compactOnIdle.uncompactedSleep.momentMissed'], extra: { disable_notification: true } }]
+        : []);
+      await reopened.flush();
+    });
+  }
 
   it('a held fire compacts nothing, stops nothing, names the signal in the log and tells the topic once; the re-check never compacts, only stops', async () => {
     const module = createModule();

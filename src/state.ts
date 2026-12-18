@@ -2607,11 +2607,11 @@ export class StateStore {
   /**
    * @description Stamp that the idle mark of `key` found its process working and forwent the compaction (see
    * {@link CompactIdleTrackingEntry.lastHeldMarkAt}). Rare — once per held idle period — so it always schedules a save: a
-   * restart right after must still know the mark was spent.
+   * restart right after must still know the mark was spent. Returns the session that owns the stamp.
    */
-  async setCompactIdleMarkHeldAt(key: SessionKey, now: number = Date.now(), isHeldMarkAnnounced = false): Promise<void> {
+  async setCompactIdleMarkHeldAt(key: SessionKey, now: number = Date.now(), isHeldMarkAnnounced = false): Promise<string | undefined> {
     const k = keyToString(key);
-    await this.withLock(key, async () => {
+    return this.withLock(key, async () => {
       const sessionId = this.getAgentSessionId(k);
       if (!sessionId) return; // nothing to bind the marker to — see `getAgentSessionId`
       const tracking = (this.state.compactIdleTracking ??= {});
@@ -2619,7 +2619,18 @@ export class StateStore {
       const base = existing?.sessionId === sessionId ? existing : this.createCompactIdleEntry(sessionId, now);
       tracking[k] = { ...base, sessionId, lastHeldMarkAt: now, isHeldMarkAnnounced };
       this.scheduleSave();
+      return sessionId;
     });
+  }
+
+  /** A refused send leaves the mark spent. Only its own pause still needs a sleep explanation. */
+  async noteHeldNoticeFailure(key: SessionKey, sessionId: string, heldAt: number): Promise<void> {
+    const k = keyToString(key);
+    const entry = this.state.compactIdleTracking?.[k];
+    if (entry?.sessionId !== sessionId || this.getAgentSessionId(k) !== sessionId || entry.lastHeldMarkAt !== heldAt) return;
+    entry.isHeldMarkAnnounced = false;
+    this.scheduleSave();
+    await this.flush();
   }
 
   /** A newer compaction or a session change can overtake the result. */

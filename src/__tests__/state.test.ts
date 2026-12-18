@@ -1806,6 +1806,9 @@ test('idle failure and held announcement survive a restart; later stamps replace
   await second.init();
   assert.equal(second.getCompactIdleTracking(key1).isLastCompactionFailed, true);
   assert.equal(second.getCompactIdleTracking(key1).isHeldMarkAnnounced, true);
+  await second.noteHeldNoticeFailure(key1, sessionIdA, activityAt);
+  await second.noteHeldNoticeFailure(key1, sessionIdB, activityAt + 1);
+  assert.equal(second.getCompactIdleTracking(key1).isHeldMarkAnnounced, true, 'a refusal for another pause or session cannot clear this notice');
   await second.setCompactIdleMarkHeldAt(key1, activityAt + 2, false);
   assert.ok(!second.getCompactIdleTracking(key1).isHeldMarkAnnounced);
   await second.setCompactIdleCompactedAt(key1, activityAt + 3);

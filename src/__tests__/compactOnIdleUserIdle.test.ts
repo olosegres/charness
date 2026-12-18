@@ -257,7 +257,7 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
     await harness.state.flush();
   });
 
-  it('old picker taps recheck a passed timer on shortening, reset, and a staggered General cap change after a small turn', async ({ mock }) => {
+  it('old picker taps recheck a passed timer on shortening and reset; General timer edits preserve the cap stagger for own timers', async ({ mock }) => {
     mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
     const module = createModule(true);
     module.registerCompactionCallbacks();
@@ -281,6 +281,11 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
         harness.compactionSettingsPorts.readCompactionSettings().contextCapTokens) !== (hasOwnCap ? 400_000 : null);
       if (isCap) await harness.asForeignChat(() => harness.tapButton(picker, data));
       else await harness.tapButton(picker, data);
+      if (data === 'coi_cap_400000') {
+        await harness.asForeignChat(() => harness.tapButton(picker, 'coi_min_60'));
+        assert.equal(harness.compactionSettingsPorts.readCompactionSettings().idleMinutes, 60);
+        assert.equal(module.getCompactionSettings(key).idleMinutes, 15);
+      }
       mock.timers.tick(1);
       await new Promise<void>((resolve) => setImmediate(resolve));
       assert.equal(adapter.compactedAt.length, isCap ? 0 : 1, data);

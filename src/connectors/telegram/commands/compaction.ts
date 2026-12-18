@@ -287,7 +287,7 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
 export interface CompactionPorts
   extends Pick<
     BotCore,
-    'bot' | 'command' | 'getState' | 'replyToThread' | 'deleteThreadMessage' | 'editThreadMessage' | 'editThreadKeyboard' | 'authoriseContext' | 'authoriseSpeaker' | 'withThreadLocale' | 'checkIsGeneral' | 'wakeSleepingSession'
+    'bot' | 'command' | 'getState' | 'replyToThread' | 'replyToThreadDetailed' | 'deleteThreadMessage' | 'editThreadMessage' | 'editThreadKeyboard' | 'authoriseContext' | 'authoriseSpeaker' | 'withThreadLocale' | 'checkIsGeneral' | 'wakeSleepingSession'
   > {
   startTypingLoader: (key: SessionKey) => void;
   /**
@@ -1111,15 +1111,18 @@ export function createCompaction(ports: CompactionPorts) {
   async function noteIdleMarkHeld(key: SessionKey, noticeReason: IdleHeldNoticeReason | null): Promise<void> {
     // Remembered — and flushed to disk, the save is debounced — BEFORE the post: a restart or a crash between the two must not post it twice.
     const isAnnounced = noticeReason !== null && checkIsTelegramKey(key);
-    await getState().setCompactIdleMarkHeldAt(key, Date.now(), isAnnounced);
+    const heldAt = Date.now();
+    const sessionId = await getState().setCompactIdleMarkHeldAt(key, heldAt, isAnnounced);
     await getState().flush();
     // A tracker issue has no topic to narrate into (R6): the mark is held there all the same, silently.
     if (!isAnnounced) {
       console.log(`[compact-on-idle] ${keyToString(key)} the idle mark is held: its compaction is forgone, nothing to tell the topic`);
       return;
     }
-    console.log(`[compact-on-idle] ${keyToString(key)} the idle mark is held (${noticeReason}): its compaction is forgone, the topic is told once`);
-    await replyToThread(key, t(idleHeldNoticeKeys[noticeReason]));
+    const outcome = await ports.replyToThreadDetailed(key, t(idleHeldNoticeKeys[noticeReason]), { disable_notification: true });
+    // Unknown delivery may already have reached the topic. Do not follow it with a second explanation.
+    if (outcome.kind === 'failed' && sessionId) await getState().noteHeldNoticeFailure(key, sessionId, heldAt);
+    console.log(`[compact-on-idle] ${keyToString(key)} the idle mark is held (${noticeReason}): its compaction is forgone, notice ${outcome.kind}`);
   }
 
   /**
@@ -1219,10 +1222,11 @@ export function createCompaction(ports: CompactionPorts) {
     userIdleTimers.set(kStr, timer);
   }
 
-  /** The setting changed: every conversation the mark has looked at is looked at again with the new window. */
+  /** Recheck only topics inheriting the changed setting: an unrelated edit must not cancel a staggered cap change. */
   function rearmAllUserIdleTimers(isCapChange: boolean): void {
     for (const key of userIdleKeys.values()) {
       if (isCapChange && getState().getCompactContextCapOverride(key) !== undefined) continue;
+      if (!isCapChange && getState().getCompactIdleMinutesOverride(key) !== undefined) continue;
       armUserIdleTimer(key, { isStaggered: isCapChange });
     }
   }

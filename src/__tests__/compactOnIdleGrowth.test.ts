@@ -27,6 +27,8 @@
 
 import { EventEmitter } from 'node:events';
 import { enDict } from '../i18n/en';
+import { StateStore } from '../state';
+import { getTestDataDir } from './testOwnedDirectory';
 import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCompaction } from '../connectors/telegram/commands/compaction';
@@ -150,9 +152,10 @@ describe('the idle compaction waits for the context to grow, through the compact
   const originalLog = console.log;
   const originalWarn = console.warn;
 
-  function createModule(options: { isWoken?: boolean; isStarting?: boolean; isLimitWait?: boolean } = {}): ReturnType<typeof createCompaction> {
+  function createModule(options: { isWoken?: boolean; isStarting?: boolean; isLimitWait?: boolean; state?: StateStore } = {}): ReturnType<typeof createCompaction> {
     const module = createCompaction({
       ...harness.core,
+      getState: () => options.state ?? harness.state,
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
       ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
@@ -408,14 +411,30 @@ describe('the idle compaction waits for the context to grow, through the compact
   });
 
   it('a new line replaces only this conversation’s previous one, also after a restart', async () => {
-    for (let index = 0; index < 3; index++) {
-      if (index === 2) await harness.state.clearCompactIdleTracking(key);
+    async function sleep(state: StateStore): Promise<void> {
+      steps = [];
       adapter = new GrowthStubAdapter(claudeJsonStreamAdapterName);
-      armTopicAfterTurn(createModule(), { baseline: baselineTokens, last: baselineTokens + 13_056 });
+      growthAdapter().firstCallTokens = baselineTokens;
+      growthAdapter().contextTokens = baselineTokens + 13_056;
+      const module = createModule({ state });
+      module.markThreadTurnProducedOutput(key);
+      state.noteCompactIdleActivity(key, Date.now() - idleWindowMs + windowLeftMs);
+      module.rearmThreadIdleTimer(key);
       await waitUntil('idle stop', () => steps.includes('stop'));
-      assert.match(harness.replies[index].text, /13\s056 tokens/);
-      assert.deepEqual(harness.deletedMessageIds, index ? [harness.replies[0].messageId] : []);
+      await state.flush();
     }
+
+    await sleep(harness.state);
+    const reopened = new StateStore(getTestDataDir());
+    await reopened.init();
+    assert.equal(reopened.getCompactIdleTracking(key).uncompactedSleepMessageId, harness.replies[0].messageId);
+    await sleep(reopened);
+    assert.deepEqual(harness.deletedMessageIds, [harness.replies[0].messageId]);
+    await reopened.setAgent(key, { name: claudeJsonStreamAdapterName, claudeSessionId: 'session-after-new' });
+    await sleep(reopened);
+    assert.equal(harness.replies.length, 3);
+    for (const reply of harness.replies) assert.match(reply.text, /13\s056 tokens/);
+    assert.deepEqual(harness.deletedMessageIds, [harness.replies[0].messageId], 'a different session keeps the second line');
   });
 
   it('no explanation for a wake during the stop, a start underway, OpenCode or per-turn', async () => {
