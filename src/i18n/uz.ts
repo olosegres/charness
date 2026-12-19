@@ -526,7 +526,7 @@ export const uzDict: Record<string, string> = {
   'compact.done': '✅ Kontekst siqildi.',
   'compact.done_tokens': '✅ Kontekst siqildi: {pre} → {post} token.',
   'compact.summaryHeader': '📄 Siqish xulosasi:',
-  'compact.selfReviewHeader': '💡 Agentning o‘z-o‘zini tahlili: xatolar takrorlanmasligi uchun ko‘rsatmalarda nimani o‘zgartirish kerak',
+  'compact.selfReviewHeader': '💡 Agentning o‘z ishini tahlil qilishi: xatolar takrorlanmasligi uchun ko‘rsatmalarda nimani o‘zgartirish kerak',
   'compact.skillsGivenTwiceNotice': '⚠️ Ishlab chiquvchilar uchun ogohlantirish: bu safar siqishdan so‘ng agent bir xil skill’larni ikki marta oldi: {skills} — taxminan {tokens} ta ortiqcha token. Hozir hech narsa qilishingiz shart emas; buni tez-tez ko‘rsangiz, bot ishlab chiquvchilariga xabar bering. General mavzusida /compact_on_idle buyrug‘i orqali bu ogohlantirishni o‘chirishingiz mumkin.',
   'compact.skillsGivenTwiceNoticeOne': '⚠️ Ishlab chiquvchilar uchun ogohlantirish: bu safar siqishdan so‘ng agent bir xil skill’ni ikki marta oldi: {skills} — taxminan {tokens} ta ortiqcha token. Hozir hech narsa qilishingiz shart emas; buni tez-tez ko‘rsangiz, bot ishlab chiquvchilariga xabar bering. General mavzusida /compact_on_idle buyrug‘i orqali bu ogohlantirishni o‘chirishingiz mumkin.',
   'compact.start_agent_first': 'Faol seans yo‘q. Avval agentni boshlang (/claude yoki /opencode).',
@@ -610,14 +610,14 @@ export const uzDict: Record<string, string> = {
   'compactSelfReview.on': 'YONIQ',
   'compactSelfReview.off': "O‘CHIQ",
   'compactSelfReview.title':
-    '💡 Siqishda agentning o‘z-o‘zini tahlili, bu mavzuda: {state}\n\nSiqish xulosasi agentning o‘z-o‘zini tahlili bilan tugashi mumkin: u seansda qilgan xatolar (ayniqsa takrorlanganlari) va ularni takrorlamaslik uchun uning qoidalari, skillari yoki CLAUDE.md / AGENTS.md da nimani o‘zgartirish kerakligi. To‘liq xulosa yashirin bo‘lsa ham, bot buni mavzuga joylaydi. O‘chiq: agentdan bu so‘ralmaydi (token sarflanmaydi) va hech narsa joylanmaydi.\n\nBarcha mavzular uchun birdan almashtirish uchun buni General mavzusida bajaring.',
+    '💡 Bu mavzuda siqish paytida agentning o‘z ishini tahlil qilishi: {state}\n\nSiqish xulosasi agentning o‘z ishini tahlil qilishi bilan tugashi mumkin: u seansda qilgan xatolar (ayniqsa takrorlanganlari) va ularni takrorlamaslik uchun uning qoidalari, skillari yoki CLAUDE.md / AGENTS.md da nimani o‘zgartirish kerakligi. To‘liq xulosa yashirin bo‘lsa ham, bot buni mavzuga joylaydi. O‘chiq: agentdan bu so‘ralmaydi (token sarflanmaydi) va hech narsa joylanmaydi.\n\nBarcha mavzular uchun birdan almashtirish uchun buni General mavzusida bajaring.',
   'compactSelfReview.titleGeneral':
-    '💡 Siqishda agentning o‘z-o‘zini tahlili — BARCHA mavzular uchun standart: {state}\n\nSiqish xulosasi agentning o‘z-o‘zini tahlili bilan tugashi mumkin: u seansda qilgan xatolar (ayniqsa takrorlanganlari) va ularni takrorlamaslik uchun uning qoidalari, skillari yoki CLAUDE.md / AGENTS.md da nimani o‘zgartirish kerakligi. To‘liq xulosa yashirin bo‘lsa ham, bot buni mavzuga joylaydi. O‘chiq: agentdan bu so‘ralmaydi (token sarflanmaydi) va hech narsa joylanmaydi.\n\nHar bir mavzu buni o‘zining /compact_self_review buyrug‘i bilan almashtirishi mumkin.',
+    '💡 Siqishda agentning o‘z ishini tahlil qilishi — BARCHA mavzular uchun standart: {state}\n\nSiqish xulosasi agentning o‘z ishini tahlil qilishi bilan tugashi mumkin: u seansda qilgan xatolar (ayniqsa takrorlanganlari) va ularni takrorlamaslik uchun uning qoidalari, skillari yoki CLAUDE.md / AGENTS.md da nimani o‘zgartirish kerakligi. To‘liq xulosa yashirin bo‘lsa ham, bot buni mavzuga joylaydi. O‘chiq: agentdan bu so‘ralmaydi (token sarflanmaydi) va hech narsa joylanmaydi.\n\nHar bir mavzu buni o‘zining /compact_self_review buyrug‘i bilan almashtirishi mumkin.',
   'compactSelfReview.enableButton': 'Yoqish',
   'compactSelfReview.disableButton': "O‘chirish",
-  'compactSelfReview.setThisTopic': '✅ Siqishda agentning o‘z-o‘zini tahlili: bu mavzu uchun {state}.',
-  'compactSelfReview.setGlobal': '✅ Siqishda agentning o‘z-o‘zini tahlili: BARCHA mavzular uchun {state} (mavzu bo‘yicha almashtirishlar kuchda qoladi).',
-  'compactSelfReview.unsupported': 'Shellda siqiladigan kontekst yo‘q, shuning uchun agentning o‘z-o‘zini tahlili bor xulosa ham yo‘q.',
+  'compactSelfReview.setThisTopic': '✅ Siqishda agentning o‘z ishini tahlil qilishi: bu mavzu uchun {state}.',
+  'compactSelfReview.setGlobal': '✅ Siqishda agentning o‘z ishini tahlil qilishi: BARCHA mavzular uchun {state} (mavzu bo‘yicha almashtirishlar kuchda qoladi).',
+  'compactSelfReview.unsupported': 'Shellda siqiladigan kontekst yo‘q, shuning uchun xulosa ham, agentning o‘z ishini tahlil qilishi ham bo‘lmaydi.',
 
   'botSkills.on': 'YONIQ',
   'botSkills.off': 'O‘CHIQ',

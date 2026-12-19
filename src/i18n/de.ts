@@ -526,7 +526,7 @@ export const deDict: Record<string, string> = {
   'compact.done': '✅ Kontext komprimiert.',
   'compact.done_tokens': '✅ Kontext komprimiert: {pre} → {post} Tokens.',
   'compact.summaryHeader': '📄 Zusammenfassung der Komprimierung:',
-  'compact.selfReviewHeader': '💡 Selbstanalyse des Agents: was in den Anweisungen geändert werden sollte, damit sich die Fehler nicht wiederholen',
+  'compact.selfReviewHeader': '💡 Selbstanalyse des Agenten: was in den Anweisungen geändert werden sollte, damit sich die Fehler nicht wiederholen',
   'compact.skillsGivenTwiceNotice': '⚠️ Entwicklerwarnung: Bei dieser Komprimierung hat der Agent dieselben Skills zweimal erhalten: {skills} — etwa {tokens} zusätzliche Tokens. Du musst gerade nichts tun; wenn du das oft siehst, sag es den Entwicklern des Bots. Du kannst diese Warnung im Thema General mit /compact_on_idle ausschalten.',
   'compact.skillsGivenTwiceNoticeOne': '⚠️ Entwicklerwarnung: Bei dieser Komprimierung hat der Agent denselben Skill zweimal erhalten: {skills} — etwa {tokens} zusätzliche Tokens. Du musst gerade nichts tun; wenn du das oft siehst, sag es den Entwicklern des Bots. Du kannst diese Warnung im Thema General mit /compact_on_idle ausschalten.',
   'compact.start_agent_first': 'Keine aktive Session. Starte zuerst einen Agent (/claude oder /opencode).',
@@ -599,9 +599,9 @@ export const deDict: Record<string, string> = {
   'compactSummary.on': 'EIN',
   'compactSummary.off': 'AUS',
   'compactSummary.title':
-    '📄 Zusammenfassung der Komprimierung in diesem Thema posten: {state}\n\nNach einer Komprimierung wird die vollständige Zusammenfassung des Agents ins Thema geschrieben, damit du siehst, was erhalten blieb.\n\nUm das für ALLE Themen umzustellen, führe dies im Thema „General“ aus.',
+    '📄 Zusammenfassung der Komprimierung in diesem Thema posten: {state}\n\nNach einer Komprimierung wird die vollständige Zusammenfassung des Agenten ins Thema geschrieben, damit du siehst, was erhalten blieb.\n\nUm das für ALLE Themen umzustellen, führe dies im Thema „General“ aus.',
   'compactSummary.titleGeneral':
-    '📄 Zusammenfassung der Komprimierung posten — Standard für ALLE Themen: {state}\n\nNach einer Komprimierung wird die vollständige Zusammenfassung des Agents ins Thema geschrieben, damit du siehst, was erhalten blieb.\n\nJedes Thema kann das mit eigenem /compact_summary überschreiben.',
+    '📄 Zusammenfassung der Komprimierung posten — Standard für ALLE Themen: {state}\n\nNach einer Komprimierung wird die vollständige Zusammenfassung des Agenten ins Thema geschrieben, damit du siehst, was erhalten blieb.\n\nJedes Thema kann das mit eigenem /compact_summary überschreiben.',
   'compactSummary.enableButton': 'Aktivieren',
   'compactSummary.disableButton': 'Deaktivieren',
   'compactSummary.setThisTopic': '✅ Zusammenfassung der Komprimierung: {state} für dieses Thema.',
@@ -610,14 +610,14 @@ export const deDict: Record<string, string> = {
   'compactSelfReview.on': 'EIN',
   'compactSelfReview.off': 'AUS',
   'compactSelfReview.title':
-    '💡 Selbstanalyse des Agents bei der Komprimierung, in diesem Thema: {state}\n\nEine Zusammenfassung kann mit der Selbstanalyse des Agents enden: den Fehlern, die er in der Sitzung gemacht hat (vor allem den wiederholten), und was in seinen Regeln, Skills oder in CLAUDE.md / AGENTS.md geändert werden sollte, damit sie sich nicht wiederholen. Der Bot postet sie ins Thema, auch wenn die vollständige Zusammenfassung ausgeblendet ist. Aus: Der Agent wird nicht danach gefragt (dafür werden keine Tokens verbraucht) und es wird nichts gepostet.\n\nUm das für ALLE Themen umzustellen, führe dies im Thema „General“ aus.',
+    '💡 Selbstanalyse des Agenten bei der Komprimierung, in diesem Thema: {state}\n\nEine Zusammenfassung kann mit der Selbstanalyse des Agenten enden: den Fehlern, die er in der Sitzung gemacht hat (vor allem den wiederholten), und was in seinen Regeln, Skills oder in CLAUDE.md / AGENTS.md geändert werden sollte, damit sie sich nicht wiederholen. Der Bot postet sie ins Thema, auch wenn die vollständige Zusammenfassung ausgeblendet ist. Aus: Der Agent wird nicht danach gefragt (dafür werden keine Tokens verbraucht) und es wird nichts gepostet.\n\nUm das für ALLE Themen umzustellen, führe dies im Thema „General“ aus.',
   'compactSelfReview.titleGeneral':
-    '💡 Selbstanalyse des Agents bei der Komprimierung — Standard für ALLE Themen: {state}\n\nEine Zusammenfassung kann mit der Selbstanalyse des Agents enden: den Fehlern, die er in der Sitzung gemacht hat (vor allem den wiederholten), und was in seinen Regeln, Skills oder in CLAUDE.md / AGENTS.md geändert werden sollte, damit sie sich nicht wiederholen. Der Bot postet sie ins Thema, auch wenn die vollständige Zusammenfassung ausgeblendet ist. Aus: Der Agent wird nicht danach gefragt (dafür werden keine Tokens verbraucht) und es wird nichts gepostet.\n\nJedes Thema kann das mit seinem eigenen /compact_self_review überschreiben.',
+    '💡 Selbstanalyse des Agenten bei der Komprimierung — Standard für ALLE Themen: {state}\n\nEine Zusammenfassung kann mit der Selbstanalyse des Agenten enden: den Fehlern, die er in der Sitzung gemacht hat (vor allem den wiederholten), und was in seinen Regeln, Skills oder in CLAUDE.md / AGENTS.md geändert werden sollte, damit sie sich nicht wiederholen. Der Bot postet sie ins Thema, auch wenn die vollständige Zusammenfassung ausgeblendet ist. Aus: Der Agent wird nicht danach gefragt (dafür werden keine Tokens verbraucht) und es wird nichts gepostet.\n\nJedes Thema kann das mit seinem eigenen /compact_self_review überschreiben.',
   'compactSelfReview.enableButton': 'Aktivieren',
   'compactSelfReview.disableButton': 'Deaktivieren',
-  'compactSelfReview.setThisTopic': '✅ Selbstanalyse des Agents bei der Komprimierung: {state} für dieses Thema.',
-  'compactSelfReview.setGlobal': '✅ Selbstanalyse des Agents bei der Komprimierung: {state} für ALLE Themen (themenspezifische Überschreibungen gelten weiter).',
-  'compactSelfReview.unsupported': 'Eine Shell hat keinen Kontext zum Komprimieren, also gibt es keine Zusammenfassung mit einer Selbstanalyse des Agents.',
+  'compactSelfReview.setThisTopic': '✅ Selbstanalyse des Agenten bei der Komprimierung: {state} für dieses Thema.',
+  'compactSelfReview.setGlobal': '✅ Selbstanalyse des Agenten bei der Komprimierung: {state} für ALLE Themen (themenspezifische Überschreibungen gelten weiter).',
+  'compactSelfReview.unsupported': 'Eine Shell hat keinen Kontext zum Komprimieren, also gibt es keine Zusammenfassung mit einer Selbstanalyse des Agenten.',
 
   'botSkills.on': 'EIN',
   'botSkills.off': 'AUS',
