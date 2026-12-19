@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.14.0 — 2026-12-19
+
 **German and Uzbek self-review confirmations now use the same wording as `/help`.** The corrected phrasing also appears in the settings and the self-review header.
 
 **`/compact_on_idle` now keeps the `+100k` check mark visible on narrow screens.** The heading clarifies that the switch controls idle compaction, and shorter Georgian buttons keep both choices readable.
