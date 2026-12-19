@@ -245,6 +245,9 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
     return Markup.button.callback(getCheckedLabel(label, minutes === idleMinutes), `${idleMinutesButtonPrefix}${minutes}`);
   });
   const idleMinutesRows = picker.showsTimer ? [waits.slice(0, minutesPerRow), waits.slice(minutesPerRow)] : [];
+  // Keep the longest preset on its own row so its check mark fits on a phone.
+  const growthButtons = compactGrowthPresetTokens.map((tokens) =>
+    Markup.button.callback(getCheckedLabel(`+${formatCompactionTokens(tokens)}`, tokens === picker.growthTokens), `${growthButtonPrefix}${tokens}`));
   const cap = getDisplayedCap(picker);
   const lastLabel = isGeneral && !picker.isIdleEnabled ? t('compactOnIdle.contextCapAutoButton') : formatCompactionTokens(maxContextCapTokens);
   const isLastChecked = isGeneral ? contextCapTokens === null || (picker.isIdleEnabled && cap === maxContextCapTokens) : cap === maxContextCapTokens;
@@ -265,7 +268,8 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
       Markup.button.callback(getCheckedLabel(t('compactOnIdle.disableButton'), !picker.isIdleEnabled), 'coi_off'),
     ],
     ...idleMinutesRows,
-    compactGrowthPresetTokens.map((tokens) => Markup.button.callback(getCheckedLabel(`+${formatCompactionTokens(tokens)}`, tokens === picker.growthTokens), `${growthButtonPrefix}${tokens}`)),
+    growthButtons.slice(0, -1),
+    growthButtons.slice(-1),
     ...contextCapRows,
     [
       Markup.button.callback(getCheckedLabel(t('compactOnIdle.summaryShowButton'), picker.isSummaryEnabled), 'coi_sum_on'),

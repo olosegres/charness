@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**`/compact_on_idle` now keeps the `+100k` check mark visible on narrow screens.** The heading clarifies that the switch controls idle compaction, and shorter Georgian buttons keep both choices readable.
+
 **`/help` now points to `/clear_messages` to delete a topic’s Telegram messages.** The separate `/clear` command goes to the agent.
 
 **`/help` in a bound topic now shows commands such as `/compact_on_idle` with their literal underscores in every language.**

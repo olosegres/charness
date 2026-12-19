@@ -337,7 +337,7 @@ describe('The skills restore after a compaction (Claude json-stream and per-turn
     await general.waitForMessage('the confirmation', (message) => message.text === '✅ Dev warning when a compaction gives the agent a skill twice: ON for ALL topics.');
     const settings = JSON.parse(fs.readFileSync(path.join(path.dirname(getLayout().envFile), instanceSettingsFileName), 'utf8'));
     assert.equal(settings.compaction?.skillsGivenTwiceAlert, true);
-    const topicPicker = await topic.sendAndAwaitReply('/compact_on_idle', '🧹 Auto-compact in this topic:');
+    const topicPicker = await topic.sendAndAwaitReply('/compact_on_idle', '🧹 Auto-compact on idle in this topic:');
     assert.ok(!topicPicker.text.includes('Dev warning'));
     assert.ok(!JSON.stringify(topicPicker.reply_markup ?? {}).includes('coi_st_'), 'the switch is instance-wide: no button in a topic');
   });

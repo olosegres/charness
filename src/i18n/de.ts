@@ -102,7 +102,7 @@ export const deDict: Record<string, string> = {
     '/sleep — den Agenten jetzt schlafen legen: stoppen und alles entfernen, was ihn weckt\n' +
     '/compact — Agent-Kontext komprimieren\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
-    '/compact\\_self\\_review — Selbstanalyse des Agents bei der Komprimierung (Umschalter)\n' +
+    '/compact\\_self\\_review — Selbstanalyse des Agenten bei der Komprimierung (Umschalter)\n' +
     '/bot\\_skills — Skills des Bots für Agenten (ein / aus für dieses Thema)\n' +
     '/question\\_wait — wie lange der Agent auf deine Antwort auf seine Frage wartet, bevor er weitermacht\n' +
     '/topic\\_status — Zeichen am Ende der Themennamen (Frage, arbeitet, fertig, schläft)\n' +
@@ -547,8 +547,8 @@ export const deDict: Record<string, string> = {
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 Ohne Komprimierung im Ruhezustand: Der Zuwachs des Kontexts ließ sich nicht messen.',
   'compactOnIdle.on': 'AN',
   'compactOnIdle.off': 'AUS',
-  'compactOnIdle.title': '🧹 Auto-Komprimierung in diesem Thema: {state}',
-  'compactOnIdle.titleGeneral': '🧹 Auto-Komprimierung für alle Themen: {state}',
+  'compactOnIdle.title': '🧹 Auto-Komprimierung bei Leerlauf in diesem Thema: {state}',
+  'compactOnIdle.titleGeneral': '🧹 Auto-Komprimierung bei Leerlauf (Standard): {state}',
   'compactOnIdle.ownLine': '{line} (nur hier)',
   'compactOnIdle.enableButton': 'Aktivieren',
   'compactOnIdle.disableButton': 'Deaktivieren',
@@ -557,9 +557,9 @@ export const deDict: Record<string, string> = {
   'compactOnIdle.summaryLine': '📄 Kurzfassung: {state}',
   'compactOnIdle.summaryShowButton': 'Kurzfassung: ja',
   'compactOnIdle.summaryHideButton': 'Kurzfassung: nein',
-  'compactOnIdle.selfReviewLine': '💡 Selbstkritik: {state}',
-  'compactOnIdle.selfReviewShowButton': 'Selbstkritik: ja',
-  'compactOnIdle.selfReviewHideButton': 'Selbstkritik: nein',
+  'compactOnIdle.selfReviewLine': '💡 Selbstanalyse: {state}',
+  'compactOnIdle.selfReviewShowButton': 'Selbstanalyse: ja',
+  'compactOnIdle.selfReviewHideButton': 'Selbstanalyse: nein',
   'compactOnIdle.growthLine': '📏 Zuwachs: +{tokens}',
   'compactOnIdle.idleMinutesLine': '⏱ Timer: {minutes} Min.',
   'compactOnIdle.idleMinutesOffLine': '⏱ Timer: keiner',

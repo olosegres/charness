@@ -102,7 +102,7 @@ export const uzDict: Record<string, string> = {
     '/sleep — agentni hozir uxlatish: to‘xtatish va uni uyg‘otadigan narsalarni olib tashlash\n' +
     '/compact — agent kontekstini siqish\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
-    '/compact\\_self\\_review — siqishda agentning o‘z-o‘zini tahlili (almashtirgich)\n' +
+    '/compact\\_self\\_review — siqish paytida agentning o‘z ishini tahlil qilishini yoqish yoki o‘chirish\n' +
     '/bot\\_skills — botning agentlar uchun skills’lari (bu mavzu uchun yoqish / o‘chirish)\n' +
     '/question\\_wait — agent savoliga javobingizni qancha kutib, so‘ng davom etadi\n' +
     '/topic\\_status — mavzu nomlari oxiridagi belgilar (savol, ishlamoqda, tugadi, uxlayapti)\n' +
@@ -547,8 +547,8 @@ export const uzDict: Record<string, string> = {
   'compactOnIdle.uncompactedSleep.growthUnknown': '💤 Siqmasdan uyquga o‘tdim: kontekst qancha o‘sganini o‘lchab bo‘lmadi.',
   'compactOnIdle.on': 'YONIQ',
   'compactOnIdle.off': 'O‘CHIQ',
-  'compactOnIdle.title': '🧹 Bu mavzuda avtosiqish: {state}',
-  'compactOnIdle.titleGeneral': '🧹 Barcha mavzularda avtosiqish: {state}',
+  'compactOnIdle.title': '🧹 Bu mavzuda bo‘sh turganda avtosiqish: {state}',
+  'compactOnIdle.titleGeneral': '🧹 Bo‘sh turganda avtosiqish (standart sozlama): {state}',
   'compactOnIdle.ownLine': '{line} (faqat shu yerda)',
   'compactOnIdle.enableButton': 'Yoqish',
   'compactOnIdle.disableButton': 'O‘chirish',
@@ -557,9 +557,9 @@ export const uzDict: Record<string, string> = {
   'compactOnIdle.summaryLine': '📄 Xulosa: {state}',
   'compactOnIdle.summaryShowButton': 'Xulosa: ha',
   'compactOnIdle.summaryHideButton': 'Xulosa: yo‘q',
-  'compactOnIdle.selfReviewLine': '💡 O‘zini tahlil: {state}',
-  'compactOnIdle.selfReviewShowButton': 'O‘zini tahlil: ha',
-  'compactOnIdle.selfReviewHideButton': 'O‘zini tahlil: yo‘q',
+  'compactOnIdle.selfReviewLine': '💡 O‘z tahlili: {state}',
+  'compactOnIdle.selfReviewShowButton': 'O‘z tahlili: ha',
+  'compactOnIdle.selfReviewHideButton': 'O‘z tahlili: yo‘q',
   'compactOnIdle.growthLine': '📏 O‘sish: +{tokens}',
   'compactOnIdle.idleMinutesLine': '⏱ Taymer: {minutes} daq',
   'compactOnIdle.idleMinutesOffLine': '⏱ Taymer: yo‘q',

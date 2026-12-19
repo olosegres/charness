@@ -148,7 +148,7 @@ The `/compact_on_idle` menu description and the General and bound-topic help lin
 Telegram selects its menu by client language, so `bot.ts` registers complete language menus after the default one.
 
 `/compact`, `/compact_on_idle` (its buttons `coi_on` / `coi_off`, `coi_gr_<tokens>` — a preset of
-`compactGrowthPresetTokens` — for the growth threshold, whose other values are typed (`parseCompactGrowthTokens`; per topic, General's value the default,
+`compactGrowthPresetTokens` — for the growth threshold (`+100k` always on its own row so the ✓ fits), whose other values are typed (`parseCompactGrowthTokens`; per topic, General's value the default,
 30 000 until set; the one write path is `applyCompactGrowth`), `coi_min_<minutes>` (json-stream idle lifecycle and OpenCode; `0` = no timer),
 `coi_cap_<tokens>` (both json-stream modes; General's `0` removes the cap, a topic's `1000000` overrides it), and General-only
 `coi_st_on` / `coi_st_off` (the skills-given-twice line). General writes `settings.json`; a topic writes `state.json` and `coi_same`
