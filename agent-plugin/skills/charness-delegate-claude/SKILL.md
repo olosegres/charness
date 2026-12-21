@@ -14,8 +14,8 @@ wins on the launch, the account, detaching and the watch.
 ## Account, model, effort
 
 - The account is `charness-orchestration` § Accounts and usage limits: call `claude_profiles` first — never launch or resume a worker
-  without it — and start the worker with the `CLAUDE_CONFIG_DIR=<dir>` its first line names (nothing for the default profile);
-  without it the worker drains YOUR account.
+  without it — and start the worker with the `CLAUDE_CONFIG_DIR=<dir>` its first line names (nothing for the default profile)
+  and the answer's `workerEnvironment`; without it the worker drains YOUR account.
 - Confirm the login under that directory: `env -u ANTHROPIC_API_KEY claude auth status --text`.
 - The first `system`/`init` event must name the requested model; on a mismatch stop the worker and tell the user.
 
@@ -44,7 +44,7 @@ effort (a change empties its prompt cache) — ask `claude_profiles` with that m
 2. Run it in the target checkout:
 
 ```bash
-setsid nohup env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR="<dir>" \
+setsid nohup env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR="<dir>" CHARNESS_CONVERSATION_ID="<mark>" \
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 BASH_MAX_TIMEOUT_MS=7200000 \
   claude -p --session-id "<uuid>" --model "<model>" --effort "<effort>" \
   --dangerously-skip-permissions \
@@ -55,7 +55,8 @@ echo $! > "<run-dir>/pid"
 printf '%s\n' "<uuid>" > "<run-dir>/session"
 ```
 
-- Leave out `CLAUDE_CONFIG_DIR=…` for the default profile.
+- Leave out `CLAUDE_CONFIG_DIR=…` for the default profile. `CHARNESS_CONVERSATION_ID` is the answer's `workerEnvironment`: it
+  counts the worker as this conversation's (leave it out when the answer carries none).
 - `setsid nohup` detaches the worker from your process, so the bot stopping your idle process never ends it.
 - `--disallowedTools` takes several values, so an option must follow it, never the prompt.
 - `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` stops the worker from backgrounding a run that would die when its turn
@@ -94,6 +95,8 @@ printf '%s\n' "<uuid>" > "<run-dir>/session"
   run's log — never from memory or a shortened prefix.
 - Keep the model, effort and flags of the first run.
 - The account of a resume — where it runs, a hand-over to a NEW worker, a run stopped by a usage limit — is
-  `charness-orchestration` § Accounts and usage limits. Launch under the `CLAUDE_CONFIG_DIR` the answer names and record that account's id.
+  `charness-orchestration` § Accounts and usage limits: every resume, the limit-stop one too, asks with `resumeSessionId`
+  (`<uuid>`). Launch under the `CLAUDE_CONFIG_DIR` the answer names (a hand-over: the one the NEW worker's own ask names, never
+  this answer's) and record that account's id.
 - To stop a worker: confirm the PID is that worker (`ps -o args= -p <pid>`), `kill -TERM <pid>`, confirm it is
   gone. Never kill by name, never a process you did not start.

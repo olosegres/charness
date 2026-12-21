@@ -21,6 +21,7 @@ import { describeSchedule } from '../scheduler/recurrence';
 import { getAnnouncedScheduleText } from '../scheduler/scheduleText';
 import { getCheckShownName, getCheckStatusElapsedText } from '../scheduler/checkStatus';
 import type { ScheduleRecord } from '../scheduler/types';
+import { readWorkerCommand } from '../accountLoad/workerProcesses';
 import { checkIsWorkerWatch, checkIsWorkerWatchRunning, getWorkerWatchPids, getWorkerWatchRunDir } from '../scheduler/workerWatch';
 import { formatLocalDateAndClock } from './localClock';
 import { describeLostWorkForAgent, type LostWork } from './lostWork';
@@ -51,47 +52,14 @@ const legacyKeptOneShotLeadMs = 24 * 60 * 60 * 1000;
 /** How late after its watch was armed a worker's process may read as started: `ps` gives whole seconds. */
 const workerStartToleranceMs = 2000;
 
-/** Interpreters an agent CLI may run under, its script the next word (an npm install of Claude Code: `node …/cli.js`). */
-const scriptInterpreterNames: ReadonlySet<string> = new Set(['node', 'nodejs', 'bun']);
-/** A script path of an agent CLI an interpreter runs, by the CLI it is. */
-const agentScriptPatterns = {
-  claude: /(?:^|\/)claude(?:\.[cm]?js)?$|\/@anthropic-ai\/claude-code\//,
-  opencode: /(?:^|\/)opencode(?:\.[cm]?js)?$|\/opencode-ai\//,
-} as const;
-/** The print flags of a `claude -p` worker (the `charness-delegate-claude` skill). */
-const claudePrintFlags: ReadonlySet<string> = new Set(['-p', '--print']);
-/** What the bot's OWN Claude agents are launched with (json-stream): such a process is a topic's agent, never a worker. */
-const claudeStreamInputPattern = /--input-format(?:=|\s+)stream-json\b/;
-/** The subcommand of an `opencode run` worker (the `charness-delegate-opencode` skill); the bot's server is `opencode serve`. */
-const openCodeWorkerSubcommand = 'run';
-
-/** @description The last segment of a path. */
-function getBaseName(filePath: string): string {
-  return filePath.slice(filePath.lastIndexOf('/') + 1);
-}
-
-/** @description Which agent CLI a command line runs and the words after it: by its program, or the script an interpreter runs. */
-function getAgentCommand(words: readonly string[]): { cli: keyof typeof agentScriptPatterns; args: readonly string[] } | null {
-  const programName = getBaseName(words[0] ?? '');
-  if (programName === 'claude' || programName === 'opencode') return { cli: programName, args: words.slice(1) };
-  if (!scriptInterpreterNames.has(programName)) return null;
-  const script = words[1] ?? '';
-  if (agentScriptPatterns.claude.test(script)) return { cli: 'claude', args: words.slice(2) };
-  if (agentScriptPatterns.opencode.test(script)) return { cli: 'opencode', args: words.slice(2) };
-  return null;
-}
-
 /**
- * @description Whether a command line is an agent WORKER's, as the `charness-delegate-*` skills launch one: `claude -p …` (by any path,
- * or an interpreter running Claude Code's script) that is not a json-stream session — the bot's own topic agents are — or
- * `opencode run …` (the bot's server is `opencode serve`). Anything else — a topic's agent, a shell, a build, a test run, a recycled
- * pid now naming another program — is never stopped by `/sleep`.
+ * @description Whether a command line is an agent WORKER's, as the `charness-delegate-*` skills launch one — the ONE classifier the place
+ * count reads too (`accountLoad/workerProcesses.ts` `readWorkerCommand`): `claude -p …` that is not a json-stream conversation (the
+ * bot's own topic agents are), or `opencode run …` (the bot's server is `opencode serve`). Anything else — a topic's agent, a shell, a
+ * build, a test run, a recycled pid now naming another program — is never stopped by `/sleep`.
  */
 export function checkIsAgentWorkerCommandLine(commandLine: string): boolean {
-  const command = getAgentCommand(commandLine.trim().split(/\s+/));
-  if (command === null) return false;
-  if (command.cli === 'opencode') return command.args[0] === openCodeWorkerSubcommand;
-  return command.args.some((word) => claudePrintFlags.has(word)) && !claudeStreamInputPattern.test(commandLine);
+  return readWorkerCommand(commandLine.trim().split(/\s+/)) !== null;
 }
 
 /**

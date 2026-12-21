@@ -5,6 +5,7 @@
  * executable script, which starts running when it is loaded.
  */
 
+import { conversationMarkEnvName } from '../../accountLoad/conversationMark';
 import * as fs from 'fs';
 import * as path from 'path';
 import { agentEnvironmentNames } from '../../utils/agentEnvironment';
@@ -617,11 +618,13 @@ const shellAddedEnvNames: readonly string[] = ['PWD'];
  * but the agent allowlist, what a shell adds, the wrapper's own opt-in to the CLI's
  * session-state events, the account an agent runs under (`CLAUDE_CONFIG_DIR`: the bot sets it at the spawn of a conversation on a
  * non-default Claude account — a path, no secret), the time the bot launched the process (`utils/agentLaunchTime.ts`: the skills
- * restore's hook, which a tracker agent runs too, reads it — a number, no secret) and the fake's own launcher variables.
+ * restore's hook, which a tracker agent runs too, reads it — a number, no secret), the conversation mark its workers inherit
+ * (`accountLoad/conversationMark.ts`: an opaque hash, no secret) and the fake's own launcher variables.
  */
 export function getForeignAgentEnvNames(envNames: readonly string[]): string[] {
   const allowedNames: readonly string[] = [
     ...agentEnvironmentNames, ...shellAddedEnvNames, claudeSessionStateEventsVariableName, claudeConfigDirVariableName, agentLaunchedAtVariableName,
+    conversationMarkEnvName,
   ];
   return envNames.filter((name) => !allowedNames.includes(name) && !name.startsWith(fakeClaudeOwnEnvPrefix));
 }

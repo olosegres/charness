@@ -13,7 +13,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendLimitNote, formatLimitNoteHeader, limitNoteMarker, limitNoteReminderInstructionLine, stripLimitNote } from '../limitNotes/noteText';
+import { appendLimitNote, formatLimitNoteHeader, legacyLimitNoteReminderInstructionLine, limitNoteMarker, limitNoteReminderInstructionLine, stripLimitNote } from '../limitNotes/noteText';
 import { buildLimitNoteText, type LimitNoteShape } from '../limitNotes/plan';
 import { buildClaudeProfilesCreditReport } from '../utils/claudeProfileUsageViews';
 import type { ClaudeProfileUsageView, ClaudeUsageSnapshot } from '../utils/claudeUsage';
@@ -85,6 +85,13 @@ describe('appendLimitNote / stripLimitNote', () => {
       });
     });
   }
+
+  it('a reminder stored before S3 (the legacy instruction line) is cut like a new one; the new line is what is written', () => {
+    const legacy = `${formatLimitNoteHeader('14:05', false)} Next new Claude worker → work.\n${legacyLimitNoteReminderInstructionLine}`;
+    assert.equal(stripLimitNote(appendLimitNote('Check the build', legacy)), 'Check the build');
+    assert.match(limitNoteReminderInstructionLine, /you have not asked for yet .* a worker you already asked for launches from that answer\. No reply is needed\.$/);
+    assert.notEqual(limitNoteReminderInstructionLine, legacyLimitNoteReminderInstructionLine);
+  });
 
   it('a reminder with no accounts line and no ChatGPT line cuts nothing of a next message that happens to start with «Then »', () => {
     const bare = writtenNotes[3].note;

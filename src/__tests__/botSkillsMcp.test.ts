@@ -174,13 +174,13 @@ describe('the instructions built for a platform', () => {
     assert.match(withoutSkills, /claude_profiles/);
   });
 
-  it('the claude_profiles bullet — present with the skills on and off — names the worker\'s model or its role, says what an `[Accounts …]` note means, and every text stays inside Claude Code\'s cap', () => {
+  it('the claude_profiles bullet — present with the skills on and off — asks ONCE per worker (a resume with its session), names the launch environment and the busy answers, and every text stays inside Claude Code\'s cap', () => {
     for (const isBotSkillsEnabled of [true, false]) {
       for (const platform of ['telegram', 'jira', null] as const) {
         const instructions = buildMcpServerInstructions(platform, offered, isBotSkillsEnabled);
         const label = `${platform ?? 'neutral'} ${isBotSkillsEnabled ? 'on' : 'off'}`;
-        assert.ok(instructions.includes('• Before you start or resume a child worker → claude_profiles with its model, or its role when nothing you follow names one;'), label);
-        assert.ok(instructions.includes('An `[Accounts …]` note means the limits moved: ask again before your next launch.'), label);
+        assert.ok(instructions.includes('• Before you start or resume a child worker → claude_profiles ONCE for it (a resume adds `resumeSessionId`); launch it under the account it names (`CLAUDE_CONFIG_DIR=<configDir>`) with its `workerEnvironment`, else it drains YOUR account.'), label);
+        assert.ok(instructions.includes('`accountsBusy` / `workersBusy` → launch nothing; do what its first line says.'), label);
         assert.ok(instructions.length <= claudeCodeInstructionsMaxLength, `${label}: ${instructions.length}`);
       }
     }

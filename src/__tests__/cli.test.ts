@@ -139,8 +139,9 @@ test('claude-profiles is dispatched: what it prints reaches stdout and stderr, a
   }));
   const handOver = runCli(['claude-profiles', '--best', '--current', 'work']);
   assert.equal(handOver.status, 3, handOver.stderr);
-  assert.equal(handOver.stdout, '\n', 'the NEW worker\'s account: the default profile, an empty line');
-  assert.match(handOver.stderr, /^hand over: work is cold /);
+  assert.equal(handOver.stdout, '\n', 'the account the pick names, for information: the default profile, an empty line');
+  // No bot runs here: no occupancy snapshot, so the CLI says it ranks by limits only, then the hand-over.
+  assert.match(handOver.stderr, /^no occupancy snapshot of the bot \(account-load\.json\): ranked by limits only, no places or worker caps\nhand over: work is cold /);
   const bad = runCli(['claude-profiles', '--frob']);
   assert.equal(bad.status, 2);
   assert.equal(bad.stdout, '');
@@ -287,7 +288,7 @@ test('--help prints usage and exits 0', () => {
   assert.match(stderr, /~\/\.config\/charness\/\.env/);
   assert.doesNotMatch(stderr, /telegramcode/);
   // `claude-profiles`: the resume flags, and what a hand-over does to --best (a script reads the exit code, not the stderr line).
-  assert.match(stderr, /--current <name> \[--stopped-by-limit\] \[--last-run-ended-at <ISO>\] for a resumed\n\s+session; a hand-over \(a NEW worker, not a resume\) makes --best exit 3/);
+  assert.match(stderr, /--current <name> \[--stopped-by-limit\] \[--last-run-ended-at <ISO>\]\n\s+\[--resume-session <session-id>\] for a resumed worker; a hand-over \(ask again for a\n\s+NEW worker\) makes --best exit 3; an OpenCode model or role exit 4; this\n\s+conversation's workers busy or every account busy exit 1/);
 });
 
 test('--version prints the package version to stdout and exits 0', () => {

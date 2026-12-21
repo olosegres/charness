@@ -84,34 +84,49 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited (<run-dir>)"; exit 1; }
 
 ## Accounts and usage limits
 
-- Before EVERY Claude worker launch or resume — and before launching any NEW worker by its `role`, whose answer may name OpenCode —
-  call `claude_profiles` (with `model` OR `role`, never both: the tool refuses the pair): a new worker with its `role` when nothing you follow names its model, else with the model; a resume always
-  with the model it ran on, plus `currentProfile` (the
-  profile name recorded at launch) and `lastRunEndedAt` (the last write of its log, an ISO instant) — and start the worker with
-  the `CLAUDE_CONFIG_DIR=<dir>` the answer's first line names (nothing for the default profile; without it the worker drains
-  YOUR account). Take it without asking: it follows the operator's /limits auto-switch list — an API-credit account first, then the
-  soonest weekly reset, so what expires first is spent first. Never reuse an earlier answer: ask again — a repeat with nothing
-  changed costs one line. Record the account's id (the word its line starts with) beside the worker's session id; the «name» on
-  its line is what the operator calls the account — use it when you tell the user.
+- Before EVERY worker launch or resume, Claude or OpenCode, call `claude_profiles` ONCE for that worker (with `model` OR `role`,
+  never both: the tool refuses the pair): a new worker with its `role` when nothing you follow names its model, else with the model
+  (an OpenCode one as `model: "<provider>/<model>"`); a Claude resume always with the model it ran on, plus `currentProfile` (the
+  profile name recorded at launch), `lastRunEndedAt` (the last write of its log, an ISO instant) and `resumeSessionId` (its session
+  id); an OpenCode resume with `model: "<provider>/<model>"` and `resumeSessionId`. Start the worker with the `CLAUDE_CONFIG_DIR=<dir>`
+  the answer's first line names (nothing for the default profile; without it the worker drains YOUR account) and the answer's
+  `workerEnvironment` (`CHARNESS_CONVERSATION_ID=…`) on the launch line. Take it without asking: it follows the operator's /limits
+  auto-switch list — an API-credit account first, then the fewest places in use when a cap is set, then the soonest weekly reset, so
+  what expires first is spent first. Its pick is held for 3 minutes: launch from that answer. Ask again at once only after a role
+  the first line says cannot run here or a hand-over; a repeat with nothing changed costs one line. Record the account's id (the word its line
+  starts with) beside the worker's session id; the «name» on its line is what the operator calls the account — use it when you tell
+  the user. In a folder that serves several topics pass `threadKey` (your topic's key): without it the answer has no
+  `workerEnvironment` and no cap.
+- `reason: workersBusy` (the first line says your workers are busy) → launch nothing, of either CLI: end the turn with a watch armed
+  on one of YOUR running workers and ask again when it wakes you; none of yours running → `schedule_create` a one-off retry about
+  5 minutes ahead (its prompt stands on its own: what to launch, «call `claude_profiles` again»).
 - A role whose first line names an OpenCode launch and «no Claude account needed» → no account to take: the account verdicts do
   not apply — launch it with `charness-delegate-opencode`.
 - Before launching an OpenCode worker (even one whose model is already named), pick a signed-in account of the model's provider
-  from the OpenCode lines of `claude_profiles` and keep its environment for every resume, as `charness-delegate-opencode` shows.
+  from the OpenCode lines of that same answer (ask with `model: "<provider>/<model>"` when no role answer gave it) and keep its
+  environment for every resume, as `charness-delegate-opencode` shows.
 - A role the first line says cannot run here → the worker runs on this conversation's CLI and model: on Claude, call
-  `claude_profiles` again with that model and take its account as for any Claude worker.
-- A first line `hand over: …` → do not resume that worker on another account. Give its work to a NEW worker on the account it names
-  (brief: the old run's report, the worktree, the findings); a reviewer that already runs on that account may apply its own
-  findings, then a fresh reviewer checks the result. `resume: …` → resume the session under the account it names (where it ran,
-  unless it stopped on a limit).
+  `claude_profiles` again with that model and take its account as for any Claude worker; on OpenCode, again with
+  `model: "<provider>/<model>"`.
+- A first line `hand over: …` → do not resume that worker on another account. Give its work to a NEW worker: call
+  `claude_profiles` again for it as for any new worker (by `role` or `model`, no `currentProfile` / `resumeSessionId`) and take that
+  answer's account (brief: the old run's report, the worktree, the findings); a reviewer that already runs on that account may apply
+  its own findings, then a fresh reviewer checks the result. `resume: …` → resume the session under the account it names (where it
+  ran, unless it stopped on a limit).
 - The exception: a worker cut off MID-RUN by a usage limit («You've hit your session limit», «Credit balance is too low») — a fresh
-  worker would redo the unfinished run, so call `claude_profiles` with `currentProfile` and `isStoppedByLimit: true` and resume the
-  SAME session at once under the account the answer names.
-- A first line `none usable — next: <id> at <instant>` → no Claude account is usable: do not launch a Claude worker. `schedule_create`
+  worker would redo the unfinished run, so call `claude_profiles` with `currentProfile`, `isStoppedByLimit: true` and
+  `resumeSessionId`, and resume the SAME session at once under the account the answer names.
+- `reason: accountsBusy` (the first line says all accounts are busy: every place in use) → launch nothing; `schedule_create` a
+  one-off retry about 5 minutes ahead (`onceAt`; its prompt stands on its own: what to launch, «call `claude_profiles` again»), then
+  end the turn; no question to the user.
+- A first line `none usable — next: <id> at <instant>` (nothing picked — except `workersBusy` and `accountsBusy`, above) → no
+  Claude account is usable: do not launch a Claude worker. `schedule_create`
   a one-off resume (`onceAt` = that instant) whose prompt stands on its own (the plan path, the scope, what to launch, «call
   `claude_profiles` again»), then end the turn. `none usable` with no instant → no account names a time it frees up: ask the user a
   native question (nothing can run) and `schedule_create` the same one-off retry about 30 minutes ahead.
 - An `[Accounts …]` note (at a wake, in a send tool's result, during a turn) says where the limits stand: plan your next launch on it
-  and call `claude_profiles` right before it. No reply is needed; a worker that is running stays where it is.
+  and call `claude_profiles` right before it — a worker you already asked for launches from that answer. No reply is needed; a
+  worker that is running stays where it is.
 - A role the user allowed on both CLIs: start it where the limit resets sooner and still has room.
 - A worker that only waits for a shared device or test environment is not kept running: resume it when it frees.
 - Your own usage limit is the bot's business: it waits or switches and then wakes you.

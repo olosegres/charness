@@ -383,7 +383,7 @@ import {
 } from './utils/claudeLivenessAction';
 import { formatIsoLocalOffset } from './utils/isoTimestamp';
 import { getThreadEffortView, setInstanceDefaultEffortReader, type ThreadEffortView } from './effortLevels';
-import { createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTodoSettingsReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot, saveInstanceSettingsChange } from './instanceSettings';
+import { createAccountLoadSettingsReader, createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTodoSettingsReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot, saveInstanceSettingsChange } from './instanceSettings';
 import { readTaskAgentLimit, type TaskAgentLimitSources } from './trackers/taskAgentLimit';
 import { TaskAgentSlots } from './trackers/taskAgentSlots';
 import { checkIsBotSkillsEnabled, createBotSkillsReader, readBotSkillsInstanceValue, setBotSkillsReader, type BotSkillsSources } from './utils/botSkills';
@@ -549,10 +549,15 @@ import { sweepExpiredPairings } from './runners/hubPairing';
 import { applyRunnerGroups } from './runners/runnerGroups';
 import { probeRunnersOverview, readRunnersOverview } from './runners/runnersOverview';
 import { createClaudeAccounts, type ClaudeProfileApplyOutcome } from './connectors/telegram/commands/claudeAccounts';
-import { checkIsSameClaudeConfigDir, claudeAuthStatusProbeTimeoutMs, createClaudeProfileLayout, defaultClaudeProfileName, getClaudeAuthCommandEnvironment, getProcessFailureReason, parseClaudeAuthStatus, readClaudeProfileApiKey, readDefaultClaudeProfileApiKey, readProcessErrorStdout, repairClaudeProfileFolderForLaunch, resolveClaudeProfileDir, resolveClaudeProfilesRoot, type ClaudeAuthStatus } from './utils/claudeProfiles';
+import { checkIsSameClaudeConfigDir, claudeAuthStatusProbeTimeoutMs, createClaudeProfileLayout, defaultClaudeProfileName, getClaudeAuthCommandEnvironment, getProcessFailureReason, parseClaudeAuthStatus, readClaudeProfileApiKey, readDefaultClaudeProfileApiKey, readProcessErrorStdout, repairClaudeProfileFolderForLaunch, resolveClaudeProfileDir, resolveClaudeProfilesRoot, resolveHomeClaudeDir, type ClaudeAuthStatus } from './utils/claudeProfiles';
 import { createClaudeProfilesAnswerMemo } from './utils/claudeProfilesAnswer';
-import { checkIsClaudeModelClearOfLimit, checkIsClaudeUsageExhausted, fetchClaudeUsage, getClaudeUsageBucket, getClaudeUsagePercentAsOf, readClaudeOAuthToken, sortClaudeProfilesByLaunchRank, type ClaudeLaunchChainScope, type ClaudeProfilesReport, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './utils/claudeUsage';
+import { checkIsClaudeAccountFull, checkIsClaudeModelClearOfLimit, checkIsClaudeUsageExhausted, fetchClaudeUsage, getClaudeUsageBucket, getClaudeUsagePercentAsOf, readClaudeOAuthToken, type ClaudeLaunchChainScope, type ClaudeLaunchPlaces, type ClaudeProfilesReport, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './utils/claudeUsage';
 import { createWakeQueue, type WakeQueueConversation, type WakeSlotOutcome } from './accountLoad/wakeQueue';
+import { createAccountLoadService } from './accountLoad/service';
+import { getConversationMark } from './accountLoad/conversationMark';
+import { composeClaudeProfilesAnswer, getClaudeProfilesAsker, getClaudeProfilesAskKind, getClaudeProfilesAskLoad, getClaudeResumeInputs, planClaudeProfilesReservation } from './accountLoad/claudeProfilesAsk';
+import { writeAccountLoadSnapshot } from './accountLoad/snapshot';
+import { readProcWorkerCandidates, type ProcProcess, type WorkerCommand } from './accountLoad/workerProcesses';
 import {
   checkCanAccountTakeKeptWake,
   checkCanAccountTakeWake,
@@ -560,14 +565,18 @@ import {
   checkIsWakeMoveAllowed,
   checkIsWakePinned,
   getWakeCandidateAccounts,
+  getPersonStartAccount,
+  getPickedConversationState,
+  getWakeMoveOrder,
   getWakeMoveSource,
+  checkIsWarmOwnPlaceWaitOn,
   resolveClaudeProfileOverrideSource,
   wakeQueueBootSettleMs,
   type ClaudeProfileOverrideSource,
 } from './accountLoad/wakeAdmission';
 import { limitMarkRecheckIntervalMs, listLimitMarksToClear, listLimitWaitsToFire, type ArmedLimitWait } from './accountLoad/limitRecheck';
 import { claudeLaunchRefreshBudgetMs, claudeUsageOnDemandMaxAgeMs, createClaudeUsageRefresher, refreshClaudeUsageForLaunch } from './utils/claudeUsageRefresher';
-import { buildWorkerRoleReportForQuery, getWorkerRolePickModel, resolveWorkerRole } from './utils/workerRoles';
+import { buildWorkerRoleReportForQuery, getWorkerRolePickModel } from './utils/workerRoles';
 import { createClaudeProfileSync, type ClaudeProfileSyncResult } from './utils/claudeProfileSync';
 import {
   formatClaudeAccountRefusal,
@@ -636,6 +645,7 @@ import {
   buildClaudeProfilesCreditReport,
   buildClaudeProfileUsageView,
   buildClaudeProfileUsageViews,
+  listExpiredApiProfileNames,
   pickClaudeProfileInstead,
   planClaudeAuthRefusalMove,
   resolveClaudeProfileForLaunch,
@@ -6321,6 +6331,11 @@ export interface EnsureAgentSessionOptions {
    * a topic's retry has nothing to say to a session that does not know the work.
    */
   isResumeOnly?: boolean;
+  /**
+   * A PERSON's start or cold wake (S3): with a per-account cap set, a conversation that is not live and not pinned is ranked with places
+   * first ({@link applyPersonStartAccountChoice}). Absent: the account it resolves to today.
+   */
+  accountChoice?: 'person';
 }
 
 /**
@@ -6437,7 +6452,10 @@ async function ensureAgentSessionNow(
     case 'nothingToResume':
       return { ok: false, reason: 'nothing-to-resume', message: t('agent.no_session') };
     case 'resume': {
+      // Read from the conversation as it slept, before the switch and the choice touch it.
+      const isColdWake = options.accountChoice === 'person' && checkIsColdSleepingWake(key);
       await switchThreadAdapter(key, plan.adapterName);
+      if (options.accountChoice === 'person') await choosePersonStartAccount(key, isColdWake);
       const resumeFailure = await resumeSleepingSession(key, plan.sessionId);
       if (resumeFailure === null) return { ok: true, message: '', isFresh: false };
       const failureAction = getResumeFailureAction(resumeFailure, options.isResumeOnly === true);
@@ -6462,6 +6480,7 @@ async function ensureAgentSessionNow(
     }
     case 'start': {
       await switchThreadAdapter(key, plan.adapterName);
+      if (options.accountChoice === 'person') await choosePersonStartAccount(key, false);
       const message = await startAgentSession(key, options.args);
       return getThreadAdapter(key).checkIsActive(key)
         ? { ok: true, message, isFresh: true }
@@ -6684,6 +6703,8 @@ function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
   // No tool call of this turn is left to take a mid-turn accounts note: withdrawn unseen, it stays due.
   withdrawAccountsInbox(key);
   getLimitNotes().noteTurnEnd(key);
+  // A turn's end may free a place on its account (a person start's hold goes with it): count again, and the wake queue looks again when one freed.
+  accountLoad.noteTurnEnded(keyToString(key));
   noteThreadActivity(key);
   // Started here, before the per-turn stop below is queued: the process is read while it is still the session's.
   noteThreadTurnContext(key, turnEnd);
@@ -6748,6 +6769,13 @@ async function resumeSleepingSessionForPrompt(
 }
 
 /**
+ * Whose prompt wakes a sleeping conversation: a `person`'s start chooses its account with places and is never queued; a `bot` prompt
+ * (a scheduled run, the lost-work note, a retry's nudge, a move's first prompt) that finds the conversation asleep again after its own
+ * gate takes the plain ensure — never ranked as a person's, never over the cap.
+ */
+type PromptWakeOrigin = 'person' | 'bot';
+
+/**
  * @description {@link resumeSleepingSessionForPrompt}, also saying whether it posted a notice (a start that failed says why). Whether there
  * is a conversation to wake is read again INSIDE the conversation's queue, as the wake of `/model`, `/effort` and `/compact` does: a release
  * queued ahead (`/quitall` from General, a `/quit` that a voice note's transcript waited behind) clears the ids, and the wake then starts
@@ -6757,13 +6785,13 @@ async function resumeSleepingSessionForPrompt(
 async function wakeSleepingSessionForPrompt(
   key: SessionKey,
   sendNotice: (text: string) => Promise<unknown> = (text) => replyToThread(key, text),
+  origin: PromptWakeOrigin = 'person',
 ): Promise<LateWakeResult> {
   if (checkIsGeneral(key) || !state.getBinding(key) || getResumableSessionId(key) === null) return { isAwake: false, isNoticePosted: false };
   const ensured = await sessionTransitions.run(keyToString(key), async () => {
     if (!state.getBinding(key) || getResumableSessionId(key) === null) return null;
-    // A person's message is never queued for an account's slot: its cold wake is only logged.
-    noteColdWakeByPerson(key);
-    return ensureAgentSessionNow(key, {});
+    // A person's message is never queued for an account's slot: the ensure chooses its account and logs its cold wake.
+    return ensureAgentSessionNow(key, origin === 'person' ? { accountChoice: 'person' } : {});
   });
   if (ensured === null) return { isAwake: false, isNoticePosted: false, isEnded: true };
   if (ensured.message) await sendNotice(ensured.message);
@@ -6895,7 +6923,7 @@ async function forwardPromptToAgent(
       // so the caller closes what it opened for the prompt.
       reroute.delivery = await waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, bufferedText, onBufferedSettled, bufferedOptions));
     },
-    wake: () => wakeSleepingSessionForPrompt(key),
+    wake: () => wakeSleepingSessionForPrompt(key, undefined, isPersonInput ? 'person' : 'bot'),
     forward: async () => {
       await forwardPromptToLiveAgent(key, getThreadAdapter(key), text, sentAtMs, options);
       return 'forwarded';
@@ -8533,10 +8561,14 @@ command('new', async (_ctx, key) => {
   if (msg) await replyToThread(key, msg);
 });
 
-/** `/new`'s release and fresh start, as the conversation's one transition, the conversation held as ending until that transition begins. */
+/**
+ * `/new`'s release and fresh start, as the conversation's one transition, the conversation held as ending until that transition begins. A
+ * person's start: with a per-account cap set, the fresh conversation's account is chosen with places (`applyPersonStartAccountChoice`).
+ */
 function startFreshSessionForNew(key: SessionKey): Promise<string> {
   return conversationEndings.hold(key).run(async () => {
     await releaseThreadSession(key);
+    await applyPersonStartAccountChoice(key);
     return startAgentSession(key);
   });
 }
@@ -9147,11 +9179,14 @@ async function handleAgentStart(
     }
     // A sleeping conversation is woken, not replaced (L-D4): `/new` is the fresh start. A first start is the conversation's one
     // transition too, and finds a session another trigger started meanwhile instead of starting a second one beside it.
+    // A person's start: with a per-account cap set, its account is chosen with places (`applyPersonStartAccountChoice`).
     msg = getResumableSessionId(key) !== null
-      ? (await ensureAgentSession(key, { args })).message
-      : await runCommandSessionTransition(key, async () => (getThreadAdapter(key).checkIsActive(key)
-        ? t('agent.already_active', { label: getThreadAdapter(key).label })
-        : startAgentSession(key, args)));
+      ? (await ensureAgentSession(key, { args, accountChoice: 'person' })).message
+      : await runCommandSessionTransition(key, async () => {
+        if (getThreadAdapter(key).checkIsActive(key)) return t('agent.already_active', { label: getThreadAdapter(key).label });
+        await applyPersonStartAccountChoice(key);
+        return startAgentSession(key, args);
+      });
   } finally {
     stopRefusingMessages?.();
   }
@@ -9911,17 +9946,93 @@ const wakeQueue = createWakeQueue({
   noticeAfterMs: ENV.testTimings.wakeWaitNoticeMs,
 });
 
-/** What the wake queue's readers share for one moment (a pass): the accounts' views, read once, by name, and the instant. */
+// ── the places per account and the workers per conversation (`accountLoad/`, S3) ──
+
+/** The account-load caps (`settings.json` `accountLoad`, `/limits_autoswitch` in General), re-read when the file changes. */
+const readAccountLoadSettings = createAccountLoadSettingsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
+
+/** The conversations of the bot whose turn runs now (a turn, background work, input not taken in): the serialized key, the account it runs on. */
+function listRunningClaudeTurns(): Array<{ conversation: string; account: string }> {
+  const turns: Array<{ conversation: string; account: string }> = [];
+  for (const { key } of state.listAgentSessionIds()) {
+    if (!checkIsServedConversation(key, ENV.servedPlatforms) || !checkIsClaudeProfileBackend(key)) continue;
+    const adapter = getThreadAdapter(key);
+    if (adapter.checkIsActive(key) && checkIsAdapterWorking(adapter, key)) turns.push({ conversation: keyToString(key), account: resolveLiveClaudeProfileName(key) });
+  }
+  return turns;
+}
+
+/**
+ * Whether a listed process is one of the bot's own conversations, never a worker: it runs a session id a conversation holds, or it was
+ * launched with the bot's launch settings (a `--settings` file inside the data dir).
+ */
+function checkIsBotAgentProcess(listed: ProcProcess, command: WorkerCommand): boolean {
+  if (command.sessionId !== null && state.listAgentSessionIds().some((ids) => ids.claudeSessionIds.includes(command.sessionId ?? '') || ids.opencodeSessionIds.includes(command.sessionId ?? ''))) return true;
+  const settingsIndex = listed.argv.indexOf('--settings');
+  const settingsPath = settingsIndex === -1 ? null : listed.argv[settingsIndex + 1] ?? null;
+  return settingsPath !== null && path.resolve(settingsPath).startsWith(`${path.resolve(resolveDataDir())}${path.sep}`);
+}
+
+/** A worker's `CLAUDE_CONFIG_DIR` → the bot's account id: unset or `~/.claude` = `default`, a profile folder = its id, anything else none. */
+function resolveWorkerAccount(configDir: string | null): string | null {
+  if (configDir === null || checkIsSameClaudeConfigDir(configDir, resolveHomeClaudeDir())) return defaultClaudeProfileName;
+  return resolveClaudeProfileNameForDir(configDir);
+}
+
+/** The conversation a mark names, for the log: its key when the bot knows it, else the mark itself. */
+function describeConversationMark(mark: string): string {
+  const owner = state.listAgentSessionIds().find(({ key }) => getConversationMark(keyToString(key)) === mark);
+  return owner === undefined ? `mark ${mark}` : keyToString(owner.key);
+}
+
+/** The live count (`accountLoad/service.ts`); started at boot beside the wake queue. A place or a worker slot freed → the queue looks again. */
+const accountLoad = createAccountLoadService({
+  now: () => Date.now(),
+  readSettings: readAccountLoadSettings,
+  listRunningTurns: listRunningClaudeTurns,
+  readProcesses: () => readProcWorkerCandidates(),
+  isBotProcess: checkIsBotAgentProcess,
+  resolveAccount: resolveWorkerAccount,
+  describeMark: describeConversationMark,
+  writeSnapshot: (snapshot) => writeAccountLoadSnapshot(resolveDataDir(), snapshot),
+  onFreed: () => wakeQueue.requestPass(),
+});
+
+/**
+ * The places in use per account as a conversation's start or wake sees them, with the cap; `null` while no per-account cap is set.
+ * `leaveOutStartHoldOf`: the conversation whose own person start is decided — its earlier start's hold does not count against it.
+ */
+function readAccountPlaces(ownProfile: string | null, leaveOutStartHoldOf: string | null = null): ClaudeLaunchPlaces | null {
+  const { maxPerAccount } = accountLoad.getSettings();
+  if (maxPerAccount <= 0) return null;
+  return { inUse: accountLoad.count({}, leaveOutStartHoldOf === null ? {} : { leaveOutStartHoldOf }).placesByAccount, maxPerAccount, ownProfile };
+}
+
+/** What the wake queue's readers share for one moment (a pass): the accounts' views, read once, by name, the places in use (S3) and the instant. */
 interface WakeAccountReading {
   nowMs: number;
   views: ClaudeProfileUsageView[];
   viewsByName: ReadonlyMap<string, ClaudeProfileUsageView>;
+  /** The places in use per account with the cap; `null` while no per-account cap is set. */
+  places: ClaudeLaunchPlaces | null;
+  /** The API accounts whose credit ran out by the operator's expiry day: never a move target (`listExpiredApiProfileNames`). */
+  expiredApiNames: ReadonlySet<string>;
 }
 
-/** The accounts' views as of now ({@link WakeAccountReading}). */
-function readWakeAccounts(): WakeAccountReading {
+/** The accounts' views and places as of now ({@link WakeAccountReading}). */
+function readWakeAccounts(leaveOutStartHoldOf: string | null = null): WakeAccountReading {
   const views = getClaudeProfileUsageViews();
-  return { nowMs: Date.now(), views, viewsByName: new Map(views.map((view) => [view.name, view])) };
+  const nowMs = Date.now();
+  return { nowMs, views, viewsByName: new Map(views.map((view) => [view.name, view])), places: readAccountPlaces(null, leaveOutStartHoldOf), expiredApiNames: listExpiredApiProfileNames(views, nowMs) };
+}
+
+/**
+ * @description Whether the operator pinned `key` to its own account and that account can run (a pin on an account that cannot run moves
+ * like a sign-in move): the conversation then runs there over the per-account cap, as a person's message does.
+ */
+function checkIsConversationPinnedToUsable(key: SessionKey, ownView: ClaudeProfileUsageView, nowMs: number): boolean {
+  const source = state.getClaudeProfileOverride(key) === undefined ? null : resolveClaudeProfileOverrideSource(state.getClaudeProfileOverrideSource(key), checkIsTelegramKey(key));
+  return checkIsWakePinned(source, checkIsAccountUsable(ownView, nowMs));
 }
 
 /** One account's view from a reading; an account the reading has no record of is read on its own. */
@@ -9940,7 +10051,7 @@ function getConversationLastModelCallAt(key: SessionKey, nowMs: number): number 
     isTurnRunning: false,
     lastTurnEndAt,
     lastCompactionAt,
-    transcriptLastAssistantAt: isTracked ? null : readSleepingTranscriptLastCallAt(key),
+    transcriptLastAssistantAt: isTracked ? null : readSleepingTranscriptLastCallAt(key, state.getAgent(key)?.claudeSessionId ?? null),
     now: nowMs,
   });
 }
@@ -9949,11 +10060,11 @@ function getConversationLastModelCallAt(key: SessionKey, nowMs: number): number 
 const transcriptLastCallReadings = new Map<string, { sizeBytes: number; modifiedAtMs: number; lastCallAtMs: number | null }>();
 
 /**
- * The last model call of a sleeping Claude conversation's transcript (by its persisted session id and folder); `null` when none can be
- * read. Read again only when the file changed: a waiting wake is looked at every 30 s, and its tail read is 128 KB.
+ * The last model call of a sleeping Claude conversation's transcript in `key`'s folder (`claudeSessionId`: its persisted id, or a
+ * `/resume` pick's); `null` when none can be read. Read again only when the file changed: a waiting wake is looked at every 30 s, and its
+ * tail read is 128 KB.
  */
-function readSleepingTranscriptLastCallAt(key: SessionKey): number | null {
-  const claudeSessionId = state.getAgent(key)?.claudeSessionId;
+function readSleepingTranscriptLastCallAt(key: SessionKey, claudeSessionId: string | null): number | null {
   const workDirDecision = getWorkDirStartDecision(key);
   if (!claudeSessionId || !workDirDecision.ok) return null;
   const transcriptPath = getClaudeTranscriptPath(workDirDecision.workDir, claudeSessionId);
@@ -9978,9 +10089,30 @@ function readSleepingTranscriptLastCallAt(key: SessionKey): number | null {
  * nothing to resume and a warm one go at once, using no slot.
  */
 function checkNeedsColdWakeSlot(key: SessionKey, targetAccount: string | null = null, reading: WakeAccountReading | null = null): boolean {
+  if (!checkIsSleepingClaudeWake(key)) return false;
+  const nowMs = reading?.nowMs ?? Date.now();
+  if (checkIsColdSleepingWake(key, targetAccount, reading)) return true;
+  // Warm, its own account can take it: it goes at once while that account has a free place (its cache is there), or when the operator
+  // pinned it there (it runs over the cap).
+  const account = targetAccount ?? state.resolveClaudeProfileName(key);
+  const view = reading === null ? getClaudeProfileUsageView(account) : getWakeAccountView(reading, account);
+  const places = reading === null ? readAccountPlaces(null) : reading.places;
+  return checkIsClaudeAccountFull(places, account) && !(targetAccount === null && checkIsConversationPinnedToUsable(key, view, nowMs));
+}
+
+/** Whether a wake of `key` would bring a SLEEPING conversation of a served Claude backend back: not live, not starting, a session to resume. */
+function checkIsSleepingClaudeWake(key: SessionKey): boolean {
   const adapterName = getThreadAdapterNameRaw(key) ?? state.getAgent(key)?.name;
   if (adapterName === undefined || !checkIsClaudeBackend(adapterName) || !checkIsServedConversation(key, ENV.servedPlatforms)) return false;
-  if (checkIsAcceptingInput(key) || startupPromptBuffer.checkIsStarting(keyToString(key)) || getResumableSessionId(key) === null) return false;
+  return !checkIsAcceptingInput(key) && !startupPromptBuffer.checkIsStarting(keyToString(key)) && getResumableSessionId(key) !== null;
+}
+
+/**
+ * Whether a wake of `key` is a COLD wake of a sleeping conversation (the one an admission log names): its model called 55 minutes ago or
+ * more, or its account (`targetAccount`, `null` = its own) can no longer take the wake. A warm one whose account is only full is not cold.
+ */
+function checkIsColdSleepingWake(key: SessionKey, targetAccount: string | null = null, reading: WakeAccountReading | null = null): boolean {
+  if (!checkIsSleepingClaudeWake(key)) return false;
   const nowMs = reading?.nowMs ?? Date.now();
   if (!checkIsLastModelCallWarm(getConversationLastModelCallAt(key, nowMs), nowMs)) return true;
   const account = targetAccount ?? state.resolveClaudeProfileName(key);
@@ -9995,9 +10127,11 @@ function checkNeedsColdWakeSlot(key: SessionKey, targetAccount: string | null = 
  * automatic switch is OFF on an account it can still sign in to, the other accounts in the `/limits` list's order (no Claude rung in the
  * list: the launch rank of the subscription accounts) that can.
  */
-function readWakeQueueConversation(key: SessionKey, targetAccount: string | null, reading: WakeAccountReading): WakeQueueConversation {
+function readWakeQueueConversation(key: SessionKey, targetAccount: string | null, reading: WakeAccountReading, enqueuedAtMs: number): WakeQueueConversation {
   if (!checkNeedsColdWakeSlot(key, targetAccount, reading)) return { isGoNow: true, rank: 0, candidates: [] };
-  return { isGoNow: false, rank: taskAgentSlots?.getConversationPriorityRank(key) ?? 0, candidates: getWakeCandidatesOf(key, targetAccount, reading) };
+  // A WARM wake whose own account is full waits a while for a place there (its cache is there), then is ranked like a cold one.
+  const isWarmOwnWaiting = checkIsWarmOwnPlaceWaitOn(enqueuedAtMs, reading.nowMs) && checkIsLastModelCallWarm(getConversationLastModelCallAt(key, reading.nowMs), reading.nowMs);
+  return { isGoNow: false, rank: taskAgentSlots?.getConversationPriorityRank(key) ?? 0, candidates: getWakeCandidatesOf(key, targetAccount, reading, isWarmOwnWaiting) };
 }
 
 /**
@@ -10005,8 +10139,8 @@ function readWakeQueueConversation(key: SessionKey, targetAccount: string | null
  * conversation the operator pinned, or whose automatic switch is OFF, keeps its own account and goes there as soon as that can take a kept
  * wake (usable, no weekly window used up: the five-hour ceiling does not hold it back).
  */
-function getWakeCandidatesOf(key: SessionKey, targetAccount: string | null, reading: WakeAccountReading = readWakeAccounts()): string[] {
-  const { nowMs, views, viewsByName } = reading;
+function getWakeCandidatesOf(key: SessionKey, targetAccount: string | null, reading: WakeAccountReading = readWakeAccounts(), isWarmOwnWaiting = false): string[] {
+  const { nowMs, views, viewsByName, places, expiredApiNames } = reading;
   const model = getThreadClaudeModel(key);
   const ownAccount = targetAccount ?? state.resolveClaudeProfileName(key);
   const ownView = getWakeAccountView(reading, ownAccount);
@@ -10017,9 +10151,7 @@ function getWakeCandidatesOf(key: SessionKey, targetAccount: string | null, read
     // A wake aimed at another rung goes where the bot aimed it: no pick of the operator's is in play.
     isOwnPinned: targetAccount === null && checkIsWakePinned(source, checkIsAccountUsable(ownView, nowMs)),
     isMoveAllowed: checkIsWakeMoveAllowed(state.checkIsClaudeAutoSwitchOnLimitEnabled(key), ownView),
-    moveOrder: chainScope !== null
-      ? [...chainScope.enabledNames]
-      : sortClaudeProfilesByLaunchRank(views.filter((view) => view.billing !== 'api'), model, nowMs).map((view) => view.name),
+    moveOrder: getWakeMoveOrder({ views, model, nowMs, chainScope, hasPlaces: places !== null, expiredApiNames }),
     canTakeKeptWake: (account) => {
       const view = viewsByName.get(account);
       return view !== undefined && checkCanAccountTakeKeptWake(view, model, nowMs);
@@ -10028,7 +10160,64 @@ function getWakeCandidatesOf(key: SessionKey, targetAccount: string | null, read
       const view = viewsByName.get(account);
       return view !== undefined && checkCanAccountTakeWake(view, model, nowMs);
     },
+    places,
+    isWarmOwnWaiting,
   });
+}
+
+/**
+ * @description The account a PERSON's start or cold wake of `key` runs on (S3, `accountChoice: 'person'`; the rule:
+ * `getPersonStartAccount`): with a per-account cap set, a conversation that is not live is ranked with places without waiting. The chosen
+ * account's place is held at once, before anything awaits (`accountLoad.holdStart`), so person starts that come together — a tracker poll
+ * handing over several issues — each see the places the ones before them took. A pick other than its own is recorded as the bot's
+ * (`spread`) before the spawn. `pickedSessionId`: a `/resume` pick (`getPickedConversationState`) — the topic's own conversation is
+ * judged as today, another one is never live and is warm off its own transcript, never off the conversation it leaves.
+ */
+async function applyPersonStartAccountChoice(key: SessionKey, options: { pickedSessionId?: string } = {}): Promise<void> {
+  // Its own earlier start's hold (a `/new`, then a `/resume` back within the hold) is not counted against it: the decision replaces it.
+  const reading = readWakeAccounts(keyToString(key));
+  if (reading.places === null || !checkIsClaudeProfileBackend(key)) return;
+  const own = state.resolveClaudeProfileName(key);
+  const ownView = getWakeAccountView(reading, own);
+  const ownSessionId = getResumableSessionId(key);
+  const isOwnLive = checkIsAcceptingInput(key);
+  const isOwnWarm = ownSessionId !== null && checkIsLastModelCallWarm(getConversationLastModelCallAt(key, reading.nowMs), reading.nowMs);
+  // A `/resume` pick: the topic's own conversation is judged as today; another one is never live and warm only off its own transcript.
+  const { isLive, isWarm } = options.pickedSessionId === undefined
+    ? { isLive: isOwnLive, isWarm: isOwnWarm }
+    : getPickedConversationState({
+      pickedSessionId: options.pickedSessionId,
+      ownSessionId,
+      isOwnLive,
+      isOwnWarm,
+      pickedLastCallAtMs: options.pickedSessionId === ownSessionId ? null : readSleepingTranscriptLastCallAt(key, options.pickedSessionId),
+      nowMs: reading.nowMs,
+    });
+  const account = getPersonStartAccount({
+    ownAccount: own,
+    isLive,
+    isPinned: checkIsConversationPinnedToUsable(key, ownView, reading.nowMs),
+    isWarm,
+    canOwnTakeWake: checkCanAccountTakeWake(ownView, getThreadClaudeModel(key), reading.nowMs),
+    isOwnFull: checkIsClaudeAccountFull(reading.places, own),
+    candidates: getWakeCandidatesOf(key, null, reading),
+  });
+  if (account === null) return;
+  accountLoad.holdStart(keyToString(key), account);
+  if (account === own) return;
+  console.log(`[account-load] ${keyToString(key)}: a person's start goes on ${account}, not on ${own} (spread: places)`);
+  await state.setClaudeProfileOverride(key, account, 'spread');
+}
+
+/**
+ * @description A person's start or cold wake of `key` inside the ensure (`accountChoice: 'person'`): its account is chosen with places
+ * ({@link applyPersonStartAccountChoice}), then a COLD wake of a sleeping conversation is logged like an admission, on the account it
+ * actually runs on (never queued: a person's message never waits for a slot). `isColdWake` is read before the choice, from the
+ * conversation as it slept.
+ */
+async function choosePersonStartAccount(key: SessionKey, isColdWake: boolean): Promise<void> {
+  await applyPersonStartAccountChoice(key);
+  if (isColdWake) logColdWake(key, state.resolveClaudeProfileName(key), 'person cold wake:');
 }
 
 /** The earliest limit mark still ahead among the accounts: a waiting wake may be admitted once it ends. `null` when none. */
@@ -10095,12 +10284,6 @@ function logColdWake(key: SessionKey, account: string, why: string): void {
 /** The queue let a wake go on `account` (`onAdmitted`). */
 function noteWakeAdmitted(key: SessionKey, account: string, waitedMs: number): void {
   logColdWake(key, account, `admitted after ${Math.max(0, Math.round(waitedMs / 1000))} s:`);
-}
-
-/** A person's message wakes a sleeping, cold conversation: never queued, only logged like an admission. */
-function noteColdWakeByPerson(key: SessionKey): void {
-  if (!checkNeedsColdWakeSlot(key)) return;
-  logColdWake(key, state.resolveClaudeProfileName(key), 'person cold wake:');
 }
 
 /** After a usage poll: where each account woken since the last poll stands now. */
@@ -11637,13 +11820,15 @@ async function takeFallbackSwitchOffer(key: SessionKey, episodeId: number, index
  */
 async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<ClaudeProfilesReport> {
   const workerRoles = readWorkerRolesSettings();
-  const isOpenCodeRole = query.role !== null && resolveWorkerRole(workerRoles, query.role).value.cli === 'opencode';
+  // An OpenCode ask needs no Claude account: no places, no Claude pick model, the Claude-only resume inputs ignored.
+  const askKind = getClaudeProfilesAskKind(workerRoles, query.role, query.model);
+  const claudeQuery = { ...query, ...getClaudeResumeInputs(query, askKind) };
   // The agent launches its worker under whichever folder the answer names, so every folder is put right before it is named.
   for (const view of getClaudeProfileUsageViews()) repairClaudeProfileFolder(view.configDir);
-  const stoppedApiProfile = getApiProfileStoppedByAgent(getClaudeProfileUsageViews(), query, Date.now());
+  const stoppedApiProfile = getApiProfileStoppedByAgent(getClaudeProfileUsageViews(), claudeQuery, Date.now());
   const [openCodeCatalog] = await Promise.all([
-    isOpenCodeRole ? readOpenCodeCatalogForWorker() : Promise.resolve(null),
-    refreshClaudeUsageForLaunch(claudeUsageRefresher, { currentProfile: query.currentProfile, isStoppedByLimit: query.isStoppedByLimit, maxAgeMs: claudeUsageOnDemandMaxAgeMs }),
+    askKind.isOpenCodeRole ? readOpenCodeCatalogForWorker() : Promise.resolve(null),
+    refreshClaudeUsageForLaunch(claudeUsageRefresher, { currentProfile: claudeQuery.currentProfile, isStoppedByLimit: claudeQuery.isStoppedByLimit, maxAgeMs: claudeUsageOnDemandMaxAgeMs }),
     stoppedApiProfile === null
       ? Promise.resolve()
       : verifyClaudeApiAgentStop(stoppedApiProfile, claudeApiAgentStopPorts).then(
@@ -11651,22 +11836,36 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
         (e) => console.warn(`[credit] ${stoppedApiProfile}: checking an agent's stop report failed:`, e instanceof Error ? e.message : e),
       ),
   ]);
+  if (query.askerThreadKey === null) console.log('[account-load] claude_profiles asked from a folder of several topics without threadKey: no mark, no cap');
+  const asker = getClaudeProfilesAsker({ askerThreadKey: query.askerThreadKey, resumeSessionId: query.resumeSessionId, runningTurns: listRunningClaudeTurns() });
+  const load = getClaudeProfilesAskLoad({ settings: accountLoad.getSettings(), occupancy: accountLoad.count(asker.exclusions), mark: asker.mark, isOpenCodeAsk: askKind.isOpenCodeAsk });
   const report = buildClaudeProfilesCreditReport(
     getClaudeProfileUsageViews(),
-    getWorkerRolePickModel(workerRoles, query.role, query.model),
+    getWorkerRolePickModel(workerRoles, query.role, askKind.openCodeModel === null ? query.model : null),
     Date.now(),
     {
-      currentProfile: query.currentProfile,
-      isStoppedByLimit: query.isStoppedByLimit,
-      lastRunEndedAtMs: query.lastRunEndedAtMs,
+      currentProfile: claudeQuery.currentProfile,
+      isStoppedByLimit: claudeQuery.isStoppedByLimit,
+      lastRunEndedAtMs: claudeQuery.lastRunEndedAtMs,
       chainScope: getClaudeLaunchChainScope(state.getFallbackChain()),
+      places: load.places,
+      workers: load.workers,
     },
   );
-  const worker = buildWorkerRoleReportForQuery(workerRoles, query.role, report.profiles, openCodeCatalog);
+  const askAnswer = { mark: asker.mark, openCodeModel: askKind.openCodeModel };
+  // At the cap nothing may launch, of either CLI: no role launch, no OpenCode account to launch on (and no catalog read for them).
+  if (report.pickReason === 'workersBusy') return composeClaudeProfilesAnswer(report, askAnswer);
   // Every OpenCode account of every provider: the provider catalog (peeked — never starting the server) adds the providers OpenCode
   // enables without a stored sign-in and each provider's key variables.
   const accountsCatalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
-  return { ...report, openCodeAccounts: openCodeWorkerAccounts.getAccounts(accountsCatalog), ...(worker === null ? {} : { worker }) };
+  const answer = composeClaudeProfilesAnswer(report, {
+    ...askAnswer,
+    worker: buildWorkerRoleReportForQuery(workerRoles, query.role, report.profiles, openCodeCatalog),
+    openCodeAccounts: openCodeWorkerAccounts.getAccounts(accountsCatalog),
+  });
+  const reservation = planClaudeProfilesReservation(answer, { mark: asker.mark, resumeSessionId: query.resumeSessionId, isOpenCodeAsk: askKind.isOpenCodeAsk });
+  if (reservation !== null) accountLoad.reserve(reservation);
+  return answer;
 }
 
 /**
@@ -12025,6 +12224,8 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
   const workDirDecision = getWorkDirStartDecision(key);
   if (!workDirDecision.ok) return workDirDecision.message;
   const workDir = workDirDecision.workDir;
+  // A person's cold start of another conversation (S3): with a per-account cap set, its account is chosen with places and its place held.
+  await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });
   const adapter = getThreadAdapter(key);
   markNeedsNewMessage(key);
   // What the conversation being left took in, read off its process before the resume replaces it: the requests close only once the pick
@@ -12777,7 +12978,8 @@ command('schedule', async (ctx, key, parsed) => {
     ? t('schedule.forwardPromptTemplate', { text, timeNote })
     : t('schedule.interviewPromptTemplate', { timeNote });
 
-  const result = await ensureAgentSession(key);
+  // The person's words go to the agent: a sleeping conversation wakes as a person's start (S3, its account chosen with places).
+  const result = await ensureAgentSession(key, { accountChoice: 'person' });
   if (!result.ok) {
     // A bound topic that never started an agent (`no-adapter`) gets a
     // schedule-specific warning: a scheduled run needs an agent to launch,
@@ -13708,9 +13910,10 @@ const promptDeliveryDeps: PromptDeliveryDeps = {
   forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute }),
   checkIsSessionActive: (key) => checkIsAcceptingInput(key),
   // A tracker conversation has no topic to say a resume's notice in: it is logged.
-  wakeSession: (key) => (checkIsTelegramKey(key)
-    ? wakeSleepingSessionForPrompt(key)
-    : wakeSleepingSessionForPrompt(key, async (notice) => { console.log(`[promptDelivery] ${keyToString(key)}: ${notice}`); })),
+  // Only a person's prompt takes a person's start (S3): a bot-made one that finds the conversation asleep takes the plain ensure.
+  wakeSession: (key, options) => (checkIsTelegramKey(key)
+    ? wakeSleepingSessionForPrompt(key, undefined, options.isPersonInput === true ? 'person' : 'bot')
+    : wakeSleepingSessionForPrompt(key, async (notice) => { console.log(`[promptDelivery] ${keyToString(key)}: ${notice}`); }, options.isPersonInput === true ? 'person' : 'bot')),
   checkIsRefusingMessages: (key) => conversationEndings.checkIsRefusingMessages(keyToString(key)),
   reportNoSession: async (key, isAlreadyTold, options) => {
     console.warn(`[promptDelivery] ${keyToString(key)}: no session is left to take the prompt, and nothing could be woken for it`);
@@ -18196,22 +18399,19 @@ interface SchedulerWiringDeps {
  * text, and a scheduled run meets a topic's requests through the scheduler's own topic ports ({@link forwardScheduledRun},
  * {@link forwardTopicSchedulerRequestRun}). `wakeOrigin` — whose post it is: a `bot` post's cold wake of a sleeping conversation waits
  * for its account's slot in the wake queue ({@link awaitColdWakeSlot}: a scheduled run, the lost-work note); a `person`'s (a tracker
- * requester's comment or hand-over) is never queued, its cold wake only logged.
+ * requester's comment or hand-over) is never queued: its ensure chooses its account with places and logs its cold wake (S3).
  */
 function createSessionPostDeps(wakeOrigin: 'bot' | 'person'): PostToSessionDeps {
   return {
     holdForLimitResume: (conversationKey, text, heldText) => holdPromptForLimitResume(keyFromString(conversationKey), text, heldText),
-    awaitWakeSlot: async (conversationKey) => {
-      const key = keyFromString(conversationKey);
-      if (wakeOrigin === 'person') noteColdWakeByPerson(key);
-      else await awaitColdWakeSlot(key);
-    },
+    // A person's post never waits for a slot: its ensure chooses the account and logs the cold wake (`accountChoice: 'person'`).
+    ...(wakeOrigin === 'bot' ? { awaitWakeSlot: async (conversationKey: string) => { await awaitColdWakeSlot(keyFromString(conversationKey)); } } : {}),
     checkBusy: (conversationKey) => {
       const key = keyFromString(conversationKey);
       return getThreadAdapter(key).checkIsBusy?.(key) ?? false;
     },
     ensureSession: async (conversationKey, fallbackAdapterName) => {
-      const result = await ensureAgentSession(keyFromString(conversationKey), { fallbackAdapterName });
+      const result = await ensureAgentSession(keyFromString(conversationKey), { fallbackAdapterName, ...(wakeOrigin === 'person' ? { accountChoice: 'person' as const } : {}) });
       if (result.ok) return { ok: true, isFresh: result.isFresh };
       // A post may start fresh, so the resume-only reasons cannot occur here; a resume that failed
       // continued into a fresh start, whose failure is what a post reports.
@@ -19319,6 +19519,8 @@ export async function startBot(): Promise<void> {
       // The waits the boot re-armed join the wake queue over the next seconds (a limit wait's catch-up kick, the account waits): it
       // admits once they all have, so the oldest still goes first.
       wakeQueue.open(ENV.testTimings.wakeQueueBootSettleMs ?? wakeQueueBootSettleMs);
+      // The places per account and the workers per conversation: counted every 30 s, the snapshot `charness claude-profiles` reads.
+      accountLoad.start();
       // A lost-work resume a restart cut short goes on, through the queue (it joins with the boot's waits).
       resumeLostWorkCutByRestart();
     },

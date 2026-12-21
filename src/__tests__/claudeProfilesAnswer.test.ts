@@ -128,7 +128,7 @@ describe('the short claude_profiles answer', () => {
     // A cold worker on its own account: `recommended` stays its account, the hand-over names the new one.
     const handOver = { ...resumed, resume: { verdict: 'handOver' as const, profile: 'console', reason: 'cold' as const, pickReason: 'apiCreditFirst' as const } };
     const lines = formatClaudeProfilesAnswer(handOver, 'default', nowMs).split('\n');
-    assert.match(lines[0], /^hand over: default is cold .* → start a NEW worker on console \(CLAUDE_CONFIG_DIR=\/home\/user\/\.charness\/claude-profiles\/console\)/);
+    assert.match(lines[0], /^hand over: default is cold .* and console is the pick now .* → do not resume it; call claude_profiles again for the NEW worker/);
     assert.equal(lines[1], 'Claude accounts (✓ next process, • usable, ✗ not; record the id, tell the user the «name»):', 'no resume line under a hand-over');
     assert.ok(lines.includes('✓ console: API credit') && lines.some((line) => line.startsWith('• default «Main»:')));
   });

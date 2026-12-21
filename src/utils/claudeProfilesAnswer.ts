@@ -12,6 +12,7 @@ import { formatUsd } from './claudeApiSpend';
 import {
   claudeChainExclusionWords,
   checkIsClaudeSessionPastLaunchCeiling,
+  checkIsPlaceCountFull,
   claudeUsageNoWindowStep,
   describeClaudeChainExclusions,
   describeClaudeLaunchOutcome,
@@ -28,6 +29,7 @@ import {
 import type { OpenCodeWorkerAccount } from './openCodeProfiles';
 import { chatGptProviderId } from './openCodeUsage';
 import { describeWorkerRoleVerdict } from './workerRoles';
+import { parseOpenCodeModelLabel } from './fallbackChain';
 
 // ── the verdict ──
 
@@ -43,13 +45,36 @@ function buildClaudeAccountVerdict(report: ClaudeProfilesReport, currentProfile:
   return `recommended: ${report.recommended} → ${describeClaudeProfileLaunch(report, report.recommended)} (${outcome})${notOffered}`;
 }
 
+/** The first line of an OpenCode ask by `model`: its account comes from the OpenCode lines, none from the Claude ones. */
+function describeOpenCodeModelVerdict(openCodeModel: string): string {
+  const provider = parseOpenCodeModelLabel(openCodeModel)?.providerId ?? openCodeModel;
+  return `OpenCode worker: pick a signed-in account of \`${provider}\` from \`openCodeAccounts\` (no Claude account needed)`;
+}
+
 /**
- * @description The first line of every `claude_profiles` answer: with a `role`, the role's launch leads (`describeWorkerRoleVerdict`);
- * then the account verdict — the pick and its `CLAUDE_CONFIG_DIR`, a hand-over, or that nothing is usable and which account frees up when.
+ * @description The first line of every `claude_profiles` answer: the asker's workers at their cap lead alone (`workersBusy`: nothing
+ * launches, of either CLI); an OpenCode ask by `model` says where its account comes from; with a `role`, the role's launch leads
+ * (`describeWorkerRoleVerdict`); then the account verdict — the pick and its `CLAUDE_CONFIG_DIR`, a hand-over, that every account is busy,
+ * or that nothing is usable and which account frees up when.
  */
 export function buildClaudeProfilesVerdict(report: ClaudeProfilesReport, currentProfile: string | null): string {
+  if (report.pickReason === 'workersBusy') return describeClaudeLaunchOutcome(report, currentProfile);
+  if (report.openCodeModel !== undefined) return describeOpenCodeModelVerdict(report.openCodeModel);
   const accountVerdict = buildClaudeAccountVerdict(report, currentProfile);
   return report.worker === undefined ? accountVerdict : describeWorkerRoleVerdict(report.worker, accountVerdict);
+}
+
+/** The launch environment line: what a worker launched off this answer carries besides its account. `null` when nothing launches off it. */
+function formatWorkerEnvironmentLine(report: ClaudeProfilesReport): string | null {
+  const environment = report.workerEnvironment;
+  if (environment === undefined || report.pickReason === 'workersBusy' || report.pickReason === 'accountsBusy' || report.resume?.verdict === 'handOver') return null;
+  return `launch with: ${Object.entries(environment).map(([name, value]) => `${name}=${value}`).join(' ')} (beside the account's environment)`;
+}
+
+/** The asker's workers against the per-conversation cap; `null` without a cap or an asker. */
+function formatWorkersLine(report: ClaudeProfilesReport): string | null {
+  if (report.workersInUse === undefined || report.maxWorkersPerConversation === undefined) return null;
+  return `your workers: ${report.workersInUse} of ${report.maxWorkersPerConversation} running or held`;
 }
 
 /** The second line of a resume whose worker goes on (a hand-over is the first line already). `null` for a new agent and a hand-over. */
@@ -61,10 +86,10 @@ function formatClaudeResumeLine(report: ClaudeProfilesReport): string | null {
     : `resume: continue the session under ${advice.profile}`;
 }
 
-/** The verdict lines: the first line, and the resume line when the call resumes a worker that goes on. */
+/** The verdict lines: the first line, the resume line when the call resumes a worker that goes on, the launch environment, the asker's workers. */
 function buildClaudeProfilesVerdictLines(report: ClaudeProfilesReport, currentProfile: string | null): string[] {
-  const resumeLine = formatClaudeResumeLine(report);
-  return [buildClaudeProfilesVerdict(report, currentProfile), ...(resumeLine === null ? [] : [resumeLine])];
+  const lines = [formatClaudeResumeLine(report), formatWorkerEnvironmentLine(report), formatWorkersLine(report)];
+  return [buildClaudeProfilesVerdict(report, currentProfile), ...lines.filter((line): line is string => line !== null)];
 }
 
 // ── the account lines ──
@@ -84,6 +109,11 @@ export function formatClaudeUsageWindows(buckets: readonly ClaudeUsageBucket[], 
 /** The account a NEXT process goes to: a hand-over's new worker, else the pick. */
 function getNextProcessProfile(report: ClaudeProfilesReport): string | null {
   return report.resume?.verdict === 'handOver' ? report.resume.profile : report.recommended;
+}
+
+/** Whether every place of the account is in use under the report's per-account cap. */
+function checkIsEntryFull(entry: ClaudeProfileReportEntry, maxPerAccount: number | undefined): boolean {
+  return checkIsPlaceCountFull(entry.placesInUse ?? 0, maxPerAccount);
 }
 
 /** Why an account cannot take a worker, in a few words; `null` when nothing but its figures (a full window) stops it, or it is usable. */
@@ -108,16 +138,18 @@ function formatApiCreditWords(entry: ClaudeProfileReportEntry): string {
  * `✗ work: limited until … · max · 5h 100% …` — the fixed id (what the agent records), the display name when it differs, why it cannot
  * take a worker, its billing and its windows (an API account: its credit). `✓` is where the next process goes.
  */
-export function formatClaudeAccountLine(entry: ClaudeProfileReportEntry, pickedName: string | null, nowMs: number): string {
-  const marker = entry.name === pickedName ? '✓' : entry.isEligible ? '•' : '✗';
+export function formatClaudeAccountLine(entry: ClaudeProfileReportEntry, pickedName: string | null, nowMs: number, maxPerAccount?: number): string {
+  const isFull = checkIsEntryFull(entry, maxPerAccount);
+  const marker = entry.name === pickedName ? '✓' : entry.isEligible && !isFull ? '•' : '✗';
   const label = entry.label === entry.name ? '' : ` «${entry.label}»`;
-  const block = entry.isEligible ? null : describeClaudeAccountBlock(entry, nowMs);
+  const block = entry.isEligible ? (isFull ? 'full' : null) : describeClaudeAccountBlock(entry, nowMs);
+  const places = entry.placesInUse === undefined || maxPerAccount === undefined ? '' : ` · in use ${entry.placesInUse} of ${maxPerAccount}`;
   const figures = entry.billing === 'api'
     ? formatApiCreditWords(entry)
     : entry.loggedIn === null && entry.buckets.length === 0
       ? 'not probed yet'
       : `${entry.subscriptionType ?? 'subscription'} · ${formatClaudeUsageWindows(entry.buckets, entry.isUsageStale, nowMs)}`;
-  return `${marker} ${entry.name}${label}: ${block === null ? '' : `${block} · `}${figures}`;
+  return `${marker} ${entry.name}${label}: ${block === null ? '' : `${block} · `}${figures}${places}`;
 }
 
 /** @description A subscription sign-in of an OpenCode account: `ChatGPT team` for OpenAI's (with its plan when known), else `subscription`. */
@@ -185,7 +217,7 @@ export function formatClaudeProfilesAnswer(report: ClaudeProfilesReport, current
   return [
     ...buildClaudeProfilesVerdictLines(report, currentProfile),
     `Claude accounts (${isClaudeLaunch ? '✓ next process, ' : ''}• usable, ✗ not; record the id, tell the user the «name»):`,
-    ...report.profiles.map((entry) => formatClaudeAccountLine(entry, pickedName, nowMs)),
+    ...report.profiles.map((entry) => formatClaudeAccountLine(entry, pickedName, nowMs, report.maxPerAccount)),
     ...formatOpenCodeSection(report.openCodeAccounts ?? [], nowMs),
   ].join('\n');
 }
@@ -223,7 +255,7 @@ function getWeeklySteps(buckets: readonly ClaudeUsageBucket[], isStale: boolean,
 export function buildClaudeProfilesAnswerFingerprint(report: ClaudeProfilesReport, nowMs: number): string {
   const pickedName = getNextProcessProfile(report);
   const claude = report.profiles.map((entry) => {
-    const state = `${entry.name === pickedName ? 'p' : entry.isEligible ? 'u' : 'x'}${describeClaudeAccountBlock(entry, nowMs) ?? ''}`;
+    const state = `${entry.name === pickedName ? 'p' : entry.isEligible ? 'u' : 'x'}${describeClaudeAccountBlock(entry, nowMs) ?? ''}${checkIsEntryFull(entry, report.maxPerAccount) ? 'F' : ''}`;
     const credit = entry.billing === 'api' ? `${entry.probablyUsedUp ? 'used' : ''}${entry.expiresOn ?? ''}` : '';
     return `${entry.name}:${state}:${getWeeklySteps(entry.buckets, entry.isUsageStale, nowMs)}${getSessionCeilingMark(entry.buckets, nowMs)}${credit}`;
   });

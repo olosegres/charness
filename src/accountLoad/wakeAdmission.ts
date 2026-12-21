@@ -1,12 +1,20 @@
 import {
+  checkIsClaudeAccountFull,
   checkIsClaudeSessionPastLaunchCeiling,
+  claudeWarmPlaceWaitMs,
   getClaudeUsageBucket,
   getClaudeUsageBucketAsOf,
   getRelevantClaudeUsageKinds,
+  rankClaudeAccountsByPlaces,
+  sortClaudeProfilesByLaunchOrder,
+  sortClaudeProfilesByLaunchRank,
+  type ClaudeLaunchChainScope,
+  type ClaudeLaunchPlaces,
   type ClaudeProfileUsageView,
   type ClaudeUsageBucket,
 } from '../utils/claudeUsage';
 import { getClaudeProfileUsability } from '../utils/claudeAuthRefusal';
+import { checkIsLastModelCallWarm } from '../utils/compactOnIdle';
 
 /**
  * @description The pure decisions of the wake queue (`wakeQueue.ts`, plan `2026-12-14-account-load-and-context-caps` B): which
@@ -117,11 +125,36 @@ export function checkIsWakeMoveAllowed(isAutoSwitchOn: boolean, ownView: WakeAcc
 }
 
 /**
+ * @description The order of the accounts a waiting wake or a person's start may move to ({@link WakeCandidateInput.moveOrder}). Without
+ * places (no per-account cap): the `/limits` list's enabled Claude accounts in the list's own order, or — no Claude rung in the list — the
+ * launch rank of the subscription accounts. With places (S3): the launch rule's order the workers get too (`sortClaudeProfilesByLaunchOrder`:
+ * the list's API-billed accounts first, then the soonest weekly reset, then the most five-hour room) over the same accounts, so places in use
+ * rank first, the own account wins a tie, and this order breaks the rest ({@link getWakeCandidateAccounts}). Either way an API account
+ * whose credit ran out by the operator's own expiry day (`expiredApiNames`, `listExpiredApiProfileNames`) is left out, as the launch order
+ * leaves it out: a conversation moved there would only meet «Credit balance is too low».
+ */
+export function getWakeMoveOrder(input: {
+  views: readonly ClaudeProfileUsageView[];
+  model: string | null;
+  nowMs: number;
+  chainScope: ClaudeLaunchChainScope | null;
+  hasPlaces: boolean;
+  expiredApiNames?: ReadonlySet<string>;
+}): string[] {
+  const { model, nowMs, chainScope } = input;
+  const expiredApiNames = input.expiredApiNames ?? new Set<string>();
+  const views = input.views.filter((view) => !expiredApiNames.has(view.name));
+  if (chainScope === null) return sortClaudeProfilesByLaunchRank(views.filter((view) => view.billing !== 'api'), model, nowMs).map((view) => view.name);
+  if (!input.hasPlaces) return [...chainScope.enabledNames].filter((name) => !expiredApiNames.has(name));
+  return sortClaudeProfilesByLaunchOrder(views.filter((view) => chainScope.enabledNames.has(view.name)), chainScope, model, nowMs).map((view) => view.name);
+}
+
+/**
  * @name WakeCandidateInput
  * @description What decides where ONE waiting wake may be admitted: the account it would resume on (`ownAccount` — its own, or the
  * rung a limit wait was aimed at), whether the operator pinned it there, whether it may move at all (`isMoveAllowed`: its auto-switch is
  * ON, or its own account is signed out or refused: {@link checkIsWakeMoveAllowed}), the order of the other
- * accounts (`moveOrder`: the `/limits` list's Claude accounts, else the launch rank) and the two account tests: `canTakeKeptWake`
+ * accounts (`moveOrder`: {@link getWakeMoveOrder}) and the two account tests: `canTakeKeptWake`
  * ({@link checkCanAccountTakeKeptWake}) for an account the conversation keeps, `canTakeWake` ({@link checkCanAccountTakeWake}) for any other.
  */
 export interface WakeCandidateInput {
@@ -131,6 +164,15 @@ export interface WakeCandidateInput {
   moveOrder: readonly string[];
   canTakeKeptWake: (account: string) => boolean;
   canTakeWake: (account: string) => boolean;
+  /** S3: the places in use per account with the cap (the pass's reading); absent / `null` = no per-account cap (no place rule at all). */
+  places?: ClaudeLaunchPlaces | null;
+  /** S3: the wake is WARM and has waited less than `claudeWarmPlaceWaitMs`: with its own account full it waits for a place there. */
+  isWarmOwnWaiting?: boolean;
+}
+
+/** @description Whether a WARM wake that joined the queue at `enqueuedAtMs` still waits for a place on its own account (the plan's one warm wait). */
+export function checkIsWarmOwnPlaceWaitOn(enqueuedAtMs: number, nowMs: number): boolean {
+  return nowMs - enqueuedAtMs < claudeWarmPlaceWaitMs;
 }
 
 /**
@@ -138,13 +180,69 @@ export interface WakeCandidateInput {
  * pinned it there, or its automatic switch is OFF on an account it can still sign in to — is admitted only there, as soon as that
  * account can take a kept wake (usable, no weekly window used up): the five-hour ceiling does not hold it back, the toggle means «stay on
  * this account»; its spacing still applies. Any other: its own while that can take the wake, then every other account of `moveOrder` that
- * can. Empty: it waits.
+ * can. Empty: it waits. With places (S3): an account with no free place is left out, the rest go fewest places in use first (the own
+ * account wins a tie); a WARM wake whose own account is full waits for a place there ({@link checkIsWarmOwnPlaceWaitOn}); a pinned
+ * conversation runs on its own account over the cap; one whose switch is OFF waits for a place on its own.
  */
 export function getWakeCandidateAccounts(input: WakeCandidateInput): string[] {
-  if (input.isOwnPinned || !input.isMoveAllowed) return input.canTakeKeptWake(input.ownAccount) ? [input.ownAccount] : [];
-  const own = input.canTakeWake(input.ownAccount) ? [input.ownAccount] : [];
+  const places = input.places ?? null;
+  const isOwnFull = checkIsClaudeAccountFull(places, input.ownAccount);
+  // The operator's pick runs there even over the cap, as a person's message does.
+  if (input.isOwnPinned) return input.canTakeKeptWake(input.ownAccount) ? [input.ownAccount] : [];
+  if (!input.isMoveAllowed) return input.canTakeKeptWake(input.ownAccount) && !isOwnFull ? [input.ownAccount] : [];
+  const canOwnTake = input.canTakeWake(input.ownAccount);
+  if (canOwnTake && isOwnFull && input.isWarmOwnWaiting === true) return [];
   const others = input.moveOrder.filter((account, index) => account !== input.ownAccount && input.moveOrder.indexOf(account) === index && input.canTakeWake(account));
-  return [...own, ...others];
+  const candidates = [...(canOwnTake ? [input.ownAccount] : []), ...others];
+  // THE rank by places the workers' pick uses too: full accounts dropped, fewest places in use, the own account on a tie, then the move order.
+  return rankClaudeAccountsByPlaces(candidates.map((name) => ({ name })), places === null ? null : { ...places, ownProfile: input.ownAccount }).map(({ name }) => name);
+}
+
+/**
+ * @description Whether the conversation a `/resume` pick starts is live and warm, for {@link getPersonStartAccount}. The topic's OWN
+ * conversation (`pickedSessionId` = `ownSessionId`) is judged as today: live → no choice at all (its re-spawn keeps its account), warm →
+ * it keeps its own account while that has a free place. ANOTHER conversation is never live; it is warm off its own transcript's last model
+ * call (`pickedLastCallAtMs`, `null` = none read) — never off the left conversation's tracking, which says nothing of the picked one's cache.
+ */
+export function getPickedConversationState(input: {
+  pickedSessionId: string;
+  ownSessionId: string | null;
+  isOwnLive: boolean;
+  isOwnWarm: boolean;
+  pickedLastCallAtMs: number | null;
+  nowMs: number;
+}): { isLive: boolean; isWarm: boolean } {
+  if (input.pickedSessionId === input.ownSessionId) return { isLive: input.isOwnLive, isWarm: input.isOwnWarm };
+  return { isLive: false, isWarm: input.pickedLastCallAtMs !== null && checkIsLastModelCallWarm(input.pickedLastCallAtMs, input.nowMs) };
+}
+
+/**
+ * @name PersonStartInput
+ * @description What decides the account a PERSON's start or cold wake runs on (S3, with a per-account cap set): whether the conversation
+ * is live (never moved), pinned by the operator to a usable account (runs there, even over the cap), warm (its last model call < 55 min
+ * ago) with its own account able to take it and a free place there, and the accounts it may go to, best first ({@link getWakeCandidateAccounts}
+ * with places: fewest places, own account on a tie, then {@link getWakeMoveOrder}).
+ */
+export interface PersonStartInput {
+  ownAccount: string;
+  isLive: boolean;
+  isPinned: boolean;
+  isWarm: boolean;
+  canOwnTakeWake: boolean;
+  isOwnFull: boolean;
+  candidates: readonly string[];
+}
+
+/**
+ * @description The account a person's start runs on, never waiting: `null` for a live conversation (no choice: its next turn runs where it
+ * runs); its own when the operator pinned it there, or when it is warm and its own account can take it with a free place (its cache is there);
+ * else the head of the rank, or — every account full — its own over the cap. A person's message is never queued by the policy.
+ */
+export function getPersonStartAccount(input: PersonStartInput): string | null {
+  if (input.isLive) return null;
+  if (input.isPinned) return input.ownAccount;
+  if (input.isWarm && input.canOwnTakeWake && !input.isOwnFull) return input.ownAccount;
+  return input.candidates[0] ?? input.ownAccount;
 }
 
 /**

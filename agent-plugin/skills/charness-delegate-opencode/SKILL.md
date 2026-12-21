@@ -28,14 +28,16 @@ wins on the launch, detaching and the watch.
    file and how you verified".
 2. Run it:
 
-Choose the account by provider: a signed-in account on an OpenCode line of `claude_profiles` (or `charness claude-profiles`)
-whose provider serves the model — `<id>/<provider>` names it; `default` is OpenCode's own login of that provider. Add
-`-u <name>` for every variable the OpenCode section's header and the account's line say to unset, and
-`XDG_DATA_HOME="<data home>"` — the line's own, else the header's — right after `env` below, and pass
-`--model <provider>/<model>`. Use that same environment for `opencode models` and `opencode export`.
+Choose the account by provider: a signed-in account on an OpenCode line of the ONE `claude_profiles` answer for this worker
+(the role ask's, else ask with `model: "<provider>/<model>"`; or `charness claude-profiles`) whose provider serves the model —
+`<id>/<provider>` names it; `default` is OpenCode's own login of that provider. `workersBusy` → launch nothing
+(`charness-orchestration` § Accounts and usage limits). Add `-u <name>` for every variable the OpenCode section's header and the
+account's line say to unset, and `XDG_DATA_HOME="<data home>"` — the line's own, else the header's — plus the answer's
+`workerEnvironment` (`CHARNESS_CONVERSATION_ID="…"`) right after `env` below, and pass `--model <provider>/<model>`. Use that same
+environment for `opencode models` and `opencode export`.
 
 ```bash
-setsid nohup env OPENCODE_CONFIG_CONTENT='{"permission":{"bash":{"git push*":"deny","git reset --hard*":"deny","git clean*":"deny","git branch -D*":"deny"}}}' \
+setsid nohup env CHARNESS_CONVERSATION_ID="<mark>" OPENCODE_CONFIG_CONTENT='{"permission":{"bash":{"git push*":"deny","git reset --hard*":"deny","git clean*":"deny","git branch -D*":"deny"}}}' \
   opencode run --auto --dir "<checkout>" --model "<provider>/<model>" --variant "<variant>" \
   --format json --title "<scope>" \
   < "<run-dir>/brief.md" > "<run-dir>/events.jsonl" 2> "<run-dir>/stderr.log" &
@@ -43,6 +45,8 @@ echo $! > "<run-dir>/pid"
 ```
 
 - `setsid nohup` detaches the worker from your process, so the bot stopping your idle process never ends it.
+- `CHARNESS_CONVERSATION_ID` is the answer's `workerEnvironment`: it counts the worker as this conversation's (leave it out
+  when the answer carries none).
 - `--auto` approves every request that is not denied — the deny rules are the only guard, the brief is not one.
   Never edit the global OpenCode permissions for this.
 - Without `--auto` the CLI refuses ordinary requests and the worker stalls.
@@ -76,7 +80,8 @@ jq -r 'select(.type=="tool_use" or .type=="text") |
 
 ## Resume
 
-- Confirm the old PID is gone, then repeat the launch with `--session "<session-id>"`, a new brief and new log
+- Confirm the old PID is gone, ask `claude_profiles` once with `model: "<provider>/<model>"` and `resumeSessionId`, launch
+  only on an answer that is not `workersBusy`, then repeat the launch with `--session "<session-id>"`, a new brief and new log
   files (`events-2.jsonl`, …), `touch "<run-dir>/watch-armed"` (the run directory is reused, so the marker of the first
   run is old) and arm a new check. Keep the checkout, model, variant and account environment: the session is in that
   data home, not the bot's shared transcript DB. Never `--continue` or `--fork`.

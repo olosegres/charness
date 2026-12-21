@@ -18,7 +18,13 @@ export const limitNoteMarker = '[Accounts';
 export const limitNoteChangedMark = ' · changed';
 
 /** The reminder's last line: the instruction the summary leaves out. */
-export const limitNoteReminderInstructionLine = 'Call claude_profiles right before your next launch or resume — the pick moves as limits fill and reset. No reply is needed.';
+export const limitNoteReminderInstructionLine = 'Call claude_profiles right before your next launch or resume you have not asked for yet — the pick moves as limits fill and reset; a worker you already asked for launches from that answer. No reply is needed.';
+
+/**
+ * The reminder's last line before S3 (one ask per worker): never written any more, still recognised, so a reminder stored before the
+ * update is cut off a stored prompt like a new one ({@link stripLimitNote}).
+ */
+export const legacyLimitNoteReminderInstructionLine = 'Call claude_profiles right before your next launch or resume — the pick moves as limits fill and reset. No reply is needed.';
 
 /** What the reminder's optional second line starts with when it names the accounts after the pick. */
 export const limitNoteNextAccountsPrefix = 'Then ';
@@ -40,8 +46,8 @@ function escapeRegExp(text: string): string {
 const headerStartPattern = `${escapeRegExp(limitNoteMarker)} · \\d{2}:\\d{2}`;
 /** A change summary: its header line alone. */
 const summaryPattern = `${headerStartPattern}${escapeRegExp(limitNoteChangedMark)}\\][^\\n]*`;
-/** A reminder: its header line, at most one line of accounts / ChatGPT, then the instruction line — nothing past it. */
-const reminderPattern = `${headerStartPattern}\\][^\\n]*(?:\\n(?:${[limitNoteNextAccountsPrefix, limitNoteChatGptPrefix].map(escapeRegExp).join('|')})[^\\n]*)?\\n${escapeRegExp(limitNoteReminderInstructionLine)}`;
+/** A reminder: its header line, at most one line of accounts / ChatGPT, then the instruction line (today's or the legacy one) — nothing past it. */
+const reminderPattern = `${headerStartPattern}\\][^\\n]*(?:\\n(?:${[limitNoteNextAccountsPrefix, limitNoteChatGptPrefix].map(escapeRegExp).join('|')})[^\\n]*)?\\n(?:${[limitNoteReminderInstructionLine, legacyLimitNoteReminderInstructionLine].map(escapeRegExp).join('|')})`;
 const noteBlockPattern = new RegExp(`${noteSeparator}(?:${summaryPattern}|${reminderPattern})`, 'g');
 
 /** @description `text` with `note` as its last block. */

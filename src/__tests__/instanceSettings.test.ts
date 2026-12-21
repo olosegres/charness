@@ -47,6 +47,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+  createAccountLoadSettingsReader,
   createBotSkillsSettingsReader,
   createCompactionSettingsReader,
   createJiraIssueUpdateCapsReader,
@@ -588,6 +589,23 @@ test('jiraIssueUpdates: whole numbers from 1 to 10 000 per hour and per 24 h, ea
   assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { jiraIssueUpdates: { perHour: 40 } });
   saveInstanceSettings(settingsPath, createSettings({}));
   assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), {}, 'nothing set: no section');
+});
+
+test('accountLoad (S3): whole numbers from 0 to 20 for both caps, each optional, written only with a value; the reader fills in 0 (off); anything else is an error naming the field', () => {
+  assert.deepEqual(createEmptyInstanceSettings().accountLoad, { maxPerAccount: null, maxWorkersPerConversation: null });
+  assert.deepEqual(validateInstanceSettings({ accountLoad: { maxPerAccount: 8, maxWorkersPerConversation: 3 } }), { ok: true, config: createSettings({ accountLoad: { maxPerAccount: 8, maxWorkersPerConversation: 3 } }) });
+  for (const wrong of [{ maxPerAccount: -1 }, { maxPerAccount: 21 }, { maxWorkersPerConversation: 2.5 }, { maxWorkersPerConversation: '3' }, { perAccount: 3 }]) {
+    const bad = validateInstanceSettings({ accountLoad: wrong });
+    assert.equal(bad.ok, false, JSON.stringify(wrong));
+    assert.match(bad.ok ? '' : bad.errors.join('\n'), /^settings\.json accountLoad/, JSON.stringify(wrong));
+  }
+  saveInstanceSettings(settingsPath, createSettings({ accountLoad: { maxPerAccount: 6, maxWorkersPerConversation: null } }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { accountLoad: { maxPerAccount: 6 } });
+  const read = createAccountLoadSettingsReader(() => settingsPath, () => undefined);
+  assert.deepEqual(read(), { maxPerAccount: 6, maxWorkersPerConversation: 0 });
+  saveInstanceSettings(settingsPath, createSettings({}));
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), {}, 'nothing set: no section');
+  assert.deepEqual(read(), { maxPerAccount: 0, maxWorkersPerConversation: 0 }, 'both off');
 });
 
 test('the Jira issue update caps reader: nothing set with no file or field, the file\'s values, a hand edit with no restart, a broken file as nothing set with ONE named error', () => {

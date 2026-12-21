@@ -17,7 +17,8 @@ export interface PromptDeliveryDeps {
   startupBuffer: Pick<StartupPromptBuffer, 'addPrompt' | 'checkIsStarting'>;
   forwardPrompt: (key: SessionKey, text: string, options: PromptDeliveryOptions) => Promise<LatePromptOutcome>;
   checkIsSessionActive: (key: SessionKey) => boolean;
-  wakeSession: (key: SessionKey) => Promise<LateWakeResult>;
+  /** `options.isPersonInput` says whose prompt wakes it: only a person's start chooses its account with places (S3). */
+  wakeSession: (key: SessionKey, options: PromptDeliveryOptions) => Promise<LateWakeResult>;
   checkIsRefusingMessages: (key: SessionKey) => boolean;
   reportNoSession: (key: SessionKey, isAlreadyTold: boolean, options: PromptDeliveryOptions) => Promise<void>;
   reportRefused: (key: SessionKey, options: PromptDeliveryOptions) => Promise<void>;
@@ -113,7 +114,7 @@ export async function deliverPromptOrBuffer(
       // that failed: a caller keeping something until the prompt reached a session would otherwise treat it as spent.
       deps.announceQueued(key).catch((err) => console.error(`[promptDelivery] queued notice for ${threadId} failed:`, err));
     },
-    wake: () => deps.wakeSession(key),
+    wake: () => deps.wakeSession(key, options),
     forward: () => deps.forwardPrompt(key, text, options),
     reportNoSession: (isAlreadyTold) => deps.reportNoSession(key, isAlreadyTold, options),
     reportRefused: () => deps.reportRefused(key, options),

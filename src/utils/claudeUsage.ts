@@ -472,6 +472,8 @@ export interface ClaudeProfileReportEntry {
   headroomPercent: number | null;
   /** The profile {@link getClaudeLaunchPick} chose (the figures read as of now). */
   isRecommended: boolean;
+  /** The places in use on the account now (running turns, worker processes, reservations: `accountLoad/`); absent while no per-account cap is set. */
+  placesInUse?: number;
 }
 
 export interface ClaudeProfilesReport {
@@ -500,6 +502,15 @@ export interface ClaudeProfilesReport {
   worker?: WorkerRoleReport;
   /** MCP only: standalone OpenCode logins; not part of the Claude launch pick or resume advice. */
   openCodeAccounts?: OpenCodeWorkerAccount[];
+  /** MCP only: what a worker launched off this answer carries besides its account (`CHARNESS_CONVERSATION_ID`, `accountLoad/conversationMark.ts`); absent when the bot cannot tell the asker. */
+  workerEnvironment?: Record<string, string>;
+  /** An OpenCode ask by `model` (`<provider>/<model>`): no Claude account is picked for it; its account comes from `openCodeAccounts`. */
+  openCodeModel?: string;
+  /** The per-account cap the pick ranked with (`accountLoad.maxPerAccount`); absent while none is set. Each entry's `placesInUse` is its count. */
+  maxPerAccount?: number;
+  /** The asker's own detached workers now, with the per-conversation cap (`accountLoad.maxWorkersPerConversation`); absent while none is set or the asker is unknown. */
+  workersInUse?: number;
+  maxWorkersPerConversation?: number;
   profiles: ClaudeProfileReportEntry[];
 }
 
@@ -517,11 +528,32 @@ export const claudeSessionWindowMs = 5 * 3_600_000;
 /**
  * `warm`: the session stays on its account; `movedFromLimited`: it was stopped by a limit and goes elsewhere;
  * `movedFromUnavailable`: its account can no longer run (signed out, marked limited, out of credits, a window full, or
- * taken out of the `/limits` list) and it goes elsewhere; `soonestWeeklyReset`: a new agent on the subscription whose weekly
+ * taken out of the `/limits` list) and it goes elsewhere; `movedFromFull`: its account has no free place (every place in use,
+ * `accountLoad/`) and it goes elsewhere; `soonestWeeklyReset`: a new agent on the subscription whose weekly
  * window resets soonest; `apiCreditFirst`: a new agent on an account billed to API credits the `/limits` list holds (it goes
- * before every subscription while its credit lasts); `none`: nothing is usable.
+ * before every subscription while its credit lasts); `accountsBusy`: an account could take it, but every one that could has
+ * every place in use (no `nextAvailable`: places free in minutes, not at a reset); `workersBusy`: the asking conversation runs as
+ * many workers as it may (`accountLoad.maxWorkersPerConversation`) — nothing is picked, of either CLI; `none`: nothing is usable.
  */
-export type ClaudeLaunchPickReason = 'warm' | 'movedFromLimited' | 'movedFromUnavailable' | 'soonestWeeklyReset' | 'apiCreditFirst' | 'none';
+export type ClaudeLaunchPickReason = 'warm' | 'movedFromLimited' | 'movedFromUnavailable' | 'movedFromFull' | 'soonestWeeklyReset' | 'apiCreditFirst' | 'accountsBusy' | 'workersBusy' | 'none';
+
+/**
+ * @name ClaudeLaunchPlaces
+ * @description The places in use per account (`accountLoad/occupancy.ts`) and the cap, for a pick that ranks with them; `ownProfile` is
+ * the tie-break among accounts with as many places in use (a resume's own account, a conversation's own). Absent: today's order exactly.
+ */
+export interface ClaudeLaunchPlaces {
+  inUse: ReadonlyMap<string, number>;
+  maxPerAccount: number;
+  ownProfile?: string | null;
+}
+
+/**
+ * The plan's ONE «warm wait»: how long something warm waits for a free place on its own account (its cache is there) before it is ranked
+ * like a cold one — a WARM worker resume, counted from its last run's end (the agent asks again, then it is handed over to a NEW worker),
+ * and a WARM bot wake of a sleeping conversation, counted from the moment it joined the wake queue (`accountLoad/wakeAdmission.ts`).
+ */
+export const claudeWarmPlaceWaitMs = 10 * 60_000;
 
 /** The account that frees up first and the ISO instant it does. */
 export interface ClaudeNextAvailable {
@@ -545,11 +577,45 @@ export interface ClaudeLaunchPickOptions {
   chainScope?: ClaudeLaunchChainScope | null;
   /** API accounts whose credit has run out by the operator's own expiry day: not sent a NEW agent first (the credit module is out of this file's reach, the caller works it out). */
   expiredApiNames?: ReadonlySet<string>;
+  /** The places per account to rank with (S3); absent / `null` = today's order exactly. */
+  places?: ClaudeLaunchPlaces | null;
 }
 
-/** What a report needs besides the pick's own options: when the resumed worker's last run ended (`null` / absent = unknown, so cold). */
+/**
+ * What a report needs besides the pick's own options: when the resumed worker's last run ended (`null` / absent = unknown, so cold), and
+ * the asker's workers with their cap (`accountLoad.maxWorkersPerConversation`; absent / `max` 0 = no cap): at the cap the report picks
+ * nothing (`workersBusy`).
+ */
 export interface ClaudeProfilesReportOptions extends ClaudeLaunchPickOptions {
   lastRunEndedAtMs?: number | null;
+  workers?: { inUse: number; max: number } | null;
+}
+
+/** @description Whether an account with `inUse` places in use has no free place under the per-account cap `maxPerAccount` (absent / 0 = no cap). */
+export function checkIsPlaceCountFull(inUse: number, maxPerAccount: number | null | undefined): boolean {
+  return maxPerAccount !== null && maxPerAccount !== undefined && maxPerAccount > 0 && inUse >= maxPerAccount;
+}
+
+/** @description Whether `name` has no free place under `places` (a cap is set and every place is in use). */
+export function checkIsClaudeAccountFull(places: ClaudeLaunchPlaces | null | undefined, name: string): boolean {
+  return places !== null && places !== undefined && checkIsPlaceCountFull(places.inUse.get(name) ?? 0, places.maxPerAccount);
+}
+
+/**
+ * @description `order` as places rank it — THE one rank by places: a worker's pick ({@link getClaudeLaunchOrder}) and the accounts a bot
+ * wake or a person's start may go to (`accountLoad/wakeAdmission.ts` `getWakeCandidateAccounts`) both use it. The accounts with no free
+ * place dropped, then the fewest places in use first, the own account first among equals, then `order`'s own (the soonest weekly reset,
+ * then five-hour room). No cap: `order` as it is.
+ */
+export function rankClaudeAccountsByPlaces<T extends { name: string }>(order: readonly T[], places: ClaudeLaunchPlaces | null | undefined): T[] {
+  if (places === null || places === undefined || places.maxPerAccount <= 0) return [...order];
+  const inUse = (name: string): number => places.inUse.get(name) ?? 0;
+  const own = places.ownProfile ?? null;
+  return order
+    .map((profile, index) => ({ profile, index }))
+    .filter(({ profile }) => !checkIsClaudeAccountFull(places, profile.name))
+    .sort((a, b) => inUse(a.profile.name) - inUse(b.profile.name) || Number(b.profile.name === own) - Number(a.profile.name === own) || a.index - b.index)
+    .map(({ profile }) => profile);
 }
 
 /**
@@ -815,9 +881,10 @@ function checkIsClaudeApiProfileLaunchable(
  * {@link getClaudeLaunchPick} takes its head from and the report hands to its readers as `launchOrder`: first the accounts billed
  * to API credits the operator's `/limits` list holds that can launch ({@link checkIsClaudeApiProfileLaunchable}; the list's own
  * order among them), then the usable subscription accounts in {@link sortClaudeProfilesByLaunchRank} order. An account the list
- * keeps off agents is never in it; `excludedName` is the account a resumed session leaves.
+ * keeps off agents is never in it; `excludedName` is the account a resumed session leaves. With `places` (S3) an account with no free
+ * place is left out too, and the rest go fewest places in use first ({@link rankClaudeAccountsByPlaces}).
  */
-export function getClaudeLaunchOrder(input: Pick<ClaudeLaunchPickOptions, 'chainScope' | 'expiredApiNames'> & {
+export function getClaudeLaunchOrder(input: Pick<ClaudeLaunchPickOptions, 'chainScope' | 'expiredApiNames' | 'places'> & {
   profiles: readonly ClaudeProfileUsageView[];
   model: string | null;
   nowMs: number;
@@ -826,16 +893,28 @@ export function getClaudeLaunchOrder(input: Pick<ClaudeLaunchPickOptions, 'chain
   const chainScope = input.chainScope ?? null;
   const expiredApiNames = input.expiredApiNames ?? new Set<string>();
   const allowed = input.profiles.filter((profile) => profile.name !== (input.excludedName ?? null) && getClaudeChainExclusion(profile.name, chainScope) === null);
+  const launchable = allowed.filter((profile) => (profile.billing === 'api'
+    ? checkIsClaudeApiProfileLaunchable(profile, chainScope, expiredApiNames, input.nowMs)
+    : checkIsClaudeProfileLaunchable(profile, input.model, input.nowMs)));
+  return rankClaudeAccountsByPlaces(sortClaudeProfilesByLaunchOrder(launchable, chainScope, input.model, input.nowMs), input.places);
+}
+
+/**
+ * @description The launch rule's order of `profiles`, with no test of who may launch (the caller filters): the accounts billed to API
+ * credits first, in the `/limits` list's own order, then the subscriptions in {@link sortClaudeProfilesByLaunchRank} order (the soonest
+ * weekly reset, then the most five-hour room). {@link getClaudeLaunchOrder} orders the launchable accounts by it; the wake queue and a
+ * person's start order the accounts a conversation may move to by it once places rank (`accountLoad/wakeAdmission.ts`), so a
+ * conversation and its workers are steered by ONE rule.
+ */
+export function sortClaudeProfilesByLaunchOrder<T extends ClaudeProfileUsageView>(
+  profiles: readonly T[],
+  chainScope: ClaudeLaunchChainScope | null,
+  model: string | null,
+  nowMs: number,
+): T[] {
   const chainOrder = chainScope === null ? [] : [...chainScope.enabledNames];
-  const apiFirst = allowed
-    .filter((profile) => profile.billing === 'api' && checkIsClaudeApiProfileLaunchable(profile, chainScope, expiredApiNames, input.nowMs))
-    .sort((a, b) => chainOrder.indexOf(a.name) - chainOrder.indexOf(b.name));
-  const subscriptions = sortClaudeProfilesByLaunchRank(
-    allowed.filter((profile) => profile.billing !== 'api' && checkIsClaudeProfileLaunchable(profile, input.model, input.nowMs)),
-    input.model,
-    input.nowMs,
-  );
-  return [...apiFirst, ...subscriptions];
+  const apiFirst = profiles.filter((profile) => profile.billing === 'api').sort((a, b) => chainOrder.indexOf(a.name) - chainOrder.indexOf(b.name));
+  return [...apiFirst, ...sortClaudeProfilesByLaunchRank(profiles.filter((profile) => profile.billing !== 'api'), model, nowMs)];
 }
 
 /**
@@ -864,6 +943,9 @@ export function getClaudeLaunchOrder(input: Pick<ClaudeLaunchPickOptions, 'chain
  * account could no longer run by its own figures or the list).
  *
  * Whoever is not warm gets the head of {@link getClaudeLaunchOrder}; nothing usable → `pick: null` and {@link ClaudeLaunchPick.nextAvailable}.
+ *
+ * With `places` (S3): a warm account with no free place moves the session (`movedFromFull`) to the head of the order with places; an
+ * order that only places empty — some account could run it, every such one is full — answers `accountsBusy`, `nextAvailable` null.
  */
 export function getClaudeLaunchPick(input: ClaudeLaunchPickOptions & {
   profiles: readonly ClaudeProfileUsageView[];
@@ -875,17 +957,21 @@ export function getClaudeLaunchPick(input: ClaudeLaunchPickOptions & {
   const current = input.currentProfile ? input.profiles.find((profile) => profile.name === input.currentProfile) : undefined;
   const isStopped = current !== undefined && input.isStoppedByLimit === true;
   const movedFrom = current?.name ?? null;
-  if (current && !isStopped
+  const isCurrentRunnable = current !== undefined && !isStopped
     && getClaudeChainExclusion(current.name, chainScope) === null
     && !checkIsClaudeProfileHeldFromAgents(current, input.nowMs)
-    && checkIsClaudeProfileEligible(current, getRelevantClaudeBucketsAsOf(current, input.model, input.nowMs), input.nowMs)) {
-    return { pick: current.name, reason: 'warm', nextAvailable: null };
-  }
+    && checkIsClaudeProfileEligible(current, getRelevantClaudeBucketsAsOf(current, input.model, input.nowMs), input.nowMs);
+  const isCurrentFull = current !== undefined && checkIsClaudeAccountFull(input.places, current.name);
+  if (current && isCurrentRunnable && !isCurrentFull) return { pick: current.name, reason: 'warm', nextAvailable: null };
   const [first] = getClaudeLaunchOrder({ ...input, excludedName: movedFrom });
   if (first) {
-    const reason = movedFrom !== null ? (isStopped ? 'movedFromLimited' : 'movedFromUnavailable') : first.billing === 'api' ? 'apiCreditFirst' : 'soonestWeeklyReset';
+    const movedReason = isStopped ? 'movedFromLimited' : isCurrentRunnable ? 'movedFromFull' : 'movedFromUnavailable';
+    const reason = movedFrom !== null ? movedReason : first.billing === 'api' ? 'apiCreditFirst' : 'soonestWeeklyReset';
     return { pick: first.name, reason, nextAvailable: null };
   }
+  // Someone could run it, but every one that could has no free place: places free in minutes, not at a reset.
+  const isBusy = (isCurrentRunnable && isCurrentFull) || getClaudeLaunchOrder({ ...input, places: null, excludedName: movedFrom }).length > 0;
+  if (input.places && isBusy) return { pick: null, reason: 'accountsBusy', nextAvailable: null };
   return {
     pick: null,
     reason: 'none',
@@ -893,13 +979,30 @@ export function getClaudeLaunchPick(input: ClaudeLaunchPickOptions & {
   };
 }
 
+/** Who reads a launch outcome: an agent with the bot's tools (`claude_profiles`), or the CLI's caller — a worker or a shell, no scheduler. */
+export type ClaudeLaunchAudience = 'agent' | 'cli';
+
+/** The one retry an agent arms when nothing may launch now and nothing of its own will wake it. */
+const oneOffRetryWords = 'a one-off retry about 5 minutes ahead';
+
+/** `accountsBusy` for an agent: the one wording every text repeats. */
+export const accountsBusyAgentWords = `all accounts busy (every place in use) → launch nothing; \`schedule_create\` ${oneOffRetryWords}, then end your turn; no question to the user`;
+
+/** `accountsBusy` for the CLI's caller, which has no scheduler. */
+export const accountsBusyCliWords = 'all accounts busy (every place in use) → launch nothing; do this part yourself in this process';
+
 /**
  * @description The pick in words, for the first line of the `claude_profiles` answer and the CLI: why the account was chosen
  * (`stays on the warm account`, or with a cold worker the resume advice keeps in place `stays on its own account — cold, but nothing better is
- * open`, `moved: <name> stopped on a limit` / `can no longer run`, `soonest weekly reset`, `API credit first`), or that nothing is usable
- * and which account frees up when. `currentProfile` is the account the caller passed for a resumed session.
+ * open`, `moved: <name> stopped on a limit` / `can no longer run` / `is full`, `soonest weekly reset`, `API credit first`), that nothing is
+ * usable and which account frees up when, or a busy reason (`accountsBusy`, `workersBusy`) with what to do instead — worded for `audience`.
+ * `currentProfile` is the account the caller passed for a resumed session.
  */
-export function describeClaudeLaunchOutcome(report: Pick<ClaudeProfilesReport, 'pickReason' | 'nextAvailable' | 'resume'>, currentProfile: string | null): string {
+export function describeClaudeLaunchOutcome(
+  report: Pick<ClaudeProfilesReport, 'pickReason' | 'nextAvailable' | 'resume' | 'workersInUse' | 'maxWorkersPerConversation'>,
+  currentProfile: string | null,
+  audience: ClaudeLaunchAudience = 'agent',
+): string {
   switch (report.pickReason) {
     case 'warm':
       // `warm` is the launch rule's word for «keeps its own account»; with a resume advice the cache's own state is known.
@@ -908,6 +1011,16 @@ export function describeClaudeLaunchOutcome(report: Pick<ClaudeProfilesReport, '
       return `moved: ${currentProfile ?? 'the warm account'} stopped on a limit`;
     case 'movedFromUnavailable':
       return `moved: ${currentProfile ?? 'the warm account'} can no longer run`;
+    case 'movedFromFull':
+      return `moved: ${currentProfile ?? 'the warm account'} is full (every place in use)`;
+    case 'accountsBusy':
+      return audience === 'cli' ? accountsBusyCliWords : accountsBusyAgentWords;
+    case 'workersBusy': {
+      const count = `${report.workersInUse ?? '?'} of ${report.maxWorkersPerConversation ?? '?'} running`;
+      return audience === 'cli'
+        ? `this conversation's workers are busy (${count}) → do this part yourself in this process; launch nothing`
+        : `your workers are busy (${count}) → launch nothing, of either CLI; end your turn with a watch armed on one of your running workers and ask again when it wakes you (none of yours running: ${oneOffRetryWords})`;
+    }
     case 'soonestWeeklyReset':
       return 'soonest weekly reset';
     case 'apiCreditFirst':
@@ -989,17 +1102,21 @@ export function describeClaudeProfileLaunch(report: Pick<ClaudeProfilesReport, '
 
 /**
  * @description The hand-over in words, for the first line of the `claude_profiles` answer and the CLI: why the old worker is not resumed
- * on another account, which account the NEW worker goes to and how it starts, and who may take over the old worker's findings.
- * `null` for any other verdict (and without `resume`).
+ * on another account, that the NEW worker is asked for again (its own ask names its account and reserves its place: this answer reserved
+ * nothing), and who may take over the old worker's findings. No `CLAUDE_CONFIG_DIR` to launch on. `null` for any other verdict (and
+ * without `resume`).
  */
 export function describeClaudeResumeHandOver(report: Pick<ClaudeProfilesReport, 'resume' | 'profiles'>, currentProfile: string | null): string | null {
   const advice = report.resume;
   if (advice?.verdict !== 'handOver') return null;
   const old = currentProfile ?? 'its account';
+  // A full account is only busy: the line must not read as an account that broke.
   const why = advice.reason === 'cold'
     ? `${old} is cold (its last run ended ${Math.round(claudeResumeWarmWindowMs / msPerMinute)} min ago or more, or at an unknown time) and ${advice.profile} is the pick now (${describeClaudeLaunchOutcome({ pickReason: advice.pickReason, nextAvailable: null }, currentProfile)})`
-    : `${old} can no longer run this worker`;
-  return `hand over: ${why} → start a NEW worker on ${advice.profile} (${describeClaudeProfileLaunch(report, advice.profile)}); a reviewer already on ${advice.profile} may apply its own findings, then a fresh reviewer checks.`;
+    : advice.pickReason === 'movedFromFull'
+      ? `${old} is full (every place in use) since the worker's last run, ${Math.round(claudeWarmPlaceWaitMs / msPerMinute)} min or more (${advice.profile} is the pick now)`
+      : `${old} can no longer run this worker (${advice.profile} is the pick now)`;
+  return `hand over: ${why} → do not resume it; call claude_profiles again for the NEW worker (by \`role\` or \`model\`, no \`currentProfile\` / \`resumeSessionId\`) and launch from that answer; a reviewer already on the account that answer names may apply its own findings, then a fresh reviewer checks.`;
 }
 
 /**
@@ -1040,9 +1157,18 @@ const emptyClaudeProfileReportCredit: Pick<ClaudeProfileReportEntry, 'spentUsd' 
  * EMPTY here: this module is loaded by the connector guards, which may not reach the credit module. Anything that is shown to
  * an agent or an operator — the `claude_profiles` tool, `charness claude-profiles` — uses `buildClaudeProfilesCreditReport`
  * (`utils/claudeProfileUsageViews.ts`) instead; this builder is for the ranking (`fallbackChain.ts` reads `isEligible`).
+ *
+ * S3 (`accountLoad/`): `places` ranks with the places in use (each entry shows its `placesInUse`); a WARM resume whose own account is full
+ * gets `accountsBusy` for {@link claudeWarmPlaceWaitMs} after its last run ended, then the hand-over; `workers` at their cap → nothing
+ * is picked (`workersBusy`, no resume advice), whatever else the answer would be.
  */
-export function buildClaudeProfilesReport(profiles: readonly ClaudeProfileUsageView[], model: string | null, nowMs: number, options: ClaudeProfilesReportOptions = {}): ClaudeProfilesReport {
+export function buildClaudeProfilesReport(profiles: readonly ClaudeProfileUsageView[], model: string | null, nowMs: number, reportOptions: ClaudeProfilesReportOptions = {}): ClaudeProfilesReport {
   const relevantBuckets = getRelevantClaudeUsageKinds(model);
+  // A resume's own account is the places' tie-break unless the caller named another.
+  const places = reportOptions.places && reportOptions.places.maxPerAccount > 0
+    ? { ...reportOptions.places, ownProfile: reportOptions.places.ownProfile ?? reportOptions.currentProfile ?? null }
+    : null;
+  const options: ClaudeProfilesReportOptions = { ...reportOptions, places };
   const entries = profiles.map((profile): ClaudeProfileReportEntry => {
     const relevant = getRelevantClaudeBucketsAsOf(profile, model, nowMs);
     const maxPercent = relevant.length === 0 ? null : Math.max(...relevant.map((bucket) => bucket.percent));
@@ -1067,13 +1193,28 @@ export function buildClaudeProfilesReport(profiles: readonly ClaudeProfileUsageV
       chainExclusion,
       headroomPercent: maxPercent === null ? null : 100 - maxPercent,
       isRecommended: false,
+      ...(places === null ? {} : { placesInUse: places.inUse.get(profile.name) ?? 0 }),
     };
   });
-  const launch = getClaudeLaunchPick({ ...options, profiles, model, nowMs });
+  const workers = options.workers && options.workers.max > 0 ? options.workers : null;
+  const loadFields = {
+    ...(places === null ? {} : { maxPerAccount: places.maxPerAccount }),
+    ...(workers === null ? {} : { workersInUse: workers.inUse, maxWorkersPerConversation: workers.max }),
+  };
+  // The asker runs as many workers as it may: nothing is picked, a hand-over included (it would launch one too).
+  if (workers !== null && workers.inUse >= workers.max) {
+    const launchOrder = getClaudeLaunchOrder({ ...options, profiles, model, nowMs, excludedName: options.currentProfile ?? null }).map((profile) => profile.name);
+    return { model, relevantBuckets, recommended: null, pickReason: 'workersBusy', nextAvailable: null, launchOrder, ...(options.currentProfile ? { resume: null } : {}), ...loadFields, profiles: entries };
+  }
+  const pick = getClaudeLaunchPick({ ...options, profiles, model, nowMs });
+  // A WARM worker whose own account is full waits for a place there a while (the agent asks again) before it is handed over.
+  const isWarmPlaceWait = options.currentProfile && options.isStoppedByLimit !== true && pick.reason === 'movedFromFull'
+    && options.lastRunEndedAtMs !== null && options.lastRunEndedAtMs !== undefined && nowMs - options.lastRunEndedAtMs < claudeWarmPlaceWaitMs;
+  const launch: ClaudeLaunchPick = isWarmPlaceWait ? { pick: null, reason: 'accountsBusy', nextAvailable: null } : pick;
   const launchOrder = getClaudeLaunchOrder({ ...options, profiles, model, nowMs, excludedName: options.currentProfile ?? null }).map((profile) => profile.name);
   const recommended = entries.find((entry) => entry.name === launch.pick);
   if (recommended) recommended.isRecommended = true;
-  const report: ClaudeProfilesReport = { model, relevantBuckets, recommended: launch.pick, pickReason: launch.reason, nextAvailable: launch.nextAvailable, launchOrder, profiles: entries };
+  const report: ClaudeProfilesReport = { model, relevantBuckets, recommended: launch.pick, pickReason: launch.reason, nextAvailable: launch.nextAvailable, launchOrder, ...loadFields, profiles: entries };
   if (options.currentProfile) {
     // What a NEW worker would get: the same pick without the warm account and the limit stop.
     const freshPick = getClaudeLaunchPick({ ...options, currentProfile: null, isStoppedByLimit: false, profiles, model, nowMs });

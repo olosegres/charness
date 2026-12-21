@@ -40,8 +40,10 @@ conversations, Claude Code and OpenCode. The operator's own sessions outside the
   (`settings.json` `workerRoles`), answered by `claude_profiles` asked with a `role`; the skills name only the order — the
   user, then a general delegate skill that names the role, then that answer («the bot's default — your own instructions
   win»), then the conversation's own CLI and model.
-- **The account rules have ONE home**: `charness-orchestration` § Accounts and usage limits (ask `claude_profiles` before every launch or
-  resume, hand an old worker's work to a NEW worker instead of resuming it on another account, the mid-run limit exception, the
+- **The account rules have ONE home**: `charness-orchestration` § Accounts and usage limits (ONE `claude_profiles` ask per worker
+  before every launch or resume, Claude or OpenCode, every resume with `resumeSessionId`; `workersBusy` and `accountsBusy` — launch
+  nothing, wait with a watch or a 5-minute retry; hand an old worker's work to a NEW worker instead of resuming it on another
+  account, asking once more for that worker; the mid-run limit exception; the answer's `workerEnvironment` on the launch line; the
   `[Accounts …]` note). `charness-delegate-claude` keeps only what is specific to launching `claude -p` and points there;
   a test holds that it repeats none of it. The skills read the tool's short text answer (its first line, the account lines,
   the OpenCode section) — never a field of the `verbose` JSON.

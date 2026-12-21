@@ -397,7 +397,7 @@ describe('buildLimitNoteText', () => {
     assert.equal(text, [
       '[Accounts · 14:05] Next new Claude worker → work (soonest weekly reset): week 62 % used, resets in 1 d 19 h; 5 h 30 %.',
       'Then default (week 20 %, resets in 5 d). ChatGPT: week 40 %, resets in 3 d.',
-      'Call claude_profiles right before your next launch or resume — the pick moves as limits fill and reset. No reply is needed.',
+      'Call claude_profiles right before your next launch or resume you have not asked for yet — the pick moves as limits fill and reset; a worker you already asked for launches from that answer. No reply is needed.',
     ].join('\n'));
     assert.ok(text.startsWith(limitNoteMarker));
   });
@@ -566,10 +566,10 @@ describe('buildLimitNoteText', () => {
     assert.match(buildLimitNoteText('reminder', noTime, {}, 'UTC', nowMs), /No Claude account can take a new worker now\.\n/);
   });
 
-  it('the notes stay short: about 60 tokens for the reminder, 35 for the summary (a word is under 2 tokens)', () => {
+  it('the notes stay short: about 75 tokens for the reminder, 35 for the summary (a word is under 2 tokens)', () => {
     const reminder = buildLimitNoteText('reminder', buildReport(twoAccounts()), chatGptWeekly40, 'UTC', nowMs);
     const summary = buildLimitNoteText('summary', buildReport(twoAccounts()), chatGptWeekly40, 'UTC', nowMs);
-    assert.ok(reminder.length < 400, `${reminder.length} characters`);
+    assert.ok(reminder.length < 460, `${reminder.length} characters`);
     assert.ok(summary.length < 160, `${summary.length} characters`);
   });
 });

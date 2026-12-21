@@ -132,7 +132,7 @@ export function describeWorkerLaunchFlags(worker: Pick<WorkerRoleReport, 'cli' |
  * pick of THIS answer was made for no model (an OpenCode role) or for the role's model: it asks again with the conversation's own.
  */
 const workerOwnModelFallback =
-  'launch it on the CLI, model and effort this conversation runs on — on Claude, call claude_profiles again with that model and take the account of that answer, not this one\'s';
+  'launch it on the CLI, model and effort this conversation runs on — on Claude, call claude_profiles again with that model and take that answer\'s account; on OpenCode, call it again with `model: "<provider>/<model>"` and take an account of that answer\'s `openCodeAccounts` — this answer reserved nothing';
 
 /** Why a role cannot run here, in words. */
 const workerUnavailabilityWords: Readonly<Record<WorkerRoleUnavailability, string>> = {

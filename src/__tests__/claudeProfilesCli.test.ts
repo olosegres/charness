@@ -12,8 +12,15 @@ import { resetInstanceSettingsCache } from '../instanceSettings';
 import { writeClaudeApiCreditAnchor } from '../utils/claudeApiCredit';
 import { clearHeldDataDirCache } from '../dataDirFs';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
+import { writeAccountLoadSnapshot, type AccountLoadSnapshot } from '../accountLoad/snapshot';
+import { conversationMarkEnvName, getConversationMark } from '../accountLoad/conversationMark';
 
 const hourMs = 3_600_000;
+
+/** The bot's occupancy snapshot as a running bot writes it now (`accountLoad/snapshot.ts`): with no caps, the CLI ranks as before S3. */
+function writeFreshAccountLoadSnapshot(dataDir: string, snapshot: Partial<AccountLoadSnapshot> = {}): void {
+  writeAccountLoadSnapshot(dataDir, { at: new Date().toISOString(), maxPerAccount: 0, maxWorkersPerConversation: 0, turns: [], workers: [], reservations: [], ...snapshot });
+}
 
 describe('runClaudeProfilesCli', () => {
   let dataDir = '';
@@ -36,6 +43,7 @@ describe('runClaudeProfilesCli', () => {
       claudeProfiles: { default: record(20), work: record(40) },
       fallbackChain: [{ backend: 'claude', profile: 'default', model: null, disabled: true }, { backend: 'claude', profile: 'work', model: null }],
     }));
+    writeFreshAccountLoadSnapshot(dataDir);
   });
 
   afterEach(() => {
@@ -120,7 +128,7 @@ describe('runClaudeProfilesCli', () => {
     assert.equal(handOverExitCode, 3, 'its own code: not 0 (resumed), 1 (nothing usable) or 2 (a refused flag)');
     const handedOver = await run(['--best', '--current', 'default', '--last-run-ended-at', new Date().toISOString()]);
     assert.equal(handedOver.stdout, `${path.join(dataDir, 'claude-profiles', 'work')}\n`, 'the NEW worker\'s account');
-    assert.match(handedOver.stderr, /^hand over: default can no longer run this worker → start a NEW worker on work \(CLAUDE_CONFIG_DIR=/);
+    assert.match(handedOver.stderr, /^hand over: default can no longer run this worker \(work is the pick now\) → do not resume it; call claude_profiles again for the NEW worker/);
     assert.equal(handedOver.code, handOverExitCode, 'a script that would resume the old session is stopped');
     const handedOverJson = await run(['--best', '--json', '--current', 'default', '--last-run-ended-at', new Date().toISOString()]);
     assert.equal(handedOverJson.code, handOverExitCode);
@@ -152,7 +160,7 @@ describe('runClaudeProfilesCli', () => {
   });
 
   it('--role: the line and `worker` of the operator\'s default from settings.json (a Fable role counts the Fable window), --best on an OpenCode role exits 4, and --role with --model or an unknown role is refused', async () => {
-    assert.deepEqual(parseClaudeProfilesCliArgs(['--role', 'planner']), { ok: true, args: { isBest: false, isJson: false, model: null, role: 'planner', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null } });
+    assert.deepEqual(parseClaudeProfilesCliArgs(['--role', 'planner']), { ok: true, args: { isBest: false, isJson: false, model: null, role: 'planner', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null } });
     assert.deepEqual(parseClaudeProfilesCliArgs(['--role', 'coder']), { ok: false, error: '--role needs one of: builder, storageBuilder, investigator, reviewer, miniReviewer, planner, testRunner' });
     assert.deepEqual(parseClaudeProfilesCliArgs(['--role=planner', '--model', 'opus']), { ok: false, error: '--model or --role, not both: --model when the user or a general delegate skill names the worker\'s model, --role when nothing does' });
     // settings.json lives beside the env file the CLI loads: a throwaway one in the test's own folder.
@@ -226,6 +234,7 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
     fs.writeFileSync(envFile, '');
     process.env.ENV_FILE = envFile;
     resetInstanceSettingsCache();
+    writeFreshAccountLoadSnapshot(dataDir);
   });
 
   afterEach(() => {
@@ -250,6 +259,80 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
   /** An ISO instant `hours` from now — whole seconds, so it survives the ISO round trip of the report unchanged. */
   const inHours = (hours: number): string => new Date(Math.floor((Date.now() + hours * hourMs) / 1000) * 1000).toISOString();
   const usageBucket = (kind: string, percent: number, resetsAt: string, scopeModel: string | null = null) => ({ kind, percent, resetsAt, scopeModel });
+
+  /** Run with this process carrying the conversation mark of `keyString` (as a worker of that conversation does). */
+  async function runProfilesAs(keyString: string, argv: string[]): Promise<{ status: number; stdout: string; stderr: string }> {
+    const saved = process.env[conversationMarkEnvName];
+    process.env[conversationMarkEnvName] = getConversationMark(keyString);
+    try {
+      return await runProfiles(argv);
+    } finally {
+      if (saved === undefined) delete process.env[conversationMarkEnvName];
+      else process.env[conversationMarkEnvName] = saved;
+    }
+  }
+
+  it('S3 snapshot: places rank the pick, every account full → the CLI busy line and exit 1; missing or stale → limits only and one stderr line', async () => {
+    writeProfilesState({
+      default: [usageBucket('session', 10, inHours(1)), usageBucket('weekly_all', 10, inHours(24))],
+      work: [usageBucket('session', 10, inHours(1)), usageBucket('weekly_all', 10, inHours(96))],
+    });
+    // «default» resets first, but it is full: the pick goes to «work».
+    writeFreshAccountLoadSnapshot(dataDir, { maxPerAccount: 2, turns: [{ account: 'default' }, { account: 'work' }], workers: [{ id: 'w1', mark: null, account: 'default' }] });
+    const spread = await runProfiles(['--best']);
+    assert.equal(spread.status, 0, spread.stderr);
+    assert.equal(spread.stdout, `${path.join(dataDir, 'claude-profiles', 'work')}\n`);
+    const resumed = await runProfiles(['--best', '--resume-session', 'w1']);
+    assert.equal(resumed.stdout, '\n', 'the worker --resume-session names is left out: «default» has a place again, as many in use as «work», and resets first');
+    writeFreshAccountLoadSnapshot(dataDir, { maxPerAccount: 1, turns: [{ account: 'default' }, { account: 'work' }] });
+    const busy = await runProfiles(['--best']);
+    assert.equal(busy.status, 1);
+    assert.equal(busy.stdout, '');
+    assert.equal(busy.stderr, 'all accounts busy (every place in use) → launch nothing; do this part yourself in this process\n', 'no «no usable Claude profile:», no «next:», no schedule_create');
+    fs.rmSync(path.join(dataDir, 'account-load.json'));
+    const missing = await runProfiles(['--best']);
+    assert.equal(missing.status, 0);
+    assert.equal(missing.stderr, 'no occupancy snapshot of the bot (account-load.json): ranked by limits only, no places or worker caps\n');
+    writeFreshAccountLoadSnapshot(dataDir, { at: new Date(Date.now() - 61_000).toISOString(), maxPerAccount: 1, turns: [{ account: 'default' }, { account: 'work' }] });
+    const stale = await runProfiles(['--best']);
+    assert.equal(stale.status, 0, 'a stopped bot\'s places are not used');
+    assert.match(stale.stderr, /^the bot's occupancy snapshot is from .* \(the bot looks stopped\): ranked by limits only/);
+  });
+
+  it('S3 workers per conversation: a marked process at the cap → exit 1 with an empty stdout (before the OpenCode role), --json exits 1 with --best and 0 without; an unmarked one has no cap', async () => {
+    writeProfilesState({ default: [usageBucket('session', 10, inHours(1))], work: [usageBucket('session', 10, inHours(1))] });
+    const key = 'jira:PROJ:PROJ-1';
+    const mark = getConversationMark(key);
+    writeFreshAccountLoadSnapshot(dataDir, { maxWorkersPerConversation: 2, workers: [{ id: 'a', mark, account: 'default' }], reservations: [{ account: null, mark, replaces: null }] });
+    const best = await runProfilesAs(key, ['--best']);
+    assert.equal(best.status, 1);
+    assert.equal(best.stdout, '');
+    assert.equal(best.stderr, 'this conversation\'s workers are busy (2 of 2 running) → do this part yourself in this process; launch nothing\n');
+    const settingsPath = path.join(path.dirname(process.env.ENV_FILE ?? ''), 'settings.json');
+    fs.writeFileSync(settingsPath, JSON.stringify({ workerRoles: { reviewer: { cli: 'opencode', model: 'openai/gpt-x' } } }));
+    resetInstanceSettingsCache();
+    assert.equal((await runProfilesAs(key, ['--best', '--role', 'reviewer'])).status, 1, 'workersBusy before the OpenCode role\'s exit 4');
+    const bestJson = await runProfilesAs(key, ['--best', '--json']);
+    assert.equal(bestJson.status, 1);
+    const report = JSON.parse(bestJson.stdout) as { pickReason: string; recommended: string | null; worker?: unknown; openCodeAccounts?: unknown };
+    assert.deepEqual([report.pickReason, report.recommended, report.worker, report.openCodeAccounts], ['workersBusy', null, undefined, undefined]);
+    assert.equal((await runProfilesAs(key, ['--json'])).status, 0, '--json alone prints the report and exits 0: the reason is in it');
+    assert.equal((await runProfilesAs(key, ['--best', '--resume-session', 'a'])).status, 0, 'a resume of its own listed worker is not refused at the cap');
+    assert.equal((await runProfiles(['--best'])).status, 0, 'no mark in this process: no cap');
+  });
+
+  it('S3 an OpenCode model: --best exits 4 whatever the Claude places, the Claude flags ignored', async () => {
+    writeProfilesState({ default: [usageBucket('session', 10, inHours(1))], work: [usageBucket('session', 10, inHours(1))] });
+    writeFreshAccountLoadSnapshot(dataDir, { maxPerAccount: 1, turns: [{ account: 'default' }, { account: 'work' }] });
+    const run = await runProfiles(['--best', '--model', 'openai/gpt-x']);
+    assert.equal(run.status, openCodeRoleBestExitCode);
+    assert.equal(run.stdout, '');
+    assert.match(run.stderr, /OpenCode worker \(openai\/gpt-x\) — no Claude account to pick/);
+    const json = JSON.parse((await runProfiles(['--json', '--model', 'openai/gpt-x'])).stdout) as { pickReason: string; openCodeModel?: string; model: string | null };
+    assert.notEqual(json.pickReason, 'accountsBusy', 'an OpenCode ask is never held by Claude places');
+    assert.equal(json.openCodeModel, 'openai/gpt-x');
+    assert.equal(json.model, null, 'never read as a Claude model');
+  });
 
   /** A `state.json` with the two profiles' usage snapshots (and the fallback chain, when given). */
   function writeProfilesState(profiles: { default: unknown[]; work: unknown[] }, fallbackChain: unknown[] = [], extraRecords: Record<string, unknown> = {}): void {
@@ -312,7 +395,7 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
     const cold = await runProfiles(['--best', '--current', 'work']);
     assert.equal(cold.status, 3, 'a hand-over: not 0 (a script would resume the old session), not 1 (nothing usable), not 2 (a refused flag)');
     assert.equal(cold.stdout, '\n', 'cold: --best prints the NEW worker\'s account (the default profile: set nothing)');
-    assert.match(cold.stderr, /^hand over: work is cold \(its last run ended 55 min ago or more, or at an unknown time\) and default is the pick now \(soonest weekly reset\) → start a NEW worker on default \(default profile, set no CLAUDE_CONFIG_DIR\); a reviewer already on default may apply its own findings, then a fresh reviewer checks\.\n$/);
+    assert.match(cold.stderr, /^hand over: work is cold \(its last run ended 55 min ago or more, or at an unknown time\) and default is the pick now \(soonest weekly reset\) → do not resume it; call claude_profiles again for the NEW worker \(by `role` or `model`, no `currentProfile` \/ `resumeSessionId`\) and launch from that answer; a reviewer already on the account that answer names may apply its own findings, then a fresh reviewer checks\.\n$/);
     const coldHuman = await runProfiles(['--current', 'work', '--last-run-ended-at', new Date(Date.now() - 3 * 3_600_000).toISOString()]);
     assert.equal(coldHuman.status, 0, 'the human output is advice, not a script\'s verdict');
     assert.doesNotMatch(coldHuman.stdout, /recommended for/, 'the hand-over IS the verdict: no line naming the old worker\'s own account as recommended');
@@ -346,7 +429,7 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
       work: [usageBucket('session', 10, inHours(1)), usageBucket('weekly_all', 100, inHours(120))],
     });
     const full = await runProfiles(['--current', 'work', '--last-run-ended-at', justNow]);
-    assert.match(full.stdout, /\nhand over: work can no longer run this worker → start a NEW worker on default \(default profile, set no CLAUDE_CONFIG_DIR\)/, 'warm or not: its account cannot run it');
+    assert.match(full.stdout, /\nhand over: work can no longer run this worker \(default is the pick now\) → do not resume it/, 'warm or not: its account cannot run it');
     const fullBest = await runProfiles(['--best', '--current', 'work', '--last-run-ended-at', justNow]);
     assert.equal(fullBest.stdout, '\n');
     assert.equal(fullBest.status, 3);

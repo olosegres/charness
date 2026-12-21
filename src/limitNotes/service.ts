@@ -36,7 +36,7 @@ export const limitNoteInFlightMaxMs = 5 * 60 * 1000;
 /** The moment's name in a log line. */
 const noteMomentLabels: Record<LimitNoteMoment, string> = { turnStart: 'turn-start', midTurn: 'mid-turn', sendResult: 'send-result' };
 
-/** @description What the notes read and write. `getReport` is the report `claude_profiles` answers with (no second ranking). */
+/** @description What the notes read and write. `getReport` ranks by limits only, without places — the launch's place check is `claude_profiles`' own. */
 export interface LimitNotesPorts {
   getRecord: (key: SessionKey) => LimitNoteRecord | undefined;
   setRecord: (key: SessionKey, record: LimitNoteRecord | null) => void;

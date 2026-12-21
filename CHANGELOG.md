@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**Charness can now spread the load across your Claude accounts and cap how many workers one conversation runs.** Set `accountLoad` in `settings.json` (`maxPerAccount`, `maxWorkersPerConversation`; both Off by default). New conversations, the bot's own wakes and new workers then go to the account with the fewest places in use, and a full account is skipped. Your own messages are never held. With every account busy, or a conversation at its worker cap, the agent launches nothing and retries a few minutes later. `charness claude-profiles` follows the same rules. `--resume-session` names the worker being resumed, and `--best --model <provider>/<model>` exits 4 for an OpenCode worker. Agents start their workers with the conversation's mark. A hand-over now asks once more for the new worker. Waking conversations, with or without a per-account cap, no longer move to an API-billed account whose credit ran out by the expiry day you set.
+
 ## 4.14.0 — 2026-12-19
 
 **German and Uzbek self-review confirmations now use the same wording as `/help`.** The corrected phrasing also appears in the settings and the self-review header.

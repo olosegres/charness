@@ -63,8 +63,8 @@ beforeEach(() => {
       return forwardOutcome;
     },
     checkIsSessionActive: () => isSessionActive,
-    wakeSession: async () => {
-      steps.push('wake');
+    wakeSession: async (_key, options) => {
+      steps.push(options.isPersonInput === true ? 'wake' : 'wake(bot)');
       // A wake that works brings the session up.
       if (isWakeOk) isSessionActive = true;
       return { isAwake: isWakeOk, isNoticePosted: false, ...(isWakeEnded ? { isEnded: true } : {}) };
@@ -164,12 +164,23 @@ describe('deliverPromptOrBuffer', () => {
     const delivery = await deliverPromptOrBuffer(deps, topicKey, 'a file sent while the process stopped', (outcome) => outcomes.push(outcome));
 
     assert.equal(delivery, 'forwarded');
-    assert.deepEqual(steps, ['wake']);
+    assert.deepEqual(steps, ['wake(bot)']);
     assert.deepEqual(forwarded, [{ key: topicKey, text: 'a file sent while the process stopped' }]);
     assert.equal(startupBuffer.checkHasPrompts(threadId), false, 'not orphaned in a buffer nobody replays');
     assert.equal(startupBuffer.checkIsAnyPending(), false);
     assert.deepEqual(outcomes, [], 'forwarded: no buffered wait to settle');
     assert.deepEqual(announced, [], 'no «queued» notice for a window that is gone');
+  });
+
+  it('the wake is told whose prompt it is: a bot-made prompt that finds the conversation asleep never wakes it as a person\'s start (S3)', async () => {
+    isSessionActive = false;
+    assert.equal(await deliverPromptOrBuffer(deps, topicKey, 'a scheduled run'), 'forwarded');
+    assert.equal(await deliverPromptOrBuffer(deps, topicKey, 'typed by a person', undefined, { isPersonInput: true }), 'forwarded');
+    assert.deepEqual(steps, ['wake(bot)']);
+    isSessionActive = false;
+    steps.length = 0;
+    await deliverPromptOrBuffer(deps, topicKey, 'typed by a person', undefined, { isPersonInput: true });
+    assert.deepEqual(steps, ['wake'], 'a person\'s prompt: the person\'s wake');
   });
 
   it('a start\'s window whose replay already ran when the prompt is written: forwarded to the session it brought up, not added behind the replay (review 18 #1)', async () => {
@@ -323,7 +334,7 @@ describe('deliverPromptOrBuffer while a command ends or replaces the conversatio
     assert.deepEqual(steps, ['wake', 'reportRefused(person)']);
     steps = [];
     assert.equal(await deliverPromptOrBuffer(deps, topicKey, 'a fire'), 'noSession');
-    assert.deepEqual(steps, ['wake', 'reportRefused(bot)']);
+    assert.deepEqual(steps, ['wake(bot)', 'reportRefused(bot)']);
     assert.deepEqual(forwarded, []);
   });
 });
@@ -388,7 +399,8 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
   it('the delivery ports read the session at the write and return where the prompt went, with no wrapper that throws the answer away', () => {
     assert.ok(botSource.includes('forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute }),'), 'a buffered person\'s prompt keeps its mid-turn watch decision');
     assert.ok(botSource.includes('checkIsSessionActive: (key) => checkIsAcceptingInput(key),'));
-    assert.match(botSource, /wakeSession: \(key\) => \(checkIsTelegramKey\(key\)\n\s*\? wakeSleepingSessionForPrompt\(key\)\n\s*: wakeSleepingSessionForPrompt\(key, async \(notice\) => \{ console\.log\(/, 'a tracker conversation\'s resume notice is logged, never sent to Telegram');
+    assert.match(botSource, /wakeSession: \(key, options\) => \(checkIsTelegramKey\(key\)\n\s*\? wakeSleepingSessionForPrompt\(key, undefined, options\.isPersonInput === true \? 'person' : 'bot'\)\n\s*: wakeSleepingSessionForPrompt\(key, async \(notice\) => \{ console\.log\(`\[promptDelivery\] \$\{keyToString\(key\)\}: \$\{notice\}`\); \}, options\.isPersonInput === true \? 'person' : 'bot'\)\),/, 'a tracker conversation\'s resume notice is logged, never sent to Telegram; only a person\'s prompt wakes as a person\'s start (S3)');
+    assert.match(getBody('async function wakeSleepingSessionForPrompt(', 'async function replayBufferedPrompts('), /return ensureAgentSessionNow\(key, origin === 'person' \? \{ accountChoice: 'person' \} : \{\}\);/, 'a bot prompt\'s wake is the plain ensure');
     // A session post whose prompt found no session and nothing to wake is a failed post (its caller retries it), never one that reads as written.
     // Both go through `deliverPromptToSession`, whose rule (`noSession` fails the post) is unit-tested in its own block below.
     for (const name of ['createSessionPostDeps', 'createLostWorkPostDeps']) {
@@ -499,8 +511,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   it('every start or resume a command makes runs as the conversation\'s one transition, so none shares a startup window with an ensure or a stop (review 20 nit 3)', () => {
     assert.match(getBody('function runCommandSessionTransition<TResult>(', 'async function waitForPendingRespawn('), /return sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\n\s*await waitForPendingRespawn\(key\);\n\s*return transition\(\);\n\s*\}\);/);
     const fresh = getBody("command('new', async", '//  /whoami /version /help /status');
-    assert.match(fresh, /conversationEndings\.hold\(key\)\.run\(async \(\) => \{\n\s*await releaseThreadSession\(key\);\n\s*return startAgentSession\(key\);\n\s*\}\)/, '/new (queued by its hold, below)');
-    assert.match(getBody('async function handleAgentStart(', 'function handleStartCommand('), /: await runCommandSessionTransition\(key, async \(\) => \(getThreadAdapter\(key\)\.checkIsActive\(key\)\n\s*\? t\('agent\.already_active', \{ label: getThreadAdapter\(key\)\.label \}\)\n\s*: startAgentSession\(key, args\)\)\);/, 'a first /claude or /opencode, finding a session another trigger started meanwhile');
+    assert.match(fresh, /conversationEndings\.hold\(key\)\.run\(async \(\) => \{\n\s*await releaseThreadSession\(key\);\n\s*await applyPersonStartAccountChoice\(key\);\n\s*return startAgentSession\(key\);\n\s*\}\)/, '/new (queued by its hold, below); a person\'s start chooses its account with places after the release (S3)');
+    assert.match(getBody('async function handleAgentStart(', 'function handleStartCommand('), /: await runCommandSessionTransition\(key, async \(\) => \{\n\s*if \(getThreadAdapter\(key\)\.checkIsActive\(key\)\) return t\('agent\.already_active', \{ label: getThreadAdapter\(key\)\.label \}\);\n\s*await applyPersonStartAccountChoice\(key\);\n\s*return startAgentSession\(key, args\);\n\s*\}\);/, 'a first /claude or /opencode, finding a session another trigger started meanwhile; a person\'s start chooses its account with places (S3)');
     const wedge = getBody('async function handleNoResponseWithLocale(', '/**\n * @description Surface a logged-out');
     assert.equal(wedge.match(/await runCommandSessionTransition\(key, async \(\) => \{/g)?.length, 2, 'the wedge recovery\'s fork and restart');
     assert.equal(wedge.match(/startAgentSession\(/g)?.length, 2);
@@ -590,7 +602,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('every command that ends or replaces the conversation — /new and a /resume pick among them — marks it from the command until its OWN transition begins: a stop queued ahead drops what it held, and a start or resume queued ahead drops its window instead of replaying it into the conversation they leave — a person told (review 21 nit 4, review 22 nit 3)', () => {
     const fresh = getBody("command('new', async", '//  /whoami /version /help /status');
-    assert.match(fresh, /return conversationEndings\.hold\(key\)\.run\(async \(\) => \{\n\s*await releaseThreadSession\(key\);\n\s*return startAgentSession\(key\);\n\s*\}\);/, '/new');
+    assert.match(fresh, /return conversationEndings\.hold\(key\)\.run\(async \(\) => \{\n\s*await releaseThreadSession\(key\);\n\s*await applyPersonStartAccountChoice\(key\);\n\s*return startAgentSession\(key\);\n\s*\}\);/, '/new');
     assert.match(getBody('async function resumeSessionByIndex(', 'async function resumePickedSession('), /return \(ending \?\? conversationEndings\.hold\(key\)\)\.run\(\(\) => resumePickedSession\(key, sessionId\)\);/, 'the /resume pick');
     // The hold itself — a count, taken before the queue, ended as the command's own transition begins and whatever the end — is
     // `conversationEnding.test.ts`'s.
@@ -713,7 +725,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('a person\'s wake decides inside the queue whether there is a conversation to wake: a release ahead leaves none, nothing is started, and the person is told the release ended it (review 25 #2)', () => {
     const wake = getBody('async function wakeSleepingSessionForPrompt(', 'async function replayBufferedPrompts(');
-    assert.match(wake, /const ensured = await sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\n\s*if \(!state\.getBinding\(key\) \|\| getResumableSessionId\(key\) === null\) return null;\n(?:\s*\/\/[^\n]*\n)*\s*noteColdWakeByPerson\(key\);\n\s*return ensureAgentSessionNow\(key, \{\}\);\n\s*\}\);\n\s*if \(ensured === null\) return \{ isAwake: false, isNoticePosted: false, isEnded: true \};/, 'read again once the transitions ahead are over; the ensure inside is the queue\'s own; a failed resume still starts fresh');
+    assert.match(wake, /const ensured = await sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\n\s*if \(!state\.getBinding\(key\) \|\| getResumableSessionId\(key\) === null\) return null;\n(?:\s*\/\/[^\n]*\n)*\s*return ensureAgentSessionNow\(key, origin === 'person' \? \{ accountChoice: 'person' \} : \{\}\);\n\s*\}\);\n\s*if \(ensured === null\) return \{ isAwake: false, isNoticePosted: false, isEnded: true \};/, 'read again once the transitions ahead are over; the ensure inside is the queue\'s own; a failed resume still starts fresh');
     assert.doesNotMatch(wake, /ensureAgentSession\(key\)|isResumeOnly/, 'no ensure queued with its decision read before the wait');
   });
 

@@ -163,6 +163,15 @@ describe('buildWrapperScript with a Claude account profile', () => {
     assert.ok(!buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths).includes('CHARNESS_AGENT_LAUNCHED_AT_MS'), 'none without a time');
   });
 
+  it('sets the conversation mark in both env forms (S3): every process the conversation starts — its workers too — inherits it', () => {
+    const paths = getJsonStreamSessionPaths('/data/dir/jsonstream/-100_1');
+    const script = buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths, null, '/data/dir/claude-profiles/work', 42, '0123456789abcdef');
+    assert.match(script, / 'CHARNESS_AGENT_LAUNCHED_AT_MS=42' 'CHARNESS_CONVERSATION_ID=0123456789abcdef' '\/opt\/bin\/claude' '-p' \\$/m);
+    const trackerScript = buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths, { HOME: '/home/user' }, null, null, '0123456789abcdef');
+    assert.match(trackerScript, /^env -i 'HOME=\/home\/user' 'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1' 'CHARNESS_CONVERSATION_ID=0123456789abcdef' '\/opt\/bin\/claude' '-p' \\$/m);
+    assert.ok(!buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths).includes('CHARNESS_CONVERSATION_ID'), 'none without a mark');
+  });
+
   it('readWrapperScriptConfigDir reads a persisted wrapper and tolerates a missing file', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsonstream-wrapper-'));
     try {

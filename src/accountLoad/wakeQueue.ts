@@ -29,7 +29,7 @@ export interface WakeQueueConversation {
  * @name WakeQueueDeps
  * @description The queue's ports. `beginPass` reads once what every conversation of one pass shares (the accounts' views, …) and hands it
  * to each `readConversation`, which answers for one waiting conversation (`targetAccount`: the account its wake is aimed at, `null` = its
- * own); a conversation whose reading throws is logged and left waiting, so one bad conversation never stalls the queue.
+ * own; `enqueuedAtMs`: when it joined — a warm wake waits a while for a place on its own account); a conversation whose reading throws is logged and left waiting, so one bad conversation never stalls the queue.
  * `getNextAccountChangeAtMs` names the earliest instant an account the queue may wait on comes back (a limit mark that ends), so a pass runs
  * then. `onAdmitted` runs as a wake is let go on an account (the admission log), `onWaitNotice` once a wake has waited
  * {@link wakeWaitNoticeAfterMs} and again whenever its count ahead changes, `onWaitEnded` whenever a wake leaves the queue (admitted, let
@@ -39,7 +39,7 @@ export interface WakeQueueConversation {
 export interface WakeQueueDeps<TPass> {
   now: () => number;
   beginPass: () => TPass;
-  readConversation: (key: SessionKey, targetAccount: string | null, pass: TPass) => WakeQueueConversation;
+  readConversation: (key: SessionKey, targetAccount: string | null, pass: TPass, enqueuedAtMs: number) => WakeQueueConversation;
   getNextAccountChangeAtMs: () => number | null;
   onAdmitted: (key: SessionKey, account: string, waitedMs: number) => void;
   onWaitNotice?: (key: SessionKey, aheadCount: number) => void;
@@ -67,6 +67,8 @@ export interface WakeQueue {
   cancel: (key: SessionKey) => void;
   /** Whether the conversation waits for its slot now. */
   has: (key: SessionKey) => boolean;
+  /** The conversations waiting now, with the account a limit wait aimed each at (`null`: its own) — the `/limits` board counts them. */
+  listWaiting: () => Array<{ key: SessionKey; targetAccount: string | null }>;
   /** Run a pass soon (something that may admit a wake changed: a usage poll, a mark cleared, an account usable again). */
   requestPass: () => void;
   /** Start admitting, `settleMs` from now; until then the wakes only join. */
@@ -152,7 +154,7 @@ export function createWakeQueue<TPass>(deps: WakeQueueDeps<TPass>): WakeQueue {
   /** One conversation as this pass reads it; `null` when the reading threw — logged, the conversation left waiting. */
   function readConversationSafely(entry: QueueEntry, pass: TPass): WakeQueueConversation | null {
     try {
-      return deps.readConversation(entry.key, entry.targetAccount, pass);
+      return deps.readConversation(entry.key, entry.targetAccount, pass, entry.enqueuedAtMs);
     } catch (e) {
       warn(`[account-load] reading ${keyToString(entry.key)} for the wake queue failed; it keeps waiting:`, e);
       return null;
@@ -243,6 +245,7 @@ export function createWakeQueue<TPass>(deps: WakeQueueDeps<TPass>): WakeQueue {
       if (entry) settle(entry, { kind: 'cancelled' });
     },
     has: (key) => entries.has(keyToString(key)),
+    listWaiting: () => [...entries.values()].map((entry) => ({ key: entry.key, targetAccount: entry.targetAccount })),
     requestPass: () => { runPass(); },
     open: (settleMs) => {
       cancelOpenTimer?.();

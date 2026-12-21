@@ -165,11 +165,12 @@ function getClaudeProfileReportCredit(profile: ClaudeProfileUsageView, nowMs: nu
 }
 
 /**
- * The API accounts whose credit has run out by the operator's own expiry day (`status: 'expired'`): the launch pick leaves them
- * out of its API-first step — the report would show `remainingEstimateUsd: 0` next to them. `claudeUsage.ts` cannot load the
- * credit module, so this is worked out here and handed to the pick.
+ * @description The API accounts whose credit has run out by the operator's own expiry day (`status: 'expired'`): the launch pick leaves
+ * them out of its API-first step — the report would show `remainingEstimateUsd: 0` next to them — and the wake queue and a person's
+ * start leave them out of the accounts a conversation may move to (`accountLoad/wakeAdmission.ts` `getWakeMoveOrder`). `claudeUsage.ts`
+ * cannot load the credit module, so this is worked out here and handed to the pick.
  */
-function listExpiredApiProfileNames(views: readonly ClaudeProfileUsageView[], nowMs: number): Set<string> {
+export function listExpiredApiProfileNames(views: readonly ClaudeProfileUsageView[], nowMs: number): Set<string> {
   return new Set(views.filter((view) => getClaudeProfileCreditEstimate(view, nowMs)?.status === 'expired').map((view) => view.name));
 }
 

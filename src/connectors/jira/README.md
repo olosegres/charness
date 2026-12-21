@@ -503,7 +503,9 @@ another platform's state.
   allowlist (`utils/agentEnvironment.ts`) minus anything the instance's `ENV_FILE` set, so the tracker token
   is not in the agent's ENVIRONMENT. Beside it the json-stream wrapper sets only its own values, none a secret:
   `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS`, `CLAUDE_CONFIG_DIR` on a non-default account, and the process's launch time
-  `CHARNESS_AGENT_LAUNCHED_AT_MS`, which the skills restore's hook reads after a compaction (`utils/agentLaunchTime.ts`).
+  `CHARNESS_AGENT_LAUNCHED_AT_MS`, which the skills restore's hook reads after a compaction (`utils/agentLaunchTime.ts`), and the
+  conversation mark `CHARNESS_CONVERSATION_ID` (an opaque hash of the conversation's key) its detached workers inherit, so the bot counts
+  them per conversation (`accountLoad/conversationMark.ts`).
   That is all it guarantees: the agent runs as the instance's own OS user
   with `--dangerously-skip-permissions`, so it can still read the `ENV_FILE` (which holds the token) and the
   `DATA_DIR` (including the bot MCP's signing secret in `state.json`). Run a Jira instance under an OS user

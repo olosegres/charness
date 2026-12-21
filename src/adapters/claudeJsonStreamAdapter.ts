@@ -1,3 +1,4 @@
+import { getConversationMark } from '../accountLoad/conversationMark';
 import { createHash, randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
@@ -844,7 +845,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       dataDirFs.rmSync(sessionDir, { recursive: true, force: true });
       dataDirFs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
       await execFilePromise('mkfifo', [paths.stdinFifo]);
-      dataDirFs.writeFileSync(paths.wrapperFile, buildWrapperScript(this.claudePath, args, workDir, paths, getClaudePlatformEnvironment(key), opts.configDir, launchedAtMs), { mode: 0o755 });
+      dataDirFs.writeFileSync(paths.wrapperFile, buildWrapperScript(this.claudePath, args, workDir, paths, getClaudePlatformEnvironment(key), opts.configDir, launchedAtMs, getConversationMark(keyToString(key))), { mode: 0o755 });
       // A stale same-name tmux session (crashed bot / pre-adopt build) would make
       // `new-session` fail — and must not keep running unowned next to ours.
       await tmuxAsync('kill-session', '-t', getTmuxSessionTarget(tmuxName));

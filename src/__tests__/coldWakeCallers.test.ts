@@ -39,12 +39,12 @@ const namedCallers: Record<string, string> = {
   'releaseAccountWait: await resumeTopicOnNewSession(key, {': 'an account wait\'s release — `awaitColdWakeSlot` first',
   'prepareRequestWakeUpSession: const ensured = await ensureAgentSession(key, { fallbackAdapterName, isResumeOnly: !isFreshStartAllowed });': 'a wake-up — the engine\'s `coldWakeGate` before it',
   'remindAnswerTail: const ensured = await ensureAgentSession(key, { isResumeOnly: true });': 'an answer-tail reminder — the engine\'s `coldWakeGate` before it',
-  'createSessionPostDeps: const result = await ensureAgentSession(keyFromString(conversationKey), { fallbackAdapterName });': '`postToSession` — its `awaitWakeSlot` before each ensure (a bot post waits; a tracker requester\'s post only logs)',
+  'createSessionPostDeps: const result = await ensureAgentSession(keyFromString(conversationKey), { fallbackAdapterName, ...(wakeOrigin === \'person\' ? { accountChoice: \'person\' as const } : {}) });': '`postToSession` — its `awaitWakeSlot` before each ensure (a bot post waits; a tracker requester\'s post has none: its ensure chooses its account with places and logs its cold wake, S3)',
   // A person's (never queued):
-  'wakeSleepingSessionForPrompt: return ensureAgentSessionNow(key, {});': 'a person\'s message to a sleeping topic (its cold wake is logged)',
+  'wakeSleepingSessionForPrompt: return ensureAgentSessionNow(key, origin === \'person\' ? { accountChoice: \'person\' } : {});': 'a person\'s message to a sleeping topic (the ensure chooses its account with places and logs its cold wake: S3); a bot prompt that finds it asleep again after its own gate takes the plain ensure, as before S3',
   'wakeSleepingSession: return (await ensureAgentSessionNow(key, {})).message;': '`/compact`, `/model`, `/effort` on a sleeping topic',
-  'handleAgentStart: ? (await ensureAgentSession(key, { args })).message': '`/claude`, `/opencode` on a sleeping topic',
-  "command('schedule'): const result = await ensureAgentSession(key);": '`/schedule`',
+  'handleAgentStart: ? (await ensureAgentSession(key, { args, accountChoice: \'person\' })).message': '`/claude`, `/opencode` on a sleeping topic (its account chosen with places: S3)',
+  "command('schedule'): const result = await ensureAgentSession(key, { accountChoice: 'person' });": '`/schedule` (a person\'s words to the agent: its account chosen with places, S3)',
   'executeBackendSwitch: await resumeTopicOnNewSession(key, {': 'the operator\'s move onto the other backend',
   // No slot needed by construction:
   'ensureAgentSession: return sessionTransitions.run(keyToString(key), () => ensureAgentSessionNow(key, options));': 'the queued form of the ensure itself',
@@ -67,7 +67,7 @@ test('the gated callers really pass the gate before their ensure', () => {
   assert.match(getSourceSlice('const apiRetryKickDeps: ApiRetryKickDeps = {', '\n};'), /awaitWakeSlot: async \(key, options\) => \{[^]*?return await awaitColdWakeSlot\(key, \{ \.\.\.options, isMoveLeftToCaller: true \}\);/);
   const release = getFunctionBody('releaseAccountWait');
   assert.ok(release.indexOf('await awaitColdWakeSlot(key, { heldSinceMs: sinceMs })') < release.indexOf('await resumeTopicOnNewSession(key, {'), 'the slot before the resume');
-  assert.match(getFunctionBody('createSessionPostDeps'), /awaitWakeSlot: async \(conversationKey\) => \{\s*const key = keyFromString\(conversationKey\);\s*if \(wakeOrigin === 'person'\) noteColdWakeByPerson\(key\);\s*else await awaitColdWakeSlot\(key\);/);
+  assert.match(getFunctionBody('createSessionPostDeps'), /\.\.\.\(wakeOrigin === 'bot' \? \{ awaitWakeSlot: async \(conversationKey: string\) => \{ await awaitColdWakeSlot\(keyFromString\(conversationKey\)\); \} \} : \{\}\),/);
   assert.match(botSource, /coldWakeGate: \{\s*checkIsNeeded: \(key\) => checkNeedsColdWakeSlot\(key\),\s*awaitSlot: async \(key\) => \{ await awaitColdWakeSlot\(key\); \},/);
   // The bot's posts wait; the tracker requester's post (a person's) never does.
   assert.match(botSource, /createScheduleDelivery\(\{\s*\.\.\.createSessionPostDeps\('bot'\),/);
@@ -127,7 +127,7 @@ test('the lost-work note keeps its record until it is written, and the topic\'s 
 test('every pass reads the accounts once and shares them; a conversation that keeps its own account is offered its own as soon as it can take the wake (usable, no weekly window used up)', () => {
   assert.match(botSource, /beginPass: readWakeAccounts,\s*readConversation: readWakeQueueConversation,/);
   const candidates = getFunctionBody('getWakeCandidatesOf');
-  assert.match(candidates, /const \{ nowMs, views, viewsByName \} = reading;/);
+  assert.match(candidates, /const \{ nowMs, views, viewsByName, places, expiredApiNames \} = reading;/);
   assert.doesNotMatch(candidates, /getClaudeProfileUsageViews\(\)/, 'no second reading of every account per conversation');
   assert.match(candidates, /canTakeKeptWake: \(account\) => \{\n\s*const view = viewsByName\.get\(account\);\n\s*return view !== undefined && checkCanAccountTakeKeptWake\(view, model, nowMs\);/);
 });
@@ -182,4 +182,37 @@ test('the lost-work post is told-aware: still due only while the record is there
 test('the waiting line is posted again only when the old one is gone; a failed edit keeps the id (mini-review of S2 rework 1, warning 2)', () => {
   const post = getFunctionBody('noteWakeWaitNotice');
   assert.match(post, /const edit = messageId === undefined \? 'gone' : await editThreadMessageDetailed\(key, messageId, text\);\s*if \(edit !== 'gone'\) return;/);
+});
+
+test('S3: a person\'s start or cold wake chooses its account with places INSIDE the ensure, before the resume or the start, and logs a cold wake on the account chosen; a bot wake ranks with the pass\'s places; a turn\'s end counts again', () => {
+  const ensure = getFunctionBody('ensureAgentSessionNow');
+  for (const [step, isColdWake] of [['const resumeFailure = await resumeSleepingSession(key, plan.sessionId);', 'isColdWake'], ['const message = await startAgentSession(key, options.args);', 'false']]) {
+    const choice = ensure.lastIndexOf(`if (options.accountChoice === 'person') await choosePersonStartAccount(key, ${isColdWake});`, ensure.indexOf(step));
+    assert.ok(choice !== -1 && choice < ensure.indexOf(step), `the choice comes before: ${step}`);
+  }
+  assert.ok(ensure.indexOf("const isColdWake = options.accountChoice === 'person' && checkIsColdSleepingWake(key);") < ensure.indexOf('await switchThreadAdapter(key, plan.adapterName);'), 'cold or warm is read from the conversation as it slept');
+  const choose = getFunctionBody('choosePersonStartAccount');
+  assert.ok(choose.indexOf('await applyPersonStartAccountChoice(key);') < choose.indexOf("if (isColdWake) logColdWake(key, state.resolveClaudeProfileName(key), 'person cold wake:');"), 'logged on the account the choice left');
+  const apply = getFunctionBody('applyPersonStartAccountChoice');
+  assert.ok(apply.indexOf('accountLoad.holdStart(keyToString(key), account);') < apply.indexOf('await '), 'the place is held before anything awaits: starts that come together see it');
+  const start = getFunctionBody('handleAgentStart');
+  assert.ok(start.indexOf('await applyPersonStartAccountChoice(key);') < start.indexOf('return startAgentSession(key, args);'), '`/claude` on a topic with nothing to resume chooses too');
+  const pick = getFunctionBody('resumePickedSession');
+  assert.ok(pick.indexOf('if (!workDirDecision.ok) return workDirDecision.message;') < pick.indexOf('await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });')
+    && pick.indexOf('await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });') < pick.indexOf('await adapter.resumeSession('), '`/resume`\'s pick chooses after the binding check, before the resume');
+  // The pick is judged by the PICKED conversation: the topic's own as today, another off its own transcript, never off the left one's tracking.
+  const choice = getFunctionBody('applyPersonStartAccountChoice');
+  assert.match(choice, /pickedLastCallAtMs: options\.pickedSessionId === ownSessionId \? null : readSleepingTranscriptLastCallAt\(key, options\.pickedSessionId\),/);
+  assert.match(choice, /\? \{ isLive: isOwnLive, isWarm: isOwnWarm \}\n\s*: getPickedConversationState\(\{/, 'no pick: the conversation itself, as before');
+  assert.match(getFunctionBody('getConversationLastModelCallAt'), /readSleepingTranscriptLastCallAt\(key, state\.getAgent\(key\)\?\.claudeSessionId \?\? null\)/, 'the conversation\'s own transcript, as before');
+  const fresh = getFunctionBody('startFreshSessionForNew');
+  assert.ok(fresh.indexOf('await releaseThreadSession(key);') < fresh.indexOf('await applyPersonStartAccountChoice(key);') && fresh.indexOf('await applyPersonStartAccountChoice(key);') < fresh.indexOf('return startAgentSession(key);'), '`/new` chooses after the release, before the fresh start');
+  assert.match(getFunctionBody('readWakeAccounts'), /places: readAccountPlaces\(null, leaveOutStartHoldOf\)/, 'one reading of the places per pass');
+  assert.match(getFunctionBody('applyPersonStartAccountChoice'), /const reading = readWakeAccounts\(keyToString\(key\)\);/, 'a person\'s start is judged without its OWN earlier start\'s hold; every other one counts');
+  assert.match(getFunctionBody('readAccountPlaces'), /accountLoad\.count\(\{\}, leaveOutStartHoldOf === null \? \{\} : \{ leaveOutStartHoldOf \}\)/);
+  const candidates = getFunctionBody('getWakeCandidatesOf');
+  assert.match(candidates, /\n\s*places,\n\s*isWarmOwnWaiting,\n/, 'the pass\'s one reading of the places, ranked by `rankClaudeAccountsByPlaces` as the workers\' pick is');
+  assert.match(candidates, /moveOrder: getWakeMoveOrder\(\{ views, model, nowMs, chainScope, hasPlaces: places !== null, expiredApiNames \}\),/, 'with places the launch rank orders the moves, as the workers\'; an expired API account is never one');
+  assert.match(getFunctionBody('readWakeAccounts'), /expiredApiNames: listExpiredApiProfileNames\(views, nowMs\)/, 'read once per pass');
+  assert.match(getFunctionBody('handleAgentTurnEnded'), /accountLoad\.noteTurnEnded\(keyToString\(key\)\);/);
 });

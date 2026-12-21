@@ -1,24 +1,33 @@
 /**
- * @description `charness claude-profiles [--best] [--model <name> | --role <role>] [--current <name> [--stopped-by-limit] [--last-run-ended-at <ISO>]] [--json]` — the
+ * @description `charness claude-profiles [--best] [--model <name> | --role <role>] [--current <name> [--stopped-by-limit] [--last-run-ended-at <ISO>]] [--resume-session <session-id>] [--json]` — the
  * command-line twin of the `claude_profiles` MCP tool, for a worker that has no MCP (a shell script, a child started by
  * hand): which Claude account profile a process should run on — one the `/limits_autoswitch` list holds; a new one goes to
  * an API-credit account of the list first, then to the account whose weekly limit resets soonest. It reads the bot's cache off `DATA_DIR/state.json` (`utils/claudeUsage.ts`; the bot polls every profile's usage
  * on a timer, so the figures are at most a poll old) and never opens the `StateStore` (that would migrate and lock a live
- * bot's file) nor the network — so `--stopped-by-limit` can only leave the account out, not re-read its usage.
+ * bot's file) nor the network — so `--stopped-by-limit` can only leave the account out, not re-read its usage. It also reads
+ * `DATA_DIR/account-load.json` (the bot's occupancy snapshot, `accountLoad/snapshot.ts`) besides `state.json`: fresh → the places per
+ * account and both caps, counted by the bot's own function (`accountLoad/occupancy.ts`); missing or older than 60 s → limits only, one
+ * stderr line. The asker is the conversation whose mark (`CHARNESS_CONVERSATION_ID`) its own environment carries; the CLI reserves nothing.
  *
  *   --best         print ONLY the config directory the next process starts under (the recommended profile's; a hand-over's new worker's) — an EMPTY line for the default
  *                  profile (set nothing) — so `CLAUDE_CONFIG_DIR="$(charness claude-profiles --best)"`
  *                  works as is; exit 1 when no profile is usable (stderr then says which frees up first). A HAND-OVER
- *                  (see `--last-run-ended-at`) exits {@link handOverExitCode} — stdout is still the NEW worker's directory, stderr
- *                  the `hand over: …` line — so a script that resumes the old session under that directory (`set -e`, an
- *                  `|| …`, a status check) is stopped instead of dragging the worker onto another account
- *   --model <name> the model the child will run (`fable` → the Fable weekly window counts besides the shared ones)
+ *                  (see `--last-run-ended-at`) exits {@link handOverExitCode} — stdout is still the directory the pick names, for
+ *                  information; do not launch from it: ask again for the NEW worker; stderr the `hand over: …` line — so a script
+ *                  that resumes the old session under that directory (`set -e`, an `|| …`, a status check) is stopped instead of
+ *                  dragging the worker onto another account. This conversation's workers busy (`workersBusy`) → exit 1, stderr: do
+ *                  this part yourself in this process; launch nothing. Every account busy (`accountsBusy`) → exit 1, stderr: all
+ *                  accounts busy (every place in use) → launch nothing; do this part yourself in this process
+ *   --model <name> the model the child will run (`fable` → the Fable weekly window counts besides the shared ones), or
+ *                  `<provider>/<model>` (an OpenCode worker: `--best` exits {@link openCodeRoleBestExitCode})
  *   --role <role>  the worker's role, when nothing it follows names its model: the answer leads with the operator's default CLI,
  *                  model and effort for it (`/workers`, `settings.json` `workerRoles`; `worker` in `--json`). It opens no connection,
  *                  so it never calls an OpenCode role unavailable; `--best` with an OpenCode role exits {@link openCodeRoleBestExitCode}
  *                  (there is no Claude account to pick). Not with `--model`.
  *   --current <name>  the profile the session being RESUMED last ran on: it stays there while it can run and is warm (see `--last-run-ended-at`)
  *   --stopped-by-limit  that session broke off on a usage limit: leave `--current` out of the answer
+ *   --resume-session <session-id>  the session id of the worker being resumed (a Claude UUID, an OpenCode `ses_…`): it is left
+ *                  out of the count its resume takes over
  *   --last-run-ended-at <ISO>  when that worker's last run ended (the last write of its log; absent = cold): the answer then says
  *                  whether to RESUME it or to hand its work to a NEW worker on another account (`resume` in `--json`; a
  *                  `hand over: …` line on stdout, on stderr with `--best`)
@@ -47,6 +56,10 @@ import { getOpenCodeStoreDataHome } from '../utils/openCodeAuthLogin';
 import { createOpenCodeWorkerAccounts, type OpenCodeAccountUsageRecord, type OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
 import type { OpenCodeProviderUsageRecord } from '../utils/openCodeUsage';
 import { getClaudeLaunchChainScope, normaliseFallbackChain } from '../utils/fallbackChain';
+import { countOccupancy } from '../accountLoad/occupancy';
+import { readAccountLoadSnapshot } from '../accountLoad/snapshot';
+import { readConversationMark } from '../accountLoad/conversationMark';
+import { composeClaudeProfilesAnswer, getClaudeProfilesAskKind, getClaudeProfilesAskLoad, getClaudeResumeInputs, type ClaudeProfilesAskLoad } from '../accountLoad/claudeProfilesAsk';
 import { formatUsd } from '../utils/claudeApiSpend';
 import { readClaudeApiCreditAnchors } from '../utils/claudeApiCredit';
 import { claudeAuthRefusalWords } from '../utils/claudeAuthRefusal';
@@ -82,6 +95,8 @@ export interface ClaudeProfilesCliArgs {
   isStoppedByLimit: boolean;
   /** When the resumed worker's last run ended (epoch ms); `null` = not given. */
   lastRunEndedAtMs: number | null;
+  /** The session id of the worker being resumed (`--resume-session`); `null` = a new worker. */
+  resumeSessionId: string | null;
 }
 
 /**
@@ -90,13 +105,13 @@ export interface ClaudeProfilesCliArgs {
  */
 export const handOverExitCode = 3;
 
-/** The exit code of `--best --role <role>` when the role's default is an OpenCode model: there is no Claude account to pick. */
+/** The exit code of `--best` for an OpenCode worker — a role whose default is an OpenCode model, or `--model <provider>/<model>`: there is no Claude account to pick. */
 export const openCodeRoleBestExitCode = 4;
 
 /** The length of `YYYY-MM-DD`, the day part of an ISO instant. */
 const isoDayLength = 10;
 
-const usageLine = 'Usage: charness claude-profiles [--best] [--model <name> | --role <role>] [--current <name> [--stopped-by-limit] [--last-run-ended-at <ISO>]] [--json]\n'
+const usageLine = 'Usage: charness claude-profiles [--best] [--model <name> | --role <role>] [--current <name> [--stopped-by-limit] [--last-run-ended-at <ISO>]] [--resume-session <session-id>] [--json]\n'
   + '       charness claude-profiles credit <profile> <remainingUsd> [--of <grantUsd>] [--expires YYYY-MM-DD] | <profile> --clear';
 
 /** The first argument that turns the command into the one that gives the bot a profile's API credit figure. */
@@ -104,13 +119,14 @@ const creditSubcommand = 'credit';
 
 /** Parse the subcommand's flags; `null` with a message for anything unknown. */
 export function parseClaudeProfilesCliArgs(argv: readonly string[]): { ok: true; args: ClaudeProfilesCliArgs } | { ok: false; error: string } {
-  const args: ClaudeProfilesCliArgs = { isBest: false, isJson: false, model: null, role: null, currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null };
+  const args: ClaudeProfilesCliArgs = { isBest: false, isJson: false, model: null, role: null, currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const model = readFlagValue(argv, i, '--model');
     const current = readFlagValue(argv, i, '--current');
     const lastRun = readFlagValue(argv, i, '--last-run-ended-at');
     const role = readFlagValue(argv, i, '--role');
+    const resumeSession = readFlagValue(argv, i, '--resume-session');
     if (arg === '--best') args.isBest = true;
     else if (arg === '--json') args.isJson = true;
     else if (arg === '--stopped-by-limit') args.isStoppedByLimit = true;
@@ -126,6 +142,10 @@ export function parseClaudeProfilesCliArgs(argv: readonly string[]): { ok: true;
       if (current.value === undefined || current.value.trim() === '') return { ok: false, error: '--current needs a profile name' };
       args.currentProfile = current.value;
       i += current.consumed;
+    } else if (resumeSession !== null) {
+      if (resumeSession.value === undefined || resumeSession.value.trim() === '') return { ok: false, error: '--resume-session needs the session id of the worker you resume' };
+      args.resumeSessionId = resumeSession.value.trim();
+      i += resumeSession.consumed;
     } else if (lastRun !== null) {
       const instantMs = lastRun.value === undefined ? Number.NaN : Date.parse(lastRun.value);
       if (Number.isNaN(instantMs)) return { ok: false, error: '--last-run-ended-at needs an ISO 8601 instant, e.g. 2026-11-21T12:30:00Z' };
@@ -224,6 +244,36 @@ export function formatClaudeProfileCliLine(entry: ClaudeProfileReportEntry, nowM
 }
 
 /**
+ * @description The places and the asker's workers as the CLI sees them (`accountLoad/claudeProfilesAsk.ts`, as the MCP tool): off the
+ * bot's fresh occupancy snapshot (`account-load.json`), counted with the bot's own function — the worker `--resume-session` names and a
+ * reservation that replaces it left out; the asker is the conversation whose mark this process's environment carries (none: no cap; a
+ * worker or a shell, not a bot turn, so no turn is left out); an OpenCode ask ranks without places. A snapshot missing or older than
+ * 60 s → limits only, one line to `warn`.
+ */
+export function readCliAccountLoad(
+  dataDir: string,
+  nowMs: number,
+  ask: { resumeSessionId: string | null; isOpenCodeAsk: boolean },
+  warn: (line: string) => void,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): ClaudeProfilesAskLoad {
+  const reading = readAccountLoadSnapshot(dataDir, nowMs);
+  if (reading.kind !== 'fresh') {
+    warn(reading.kind === 'stale'
+      ? `the bot's occupancy snapshot is from ${reading.at} (the bot looks stopped): ranked by limits only, no places or worker caps`
+      : 'no occupancy snapshot of the bot (account-load.json): ranked by limits only, no places or worker caps');
+    return { places: null, workers: null };
+  }
+  const { snapshot } = reading;
+  return getClaudeProfilesAskLoad({
+    settings: snapshot,
+    occupancy: countOccupancy(snapshot, { resumeSessionId: ask.resumeSessionId }),
+    mark: readConversationMark(env),
+    isOpenCodeAsk: ask.isOpenCodeAsk,
+  });
+}
+
+/**
  * @description Run the subcommand; returns the exit code. Output goes to stdout, a refusal to stderr.
  * `readRecords` / `now` are injectable for the unit test; the CLI test drives the built binary instead.
  */
@@ -251,25 +301,37 @@ export async function runClaudeProfilesCli(
   const records = getClaudeProfileRecordsFromState(stateFile);
   // A role reads the operator's default from settings.json (beside the env file just loaded); a broken file says so on stderr.
   const workerRoles = args.role === null ? {} : createWorkerRolesSettingsReader(() => getInstanceSettingsPath(), (line) => stderr(`${line}\n`))();
-  const pickModel = getWorkerRolePickModel(workerRoles, args.role, args.model);
+  // An OpenCode ask (a role whose default is an OpenCode model, or `--model <provider>/<model>`) needs no Claude account: no places, no
+  // Claude pick model, the Claude-only resume flags ignored.
+  const askKind = getClaudeProfilesAskKind(workerRoles, args.role, args.model);
+  const pickModel = getWorkerRolePickModel(workerRoles, args.role, askKind.openCodeModel === null ? args.model : null);
+  const load = readCliAccountLoad(dataDir, nowMs, { resumeSessionId: args.resumeSessionId, isOpenCodeAsk: askKind.isOpenCodeAsk }, (line) => stderr(`${line}\n`));
   const accountReport = buildClaudeProfilesCreditReport(buildClaudeProfileUsageViews({ dataDir, records, creditAnchors: readClaudeApiCreditAnchors(dataDir) }), pickModel, nowMs, {
-    currentProfile: args.currentProfile,
-    isStoppedByLimit: args.isStoppedByLimit,
-    lastRunEndedAtMs: args.lastRunEndedAtMs,
+    ...getClaudeResumeInputs(args, askKind),
     chainScope: getClaudeLaunchChainScope(normaliseFallbackChain(stateFile.fallbackChain)),
+    places: load.places,
+    workers: load.workers,
   });
+  // The CLI names no mark (the worker it starts inherits the caller's own environment, the mark included).
+  const askAnswer = { mark: null, openCodeModel: askKind.openCodeModel };
+  // This conversation runs as many workers as it may: nothing launches, of either CLI — checked before the OpenCode branch.
+  if (accountReport.pickReason === 'workersBusy') {
+    if (args.isJson) stdout(`${JSON.stringify(composeClaudeProfilesAnswer(accountReport, askAnswer), null, 2)}\n`);
+    stderr(`${describeClaudeLaunchOutcome(accountReport, args.currentProfile, 'cli')}\n`);
+    return args.isBest ? 1 : 0;
+  }
   // No OpenCode catalog here (no connection): an OpenCode role is never called unavailable by the CLI.
   const worker = buildWorkerRoleReportForQuery(workerRoles, args.role, accountReport.profiles, null);
-  const report = { ...accountReport, ...(worker === null ? {} : { worker }), openCodeAccounts: readOpenCodeWorkerAccounts(dataDir, stateFile) };
+  const report = composeClaudeProfilesAnswer(accountReport, { ...askAnswer, worker, openCodeAccounts: readOpenCodeWorkerAccounts(dataDir, stateFile) });
   // A worker is started under whichever folder this names (`CLAUDE_CONFIG_DIR="$(charness claude-profiles --best)"`): every folder it
   // lists is put right first — the layout only, anything moved aside is said on stderr (`utils/claudeProfiles.ts`).
   // Agents run this with the running bot's DATA_DIR on purpose: the repair writes with node:fs, past the data-dir guard (`dataDirFs`).
   for (const entry of report.profiles) repairClaudeProfileFolderForLaunch({ dataDir, configDir: entry.configDir, log: (line) => stderr(`${line}\n`), writeOps: fs });
-  const outcome = describeClaudeLaunchOutcome(report, args.currentProfile);
+  const outcome = describeClaudeLaunchOutcome(report, args.currentProfile, 'cli');
   const exclusions = describeClaudeChainExclusions(report);
   const handOver = describeClaudeResumeHandOver(report, args.currentProfile);
-  if (args.isBest && worker?.cli === 'opencode') {
-    stderr(`${describeWorkerRole(worker)} — no Claude account to pick\n`);
+  if (args.isBest && askKind.isOpenCodeAsk) {
+    stderr(`${worker === null ? `OpenCode worker (${args.model ?? '?'})` : describeWorkerRole(worker)} — no Claude account to pick\n`);
     if (args.isJson) stdout(`${JSON.stringify(report, null, 2)}\n`);
     return openCodeRoleBestExitCode;
   }
@@ -280,13 +342,14 @@ export async function runClaudeProfilesCli(
   }
   if (args.isBest) {
     if (report.recommended === null) {
-      stderr(`no usable Claude profile: ${outcome}${exclusions === null ? '' : ` (${exclusions})`}\n`);
+      // A busy answer says what to do instead, alone; the nothing-usable one names what frees up first.
+      stderr(report.pickReason === 'accountsBusy' ? `${outcome}\n` : `no usable Claude profile: ${outcome}${exclusions === null ? '' : ` (${exclusions})`}\n`);
       return 1;
     }
-    // The account the NEXT process starts under: a hand-over names the NEW worker's (a cold worker's own account stays `recommended`).
+    // The account the pick names: a hand-over's is for information only — the NEW worker is asked for again.
     const entry = report.profiles.find((profile) => profile.name === (report.resume?.profile ?? report.recommended));
     // stdout stays the one config directory a script takes as is; a hand-over says why on stderr AND exits with its own code, so
-    // `$(…)` under `set -e` cannot resume the old session under the new worker's directory by accident.
+    // `$(…)` under `set -e` cannot resume the old session under another directory by accident.
     if (handOver !== null) stderr(`${handOver}\n`);
     stdout(`${entry?.configDir ?? ''}\n`);
     return handOver === null ? 0 : handOverExitCode;

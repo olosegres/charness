@@ -18,14 +18,18 @@ import {
   checkIsAccountUsable,
   checkIsWakeMoveAllowed,
   checkIsWakePinned,
+  checkIsWarmOwnPlaceWaitOn,
   compareWaitingWakes,
+  getPersonStartAccount,
+  getPickedConversationState,
   getWakeCandidateAccounts,
+  getWakeMoveOrder,
   getWakeMoveSource,
   planWakeAdmission,
   resolveClaudeProfileOverrideSource,
   type WaitingWake,
 } from '../accountLoad/wakeAdmission';
-import type { ClaudeProfileUsageView, ClaudeUsageBucket } from '../utils/claudeUsage';
+import { claudeWarmPlaceWaitMs, type ClaudeLaunchChainScope, type ClaudeProfileUsageView, type ClaudeUsageBucket } from '../utils/claudeUsage';
 
 const nowMs = Date.parse('2026-12-16T10:00:00.000Z');
 const minuteMs = 60_000;
@@ -144,6 +148,120 @@ describe('accountLoad/wakeAdmission — where a waiting wake may go', () => {
   it('a move not allowed (auto-switch OFF): its own account only, as soon as it is usable', () => {
     assert.deepEqual(getWakeCandidateAccounts({ ...base, isMoveAllowed: false, canTakeWake: (account) => account !== 'a' }), ['a']);
     assert.deepEqual(getWakeCandidateAccounts({ ...base, isMoveAllowed: false, canTakeKeptWake: (account) => account !== 'a' }), []);
+  });
+
+  describe('with places (S3, cap 3)', () => {
+    const inUse: Record<string, number> = { a: 1, b: 0, c: 1 };
+    const withPlaces = (counts: Record<string, number>) => ({
+      ...base,
+      places: { inUse: new Map(Object.entries(counts)), maxPerAccount: 3 },
+    });
+
+    it('fewest places first, the own account winning a tie, a full account left out', () => {
+      assert.deepEqual(getWakeCandidateAccounts(withPlaces(inUse)), ['b', 'a', 'c'], 'A 1, B 0 → B first; A ties with C and wins as its own');
+      assert.deepEqual(getWakeCandidateAccounts(withPlaces({ a: 1, b: 1, c: 1 })), ['a', 'c', 'b'], 'all equal: own, then the move order');
+      assert.deepEqual(getWakeCandidateAccounts(withPlaces({ a: 3, b: 2, c: 3 })), ['b']);
+      assert.deepEqual(getWakeCandidateAccounts(withPlaces({ a: 3, b: 3, c: 3 })), [], 'every account full: the bot\'s wake waits for a place');
+    });
+
+    it('a warm wake whose own account is full waits for it (its cache is there), then is ranked like a cold one', () => {
+      assert.deepEqual(getWakeCandidateAccounts({ ...withPlaces({ a: 3, b: 0, c: 0 }), isWarmOwnWaiting: true }), []);
+      assert.deepEqual(getWakeCandidateAccounts({ ...withPlaces({ a: 3, b: 0, c: 0 }), isWarmOwnWaiting: false }), ['c', 'b']);
+    });
+
+    it('pinned by the operator: its own account over the cap; auto-switch OFF: its own account once it has a free place', () => {
+      assert.deepEqual(getWakeCandidateAccounts({ ...withPlaces({ a: 5 }), isOwnPinned: true }), ['a']);
+      assert.deepEqual(getWakeCandidateAccounts({ ...withPlaces({ a: 3 }), isMoveAllowed: false }), []);
+      assert.deepEqual(getWakeCandidateAccounts({ ...withPlaces({ a: 2 }), isMoveAllowed: false }), ['a']);
+    });
+
+    it('the warm wait is the plan\'s one 10 minutes, counted from the moment the wake joined the queue', () => {
+      assert.equal(checkIsWarmOwnPlaceWaitOn(nowMs - claudeWarmPlaceWaitMs + 1, nowMs), true);
+      assert.equal(checkIsWarmOwnPlaceWaitOn(nowMs - claudeWarmPlaceWaitMs, nowMs), false);
+    });
+  });
+});
+
+describe('accountLoad/wakeAdmission — the order of the moves (the launch rank once places rank, S3)', () => {
+  const dayMs = 24 * 60 * minuteMs;
+  /** A subscription whose weekly window resets in `days` days, its five-hour window at `sessionPercent`. */
+  const subscription = (name: string, days: number, sessionPercent = 10): ClaudeProfileUsageView => createView(name, {}, [
+    createBucket('session', sessionPercent),
+    createBucket('weekly_all', 30, new Date(nowMs + days * dayMs).toISOString()),
+  ]);
+  const views = [subscription('first', 5), subscription('second', 2), subscription('third', 2, 50), createView('api', { billing: 'api' }, [])];
+  const chainOf = (names: string[]): ClaudeLaunchChainScope => ({ enabledNames: new Set(names), disabledNames: new Set() });
+
+  it('with places: the list\'s accounts by the launch rank — API credit first, then the soonest weekly reset, then the most five-hour room — not by the list\'s order', () => {
+    assert.deepEqual(getWakeMoveOrder({ views, model: null, nowMs, chainScope: chainOf(['first', 'second', 'third', 'api']), hasPlaces: true }), ['api', 'second', 'third', 'first']);
+    assert.deepEqual(getWakeMoveOrder({ views, model: null, nowMs, chainScope: chainOf(['first', 'third']), hasPlaces: true }), ['third', 'first'], 'only the accounts the list allows');
+  });
+
+  it('without places: the list\'s own order (S2); no Claude rung in the list: the launch rank of the subscriptions either way', () => {
+    assert.deepEqual(getWakeMoveOrder({ views, model: null, nowMs, chainScope: chainOf(['first', 'second', 'third']), hasPlaces: false }), ['first', 'second', 'third']);
+    for (const hasPlaces of [false, true]) {
+      assert.deepEqual(getWakeMoveOrder({ views, model: null, nowMs, chainScope: null, hasPlaces }), ['second', 'third', 'first'], 'API accounts never without a list');
+    }
+  });
+
+  it('an API account whose credit ran out by the operator\'s expiry day is never a move target, with or without places — as the launch order leaves it out', () => {
+    const chain = chainOf(['first', 'api', 'second']);
+    const expiredApiNames = new Set(['api']);
+    assert.deepEqual(getWakeMoveOrder({ views, model: null, nowMs, chainScope: chain, hasPlaces: true, expiredApiNames }), ['second', 'first']);
+    assert.deepEqual(getWakeMoveOrder({ views, model: null, nowMs, chainScope: chain, hasPlaces: false, expiredApiNames }), ['first', 'second']);
+  });
+
+  it('a tie in places goes to the own account, then to the soonest weekly reset — not to the list\'s first account', () => {
+    const moveOrder = getWakeMoveOrder({ views, model: null, nowMs, chainScope: chainOf(['first', 'second', 'third']), hasPlaces: true });
+    const quiet = { isOwnPinned: false, isMoveAllowed: true, moveOrder, canTakeKeptWake: () => true, canTakeWake: () => true, places: { inUse: new Map<string, number>(), maxPerAccount: 3 } };
+    assert.deepEqual(getWakeCandidateAccounts({ ...quiet, ownAccount: 'first' }), ['first', 'second', 'third'], 'every account at 0: the own account stays');
+    assert.deepEqual(getWakeCandidateAccounts({ ...quiet, ownAccount: 'gone', canTakeWake: (account) => account !== 'gone' })[0], 'second', 'no own account to keep: the soonest weekly reset');
+    assert.deepEqual(getWakeCandidateAccounts({ ...quiet, ownAccount: 'first', places: { inUse: new Map([['first', 1]]), maxPerAccount: 3 } }), ['second', 'third', 'first']);
+  });
+});
+
+describe('accountLoad/wakeAdmission — the account of a person\'s start (S3)', () => {
+  const start = { ownAccount: 'a', isLive: false, isPinned: false, isWarm: false, canOwnTakeWake: true, isOwnFull: false, candidates: ['b', 'a'] };
+
+  it('a cold start goes to the head of the rank; with every account full, to its own over the cap — it never waits', () => {
+    assert.equal(getPersonStartAccount(start), 'b');
+    assert.equal(getPersonStartAccount({ ...start, candidates: [] }), 'a');
+  });
+
+  it('a warm conversation keeps its own account while it has a free place and can take it; else it is ranked', () => {
+    assert.equal(getPersonStartAccount({ ...start, isWarm: true }), 'a');
+    assert.equal(getPersonStartAccount({ ...start, isWarm: true, isOwnFull: true }), 'b');
+    assert.equal(getPersonStartAccount({ ...start, isWarm: true, canOwnTakeWake: false }), 'b');
+  });
+
+  describe('a `/resume` pick is judged by the PICKED conversation', () => {
+    const pick = { pickedSessionId: 'u-own', ownSessionId: 'u-own', isOwnLive: true, isOwnWarm: true, pickedLastCallAtMs: null, nowMs };
+
+    it('the topic\'s own conversation is judged as today: live → no choice (its re-spawn keeps its account); asleep and warm → it keeps its own account while that has a place; cold → ranked', () => {
+      assert.deepEqual(getPickedConversationState(pick), { isLive: true, isWarm: true });
+      assert.equal(getPersonStartAccount({ ...start, ...getPickedConversationState(pick), isOwnFull: true }), null, 'live: never moved, even on a full account');
+      const asleepWarm = getPickedConversationState({ ...pick, isOwnLive: false });
+      assert.equal(getPersonStartAccount({ ...start, ...asleepWarm }), 'a', 'the cache is on its own account, which has a place');
+      const asleepCold = getPickedConversationState({ ...pick, isOwnLive: false, isOwnWarm: false });
+      assert.equal(getPersonStartAccount({ ...start, ...asleepCold }), 'b');
+    });
+
+    it('another conversation is never live, and warm only off its OWN transcript\'s last model call — never off the left conversation', () => {
+      const other = { ...pick, pickedSessionId: 'u-old' };
+      const usedMinutesAgo = getPickedConversationState({ ...other, pickedLastCallAtMs: nowMs - 5 * minuteMs });
+      assert.deepEqual(usedMinutesAgo, { isLive: false, isWarm: true }, '`/new` by mistake, then `/resume` back: still warm');
+      assert.equal(getPersonStartAccount({ ...start, ...usedMinutesAgo }), 'a', 'it stays where its cache is');
+      const longAgo = getPickedConversationState({ ...other, pickedLastCallAtMs: nowMs - 60 * minuteMs });
+      assert.deepEqual(longAgo, { isLive: false, isWarm: false });
+      assert.equal(getPersonStartAccount({ ...start, ...longAgo }), 'b', 'cold: the head of the rank');
+      assert.deepEqual(getPickedConversationState({ ...other, pickedLastCallAtMs: null }), { isLive: false, isWarm: false }, 'no transcript read: cold, though the left one is live and warm');
+      assert.deepEqual(getPickedConversationState({ ...other, ownSessionId: null, pickedLastCallAtMs: nowMs - minuteMs }), { isLive: false, isWarm: true }, 'a topic with no conversation of its own');
+    });
+  });
+
+  it('the operator\'s pin stays, even over the cap; a live conversation is never moved (no choice at all)', () => {
+    assert.equal(getPersonStartAccount({ ...start, isPinned: true, isOwnFull: true }), 'a');
+    assert.equal(getPersonStartAccount({ ...start, isLive: true }), null);
   });
 });
 

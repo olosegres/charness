@@ -694,10 +694,10 @@ describe('the launch pick (getClaudeLaunchPick)', () => {
       const cold = buildClaudeProfilesReport([soon, late], 'sonnet', nowMs, { currentProfile: 'spare', lastRunEndedAtMs: minutes(300) });
       assert.equal(
         describeClaudeResumeHandOver(cold, 'spare'),
-        'hand over: spare is cold (its last run ended 55 min ago or more, or at an unknown time) and work is the pick now (soonest weekly reset) → start a NEW worker on work (CLAUDE_CONFIG_DIR=/data/profiles/work); a reviewer already on work may apply its own findings, then a fresh reviewer checks.',
+        'hand over: spare is cold (its last run ended 55 min ago or more, or at an unknown time) and work is the pick now (soonest weekly reset) → do not resume it; call claude_profiles again for the NEW worker (by `role` or `model`, no `currentProfile` / `resumeSessionId`) and launch from that answer; a reviewer already on the account that answer names may apply its own findings, then a fresh reviewer checks.',
       );
       const gone = buildClaudeProfilesReport([soon, view('spare', late.usage, { loggedIn: false })], 'sonnet', nowMs, { currentProfile: 'spare', lastRunEndedAtMs: minutes(5) });
-      assert.match(describeClaudeResumeHandOver(gone, 'spare') ?? '', /^hand over: spare can no longer run this worker → start a NEW worker on work \(CLAUDE_CONFIG_DIR=\/data\/profiles\/work\); a reviewer already on work/);
+      assert.match(describeClaudeResumeHandOver(gone, 'spare') ?? '', /^hand over: spare can no longer run this worker \(work is the pick now\) → do not resume it; call claude_profiles again for the NEW worker/);
       assert.equal(describeClaudeResumeHandOver(buildClaudeProfilesReport([soon, late], 'sonnet', nowMs, { currentProfile: 'spare', lastRunEndedAtMs: minutes(1) }), 'spare'), null, 'a resume');
       assert.equal(describeClaudeResumeHandOver(buildClaudeProfilesReport([soon, late], 'sonnet', nowMs), null), null, 'a new worker');
       assert.equal(describeClaudeProfileLaunch(cold, 'work'), 'CLAUDE_CONFIG_DIR=/data/profiles/work');

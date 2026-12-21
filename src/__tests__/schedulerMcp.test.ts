@@ -340,7 +340,7 @@ describe('the bot-MCP tool digest (lifecycle plan L4)', () => {
       listClaudeProfiles: async ({ model }) => ({ model, relevantBuckets: [], recommended: null, pickReason: 'none', nextAvailable: null, launchOrder: [], profiles: [] }),
     };
     const takenInputs = getBotMcpToolDefinitions(deps, 'telegram').find((definition) => definition.name === 'claude_profiles')?.inputKeys ?? [];
-    assert.deepEqual(takenInputs, ['currentProfile', 'full', 'isStoppedByLimit', 'lastRunEndedAt', 'model', 'role', 'verbose']);
+    assert.deepEqual(takenInputs, ['currentProfile', 'full', 'isStoppedByLimit', 'lastRunEndedAt', 'model', 'resumeSessionId', 'role', 'threadKey', 'verbose']);
     const skillsDir = path.join(__dirname, '..', '..', 'agent-plugin', 'skills');
     // `verbose` is for debugging and `full` is taught by the repeat answer itself: no skill needs to teach them.
     const namedByTheSkills = takenInputs.filter((input) => input !== 'model' && input !== 'verbose' && input !== 'full');
@@ -350,7 +350,7 @@ describe('the bot-MCP tool digest (lifecycle plan L4)', () => {
       for (const input of namedByTheSkills) if (new RegExp(`\`${input}[\`:]`).test(text)) namedInputs.add(input);
       assert.doesNotMatch(text, /isStoppedBy(?!Limit)|currentProfil(?!e)/, `${folder} misspells a claude_profiles input`);
     }
-    assert.deepEqual([...namedInputs].sort(), ['currentProfile', 'isStoppedByLimit', 'lastRunEndedAt', 'role'], 'the skills teach the resume inputs and the role');
+    assert.deepEqual([...namedInputs].sort(), ['currentProfile', 'isStoppedByLimit', 'lastRunEndedAt', 'resumeSessionId', 'role', 'threadKey'], 'the skills teach the resume inputs, the role and the topic key of a shared folder');
   });
 
   it('the account rules have ONE home: the orchestration add-on says what to do when nothing is usable AND no account names when it frees up; the Claude delegate skill points there and repeats none of it', () => {
@@ -1712,11 +1712,15 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
         );
         assert.ok(description.indexOf('/limits auto-switch list') < description.indexOf('A NEW agent'), 'the list is introduced before any "list" wording and before the new-agent rule');
         assert.doesNotMatch(description, /NEVER picked|unless the operator asked|goes to the usable account whose weekly/, 'the old «never an API account unless asked» opening is gone');
-        assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ['currentProfile', 'full', 'isStoppedByLimit', 'lastRunEndedAt', 'model', 'role', 'verbose']);
+        assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ['currentProfile', 'full', 'isStoppedByLimit', 'lastRunEndedAt', 'model', 'resumeSessionId', 'role', 'threadKey', 'verbose']);
         // The resume rules an agent reads: the clock restart of the accounts reminders, the two inputs, the two verdicts, the exception.
         assert.match(description, /Calling it IS looking at the limits: the bot's `\[Accounts …\]` reminders then wait another interval\./);
-        assert.match(description, /pass `currentProfile` \(the profile it last ran on\) and `lastRunEndedAt` \(when its last run ended — the last write of its log; omitted = cold\)/);
-        assert.match(description, /`hand over: …` → do NOT resume that worker on another account: give its work to a NEW worker on the account it names/);
+        assert.match(description, /pass `currentProfile` \(the profile it last ran on\), `lastRunEndedAt` \(when its last run ended — the last write of its log; omitted = cold\) and `resumeSessionId` \(its session id: a Claude UUID or an OpenCode `ses_…`\)/);
+        assert.match(description, /`hand over: …` → do NOT resume it: call this tool again for the NEW worker as for any new worker \(by `role` or `model`\) and take THAT answer's account; nothing was reserved/);
+        assert.match(description, /Call it ONCE before launching or resuming each worker \(a `claude` or an `opencode run`\)[^]*?its pick is held for 3 min/);
+        assert.match(description, /— except `workersBusy` \(this conversation runs as many workers as it may: launch nothing, of either CLI; wait with a watch on one of your running workers; none running → a one-off retry about 5 minutes ahead\), `accountsBusy` \(`nextAvailable` is null: launch nothing; `schedule_create` a one-off retry about 5 minutes ahead[^]*?no question to the user\) and an OpenCode ask \(no Claude account\)/);
+        assert.match(description, /`workerEnvironment`/);
+        assert.match(description, /pass `threadKey`/);
         assert.match(description, /a reviewer already running there may apply its own findings, then a fresh reviewer checks/);
         assert.match(description, /last run ended 55 min ago or more \(the prompt cache is cold\) and another account is now the pick; otherwise it resumes where it ran/);
         assert.match(description, /A worker cut off MID-RUN by a usage limit[^]*?is the exception: pass `isStoppedByLimit: true` and resume the SAME session at once/);
@@ -1753,7 +1757,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
         const coldAnswer = await callProfiles(client, { model: 'cold', currentProfile: 'work', lastRunEndedAt: '2026-11-21T10:00:00Z', verbose: true });
         assert.equal(
           coldAnswer.split('\n')[0],
-          'hand over: work is cold (its last run ended 55 min ago or more, or at an unknown time) and default is the pick now (soonest weekly reset) → start a NEW worker on default (default profile, set no CLAUDE_CONFIG_DIR); a reviewer already on default may apply its own findings, then a fresh reviewer checks.',
+          'hand over: work is cold (its last run ended 55 min ago or more, or at an unknown time) and default is the pick now (soonest weekly reset) → do not resume it; call claude_profiles again for the NEW worker (by `role` or `model`, no `currentProfile` / `resumeSessionId`) and launch from that answer; a reviewer already on the account that answer names may apply its own findings, then a fresh reviewer checks.',
         );
         assert.deepEqual(readVerboseReport(coldAnswer).resume, { verdict: 'handOver', profile: 'default', reason: 'cold', pickReason: 'soonestWeeklyReset' });
         for (const [args, expected] of [
@@ -1793,19 +1797,20 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
         await client.close();
       }
     }
-    const callsOfOneScope: ClaudeProfilesQuery[] = [
-      { role: null, model: 'fable', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null },
-      { role: null, model: 'fable', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null },
-      { role: null, model: null, currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null },
-      { role: null, model: null, currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: null },
-      { role: null, model: null, currentProfile: 'work', isStoppedByLimit: true, lastRunEndedAtMs: null },
-      { role: null, model: 'cold', currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: Date.parse('2026-11-21T10:00:00Z') },
-      { role: null, model: 'exhausted', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null },
-      { role: null, model: 'gone', currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: null },
-      { role: null, model: 'nowhere', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null },
-      { role: null, model: 'unlisted', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null },
+    // The thread scope names its asker; the folder scope with no bound topic names none (no mark, no cap).
+    const callsOfOneScope = (askerThreadKey: string | null): ClaudeProfilesQuery[] => [
+      { role: null, model: 'fable', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
+      { role: null, model: 'fable', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
+      { role: null, model: null, currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
+      { role: null, model: null, currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
+      { role: null, model: null, currentProfile: 'work', isStoppedByLimit: true, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
+      { role: null, model: 'cold', currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: Date.parse('2026-11-21T10:00:00Z'), resumeSessionId: null, askerThreadKey },
+      { role: null, model: 'exhausted', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
+      { role: null, model: 'gone', currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
+      { role: null, model: 'nowhere', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
+      { role: null, model: 'unlisted', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
     ];
-    assert.deepEqual(fixture.claudeProfilesCalls, [...callsOfOneScope, ...callsOfOneScope], 'the refused calls never reached the port');
+    assert.deepEqual(fixture.claudeProfilesCalls, [...callsOfOneScope(threadAKey), ...callsOfOneScope(null)], 'the refused calls never reached the port');
   });
 
   it('claude_profiles asked again with nothing changed answers the fresh verdict and «as in your call N min ago»; verbose, another conversation, a forgotten context or a changed picture get the full answer', async () => {
@@ -1855,7 +1860,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.match(roleProperty?.description ?? '', /`storageBuilder` — a builder whose work touches data persistence/, 'the role description is the one home of what each role covers');
       assert.match(roleProperty?.description ?? '', /neither the user nor a general delegate skill you follow names its model \(they do → pass `model` instead\)/);
       assert.match(tool?.description ?? '', /the bot's DEFAULT: a model the user names, or a general delegate skill you follow names for the role, wins/);
-      assert.match(tool?.description ?? '', /An OpenCode role needs no Claude account; a role that cannot run here → launch the worker on the CLI, model and effort this conversation runs on — on Claude, call this tool again with that model and take its account\./);
+      assert.match(tool?.description ?? '', /An OpenCode role needs no Claude account; a role that cannot run here \(`worker\.unavailable`\) → launch the worker on the CLI, model and effort this conversation runs on — on Claude, call this tool again with that model and take its account; on OpenCode, again with `model: "<provider>\/<model>"`; this answer reserved nothing\./);
       const builder = await callProfiles({ role: 'builder' });
       assert.equal(
         builder.split('\n')[0],
@@ -1869,7 +1874,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       );
       assert.match(
         (await callProfiles({ role: 'planner' })).split('\n')[0],
-        /^planner: the bot's default is opencode run --model gone\/model, but its OpenCode model is not in the catalog \(provider disconnected or model gone\) → launch it on the CLI, model and effort this conversation runs on — on Claude, call claude_profiles again with that model and take the account of that answer, not this one's$/,
+        /^planner: the bot's default is opencode run --model gone\/model, but its OpenCode model is not in the catalog \(provider disconnected or model gone\) → launch it on the CLI, model and effort this conversation runs on — on Claude, call claude_profiles again with that model and take that answer's account; on OpenCode, call it again with `model: "<provider>\/<model>"` and take an account of that answer's `openCodeAccounts` — this answer reserved nothing$/,
       );
       const both = await client.callTool({ name: 'claude_profiles', arguments: { role: 'builder', model: 'opus' } });
       assert.equal(both.isError, true);

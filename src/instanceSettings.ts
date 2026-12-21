@@ -36,7 +36,8 @@ import { defaultUserIdleCompactionMinutes, maxContextCapTokens, maxUserIdleCompa
  * `runnerHost` (the address paired runners dial, chosen once in `/runners`), `workerRoles` (the bot's default CLI, model and
  * effort per worker role, `/workers` — only the roles the operator changed, `utils/workerRoles.ts`) and `compaction` (how long after
  * a person's last message a live conversation is compacted, and the context cap of a conversation's launch — `/compact_on_idle` in
- * General) and `jiraIssueUpdates` (the caps on one Jira issue's updates from comments, per rolling hour and 24 h — hand-edited only).
+ * General), `jiraIssueUpdates` (the caps on one Jira issue's updates from comments, per rolling hour and 24 h — hand-edited only) and
+ * `accountLoad` (the places per Claude account and the workers per conversation — `/limits_autoswitch` in General, `accountLoad/`).
  *
  * Validation is strict and all-or-nothing, like `stt.json`: a typo is an error that NAMES the field. Unlike
  * `stt.json`, an invalid file is NOT served from its last good copy — the built-in defaults apply and one error
@@ -88,7 +89,28 @@ export interface InstanceSettings {
    * `per24h` in a rolling 24 h; a field that is `null` = its built-in default (20, 100).
    */
   jiraIssueUpdates: JiraIssueUpdateCapsFile;
+  /**
+   * The load the bot lets onto the Claude accounts (`accountLoad/`, `/limits_autoswitch` in General): `maxPerAccount` — at most this many
+   * places in use at once per account (running turns, worker processes, reservations), `maxWorkersPerConversation` — at most this many
+   * detached workers one conversation runs at once; `0` = off, `null` = not set (off).
+   */
+  accountLoad: AccountLoadSettingsFile;
 }
+
+/** @name AccountLoadSettingsFile @description `settings.json`'s `accountLoad` as the file says it; `null` = not set. */
+export interface AccountLoadSettingsFile {
+  maxPerAccount: number | null;
+  maxWorkersPerConversation: number | null;
+}
+
+/** @name AccountLoadSettings @description The account-load caps in force; `0` = off. */
+export interface AccountLoadSettings {
+  maxPerAccount: number;
+  maxWorkersPerConversation: number;
+}
+
+/** The highest cap of `accountLoad` a hand-edited `settings.json` may name. */
+export const accountLoadCapUpperBound = 20;
 
 /** @name JiraIssueUpdateCapsFile @description `settings.json`'s `jiraIssueUpdates` as the file says it; `null` = not set. */
 export interface JiraIssueUpdateCapsFile {
@@ -204,11 +226,17 @@ const rawSettingsSchema = z.strictObject({
     perHour: z.number().int().min(1).max(jiraIssueUpdatesMax).optional(),
     per24h: z.number().int().min(1).max(jiraIssueUpdatesMax).optional(),
   }).optional(),
+  accountLoad: z.strictObject({
+    /** `0` = off. */
+    maxPerAccount: z.number().int().min(0).max(accountLoadCapUpperBound).optional(),
+    /** `0` = off. */
+    maxWorkersPerConversation: z.number().int().min(0).max(accountLoadCapUpperBound).optional(),
+  }).optional(),
 });
 
 /** @description The settings of an instance that has no `settings.json`: nothing set. */
 export function createEmptyInstanceSettings(): InstanceSettings {
-  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, openCodeWorkerRoot: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null }, jiraIssueUpdates: { perHour: null, per24h: null } };
+  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, openCodeWorkerRoot: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null }, jiraIssueUpdates: { perHour: null, per24h: null }, accountLoad: { maxPerAccount: null, maxWorkersPerConversation: null } };
 }
 
 /**
@@ -244,6 +272,10 @@ export function validateInstanceSettings(parsedJson: object): ConfigValidation<I
         skillsGivenTwiceAlert: parsed.data.compaction?.skillsGivenTwiceAlert ?? null,
       },
       jiraIssueUpdates: { perHour: parsed.data.jiraIssueUpdates?.perHour ?? null, per24h: parsed.data.jiraIssueUpdates?.per24h ?? null },
+      accountLoad: {
+        maxPerAccount: parsed.data.accountLoad?.maxPerAccount ?? null,
+        maxWorkersPerConversation: parsed.data.accountLoad?.maxWorkersPerConversation ?? null,
+      },
     },
   };
 }
@@ -317,6 +349,14 @@ export function saveInstanceSettings(filePath: string, settings: InstanceSetting
         jiraIssueUpdates: {
           ...(settings.jiraIssueUpdates.perHour === null ? {} : { perHour: settings.jiraIssueUpdates.perHour }),
           ...(settings.jiraIssueUpdates.per24h === null ? {} : { per24h: settings.jiraIssueUpdates.per24h }),
+        },
+      }),
+    ...(settings.accountLoad.maxPerAccount === null && settings.accountLoad.maxWorkersPerConversation === null
+      ? {}
+      : {
+        accountLoad: {
+          ...(settings.accountLoad.maxPerAccount === null ? {} : { maxPerAccount: settings.accountLoad.maxPerAccount }),
+          ...(settings.accountLoad.maxWorkersPerConversation === null ? {} : { maxWorkersPerConversation: settings.accountLoad.maxWorkersPerConversation }),
         },
       }),
   };
@@ -502,4 +542,16 @@ export function createCompactionSettingsReader(getFilePath: () => string, logErr
  */
 export function createJiraIssueUpdateCapsReader(getFilePath: () => string, logError: (line: string) => void): () => JiraIssueUpdateCapsFile {
   return createSettingsPartReader(getFilePath, logError, (settings) => settings.jiraIssueUpdates);
+}
+
+/**
+ * @description The reader of the account-load caps (`accountLoad/`, `/limits_autoswitch` in General): `accountLoad` with `0` (off) for a
+ * cap the file does not name, re-read when the file changes — a hand edit applies at the next count. An invalid file reads as both off,
+ * and `logError` gets ONE line per distinct broken state (not one per read).
+ */
+export function createAccountLoadSettingsReader(getFilePath: () => string, logError: (line: string) => void): () => AccountLoadSettings {
+  return createSettingsPartReader(getFilePath, logError, (settings) => ({
+    maxPerAccount: settings.accountLoad.maxPerAccount ?? 0,
+    maxWorkersPerConversation: settings.accountLoad.maxWorkersPerConversation ?? 0,
+  }));
 }

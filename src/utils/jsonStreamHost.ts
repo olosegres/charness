@@ -25,6 +25,7 @@
  * — the orchestration lives in `adapters/claudeJsonStreamAdapter.ts`.
  */
 
+import { conversationMarkEnvName } from '../accountLoad/conversationMark';
 import { agentLaunchedAtVariableName } from './agentLaunchTime';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -178,7 +179,9 @@ export const claudeSessionStateEventsVariableName = 'CLAUDE_CODE_EMIT_SESSION_ST
  * reading of it — so a child `claude` the agent starts inherits the same account.
  * Both forms also set {@link claudeSessionStateEventsVariableName}, and with `launchedAtMs` the time the bot
  * launched this process ({@link agentLaunchedAtVariableName}): the skills restore's hook, which inherits the CLI's
- * environment, tells by it which skill loads this very process made. All embedded
+ * environment, tells by it which skill loads this very process made. With `conversationMark` both forms set
+ * `CHARNESS_CONVERSATION_ID` (`accountLoad/conversationMark.ts`): every process the conversation starts — its workers, theirs
+ * too — inherits it, so the bot counts the conversation's workers with no help from the agent. All embedded
  * strings are single-quoted; `claudePath` must be ABSOLUTE (tmux server PATH differs).
  */
 export function buildWrapperScript(
@@ -189,11 +192,13 @@ export function buildWrapperScript(
   environment: Readonly<Record<string, string>> | null = null,
   configDir: string | null = null,
   launchedAtMs: number | null = null,
+  conversationMark: string | null = null,
 ): string {
   const command = [claudePath, ...args].map(shellSingleQuote).join(' ');
   const configDirAssignment = configDir === null ? [] : [shellSingleQuote(`${claudeConfigDirVariableName}=${configDir}`)];
   const launchedAtAssignment = launchedAtMs === null ? [] : [shellSingleQuote(`${agentLaunchedAtVariableName}=${launchedAtMs}`)];
-  const ownAssignments = [shellSingleQuote(`${claudeSessionStateEventsVariableName}=1`), ...configDirAssignment, ...launchedAtAssignment];
+  const markAssignment = conversationMark === null ? [] : [shellSingleQuote(`${conversationMarkEnvName}=${conversationMark}`)];
+  const ownAssignments = [shellSingleQuote(`${claudeSessionStateEventsVariableName}=1`), ...configDirAssignment, ...launchedAtAssignment, ...markAssignment];
   const envCommand = environment === null
     ? ['env', '-u', 'ANTHROPIC_API_KEY', ...getBotOnlyUnsetArguments(), ...ownAssignments].join(' ')
     : ['env', '-i', ...Object.entries(environment).map(([name, value]) => shellSingleQuote(`${name}=${value}`)), ...ownAssignments].join(' ');

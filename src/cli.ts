@@ -46,8 +46,10 @@ function printUsage(): void {
       `  charness claude-profiles  Claude account profiles + usage from the bot's cache;\n` +
       `                              --best prints the CLAUDE_CONFIG_DIR to launch under\n` +
       `                              (empty = default), --model <name>, --json,\n` +
-      `                              --current <name> [--stopped-by-limit] [--last-run-ended-at <ISO>] for a resumed\n` +
-      `                              session; a hand-over (a NEW worker, not a resume) makes --best exit 3\n` +
+      `                              --current <name> [--stopped-by-limit] [--last-run-ended-at <ISO>]\n` +
+      `                              [--resume-session <session-id>] for a resumed worker; a hand-over (ask again for a\n` +
+      `                              NEW worker) makes --best exit 3; an OpenCode model or role exit 4; this\n` +
+      `                              conversation's workers busy or every account busy exit 1\n` +
       `  charness runners          Runner machines and their jobs (see docs/remote-run.md):\n` +
       `                              \`runners run <runner|any> [--bg] <command…>\` runs a command (tests, builds, e2e) on one,\n` +
       `                              \`runners\` lists them, \`runners jobs\`, \`runners wait <job id>\`; like /runners in Telegram:\n` +

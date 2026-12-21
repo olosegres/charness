@@ -294,7 +294,9 @@ describe('the order of a withdrawal and the record it may write', () => {
 describe('the `claude_profiles` port hands the resume advice its inputs', () => {
   it('the report is built with the query\'s account, limit stop AND last-run time — the three the hand-over verdict reads — over the same `/limits` list as the notes\' report', () => {
     const body = getFunctionBody('listClaudeProfilesForAgent');
-    assert.match(body, /currentProfile: query\.currentProfile,\n\s*isStoppedByLimit: query\.isStoppedByLimit,\n\s*lastRunEndedAtMs: query\.lastRunEndedAtMs,\n\s*chainScope: getClaudeLaunchChainScope\(state\.getFallbackChain\(\)\),/);
+    // A Claude ask's own inputs (`claudeQuery`); an OpenCode ask drops them — they are Claude-only (`accountLoad/claudeProfilesAsk.ts`).
+    assert.match(body, /const askKind = getClaudeProfilesAskKind\(workerRoles, query\.role, query\.model\);\n\s*const claudeQuery = \{ \.\.\.query, \.\.\.getClaudeResumeInputs\(query, askKind\) \};/);
+    assert.match(body, /currentProfile: claudeQuery\.currentProfile,\n\s*isStoppedByLimit: claudeQuery\.isStoppedByLimit,\n\s*lastRunEndedAtMs: claudeQuery\.lastRunEndedAtMs,\n\s*chainScope: getClaudeLaunchChainScope\(state\.getFallbackChain\(\)\),/);
   });
 });
 

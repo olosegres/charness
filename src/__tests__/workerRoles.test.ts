@@ -67,10 +67,10 @@ test('the role line: the launch and «the bot\'s default — your own instructio
   assert.deepEqual(builder, { role: 'builder', cli: 'claude', model: 'sonnet', effort: 'high', isBuiltIn: false, unavailable: null });
   assert.equal(describeWorkerRole(builder), 'builder: claude -p --model sonnet --effort high — the bot\'s default for this role; a model the user or your general delegate skill names wins');
   const missing = buildWorkerRoleReport({ reviewer: { cli: 'opencode', model: 'openai/gpt-6-astra', effort: 'medium' } }, 'reviewer', 'openCodeModelMissing');
-  assert.match(describeWorkerRole(missing), /^reviewer: the bot's default is opencode run --model openai\/gpt-6-astra --variant medium, but its OpenCode model is not in the catalog .* → launch it on the CLI, model and effort this conversation runs on — on Claude, call claude_profiles again with that model and take the account of that answer, not this one's$/);
+  assert.match(describeWorkerRole(missing), /^reviewer: the bot's default is opencode run --model openai\/gpt-6-astra --variant medium, but its OpenCode model is not in the catalog .* → launch it on the CLI, model and effort this conversation runs on — on Claude, call claude_profiles again with that model and take that answer's account; on OpenCode, call it again with `model: "<provider>\/<model>"` and take an account of that answer's `openCodeAccounts` — this answer reserved nothing$/);
   const noAccount = buildWorkerRoleReport({}, 'planner', 'noClaudeAccount');
   assert.equal(noAccount.isBuiltIn, true);
-  assert.match(describeWorkerRole(noAccount), /but no Claude account is signed in on this host → launch it on the CLI, model and effort this conversation runs on — on Claude, call claude_profiles again with that model and take the account of that answer, not this one's$/);
+  assert.match(describeWorkerRole(noAccount), /but no Claude account is signed in on this host → launch it on the CLI, model and effort this conversation runs on — on Claude, call claude_profiles again with that model and take that answer's account; on OpenCode, call it again with `model: "<provider>\/<model>"` and take an account of that answer's `openCodeAccounts` — this answer reserved nothing$/);
 });
 
 test('the first line of a role answer: Claude → the account verdict follows; OpenCode → «no Claude account needed»; unavailable → the role line with its own account step, never this answer\'s account verdict (picked for another model)', () => {
@@ -81,7 +81,7 @@ test('the first line of a role answer: Claude → the account verdict follows; O
   const unavailable = buildWorkerRoleReport({}, 'reviewer', 'noClaudeAccount');
   const unavailableLine = describeWorkerRoleVerdict(unavailable, 'recommended: work → CLAUDE_CONFIG_DIR=/p/work (soonest weekly reset)');
   assert.equal(unavailableLine, describeWorkerRole(unavailable));
-  assert.match(unavailableLine, /— on Claude, call claude_profiles again with that model and take the account of that answer, not this one's$/);
+  assert.match(unavailableLine, /— on Claude, call claude_profiles again with that model and take that answer's account; on OpenCode, call it again with `model: "<provider>\/<model>"` and take an account of that answer's `openCodeAccounts` — this answer reserved nothing$/);
   assert.doesNotMatch(unavailableLine, /recommended: work/, 'the account verdict of this answer is not offered for it');
 });
 

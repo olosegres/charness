@@ -231,31 +231,36 @@ describe('agent-plugin', () => {
     assert.doesNotMatch(flat, /does NOT replace your normal reply/);
   });
 
-  test('charness-orchestration is the ONE home of the account rules: ask before EVERY launch or resume, take the answer without asking, hand an old worker\'s work to a NEW worker instead of dragging it onto another account, the mid-run limit exception, the `[Accounts …]` note', () => {
+  test('charness-orchestration is the ONE home of the account rules: ONE ask before EVERY launch or resume, take the answer without asking, the busy answers, hand an old worker\'s work to a NEW worker asked for once more, the mid-run limit exception, the `[Accounts …]` note', () => {
     const flat = readSkill('charness-orchestration').replace(/\s+/g, ' ');
-    assert.match(flat, /Before EVERY Claude worker launch or resume — and before launching any NEW worker by its `role`, whose answer may name OpenCode — call `claude_profiles` \(with `model` OR `role`, never both: the tool refuses the pair\): a new worker with its `role` when nothing you follow names its model, else with the model; a resume always with the model it ran on, plus `currentProfile` \(the profile name recorded at launch\) and `lastRunEndedAt` \(the last write of its log, an ISO instant\)/);
+    assert.match(flat, /Before EVERY worker launch or resume, Claude or OpenCode, call `claude_profiles` ONCE for that worker \(with `model` OR `role`, never both: the tool refuses the pair\): a new worker with its `role` when nothing you follow names its model, else with the model \(an OpenCode one as `model: "<provider>\/<model>"`\); a Claude resume always with the model it ran on, plus `currentProfile` \(the profile name recorded at launch\), `lastRunEndedAt` \(the last write of its log, an ISO instant\) and `resumeSessionId` \(its session id\); an OpenCode resume with `model: "<provider>\/<model>"` and `resumeSessionId`\./);
     // An OpenCode worker needs no Claude account: the account verdicts must never hold it back.
     assert.match(flat, /A role whose first line names an OpenCode launch and «no Claude account needed» → no account to take: the account verdicts do not apply — launch it with `charness-delegate-opencode`\./);
     // A role the bot cannot run here falls back to the conversation's own CLI and model: on Claude that worker takes an account too.
-    assert.match(flat, /A role the first line says cannot run here → the worker runs on this conversation's CLI and model: on Claude, call `claude_profiles` again with that model and take its account as for any Claude worker\./);
+    assert.match(flat, /A role the first line says cannot run here → the worker runs on this conversation's CLI and model: on Claude, call `claude_profiles` again with that model and take its account as for any Claude worker; on OpenCode, again with `model: "<provider>\/<model>"`\./);
     assert.doesNotMatch(flat, /`worker\.cli: opencode` → no account/, 'the OpenCode exemption is never keyed on the CLI alone');
     assert.doesNotMatch(flat, /`recommended`|resume\.profile|nextAvailable|openCodeAccounts|`worker\./, 'the short answer has no JSON fields: the skill reads its lines');
-    assert.doesNotMatch(flat, /Before EVERY worker launch/, 'the account rules are a Claude worker\'s');
-    // The account to start under is the one the first line names: on a cold hand-over that is the NEW worker's, never the old one's.
-    assert.match(flat, /start the worker with the `CLAUDE_CONFIG_DIR=<dir>` the answer's first line names \(nothing for the default profile; without it the worker drains YOUR account\)/);
-    assert.match(flat, /Take it without asking: it follows the operator's \/limits auto-switch list — an API-credit account first, then the soonest weekly reset, so what expires first is spent first\. Never reuse an earlier answer: ask again — a repeat with nothing changed costs one line\./);
-    assert.match(flat, /A first line `hand over: …` → do not resume that worker on another account\. Give its work to a NEW worker on the account it names \(brief: the old run's report, the worktree, the findings\); a reviewer that already runs on that account may apply its own findings, then a fresh reviewer checks the result\. `resume: …` → resume the session under the account it names \(where it ran, unless it stopped on a limit\)\./);
-    assert.match(flat, /The exception: a worker cut off MID-RUN by a usage limit .* a fresh worker would redo the unfinished run, so call `claude_profiles` with `currentProfile` and `isStoppedByLimit: true` and resume the SAME session at once under the account the answer names\./);
-    assert.match(flat, /An `\[Accounts …\]` note \(at a wake, in a send tool's result, during a turn\) says where the limits stand: plan your next launch on it and call `claude_profiles` right before it\. No reply is needed; a worker that is running stays where it is\./);
+    // The account to start under is the one the first line names, with the conversation's mark beside it.
+    assert.match(flat, /Start the worker with the `CLAUDE_CONFIG_DIR=<dir>` the answer's first line names \(nothing for the default profile; without it the worker drains YOUR account\) and the answer's `workerEnvironment` \(`CHARNESS_CONVERSATION_ID=…`\) on the launch line\./);
+    assert.match(flat, /Take it without asking: it follows the operator's \/limits auto-switch list — an API-credit account first, then the fewest places in use when a cap is set, then the soonest weekly reset, so what expires first is spent first\. Its pick is held for 3 minutes: launch from that answer\. Ask again at once only after a role the first line says cannot run here or a hand-over/);
+    // The busy answers: workersBusy AHEAD of the OpenCode launch rule, accountsBusy ahead of the nothing-usable rule; one wording.
+    assert.match(flat, /`reason: workersBusy` \(the first line says your workers are busy\) → launch nothing, of either CLI: end the turn with a watch armed on one of YOUR running workers and ask again when it wakes you; none of yours running → `schedule_create` a one-off retry about 5 minutes ahead/);
+    assert.ok(flat.indexOf('`reason: workersBusy`') < flat.indexOf('A role whose first line names an OpenCode launch'), 'workersBusy goes ahead of the OpenCode launch rule');
+    assert.match(flat, /`reason: accountsBusy` \(the first line says all accounts are busy: every place in use\) → launch nothing; `schedule_create` a one-off retry about 5 minutes ahead \(`onceAt`; its prompt stands on its own: what to launch, «call `claude_profiles` again»\), then end the turn; no question to the user\./);
+    assert.ok(flat.indexOf('`reason: accountsBusy`') < flat.indexOf('A first line `none usable'), 'accountsBusy goes ahead of the nothing-usable rule');
+    assert.match(flat, /A first line `hand over: …` → do not resume that worker on another account\. Give its work to a NEW worker: call `claude_profiles` again for it as for any new worker \(by `role` or `model`, no `currentProfile` \/ `resumeSessionId`\) and take that answer's account/);
+    assert.match(flat, /The exception: a worker cut off MID-RUN by a usage limit .* a fresh worker would redo the unfinished run, so call `claude_profiles` with `currentProfile`, `isStoppedByLimit: true` and `resumeSessionId`, and resume the SAME session at once under the account the answer names\./);
+    assert.match(flat, /An `\[Accounts …\]` note \(at a wake, in a send tool's result, during a turn\) says where the limits stand: plan your next launch on it and call `claude_profiles` right before it — a worker you already asked for launches from that answer\. No reply is needed; a worker that is running stays where it is\./);
+    assert.match(flat, /In a folder that serves several topics pass `threadKey`/);
     assert.match(flat, /A role the user allowed on both CLIs: start it where the limit resets sooner and still has room\./);
-    assert.match(flat, /A first line `none usable — next: <id> at <instant>` → no Claude account is usable: do not launch a Claude worker\. `schedule_create` a one-off resume \(`onceAt` = that instant\)/);
+    assert.match(flat, /A first line `none usable — next: <id> at <instant>` \(nothing picked — except `workersBusy` and `accountsBusy`, above\) → no Claude account is usable: do not launch a Claude worker\. `schedule_create` a one-off resume \(`onceAt` = that instant\)/);
     assert.equal(flat.split('## Accounts and usage limits').length - 1, 1);
   });
 
   test('charness-delegate-claude keeps only what is specific to launching `claude -p` and points at the account rules — it repeats none of them', () => {
     const flat = readSkill('charness-delegate-claude').replace(/\s+/g, ' ');
     assert.ok(flat.includes('The account is `charness-orchestration` § Accounts and usage limits: call `claude_profiles` first'), 'the pointer, in § Account, model, effort');
-    assert.ok(flat.includes('The account of a resume — where it runs, a hand-over to a NEW worker, a run stopped by a usage limit — is `charness-orchestration` § Accounts and usage limits. Launch under the `CLAUDE_CONFIG_DIR` the answer names and record that account\'s id.'), 'the pointer, in § Resume — the account the answer names (a cold hand-over names the NEW worker\'s)');
+    assert.ok(flat.includes('The account of a resume — where it runs, a hand-over to a NEW worker, a run stopped by a usage limit — is `charness-orchestration` § Accounts and usage limits: every resume, the limit-stop one too, asks with `resumeSessionId` (`<uuid>`). Launch under the `CLAUDE_CONFIG_DIR` the answer names (a hand-over: the one the NEW worker\'s own ask names, never this answer\'s) and record that account\'s id.'), 'the pointer, in § Resume — the account the answer names (a hand-over: the NEW worker\'s own ask)');
     for (const specific of ['claude auth status --text', 'The first `system`/`init` event must name the requested model', 'Never `--continue` or `--fork-session`', '`--resume "<uuid>"`']) {
       assert.ok(flat.includes(specific), `${specific} stays: it is about launching the CLI`);
     }
@@ -296,11 +301,13 @@ describe('agent-plugin', () => {
 
   test('an OpenCode worker\'s account is chosen by provider from the OpenCode lines, launched with every variable they say to unset removed, its data home and `--model <provider>/<model>`', () => {
     const delegate = readSkill('charness-delegate-opencode').replace(/\s+/g, ' ');
-    assert.match(delegate, /Choose the account by provider: a signed-in account on an OpenCode line of `claude_profiles` \(or `charness claude-profiles`\) whose provider serves the model — `<id>\/<provider>` names it; `default` is OpenCode's own login of that provider\./);
+    assert.match(delegate, /Choose the account by provider: a signed-in account on an OpenCode line of the ONE `claude_profiles` answer for this worker \(the role ask's, else ask with `model: "<provider>\/<model>"`; or `charness claude-profiles`\) whose provider serves the model — `<id>\/<provider>` names it; `default` is OpenCode's own login of that provider\. `workersBusy` → launch nothing/);
     // The short answer factors the shared environment into the section's header: the skill must read both.
-    assert.match(delegate, /Add `-u <name>` for every variable the OpenCode section's header and the account's line say to unset, and `XDG_DATA_HOME="<data home>"` — the line's own, else the header's — right after `env` below, and pass `--model <provider>\/<model>`\./);
+    assert.match(delegate, /Add `-u <name>` for every variable the OpenCode section's header and the account's line say to unset, and `XDG_DATA_HOME="<data home>"` — the line's own, else the header's — plus the answer's `workerEnvironment` \(`CHARNESS_CONVERSATION_ID="…"`\) right after `env` below, and pass `--model <provider>\/<model>`\./);
+    // A resume asks too (one ask per worker), with the session it resumes.
+    assert.match(delegate, /Confirm the old PID is gone, ask `claude_profiles` once with `model: "<provider>\/<model>"` and `resumeSessionId`, launch only on an answer that is not `workersBusy`/);
     assert.doesNotMatch(delegate, /-u OPENAI_API_KEY/, 'no fixed list: a provider\'s own key variables come with the account');
-    assert.match(readSkill('charness-orchestration').replace(/\s+/g, ' '), /Before launching an OpenCode worker \(even one whose model is already named\), pick a signed-in account of the model's provider from the OpenCode lines of `claude_profiles`/);
+    assert.match(readSkill('charness-orchestration').replace(/\s+/g, ' '), /Before launching an OpenCode worker \(even one whose model is already named\), pick a signed-in account of the model's provider from the OpenCode lines of that same answer \(ask with `model: "<provider>\/<model>"` when no role answer gave it\)/);
   });
 
   test('charness-delegate-claude records the session id in <run-dir>/session at launch and resumes only from it or the first run\'s init event — never from memory or a shortened prefix', () => {
