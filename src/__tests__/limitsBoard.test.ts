@@ -138,6 +138,8 @@ describe('limitsBoard: /limits over its ports', () => {
       getOpenCodeAccountUsage: ({ provider, account }) => openCodeUsage.get(`${account ?? 'default'}/${provider}`),
       startOpenCodeAccountSignIn: async (key, account) => { openCodeSignIns.push({ key, account }); },
       peekOpenCodeProviderCatalog: async () => null,
+      // No per-account cap here: the S3 line is `limitsBoardPlan.test.ts`'s.
+      getAccountPlaces: () => null,
     });
     board.registerLimitsBoardCommands();
     board.registerLimitsBoardCallbacks();

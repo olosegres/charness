@@ -121,6 +121,8 @@ export interface LimitsBoardPorts
   peekOpenCodeProviderCatalog: () => Promise<OpenCodeProviderCatalog | null>;
   /** Start the sign-in of the named OpenCode login `account` (its provider's method menu); says so when the login is gone. */
   startOpenCodeAccountSignIn: (key: SessionKey, account: string) => Promise<void>;
+  /** S3: a Claude account's places in use under the per-account cap and the bot's wakes waiting for it; `null` while no cap is set. */
+  getAccountPlaces: (account: string) => { inUse: number; max: number; waitingWakes: number } | null;
 }
 
 /** The row a board button stands for, as the message listed it. */
@@ -137,6 +139,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getInstanceTimezone, refreshUsage, detectFallbackOptions, getTopicPosition, pickClaudeAccount, switchTopicByOperator,
     listClaudeModels, runAutoSwitchCommand, getArmedLimitRetryFireAt, openRemindersPicker, getOpenCodeAccountUsage, startOpenCodeAccountSignIn, peekOpenCodeProviderCatalog,
+    getAccountPlaces,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -213,6 +216,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
       getOpenCodeAccountUsage,
       nowMs: Date.now(),
       timezone: getInstanceTimezone(),
+      getAccountPlaces,
     });
     const settingsLine = formatSettingsLine(key, isGeneral);
     const parts = [

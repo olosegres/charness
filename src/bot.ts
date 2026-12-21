@@ -9999,6 +9999,17 @@ const accountLoad = createAccountLoadService({
 });
 
 /**
+ * The `/limits` line of one Claude account (S3): its places in use, the cap, and the bot's wakes that wait in the queue for it (a wake
+ * aimed at a rung counts for that rung's account, any other for the conversation's own); `null` while no per-account cap is set.
+ */
+function readAccountPlacesOf(account: string): { inUse: number; max: number; waitingWakes: number } | null {
+  const places = readAccountPlaces(null);
+  if (places === null) return null;
+  const waitingWakes = wakeQueue.listWaiting().filter((wake) => (wake.targetAccount ?? state.resolveClaudeProfileName(wake.key)) === account).length;
+  return { inUse: places.inUse.get(account) ?? 0, max: places.maxPerAccount, waitingWakes };
+}
+
+/**
  * The places in use per account as a conversation's start or wake sees them, with the cap; `null` while no per-account cap is set.
  * `leaveOutStartHoldOf`: the conversation whose own person start is decided — its earlier start's hold does not count against it.
  */
@@ -11903,6 +11914,8 @@ const { registerFallbackChainCommands, registerFallbackChainCallbacks, openAutoS
     applyPickAndWord: (key, isGeneral, pick) => applyLimitRemindersPick(key, isGeneral, pick),
   },
   peekOpenCodeProviderCatalog: () => readOpenCodeProviderCatalog({ isServerStartAllowed: false }),
+  readAccountLoadSettings,
+  getSettingsPath: () => getInstanceSettingsPath(),
 });
 
 const { registerTodoCommands, registerTodoCallbacks } = createTodo({
@@ -11942,6 +11955,7 @@ const { registerLimitsBoardCommands, registerLimitsBoardCallbacks } = createLimi
   openRemindersPicker: openLimitRemindersPicker,
   getOpenCodeAccountUsage: readOpenCodeAccountUsage,
   peekOpenCodeProviderCatalog: () => readOpenCodeProviderCatalog({ isServerStartAllowed: false }),
+  getAccountPlaces: readAccountPlacesOf,
   startOpenCodeAccountSignIn: async (key, account) => {
     const profile = getOpenCodeProfile(resolveDataDir(), account);
     if (profile === undefined) await replyToThread(key, t('connect.accountGone', { name: getOpenCodeAccountLabel(account) }));

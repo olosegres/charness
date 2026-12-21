@@ -20,6 +20,8 @@ import { formatClaudeUsageResetAt } from '../../../utils/claudeUsage';
 import { getClaudeProfileLabel, shortenClaudeProfileLabel } from '../../../utils/claudeProfileLabels';
 import { buildSkipArmedRetryCallbackData } from '../../../utils/autoContinueOnLimit';
 import { refreshUsageWithinBudget } from '../../../utils/usageRefreshBudget';
+import { loadInstanceSettingsForUpdate, saveInstanceSettingsChange, type AccountLoadSettings } from '../../../instanceSettings';
+import { accountLoadCallbackRe, buildAccountLoadCallbackData, listAccountLoadButtons, parseAccountLoadCallbackData, type AccountLoadCapKind } from '../../../utils/accountLoadPickerPlan';
 import {
   addFallbackEntry,
   buildFallbackAddConfirmCallback,
@@ -166,6 +168,10 @@ export interface FallbackChainPorts
   };
   /** The shared OpenCode server's provider catalog when known — never starting the server; `null` otherwise (orders «➕ Add» as `/accounts`). */
   peekOpenCodeProviderCatalog: () => Promise<OpenCodeProviderCatalog | null>;
+  /** S3: the account-load caps in force (`settings.json` `accountLoad`, `0` = off) — General's two rows. */
+  readAccountLoadSettings: () => AccountLoadSettings;
+  /** Where `settings.json` lives: a row's tap writes it. */
+  getSettingsPath: () => string;
 }
 
 /** An OpenCode account of the «add» step: its provider and its named login (absent = the provider's store login). */
@@ -186,6 +192,7 @@ export function createFallbackChain(ports: FallbackChainPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getInstanceTimezone, refreshClaudeUsage, detectFallbackOptions, getTopicPosition, takeSwitchOffer, applyAutoContinue, getArmedLimitRetryFireAt, reminders, peekOpenCodeProviderCatalog,
+    readAccountLoadSettings, getSettingsPath,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -345,6 +352,11 @@ export function createFallbackChain(ports: FallbackChainPorts) {
           reminders: formatLimitSettingSource({ override: remindersScope.ownChoice }),
         }),
       ].join('\n'));
+    // General's two account-load rows (S3): what each sets, with the value in force.
+    const accountLoad = isGeneral ? readAccountLoadSettings() : null;
+    if (accountLoad !== null) {
+      parts.push(t('limits.accountLoadLine', { perAccount: formatAccountLoadValue(accountLoad.maxPerAccount), workers: formatAccountLoadValue(accountLoad.maxWorkersPerConversation) }));
+    }
     // The 🔔 line explains a setting, not the list: it sits above the list's heading, which ends the text right over the rungs.
     parts.push(t('limits.remindersLine'));
     parts.push(chain.length === 0 ? t('limits.listNoteEmpty') : t('limits.listNote'));
@@ -360,6 +372,11 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     ];
     if (chain.length > 0) actions.push(Markup.button.callback(t('fallback.clearButton'), fallbackClearCallback));
     rows.push(actions);
+    // General's account-load rows (S3) sit between the list's actions and the three settings, which stay the screen's last rows.
+    if (accountLoad !== null) {
+      rows.push(buildAccountLoadRow('perAccount', accountLoad.maxPerAccount));
+      rows.push(buildAccountLoadRow('workers', accountLoad.maxWorkersPerConversation));
+    }
     rows.push(buildSettingRow('switch', switchSetting, isGeneral));
     rows.push(buildSettingRow('wait', waitSetting, isGeneral));
     // The third setting: its sub-menu in General too (four choices, no flip).
@@ -367,6 +384,29 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     const armedFireAt = isGeneral ? null : getArmedLimitRetryFireAt(key);
     if (armedFireAt !== null) rows.push([Markup.button.callback(t('autoContinueLimits.skipButton'), buildSkipArmedRetryCallbackData(armedFireAt))]);
     return { text: parts.join('\n\n'), keyboard: Markup.inlineKeyboard(rows) };
+  }
+
+  /** A cap's value in words: `Off` for `0`, else the number. */
+  function formatAccountLoadValue(value: number): string {
+    return value === 0 ? t('limits.accountLoadOff') : String(value);
+  }
+
+  /** One account-load row: its emoji on the first button, ✓ on the value in force (a hand-edited value gets a button of its own). */
+  function buildAccountLoadRow(kind: AccountLoadCapKind, current: number): ReturnType<typeof Markup.button.callback>[] {
+    const emoji = kind === 'perAccount' ? '👥' : '🧩';
+    return listAccountLoadButtons(kind, current).map(({ value, isChecked }, index) => Markup.button.callback(
+      `${index === 0 ? `${emoji} ` : ''}${formatAccountLoadValue(value)}${isChecked ? ' ✓' : ''}`,
+      buildAccountLoadCallbackData(kind, value),
+    ));
+  }
+
+  /** Write one account-load cap (`0` = off: the field leaves the file); the confirmation, or why the file could not be written. */
+  function applyAccountLoadCap(kind: AccountLoadCapKind, value: number): string {
+    const field = kind === 'perAccount' ? 'maxPerAccount' : 'maxWorkersPerConversation';
+    const accountLoad = { ...loadInstanceSettingsForUpdate(getSettingsPath()).accountLoad, [field]: value === 0 ? null : value };
+    const code = saveInstanceSettingsChange(getSettingsPath(), { accountLoad });
+    if (code !== null) return t('update.cmd.writeFailed', { path: getSettingsPath(), code });
+    return t('limits.accountLoadSet', { what: t(kind === 'perAccount' ? 'limits.accountLoadPerAccount' : 'limits.accountLoadWorkers'), value: formatAccountLoadValue(value) });
   }
 
   /** Re-render the picker IN PLACE (it is meant for repeated use, like `/account`) off the cached usage; best-effort. */
@@ -782,6 +822,19 @@ export function createFallbackChain(ports: FallbackChainPorts) {
         await rerenderPicker(key, messageId, isGeneral);
       }));
     }
+
+    // General's account-load rows (S3): a tap writes `settings.json` and re-renders the screen in place; a tap that still arrives in a
+    // topic (an old keyboard) only re-renders.
+    bot.action(accountLoadCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      const parsed = parseAccountLoadCallbackData(ctx.match[0]);
+      if (parsed === null || !isGeneral) {
+        await answerCallbackQuerySafely(ctx);
+        await rerenderPicker(key, messageId, isGeneral);
+        return;
+      }
+      await answerWithWholeText(ctx, key, applyAccountLoadCap(parsed.kind, parsed.value));
+      await rerenderPicker(key, messageId, isGeneral);
+    }));
 
     // 🔔: the reminders' sub-menu in the screen's message — in General too (its four choices do not flip). A choice applies through the
     // reminders module and returns to the screen; a settings file that could not be written says so and leaves the sub-menu open.

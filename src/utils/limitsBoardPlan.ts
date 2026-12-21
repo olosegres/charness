@@ -183,6 +183,17 @@ export interface LimitsUsageBlockInput {
   nowMs: number;
   /** The instance zone the reset instants are shown in. */
   timezone: string;
+  /**
+   * S3: a Claude account's places in use under the per-account cap, and how many of the bot's wakes wait for it (`accountLoad/`); `null`
+   * (or absent) while no cap is set — no line then.
+   */
+  getAccountPlaces?: (account: string) => { inUse: number; max: number; waitingWakes: number } | null;
+}
+
+/** @description The line under a Claude account's usage while a per-account cap is set: `▸ in use 2 of 3[ · waiting wakes 1]`. */
+export function formatAccountPlacesLine(places: { inUse: number; max: number; waitingWakes: number }): string {
+  const waiting = places.waitingWakes > 0 ? ` · ${t('limits.waitingWakes', { count: places.waitingWakes })}` : '';
+  return `  ${t('limits.placesLine', { inUse: places.inUse, max: places.max })}${waiting}`;
 }
 
 /**
@@ -217,7 +228,8 @@ export function formatLimitsUsageBlock(input: LimitsUsageBlockInput): string {
       entries.push(`${name} — ${formatUnusableMark(usability)}`);
       continue;
     }
-    const usageLines = formatClaudeProfileUsageLines(profile, input.timezone, input.nowMs);
+    const places = input.getAccountPlaces?.(profile.name) ?? null;
+    const usageLines = [...formatClaudeProfileUsageLines(profile, input.timezone, input.nowMs), ...(places === null ? [] : [formatAccountPlacesLine(places)])];
     // An account billed to API credits has no windows: its entry says how it pays, the used-up mark hangs under it.
     const entry = formatUsageEntry(name, profile.billing === 'api' ? [t('account.kind.api'), ...usageLines] : usageLines);
     if (entry !== null) entries.push(entry);

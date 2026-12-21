@@ -210,6 +210,16 @@ describe('buildLimitsBoardRows', () => {
 });
 
 describe('formatLimitsUsageBlock', () => {
+  it('S3: with a per-account cap, a line under each Claude account — its places in use and, when any, the bot\'s wakes waiting for it; none without a cap', () => {
+    const detection = detectionOf([profile('default', { usage: usageOf(14, 3) }), profile('work', { usage: usageOf(42, 61) })]);
+    const places: Record<string, { inUse: number; max: number; waitingWakes: number }> = { default: { inUse: 2, max: 3, waitingWakes: 1 }, work: { inUse: 0, max: 3, waitingWakes: 0 } };
+    assert.equal(
+      buildBlock({ detection, getAccountPlaces: (account) => places[account] ?? null }),
+      'Usage (% used)\n\ndefault — ⏱ 5h 14% 🔄 in 3h · week 3% 🔄 in 6d\n  ▸ in use 2 of 3 · waiting wakes 1\n\nwork — ⏱ 5h 42% 🔄 in 3h · week 61% 🔄 in 6d\n  ▸ in use 0 of 3',
+    );
+    assert.doesNotMatch(buildBlock({ detection, getAccountPlaces: () => null }), /in use/);
+  });
+
   it('a signed-in account with a figure: the heading and `<name> — <the /accounts usage line>`', () => {
     assert.equal(
       buildBlock({ detection: detectionOf([profile('default', { usage: usageOf(14, 3) })]) }),

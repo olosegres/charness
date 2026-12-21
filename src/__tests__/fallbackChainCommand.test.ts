@@ -37,6 +37,10 @@ import type { LimitRemindersPick } from '../utils/limitRemindersScreenPlan';
 import { setClaudeProfileLabelReader } from '../utils/claudeProfileLabels';
 import { setOpenCodeAccountLabelReader } from '../utils/openCodeProfiles';
 import type { OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { createAccountLoadSettingsReader, resetInstanceSettingsCache } from '../instanceSettings';
 
 let harness: CommandHarness;
 let isGeneralTopic = true;
@@ -50,6 +54,10 @@ let runUsageRefresh: () => Promise<void> = async () => {};
 /** The stand-in reminders value: General's (`null` = never chosen), the topic's own, and whether a write fails. */
 const reminders: { general: LimitReminderChoice | null; own: LimitReminderChoice | undefined; isWriteFailing: boolean } = { general: null, own: undefined, isWriteFailing: false };
 const reminderPicks: Array<{ isGeneral: boolean; pick: LimitRemindersPick }> = [];
+/** The `settings.json` General's account-load rows write (S3): a file of the test's own. */
+const settingsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fallback-chain-settings-'));
+const settingsPath = path.join(settingsDir, 'settings.json');
+const readAccountLoadSettings = createAccountLoadSettingsReader(() => settingsPath, () => undefined);
 
 function buildProfile(name: string, loggedIn: boolean | undefined = true): ClaudeProfileUsageView {
   return { name, configDir: null, loggedIn, email: `${name}@example.com`, subscriptionType: 'max', usage: undefined, limitedUntil: null, billing: null, creditExhaustedAt: null };
@@ -91,6 +99,8 @@ describe('fallbackChain: /limits over its ports', () => {
         return switchOutcome;
       },
       peekOpenCodeProviderCatalog: async () => providerCatalog,
+      readAccountLoadSettings,
+      getSettingsPath: () => settingsPath,
       // A stand-in of the reminders module: General's value and the topic's own choice in memory, the confirmation worded tersely.
       reminders: {
         readScope: (_key, isGeneral) => ({ isGeneral, generalChoice: reminders.general, ownChoice: reminders.own }),
@@ -111,6 +121,8 @@ describe('fallbackChain: /limits over its ports', () => {
   after(async () => {
     await harness.state.setFallbackChain([]);
     await harness.stop();
+    fs.rmSync(settingsDir, { recursive: true, force: true });
+    resetInstanceSettingsCache();
   });
 
   it('registers /limits_autoswitch (+ the hidden /fallback alias) and its buttons', () => {
@@ -141,6 +153,7 @@ describe('fallbackChain: /limits over its ports', () => {
       'fbk_wait_on',
       'fbk_wait_off',
       'fbk_wait_same',
+      String(/^fbk_(cap|wpc)_(\d{1,2})$/),
       'fbk_rem_open',
       String(/^fbk_rem_(g|0|60|120|240)$/),
       String(/^fbsw_(\d+)_(\d{1,2})$/),
@@ -152,13 +165,19 @@ describe('fallbackChain: /limits over its ports', () => {
     const picker = harness.replies.at(-1);
     assert.equal(
       picker?.text,
-      '🔁 Automatic switching on a usage limit\nDefaults for all topics.\n\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset.\n\n🪜 No fallback models yet — only signed-in Claude accounts are tried. ➕ Add or 🔄 Fill from connected.',
-      'the title, the General note, the empty-list note, the reminders line — nothing else',
+      '🔁 Automatic switching on a usage limit\nDefaults for all topics.\n\n👥 Per account at once: Off — running turns, workers and held picks on one Claude account; a person\'s message is never held.\n🧩 Workers per conversation: Off — detached workers one topic or issue runs at once.\n\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset.\n\n🪜 No fallback models yet — only signed-in Claude accounts are tried. ➕ Add or 🔄 Fill from connected.',
+      'the title, the General note, the account-load line, the reminders line, the empty-list note — nothing else',
     );
     assert.doesNotMatch(picker?.text ?? '', /How it works|Auto switch|Wait for/, 'the settings are on the buttons, not repeated in the text');
     assert.deepEqual(usageRefreshes.at(-1), { maxAgeMs: 60_000 }, 'the usage is refreshed on demand (a minute\'s cache) when the screen opens');
     assert.deepEqual(harness.getKeyboardLabels(picker)[0], ['➕ Add', '🔄 Fill from connected']);
-    assert.deepEqual(harness.getKeyboardData(picker), [['fbk_add', 'fbk_prop'], ['fbk_asw_off'], ['fbk_wait_off'], ['fbk_rem_open']], 'auto switch is ON by default (the button flips it off); the reminders open their sub-menu');
+    assert.deepEqual(harness.getKeyboardData(picker), [
+      ['fbk_add', 'fbk_prop'],
+      ['fbk_cap_0', 'fbk_cap_2', 'fbk_cap_3', 'fbk_cap_4', 'fbk_cap_5', 'fbk_cap_8'],
+      ['fbk_wpc_0', 'fbk_wpc_2', 'fbk_wpc_3', 'fbk_wpc_5'],
+      ['fbk_asw_off'], ['fbk_wait_off'], ['fbk_rem_open'],
+    ], 'the two account-load rows under the list\'s actions; auto switch is ON by default (the button flips it off); the reminders open their sub-menu');
+    assert.deepEqual(harness.getKeyboardLabels(picker).slice(1, 3), [['👥 Off ✓', '2', '3', '4', '5', '8'], ['🧩 Off ✓', '2', '3', '5']]);
   });
 
   it('«propose» on an empty chain drafts it from the detection: signed-in profiles, then the recent pick, then each provider\'s best', async () => {
@@ -178,7 +197,8 @@ describe('fallbackChain: /limits over its ports', () => {
     assert.equal(labels[0][0], '1. Claude · Main');
     assert.equal(labels[2][0], '3. OpenCode · openai/gpt-5-mini');
     assert.match(labels[4][0], /^5\. OpenCode · google\/gemini-2\.5-pro ⛔ /);
-    assert.deepEqual(rows.at(-4), ['fbk_add', 'fbk_prop', 'fbk_clear']);
+    assert.deepEqual(rows.at(-6), ['fbk_add', 'fbk_prop', 'fbk_clear']);
+    assert.deepEqual(rows.slice(-5, -3).map((row) => row[0]), ['fbk_cap_0', 'fbk_wpc_0'], 'General\'s two account-load rows');
     assert.deepEqual(rows.slice(-3), [['fbk_asw_off'], ['fbk_wait_off'], ['fbk_rem_open']]);
     for (const row of rows) for (const data of row) assert.ok(Buffer.byteLength(data) <= 64, data);
   });
@@ -447,6 +467,31 @@ describe('fallbackChain: /limits over its ports', () => {
     reminders.general = null;
   });
 
+  it('General\'s account-load rows (S3): a tap writes settings.json and re-renders in place with its ✓; Off takes the field out; a hand-edited value gets a ✓ button of its own; a topic shows no rows and an old tap there changes nothing', async () => {
+    isGeneralTopic = true;
+    await harness.runCommand('limits_autoswitch');
+    const screen = harness.replies.at(-1)!;
+    await harness.tapButton(screen.messageId!, 'fbk_cap_3');
+    assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { accountLoad: { maxPerAccount: 3 } });
+    assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).find((row) => row[0].startsWith('👥')), ['👥 Off', '2', '3 ✓', '4', '5', '8']);
+    assert.match(harness.edits.at(-1)?.text ?? '', /👥 Per account at once: 3 —/);
+    await harness.tapButton(screen.messageId!, 'fbk_wpc_2');
+    assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { accountLoad: { maxPerAccount: 3, maxWorkersPerConversation: 2 } });
+    await harness.tapButton(screen.messageId!, 'fbk_cap_0');
+    assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { accountLoad: { maxWorkersPerConversation: 2 } }, 'Off: the field leaves the file');
+    fs.writeFileSync(settingsPath, JSON.stringify({ accountLoad: { maxPerAccount: 6 } }));
+    await harness.runCommand('limits_autoswitch');
+    assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).find((row) => row[0].startsWith('👥')), ['👥 Off', '2', '3', '4', '5', '6 ✓', '8'], 'the file\'s 6 has a button of its own');
+    isGeneralTopic = false;
+    await harness.runCommand('limits_autoswitch');
+    const topicScreen = harness.replies.at(-1)!;
+    assert.ok(!harness.getKeyboardData(topicScreen).flat().some((data) => /^fbk_(cap|wpc)_/.test(data)), 'a topic has no account-load rows');
+    await harness.tapButton(topicScreen.messageId!, 'fbk_cap_2');
+    assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { accountLoad: { maxPerAccount: 6 } }, 'an old tap in a topic writes nothing');
+    fs.rmSync(settingsPath);
+    isGeneralTopic = true;
+  });
+
   it('the add step\'s model list is the shared model page: ten to a page with the page pill, a limited model carries its ⛔ mark', async () => {
     const savedDetection = detection;
     const manyModels = Array.from({ length: 12 }, (_, index) => `openai/model-${index + 1}`);
@@ -703,7 +748,7 @@ describe('fallbackChain: /limits over its ports', () => {
     try {
       await harness.runCommand('limits_autoswitch');
       const picker = harness.replies.at(-1);
-      assert.equal(picker?.text, '🔁 Automatic switching on a usage limit\nDefaults for all topics.\n\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset.\n\n🪜 Fallback models, top first:', 'a title, the General note, the reminders line, the list heading — no usage block');
+      assert.equal(picker?.text, '🔁 Automatic switching on a usage limit\nDefaults for all topics.\n\n👥 Per account at once: Off — running turns, workers and held picks on one Claude account; a person\'s message is never held.\n🧩 Workers per conversation: Off — detached workers one topic or issue runs at once.\n\n🔔 Reminders — how often an agent that launches workers is told which account its next worker should use and when the limits reset.\n\n🪜 Fallback models, top first:', 'a title, the General note, the account-load line, the reminders line, the list heading — no usage block');
       assert.doesNotMatch(picker?.text ?? '', /% used|⏱|5h/);
       const labels = harness.getKeyboardLabels(picker);
       assert.equal(labels[0][0], '1. Claude · personal');
