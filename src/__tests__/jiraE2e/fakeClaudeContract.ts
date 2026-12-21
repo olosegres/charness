@@ -389,6 +389,13 @@ export const fakeScheduleOnceToken = (seconds: number, label: string): string =>
  */
 export const fakeDetachedWorkerToken = (seconds: number): string => `[fake:detached-worker ${seconds}]`;
 /**
+ * `[fake:claude-worker <seconds>]` in a prompt, once per worker: the turn starts a detached CLAUDE worker the way the delegate skill does
+ * (`setsid nohup … claude -p --session-id <uuid>`): a process in a session of its own whose command line reads `claude -p --session-id
+ * <uuid>` (the bot's `/proc` view counts it as a worker, `accountLoad/workerProcesses.ts`), that inherits the agent's environment — the
+ * conversation mark and the account folder — and lives that many seconds. Logged to {@link fakeClaudeLogFileNames.claudeWorkers}.
+ */
+export const fakeClaudeWorkerToken = (seconds: number): string => `[fake:claude-worker ${seconds}]`;
+/**
  * `[fake:schedule-hourly <label>]` in a prompt: like {@link fakeScheduleOnceToken}, an hourly prompt schedule (`0 * * * *`) named
  * `<label>` with the prompt `<label> [fake:answer] scheduled` — the kind of job an agent arms to look at something every hour.
  */
@@ -502,6 +509,8 @@ export const fakeClaudeLogFileNames = {
   stopSignals: 'stop-signals.jsonl',
   /** One record per detached worker a turn started (`fakeDetachedWorkerToken`): `{ pid, workerPid, seconds }`. */
   detachedWorkers: 'detached-workers.jsonl',
+  /** One record per detached `claude` worker a turn started (`fakeClaudeWorkerToken`): `{ pid, workerPid, sessionId, mark, configDir }`. */
+  claudeWorkers: 'claude-workers.jsonl',
 } as const;
 
 /**

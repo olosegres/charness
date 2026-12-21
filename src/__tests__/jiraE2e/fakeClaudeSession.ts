@@ -1574,6 +1574,29 @@ function startDetachedWorker(content: string): void {
   appendJsonLine(fakeClaudeLogFileNames.detachedWorkers, { pid: process.pid, workerPid: worker.pid ?? null, seconds: Number(token[1]) });
 }
 
+/** `[fake:claude-worker <seconds>]` (see `fakeClaudeWorkerToken`), once per worker. */
+const claudeWorkerRe = /\[fake:claude-worker (\d+)\]/g;
+
+/**
+ * Start the detached `claude` workers a prompt names (`fakeClaudeWorkerToken`): each a `node` that only waits, run under the executable
+ * name `claude` with `-p --session-id <uuid>` on its command line, in a session of its own, its stdio closed, the agent's environment
+ * inherited (the conversation mark, `CLAUDE_CONFIG_DIR`) — what the bot's process view counts as one Claude worker.
+ */
+function startClaudeWorkers(content: string): void {
+  for (const token of content.matchAll(claudeWorkerRe)) {
+    const workerSessionId = randomUUID();
+    const worker = spawn(process.execPath, ['-e', 'setTimeout(() => {}, Number(process.argv[1]) * 1000)', token[1], '-p', '--session-id', workerSessionId], { argv0: 'claude', detached: true, stdio: 'ignore' });
+    worker.unref();
+    appendJsonLine(fakeClaudeLogFileNames.claudeWorkers, {
+      pid: process.pid,
+      workerPid: worker.pid ?? null,
+      sessionId: workerSessionId,
+      mark: process.env.CHARNESS_CONVERSATION_ID ?? null,
+      configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
+    });
+  }
+}
+
 async function runTurn(argv: readonly string[], sessionId: string, content: string, answeredContent: string = content): Promise<void> {
   recordTranscriptMessage(sessionId, content);
   writeTurnStart(argv, sessionId);
@@ -1581,6 +1604,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
   logRestoreContext(sessionId, 'turn');
   runSkillLoads(sessionId, content);
   startDetachedWorker(content);
+  startClaudeWorkers(content);
   emitUsageWindows(sessionId);
   const apiErrorOncePath = path.join(getStateDir(), fakeClaudeApiErrorOnceFileName);
   if (fs.existsSync(apiErrorOncePath)) {
