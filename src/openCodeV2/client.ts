@@ -1,0 +1,258 @@
+/**
+ * @description The bot's client of the OpenCode 2 server API (`/api/*` of the pinned release, `pin.ts`): every call the adapter,
+ * the model pickers and `/workers` make goes through ONE {@link OpenCodeV2Client}, which owns
+ *
+ *   • the credential: HTTP Basic `opencode:<password>` (the server's `OPENCODE_PASSWORD`);
+ *   • the location shapes (TGC-88 Appendix A): a body `location: { directory }` where a call creates (a session), a deep-object
+ *     query `location[directory]=` where it reads a folder's view (models, providers, config, MCP, skills, RPC);
+ *   • the `{ data }` envelope of every answer and cursor paging (`cursor.next` / `cursor.previous`);
+ *   • errors as {@link OpenCodeV2HttpError}: the HTTP status, the server's `_tag` (`SessionNotFoundError`, `ConflictError`, …)
+ *     and message — a caller tells «admitted already» (409) or «gone» (404) apart without parsing text.
+ *
+ * Types are hand-written from the pin's OpenAPI and proven on the real binary (`openCodeV2ClientLive.test.ts`), not taken from
+ * `@opencode/client` (its types bring Effect 4 schemas into the build). Only the fields the bot reads are typed; the rest stays.
+ */
+
+/** A folder a session lives in, as the server returns it. */
+export interface OpenCodeV2Location {
+  directory: string;
+}
+
+/** A model choice: provider, model and optional variant (the effort). */
+export interface OpenCodeV2ModelRef {
+  providerID: string;
+  id: string;
+  variant?: string;
+}
+
+export interface OpenCodeV2ServerInfo {
+  version: string;
+  pid: number;
+  urls: string[];
+}
+
+export interface OpenCodeV2SessionInfo {
+  id: string;
+  parentID?: string | null;
+  projectID: string;
+  title?: string | null;
+  agent?: string | null;
+  model?: OpenCodeV2ModelRef | null;
+  location: OpenCodeV2Location;
+  time: { created: number; updated: number };
+  tokens?: { input: number; output: number; reasoning: number; cache: { read: number; write: number } };
+}
+
+/** One stored message of a session (`type` tells user / assistant / compaction / idle / …); fields beyond these stay as sent. */
+export interface OpenCodeV2Message {
+  id: string;
+  type: string;
+  time: { created: number; [key: string]: number };
+  [key: string]: unknown;
+}
+
+export interface OpenCodeV2ModelVariant {
+  id: string;
+  [key: string]: unknown;
+}
+
+export interface OpenCodeV2ModelInfo {
+  id: string;
+  modelID: string;
+  providerID: string;
+  name: string;
+  family?: string;
+  status: 'alpha' | 'beta' | 'deprecated' | 'active';
+  enabled: boolean;
+  variants: OpenCodeV2ModelVariant[];
+  limit: { context?: number; input?: number; output?: number };
+}
+
+/** A user item the server admitted into a session's inbox (the answer of a prompt). */
+export interface OpenCodeV2InboxUser {
+  id: string;
+  sessionID: string;
+  type: 'user';
+  delivery: string;
+  time: { created: number };
+}
+
+/** One page of a paged list and the cursors around it. */
+export interface OpenCodeV2Page<T> {
+  data: T[];
+  cursor: { previous?: string | null; next?: string | null };
+}
+
+/** A failed call: the HTTP status and what the server said. */
+export class OpenCodeV2HttpError extends Error {
+  constructor(
+    readonly method: string,
+    readonly path: string,
+    readonly status: number,
+    /** The server's error tag (`SessionNotFoundError`, `ConflictError`, …); `null` when the body was not a tagged error. */
+    readonly tag: string | null,
+    readonly serverMessage: string,
+  ) {
+    super(`OpenCode ${method} ${path} → ${status}${tag ? ` ${tag}` : ''}: ${serverMessage}`);
+    this.name = 'OpenCodeV2HttpError';
+  }
+}
+
+/** @description Is `error` the server's answer `status` (and `tag`, when given)? */
+export function checkIsOpenCodeV2Error(error: unknown, status: number, tag?: string): error is OpenCodeV2HttpError {
+  return error instanceof OpenCodeV2HttpError && error.status === status && (tag === undefined || error.tag === tag);
+}
+
+export interface OpenCodeV2ClientOptions {
+  baseUrl: string;
+  password: string;
+  /** Deadline of one call (default 30 s); a stream is not subject to it. */
+  timeoutMs?: number;
+  fetch?: typeof fetch;
+}
+
+type QueryValue = string | number | boolean | undefined | null;
+
+export interface OpenCodeV2RequestOptions {
+  query?: Record<string, QueryValue>;
+  /** Sent as `location[directory]=` (deep object). */
+  locationDirectory?: string;
+  body?: unknown;
+  /** Answers with no `data` envelope (204, or a body that is not wrapped) are returned as `undefined` / as sent. */
+  isUnwrapped?: boolean;
+}
+
+const serverUsername = 'opencode';
+const defaultTimeoutMs = 30_000;
+
+/** @description `?a=1&location[directory]=…` — the query string of a call. */
+export function buildOpenCodeV2Query(query: Record<string, QueryValue> = {}, locationDirectory?: string): string {
+  const parts: string[] = [];
+  for (const [name, value] of Object.entries(query)) {
+    if (value === undefined || value === null) continue;
+    parts.push(`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`);
+  }
+  if (locationDirectory !== undefined) parts.push(`location%5Bdirectory%5D=${encodeURIComponent(locationDirectory)}`);
+  return parts.length === 0 ? '' : `?${parts.join('&')}`;
+}
+
+/** @description The `authorization` header value for a server password. */
+export function getOpenCodeV2Authorization(password: string): string {
+  return `Basic ${Buffer.from(`${serverUsername}:${password}`).toString('base64')}`;
+}
+
+export class OpenCodeV2Client {
+  readonly baseUrl: string;
+  readonly authorization: string;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: OpenCodeV2ClientOptions) {
+    this.baseUrl = options.baseUrl.replace(/\/$/, '');
+    this.authorization = getOpenCodeV2Authorization(options.password);
+    this.timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
+    this.fetchImpl = options.fetch ?? fetch;
+  }
+
+  /** @description One call; resolves with `data` of the envelope (or the body as sent with `isUnwrapped`). */
+  async request<T>(method: string, path: string, options: OpenCodeV2RequestOptions = {}): Promise<T> {
+    const url = `${this.baseUrl}${path}${buildOpenCodeV2Query(options.query, options.locationDirectory)}`;
+    const response = await this.fetchImpl(url, {
+      method,
+      headers: { authorization: this.authorization, ...(options.body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    const text = await response.text();
+    const parsed = parseJson(text, response.headers.get('content-type'));
+    if (!response.ok) {
+      const record = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
+      const tag = typeof record._tag === 'string' ? record._tag : null;
+      const message = typeof record.message === 'string' ? record.message : text.slice(0, 200);
+      throw new OpenCodeV2HttpError(method, path, response.status, tag, message);
+    }
+    if (options.isUnwrapped) return parsed as T;
+    if (typeof parsed !== 'object' || parsed === null || !('data' in parsed)) {
+      throw new OpenCodeV2HttpError(method, path, response.status, null, `the answer has no data envelope: ${text.slice(0, 200)}`);
+    }
+    return (parsed as { data: T }).data;
+  }
+
+  /** @description One page of a paged list (the whole envelope: `data` + `cursor`). */
+  async requestPage<T>(path: string, options: OpenCodeV2RequestOptions = {}): Promise<OpenCodeV2Page<T>> {
+    const page = await this.request<OpenCodeV2Page<T>>('GET', path, { ...options, isUnwrapped: true });
+    if (!Array.isArray(page?.data)) throw new OpenCodeV2HttpError('GET', path, 200, null, 'the page has no data list');
+    return { data: page.data, cursor: page.cursor ?? {} };
+  }
+
+  /**
+   * @description Every item of a paged list, following `cursor.next` from the first page (its `query`); stops at `maxItems`.
+   * A later page carries the first page's filters in its cursor, so only `cursor` (and `limit`) go with it.
+   */
+  async listAll<T>(path: string, query: Record<string, QueryValue>, maxItems = 1000): Promise<T[]> {
+    const items: T[] = [];
+    let page = await this.requestPage<T>(path, { query });
+    for (;;) {
+      items.push(...page.data);
+      const next = page.cursor.next;
+      if (!next || page.data.length === 0 || items.length >= maxItems) return items.slice(0, maxItems);
+      page = await this.requestPage<T>(path, { query: { cursor: next, limit: query.limit } });
+    }
+  }
+
+  getInfo(): Promise<OpenCodeV2ServerInfo> {
+    return this.request<OpenCodeV2ServerInfo>('GET', '/api/info', { isUnwrapped: true });
+  }
+
+  /** @description Create a session at `directory` (the body location); `id` makes a retry return the same session. */
+  createSession(input: { directory: string; id?: string; parentID?: string; title?: string; model?: OpenCodeV2ModelRef }): Promise<OpenCodeV2SessionInfo> {
+    const { directory, ...rest } = input;
+    return this.request<OpenCodeV2SessionInfo>('POST', '/api/session', { body: { ...rest, location: { directory } } });
+  }
+
+  getSession(sessionId: string): Promise<OpenCodeV2SessionInfo> {
+    return this.request<OpenCodeV2SessionInfo>('GET', `/api/session/${encodeURIComponent(sessionId)}`);
+  }
+
+  /** @description The sessions of one folder (or the children of `parentID`), newest first, every page. */
+  listSessions(filter: { directory?: string; parentID?: string; limit?: number }, maxItems?: number): Promise<OpenCodeV2SessionInfo[]> {
+    return this.listAll<OpenCodeV2SessionInfo>('/api/session', { directory: filter.directory, parentID: filter.parentID, limit: filter.limit, order: 'desc' }, maxItems);
+  }
+
+  /** @description A session's messages, newest first, every page up to `maxItems`. */
+  listMessages(sessionId: string, options: { limit?: number; type?: string } = {}, maxItems?: number): Promise<OpenCodeV2Message[]> {
+    return this.listAll<OpenCodeV2Message>(`/api/session/${encodeURIComponent(sessionId)}/message`, { limit: options.limit, type: options.type, order: 'desc' }, maxItems);
+  }
+
+  /** @description Admit a prompt with the bot's own message id (a retry with the same id returns the same item). */
+  prompt(sessionId: string, input: { id: string; text: string; delivery?: 'steer' | 'queue' }): Promise<OpenCodeV2InboxUser> {
+    return this.request<OpenCodeV2InboxUser>('POST', `/api/session/${encodeURIComponent(sessionId)}/prompt`, {
+      body: { id: input.id, text: input.text, delivery: input.delivery ?? 'steer' },
+    });
+  }
+
+  /** @description Stop the running execution; queued steering input waits (`resume=false`). */
+  interrupt(sessionId: string): Promise<{ interrupted: boolean }> {
+    return this.request<{ interrupted: boolean }>('POST', `/api/session/${encodeURIComponent(sessionId)}/interrupt`, { query: { resume: 'false' }, isUnwrapped: true });
+  }
+
+  /** @description Set the session's model (and variant = effort) for its next steps. */
+  async setModel(sessionId: string, model: OpenCodeV2ModelRef): Promise<void> {
+    await this.request<undefined>('POST', `/api/session/${encodeURIComponent(sessionId)}/model`, { body: { model }, isUnwrapped: true });
+  }
+
+  /** @description The chat models a folder may use (the catalog of the topic model picker and `/workers`). */
+  listModels(directory: string): Promise<OpenCodeV2ModelInfo[]> {
+    return this.request<OpenCodeV2ModelInfo[]>('GET', '/api/model', { locationDirectory: directory });
+  }
+}
+
+function parseJson(text: string, contentType: string | null): unknown {
+  if (!text) return undefined;
+  if (contentType !== null && !contentType.includes('json')) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}

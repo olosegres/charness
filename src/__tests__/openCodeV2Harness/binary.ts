@@ -12,11 +12,9 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-/** The one OpenCode 2 release Charness is built and tested against. */
-export const pinnedOpenCodeV2Version = '2.5.1';
+import { openCodeV2BinaryVariable, parseOpenCodeVersionOutput, pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
 
-/** The variable that names the pinned binary. */
-export const openCodeV2BinaryVariable = 'CHARNESS_OPENCODE2_BIN';
+export { openCodeV2BinaryVariable, pinnedOpenCodeV2Version };
 
 const versionReadTimeoutMs = 60_000;
 
@@ -60,7 +58,7 @@ function readBinaryVersion(binaryPath: string): string {
       env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...getIsolatedHomeEnvironment(home) },
       stdio: ['ignore', 'pipe', 'ignore'],
     });
-    return /v?(\d+\.\d+\.\d+[^\s]*)/.exec(output)?.[1] ?? '';
+    return parseOpenCodeVersionOutput(output);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

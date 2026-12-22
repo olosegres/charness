@@ -1,0 +1,27 @@
+# `openCodeV2/` — the bot's side of the OpenCode 2 API
+
+The move to OpenCode 2 (TGC-83; this part TGC-88). Not wired into the bot yet: the OpenCode adapter still speaks OpenCode 1
+until the 5.0 switch.
+
+## Scenarios
+
+- A topic runs OpenCode: the bot talks to the pinned OpenCode 2 server (`pin.ts`) over its `/api/*` routes through ONE
+  `OpenCodeV2Client` (`client.ts`) — sessions in the topic's folder, prompts with the bot's own message id, the model catalog of
+  the topic model picker and `/workers`.
+- The server at the configured URL is not the pinned OpenCode 2 (OpenCode 1, another release, a page that is no OpenCode API):
+  `serverCheck.ts` says which, and the topic is told in one line instead of failing silently.
+- The event stream is read by `events.ts`: one raw frame → one event the adapter acts on, its session, and the class of a
+  provider error (usage limit, hiccup, sign-in) from V2's structured error.
+
+## Contracts (measured on 2.5.1, `src/__tests__/openCodeV2Harness/*Live.test.ts`)
+
+- Credential: HTTP Basic `opencode:<OPENCODE_PASSWORD>`. Every answer is `{ data }`; lists add `cursor.{previous,next}` (a later
+  page takes only `cursor`, which carries the first page's filters).
+- Location: a create takes `location: { directory }` in the body; a folder's view (`/api/model`, providers, config, MCP, skills,
+  RPC) takes `location[directory]=` in the query. A folder that does not exist: 404 `LocationNotFoundError`.
+- A prompt with the bot's id: a retry with the same id in the same session answers 200 with the item admitted first; the same id
+  in another session answers 409 `ConflictError`. Both mean «admitted already» to the bot.
+- A create with the same session id returns the existing session.
+- `/global/health` (OpenCode 1's health route) answers no health JSON on OpenCode 2, so a V2 server is never taken for V1.
+- After a server restart on the same port, the first call may meet a pooled socket of the stopped process (ECONNRESET): a
+  connection error before any answer is safe to retry.
