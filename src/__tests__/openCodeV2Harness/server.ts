@@ -1,5 +1,5 @@
 /**
- * @description The ONE real-binary harness for OpenCode 2 (TGC-83: used by the adapter, plugin, accounts and switch work):
+ * @description The ONE real-binary harness for OpenCode 2 (shared by all work on it: the adapter, the plugin, the accounts, the switch):
  * `startOpenCodeV2Server` runs the PINNED binary (`binary.ts`) as `opencode serve` in a throwaway store — its own `HOME` and
  * four XDG folders under a fresh temp folder, an empty environment apart from what is listed here, a random server password,
  * a free loopback port — with the scripted model (`scriptedModel.ts`) as its only provider and default model. Nothing it does
@@ -9,7 +9,10 @@
  * What a test gets: `request` (JSON over HTTP with the server's Basic credential), one `events` stream opened at start,
  * the `model` (enqueue turns, read captured requests), project folders to use as session locations, `restart` (same store,
  * same port — a server restart between two steps of a test), `stop` (the whole process group, then any process still
- * running on this store, e.g. the PTY daemon). An extension (P2's plugin) passes `plugins` and `config`.
+ * running on this store, e.g. the PTY daemon). A test of an OpenCode plugin passes `plugins` and `config`.
+ *
+ * Nothing outlives a test: a start that fails stops what it had started before it rejects, and a run that is killed (a timeout,
+ * Ctrl+C) kills the servers it still has and deletes their stores on its way out (`liveStores`).
  *
  * Matches neither runner glob.
  */
@@ -20,7 +23,9 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { getIsolatedHomeEnvironment } from './binary';
-import { connectWithRetry, openEventStream, type OpenCodeV2EventStream } from './eventStream';
+import { exitOnSignal } from '../e2e/isolatedCharness';
+import { openEventStream, type OpenCodeV2EventStream } from './eventStream';
+import { openHttpResponse, readHttpBody } from './httpRequest';
 import { startScriptedModel, type ScriptedModelServer } from './scriptedModel';
 
 /** The provider and model id the scripted model is registered under. */
@@ -30,6 +35,9 @@ export const scriptedModelId = 'scripted-model';
 const serverUsername = 'opencode';
 const listenTimeoutMs = 60_000;
 const stopGraceMs = 10_000;
+const storeProcessesGoneTimeoutMs = 5_000;
+const storeProcessesPollMs = 50;
+const cleanupSignals: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const listeningPattern = /server listening on (http:\/\/\S+)/;
 
 /** A plugin entry of the V2 config: a path / package, or one with options. */
@@ -78,13 +86,78 @@ export interface OpenCodeV2Server {
 }
 
 /** @description `?location[directory]=<directory>` — how the V2 API takes a location in a query. */
-export function locationQuery(directory: string): string {
+export function getLocationQuery(directory: string): string {
   return `location%5Bdirectory%5D=${encodeURIComponent(directory)}`;
 }
 
-/** @description Start the pinned binary on a fresh store with the scripted model. */
+/** A store that still has to be removed, and the server process running on it, if any. */
+interface LiveStore {
+  root: string;
+  child?: ChildProcess;
+}
+
+/** The stores this test process has not removed yet: what its end, however it comes, must take along. */
+const liveStores = new Set<LiveStore>();
+
+/** The last resort, from `process.on('exit')`, where nothing asynchronous runs: kill the servers and delete the stores. */
+function removeLiveStoresSync(): void {
+  for (const { root, child } of liveStores) {
+    if (child?.pid !== undefined) signalGroup(child.pid, 'SIGKILL');
+    killStoreProcesses(root);
+    try {
+      removeStoreFolder(root);
+    } catch (error) {
+      console.error(`[openCodeV2Harness] the store ${root} could not be deleted:`, error);
+    }
+  }
+}
+
+function trackStore(store: LiveStore): void {
+  if (liveStores.size === 0) {
+    process.on('exit', removeLiveStoresSync);
+    for (const signal of cleanupSignals) process.on(signal, exitOnSignal);
+  }
+  liveStores.add(store);
+}
+
+function untrackStore(store: LiveStore): void {
+  if (!liveStores.delete(store) || liveStores.size > 0) return;
+  process.off('exit', removeLiveStoresSync);
+  for (const signal of cleanupSignals) process.off(signal, exitOnSignal);
+}
+
+/** A process killed a moment ago may still be writing into the folder, hence the retries. */
+function removeStoreFolder(root: string): void {
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
+/** @description Start the pinned binary on a fresh store with the scripted model; a start that fails leaves nothing behind. */
 export async function startOpenCodeV2Server(options: OpenCodeV2ServerOptions): Promise<OpenCodeV2Server> {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-')));
+  const store: LiveStore = { root: fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-'))) };
+  trackStore(store);
+  const cleanups: Array<() => Promise<void>> = [];
+  /** Undo what was started, last first, then delete the store; safe to call again. */
+  const stop = async () => {
+    for (let cleanup = cleanups.pop(); cleanup; cleanup = cleanups.pop()) await cleanup();
+    removeStoreFolder(store.root);
+    untrackStore(store);
+  };
+  try {
+    return await startOnStore(store, options, cleanups, stop);
+  } catch (error) {
+    try {
+      await stop();
+    } catch (cleanupError) {
+      // The start's own error is the one to report; the store stays tracked, so the process's exit tries again.
+      console.error('[openCodeV2Harness] the cleanup of a failed start failed too:', cleanupError);
+    }
+    throw error;
+  }
+}
+
+/** The start itself; everything it leaves running is registered in `cleanups` the moment it exists. */
+async function startOnStore(store: LiveStore, options: OpenCodeV2ServerOptions, cleanups: Array<() => Promise<void>>, stop: () => Promise<void>): Promise<OpenCodeV2Server> {
+  const { root } = store;
   const homeEnvironment = getIsolatedHomeEnvironment(root);
   for (const directory of Object.values(homeEnvironment)) fs.mkdirSync(directory, { recursive: true });
   const projects = (options.projects ?? ['project']).map((name) => {
@@ -93,8 +166,11 @@ export async function startOpenCodeV2Server(options: OpenCodeV2ServerOptions): P
     execFileSync('git', ['init', '--quiet', directory], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...homeEnvironment }, stdio: 'ignore' });
     return directory;
   });
-  const ownModel = options.model === undefined;
-  const model = options.model ?? await startScriptedModel();
+  let model = options.model;
+  if (!model) {
+    model = await startScriptedModel();
+    cleanups.push(model.close);
+  }
   writeConfig(homeEnvironment.XDG_CONFIG_HOME, model.baseUrl, options);
 
   const password = randomBytes(24).toString('base64url');
@@ -113,19 +189,18 @@ export async function startOpenCodeV2Server(options: OpenCodeV2ServerOptions): P
   fs.mkdirSync(environment.TMPDIR, { recursive: true });
 
   let logText = '';
-  let child: ChildProcess | undefined;
   let port = 0;
   let baseUrl = '';
   let events: OpenCodeV2EventStream | undefined;
 
   const launch = async () => {
-    const started = spawn(options.binaryPath, ['serve', '--hostname', '127.0.0.1', '--port', String(port)], {
+    const started = spawn(options.binaryPath, ['serve', '--hostname', '127.0.0.1', '--port', port.toString()], {
       cwd: projects[0],
       env: environment,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    child = started;
+    store.child = started;
     // Only THIS process's output can say it listens: after a restart the log still holds the previous process's line.
     let launchOutput = '';
     const listening = new Promise<string>((resolve, reject) => {
@@ -144,18 +219,16 @@ export async function startOpenCodeV2Server(options: OpenCodeV2ServerOptions): P
         logText += chunk.toString();
         launchOutput += chunk.toString();
       });
+      started.once('error', (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
       started.once('exit', (code, signal) => {
         clearTimeout(timer);
         reject(new Error(`opencode serve exited (${code ?? signal}) before listening:\n${launchOutput.slice(-2000)}`));
       });
     });
-    let url: string;
-    try {
-      url = await listening;
-    } catch (error) {
-      if (started.pid !== undefined) signalGroup(started.pid, 'SIGKILL');
-      throw error;
-    }
+    const url = await listening;
     baseUrl = url;
     port = Number(new URL(url).port);
     events = await openEventStream(baseUrl, authorization);
@@ -163,18 +236,19 @@ export async function startOpenCodeV2Server(options: OpenCodeV2ServerOptions): P
 
   const stopProcess = async () => {
     events?.close();
-    const running = child;
-    child = undefined;
+    const running = store.child;
+    store.child = undefined;
     if (running?.pid !== undefined && running.exitCode === null && running.signalCode === null) {
       const exited = new Promise<void>((resolve) => running.once('exit', () => resolve()));
       signalGroup(running.pid, 'SIGTERM');
-      const inTime = await Promise.race([exited.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), stopGraceMs))]);
+      const inTime = await Promise.race([exited.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), stopGraceMs).unref())]);
       if (!inTime) signalGroup(running.pid, 'SIGKILL');
       await exited;
     }
-    await killStoreProcesses(root);
+    await endStoreProcesses(root);
   };
 
+  cleanups.push(stopProcess);
   await launch();
 
   return {
@@ -192,26 +266,23 @@ export async function startOpenCodeV2Server(options: OpenCodeV2ServerOptions): P
     },
     log: () => logText,
     request: async <T>(method: string, pathAndQuery: string, body?: unknown): Promise<OpenCodeV2Response<T>> => {
-      const response = await connectWithRetry(() => fetch(`${baseUrl}${pathAndQuery}`, {
+      const response = await openHttpResponse({
         method,
+        url: `${baseUrl}${pathAndQuery}`,
         headers: { authorization, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         body: body === undefined ? undefined : JSON.stringify(body),
-      }));
-      const text = await response.text();
-      const contentType = response.headers.get('content-type') ?? '';
+      });
+      const text = await readHttpBody(response);
+      const contentType = response.headers['content-type'] ?? '';
       let json: T | undefined;
       if (contentType.includes('json')) json = JSON.parse(text) as T;
-      return { status: response.status, json, text, contentType };
+      return { status: response.statusCode ?? 0, json, text, contentType };
     },
     restart: async () => {
       await stopProcess();
       await launch();
     },
-    stop: async () => {
-      await stopProcess();
-      if (ownModel) await model.close();
-      fs.rmSync(root, { recursive: true, force: true });
-    },
+    stop,
   };
 }
 
@@ -247,19 +318,30 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
+function getStoreMarker(root: string): string {
+  return `XDG_DATA_HOME=${path.join(root, 'data')}`;
+}
+
 /**
- * @description Stop every process still running on this store (a daemon the server started in a session of its own,
+ * @description Kill every process still running on this store (a daemon the server started in a session of its own,
  * such as the PTY host): found by `XDG_DATA_HOME=<root>/data` in its environment — only this harness's processes carry it.
  */
-async function killStoreProcesses(root: string): Promise<void> {
-  const marker = `XDG_DATA_HOME=${path.join(root, 'data')}`;
-  const pids = listProcessesWithEnvironmentEntry(marker);
-  for (const pid of pids) {
+function killStoreProcesses(root: string): void {
+  for (const pid of listProcessesWithEnvironmentEntry(getStoreMarker(root))) {
     try {
       process.kill(pid, 'SIGKILL');
     } catch {
       // Gone already.
     }
+  }
+}
+
+/** @description {@link killStoreProcesses}, then wait until they are really gone. */
+async function endStoreProcesses(root: string): Promise<void> {
+  killStoreProcesses(root);
+  const deadline = Date.now() + storeProcessesGoneTimeoutMs;
+  while (listProcessesWithEnvironmentEntry(getStoreMarker(root)).length > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, storeProcessesPollMs));
   }
 }
 

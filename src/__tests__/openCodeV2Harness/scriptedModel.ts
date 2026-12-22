@@ -11,13 +11,14 @@
  *     fixed title, so a script never has to make room for it;
  *   • a primary call with an empty queue is answered with an HTTP 500 and listed in `unscripted`, so a test sees an
  *     unplanned model call instead of a hang;
- *   • {@link ScriptedModelOptions.respond} lets a test answer a request itself (P2's compaction requests, for one).
+ *   • {@link ScriptedModelOptions.respond} lets a test answer a request itself (the Charness plugin's compaction requests, for one).
  *
  * Loopback only; nothing leaves the machine. Matches neither runner glob.
  */
 
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { readHttpBody } from './httpRequest';
 
 /** One answer to one model call. */
 export type ScriptedTurn =
@@ -124,12 +125,12 @@ export async function startScriptedModel(options: ScriptedModelOptions = {}): Pr
   const server = http.createServer((request, response) => {
     void handle(request, response).catch((error: unknown) => {
       if (!response.headersSent) response.writeHead(500, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ error: { message: `scripted model failed: ${String(error)}` } }));
+      response.end(JSON.stringify({ error: { message: `scripted model failed: ${error instanceof Error ? error.message : 'unknown error'}` } }));
     });
   });
 
   const handle = async (request: http.IncomingMessage, response: http.ServerResponse) => {
-    const text = await readBody(request);
+    const text = await readHttpBody(request);
     const body = parseBody(text);
     const captured: CapturedModelRequest = {
       kind: checkIsTitleRequest(body) ? 'title' : 'primary',
@@ -195,12 +196,6 @@ function checkIsTitleRequest(body: ModelRequestBody): boolean {
   if (typeof first !== 'object' || first === null) return false;
   const content = (first as { content?: unknown }).content;
   return typeof content === 'string' && content.startsWith(titleRequestMarker);
-}
-
-async function readBody(request: http.IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-  return Buffer.concat(chunks).toString('utf8');
 }
 
 function parseBody(text: string): ModelRequestBody {

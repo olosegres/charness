@@ -17,7 +17,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { pinnedOpenCodeV2Version, resolveOpenCodeV2Binary } from './binary';
 import { getEventSessionId, type OpenCodeV2Event } from './eventStream';
-import { listProcessesWithEnvironmentEntry, locationQuery, scriptedModelId, startOpenCodeV2Server, type OpenCodeV2Server } from './server';
+import { listProcessesWithEnvironmentEntry, getLocationQuery, scriptedModelId, startOpenCodeV2Server, type OpenCodeV2Server } from './server';
 
 const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 180_000;
@@ -127,7 +127,7 @@ describe('the OpenCode 2 live harness', { skip: binary.skipReason, timeout: 10 *
     await server.events.waitFor(isOfSession(session.id, 'session.execution.interrupted'), { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.interrupted' });
   });
 
-  test('a restart keeps the store and its new event stream sees a turn; stop leaves no process behind', async () => {
+  test('a restart keeps the store and its new event stream sees a turn', async () => {
     const session = await createSession();
     await server.restart();
     // The new process's own stream: a turn after the restart is seen whole (a stream opened before the new server listened would not be).
@@ -135,12 +135,17 @@ describe('the OpenCode 2 live harness', { skip: binary.skipReason, timeout: 10 *
     const start = server.events.events.length;
     await prompt(session.id, 'are you back?');
     await server.events.waitFor(isOfSession(session.id, 'session.execution.succeeded'), { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.succeeded after the restart' });
-    const listed = await server.request<DataEnvelope<SessionInfo[]>>('GET', `/api/session?${locationQuery(server.projects[0])}`);
+    const listed = await server.request<DataEnvelope<SessionInfo[]>>('GET', `/api/session?${getLocationQuery(server.projects[0])}`);
     assert.equal(listed.status, 200, listed.text);
     assert.ok(listed.json?.data.some((entry) => entry.id === session.id), listed.text.slice(0, 500));
+  });
 
+  // The processes are found through Linux's /proc; elsewhere the list is always empty and would prove nothing.
+  test('stop leaves no process behind', { skip: process.platform === 'linux' ? false : 'finding a store\'s processes needs /proc (Linux)' }, async () => {
     const marker = `XDG_DATA_HOME=${path.join(server.root, 'data')}`;
+    assert.notDeepEqual(listProcessesWithEnvironmentEntry(marker), [], 'the running server is found by its store');
     await server.stop();
     assert.deepEqual(listProcessesWithEnvironmentEntry(marker), []);
+    assert.equal(fs.existsSync(server.root), false);
   });
 });

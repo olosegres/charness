@@ -6,6 +6,8 @@
  * Matches neither runner glob.
  */
 
+import { openHttpResponse } from './httpRequest';
+
 /** One V2 event as the server sends it. */
 export interface OpenCodeV2Event {
   id?: string;
@@ -19,7 +21,7 @@ export interface OpenCodeV2Event {
 
 export interface OpenCodeV2EventStream {
   readonly events: readonly OpenCodeV2Event[];
-  /** Resolves with the first event (from `fromIndex` on) that matches, waiting up to `timeoutMs`. */
+  /** Resolves with the first event (from `fromIndex` on) that matches, waiting up to `timeoutMs`; rejects at once when the stream has ended. */
   waitFor(predicate: (event: OpenCodeV2Event) => boolean, options?: { timeoutMs?: number; fromIndex?: number; label?: string }): Promise<OpenCodeV2Event>;
   /** Events of one session (by `data.sessionID`, or `data.form.sessionID` for forms). */
   ofSession(sessionId: string): OpenCodeV2Event[];
@@ -39,93 +41,103 @@ export function getEventSessionId(event: OpenCodeV2Event): string | undefined {
   return undefined;
 }
 
-const connectAttempts = 3;
-const connectRetryPauseMs = 200;
+/** Someone waiting for an event: looks at what is stored, or is told that nothing more will come. */
+interface EventWaiter {
+  check(): void;
+  fail(reason: string): void;
+}
 
-/**
- * @description A connection error (`fetch failed`) is tried again, a bounded number of times: right after a server restart on the
- * same port, Node's fetch first reuses a pooled keep-alive socket of the stopped process and gets ECONNRESET. Such a request never
- * reached the server, so trying it again cannot repeat it.
- */
-export async function connectWithRetry(connect: () => Promise<Response>): Promise<Response> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await connect();
-    } catch (error) {
-      if (attempt >= connectAttempts || !(error instanceof TypeError)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, connectRetryPauseMs));
-    }
+/** @description The event of one SSE frame, `undefined` for a comment (a heartbeat); throws on a frame that is no V2 event. */
+function parseFrame(frame: string): OpenCodeV2Event | undefined {
+  const data = frame.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n');
+  if (!data) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    throw new Error(`malformed frame: ${data.slice(0, 200)}`);
   }
+  if (typeof parsed !== 'object' || parsed === null || typeof (parsed as { type?: unknown }).type !== 'string') {
+    throw new Error(`a frame without an event type: ${data.slice(0, 200)}`);
+  }
+  const event = parsed as OpenCodeV2Event;
+  return { ...event, data: event.data ?? {} };
 }
 
 /**
  * @description Subscribe to `<baseUrl>/api/event` with the server's `authorization` header; resolves once the server has
- * answered with the stream (its `server.connected` frame is the first stored event).
+ * answered with the stream (its `server.connected` frame is the first stored event). When the stream ends — closed by the test,
+ * the server gone, a malformed frame — every pending and later `waitFor` that has no match stored fails at once with the reason.
  */
 export async function openEventStream(baseUrl: string, authorization: string): Promise<OpenCodeV2EventStream> {
   const events: OpenCodeV2Event[] = [];
-  const waiters = new Set<() => void>();
-  const controller = new AbortController();
-  const response = await connectWithRetry(() => fetch(`${baseUrl}/api/event`, {
+  const waiters = new Set<EventWaiter>();
+  let endReason: string | undefined;
+  const response = await openHttpResponse({
+    method: 'GET',
+    url: `${baseUrl}/api/event`,
     headers: { authorization, accept: 'text/event-stream' },
-    signal: controller.signal,
-  }));
-  if (response.status !== 200 || !response.body) throw new Error(`GET /api/event answered ${response.status}`);
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
+  });
+  if (response.statusCode !== 200) {
+    response.destroy();
+    throw new Error(`GET /api/event answered ${response.statusCode}`);
+  }
 
-  const store = (frame: string) => {
-    const data = frame.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n');
-    if (!data) return;
-    const parsed: unknown = JSON.parse(data);
-    if (typeof parsed !== 'object' || parsed === null || typeof (parsed as { type?: unknown }).type !== 'string') return;
-    const event = parsed as OpenCodeV2Event;
-    events.push({ ...event, data: event.data ?? {} });
-    for (const waiter of [...waiters]) waiter();
+  const end = (reason: string) => {
+    if (endReason !== undefined) return;
+    endReason = reason;
+    response.destroy();
+    for (const waiter of [...waiters]) waiter.fail(`the event stream ended (${reason})`);
   };
 
-  void (async () => {
+  const readFrames = async () => {
+    response.setEncoding('utf8');
     let buffer = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) return;
-      buffer += decoder.decode(value, { stream: true });
-      let boundary = buffer.indexOf('\n\n');
-      while (boundary >= 0) {
-        store(buffer.slice(0, boundary));
-        buffer = buffer.slice(boundary + 2);
-        boundary = buffer.indexOf('\n\n');
+    for await (const chunk of response) {
+      const frames = `${buffer}${chunk}`.split('\n\n');
+      buffer = frames.pop() ?? '';
+      for (const frame of frames) {
+        const event = parseFrame(frame);
+        if (!event) continue;
+        events.push(event);
+        for (const waiter of [...waiters]) waiter.check();
       }
     }
-  })().catch(() => {
-    // The stream ends when the test closes it or the server stops; a waiter then times out with its own message.
-  });
+  };
+  readFrames().then(
+    () => end('the server ended the stream'),
+    (error: Error) => end(error.message),
+  );
 
   return {
     events,
     waitFor: (predicate, options = {}) => new Promise((resolve, reject) => {
       const timeoutMs = options.timeoutMs ?? 60_000;
       let checkedUpTo = options.fromIndex ?? 0;
-      const check = () => {
-        for (; checkedUpTo < events.length; checkedUpTo += 1) {
-          const event = events[checkedUpTo];
-          if (!predicate(event)) continue;
-          clearTimeout(timer);
-          waiters.delete(check);
-          resolve(event);
-          return;
-        }
+      const settle = () => {
+        clearTimeout(timer);
+        waiters.delete(waiter);
       };
-      const timer = setTimeout(() => {
-        waiters.delete(check);
+      const fail = (reason: string) => {
+        settle();
         const seen = events.slice(-15).map((event) => event.type).join(', ');
-        reject(new Error(`event ${options.label ?? '(predicate)'} did not come within ${timeoutMs} ms; last events: ${seen}`));
-      }, timeoutMs);
-      waiters.add(check);
+        reject(new Error(`event ${options.label ?? '(predicate)'} did not come: ${reason}; last events: ${seen}`));
+      };
+      const check = () => {
+        const index = events.findIndex((event, position) => position >= checkedUpTo && predicate(event));
+        checkedUpTo = events.length;
+        if (index < 0) return;
+        settle();
+        resolve(events[index]);
+      };
+      const waiter: EventWaiter = { check, fail };
+      const timer = setTimeout(() => fail(`not within ${timeoutMs} ms`), timeoutMs);
+      waiters.add(waiter);
       check();
+      if (endReason !== undefined && waiters.has(waiter)) fail(`the event stream ended (${endReason})`);
     }),
     ofSession: (sessionId) => events.filter((event) => getEventSessionId(event) === sessionId),
     toJsonl: () => events.map((event) => JSON.stringify(event)).join('\n') + '\n',
-    close: () => controller.abort(),
+    close: () => end('the test closed it'),
   };
 }
