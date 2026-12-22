@@ -180,7 +180,8 @@ host» (its `AuthorizedKeysFile` pointed at a temp `.ssh`) and `charness-runner`
 `fakeroot`: root, a second account and the service manager are stand-ins in `runnerAdminLineE2e/` (`sudo` runs the line under `fakeroot`, `sudo -u <account> -H` hands a
 command to the real user with the stand-in account's `HOME`, and plants a trap in the account's launcher that fails the flow if root ever starts it); everything else — the line's own `sh`, the download, the pairing, the install of the runner program (a stand-in `npm` that is a `#!/usr/bin/env node` script, run for real on a PATH without Node), the root step, the service install — is real. Same tools, same local skip and CI failure.
 
-The OpenCode 2 real-binary tests (`*Live.test.ts`, `yarn test:live`, left out of `yarn test`) run the PINNED OpenCode 2 binary
+The OpenCode 2 real-binary tests (`yarn test:live`, left out of `yarn test`: every `*Live.test.ts` except those in
+`src/__tests__/live/`, which need real accounts or engines and are run directly) run the PINNED OpenCode 2 binary
 that `CHARNESS_OPENCODE2_BIN` names (never in the repo) on a throwaway store with a scripted loopback model; unset, they fail
 with a message (on CI they are skipped). Every change to code that talks to OpenCode 2 runs them before its push. The harness
 and its rules: `src/__tests__/openCodeV2Harness/README.md`.
