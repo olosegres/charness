@@ -22,6 +22,7 @@ import { checkIsLimitReminderChoice, limitReminderChoices, type LimitReminderCho
 import { todoReminderDefaultMinutes, type TodoReminderSettings } from './todos/nag';
 import { questionWaitChoices, type QuestionWaitChoice } from './utils/questionWaitChoices';
 import type { TopicStatusPrefs } from './utils/topicIndicatorPlan';
+import { noTopicIsolation, type TopicIsolation, type TopicRef } from './utils/topicIsolation';
 import { defaultUserIdleCompactionMinutes, maxContextCapTokens, maxUserIdleCompactionMinutes, minContextCapTokens } from './utils/compactOnIdle';
 
 /**
@@ -37,7 +38,8 @@ import { defaultUserIdleCompactionMinutes, maxContextCapTokens, maxUserIdleCompa
  * effort per worker role, `/workers` — only the roles the operator changed, `utils/workerRoles.ts`) and `compaction` (how long after
  * a person's last message a live conversation is compacted, and the context cap of a conversation's launch — `/compact_on_idle` in
  * General), `jiraIssueUpdates` (the caps on one Jira issue's updates from comments, per rolling hour and 24 h — hand-edited only) and
- * `accountLoad` (the places per Claude account and the workers per conversation — `/limits_autoswitch` in General, `accountLoad/`).
+ * `accountLoad` (the places per Claude account and the workers per conversation — `/limits_autoswitch` in General, `accountLoad/`),
+ * `devOnlyTopic` / `ignoredTopics` (which topics this instance touches, for live checks — hand-edited only, `utils/topicIsolation.ts`).
  *
  * Validation is strict and all-or-nothing, like `stt.json`: a typo is an error that NAMES the field. Unlike
  * `stt.json`, an invalid file is NOT served from its last good copy — the built-in defaults apply and one error
@@ -95,6 +97,13 @@ export interface InstanceSettings {
    * detached workers one conversation runs at once; `0` = off, `null` = not set (off).
    */
   accountLoad: AccountLoadSettingsFile;
+  /**
+   * The topics this instance touches (`utils/topicIsolation.ts`), for live checks of a build in a group another instance serves:
+   * `devOnlyTopic` — ONLY that topic (nothing else is handled or posted to), `null` = off; `ignoredTopics` — never these (no
+   * reaction, no post). Hand-edited only.
+   */
+  devOnlyTopic: TopicRef | null;
+  ignoredTopics: TopicRef[];
 }
 
 /** @name AccountLoadSettingsFile @description `settings.json`'s `accountLoad` as the file says it; `null` = not set. */
@@ -184,6 +193,12 @@ function writeStoredWorkerRoleValue(value: WorkerRoleValue): StoredWorkerRoleVal
   return { cli: 'opencode', model: value.model, ...(value.effort === null ? {} : { effort: value.effort }) };
 }
 
+/** A topic of `devOnlyTopic` / `ignoredTopics`: the chat's id and the forum topic's id (General = 1). */
+const topicRefSchema = z.strictObject({
+  chatId: z.number().int(),
+  topicId: z.number().int().min(1),
+});
+
 const rawSettingsSchema = z.strictObject({
   defaultEffort: z.enum(claudeEffortLevels).optional(),
   autoUpdate: z.enum(autoUpdateModes).optional(),
@@ -232,11 +247,16 @@ const rawSettingsSchema = z.strictObject({
     /** `0` = off. */
     maxWorkersPerConversation: z.number().int().min(0).max(accountLoadCapUpperBound).optional(),
   }).optional(),
+  devOnlyTopic: topicRefSchema.optional(),
+  ignoredTopics: z.array(topicRefSchema).optional(),
+}).refine((settings) => settings.devOnlyTopic === undefined || (settings.ignoredTopics?.length ?? 0) === 0, {
+  message: 'devOnlyTopic and ignoredTopics exclude each other: set one of them',
+  path: ['ignoredTopics'],
 });
 
 /** @description The settings of an instance that has no `settings.json`: nothing set. */
 export function createEmptyInstanceSettings(): InstanceSettings {
-  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, openCodeWorkerRoot: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null }, jiraIssueUpdates: { perHour: null, per24h: null }, accountLoad: { maxPerAccount: null, maxWorkersPerConversation: null } };
+  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, openCodeWorkerRoot: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null }, jiraIssueUpdates: { perHour: null, per24h: null }, accountLoad: { maxPerAccount: null, maxWorkersPerConversation: null }, devOnlyTopic: null, ignoredTopics: [] };
 }
 
 /**
@@ -276,6 +296,8 @@ export function validateInstanceSettings(parsedJson: object): ConfigValidation<I
         maxPerAccount: parsed.data.accountLoad?.maxPerAccount ?? null,
         maxWorkersPerConversation: parsed.data.accountLoad?.maxWorkersPerConversation ?? null,
       },
+      devOnlyTopic: parsed.data.devOnlyTopic ?? null,
+      ignoredTopics: (parsed.data.ignoredTopics ?? []).map((topic) => ({ ...topic })),
     },
   };
 }
@@ -359,6 +381,8 @@ export function saveInstanceSettings(filePath: string, settings: InstanceSetting
           ...(settings.accountLoad.maxWorkersPerConversation === null ? {} : { maxWorkersPerConversation: settings.accountLoad.maxWorkersPerConversation }),
         },
       }),
+    ...(settings.devOnlyTopic === null ? {} : { devOnlyTopic: { chatId: settings.devOnlyTopic.chatId, topicId: settings.devOnlyTopic.topicId } }),
+    ...(settings.ignoredTopics.length === 0 ? {} : { ignoredTopics: settings.ignoredTopics.map((topic) => ({ chatId: topic.chatId, topicId: topic.topicId })) }),
   };
   const validation = validateInstanceSettings(body);
   if (!validation.ok) throw new Error(`refusing to write an invalid ${instanceSettingsFileName}: ${validation.errors.join('; ')}`);
@@ -508,6 +532,28 @@ export function createLimitRemindersSettingsReader(getFilePath: () => string, lo
  */
 export function createRunnerHostReader(getFilePath: () => string, logError: (line: string) => void): () => HubAddress | null {
   return createSettingsPartReader(getFilePath, logError, (settings) => settings.runnerHost);
+}
+
+/**
+ * @description The reader of the topic isolation (`utils/topicIsolation.ts`): `devOnlyTopic` / `ignoredTopics`, re-read when the file
+ * changes — a hand edit applies at the next update or call. FAIL-CLOSED: while the file is invalid, the isolation of its last valid
+ * read in this process stays in force (a broken edit must never let an isolated instance touch every topic); with none read yet it is
+ * off. `logError` gets ONE line per distinct broken state (not one per read).
+ */
+export function createTopicIsolationReader(getFilePath: () => string, logError: (line: string) => void): () => TopicIsolation {
+  let lastValid: TopicIsolation = noTopicIsolation;
+  return () => {
+    const load = loadInstanceSettings(getFilePath());
+    if (load.status === 'invalid') {
+      if (!reportedInvalidLoads.has(load)) {
+        reportedInvalidLoads.add(load);
+        logError(`[Settings] ${load.errors.join('; ')} (the topic isolation read last stays in force until it is fixed)`);
+      }
+      return lastValid;
+    }
+    lastValid = { devOnlyTopic: load.config.devOnlyTopic, ignoredTopics: load.config.ignoredTopics };
+    return lastValid;
+  };
 }
 
 export const readOpenCodeWorkerRoot = createSettingsPartReader(() => getInstanceSettingsPath(), (line) => console.error(line), settings => settings.openCodeWorkerRoot);

@@ -244,6 +244,8 @@ import {
   parseConnectors,
 } from './platform/connectorSet';
 import { installTelegramCallGuard } from './connectors/telegram/telegramCallGuard';
+import { createTopicIsolationGate } from './connectors/telegram/topicIsolationGate';
+import { checkIsTopicActive, describeTopicIsolation } from './utils/topicIsolation';
 import { createBotApiHttpAgent, createBotApiHttpsAgent, wireBotApiClient } from './connectors/telegram/botApiConnection';
 import { getPersistedConversations, getUnservedStateError } from './platform/unservedStateGuard';
 import { buildJiraContextPreamble } from './connectors/jira/contextPreamble';
@@ -384,7 +386,7 @@ import {
 } from './utils/claudeLivenessAction';
 import { formatIsoLocalOffset } from './utils/isoTimestamp';
 import { getThreadEffortView, setInstanceDefaultEffortReader, type ThreadEffortView } from './effortLevels';
-import { createAccountLoadSettingsReader, createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTodoSettingsReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot, saveInstanceSettingsChange } from './instanceSettings';
+import { createAccountLoadSettingsReader, createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTodoSettingsReader, createTopicIsolationReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot, saveInstanceSettingsChange } from './instanceSettings';
 import { readTaskAgentLimit, type TaskAgentLimitSources } from './trackers/taskAgentLimit';
 import { TaskAgentSlots, checkIsSlotHoldingRequest } from './trackers/taskAgentSlots';
 import { TaskPause, taskPauseCompactionThresholdTokens, type TaskPauseContinuePrompt } from './trackers/taskPause';
@@ -951,6 +953,13 @@ const firstUpdateBatch = installFirstUpdateBatchNote(bot.telegram);
 // so the trace records the payload actually sent.
 installLinkPreviewSuppression(bot.telegram);
 
+// The topic isolation (`settings.json` `devOnlyTopic` / `ignoredTopics`, `utils/topicIsolation.ts`): no Bot API call reaches a topic
+// this instance must not touch, whichever poster made it. Outside the trace wrap, so a refused call never shows as sent; the
+// per-update clients get it in the first `bot.use` below.
+const readTopicIsolation = createTopicIsolationReader(() => getInstanceSettingsPath(), (line) => console.error(line));
+const topicIsolationGate = createTopicIsolationGate(readTopicIsolation);
+topicIsolationGate.install(bot.telegram);
+
 // OUTERMOST: an instance that does not serve Telegram must never reach the Bot
 // API — a call slipping through fails loudly before anything is sent.
 if (!ENV.isTelegramServed) installTelegramCallGuard(bot.telegram);
@@ -1018,8 +1027,15 @@ function getOutboundFor(key: SessionKey): ConnectorOutbound {
   return getConnectorOutbound(connectorOutbounds, key);
 }
 
-/** The Telegram I/O primitives below return early for a conversation of another platform (D19). */
-const checkIsTelegramPrimitiveKey = createTelegramPrimitiveGuard();
+const checkIsTelegramConversationKey = createTelegramPrimitiveGuard();
+
+/**
+ * The Telegram I/O primitives below return early for a conversation of another platform (D19), and for a topic the topic
+ * isolation keeps this instance out of: an edit, a delete or a pin names a message only, which the Bot API call gate cannot
+ * place after a restart (the pinned status banner, a question's pin).
+ */
+const checkIsTelegramPrimitiveKey = (key: SessionKey, primitive: string): boolean =>
+  checkIsTelegramConversationKey(key, primitive) && checkIsKeyServedByIsolation(key);
 
 const adminCache = new AdminCache({
   // Routed through the connector's membership lookup rather than calling
@@ -1138,6 +1154,7 @@ const pairingRefusalTextKeys: Record<PairingRefusal, string> = {
 // `http://` root drops the agent again. Wire it before any handler can use it.
 bot.use((ctx, next) => {
   wireBotApiClient(ctx.telegram, telegramApiAgent);
+  topicIsolationGate.install(ctx.telegram);
   return next();
 });
 
@@ -1170,6 +1187,13 @@ bot.use(async (ctx, next) => {
     topicName: getForumTopicServiceName(message),
     tgDateSec: message?.date,
   });
+  return next();
+});
+
+// The topic isolation's inbound gate: an update of a topic this instance does not serve stops here — recorded by the trace above,
+// seen by no handler (no reply, no bind picker, no tap, no learning from it).
+bot.use(async (ctx, next) => {
+  if (!topicIsolationGate.checkIsUpdateActive(ctx.update)) return;
   return next();
 });
 
@@ -6928,6 +6952,11 @@ async function forwardPromptToAgent(
   sentAtMs?: number,
   options: PromptForwardOptions = {},
 ): Promise<LatePromptOutcome> {
+  // The topic isolation, at the one forward every prompt takes (`deliverPromptOrBuffer` refuses earlier, before any wake).
+  if (!checkIsKeyServedByIsolation(key)) {
+    console.log(`[topic-isolation] ${keyToString(key)}: a prompt for a topic this instance does not serve is not forwarded`);
+    return 'dropped';
+  }
   // The next turn begins: an agent that went wrong is no longer stuck (`checkIsTopicStuck`), and its name follows.
   if (topicsStuckUntilNextTurn.delete(keyToString(key))) topicIndicator.requestRefresh(key);
   // An adopted session replays what its process wrote during the downtime first: a prompt written meanwhile would reset
@@ -14015,7 +14044,19 @@ function deliverPromptOrBuffer(
   onBufferedSettled?: BufferedPromptSettled,
   options: PromptDeliveryOptions = {},
 ): Promise<PromptDelivery> {
+  // A topic this instance does not serve (`devOnlyTopic` / `ignoredTopics`) gets no prompt: no wake, scheduled run, reminder or
+  // catch-up makes its agent act. Nothing took it, as with no session.
+  if (!checkIsKeyServedByIsolation(key)) {
+    console.log(`[topic-isolation] ${keyToString(key)}: a prompt for a topic this instance does not serve is not delivered`);
+    return Promise.resolve('noSession');
+  }
   return deliverPromptWithDeps(promptDeliveryDeps, key, promptText, onBufferedSettled, options);
+}
+
+/** @description Does the topic isolation let this instance act in `key`'s topic? Every non-Telegram conversation is served. */
+function checkIsKeyServedByIsolation(key: SessionKey): boolean {
+  if (!checkIsTelegramKey(key)) return true;
+  return checkIsTopicActive(readTopicIsolation(), getTelegramChatId(key), getTelegramThreadId(key));
 }
 
 /**
@@ -19286,6 +19327,8 @@ export async function startBot(): Promise<void> {
   console.log(`Work root:        ${ENV.workRoot}`);
   console.log(`Default Claude backend: ${getDefaultClaudeBackendName()}`);
   console.log(`Available agents: ${getAvailableAdapters().map(a => a.name).join(', ')}`);
+  const topicIsolationText = describeTopicIsolation(readTopicIsolation());
+  if (topicIsolationText !== null) console.log(`Topic isolation:  ${topicIsolationText}`);
 
   // 1. State store. The `[startup] DATA_DIR=` shape is load-bearing: the
   // docs/troubleshooting.md's two-instances section tells the operator to compare this

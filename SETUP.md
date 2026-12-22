@@ -665,6 +665,8 @@ a hand edit applies to the next session start, no restart.
 | `jiraIssueUpdates` | The guard on one Jira issue's updates from comments ([Jira setup](#jira-setup)): `{ "perHour": 20, "per24h": 100 }` — past either, new comments on that issue wait until that window has room again, then reach the agent together; nothing is lost. It is there for a loop (an account that comments as the agent's own tools), never for busy work. Whole numbers from 1 to 10 000, each optional; set by hand — read at the next poll, so a raised number also releases an issue that is waiting. Leave one out and its default (20, 100) applies |
 | `runnerHost` | The address paired runners dial to reach this machine's ssh server: `{ "host": "203.0.113.5", "port": 22 }`. **`/runners` in General** asks for it the first time you pair a machine (proposing this machine's public address when it answers with its own ssh key) and keeps it; it can be edited by hand. Leave it out and `/runners` asks again |
 | `openCodeWorkerRoot` | Optional absolute path to the `opencode-worker` directory containing `accounts.json`, e.g. `"/srv/opencode-workers"`. For [ChatGPT limits](docs/commands.md#limits), prefer the registered OpenCode 2 worker with the same ID (`default` or the named login’s folder ID). Requires Node’s built-in SQLite support (on by default from 22.13). Without the setting or a usable worker login, Charness uses the original OpenCode login. |
+| `devOnlyTopic` | For a live check of a second instance (a test bot) in a group another instance serves: `{ "chatId": -1001111111111, "topicId": 42 }` (the forum topic's id; General is 1). The instance handles ONLY that topic: it reacts to nothing in General or any other topic and posts nothing there — no replies, notices, reminders, wakes or pins. Set by hand, applied at the next message or post, no restart. Excludes `ignoredTopics`. Off by default |
+| `ignoredTopics` | The other side of such a check, for the everyday instance: `[{ "chatId": -1001111111111, "topicId": 42 }]`. The instance neither reacts to nor posts anything in those topics — no reply, no bind picker, no wakes, scheduled runs, reminders, restart catch-ups, pins or status lines — and serves every other topic as usual. Set by hand, applied at once. Off by default |
 
 What a new Claude session starts with, first that exists: the topic's own `/effort` pick, the platform's default
 (a Jira conversation: `effort` in `jira.json`, `high` when absent — Jira never reads `defaultEffort`), `defaultEffort`,
@@ -676,7 +678,9 @@ General» drops the topic's pick (a live session is brought to the default at on
 
 The file is checked strictly: an unknown level or a mistyped key is logged once as `[Settings] settings.json
 defaultEffort: …` (naming the field, never echoing a value) and the built-in defaults apply until it is fixed — a
-stale copy of an earlier valid file is not used. A `/effort` tap in General over a broken file replaces it.
+stale copy of an earlier valid file is not used. A `/effort` tap in General over a broken file replaces it. The one
+exception is `devOnlyTopic` / `ignoredTopics`: while the file is broken, the isolation read last stays in force, so a typo never
+lets an isolated instance into every topic.
 
 ### Required files structure
 
