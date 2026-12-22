@@ -3,14 +3,14 @@
  * stop the bot (TGC-95: the first `getMe` after an update met ECONNRESET, the process exited and was down for about a minute): a network
  * failure, a 429 and a 5xx are tried again after a growing pause; a refused token (401 / 404) stops at once with a message that names the
  * setting to fix; any other answer is final and rethrown as before.
+ *
+ * That the real boot makes its calls through it: `staleConnectionRetryE2e.test.ts` › «boots although Telegram fails the first try…».
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import * as path from 'node:path';
 import {
   BotTokenRefusedError,
   bootRetryInitialDelayMs,
@@ -111,19 +111,5 @@ describe('callTelegramAtBoot', () => {
       assert.equal(call.getAttempts(), 1);
       assert.deepEqual(deps.sleeps, []);
     }
-  });
-});
-
-describe('the boot wiring in bot.ts', () => {
-  const botSource = readFileSync(path.join(__dirname, '..', 'bot.ts'), 'utf8');
-
-  it('every Bot API call made before polling goes through callTelegramAtBoot: getMe, the command menu and the webhook reset of launch', () => {
-    assert.match(botSource, /callTelegramAtBoot\('getMe', \(\) => bot\.telegram\.getMe\(\)\)/);
-    assert.match(botSource, /callTelegramAtBoot\('setMyCommands', \(\) => bot\.telegram\.setMyCommands\(COMMANDS_MENU\)\)/);
-    assert.match(botSource, /callTelegramAtBoot\('deleteWebhook', \(\) => bot\.telegram\.deleteWebhook\(/);
-  });
-
-  it('the getMe answer is handed to Telegraf, so launch does not ask for it again outside the retry', () => {
-    assert.match(botSource, /bot\.botInfo = botInfo;/);
   });
 });

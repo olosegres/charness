@@ -1,12 +1,15 @@
 /**
- * @description A Bot API connection that was closed under the bot, at PROCESS level: the BUILT charness started the way an
- * isolated instance is (`scripts/run-isolated.sh`) against the fake Bot API of `telegramE2e/fakeTelegram.ts`. The bot keeps
+ * @description A Bot API that fails the bot while it starts, and a connection closed under it later, at PROCESS level: the
+ * BUILT charness started the way an isolated instance is (`scripts/run-isolated.sh`) against the fake Bot API of
+ * `telegramE2e/fakeTelegram.ts`. The calls made before polling are tried again when Telegram fails them. Later the bot keeps
  * its connections to the Bot API pooled; the real server closes an idle one after a while, and a bot that was starved of CPU
  * for longer (a loaded host) writes its next request onto a pooled connection that is already closed. The request is never
  * processed, and the message it carried used to be lost — a send is not retried when its outcome is unknown, but here it is
  * known: nothing was applied. One flow, in order:
  *
- *   boot → a topic bound
+ *   boot, with the first try of each call made before polling (`getMe`, the command menu, the webhook reset) answered 502 → the
+ *     bot says it tries again and comes up, instead of exiting (which failures are retried, and how: `bootTelegramCall.test.ts`)
+ *   → a topic bound
  *   → a command is answered; its reply leaves a pooled connection behind
  *   → the fake hangs up on the NEXT send that rides a pooled connection, without processing it
  *     (`dropNextReusedConnectionRequest`: what the client sees of a connection closed a moment before its request landed)
@@ -62,6 +65,11 @@ const languagePickerCommand = '/language';
 const languagePickerMark = '🌐 Language:';
 const languageAutoButtonLabel = '✓ 🌐 Auto';
 
+/** The Bot API calls the bot makes before it polls, each of which must survive a failed first try. */
+const bootCallMethods = ['getMe', 'setMyCommands', 'deleteWebhook'];
+const badGatewayCode = 502;
+const badGatewayDescription = 'Bad Gateway';
+
 const bootTimeoutMs = 60 * 1000;
 const replyTimeoutMs = 20 * 1000;
 
@@ -85,7 +93,7 @@ function removeInstanceSync(): void {
   removeIsolatedInstanceSync(layout, charness);
 }
 
-describe('A send on a pooled Bot API connection that was closed under the bot, end to end: built charness, fake Bot API', () => {
+describe('A Bot API that fails at start, and a pooled connection closed under a send, end to end: built charness, fake Bot API', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
     layout = createIsolatedInstanceLayout('charness-stale-conn-', [topicFolder], getFlowDeadlineMs());
@@ -124,10 +132,22 @@ describe('A send on a pooled Bot API connection that was closed under the bot, e
     assert.deepEqual(listTmuxSessions([]), defaultTmuxSessionsBefore, 'the default tmux server was not touched');
   });
 
-  it('boots, binds the topic and answers a command, which leaves a pooled connection behind', async () => {
+  it('boots although Telegram fails the first try of every call made before polling: each is tried again, and the bot polls', async () => {
+    for (const method of bootCallMethods) {
+      // The localized command menus are optional calls of their own, made outside the retry: only the default menu's call is failed.
+      fakeTelegram.failNextCall(method, badGatewayDescription, (payload) => payload.language_code === undefined, badGatewayCode);
+    }
     charness = new IsolatedCharness(getLayout());
     const pollsBefore = fakeTelegram.listCalls('getUpdates').length;
     await charness.start(bootTimeoutMs, (runOutput) => runOutput.includes(launchLine) && fakeTelegram.listCalls('getUpdates').length > pollsBefore);
+    for (const method of bootCallMethods) {
+      const retryLine = `[boot] Telegram ${method} failed (${badGatewayCode}: ${badGatewayDescription}), retrying in 1 s (try 2)`;
+      assert.ok(getCharness().output.includes(retryLine), `the bot logged the retry of ${method}`);
+    }
+    assert.equal(fakeTelegram.listCalls('getMe').length, 2, 'the failed getMe and its retry: launch did not ask for it again, outside the retry');
+  });
+
+  it('binds the topic and answers a command, which leaves a pooled connection behind', async () => {
     await topic.sendAndAwaitReply(`/bind ${topicFolder}`, `Bound to \`${topicFolder}\``);
     await topic.sendAndAwaitReply(voiceScreenCommand, voiceScreenMark);
     assert.deepEqual(fakeTelegram.droppedRequests, [], 'nothing was hung up on yet');
