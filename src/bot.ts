@@ -296,6 +296,7 @@ import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMess
 import { addPendingOutput, checkHasPendingOutput, checkShouldMarkNewMessageAfterTurnEnd, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
 import { getCallerEditResult, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
 import { getFailedSendOutcome } from './connectors/telegram/telegramFailureRetry';
+import { callTelegramAtBoot } from './connectors/telegram/bootTelegramCall';
 import { releasePinnedNoticeSlot, surfacePinnedNotice, type PinnedNoticePorts, type PinnedNoticeSlots } from './connectors/telegram/pinnedNoticeSlot';
 import { glueBacklogFrames } from './connectors/telegram/outputBacklogGlue';
 import { checkShouldKeepTyping as checkShouldKeepTypingDecision } from './utils/typingActive';
@@ -19666,18 +19667,16 @@ export async function startBot(): Promise<void> {
   // daemons. If getMe fails, we should not leave an orphan opencode server.
   //    An instance without the telegram connector skips it (Jira plan J3, D9).
   if (ENV.isTelegramServed) {
+    // A dropped connection, a 429 or a 5xx is tried again until Telegram answers; a refused token stops the boot (TGC-95).
     console.log('Testing Telegram API connection...');
-    try {
-      const botInfo = await bot.telegram.getMe();
-      console.log(`Bot info: @${botInfo.username} (${botInfo.id})`);
-      await bot.telegram.setMyCommands(COMMANDS_MENU);
-      console.log('Bot commands menu set');
-      // The default is already usable. Do not delay polling or fail boot on an optional translated menu.
-      void setLocalizedCommandMenus(bot.telegram);
-    } catch (err) {
-      console.error('Failed to connect to Telegram API:', err);
-      throw err;
-    }
+    const botInfo = await callTelegramAtBoot('getMe', () => bot.telegram.getMe());
+    // Telegraf's `launch` asks for it only when it is not known yet: handed over, that one call is never made outside the retry.
+    bot.botInfo = botInfo;
+    console.log(`Bot info: @${botInfo.username} (${botInfo.id})`);
+    await callTelegramAtBoot('setMyCommands', () => bot.telegram.setMyCommands(COMMANDS_MENU));
+    console.log('Bot commands menu set');
+    // The default is already usable. Do not delay polling or fail boot on an optional translated menu.
+    void setLocalizedCommandMenus(bot.telegram);
   } else {
     console.log('[boot] telegram connector off: no Telegram connection, commands, banners, status or polling');
   }
@@ -20124,7 +20123,11 @@ export async function startBot(): Promise<void> {
     }
   }
   topicIndicator.start();
+  // `launch` resets the webhook before it polls, and a failure of that one call would end the boot: made here first, under the
+  // retry, it leaves `launch` a call that just went through (the same drop flag, so a cold start still drops what piled up).
+  // Inside the try: a refused token stops the OpenCode server like any failed launch.
   try {
+    await callTelegramAtBoot('deleteWebhook', () => bot.telegram.deleteWebhook({ drop_pending_updates: bootMode.dropPendingUpdates }));
     await bot.launch({
       dropPendingUpdates: bootMode.dropPendingUpdates,
       allowedUpdates: botAllowedUpdates,

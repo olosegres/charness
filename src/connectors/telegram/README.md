@@ -20,6 +20,10 @@ documented exemption). It translates telegraf updates into the core's `InboundEv
   `downloadFile` itself refuses `file:`). When the bot cannot read it (that disk is not
   its own, or it may not read the folder), the voice or file answer says what to fix in plain words — never the path, which holds the
   bot token.
+- **`bootTelegramCall.ts`:** the Bot API calls made at start before polling (`getMe`, the command menu, the webhook reset `bot.launch`
+  would otherwise make unguarded — `bot.ts` hands Telegraf the `getMe` answer so `launch` asks for nothing else) go through
+  `callTelegramAtBoot`: a failure a send would retry (`telegramFailureRetry.ts`: network, 429, 5xx) is tried again after a pause doubling
+  from 1 s to 30 s, for as long as it takes; 401 / 404 is a refused token (`BotTokenRefusedError`, stops the boot); any other answer is rethrown.
 - **`outbound.ts`:** ordinary turn content streams through the chat-mode transport below; content carrying
   `keepVisible` or tappable `options` finalizes in-flight output FIRST, then posts as its own message, then pins.
   `setActivity` `working` drives the typing loader, `starting` is ONE typing ping.
