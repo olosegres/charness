@@ -10,6 +10,7 @@
  */
 
 import { getErrorCode, getErrorRetryAfterSeconds, checkIsApiError } from '../../sendErrorClassifier';
+import { checkIsRecord } from '../../utils/checkIsRecord';
 import { checkIsTelegramFailureRetryable } from './telegramFailureRetry';
 
 /** The pause after the first failure. */
@@ -50,7 +51,7 @@ function getBootRetryDelayMs(failures: number): number {
 /** What a log line says about a failure: its Bot API code or its network code, and its message (Telegraf redacts the token in it). */
 function describeFailure(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
-  const code = (error as { code?: unknown }).code;
+  const code = checkIsRecord(error) ? error.code : undefined;
   return typeof code === 'string' && !error.message.includes(code) ? `${code}: ${error.message}` : error.message;
 }
 
