@@ -127,9 +127,14 @@ describe('the OpenCode 2 live harness', { skip: binary.skipReason, timeout: 10 *
     await server.events.waitFor(isOfSession(session.id, 'session.execution.interrupted'), { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.interrupted' });
   });
 
-  test('a restart keeps the store; stop leaves no process behind', async () => {
+  test('a restart keeps the store and its new event stream sees a turn; stop leaves no process behind', async () => {
     const session = await createSession();
     await server.restart();
+    // The new process's own stream: a turn after the restart is seen whole (a stream opened before the new server listened would not be).
+    server.model.enqueue({ kind: 'text', text: 'after the restart' });
+    const start = server.events.events.length;
+    await prompt(session.id, 'are you back?');
+    await server.events.waitFor(isOfSession(session.id, 'session.execution.succeeded'), { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.succeeded after the restart' });
     const listed = await server.request<DataEnvelope<SessionInfo[]>>('GET', `/api/session?${locationQuery(server.projects[0])}`);
     assert.equal(listed.status, 200, listed.text);
     assert.ok(listed.json?.data.some((entry) => entry.id === session.id), listed.text.slice(0, 500));

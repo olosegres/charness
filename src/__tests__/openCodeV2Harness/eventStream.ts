@@ -39,6 +39,25 @@ export function getEventSessionId(event: OpenCodeV2Event): string | undefined {
   return undefined;
 }
 
+const connectAttempts = 3;
+const connectRetryPauseMs = 200;
+
+/**
+ * @description A connection error (`fetch failed`) is tried again, a bounded number of times: right after a server restart on the
+ * same port, Node's fetch first reuses a pooled keep-alive socket of the stopped process and gets ECONNRESET. Such a request never
+ * reached the server, so trying it again cannot repeat it.
+ */
+export async function connectWithRetry(connect: () => Promise<Response>): Promise<Response> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await connect();
+    } catch (error) {
+      if (attempt >= connectAttempts || !(error instanceof TypeError)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, connectRetryPauseMs));
+    }
+  }
+}
+
 /**
  * @description Subscribe to `<baseUrl>/api/event` with the server's `authorization` header; resolves once the server has
  * answered with the stream (its `server.connected` frame is the first stored event).
@@ -47,10 +66,10 @@ export async function openEventStream(baseUrl: string, authorization: string): P
   const events: OpenCodeV2Event[] = [];
   const waiters = new Set<() => void>();
   const controller = new AbortController();
-  const response = await fetch(`${baseUrl}/api/event`, {
+  const response = await connectWithRetry(() => fetch(`${baseUrl}/api/event`, {
     headers: { authorization, accept: 'text/event-stream' },
     signal: controller.signal,
-  });
+  }));
   if (response.status !== 200 || !response.body) throw new Error(`GET /api/event answered ${response.status}`);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();

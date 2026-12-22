@@ -20,7 +20,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { getIsolatedHomeEnvironment } from './binary';
-import { openEventStream, type OpenCodeV2EventStream } from './eventStream';
+import { connectWithRetry, openEventStream, type OpenCodeV2EventStream } from './eventStream';
 import { startScriptedModel, type ScriptedModelServer } from './scriptedModel';
 
 /** The provider and model id the scripted model is registered under. */
@@ -60,6 +60,8 @@ export interface OpenCodeV2Server {
   readonly baseUrl: string;
   /** The `authorization` header value every request needs. */
   readonly authorization: string;
+  /** The server's password (`OPENCODE_PASSWORD`), for a client that builds its own credential. */
+  readonly password: string;
   readonly root: string;
   /** Absolute paths of the project folders, in the order of `options.projects`. */
   readonly projects: readonly string[];
@@ -124,11 +126,14 @@ export async function startOpenCodeV2Server(options: OpenCodeV2ServerOptions): P
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     child = started;
+    // Only THIS process's output can say it listens: after a restart the log still holds the previous process's line.
+    let launchOutput = '';
     const listening = new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`opencode serve did not listen within ${listenTimeoutMs} ms:\n${logText.slice(-2000)}`)), listenTimeoutMs);
+      const timer = setTimeout(() => reject(new Error(`opencode serve did not listen within ${listenTimeoutMs} ms:\n${launchOutput.slice(-2000)}`)), listenTimeoutMs);
       const onOutput = (chunk: Buffer) => {
         logText += chunk.toString();
-        const match = listeningPattern.exec(logText.slice(-4000));
+        launchOutput += chunk.toString();
+        const match = listeningPattern.exec(launchOutput.slice(-4000));
         if (match) {
           clearTimeout(timer);
           resolve(match[1].replace(/\/$/, ''));
@@ -137,10 +142,11 @@ export async function startOpenCodeV2Server(options: OpenCodeV2ServerOptions): P
       started.stdout?.on('data', onOutput);
       started.stderr?.on('data', (chunk: Buffer) => {
         logText += chunk.toString();
+        launchOutput += chunk.toString();
       });
       started.once('exit', (code, signal) => {
         clearTimeout(timer);
-        reject(new Error(`opencode serve exited (${code ?? signal}) before listening:\n${logText.slice(-2000)}`));
+        reject(new Error(`opencode serve exited (${code ?? signal}) before listening:\n${launchOutput.slice(-2000)}`));
       });
     });
     let url: string;
@@ -176,6 +182,7 @@ export async function startOpenCodeV2Server(options: OpenCodeV2ServerOptions): P
       return baseUrl;
     },
     authorization,
+    password,
     root,
     projects,
     model,
@@ -185,11 +192,11 @@ export async function startOpenCodeV2Server(options: OpenCodeV2ServerOptions): P
     },
     log: () => logText,
     request: async <T>(method: string, pathAndQuery: string, body?: unknown): Promise<OpenCodeV2Response<T>> => {
-      const response = await fetch(`${baseUrl}${pathAndQuery}`, {
+      const response = await connectWithRetry(() => fetch(`${baseUrl}${pathAndQuery}`, {
         method,
         headers: { authorization, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         body: body === undefined ? undefined : JSON.stringify(body),
-      });
+      }));
       const text = await response.text();
       const contentType = response.headers.get('content-type') ?? '';
       let json: T | undefined;
