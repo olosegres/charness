@@ -1,0 +1,40 @@
+# OpenCode 2 live harness
+
+The ONE real-binary test harness for the move to OpenCode 2: the adapter, the Charness OpenCode plugin, the accounts and the
+switch all prove their contract against the pinned binary here, and the fast fake server (`openCodeE2e/`) is recorded from it.
+No second harness: a piece of work that needs more extends this one.
+
+## Scenarios
+
+- A developer changes code that talks to OpenCode 2 and runs `yarn test:live` before the push: every `*Live.test.ts` runs on the
+  real pinned binary, a few minutes, offline (only loopback).
+- A test drives a real server: it starts one on a throwaway store, queues what the "model" answers, sends prompts over the V2
+  API, waits for V2 events and asserts on what the server sent to the model (captured requests) and on the events it emitted.
+- A test of the plugin loads it by path (`plugins`) and answers its own model calls (`startScriptedModel({ respond })`).
+- `CHARNESS_OPENCODE2_BIN` unset: the file fails with a message naming the variable; on CI (`CI` set) it is skipped.
+
+## Files
+
+- `binary.ts` — the pin (`pinnedOpenCodeV2Version`) and `resolveOpenCodeV2Binary`: the variable, executable, `--version` equal to
+  the pin (read with a throwaway home), else a clear error.
+- `scriptedModel.ts` — a loopback OpenAI Responses endpoint (`POST /v1/responses`, SSE): plays queued turns (`text`, `toolCall`,
+  `error`, `hang`), answers the title calls by itself, captures every request whole (headers incl. the credential, body), lists
+  primary calls that found the queue empty in `unscripted` (answered 500).
+- `eventStream.ts` — one `GET /api/event` subscription: parsed events in order, `waitFor(predicate)`, `ofSession(id)` (routing by
+  `data.sessionID`, `data.form.sessionID` for forms), `toJsonl()` for fixtures.
+- `server.ts` — `startOpenCodeV2Server`: `opencode serve` on `127.0.0.1` with a free port and a random password (Basic
+  `opencode:<password>`), `HOME` + XDG folders in a fresh temp folder, git project folders for session locations, a global config
+  with the scripted provider (`scripted/scripted-model`, package `@ai-sdk/openai`) as the default model and updates off, plus the
+  test's `config` / `plugins` / `environment`. `request`, `events`, `model`, `restart` (same store and port), `stop` (process
+  group, then every process carrying the store's `XDG_DATA_HOME`, e.g. the PTY daemon; the store is deleted).
+- `harnessLive.test.ts` — the harness's own proof: pin, text turn, tool turn, retried provider error, interrupt, restart, no
+  process left.
+
+## Rules
+
+- The environment of the server is built from scratch: nothing of the caller's `OPENCODE_*`, provider keys or real XDG folders
+  reaches it; models.dev is not fetched, `~/.claude` is not read.
+- Assert on captured requests and real events, never on what the script answered.
+- Live tests are named `*Live.test.ts` (left out of `test:unit` and `test:flows`); run one file with the global setup:
+  `CHARNESS_OPENCODE2_BIN=<pin> node --import tsx --import ./src/__tests__/globalTestSetup.ts --test <file>`.
+- Waits are generous (minutes): a turn on a loaded box takes tens of seconds; a wait names what it waited for when it fails.

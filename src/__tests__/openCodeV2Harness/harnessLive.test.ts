@@ -1,0 +1,141 @@
+/**
+ * @description The real-binary harness itself, on the pinned OpenCode 2 (`CHARNESS_OPENCODE2_BIN`): what every later live test
+ * relies on. The server starts on a private store and reports the pin; a session created at a project folder runs a scripted
+ * text turn (events from `session.step.started` to `session.execution.succeeded`; the captured model request carries the
+ * prompt, the scripted model id and the harness's credential), a scripted tool turn (the next model call carries the tool's
+ * real output), a provider error the server retries, and a hanging turn the interrupt ends; a restart keeps the store; stopping
+ * leaves no process of the store behind.
+ *
+ * Run: `yarn test:live` (all live tests) or this file alone with the global setup. Unset variable → fails with a message;
+ * skipped only on CI. Test case: N/A — Charness has no Jira tracker.
+ */
+
+import { after, before, describe, test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { pinnedOpenCodeV2Version, resolveOpenCodeV2Binary } from './binary';
+import { getEventSessionId, type OpenCodeV2Event } from './eventStream';
+import { listProcessesWithEnvironmentEntry, locationQuery, scriptedModelId, startOpenCodeV2Server, type OpenCodeV2Server } from './server';
+
+const binary = resolveOpenCodeV2Binary();
+const turnTimeoutMs = 180_000;
+
+interface DataEnvelope<T> {
+  data: T;
+}
+
+interface SessionInfo {
+  id: string;
+  location: { directory: string };
+}
+
+describe('the OpenCode 2 live harness', { skip: binary.skipReason, timeout: 10 * 60_000 }, () => {
+  let server: OpenCodeV2Server;
+
+  before(async () => {
+    server = await startOpenCodeV2Server({ binaryPath: binary.binaryPath ?? '' });
+  });
+
+  after(async () => {
+    await server?.stop();
+  });
+
+  const createSession = async (): Promise<SessionInfo> => {
+    const created = await server.request<DataEnvelope<SessionInfo>>('POST', '/api/session', { location: { directory: server.projects[0] } });
+    assert.equal(created.status, 200, created.text);
+    assert.ok(created.json);
+    return created.json.data;
+  };
+
+  const prompt = async (sessionId: string, text: string) => {
+    const posted = await server.request('POST', `/api/session/${sessionId}/prompt`, { text, delivery: 'steer' });
+    assert.equal(posted.status, 200, posted.text);
+  };
+
+  const isOfSession = (sessionId: string, type: string) => (event: OpenCodeV2Event) => event.type === type && getEventSessionId(event) === sessionId;
+
+  test('the server runs the pin on a private store', async () => {
+    const info = await server.request<{ version: string }>('GET', '/api/info');
+    assert.equal(info.status, 200, info.text);
+    assert.equal(info.json?.version, pinnedOpenCodeV2Version);
+    assert.ok(server.root.startsWith(fs.realpathSync(os.tmpdir())), server.root);
+  });
+
+  test('a scripted text turn: events in order, the request captured whole', async () => {
+    const session = await createSession();
+    assert.equal(session.location.directory, server.projects[0]);
+    server.model.enqueue({ kind: 'text', text: 'Hello from the script', chunks: 3 });
+    const start = server.events.events.length;
+    await prompt(session.id, 'say hello');
+    const succeeded = await server.events.waitFor(isOfSession(session.id, 'session.execution.succeeded'), { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
+    const turn = server.events.ofSession(session.id).filter((event) => server.events.events.indexOf(event) >= start && server.events.events.indexOf(event) <= server.events.events.indexOf(succeeded));
+    const types = turn.map((event) => event.type);
+    for (const type of ['session.inbox.delivered', 'session.step.started', 'session.text.delta', 'session.text.ended', 'session.step.ended']) {
+      assert.ok(types.includes(type), `${type} missing in ${types.join(', ')}`);
+    }
+    const deltas = turn.filter((event) => event.type === 'session.text.delta').map((event) => event.data.delta).join('');
+    assert.equal(deltas, 'Hello from the script');
+
+    const request = await server.model.waitForPrimaryRequest(1);
+    assert.equal(request.body.model, scriptedModelId);
+    assert.equal(request.headers.authorization, 'Bearer scripted-key');
+    assert.match(JSON.stringify(request.body.input), /say hello/);
+    assert.equal(server.model.unscripted.length, 0);
+  });
+
+  test('a scripted tool turn: the next model call carries the real tool output', async () => {
+    const session = await createSession();
+    const file = path.join(server.projects[0], 'note.txt');
+    fs.writeFileSync(file, 'harness file content 4711\n');
+    const before = server.model.requests.filter((entry) => entry.kind === 'primary').length;
+    server.model.enqueue(
+      { kind: 'toolCall', name: 'read', input: { path: file } },
+      { kind: 'text', text: 'I read it.' },
+    );
+    const start = server.events.events.length;
+    await prompt(session.id, 'read the note');
+    await server.events.waitFor(isOfSession(session.id, 'session.execution.succeeded'), { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
+    const followUp = await server.model.waitForPrimaryRequest(before + 2);
+    assert.match(JSON.stringify(followUp.body.input), /function_call_output[^]*harness file content 4711/);
+    const toolEvents = server.events.ofSession(session.id).map((event) => event.type).filter((type) => type.startsWith('session.tool.'));
+    assert.ok(toolEvents.includes('session.tool.success'), toolEvents.join(', '));
+  });
+
+  test('a provider error is retried by the server, then the turn succeeds', async () => {
+    const session = await createSession();
+    server.model.enqueue(
+      { kind: 'error', status: 503, body: { error: { message: 'scripted overload', type: 'server_error' } } },
+      { kind: 'text', text: 'after the retry' },
+    );
+    const start = server.events.events.length;
+    await prompt(session.id, 'try twice');
+    await server.events.waitFor(isOfSession(session.id, 'session.execution.succeeded'), { fromIndex: start, timeoutMs: 2 * turnTimeoutMs, label: 'execution.succeeded' });
+    const types = server.events.ofSession(session.id).map((event) => event.type);
+    assert.ok(types.includes('session.retry.scheduled'), types.join(', '));
+  });
+
+  test('a hanging turn ends on interrupt', async () => {
+    const session = await createSession();
+    server.model.enqueue({ kind: 'hang', text: 'thinking' });
+    const start = server.events.events.length;
+    await prompt(session.id, 'take your time');
+    await server.events.waitFor(isOfSession(session.id, 'session.text.delta'), { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'text.delta' });
+    const interrupted = await server.request('POST', `/api/session/${session.id}/interrupt?resume=false`);
+    assert.ok(interrupted.status < 300, interrupted.text);
+    await server.events.waitFor(isOfSession(session.id, 'session.execution.interrupted'), { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.interrupted' });
+  });
+
+  test('a restart keeps the store; stop leaves no process behind', async () => {
+    const session = await createSession();
+    await server.restart();
+    const listed = await server.request<DataEnvelope<SessionInfo[]>>('GET', `/api/session?${locationQuery(server.projects[0])}`);
+    assert.equal(listed.status, 200, listed.text);
+    assert.ok(listed.json?.data.some((entry) => entry.id === session.id), listed.text.slice(0, 500));
+
+    const marker = `XDG_DATA_HOME=${path.join(server.root, 'data')}`;
+    await server.stop();
+    assert.deepEqual(listProcessesWithEnvironmentEntry(marker), []);
+  });
+});

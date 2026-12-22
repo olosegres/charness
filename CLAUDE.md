@@ -389,6 +389,9 @@ History was scrubbed of real operator identifiers — keep it that way:
   test runs get it from `globalTestSetup.ts` (and their `TMUX` / `TMUX_PANE` unset); an agent's own commands set it.
 - **A guard that protects real state** (processes, tmux servers, files, accounts) is proven load-bearing only against
   a decoy the test itself creates — never by disabling it while the guarded action can reach the real thing.
+- **OpenCode 2 live tests** (`*Live.test.ts`, `yarn test:live`, not part of `yarn test`): the pinned binary named by
+  `CHARNESS_OPENCODE2_BIN` on a throwaway store, the ONE shared harness `src/__tests__/openCodeV2Harness/` (README there); run them
+  before pushing a change to OpenCode 2 code.
 - **The self-update flows** (`selfUpdate{Npm,Checkout,Hot,Entrypoint}E2e.test.ts`, minutes each, part of `yarn test`) run the real
   updater at process level: a loopback npm registry and a global install into a temp prefix, a checkout copy with a bare remote,
   the real `charness hot`, the image's own `docker/entrypoint.sh` with its paths in a temp folder (no container). Every instance
