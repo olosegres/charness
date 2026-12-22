@@ -17,6 +17,9 @@
  *   → OpenCode starts a restore of its OWN beside the plugin's (the fake adds one; no build does today): the plugin sees the skill's
  *     text twice in what goes to the model and leaves a note; with the operator's skills-given-twice line on, the topic gets ONE
  *     silent line naming the skill at the turn's end — the compactions before it gave nothing twice and posted nothing
+ *   → every prompt ran its turn: each step waits for the bot to handle the idle of the step before (the idle and the next
+ *     message reach the bot on separate connections; read the other way round, the late idle would end the new prompt's turn
+ *     with nothing in it, a wedged session to the bot)
  *   → NOTHING of the restore reached the topic, in any message or edit
  *
  * The plugin's own branches (no summary, the retained tail, the cache, refusals, the log line) are pinned in
@@ -67,6 +70,10 @@ const openCodeTopic = { threadId: 181, folder: 'skills-restore-opencode' };
 const fakeOpenCodeVersion = '1.17.11';
 const openCodeModel = 'anthropic/claude-sonnet-4-5';
 const replyTimeoutMs = 20 * 1000;
+/** What the bot logs as it handles the session's idle (`openCodeAdapter.ts`). */
+const sessionIdleLogLine = '[OpenCode] Session idle';
+/** What the bot logs when a prompt it posted ended with no turn: a wedged session (`openCodeAdapter.ts`). The fake never wedges. */
+const wedgedTurnLogLine = '[OpenCode] Prompt produced no turn';
 
 const reviewSkillName = 'oc-review';
 const commitSkillName = 'oc-commit';
@@ -143,6 +150,19 @@ function getNewestMessageId(): number {
   return topic.listMessages().at(-1)?.message_id ?? 0;
 }
 
+function countSessionIdleLines(): number {
+  return getCharness().output.split('\n').filter((line) => line.includes(sessionIdleLogLine)).length;
+}
+
+/**
+ * Wait until the bot has handled the turn's idle (`idlesBefore`: the count before it was emitted). The next step must not start
+ * sooner: the idle and the next message reach the bot on separate connections, and a message read first is sent as a prompt
+ * whose turn the late idle then seems to end with no answer — a wedged session to the bot, which starts the conversation anew.
+ */
+async function awaitIdleHandled(idlesBefore: number): Promise<void> {
+  await getCharness().waitFor('the bot to handle the idle', replyTimeoutMs, () => countSessionIdleLines() > idlesBefore);
+}
+
 /**
  * A message from the person: the prompt reaches the server, the model request that answers it runs through the plugin, and
  * the agent answers and goes idle. Resolves the model request.
@@ -155,17 +175,26 @@ async function sendPromptAndAnswer(label: string): Promise<FakeOpenCodeModelRequ
   const sessionId = getTopicSessionId();
   fakeOpenCode.emitAssistantText(sessionId, `msg_answer_${label}`, `Answer to ${label}.`);
   await topic.waitForMessage(`the answer to ${label}`, (message) => message.text.includes(`Answer to ${label}.`));
+  const idlesBefore = countSessionIdleLines();
   fakeOpenCode.emitSessionIdle(sessionId);
+  await awaitIdleHandled(idlesBefore);
   return request;
 }
 
-/** The server compacting by itself mid-turn and going on: resolves the model request of its own continuation. */
-async function compactByServerAndContinue(messageId: string): Promise<FakeOpenCodeModelRequest> {
+/**
+ * The server compacting by itself mid-turn and going on: resolves the model request of its own continuation and how long the
+ * server took from the compaction's start to its idle (`serverMs`: the bot's handling of that idle is waited for after it).
+ */
+async function compactByServerAndContinue(messageId: string): Promise<{ request: FakeOpenCodeModelRequest; serverMs: number }> {
   const requestsBefore = fakeOpenCode.modelRequests.length;
+  const idlesBefore = countSessionIdleLines();
+  const startedAt = Date.now();
   await fakeOpenCode.emitCompactionSummary(getTopicSessionId(), { messageId, chunks: cutSummary(buildSummary()) }, { isContinued: true });
+  const serverMs = Date.now() - startedAt;
   const request = fakeOpenCode.modelRequests.slice(requestsBefore).find((candidate) => candidate.phase === 'continuation');
   assert.ok(request, 'the server went on with a model request of its own');
-  return request;
+  await awaitIdleHandled(idlesBefore);
+  return { request, serverMs };
 }
 
 /** The restore of the review skill, whole, with its current text. */
@@ -246,7 +275,7 @@ describe('The skills restore after a compaction on OpenCode: built charness, fak
   });
 
   it('the server compacts by itself MID-TURN and goes on alone: that very request holds the skill\'s whole current text', async () => {
-    const request = await compactByServerAndContinue('msg_summary_1');
+    const { request } = await compactByServerAndContinue('msg_summary_1');
     assert.equal(request.summaryId, 'msg_summary_1');
     assertReviewRestored(request, 'the continuation after the server\'s own compaction');
   });
@@ -256,10 +285,12 @@ describe('The skills restore after a compaction on OpenCode: built charness, fak
     const messageBefore = getNewestMessageId();
     const summarizesBefore = fakeOpenCode.listRequests('POST', `/session/${getTopicSessionId()}/summarize`).length;
     fakeOpenCode.setNextSummarize({ messageId: 'msg_summary_2', chunks: cutSummary(buildSummary()) });
+    const idlesBefore = countSessionIdleLines();
     fakeTelegram.pushOperatorMessage(openCodeTopic.threadId, '/compact');
     await getCharness().waitFor('the compaction to reach the server', replyTimeoutMs, () => fakeOpenCode.listRequests('POST', `/session/${getTopicSessionId()}/summarize`).length > summarizesBefore);
     const summaryMessage = await topic.waitForMessage('the streamed summary', (message) => message.message_id > messageBefore && message.text.includes(summaryBody));
     await topic.waitForMessage('the completion line', (message) => message.message_id > messageBefore && message.text.startsWith('✅'));
+    await awaitIdleHandled(idlesBefore);
     const shown = topic.listMessages().find((message) => message.message_id === summaryMessage.message_id)?.text ?? '';
     assert.ok(shown.includes(checklistLine), `the checklist names the skill for the person: ${shown}`);
     assert.ok(!hasMarker(shown) && !shown.split('\n').includes(reviewSkillName), `the block — markers and names — is not shown: ${shown}`);
@@ -284,11 +315,10 @@ describe('The skills restore after a compaction on OpenCode: built charness, fak
   it('`GET /skill` hangs: the request still comes within the lookup timeout, every skill named with a load line — and once the server answers again, the next step of the SAME turn gets the whole restore, at the provider too', async () => {
     let releaseSkillList: (status: number | null) => void = () => {};
     fakeOpenCode.holdNextRequest('GET', /^\/skill$/, new Promise((resolve) => { releaseSkillList = resolve; }));
-    const startedAt = Date.now();
-    const request = await compactByServerAndContinue('msg_summary_3');
+    const { request, serverMs } = await compactByServerAndContinue('msg_summary_3');
     releaseSkillList(null);
     // The compaction itself streams its pieces with gaps; what is bounded is the request's wait for the lookup on top of them.
-    assert.ok(Date.now() - startedAt < 3 * 650 + openCodeAncestryLookupTimeoutMs + 3000, `the request did not wait on the hung lookup: ${Date.now() - startedAt} ms`);
+    assert.ok(serverMs < 3 * 650 + openCodeAncestryLookupTimeoutMs + 3000, `the request did not wait on the hung lookup: ${serverMs} ms`);
     const text = request.restoreText ?? '';
     assert.ok(text.includes(`- ${reviewSkillName}: not restored here: load it with the skill tool`), `the load line: ${text}`);
     assert.ok(text.includes(`- ${commitSkillName}: not restored here: load it with the skill tool`));
@@ -323,7 +353,7 @@ describe('The skills restore after a compaction on OpenCode: built charness, fak
     const skillText = `# review\n\n${reviewBodyMarker}: read the diff line by line.\n`;
     fakeOpenCode.ownSkillsRestoreText = `<skill_content name="${reviewSkillName}">\n${skillText}</skill_content>`;
     try {
-      const request = await compactByServerAndContinue('msg_summary_5');
+      const { request } = await compactByServerAndContinue('msg_summary_5');
       assertReviewRestored(request, 'the plugin\'s restore, unchanged beside OpenCode\'s own');
     } finally {
       fakeOpenCode.ownSkillsRestoreText = null;
@@ -334,6 +364,10 @@ describe('The skills restore after a compaction on OpenCode: built charness, fak
     assert.equal(notice.isSilent, true, 'a silent line');
     assert.deepEqual(fakeTelegram.pinEvents.filter((event) => event.messageId === notice.message_id), [], 'never pinned');
     assert.equal(topic.listMessages().filter((message) => message.text.startsWith(noticeStart)).length, 1, 'once');
+  });
+
+  it('every prompt ran its turn: no step started before the bot handled the idle of the one before', () => {
+    assert.deepEqual(getCharness().output.split('\n').filter((line) => line.includes(wedgedTurnLogLine)), [], 'no prompt read as a wedged session');
   });
 
   it('nothing of the restore reached the topic — in no message and no edit', () => {
