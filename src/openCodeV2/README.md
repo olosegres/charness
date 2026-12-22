@@ -10,6 +10,10 @@ until the 5.0 switch.
   the topic model picker and `/workers`.
 - The server at the configured URL is not the pinned OpenCode 2 (OpenCode 1, another release, a page that is no OpenCode API):
   `serverCheck.ts` says which, and the topic is told in one line instead of failing silently.
+- A prompt is tracked by `promptTracking.ts` from before its POST to its execution's end, so a dropped stream or a restart
+  never runs it twice or loses it (the same id is sent again only when the server shows it nowhere).
+- A form the agent asks (`form.created`) is asked field by field in the topic by `../utils/openCodeFormFlow.ts`: buttons, typed
+  values checked against the field, a bare number for option N, the set-aside after the question wait.
 - The event stream is read by `events.ts`: one raw frame → one event the adapter acts on, its session, and the class of a
   provider error (usage limit, hiccup, sign-in) from V2's structured error.
 
