@@ -26,7 +26,7 @@ import { buildIssueBlocks, checkIsCommentTrusted, getShownIssueSummary, type Jir
 import { fetchJiraIssueContext, findAccountInContext, type JiraIssueContext } from './issueContext';
 import { buildJiraDeltaPrompt, buildJiraRequestPrompt, buildJiraUpdatePrompt, type JiraNewComment, type JiraOpenHandOver, type JiraUpdatePromptBase } from './prompt';
 import type { JiraMentionMode } from './config';
-import { actingMentionAttribute, checkIsSlotHoldingOrigin } from '../../trackers/taskAgentSlots';
+import { actingMentionAttribute, checkIsSlotHoldingOrigin, pausePlaceTriggerIdPrefix } from '../../trackers/taskAgentSlots';
 import { getIssueDelta } from './issueDelta';
 import type { JiraContextLedger } from './contextLedger';
 import type { SessionPromptText } from '../../postToSession';
@@ -222,10 +222,11 @@ export interface JiraProjectTrigger {
  *    with comment wakes off, a mention by the requester of the issue's open hand-over request, and always the AI account's own
  *    change made while a request of the issue ran, open still or closed since (no request, nothing posted); `update` — the comment went to the agent as an
  *    issue update for an open hand-over request (no request).
+ *  - `resumed`     — a PAUSED conversation's place reached a free slot (`trackers/taskPause.ts`): it resumes in its own conversation.
  *  - `failed`      — an error stopped it; the next poll tries again.
  */
 export type JiraIssueDecision =
-  | 'notAllowed' | 'notMatching' | 'posting' | 'seen' | 'parked' | 'untrusted' | 'covered' | 'update' | 'queued' | 'waiting' | 'request' | 'failed';
+  | 'notAllowed' | 'notMatching' | 'posting' | 'seen' | 'parked' | 'untrusted' | 'covered' | 'update' | 'queued' | 'waiting' | 'request' | 'resumed' | 'failed';
 
 /** Decisions that change nothing, left out of the poll's log line. */
 const quietDecisions: ReadonlySet<JiraIssueDecision> = new Set(['notMatching', 'posting', 'seen', 'waiting']);
@@ -304,7 +305,7 @@ export interface JiraInboundDeps {
   /** The caps on one issue's updates in force (`settings.json`, re-read on every check); absent = the built-in ones. */
   getIssueUpdateCaps?: () => JiraIssueUpdateCaps;
   /** The bot's one cap on task agents and its wait list; a mention request that answers only bypasses it. */
-  slots: Pick<TaskAgentSlots, 'checkIn' | 'noteStarted' | 'noteStartFailed' | 'dropWaiting' | 'listWaiting' | 'pruneWaiting' | 'onSlotFreed' | 'notePriorities'>;
+  slots: Pick<TaskAgentSlots, 'checkIn' | 'noteStarted' | 'noteStartFailed' | 'dropWaiting' | 'listWaiting' | 'pruneWaiting' | 'onSlotFreed' | 'notePriorities' | 'listPaused' | 'cancelPause'>;
   /** The site's priority order: what each issue's priority ranks as in the wait list. */
   priorities: Pick<JiraPriorityOrder, 'refreshFor' | 'toTrackerPriority'>;
   /**
@@ -314,6 +315,15 @@ export interface JiraInboundDeps {
   noteAnswerThread: (requestId: string, threadRootId: string | null) => void;
   /** A hand-over that has to wait for a slot: the short comment saying so (the answer side), in the trigger's thread when it has one. Never rejects. */
   postQueuedNotice: (issueKey: string, queue: Extract<TaskAgentSlotDecision, { kind: 'queued' }>, threadRootId: string | null) => Promise<void>;
+  /**
+   * A request that takes a task-agent slot is about to open in a PAUSED conversation (`trackers/taskPause.ts`): the pause is lifted first
+   * — the new request is the resume. Absent: no conversation is ever paused.
+   */
+  liftPauseBeforeRequest?: (key: SessionKey) => Promise<void>;
+  /** A pause place reached a free slot in a poll that found its issue handed: resume it (the slot is reserved for it). */
+  resumePausedConversation?: (key: SessionKey) => Promise<void>;
+  /** Every pause comment that did not land is tried again (once per poll). */
+  retryPausedNotices?: () => void;
 }
 
 /**
@@ -419,6 +429,10 @@ export class JiraInbound {
   private readonly handedIssues = new Map<string, Omit<JiraUpdateTarget, 'requester'> | null>();
   /** The issues the poll under way found handed to the AI account (whatever their decision). */
   private readonly handedThisPoll = new Set<string>();
+  /** The allowlisted issues the poll under way found handed to the AI account, comment wakes on or off: a pause place resumes only on one. */
+  private readonly handedIssueKeysThisPoll = new Set<string>();
+  /** The number of the poll under way, told to the slots with every priority it reads. */
+  private pollCount = 0;
   /**
    * The mention requests whose stored prompt can be rebuilt with the hand-over requests that are open NOW, by request id —
    * in memory only (a restart leaves the stored text, whose wording holds on its own) and bounded: an entry of a request
@@ -500,6 +514,9 @@ export class JiraInbound {
   async pollOnce(): Promise<Map<string, JiraIssueDecision>> {
     const decisions = new Map<string, JiraIssueDecision>();
     this.handedThisPoll.clear();
+    this.handedIssueKeysThisPoll.clear();
+    this.pollCount += 1;
+    this.deps.retryPausedNotices?.();
     const mentionWindowMs = this.getMentionWindowMs();
     const jql = buildJiraTriggerJql(this.deps.projects, mentionWindowMs);
     const returnedIssueKeys = new Set<string>();
@@ -540,6 +557,7 @@ export class JiraInbound {
       const issue = await this.readHeldMentionIssue(issueKey);
       if (issue) await this.decideReadIssues([issue], mentionWindowMs, decisions);
     }
+    for (const [decisionKey, decision] of await this.resumePausedPlaces(returnedIssueKeys)) decisions.set(decisionKey, decision);
     // An issue that left the results is read from scratch if it comes back; the seen-log keeps that from waking twice.
     for (const issueKey of this.lastUpdatedByIssue.keys()) {
       if (!returnedIssueKeys.has(issueKey)) this.lastUpdatedByIssue.delete(issueKey);
@@ -548,6 +566,39 @@ export class JiraInbound {
     this.deps.slots.pruneWaiting('jira', (key) => returnedIssueKeys.has(key.thread));
     const acted = [...decisions].filter(([, decision]) => !quietDecisions.has(decision));
     if (acted.length > 0) console.log(`[jira] poll: ${acted.map(([issueKey, decision]) => `${issueKey} ${decision}`).join(', ')}`);
+    return decisions;
+  }
+
+  /**
+   * The pause places of paused conversations (`trackers/taskPause.ts`), after the pages: one whose issue this poll found handed asks the
+   * slots again, and resumes when its place reaches a free slot; one whose issue this poll returned but not handed goes without a resume
+   * (its requests cancelled); one the poll did not return at all is the end-of-poll prune's.
+   */
+  private async resumePausedPlaces(returnedIssueKeys: ReadonlySet<string>): Promise<Map<string, JiraIssueDecision>> {
+    const decisions = new Map<string, JiraIssueDecision>();
+    const { slots, resumePausedConversation } = this.deps;
+    if (!resumePausedConversation) return decisions;
+    for (const { key, triggerId } of slots.listPaused('jira')) {
+      const issueKey = key.thread;
+      if (!returnedIssueKeys.has(issueKey)) continue;
+      if (!this.handedIssueKeysThisPoll.has(issueKey)) {
+        slots.cancelPause(key);
+        decisions.set(issueKey, 'notMatching');
+        continue;
+      }
+      // A newer trigger of the issue waits on the place: its own decision starts it (and lifts the pause), not the resume.
+      if (!triggerId.startsWith(pausePlaceTriggerIdPrefix)) continue;
+      const slot = await slots.checkIn(key, triggerId);
+      if (slot.kind === 'queued') continue;
+      try {
+        await resumePausedConversation(key);
+        decisions.set(issueKey, 'resumed');
+      } catch (error) {
+        slots.noteStartFailed(key);
+        console.warn(`[jira] ${issueKey}: the paused conversation could not be resumed: ${error instanceof Error ? error.message : String(error)}`);
+        decisions.set(issueKey, 'failed');
+      }
+    }
     return decisions;
   }
 
@@ -574,7 +625,12 @@ export class JiraInbound {
     if (allowlisted.length === 0) return;
     const { priorities, slots } = this.deps;
     await priorities.refreshFor(allowlisted.map((issue) => issue.fields.priority));
-    await slots.notePriorities(allowlisted.map((issue) => ({ key: makeJiraKey(issue.key), priority: priorities.toTrackerPriority(issue.fields.priority) })));
+    await slots.notePriorities(allowlisted.map((issue) => {
+      const project = this.getAllowlistedProject(issue);
+      const isHanded = project !== undefined && this.checkIsHanded(issue, project);
+      if (isHanded) this.handedIssueKeysThisPoll.add(issue.key);
+      return { key: makeJiraKey(issue.key), priority: priorities.toTrackerPriority(issue.fields.priority), isHanded, pollId: this.pollCount };
+    }));
   }
 
   /** The issue's project as the allowlist has it, or `undefined` when the issue is outside it. */
@@ -865,7 +921,8 @@ export class JiraInbound {
     // D10: one cap on the task agents of the whole bot. Past it the issue waits — its trigger stays unrecorded, so every poll
     // decides it again and it starts when it is first in the list and a slot is free.
     const key = makeJiraKey(issue.key);
-    const slot = await deps.slots.checkIn(key, trigger.triggerId);
+    // A top-priority hand-over that no free slot reaches pauses a working issue for itself (`trackers/taskAgentSlots.ts`).
+    const slot = await deps.slots.checkIn(key, trigger.triggerId, { mayPause: true });
     if (slot.kind === 'queued') {
       if (!slot.isNewlyQueued) return 'waiting';
       await deps.postQueuedNotice(issue.key, slot, trigger.parentId ?? null);
@@ -1018,7 +1075,8 @@ export class JiraInbound {
   ): Promise<JiraIssueDecision> {
     const { deps } = this;
     const key = makeJiraKey(issue.key);
-    const slot = await deps.slots.checkIn(key, trigger.triggerId);
+    // A comment's place pauses like a hand-over's; an acting mention's waits first in line and pauses nobody.
+    const slot = await deps.slots.checkIn(key, trigger.triggerId, { mayPause: trigger.kind !== 'mentioned' });
     if (slot.kind === 'queued') {
       if (!slot.isNewlyQueued) return 'waiting';
       await deps.postQueuedNotice(issue.key, slot, trigger.parentId ?? null);
@@ -1528,6 +1586,9 @@ export class JiraInbound {
       measure: (candidate) => buildJiraRequestPrompt({ ...promptInput, requestId: standInRequestId, ...candidate }).length,
     });
     await deps.bindConversation(key, project.folder);
+    // A request that takes a slot in a paused conversation IS its resume: the pause is lifted before the request exists. An answer-only
+    // mention takes no slot: it is held like a comment instead.
+    if (!isMention || isActingMention) await deps.liftPauseBeforeRequest?.(key);
     const createPrompt = (requestId: string, supersededRequestIds: readonly string[], openHandOvers = promptInput.openHandOvers): string => buildJiraRequestPrompt({
       ...promptInput,
       openHandOvers,

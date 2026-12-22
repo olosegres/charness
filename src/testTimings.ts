@@ -31,6 +31,8 @@ import { probeAllTimeoutMs, probeDeadlineMinMs } from './remoteRun/probeTiming';
 import { runnerWaitPollMinMs, runnerWaitPollMs } from './remoteRun/runnerWaitTiming';
 import { wakeQueueBootSettleMs, wakeQueueTickMs, wakeSpacingMs, wakeWaitNoticeAfterMs } from './accountLoad/wakeAdmission';
 import { limitMarkRecheckIntervalMs } from './accountLoad/limitRecheck';
+import { taskPauseProtectionMs } from './trackers/priorityPause';
+import { taskPauseWindDownMs } from './trackers/taskPause';
 
 /**
  * @description The ONE test-only timing seam: `CHARNESS_TEST_TIMINGS`, a JSON object of named overrides for the
@@ -38,7 +40,7 @@ import { limitMarkRecheckIntervalMs } from './accountLoad/limitRecheck';
  * queue call's 30 s deadline, the
  * Jira poll's 10 s floor, the wake-up engine's 10 s turn poll and its sweep's minute, the first re-post retry's minute, the 15 minutes before a progress note is followed up, the 30 s stagger of the wakes after a restart, the two-minute probe of an
  * unconfirmed usage limit, `state.json`'s save debounce, the OpenCode server's 60 s of retries, the 6 h pending-work hold, the 300 ms to the first read of an adopted json-stream session's output, the 15-minute gap of a passing check's status lines, the user-idle compaction's window and the 2 minutes it waits after a turn's end, the
- * todo reminder's 10 s poll and its interval, the limit reminder's interval and the quiet period and floor of its change summary, the 24 h between two rechecks of a used-up API credit and the 30 min poll that finds one due, the 45 s heartbeat lease of a foreground `charness runners run` and its 10 s poll while it waits for a paired runner, and — a count, not a window —
+ * todo reminder's 10 s poll and its interval, the limit reminder's interval and the quiet period and floor of its change summary, the 24 h between two rechecks of a used-up API credit and the 30 min poll that finds one due, the 45 s heartbeat lease of a foreground `charness runners run` and its 10 s poll while it waits for a paired runner, the 5 minutes a paused task's turn may wind down and the 30 minutes a person's word or a resume protects a task from a pause, and — a count, not a window —
  * the 200 `/bind` picker claims, the question wait — how long an unanswered agent question waits before it is set aside —, the 5 s / 10 min a prompt the bot delivers waits for a busy session, and the four windows of a topic's status mark: the 20 s a name holds before it is written (a turn runs that long before its ⏳ shows), the 60 s between two renames, the 5-minute sweep and the 5 s the boot's wave waits). It is NOT a setting: no
  * operator sets it and it is documented only for developers (DEVELOPMENT.md); settings live in `settings.json`.
  *
@@ -163,6 +165,10 @@ const testTimingsSchema = z.strictObject({
   wakeQueueBootSettleMs: createShorterWindowSchema(wakeQueueBootSettleMs).optional(),
   /** How often, at most, a usage poll re-checks the accounts' limit marks (production: `limitMarkRecheckIntervalMs`, 30 min). */
   limitMarkRecheckMs: createShorterWindowSchema(limitMarkRecheckIntervalMs).optional(),
+  /** How long a paused task's running turn may go on before it is interrupted (production: `taskPauseWindDownMs`, 5 min). */
+  taskPauseWindDownMs: createShorterWindowSchema(taskPauseWindDownMs).optional(),
+  /** How long a person's word after a task's start, and a resume, protect it from a pause (production: `taskPauseProtectionMs`, 30 min). */
+  taskPauseProtectionMs: createShorterWindowSchema(taskPauseProtectionMs).optional(),
   /** How often the hot supervisor compares its `tsc -w` with the sources (production: `tscWatchCheckIntervalMs`, 30 s). Read by `charness hot`, not by the bot. */
   tscWatchCheckIntervalMs: createShorterWindowSchema(tscWatchCheckIntervalMs).optional(),
   /** How long a source may stay newer than its output before the hot supervisor blames its `tsc -w` (production: `tscWatchStaleGraceMs`, 1 min). Read by `charness hot`, not by the bot. */

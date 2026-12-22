@@ -1,7 +1,7 @@
 # `src/trackers/` — what every tracker connector shares
 
-Today: the cap on tracker task agents (decision D10) and the priority order of its wait list. Nothing here knows Jira, Telegram or a
-connector's wire format: a connector passes a `SessionKey` (and a priority it mapped itself) and gets a decision.
+Today: the cap on tracker task agents (decision D10), the priority order of its wait list and the top-priority PAUSE (S4b). Nothing here
+knows Jira, Telegram or a connector's wire format: a connector passes a `SessionKey` (and a priority it mapped itself) and gets a decision.
 
 ## The cap (`taskAgentLimit.ts`)
 
@@ -22,7 +22,8 @@ hand-overs; the number of scheduler wakes is not limited at all (a separate, lat
   act (`trackerMention` whose origin carries `actingMentionAttribute`, `mayAct: 'true'`: it may start a build like a hand-over;
   `checkIsSlotHoldingOrigin`) — counted off the request ledger on every question — nothing about the running agents is stored, so a
   restart cannot get the count wrong. One conversation holds ONE slot however many requests it has open; a mention request that
-  answers only holds none; a request the wake-up engine gave up on (`isWakeStopped`) holds none (its alert is out and the issue handed back).
+  answers only holds none; a request the wake-up engine gave up on (`isWakeStopped`) holds none (its alert is out and the issue handed back);
+  a PAUSED request (`isPriorityPaused`, below) holds none (`checkIsSlotHoldingRequest`).
 - **`checkIn(key, triggerId)`** → `granted` (the conversation holds a slot already, or it is within the free slots counted from the head of
   the list) or `queued` (it joins the list; `isNewlyQueued` is true once — the moment to say so). A grant is a RESERVATION until
   `noteStarted` (the request is open: the ledger counts it) or `noteStartFailed` (opening it failed), so two connectors polling at once
@@ -48,7 +49,8 @@ hand-overs; the number of scheduler wakes is not limited at all (a separate, lat
 ## The priority order (`priority.ts`, `notePriorities`)
 
 The places start by PRIORITY, then oldest first. No new setting, and no aging: a low priority waits as long as higher ones keep coming —
-raising the priority is the lever. A working conversation is never stopped, re-queued or moved for a higher priority.
+raising the priority is the lever. A working conversation is never stopped, re-queued or moved for a higher priority — except by the TOP
+level (below).
 
 - **The rank** (`TrackerPriority` `{ rank, label, isTop }`, `types.ts`): a connector maps its tracker's priority to its place in the
   tracker's ORDERED list, counted from the middle — `createTrackerPriority(index, count, label)`: Medium of Highest … Lowest is `0`,
@@ -68,6 +70,51 @@ raising the priority is the lever. A working conversation is never stopped, re-q
   rank moves: `High (rank 0) → High (rank -1)`). A conversation the poll does not read keeps its last-read priority. `prunePriorities` (at boot) drops the record of a conversation with no wait place, no open request
   and no session record.
 - **`getConversationPriorityRank(key)`**: the rank a conversation waits with — the port other queues order by.
+
+## The top-priority pause (`priorityPause.ts`, `taskPause.ts`, S4b)
+
+The one exception to «a working issue is never stopped»: a TOP-level place (the tracker list's first level, `isTop`) the free slots do
+not reach PAUSES one working conversation in its own `checkIn` and takes the slot that freed — no setting, no question to anyone.
+
+- **Who may pause**: `checkIn(key, triggerId, { mayPause: true })` — a connector passes it for a hand-over's and a comment's place, never
+  for an acting mention's (that place waits first in line). Once per place (`isPauseSpent`, written with the taker's place): a top place
+  whose start then fails pauses nobody again and waits by the list order, so a start that keeps failing never pauses issue after issue.
+  Several top places pause one victim each, in whatever order the poll meets them; a place that a free slot reaches simply starts.
+- **The victim** (`pickPauseVictim`, pure): a conversation whose slot comes from a HAND-OVER the poll under way or the last complete one
+  found handed (`notePriorities` readings carry `isHanded` and the poll's `pollId`; `pruneWaiting` completes a poll; memory only), not of
+  the top level, ranked strictly below the taker, not protected — first one of a crowded project (two or more running: its project keeps
+  running), then the LOWEST priority, then the LATEST start. Its own start never protects it (the newest start has worked least); a
+  person's word stamped after its start (`lastPersonWordAt`, by the request ledger at a person's request and by a requester's comment), or a
+  resume (`resumedAt`), protects it for `taskPauseProtectionMs` (30 min). The start (`startedAt`) is carried by a request that replaced one
+  of the same requester. None eligible → `queued`, first in line, and every poll looks again.
+- **The step**: ONE synchronous step marks every open request of the victim paused (`isPriorityPaused`; its slot-holding ones are the pause
+  place's `pausedRequestIds`), writes the victim's PAUSE PLACE (`triggerId` `pause:<first id>`, `pauseReason`, `isNoticePending`) at the
+  head of its rank behind that rank's earlier pause places (the first paused resumes first), writes the taker's place spent and reserves
+  its slot — then one flush, then `onConversationPaused` (the wind-down, never awaited). `[tasks] <key> paused for <taker> (top): …`.
+- **A pause place** is never known by its trigger: a newer trigger of its issue rides it (keeping the ids); `dropWaiting` only puts its
+  `pause:` trigger back; `pruneWaiting`, `dropUnserved` and `cancelPause` remove it — the cancel path, told through `onPauseEnded`
+  (`isCancelled`) after the change; a paused request that closes by itself (not superseded) leaves its ids, and the last one gone ends the
+  place (`onPauseEnded`, not cancelled); `noteStarted` (its resume, or a newer request's start) removes it and ends nothing. `listPaused`,
+  `getPausePlace`, `restorePausePlace` (boot), `getStatus().pausedCount`.
+- **The rest of its life** is `taskPause.ts` (`TaskPause`, over ports): the 5-min wind-down (the in-turn notice — Claude's mid-turn inbox
+  `pause` section, OpenCode a queued note, tmux an interrupt — then the interrupt as `/sleep` does it), the stop step once no turn runs
+  (a context above 200 000 tokens compacted once, never in a limit wait; the FORCED stop; with the agent's own background work the stop
+  first and the compaction through a resume; the lost-work note kept for the resume; a non-limit retry cancelled), the pause comment
+  (retried at the next polls, 5 tries per process), the RESUME (one flushed step, then ONE continue prompt — `isResumePromptPending` until
+  it is written: the turn probe blocks every engine wake and every post is held for it; through S2's wake gate unless a person's word
+  rides it; into an armed limit or account wait no prompt, the pause note rides that wait's resume), the LIFT for a newer slot-taking
+  request (before it is created), the END without a resume (flags cleared, paused requests closed `cancelled` on the cancel path, every
+  held item released to its own path by kind) and the boot's checks. Nothing wakes a paused conversation but its resume: its posts are held
+  (`utils/limitHeldPromptQueue.ts`, pause items with their kind), the wake-up rules read it as stopped, S2's gate and the limit kick wait
+  for the pause (`awaitPauseLifted`). The stop step runs one recheck (5 s) after the turn's end or the wind-down's interrupt: the CLI
+  reports a background task the turn left running only after its result, and nothing in the stream orders that frame before the
+  interrupt's end. After the interrupt that recheck stops the process even if the turn still runs, as `/sleep` does. Once the wind-down
+  ran out, the recheck a turn's end armed ends the wait too: a turn that started again by then is interrupted, never waited for. The
+  interrupt runs once per wind-down: a recheck due while it is awaited does nothing, and its own end arms the final recheck. At boot a
+  live paused process is decided only once its adopted process replayed the downtime (`awaitAdoptReplay`), and a turn running then gets
+  only what is left of the 5 minutes, counted from the earliest `pausedAt` of its paused requests — none left: it is interrupted at
+  once; a restart never grants them again. The boot's checks run, awaited, before the adopted sessions are read (`runSessionBootPhase`):
+  from that read to the MCP heal nothing may wait, or a replayed turn end stops an adopted per-turn process before the heal asks it.
 
 Wired in `bot.ts` once the request ledger is loaded; the Jira side is `connectors/jira/README.md` («The cap on task agents»), the screen
 `connectors/telegram/commands/README.md` (`taskAgents.ts`).

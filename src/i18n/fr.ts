@@ -686,6 +686,8 @@ export const frDict: Record<string, string> = {
   'taskAgents.explanationText': 'Le nombre maximal d’agents qui peuvent travailler en même temps sur des tâches du tracker (tickets Jira). Une tâche au-delà de la limite attend dans une file unique et démarre toute seule quand un agent rend sa tâche. Les réponses aux mentions ne comptent pas.',
   'taskAgents.statusText': 'Maintenant : {running} au travail, {waiting} en attente d’une place libre.',
   'taskAgents.waitingByPriorityText': 'En attente : {count} — {breakdown}',
+  'taskAgents.waitingText': 'En attente : {count}',
+  'taskAgents.pausedSuffix': ' · en pause : {count}',
   'taskAgents.noPriorityLabel': 'sans priorité',
   'taskAgents.manualEntryText': 'Choisissez un nombre ci-dessous, ou envoyez cette commande suivie d’un autre nombre (0 signifie sans limite).',
   'taskAgents.topicNote': 'C’est une seule limite pour tout le bot — elle se change dans General.',

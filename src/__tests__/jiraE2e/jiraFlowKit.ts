@@ -307,7 +307,8 @@ export async function startCharness(pollSeconds: number | null = null): Promise<
   const outputStart = charness.output.length;
   await charness.start(
     bootTimeoutMs,
-    (runOutput) => runOutput.includes(`[jira] polling PROJ every ${getLoggedPollSeconds(pollSeconds)} s`) && getPollJqlProjectKeys(runOutput).length > 0,
+    // `PROJ`, and the flow's extra projects after it (`extraProjectKeys`).
+    (runOutput) => runOutput.includes(`[jira] polling ${['PROJ', ...extraProjectKeys].join(', ')} every ${getLoggedPollSeconds(pollSeconds)} s`) && getPollJqlProjectKeys(runOutput).length > 0,
   );
   assertMcpListeningOn(charness.output.slice(outputStart), botMcpPort);
 }
@@ -346,6 +347,9 @@ let jiraBaseUrl = '';
 /** The repository names the flow's project lists (`repos`, the shared todo boards); `null` = none, as most flows boot. */
 let projectRepositoryNames: string[] | null = null;
 
+/** The allowlisted projects besides `PROJ` (same folder, same trigger status); none for most flows. */
+let extraProjectKeys: readonly string[] = [];
+
 /**
  * Write `jira.json` for the instance; `adapter` is the json-stream lifecycle its sessions run on, `trustedGroup` the group that
  * filters whose text counts, `trustedApps` the account ids of the apps that count with it (absent: every app does).
@@ -363,7 +367,10 @@ export function writeJiraConfig(
     email: aiCredentials.email,
     apiToken: `\${${instanceTokenEnvName}}`,
     accountId: aiAccount.accountId,
-    projects: { PROJ: { folder: projectFolder, triggerStatuses: [inProgress.name], ...(projectRepositoryNames === null ? {} : { repos: projectRepositoryNames }) } },
+    projects: {
+      PROJ: { folder: projectFolder, triggerStatuses: [inProgress.name], ...(projectRepositoryNames === null ? {} : { repos: projectRepositoryNames }) },
+      ...Object.fromEntries(extraProjectKeys.map((projectKey) => [projectKey, { folder: projectFolder, triggerStatuses: [inProgress.name] }])),
+    },
     pollIntervalSeconds: pollSeconds,
     adapter,
     ...(trustedGroup === undefined ? {} : { trustedGroup }),
@@ -388,6 +395,8 @@ export interface JiraFlowConfig {
   backstopMinutes?: string;
   /** Windows the flow shortens beyond the ones every Jira flow does (`CHARNESS_TEST_TIMINGS`). */
   extraTimings?: TestTimings;
+  /** Projects allowlisted besides `PROJ`, in the same folder and trigger status (several projects' issues); absent = none. */
+  extraProjectKeys?: string[];
 }
 
 /** What the flow's files were written from: a restart that changes the poll writes them again from the same. */
@@ -402,6 +411,7 @@ function writeInstanceFiles(ports: InstancePorts, config: JiraFlowConfig, pollSe
   const instance = getLayout();
   instanceFiles = { ports, config };
   projectRepositoryNames = config.repos ?? null;
+  extraProjectKeys = config.extraProjectKeys ?? [];
   writeJiraConfig(config.adapter, config.trustedGroup, pollSeconds ?? pollIntervalSeconds, config.trustedApps, config.mentionMode);
 
   const claudeBin = writeFakeClaudeLauncher(instance, 'jira', { slowTurnMs, queuedWaitMaxMs });
@@ -487,8 +497,8 @@ export async function bootJiraOnly(): Promise<void> {
   const pid = getCharness().pid;
   const envNames = pid === undefined ? null : getProcessEnvNames(pid);
   if (envNames !== null) assert.deepEqual([...envNames].sort(), [...isolatedLaunchEnvNames].sort());
-  // The allowlist as Jira receives it: the poll's JQL names the configured project and nothing else.
-  assert.deepEqual(getPollJqlProjectKeys(getCharness().output), [['PROJ']]);
+  // The allowlist as Jira receives it: the poll's JQL names the configured projects and nothing else.
+  assert.deepEqual(getPollJqlProjectKeys(getCharness().output), [['PROJ', ...extraProjectKeys]]);
 }
 
 /** The issue whose agent is mid-turn while the last steps read the instance's tmux server. */

@@ -198,11 +198,11 @@ export type WakeUpDecision =
 
 /**
  * @description Whether anything may still wake the request: the rules' own
- * give-up (`isWakeStopped`, for good) and a limit stop (`isLimitStopped`, until a
- * limit wait ends with a resume) both say no.
+ * give-up (`isWakeStopped`, for good), a limit stop (`isLimitStopped`, until a
+ * limit wait ends with a resume) and a task pause (`isPriorityPaused`, until its resume or its end) all say no.
  */
 export function checkIsWakingStopped(request: OpenRequestState): boolean {
-  return request.isWakeStopped || request.isLimitStopped === true;
+  return request.isWakeStopped || request.isLimitStopped === true || request.isPriorityPaused === true;
 }
 
 /** The update that stops every further wake-up of a request. */

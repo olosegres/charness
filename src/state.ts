@@ -4149,6 +4149,14 @@ export class StateStore {
     return (this.state.limitHeldPrompts?.[keyToString(key)] ?? []).map((prompt) => ({ ...prompt }));
   }
 
+  /** @description The conversations that hold prompts now (a limit wait's or a pause's). */
+  listLimitHeldPromptKeys(): SessionKey[] {
+    return Object.keys(this.state.limitHeldPrompts ?? {}).flatMap((k) => {
+      const key = tryKeyFromString(k);
+      return key === null ? [] : [key];
+    });
+  }
+
   /**
    * @description Replace the prompts held for `key`; `[]` drops the entry (and
    * the map once empty). Synchronous in memory — a take must be atomic against
@@ -4209,6 +4217,20 @@ export class StateStore {
       }
       this.scheduleSave();
     });
+  }
+
+  /**
+   * @description Replace the open request of `group` in the same tick, with no lock: for a step that must change several requests and
+   * other state with no await between (a task pause, `trackers/taskPause.ts`). Safe beside the locked writers, whose `mutate` reads the
+   * current request when it runs and awaits nothing inside. Nothing is written when the group has no open request (it closed meanwhile).
+   * Debounced: the caller flushes.
+   */
+  replaceOpenRequestSync(group: RequestGroupKey, request: OpenRequestState): boolean {
+    const k = requestGroupKeyToString(group);
+    if (this.state.openRequests?.[k] === undefined) return false;
+    this.state.openRequests[k] = request;
+    this.scheduleSave();
+    return true;
   }
 
   /** @description The alerts of closed requests still to release (a copy). */

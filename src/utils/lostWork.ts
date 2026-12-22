@@ -36,7 +36,7 @@ export interface LostWork {
  *  - `switched` — the conversation moved to another backend (a usage-limit fallback, the operator's switch);
  *  - `slept` — the operator put the topic to sleep (`/sleep`): never resumed for it, the note rides the next prompt with the sleep's own.
  */
-export type LostWorkReason = 'exited' | 'foundDead' | 'restarted' | 'holdExpired' | 'switched' | 'slept';
+export type LostWorkReason = 'exited' | 'foundDead' | 'restarted' | 'holdExpired' | 'switched' | 'slept' | 'paused';
 
 /** @name LostWorkRecord @description A loss the agent has not been told about yet (persisted in `state.json`). */
 export interface LostWorkRecord extends LostWork {
@@ -113,9 +113,10 @@ export interface LostWorkPlan {
 
 /**
  * The reasons a loss never resumes the conversation by itself: a spent hold (nobody heard from the work for hours), a backend switch
- * (its own first prompt carries the note) and `/sleep` (the operator stopped the agent on purpose: only a message wakes it).
+ * (its own first prompt carries the note), `/sleep` (the operator stopped the agent on purpose: only a message wakes it) and a task
+ * pause (`trackers/taskPause.ts`: only its resume wakes it, and the resume's prompt carries the note).
  */
-const lostWorkHeldReasons: ReadonlySet<LostWorkReason> = new Set(['holdExpired', 'switched', 'slept']);
+const lostWorkHeldReasons: ReadonlySet<LostWorkReason> = new Set(['holdExpired', 'switched', 'slept', 'paused']);
 
 /**
  * @description What the bot does about a loss. A spent hold means nobody heard from the work for hours: the agent is
@@ -156,6 +157,7 @@ const lostWorkReasonTexts: Record<LostWorkReason, string> = {
   holdExpired: 'the bot stopped it after a long time without a turn',
   switched: 'the conversation moved to another backend',
   slept: 'the operator put the topic to sleep with /sleep',
+  paused: 'the issue was paused so another task could take your place',
 };
 
 /** @description What was lost, as the agent reads it: the tasks by id and description, the jobs, the unread result. */

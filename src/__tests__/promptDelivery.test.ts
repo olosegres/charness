@@ -404,7 +404,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     // A session post whose prompt found no session and nothing to wake is a failed post (its caller retries it), never one that reads as written.
     // Both go through `deliverPromptToSession`, whose rule (`noSession` fails the post) is unit-tested in its own block below.
     for (const name of ['createSessionPostDeps', 'createLostWorkPostDeps']) {
-      assert.match(getBody(`function ${name}(`, name === 'createSessionPostDeps' ? 'async function forwardScheduledRun(' : 'function handleAgentError('), /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(/, name);
+      assert.match(getBody(`function ${name}(`, name === 'createSessionPostDeps' ? 'async function forwardScheduledRun(' : 'function handleAgentError('), /deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(/, name);
     }
     assert.match(botSource, /if \(options\.isPersonInput === true && !isAlreadyTold\) await replyToThread\(key, t\('agent\.no_session'\)\);/, 'only a person\'s own prompt is told about in the topic');
     assert.ok(botSource.includes('const outcome = await forwardPromptToAgent(key, adapter, prompt, undefined, options);'), 'a buffered prompt is replayed with the options it was buffered with');
@@ -415,8 +415,8 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
   it('a scheduled run\'s two forwards fail when their prompt found no session, like every session post: the run records the error, and a check\'s lost failure wake clears its flag (review 21 #2)', () => {
     const ridingFire = getBody('async function forwardScheduledRun(', 'async function forwardTopicSchedulerRequestRun(');
     // Through `deliverPromptToSession`, whose rule (`noSession` fails the post) is unit-tested in its own block below.
-    assert.match(ridingFire, /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(key, text, onBufferedSettled, \{ isAccountsNoteCarrier: true, lostWorkTelling \}, headerRequest\)\);/, 'a fire riding a request');
-    assert.ok(ridingFire.indexOf('await deliverPromptToSession(') < ridingFire.indexOf('trackForwardedTurn'), 'it fails before any watch is made');
+    assert.match(ridingFire, /const written = await deliverHeldOrWrittenPost\(\(\) => deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(key, text, onBufferedSettled, \{ isAccountsNoteCarrier: true, lostWorkTelling \}, headerRequest, \{ kind: 'scheduler' \}\)\)\);\n\s*if \(written === 'held'\) return 'held';/, 'a fire riding a request (held at its last check by a task pause: no watch, S4b)');
+    assert.ok(ridingFire.indexOf('deliverPromptToSession(') < ridingFire.indexOf('trackForwardedTurn'), 'it fails before any watch is made');
     const openingFire = getBody('async function forwardTopicSchedulerRequestRun(', 'function wireScheduler(');
     assert.match(openingFire, /if \(delivery === 'noSession'\) throw new Error\(noSessionForPostError\);/, 'a fire that opens the scheduler\'s request');
     assert.ok(
@@ -439,7 +439,8 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     const tail = getBody('async function remindAnswerTail(', 'const probeThreadTurn =');
     assert.match(tail, /return \(await forwardPromptToAgent\(key, getThreadAdapter\(key\), text, undefined, \{ isRequestReminder: true \}\)\) !== 'noSession';/, 'the answer tail reads as not reached');
     const replay = getBody('async function replayBufferedPrompts(', 'async function forwardPromptToLiveAgent(');
-    assert.match(replay, /forward: async \(prompt, options\) => \{\n\s*const outcome = await forwardPromptToAgent\(key, adapter, prompt, undefined, options\);\n(?:\s*\/\/[^\n]*\n)*\s*if \(outcome === 'noSession'\) throw new Error\(noSessionForPostError\);\n\s*\},/, 'the buffer settles it `dropped`');
+    // A prompt a task pause holds at the replay is kept for the resume (S4b) and settles `replayed`: it is not lost with the window.
+    assert.match(replay, /forward: async \(prompt, options\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(options\.isPauseResume !== true && taskPause\?\.checkIsHolding\(key\) === true && limitHeldPrompts\.holdPrompt\(key, prompt, undefined, \{ kind: 'prompt' \}\)\) \{\n\s*console\.log\([^\n]*\n\s*return;\n\s*\}\n\s*const outcome = await forwardPromptToAgent\(key, adapter, prompt, undefined, options\);\n(?:\s*\/\/[^\n]*\n)*\s*if \(outcome === 'noSession'\) throw new Error\(noSessionForPostError\);\n\s*\},/, 'the buffer settles it `dropped`');
   });
 
   it('a request is settled by where its prompt went: tracked, or closed when no session was left to take it', () => {
@@ -788,9 +789,9 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(adopt.indexOf('waitBeforeRoute: options.waitBeforeRoute,') > adopt.indexOf('await waitForAdoptedReplay(adapter, key);'), 'whose routing after an adopt replay waits again');
     assert.match(adopt, /const bufferedOptions: PromptDeliveryOptions = \{[^}]*waitBeforeRoute: options\.waitBeforeRoute \};/);
     const postDeps = getBody('function createSessionPostDeps(', 'function deliverPostPrompt(');
-    assert.match(postDeps, /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(keyFromString\(conversationKey\), text, onBufferedSettled, \{ isAccountsNoteCarrier: true \}\)\);/, 'a session post: a tracker post, a stream-view topic fire');
-    assert.match(getBody('function createLostWorkPostDeps(', 'function handleAgentError('), /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(keyFromString\(conversationKey\), note, onBufferedSettled\)\);/, 'the lost-work post');
-    assert.match(getBody('async function forwardScheduledRun(', 'async function forwardTopicSchedulerRequestRun('), /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(key, text, onBufferedSettled, \{ isAccountsNoteCarrier: true, lostWorkTelling \}, headerRequest\)\);/, 'a fire riding a request');
+    assert.match(postDeps, /return deliverHeldOrWrittenPost\(\(\) => deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(keyFromString\(conversationKey\), text, onBufferedSettled, \{ isAccountsNoteCarrier: true \}, null, pauseItem\)\)\);/, 'a session post: a tracker post, a stream-view topic fire');
+    assert.match(getBody('function createLostWorkPostDeps(', 'function handleAgentError('), /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(keyFromString\(conversationKey\), note, onBufferedSettled, \{\}, null, \{ kind: 'lostWork' \}\)\);/, 'the lost-work post');
+    assert.match(getBody('async function forwardScheduledRun(', 'async function forwardTopicSchedulerRequestRun('), /await deliverHeldOrWrittenPost\(\(\) => deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(key, text, onBufferedSettled, \{ isAccountsNoteCarrier: true, lostWorkTelling \}, headerRequest, \{ kind: 'scheduler' \}\)\)\);/, 'a fire riding a request');
     const ownRequestRun = getBody('async function forwardTopicSchedulerRequestRun(', 'function wireScheduler(');
     assert.ok(ownRequestRun.indexOf('await openTopicRequest(') < ownRequestRun.indexOf('await deliverPostPrompt('), 'a fire opening the scheduler\'s request: the wait after the request is open');
     for (const body of [postDeps, ownRequestRun]) assert.doesNotMatch(body, /deliverPromptOrBuffer\(/, 'no post writes without the last wait');

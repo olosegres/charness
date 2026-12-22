@@ -90,8 +90,8 @@ describe('L8: which callers of the forward mark their prompt a carrier of the ac
 
   it('a tracker\'s post shares one session post that marks the carrier, a scheduled run\'s forwards mark it the same way; the lost-work post overrides that forward and does not', () => {
     const postDeps = botSource.slice(botSource.indexOf('function createSessionPostDeps('), botSource.indexOf('function createSessionPostDeps(') + 3000);
-    assert.match(postDeps, /, text, onBufferedSettled, \{ isAccountsNoteCarrier: true \}\)\);/);
-    assert.match(getFunctionBody('forwardScheduledRun'), /, text, onBufferedSettled, \{ isAccountsNoteCarrier: true, lostWorkTelling \}, headerRequest\)\);/);
+    assert.match(postDeps, /, text, onBufferedSettled, \{ isAccountsNoteCarrier: true \}, null, pauseItem\)\)\);/);
+    assert.match(getFunctionBody('forwardScheduledRun'), /, text, onBufferedSettled, \{ isAccountsNoteCarrier: true, lostWorkTelling \}, headerRequest, \{ kind: 'scheduler' \}\)\)\);/);
     assert.match(getFunctionBody('forwardTopicSchedulerRequestRun'), /\$\{text\}`, buffered\.settle, \{ isAccountsNoteCarrier: true \}, headerRequest\);/);
     assert.match(getFunctionBody('createLostWorkPostDeps'), /\.\.\.createSessionPostDeps\('bot'\),\n\s*forwardPrompt: async \(conversationKey\) => \{/);
   });

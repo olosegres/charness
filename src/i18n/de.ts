@@ -686,6 +686,8 @@ export const deDict: Record<string, string> = {
   'taskAgents.explanationText': 'Die höchste Zahl von Agenten, die gleichzeitig an Tracker-Aufgaben (Jira-Tickets) arbeiten dürfen. Eine Aufgabe über dem Limit wartet in einer gemeinsamen Warteschlange und startet von selbst, sobald ein Agent seine Aufgabe zurückgibt. Antworten auf Erwähnungen zählen nicht mit.',
   'taskAgents.statusText': 'Jetzt: {running} arbeiten, {waiting} warten auf einen freien Platz.',
   'taskAgents.waitingByPriorityText': 'Wartend: {count} — {breakdown}',
+  'taskAgents.waitingText': 'Wartend: {count}',
+  'taskAgents.pausedSuffix': ' · pausiert: {count}',
   'taskAgents.noPriorityLabel': 'ohne Priorität',
   'taskAgents.manualEntryText': 'Wähle unten eine Zahl oder sende diesen Befehl mit einer anderen Zahl dahinter (0 bedeutet kein Limit).',
   'taskAgents.topicNote': 'Es ist ein Limit für den ganzen Bot — es wird in General geändert.',

@@ -913,7 +913,10 @@ connector behaves is described in [`src/connectors/jira/README.md`](src/connecto
    itself when an agent hands its issue back — the one of the highest Jira priority first (by its place in the site's
    priority list, which the AI account reads; an issue without a priority counts as the middle one), and of one priority the
    one that waited longest — also across a restart. A priority changed while an issue waits moves it at the next poll; an
-   agent already working is never stopped for a higher priority. A comment that
+   agent already working is never stopped for a higher priority — except for the top one (Highest): a Highest issue that finds
+   every slot in use pauses one working issue (not one a person touched in the last 30 minutes; one of a project running several
+   first, else the lowest priority, the most recently started), which gets one comment, keeps its work and resumes by itself
+   when a slot frees up. A comment that
    starts a request and an acting mention (`mentionMode: "act"`) wait the same way; an @-mention that only answers is never
    held back, and a lower number never stops an agent that is already working.
 

@@ -22,6 +22,7 @@ import {
   buildJiraParkText,
   buildJiraProgressClosedText,
   buildJiraQueuedText,
+  buildJiraPausedText,
   buildJiraReplyLeftOutWarning,
   buildJiraThreadRefusedWarning,
   buildJiraUntrustedText,
@@ -414,6 +415,29 @@ describe('alert and park notice', () => {
         'so no new request was opened. Assign it to the AI again later, or ask the operator to raise the limit.',
     );
     assert.ok(jira.calls.includes('assign PROJ-12 requester-account'));
+  });
+
+  describe('the pause comment (S4b)', () => {
+    it('top: names the top level and the cap, says the work is kept and when it resumes — one comment, no hand-back', async () => {
+      const isPosted = await sink().postPausedNotice(issueKey, { reason: 'top', maxConcurrent: 20, takerPriorityLabel: 'Highest', priorityLabel: 'Medium', projectRunningCount: 3 });
+      assert.equal(isPosted, true);
+      assert.equal(
+        jira.postedTexts[0],
+        '⏸ The AI paused this issue to make room for a Highest-priority issue (it works on 20 tasks at once). Its work so far is kept; ' +
+          'it resumes by itself, among the first of the Medium-priority issues, when a slot frees up. Comments added meanwhile are read when it resumes.',
+      );
+      assert.deepEqual(jira.calls, ['comment PROJ-12'], 'nothing is handed back');
+    });
+
+    it('balance names the project\'s running count; an issue with no priority reads «among the first of the waiting issues»', () => {
+      const text = buildJiraPausedText({ reason: 'balance', maxConcurrent: 20, takerPriorityLabel: null, priorityLabel: null, projectRunningCount: 13 });
+      assert.equal(
+        text,
+        '⏸ The AI paused this issue so that a task of another project can start: it works on 20 tasks at once, and every project gets one of them ' +
+          'while this project keeps 13 running. Its work so far is kept; it resumes by itself, among the first of the waiting issues, when a slot frees up. ' +
+          'Comments added meanwhile are read when it resumes.',
+      );
+    });
   });
 
   describe('the queued notice (D10)', () => {

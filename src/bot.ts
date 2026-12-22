@@ -248,7 +248,7 @@ import { createBotApiHttpAgent, createBotApiHttpsAgent, wireBotApiClient } from 
 import { getPersistedConversations, getUnservedStateError } from './platform/unservedStateGuard';
 import { buildJiraContextPreamble } from './connectors/jira/contextPreamble';
 import { postToIdleSession, postToSession, registerPostWaitWindows, type PostToSessionDeps } from './postToSession';
-import { getLimitResumeMessage, type LimitResumeMessage } from './utils/limitHeldPrompts';
+import { getLimitResumeMessage, getTextWithHeldPrompts, type LimitResumeMessage } from './utils/limitHeldPrompts';
 import { waitForAdoptedReplay } from './utils/adoptReplayGate';
 import { createTopicRequestSettler } from './requests/topicRequestSettle';
 import { createTrackerTurnPoster } from './requests/trackerTurnPoster';
@@ -385,7 +385,11 @@ import { formatIsoLocalOffset } from './utils/isoTimestamp';
 import { getThreadEffortView, setInstanceDefaultEffortReader, type ThreadEffortView } from './effortLevels';
 import { createAccountLoadSettingsReader, createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTodoSettingsReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot, saveInstanceSettingsChange } from './instanceSettings';
 import { readTaskAgentLimit, type TaskAgentLimitSources } from './trackers/taskAgentLimit';
-import { TaskAgentSlots } from './trackers/taskAgentSlots';
+import { TaskAgentSlots, checkIsSlotHoldingRequest } from './trackers/taskAgentSlots';
+import { TaskPause, taskPauseCompactionThresholdTokens, type TaskPauseContinuePrompt } from './trackers/taskPause';
+import { buildTaskPauseInTurnNotice, buildTaskPauseNote, buildTaskPauseResumeHeader } from './trackers/taskPauseText';
+import type { LimitHeldPrompt, PauseHeldKind } from './utils/limitHeldPrompts';
+import type { PauseHeldItem } from './utils/limitHeldPromptQueue';
 import { checkIsBotSkillsEnabled, createBotSkillsReader, readBotSkillsInstanceValue, setBotSkillsReader, type BotSkillsSources } from './utils/botSkills';
 import { setContextCapReader, setIdleCompactionReader } from './utils/claudeAutoCompactWindow';
 import { escapeClaudeProfileLabelForMarkdown, getClaudeProfileCommandName, getClaudeProfileLabel, setClaudeProfileLabelReader } from './utils/claudeProfileLabels';
@@ -1507,6 +1511,20 @@ const taskAgentLimitSources: TaskAgentLimitSources = {
 /** The slots of the tracker task agents and their wait list; built at boot, once the request ledger is loaded. */
 let taskAgentSlots: TaskAgentSlots | null = null;
 
+/** The task pauses (`trackers/taskPause.ts`): a working tracker conversation paused for a top-priority issue; built with the slots. */
+let taskPause: TaskPause | null = null;
+
+/**
+ * Thrown by a bot post's last check before a routing (`deliverPostPrompt`) when a task pause holds the conversation: the prompt was held
+ * there (it rides the pause's resume) and nothing is written.
+ */
+class PromptHeldForPauseError extends Error {
+  constructor(conversationKey: string) {
+    super(`${conversationKey}: the prompt is held while the conversation is paused`);
+    this.name = 'PromptHeldForPauseError';
+  }
+}
+
 /** `settings.json`'s `todo` (on / off, the reminder's interval), re-read when the file changes. */
 const readTodoSettings = createTodoSettingsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
 
@@ -2457,6 +2475,8 @@ const limitHeldPrompts = new LimitHeldPromptQueue({
     setLimitHeldPrompts: (key, prompts) => state.setLimitHeldPrompts(key, prompts),
   },
   checkIsLimitWaitArmed: (key) => getArmedApiRetry(key)?.kind === 'usageLimit',
+  // S4b: a paused tracker conversation, or one whose resume's continue prompt is not written yet, holds everything for that prompt.
+  checkIsPauseHolding: (key) => taskPause?.checkIsHolding(key) ?? false,
 });
 
 /**
@@ -2733,13 +2753,34 @@ function checkIsTopicAccountUsageExhausted(key: SessionKey, readingNotBeforeMs?:
  * not copied into {@link limitHeldPrompts}: its request keeps it (R21), the
  * resume posts it from there, and a request superseded meanwhile is never posted.
  */
-function holdPromptForLimitResume(key: SessionKey, text: string, heldText?: string): boolean {
-  if (getArmedApiRetry(key)?.kind !== 'usageLimit') return false;
-  if (requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key).some((request) => request.prompt === text)) {
-    console.log(`[apiRetry] ${keyToString(key)}: request held until the usage-limit wait resumes`);
+function holdPromptForLimitResume(key: SessionKey, text: string, heldText?: string, pauseItem?: PauseHeldItem): boolean {
+  const isPauseHolding = taskPause?.checkIsHolding(key) === true;
+  if (!isPauseHolding && getArmedApiRetry(key)?.kind !== 'usageLimit') return false;
+  // A person's words held while a resume's continue prompt waits in the wake queue send it at once (S4b).
+  const notePersonWord = (): void => {
+    if (isPauseHolding && (pauseItem?.kind === 'update' || pauseItem?.kind === 'request')) taskPause?.notePersonWordHeld(key);
+  };
+  if (checkIsPromptKeptByItsRequest(key, text, pauseItem)) {
+    console.log(`[apiRetry] ${keyToString(key)}: request held until the ${isPauseHolding ? 'pause' : 'usage-limit wait'} resumes`);
+    notePersonWord();
     return true;
   }
-  return limitHeldPrompts.holdPrompt(key, text, heldText);
+  const isHeld = limitHeldPrompts.holdPrompt(key, text, heldText, pauseItem);
+  if (isHeld) notePersonWord();
+  return isHeld;
+}
+
+/**
+ * @description Whether a post being held is an open request's own prompt, which its request keeps (R21) — the resume re-posts it from
+ * there, so it is never copied into the held queue as well (it would reach the agent twice). Known by its text, or — for a request post,
+ * whose text may be built as a delta of what the request keeps — by its request id while that request's prompt is not taken in.
+ */
+function checkIsPromptKeptByItsRequest(key: SessionKey, text: string, pauseItem: PauseHeldItem | undefined): boolean {
+  const openRequests = requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key) ?? [];
+  if (openRequests.some((request) => request.prompt === text)) return true;
+  if (pauseItem?.kind !== 'request' || pauseItem.requestId === undefined) return false;
+  const { requestId } = pauseItem;
+  return openRequests.some((request) => request.id === requestId && request.prompt !== undefined && request.isPromptTakenIn !== true);
 }
 
 /**
@@ -2786,6 +2827,7 @@ async function fireApiRetry(key: SessionKey): Promise<void> {
 const apiRetryKickDeps: ApiRetryKickDeps = {
   entries: apiRetryTimers,
   kicksInFlight: apiRetryKicksInFlight,
+  awaitPauseLifted: async (key) => { await taskPause?.awaitPauseLifted(key); },
   now: () => Date.now(),
   // A sleeping conversation (a tracker issue's for good, D5; a topic's since the idle stop) is RESUMED by the
   // ensure itself (L-D4) — the kick never starts a fresh session over one that can be resumed.
@@ -6702,6 +6744,8 @@ function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
   answeredPhraseFilter.settle(key);
   // No tool call of this turn is left to take a mid-turn accounts note: withdrawn unseen, it stays due.
   withdrawAccountsInbox(key);
+  // A paused conversation's turn is over: its stop step follows (S4b).
+  taskPause?.noteTurnEnded(key);
   getLimitNotes().noteTurnEnd(key);
   // A turn's end may free a place on its account (a person start's hold goes with it): count again, and the wake queue looks again when one freed.
   accountLoad.noteTurnEnded(keyToString(key));
@@ -6821,6 +6865,12 @@ async function replayBufferedPrompts(key: SessionKey): Promise<void> {
   await startupPromptBuffer.replayPrompts(keyToString(key), {
     isSessionActive,
     forward: async (prompt, options) => {
+      // A task pause landed while the start ran (S4b): no turn starts in a paused conversation — the prompt rides its resume. The resume's
+      // own continue prompt is the one prompt written meanwhile.
+      if (options.isPauseResume !== true && taskPause?.checkIsHolding(key) === true && limitHeldPrompts.holdPrompt(key, prompt, undefined, { kind: 'prompt' })) {
+        console.log(`[tasks] ${keyToString(key)} paused: a prompt its start had buffered is held for the resume`);
+        return;
+      }
       const outcome = await forwardPromptToAgent(key, adapter, prompt, undefined, options);
       // A guard: the replay writes into the process the start brought up, never an adopted one, so no wake can come up empty here. If
       // one did, the buffer settles the prompt `dropped` — never «replayed» for a prompt no agent got (review 21, own pass).
@@ -7414,6 +7464,7 @@ const {
   clearThreadIdleWork,
   checkIsIdleWorkArmed,
   compactBeforeSleep,
+  compactAndStopForPause,
   rearmThreadIdleTimer,
   armDeferredCompaction,
   checkIsDeferredCompactionArmed,
@@ -10247,6 +10298,8 @@ function getNextClaudeLimitEndMs(): number | null {
  * takes the admitted account). `heldSinceMs` orders it in the queue (default: now).
  */
 async function awaitColdWakeSlot(key: SessionKey, options: { heldSinceMs?: number; targetAccount?: string; isMoveLeftToCaller?: boolean } = {}): Promise<WakeSlotOutcome> {
+  // Nothing wakes a paused tracker conversation but its resume (S4b): a bot wake waits for the pause first, a warm one too.
+  await taskPause?.awaitPauseLifted(key);
   if (!checkNeedsColdWakeSlot(key, options.targetAccount ?? null)) return { kind: 'goNow' };
   const outcome = await wakeQueue.enqueue(key, {
     heldSinceMs: options.heldSinceMs ?? Date.now(),
@@ -12415,8 +12468,8 @@ command(['quit', 'q'], async (_ctx, key) => {
 // ── /sleep — put the topic to sleep now (`utils/sleepPlan.ts`, `connectors/telegram/commands/sleep.ts`) ──
 
 /**
- * Topics `/sleep` is stopping right now: the stop's `suspended` / `stopped` event leaves the lost work and the conversation's state
- * to it — no lost-work line, no automatic resume, no release of the compaction record.
+ * Topics `/sleep` is stopping right now — and tracker conversations a task pause is stopping (S4b) —: the stop's `suspended` / `stopped`
+ * event leaves the lost work and the conversation's state to it — no lost-work line, no automatic resume, no release of the compaction record.
  */
 const topicsBeingPutToSleep = new Set<string>();
 
@@ -16815,9 +16868,9 @@ function createLostWorkPostDeps(notePost: LostWorkNotePost): PostToSessionDeps {
     forwardPrompt: async (conversationKey) => {
       const note = await notePost.takeNoteForWrite();
       if (note === null) return;
-      await deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), note, onBufferedSettled));
+      await deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), note, onBufferedSettled, {}, null, { kind: 'lostWork' }));
     },
-    holdForLimitResume: (conversationKey, _text, heldText) => holdPromptForLimitResume(keyFromString(conversationKey), notePost.readNote(), heldText),
+    holdForLimitResume: (conversationKey, _text, heldText) => holdPromptForLimitResume(keyFromString(conversationKey), notePost.readNote(), heldText, { kind: 'lostWork' }),
   };
 }
 
@@ -18328,6 +18381,11 @@ const probeThreadTurn = createSessionTurnProbe({
   checkIsApiErrorInHandling: (keyString) => apiErrorsInHandling.has(keyString),
   checkIsSessionStarting: (keyString) => startupPromptBuffer.checkIsStarting(keyString),
   checkIsReplayingBufferedPrompts: (keyString) => startupPromptBuffer.checkIsReplaying(keyString),
+  // A task pause's resume whose continue prompt is not written yet: the engine decides nothing for the conversation meanwhile (S4b).
+  checkIsResumePromptPending: (keyString) => {
+    const key = tryKeyFromString(keyString);
+    return key !== null && (taskPause?.checkIsResumePromptPending(key) ?? false);
+  },
   serializeKey: keyToString,
 });
 
@@ -18417,7 +18475,7 @@ interface SchedulerWiringDeps {
  */
 function createSessionPostDeps(wakeOrigin: 'bot' | 'person'): PostToSessionDeps {
   return {
-    holdForLimitResume: (conversationKey, text, heldText) => holdPromptForLimitResume(keyFromString(conversationKey), text, heldText),
+    holdForLimitResume: (conversationKey, text, heldText, pauseItem) => holdPromptForLimitResume(keyFromString(conversationKey), text, heldText, pauseItem),
     // A person's post never waits for a slot: its ensure chooses the account and logs the cold wake (`accountChoice: 'person'`).
     ...(wakeOrigin === 'bot' ? { awaitWakeSlot: async (conversationKey: string) => { await awaitColdWakeSlot(keyFromString(conversationKey)); } } : {}),
     checkBusy: (conversationKey) => {
@@ -18432,10 +18490,11 @@ function createSessionPostDeps(wakeOrigin: 'bot' | 'person'): PostToSessionDeps 
       const reason = result.reason === 'nothing-to-resume' || result.reason === 'resume-failed' ? 'start-failed' : result.reason;
       return { ok: false, reason };
     },
-    forwardPrompt: async (conversationKey, text) => {
+    forwardPrompt: async (conversationKey, text, pauseItem) => {
       // A prompt that waited for the session's start counts only once it reached it (a replay whose write failed is a failed post), and
-      // one whose session went to sleep before the write with nothing to wake fails the post: no turn will take it.
-      await deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), text, onBufferedSettled, { isAccountsNoteCarrier: true }));
+      // one whose session went to sleep before the write with nothing to wake fails the post: no turn will take it. A pause that landed
+      // before the routing held it there: no turn starts.
+      return deliverHeldOrWrittenPost(() => deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), text, onBufferedSettled, { isAccountsNoteCarrier: true }, null, pauseItem)));
     },
     // The watches whose turn ended are settled before the post picks a request and builds its text; the reminders they decided, and the
     // ones handed to the post while it waited, are delivered after the post's own write (`requests/README.md` § Turn starts).
@@ -18466,12 +18525,19 @@ function deliverPostPrompt(
   onBufferedSettled: BufferedPromptSettled,
   options: PromptDeliveryOptions = {},
   headerRequest: ScheduledRunHeaderRequest | null = null,
+  pauseItem: PauseHeldItem = { kind: 'prompt' },
 ): Promise<PromptDelivery> {
   const conversationKey = keyToString(key);
   return deliverPromptOrBuffer(key, text, onBufferedSettled, {
     ...options,
     waitBeforeRoute: async () => {
       await conversationEndings.waitForMessagesAccepted(conversationKey);
+      // A task pause that landed since the post's own holds (S4b): the prompt is held here, never written into the paused conversation —
+      // a request's own prompt stays with its request (R21), never copied into the held queue beside it.
+      if (taskPause?.checkIsHolding(key) === true && (checkIsPromptKeptByItsRequest(key, text, pauseItem) || limitHeldPrompts.holdPrompt(key, text, undefined, pauseItem))) {
+        if (pauseItem.kind === 'update' || pauseItem.kind === 'request') taskPause.notePersonWordHeld(key);
+        throw new PromptHeldForPauseError(conversationKey);
+      }
       // A command ran since the pick — during this wait, or one that began and ended between two routings (an adopt replay's wait, a
       // wake's notice) — and closed the request this run's header names: written now, the agent that follows would read a request it
       // cannot answer, in a turn nothing watches. Refused before it routes; the fire picks again.
@@ -18480,6 +18546,19 @@ function deliverPostPrompt(
       }
     },
   });
+}
+
+/**
+ * @description A bot post's write (`deliver`), answered `'held'` when a task pause held it at its last check before a routing
+ * ({@link PromptHeldForPauseError}); any other failure is the post's.
+ */
+async function deliverHeldOrWrittenPost(deliver: () => Promise<void>): Promise<void | 'held'> {
+  try {
+    await deliver();
+  } catch (error) {
+    if (error instanceof PromptHeldForPauseError) return 'held';
+    throw error;
+  }
 }
 
 /**
@@ -18521,7 +18600,7 @@ function checkIsHeaderRequestClosedByCommand(conversationKey: string, headerRequ
  * post does: its run records the error, and a check's failure wake clears `isCheckFailing` so its next failing run wakes the agent again
  * (review 21 #2). No turn is watched for it.
  */
-async function forwardScheduledRun(conversationKey: string, text: string, ridden: RiddenRequest | null): Promise<void> {
+async function forwardScheduledRun(conversationKey: string, text: string, ridden: RiddenRequest | null): Promise<void | 'held'> {
   const key = keyFromString(conversationKey);
   // Read in the tick of the pick (the caller picked `ridden` and called here with no await between).
   const headerRequest = getScheduledRunHeaderRequest(key, ridden?.requestId ?? null);
@@ -18530,7 +18609,8 @@ async function forwardScheduledRun(conversationKey: string, text: string, ridden
   const lostWorkTelling: LostWorkTelling = !checkIsTelegramKey(key) && ridden?.isAnswerOwed !== true ? 'runHeader' : 'plain';
   // A prompt that waited for the session's start counts only once it reached it: a replay whose write failed is a failed post, and so
   // is one that found no session. It fails before any watch is made.
-  await deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(key, text, onBufferedSettled, { isAccountsNoteCarrier: true, lostWorkTelling }, headerRequest));
+  const written = await deliverHeldOrWrittenPost(() => deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(key, text, onBufferedSettled, { isAccountsNoteCarrier: true, lostWorkTelling }, headerRequest, { kind: 'scheduler' })));
+  if (written === 'held') return 'held';
   if (ridden !== null) {
     await requestWakeUpEngine?.trackForwardedTurn(key, ridden.requestId, { isRequestPrompt: false, isScheduledRun: true, isRequestJob: ridden.isRequestJob });
   }
@@ -18646,7 +18726,8 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
         return checkAreRequestsEnabled(view) ? { isPlainTextHidden: !checkIsStreamShown(view) } : null;
       },
       listOpenRequests: (threadKeyStr) => wiring.requestLedger.listOpenRequestsOf(keyFromString(threadKeyStr)),
-      forwardRun: forwardScheduledRun,
+      // A topic is never paused: its run is never held at the write.
+      forwardRun: async (threadKeyStr, text, ridden) => { await forwardScheduledRun(threadKeyStr, text, ridden); },
       forwardOwnRequestRun: forwardTopicSchedulerRequestRun,
     },
     // A Jira issue's fires post nothing there and ride the open request (`scheduler/scheduledRunTarget.ts`).
@@ -19031,7 +19112,11 @@ function createJiraSessionDeps(requestLedger: RequestLedger, slots: TaskAgentSlo
         await resumeTrackerSchedulesOnRebind(key).catch((e) => console.warn(`[scheduler] resume-on-rebind failed for ${keyToString(key)}:`, e));
       }
     },
-    createRequest: (key, origin, createPrompt) => requestLedger.createRequest(key, origin, { createPrompt }),
+    // Every Jira request is a person's word (a hand-over, a comment, a mention): it protects the conversation's work from a pause.
+    createRequest: (key, origin, createPrompt) => requestLedger.createRequest(key, origin, { createPrompt, isPersonWord: true }),
+    liftPauseBeforeRequest: async (key) => { await taskPause?.liftForNewRequest(key); },
+    resumePausedConversation: async (key) => { await taskPause?.resume(key); },
+    retryPausedNotices: () => taskPause?.retryPendingNotices(),
     listOpenRequests: (key) => requestLedger.listOpenRequestsOf(key),
     listRequestWindows: (key) => requestLedger.listRequestWindowsOf(key),
     // A request is the issue's "user message" (L-D5): posting it restarts the idle countdown, like a topic's message does. An issue
@@ -19040,8 +19125,155 @@ function createJiraSessionDeps(requestLedger: RequestLedger, slots: TaskAgentSlo
       post: (key, prompt, options) => postToSession(sessionPostDeps, keyToString(key), prompt, adapterName, options),
       notePersonActivity,
       getEngine: () => requestWakeUpEngine,
+      notePersonWord: async (_key, requestId) => {
+        await requestLedger.updateOpenRequest(requestId, (current) => ({ lastPersonWordAt: Math.max(current.lastPersonWordAt ?? 0, Date.now()) }));
+      },
     }),
   };
+}
+
+/** Whether `key`'s conversation has a turn running, a start under way, input not taken in or a compaction running: no pause stop yet. */
+function checkIsPauseTurnRunning(key: SessionKey): boolean {
+  const adapter = getThreadAdapter(key);
+  const kStr = keyToString(key);
+  if (startupPromptBuffer.checkIsStarting(kStr) || startupPromptBuffer.checkIsReplaying(kStr) || threadsCompacting.has(kStr)) return true;
+  return adapter.checkIsActive(key) && ((adapter.checkIsBusy?.(key) ?? false) || adapter.checkHasUnconsumedInput?.(key) === true);
+}
+
+/** Tell a paused conversation's running turn to wind down: Claude json-stream through the mid-turn inbox, OpenCode a queued note, tmux an interrupt. */
+async function offerTaskPauseInTurnNotice(key: SessionKey, text: string): Promise<void> {
+  const adapter = getThreadAdapter(key);
+  if (checkIsJsonStreamBackend(adapter.name)) {
+    const sessionId = getResumableSessionId(key);
+    if (sessionId) getMidTurnInbox().offer(key, sessionId, 'pause', { text, onTaken: () => console.log(`[tasks] ${keyToString(key)} paused: its running turn took the pause notice`) });
+    return;
+  }
+  if (adapter.name === claudeTmuxAdapterName) {
+    // The scraped TUI reads no note inside a turn: it is interrupted at once (its requests stay open and paused).
+    await interruptTurnForSleep(key, adapter);
+    return;
+  }
+  if (!(await adapter.queueNoteIntoRunningTurn?.(key, text))) console.warn(`[tasks] ${keyToString(key)} paused: the notice could not be queued into its running turn`);
+}
+
+/** A held item's text as it goes out on its own path. */
+function getReleasedText(item: LimitHeldPrompt): string {
+  return item.heldText ?? item.text;
+}
+
+/**
+ * Release one prompt held over a pause that ended without a resume to its own path (`trackers/taskPause.ts`): a requester's comment to its
+ * request — the newest open one when that closed —, or as one post in a person's word when none is open (outside the cap); a request's
+ * prompt likewise; a scheduled run, the lost-work note, the pause note or a replayed prompt as a bot post through S2's gate.
+ */
+async function releaseTaskPauseHeldItem(key: SessionKey, item: LimitHeldPrompt, adapterName: string | undefined): Promise<void> {
+  const conversationKey = keyToString(key);
+  const text = getReleasedText(item);
+  const personKinds: ReadonlySet<PauseHeldKind> = new Set(['update', 'request']);
+  if (item.kind !== undefined && personKinds.has(item.kind)) {
+    const openRequests = topicRequestLedger?.listOpenRequestsOf(key) ?? [];
+    const target = openRequests.find((request) => request.id === item.requestId) ?? openRequests.at(-1) ?? null;
+    const posted = await postToSession(createSessionPostDeps('person'), conversationKey, text, adapterName, {
+      afterForward: async () => {
+        if (target !== null) await requestWakeUpEngine?.trackForwardedTurn(key, target.id, { isRequestPrompt: false, isPersonInput: true });
+      },
+    });
+    if (!posted.ok) console.warn(`[tasks] ${conversationKey}: a comment held over the pause could not be released (${posted.reason})`);
+    return;
+  }
+  const posted = await postToSession(createSessionPostDeps('bot'), conversationKey, text, adapterName);
+  if (!posted.ok) console.warn(`[tasks] ${conversationKey}: a prompt held over the pause could not be released (${posted.reason})`);
+}
+
+/** The task pauses over the bot's own state (`trackers/taskPause.ts`); the comment goes through the Jira connector's answer side. */
+function createTaskPause(requestLedger: RequestLedger, slots: TaskAgentSlots, jiraConnector: JiraConnector | null): TaskPause {
+  const getAdapterName = (key: SessionKey): string | undefined => (key.platform === 'jira' ? jiraConnector?.adapterName : undefined);
+  const getMaxConcurrent = (): number => readTaskAgentLimit(taskAgentLimitSources).maxConcurrent;
+  return new TaskPause({
+    ledger: requestLedger,
+    slots,
+    flush: () => state.flush(),
+    held: limitHeldPrompts,
+    listConversationsWithHeldPrompts: () => state.listLimitHeldPromptKeys(),
+    checkIsTurnRunning: checkIsPauseTurnRunning,
+    checkIsProcessLive: (key) => getThreadAdapter(key).checkIsActive(key),
+    interruptTurn: (key) => interruptTurnForSleep(key, getThreadAdapter(key)),
+    offerInTurnNotice: offerTaskPauseInTurnNotice,
+    withdrawInTurnNotice: (key) => {
+      try {
+        getMidTurnInbox().withdraw(key, 'pause');
+      } catch (e) {
+        console.error(`[tasks] ${keyToString(key)}: the pause notice could not be withdrawn:`, e instanceof Error ? e.message : e);
+      }
+    },
+    compactAndStop: async (key) => {
+      const kStr = keyToString(key);
+      // As `/sleep`'s stop: the stopped process's events leave its lost work to this step (no idle-stop note, no automatic resume).
+      topicsBeingPutToSleep.add(kStr);
+      try {
+        await compactAndStopForPause(key, {
+          contextThresholdTokens: taskPauseCompactionThresholdTokens,
+          // Each forced stop ended the agent's own background work: the loss rides the resume's prompt, as after `/sleep`.
+          onStopped: async () => {
+            const lostWork = takeLostWorkOf(key);
+            if (lostWork !== null && checkHasLostWork(lostWork)) await foldLostWorkIntoNextPrompt(key, { ...lostWork, reason: 'paused', lostAt: Date.now() });
+          },
+        });
+      } finally {
+        topicsBeingPutToSleep.delete(kStr);
+      }
+      // Nothing of the idle lifecycle may wake the stopped conversation for a compaction of its own (L-D7): only the resume wakes it.
+      clearThreadIdleWork(key);
+    },
+    awaitAdoptReplay: async (key) => {
+      const adapter = getThreadAdapter(key);
+      if (adapter.checkIsAdoptReplayPending?.(key)) await waitForAdoptedReplay(adapter, key);
+    },
+    cancelNonLimitRetry: (key) => {
+      const armed = apiRetryTimers.get(keyToString(key));
+      if (armed !== undefined && armed.kind !== 'usageLimit') cancelApiRetry(key);
+    },
+    // A limit wait armed or its kick under way (it waits for the pause, then carries the note), or an account wait.
+    checkIsWaitArmed: (key) => getArmedApiRetry(key)?.kind === 'usageLimit' || apiRetryKicksInFlight.has(keyToString(key)) || state.checkIsWaitingForClaudeAccount(key),
+    postNotice: async (key, reason) => {
+      if (key.platform !== 'jira' || jiraConnector === null) return true;
+      const place = slots.getPausePlace(key);
+      return jiraConnector.answerSink.postPausedNotice(key.thread, {
+        reason,
+        maxConcurrent: getMaxConcurrent(),
+        takerPriorityLabel: getTopPriorityLabel(),
+        priorityLabel: state.getTrackerPriorities()[keyToString(key)]?.label ?? null,
+        // The count the slots decided on (reservations included), never a second count of the ledger.
+        projectRunningCount: place === undefined ? 0 : slots.getProjectRunningCount(key),
+      });
+    },
+    buildInTurnNotice: () => buildTaskPauseInTurnNotice(getMaxConcurrent()),
+    buildPauseNote: () => buildTaskPauseNote(),
+    buildContinuePrompt: (key, items): TaskPauseContinuePrompt => {
+      const openRequests = requestLedger.listOpenRequestsOf(key);
+      const untaken = getPromptsNotTakenIn(openRequests);
+      const header = buildTaskPauseResumeHeader(openRequests.map((request) => request.id));
+      const body = untaken === undefined ? t('apiRetry.continueNudge') : untaken.text;
+      const text = getTextWithHeldPrompts(`${header}\n${buildTaskPauseNote()}\n\n${body}`, items);
+      return { text, carriedRequestIds: untaken?.requestIds ?? [] };
+    },
+    awaitBotWakeSlot: async (key) => { await awaitColdWakeSlot(key); },
+    cancelBotWakeWait: (key) => wakeQueue.cancel(key),
+    ensureSession: async (key, isPersonWake) => (await ensureAgentSession(key, { fallbackAdapterName: getAdapterName(key), ...(isPersonWake ? { accountChoice: 'person' as const } : {}) })).ok,
+    deliverContinuePrompt: async (key, prompt) => {
+      const delivery = await waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, prompt.text, onBufferedSettled, { isPauseResume: true }));
+      if (delivery === 'noSession') return false;
+      await requestWakeUpEngine?.trackContinuationTurn(key, { isCountersReset: true, carriedRequestIds: prompt.carriedRequestIds });
+      return true;
+    },
+    releaseHeldItem: (key, item) => releaseTaskPauseHeldItem(key, item, getAdapterName(key)),
+    windDownMs: ENV.testTimings.taskPauseWindDownMs,
+  });
+}
+
+/** The name of the top level of the trackers' priority lists, as the stored priorities last read it; `null` when none is known. */
+function getTopPriorityLabel(): string | null {
+  return Object.values(state.getTrackerPriorities()).find((priority) => priority.isTop)?.label ?? null;
 }
 
 export async function startBot(): Promise<void> {
@@ -19141,7 +19373,14 @@ export async function startBot(): Promise<void> {
   const requestLedger = new RequestLedger({
     store: state,
     releaseAlert: (alert) => releaseRequestAlert(answerSinks, alert),
-    onRequestCreated: (key) => announceLimitWaitToNewRequest(key),
+    onRequestCreated: (key, request) => {
+      announceLimitWaitToNewRequest(key);
+      // An answer-only request opened in a paused conversation is held like a comment: never woken, its prompt rides the resume (S4b).
+      if (taskPause?.checkIsPaused(key) === true && request.isPriorityPaused !== true && !checkIsSlotHoldingRequest(request)) {
+        requestLedger.updateOpenRequestsOfSync(key, (open) => (open.id === request.id ? { isPriorityPaused: true, pausedAt: Date.now() } : null));
+        console.log(`[tasks] ${keyToString(key)} paused: answer-only request ${request.id} is held for the resume`);
+      }
+    },
     // C4: a connector counts what a prompt carried as sent only once its agent took it in.
     onPromptSettled: (key, requestId, outcome) => connectorConversationHooks.get(key.platform)?.onPromptSettled(key, requestId, outcome),
     // D10: a closed hand-over may free a task-agent slot for a waiting issue.
@@ -19154,12 +19393,19 @@ export async function startBot(): Promise<void> {
     getMaxConcurrent: () => readTaskAgentLimit(taskAgentLimitSources).maxConcurrent,
     ledger: requestLedger,
     store: state,
+    // S4b: a top-priority issue that no free slot reaches pauses a working one; the pause's life is `trackers/taskPause.ts`.
+    onConversationPaused: (victimKey, pause) => taskPause?.noteConversationPaused(victimKey, pause),
+    onPauseEnded: (key, end) => {
+      void taskPause?.end(key, end).catch((e) => console.warn(`[tasks] the end of the pause of ${keyToString(key)} failed:`, e instanceof Error ? e.message : e));
+    },
+    pauseProtectionMs: ENV.testTimings.taskPauseProtectionMs,
   });
   // A place held for a connector this process no longer serves could never start, and would hold up the others.
   slots.dropUnserved((key) => checkIsServedConversation(key, ENV.servedPlatforms));
   // A priority stays with a conversation that waits, has an open request or a session record; the rest are issues a poll once read.
   slots.prunePriorities((key) => requestLedger.listOpenRequestsOf(key).length > 0 || state.getAgent(key) !== null);
   taskAgentSlots = slots;
+  taskPause = createTaskPause(requestLedger, slots, jiraConnector);
   topicRequestLedger = requestLedger;
   // The wake-up engine (S4) watches the turns requests start. It is created now
   // but started only once the sessions are restored (its sweep reads them).
@@ -19348,7 +19594,10 @@ export async function startBot(): Promise<void> {
       if (!lostWorkFoldingKeys.has(keyToString(key))) scheduleLostWorkNote(key, takeLostWorkOf(key), 'restarted');
     }),
     onStopped: (key) => dispatchAdapterEvent(key, 'stopped', () => withThreadLocale(key, () => handleAgentStopped(key)), () => clearForeignSessionState(key)),
-    onSuspended: (key) => dispatchAdapterEvent(key, 'suspended', () => withThreadLocale(key, () => handleAgentSuspended(key)), () => scheduleLostWorkNote(key, takeLostWorkOf(key), 'holdExpired')),
+    // A tracker conversation a task pause is stopping (S4b) leaves its lost work to the pause, as a topic `/sleep` stops does.
+    onSuspended: (key) => dispatchAdapterEvent(key, 'suspended', () => withThreadLocale(key, () => handleAgentSuspended(key)), () => {
+      if (!topicsBeingPutToSleep.has(keyToString(key))) scheduleLostWorkNote(key, takeLostWorkOf(key), 'holdExpired');
+    }),
     onTurnEnded: (key, turnEnd) => dispatchAdapterEvent(key, 'turnEnded', () => {
       // Every platform's (the route is `all`): the todo reminder's turn end, which the per-turn stop below would
       // otherwise hide from its poll.
@@ -19509,6 +19758,10 @@ export async function startBot(): Promise<void> {
       // the live persisted set during reattach).
       void reconcileTransientFrames(orphanedTransientFrames).catch((error) => console.error('[reattach] transient frame cleanup failed:', error));
     },
+    // The task pauses a restart left half done are put right next (S4b), awaited: the retries are restored (above) and nothing has
+    // woken anyone yet — the engine, the restart wakes and the connectors start only after it. Before the release below, so the
+    // release and the MCP heal still follow each other with no wait: a replayed turn end may stop an adopted per-turn process.
+    restoreTaskPauses: async () => { await taskPause?.restoreAtBoot(); },
     // Only now is an adopted json-stream session's output read: its downtime replay is handled against the state restored
     // above — the limit episode the recovery took over stays the recovery's, an armed retry is not armed twice.
     releaseAdoptedSessions: () => {

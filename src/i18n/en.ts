@@ -695,6 +695,8 @@ export const enDict: Record<string, string> = {
   'taskAgents.explanationText': 'The most agents that may work on tracker tasks (Jira issues) at once. A task over the limit waits in one queue and starts by itself when an agent hands its task back. Replies to mentions do not count.',
   'taskAgents.statusText': 'Now: {running} working, {waiting} waiting for a free slot.',
   'taskAgents.waitingByPriorityText': 'Waiting: {count} — {breakdown}',
+  'taskAgents.waitingText': 'Waiting: {count}',
+  'taskAgents.pausedSuffix': ' · paused: {count}',
   'taskAgents.noPriorityLabel': 'no priority',
   'taskAgents.manualEntryText': 'Pick a number below, or send this command with another number after it (0 means no limit).',
   'taskAgents.topicNote': 'It is one limit for the whole bot — change it in General.',

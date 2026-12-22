@@ -20,6 +20,7 @@ import { checkIsCommentTrusted } from './issueBlocks';
 import type { JiraContextLedger } from './contextLedger';
 import type { JiraTrust } from './trustedGroup';
 import type { TaskAgentSlotDecision } from '../../trackers/taskAgentSlots';
+import type { TaskPauseReason } from '../../trackers/types';
 import type { SendFilesToThreadResult } from '../../utils/fileSendService';
 import { appendNodesToBodies, type JiraFilesAttachResult } from './outgoingFiles';
 import type { JiraAnswerThreads } from './answerThreads';
@@ -144,6 +145,33 @@ export function buildJiraQueuedText(maxConcurrent: number, aheadCount: number, p
   const issue = priorityLabel === null ? 'this issue' : `this ${priorityLabel}-priority issue`;
   return `⏳ The AI is working on ${maxConcurrent} ${maxConcurrent === 1 ? 'task' : 'tasks'} at once, its limit, so ${issue} is queued (${place}). ` +
     'Issues of a higher priority go first, so its place may change. It starts by itself when a slot frees up; nothing is needed from you.';
+}
+
+/**
+ * @name JiraPausedNotice
+ * @description What the pause comment names: why (`top` — for a top-priority issue whose priority is `takerPriorityLabel`; `balance` — for
+ * a project with nothing running, while this one keeps `projectRunningCount` running), the cap, and the paused issue's own priority
+ * (`null`: none — the comment names none).
+ */
+export interface JiraPausedNotice {
+  reason: TaskPauseReason;
+  maxConcurrent: number;
+  takerPriorityLabel: string | null;
+  priorityLabel: string | null;
+  projectRunningCount: number;
+}
+
+/**
+ * @description The pause comment (S4b): the AI paused this working issue so another could take its slot — its work is kept, it resumes by
+ * itself among the first of its priority, and comments written meanwhile are read then. One per pause, plain text, no hand-back.
+ */
+export function buildJiraPausedText(notice: JiraPausedNotice): string {
+  const tasks = `${notice.maxConcurrent} ${notice.maxConcurrent === 1 ? 'task' : 'tasks'}`;
+  const why = notice.reason === 'top'
+    ? `The AI paused this issue to make room for ${notice.takerPriorityLabel === null ? 'a top-priority issue' : `a ${notice.takerPriorityLabel}-priority issue`} (it works on ${tasks} at once).`
+    : `The AI paused this issue so that a task of another project can start: it works on ${tasks} at once, and every project gets one of them while this project keeps ${notice.projectRunningCount} running.`;
+  const among = notice.priorityLabel === null ? 'among the first of the waiting issues' : `among the first of the ${notice.priorityLabel}-priority issues`;
+  return `⏸ ${why} Its work so far is kept; it resumes by itself, ${among}, when a slot frees up. Comments added meanwhile are read when it resumes.`;
 }
 
 /**
@@ -321,6 +349,8 @@ export interface JiraAnswerSink extends AnswerSink {
   postUpdatesPausedNotice(issueKey: string, hit: JiraIssueUpdateCapHit, untilMs: number): Promise<void>;
   /** A hand-over that waits for a task-agent slot (D10): the notice saying so, no hand-back — the issue stays the AI's. Never rejects. */
   postQueuedNotice(issueKey: string, queue: Extract<TaskAgentSlotDecision, { kind: 'queued' }>, threadRootId?: string | null): Promise<void>;
+  /** A working issue was paused (S4b): the pause comment, top-level, no hand-back; `true` when it landed. Never rejects. */
+  postPausedNotice(issueKey: string, notice: JiraPausedNotice): Promise<boolean>;
   /** A hand-over the trusted group `groupName` does not back: the fixed notice, then the hand-back. Never rejects. */
   refuseUntrusted(issueKey: string, requester: JiraAccount | null, groupName: string): Promise<void>;
   /**
@@ -580,7 +610,7 @@ export function createJiraAnswerSink(deps: JiraAnswerSinkDeps): JiraAnswerSink {
   async function postNotice(
     issueKey: string,
     notice: AdfDocument,
-    noticeKind: 'park' | 'untrusted' | 'mention park' | 'queued' | 'updates paused',
+    noticeKind: 'park' | 'untrusted' | 'mention park' | 'queued' | 'updates paused' | 'paused',
     threadRootId: string | null,
   ): Promise<boolean> {
     const posted = await postComments(issueKey, [notice], null, threadRootId);
@@ -745,6 +775,9 @@ export function createJiraAnswerSink(deps: JiraAnswerSinkDeps): JiraAnswerSink {
       // Plain text: the priority's name is the site's data, never Markdown.
       await postNotice(issueKey, createPlainTextAdf(buildJiraQueuedText(queue.maxConcurrent, queue.aheadCount, queue.priorityLabel)), 'queued', threadRootId);
     },
+
+    // The issue's, not a trigger's: top-level. Plain text: a priority's name is the site's data.
+    postPausedNotice: (issueKey, notice) => postNotice(issueKey, createPlainTextAdf(buildJiraPausedText(notice)), 'paused', null),
 
     // A hand-over's: it has no comment, so top-level.
     refuseUntrusted: (issueKey, requester, groupName) =>

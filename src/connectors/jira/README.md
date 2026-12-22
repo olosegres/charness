@@ -162,7 +162,8 @@ the trust check and the run budget (an untrusted or over-budget hand-over never 
   decided, so a priority changed while an issue waits re-orders the list at that poll (logged `[tasks] … re-ordered`, nothing posted),
   and they are decided in the wait order (`decideReadIssues`: by priority, then as read), so a higher-priority hand-over new on a page
   takes a slot freed in that poll ahead of a lower one listed before it (across pages, the page order still holds).
-  An issue the poll does not return keeps its last-read priority. A working issue is never stopped for a higher priority.
+  An issue the poll does not return keeps its last-read priority. A working issue is never stopped for a higher priority — except by
+  a Highest one (below).
 - An issue that left the results of a complete poll, or no longer matches, leaves the list at once (`pruneWaiting`, `dropWaiting`). One
   conversation has one place, held by the trigger that waits: a hand-over's decision drops only a hand-over's place (and a comment's
   once the issue is no longer handed); a comment's or a mention's place is decided by its own scan, which reads its comment at every
@@ -172,6 +173,19 @@ the trust check and the run budget (an untrusted or over-budget hand-over never 
 - A slot freeing — the ledger's `onRequestClosed`, or `onRequestWakeStopped` when the wake-up engine gives up on a request — and a raised
   cap wake the poll at once (`pollSoon`: a poll under way is not interrupted, the next one follows it immediately; a failing Jira keeps
   its backoff).
+- **The top-priority pause (S4b, `trackers/README.md` «The top-priority pause»).** A hand-over or comment place of a Highest issue that no
+  free slot reaches checks in with `mayPause` and pauses one working issue at once (an acting mention's place waits first in line instead);
+  the poll tells the slots, with each issue's priority, whether it found the issue handed (`isHanded`, its own `pollId`), so only an issue
+  still handed is a victim. The victim's issue gets ONE plain comment (`answerSink.ts` `postPausedNotice`, `buildJiraPausedText`: why, that
+  its work is kept and it resumes by itself among the first of its priority, that comments written meanwhile are read then; no hand-back),
+  tried again at the next polls (`retryPausedNotices`) while it did not land. Its hand-over stays recorded (`seen`), so its pause place keeps
+  its place over every poll; after the pages each poll checks in the pause places whose issue it found handed (`resumePausedPlaces`): a
+  place a free slot reaches resumes in its own conversation (`resumed`; no comment), one whose issue the poll returned but not handed is
+  cancelled (its requests closed `cancelled`, nothing posted), one the poll did not return is the prune's. A newer slot-taking request of a
+  paused issue (a re-assignment, a comment's or an acting mention's request) IS its resume: `liftPauseBeforeRequest` lifts the pause before
+  the request is created. While paused, a requester's comment is an issue update the post holds (`kind: 'update'`), and an answer-only
+  mention request is held unwoken; both ride the resume. Every Jira request stamps the conversation's other slot-holding requests with a
+  person's word (`isPersonWord`), and a comment stamps its target: a word after an issue's start protects it from a pause for 30 min.
 
 ### A comment on an issue handed to the AI reaches it (`inbound.ts` `getCommentDecisions`)
 

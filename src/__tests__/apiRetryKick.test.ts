@@ -699,7 +699,8 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
   it('both ways out of a startup window settle what it held: the replay on a started session, the discard on a failed start', () => {
     // The kick keeps the saved record while its nudge waits in the buffer; only these two can end that wait.
     const replay = getFunction('async function replayBufferedPrompts(');
-    assert.match(replay, /await startupPromptBuffer\.replayPrompts\(keyToString\(key\), \{\n\s*isSessionActive,\n\s*forward: async \(prompt, options\) => \{\n\s*const outcome = await forwardPromptToAgent\(key, adapter, prompt, undefined, options\);\n(?:\s*\/\/[^\n]*\n)*\s*if \(outcome === 'noSession'\) throw new Error\(noSessionForPostError\);\n\s*\},\n\s*afterReplay: async \(\) => \{/);
+    // A prompt a task pause holds at the replay is kept for the resume (S4b): settled as replayed, never lost with the window.
+    assert.match(replay, /await startupPromptBuffer\.replayPrompts\(keyToString\(key\), \{\n\s*isSessionActive,\n\s*forward: async \(prompt, options\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(options\.isPauseResume !== true && taskPause\?\.checkIsHolding\(key\) === true && limitHeldPrompts\.holdPrompt\(key, prompt, undefined, \{ kind: 'prompt' \}\)\) \{\n\s*console\.log\([^\n]*\n\s*return;\n\s*\}\n\s*const outcome = await forwardPromptToAgent\(key, adapter, prompt, undefined, options\);\n(?:\s*\/\/[^\n]*\n)*\s*if \(outcome === 'noSession'\) throw new Error\(noSessionForPostError\);\n\s*\},\n\s*afterReplay: async \(\) => \{/);
     assert.match(getFunction('async function startAgentSession('), /startupPromptBuffer\.discardPrompts\(kStr\);/);
     assert.doesNotMatch(botSource, /startupPromptBuffer\s*\.drainPrompts\(/, 'a drain that settles nothing would leave a waiting nudge waiting for good');
   });

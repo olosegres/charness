@@ -44,11 +44,18 @@ function runHook(id: string = sessionId): string {
 }
 
 describe('sections of one file', () => {
+  it('a task pause\'s notice is joined first, ahead of the accounts note and the board', () => {
+    offerSection('todoBoard', 'BOARD');
+    offerSection('accounts', 'NOTE');
+    offerSection('pause', 'PAUSE');
+    assert.equal(readContext(), 'PAUSE\n\nNOTE\n\nBOARD');
+  });
+
   it('the accounts note is joined before the project board, whichever is offered first, and one hook run delivers both', () => {
     offerSection('todoBoard', 'BOARD');
     offerSection('accounts', 'NOTE');
     assert.equal(readContext(), 'NOTE\n\nBOARD');
-    assert.deepEqual(midTurnInboxSections, ['accounts', 'todoBoard']);
+    assert.deepEqual(midTurnInboxSections, ['pause', 'accounts', 'todoBoard']);
     assert.equal(JSON.parse(runHook()).hookSpecificOutput.additionalContext, 'NOTE\n\nBOARD');
     assert.deepEqual(events, [], 'taken is told when the inbox is looked at, not by the hook');
     inbox.reconcile(key);

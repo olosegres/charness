@@ -22,6 +22,7 @@ import {
   getTextWithHeldPrompts,
   heldPromptsHeader,
   limitHeldPromptsMax,
+  pauseHeldPromptsHeader,
   type LimitHeldPrompt,
 } from '../utils/limitHeldPrompts';
 import { LimitHeldPromptQueue } from '../utils/limitHeldPromptQueue';
@@ -94,6 +95,24 @@ describe('getTextWithHeldPrompts / getHeldPromptsText', () => {
   });
 });
 
+describe('pause items (S4b)', () => {
+  const pauseItem = (text: string): LimitHeldPrompt => ({ text, heldFor: 'pause', kind: 'update', requestId: 'req_a' });
+
+  it('the cap counts and drops only the limit wait\'s items: a pause item is never dropped', () => {
+    const pauseItems = Array.from({ length: 12 }, (_, index) => pauseItem(`c${index}`));
+    const limitItems = prompts(...Array.from({ length: limitHeldPromptsMax }, (_, index) => `p${index}`));
+    const { held, droppedCount } = getHeldPromptsWith([...pauseItems, ...limitItems], { text: 'newest' });
+    assert.equal(droppedCount, 1);
+    assert.deepEqual(held.filter((prompt) => prompt.heldFor === 'pause'), pauseItems, 'all 12 comments kept');
+    assert.deepEqual(held.filter((prompt) => prompt.heldFor !== 'pause').map((prompt) => prompt.text), [...limitItems.slice(1).map((prompt) => prompt.text), 'newest']);
+  });
+
+  it('pause items arrive under the pause\'s own header, after a limit wait\'s', () => {
+    const text = getTextWithHeldPrompts('continue', [{ text: 'run' }, pauseItem('comment')]);
+    assert.equal(text, ['continue', heldPromptsHeader, 'run', pauseHeldPromptsHeader, 'comment'].join('\n\n'));
+  });
+});
+
 describe('getLimitResumeMessage', () => {
   it('the "continue" nudge resumes the interrupted turn — held prompts ride it, they never replace it', () => {
     assert.deepEqual(getLimitResumeMessage({ continueNudge: 'continue', untakenRequestPrompts: undefined }), { text: 'continue', carriedRequestIds: [] });
@@ -135,6 +154,41 @@ describe('LimitHeldPromptQueue — a held prompt is never dropped', () => {
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
     await removeStoreFolder(fakeHome, createdStores);
+  });
+
+  it('a pause holds as a pause item (a limit wait beside it too); the gate stays shut while either holds', async () => {
+    isLimitWaitArmed = false;
+    let isPauseHolding = true;
+    const store = await createStore();
+    const queue = new LimitHeldPromptQueue({ store, checkIsLimitWaitArmed: () => isLimitWaitArmed, checkIsPauseHolding: () => isPauseHolding });
+    assert.equal(queue.holdPrompt(topicKey, 'comment', undefined, { kind: 'update', requestId: 'req_a' }), true);
+    assert.equal(queue.holdPrompt(topicKey, scheduledRun), true);
+    assert.deepEqual(store.getLimitHeldPrompts(topicKey), [
+      { text: 'comment', heldFor: 'pause', kind: 'update', requestId: 'req_a' },
+      { text: scheduledRun, heldFor: 'pause', kind: 'prompt' },
+    ]);
+    assert.equal(queue.releaseWithForward(topicKey, 'x'), 'x', 'nothing leaves while the pause holds');
+    isPauseHolding = false;
+    assert.equal(queue.releaseAll(topicKey), null, 'a session start releases no pause item');
+    assert.equal(queue.releaseWithForward(topicKey, 'newer request'), ['newer request', pauseHeldPromptsHeader, 'comment', scheduledRun].join('\n\n'), 'a newer request\'s prompt carries them');
+    assert.deepEqual(store.getLimitHeldPrompts(topicKey), []);
+  });
+
+  it('a claim: other takers skip the claimed items; a landed write removes them, a failed one leaves them in order', async () => {
+    const store = await createStore();
+    const queue = new LimitHeldPromptQueue({ store, checkIsLimitWaitArmed: () => false, checkIsPauseHolding: () => false });
+    queue.addPauseItem(topicKey, 'first', { kind: 'update' });
+    queue.addPauseItem(topicKey, 'second', { kind: 'scheduler' });
+    const claim = queue.claimPauseItems(topicKey);
+    assert.deepEqual(claim.items.map((item) => item.text), ['first', 'second']);
+    assert.deepEqual(queue.takePauseItems(topicKey), [], 'claimed: nobody else takes them');
+    assert.equal(queue.releaseWithForward(topicKey, 'x'), 'x');
+    claim.release();
+    assert.deepEqual(queue.listPauseItems(topicKey).map((item) => item.text), ['first', 'second'], 'a failed write leaves them held, in order');
+    const second = queue.claimPauseItems(topicKey);
+    queue.addPauseItem(topicKey, 'during the write', { kind: 'update' });
+    second.commit();
+    assert.deepEqual(queue.takePauseItems(topicKey).map((item) => item.text), ['during the write'], 'what came during the write stays for its own path');
   });
 
   it('no wait armed: nothing is held, the post goes on', async () => {
@@ -214,16 +268,23 @@ describe('the bot holds and releases them (R23)', () => {
     return botSource.slice(start, botSource.indexOf('\n}\n', start));
   };
 
-  it('only an ARMED usage-limit wait holds; the open request\'s own prompt stays with its request', () => {
+  it('only an ARMED usage-limit wait (or a task pause, S4b) holds; the open request\'s own prompt stays with its request', () => {
     const hold = getFunction('function holdPromptForLimitResume(');
-    assert.match(hold, /if \(getArmedApiRetry\(key\)\?\.kind !== 'usageLimit'\) return false;/);
-    assert.match(hold, /if \(requestLimitWaitAnswerDeps\?\.ledger\.listOpenRequestsOf\(key\)\.some\(\(request\) => request\.prompt === text\)\) \{/);
-    assert.match(hold, /return limitHeldPrompts\.holdPrompt\(key, text, heldText\);/);
+    assert.match(hold, /if \(!isPauseHolding && getArmedApiRetry\(key\)\?\.kind !== 'usageLimit'\) return false;/);
+    assert.match(hold, /if \(checkIsPromptKeptByItsRequest\(key, text, pauseItem\)\) \{/);
+    const kept = getFunction('function checkIsPromptKeptByItsRequest(');
+    assert.match(kept, /if \(openRequests\.some\(\(request\) => request\.prompt === text\)\) return true;/);
+    // A request post's text may be a delta of what its request keeps: known by its id while its prompt is not taken in (S4b).
+    assert.match(kept, /request\.id === requestId && request\.prompt !== undefined && request\.isPromptTakenIn !== true/);
+    // The last check before a routing (a pause that landed since the post's holds) leaves a request's own prompt with its request too.
+    assert.match(getFunction('function deliverPostPrompt('), /taskPause\?\.checkIsHolding\(key\) === true && \(checkIsPromptKeptByItsRequest\(key, text, pauseItem\) \|\| limitHeldPrompts\.holdPrompt\(key, text, undefined, pauseItem\)\)/);
+    assert.match(hold, /const isHeld = limitHeldPrompts\.holdPrompt\(key, text, heldText, pauseItem\);/);
     assert.match(botSource, /checkIsLimitWaitArmed: \(key\) => getArmedApiRetry\(key\)\?\.kind === 'usageLimit',/);
+    assert.match(botSource, /checkIsPauseHolding: \(key\) => taskPause\?\.checkIsHolding\(key\) \?\? false,/);
   });
 
   it('the scheduler and the Jira connector post through the same hold', () => {
-    assert.match(getFunction('function createSessionPostDeps('), /holdForLimitResume: \(conversationKey, text, heldText\) => holdPromptForLimitResume\(keyFromString\(conversationKey\), text, heldText\),/);
+    assert.match(getFunction('function createSessionPostDeps('), /holdForLimitResume: \(conversationKey, text, heldText, pauseItem\) => holdPromptForLimitResume\(keyFromString\(conversationKey\), text, heldText, pauseItem\),/);
     assert.match(getFunction('function createJiraSessionDeps('), /const sessionPostDeps = createSessionPostDeps\('person'\);/);
     assert.match(getFunction('function wireScheduler('), /\.\.\.createSessionPostDeps\('bot'\),/);
   });

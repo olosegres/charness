@@ -185,6 +185,54 @@ describe('runSessionBootPhase', () => {
     ]);
   });
 
+  it('the task pauses\' boot repair (S4b) is AWAITED after the restore and before the adopted sessions are read; a throw is logged, the boot goes on', async () => {
+    const order: string[] = [];
+    let finishRepair = (): void => {};
+    const booting = runSessionBootPhase({
+      startBotMcp: async () => true,
+      reattachSessions: async () => {},
+      restoreAfterReattach: () => { order.push('restoreAfterReattach'); },
+      restoreTaskPauses: async () => {
+        order.push('restoreTaskPauses');
+        await new Promise<void>((resolve) => { finishRepair = resolve; });
+        order.push('restoreTaskPauses done');
+      },
+      releaseAdoptedSessions: () => {
+        order.push('releaseAdoptedSessions');
+        // The first thing that could run once the boot waits: an adopted session's replay, which may stop a per-turn process.
+        queueMicrotask(() => order.push('a wait after the release'));
+      },
+      onSessionsRestored: () => { order.push('onSessionsRestored'); },
+      healActiveSessions: () => { order.push('healActiveSessions'); },
+      rearmSchedules: () => {},
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(order, ['restoreAfterReattach', 'restoreTaskPauses'], 'nothing past the repair while it runs, the adopted sessions unread');
+    finishRepair();
+    await booting;
+    // The release, the sessions restored and the heal follow each other with no wait: the heal's status ask comes before any replay.
+    assert.deepEqual(order.slice(2), ['restoreTaskPauses done', 'releaseAdoptedSessions', 'onSessionsRestored', 'healActiveSessions', 'a wait after the release']);
+
+    const errors = mock.method(console, 'error', () => {});
+    try {
+      const failingOrder: string[] = [];
+      await runSessionBootPhase({
+        startBotMcp: async () => false,
+        reattachSessions: async () => {},
+        restoreAfterReattach: () => {},
+        restoreTaskPauses: async () => { throw new Error('state unreadable'); },
+        releaseAdoptedSessions: () => { failingOrder.push('releaseAdoptedSessions'); },
+        onSessionsRestored: () => { failingOrder.push('onSessionsRestored'); },
+        healActiveSessions: () => {},
+        rearmSchedules: () => { failingOrder.push('rearmSchedules'); },
+      });
+      assert.deepEqual(failingOrder, ['releaseAdoptedSessions', 'onSessionsRestored', 'rearmSchedules']);
+      assert.equal(errors.mock.callCount(), 1);
+    } finally {
+      errors.mock.restore();
+    }
+  });
+
   it('skips the heals but still re-attaches and re-arms when the server did not start', async () => {
     const order: string[] = [];
     const isStarted = await runSessionBootPhase({

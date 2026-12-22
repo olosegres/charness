@@ -51,6 +51,7 @@ const namedCallers: Record<string, string> = {
   'resumeTopicOnNewSession: const ensured = await ensureAgentSession(key, { args: options.args });': 'the second half of a move; its callers are named here',
   'resumeForHeldPrompts: const ensured = await ensureAgentSessionNow(key, {});': 'the prompts a stop held, right after that stop: warm',
   'createCompaction: resumeSleepingSessionForCompaction: async (key) => (await ensureAgentSession(key, { isResumeOnly: true })).ok && getThreadAdapter(key).checkIsActive(key),': 'the idle compaction of a per-turn session while its cache is warm (L-D7)',
+  'createTaskPause: ensureSession: async (key, isPersonWake) => (await ensureAgentSession(key, { fallbackAdapterName: getAdapterName(key), ...(isPersonWake ? { accountChoice: \'person\' as const } : {}) })).ok,': 'a task pause\'s continue prompt (S4b) — its `awaitBotWakeSlot` (`awaitColdWakeSlot`) before it, unless a person\'s word rides it (S3\'s person account choice then)',
   'switchTopicToFallbackEntryNow: await resumeTopicOnNewSession(key, {': 'a limit or sign-in move of the conversation its turn just stopped (warm), an operator\'s pick during a wait, or the retry kick\'s move after its slot',
 };
 
@@ -169,7 +170,7 @@ test('the forward marks the lost-work note in flight right before its try, which
 
 test('the lost-work post is told-aware: still due only while the record is there and no prompt carries it; the hold keeps the note as the record is then (mini-review of S2 rework 1, critical 1)', () => {
   const post = getFunctionBody('createLostWorkPostDeps');
-  assert.match(post, /holdForLimitResume: \(conversationKey, _text, heldText\) => holdPromptForLimitResume\(keyFromString\(conversationKey\), notePost\.readNote\(\), heldText\),/);
+  assert.match(post, /holdForLimitResume: \(conversationKey, _text, heldText\) => holdPromptForLimitResume\(keyFromString\(conversationKey\), notePost\.readNote\(\), heldText, \{ kind: 'lostWork' \}\),/);
   assert.match(getFunctionBody('resumeConversationForLostWork'), /checkIsNoteInFlight: \(\) => checkIsLostWorkNoteInFlight\(key\),/);
   assert.match(getFunctionBody('resumeConversationForLostWork'), /\{ checkIsStillDue: notePost\.checkIsStillDue \}/);
   const forward = getFunctionBody('forwardPromptToLiveAgent');

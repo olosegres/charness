@@ -114,6 +114,7 @@ import { readClaudeTranscriptContent } from '../../utils/claudeTranscriptContent
 import { checkIsClaudeSkillsReattachCarried } from '../../utils/claudeCodeVersion';
 import { claudeSessionStateEventsVariableName } from '../../utils/jsonStreamHost';
 import { midTurnAnswerReminderPrompt } from '../../utils/midTurnAnswerWatch';
+import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
 
 /**
  * @description A stand-in for the `claude` CLI in the process-level tests (Jira
@@ -156,6 +157,13 @@ import { midTurnAnswerReminderPrompt } from '../../utils/midTurnAnswerWatch';
  *  - `silent`      — ends EVERY turn without answering (the wake-up rules give up and alert);
  *  - `hang-once`   — starts working on its first turn and never ends it (the
  *    test kills the process), answers in the next turn;
+ *  - `pause-aware` — the first turn of the issue's FIRST request works, making a tool call (its `PostToolUse` hooks run) every
+ *    {@link pauseAwareToolCallMs}, until a hook hands it a task pause's in-turn notice (`taskPauseInTurnNoticeMarker`): then it ends
+ *    the turn with no answer, as an agent reaching a safe point does; later turns, and later requests, answer `final`;
+ *  - `pause-aware-background` — like `pause-aware`, but the turn that ends on the notice leaves a background task of its own running
+ *    (reported after the turn's result, as the CLI does): the pause's stop must end it first;
+ *  - `pause-deaf`  — like `pause-aware`, but it never reads a notice: the first turn of the issue's first request works until an
+ *    `interrupt` control request comes (a pause's wind-down sends one), then ends with nothing more, as an aborted turn;
  *  - `hold-once`   — starts working on the first turn of the issue's FIRST request and keeps working until the test
  *    writes `fakeClaudeHoldReleaseFileName`, then answers; later turns, and later requests, answer at once;
  *  - `hold-progress-once` — like `hold-once`, but the held turn ends with a `progress` note (the request stays open, as
@@ -332,8 +340,8 @@ import { midTurnAnswerReminderPrompt } from '../../utils/midTurnAnswerWatch';
  * `FAKE_CLAUDE_STATE_DIR` (per-request turn counts, the conversations held).
  */
 
-export type FakeClaudeMode = 'answer' | 'silent-once' | 'silent' | 'hang-once' | 'hold-once' | 'hold-progress-once' | 'slow-once' | 'progress' | 'progress-edits' | 'progress-after-update' | 'finish-together' | 'answer-after-queued' | 'background' | 'background-notify' | 'compact' | 'overflow' | 'fetch-attachment' | 'run-tool' | 'reply-to' | 'send-file' | 'usage-limit-once' | 'ask' | 'ask-again' | 'ask-two' | 'ask-long' | 'ask-repeat' | 'send-messages' | 'claude-profiles' | 'watch-progress' | 'one-shot-then-final' | 'hold-silent-once' | 'hold-silent-then-progress' | 'progress-armed' | 'progress-then-armed' | 'progress-wait';
-const fakeModes: readonly FakeClaudeMode[] = ['answer', 'silent-once', 'silent', 'hang-once', 'hold-once', 'hold-progress-once', 'slow-once', 'progress', 'progress-edits', 'progress-after-update', 'finish-together', 'answer-after-queued', 'background', 'background-notify', 'compact', 'overflow', 'fetch-attachment', 'run-tool', 'reply-to', 'send-file', 'usage-limit-once', 'ask', 'ask-again', 'ask-two', 'ask-long', 'ask-repeat', 'send-messages', 'claude-profiles', 'watch-progress', 'one-shot-then-final', 'hold-silent-once', 'hold-silent-then-progress', 'progress-armed', 'progress-then-armed', 'progress-wait'];
+export type FakeClaudeMode = 'answer' | 'silent-once' | 'silent' | 'hang-once' | 'pause-aware' | 'pause-aware-background' | 'pause-deaf' | 'hold-once' | 'hold-progress-once' | 'slow-once' | 'progress' | 'progress-edits' | 'progress-after-update' | 'finish-together' | 'answer-after-queued' | 'background' | 'background-notify' | 'compact' | 'overflow' | 'fetch-attachment' | 'run-tool' | 'reply-to' | 'send-file' | 'usage-limit-once' | 'ask' | 'ask-again' | 'ask-two' | 'ask-long' | 'ask-repeat' | 'send-messages' | 'claude-profiles' | 'watch-progress' | 'one-shot-then-final' | 'hold-silent-once' | 'hold-silent-then-progress' | 'progress-armed' | 'progress-then-armed' | 'progress-wait';
+const fakeModes: readonly FakeClaudeMode[] = ['answer', 'silent-once', 'silent', 'hang-once', 'pause-aware', 'pause-aware-background', 'pause-deaf', 'hold-once', 'hold-progress-once', 'slow-once', 'progress', 'progress-edits', 'progress-after-update', 'finish-together', 'answer-after-queued', 'background', 'background-notify', 'compact', 'overflow', 'fetch-attachment', 'run-tool', 'reply-to', 'send-file', 'usage-limit-once', 'ask', 'ask-again', 'ask-two', 'ask-long', 'ask-repeat', 'send-messages', 'claude-profiles', 'watch-progress', 'one-shot-then-final', 'hold-silent-once', 'hold-silent-then-progress', 'progress-armed', 'progress-then-armed', 'progress-wait'];
 /**
  * How long an `answer-after-queued` turn waits for the next message before it answers anyway: four polls of the 10 s
  * floor, or what the launcher sets (`fakeClaudeQueuedWaitMaxMsEnvName`) for the instance's own poll.
@@ -352,6 +360,14 @@ const compactCommandText = '/compact';
 const backgroundTaskId = 'fake-background-task';
 /** How often a running `background-notify` task looks for the test's release file. */
 const backgroundReleasePollMs = 100;
+/** The `pause-deaf` turns waiting for an `interrupt` control request: it aborts them. */
+let interruptWaiters: Array<() => void> = [];
+
+/** How often a `pause-aware` turn makes a tool call while it works. */
+const pauseAwareToolCallMs = 250;
+/** The longest a `pause-aware` turn works without a pause notice before it answers anyway (a flow never waits that long). */
+const pauseAwareMaxWorkMs = 15 * 60 * 1000;
+
 /** How often a held `hold-once` turn looks for the test's release file. */
 const holdReleasePollMs = 100;
 
@@ -509,22 +525,36 @@ async function runSessionStartCompactHooks(argv: readonly string[], sessionId: s
  * and its stdout, when it is hook JSON with `additionalContext`, is what the agent reads with the tool's result —
  * logged to `hooks.jsonl`.
  */
-function runToolCallWithHooks(argv: readonly string[], sessionId: string, issueKey: string): void {
+function runToolCallWithHooks(argv: readonly string[], sessionId: string, issueKey: string): string[] {
   const toolUseId = `toolu_${randomUUID()}`;
   writeStdout({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: 'Read', input: { file_path: 'NOTES.md' } }] }, parent_tool_use_id: null, session_id: sessionId });
   writeStdout({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'no such file' }] }, parent_tool_use_id: null, session_id: sessionId });
   const input = JSON.stringify({ session_id: sessionId, transcript_path: getTranscriptPath(sessionId), cwd: process.cwd(), hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: { file_path: 'NOTES.md' }, tool_response: { content: 'no such file' } });
+  const contexts: string[] = [];
   for (const command of getPostToolUseHookCommands(argv)) {
     const ran = spawnSync('/bin/sh', ['-c', command], { input, encoding: 'utf8', timeout: hookTimeoutMs });
     const output = ran.stdout?.trim() ?? '';
     if (output === '') continue;
     try {
       const additionalContext = (JSON.parse(output) as { hookSpecificOutput?: { additionalContext?: unknown } }).hookSpecificOutput?.additionalContext;
-      if (typeof additionalContext === 'string') appendJsonLine(fakeClaudeLogFileNames.hooks, { issueKey, pid: process.pid, sessionId, additionalContext });
+      if (typeof additionalContext !== 'string') continue;
+      appendJsonLine(fakeClaudeLogFileNames.hooks, { issueKey, pid: process.pid, sessionId, additionalContext });
+      contexts.push(additionalContext);
     } catch {
       // Not hook JSON: the real CLI shows it to nobody but the transcript; nothing reaches the agent.
     }
   }
+  return contexts;
+}
+
+/** A `pause-aware` turn: works, a tool call at a time, until a hook hands it a pause's in-turn notice; `false` when none came in time. */
+async function workUntilPauseNotice(argv: readonly string[], sessionId: string, issueKey: string): Promise<boolean> {
+  const deadline = Date.now() + pauseAwareMaxWorkMs;
+  while (Date.now() < deadline) {
+    await new Promise<void>((resolve) => setTimeout(resolve, pauseAwareToolCallMs));
+    if (runToolCallWithHooks(argv, sessionId, issueKey).some((context) => context.includes(taskPauseInTurnNoticeMarker))) return true;
+  }
+  return false;
 }
 
 /** A `[tool-after-ms:<n>]` token: n ms into the turn the agent makes one more tool call (hooks run after it). */
@@ -1719,6 +1749,20 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
   if (state.mode === 'hang-once' && isFirstTurn) {
     await new Promise<never>(() => {});
   }
+  const isIssueFirstRequest = listKnownRequests(state.issueKey).length === 1;
+  const isPauseAware = state.mode === 'pause-aware' || state.mode === 'pause-aware-background';
+  if (isPauseAware && isFirstTurn && isIssueFirstRequest && await workUntilPauseNotice(argv, sessionId, state.issueKey)) {
+    endTurn(sessionId, 'Reached a safe point; the work so far is kept.');
+    if (state.mode === 'pause-aware-background') {
+      writeStdout({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId, tasks: [{ task_id: backgroundTaskId, task_type: 'local_bash', description: 'sleep', status: 'running' }] });
+    }
+    return;
+  }
+  if (state.mode === 'pause-deaf' && isFirstTurn && isIssueFirstRequest) {
+    await new Promise<void>((resolve) => { interruptWaiters.push(resolve); });
+    appendJsonLine(fakeClaudeLogFileNames.controlRequests, { readAt: Date.now(), pid: process.pid, subtype: 'interrupted-turn' });
+    return;
+  }
   if ((state.mode === 'hold-once' || state.mode === 'hold-progress-once') && isFirstTurn && listKnownRequests(state.issueKey).length === 1) {
     await waitForHoldRelease();
   }
@@ -1971,6 +2015,11 @@ export async function runFakeClaudeSession(argv: readonly string[]): Promise<voi
     }
     if (frame.type === 'control_request') {
       writeStdout({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: answerControlRequest(frame) } });
+      if (frame.request?.subtype === 'interrupt') {
+        const waiters = interruptWaiters;
+        interruptWaiters = [];
+        for (const resolve of waiters) resolve();
+      }
       return;
     }
     if (frame.type === 'control_response') {

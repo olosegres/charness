@@ -686,6 +686,8 @@ export const zhDict: Record<string, string> = {
   'taskAgents.explanationText': '可同时处理跟踪器任务（Jira 工单）的智能体上限。超出上限的任务在同一个队列中等待，某个智能体交回任务后会自动开始。对提及的回复不计入。',
   'taskAgents.statusText': '当前：{running} 个在工作，{waiting} 个在等待空位。',
   'taskAgents.waitingByPriorityText': '等待中：{count} 个 — {breakdown}',
+  'taskAgents.waitingText': '等待中：{count} 个',
+  'taskAgents.pausedSuffix': ' · 已暂停：{count} 个',
   'taskAgents.noPriorityLabel': '无优先级',
   'taskAgents.manualEntryText': '请在下方选择数字，或发送此命令并在后面加上其他数字（0 表示不限）。',
   'taskAgents.topicNote': '这是整个机器人共用的一个上限——请在 General 中修改。',

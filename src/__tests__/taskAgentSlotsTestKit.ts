@@ -4,7 +4,7 @@
  * reads what the slots decided. Matches neither runner glob.
  */
 
-import { TaskAgentSlots } from '../trackers/taskAgentSlots';
+import { TaskAgentSlots, type TaskAgentSlotsDeps } from '../trackers/taskAgentSlots';
 import type { StoredTrackerPriority, TaskAgentWaitEntry } from '../trackers/types';
 import type { OpenRequestState, RequestOriginKind } from '../requests/types';
 import { emptyRequester } from '../requests/requestGroup';
@@ -19,6 +19,13 @@ export interface TestOpenRequest {
   isWakeStopped?: boolean;
   /** The origin's attributes (an acting mention's `mayAct`); none by default. */
   attributes?: Record<string, string>;
+  /** Its id (`req_test` by default) and the pause's stamps on it (`requests/types.ts`); `createdAt` 0 by default. */
+  id?: string;
+  createdAt?: number;
+  startedAt?: number;
+  lastPersonWordAt?: number;
+  resumedAt?: number;
+  isPriorityPaused?: true;
 }
 
 export interface TestSlots {
@@ -33,6 +40,8 @@ export interface TestSlots {
   getPriorities: () => Record<string, StoredTrackerPriority>;
   /** How many times the wait list was flushed to disk. */
   getFlushCount: () => number;
+  /** The open requests as the slots left them (a pause marks them). */
+  getOpenRequests: () => TestOpenRequest[];
 }
 
 /** A tracker conversation of the Jira connector, as the tests name them. */
@@ -40,12 +49,30 @@ export function createJiraConversationKey(issueKey: string): SessionKey {
   return makeJiraKey(issueKey);
 }
 
-function createOpenRequestState(kind: RequestOriginKind, isWakeStopped: boolean, attributes: Record<string, string> = {}): OpenRequestState {
-  return { id: 'req_test', origin: { kind, attributes }, createdAt: 0, progressAnswerCount: 0, silentTurnCount: 0, wakeCount: 0, isWakeStopped };
+function createOpenRequestState(request: TestOpenRequest): OpenRequestState {
+  const { kind, isWakeStopped, attributes = {}, id = 'req_test', createdAt = 0, startedAt, lastPersonWordAt, resumedAt, isPriorityPaused } = request;
+  return {
+    id,
+    origin: { kind, attributes },
+    createdAt,
+    progressAnswerCount: 0,
+    silentTurnCount: 0,
+    wakeCount: 0,
+    isWakeStopped: isWakeStopped === true,
+    ...(startedAt === undefined ? {} : { startedAt }),
+    ...(lastPersonWordAt === undefined ? {} : { lastPersonWordAt }),
+    ...(resumedAt === undefined ? {} : { resumedAt }),
+    ...(isPriorityPaused === undefined ? {} : { isPriorityPaused }),
+  };
 }
 
 export function createTestSlots(
-  options: { maxConcurrent?: number; waitList?: TaskAgentWaitEntry[]; priorities?: Record<string, StoredTrackerPriority>; now?: () => number } = {},
+  options: {
+    maxConcurrent?: number;
+    waitList?: TaskAgentWaitEntry[];
+    priorities?: Record<string, StoredTrackerPriority>;
+    now?: () => number;
+  } & Pick<TaskAgentSlotsDeps, 'onConversationPaused' | 'onPauseEnded' | 'pauseProtectionMs'> = {},
 ): TestSlots {
   let maxConcurrent = options.maxConcurrent ?? 0;
   let openRequests: readonly TestOpenRequest[] = [];
@@ -55,12 +82,27 @@ export function createTestSlots(
   const slots = new TaskAgentSlots({
     getMaxConcurrent: () => maxConcurrent,
     ledger: {
-      listOpenRequests: () => openRequests.map(({ key, kind, isWakeStopped, attributes }) => ({
-        key,
-        group: { conversation: key, requester: emptyRequester },
-        request: createOpenRequestState(kind, isWakeStopped === true, attributes),
+      listOpenRequests: () => openRequests.map((request) => ({
+        key: request.key,
+        group: { conversation: request.key, requester: emptyRequester },
+        request: createOpenRequestState(request),
       })),
+      updateOpenRequestsOfSync: (key, update) => {
+        const changed: OpenRequestState[] = [];
+        openRequests = openRequests.map((request) => {
+          if (keyToString(request.key) !== keyToString(key)) return request;
+          const patch = update(createOpenRequestState(request));
+          if (patch === null) return request;
+          const next: TestOpenRequest = { ...request, ...(patch.isPriorityPaused === undefined ? {} : { isPriorityPaused: patch.isPriorityPaused }) };
+          changed.push(createOpenRequestState(next));
+          return next;
+        });
+        return changed;
+      },
     },
+    ...(options.onConversationPaused ? { onConversationPaused: options.onConversationPaused } : {}),
+    ...(options.onPauseEnded ? { onPauseEnded: options.onPauseEnded } : {}),
+    ...(options.pauseProtectionMs === undefined ? {} : { pauseProtectionMs: options.pauseProtectionMs }),
     store: {
       getTaskAgentWaitList: () => waitList.map((entry) => ({ ...entry })),
       setTaskAgentWaitList: (list) => {
@@ -87,6 +129,7 @@ export function createTestSlots(
     getWaitList: () => waitList.map((entry) => ({ ...entry })),
     getPriorities: () => structuredClone(priorities),
     getFlushCount: () => flushCount,
+    getOpenRequests: () => openRequests.map((request) => ({ ...request })),
   };
 }
 

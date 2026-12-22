@@ -197,7 +197,8 @@ export interface ScheduleDeliveryDeps extends PostToSessionDeps {
 export interface TrackerRunPorts {
   describeConversation: (threadKey: string) => string | null;
   listOpenRequests: (threadKey: string) => OpenRequestState[];
-  forwardRun: (threadKey: string, text: string, ridden: RiddenRequest | null) => Promise<void>;
+  /** `'held'`: a task pause landed before the write and held the run there (it rides the pause's resume). */
+  forwardRun: (threadKey: string, text: string, ridden: RiddenRequest | null) => Promise<void | 'held'>;
   fallbackAdapterName: string;
 }
 
@@ -418,11 +419,15 @@ function createTopicPost(
   };
   const promptText: SessionPromptText = { fullText: buildText(prompt), buildText: () => buildText(prompt) };
   const heldText = heldPrompt === undefined ? undefined : buildText(heldPrompt);
-  const forwardPicked = (conversationKey: string): Promise<void> => {
+  const forwardPicked = async (conversationKey: string): Promise<void> => {
     const text = buildText(prompt);
     const picked: TopicRunTarget | null = target;
-    if (picked === null) return deps.forwardPrompt(conversationKey, text);
-    return picked.kind === 'request' ? ports.forwardRun(conversationKey, text, getRiddenRequest(job, picked.request)) : ports.forwardOwnRequestRun(conversationKey, text);
+    // A topic is never paused (a task pause is a tracker's), so its forward is never held there.
+    if (picked === null) {
+      await deps.forwardPrompt(conversationKey, text);
+      return;
+    }
+    await (picked.kind === 'request' ? ports.forwardRun(conversationKey, text, getRiddenRequest(job, picked.request)) : ports.forwardOwnRequestRun(conversationKey, text));
   };
   const forwardPrompt = (conversationKey: string): Promise<void> => topicRunForwardQueue.run(conversationKey, async () => {
     // Picked once no command ends or replaces the conversation: a move or a /resume pick that runs while this fire waits its turn in the
@@ -478,7 +483,7 @@ function getDeliveryOutcome(job: ScheduleRecord, posted: Awaited<ReturnType<type
   if (posted.ok) {
     // A run held during a usage-limit wait reaches the agent once the wait ends —
     // with its resume, the operator's next message, or the next session (R23).
-    if (posted.isHeld) console.log(`[scheduler] job ${job.id}: held until the usage-limit wait ends`);
+    if (posted.isHeld) console.log(`[scheduler] job ${job.id}: held until the usage-limit wait or the task pause ends`);
     return { status: 'delivered' };
   }
   // Unbound → distinct error the engine records; S8 pauses the job on it.
@@ -510,7 +515,7 @@ function postTrackerRun(
   checkIsStillDue: () => boolean,
 ): ReturnType<typeof postToSession> {
   const { postDeps, promptText, heldText } = createTrackerPost(deps, ports, job, conversationLabel, prompt, heldPrompt);
-  return postToSession(postDeps, job.threadKey, promptText, ports.fallbackAdapterName, { heldText, checkIsStillDue });
+  return postToSession(postDeps, job.threadKey, promptText, ports.fallbackAdapterName, { heldText, checkIsStillDue, pauseItem: { kind: 'scheduler' } });
 }
 
 /** A topic's post: through its request ports when it has them ({@link createTopicPost}), else the shared forward as it is. */

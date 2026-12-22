@@ -686,6 +686,8 @@ export const esDict: Record<string, string> = {
   'taskAgents.explanationText': 'El máximo de agentes que pueden trabajar a la vez en tareas del tracker (incidencias de Jira). Una tarea por encima del límite espera en una sola cola y empieza sola cuando un agente devuelve su tarea. Las respuestas a menciones no cuentan.',
   'taskAgents.statusText': 'Ahora: {running} trabajando, {waiting} esperando un hueco libre.',
   'taskAgents.waitingByPriorityText': 'En espera: {count} — {breakdown}',
+  'taskAgents.waitingText': 'En espera: {count}',
+  'taskAgents.pausedSuffix': ' · en pausa: {count}',
   'taskAgents.noPriorityLabel': 'sin prioridad',
   'taskAgents.manualEntryText': 'Elige un número abajo o envía este comando con otro número detrás (0 significa sin límite).',
   'taskAgents.topicNote': 'Es un único límite para todo el bot: se cambia en General.',

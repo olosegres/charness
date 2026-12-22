@@ -90,12 +90,21 @@ export async function startSchedulerMcpForBoot(deps: SchedulerMcpBootDeps): Prom
  * `onSessionsRestored` opens the gate the session-reading MCP
  * tools wait on (the server already serves, a surviving session may call in);
  * `healActiveSessions` runs only when the server is up and is best-effort — a
- * throw is logged and never aborts the boot.
+ * throw is logged and never aborts the boot. From the release to the heal
+ * nothing yields: a replayed turn end stops an adopted per-turn process, and a
+ * stop that came first would leave the heal's status ask unanswered.
  */
 export interface SessionBootPhaseSteps {
   startBotMcp: () => Promise<boolean>;
   reattachSessions: () => Promise<void>;
   restoreAfterReattach: () => void;
+  /**
+   * The boot's repair of the task pauses (`trackers/taskPause.ts` `restoreAtBoot`), awaited after the restore and before the release
+   * — so the replay is read against the repaired pauses too, and the release, `onSessionsRestored` (the wake-up engine, the restart
+   * wakes, the connectors) and the heal still run with no wait between them: nothing wakes a conversation the repair is still putting
+   * right. A throw is logged and never aborts the boot. Absent: nothing to repair.
+   */
+  restoreTaskPauses?: () => Promise<void>;
   releaseAdoptedSessions: () => void;
   onSessionsRestored: () => void;
   healActiveSessions: () => void;
@@ -112,6 +121,11 @@ export async function runSessionBootPhase(steps: SessionBootPhaseSteps): Promise
   await steps.reattachSessions();
   try {
     steps.restoreAfterReattach();
+    try {
+      await steps.restoreTaskPauses?.();
+    } catch (e) {
+      console.error('[tasks] the boot\'s pause checks failed:', e instanceof Error ? e.message : e);
+    }
   } finally {
     steps.releaseAdoptedSessions();
   }

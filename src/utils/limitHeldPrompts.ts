@@ -22,6 +22,17 @@ const heldPromptSeparator = '\n\n';
  * line of their own the scheduled runs below would read as the rest of the forwarded words.
  */
 export const heldPromptsHeader = '[Held over the usage-limit wait — not part of the message above]';
+/** The line that opens what was held while a tracker issue was PAUSED (`trackers/taskPause.ts`), after the message's own text. */
+export const pauseHeldPromptsHeader = '[Held while this issue was paused — not part of the message above]';
+
+/**
+ * @name PauseHeldKind
+ * @description What a prompt held over a pause is, so a pause that ends without a resume releases it to its own path: `scheduler` — a
+ * scheduled run's text; `lostWork` — the lost-work note's post; `note` — the pause note the resume adds when a limit or account wait
+ * carries it; `update` — a requester's comment (an issue update); `request` — a request's own prompt; `prompt` — a prompt the startup
+ * buffer replayed while the pause stood (released as a bot post).
+ */
+export type PauseHeldKind = 'scheduler' | 'lostWork' | 'note' | 'update' | 'request' | 'prompt';
 
 /**
  * @name LimitHeldPrompt
@@ -33,6 +44,21 @@ export const heldPromptsHeader = '[Held over the usage-limit wait — not part o
 export interface LimitHeldPrompt {
   text: string;
   heldText?: string;
+  /**
+   * Held while a tracker issue was PAUSED (or its resume's continue prompt was pending), a limit wait beside it or not: no cap drops it,
+   * and it leaves the hold only with a write that lands (the resume's prompt, a newer request's, or its own path when the pause ends
+   * without a resume). Absent: a usage-limit wait's item, held and released as before S4b.
+   */
+  heldFor?: 'pause';
+  /** A pause item's kind ({@link PauseHeldKind}). */
+  kind?: PauseHeldKind;
+  /** The request a pause item belongs to (a comment's target, a request's own prompt). */
+  requestId?: string;
+}
+
+/** @description Whether `prompt` was held over a pause (see {@link LimitHeldPrompt.heldFor}). */
+export function checkIsPauseHeldPrompt(prompt: Pick<LimitHeldPrompt, 'heldFor'>): boolean {
+  return prompt.heldFor === 'pause';
 }
 
 /** What a held prompt says when it is finally delivered. */
@@ -52,8 +78,15 @@ export function getHeldPromptsWith(
 ): { held: LimitHeldPrompt[]; droppedCount: number } {
   if (held.some((heldPrompt) => heldPrompt.text === prompt.text)) return { held: [...held], droppedCount: 0 };
   const next = [...held, prompt];
-  const droppedCount = Math.max(0, next.length - limitHeldPromptsMax);
-  return { held: next.slice(droppedCount), droppedCount };
+  // Only the limit wait's items count against the cap, and only they are dropped: a pause item leaves only with a write that lands.
+  const droppedCount = Math.max(0, next.filter((heldPrompt) => !checkIsPauseHeldPrompt(heldPrompt)).length - limitHeldPromptsMax);
+  let toDrop = droppedCount;
+  const kept = next.filter((heldPrompt) => {
+    if (toDrop === 0 || checkIsPauseHeldPrompt(heldPrompt)) return true;
+    toDrop -= 1;
+    return false;
+  });
+  return { held: kept, droppedCount };
 }
 
 /**
@@ -63,8 +96,14 @@ export function getHeldPromptsWith(
  * copy of `text` itself is not repeated: it is being delivered right now.
  */
 export function getTextWithHeldPrompts(text: string, held: readonly LimitHeldPrompt[]): string {
-  const heldTexts = held.filter((prompt) => prompt.text !== text).map(getDeliveredText);
-  return heldTexts.length === 0 ? text : [text, heldPromptsHeader, ...heldTexts].join(heldPromptSeparator);
+  const others = held.filter((prompt) => prompt.text !== text);
+  const limitTexts = others.filter((prompt) => !checkIsPauseHeldPrompt(prompt)).map(getDeliveredText);
+  const pauseTexts = others.filter(checkIsPauseHeldPrompt).map(getDeliveredText);
+  return [
+    text,
+    ...(limitTexts.length > 0 ? [heldPromptsHeader, ...limitTexts] : []),
+    ...(pauseTexts.length > 0 ? [pauseHeldPromptsHeader, ...pauseTexts] : []),
+  ].join(heldPromptSeparator);
 }
 
 /**

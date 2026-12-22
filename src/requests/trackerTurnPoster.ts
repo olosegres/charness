@@ -17,11 +17,16 @@ export type TrackerTurnEngine = Pick<RequestWakeUpEngine, 'trackForwardedTurn' |
 
 export interface TrackerTurnPosterPorts {
   /** The shared session post (`postToSession`) of this conversation's adapter; `afterForward` watches the turn the write started. */
-  post: (key: SessionKey, prompt: SessionPromptText, options: Pick<PostToSessionOptions, 'afterForward'>) => Promise<PostToSessionResult>;
+  post: (key: SessionKey, prompt: SessionPromptText, options: Pick<PostToSessionOptions, 'afterForward' | 'pauseItem'>) => Promise<PostToSessionResult>;
   /** A person's message restarts the idle countdown like a topic's message does (and lifts the todo reminder's silence). */
   notePersonActivity: (key: SessionKey) => void;
   /** The wake-up engine, read at call time: it is built after the connector's deps. */
   getEngine: () => TrackerTurnEngine | null;
+  /**
+   * A person's comment reached request `requestId` (forwarded or held): its `lastPersonWordAt` is stamped — for 30 min it protects the
+   * work from a task pause (`trackers/priorityPause.ts`). Absent: nothing stamped.
+   */
+  notePersonWord?: (key: SessionKey, requestId: string) => Promise<void>;
 }
 
 export interface TrackerTurnPoster {
@@ -43,6 +48,7 @@ export function createTrackerTurnPoster(ports: TrackerTurnPosterPorts): TrackerT
       // so it owes one the whole time.
       const posted = await ports.post(key, prompt, {
         afterForward: async () => { await ports.getEngine()?.trackForwardedTurn(key, requestId, { isRequestPrompt: true }); },
+        pauseItem: { kind: 'request', requestId },
       });
       if (!posted.ok) {
         // R28: retried at about 1, 5 and 15 min, outside the wake-up cap.
@@ -52,9 +58,11 @@ export function createTrackerTurnPoster(ports: TrackerTurnPosterPorts): TrackerT
     },
     postUpdate: async (key, prompt, getTargetRequestId) => {
       ports.notePersonActivity(key);
+      await ports.notePersonWord?.(key, getTargetRequestId());
       // A requester's comment carries a person's words: forwarded, the turn it starts owes them an answer; held, they are owed already.
       const posted = await ports.post(key, prompt, {
         afterForward: async () => { await ports.getEngine()?.trackForwardedTurn(key, getTargetRequestId(), { isRequestPrompt: false, isPersonInput: true }); },
+        pauseItem: { kind: 'update', requestId: getTargetRequestId() },
       });
       // A failure goes back to the connector, which decides the comment again.
       if (!posted.ok) throw new Error(getPostFailureMessage(posted));

@@ -36,6 +36,8 @@ import { checkHasOwnLastingWork, checkHasOwnPendingWork } from '../utils/working
  *    will run in, so nothing has gone quiet — without this the sweep reads the
  *    request as one nobody works on and wakes it (or raises an alert) once the
  *    backstop window is shorter than the start;
+ *  - a task pause's RESUME whose continue prompt is not written yet: that prompt carries everything held over the pause, and a wake
+ *    beside it would be a second turn of the same resume (no sweep wake, follow-up, backstop, alert or `restarted` wake);
  *  - the REPLAY of the prompts buffered during that start: the window closes before
  *    the first replayed write, and a fresh session reports nothing unread, so without
  *    this every watch made while the session started reads as an ENDED turn at the
@@ -75,6 +77,8 @@ export interface SessionTurnProbeDeps {
   checkIsSessionStarting: (keyString: string) => boolean;
   /** The prompts buffered during the start are being written now (`StartupPromptBuffer.checkIsReplaying`): still the start. */
   checkIsReplayingBufferedPrompts: (keyString: string) => boolean;
+  /** A task pause's resume sends its own continue prompt and it is not written yet (`trackers/taskPause.ts`); absent: never. */
+  checkIsResumePromptPending?: (keyString: string) => boolean;
   serializeKey: (key: SessionKey) => string;
 }
 
@@ -97,6 +101,7 @@ export function createSessionTurnProbe(deps: SessionTurnProbeDeps): (key: Sessio
       deps.checkIsWedgeRecoveryInFlight(keyString) ||
       deps.checkIsRetryKickInFlight(keyString) ||
       deps.checkIsApiErrorInHandling(keyString) ||
+      deps.checkIsResumePromptPending?.(keyString) === true ||
       isStarting;
     const backgroundSignals = adapter.getBackgroundWorkSignals?.(key) ?? [];
     // A finished task's own turn on its way is busy already: the watched turn runs on into it (the agent may answer there).

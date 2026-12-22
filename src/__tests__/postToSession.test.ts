@@ -28,6 +28,23 @@ function createDeps(calls: string[], overrides: Partial<PostToSessionDeps> = {})
 }
 
 describe('postToSession', () => {
+  it('a task pause that landed before the write holds the post there: held, no turn to watch (S4b); the hold and the forward get the post\'s pause kind', async () => {
+    const calls: string[] = [];
+    const deps = createDeps(calls, {
+      holdForLimitResume: (_conversationKey, _text, _heldText, pauseItem) => {
+        calls.push(`hold? ${pauseItem?.kind ?? '-'}`);
+        return false;
+      },
+      forwardPrompt: async (_conversationKey, _text, pauseItem) => {
+        calls.push(`forward ${pauseItem?.kind ?? '-'}`);
+        return 'held';
+      },
+    });
+    const afterForward = async (): Promise<void> => { calls.push('afterForward'); };
+    assert.deepEqual(await postToSession(deps, 'k', 'p', undefined, { afterForward, pauseItem: { kind: 'update', requestId: 'req_a' } }), { ok: true, isHeld: true });
+    assert.deepEqual(calls, ['hold? update', 'ensure k -', 'hold? update', 'forward update']);
+  });
+
   it('waits while a command ends or replaces the conversation — before its first ensure, and again before its write — so a post during a move reaches the new agent after the move\'s bridge (review 26 #5)', async () => {
     const calls: string[] = [];
     let isMoving = true;

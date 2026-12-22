@@ -128,6 +128,28 @@ export interface OpenRequestState {
    * when nothing was replaced.
    */
   supersededRequestIds?: string[];
+  /**
+   * The request's tracker conversation is PAUSED to make room for another issue (`trackers/taskPause.ts`): it holds no task-agent
+   * slot, nothing wakes it and no prompt is written into its conversation until the pause ends. Absent = not paused.
+   */
+  isPriorityPaused?: true;
+  /** Epoch ms the pause landed on it, while {@link isPriorityPaused}. */
+  pausedAt?: number;
+  /** Epoch ms its conversation last resumed from a pause: for 30 min it is protected from another pause. */
+  resumedAt?: number;
+  /**
+   * The resume of a pause sends its own continue prompt and it is not written yet: until it is, every engine wake of the
+   * conversation waits (the turn probe reads the turn end as blocked) and every post is held for that prompt. Persisted, so a
+   * restart sends it again.
+   */
+  isResumePromptPending?: true;
+  /**
+   * When the work this request continues began: a request that replaced one of the same requester that held a task-agent slot keeps
+   * that one's start (absent = its own `createdAt`). A pause picks the NEWEST start.
+   */
+  startedAt?: number;
+  /** Epoch ms a person's word (a comment, a mention, a newer hand-over) last reached the conversation while this request was open. */
+  lastPersonWordAt?: number;
 }
 
 /**
@@ -152,6 +174,11 @@ export type OpenRequestUpdate = Partial<
     | 'isPromptTakenIn'
     | 'postRetryCount'
     | 'nextPostRetryAt'
+    | 'isPriorityPaused'
+    | 'pausedAt'
+    | 'resumedAt'
+    | 'isResumePromptPending'
+    | 'lastPersonWordAt'
   >
 >;
 

@@ -629,6 +629,236 @@ describe('TaskAgentSlots', () => {
   it('getStatus: the cap, the conversations working and the conversations waiting', () => {
     const kit = createTestSlots({ maxConcurrent: 2, waitList: [createWaitEntry('PROJ-3', 1), createWaitEntry('PROJ-4', 2)] });
     kit.setOpenRequests([first, second].map((key) => ({ key, kind: 'trackerEvent' })));
-    assert.deepEqual(kit.slots.getStatus(), { maxConcurrent: 2, runningCount: 2, waitingCount: 2, waitingByLabel: [{ label: null, count: 2 }] });
+    assert.deepEqual(kit.slots.getStatus(), { maxConcurrent: 2, runningCount: 2, waitingCount: 2, waitingByLabel: [{ label: null, count: 2 }], pausedCount: 0 });
+  });
+});
+
+describe('TaskAgentSlots — the top-priority pause (S4b)', () => {
+  const nowMs = 10 * 60 * 60 * 1000;
+  const minuteMs = 60 * 1000;
+  const top = createJiraConversationKey('PROJ-9');
+  const topConversationKey = keyToString(top);
+
+  /** Two Low issues working (PROJ-1 since 09:00, PROJ-2 since 09:10), both seen handed by the poll under way; cap 2; a Highest place may come. */
+  function createFullKit(options: { pauseProtectionMs?: number } = {}) {
+    const paused: Array<{ victim: string; reason: string; forKey: string }> = [];
+    const ended: Array<{ key: string; isCancelled: boolean; ids: readonly string[] }> = [];
+    const kit = createTestSlots({
+      maxConcurrent: 2,
+      now: () => nowMs,
+      priorities: {
+        [keyToString(first)]: createStoredPriority('Low'),
+        [keyToString(second)]: createStoredPriority('Low'),
+        [topConversationKey]: createStoredPriority('Highest'),
+      },
+      onConversationPaused: (victimKey, pause) => paused.push({ victim: keyToString(victimKey), reason: pause.reason, forKey: keyToString(pause.forKey) }),
+      onPauseEnded: (key, end) => ended.push({ key: keyToString(key), isCancelled: end.isCancelled, ids: end.pausedRequestIds }),
+      ...options,
+    });
+    kit.setOpenRequests([
+      { key: first, kind: 'trackerEvent', id: 'req_first', createdAt: nowMs - 60 * minuteMs },
+      { key: second, kind: 'trackerEvent', id: 'req_second', createdAt: nowMs - 50 * minuteMs },
+    ]);
+    return { kit, paused, ended };
+  }
+
+  async function noteHanded(kit: ReturnType<typeof createTestSlots>, pollId: number, keys = [first, second]): Promise<void> {
+    await kit.slots.notePriorities(keys.map((key) => ({ key, priority: kit.getPriorities()[keyToString(key)] ?? null, isHanded: true, pollId })));
+  }
+
+  it('no stop below the top: a High hand-over with every slot in use waits, nothing is paused', async () => {
+    const { kit, paused } = createFullKit();
+    await noteHanded(kit, 1);
+    const high = createJiraConversationKey('PROJ-5');
+    await kit.slots.notePriorities([{ key: high, priority: createStoredPriority('High'), pollId: 1 }]);
+    const decision = await kit.slots.checkIn(high, 'trigger', { mayPause: true });
+    assert.equal(decision.kind, 'queued');
+    assert.deepEqual(paused, []);
+  });
+
+  it('room: one slot free → the Highest hand-over simply starts; nothing is paused', async () => {
+    const { kit, paused } = createFullKit();
+    kit.setOpenRequests([{ key: first, kind: 'trackerEvent', id: 'req_first' }]);
+    await noteHanded(kit, 1, [first]);
+    assert.equal((await kit.slots.checkIn(top, 'trigger', { mayPause: true })).kind, 'granted');
+    assert.deepEqual(paused, []);
+  });
+
+  it('pause: every slot in use → the later-started Low issue is paused in one step, flushed, and the Highest one granted at once', async () => {
+    const { kit, paused } = createFullKit();
+    await noteHanded(kit, 1);
+    const flushesBefore = kit.getFlushCount();
+    const decision = await kit.slots.checkIn(top, 'trigger', { mayPause: true });
+    assert.equal(decision.kind, 'granted');
+    assert.deepEqual(paused, [{ victim: keyToString(second), reason: 'top', forKey: topConversationKey }]);
+    assert.equal(kit.getFlushCount(), flushesBefore + 1, 'the marks and the places are flushed once');
+    assert.equal(kit.getOpenRequests().find((request) => request.id === 'req_second')?.isPriorityPaused, true);
+    const waitList = kit.getWaitList();
+    const pausePlace = waitList.find((entry) => entry.conversationKey === keyToString(second));
+    assert.deepEqual(pausePlace?.pausedRequestIds, ['req_second']);
+    assert.equal(pausePlace?.triggerId, 'pause:req_second');
+    assert.equal(pausePlace?.pauseReason, 'top');
+    assert.equal(pausePlace?.isNoticePending, true);
+    assert.equal(waitList.find((entry) => entry.conversationKey === topConversationKey)?.isPauseSpent, true, 'the taker\'s new place is written spent');
+    const status = kit.slots.getStatus();
+    assert.equal(status.runningCount, 2, 'the paused request holds no slot; the taker\'s reservation does');
+    assert.equal(status.pausedCount, 1);
+    kit.slots.noteStarted(top);
+    assert.equal(kit.getWaitList().some((entry) => entry.conversationKey === topConversationKey), false);
+  });
+
+  it('a slot whose hand-over no poll found handed (an acting mention\'s, or none seen yet) is no victim: the top place waits first in line', async () => {
+    const { kit, paused } = createFullKit();
+    assert.equal((await kit.slots.checkIn(top, 'trigger', { mayPause: true })).kind, 'queued', 'no poll told the slots who is handed');
+    kit.setOpenRequests([
+      { key: first, kind: 'trackerMention', id: 'req_first', attributes: { [actingMentionAttribute]: 'true' } },
+      { key: second, kind: 'trackerMention', id: 'req_second', attributes: { [actingMentionAttribute]: 'true' } },
+    ]);
+    await noteHanded(kit, 1);
+    assert.equal((await kit.slots.checkIn(top, 'trigger', { mayPause: true })).kind, 'queued');
+    assert.deepEqual(paused, []);
+  });
+
+  it('a handed issue seen by the last complete poll still counts while the next poll runs; one seen by neither does not', async () => {
+    const { kit } = createFullKit();
+    await noteHanded(kit, 1);
+    kit.slots.pruneWaiting('jira', () => true);
+    // Poll 2 starts and has not read PROJ-1/2 yet: poll 1 was complete.
+    await kit.slots.notePriorities([{ key: createJiraConversationKey('PROJ-7'), priority: null, isHanded: false, pollId: 2 }]);
+    assert.equal((await kit.slots.checkIn(top, 'trigger', { mayPause: true })).kind, 'granted');
+  });
+
+  it('an acting mention\'s place (mayPause off) and a place of a lower level pause nobody', async () => {
+    const { kit, paused } = createFullKit();
+    await noteHanded(kit, 1);
+    assert.equal((await kit.slots.checkIn(top, 'mention:5', { mayPause: false })).kind, 'queued');
+    assert.deepEqual(paused, []);
+  });
+
+  it('once per place: a top place whose start failed pauses nobody again and waits by the list order', async () => {
+    const { kit, paused } = createFullKit();
+    await noteHanded(kit, 1);
+    assert.equal((await kit.slots.checkIn(top, 'trigger', { mayPause: true })).kind, 'granted');
+    kit.slots.noteStartFailed(top);
+    // PROJ-2's request stays paused; PROJ-1 still works; the top place's next check-ins find one slot free (the freed one).
+    assert.equal((await kit.slots.checkIn(top, 'trigger', { mayPause: true })).kind, 'granted', 'the slot its pause freed is still free');
+    kit.slots.noteStartFailed(top);
+    kit.setOpenRequests([...kit.getOpenRequests(), { key: createJiraConversationKey('PROJ-6'), kind: 'trackerEvent', id: 'req_six' }]);
+    for (let attempt = 0; attempt < 3; attempt += 1) await kit.slots.checkIn(top, 'trigger', { mayPause: true });
+    assert.equal(paused.length, 1, 'still exactly one issue paused');
+  });
+
+  it('two top places out of order, no slot free: each pauses one victim, never a third', async () => {
+    const { kit, paused } = createFullKit();
+    const third3 = createJiraConversationKey('PROJ-3');
+    kit.setOpenRequests([
+      { key: first, kind: 'trackerEvent', id: 'req_first', createdAt: nowMs - 60 * minuteMs },
+      { key: second, kind: 'trackerEvent', id: 'req_second', createdAt: nowMs - 50 * minuteMs },
+      { key: third3, kind: 'trackerEvent', id: 'req_third', createdAt: nowMs - 40 * minuteMs },
+    ]);
+    kit.setMaxConcurrent(3);
+    const topA = createJiraConversationKey('PROJ-8');
+    const priorities = kit.getPriorities();
+    await kit.slots.notePriorities([
+      ...[first, second, third3].map((key) => ({ key, priority: priorities[keyToString(key)] ?? createStoredPriority('Low'), isHanded: true, pollId: 1 })),
+      { key: topA, priority: createStoredPriority('Highest'), isHanded: true, pollId: 1 },
+    ]);
+    assert.equal((await kit.slots.checkIn(top, 'trigger', { mayPause: true })).kind, 'granted');
+    assert.equal((await kit.slots.checkIn(topA, 'trigger', { mayPause: true })).kind, 'granted');
+    assert.deepEqual(paused.map((pause) => pause.victim), [keyToString(third3), keyToString(second)], 'one pause per top place, each the newest start left');
+  });
+
+  it('of two pause places in one rank, the first paused resumes first; a pause place goes ahead of the rank\'s other places', async () => {
+    const { kit } = createFullKit();
+    await noteHanded(kit, 1);
+    // A Low place waits already.
+    const lowWaiting = createJiraConversationKey('PROJ-4');
+    await kit.slots.notePriorities([{ key: lowWaiting, priority: createStoredPriority('Low'), pollId: 1 }]);
+    assert.equal((await kit.slots.checkIn(lowWaiting, 'trigger')).kind, 'queued');
+    await kit.slots.checkIn(top, 'trigger', { mayPause: true });
+    kit.slots.noteStarted(top);
+    const secondTop = createJiraConversationKey('PROJ-11');
+    await kit.slots.notePriorities([{ key: secondTop, priority: createStoredPriority('Highest'), pollId: 1 }]);
+    kit.setOpenRequests([...kit.getOpenRequests(), { key: top, kind: 'trackerEvent', id: 'req_top' }]);
+    await kit.slots.checkIn(secondTop, 'trigger', { mayPause: true });
+    kit.slots.noteStarted(secondTop);
+    assert.deepEqual(kit.slots.listWaiting('jira').map((place) => place.key.thread), ['PROJ-2', 'PROJ-1', 'PROJ-4'], 'PROJ-2 paused first, then PROJ-1, then the Low place that waited');
+    assert.deepEqual(kit.slots.listPaused('jira').map((place) => place.key.thread), ['PROJ-2', 'PROJ-1']);
+  });
+
+  it('the pause place keeps its place over wait-ending decisions: a newer trigger rides it, a decision that ends that trigger puts `pause:` back', async () => {
+    const { kit } = createFullKit();
+    await noteHanded(kit, 1);
+    await kit.slots.checkIn(top, 'trigger', { mayPause: true });
+    assert.equal((await kit.slots.checkIn(second, 'comment:7')).kind, 'queued');
+    assert.equal(kit.slots.getPausePlace(second)?.triggerId, 'comment:7');
+    assert.deepEqual(kit.slots.getPausePlace(second)?.pausedRequestIds, ['req_second'], 'a newer trigger keeps the ids');
+    kit.slots.dropWaiting(second, (triggerId) => triggerId.startsWith('comment:'));
+    assert.equal(kit.slots.getPausePlace(second)?.triggerId, 'pause:req_second');
+    kit.slots.dropWaiting(second);
+    assert.equal(kit.slots.getPausePlace(second)?.triggerId, 'pause:req_second', 'never removed by a wait-ending decision');
+  });
+
+  it('the prune, an unserved connector and a cancel remove it — the cancel path, told after the change', async () => {
+    const { kit, ended } = createFullKit();
+    await noteHanded(kit, 1);
+    await kit.slots.checkIn(top, 'trigger', { mayPause: true });
+    kit.slots.pruneWaiting('jira', (key) => key.thread !== 'PROJ-2');
+    assert.equal(kit.slots.getPausePlace(second), undefined);
+    assert.deepEqual(ended, [], 'told after the change, never inside it');
+    await Promise.resolve();
+    assert.deepEqual(ended, [{ key: keyToString(second), isCancelled: true, ids: ['req_second'] }]);
+  });
+
+  it('a paused request that closes by itself leaves its place; the last one gone, the place goes (not a cancel); a superseded one does not count', async () => {
+    const { kit, ended } = createFullKit();
+    await noteHanded(kit, 1);
+    await kit.slots.checkIn(top, 'trigger', { mayPause: true });
+    const record = { ...createClosedRecord('trackerEvent', 'superseded'), id: 'req_second', conversationKey: keyToString(second), isPriorityPaused: true as const };
+    kit.slots.noteRequestClosed(record);
+    assert.notEqual(kit.slots.getPausePlace(second), undefined);
+    kit.slots.noteRequestClosed({ ...record, closeReason: 'final' });
+    assert.equal(kit.slots.getPausePlace(second), undefined);
+    await Promise.resolve();
+    assert.deepEqual(ended, [{ key: keyToString(second), isCancelled: false, ids: ['req_second'] }]);
+  });
+
+  it('a resume\'s start (noteStarted) removes the place and ends nothing', async () => {
+    const { kit, ended } = createFullKit();
+    await noteHanded(kit, 1);
+    await kit.slots.checkIn(top, 'trigger', { mayPause: true });
+    kit.slots.noteStarted(second);
+    await Promise.resolve();
+    assert.equal(kit.slots.getPausePlace(second), undefined);
+    assert.deepEqual(ended, []);
+  });
+
+  it('getProjectRunningCount: the slots\' own count of a project\'s running issues, a reservation included — what the balance comment names', async () => {
+    const { kit } = createFullKit();
+    assert.equal(kit.slots.getProjectRunningCount(first), 2, 'PROJ-1 and PROJ-2');
+    kit.setMaxConcurrent(3);
+    assert.equal((await kit.slots.checkIn(createJiraConversationKey('PROJ-5'), 'trigger')).kind, 'granted');
+    assert.equal(kit.slots.getProjectRunningCount(first), 3, 'the reservation counts');
+    assert.equal(kit.slots.getProjectRunningCount(createJiraConversationKey('OPS-1')), 0);
+  });
+
+  it('the protection window comes from the deps (a flow\'s shorter one)', async () => {
+    const { kit, paused } = createFullKit({ pauseProtectionMs: minuteMs });
+    kit.setOpenRequests([
+      { key: first, kind: 'trackerEvent', id: 'req_first', createdAt: nowMs - 60 * minuteMs, lastPersonWordAt: nowMs - 2 * minuteMs },
+      { key: second, kind: 'trackerEvent', id: 'req_second', createdAt: nowMs - 50 * minuteMs, lastPersonWordAt: nowMs - 2 * minuteMs },
+    ]);
+    await noteHanded(kit, 1);
+    assert.equal((await kit.slots.checkIn(top, 'trigger', { mayPause: true })).kind, 'granted', 'the words are older than the shorter window');
+    assert.equal(paused.length, 1);
+  });
+
+  it('restorePausePlace writes a place back at the head of its rank; cancelPause(…, false) drops it as a closed one', async () => {
+    const { kit, ended } = createFullKit();
+    kit.slots.restorePausePlace(second, ['req_second'], 'top');
+    assert.deepEqual(kit.slots.getPausePlace(second)?.pausedRequestIds, ['req_second']);
+    kit.slots.cancelPause(second, false);
+    await Promise.resolve();
+    assert.deepEqual(ended, [{ key: keyToString(second), isCancelled: false, ids: ['req_second'] }]);
   });
 });

@@ -170,7 +170,8 @@ the scheduler's would owe an answer nobody asked for.
   where it is offered (`OptionalBotTools`). The conversation comes from the token (`resolveTargetThreadKey`).
 - The server serves BEFORE sessions re-attach, so a tool that reads session state awaits
   `deps.whenSessionsRestored()`. Boot order is `runSessionBootPhase`: bot MCP first, then reattach and
-  restores, then `onSessionsRestored`, then the active-session heals, then the schedule re-arm. A session
+  restores (the task pauses' repair the last, awaited), then the read of the adopted sessions, `onSessionsRestored`
+  and the active-session heals with no wait between them, then the schedule re-arm. A session
   re-attached while injection was still inert would be born without the server.
 - **`GET /mcp` answers 405.** This server never initiates a message; answering the SDK's way parked a
   standalone SSE stream that carried nothing and died with every hot reload, and a client that then spent its

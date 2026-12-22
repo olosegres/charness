@@ -3272,7 +3272,8 @@ describe('JiraInbound', () => {
           recorded.origins.push(origin);
           recorded.calls.push(`create ${keyToString(key)}`);
           recorded.storedPrompts.push(createPrompt(`req_${requestCount}`, []));
-          openRequests = [...openRequests.filter((open) => keyToString(open.key) !== keyToString(key)), { key, kind: origin.kind }];
+          // Read back from the slots' ledger: a pause marks the requests it holds (S4b).
+          openRequests = [...kit.getOpenRequests().filter((open) => keyToString(open.key) !== keyToString(key)), { key, kind: origin.kind }];
           kit.setOpenRequests(openRequests);
           return { id: `req_${requestCount}` };
         },
@@ -3569,6 +3570,106 @@ describe('JiraInbound', () => {
       } finally {
         console.warn = warn;
       }
+    });
+
+    describe('the top-priority pause (S4b)', () => {
+      const highestPriority = sitePriorities[0];
+      let pausedVictims: string[];
+      let lifts: string[];
+      let resumes: string[];
+      let endedPauses: Array<{ issueKey: string; isCancelled: boolean }>;
+
+      beforeEach(() => {
+        pausedVictims = [];
+        lifts = [];
+        resumes = [];
+        endedPauses = [];
+        kit = createTestSlots({
+          maxConcurrent: 2,
+          onConversationPaused: (victimKey) => pausedVictims.push(victimKey.thread),
+          onPauseEnded: (key, end) => endedPauses.push({ issueKey: key.thread, isCancelled: end.isCancelled }),
+        });
+        // PROJ-8 (09:00) and PROJ-9 (09:10) work on Low hand-overs the poll finds handed (their hand-overs recorded).
+        openRequests = [
+          { key: createJiraConversationKey('PROJ-8'), kind: 'trackerEvent', id: 'req_eight', createdAt: nowMs - 60 * 60 * 1000 },
+          { key: createJiraConversationKey('PROJ-9'), kind: 'trackerEvent', id: 'req_nine', createdAt: nowMs - 50 * 60 * 1000 },
+        ];
+        kit.setOpenRequests(openRequests);
+        for (const issueKey of ['PROJ-8', 'PROJ-9']) triggerLog.record({ issueKey, triggerId: '100', outcome: 'request', at: nowMs - 60 * 60 * 1000 });
+      });
+
+      function createPausingInbound(): JiraInbound {
+        return createCappedInbound({
+          liftPauseBeforeRequest: async (key) => { lifts.push(key.thread); },
+          resumePausedConversation: async (key) => {
+            resumes.push(key.thread);
+            openRequests = kit.getOpenRequests().map((request) => (keyToString(request.key) === keyToString(key) ? { ...request, isPriorityPaused: undefined } : request));
+            kit.setOpenRequests(openRequests);
+            kit.slots.noteStarted(key);
+          },
+        });
+      }
+
+      it('a Highest hand-over with every slot in use pauses the newest Low issue in its own check-in and starts in the same poll; the pause is lifted before its request (none here)', async () => {
+        searchPages = [{ issues: [createIssue('PROJ-8', { priority: lowPriority }), createIssue('PROJ-9', { priority: lowPriority }), createIssue('PROJ-1', { priority: highestPriority })] }];
+        const decisions = await createPausingInbound().pollOnce();
+        await flushPosts();
+        assert.equal(decisions.get('PROJ-1'), 'request');
+        assert.deepEqual(pausedVictims, ['PROJ-9']);
+        assert.deepEqual(lifts, ['PROJ-1'], 'a slot-holding request asks for the lift first');
+        assert.deepEqual(recorded.queued, []);
+      });
+
+      it('a High hand-over never pauses: it waits', async () => {
+        searchPages = [{ issues: [createIssue('PROJ-8', { priority: lowPriority }), createIssue('PROJ-9', { priority: lowPriority }), createIssue('PROJ-1', { priority: highPriority })] }];
+        assert.equal((await createPausingInbound().pollOnce()).get('PROJ-1'), 'queued');
+        assert.deepEqual(pausedVictims, []);
+      });
+
+      it('the paused issue keeps its place over polls (its hand-over `seen`) and resumes when its place reaches a free slot — only while the poll finds it handed', async () => {
+        searchPages = [
+          { issues: [createIssue('PROJ-8', { priority: lowPriority }), createIssue('PROJ-9', { priority: lowPriority }), createIssue('PROJ-1', { priority: highestPriority })] },
+          { issues: [createIssue('PROJ-8', { priority: lowPriority }), createIssue('PROJ-9', { priority: lowPriority }), createIssue('PROJ-1', { priority: highestPriority })] },
+          { issues: [createIssue('PROJ-8', { priority: lowPriority }), createIssue('PROJ-9', { priority: lowPriority })] },
+        ];
+        const inbound = createPausingInbound();
+        await inbound.pollOnce();
+        await flushPosts();
+        openRequests = kit.getOpenRequests();
+        const second = await inbound.pollOnce();
+        assert.equal(second.get('PROJ-9'), 'seen');
+        assert.deepEqual(resumes, [], 'no free slot: PROJ-8 and PROJ-1 hold both');
+        assert.deepEqual(kit.slots.listPaused('jira').map((place) => place.key.thread), ['PROJ-9']);
+        closeHandOver('PROJ-1');
+        const third = await inbound.pollOnce();
+        assert.equal(third.get('PROJ-9'), 'resumed');
+        assert.deepEqual(resumes, ['PROJ-9']);
+        assert.deepEqual(kit.slots.listPaused('jira'), []);
+      });
+
+      it('a paused issue the poll returns but no longer finds handed goes without a resume: its requests are to be cancelled', async () => {
+        searchPages = [
+          { issues: [createIssue('PROJ-8', { priority: lowPriority }), createIssue('PROJ-9', { priority: lowPriority }), createIssue('PROJ-1', { priority: highestPriority })] },
+          { issues: [createIssue('PROJ-8', { priority: lowPriority }), createIssue('PROJ-9', { priority: lowPriority, statusId: '10099' }), createIssue('PROJ-1', { priority: highestPriority })] },
+        ];
+        const inbound = createPausingInbound();
+        await inbound.pollOnce();
+        await flushPosts();
+        openRequests = kit.getOpenRequests();
+        closeHandOver('PROJ-1');
+        const decisions = await inbound.pollOnce();
+        await flushPosts();
+        assert.equal(decisions.get('PROJ-9'), 'notMatching');
+        assert.deepEqual(resumes, [], 'a free slot in the very poll that first misses it resumes nothing');
+        assert.deepEqual(endedPauses, [{ issueKey: 'PROJ-9', isCancelled: true }]);
+      });
+
+      it('every poll asks for the pause comments that did not land to be tried again', async () => {
+        let retries = 0;
+        searchPages = [{ issues: [] }];
+        await createCappedInbound({ retryPausedNotices: () => { retries += 1; } }).pollOnce();
+        assert.equal(retries, 1);
+      });
     });
 
     it('a hand-over over the run budget is parked before it asks for a slot — it never queues, and an untrusted one neither', async () => {

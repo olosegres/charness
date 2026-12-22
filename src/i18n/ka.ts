@@ -686,6 +686,8 @@ export const kaDict: Record<string, string> = {
   'taskAgents.explanationText': 'აგენტების მაქსიმალური რაოდენობა, რომელსაც შეუძლია ერთდროულად იმუშაოს ტრეკერის ამოცანებზე (Jira-ს issue-ები). ლიმიტს გადაჭარბებული ამოცანა ერთ საერთო რიგში ელოდება და თავისით იწყება, როცა რომელიმე აგენტი თავის ამოცანას დააბრუნებს. ხსენებებზე პასუხები არ ითვლება.',
   'taskAgents.statusText': 'ახლა: {running} მუშაობს, {waiting} თავისუფალ ადგილს ელოდება.',
   'taskAgents.waitingByPriorityText': 'ელოდება: {count} — {breakdown}',
+  'taskAgents.waitingText': 'ელოდება: {count}',
+  'taskAgents.pausedSuffix': ' · შეჩერებულია: {count}',
   'taskAgents.noPriorityLabel': 'პრიორიტეტის გარეშე',
   'taskAgents.manualEntryText': 'აირჩიეთ რიცხვი ქვემოდან ან გამოაგზავნეთ ეს ბრძანება სხვა რიცხვით (0 ნიშნავს შეზღუდვის გარეშე).',
   'taskAgents.topicNote': 'ეს ერთი ლიმიტია მთელ ბოტზე — იცვლება General-ში.',

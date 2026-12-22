@@ -34,6 +34,7 @@ interface ProbeScenario {
   apiErrorKeys: Set<string>;
   startingKeys: Set<string>;
   replayingKeys: Set<string>;
+  resumePromptPendingKeys: Set<string>;
   hasUnconsumedInput: boolean | undefined;
   /** What the adapter's `getProcessGeneration` answers; `undefined`: an adapter without it. */
   processGeneration: number | undefined;
@@ -66,6 +67,7 @@ function createProbe(): ReturnType<typeof createSessionTurnProbe> {
     checkIsApiErrorInHandling: (keyString) => scenario.apiErrorKeys.has(keyString),
     checkIsSessionStarting: (keyString) => scenario.startingKeys.has(keyString),
     checkIsReplayingBufferedPrompts: (keyString) => scenario.replayingKeys.has(keyString),
+    checkIsResumePromptPending: (keyString) => scenario.resumePromptPendingKeys.has(keyString),
     serializeKey: keyToString,
   };
   return createSessionTurnProbe(deps);
@@ -89,6 +91,7 @@ beforeEach(() => {
     apiErrorKeys: new Set(),
     startingKeys: new Set(),
     replayingKeys: new Set(),
+    resumePromptPendingKeys: new Set(),
     hasUnconsumedInput: undefined,
     processGeneration: undefined,
     backgroundSignals: undefined,
@@ -117,6 +120,11 @@ describe('createSessionTurnProbe', () => {
     } finally {
       clearTimeout(armedTimer);
     }
+  });
+
+  it('a task pause\'s resume whose continue prompt is not written yet holds the turn (S4b): the engine decides nothing meanwhile', () => {
+    scenario.resumePromptPendingKeys.add(topicKeyString);
+    assert.equal(createProbe()(topicKey).isTurnEndBlocked, true);
   });
 
   it('a TUI question or login code prompt the adapter reads off the pane holds the turn without a pin', () => {

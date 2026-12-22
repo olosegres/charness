@@ -47,6 +47,11 @@ export interface PromptDeliveryOptions {
   isAccountsNoteCarrier?: boolean;
   lostWorkTelling?: LostWorkTelling;
   /**
+   * The continue prompt of a task pause's resume (`trackers/taskPause.ts`): the one prompt written while its mark still holds the
+   * conversation — a startup buffer's replay never holds it back. Kept through the buffer.
+   */
+  isPauseResume?: boolean;
+  /**
    * A bot-made post's wait while a command ends or replaces the conversation: awaited before EACH routing of the write — the first one,
    * and again after a wake or an adopt-replay wait, either of which may outlast the start of a move ({@link LatePromptDeliveryPorts}).
    */

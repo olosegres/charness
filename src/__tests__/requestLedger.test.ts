@@ -831,3 +831,74 @@ describe('onRequestWakeStopped — the wake-up engine giving up (D10)', () => {
     assert.equal(giveUps.length, 1);
   });
 });
+
+describe('RequestLedger — the task pause\'s stamps (S4b)', () => {
+  const issueKey = makeTestKey('PROJ', 'PROJ-7');
+  const handOver = (requester: string, triggerId: string): RequestOrigin => ({ kind: 'trackerEvent', attributes: { issueKey: 'PROJ-7', triggerId, [requestRequesterAttribute]: requester } });
+  const answerOnlyMention: RequestOrigin = { kind: 'trackerMention', attributes: { issueKey: 'PROJ-7', triggerId: 'mention:9', [requestRequesterAttribute]: 'carol' } };
+
+  beforeEach(() => { registerTestSessionKeyCodec(); });
+
+  it('a person\'s request stamps the conversation\'s other slot-holding requests, never itself when it is new', async () => {
+    let nowMs = 1_000;
+    const ledger = await createLoadedLedger(await createStore(), () => nowMs);
+    const first = await ledger.createRequest(issueKey, handOver('alice', '100'), { isPersonWord: true });
+    assert.equal(first.lastPersonWordAt, undefined, 'its own start never protects it');
+    assert.equal(first.startedAt, undefined);
+    nowMs = 5_000;
+    const mention = await ledger.createRequest(issueKey, answerOnlyMention, { isPersonWord: true });
+    const after = ledger.listOpenRequestsOf(issueKey);
+    assert.equal(after.find((request) => request.id === first.id)?.lastPersonWordAt, 5_000);
+    assert.equal(after.find((request) => request.id === mention.id)?.lastPersonWordAt, undefined);
+  });
+
+  it('a newer hand-over by the same requester keeps the start of the one it replaced and stamps its own', async () => {
+    let nowMs = 1_000;
+    const ledger = await createLoadedLedger(await createStore(), () => nowMs);
+    await ledger.createRequest(issueKey, handOver('alice', '100'), { isPersonWord: true });
+    nowMs = 9_000;
+    const newer = await ledger.createRequest(issueKey, handOver('alice', '200'), { isPersonWord: true });
+    assert.equal(newer.startedAt, 1_000);
+    assert.equal(newer.lastPersonWordAt, 9_000);
+  });
+
+  it('a re-open of the same trigger (a restart before its post settled) keeps the start and stamps nothing', async () => {
+    let nowMs = 1_000;
+    const ledger = await createLoadedLedger(await createStore(), () => nowMs);
+    const other = await ledger.createRequest(issueKey, handOver('bob', '50'), { isPersonWord: true });
+    const first = await ledger.createRequest(issueKey, handOver('alice', '100'), { isPersonWord: true });
+    const otherStampAfterFirst = ledger.listOpenRequestsOf(issueKey).find((request) => request.id === other.id)?.lastPersonWordAt;
+    nowMs = 9_000;
+    const reopened = await ledger.createRequest(issueKey, handOver('alice', '100'), { isPersonWord: true });
+    assert.equal(reopened.startedAt, first.createdAt);
+    assert.equal(reopened.lastPersonWordAt, undefined);
+    assert.equal(ledger.listOpenRequestsOf(issueKey).find((request) => request.id === other.id)?.lastPersonWordAt, otherStampAfterFirst, 'the other request is not stamped again');
+  });
+
+  it('a request created without a person\'s word stamps nothing; one replacing a marked request carries the resume\'s mark', async () => {
+    let nowMs = 1_000;
+    const ledger = await createLoadedLedger(await createStore(), () => nowMs);
+    const first = await ledger.createRequest(issueKey, handOver('alice', '100'));
+    ledger.updateOpenRequestsOfSync(issueKey, () => ({ isResumePromptPending: true, resumedAt: 2_000 }));
+    nowMs = 3_000;
+    await ledger.createRequest(issueKey, handOver('bob', '300'));
+    assert.equal(ledger.listOpenRequestsOf(issueKey).find((request) => request.id === first.id)?.lastPersonWordAt, undefined);
+    const replacing = await ledger.createRequest(issueKey, handOver('alice', '400'));
+    assert.equal(replacing.isResumePromptPending, true);
+    assert.equal(replacing.resumedAt, 2_000);
+  });
+
+  it('updateOpenRequestsOfSync changes every open request of the conversation in one tick, and only those the update names', async () => {
+    const ledger = await createLoadedLedger(await createStore());
+    const handOverRequest = await ledger.createRequest(issueKey, handOver('alice', '100'));
+    const mention = await ledger.createRequest(issueKey, answerOnlyMention);
+    const otherConversation = await ledger.createRequest(topicKey, messageOrigin);
+    const changed = ledger.updateOpenRequestsOfSync(issueKey, (request) => (request.id === mention.id ? null : { isPriorityPaused: true, pausedAt: 7 }));
+    assert.deepEqual(changed.map((request) => request.id), [handOverRequest.id]);
+    assert.equal(ledger.getOpenRequestById(handOverRequest.id)?.request.isPriorityPaused, true);
+    assert.equal(ledger.getOpenRequestById(mention.id)?.request.isPriorityPaused, undefined);
+    assert.equal(ledger.getOpenRequestById(otherConversation.id)?.request.isPriorityPaused, undefined);
+    ledger.updateOpenRequestsOfSync(issueKey, () => ({ isPriorityPaused: undefined, pausedAt: undefined }));
+    assert.equal(ledger.getOpenRequestById(handOverRequest.id)?.request.isPriorityPaused, undefined);
+  });
+});

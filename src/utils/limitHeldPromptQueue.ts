@@ -1,5 +1,13 @@
 import { keyToString, type SessionKey } from '../sessionKey';
-import { getHeldPromptsText, getHeldPromptsWith, getTextWithHeldPrompts, limitHeldPromptsMax, type LimitHeldPrompt } from './limitHeldPrompts';
+import {
+  checkIsPauseHeldPrompt,
+  getHeldPromptsText,
+  getHeldPromptsWith,
+  getTextWithHeldPrompts,
+  limitHeldPromptsMax,
+  type LimitHeldPrompt,
+  type PauseHeldKind,
+} from './limitHeldPrompts';
 
 /**
  * @name LimitHeldPromptStore
@@ -16,60 +24,164 @@ export interface LimitHeldPromptStore {
 /**
  * @name LimitHeldPromptQueueDeps
  * @description `checkIsLimitWaitArmed` — whether `key` waits out an ARMED usage
- * limit right now (a fired record is history, not a wait).
+ * limit right now (a fired record is history, not a wait). `checkIsPauseHolding` — whether a task pause holds the conversation now
+ * (`trackers/taskPause.ts`: paused, or its resume's continue prompt not written yet); absent: never.
  */
 export interface LimitHeldPromptQueueDeps {
   store: LimitHeldPromptStore;
   checkIsLimitWaitArmed: (key: SessionKey) => boolean;
+  checkIsPauseHolding?: (key: SessionKey) => boolean;
+}
+
+/** @name PauseHeldItem @description What a prompt held over a pause is ({@link LimitHeldPrompt.kind}) and whose request it belongs to. */
+export interface PauseHeldItem {
+  kind: PauseHeldKind;
+  requestId?: string;
 }
 
 /**
- * @description The held prompts of usage-limit waits (Jira plan R23): held
- * while a wait is armed, released — never dropped — once none is: after the
- * next prompt forwarded to the conversation's session (the resume's, the
- * operator's next message, a later post), or on their own when a session starts.
+ * @name PauseItemsClaim
+ * @description The pause items a taker carries, claimed (other takers skip them) until its write is over: `commit` — the write landed,
+ * they leave the hold; `release` — it did not, they stay held in their order.
+ */
+export interface PauseItemsClaim {
+  items: readonly LimitHeldPrompt[];
+  commit: () => void;
+  release: () => void;
+}
+
+/** One held item's identity within its conversation: its text and request (two holds of the same text are the same run). */
+function getItemIdentity(prompt: LimitHeldPrompt): string {
+  return `${prompt.requestId ?? ''}\u0000${prompt.text}`;
+}
+
+/**
+ * @description The held prompts of usage-limit waits (Jira plan R23) and of task pauses (S4b): held while a wait is armed or a pause
+ * holds the conversation, released — never dropped — once neither does: after the next prompt forwarded to the conversation's session
+ * (the resume's, the operator's next message, a later post), or on their own when a session starts. One gate for holding AND releasing:
+ * «a limit wait OR a pause». An item held while a pause holds (`heldFor: 'pause'`) is counted by no cap and leaves only with a write
+ * that lands; a taker that carries such items claims them for the length of its write.
  */
 export class LimitHeldPromptQueue {
+  /** Per conversation, the pause items a taker is writing now: every other taker skips them. Memory only. */
+  private readonly claimedIdentities = new Map<string, Set<string>>();
+
   constructor(private readonly deps: LimitHeldPromptQueueDeps) {}
 
+  /** Whether the gate is closed for `key`: a usage-limit wait is armed, or a pause holds it. */
+  private checkIsGateClosed(key: SessionKey): boolean {
+    return this.deps.checkIsLimitWaitArmed(key) || this.deps.checkIsPauseHolding?.(key) === true;
+  }
+
   /**
-   * @description Hold `text` while a usage-limit wait is armed; `false` — none is,
-   * post as usual. `heldText` is what it says when it arrives late (R27), when that
-   * differs; the run itself is identified by `text`.
+   * @description Hold `text` while a usage-limit wait is armed or a pause holds the conversation; `false` — neither, post as usual.
+   * `heldText` is what it says when it arrives late (R27), when that differs; the run itself is identified by `text`. `pauseItem` —
+   * what it is, for a pause's release by kind; held while a pause holds, it is a pause item (a limit wait beside it or not).
    */
-  holdPrompt(key: SessionKey, text: string, heldText?: string): boolean {
-    if (!this.deps.checkIsLimitWaitArmed(key)) return false;
-    const prompt: LimitHeldPrompt = heldText === undefined || heldText === text ? { text } : { text, heldText };
+  holdPrompt(key: SessionKey, text: string, heldText?: string, pauseItem?: PauseHeldItem): boolean {
+    const isPauseHolding = this.deps.checkIsPauseHolding?.(key) === true;
+    if (!isPauseHolding && !this.deps.checkIsLimitWaitArmed(key)) return false;
+    const prompt: LimitHeldPrompt = {
+      text,
+      ...(heldText === undefined || heldText === text ? {} : { heldText }),
+      ...(isPauseHolding ? { heldFor: 'pause' as const, kind: pauseItem?.kind ?? 'prompt', ...(pauseItem?.requestId === undefined ? {} : { requestId: pauseItem.requestId }) } : {}),
+    };
     const { held, droppedCount } = getHeldPromptsWith(this.deps.store.getLimitHeldPrompts(key), prompt);
     if (droppedCount > 0) {
       console.warn(`[limitHeld] ${keyToString(key)}: ${droppedCount} oldest held prompt(s) dropped (at most ${limitHeldPromptsMax})`);
     }
     this.deps.store.setLimitHeldPrompts(key, held);
-    console.log(`[limitHeld] ${keyToString(key)}: prompt held until the usage-limit wait ends (${held.length} held)`);
+    console.log(`[limitHeld] ${keyToString(key)}: prompt held until the ${isPauseHolding ? 'pause' : 'usage-limit wait'} ends (${held.length} held)`);
     return true;
+  }
+
+  /**
+   * @description Add a pause item whatever the gate says (the pause note the resume hands to an armed wait). Debounced like any hold.
+   */
+  addPauseItem(key: SessionKey, text: string, item: PauseHeldItem): void {
+    const prompt: LimitHeldPrompt = { text, heldFor: 'pause', kind: item.kind, ...(item.requestId === undefined ? {} : { requestId: item.requestId }) };
+    this.deps.store.setLimitHeldPrompts(key, getHeldPromptsWith(this.deps.store.getLimitHeldPrompts(key), prompt).held);
   }
 
   /**
    * @description `text` about to be forwarded to the session, with the held
    * prompts after it — and they are no longer held. Unchanged while a wait is
-   * still armed or nothing is held.
+   * still armed, a pause holds, or nothing is held.
    */
   releaseWithForward(key: SessionKey, text: string): string {
     const held = this.takeHeldPrompts(key);
     return held.length > 0 ? getTextWithHeldPrompts(text, held) : text;
   }
 
-  /** @description The held prompts as one message for a session that has nothing else to forward; `null` — none, or still held. */
+  /**
+   * @description The held prompts as one message for a session that has nothing else to forward; `null` — none, or still held. A
+   * session start releases no pause item: those ride the resume's prompt, or go their own way when the pause ends without one.
+   */
   releaseAll(key: SessionKey): string | null {
-    return getHeldPromptsText(this.takeHeldPrompts(key));
+    return getHeldPromptsText(this.takeHeldPrompts(key, { isPauseItemTaken: false }));
   }
 
-  private takeHeldPrompts(key: SessionKey): LimitHeldPrompt[] {
-    if (this.deps.checkIsLimitWaitArmed(key)) return [];
+  /** @description The pause items held for `key` (claimed or not), in held order. */
+  listPauseItems(key: SessionKey): LimitHeldPrompt[] {
+    return this.deps.store.getLimitHeldPrompts(key).filter(checkIsPauseHeldPrompt);
+  }
+
+  /**
+   * @description Claim every pause item of `key` no other taker writes now, whatever the gate says: the resume's continue prompt is the
+   * one taker while its mark stands. See {@link PauseItemsClaim}.
+   */
+  claimPauseItems(key: SessionKey): PauseItemsClaim {
+    const conversationKey = keyToString(key);
+    const claimed = this.claimedIdentities.get(conversationKey) ?? new Set<string>();
+    const items = this.deps.store.getLimitHeldPrompts(key).filter((prompt) => checkIsPauseHeldPrompt(prompt) && !claimed.has(getItemIdentity(prompt)));
+    const identities = new Set(items.map(getItemIdentity));
+    for (const identity of identities) claimed.add(identity);
+    this.claimedIdentities.set(conversationKey, claimed);
+    let isSettled = false;
+    const dropClaim = (): void => {
+      for (const identity of identities) claimed.delete(identity);
+      if (claimed.size === 0) this.claimedIdentities.delete(conversationKey);
+    };
+    return {
+      items,
+      commit: () => {
+        if (isSettled) return;
+        isSettled = true;
+        dropClaim();
+        const held = this.deps.store.getLimitHeldPrompts(key);
+        const kept = held.filter((prompt) => !checkIsPauseHeldPrompt(prompt) || !identities.has(getItemIdentity(prompt)));
+        if (kept.length !== held.length) this.deps.store.setLimitHeldPrompts(key, kept);
+      },
+      release: () => {
+        if (isSettled) return;
+        isSettled = true;
+        dropClaim();
+      },
+    };
+  }
+
+  /**
+   * @description Take every pause item of `key` that no taker writes now, out of the hold (a pause that ended without a resume releases
+   * them to their own paths); the limit wait's items stay.
+   */
+  takePauseItems(key: SessionKey): LimitHeldPrompt[] {
+    const claimed = this.claimedIdentities.get(keyToString(key));
     const held = this.deps.store.getLimitHeldPrompts(key);
-    if (held.length === 0) return [];
-    this.deps.store.setLimitHeldPrompts(key, []);
-    console.log(`[limitHeld] ${keyToString(key)}: ${held.length} held prompt(s) released`);
-    return held;
+    const taken = held.filter((prompt) => checkIsPauseHeldPrompt(prompt) && claimed?.has(getItemIdentity(prompt)) !== true);
+    if (taken.length === 0) return [];
+    this.deps.store.setLimitHeldPrompts(key, held.filter((prompt) => !taken.includes(prompt)));
+    console.log(`[limitHeld] ${keyToString(key)}: ${taken.length} prompt(s) held over the pause taken for their own paths`);
+    return taken;
+  }
+
+  private takeHeldPrompts(key: SessionKey, options: { isPauseItemTaken: boolean } = { isPauseItemTaken: true }): LimitHeldPrompt[] {
+    if (this.checkIsGateClosed(key)) return [];
+    const claimed = this.claimedIdentities.get(keyToString(key));
+    const held = this.deps.store.getLimitHeldPrompts(key);
+    const taken = held.filter((prompt) => (checkIsPauseHeldPrompt(prompt) ? options.isPauseItemTaken && claimed?.has(getItemIdentity(prompt)) !== true : true));
+    if (taken.length === 0) return [];
+    this.deps.store.setLimitHeldPrompts(key, held.filter((prompt) => !taken.includes(prompt)));
+    console.log(`[limitHeld] ${keyToString(key)}: ${taken.length} held prompt(s) released`);
+    return taken;
   }
 }

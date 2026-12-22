@@ -50,8 +50,12 @@ A stopped json-stream conversation **sleeps**: `/status` says so, and the next
 message, file, voice note, `/compact`, `/model` or `/effort` resumes it by
 itself — same session, prompt cache still warm, no "started" notice. A
 process is never stopped while it works (a running turn, a background task,
-a message not yet taken in). Only `/quit`, `/new` and leaving the folder end
-the conversation.
+a message not yet taken in) — with one automatic exception on a Jira instance:
+a Highest-priority issue that finds every task-agent slot busy pauses one
+working issue, whose turn is interrupted after 5 minutes and whose own
+background work is stopped with its process (see
+[`/task_agents`](commands.md#task_agents)). Only `/quit`, `/new` and leaving
+the folder end the conversation.
 
 `/login` works on all three backends. tmux-scrape hosts the sign-in inside its
 TUI; the json-stream backends (which have no TUI) run it **out-of-band** — the bot spawns

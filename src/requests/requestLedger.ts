@@ -4,6 +4,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { resolveDataDir, type StateStore } from '../state';
 import { RotatingJsonlFile } from '../utils/rotatingJsonlFile';
 import { emptyRequester, getRequestGroupKey, requestGroupKeyToString, tryRequestGroupKeyFromString, type RequestGroupKey } from './requestGroup';
+import { checkIsSlotHoldingOrigin } from '../trackers/taskAgentSlots';
 import type {
   ClosedRequestRecord,
   OpenRequestState,
@@ -84,6 +85,7 @@ export type RequestLedgerStore = Pick<
   | 'getOpenRequests'
   | 'getOpenRequest'
   | 'updateOpenRequest'
+  | 'replaceOpenRequestSync'
   | 'flush'
   | 'getUnreleasedRequestAlerts'
   | 'addUnreleasedRequestAlert'
@@ -158,6 +160,13 @@ export interface OpenRequestEntry {
  */
 export interface CreateRequestOptions {
   createPrompt?: (requestId: string, supersededRequestIds: readonly string[]) => string;
+  /**
+   * The request carries a person's word (a tracker hand-over, comment or mention): it stamps `lastPersonWordAt` on the conversation's
+   * other open requests that hold a task-agent slot, and on itself when it replaces one of those — the 30-min protection from a pause
+   * (`trackers/priorityPause.ts`). A re-open of the same trigger (a restart before its post settled) stamps nothing: the word was
+   * stamped at its first open.
+   */
+  isPersonWord?: boolean;
 }
 
 const closeReasons: ReadonlySet<RequestCloseReason> = new Set(['final', 'question', 'superseded', 'cancelled']);
@@ -220,6 +229,38 @@ export function parseClosedRequestLine(line: string): ClosedRequestRecord | null
     ...(Array.isArray(supersededRequestIds) && supersededRequestIds.every((value) => typeof value === 'string')
       ? { supersededRequestIds }
       : {}),
+  };
+}
+
+/** Two origins name the same trigger: a re-open of a request (a restart before its post settled), not a newer word. */
+function checkIsSameTrigger(left: RequestOrigin, right: RequestOrigin): boolean {
+  const leftTriggerId = left.attributes.triggerId;
+  return leftTriggerId !== undefined && leftTriggerId === right.attributes.triggerId;
+}
+
+/**
+ * What a new request takes over from the slot-holding requests it replaces (`replaced`, its own group's and a requesterless one):
+ * their START — the work it continues began then, so its own start never makes it the newest — and their pause bookkeeping (the
+ * resume's pending continue prompt, the last resume); a person's word (`isPersonWord`) that is not a re-open of the same trigger
+ * stamps it, as it stamps the others.
+ */
+function getCarriedPauseFields(
+  replaced: ReadonlyArray<OpenRequestState | undefined>,
+  origin: RequestOrigin,
+  createdAt: number,
+  isPersonWord: boolean,
+): Pick<OpenRequestState, 'startedAt' | 'lastPersonWordAt' | 'resumedAt' | 'isResumePromptPending'> {
+  const slotHolding = replaced.filter((request): request is OpenRequestState => request !== undefined && checkIsSlotHoldingOrigin(request.origin));
+  if (slotHolding.length === 0 || !checkIsSlotHoldingOrigin(origin)) return {};
+  const startedAt = Math.min(...slotHolding.map((request) => request.startedAt ?? request.createdAt));
+  const isReopen = slotHolding.some((request) => checkIsSameTrigger(request.origin, origin));
+  const wordTimes = [...slotHolding.flatMap((request) => request.lastPersonWordAt ?? []), ...(isPersonWord && !isReopen ? [createdAt] : [])];
+  const resumeTimes = slotHolding.flatMap((request) => request.resumedAt ?? []);
+  return {
+    startedAt,
+    ...(wordTimes.length > 0 ? { lastPersonWordAt: Math.max(...wordTimes) } : {}),
+    ...(resumeTimes.length > 0 ? { resumedAt: Math.max(...resumeTimes) } : {}),
+    ...(slotHolding.some((request) => request.isResumePromptPending === true) ? { isResumePromptPending: true as const } : {}),
   };
 }
 
@@ -450,6 +491,7 @@ export class RequestLedger {
     const createdAt = this.getNextCreatedAt(conversationKey, [group, requesterlessGroup]);
     const requesterless = group.requester === emptyRequester ? undefined : this.store.getOpenRequest(requesterlessGroup);
     let request: OpenRequestState | null = null;
+    let isReopen = false;
     const settled: Array<{ requestId: string; outcome: RequestPromptOutcome }> = [];
     const closeSuperseded = (current: OpenRequestState): void => {
       const record: ClosedRequestRecord = { ...current, conversationKey, closedAt: createdAt, closeReason: 'superseded', supersededBy: id };
@@ -475,7 +517,9 @@ export class RequestLedger {
         isWakeStopped: false,
         ...(prompt !== undefined && prompt.length <= requestPromptMaxLength ? { prompt } : {}),
         ...(supersededRequestIds.length > 0 ? { supersededRequestIds } : {}),
+        ...getCarriedPauseFields([requesterless, current], origin, createdAt, options.isPersonWord === true),
       };
+      isReopen = [requesterless, current].some((replaced) => replaced !== undefined && checkIsSameTrigger(replaced.origin, origin));
       if (current) closeSuperseded(current);
       request = created;
       return created;
@@ -490,10 +534,41 @@ export class RequestLedger {
         return undefined;
       });
     }
+    if (options.isPersonWord === true && !isReopen) this.stampPersonWord(key, request, createdAt);
     await this.store.flush();
     this.notePromptSettled(key, settled);
     this.onRequestCreated?.(key, request);
     return request;
+  }
+
+  /**
+   * A person's word reached the conversation at `at`: every OTHER open request of it that holds a task-agent slot is stamped
+   * (`lastPersonWordAt`), in this tick, so a pause chosen meanwhile sees it. Rides the create's flush.
+   */
+  private stampPersonWord(key: SessionKey, created: OpenRequestState, at: number): void {
+    for (const entry of this.getOpenEntries()) {
+      if (keyToString(entry.key) !== keyToString(key) || entry.request.id === created.id || !checkIsSlotHoldingOrigin(entry.request.origin)) continue;
+      this.store.replaceOpenRequestSync(entry.group, { ...entry.request, lastPersonWordAt: Math.max(entry.request.lastPersonWordAt ?? 0, at) });
+    }
+  }
+
+  /**
+   * @description Change every open request of `key`'s conversation in THIS tick (no lock, no await): `update` returns the change of
+   * one request, or `null` to leave it. For a step that must change several requests together with other state — a task pause and
+   * its lift (`trackers/taskPause.ts`). Resolves nothing: the caller flushes. Returns the requests as changed.
+   */
+  updateOpenRequestsOfSync(key: SessionKey, update: (request: OpenRequestState) => OpenRequestUpdate | null): OpenRequestState[] {
+    this.assertLoaded();
+    const conversationKey = keyToString(key);
+    const changed: OpenRequestState[] = [];
+    for (const entry of this.getOpenEntries()) {
+      if (keyToString(entry.key) !== conversationKey) continue;
+      const patch = update(entry.request);
+      if (patch === null) continue;
+      const next: OpenRequestState = { ...entry.request, ...patch };
+      if (this.store.replaceOpenRequestSync(entry.group, next)) changed.push(next);
+    }
+    return changed;
   }
 
   /** @description A request by id, open or closed, or `null` for an unknown id. */

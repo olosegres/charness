@@ -163,6 +163,7 @@ describe('decideUnwatchedRequest', () => {
     const due = createRequest({ createdAt: nowMs - backstopMs - 1 });
     assert.equal(decideUnwatchedRequest(createRequest({ ...due, isWakeStopped: true }), idleProbe, nowMs, backstopMs).kind, 'none');
     assert.equal(decideUnwatchedRequest(createRequest({ ...due, isLimitStopped: true }), idleProbe, nowMs, backstopMs).kind, 'none');
+    assert.equal(decideUnwatchedRequest(createRequest({ ...due, isPriorityPaused: true }), idleProbe, nowMs, backstopMs).kind, 'none', 'a paused request (S4b): no re-prod, no give-up');
     assert.equal(decideUnwatchedRequest(due, { ...idleProbe, isBusy: true }, nowMs, backstopMs).kind, 'none');
     assert.equal(decideUnwatchedRequest(due, { ...idleProbe, isTurnEndBlocked: true }, nowMs, backstopMs).kind, 'none');
   });

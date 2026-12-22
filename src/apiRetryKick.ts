@@ -111,6 +111,8 @@ export interface ApiRetryKickDeps {
    * limit waits for it before it resumes anything. Absent: no decision to wait for.
    */
   waitForLimitDecision?: (key: SessionKey, wait: UsageLimitWait) => Promise<void>;
+  /** Resolves once the conversation is not paused (`trackers/taskPause.ts`); absent: no pauses. */
+  awaitPauseLifted?: (key: SessionKey) => Promise<void>;
   /**
    * The cold wake of a sleeping conversation waits for its account's slot (`accountLoad/wakeQueue.ts`) — `heldSinceMs` is when the wait
    * fell due (or now, for a wait fired early), `targetAccount` the Claude account a wait aimed at another rung resumes on. Awaited while the
@@ -168,6 +170,13 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
   const k = keyToString(key);
   const entry = deps.entries.get(k);
   if (!entry) return;
+  // A paused tracker conversation (S4b) is woken by nothing but its resume: the kick waits for it, for any rung the wait aims at (a wait
+  // aimed at an OpenCode rung skips S2's gate, so the gate's own wait for the pause does not cover it). The wait stays armed meanwhile, so
+  // the resume sends nothing itself and this kick's prompt carries the pause note.
+  if (deps.awaitPauseLifted) {
+    await deps.awaitPauseLifted(key);
+    if (deps.entries.get(k) !== entry || entry.timer === null) return;
+  }
   // A usage limit whose switch decision still runs (it reads the usage, maybe moves the conversation to another account): the resume
   // waits for it. A wait whose reset is already past fires at once, and a resume that ended the wait first left the decision nothing to
   // announce — the live limit error went untold — and raced its move. The wait stays armed meanwhile, so the decision can tell it; a wait

@@ -14,8 +14,8 @@ import { dataDirFs } from '../dataDirFs';
  * with no file it prints nothing. The directory is the project board's (it predates the accounts note); the hook command and the
  * single `PostToolUse` entry that carries it are unchanged by there being more than one kind of text in it.
  *
- * One file holds one or more SECTIONS, joined by a blank line: the accounts note (`limitNotes/`) and the project board's changes
- * (`todos/midTurn.ts`). Each section is offered and withdrawn on its own rules — a section's withdrawal never touches another's, and
+ * One file holds one or more SECTIONS, joined by a blank line: a task pause's notice (`trackers/taskPause.ts`), the accounts note
+ * (`limitNotes/`) and the project board's changes (`todos/midTurn.ts`). Each section is offered and withdrawn on its own rules — a section's withdrawal never touches another's, and
  * a section is withdrawn wherever no tool call of the session can take it any more (a turn start the bot makes, a turn's end, a turn
  * held open, the session's start, stop or end) — but the FILE is taken whole: when the hook moved it, every section it held counts as
  * taken, and each section's `onTaken` fires once. A section withdrawn unseen keeps its owner's state (the board's changes stay unseen,
@@ -25,8 +25,11 @@ import { dataDirFs } from '../dataDirFs';
  * Nothing here writes to an agent's input, stamps activity, wakes a session or opens a request: it writes and removes files.
  */
 
-/** The sections of an inbox, in the order they are joined: the short accounts note first, so the cut of an over-long board never takes it. */
-export const midTurnInboxSections = ['accounts', 'todoBoard'] as const;
+/**
+ * The sections of an inbox, in the order they are joined: a task pause's notice first (`trackers/taskPause.ts`: the agent must reach a
+ * safe point and end its turn — never cut), then the short accounts note, so the cut of an over-long board never takes either.
+ */
+export const midTurnInboxSections = ['pause', 'accounts', 'todoBoard'] as const;
 export type MidTurnInboxSection = (typeof midTurnInboxSections)[number];
 
 /** The inbox directory under the todos' (`DATA_DIR/todos/inbox`). */

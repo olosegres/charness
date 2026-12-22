@@ -690,6 +690,8 @@ export const ruDict: Record<string, string> = {
   'taskAgents.explanationText': 'Наибольшее число агентов, которые могут одновременно работать над задачами трекера (задачи Jira). Задача сверх лимита ждёт в одной общей очереди и стартует сама, когда какой-нибудь агент вернёт свою задачу. Ответы на упоминания не считаются.',
   'taskAgents.statusText': 'Сейчас: {running} работают, {waiting} ждут свободного места.',
   'taskAgents.waitingByPriorityText': 'Ждут: {count} — {breakdown}',
+  'taskAgents.waitingText': 'Ждут: {count}',
+  'taskAgents.pausedSuffix': ' · на паузе: {count}',
   'taskAgents.noPriorityLabel': 'без приоритета',
   'taskAgents.manualEntryText': 'Выберите число ниже или отправьте эту команду с другим числом после неё (0 — без ограничения).',
   'taskAgents.topicNote': 'Лимит один на весь бот — меняется в General.',

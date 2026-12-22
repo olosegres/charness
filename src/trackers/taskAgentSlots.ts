@@ -4,7 +4,8 @@ import type { ClosedRequestRecord, OpenRequestState, RequestOrigin } from '../re
 import type { StateStore } from '../state';
 import { checkIsTaskAgentLimitRaised, taskAgentsNoLimit } from './taskAgentLimit';
 import { getTrackerPriorityRank, orderWaitPlaces } from './priority';
-import type { StoredTrackerPriority, TaskAgentWaitEntry, TrackerPriority } from './types';
+import { countRunningByProject, getTrackerProject, pickPauseVictim, taskPauseProtectionMs, type PauseHolder } from './priorityPause';
+import type { StoredTrackerPriority, TaskAgentWaitEntry, TaskPauseReason, TrackerPriority } from './types';
 
 /**
  * @description The slots of the tracker task agents (decision D10): ONE cap for the whole bot on how many tracker
@@ -13,7 +14,7 @@ import type { StoredTrackerPriority, TaskAgentWaitEntry, TrackerPriority } from 
  *
  * A slot is a tracker CONVERSATION with an OPEN hand-over request (origin `trackerEvent`), or an open mention request that may
  * act ({@link actingMentionAttribute}: it may start a build like a hand-over) — one agent, however many people's requests it
- * holds at once; a mention request that answers only never takes one. The slots in use are read off the request
+ * holds at once; a mention request that answers only never takes one, and neither does a paused one. The slots in use are read off the request
  * ledger on every question, so nothing about them is stored: a request that closes — an answer, a cancel — frees its slot at
  * once, and a restart cannot get the count wrong. A request the wake-up engine gave up on (`isWakeStopped`: the alert is out
  * and the issue handed back) is not an agent at work and holds no slot either.
@@ -27,8 +28,11 @@ import type { StoredTrackerPriority, TaskAgentWaitEntry, TrackerPriority } from 
  *
  * The list is ordered by PRIORITY, then oldest first (`priority.ts`): a connector tells the slots each issue's priority as its poll
  * reads it ({@link TaskAgentSlots.notePriorities}, before it decides the issues), and a new place goes behind every place of its
- * priority or a higher one, ahead of every lower one. A connector that tells none waits FIFO. A working conversation is never
- * stopped or moved for a higher priority.
+ * priority or a higher one, ahead of every lower one. A connector that tells none waits FIFO. A working conversation is not
+ * stopped or moved for a higher priority — except by the TOP level: a top-priority place the free slots do not reach PAUSES one
+ * working conversation in its own check-in and takes the slot that freed (`priorityPause.ts` picks it, `taskPause.ts` winds it down),
+ * once per place. The paused conversation's requests hold no slot; it waits in a PAUSE place at the head of its rank (behind the
+ * earlier pause places of that rank) and resumes when that place reaches a free slot.
  *
  * A place whose last start FAILED (the issue could not be fetched, the folder not bound) does not count as ahead of the places
  * behind it, so one broken issue never holds the others up; after {@link taskAgentStartFailureLimit} failed starts in a row it
@@ -46,8 +50,35 @@ export function checkIsSlotHoldingOrigin(origin: Pick<RequestOrigin, 'kind' | 'a
   return origin.kind === 'trackerEvent' || (origin.kind === 'trackerMention' && origin.attributes[actingMentionAttribute] === 'true');
 }
 
+/** @description Whether an open request holds a slot now: a slot-holding origin, not given up by the wake-up engine, not paused. */
+export function checkIsSlotHoldingRequest(request: Pick<OpenRequestState, 'origin' | 'isWakeStopped' | 'isPriorityPaused'>): boolean {
+  return checkIsSlotHoldingOrigin(request.origin) && !request.isWakeStopped && request.isPriorityPaused !== true;
+}
+
+/**
+ * Where a new pause place of rank `rank` goes in the persisted list `entries`: ahead of the first place of that rank that is not a pause
+ * place — so the order puts it at the head of its rank, behind the earlier pause places of the rank (the first paused resumes first).
+ */
+function getPausePlaceIndex(entries: readonly TaskAgentWaitEntry[], priorities: Readonly<Record<string, StoredTrackerPriority>>, rank: number): number {
+  const index = entries.findIndex((entry) => !checkIsPausePlace(entry) && getTrackerPriorityRank(priorities[entry.conversationKey]) === rank);
+  return index === -1 ? entries.length : index;
+}
+
 /** How many starts of one waiting issue may fail in a row before it moves behind the other places of its priority. */
 export const taskAgentStartFailureLimit = 3;
+
+/** The trigger id a pause place waits on while no newer trigger of its issue does: `pause:<its first paused request>`. */
+export const pausePlaceTriggerIdPrefix = 'pause:';
+
+/** @description Whether `entry` is a pause place: it carries the ids of the requests its pause marked. */
+export function checkIsPausePlace(entry: Pick<TaskAgentWaitEntry, 'pausedRequestIds'>): boolean {
+  return (entry.pausedRequestIds?.length ?? 0) > 0;
+}
+
+/** The `pause:` trigger of a pause place. */
+function getPausePlaceTriggerId(pausedRequestIds: readonly string[]): string {
+  return `${pausePlaceTriggerIdPrefix}${pausedRequestIds[0]}`;
+}
 
 /** What a log line names when a conversation has no priority. */
 const noPriorityLogLabel = 'none';
@@ -98,18 +129,57 @@ export interface TaskAgentSlotStatus {
   waitingCount: number;
   /** The waiting conversations by priority, highest first (in the order they wait); empty when nobody waits. */
   waitingByLabel: WaitingPriorityCount[];
+  /** Of the waiting ones, how many are paused (a working conversation paused to make room for another). */
+  pausedCount: number;
 }
 
-/** @name TrackerPriorityReading @description One conversation's priority as a connector's poll read it; `null` = it has none. */
+/**
+ * @name TrackerPriorityReading
+ * @description One conversation's priority as a connector's poll read it; `null` = it has none. `isHanded` — the poll found its issue
+ * handed to the AI (a pause may take only a slot whose hand-over the poll under way, or the last complete one, still finds); `pollId` —
+ * the poll's own number, the same for every reading of one poll.
+ */
 export interface TrackerPriorityReading {
   key: SessionKey;
   priority: TrackerPriority | null;
+  isHanded?: boolean;
+  pollId?: number;
+}
+
+/** @name TaskAgentCheckInOptions @description `mayPause` — a top-priority place of this kind pauses a working conversation when no slot reaches it (a hand-over's or a comment's; never an acting mention's). */
+export interface TaskAgentCheckInOptions {
+  mayPause?: boolean;
+}
+
+/** @name TaskPauseStart @description The pause that just landed: why, and the conversation it made room for. */
+export interface TaskPauseStart {
+  reason: TaskPauseReason;
+  forKey: SessionKey;
+}
+
+/**
+ * @name TaskPauseEnd
+ * @description A pause place went without a resume: `isCancelled` — its issue is no longer handed (the prune, an unserved connector, a
+ * resume pass that found it not handed): its paused requests are to be closed `cancelled`; else every paused request closed by itself.
+ */
+export interface TaskPauseEnd {
+  pausedRequestIds: readonly string[];
+  isCancelled: boolean;
 }
 
 export interface TaskAgentSlotsDeps {
   /** The cap in force, read at every question (`taskAgentLimit.ts`); `0` = no limit. */
   getMaxConcurrent: () => number;
-  ledger: Pick<RequestLedger, 'listOpenRequests'>;
+  ledger: Pick<RequestLedger, 'listOpenRequests' | 'updateOpenRequestsOfSync'>;
+  /**
+   * A pause landed (its marks and places are written and flushed): the wind-down of the paused conversation — its timer, the notice
+   * into its running turn, the comment. Absent: no conversation is ever paused. Must not throw; never awaited (the grant does not wait).
+   */
+  onConversationPaused?: (victimKey: SessionKey, pause: TaskPauseStart) => void;
+  /** A pause place went without a resume ({@link TaskPauseEnd}): runs after the place is gone, outside the change that removed it. */
+  onPauseEnded?: (key: SessionKey, end: TaskPauseEnd) => void;
+  /** How long a person's word after an issue's start, and a resume, protect it from a pause (a test's shorter window); absent: 30 min. */
+  pauseProtectionMs?: number;
   /** Where the wait list and the conversations' priorities live (`state.json`). */
   store: Pick<StateStore, 'getTaskAgentWaitList' | 'setTaskAgentWaitList' | 'getTrackerPriorities' | 'setTrackerPriorities' | 'flush'>;
   now?: () => number;
@@ -124,18 +194,62 @@ export class TaskAgentSlots {
   /** The cap as the last read saw it; `null` before the first read. */
   private lastReadMaxConcurrent: number | null = null;
   private readonly slotFreedListeners = new Set<() => void>();
+  /** Per conversation, the poll that last found its issue handed; memory only (a restart waits for the first poll). */
+  private readonly handedPollByConversation = new Map<string, number>();
+  /** Per platform, the poll under way and the last complete one (`pruneWaiting` completes a poll). */
+  private readonly pollsByPlatform = new Map<PlatformId, { currentPollId: number; lastCompletePollId: number | null }>();
 
   constructor(private readonly deps: TaskAgentSlotsDeps) {
     this.now = deps.now ?? Date.now;
   }
 
-  /** The conversations that hold a slot now: an open, not given-up hand-over request, or a reservation. */
+  /** The conversations that hold a slot now: an open, not given-up, not paused hand-over request, or a reservation. */
   private getOccupiedConversationKeys(): Set<string> {
     const occupied = new Set(this.reservedConversationKeys);
     for (const { key, request } of this.deps.ledger.listOpenRequests()) {
-      if (checkIsSlotHoldingOrigin(request.origin) && !request.isWakeStopped) occupied.add(keyToString(key));
+      if (checkIsSlotHoldingRequest(request)) occupied.add(keyToString(key));
     }
     return occupied;
+  }
+
+  /** Whether the poll under way, or the last complete one, of `key`'s platform found its issue handed. */
+  private checkIsSeenHanded(key: SessionKey): boolean {
+    const handedPollId = this.handedPollByConversation.get(keyToString(key));
+    const polls = this.pollsByPlatform.get(key.platform);
+    return handedPollId !== undefined && polls !== undefined && (handedPollId === polls.currentPollId || handedPollId === polls.lastCompletePollId);
+  }
+
+  /** Every conversation that holds a slot, as the pause's pick sees it (a reservation too: it counts for its project, never as a victim). */
+  private getPauseHolders(priorities: Readonly<Record<string, StoredTrackerPriority>>): PauseHolder[] {
+    const byConversation = new Map<string, { key: SessionKey; requests: OpenRequestState[] }>();
+    for (const { key, request } of this.deps.ledger.listOpenRequests()) {
+      if (!checkIsSlotHoldingRequest(request)) continue;
+      const conversationKey = keyToString(key);
+      const holder = byConversation.get(conversationKey) ?? { key, requests: [] };
+      holder.requests.push(request);
+      byConversation.set(conversationKey, holder);
+    }
+    const holders = [...byConversation].map(([conversationKey, { key, requests }]): PauseHolder => {
+      const priority = priorities[conversationKey];
+      const wordTimes = requests.flatMap((request) => request.lastPersonWordAt ?? []);
+      const resumeTimes = requests.flatMap((request) => request.resumedAt ?? []);
+      return {
+        conversationKey,
+        project: getTrackerProject(key),
+        rank: getTrackerPriorityRank(priority),
+        isTop: priority?.isTop === true,
+        startedAt: Math.min(...requests.map((request) => request.startedAt ?? request.createdAt)),
+        lastPersonWordAt: wordTimes.length > 0 ? Math.max(...wordTimes) : null,
+        resumedAt: resumeTimes.length > 0 ? Math.max(...resumeTimes) : null,
+        isHandOverHeld: requests.some((request) => request.origin.kind === 'trackerEvent') && this.checkIsSeenHanded(key),
+      };
+    });
+    for (const conversationKey of this.reservedConversationKeys) {
+      const key = tryKeyFromString(conversationKey);
+      if (key === null || byConversation.has(conversationKey)) continue;
+      holders.push({ conversationKey, project: getTrackerProject(key), rank: getTrackerPriorityRank(priorities[conversationKey]), isTop: false, startedAt: this.now(), lastPersonWordAt: null, resumedAt: null, isHandOverHeld: false });
+    }
+    return holders;
   }
 
   /** The wait list without the conversations that hold a slot already (a start whose entry was not dropped yet), in its persisted order. */
@@ -155,7 +269,7 @@ export class TaskAgentSlots {
    * ahead of every lower one; its position, the grant and `aheadCount` count from there.
    * A `queued` answer that changes the list (a new place, a newer trigger) saves it, flushed: a restart right after keeps the place.
    */
-  async checkIn(key: SessionKey, triggerId: string): Promise<TaskAgentSlotDecision> {
+  async checkIn(key: SessionKey, triggerId: string, options: TaskAgentCheckInOptions = {}): Promise<TaskAgentSlotDecision> {
     const conversationKey = keyToString(key);
     // A check-in is made by the poll that deals with every waiting issue, so a raised cap needs no wake-up here.
     const maxConcurrent = this.readMaxConcurrent(false);
@@ -175,6 +289,19 @@ export class TaskAgentSlots {
       this.reservedConversationKeys.add(conversationKey);
       return { kind: 'granted' };
     }
+    if (options.mayPause === true && priorities[conversationKey]?.isTop === true && !ownEntry.isPauseSpent && !checkIsPausePlace(ownEntry)) {
+      const victimConversationKey = pickPauseVictim({
+        holders: this.getPauseHolders(priorities),
+        takerRank: getTrackerPriorityRank(priorities[conversationKey]),
+        nowMs: this.now(),
+        protectionMs: this.deps.pauseProtectionMs ?? taskPauseProtectionMs,
+      });
+      const victimKey = victimConversationKey === null ? null : tryKeyFromString(victimConversationKey);
+      if (victimKey !== null && this.deps.onConversationPaused) {
+        await this.pauseFor(victimKey, { reason: 'top', forKey: key }, waiting, { ...ownEntry, triggerId, isPauseSpent: true });
+        return { kind: 'granted' };
+      }
+    }
     let isListChanged = isNewlyQueued;
     if (!isNewlyQueued && ownEntry.triggerId !== triggerId) {
       // A newer hand-over of the issue replaces the waiting one and keeps its place.
@@ -190,17 +317,62 @@ export class TaskAgentSlots {
   }
 
   /**
+   * The pause of `victimKey` for `taker` (the taker's place as it is to be written: marked spent), in ONE step with no await inside: every
+   * open request of the victim marked paused (the slot-holding ones are its pause place's ids), the victim's pause place at the head of
+   * its rank behind that rank's earlier pause places, the taker's place, the taker's reservation — then one flush (a failed one is
+   * logged: the step stands in memory and the next save writes it), then the wind-down ({@link TaskAgentSlotsDeps.onConversationPaused}).
+   */
+  private async pauseFor(victimKey: SessionKey, pause: TaskPauseStart, waiting: readonly TaskAgentWaitEntry[], takerEntry: TaskAgentWaitEntry): Promise<void> {
+    const victimConversationKey = keyToString(victimKey);
+    const takerConversationKey = takerEntry.conversationKey;
+    const pausedAt = this.now();
+    const marked = this.deps.ledger.updateOpenRequestsOfSync(victimKey, (request) => (request.isPriorityPaused === true ? null : { isPriorityPaused: true, pausedAt }));
+    const pausedRequestIds = marked.filter((request) => checkIsSlotHoldingOrigin(request.origin) && !request.isWakeStopped).map((request) => request.id);
+    const priorities = this.deps.store.getTrackerPriorities();
+    const kept = waiting
+      .filter((entry) => entry.conversationKey !== victimConversationKey)
+      .map((entry) => (entry.conversationKey === takerConversationKey ? takerEntry : entry));
+    if (!kept.some((entry) => entry.conversationKey === takerConversationKey)) kept.push(takerEntry);
+    if (pausedRequestIds.length > 0) {
+      const pausePlace: TaskAgentWaitEntry = {
+        conversationKey: victimConversationKey,
+        triggerId: getPausePlaceTriggerId(pausedRequestIds),
+        queuedAt: pausedAt,
+        pausedRequestIds,
+        pauseReason: pause.reason,
+        isNoticePending: true,
+      };
+      kept.splice(getPausePlaceIndex(kept, priorities, getTrackerPriorityRank(priorities[victimConversationKey])), 0, pausePlace);
+    }
+    this.deps.store.setTaskAgentWaitList(kept);
+    this.reservedConversationKeys.add(takerConversationKey);
+    try {
+      await this.deps.store.flush();
+    } catch (error) {
+      console.warn(`[tasks] the pause of ${victimConversationKey} could not be saved at once (the next save writes it): ${error instanceof Error ? error.message : String(error)}`);
+    }
+    console.log(`[tasks] ${victimConversationKey} paused for ${takerConversationKey} (${pause.reason}): ${pausedRequestIds.join(', ') || 'no slot-holding request'}`);
+    try {
+      this.deps.onConversationPaused?.(victimKey, pause);
+    } catch (error) {
+      console.warn(`[tasks] the wind-down of ${victimConversationKey} failed to start: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
    * @description A connector's poll read these conversations' priorities: each that changed is stored (flushed, so a restart orders
    * the list as it was), and a WAITING conversation whose rank changed is re-ordered from here on — logged. Called BEFORE the poll
    * decides the same issues, so a change and a freed slot in one poll are decided with the new priority. A conversation the poll does
-   * not read keeps its last-read priority.
+   * not read keeps its last-read priority. A reading's `isHanded` and `pollId` are remembered for the pause's pick (memory only).
    */
   async notePriorities(readings: readonly TrackerPriorityReading[]): Promise<void> {
     const priorities = this.deps.store.getTrackerPriorities();
     const waitingKeys = new Set(this.deps.store.getTaskAgentWaitList().map((entry) => entry.conversationKey));
     let isChanged = false;
-    for (const { key, priority } of readings) {
+    for (const { key, priority, isHanded, pollId } of readings) {
       const conversationKey = keyToString(key);
+      if (pollId !== undefined) this.notePollReading(key.platform, pollId);
+      if (pollId !== undefined && isHanded === true) this.handedPollByConversation.set(conversationKey, pollId);
       const previous = priorities[conversationKey];
       if (checkIsSamePriority(previous, priority)) continue;
       if (priority === null) delete priorities[conversationKey];
@@ -213,6 +385,13 @@ export class TaskAgentSlots {
     if (!isChanged) return;
     this.deps.store.setTrackerPriorities(priorities);
     await this.deps.store.flush();
+  }
+
+  /** A reading of poll `pollId` of `platform`: a new number starts a poll, the last one being complete only if `pruneWaiting` said so. */
+  private notePollReading(platform: PlatformId, pollId: number): void {
+    const polls = this.pollsByPlatform.get(platform);
+    if (polls === undefined) this.pollsByPlatform.set(platform, { currentPollId: pollId, lastCompletePollId: null });
+    else if (polls.currentPollId !== pollId) polls.currentPollId = pollId;
   }
 
   /**
@@ -242,7 +421,8 @@ export class TaskAgentSlots {
   noteStarted(key: SessionKey): void {
     const conversationKey = keyToString(key);
     this.reservedConversationKeys.delete(conversationKey);
-    this.removeWaiting((entry) => entry.conversationKey === conversationKey);
+    // A pause place's pause was lifted for this start (its resume, or a newer request of its issue): nothing ends here.
+    this.removeWaiting((entry) => entry.conversationKey === conversationKey, null);
   }
 
   /**
@@ -274,7 +454,80 @@ export class TaskAgentSlots {
    */
   dropWaiting(key: SessionKey, checkIsDropped: (triggerId: string) => boolean = () => true): void {
     const conversationKey = keyToString(key);
-    this.removeWaiting((entry) => entry.conversationKey === conversationKey && checkIsDropped(entry.triggerId));
+    // A pause place is no trigger's: a decision that ends its newer trigger's wait only puts its own `pause:` trigger back.
+    this.restorePausePlaceTrigger((entry) => entry.conversationKey === conversationKey && checkIsDropped(entry.triggerId));
+    this.removeWaiting((entry) => entry.conversationKey === conversationKey && !checkIsPausePlace(entry) && checkIsDropped(entry.triggerId));
+  }
+
+  /** The pause places `checkIsRestored` names wait on their own `pause:` trigger again. */
+  private restorePausePlaceTrigger(checkIsRestored: (entry: TaskAgentWaitEntry) => boolean): void {
+    const waitList = this.deps.store.getTaskAgentWaitList();
+    let isChanged = false;
+    const restored = waitList.map((entry) => {
+      if (!checkIsPausePlace(entry) || !checkIsRestored(entry)) return entry;
+      const triggerId = getPausePlaceTriggerId(entry.pausedRequestIds ?? []);
+      if (entry.triggerId === triggerId) return entry;
+      isChanged = true;
+      return { ...entry, triggerId };
+    });
+    if (isChanged) this.deps.store.setTaskAgentWaitList(restored);
+  }
+
+  /** @description The pause places of `platform`'s conversations, in the order they start: each conversation's key and its waiting trigger. */
+  listPaused(platform: PlatformId): Array<{ key: SessionKey; triggerId: string }> {
+    const pausedKeys = new Set(this.deps.store.getTaskAgentWaitList().filter(checkIsPausePlace).map((entry) => entry.conversationKey));
+    return this.listWaiting(platform).filter((place) => pausedKeys.has(keyToString(place.key)));
+  }
+
+  /** @description How many conversations of `key`'s tracker project hold a slot now, reservations included (the count a pause decides on). */
+  getProjectRunningCount(key: SessionKey): number {
+    return countRunningByProject(this.getPauseHolders(this.deps.store.getTrackerPriorities())).get(getTrackerProject(key)) ?? 0;
+  }
+
+  /** @description Every pause place in the list, in its persisted order (copies). */
+  listPausePlaces(): TaskAgentWaitEntry[] {
+    return this.deps.store.getTaskAgentWaitList().filter(checkIsPausePlace);
+  }
+
+  /** @description `key`'s pause place, or `undefined` when it has none (a copy). */
+  getPausePlace(key: SessionKey): TaskAgentWaitEntry | undefined {
+    const conversationKey = keyToString(key);
+    return this.deps.store.getTaskAgentWaitList().find((entry) => entry.conversationKey === conversationKey && checkIsPausePlace(entry));
+  }
+
+  /** @description Change `key`'s pause place (its comment landed, say); nothing when it has none. Debounced. */
+  updatePausePlace(key: SessionKey, update: Partial<Pick<TaskAgentWaitEntry, 'isNoticePending'>>): void {
+    const conversationKey = keyToString(key);
+    const waitList = this.deps.store.getTaskAgentWaitList();
+    if (!waitList.some((entry) => entry.conversationKey === conversationKey && checkIsPausePlace(entry))) return;
+    this.deps.store.setTaskAgentWaitList(waitList.map((entry) => (entry.conversationKey === conversationKey && checkIsPausePlace(entry) ? { ...entry, ...update } : entry)));
+  }
+
+  /**
+   * @description Write a pause place back for `key` (the boot found its requests marked paused and no place naming them): at the head of
+   * its rank, behind the earlier pause places of that rank, its comment taken as posted. Logged by the caller. Debounced.
+   */
+  restorePausePlace(key: SessionKey, pausedRequestIds: readonly string[], reason: TaskPauseReason): void {
+    const conversationKey = keyToString(key);
+    const priorities = this.deps.store.getTrackerPriorities();
+    const kept = this.deps.store.getTaskAgentWaitList().filter((entry) => entry.conversationKey !== conversationKey);
+    kept.splice(getPausePlaceIndex(kept, priorities, getTrackerPriorityRank(priorities[conversationKey])), 0, {
+      conversationKey,
+      triggerId: getPausePlaceTriggerId(pausedRequestIds),
+      queuedAt: this.now(),
+      pausedRequestIds: [...pausedRequestIds],
+      pauseReason: reason,
+    });
+    this.deps.store.setTaskAgentWaitList(kept);
+  }
+
+  /**
+   * @description Remove `key`'s pause place without a resume (its issue no longer handed, a dropped place found at boot): `isCancelled`
+   * — its paused requests are to close `cancelled` ({@link TaskAgentSlotsDeps.onPauseEnded} runs after). Nothing when it has none.
+   */
+  cancelPause(key: SessionKey, isCancelled = true): void {
+    const conversationKey = keyToString(key);
+    this.removeWaiting((entry) => entry.conversationKey === conversationKey && checkIsPausePlace(entry), isCancelled);
   }
 
   /** @description The places of `platform`'s conversations in the list, in the order they start: each conversation's key and its waiting trigger. */
@@ -290,6 +543,9 @@ export class TaskAgentSlots {
    * poll calls it after a complete poll with what it found (an issue that left the hand-over statuses is no longer waiting).
    */
   pruneWaiting(platform: PlatformId, checkIsStillWaiting: (key: SessionKey) => boolean): void {
+    // A complete poll: what it found handed counts for the pause's pick until the next one completes.
+    const polls = this.pollsByPlatform.get(platform);
+    if (polls !== undefined) polls.lastCompletePollId = polls.currentPollId;
     this.removeWaiting((entry) => {
       const key = tryKeyFromString(entry.conversationKey);
       return key !== null && key.platform === platform && !checkIsStillWaiting(key);
@@ -304,14 +560,39 @@ export class TaskAgentSlots {
     });
   }
 
-  private removeWaiting(checkIsRemoved: (entry: TaskAgentWaitEntry) => boolean): void {
+  /**
+   * Remove the places `checkIsRemoved` names. A PAUSE place removed here goes without a resume (`isPauseCancelled`: the cancel path; a
+   * start — {@link noteStarted} — passes `null`: its pause was lifted for the start): {@link TaskAgentSlotsDeps.onPauseEnded} is told
+   * after the change.
+   */
+  private removeWaiting(checkIsRemoved: (entry: TaskAgentWaitEntry) => boolean, isPauseCancelled: boolean | null = true): void {
     const waitList = this.deps.store.getTaskAgentWaitList();
     const kept = waitList.filter((entry) => !checkIsRemoved(entry));
     if (kept.length === waitList.length) return;
+    const removedPausePlaces: TaskAgentWaitEntry[] = [];
     for (const entry of waitList) {
-      if (checkIsRemoved(entry)) this.failedStartCounts.delete(entry.conversationKey);
+      if (!checkIsRemoved(entry)) continue;
+      this.failedStartCounts.delete(entry.conversationKey);
+      if (checkIsPausePlace(entry)) removedPausePlaces.push(entry);
     }
     this.deps.store.setTaskAgentWaitList(kept);
+    if (isPauseCancelled === null) return;
+    for (const place of removedPausePlaces) this.notePauseEnded(place, isPauseCancelled);
+  }
+
+  /** Tell the owner of the pauses that `place` went without a resume — after the change that removed it, never inside it. */
+  private notePauseEnded(place: TaskAgentWaitEntry, isCancelled: boolean): void {
+    const key = tryKeyFromString(place.conversationKey);
+    if (key === null) return;
+    console.log(`[tasks] ${place.conversationKey} pause ended without a resume (${isCancelled ? 'its issue is no longer handed' : 'its paused requests closed'})`);
+    const end: TaskPauseEnd = { pausedRequestIds: place.pausedRequestIds ?? [], isCancelled };
+    queueMicrotask(() => {
+      try {
+        this.deps.onPauseEnded?.(key, end);
+      } catch (error) {
+        console.warn(`[tasks] the end of the pause of ${place.conversationKey} failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
   }
 
   /**
@@ -323,6 +604,7 @@ export class TaskAgentSlots {
     const occupied = this.getOccupiedConversationKeys();
     const priorities = this.deps.store.getTrackerPriorities();
     const waiting = this.orderWaitingEntries(this.getWaitingEntries(occupied), priorities);
+    const pausedCount = waiting.filter(checkIsPausePlace).length;
     const waitingByLabel: WaitingPriorityCount[] = [];
     for (const entry of waiting) {
       const label = priorities[entry.conversationKey]?.label ?? null;
@@ -330,7 +612,7 @@ export class TaskAgentSlots {
       if (group) group.count += 1;
       else waitingByLabel.push({ label, count: 1 });
     }
-    return { maxConcurrent, runningCount: occupied.size, waitingCount: waiting.length, waitingByLabel };
+    return { maxConcurrent, runningCount: occupied.size, waitingCount: waiting.length, waitingByLabel, pausedCount };
   }
 
   /**
@@ -371,7 +653,25 @@ export class TaskAgentSlots {
    */
   noteRequestClosed(closed: ClosedRequestRecord): void {
     if (!checkIsSlotHoldingOrigin(closed.origin) || closed.closeReason === 'superseded') return;
+    if (closed.isPriorityPaused === true) {
+      this.removePausedRequestId(closed.conversationKey, closed.id);
+      return;
+    }
     this.wakeListenersWhileWaiting();
+  }
+
+  /** A paused request closed by itself: its id leaves its pause place; the last one gone, the place goes without a resume. */
+  private removePausedRequestId(conversationKey: string, requestId: string): void {
+    const waitList = this.deps.store.getTaskAgentWaitList();
+    const place = waitList.find((entry) => entry.conversationKey === conversationKey && entry.pausedRequestIds?.includes(requestId) === true);
+    if (place === undefined) return;
+    const pausedRequestIds = (place.pausedRequestIds ?? []).filter((id) => id !== requestId);
+    if (pausedRequestIds.length > 0) {
+      const triggerId = place.triggerId === getPausePlaceTriggerId(place.pausedRequestIds ?? []) ? getPausePlaceTriggerId(pausedRequestIds) : place.triggerId;
+      this.deps.store.setTaskAgentWaitList(waitList.map((entry) => (entry === place ? { ...entry, pausedRequestIds, triggerId } : entry)));
+      return;
+    }
+    this.removeWaiting((entry) => entry.conversationKey === conversationKey && checkIsPausePlace(entry), false);
   }
 
   /**

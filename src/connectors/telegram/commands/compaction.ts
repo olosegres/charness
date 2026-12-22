@@ -323,7 +323,7 @@ export interface CompactionPorts
    * Stop the topic's process, the session kept resumable (the idle stop, L3) — the bot's own orchestration:
    * one transition per key, a prompt arriving meanwhile buffered and the session resumed for it.
    */
-  suspendThreadSession: (key: SessionKey) => Promise<void>;
+  suspendThreadSession: (key: SessionKey, options?: { isForced?: boolean }) => Promise<void>;
   /** Wake a SLEEPING per-turn session for its idle compaction (L-D7): a resume only; `true` when it is live. */
   resumeSleepingSessionForCompaction: (key: SessionKey) => Promise<boolean>;
   /**
@@ -931,6 +931,66 @@ export function createCompaction(ports: CompactionPorts) {
     clearIdleFireTimer(kStr);
     console.log(`[sleep] ${kStr} compacting before the stop`);
     await runIdleCompaction(key, adapter, { isForSleep: true });
+    return true;
+  }
+
+  /**
+   * @description The stop of a PAUSED tracker conversation (`trackers/taskPause.ts`), once no turn runs: a context above
+   * `contextThresholdTokens` is compacted once (silent in a tracker, below the growth threshold too; never while a limit wait is armed —
+   * no model call on a limited account), then the process is STOPPED as `/sleep` stops it: forced, so its own background tasks and jobs
+   * end too. With such work left the stop comes FIRST (a compaction beside it could interleave a task's turn, and a finished task would
+   * start a turn in a paused issue) and the compaction runs on the stopped conversation through a resume for compaction, followed by
+   * the stop again. A backend that cannot be stopped (OpenCode) is compacted and stays idle. A failed compaction still stops; both
+   * logged. `onStopped` runs after EACH stop (the caller takes what the stopped process held: its lost work). Resolves whether a
+   * stop ran.
+   */
+  async function compactAndStopForPause(key: SessionKey, options: { contextThresholdTokens: number; onStopped?: () => Promise<void> }): Promise<boolean> {
+    const kStr = keyToString(key);
+    const adapter = getThreadAdapter(key);
+    const canStop = typeof adapter.suspendSession === 'function';
+    // Read first: the CLI reports a background task the ended turn left running AFTER the turn's result. The caller comes here only a
+    // recheck after the turn's end (`taskPause.ts`: the turn's own end and the wind-down's interrupt alike), or when no turn ran, and the
+    // context read before the work read takes in every frame written up to now.
+    await sampleThreadContext(key);
+    const hasOwnWork = adapter.checkIsActive(key) && (adapter.getBackgroundWorkSignals?.(key) ?? []).length > 0;
+    const stop = async (): Promise<void> => {
+      await suspendThreadSession(key, { isForced: true });
+      await options.onStopped?.();
+    };
+    const readContextTokens = (): number => getState().getCompactIdleTracking(key).lastContextTokens ?? 0;
+    const checkIsCompactionDue = (): boolean => !checkIsLimitWaitArmed(key) && readContextTokens() > options.contextThresholdTokens;
+    const compactLive = async (): Promise<void> => {
+      if (threadsCompacting.has(kStr)) return;
+      clearIdleFireTimer(kStr);
+      console.log(`[tasks] ${kStr} paused: compacting its ${readContextTokens()}-token context before the stop`);
+      const isCompacted = await runIdleCompaction(key, getThreadAdapter(key), { isForSleep: true }).catch((error: unknown) => {
+        console.warn(`[tasks] ${kStr} paused: the compaction failed (${error instanceof Error ? error.message : String(error)}); stopping all the same`);
+        return false;
+      });
+      if (!isCompacted) console.warn(`[tasks] ${kStr} paused: the compaction did not complete; stopping all the same`);
+    };
+    if (!canStop) {
+      if (adapter.checkIsActive(key) && checkIsCompactionDue()) await compactLive();
+      return false;
+    }
+    if (hasOwnWork) {
+      console.log(`[tasks] ${kStr} paused: its own background work is stopped first`);
+      await stop();
+      if (!checkIsCompactionDue()) return true;
+      if (!(await resumeSleepingSessionForCompaction(key))) {
+        console.warn(`[tasks] ${kStr} paused: the stopped conversation could not be resumed for its compaction`);
+        return true;
+      }
+      await compactLive();
+      await stop();
+      return true;
+    }
+    if (checkIsCompactionDue()) {
+      const isLive = getThreadAdapter(key).checkIsActive(key) || await resumeSleepingSessionForCompaction(key);
+      if (isLive) await compactLive();
+      else console.warn(`[tasks] ${kStr} paused: the conversation could not be resumed for its compaction`);
+    }
+    await stop();
     return true;
   }
 
@@ -2364,6 +2424,7 @@ export function createCompaction(ports: CompactionPorts) {
     clearThreadIdleWork,
     checkIsIdleWorkArmed,
     compactBeforeSleep,
+    compactAndStopForPause,
     rearmThreadIdleTimer,
     armDeferredCompaction,
     checkIsDeferredCompactionArmed,

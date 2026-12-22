@@ -766,6 +766,21 @@ match a process the prompt was not written to:
   was worth anything drops it.
   Tails live in memory; a restart forgets them.
 
+## A task pause (`../trackers/taskPause.ts`, S4b)
+
+A tracker conversation paused for a top-priority issue (`../trackers/README.md` «The top-priority pause») keeps its requests OPEN and
+marked `isPriorityPaused`: they hold no task-agent slot, and `checkIsWakingStopped` reads them as stopped — no re-prod, no follow-up, no
+backstop, no give-up alert. An answer-only request opened while it is paused is marked too (the ledger's `onRequestCreated` hook in
+`bot.ts`): held unwoken, its prompt rides the resume (R21). The ledger's part: `createRequest` with `isPersonWord` stamps
+`lastPersonWordAt` on the conversation's other slot-holding requests (and on itself when it replaces one of those — not on a re-open of
+the same trigger), and a request that replaces a slot-holding one keeps its `startedAt`, its `resumedAt` and the resume's
+`isResumePromptPending` mark; `updateOpenRequestsOfSync` changes every request of a conversation in one tick, for the pause's one-step
+marks, lift and clear. While the resume's continue prompt is not written (`isResumePromptPending`) the turn probe reads the turn end as
+blocked: the engine decides nothing for the conversation (no sweep wake, follow-up, backstop, alert or `restarted` wake), and its
+`trackContinuationTurn` with `isCountersReset` runs once that prompt reached the session. Every post meanwhile is HELD (the usage-limit
+hold, `holdForLimitResume`, gated by «a limit wait OR a pause»; `../utils/limitHeldPromptQueue.ts`), each item with its kind and request,
+under its own header; a pause that ends without a resume releases them to their own paths.
+
 ## Usage limits (`limitWaitAnswer.ts`)
 
 - During an ARMED wait the probe holds the turn: nothing wakes the request and no attempt is spent. The bot

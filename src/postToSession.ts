@@ -12,6 +12,8 @@
  * injected, so the wait loop runs on a fake clock in tests.
  */
 
+import type { PauseHeldItem } from './utils/limitHeldPromptQueue';
+
 /** Poll cadence for the wait-for-idle loop: re-check the busy probe every 5s. */
 export const busyPollIntervalMs = 5000;
 
@@ -71,10 +73,11 @@ export interface PostToSessionDeps {
   /**
    * Optional: hold the prompt while the conversation waits out an armed usage
    * limit (Jira plan R23) — posting it would only hit the limit again; it reaches
-   * the session once the wait ends. `true` = held, nothing else to do now.
-   * `heldText` — what it says when it arrives late (R27); the run is `text`.
+   * the session once the wait ends — or while a task pause holds it (S4b: paused, or its resume's continue prompt pending), when it
+   * rides the resume. `true` = held, nothing else to do now. `heldText` — what it says when it arrives late (R27); the run is `text`;
+   * `pauseItem` — what the post is, for a pause's release by kind.
    */
-  holdForLimitResume?: (conversationKey: string, text: string, heldText?: string) => boolean;
+  holdForLimitResume?: (conversationKey: string, text: string, heldText?: string, pauseItem?: PauseHeldItem) => boolean;
   /** Whether the conversation's agent is mid-turn right now (sync, in-memory probe). */
   checkBusy: (conversationKey: string) => boolean;
   /**
@@ -86,8 +89,11 @@ export interface PostToSessionDeps {
   /** Ensure a session is ready: a sleeping one is resumed by its id (a tracker issue keeps one conversation for
    *  good, Jira plan D5); one with nothing to resume is started with `fallbackAdapterName`. */
   ensureSession: (conversationKey: string, fallbackAdapterName?: string) => Promise<EnsureSessionResult>;
-  /** Forward the prompt to the conversation's agent. */
-  forwardPrompt: (conversationKey: string, text: string) => Promise<void>;
+  /**
+   * Forward the prompt to the conversation's agent. `'held'` — a task pause landed before the write and held the prompt there (the last
+   * check before every routing): the post is held, as by {@link holdForLimitResume}. `pauseItem` is the post's own.
+   */
+  forwardPrompt: (conversationKey: string, text: string, pauseItem?: PauseHeldItem) => Promise<void | 'held'>;
   /**
    * Optional: resolves once no command ends or replaces the conversation (`ConversationEndings.waitForMessagesAccepted`). Awaited before
    * the post's first ensure and again before its second ensure and its write: a post that comes during a move to the other backend would otherwise
@@ -140,6 +146,8 @@ export interface PostToSessionOptions {
   heldText?: string;
   afterForward?: () => Promise<void>;
   checkIsStillDue?: () => boolean;
+  /** What the post is, should a task pause hold it (`PauseHeldItem`); absent: a plain prompt. */
+  pauseItem?: PauseHeldItem;
 }
 
 async function waitForIdle(deps: PostToSessionDeps, conversationKey: string): Promise<void> {
@@ -175,18 +183,18 @@ async function postWhileInFlight(
   options: PostToSessionOptions,
 ): Promise<PostToSessionResult> {
   // What is held is read only once the wait is over: a caller may say when it was due (R27).
-  const { heldText, afterForward, checkIsStillDue } = options;
+  const { heldText, afterForward, checkIsStillDue, pauseItem } = options;
   const text = typeof prompt === 'string' ? prompt : prompt.fullText;
   // A command that ends or replaces the conversation first: what the post ensures and writes into is the conversation that follows it.
   await deps.waitForConversationChange?.(conversationKey);
   if (checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
   // Checked first: no session is started or resumed into a limit.
-  if (deps.holdForLimitResume?.(conversationKey, text, heldText)) return { ok: true, isHeld: true };
+  if (deps.holdForLimitResume?.(conversationKey, text, heldText, pauseItem)) return { ok: true, isHeld: true };
   if (deps.awaitWakeSlot) {
     await deps.awaitWakeSlot(conversationKey);
     // The wait for the slot may have outlived the post's reason, or a limit wait armed meanwhile holds it now.
     if (checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
-    if (deps.holdForLimitResume?.(conversationKey, text, heldText)) return { ok: true, isHeld: true };
+    if (deps.holdForLimitResume?.(conversationKey, text, heldText, pauseItem)) return { ok: true, isHeld: true };
   }
   const session = await deps.ensureSession(conversationKey, fallbackAdapterName);
   if (!session.ok) return { ok: false, reason: session.reason };
@@ -195,7 +203,7 @@ async function postWhileInFlight(
   // Ahead of the second limit check, the ensure and the text: the decisions are persisted now, their reminders delivered after the forward.
   const deliverSettledWakes = await deps.settleEndedTurns?.(conversationKey);
   try {
-    return await forwardAfterSettle(deps, conversationKey, prompt, fallbackAdapterName, { text, heldText, isWaitingForTurn, isFresh: session.isFresh, afterForward, checkIsStillDue });
+    return await forwardAfterSettle(deps, conversationKey, prompt, fallbackAdapterName, { text, heldText, isWaitingForTurn, isFresh: session.isFresh, afterForward, checkIsStillDue, pauseItem });
   } finally {
     await deliverSettledWakes?.();
   }
@@ -213,6 +221,7 @@ interface ForwardAfterSettleContext {
   isFresh: boolean;
   afterForward: (() => Promise<void>) | undefined;
   checkIsStillDue: (() => boolean) | undefined;
+  pauseItem: PauseHeldItem | undefined;
 }
 
 /** The rest of {@link postToSession} once the ended turns are settled: the second limit check, the second ensure, the forward, `afterForward`. */
@@ -223,7 +232,7 @@ async function forwardAfterSettle(
   fallbackAdapterName: string | undefined,
   context: ForwardAfterSettleContext,
 ): Promise<PostToSessionResult> {
-  const { text, heldText, isWaitingForTurn } = context;
+  const { text, heldText, isWaitingForTurn, pauseItem } = context;
   // Again before the second ensure and the write: a move that began while the post waited for the busy turn starts the new backend and
   // writes its bridge first — an ensure of this post's own would start it ahead of the move's, with the move's start text left out.
   await deps.waitForConversationChange?.(conversationKey);
@@ -232,7 +241,7 @@ async function forwardAfterSettle(
   // to sleep (`/sleep`'s stop, when `/sleep` removed the job and interrupted that very turn), a wake for a run that is then dropped.
   if (context.checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
   // Again: the turn waited out above may itself have hit the limit and armed a wait.
-  if (deps.holdForLimitResume?.(conversationKey, text, heldText)) return { ok: true, isHeld: true };
+  if (deps.holdForLimitResume?.(conversationKey, text, heldText, pauseItem)) return { ok: true, isHeld: true };
   let { isFresh } = context;
   if (isWaitingForTurn) {
     // The session found live may be asleep by now: a per-turn conversation stops its process right after the turn
@@ -244,7 +253,7 @@ async function forwardAfterSettle(
       await deps.awaitWakeSlot(conversationKey);
       // As after the first slot: the wait may have outlived the post's reason, or a limit wait armed meanwhile holds it now.
       if (context.checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
-      if (deps.holdForLimitResume?.(conversationKey, text, heldText)) return { ok: true, isHeld: true };
+      if (deps.holdForLimitResume?.(conversationKey, text, heldText, pauseItem)) return { ok: true, isHeld: true };
     }
     const woken = await deps.ensureSession(conversationKey, fallbackAdapterName);
     if (!woken.ok) return { ok: false, reason: woken.reason };
@@ -254,7 +263,9 @@ async function forwardAfterSettle(
   // turn removed the job. Nothing written: no held notice, no wake.
   if (context.checkIsStillDue?.() === false) return { ok: false, reason: 'no-longer-due' };
   try {
-    await deps.forwardPrompt(conversationKey, typeof prompt === 'string' ? prompt : prompt.buildText({ isFresh }));
+    const forwarded = await deps.forwardPrompt(conversationKey, typeof prompt === 'string' ? prompt : prompt.buildText({ isFresh }), pauseItem);
+    // A pause that landed during the routing held it: no turn starts, nothing to watch.
+    if (forwarded === 'held') return { ok: true, isHeld: true };
   } catch (error) {
     return { ok: false, reason: 'forward-failed', error: error instanceof Error ? error.message : String(error) };
   }

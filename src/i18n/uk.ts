@@ -692,6 +692,8 @@ export const ukDict: Record<string, string> = {
   'taskAgents.explanationText': 'Найбільша кількість агентів, які можуть одночасно працювати над задачами трекера (задачі Jira). Задача понад ліміт чекає в одній спільній черзі й стартує сама, коли якийсь агент поверне свою задачу. Відповіді на згадки не рахуються.',
   'taskAgents.statusText': 'Зараз: {running} працюють, {waiting} чекають на вільне місце.',
   'taskAgents.waitingByPriorityText': 'Чекають: {count} — {breakdown}',
+  'taskAgents.waitingText': 'Чекають: {count}',
+  'taskAgents.pausedSuffix': ' · на паузі: {count}',
   'taskAgents.noPriorityLabel': 'без пріоритету',
   'taskAgents.manualEntryText': 'Оберіть число нижче або надішліть цю команду з іншим числом після неї (0 — без обмеження).',
   'taskAgents.topicNote': 'Ліміт один на весь бот — змінюється в General.',

@@ -188,7 +188,8 @@ test('a bot-made prompt that waits for an adopt replay behind a start counts onl
 
 test('a session post (a tracker\'s request or update, a scheduled run, the lost-work note) whose prompt waited for the session start counts only once it was replayed', () => {
   const postDeps = botSource.slice(botSource.indexOf('function createSessionPostDeps('), botSource.indexOf('function createSessionPostDeps(') + 3000);
-  assert.match(postDeps, /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(/);
+  // Wrapped in `deliverHeldOrWrittenPost`: a task pause that holds the prompt at its last check reads as held (S4b), any other failure stays the post's.
+  assert.match(postDeps, /return deliverHeldOrWrittenPost\(\(\) => deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(/);
   const lostWork = getFunctionBody('createLostWorkPostDeps');
   assert.match(lostWork, /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(/);
 });
