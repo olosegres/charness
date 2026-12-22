@@ -138,8 +138,8 @@ describe('A Bot API that fails at start, and a pooled connection closed under a 
       fakeTelegram.failNextCall(method, badGatewayDescription, (payload) => payload.language_code === undefined, badGatewayCode);
     }
     charness = new IsolatedCharness(getLayout());
-    const pollsBefore = fakeTelegram.listCalls('getUpdates').length;
-    await charness.start(bootTimeoutMs, (runOutput) => runOutput.includes(launchLine) && fakeTelegram.listCalls('getUpdates').length > pollsBefore);
+    // A cold start first reads the waiting topic renames with a short poll (`timeout: 0`), before the webhook reset: only a long poll is the launch's.
+    await charness.start(bootTimeoutMs, (runOutput) => runOutput.includes(launchLine) && fakeTelegram.listCalls('getUpdates').some((call) => call.payload.timeout !== 0));
     for (const method of bootCallMethods) {
       const retryLine = `[boot] Telegram ${method} failed (${badGatewayCode}: ${badGatewayDescription}), retrying in 1 s (try 2)`;
       assert.ok(getCharness().output.includes(retryLine), `the bot logged the retry of ${method}`);
