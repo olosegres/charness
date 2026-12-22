@@ -1,0 +1,318 @@
+/**
+ * @description The bot's reading of the OpenCode 2 event stream (`GET /api/event`, TGC-88 Appendix B), pure: one raw frame →
+ * one {@link OpenCodeV2BotEvent} the adapter acts on, or `null` for what the bot does not use (catalog refreshes, project and
+ * instruction updates, the step's `first-token` / `streamed` marks). Shapes are those of the pinned binary, recorded from it
+ * (`openCodeV2Harness/`):
+ *
+ *   • routing: `data.sessionID`, for a form `data.form.sessionID`; `session.created` carries `parentID` (a sub-agent's lineage)
+ *     and the session's `location.directory`;
+ *   • a turn: `session.inbox.delivered` (the prompt with the bot's id reached the model loop) → `session.step.started` →
+ *     text / reasoning / tool parts → `session.step.ended` (or `session.step.failed`) … → `session.execution.succeeded |
+ *     failed | interrupted`; `session.idle` too;
+ *   • a failed step whose retry is scheduled (`session.retry.scheduled`, `session.status` `retry`) is NOT the turn's end; only the
+ *     execution's end is;
+ *   • the structured error (`{ type, message, status, retryAfterMs }`) is classified by its `type` first
+ *     ({@link classifyOpenCodeV2Error}), its text by the bot's shared classifier only where the type says nothing.
+ */
+
+import { classifyAgentApiError } from '../apiErrorRetry';
+import type { AgentApiErrorClass } from '../types';
+
+/** A raw frame of `/api/event`. */
+export interface OpenCodeV2RawEvent {
+  id?: string;
+  type: string;
+  created?: number;
+  location?: { directory: string };
+  data?: Record<string, unknown>;
+}
+
+/** V2's structured error (`Session.StructuredError`). */
+export interface OpenCodeV2StructuredError {
+  type: string;
+  message: string;
+  status?: number;
+  retryAfterMs?: number;
+}
+
+/** A form field as the server sends it (`form.created`). */
+export interface OpenCodeV2FormField {
+  key: string;
+  title?: string;
+  description?: string;
+  type: string;
+  options?: Array<{ value: unknown; label: string; description?: string }>;
+  custom?: boolean;
+  required?: boolean;
+  default?: unknown;
+  [key: string]: unknown;
+}
+
+export interface OpenCodeV2Form {
+  id: string;
+  sessionID: string;
+  title?: string;
+  metadata?: { kind?: string; tool?: { messageID?: string; id?: string } };
+  fields: OpenCodeV2FormField[];
+}
+
+/** What the adapter acts on. `sessionId` is the routing key of every variant. */
+export type OpenCodeV2BotEvent =
+  | { kind: 'serverConnected' }
+  | { kind: 'sessionCreated'; sessionId: string; parentId: string | null; directory: string | null }
+  | { kind: 'inboxDelivered'; sessionId: string; inboxId: string }
+  | { kind: 'executionStarted'; sessionId: string }
+  | { kind: 'stepStarted'; sessionId: string; assistantMessageId: string; agent: string | null; model: { providerID: string; id: string } | null }
+  | { kind: 'stepEnded'; sessionId: string; assistantMessageId: string; finish: string | null; tokens: OpenCodeV2Tokens | null }
+  | { kind: 'stepFailed'; sessionId: string; assistantMessageId: string; error: OpenCodeV2StructuredError }
+  | { kind: 'textDelta'; sessionId: string; assistantMessageId: string; ordinal: number; delta: string }
+  | { kind: 'textEnded'; sessionId: string; assistantMessageId: string; ordinal: number; text: string }
+  | { kind: 'reasoningDelta'; sessionId: string; assistantMessageId: string; delta: string }
+  | { kind: 'reasoningEnded'; sessionId: string; assistantMessageId: string; text: string }
+  | { kind: 'toolStarted'; sessionId: string; callId: string; name: string }
+  | { kind: 'toolCalled'; sessionId: string; callId: string; input: unknown }
+  | { kind: 'toolProgress'; sessionId: string; callId: string; metadata: unknown }
+  | { kind: 'toolSucceeded'; sessionId: string; callId: string; text: string }
+  | { kind: 'toolFailed'; sessionId: string; callId: string; error: string }
+  | { kind: 'retryScheduled'; sessionId: string; attempt: number | null; at: number | null; error: OpenCodeV2StructuredError | null }
+  | { kind: 'status'; sessionId: string; status: string; attempt: number | null; message: string | null; next: number | null }
+  | { kind: 'executionSucceeded'; sessionId: string }
+  | { kind: 'executionFailed'; sessionId: string; error: OpenCodeV2StructuredError | null }
+  | { kind: 'executionInterrupted'; sessionId: string; reason: string | null }
+  | { kind: 'idle'; sessionId: string }
+  | { kind: 'compactionStarted'; sessionId: string; reason: string | null; inputId: string | null }
+  | { kind: 'compactionDelta'; sessionId: string; text: string }
+  | { kind: 'compactionEnded'; sessionId: string; reason: string | null; inputId: string | null; text: string }
+  | { kind: 'compactionFailed'; sessionId: string; reason: string | null; inputId: string | null; error: OpenCodeV2StructuredError | null }
+  | { kind: 'formCreated'; sessionId: string; form: OpenCodeV2Form }
+  | { kind: 'formReplied'; sessionId: string; formId: string }
+  | { kind: 'formCancelled'; sessionId: string; formId: string }
+  | { kind: 'permissionAsked'; sessionId: string; requestId: string; action: string; resources: string[] }
+  | { kind: 'permissionReplied'; sessionId: string; requestId: string }
+  | { kind: 'usageUpdated'; sessionId: string; tokens: OpenCodeV2Tokens | null; cost: number | null }
+  | { kind: 'renamed'; sessionId: string; title: string };
+
+export interface OpenCodeV2Tokens {
+  input: number;
+  output: number;
+  reasoning: number;
+  cache: { read: number; write: number };
+}
+
+/** @description The session an event belongs to: `data.sessionID`, else `data.form.sessionID`. */
+export function getOpenCodeV2EventSessionId(event: OpenCodeV2RawEvent): string | null {
+  const data = event.data ?? {};
+  if (typeof data.sessionID === 'string') return data.sessionID;
+  const form = data.form;
+  if (isRecord(form) && typeof form.sessionID === 'string') return form.sessionID;
+  return null;
+}
+
+/** @description Read one raw frame (see the file's header); `null` = nothing the bot acts on, or a frame of an unknown shape. */
+export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null {
+  if (!isRecord(raw) || typeof raw.type !== 'string') return null;
+  const event = raw as unknown as OpenCodeV2RawEvent;
+  const data = event.data ?? {};
+  if (event.type === 'server.connected') return { kind: 'serverConnected' };
+  const sessionId = getOpenCodeV2EventSessionId(event);
+  if (sessionId === null) return null;
+  const message = getString(data.assistantMessageID) ?? '';
+  switch (event.type) {
+    case 'session.created': {
+      const location = isRecord(data.location) ? getString(data.location.directory) : null;
+      return { kind: 'sessionCreated', sessionId, parentId: getString(data.parentID), directory: location ?? event.location?.directory ?? null };
+    }
+    case 'session.inbox.delivered': {
+      const inboxId = getString(data.inboxID);
+      return inboxId === null ? null : { kind: 'inboxDelivered', sessionId, inboxId };
+    }
+    case 'session.execution.started':
+      return { kind: 'executionStarted', sessionId };
+    case 'session.step.started':
+      return { kind: 'stepStarted', sessionId, assistantMessageId: message, agent: getString(data.agent), model: readModel(data.model) };
+    case 'session.step.ended':
+      return { kind: 'stepEnded', sessionId, assistantMessageId: message, finish: getString(data.finish), tokens: readTokens(data.tokens) };
+    case 'session.step.failed': {
+      const error = readStructuredError(data.error);
+      return error === null ? null : { kind: 'stepFailed', sessionId, assistantMessageId: message, error };
+    }
+    case 'session.text.delta':
+      return { kind: 'textDelta', sessionId, assistantMessageId: message, ordinal: getNumber(data.ordinal) ?? 0, delta: getString(data.delta) ?? '' };
+    case 'session.text.ended':
+      return { kind: 'textEnded', sessionId, assistantMessageId: message, ordinal: getNumber(data.ordinal) ?? 0, text: getString(data.text) ?? '' };
+    case 'session.reasoning.delta':
+      return { kind: 'reasoningDelta', sessionId, assistantMessageId: message, delta: getString(data.delta) ?? '' };
+    case 'session.reasoning.ended':
+      return { kind: 'reasoningEnded', sessionId, assistantMessageId: message, text: getString(data.text) ?? '' };
+    case 'session.tool.input.started': {
+      const callId = getString(data.id);
+      return callId === null ? null : { kind: 'toolStarted', sessionId, callId, name: getString(data.name) ?? '' };
+    }
+    case 'session.tool.called': {
+      const callId = getString(data.id);
+      return callId === null ? null : { kind: 'toolCalled', sessionId, callId, input: data.input };
+    }
+    case 'session.tool.progress': {
+      const callId = getString(data.id);
+      return callId === null ? null : { kind: 'toolProgress', sessionId, callId, metadata: data.metadata };
+    }
+    case 'session.tool.success': {
+      const callId = getString(data.id);
+      return callId === null ? null : { kind: 'toolSucceeded', sessionId, callId, text: readContentText(data.content) };
+    }
+    case 'session.tool.failed': {
+      const callId = getString(data.id);
+      const error = isRecord(data.error) ? (getString(data.error.message) ?? JSON.stringify(data.error)) : (getString(data.error) ?? '');
+      return callId === null ? null : { kind: 'toolFailed', sessionId, callId, error };
+    }
+    case 'session.retry.scheduled':
+      return { kind: 'retryScheduled', sessionId, attempt: getNumber(data.attempt), at: getNumber(data.at), error: readStructuredError(data.error) };
+    case 'session.status': {
+      const status = isRecord(data.status) ? data.status : {};
+      return {
+        kind: 'status',
+        sessionId,
+        status: getString(status.type) ?? '',
+        attempt: getNumber(status.attempt),
+        message: getString(status.message),
+        next: getNumber(status.next),
+      };
+    }
+    case 'session.execution.succeeded':
+      return { kind: 'executionSucceeded', sessionId };
+    case 'session.execution.failed':
+      return { kind: 'executionFailed', sessionId, error: readStructuredError(data.error) };
+    case 'session.execution.interrupted':
+      return { kind: 'executionInterrupted', sessionId, reason: getString(data.reason) };
+    case 'session.idle':
+      return { kind: 'idle', sessionId };
+    case 'session.compaction.started':
+      return { kind: 'compactionStarted', sessionId, reason: getString(data.reason), inputId: getString(data.inputID) };
+    case 'session.compaction.delta':
+      return { kind: 'compactionDelta', sessionId, text: getString(data.text) ?? getString(data.delta) ?? '' };
+    case 'session.compaction.ended':
+      return { kind: 'compactionEnded', sessionId, reason: getString(data.reason), inputId: getString(data.inputID), text: getString(data.text) ?? '' };
+    case 'session.compaction.failed':
+      return { kind: 'compactionFailed', sessionId, reason: getString(data.reason), inputId: getString(data.inputID), error: readStructuredError(data.error) };
+    case 'form.created': {
+      const form = readForm(data.form);
+      return form === null ? null : { kind: 'formCreated', sessionId, form };
+    }
+    case 'form.replied':
+    case 'form.cancelled': {
+      const formId = getString(data.id) ?? (isRecord(data.form) ? getString(data.form.id) : null);
+      if (formId === null) return null;
+      return event.type === 'form.replied' ? { kind: 'formReplied', sessionId, formId } : { kind: 'formCancelled', sessionId, formId };
+    }
+    case 'permission.asked': {
+      const requestId = getString(data.id);
+      if (requestId === null) return null;
+      const resources = Array.isArray(data.resources) ? data.resources.filter((entry): entry is string => typeof entry === 'string') : [];
+      return { kind: 'permissionAsked', sessionId, requestId, action: getString(data.action) ?? '', resources };
+    }
+    case 'permission.replied': {
+      const requestId = getString(data.requestID) ?? getString(data.id);
+      return requestId === null ? null : { kind: 'permissionReplied', sessionId, requestId };
+    }
+    case 'session.usage.updated':
+      return { kind: 'usageUpdated', sessionId, tokens: readTokens(data.tokens), cost: getNumber(data.cost) };
+    case 'session.renamed': {
+      const title = getString(data.title);
+      return title === null ? null : { kind: 'renamed', sessionId, title };
+    }
+    default:
+      return null;
+  }
+}
+
+/** V2 error types that mean a usage window (or a spend cap) is used up: waiting for its reset, or another account, helps. */
+const usageLimitErrorTypes = new Set([
+  'provider.quota',
+  'provider.chatgpt-limit',
+  'provider.chatgpt-workspace-limit',
+  'provider.go-limit',
+  'provider.free-limit',
+  'provider.budget-limit',
+  'provider.model-budget-limit',
+]);
+
+/** V2 error types of a short hiccup the bot retries with a backoff. */
+const transientErrorTypes = new Set(['provider.rate-limit', 'provider.internal', 'provider.transport', 'provider.timeout']);
+
+/** V2 error types that a retry never fixes: the account must sign in again (or gain access). */
+const authErrorTypes = new Set(['provider.auth', 'provider.go-access']);
+
+/**
+ * @description The bot's class of a V2 structured error: by its `type` first; a generic type (`provider.error`, `provider.unknown`,
+ * an unknown one) by its message through the shared classifier (`classifyAgentApiError`). A usage limit carries its reset from
+ * `retryAfterMs` (counted from `failedAt`) when the provider gave one. `null` = an error no retry or wait fixes (a refused request,
+ * a content filter): the turn simply failed.
+ */
+export function classifyOpenCodeV2Error(error: OpenCodeV2StructuredError, failedAt: number): AgentApiErrorClass | null {
+  if (usageLimitErrorTypes.has(error.type)) {
+    return error.retryAfterMs === undefined ? { kind: 'usageLimit' } : { kind: 'usageLimit', resetAt: failedAt + error.retryAfterMs };
+  }
+  if (transientErrorTypes.has(error.type)) return { kind: 'transient' };
+  if (authErrorTypes.has(error.type)) return { kind: 'auth' };
+  if (error.type === 'provider.error' || error.type === 'provider.unknown' || !error.type.startsWith('provider.')) {
+    return classifyAgentApiError(error.message, failedAt);
+  }
+  return null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function getString(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
+}
+
+function getNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function readModel(value: unknown): { providerID: string; id: string } | null {
+  if (!isRecord(value)) return null;
+  const providerID = getString(value.providerID);
+  const id = getString(value.id);
+  return providerID === null || id === null ? null : { providerID, id };
+}
+
+function readTokens(value: unknown): OpenCodeV2Tokens | null {
+  if (!isRecord(value)) return null;
+  const cache = isRecord(value.cache) ? value.cache : {};
+  return {
+    input: getNumber(value.input) ?? 0,
+    output: getNumber(value.output) ?? 0,
+    reasoning: getNumber(value.reasoning) ?? 0,
+    cache: { read: getNumber(cache.read) ?? 0, write: getNumber(cache.write) ?? 0 },
+  };
+}
+
+/** @description The structured error of a frame, `null` when absent or of another shape. */
+export function readStructuredError(value: unknown): OpenCodeV2StructuredError | null {
+  if (!isRecord(value)) return null;
+  const type = getString(value.type);
+  const message = getString(value.message);
+  if (type === null || message === null) return null;
+  const status = getNumber(value.status);
+  const retryAfterMs = getNumber(value.retryAfterMs);
+  return { type, message, ...(status === null ? {} : { status }), ...(retryAfterMs === null ? {} : { retryAfterMs }) };
+}
+
+/** @description The text of a tool result's content parts. */
+function readContentText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (!Array.isArray(value)) return '';
+  return value.map((part) => (isRecord(part) && typeof part.text === 'string' ? part.text : '')).join('');
+}
+
+function readForm(value: unknown): OpenCodeV2Form | null {
+  if (!isRecord(value)) return null;
+  const id = getString(value.id);
+  const sessionID = getString(value.sessionID);
+  if (id === null || sessionID === null || !Array.isArray(value.fields)) return null;
+  const fields = value.fields.filter((field): field is OpenCodeV2FormField => isRecord(field) && typeof field.key === 'string' && typeof field.type === 'string');
+  return { id, sessionID, title: getString(value.title) ?? undefined, metadata: isRecord(value.metadata) ? (value.metadata as OpenCodeV2Form['metadata']) : undefined, fields };
+}
