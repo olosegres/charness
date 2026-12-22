@@ -196,7 +196,9 @@ describe('the runtimes settle before a simulator boots', () => {
     const runtimes = writeRuntimeJson(ready);
     const result = runSourced(
       [
-        'ios_runtime_stable_sec=1; ios_runtime_poll_sec=0.4',
+        // The clock is whole seconds and a new streak starts when the first look STARTS: a first look that crosses a second
+        // boundary already counts 1 s, so 1 s of stability would let the runtime settle at once, with no wait to say.
+        'ios_runtime_stable_sec=3; ios_runtime_poll_sec=0.4',
         // The note as it is while the step sleeps between two looks.
         `sleep() { cat "$work/ios-runtimes.wait" >> '${root}/note-seen'; command sleep "$@"; }`,
         'wait_for_ios_runtimes "$work"; echo "code=$?"',
