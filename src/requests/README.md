@@ -210,7 +210,7 @@ written at once and joins the start's turn.
 | restart wake at a boot (`wakeAfterRestart`) | `forwardRequestWakeUp` → the write | none survives a restart (watches are in memory); one tracked since → as above |
 | lost-work wake (`scheduleRestartWake(key, { isLostWork: true })`) | as the restart wake | as the restart wake |
 | replay of the prompts buffered during a session start, then the held prompts on their own (`replayBufferedPrompts`, `afterReplay`) | the write, prompt by prompt | still the start (`checkIsReplaying`): every watch reads `running` and none is settled; each is decided at the end of the turn the replayed prompts started |
-| a session start's `args`: the text typed with `/opencode <text>` (or `/claude <text>` on the deprecated tmux Claude) when the start is FRESH (`handleAgentStart` → `startAgentSession(key, args)`, `AgentAdapter.isStartTextTakenOnFreshStart`) | the start itself — no write through `forwardPromptToLiveAgent`, no settle | an untracked turn with no settle (row 18) |
+| a session start's `args`: the text typed with `/opencode <text>` (or `/claude <text>` on the deprecated tmux Claude) when the start is FRESH, in a view without requests, and the command quotes no message (`getFreshStartText`; `handleAgentStart` → `startAgentSession(key, freshStartText)`, `AgentAdapter.isStartTextTakenOnFreshStart`) | the start itself — no write through `forwardPromptToLiveAgent`, no settle | an untracked turn with no settle (row 18) |
 
 Where a watch is settled or ended, and when that runs relative to the prompt write and to a buffered replay. Only the first four DECIDE
 a turn's end, all on `getWatchedTurnState`, which reads `ended` only for an active, idle session that nothing blocks (a start or its
@@ -362,9 +362,9 @@ conversation, the mark follows the read: the hand-over read of `/claude`, `/open
 stop of it runs), a provider row's model list.
 
 **While such a command runs, a person's message is not delivered** (`ConversationEndings.checkIsRefusingMessages`): from its hold until its
-transition has settled — a move across backends until its first prompt (the bridge, or the start that takes the text typed with the
-command) has reached the other backend, a start onto another agent or a shell until the new agent's start is over (`refuseMessages`,
-taken at the top beside the hold). It is read at the message's ARRIVAL
+transition has settled — a move across backends until its first prompt, the bridge, has reached the other backend (with none, until its
+start is over), a start onto another agent or a shell until the new agent's start is over (`refuseMessages`, taken at the top beside the
+hold). It is read at the message's ARRIVAL
 (typed text, a voice note's transcript, a file: ahead of the no-agent hint, which during a move would send the person to start an agent
 the move is starting) and again at its WRITE, ahead of any window: its request closes `cancelled` and the person is told
 (`agent.queued_prompt_dropped_by_command`); nothing is written into the conversation being left, buffered, woken or started for it. One

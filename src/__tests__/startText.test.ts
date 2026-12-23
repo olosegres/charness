@@ -18,46 +18,62 @@ import { ClaudeCliAdapter } from '../adapters/claudeCliAdapter';
 import { ClaudeJsonStreamAdapter } from '../adapters/claudeJsonStreamAdapter';
 import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import { TerminalAdapter } from '../adapters/terminalAdapter';
-import { getUntakenStartText } from '../utils/startText';
+import { getFreshStartText, getUntakenStartText } from '../utils/startText';
 import { getFunctionBody } from './botSource';
 
 const text = 'fix the failing test';
 
-describe('getUntakenStartText', () => {
-  const agents = [new ClaudeJsonStreamAdapter(), new ClaudeCliAdapter(), new OpenCodeAdapter()];
+const agents = [new ClaudeJsonStreamAdapter(), new ClaudeCliAdapter(), new OpenCodeAdapter()];
 
+describe('getUntakenStartText', () => {
   it('a session that was resumed or already up took no text, whatever the backend: the command sends it', () => {
     for (const adapter of agents) {
-      assert.equal(getUntakenStartText({ text, adapter, isSessionUp: true, isFreshStart: false }), text, adapter.name);
+      assert.equal(getUntakenStartText({ text, adapter, isSessionUp: true, freshStartText: undefined }), text, adapter.name);
     }
   });
 
   it('a fresh start: the json-stream Claude ignores the text, so the command sends it; OpenCode and the tmux Claude sent it themselves, so it is not sent twice', () => {
-    const untakenTexts = agents.map((adapter) => getUntakenStartText({ text, adapter, isSessionUp: true, isFreshStart: true }));
+    const untakenTexts = agents.map((adapter) => getUntakenStartText({ text, adapter, isSessionUp: true, freshStartText: text }));
     assert.deepEqual(untakenTexts, [text, null, null]);
   });
 
   it('nothing is sent without a text, into a session that did not come up (the topic is told why), or into a raw shell, which would run it', () => {
     const [adapter] = agents;
-    assert.equal(getUntakenStartText({ text: undefined, adapter, isSessionUp: true, isFreshStart: false }), null);
-    assert.equal(getUntakenStartText({ text, adapter, isSessionUp: false, isFreshStart: false }), null);
-    assert.equal(getUntakenStartText({ text, adapter: new TerminalAdapter(), isSessionUp: true, isFreshStart: true }), null);
+    assert.equal(getUntakenStartText({ text: undefined, adapter, isSessionUp: true, freshStartText: undefined }), null);
+    assert.equal(getUntakenStartText({ text, adapter, isSessionUp: false, freshStartText: undefined }), null);
+    assert.equal(getUntakenStartText({ text, adapter: new TerminalAdapter(), isSessionUp: true, freshStartText: text }), null);
+  });
+});
+
+describe('getFreshStartText', () => {
+  it('a fresh start is handed the bare text only when that is all there is to send: a quoted message or a request goes with the message the command sends, which a start knows nothing of', () => {
+    assert.equal(getFreshStartText({ text, hasMessageContext: false, isOpeningRequest: false }), text);
+    assert.equal(getFreshStartText({ text, hasMessageContext: true, isOpeningRequest: false }), undefined);
+    assert.equal(getFreshStartText({ text, hasMessageContext: false, isOpeningRequest: true }), undefined);
+    assert.equal(getFreshStartText({ text: undefined, hasMessageContext: false, isOpeningRequest: false }), undefined);
+  });
+
+  it('a text the start was not handed is sent by the command, also on a backend that takes one', () => {
+    for (const adapter of agents) {
+      const freshStartText = getFreshStartText({ text, hasMessageContext: true, isOpeningRequest: false });
+      assert.equal(getUntakenStartText({ text, adapter, isSessionUp: true, freshStartText }), text, adapter.name);
+    }
   });
 });
 
 describe('the start command in bot.ts', () => {
   it('the wake of a sleeping conversation and a first start both say what text they left', () => {
     const start = getFunctionBody('handleAgentStart');
-    assert.match(start, /const ensured = await ensureAgentSession\(key, \{ args, accountChoice: 'person' \}\);\n\s+started = \{\n\s+message: ensured\.message,\n\s+untakenText: getUntakenStartText\(\{ text: args, adapter: getThreadAdapter\(key\), isSessionUp: ensured\.ok, isFreshStart: ensured\.ok && ensured\.isFresh \}\)/);
-    assert.match(start, /const message = await startAgentSession\(key, args\);\n\s+const adapter = getThreadAdapter\(key\);\n\s+return \{ message, untakenText: getUntakenStartText\(\{ text: args, adapter, isSessionUp: adapter\.checkIsActive\(key\), isFreshStart: true \}\) \};/);
+    assert.match(start, /const ensured = await ensureAgentSession\(key, \{ args: freshStartText, accountChoice: 'person' \}\);\n\s+started = \{\n\s+message: ensured\.message,\n\s+untakenText: getUntakenStartText\(\{ text, adapter: getThreadAdapter\(key\), isSessionUp: ensured\.ok, freshStartText: ensured\.ok && ensured\.isFresh \? freshStartText : undefined \}\)/);
+    assert.match(start, /const message = await startAgentSession\(key, freshStartText\);\n\s+const adapter = getThreadAdapter\(key\);\n\s+return \{ message, untakenText: getUntakenStartText\(\{ text, adapter, isSessionUp: adapter\.checkIsActive\(key\), freshStartText \}\) \};/);
   });
 
   it('an agent that runs already gets the text too, wherever the command finds it running: before the switch, after it, and in the start\'s own turn of the queue; «already running» is said only when there is nothing to send', () => {
     const running = getFunctionBody('getRunningAgentStartOutcome');
-    assert.match(running, /const untakenText = getUntakenStartText\(\{ text, adapter, isSessionUp: true, isFreshStart: false \}\);/);
+    assert.match(running, /const untakenText = getUntakenStartText\(\{ text, adapter, isSessionUp: true, freshStartText: undefined \}\);/);
     assert.match(running, /return \{ message: untakenText === null \? t\('agent\.already_active', \{ label: adapter\.label \}\) : '', untakenText \};/);
     const start = getFunctionBody('handleAgentStart');
-    assert.equal(start.match(/getRunningAgentStartOutcome\(key, args\)/g)?.length, 3, 'the three places');
+    assert.equal(start.match(/getRunningAgentStartOutcome\(key, text\)/g)?.length, 3, 'the three places');
     assert.doesNotMatch(start, /agent\.already_active/, 'no place answers it past the text');
   });
 
@@ -69,7 +85,22 @@ describe('the start command in bot.ts', () => {
     assert.match(getFunctionBody('finishAgentStart'), /if \(startText !== undefined && outcome\.untakenText !== null\) await deliverStartText\(key, \{ \.\.\.startText, text: outcome\.untakenText \}\);/);
     const deliver = getFunctionBody('deliverStartText');
     assert.match(deliver, /if \(getThreadAdapter\(key\)\.isLoginPastePending\?\.\(key\)\) \{\n\s*await replyToThread\(key, t\('access\.loginPendingForTalkerNotice'\)\);\n\s*return;\n\s*\}/, 'an open sign-in box of the tmux Claude is not ended by a prompt: the person is told');
-    assert.match(deliver, /await deliverPromptDuringStartup\(key, text, intake\);/);
-    assert.match(deliver, /await deliverActivePrompt\(key, getThreadAdapter\(key\), text, intake, sentAtMs\);/);
+    assert.match(deliver, /await deliverPromptDuringStartup\(key, text, intake, messageContext\);/);
+    assert.match(deliver, /await deliverActivePrompt\(key, getThreadAdapter\(key\), text, intake, sentAtMs, messageContext, \{ replyToMessageId \}\);/, 'with what the command replies to, as a typed message');
+  });
+
+  it('the text takes over from an armed usage-limit wait, as typed text does: ahead of the wake and of the start (a fresh OpenCode start sends the text itself), once it is known that the text is sent — never for a hand-over question still to be answered, a text-less command or a shell', () => {
+    const start = getFunctionBody('handleAgentStart');
+    const cancel = start.indexOf('if (text !== undefined && targetFamily !== null) cancelApiRetry(key);');
+    assert.ok(cancel > start.indexOf('await askBeforeCrossBackendSwitch(key, targetFamily, text)'), 'after the question');
+    for (const send of ['getRunningAgentStartOutcome(key, text)', 'const switchAdapter = ', 'await ensureAgentSession(', 'await startAgentSession(']) {
+      assert.ok(cancel > 0 && cancel < start.indexOf(send), `ahead of ${send}`);
+    }
+    assert.equal(start.match(/cancelApiRetry\(/g)?.length, 1);
+  });
+
+  it('what the command message replies to is read with its text, and only for an agent: a shell takes no text', () => {
+    const command = getFunctionBody('handleStartCommand');
+    assert.match(command, /messageContext: adapterName === 'terminal' \? undefined : await getMessageContext\(key, ctx\.message\),\n\s*replyToMessageId: getTelegramReplyTargetId\(ctx\.message\),/);
   });
 });

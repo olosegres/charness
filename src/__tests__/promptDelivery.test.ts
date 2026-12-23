@@ -513,7 +513,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(getBody('function runCommandSessionTransition<TResult>(', 'async function waitForPendingRespawn('), /return sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\n\s*await waitForPendingRespawn\(key\);\n\s*return transition\(\);\n\s*\}\);/);
     const fresh = getBody("command('new', async", '//  /whoami /version /help /status');
     assert.match(fresh, /conversationEndings\.hold\(key\)\.run\(async \(\) => \{\n\s*await releaseThreadSession\(key\);\n\s*await applyPersonStartAccountChoice\(key\);\n\s*return startAgentSession\(key\);\n\s*\}\)/, '/new (queued by its hold, below); a person\'s start chooses its account with places after the release (S3)');
-    assert.match(getBody('async function handleAgentStart(', 'function handleStartCommand('), /started = await runCommandSessionTransition\(key, async \(\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(getThreadAdapter\(key\)\.checkIsActive\(key\)\) return getRunningAgentStartOutcome\(key, args\);\n\s*await applyPersonStartAccountChoice\(key\);\n\s*const message = await startAgentSession\(key, args\);\n[^]*?\n\s*\}\);/, 'a first /claude or /opencode, finding a session another trigger started meanwhile; a person\'s start chooses its account with places (S3)');
+    assert.match(getBody('async function handleAgentStart(', 'function handleStartCommand('), /started = await runCommandSessionTransition\(key, async \(\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(getThreadAdapter\(key\)\.checkIsActive\(key\)\) return getRunningAgentStartOutcome\(key, text\);\n\s*await applyPersonStartAccountChoice\(key\);\n\s*const message = await startAgentSession\(key, freshStartText\);\n[^]*?\n\s*\}\);/, 'a first /claude or /opencode, finding a session another trigger started meanwhile; a person\'s start chooses its account with places (S3)');
     const wedge = getBody('async function handleNoResponseWithLocale(', '/**\n * @description Surface a logged-out');
     assert.equal(wedge.match(/await runCommandSessionTransition\(key, async \(\) => \{/g)?.length, 2, 'the wedge recovery\'s fork and restart');
     assert.equal(wedge.match(/startAgentSession\(/g)?.length, 2);
@@ -525,7 +525,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(getBody('async function resumeSessionByIndex(', 'async function resumePickedSession('), /\(ending \?\? conversationEndings\.hold\(key\)\)\.run\(\(\) => resumePickedSession\(key, sessionId\)\)/, '/resume\'s pick');
     assert.match(botSource, /const conversationEndings = new ConversationEndings<SessionKey>\(\{ toConversationKey: keyToString, runTransition: runCommandSessionTransition \}\);/, 'which queues them as the one transition');
     // Every start outside the ensure is one of those.
-    assert.equal(botSource.match(/startAgentSession\(key(?:, (?:options\.)?args)?\)/g)?.length, 7, 'the ensure\'s two, /new, the first /claude, the wedge recovery\'s two, /claude_mode\'s fallback');
+    assert.equal(botSource.match(/startAgentSession\(key(?:, (?:options\.args|freshStartText))?\)/g)?.length, 7, 'the ensure\'s two, /new, the first /claude, the wedge recovery\'s two, /claude_mode\'s fallback');
   });
 
   it('every ensure and every command transition waits for a json-stream re-spawn first: none resumes a second process beside the one a model, effort or account change has down (review 21 nit 6)', () => {
@@ -575,7 +575,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('a topic on a named OpenCode login stays on it: `/opencode` on the running agent answers «already active» before anything rebuilds the record, and every rebuild takes the login from the switch helper (final review, Critical 1)', () => {
     const start = getBody('async function handleAgentStart(', 'function handleStartCommand(');
-    const alreadyActive = start.indexOf("if (getThreadAdapterNameRaw(key) === adapterName && getThreadAdapter(key).checkIsActive(key)) {\n    ending?.release();\n    await finishAgentStart(key, getRunningAgentStartOutcome(key, args), startText);\n    return;");
+    const alreadyActive = start.indexOf('const isAgentRunning = getThreadAdapterNameRaw(key) === adapterName && getThreadAdapter(key).checkIsActive(key);');
+    assert.match(start, /if \(isAgentRunning\) \{\n\s*ending\?\.release\(\);\n\s*await finishAgentStart\(key, getRunningAgentStartOutcome\(key, text\), startText\);\n\s*return;\n\s*\}[^]*const switchAdapter = /, 'answered there, ahead of the switch');
     assert.ok(alreadyActive > 0 && alreadyActive < start.indexOf('const switchAdapter = ') && alreadyActive < start.indexOf('askBeforeCrossBackendSwitch('), 'checked on the topic\'s current adapter, ahead of the switch');
     const switchBody = getBody('async function switchThreadAdapter(', 'function getStartReadyInfoBlock(');
     assert.match(switchBody, /const openCodeAccount = namedOpenCodeAccount === undefined \? switched\.ids\.openCodeProfileId : namedOpenCodeAccount \?\? undefined;/, 'a caller\'s target wins; else the login the topic keeps or gets back with its parked session');
@@ -721,7 +722,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(execute.indexOf('await resumeTopicOnNewSession(') < execute.indexOf('stopRefusingMessages();'), 'until its second half is over');
     const start = getBody('async function handleAgentStart(', 'function checkIsStartLeavingConversation(');
     assert.ok(start.indexOf('const stopRefusingMessages = isLeavingConversation ? conversationEndings.refuseMessages(key) : null;') < start.indexOf('await (ending ?? conversationEndings.hold(key)).run(switchAdapter);'), 'a start that leaves the conversation: ahead of its switch');
-    assert.ok(start.indexOf('startAgentSession(key, args)') < start.indexOf('stopRefusingMessages?.();'), 'until the new agent\'s start is over');
+    assert.ok(start.indexOf('startAgentSession(key, freshStartText)') < start.indexOf('stopRefusingMessages?.();'), 'until the new agent\'s start is over');
   });
 
   it('a person\'s wake decides inside the queue whether there is a conversation to wake: a release ahead leaves none, nothing is started, and the person is told the release ended it (review 25 #2)', () => {

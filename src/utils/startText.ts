@@ -2,9 +2,18 @@ import type { AgentAdapter } from '../types';
 import { getBackendFamily } from './backendSwitchPlan';
 
 /**
- * @description The text typed with a start command (`/claude <text>`, `/opencode <text>`) that the start left to its command, which sends
- * it as the person's message (TGC-55). Only a FRESH start of a backend that takes the text itself (`isStartTextTakenOnFreshStart`) has
- * sent it; a resume, and a session that was up already, never saw it.
+ * @description What of the text typed with a start command (`/claude <text>`, `/opencode <text>`) a FRESH start is handed, for a backend
+ * that sends it itself (`isStartTextTakenOnFreshStart`). A start knows the bare text only, so it is handed none when the message is more
+ * than that — it quotes the message it replies to, or opens a request (a view with requests) — and the command sends it instead.
+ */
+export function getFreshStartText(input: { text: string | undefined; hasMessageContext: boolean; isOpeningRequest: boolean }): string | undefined {
+  return input.hasMessageContext || input.isOpeningRequest ? undefined : input.text;
+}
+
+/**
+ * @description The text typed with a start command that nothing took yet: its command sends it as the person's message (TGC-55). Only a
+ * FRESH start that was handed the text (`freshStartText`, {@link getFreshStartText}; `undefined` when none was started) on a backend that
+ * takes it has sent it; a resume, and a session that was up already, never saw it.
  * @returns The text to send, or `null`: none was typed, it was sent, no session came up (the topic is told why), or the topic runs a
  * raw shell, which would execute it.
  */
@@ -12,9 +21,9 @@ export function getUntakenStartText(input: {
   text: string | undefined;
   adapter: Pick<AgentAdapter, 'name' | 'isStartTextTakenOnFreshStart'>;
   isSessionUp: boolean;
-  isFreshStart: boolean;
+  freshStartText: string | undefined;
 }): string | null {
-  const { text, adapter, isSessionUp, isFreshStart } = input;
+  const { text, adapter, isSessionUp, freshStartText } = input;
   if (!text || !isSessionUp || getBackendFamily(adapter.name) === null) return null;
-  return isFreshStart && adapter.isStartTextTakenOnFreshStart === true ? null : text;
+  return freshStartText !== undefined && adapter.isStartTextTakenOnFreshStart === true ? null : text;
 }

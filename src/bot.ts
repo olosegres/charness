@@ -323,7 +323,7 @@ import { consoleFileBase, consoleFileExt } from './utils/consoleFileTap';
 import { clearStatusCoalescer } from './utils/clearStatusCoalescer';
 import { createGroupOutputBacklog, drainGroupOutput, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputBacklog, type GroupOutputDrainDeps, type GroupOutputSendResult } from './utils/groupOutputBacklog';
 import { landStreamedOutputWithinLimit } from './utils/streamedOutputLanding';
-import { getUntakenStartText } from './utils/startText';
+import { getFreshStartText, getUntakenStartText } from './utils/startText';
 import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
 import { AgentBackendUnavailableError } from './adapters/backendUnavailableError';
@@ -9230,7 +9230,7 @@ async function handleAgentStart(
   startText?: StartCommandText,
   ending?: ConversationEnding,
 ): Promise<void> {
-  const args = startText?.text;
+  const text = startText?.text;
   if (checkIsGeneral(key)) {
     await replyToThread(key, t('error.start_in_general'));
     return;
@@ -9246,15 +9246,25 @@ async function handleAgentStart(
   // "Claude Code" is one user-facing choice with several backends (json-stream,
   // per-turn, the deprecated tmux-scrape); open the thread's picked backend, else the default.
   adapterName = resolveStartAdapterName(key, adapterName);
-  // The agent the topic runs is already up: it gets the text, before anything rebuilds the topic's record (its OpenCode login included).
-  if (getThreadAdapterNameRaw(key) === adapterName && getThreadAdapter(key).checkIsActive(key)) {
-    ending?.release();
-    await finishAgentStart(key, getRunningAgentStartOutcome(key, args), startText);
-    return;
-  }
+  const isAgentRunning = getThreadAdapterNameRaw(key) === adapterName && getThreadAdapter(key).checkIsActive(key);
   // The other backend, with a conversation to hand over: ask first; the answer makes the switch.
   const targetFamily = getBackendFamily(adapterName);
-  if (targetFamily !== null && await askBeforeCrossBackendSwitch(key, targetFamily, args)) return;
+  if (!isAgentRunning && targetFamily !== null && await askBeforeCrossBackendSwitch(key, targetFamily, text)) return;
+  // The person took over with a text, like with any message they type: an armed usage-limit wait is over, or its «continue» would come on
+  // top of their work later. Ahead of the wake and the start: a kick already queued must not run beside them, and a fresh start may send
+  // the text itself.
+  if (text !== undefined && targetFamily !== null) cancelApiRetry(key);
+  // The agent the topic runs is already up: it gets the text, before anything rebuilds the topic's record (its OpenCode login included).
+  if (isAgentRunning) {
+    ending?.release();
+    await finishAgentStart(key, getRunningAgentStartOutcome(key, text), startText);
+    return;
+  }
+  const freshStartText = getFreshStartText({
+    text,
+    hasMessageContext: startText?.messageContext !== undefined,
+    isOpeningRequest: text !== undefined && checkShouldOpenTopicRequest(state.getDisplayPrefs(key).view, checkIsSlashCommandPrompt(text, startText?.messageContext)),
+  });
   // The switch runs as the conversation's one transition, after a re-spawn — a start or resume of the old backend in flight is over first
   // and none comes back beside the new one — and, when it leaves the conversation (another agent or a shell), held as ending it from here,
   // as a move is (review 23 nit 2), unless the caller held it already.
@@ -9276,20 +9286,20 @@ async function handleAgentStart(
     // transition too, and finds a session another trigger started meanwhile instead of starting a second one beside it.
     // A person's start: with a per-account cap set, its account is chosen with places (`applyPersonStartAccountChoice`).
     if (getThreadAdapter(key).checkIsActive(key)) {
-      started = getRunningAgentStartOutcome(key, args);
+      started = getRunningAgentStartOutcome(key, text);
     } else if (getResumableSessionId(key) !== null) {
-      const ensured = await ensureAgentSession(key, { args, accountChoice: 'person' });
+      const ensured = await ensureAgentSession(key, { args: freshStartText, accountChoice: 'person' });
       started = {
         message: ensured.message,
-        untakenText: getUntakenStartText({ text: args, adapter: getThreadAdapter(key), isSessionUp: ensured.ok, isFreshStart: ensured.ok && ensured.isFresh }),
+        untakenText: getUntakenStartText({ text, adapter: getThreadAdapter(key), isSessionUp: ensured.ok, freshStartText: ensured.ok && ensured.isFresh ? freshStartText : undefined }),
       };
     } else {
       started = await runCommandSessionTransition(key, async () => {
-        if (getThreadAdapter(key).checkIsActive(key)) return getRunningAgentStartOutcome(key, args);
+        if (getThreadAdapter(key).checkIsActive(key)) return getRunningAgentStartOutcome(key, text);
         await applyPersonStartAccountChoice(key);
-        const message = await startAgentSession(key, args);
+        const message = await startAgentSession(key, freshStartText);
         const adapter = getThreadAdapter(key);
-        return { message, untakenText: getUntakenStartText({ text: args, adapter, isSessionUp: adapter.checkIsActive(key), isFreshStart: true }) };
+        return { message, untakenText: getUntakenStartText({ text, adapter, isSessionUp: adapter.checkIsActive(key), freshStartText }) };
       });
     }
   } finally {
@@ -9311,7 +9321,7 @@ interface AgentStartOutcome {
  */
 function getRunningAgentStartOutcome(key: SessionKey, text: string | undefined): AgentStartOutcome {
   const adapter = getThreadAdapter(key);
-  const untakenText = getUntakenStartText({ text, adapter, isSessionUp: true, isFreshStart: false });
+  const untakenText = getUntakenStartText({ text, adapter, isSessionUp: true, freshStartText: undefined });
   return { message: untakenText === null ? t('agent.already_active', { label: adapter.label }) : '', untakenText };
 }
 
@@ -9326,6 +9336,10 @@ interface StartCommandText {
   text: string;
   requesterId: string;
   sentAtMs: number;
+  /** The message the command replies to, folded in as for a typed reply ({@link getMessageContext}). */
+  messageContext?: MessageContext;
+  /** `getTelegramReplyTargetId`, `null` for none. */
+  replyToMessageId: number | null;
 }
 
 /**
@@ -9333,7 +9347,7 @@ interface StartCommandText {
  * the same text typed into the topic is sent ({@link checkIsArrivalRoutedAtWrite}): it opens its request in a view with requests, joins
  * or answers what the agent is busy with, and is told about if it is lost.
  */
-async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs }: StartCommandText): Promise<void> {
+async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs, messageContext, replyToMessageId }: StartCommandText): Promise<void> {
   // The tmux Claude's `/login` waits for its code: a prompt would press Escape first and end the sign-in, as a talker's would.
   if (getThreadAdapter(key).isLoginPastePending?.(key)) {
     await replyToThread(key, t('access.loginPendingForTalkerNotice'));
@@ -9341,10 +9355,10 @@ async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs }
   }
   const intake: TopicRequestIntake = { source: 'text', requesterId };
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, intake);
+    await deliverPromptDuringStartup(key, text, intake, messageContext);
     return;
   }
-  await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs);
+  await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId });
 }
 
 /**
@@ -9361,15 +9375,21 @@ function checkIsStartLeavingConversation(key: SessionKey, startAdapterName: stri
  * for {@link handleAgentStart}. The args are everything after the command word
  * (e.g. `/claude refactor src/bot.ts` → `refactor src/bot.ts`).
  */
-function handleStartCommand(
+async function handleStartCommand(
   ctx: CommandContext,
   parsed: InboundCommand,
   key: SessionKey,
   adapterName: 'claude' | 'opencode' | 'terminal',
 ): Promise<void> {
-  const startText = parsed.argsText === ''
-    ? undefined
-    : { text: parsed.argsText, requesterId: getTopicRequesterId(ctx.from), sentAtMs: ctx.message.date * 1000 };
+  if (parsed.argsText === '') return handleAgentStart(key, adapterName);
+  const startText: StartCommandText = {
+    text: parsed.argsText,
+    requesterId: getTopicRequesterId(ctx.from),
+    sentAtMs: ctx.message.date * 1000,
+    // A shell takes no text, so nothing is fetched for it.
+    messageContext: adapterName === 'terminal' ? undefined : await getMessageContext(key, ctx.message),
+    replyToMessageId: getTelegramReplyTargetId(ctx.message),
+  };
   return handleAgentStart(key, adapterName, startText);
 }
 

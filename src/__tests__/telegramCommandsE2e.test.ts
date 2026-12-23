@@ -52,7 +52,8 @@
  *     back to json-stream); the picker's third option (per-turn, lifecycle plan L5), a
  *     tap persists it, `/claude` opens it, a message runs one turn and the
  *     process is stopped right after its result, the next message resumes the
- *     same conversation in a new process
+ *     same conversation in a new process; asleep behind an armed usage-limit wait,
+ *     `/claude <text>` wakes it and ends the wait, as typed text does
  *
  * Nothing leaves the machine: the Bot API is on loopback, the agent and its
  * `auth` subcommands are fakes. Everything the test starts is stopped in `after`.
@@ -70,7 +71,7 @@ import { detectHostSystem, readHostSystemFacts } from '../utils/hostSystem';
 import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
 import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { restartCharnessWithState } from './e2e/fallbackFlowKit';
+import { computeResetsAtIso, restartCharnessWithState } from './e2e/fallbackFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getSttPaths } from '../stt/sttInstall';
@@ -146,6 +147,9 @@ const escToCancelHint = '/esc to cancel';
 const afterCancelPromptLabel = 'ESC-1';
 /** The two prompts of the per-turn steps (L5): the first runs in a fresh process, the second in a resumed one. */
 const perTurnPromptLabels = ['PT-1', 'PT-2'] as const;
+/** The turn that ends on a usage limit and leaves the topic asleep with the wait armed, and the start command's text that takes over from it. */
+const limitedPromptLabel = 'PT-3';
+const takeOverTextLabel = 'PT-4';
 const slowQuitPromptLabel = 'QUIT-1';
 /** How long after the stop signal the fake process leaves: far longer than the Bot API round trip of the reply to `/quit`. */
 const slowProcessExitMs = 1500;
@@ -338,6 +342,8 @@ interface PersistedStateSlice {
   schedules?: Record<string, ScheduleRecord>;
   displayPrefs?: Record<string, Record<string, string>>;
   agents?: Record<string, { name?: string; claudeSessionId?: string; jsonStreamTail?: { claudeCodeVersion?: string } }>;
+  /** The armed retries: a usage-limit wait is one. */
+  apiRetries?: Record<string, { kind?: string }>;
   fallbackChain?: FallbackChainEntry[];
   /** The topic message a running local-engine install reports into; present from the moment a `/stt` tap starts one. */
   sttInstallProgress?: { threadKey: string; messageId: number };
@@ -359,6 +365,19 @@ function getAgentTurns(label: string): FakeClaudeTurn[] {
 /** The user messages the fake agent read that carried `label`, with their whole text. */
 function getAgentPrompts(label: string): FakeClaudePrompt[] {
   return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).filter((prompt) => prompt.issueKey === label);
+}
+
+/** The topic's armed retry as the state file has it now. */
+function readLimitWait(): { kind?: string } | undefined {
+  return readPersistedState().apiRetries?.[threadKeyString];
+}
+
+/** A turn of the per-turn topic ends on a usage limit days ahead: resolves once the wait is armed and the process is gone. */
+async function armLimitWaitAsleep(label: string): Promise<void> {
+  fakeTelegram.pushOperatorMessage(topicThreadId, `${label} [fake:usage-limit-once] [limit-resets:${computeResetsAtIso(2)}] carry on`);
+  await getCharness().waitFor('the usage-limit wait to be armed', agentStartTimeoutMs, () => readLimitWait()?.kind === 'usageLimit');
+  const [limitedTurn] = getAgentTurns(label);
+  await getCharness().waitFor('the limited process stopped after its turn', perTurnStopTimeoutMs, () => !checkIsProcessAlive(limitedTurn.pid));
 }
 
 /** The label of the text typed with `/claude` (TGC-55): the fake agent reads it as its first prompt. */
@@ -1086,12 +1105,13 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
   });
 
   it('the agent runs: a bare /claude says so, `/claude <text>` sends the text to it instead', async () => {
-    await topic.sendAndAwaitReply('/claude', alreadyRunningText);
-    const commandId = fakeTelegram.pushOperatorMessage(topicThreadId, `/claude ${awakeTextLabel} [fake:answer] now the docs`);
+    const runningNotice = await topic.sendAndAwaitReply('/claude', alreadyRunningText);
+    const commandId = fakeTelegram.pushOperatorMessage(topicThreadId, `/claude ${awakeTextLabel} [fake:answer] now the docs`, { replyToMessageId: runningNotice.message_id });
     await getCharness().waitFor('the text to reach the running agent', agentStartTimeoutMs, () => getAgentTurns(awakeTextLabel).length > 0);
     // The topic's queue is past the command once this is answered: a second copy, or a line of its own, would be out by then.
     await topic.sendAndAwaitReply(barrierCommand, 'Not/AZone');
     assert.equal(getAgentPrompts(awakeTextLabel).length, 1, 'the text reached the agent once');
+    assert.ok(getAgentPrompts(awakeTextLabel)[0].text.includes(alreadyRunningText), 'sent as a reply, it carries the quoted message, as typed text does');
     assert.equal(getAgentTurns(awakeTextLabel)[0].pid, getAgentTurns(startTextLabel)[0].pid, 'the same process: nothing was restarted');
     assert.ok(!topic.listMessages().some((message) => message.message_id > commandId && message.text.includes(alreadyRunningText)), 'the text was sent, so nothing says «already running»');
   });
@@ -1432,5 +1452,14 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     assert.notEqual(secondTurn.pid, firstTurn.pid, 'a new process per turn');
     assert.deepEqual(getFlagValues(getSessionLaunchOf(secondTurn.pid)?.argv ?? [], '--resume'), [sessionId], 'the same conversation, resumed');
     await getCharness().waitFor('the second process stopped after its turn', perTurnStopTimeoutMs, () => !checkIsProcessAlive(secondTurn.pid));
+  });
+
+  it('asleep behind an armed usage-limit wait: `/claude <text>` wakes the agent with the text and ends the wait, so no «continue» comes on top of it later', async () => {
+    await armLimitWaitAsleep(limitedPromptLabel);
+
+    fakeTelegram.pushOperatorMessage(topicThreadId, `/claude ${takeOverTextLabel} [fake:answer] do this instead`);
+    await getCharness().waitFor('the text to reach the woken agent', agentStartTimeoutMs, () => getAgentTurns(takeOverTextLabel).length === 1);
+    assert.equal(getAgentPrompts(takeOverTextLabel).length, 1, 'the text reached the agent once');
+    await getCharness().waitFor('the wait to be over: the person took over', replyTimeoutMs, () => readLimitWait() === undefined);
   });
 });
