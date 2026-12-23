@@ -38,6 +38,8 @@
  *     it sends through `send_messages_to_user`
  *   → a Bot API call that never answers (the send of the turn's text) is aborted at the send queue's
  *     deadline: the text is sent once, never again, and the answer queued behind it still goes out
+ *   → a batch of `send_messages_to_user`: the message Telegram failed is sent again, the one it never answered is not, the
+ *     one after it still arrives, the agent is told which item is which
  *   → Telegram refusing the markup of a «🔧 tool» status frame: after a restart (no frame on
  *     screen) the frame is created again as plain text; a status frame that its own turn's text
  *     outran while it waited behind earlier unposted text is never posted at all
@@ -54,7 +56,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { FakeTelegram, type FakeTelegramCall, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
-import { fakeClaudeHoldReleaseFileName, fakeClaudeLogFileNames, getFakeDigestMessageText, getFakeStreamTextEnd, type FakeClaudeAnswer, type FakeClaudePrompt, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeHoldReleaseFileName, fakeClaudeLogFileNames, getFakeDigestMessageText, getFakeStreamTextEnd, type FakeClaudeAnswer, type FakeClaudePrompt, type FakeClaudeToolCall, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
 import type { ClosedRequestRecord, OpenRequestState } from '../requests/types';
 import type { ScheduleRecord } from '../scheduler/types';
 import {
@@ -790,6 +792,34 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
       else assert.equal(freshSends.length, 1, 'the text whose send got no answer was not sent again as a new message');
       const answerSend = fakeTelegram.listCalls('sendMessage').find((call) => String(call.payload.text).includes('Fake final answer for HUNGSEND-1'));
       assert.ok(answerSend && answerSend.receivedAtMs >= heldCall.receivedAtMs + sendOperationDeadlineMs, 'the answer waited for the held call to settle — it did not pass it');
+    } finally {
+      neverAnswered.open();
+    }
+  });
+
+  it('a batch survives one failed and one unanswered message: the failed one is sent again, the unanswered one is not, the rest still arrives, and each item is reported on its own', async () => {
+    const label = 'BATCH-1';
+    const [failedOnceText, unansweredText, lastText] = [1, 2, 3].map((messageNumber) => getFakeDigestMessageText(label, messageNumber));
+    const listSends = (text: string): FakeTelegramCall[] => fakeTelegram.listCalls('sendMessage').filter((call) => String(call.payload.text).includes(text));
+    const listOutcomes = (): string[] => readFakeLog<FakeClaudeToolCall>(fakeClaudeLogFileNames.toolCalls).filter((call) => call.issueKey === label).map((call) => call.outcome);
+    const neverAnswered = createGate();
+    fakeTelegram.failNextCall('sendMessage', 'Bad Gateway', (payload) => String(payload.text).includes(failedOnceText), 502);
+    fakeTelegram.holdNextResponse('sendMessage', neverAnswered.whenOpen, (payload) => String(payload.text).includes(unansweredText));
+    try {
+      fakeTelegram.pushOperatorMessage(topicThreadId, `${label} [work-ms:${toolStatusFrameSettleMs}] [messages:3] [fake:send-messages]`);
+      await getCharness().waitFor('the result of the batch', answerTimeoutMs + sendOperationDeadlineMs, () => listOutcomes().length > 0);
+
+      assert.equal(listSends(failedOnceText).length, 2, 'the message Telegram failed was sent once more');
+      assert.equal(listSends(unansweredText).length, 1, 'the message of unknown outcome was not sent again');
+      assert.equal(listSends(lastText).length, 1, 'the message after it was still sent');
+      const topicTexts = listTopicMessages().map((message) => message.text);
+      assert.deepEqual([failedOnceText, unansweredText, lastText].map((text) => topicTexts.filter((topicText) => topicText === text).length), [1, 1, 1], 'nothing is missing and nothing is there twice');
+
+      const [outcome] = listOutcomes();
+      assert.match(outcome, /^Delivered 2 of 3 messages \(1 of unknown outcome\)/);
+      assert.match(outcome, /\nItem 2 \(text "[^"]+"\): delivery unknown — /);
+      assert.match(outcome, /\nItems delivered: 1, 3\./);
+      assert.match(getCharness().output, /send_messages_to_user item 2 of 3 \([^\n]*delivery unknown — /, 'the journal says why');
     } finally {
       neverAnswered.open();
     }

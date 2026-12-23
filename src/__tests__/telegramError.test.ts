@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkIsMessageDeletionRefusedError, checkIsMessageNotFoundError, checkIsNetworkError, checkIsRetryableTelegramError, checkIsStaleAnswerCallbackQueryError } from '../utils/telegramError';
+import { checkIsDeliveryAmbiguousError, checkIsMessageDeletionRefusedError, checkIsMessageNotFoundError, checkIsNetworkError, checkIsRetryableTelegramError, checkIsStaleAnswerCallbackQueryError } from '../utils/telegramError';
 
 describe('checkIsStaleAnswerCallbackQueryError', () => {
   it('matches stale answerCallbackQuery Telegram 400 errors', () => {
@@ -90,3 +90,23 @@ describe('checkIsNetworkError', () => {
   });
 });
 
+describe('checkIsDeliveryAmbiguousError', () => {
+  it('is true when the connection broke or timed out once the request could be on its way: the message may be in the topic', () => {
+    assert.equal(checkIsDeliveryAmbiguousError(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })), true);
+    assert.equal(checkIsDeliveryAmbiguousError(new Error('request to https://api.telegram.org failed, reason: socket hang up')), true);
+    assert.equal(checkIsDeliveryAmbiguousError(Object.assign(new Error('read ETIMEDOUT'), { code: 'ETIMEDOUT' })), true);
+  });
+
+  it('is false when the request never left: no such host, a refused connection, a connection that could not be made in time', () => {
+    for (const code of ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH']) {
+      assert.equal(checkIsDeliveryAmbiguousError(Object.assign(new Error('x'), { code })), false, code);
+    }
+    const connectTimeout = Object.assign(new Error('request to https://api.telegram.org failed, reason: connect ETIMEDOUT 192.0.2.1:443'), { code: 'ETIMEDOUT' });
+    assert.equal(checkIsDeliveryAmbiguousError(connectTimeout), false);
+  });
+
+  it('is false for an answer of Telegram and for a bug of ours', () => {
+    assert.equal(checkIsDeliveryAmbiguousError({ response: { error_code: 502, description: 'Bad Gateway' } }), false);
+    assert.equal(checkIsDeliveryAmbiguousError(new TypeError('x is not a function')), false);
+  });
+});

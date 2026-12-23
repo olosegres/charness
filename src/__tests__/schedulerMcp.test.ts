@@ -2030,7 +2030,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     fixture.boundThreads.set(fixture.fileWorkDir, [threadAKey]);
     fixture.messageSendHandler.current = createSendMessagesToThread<string>({
       resolveTarget: (threadKey) => ({ ok: true, target: threadKey }),
-      sendChunk: async () => 1,
+      sendChunk: async () => ({ kind: 'sent', messageId: 1 }),
       sendFiles: fixture.fileSendHandler.current,
       splitMessage,
       maxMessageLength: 4_096,
@@ -2267,6 +2267,8 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.deepEqual(parsedResult.structuredContent, {
         kind: 'deliveryUnknown',
         retryable: false,
+        // Claude Code shows the model the structured half alone: without the text there, no item would be named to the agent.
+        message: firstText(result),
       });
       assert.match(firstText(result), /must not retry automatically/i);
     } finally {
@@ -2293,6 +2295,8 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.deepEqual(parsedResult.structuredContent, {
         kind: 'deliveryUnknown',
         retryable: false,
+        // Claude Code shows the model the structured half alone: without the text there, no item would be named to the agent.
+        message: firstText(result),
       });
       assert.match(firstText(result), /must not retry automatically/i);
     } finally {

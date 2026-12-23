@@ -1141,11 +1141,14 @@ function addLimitNoteToResult(deps: SchedulerMcpDeps, threadKey: string, text: s
   return note === null ? text : appendLimitNote(text, note);
 }
 
-/** Report an ambiguous delivery without inviting MCP clients to retry it. */
+/**
+ * Report an ambiguous delivery without inviting MCP clients to retry it. The message is in the structured half too: Claude Code
+ * hands the model only `structuredContent` when a result has both, and the agent would not see which item is concerned.
+ */
 function deliveryUnknownResult(message: string): CallToolResult {
   return {
     content: [{ type: 'text', text: message }],
-    structuredContent: { kind: 'deliveryUnknown', retryable: false },
+    structuredContent: { kind: 'deliveryUnknown', retryable: false, message },
   };
 }
 

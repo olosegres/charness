@@ -462,9 +462,9 @@ export function getFakeStreamTextEnd(label: string): string {
   return `End of the text of ${label}.`;
 }
 
-/** The one message the `send-messages` mode sends through `send_messages_to_user`. */
-export function getFakeDigestMessageText(label: string): string {
-  return `Fake digest message for ${label}.`;
+/** Message `messageNumber` (from 1) of what the `send-messages` mode sends through `send_messages_to_user`: one message unless the prompt asks for more. */
+export function getFakeDigestMessageText(label: string, messageNumber = 1): string {
+  return messageNumber === 1 ? `Fake digest message for ${label}.` : `Fake digest message ${messageNumber} for ${label}.`;
 }
 
 export const fakeClaudeLogFileNames = {

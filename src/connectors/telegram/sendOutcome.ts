@@ -1,15 +1,34 @@
 import type { GroupOutputSendResult } from '../../utils/groupOutputBacklog';
 import type { ThreadMessageEdit } from './commands/botCore';
+import type { MessageChunkSendOutcome } from '../../utils/messageSendService';
 import { getUnsentRemainder } from './outputFlushPlan';
 
 /**
  * @description How a send to a topic ended: `sent` with the message id; `failed` — it did not land, and `isRetryable` says
  * whether trying again later may help (a 429, a 5xx, no answer from the network) or not (a closed topic, another 4xx), and `isForbidden`
  * (set only when true) that Telegram answered 403 — the bot may not write to that chat at all (see `checkIsForbiddenError`);
+ * `isPossiblyLanded` (set only when true) that the connection broke once the request could be on its way, so the message may be in
+ * the topic after all: the output backlog sends such a one again rather than lose it, a batch reports it ({@link getMessageChunkOutcome});
  * `unknown` — the Bot API did not answer within the send queue's deadline (`rateLimiter.ts` `SendOutcomeUnknownError`): the
- * message may or may not be in the topic, so it must NOT be sent again.
+ * message may or may not be in the topic, so it must NOT be sent again. `reason` is what Telegram or the connection said.
  */
-export type ThreadSendOutcome = { kind: 'sent'; messageId: number } | { kind: 'failed'; isRetryable: boolean; isForbidden?: boolean } | { kind: 'unknown' };
+export type ThreadSendOutcome =
+  | { kind: 'sent'; messageId: number }
+  | { kind: 'failed'; isRetryable: boolean; isForbidden?: boolean; isPossiblyLanded?: boolean; reason?: string }
+  | { kind: 'unknown'; reason?: string };
+
+const missingReason = 'no reason given';
+
+/**
+ * @description The outcome of one message of a batch (`send_messages_to_user`, an answer), which is reported to the agent and sent again
+ * only when it certainly did not land: a failure that may have landed is `unknown` here.
+ */
+export function getMessageChunkOutcome(outcome: ThreadSendOutcome): MessageChunkSendOutcome {
+  if (outcome.kind === 'sent') return outcome;
+  const reason = outcome.reason ?? missingReason;
+  if (outcome.kind === 'unknown' || outcome.isPossiblyLanded) return { kind: 'unknown', reason };
+  return { kind: 'failed', isRetryable: outcome.isRetryable, reason };
+}
 
 /** @description How an edit of a topic message ended, with `unknown` as for a send: it may or may not be applied. */
 export type ThreadEditOutcome = ThreadMessageEdit | 'unknown';

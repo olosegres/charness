@@ -7,7 +7,8 @@
  * and — the attachment extension — an item with a `path` routes
  * through the injected file-send pipeline (caption/asFile/authorizedWorkDir
  * threaded), mixed batches preserve order, an all-empty object is rejected, and
- * a file `deliveryUnknown` terminates the batch without inviting a retry, and the
+ * every item is tried and reported on its own — one of unknown outcome is never sent again and stops nothing,
+ * one that failed for a reason that may pass is tried once more (TGC-58) —, the tool's own status frame is dropped, and the
  * agent's streamed text is landed BEFORE anything is posted (a landing that fails never
  * holds the messages back, a call that resolves no target lands nothing).
  */
@@ -19,7 +20,6 @@ import { mock, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
   createSendMessagesToThread,
-  MessageDeliveryUnknownError,
   type SendMessagesToThreadDeps,
 } from '../utils/messageSendService';
 import type {
@@ -64,7 +64,7 @@ function createService(
       recorder.targets.push(target);
       recorder.sent.push(chunk);
       recorder.events.push(`text:${chunk}`);
-      return recorder.sent.length;
+      return { kind: 'sent', messageId: recorder.sent.length };
     },
     sendFiles: defaultSendFiles,
     splitMessage,
@@ -118,7 +118,7 @@ test('singular summary for a single delivered message', async () => {
 });
 
 test('total send failure returns an error, not a false success', async () => {
-  const { service } = createService({ sendChunk: async () => null });
+  const { service } = createService({ sendChunk: async () => ({ kind: 'failed', isRetryable: false, reason: 'Forbidden: the topic is closed' }) });
   const result = await service('-100:1', { messages: ['a', 'b'] });
   assert.equal(result.ok, false);
   assert.match(!result.ok ? result.error : '', /Failed to deliver any message/);
@@ -130,12 +130,12 @@ test('partial send failure stays ok but reports the landed/attempted split', asy
     // First message lands, second fails.
     sendChunk: async () => {
       calls += 1;
-      return calls === 1 ? calls : null;
+      return calls === 1 ? { kind: 'sent', messageId: calls } : { kind: 'failed', isRetryable: false, reason: 'Bad Request: message is too long' };
     },
   });
   const result = await service('-100:1', { messages: ['a', 'b'] });
   assert.equal(result.ok, true);
-  assert.equal(result.ok && result.summary, 'Delivered 1 of 2 messages (1 failed to send): 1 text.');
+  assert.match(result.ok ? result.summary : '', /^Delivered 1 of 2 messages \(1 failed to send\): 1 text\.\nItem 2 \(text "b"\): not delivered/);
   assert.equal(result.ok && result.undeliveredCount, 1);
   assert.deepEqual(result.ok && result.sentMessageIds, [1], 'only the message that landed is listed');
 });
@@ -156,7 +156,7 @@ test('an already-aborted signal delivers nothing', async () => {
   controller.abort();
   const result = await service('-100:1', { messages: ['x', 'y'], signal: controller.signal });
   assert.equal(result.ok, false);
-  assert.equal(!result.ok && result.error, 'cancelled after delivering 0 messages');
+  assert.equal(!result.ok && result.error, 'cancelled after delivering 0 messages; not sent: items 1, 2.');
   assert.equal(recorder.sent.length, 0);
 });
 
@@ -169,7 +169,7 @@ test('cancellation between messages stops further delivery', async () => {
       recorder.sent.push(chunk);
       // Abort right after the first message lands; the loop must stop before the second.
       controller.abort();
-      return recorder.sent.length;
+      return { kind: 'sent', messageId: recorder.sent.length };
     },
     sendFiles: async (threadKey, options) => {
       recorder.fileCalls.push({ threadKey, options });
@@ -186,7 +186,7 @@ test('cancellation between messages stops further delivery', async () => {
   });
   assert.deepEqual(recorder.sent, ['first']);
   assert.equal(result.ok, false);
-  assert.equal(!result.ok && result.error, 'cancelled after delivering 1 message');
+  assert.equal(!result.ok && result.error, 'cancelled after delivering 1 message; not sent: item 2.');
 });
 
 // ─── attachment items ────────────────────────────────────────────────
@@ -276,7 +276,8 @@ test('a failed attachment is left out of the per-kind counts', async () => {
   const result = await service('-100:1', { messages: ['ok text', { path: 'a.png' }, { path: 'b.png' }] });
   assert.equal(
     result.ok && result.summary,
-    'Delivered 1 of 3 messages (2 failed to send): 1 text. Attachment errors: cannot read a.png: ENOENT; cannot read a.png: ENOENT.',
+    'Delivered 1 of 3 messages (2 failed to send): 1 text.\nItem 2 (a.png): not delivered — cannot read a.png: ENOENT.\n'
+      + 'Item 3 (b.png): not delivered — cannot read a.png: ENOENT.\nItems delivered: 1.\nA failed item did not reach the topic: send it again if it is still needed.',
   );
 });
 
@@ -307,7 +308,8 @@ test('a failed attachment stays a partial success and names the attachment error
   assert.equal(result.ok, true);
   assert.equal(
     result.ok && result.summary,
-    'Delivered 1 of 2 messages (1 failed to send): 1 text. Attachment errors: cannot read a.png: ENOENT.',
+    'Delivered 1 of 2 messages (1 failed to send): 1 text.\nItem 2 (a.png): not delivered — cannot read a.png: ENOENT.\nItems delivered: 1.\n'
+      + 'A failed item did not reach the topic: send it again if it is still needed.',
   );
   assert.equal(result.ok && result.undeliveredCount, 1, 'the failed attachment counts as undelivered');
 });
@@ -318,24 +320,7 @@ test('an attachment-only batch that fails returns an error naming the attachment
   const result = await service('-100:1', { messages: [{ path: 'a.png' }] });
   assert.equal(result.ok, false);
   assert.match(!result.ok ? result.error : '', /Failed to deliver any message/);
-  assert.match(!result.ok ? result.error : '', /Attachment errors: bad path/);
-});
-
-test('a file deliveryUnknown terminates the batch without sending later items', async () => {
-  const unknownResult: SendFilesToThreadResult = {
-    ok: false,
-    kind: 'deliveryUnknown',
-    error: 'Telegram delivery outcome is unknown: socket hang up',
-  };
-  const { service, recorder } = createService({ sendFiles: async () => unknownResult });
-  const result = await service('-100:1', {
-    messages: ['a', { path: 'x.png' }, 'b'],
-  });
-  // 'a' was sent; the unknown attachment stops the batch before 'b'.
-  assert.deepEqual(recorder.sent, ['a']);
-  assert.equal(result.ok, false);
-  assert.equal('kind' in result && result.kind, 'deliveryUnknown');
-  assert.match(!result.ok ? result.error : '', /outcome became unknown/);
+  assert.match(!result.ok ? result.error : '', /\nItem 1 \(a\.png\): not delivered — bad path\./);
 });
 
 test('an abort DURING an attachment send comes back as the structured cancellation', async () => {
@@ -361,7 +346,7 @@ test('an abort DURING an attachment send comes back as the structured cancellati
 
   assert.deepEqual(recorder.sent, ['intro'], 'only the pre-abort text landed');
   assert.equal(result.ok, false);
-  assert.equal(!result.ok && result.error, 'cancelled after delivering 1 message');
+  assert.equal(!result.ok && result.error, 'cancelled after delivering 1 message; not sent: items 2, 3.');
 });
 
 test('an abort carrying a custom reason is still a graceful cancellation', async () => {
@@ -382,21 +367,49 @@ test('an abort carrying a custom reason is still a graceful cancellation', async
   });
 
   assert.equal(result.ok, false);
-  assert.equal(!result.ok && result.error, 'cancelled after delivering 1 message');
+  assert.equal(!result.ok && result.error, 'cancelled after delivering 1 message; not sent: item 2.');
 });
 
-test('a NON-abort throw from an attachment send still propagates', async () => {
-  // The catch must not turn a genuine crash into a silent "cancelled".
-  const { service } = createService({
+test('an exception nobody expected does not lose the batch: its item is of unknown outcome, not sent again, and the rest goes on', async () => {
+  let uploads = 0;
+  const { service, recorder } = createService({
     sendFiles: async () => {
+      uploads += 1;
       throw new Error('disk exploded');
     },
   });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const result = await service('-100:1', { messages: ['intro', { path: 'chart.png' }, 'outro'] });
 
-  await assert.rejects(
-    () => service('-100:1', { messages: ['intro', { path: 'chart.png' }] }),
-    /disk exploded/,
-  );
+    assert.equal(uploads, 1);
+    assert.deepEqual(recorder.sent, ['intro', 'outro']);
+    assert.equal('kind' in result && result.kind, 'deliveryUnknown', 'not a silent «cancelled», nor a success');
+    assert.match(!result.ok ? result.error : '', /\nItem 2 \(chart\.png\): delivery unknown — disk exploded/);
+    assert.match(String(warned.mock.calls[0].arguments[0]), /item 2 of 3 \(chart\.png\): delivery unknown — disk exploded/);
+  } finally {
+    warned.mock.restore();
+  }
+});
+
+test('a cancelled call does not send a failed message again', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const { service } = createService({
+    sendChunk: async () => {
+      calls += 1;
+      controller.abort();
+      return { kind: 'failed', isRetryable: true, reason: 'Bad Gateway' };
+    },
+  });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const result = await service('-100:1', { messages: ['first', 'second'], signal: controller.signal });
+    assert.equal(calls, 1);
+    assert.match(!result.ok ? result.error : '', /^cancelled after delivering 0 messages; not sent: item 2\.\nItem 1 \(text "first"\): not delivered — Bad Gateway\./);
+  } finally {
+    warned.mock.restore();
+  }
 });
 
 test('an aborted batch still reports deliveryUnknown when the file send returns it', async () => {
@@ -423,7 +436,7 @@ test('an aborted batch still reports deliveryUnknown when the file send returns 
 
   assert.equal(result.ok, false);
   assert.equal('kind' in result && result.kind, 'deliveryUnknown');
-  assert.match(!result.ok ? result.error : '', /outcome became unknown/);
+  assert.match(!result.ok ? result.error : '', /\nItem 2 \(chart\.png\): delivery unknown — Telegram delivery outcome is unknown: socket hang up/);
 });
 
 test('cancellation stops a following attachment send', async () => {
@@ -431,7 +444,7 @@ test('cancellation stops a following attachment send', async () => {
   const { service, recorder } = createService({
     sendChunk: async () => {
       controller.abort();
-      return 1;
+      return { kind: 'sent', messageId: 1 };
     },
   });
   const result = await service('-100:1', {
@@ -440,7 +453,7 @@ test('cancellation stops a following attachment send', async () => {
   });
   assert.equal(recorder.fileCalls.length, 0);
   assert.equal(result.ok, false);
-  assert.equal(!result.ok && result.error, 'cancelled after delivering 1 message');
+  assert.equal(!result.ok && result.error, 'cancelled after delivering 1 message; not sent: item 2.');
 });
 
 test('lands the text the agent streamed FIRST, so every message is posted below it', async () => {
@@ -520,28 +533,150 @@ test('lands nothing for a call that posts nothing: an invalid item or an unresol
   assert.deepEqual(recorder.events, []);
 });
 
-test('a text message whose outcome is unknown ends the batch as deliveryUnknown, naming what landed — it is never sent again', async () => {
+// ─── per item: every item is tried, and each is reported on its own (TGC-58) ───
+
+test('the reported batch: six photos, the second of unknown outcome — the other five are still sent, and the result names item 2 alone', async () => {
+  const photos = ['a.png', 'b.png', 'c.png', 'd.png', 'e.png', 'f.png'];
+  const { service, recorder } = createService({
+    sendFiles: async (threadKey, options) => {
+      recorder.fileCalls.push({ threadKey, options });
+      if (options.paths[0] === 'b.png') {
+        return { ok: false, kind: 'deliveryUnknown', error: 'Telegram delivery outcome is unknown: Telegram did not respond within 30000 ms after upload completed' };
+      }
+      return { ok: true, summary: 'Sent 1 file: 1 photo.', sentKinds: ['photo'] };
+    },
+  });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const result = await service('-100:1', { messages: photos.map((path) => ({ path, text: `shot ${path}` })) });
+
+    assert.deepEqual(recorder.fileCalls.map((call) => call.options.paths[0]), photos, 'every photo is tried, in order');
+    assert.equal(result.ok, false);
+    assert.equal('kind' in result && result.kind, 'deliveryUnknown', 'the agent is still told not to resend blindly');
+    const text = !result.ok ? result.error : '';
+    assert.match(text, /^Delivered 5 of 6 messages \(1 of unknown outcome\): 5 photos\./);
+    assert.match(text, /\nItem 2 \(b\.png\): delivery unknown — Telegram delivery outcome is unknown: Telegram did not respond within 30000 ms/);
+    assert.match(text, /\nItems delivered: 1, 3, 4, 5, 6\./);
+    assert.doesNotMatch(text, /Item [13456] \(/, 'only the item that is not known to have landed gets a line of its own');
+    // Want 3: the cause of the unknown outcome is in the journal, with the item it belongs to.
+    const lines = warned.mock.calls.map((call) => call.arguments.map(String).join(' '));
+    assert.equal(lines.length, 1, lines.join('\n'));
+    assert.match(lines[0], /-100:1 .*item 2 of 6 \(b\.png\): delivery unknown — Telegram delivery outcome is unknown: Telegram did not respond within 30000 ms/);
+  } finally {
+    warned.mock.restore();
+  }
+});
+
+test('a text message whose outcome is unknown is never sent again, and the messages after it are still sent', async () => {
   let calls = 0;
   const { service, recorder } = createService({
     sendChunk: async (_target, chunk) => {
       calls += 1;
-      if (chunk === 'second') throw new MessageDeliveryUnknownError();
+      if (chunk === 'second') return { kind: 'unknown', reason: 'the Bot API did not answer within 60000 ms' };
       recorder.sent.push(chunk);
-      return calls;
+      return { kind: 'sent', messageId: calls };
     },
   });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const result = await service('-100:1', { messages: ['first', 'second', 'third'] });
 
-  const result = await service('-100:1', { messages: ['first', 'second', 'third'] });
-
-  assert.equal(result.ok, false);
-  assert.equal('kind' in result && result.kind, 'deliveryUnknown');
-  assert.match(!result.ok ? result.error : '', /^Delivered 1 message before a message's delivery outcome became unknown/);
-  assert.deepEqual(recorder.sent, ['first'], 'the third is not sent after the second\'s unknown fate');
-  assert.equal(calls, 2, 'the second is not sent again');
-  assert.deepEqual(!result.ok && 'kind' in result ? result.sentMessageIds : null, [1], 'the ids of the messages that did land are handed back');
+    assert.deepEqual(recorder.sent, ['first', 'third'], 'the third is sent after the second\'s unknown fate');
+    assert.equal(calls, 3, 'the second is not sent again');
+    assert.equal('kind' in result && result.kind, 'deliveryUnknown');
+    assert.deepEqual(!result.ok && 'kind' in result ? result.sentMessageIds : null, [1, 3], 'the ids of every message that did land are handed back');
+    assert.match(!result.ok ? result.error : '', /\nItem 2 \(text "second"\): delivery unknown — the Bot API did not answer within 60000 ms/);
+    assert.equal(warned.mock.callCount(), 1);
+    assert.match(String(warned.mock.calls[0].arguments[0]), /item 2 of 3 \(text "second"\): delivery unknown — the Bot API did not answer within 60000 ms/);
+  } finally {
+    warned.mock.restore();
+  }
 });
 
-test('any other error of a text send still propagates', async () => {
-  const { service } = createService({ sendChunk: async () => { throw new Error('a bug'); } });
-  await assert.rejects(service('-100:1', { messages: ['x'] }), /a bug/);
+test('a long text split into parts: the part of unknown outcome is named, and the parts after it are still sent', async () => {
+  const attempts: string[] = [];
+  const { service } = createService({
+    sendChunk: async (_target, chunk) => {
+      attempts.push(chunk);
+      return attempts.length === 2 ? { kind: 'unknown', reason: 'socket hang up' } : { kind: 'sent', messageId: attempts.length };
+    },
+  });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const result = await service('-100:1', { messages: ['x'.repeat(25), 'after'] });
+
+    assert.deepEqual(attempts, ['x'.repeat(10), 'x'.repeat(10), 'x'.repeat(5), 'after']);
+    const text = !result.ok ? result.error : '';
+    assert.match(text, /^Delivered 3 of 4 messages \(1 of unknown outcome\)/);
+    assert.match(text, /\nItem 1 \(text "x+"\), part 2 of 3: delivery unknown — socket hang up/);
+    assert.match(text, /\nItems delivered: 2\./, 'an item with a missing part is not listed as delivered');
+  } finally {
+    warned.mock.restore();
+  }
+});
+
+test('a text send that failed for a reason that may pass is tried once more, in its place; it then counts as delivered', async () => {
+  const attempts: string[] = [];
+  const { service } = createService({
+    sendChunk: async (_target, chunk) => {
+      attempts.push(chunk);
+      if (chunk === 'b' && attempts.filter((sent) => sent === 'b').length === 1) return { kind: 'failed', isRetryable: true, reason: 'Bad Gateway' };
+      return { kind: 'sent', messageId: attempts.length };
+    },
+  });
+  const result = await service('-100:1', { messages: ['a', 'b', 'c'] });
+
+  assert.deepEqual(attempts, ['a', 'b', 'b', 'c'], 'the retry keeps the order of the batch');
+  assert.equal(result.ok && result.summary, 'Delivered 3 messages: 3 texts.');
+});
+
+test('a text send refused for good is not tried again; one that fails twice is reported with both tries', async () => {
+  const attempts: string[] = [];
+  const { service } = createService({
+    sendChunk: async (_target, chunk) => {
+      attempts.push(chunk);
+      if (chunk === 'refused') return { kind: 'failed', isRetryable: false, reason: 'Bad Request: message is too long' };
+      if (chunk === 'flaky') return { kind: 'failed', isRetryable: true, reason: 'Bad Gateway' };
+      return { kind: 'sent', messageId: attempts.length };
+    },
+  });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const result = await service('-100:1', { messages: ['ok', 'refused', 'flaky'] });
+
+    assert.deepEqual(attempts, ['ok', 'refused', 'flaky', 'flaky']);
+    assert.equal(result.ok, true);
+    const summary = result.ok ? result.summary : '';
+    assert.match(summary, /^Delivered 1 of 3 messages \(2 failed to send\): 1 text\./);
+    assert.match(summary, /\nItem 2 \(text "refused"\): not delivered — Bad Request: message is too long\./);
+    assert.match(summary, /\nItem 3 \(text "flaky"\): not delivered — Bad Gateway \(tried 2 times\)\./);
+    assert.match(summary, /\nItems delivered: 1\./);
+    assert.equal(warned.mock.callCount(), 2, 'each item that did not land is in the journal');
+  } finally {
+    warned.mock.restore();
+  }
+});
+
+test('an attachment that failed for a reason that may pass is sent once more; one refused for good is not', async () => {
+  const attempts: string[] = [];
+  const { service } = createService({
+    sendFiles: async (_threadKey, options) => {
+      const [filePath] = options.paths;
+      attempts.push(filePath);
+      if (filePath === 'stall.png' && attempts.filter((sent) => sent === filePath).length === 1) {
+        return { ok: false, error: 'the upload made no progress in time', isRetryable: true };
+      }
+      if (filePath === 'missing.png') return { ok: false, error: 'cannot read missing.png: ENOENT' };
+      return { ok: true, summary: 'sent', sentKinds: ['photo'] };
+    },
+  });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const result = await service('-100:1', { messages: [{ path: 'stall.png' }, { path: 'missing.png' }, { path: 'ok.png' }] });
+
+    assert.deepEqual(attempts, ['stall.png', 'stall.png', 'missing.png', 'ok.png']);
+    assert.equal(result.ok && result.summary, 'Delivered 2 of 3 messages (1 failed to send): 2 photos.\nItem 2 (missing.png): not delivered — cannot read missing.png: ENOENT.\nItems delivered: 1, 3.\nA failed item did not reach the topic: send it again if it is still needed.');
+  } finally {
+    warned.mock.restore();
+  }
 });

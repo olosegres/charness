@@ -89,7 +89,7 @@ async function startFixture(): Promise<Fixture> {
     resolveTarget: (threadKey) => ({ ok: true, target: threadKey }),
     sendChunk: async (_target, chunk) => {
       sentTextChunks.push(chunk);
-      return 700 + sentTextChunks.length;
+      return { kind: 'sent', messageId: 700 + sentTextChunks.length };
     },
     sendFiles: sendFilesToThread,
     splitMessage,

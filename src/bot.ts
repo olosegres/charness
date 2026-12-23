@@ -95,6 +95,7 @@ import {
   configureGlobalSendInterval,
   configureSendOperationDeadline,
   checkIsSendOutcomeUnknownError,
+  type SendOutcomeUnknownError,
   type ShutdownDrainVerdict,
 } from './rateLimiter';
 import { formatTestTimingsBootLine, parseTestTimings, testTimingsEnvName } from './testTimings';
@@ -297,8 +298,8 @@ import { splitMessage, MAX_MESSAGE_LEN } from './connectors/telegram/messageSpli
 import { buildFoldedMessage } from './connectors/telegram/foldedMessage';
 import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMessages';
 import { addPendingOutput, checkHasPendingOutput, checkShouldMarkNewMessageAfterTurnEnd, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
-import { getCallerEditResult, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
-import { checkIsTelegramFailureRetryable, getFailedSendOutcome } from './connectors/telegram/telegramFailureRetry';
+import { getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
+import { checkIsTelegramFailureRetryable, getFailedSendOutcome, getSendFailureReason } from './connectors/telegram/telegramFailureRetry';
 import { callTelegramAtBoot } from './connectors/telegram/bootTelegramCall';
 import { releasePinnedNoticeSlot, surfacePinnedNotice, type PinnedNoticePorts, type PinnedNoticeSlots } from './connectors/telegram/pinnedNoticeSlot';
 import { glueBacklogFrames } from './connectors/telegram/outputBacklogGlue';
@@ -339,7 +340,7 @@ import type { SkillGivenTwice } from './utils/skillsGivenTwice';
 import { getCompactSelfReviewFlagDirs } from './utils/compactSelfReviewFlags';
 import { resolveOpenCodeGlobalPluginDir } from './utils/openCodeCompactPlugin';
 import { createSendFilesToThread } from './utils/fileSendService';
-import { createSendMessagesToThread, MessageDeliveryUnknownError } from './utils/messageSendService';
+import { createSendMessagesToThread } from './utils/messageSendService';
 import { createTelegramFileSendGateway } from './connectors/telegram/fileSendGateway';
 import { getStatusFlushAction } from './utils/statusFlushDecision';
 import { formatOpenCodeAccountDetail } from './utils/accountsScreenPlan';
@@ -4822,9 +4823,9 @@ async function replyToThreadDetailed(
     return { kind: 'sent', messageId };
   };
   // A send the Bot API did not answer in time may have landed: it is reported, never sent again (no plain retry either).
-  const reportUnknown = (): ThreadSendOutcome => {
+  const reportUnknown = (error: SendOutcomeUnknownError): ThreadSendOutcome => {
     console.warn(`[send] ${keyToString(key)} a message got no answer from the Bot API in time; it may or may not be in the topic, and is not sent again`);
-    return { kind: 'unknown' };
+    return { kind: 'unknown', reason: getSendFailureReason(error) };
   };
 
   // The plain twin goes out in place of `text` when Telegram refuses the markup: it is as much a secret, and the trace must not quote it.
@@ -4833,7 +4834,7 @@ async function replyToThreadDetailed(
     return await trackSent(await sendOnce(buildSendExtra(key, extra)));
   } catch (e) {
     if (options.signal?.aborted && checkIsAbortError(e)) return { kind: 'failed', isRetryable: false };
-    if (checkIsSendOutcomeUnknownError(e)) return reportUnknown();
+    if (checkIsSendOutcomeUnknownError(e)) return reportUnknown(e);
     // Markdown parse failure fallback. Several `t(...)` templates interpolate
     // user-controlled content (subdir names, branch names, error strings)
     // into Markdown body — a backtick or stray `*` inside the content
@@ -4854,7 +4855,7 @@ async function replyToThreadDetailed(
       try {
         return await trackSent(await sendOnce(buildSendExtra(key, plainExtra), options.plainFallbackText ?? text));
       } catch (e2) {
-        if (checkIsSendOutcomeUnknownError(e2)) return reportUnknown();
+        if (checkIsSendOutcomeUnknownError(e2)) return reportUnknown(e2);
         await handleSendError(key, e2);
         return getFailedSendOutcome(e2);
       }
@@ -5457,25 +5458,27 @@ async function replyChunkWithFallback(
   plainFallback: string,
   replyMarkup?: InlineKeyboardMarkup,
 ): Promise<number | null> {
-  const outcome = await replyChunkDetailed(key, renderedHtml, plainFallback, replyMarkup);
+  const outcome = await replyChunkDetailed(key, renderedHtml, plainFallback, { replyMarkup });
   return outcome.kind === 'sent' ? outcome.messageId : null;
 }
 
 /**
  * @description {@link replyChunkWithFallback} telling an unknown outcome from a failure: a chunk whose send got no answer in time
- * is NOT sent again as plain text — it may already be in the topic.
+ * is NOT sent again as plain text — it may already be in the topic. With `isRetriedByCaller` neither is a failure that may pass: the
+ * message may have landed (`isPossiblyLanded`), so the caller decides whether it goes out again.
  */
 async function replyChunkDetailed(
   key: SessionKey,
   renderedHtml: string,
   plainFallback: string,
-  replyMarkup?: InlineKeyboardMarkup,
+  { replyMarkup, isRetriedByCaller = false }: { replyMarkup?: InlineKeyboardMarkup; isRetriedByCaller?: boolean } = {},
 ): Promise<ThreadSendOutcome> {
   if (!checkIsTelegramPrimitiveKey(key, 'replyChunkWithFallback')) return { kind: 'failed', isRetryable: false };
   const markupExtra = replyMarkup ? { reply_markup: replyMarkup } : {};
   // Telegram refusing the markup is answered INSIDE replyToThread, with the plain twin — without it the retry would show the tags.
   const outcome = await replyToThreadDetailed(key, renderedHtml, { parse_mode: 'HTML', ...markupExtra }, { plainFallbackText: plainFallback });
   if (outcome.kind !== 'failed') return outcome;
+  if (isRetriedByCaller && outcome.isRetryable) return outcome;
   return replyToThreadDetailed(key, plainFallback, markupExtra);
 }
 
@@ -18376,11 +18379,7 @@ const sendMessagesToThread = createSendMessagesToThread<SessionKey>({
       return { ok: false, error: `invalid threadKey "${threadKeyStr}"` };
     }
   },
-  sendChunk: async (key, chunk) => {
-    const outcome = await replyChunkDetailed(key, renderAgentHtml(chunk), chunk);
-    if (outcome.kind === 'unknown') throw new MessageDeliveryUnknownError();
-    return outcome.kind === 'sent' ? outcome.messageId : null;
-  },
+  sendChunk: async (key, chunk) => getMessageChunkOutcome(await replyChunkDetailed(key, renderAgentHtml(chunk), chunk, { isRetriedByCaller: true })),
   // Reuse the SAME secure file-send pipeline as `send_file_to_user` for an
   // attachment item — no second pipeline, no duplicated path-safety.
   sendFiles: sendFilesToThread,

@@ -1,6 +1,6 @@
 import { checkIsAbortError } from '../utils';
 import { landStreamedOutputWithinLimit } from './streamedOutputLanding';
-import type { SendFilesToThread, SendFilesToThreadResult } from './fileSendService';
+import type { SendFilesToThread } from './fileSendService';
 import { formatSentKinds, type SentKind } from './sentKindsSummary';
 
 /**
@@ -44,8 +44,9 @@ export type DiscreteMessageItem =
  * tell a partial delivery from a full one without parsing `summary`.
  * `sentMessageIds` are the TEXT messages that landed, in order — what a caller
  * pins or edits afterwards (an answer's pin, S8); attachments are not listed. A
- * batch that ended on a delivery of unknown outcome (`deliveryUnknown`) lists the
- * ones that landed before it.
+ * batch with a message of unknown outcome (`deliveryUnknown`) lists every one that
+ * landed, before and after it. Every item that did not land has a line of its own in
+ * `summary` / `error`, with its number in the batch (TGC-58).
  */
 export type SendMessagesToThreadResult =
   | { ok: true; summary: string; undeliveredCount: number; sentMessageIds: number[] }
@@ -83,27 +84,31 @@ export interface SendMessagesToThreadOptions {
 export const maxDiscreteMessages = 50;
 
 /**
- * @description A text message whose delivery outcome is unknown: the platform did not answer within its deadline, so it may or
- * may not be in the topic. `sendChunk` throws it; the batch ends as `deliveryUnknown`, and the message is never sent again.
+ * How many times one message (a text chunk or an attachment) is sent when its send FAILED for a reason that may pass (a 5xx,
+ * a network error before Telegram had the request, an upload that stopped half-way): once more, in its place, so the batch keeps its
+ * order. A send of unknown outcome is never sent again — it may be in the topic.
  */
-export class MessageDeliveryUnknownError extends Error {
-  constructor() {
-    super('the platform did not confirm the message in time; it may or may not be in the topic');
-    this.name = 'MessageDeliveryUnknownError';
-  }
-}
+export const maxMessageSendAttempts = 2;
+
+/**
+ * @description How the send of one text message ended: `sent` with its id; `failed` — it certainly did not land, and `isRetryable`
+ * says whether sending it again may help; `unknown` — it may or may not be in the topic, and is never sent again. `reason` is what
+ * the platform or the connection said.
+ */
+export type MessageChunkSendOutcome =
+  | { kind: 'sent'; messageId: number }
+  | { kind: 'failed'; isRetryable: boolean; reason: string }
+  | { kind: 'unknown'; reason: string };
 
 export interface SendMessagesToThreadDeps<TTarget> {
   /** Map the scope-resolved thread key string to the concrete send target. */
   resolveTarget(threadKey: string): { ok: true; target: TTarget } | { ok: false; error: string };
   /**
-   * Send ONE already-split chunk as its own permanent message; resolves the sent
-   * message id, `null` when it did not land. The caller wires this to the bot's
-   * paced HTML-with-plain-fallback send so ordering / rate-limiting / `/clear`
-   * tracking are reused. Throws {@link MessageDeliveryUnknownError} when the
-   * outcome is unknown (it must not be sent again).
+   * Send ONE already-split chunk as its own permanent message. The caller wires
+   * this to the bot's paced HTML-with-plain-fallback send so ordering /
+   * rate-limiting / `/clear` tracking are reused.
    */
-  sendChunk(target: TTarget, chunk: string, signal?: AbortSignal): Promise<number | null>;
+  sendChunk(target: TTarget, chunk: string, signal?: AbortSignal): Promise<MessageChunkSendOutcome>;
   /**
    * Deliver ONE attachment via the SAME reusable file-send pipeline behind
    * `send_file_to_user` (path-safety, media classification, album/size rules,
@@ -145,6 +150,40 @@ type NormalizedMessageItem =
 /** A validated item ready to deliver — {@link NormalizedMessageItem} minus the fatal `invalid` case. */
 type DeliverableMessageItem = Exclude<NormalizedMessageItem, { kind: 'invalid' }>;
 
+/**
+ * @description One message of a batch that did not land: `failed` (with why, and how often it was sent) or `unknown` (with
+ * why). `itemNumber` is the item's place in the batch, from 1; `partLabel` names the part of a split text.
+ */
+interface UndeliveredMessage {
+  itemNumber: number;
+  itemLabel: string;
+  partLabel: string | null;
+  outcome: 'failed' | 'unknown';
+  reason: string;
+  attempts: number;
+}
+
+/** How one send of one message ended; `cancelled` — the caller gave up on the batch while it was being sent. */
+type MessageSendOutcome =
+  | { kind: 'sent'; sentKinds: readonly SentKind[]; messageId?: number }
+  | { kind: 'failed'; isRetryable: boolean; reason: string }
+  | { kind: 'unknown'; reason: string }
+  | { kind: 'cancelled' };
+
+/** One Telegram message of an item: the attachment, or one part of its text (`label` names the part of a split text). */
+interface ItemMessage {
+  label: string | null;
+  send: () => Promise<MessageSendOutcome>;
+}
+
+/** Longest text quoted in an item's label. */
+const itemLabelTextPreviewLength = 30;
+
+/** The guidance that follows the item lines, once per result. */
+const unknownItemGuidance =
+  'An item of unknown outcome may already be in the topic: do not send it again unless the user says it is missing.';
+const failedItemGuidance = 'A failed item did not reach the topic: send it again if it is still needed.';
+
 /** Trim a value and report whether anything non-blank remains. */
 function getNonBlank(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
@@ -182,13 +221,52 @@ function formatMessageCount(count: number): string {
   return `${count} message${count === 1 ? '' : 's'}`;
 }
 
+/** `item 2` / `items 1, 3, 4` for the human summary. */
+function formatItemNumbers(itemNumbers: readonly number[]): string {
+  return `${itemNumbers.length === 1 ? 'item' : 'items'} ${itemNumbers.join(', ')}`;
+}
+
+/** What names an item in its line: the attachment's path, or the start of the text. */
+function getItemLabel(item: Exclude<DeliverableMessageItem, { kind: 'skip' }>): string {
+  if (item.kind === 'file') return item.path;
+  const flatText = item.text.replace(/\s+/g, ' ').trim();
+  const preview = flatText.length > itemLabelTextPreviewLength ? `${flatText.slice(0, itemLabelTextPreviewLength)}…` : flatText;
+  return `text "${preview}"`;
+}
+
+/** One undelivered message as a line of the result: `Item 2 (b.png): delivery unknown — …`, `Item 3 (text "…"), part 2 of 3: …`. */
+function formatUndeliveredLine(message: UndeliveredMessage): string {
+  const part = message.partLabel === null ? '' : `, ${message.partLabel}`;
+  const place = `Item ${message.itemNumber} (${message.itemLabel})${part}`;
+  if (message.outcome === 'unknown') return `${place}: delivery unknown — ${message.reason}`;
+  const tries = message.attempts > 1 ? ` (tried ${message.attempts} times)` : '';
+  return `${place}: not delivered — ${message.reason.replace(/\.$/, '')}${tries}.`;
+}
+
 /**
- * @description The graceful-cancellation result. Naming what ALREADY landed is
- * load-bearing: without it the agent's natural next move is to re-send the whole
- * batch, and the user sees the delivered items twice.
+ * @description Send one message, and once more when it failed for a reason that may pass ({@link maxMessageSendAttempts}). An
+ * exception nobody expected says nothing about where the message is, so it is `unknown`: it must neither stop the batch nor
+ * invite a second copy. An upload rejects when the call is cancelled, which is `cancelled`.
  */
-function buildCancelledResult(landed: number): SendMessagesToThreadResult {
-  return { ok: false, error: `cancelled after delivering ${formatMessageCount(landed)}` };
+async function sendWithRetry(
+  send: () => Promise<MessageSendOutcome>,
+  signal: AbortSignal | undefined,
+): Promise<{ outcome: MessageSendOutcome; attempts: number }> {
+  const sendOnce = async (): Promise<MessageSendOutcome> => {
+    try {
+      return await send();
+    } catch (error) {
+      if (checkIsAbortError(error)) return { kind: 'cancelled' };
+      return { kind: 'unknown', reason: error instanceof Error ? error.message : String(error) };
+    }
+  };
+  let attempts = 1;
+  let outcome = await sendOnce();
+  while (outcome.kind === 'failed' && outcome.isRetryable && attempts < maxMessageSendAttempts && !signal?.aborted) {
+    attempts += 1;
+    outcome = await sendOnce();
+  }
+  return { outcome, attempts };
 }
 
 /**
@@ -196,26 +274,30 @@ function buildCancelledResult(landed: number): SendMessagesToThreadResult {
  * OWN message, preserving order: a text item is split (defensively) into
  * Telegram-sized chunks and each chunk sent separately; an attachment item goes
  * through the injected file-send pipeline as a single path (text → caption).
+ *
+ * EVERY item is tried, and each one is reported on its own (TGC-58): a message whose delivery outcome is unknown is never
+ * sent again (it may be in the topic) and stops nothing — the items after it are still sent; a message whose send FAILED for
+ * a reason that may pass is sent once more, in its place ({@link maxMessageSendAttempts}). Every message that did not land
+ * gets a line of the result, with its item's number and why, and a line of the journal. Any message of unknown outcome makes
+ * the result `deliveryUnknown`, so the agent is told not to resend blindly.
+ *
  * Cancellation is checked between items (coarse — a chunk already dispatched to
  * the pacer still lands) and is ALSO caught when it is raised from inside an
- * in-flight attachment send: `sendFiles` rejects on abort rather than returning,
+ * in-flight attachment send: `sendFiles` rejects on abort rather than returning
+ * (an ambiguous delivery it RETURNS, so that is never taken for a cancellation),
  * and letting that escape hid how many messages had already landed (the agent's
- * natural retry then posted them twice).
+ * natural retry then posted them twice). The cancellation names the items not sent.
  *
  * The agent's streamed text lands first ({@link SendMessagesToThreadDeps.landStreamedOutput}): the messages are the last thing the
  * agent has written when they are posted, so they are posted last — the answer of `answer_request` rides this sender too.
  *
  * Items are validated up front (an all-empty object → error, nothing sent) so
  * the service mirrors the MCP schema's all-or-nothing rejection. Failure is NOT
- * swallowed: if every send failed the result is an ERROR (with any attachment
- * errors named), so the agent knows nothing reached the topic instead of reading
+ * swallowed: if every send failed the result is an ERROR, so the agent knows nothing reached the topic instead of reading
  * a false "Delivered 0" success; a partial failure stays `ok` but says how many
  * landed. The summary names what landed per kind (`1 text, 2 photos`), the
  * attachment kinds taken from what the file pipeline reports it SENT, never from
- * the extension. An attachment whose delivery outcome is unknown terminates the
- * batch with a `deliveryUnknown` result so the agent does not blindly retry
- * (mirrors `send_file_to_user`); so does a text message whose outcome is unknown
- * ({@link MessageDeliveryUnknownError}).
+ * the extension.
  */
 export function createSendMessagesToThread<TTarget>(
   deps: SendMessagesToThreadDeps<TTarget>,
@@ -237,92 +319,108 @@ export function createSendMessagesToThread<TTarget>(
     let landed = 0;
     const deliveredKinds: SentKind[] = [];
     const sentMessageIds: number[] = [];
-    const attachmentErrors: string[] = [];
-    for (const item of normalized) {
-      if (signal?.aborted) return buildCancelledResult(landed);
-      if (item.kind === 'skip') continue;
+    const undelivered: UndeliveredMessage[] = [];
+    const deliveredItemNumbers: number[] = [];
+    const itemCount = normalized.length;
 
+    const noteUndelivered = (message: UndeliveredMessage): void => {
+      undelivered.push(message);
+      const what = message.outcome === 'unknown' ? 'delivery unknown' : `not delivered (sent ${message.attempts}×)`;
+      const part = message.partLabel === null ? '' : `, ${message.partLabel}`;
+      console.warn(`[send] ${threadKey} send_messages_to_user item ${message.itemNumber} of ${itemCount} (${message.itemLabel}${part}): ${what} — ${message.reason}`);
+    };
+
+    const buildResult = (notSentItemNumbers: readonly number[]): SendMessagesToThreadResult => {
+      const unknownCount = undelivered.filter((message) => message.outcome === 'unknown').length;
+      const failedCount = undelivered.length - unknownCount;
+      const lines = undelivered.map(formatUndeliveredLine);
+      if (undelivered.length > 0 && deliveredItemNumbers.length > 0) {
+        lines.push(`Items delivered: ${deliveredItemNumbers.join(', ')}.`);
+      }
+      if (unknownCount > 0) lines.push(unknownItemGuidance);
+      if (failedCount > 0) lines.push(failedItemGuidance);
+      const detail = lines.map((line) => `\n${line}`).join('');
+
+      const deliveredKindsSuffix = landed > 0 ? `: ${formatSentKinds(deliveredKinds)}` : '';
+      let headline: string;
+      if (notSentItemNumbers.length > 0) {
+        headline = `cancelled after delivering ${formatMessageCount(landed)}; not sent: ${formatItemNumbers(notSentItemNumbers)}.`;
+      } else if (attempted > 0 && landed === 0 && unknownCount === 0) {
+        headline = 'Failed to deliver any message to the topic.';
+      } else if (landed === attempted) {
+        headline = `Delivered ${formatMessageCount(landed)}${deliveredKindsSuffix}.`;
+      } else {
+        const missing = [
+          ...(failedCount > 0 ? [`${failedCount} failed to send`] : []),
+          ...(unknownCount > 0 ? [`${unknownCount} of unknown outcome`] : []),
+        ].join(', ');
+        headline = `Delivered ${landed} of ${attempted} messages (${missing})${deliveredKindsSuffix}.`;
+      }
+      const text = `${headline}${detail}`;
+
+      if (unknownCount > 0) return { ok: false, kind: 'deliveryUnknown', error: text, sentMessageIds };
+      if (notSentItemNumbers.length > 0 || (attempted > 0 && landed === 0)) return { ok: false, error: text };
+      return { ok: true, summary: text, undeliveredCount: attempted - landed, sentMessageIds };
+    };
+
+    /** The items from `index` on that still had something to send: what a cancellation left unsent. */
+    const getNotSentItemNumbers = (index: number): number[] =>
+      normalized.flatMap((item, itemIndex) => (itemIndex >= index && item.kind !== 'skip' ? [itemIndex + 1] : []));
+
+    const getItemMessages = (item: Exclude<DeliverableMessageItem, { kind: 'skip' }>): ItemMessage[] => {
       if (item.kind === 'file') {
-        attempted += 1;
-        let fileResult: SendFilesToThreadResult;
-        try {
-          fileResult = await deps.sendFiles(threadKey, {
+        const send = async (): Promise<MessageSendOutcome> => {
+          const result = await deps.sendFiles(threadKey, {
             paths: [item.path],
             ...(item.caption !== undefined ? { caption: item.caption } : {}),
             ...(item.asFile !== undefined ? { asFile: item.asFile } : {}),
             ...(authorizedWorkDir !== undefined ? { authorizedWorkDir } : {}),
             signal,
           });
-        } catch (error) {
-          // Unlike the between-items check, `sendFiles` REJECTS on abort (it
-          // rethrows `getAbortError`) rather than returning — so a batch
-          // cancelled mid-upload used to let the raw abort escape the whole
-          // service, hiding how many messages had already landed. Report the
-          // SAME structured cancellation instead. A genuine failure still
-          // propagates untouched, and an ambiguous delivery is unaffected:
-          // `sendFiles` maps that to a RETURNED `deliveryUnknown` result before
-          // it ever reaches its abort rethrow, so this catch cannot swallow it.
-          if (!checkIsAbortError(error)) throw error;
-          return buildCancelledResult(landed);
-        }
-        if (fileResult.ok) {
-          landed += 1;
-          deliveredKinds.push(...fileResult.sentKinds);
-        } else if ('kind' in fileResult && fileResult.kind === 'deliveryUnknown') {
-          return {
-            ok: false,
-            kind: 'deliveryUnknown',
-            error:
-              `Delivered ${formatMessageCount(landed)} before an attachment's delivery ` +
-              `outcome became unknown: ${fileResult.error}`,
-            sentMessageIds,
-          };
-        } else {
-          attachmentErrors.push(fileResult.error);
-        }
-        continue;
+          if (result.ok) return { kind: 'sent', sentKinds: result.sentKinds };
+          if ('kind' in result) return { kind: 'unknown', reason: result.error };
+          return { kind: 'failed', isRetryable: result.isRetryable === true, reason: result.error };
+        };
+        return [{ label: null, send }];
       }
-
       const chunks = deps.splitMessage(item.text, deps.maxMessageLength, deps.measureRendered);
-      for (const chunk of chunks) {
+      return chunks.map((chunk, chunkIndex) => ({
+        label: chunks.length > 1 ? `part ${chunkIndex + 1} of ${chunks.length}` : null,
+        send: async () => {
+          const outcome = await deps.sendChunk(target, chunk, signal);
+          return outcome.kind === 'sent' ? { ...outcome, sentKinds: ['text'] } : outcome;
+        },
+      }));
+    };
+
+    for (const [index, item] of normalized.entries()) {
+      if (signal?.aborted) return buildResult(getNotSentItemNumbers(index));
+      if (item.kind === 'skip') continue;
+      const itemNumber = index + 1;
+      let isWholeItemDelivered = true;
+      for (const message of getItemMessages(item)) {
+        const { outcome, attempts } = await sendWithRetry(message.send, signal);
+        if (outcome.kind === 'cancelled') return buildResult(getNotSentItemNumbers(index));
         attempted += 1;
-        let messageId: number | null;
-        try {
-          messageId = await deps.sendChunk(target, chunk, signal);
-        } catch (error) {
-          if (!(error instanceof MessageDeliveryUnknownError)) throw error;
-          // Like an attachment of unknown fate: the batch ends here, and the caller is told not to send it again.
-          return {
-            ok: false,
-            kind: 'deliveryUnknown',
-            error: `Delivered ${formatMessageCount(landed)} before a message's delivery outcome became unknown: ${error.message}`,
-            sentMessageIds,
-          };
+        if (outcome.kind === 'sent') {
+          landed += 1;
+          deliveredKinds.push(...outcome.sentKinds);
+          if (outcome.messageId !== undefined) sentMessageIds.push(outcome.messageId);
+        } else {
+          isWholeItemDelivered = false;
+          noteUndelivered({
+            itemNumber,
+            itemLabel: getItemLabel(item),
+            partLabel: message.label,
+            outcome: outcome.kind,
+            reason: outcome.reason,
+            attempts,
+          });
         }
-        if (messageId === null) continue;
-        landed += 1;
-        deliveredKinds.push('text');
-        sentMessageIds.push(messageId);
       }
+      if (isWholeItemDelivered) deliveredItemNumbers.push(itemNumber);
     }
 
-    const attachmentErrorSuffix =
-      attachmentErrors.length > 0 ? ` Attachment errors: ${attachmentErrors.join('; ')}.` : '';
-
-    if (attempted > 0 && landed === 0) {
-      return {
-        ok: false,
-        error:
-          'Failed to deliver any message to the topic (Telegram rejected the sends).' +
-          attachmentErrorSuffix,
-      };
-    }
-    const deliveredKindsSuffix = landed > 0 ? `: ${formatSentKinds(deliveredKinds)}` : '';
-    const summary =
-      (landed === attempted
-        ? `Delivered ${formatMessageCount(landed)}${deliveredKindsSuffix}.`
-        : `Delivered ${landed} of ${attempted} messages (${attempted - landed} failed to send)${deliveredKindsSuffix}.`) +
-      attachmentErrorSuffix;
-    return { ok: true, summary, undeliveredCount: attempted - landed, sentMessageIds };
+    return buildResult([]);
   };
 }

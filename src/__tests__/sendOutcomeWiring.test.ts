@@ -52,6 +52,11 @@ test('a chunk of unknown outcome is not sent again as plain text', () => {
   assert.match(getFunctionBody('replyChunkDetailed'), /if \(outcome\.kind !== 'failed'\) return outcome;/);
 });
 
+test('a batch message is sent again by the batch alone, which knows whether it may have landed: no plain twin follows a failure that may pass', () => {
+  assert.match(getFunctionBody('replyChunkDetailed'), /if \(isRetriedByCaller && outcome\.isRetryable\) return outcome;/);
+  assert.match(botSource, /sendChunk: async \(key, chunk\) => getMessageChunkOutcome\(await replyChunkDetailed\([^\n]*\{ isRetriedByCaller: true \}\)\),/);
+});
+
 test('the question is posted again as plain text only after a post that failed', () => {
   // The send itself is `sendQuestionMessage`, which the first post, the next question of a call and a late answer's next question share.
   const body = getFunctionBody('sendQuestionMessage');

@@ -262,8 +262,8 @@ keys, instead of being dropped unseen. It exposes:
   has accepted a delivery but local tracking/cleanup then fails, the tool returns
   success with a warning and never retries. If the whole file was sent and
   Telegram's response never arrives, the tool returns a
-  machine-readable, non-error `deliveryUnknown` outcome with `retryable:false`,
-  preventing accidental duplicates. In a Jira issue's session the tool has the same name and arguments (no
+  machine-readable, non-error `deliveryUnknown` outcome with `retryable:false`
+  and the reason in `message`, preventing accidental duplicates. In a Jira issue's session the tool has the same name and arguments (no
   `threadKey`): the files, taken from the issue's folder by the same path rules, are attached to the issue and shown
   in ONE comment — see `src/connectors/jira/README.md`, «Files the agent shows on an issue»;
 - `send_messages_to_user` — delivers a batch of DISCRETE messages into the topic,
@@ -284,10 +284,18 @@ keys, instead of being dropped unseen. It exposes:
   folder, photos up to 2560 px inline (a bigger image as a document), `.gif` as animation, `.mp4` as video, everything else a document,
   `as_file` forces a document), with `text` used as the media caption (trimmed to
   1024 chars — send long prose as its own text-only item). Items are validated up
-  front (an empty object is rejected and nothing is sent); a total send failure
-  returns an error, a partial one stays successful but reports how many landed,
-  and an ambiguous attachment delivery surfaces as the same non-retryable
-  `deliveryUnknown` outcome as `send_file_to_user`. The success answer says what was
+  front (an empty object is rejected and nothing is sent). Then every item is
+  tried, whatever happened to the ones before it, and each is reported on its
+  own: the result has a line for every item that did not land, with its number,
+  what it was and why (`Item 2 (b.png): delivery unknown — …`), and lists the
+  numbers of the items that did. An item that certainly did not arrive for a
+  reason that may pass (Telegram answered with a server error, no connection,
+  an upload that stopped half-way) is sent once more in its place. An item of
+  unknown outcome may already be in the topic, so it is never sent again: the
+  result is then the same non-retryable `deliveryUnknown` as `send_file_to_user`,
+  with these lines in `message`. The bot's log names each item that did not land, with the
+  cause. If nothing landed and nothing is unknown, the result is an error; a partial failure stays
+  successful. The success answer says what was
   actually sent, per kind — `Delivered 3 messages: 1 text, 2 documents.` — in the same
   wording as `send_file_to_user`. Capped at 50 items per call.
 

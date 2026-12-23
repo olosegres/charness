@@ -57,6 +57,12 @@ const networkErrorCodes: ReadonlySet<string> = new Set([
   'UND_ERR_CONNECT_TIMEOUT',
 ]);
 
+/** The codes of a request that never left this machine: the host was not found, or the connection was refused or could not be made. */
+const unsentRequestErrorCodes: ReadonlySet<string> = new Set(['ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+
+/** How Node words a connection that was never made, whatever its code: «connect ETIMEDOUT 192.0.2.1:443» (a bare ETIMEDOUT may be a write or a read). */
+const unsentRequestMessagePattern = /\bconnect E[A-Z]+/;
+
 /** What node-fetch (Telegraf's HTTP client) and Node say for a connection that closed or a request that timed out. */
 const networkErrorMessagePattern = /socket hang up|network timeout/i;
 
@@ -70,6 +76,17 @@ export function checkIsNetworkError(err: unknown): boolean {
   if (err.name === 'FetchError') return true;
   if (typeof err.code === 'string' && networkErrorCodes.has(err.code)) return true;
   return err instanceof Error && networkErrorMessagePattern.test(err.message);
+}
+
+/**
+ * @description Whether a network error may hide a request Telegram did receive: the connection broke, or timed out, once the request
+ * could be on its way. `false` for an error that is not the network's, and for one that says the request was never sent.
+ */
+export function checkIsDeliveryAmbiguousError(err: unknown): boolean {
+  if (!checkIsNetworkError(err)) return false;
+  if (err instanceof Error && unsentRequestMessagePattern.test(err.message)) return false;
+  const code = checkIsRecord(err) ? err.code : undefined;
+  return !(typeof code === 'string' && unsentRequestErrorCodes.has(code));
 }
 
 /**

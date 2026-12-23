@@ -8,7 +8,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getCallerEditResult, sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
+import { getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
 
 /** Ports that answer each call with the next scripted outcome and record it, in order. */
 function createPorts(edits: ThreadEditOutcome[], sends: ThreadSendOutcome[]) {
@@ -27,6 +27,20 @@ function createPorts(edits: ThreadEditOutcome[], sends: ThreadSendOutcome[]) {
     },
   };
 }
+
+describe('getMessageChunkOutcome', () => {
+  it('a message that may have landed although its connection broke is of unknown outcome: a batch never sends it again', () => {
+    const outcome = getMessageChunkOutcome({ kind: 'failed', isRetryable: true, isPossiblyLanded: true, reason: 'read ECONNRESET' });
+    assert.deepEqual(outcome, { kind: 'unknown', reason: 'read ECONNRESET' });
+  });
+
+  it('the other outcomes keep their kind and always say why', () => {
+    assert.deepEqual(getMessageChunkOutcome({ kind: 'sent', messageId: 7 }), { kind: 'sent', messageId: 7 });
+    assert.deepEqual(getMessageChunkOutcome({ kind: 'failed', isRetryable: true, reason: 'Bad Gateway' }), { kind: 'failed', isRetryable: true, reason: 'Bad Gateway' });
+    assert.deepEqual(getMessageChunkOutcome({ kind: 'failed', isRetryable: false }), { kind: 'failed', isRetryable: false, reason: 'no reason given' });
+    assert.deepEqual(getMessageChunkOutcome({ kind: 'unknown', reason: 'no answer in 60000 ms' }), { kind: 'unknown', reason: 'no answer in 60000 ms' });
+  });
+});
 
 describe('getCallerEditResult', () => {
   it('an edit of unknown outcome counts as made — a caller must not post the content anew', () => {

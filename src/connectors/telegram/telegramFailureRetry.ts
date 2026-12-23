@@ -1,6 +1,6 @@
 import { checkIsRateLimitedError } from '../../rateLimiter';
-import { checkIsApiError, checkIsForbiddenError, getErrorCode } from '../../sendErrorClassifier';
-import { checkIsNetworkError, checkIsRetryableTelegramError } from '../../utils/telegramError';
+import { checkIsApiError, checkIsForbiddenError, getErrorCode, getErrorDescription } from '../../sendErrorClassifier';
+import { checkIsDeliveryAmbiguousError, checkIsNetworkError, checkIsRetryableTelegramError } from '../../utils/telegramError';
 import type { ThreadSendOutcome } from './sendOutcome';
 
 /**
@@ -16,10 +16,24 @@ export function checkIsTelegramFailureRetryable(error: unknown): boolean {
   return checkIsNetworkError(error);
 }
 
+/** @description What a failed send says for itself: Telegram's own description, else the error's message. */
+export function getSendFailureReason(error: unknown): string {
+  const description = checkIsApiError(error) ? getErrorDescription(error) : '';
+  if (description !== '') return description;
+  return error instanceof Error && error.message !== '' ? error.message : 'no reason given';
+}
+
 /**
  * @description The outcome of a send that FAILED with `error`: whether trying again later may help ({@link checkIsTelegramFailureRetryable}) and — set
- * only when true — that Telegram answered 403, so the bot may not write to that chat at all (a person who never opened a private chat with it, or blocked it).
+ * only when true — that Telegram answered 403, so the bot may not write to that chat at all (a person who never opened a private chat with it, or blocked it),
+ * and that the connection broke once the request could be on its way ({@link checkIsDeliveryAmbiguousError}).
  */
 export function getFailedSendOutcome(error: unknown): Extract<ThreadSendOutcome, { kind: 'failed' }> {
-  return { kind: 'failed', isRetryable: checkIsTelegramFailureRetryable(error), ...(checkIsForbiddenError(error) ? { isForbidden: true } : {}) };
+  return {
+    kind: 'failed',
+    isRetryable: checkIsTelegramFailureRetryable(error),
+    ...(checkIsForbiddenError(error) ? { isForbidden: true } : {}),
+    ...(checkIsDeliveryAmbiguousError(error) ? { isPossiblyLanded: true } : {}),
+    reason: getSendFailureReason(error),
+  };
 }

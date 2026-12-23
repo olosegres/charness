@@ -101,7 +101,9 @@ later sends. Its outcome is unknown, so no caller sends it again (`sendOutcome.t
 status or thinking frame keeps its message, a screen is not posted again); a question is not posted again as plain
 text, and a pinned notice (logged out, limit reset, a runner's link — `pinnedNoticeSlot.ts`) not at all; an
 `answer_request` answer is reported delivered with a plain warning that it may not have reached the user, the part
-known to have landed pinned; a `send_messages_to_user` batch ends as `deliveryUnknown` with the ids that did land.
+known to have landed pinned; a `send_messages_to_user` batch goes on with its other items and ends as `deliveryUnknown`,
+which names the item, with the ids that did land. A batch message whose connection broke once the request could be on its
+way counts as unknown too (`getMessageChunkOutcome`), while the output backlog sends such a text again rather than lose it.
 A file upload opts out: `fileSendGateway.ts` bounds it by the file's size, by each pause in its progress and by the wait for
 the answer (§ Agent → user file sending).
 

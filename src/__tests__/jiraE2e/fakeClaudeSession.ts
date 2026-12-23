@@ -238,7 +238,7 @@ import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
  *    with an answer note under it;
  *  - `ask-repeat`  — the same question, its first option's description only repeats the label
  *    (`fakeAskRepeatDescriptions.repeatingLabel`), the second's says more: the bot prints the second alone;
- *  - `send-messages` — calls `send_messages_to_user` with ONE message, `getFakeDigestMessageText(<label>)`, between the
+ *  - `send-messages` — calls `send_messages_to_user` with ONE message (`[messages:<n>]`: n of them), `getFakeDigestMessageText(<label>, <number>)`, between the
  *    streamed text and its `final` answer (with the `tool_use` / `tool_result` lines around the call, as for every bot tool it
  *    calls for the user), and logs the outcome to `tool-calls.jsonl`;
  *  - `claude-profiles` — calls `claude_profiles` with the JSON object of `[profiles-args:{…}]` in the prompt (`{}` without one), the way
@@ -405,6 +405,7 @@ const todoTouchToken = '[todo-touch]';
 const workMsRe = /\[work-ms:(\d+)\]/;
 const toolAfterMsRe = /\[tool-after-ms:(\d+)\]/;
 const textCharsRe = /\[text-chars:(\d+)\]/;
+const digestMessageCountRe = /\[messages:(\d+)\]/;
 const closingHoldToken = '[closing-hold]';
 /** What pads a `[text-chars:<n>]` text out: ordinary words, so the bot's splitter finds boundaries to cut at. */
 const streamTextFiller = ' lorem ipsum dolor sit amet consectetur';
@@ -1921,7 +1922,8 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     logToolCall(claudeProfilesToolName, args, await callBotToolAsAgent(server, sessionId, claudeProfilesToolName, args));
   }
   if (state.mode === 'send-messages' && server) {
-    const args = { messages: [getFakeDigestMessageText(state.issueKey)] };
+    const messageCount = Number(digestMessageCountRe.exec(content)?.[1] ?? '1');
+    const args = { messages: Array.from({ length: messageCount }, (_, index) => getFakeDigestMessageText(state.issueKey, index + 1)) };
     logToolCall(sendMessagesToolName, { messages: args.messages.join(' | ') }, await callBotToolAsAgent(server, sessionId, sendMessagesToolName, args));
   }
   const askVariant = fakeAskVariantByMode[state.mode];
