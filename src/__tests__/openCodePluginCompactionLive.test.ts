@@ -407,14 +407,17 @@ describe('the compaction requests of the Charness plugin', { skip: binary.skipRe
 
   test('a conversation that cannot be read fails a compaction with an instruction and says why; the next one, with none, runs', async () => {
     const sessionId = await createTalkedSession();
-    await installUnreadable();
-    const before = model.requests.length;
-    const failed = await compact(sessionId, 'INSTRUCTION-UNREAD');
-    assert.equal(failed.type, 'session.compaction.failed');
-    assert.match(JSON.stringify(failed.data), /Charness could not read the conversation to add the instruction/);
-    assert.deepEqual(model.requests.slice(before).filter((request) => request.kind !== 'title'), []);
-    await assertNoInstructionWaits(sessionId);
-    await installRepaired();
+    try {
+      await installUnreadable();
+      const before = model.requests.length;
+      const failed = await compact(sessionId, 'INSTRUCTION-UNREAD');
+      assert.equal(failed.type, 'session.compaction.failed');
+      assert.match(JSON.stringify(failed.data), /Charness could not read the conversation to add the instruction/);
+      assert.deepEqual(model.requests.slice(before).filter((request) => request.kind !== 'title'), []);
+      await assertNoInstructionWaits(sessionId);
+    } finally {
+      await installRepaired();
+    }
   });
 
   test('a waiting compaction that is cancelled never runs, and its instruction fails no later one', async () => {
@@ -434,9 +437,12 @@ describe('the compaction requests of the Charness plugin', { skip: binary.skipRe
     model.releaseHanging();
     await waitForSessionEvent(sessionId, /^session\.execution\.succeeded$/, from);
     assert.equal(getCompactionRequests().length, count);
-    await installUnreadable();
-    await assertNoInstructionWaits(sessionId);
-    await installRepaired();
+    try {
+      await installUnreadable();
+      await assertNoInstructionWaits(sessionId);
+    } finally {
+      await installRepaired();
+    }
   });
 
   test('the self-review switched off on a session is off for its sub-agent too, and on again when switched back', async () => {
