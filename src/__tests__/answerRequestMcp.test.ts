@@ -97,7 +97,7 @@ beforeEach(async () => {
     unpinMessages: async () => [],
     deleteMessage: async () => {},
     sendFilesToThread: async () => ({ ok: true, summary: 'unused', sentKinds: [] }),
-    sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [] }),
+    sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [], sentItems: [] }),
     compactConversation: (threadKey) => {
       compactCalls.push(threadKey);
       return { ok: true, message: 'compaction armed' };

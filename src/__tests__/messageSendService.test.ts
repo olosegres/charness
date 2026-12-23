@@ -810,6 +810,7 @@ test('a batch longer than its client waits stops in time: what landed is counted
       summary: 'Delivered 3 messages: 3 texts.\nNot sent, the time of this call ran out: items 4, 5. Send them in another call.',
       undeliveredCount: 2,
       sentMessageIds: [1, 2, 3],
+      sentItems: [{ itemNumber: 1, messageId: 1 }, { itemNumber: 2, messageId: 2 }, { itemNumber: 3, messageId: 3 }],
     });
     await advance(clientTimeoutMs);
     assert.deepEqual(sent, ['a', 'b', 'c'], 'nothing goes out after the answer said it was not sent');
@@ -863,6 +864,7 @@ test('an item in flight when the sending stops still counts as delivered when Te
       summary: 'Delivered 1 message: 1 text.\nNot sent, the time of this call ran out: item 2. Send it in another call.',
       undeliveredCount: 1,
       sentMessageIds: [1],
+      sentItems: [{ itemNumber: 1, messageId: 1 }],
     });
   } finally {
     warned.mock.restore();
@@ -975,6 +977,7 @@ test('a part of unknown outcome with the rest unsent: only that part must not be
         + 'Not sent, the time of this call ran out: item 1 (from part 3 of 3, starting "third line"). Send it in another call, only from there on.\n'
         + 'An item or part of unknown outcome may already be in the topic: do not send it again unless the user says it is missing.',
       sentMessageIds: [1],
+      sentItems: [{ itemNumber: 1, messageId: 1 }],
       certainlyMissingCount: 1,
     });
   } finally {
@@ -1007,5 +1010,69 @@ test('a file whose upload was cut off by the time says so: a slow link would cut
   } finally {
     warned.mock.restore();
     mock.timers.reset();
+  }
+});
+
+// ─── the ids of what landed (TGC-74) ─────────────────────────────────
+
+/** A file pipeline that sends every attachment as one message of id `messageId`, what the real one reports. */
+function getSendFilesWithId(messageId: number): SendFilesToThread {
+  return async (_threadKey, options) => ({ ok: true, summary: 'sent', sentKinds: options.paths.map(classifyFileSendKind), messageIds: [messageId] });
+}
+
+test('every item that landed is listed with its id, attachments too; the ids the caller pins stay the texts', async () => {
+  const { service } = createService({ sendFiles: getSendFilesWithId(700) });
+  const result = await service('-100:1', { messages: ['one', { path: 'a.png', text: 'cap' }, '   ', 'two'] });
+
+  assert.ok(result.ok);
+  assert.deepEqual(result.sentItems, [{ itemNumber: 1, messageId: 1 }, { itemNumber: 2, messageId: 700 }, { itemNumber: 4, messageId: 2 }]);
+  assert.deepEqual(result.sentMessageIds, [1, 2]);
+});
+
+test('a split text is listed once, with the first of its messages that landed', async () => {
+  let calls = 0;
+  const { service } = createService({
+    sendChunk: async () => {
+      calls += 1;
+      return calls === 1 ? { kind: 'failed', isRetryable: false, reason: 'refused' } : { kind: 'sent', messageId: 100 + calls };
+    },
+  });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const result = await service('-100:1', { messages: ['x'.repeat(25)] });
+
+    assert.ok(result.ok);
+    assert.deepEqual(result.sentItems, [{ itemNumber: 1, messageId: 102 }]);
+    assert.deepEqual(result.sentMessageIds, [102, 103]);
+  } finally {
+    warned.mock.restore();
+  }
+});
+
+test('a partial, an unknown and a cancelled delivery list what landed; a delivery of nothing lists nothing', async () => {
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const failing = createService({ sendChunk: async (_target, chunk) => (chunk === 'b' ? { kind: 'failed', isRetryable: false, reason: 'refused' } : { kind: 'sent', messageId: chunk === 'a' ? 1 : 3 }) });
+    const partial = await failing.service('-100:1', { messages: ['a', 'b', 'c'] });
+    assert.ok(partial.ok);
+    assert.deepEqual(partial.sentItems, [{ itemNumber: 1, messageId: 1 }, { itemNumber: 3, messageId: 3 }]);
+
+    const unsure = createService({ sendChunk: async (_target, chunk) => (chunk === 'b' ? { kind: 'unknown', reason: 'no answer' } : { kind: 'sent', messageId: 1 }) });
+    const unknown = await unsure.service('-100:1', { messages: ['a', 'b'] });
+    assert.ok(!unknown.ok && 'kind' in unknown);
+    assert.deepEqual(unknown.sentItems, [{ itemNumber: 1, messageId: 1 }]);
+
+    const controller = new AbortController();
+    const stopped = createService({ sendChunk: async () => { controller.abort(); return { kind: 'sent', messageId: 9 }; } });
+    const cancelled = await stopped.service('-100:1', { messages: ['a', 'b'], timeLimit: startSendTimeLimit(undefined, controller.signal) });
+    assert.ok(!cancelled.ok);
+    assert.deepEqual(cancelled.sentItems, [{ itemNumber: 1, messageId: 9 }]);
+
+    const refused = createService({ sendChunk: async () => ({ kind: 'failed', isRetryable: false, reason: 'refused' }) });
+    const nothing = await refused.service('-100:1', { messages: ['a'] });
+    assert.ok(!nothing.ok);
+    assert.equal(nothing.sentItems, undefined);
+  } finally {
+    warned.mock.restore();
   }
 });

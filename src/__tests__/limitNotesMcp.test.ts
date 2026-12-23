@@ -71,7 +71,7 @@ beforeEach(async () => {
   noteTakes = [];
   profilesCalls = [];
   workerWatchCalls = [];
-  sendResult = { ok: true, summary: sendSummary, undeliveredCount: 0, sentMessageIds: [] };
+  sendResult = { ok: true, summary: sendSummary, undeliveredCount: 0, sentMessageIds: [], sentItems: [] };
   fileResult = { ok: true, summary: 'Sent 1 file to the topic.', sentKinds: ['document'] };
   isNotesPortSupplied = true;
   const recordingSink = { deliverAnswer: async () => ({ ok: true as const }), deliverAlert: async () => ({ ok: true as const }), releaseAlert: async () => {} };

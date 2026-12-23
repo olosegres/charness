@@ -249,7 +249,7 @@ for (const gatewayCase of singleGatewayCases) {
         caption: 'caption',
       });
 
-      assert.deepEqual(result, { ok: true, summary: `Sent 1 file: 1 ${gatewayCase.expectedSentKind}.`, sentKinds: [gatewayCase.expectedSentKind] });
+      assert.deepEqual(result, { ok: true, summary: `Sent 1 file: 1 ${gatewayCase.expectedSentKind}.`, sentKinds: [gatewayCase.expectedSentKind], messageIds: [gatewayCase.expectedMessageId] });
       assert.equal(recorder.gatewayCalls.length, 1);
       assert.deepEqual(recorder.gatewayCalls[0], {
         method: gatewayCase.expectedMethod,
@@ -284,7 +284,7 @@ sharedTest('createSendFilesToThread routes a photo/video album, records every id
       caption: 'album caption',
     });
 
-    assert.deepEqual(result, { ok: true, summary: 'Sent 2 files: 1 photo, 1 video.', sentKinds: ['photo', 'video'] });
+    assert.deepEqual(result, { ok: true, summary: 'Sent 2 files: 1 photo, 1 video.', sentKinds: ['photo', 'video'], messageIds: albumMessageIds });
     assert.deepEqual(recorder.gatewayCalls, [
       {
         method: 'sendMediaGroup',
@@ -383,11 +383,11 @@ sharedTest('createSendFilesToThread answers with what it SENT: as_file, an over-
     const forcedAlbum = await sendFilesToThread('thread-key', { paths: ['chart.png', 'other.png'], asFile: true });
     const photoAlbum = await sendFilesToThread('thread-key', { paths: ['chart.png', 'other.png'] });
 
-    assert.deepEqual(forcedDocument, { ok: true, summary: 'Sent 1 file: 1 document.', sentKinds: ['document'] });
-    assert.deepEqual(overLimitPhoto, { ok: true, summary: 'Sent 1 file: 1 document.', sentKinds: ['document'] });
-    assert.deepEqual(fallbackAlbum, { ok: true, summary: 'Sent 2 files: 2 documents.', sentKinds: ['document', 'document'] });
-    assert.deepEqual(forcedAlbum, { ok: true, summary: 'Sent 2 files: 2 documents.', sentKinds: ['document', 'document'] });
-    assert.deepEqual(photoAlbum, { ok: true, summary: 'Sent 2 files: 2 photos.', sentKinds: ['photo', 'photo'] });
+    assert.deepEqual(forcedDocument, { ok: true, summary: 'Sent 1 file: 1 document.', sentKinds: ['document'], messageIds: [singleGatewayMessageIds.sendDocument] });
+    assert.deepEqual(overLimitPhoto, { ok: true, summary: 'Sent 1 file: 1 document.', sentKinds: ['document'], messageIds: [singleGatewayMessageIds.sendDocument] });
+    assert.deepEqual(fallbackAlbum, { ok: true, summary: 'Sent 2 files: 2 documents.', sentKinds: ['document', 'document'], messageIds: albumMessageIds });
+    assert.deepEqual(forcedAlbum, { ok: true, summary: 'Sent 2 files: 2 documents.', sentKinds: ['document', 'document'], messageIds: albumMessageIds });
+    assert.deepEqual(photoAlbum, { ok: true, summary: 'Sent 2 files: 2 photos.', sentKinds: ['photo', 'photo'], messageIds: albumMessageIds });
   } finally {
     fixture.cleanup();
   }
@@ -446,7 +446,7 @@ sharedTest('createSendFilesToThread sends a whole album as documents when one im
 
     const result = await sendFilesToThread('thread-key', { paths: ['small.png', 'screen.png'] });
 
-    assert.deepEqual(result, { ok: true, summary: 'Sent 2 files: 2 documents.', sentKinds: ['document', 'document'] });
+    assert.deepEqual(result, { ok: true, summary: 'Sent 2 files: 2 documents.', sentKinds: ['document', 'document'], messageIds: albumMessageIds });
     assert.equal(recorder.gatewayCalls[0].method, 'sendMediaGroup');
   } finally {
     fixture.cleanup();
@@ -506,7 +506,7 @@ sharedTest('createSendFilesToThread waits for message-id recording before report
     assert.equal(didSettle, false, 'the service must await message-id persistence');
 
     releaseMessageIdRecording();
-    assert.deepEqual(await sendPromise, { ok: true, summary: 'Sent 1 file: 1 video.', sentKinds: ['video'] });
+    assert.deepEqual(await sendPromise, { ok: true, summary: 'Sent 1 file: 1 video.', sentKinds: ['video'], messageIds: [singleGatewayMessageIds.sendVideo] });
     assert.deepEqual(recorder.messageIdCalls, [
       { target: 'telegram-target', messageIds: [singleGatewayMessageIds.sendVideo] },
     ]);
@@ -560,8 +560,8 @@ sharedTest('createSendFilesToThread keeps the target delivery executor occupied 
     );
 
     releaseFirstRecording();
-    assert.deepEqual(await firstSend, { ok: true, summary: 'Sent 1 file: 1 video.', sentKinds: ['video'] });
-    assert.deepEqual(await secondSend, { ok: true, summary: 'Sent 1 file: 1 video.', sentKinds: ['video'] });
+    assert.deepEqual(await firstSend, { ok: true, summary: 'Sent 1 file: 1 video.', sentKinds: ['video'], messageIds: [singleGatewayMessageIds.sendVideo] });
+    assert.deepEqual(await secondSend, { ok: true, summary: 'Sent 1 file: 1 video.', sentKinds: ['video'], messageIds: [singleGatewayMessageIds.sendVideo] });
     assert.equal(recorder.gatewayCalls.length, 2);
     assert.equal(recorder.messageIdCalls.length, 2);
   } finally {
@@ -682,6 +682,7 @@ sharedTest('createSendFilesToThread keeps delivery successful when message-id re
     if (result.ok) {
       assert.match(result.summary, /^Sent 1 file: 1 video\./);
       assert.match(result.summary, /delivery succeeded.*message IDs could not be recorded.*state write failed/i);
+      assert.deepEqual(result.messageIds, [singleGatewayMessageIds.sendVideo]);
     }
     assertDescriptorReleased(recorder.capturedFileDescriptors[0]);
   } finally {
@@ -1057,7 +1058,7 @@ sharedTest('createSendFilesToThread sanitizes unsafe multipart filename characte
 
     const result = await sendFilesToThread('thread-key', { paths: ['safe-alias.txt'] });
 
-    assert.deepEqual(result, { ok: true, summary: 'Sent 1 file: 1 document.', sentKinds: ['document'] });
+    assert.deepEqual(result, { ok: true, summary: 'Sent 1 file: 1 document.', sentKinds: ['document'], messageIds: [singleGatewayMessageIds.sendDocument] });
     assert.equal(recorder.gatewayCalls.length, 1);
     assert.equal(recorder.gatewayCalls[0].source?.filename, 'unsafe_____name.txt');
     assert.equal(recorder.gatewayCalls[0].source?.contents, 'safe-contents');

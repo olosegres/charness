@@ -4,6 +4,7 @@ import { landStreamedOutputWithinLimit } from './streamedOutputLanding';
 import { cutTextSurrogateSafe } from './surrogateSafeCut';
 import type { SendFilesToThread } from './fileSendService';
 import { formatSentKinds, type SentKind } from './sentKindsSummary';
+import type { SentItem } from './sentIdsSummary';
 
 /**
  * @description Deliver a batch of DISCRETE messages into a topic. Unlike the
@@ -45,16 +46,18 @@ export type DiscreteMessageItem =
  * attempted but did not land (a partial delivery stays `ok`), so a caller can
  * tell a partial delivery from a full one without parsing `summary`.
  * `sentMessageIds` are the TEXT messages that landed, in order — what a caller
- * pins or edits afterwards (an answer's pin, S8); attachments are not listed. A
+ * pins or edits afterwards (an answer's pin, S8); attachments are not listed. `sentItems` is what the agent is told
+ * (`sentIdsSummary.ts`): every item that landed, attachments too, with the id of the first message it became; a failed or
+ * cancelled batch carries it only when something landed. A
  * batch with a message of unknown outcome (`deliveryUnknown`) lists every one that
  * landed, before and after it, and counts in `certainlyMissingCount` what certainly did not reach the
  * topic besides it (failed, or not sent): that must be sent again, the unknown must not. Every item that did not land has a line of its own in
  * `summary` / `error`, with its number in the batch (TGC-58).
  */
 export type SendMessagesToThreadResult =
-  | { ok: true; summary: string; undeliveredCount: number; sentMessageIds: number[] }
-  | { ok: false; error: string }
-  | { ok: false; kind: 'deliveryUnknown'; error: string; sentMessageIds: number[]; certainlyMissingCount: number };
+  | { ok: true; summary: string; undeliveredCount: number; sentMessageIds: number[]; sentItems: SentItem[] }
+  | { ok: false; error: string; sentItems?: SentItem[] }
+  | { ok: false; kind: 'deliveryUnknown'; error: string; sentMessageIds: number[]; sentItems: SentItem[]; certainlyMissingCount: number };
 
 export type SendMessagesToThread = (
   threadKey: string,
@@ -177,9 +180,9 @@ interface UndeliveredMessage {
   attempts: number;
 }
 
-/** How one send of one message ended; `cancelled` — the batch stopped before the message was sent. */
+/** How one send of one message ended; `cancelled` — the batch stopped before the message was sent. `messageIds`: the messages it became. */
 type MessageSendOutcome =
-  | { kind: 'sent'; sentKinds: readonly SentKind[]; messageId?: number }
+  | { kind: 'sent'; sentKinds: readonly SentKind[]; messageIds: readonly number[] }
   | { kind: 'failed'; isRetryable: boolean; reason: string }
   | { kind: 'unknown'; reason: string }
   | { kind: 'cancelled' };
@@ -380,6 +383,7 @@ export function createSendMessagesToThread<TTarget>(
     let landed = 0;
     const deliveredKinds: SentKind[] = [];
     const sentMessageIds: number[] = [];
+    const sentItems: SentItem[] = [];
     const undelivered: UndeliveredMessage[] = [];
     const deliveredItemNumbers: number[] = [];
     const itemCount = normalized.length;
@@ -440,10 +444,10 @@ export function createSendMessagesToThread<TTarget>(
       }
       const text = `${headline}${detail}`;
 
-      if (unknownCount > 0) return { ok: false, kind: 'deliveryUnknown', error: text, sentMessageIds, certainlyMissingCount: failedCount + notSentPlaces.length };
+      if (unknownCount > 0) return { ok: false, kind: 'deliveryUnknown', error: text, sentMessageIds, sentItems, certainlyMissingCount: failedCount + notSentPlaces.length };
       const undeliveredCount = attempted - landed + notSentPlaces.length;
-      if (isCancelled || (undeliveredCount > 0 && landed === 0)) return { ok: false, error: text };
-      return { ok: true, summary: text, undeliveredCount, sentMessageIds };
+      if (isCancelled || (undeliveredCount > 0 && landed === 0)) return { ok: false, error: text, ...(sentItems.length > 0 ? { sentItems } : {}) };
+      return { ok: true, summary: text, undeliveredCount, sentMessageIds, sentItems };
     };
 
     const getItemMessages = (item: Exclude<DeliverableMessageItem, { kind: 'skip' }>): ItemMessage[] => {
@@ -456,7 +460,7 @@ export function createSendMessagesToThread<TTarget>(
             ...(authorizedWorkDir !== undefined ? { authorizedWorkDir } : {}),
             signal,
           });
-          if (result.ok) return { kind: 'sent', sentKinds: result.sentKinds };
+          if (result.ok) return { kind: 'sent', sentKinds: result.sentKinds, messageIds: result.messageIds ?? [] };
           if ('kind' in result) return { kind: 'unknown', reason: result.error };
           return { kind: 'failed', isRetryable: result.isRetryable === true, reason: result.error };
         };
@@ -469,7 +473,7 @@ export function createSendMessagesToThread<TTarget>(
           : null,
         send: async () => {
           const outcome = await deps.sendChunk(target, chunk, signal);
-          return outcome.kind === 'sent' ? { ...outcome, sentKinds: ['text'] } : outcome;
+          return outcome.kind === 'sent' ? { kind: 'sent', sentKinds: ['text'], messageIds: [outcome.messageId] } : outcome;
         },
       }));
     };
@@ -478,6 +482,7 @@ export function createSendMessagesToThread<TTarget>(
       if (item.kind === 'skip') continue;
       const itemNumber = index + 1;
       let isWholeItemDelivered = true;
+      let isItemListed = false;
       for (const [messageIndex, message] of getItemMessages(item).entries()) {
         const isNeverStarted = signal?.aborted === true;
         const settled = isNeverStarted
@@ -497,7 +502,13 @@ export function createSendMessagesToThread<TTarget>(
         if (outcome.kind === 'sent') {
           landed += 1;
           deliveredKinds.push(...outcome.sentKinds);
-          if (outcome.messageId !== undefined) sentMessageIds.push(outcome.messageId);
+          if (item.kind === 'text') sentMessageIds.push(...outcome.messageIds);
+          const [firstMessageId] = outcome.messageIds;
+          // Listed at once, not after the item: a batch stopped between two parts of a text has this item on the list already.
+          if (!isItemListed && firstMessageId !== undefined) {
+            isItemListed = true;
+            sentItems.push({ itemNumber, messageId: firstMessageId });
+          }
         } else {
           isWholeItemDelivered = false;
           noteUndelivered({

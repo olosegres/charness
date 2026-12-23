@@ -1,0 +1,33 @@
+/**
+ * @description The message ids a send result names (`send_messages_to_user`, `answer_request`): an agent that learns the id of what it
+ * posted can reply to it later (`reply_to`), so its reminder of an unanswered question opens that question in one tap instead of leaving
+ * the person to search for it under the bot's later lines. Pure; agent-facing English.
+ */
+
+/** One item of a send call that landed: its place in the call (from 1) and the id of the first message it became. */
+export interface SentItem {
+  itemNumber: number;
+  messageId: number;
+}
+
+/** The most ids a result lists one by one; past it, the first and the last stand for them, so a long digest stays one short line. */
+const maxListedSentIds = 10;
+
+/**
+ * @description The line naming the ids of the items that landed, out of `itemCount` items of the call: a range past
+ * {@link maxListedSentIds}; with item numbers when some item has no id (a bare list would pair ids and items wrong); else the ids alone.
+ * `null` when nothing landed.
+ */
+export function formatSentIdsLine(sentItems: readonly SentItem[], itemCount: number): string | null {
+  if (sentItems.length === 0) return null;
+  const messageIds = sentItems.map((item) => item.messageId);
+  if (messageIds.length > maxListedSentIds) return `Message ids: ${messageIds[0]} … ${messageIds[messageIds.length - 1]} (${messageIds.length} items).`;
+  if (sentItems.length < itemCount) return `Message ids: ${sentItems.map((item) => `item ${item.itemNumber}: ${item.messageId}`).join(', ')}.`;
+  return `Message ${messageIds.length === 1 ? 'id' : 'ids'}: ${messageIds.join(', ')}.`;
+}
+
+/** @description `resultText` with the id line after it: behind a space when the result is one line, on a line of its own otherwise. */
+export function appendSentIdsLine(resultText: string, idsLine: string | null): string {
+  if (idsLine === null) return resultText;
+  return `${resultText}${resultText.includes('\n') ? '\n' : ' '}${idsLine}`;
+}

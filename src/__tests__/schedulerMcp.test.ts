@@ -196,7 +196,7 @@ describe('the bot-MCP tool digest (lifecycle plan L4)', () => {
       unpinMessages: async () => [],
       deleteMessage: async () => {},
       sendFilesToThread: async () => ({ ok: true, summary: 'unused', sentKinds: [] }),
-      sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [] }),
+      sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [], sentItems: [] }),
       compactConversation: () => ({ ok: true, message: 'unused' }),
       answerRequest: async () => ({ ok: false, error: 'unused' }),
       whenSessionsRestored: async () => {},
@@ -415,7 +415,7 @@ describe('createSchedulerMcpServer port binding', () => {
       unpinMessages: async () => [],
       deleteMessage: async () => {},
       sendFilesToThread: async () => ({ ok: true, summary: 'unused', sentKinds: [] }),
-      sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [] }),
+      sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [], sentItems: [] }),
       compactConversation: () => ({ ok: true, message: 'unused' }),
       answerRequest: async () => ({ ok: false, error: 'unused' }),
       whenSessionsRestored: async () => {},
@@ -1173,7 +1173,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     const deleteCalls: Array<{ threadKey: string; messageId: number }> = [];
     const defaultSendMessagesToThread: SendMessagesToThread = async (threadKey, options) => {
       if (threadKey !== threadAKey) return { ok: false, error: `invalid threadKey "${threadKey}"` };
-      return { ok: true, summary: `Delivered ${options.messages.length} messages to the topic.`, undeliveredCount: 0, sentMessageIds: [] };
+      return { ok: true, summary: `Delivered ${options.messages.length} messages to the topic.`, undeliveredCount: 0, sentMessageIds: [], sentItems: [] };
     };
     const messageSendHandler = { current: defaultSendMessagesToThread };
     const sendMessagesToThread: SendMessagesToThread = (threadKey, options) => {
@@ -1359,7 +1359,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     fixture.messageSendHandler.current = async () => {
       markCallStarted();
       await released;
-      return { ok: true, summary: 'Delivered 1 message', sentMessageIds: [1], undeliveredCount: 0 };
+      return { ok: true, summary: 'Delivered 1 message', sentMessageIds: [1], sentItems: [], undeliveredCount: 0 };
     };
     let markCallHeadersReceived: () => void = () => {};
     const callHeadersReceived = new Promise<void>((resolve) => { markCallHeadersReceived = resolve; });
@@ -1437,7 +1437,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       runCount += 1;
       for (const waiter of runWaiters.filter((candidate) => runCount >= candidate.count)) waiter.resolve();
       if (runCount <= heldCount) await new Promise<void>((resolve) => { releases.push(resolve); });
-      return { ok: true, summary: 'Delivered 1 message', sentMessageIds: [1], undeliveredCount: 0 };
+      return { ok: true, summary: 'Delivered 1 message', sentMessageIds: [1], sentItems: [], undeliveredCount: 0 };
     };
     return {
       getRunCount: () => runCount,
@@ -1947,7 +1947,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     });
 
     it('partly delivered with end_turn: true → no confirmation; the result says the turn goes on', async () => {
-      fixture.messageSendHandler.current = async () => ({ ok: true, summary: 'Delivered 1 of 2 messages: 1 text.', undeliveredCount: 1, sentMessageIds: [7] });
+      fixture.messageSendHandler.current = async () => ({ ok: true, summary: 'Delivered 1 of 2 messages: 1 text.', undeliveredCount: 1, sentMessageIds: [7], sentItems: [] });
       const result = await callSend({ messages: ['done', 'details'], end_turn: true });
       assert.notEqual(result.isError, true);
       assert.ok(!firstText(result).includes(sendEndTurnConfirmation));
@@ -1959,7 +1959,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       const failed = await callSend({ messages: ['done'], end_turn: true });
       assert.equal(failed.isError, true);
       assert.ok(!JSON.stringify(failed).includes(sendEndTurnConfirmation));
-      fixture.messageSendHandler.current = async () => ({ ok: false, kind: 'deliveryUnknown', error: 'The connection dropped.', sentMessageIds: [], certainlyMissingCount: 0 });
+      fixture.messageSendHandler.current = async () => ({ ok: false, kind: 'deliveryUnknown', error: 'The connection dropped.', sentMessageIds: [], sentItems: [], certainlyMissingCount: 0 });
       const unknown = await callSend({ messages: ['done'], end_turn: true });
       assert.ok(!JSON.stringify(unknown).includes(sendEndTurnConfirmation));
     });

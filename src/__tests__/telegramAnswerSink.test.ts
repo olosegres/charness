@@ -23,7 +23,7 @@ const alertMessageId = 555;
 /** Sink deps whose primitives are inert unless a test overrides them: no pin lands, nothing is remembered. */
 function createDeps(overrides: Partial<TelegramAnswerSinkDeps>): TelegramAnswerSinkDeps {
   return {
-    sendMessages: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [] }),
+    sendMessages: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [], sentItems: [] }),
     postAlert: async () => null,
     pinMessage: async () => false,
     unpinMessage: async () => {},
@@ -72,7 +72,7 @@ describe('createTelegramAnswerSink', () => {
     const sink = createTelegramAnswerSink(createDeps({
       sendMessages: async (threadKey, options) => {
         calls.push({ threadKey, options });
-        return { ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [101] };
+        return { ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [101], sentItems: [] };
       },
     }));
 
@@ -82,7 +82,7 @@ describe('createTelegramAnswerSink', () => {
 
   it('reports a partial delivery as a success with a warning, so the agent knows part is missing', async () => {
     const summary = 'Delivered 2 of 3 messages to the topic (1 failed to send).';
-    const partial: SendMessagesToThreadResult = { ok: true, summary, undeliveredCount: 1, sentMessageIds: [101, 103] };
+    const partial: SendMessagesToThreadResult = { ok: true, summary, undeliveredCount: 1, sentMessageIds: [101, 103], sentItems: [] };
     const sink = createTelegramAnswerSink(createDeps({ sendMessages: async () => partial }));
 
     assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, warning: summary, messageIds: [101, 103] });
@@ -91,7 +91,7 @@ describe('createTelegramAnswerSink', () => {
   it('pins the FIRST message of a delivered answer and remembers it as the latest pinned answer', async () => {
     const pins = createPinRecorder();
     const sink = createTelegramAnswerSink(createDeps({
-      sendMessages: async () => ({ ok: true, summary: 'Delivered 2 messages.', undeliveredCount: 0, sentMessageIds: [101, 102] }),
+      sendMessages: async () => ({ ok: true, summary: 'Delivered 2 messages.', undeliveredCount: 0, sentMessageIds: [101, 102], sentItems: [] }),
       ...pins.deps,
     }));
 
@@ -102,7 +102,7 @@ describe('createTelegramAnswerSink', () => {
   it('a new answer takes the pin over: the previous answer is unpinned AFTER the new pin is up', async () => {
     const pins = createPinRecorder(77);
     const sink = createTelegramAnswerSink(createDeps({
-      sendMessages: async () => ({ ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [101] }),
+      sendMessages: async () => ({ ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [101], sentItems: [] }),
       ...pins.deps,
     }));
 
@@ -114,7 +114,7 @@ describe('createTelegramAnswerSink', () => {
   it('a pin that fails leaves the previous answer pinned and remembered — nothing was replaced', async () => {
     const pins = createPinRecorder(77, false);
     const sink = createTelegramAnswerSink(createDeps({
-      sendMessages: async () => ({ ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [101] }),
+      sendMessages: async () => ({ ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [101], sentItems: [] }),
       ...pins.deps,
     }));
 
@@ -128,7 +128,7 @@ describe('createTelegramAnswerSink', () => {
     const pins = createPinRecorder(undefined, true, true);
     let nextMessageId = 101;
     const sink = createTelegramAnswerSink(createDeps({
-      sendMessages: async () => ({ ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [nextMessageId++] }),
+      sendMessages: async () => ({ ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [nextMessageId++], sentItems: [] }),
       ...pins.deps,
     }));
 
@@ -140,7 +140,7 @@ describe('createTelegramAnswerSink', () => {
   it('an answer whose text sends all failed pins nothing; a failed send never touches the pins', async () => {
     const pins = createPinRecorder(77);
     const nothingLanded = createTelegramAnswerSink(createDeps({
-      sendMessages: async () => ({ ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [] }),
+      sendMessages: async () => ({ ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [], sentItems: [] }),
       ...pins.deps,
     }));
     await nothingLanded.deliverAnswer(topicKey, delivery);
@@ -154,7 +154,7 @@ describe('createTelegramAnswerSink', () => {
   it('an answer whose delivery outcome is unknown is reported delivered with a plain warning — not an error the agent would answer by sending it again blindly — and nothing is pinned when no part of it is known to have landed', async () => {
     const pins = createPinRecorder(77);
     const sink = createTelegramAnswerSink(createDeps({
-      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: 'Delivered 0 messages before a message\'s delivery outcome became unknown', sentMessageIds: [], certainlyMissingCount: 0 }),
+      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: 'Delivered 0 messages before a message\'s delivery outcome became unknown', sentMessageIds: [], sentItems: [], certainlyMissingCount: 0 }),
       ...pins.deps,
     }));
 
@@ -167,7 +167,7 @@ describe('createTelegramAnswerSink', () => {
   it('an answer whose LATER part has an unknown outcome pins the first part, which landed: the notification still goes out', async () => {
     const pins = createPinRecorder(77);
     const sink = createTelegramAnswerSink(createDeps({
-      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: 'Delivered 1 message before a message\'s delivery outcome became unknown', sentMessageIds: [101], certainlyMissingCount: 0 }),
+      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: 'Delivered 1 message before a message\'s delivery outcome became unknown', sentMessageIds: [101], sentItems: [], certainlyMissingCount: 0 }),
       ...pins.deps,
     }));
 
@@ -178,7 +178,7 @@ describe('createTelegramAnswerSink', () => {
   it('an answer cut by the time limit does not tell the agent two opposite things: only the unconfirmed part must not be repeated, the unsent rest must be sent', async () => {
     const detail = 'Delivered 1 of 2 messages (1 of unknown outcome): 1 text.\nItem 1 (text "Report"), part 2 of 3 (starting "b"): delivery unknown — no answer\nNot sent, the time of this call ran out: item 1 (from part 3 of 3, starting "c"). Send it in another call, only from there on.';
     const sink = createTelegramAnswerSink(createDeps({
-      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: detail, sentMessageIds: [101], certainlyMissingCount: 1 }),
+      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: detail, sentMessageIds: [101], sentItems: [], certainlyMissingCount: 1 }),
     }));
 
     const result = await sink.deliverAnswer(topicKey, delivery);
@@ -191,7 +191,7 @@ describe('createTelegramAnswerSink', () => {
   it('an answer is sent under its own name in the journal and within the time its agent\'s client waits; the bot\'s own notice has no client', async () => {
     const calls: SendMessagesToThreadOptions[] = [];
     const sink = createTelegramAnswerSink(createDeps({
-      sendMessages: async (_threadKey, options) => { calls.push(options); return { ok: true, summary: 'ok', undeliveredCount: 0, sentMessageIds: [] }; },
+      sendMessages: async (_threadKey, options) => { calls.push(options); return { ok: true, summary: 'ok', undeliveredCount: 0, sentMessageIds: [], sentItems: [] }; },
     }));
     await sink.deliverAnswer(topicKey, { ...delivery, clientTimeoutMs: 60_000 });
     await sink.deliverAnswer(topicKey, delivery);
@@ -202,7 +202,7 @@ describe('createTelegramAnswerSink', () => {
 
   it('a pin Telegram never answers does not hold a delivered answer past the time its agent\'s client waits', async () => {
     const sink = createTelegramAnswerSink(createDeps({
-      sendMessages: async () => ({ ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [101] }),
+      sendMessages: async () => ({ ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [101], sentItems: [] }),
       pinMessage: () => new Promise(() => {}),
     }));
     const clientTimeoutMs = 900;

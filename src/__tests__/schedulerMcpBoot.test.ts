@@ -83,7 +83,7 @@ function createBotMcpHandle(): SchedulerMcpHandle {
     unpinMessages: async () => [],
     deleteMessage: async () => {},
     sendFilesToThread: async () => ({ ok: true, summary: 'unused', sentKinds: [] }),
-    sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [] }),
+    sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [], sentItems: [] }),
     compactConversation: () => ({ ok: true, message: 'unused' }),
     answerRequest: async () => ({ ok: false, error: 'unused' }),
     whenSessionsRestored: async () => {},

@@ -47,9 +47,10 @@ export interface SendFilesToThreadOptions {
  * extension suggests (`as_file`, a photo Telegram would shrink or refuse, or an album that fell back to documents all send documents).
  * A failure carries `isRetryable: true` when the delivery itself failed for a reason that may pass — an upload that did not finish
  * ({@link FileUploadUnfinishedError}) or an error the injected `checkIsRetryableError` says may pass — so sending it again is safe.
+ * `messageIds` are the messages of the topic the files became, in order; a surface without such ids (a Jira issue) leaves them out.
  */
 export type SendFilesToThreadResult =
-  | { ok: true; summary: string; sentKinds: FileSendKind[] }
+  | { ok: true; summary: string; sentKinds: FileSendKind[]; messageIds?: number[] }
   | { ok: false; error: string; isRetryable?: boolean }
   | { ok: false; kind: 'deliveryUnknown'; error: string };
 
@@ -626,8 +627,9 @@ export function createSendFilesToThread<TTarget>(
             }
           }
           const summary = `Sent ${items.length} ${items.length === 1 ? 'file' : 'files'}: ${formatSentKinds(sentKinds)}.`;
+          const { messageIds } = gatewayResult;
           try {
-            await deps.recordMessageIds(deliveryTarget, gatewayResult.messageIds);
+            await deps.recordMessageIds(deliveryTarget, messageIds);
           } catch (error) {
             const errorMessage = error instanceof Error ? error.message : 'unknown error';
             return {
@@ -637,9 +639,10 @@ export function createSendFilesToThread<TTarget>(
                 `${messageIdRecordingWarning}: ${errorMessage}`,
               ),
               sentKinds,
+              messageIds,
             };
           }
-          return { ok: true, summary, sentKinds };
+          return { ok: true, summary, sentKinds, messageIds };
         }, options.signal);
       })();
     } catch (error) {
@@ -674,12 +677,11 @@ export function createSendFilesToThread<TTarget>(
     if (closeError !== null) {
       return operationResult.ok
         ? {
-          ok: true,
+          ...operationResult,
           summary: appendFileSendWarning(
             operationResult.summary,
             `${descriptorCleanupWarning}: ${closeError}`,
           ),
-          sentKinds: operationResult.sentKinds,
         }
         : { ...operationResult, error: `${operationResult.error}; ${closeError}` };
     }
