@@ -8,13 +8,14 @@
  * confirmed; at the second the answer is DUE, and a send that has still not settled is of unknown outcome.
  */
 
-/** The longest the send in flight gets to settle once sending stopped, and the part of a short timeout it may take. */
-const settleMaxMs = 20_000;
-const settleShare = 1 / 3;
+/** How long the send in flight gets to settle once sending stopped. */
+const settleMs = 20_000;
 
-/** How long before the client gives up the answer is due, and the part of a short timeout it may take. */
-const answerMarginMaxMs = 5_000;
-const answerMarginShare = 1 / 10;
+/** How long before the client gives up the answer is due. */
+const answerMarginMs = 5_000;
+
+/** The shortest wait that has room for both in full: the shortest a real client waits. A shorter one (a test's) scales them down. */
+const fullMarginsTimeoutMs = 60_000;
 
 /** What {@link SendTimeLimit.settleInTime} resolves for a send that had not settled when the answer was due. */
 export const sendNotSettled = Symbol('sendNotSettled');
@@ -32,8 +33,9 @@ export interface SendTimeLimit {
 
 /** @description When sending stops and when the answer is due, for a client that waits `clientTimeoutMs`. */
 export function getSendTimeLimits(clientTimeoutMs: number): { stopSendingAtMs: number; answerDueAtMs: number } {
-  const answerDueAtMs = clientTimeoutMs - Math.min(answerMarginMaxMs, clientTimeoutMs * answerMarginShare);
-  return { answerDueAtMs, stopSendingAtMs: answerDueAtMs - Math.min(settleMaxMs, clientTimeoutMs * settleShare) };
+  const scale = Math.min(1, clientTimeoutMs / fullMarginsTimeoutMs);
+  const answerDueAtMs = clientTimeoutMs - answerMarginMs * scale;
+  return { answerDueAtMs, stopSendingAtMs: answerDueAtMs - settleMs * scale };
 }
 
 /**
@@ -64,4 +66,18 @@ export function startSendTimeLimit(clientTimeoutMs: number | undefined, callerSi
       clearTimeout(dueTimer);
     },
   };
+}
+
+/** @description Run `send` against the clock of one call ({@link startSendTimeLimit}), which stops when the answer is ready. */
+export async function runWithinSendTimeLimit<TResult>(
+  clientTimeoutMs: number | undefined,
+  callerSignal: AbortSignal | undefined,
+  send: (timeLimit: SendTimeLimit) => Promise<TResult>,
+): Promise<TResult> {
+  const timeLimit = startSendTimeLimit(clientTimeoutMs, callerSignal);
+  try {
+    return await send(timeLimit);
+  } finally {
+    timeLimit.dispose();
+  }
 }

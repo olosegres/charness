@@ -27,7 +27,7 @@ import {
 } from '../utils/claudeProfilesAnswer';
 import { workerRoleIds, type WorkerRoleId } from '../utils/workerRoles';
 import type { SendFilesToThread, SendFilesToThreadOptions, SendFilesToThreadResult } from '../utils/fileSendService';
-import { sendNotSettled, startSendTimeLimit } from '../utils/sendTimeLimit';
+import { runWithinSendTimeLimit, sendNotSettled } from '../utils/sendTimeLimit';
 import { defaultMcpCallTimeoutMs, mcpCallTimeoutHeader, readMcpCallTimeoutMs } from './mcpClientTimeout';
 import { telegramPhotoMaxSidePx } from '../utils/fileSendPlan';
 import { formatIsoLocalOffset } from '../utils/isoTimestamp';
@@ -1352,29 +1352,29 @@ function registerSchedulerTools(server: ToolRegistrar, deps: SchedulerMcpDeps, s
  * @description Send the files, and answer before the client gives up on the call (`utils/sendTimeLimit.ts`): an upload that did not
  * finish in time is taken back and certainly did not arrive; one Telegram has but did not confirm in time is of unknown outcome.
  */
-async function sendFilesWithinClientTimeout(
+function sendFilesWithinClientTimeout(
   sendFilesToThread: SendFilesToThread,
   threadKey: string,
   options: SendFilesToThreadOptions,
   clientTimeoutMs: number,
 ): Promise<SendFilesToThreadResult> {
-  const timeLimit = startSendTimeLimit(clientTimeoutMs, options.signal);
-  try {
-    const result = await timeLimit.settleInTime(sendFilesToThread(threadKey, { ...options, signal: timeLimit.signal }));
-    if (result !== sendNotSettled) return result;
-    console.warn(`[send] ${threadKey} send_file_to_user (${options.paths.join(', ')}): delivery unknown — no answer from Telegram when the time of the call ran out`);
-    return {
-      ok: false,
-      kind: 'deliveryUnknown',
-      error: 'Telegram did not confirm the delivery before the time of this call ran out: it may already be in the topic. Do not send it again unless the user says it is missing.',
-    };
-  } catch (error) {
-    if (!timeLimit.checkIsTimeUp() || !checkIsAbortError(error)) throw error;
-    console.warn(`[send] ${threadKey} send_file_to_user (${options.paths.join(', ')}): not sent — the time of the call ran out before the upload finished`);
-    return { ok: false, error: 'Not sent: the time of this call ran out before the upload finished, so nothing reached the topic. The connection is slow, or the topic\'s queue is long: try again later, or with a smaller file.' };
-  } finally {
-    timeLimit.dispose();
-  }
+  return runWithinSendTimeLimit(clientTimeoutMs, options.signal, async (timeLimit) => {
+    const journalPrefix = `[send] ${threadKey} send_file_to_user (${options.paths.join(', ')})`;
+    try {
+      const result = await timeLimit.settleInTime(sendFilesToThread(threadKey, { ...options, signal: timeLimit.signal }));
+      if (result !== sendNotSettled) return result;
+      console.warn(`${journalPrefix}: delivery unknown — no answer from Telegram when the time of the call ran out`);
+      return {
+        ok: false,
+        kind: 'deliveryUnknown',
+        error: 'Telegram did not confirm the delivery before the time of this call ran out: it may already be in the topic. Do not send it again unless the user says it is missing.',
+      };
+    } catch (error) {
+      if (!timeLimit.checkIsTimeUp() || !checkIsAbortError(error)) throw error;
+      console.warn(`${journalPrefix}: not sent — the time of the call ran out before the upload finished`);
+      return { ok: false, error: 'Not sent: the time of this call ran out before the upload finished, so nothing reached the topic. The connection is slow, or the topic\'s queue is long: try again later, or with a smaller file.' };
+    }
+  });
 }
 
 /**
@@ -1492,13 +1492,12 @@ function registerMessageSendTool(
             },
       );
 
-      const result = await deps.sendMessagesToThread(resolved.threadKey, {
+      const result = await runWithinSendTimeLimit(clientTimeoutMs, signal, (timeLimit) => deps.sendMessagesToThread(resolved.threadKey, {
         messages: items,
         ...(scope.kind === 'dir' ? { authorizedWorkDir: scope.directory } : {}),
-        signal,
-        clientTimeoutMs,
+        timeLimit,
         origin: 'send_messages_to_user',
-      });
+      }));
       if (result.ok) {
         // The `end_turn` line: the confirmation the bot's Claude hook ends the turn on, only when every item landed (TGC-69).
         const endTurnLine = getSendEndTurnResultLine({ isEndTurn: args[sendEndTurnArgumentName] === true, undeliveredCount: result.undeliveredCount });

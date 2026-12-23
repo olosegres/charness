@@ -70,16 +70,12 @@ export interface SendMessagesToThreadOptions {
    */
   authorizedWorkDir?: string;
   /**
-   * Optional cancellation — checked between items (best-effort, coarse) AND
-   * caught when an in-flight attachment send rejects with it, so either way the
-   * caller gets the structured "cancelled after delivering N" result.
+   * The clock of the call this batch is sent for, started and ended by the caller (`sendTimeLimit.ts`): the batch stops in time to
+   * answer before the agent's client gives up, and when the client cancels. The cancellation is checked between items (best-effort,
+   * coarse) AND caught when an in-flight attachment send rejects with it, so either way the caller gets the structured "cancelled
+   * after delivering N" result. Absent: nobody waits, and the batch takes as long as it takes.
    */
-  signal?: AbortSignal;
-  /**
-   * How long the caller's MCP client waits for this call: the batch stops in time to answer before it gives up
-   * (`sendTimeLimit.ts`). Absent: nobody waits with a timeout, and the batch takes as long as it takes.
-   */
-  clientTimeoutMs?: number;
+  timeLimit?: SendTimeLimit;
   /** What sends the batch, for the journal: the tool's name, or the request it answers. */
   origin?: string;
 }
@@ -315,7 +311,7 @@ async function sendWithRetry(
  * and letting that escape hid how many messages had already landed (the agent's
  * natural retry then posted them twice). The cancellation names the items not sent.
  *
- * A client that waits only so long (`clientTimeoutMs`) gets its answer before it gives up ({@link startSendTimeLimit}): the batch
+ * A client that waits only so long gets its answer before it gives up ({@link SendMessagesToThreadOptions.timeLimit}): the batch
  * stops, takes back what has not left, and names every item it did not send. That is a partial delivery, not a cancellation: the
  * agent reads it and sends the rest in another call.
  *
@@ -334,11 +330,7 @@ async function sendWithRetry(
 export function createSendMessagesToThread<TTarget>(
   deps: SendMessagesToThreadDeps<TTarget>,
 ): SendMessagesToThread {
-  const sendBatch = async (
-    threadKey: string,
-    { messages, authorizedWorkDir, origin }: SendMessagesToThreadOptions,
-    timeLimit: SendTimeLimit,
-  ): Promise<SendMessagesToThreadResult> => {
+  return async (threadKey, { messages, authorizedWorkDir, origin, timeLimit = startSendTimeLimit(undefined, undefined) }) => {
     const normalized: DeliverableMessageItem[] = [];
     for (const rawItem of messages) {
       const item = normalizeDiscreteMessageItem(rawItem);
@@ -479,14 +471,5 @@ export function createSendMessagesToThread<TTarget>(
     }
 
     return buildResult([]);
-  };
-
-  return async (threadKey, options) => {
-    const timeLimit = startSendTimeLimit(options.clientTimeoutMs, options.signal);
-    try {
-      return await sendBatch(threadKey, options, timeLimit);
-    } finally {
-      timeLimit.dispose();
-    }
   };
 }

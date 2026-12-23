@@ -885,6 +885,8 @@ interface ServerFixture {
   fileSendCalls: Array<{ threadKey: string; options: SendFilesToThreadOptions }>;
   fileSendHandler: { current: SendFilesToThread };
   messageSendCalls: Array<{ threadKey: string; options: SendMessagesToThreadOptions }>;
+  /** How long the client of each `answer_request` call waits, as the server read it. */
+  answerWaits: Array<number | undefined>;
   messageSendHandler: { current: SendMessagesToThread };
   /** What each `claude_profiles` call asked for (`null` = omitted). */
   claudeProfilesCalls: ClaudeProfilesQuery[];
@@ -1163,6 +1165,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     // MCP-layer mapping in registerMessageSendTool (`as_file`→`asFile`, dir-scope
     // `authorizedWorkDir` injection) is observable at this boundary.
     const messageSendCalls: Array<{ threadKey: string; options: SendMessagesToThreadOptions }> = [];
+    const answerWaits: Array<number | undefined> = [];
     const claudeProfilesCalls: ClaudeProfilesQuery[] = [];
     const claudeProfilesAnswers = createClaudeProfilesAnswerMemo();
     const unpinCalls: Array<{ threadKey: string; messageIds: number[] }> = [];
@@ -1194,7 +1197,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       sendFilesToThread,
       sendMessagesToThread,
       compactConversation: () => ({ ok: true, message: 'unused' }),
-      answerRequest: async () => ({ ok: false, error: 'unused' }),
+      answerRequest: async (args) => { answerWaits.push(args.clientTimeoutMs); return { ok: false, error: 'unused' }; },
       whenSessionsRestored: async () => {},
       getSecret: async () => secret,
       // `claude_profiles`: a canned report that records what it was asked for — the pick follows the query the way the
@@ -1260,6 +1263,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       fileSendCalls,
       fileSendHandler,
       messageSendCalls,
+      answerWaits,
       messageSendHandler,
     };
   }
@@ -2371,8 +2375,9 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       for (const [headerValue, expected] of [[undefined, 60_000], ['290000', 290_000], ['soon', 60_000], ['0', 60_000], ['1e9', 60_000]] as const) {
         const client = await buildClient(fixture.handle.port, token, undefined, undefined, headerValue === undefined ? {} : { 'x-charness-mcp-call-timeout-ms': headerValue });
         try {
+          await client.callTool({ name: 'answer_request', arguments: { requestId: 'req_AbCd1234', kind: 'final', body: 'hi' } });
+          assert.equal(fixture.answerWaits.at(-1), expected, `${headerValue}`);
           await client.callTool({ name: 'send_messages_to_user', arguments: { messages: ['hi'] } });
-          assert.equal(fixture.messageSendCalls.at(-1)?.options.clientTimeoutMs, expected, `${headerValue}`);
           assert.equal(fixture.messageSendCalls.at(-1)?.options.origin, 'send_messages_to_user');
         } finally {
           await client.close();

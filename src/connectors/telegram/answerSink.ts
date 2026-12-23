@@ -3,7 +3,7 @@ import type { RequestAlertReason } from '../../requests/types';
 import { keyToString, type SessionKey } from '../../sessionKey';
 import { KeyLock } from '../../state';
 import type { SendMessagesToThread, SendMessagesToThreadResult } from '../../utils/messageSendService';
-import { startSendTimeLimit, type SendTimeLimit } from '../../utils/sendTimeLimit';
+import { runWithinSendTimeLimit, type SendTimeLimit } from '../../utils/sendTimeLimit';
 
 /**
  * @name TelegramAnswerSinkDeps
@@ -91,18 +91,15 @@ export function createTelegramAnswerSink(deps: TelegramAnswerSinkDeps): AnswerSi
   }
 
   return {
-    async deliverAnswer(key, delivery) {
-      const timeLimit = startSendTimeLimit(delivery.clientTimeoutMs, undefined);
-      try {
+    deliverAnswer(key, delivery) {
+      return runWithinSendTimeLimit(delivery.clientTimeoutMs, undefined, async (timeLimit) => {
         const result = await deps.sendMessages(keyToString(key), {
           messages: [delivery.body],
           origin: `answer to request ${delivery.requestId}`,
-          ...(delivery.clientTimeoutMs === undefined ? {} : { clientTimeoutMs: delivery.clientTimeoutMs }),
+          timeLimit,
         });
-        return await settleAnswer(key, result, timeLimit);
-      } finally {
-        timeLimit.dispose();
-      }
+        return settleAnswer(key, result, timeLimit);
+      });
     },
 
     async deliverAlert(key, alert) {

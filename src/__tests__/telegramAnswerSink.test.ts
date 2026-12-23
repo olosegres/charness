@@ -77,7 +77,7 @@ describe('createTelegramAnswerSink', () => {
     }));
 
     assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, messageIds: [101] }, 'the bot rewrites its own notice later by it (/sleep)');
-    assert.deepEqual(calls, [{ threadKey: keyToString(topicKey), options: { messages: ['**Done.**'], origin: `answer to request ${delivery.requestId}` } }]);
+    assert.deepEqual(calls.map(({ threadKey, options }) => ({ threadKey, messages: options.messages })), [{ threadKey: keyToString(topicKey), messages: ['**Done.**'] }]);
   });
 
   it('reports a partial delivery as a success with a warning, so the agent knows part is missing', async () => {
@@ -192,10 +192,9 @@ describe('createTelegramAnswerSink', () => {
     }));
     await sink.deliverAnswer(topicKey, { ...delivery, clientTimeoutMs: 60_000 });
     await sink.deliverAnswer(topicKey, delivery);
-    assert.deepEqual(calls, [
-      { messages: [delivery.body], origin: `answer to request ${delivery.requestId}`, clientTimeoutMs: 60_000 },
-      { messages: [delivery.body], origin: `answer to request ${delivery.requestId}` },
-    ]);
+    const sent = { messages: [delivery.body], origin: `answer to request ${delivery.requestId}` };
+    assert.deepEqual(calls.map(({ timeLimit, ...rest }) => rest), [sent, sent]);
+    assert.deepEqual(calls.map(({ timeLimit }) => timeLimit?.signal !== undefined), [true, false], 'only the agent\'s answer can be stopped by the clock');
   });
 
   it('a pin Telegram never answers does not hold a delivered answer past the time its agent\'s client waits', async () => {
@@ -203,7 +202,7 @@ describe('createTelegramAnswerSink', () => {
       sendMessages: async () => ({ ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [101] }),
       pinMessage: () => new Promise(() => {}),
     }));
-    const clientTimeoutMs = 300;
+    const clientTimeoutMs = 900;
     const clientGaveUp = new Promise<string>((resolve) => { setTimeout(() => resolve('the client gave up'), clientTimeoutMs); });
     assert.deepEqual(await Promise.race([sink.deliverAnswer(topicKey, { ...delivery, clientTimeoutMs }), clientGaveUp]), { ok: true, messageIds: [101] });
   });

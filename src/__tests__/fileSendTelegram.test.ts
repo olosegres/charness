@@ -38,6 +38,7 @@ import {
   type SendFilesToThreadDeps,
 } from '../utils/fileSendService';
 import { createSendMessagesToThread } from '../utils/messageSendService';
+import { startSendTimeLimit } from '../utils/sendTimeLimit';
 import { checkIsTelegramFailureRetryable } from '../connectors/telegram/telegramFailureRetry';
 import { assertDescriptorOpen, assertDescriptorReleased, captureDescriptor, type CapturedDescriptor } from './fileDescriptorProbe';
 import {
@@ -1397,7 +1398,7 @@ test('a refusal that comes after sending stopped keeps its reason: the file was 
     assert.deepEqual(await sendFiles('thread-key', { paths: ['clip.mp4'], signal: stop.signal }), { ok: false, error: '400: Bad Request: wrong file dimensions' });
 
     stop = new AbortController();
-    const batch = await sendMessages('thread-key', { messages: [{ path: 'clip.mp4' }, 'after'], signal: stop.signal });
+    const batch = await sendMessages('thread-key', { messages: [{ path: 'clip.mp4' }, 'after'], timeLimit: startSendTimeLimit(undefined, stop.signal) });
     const text = batch.ok ? batch.summary : batch.error;
     assert.match(text, /\nItem 1 \(clip\.mp4\): not delivered — 400: Bad Request: wrong file dimensions\./);
     assert.match(text, /not sent: item 2\./, 'only the item that never left is «not sent»');

@@ -30,6 +30,7 @@ import type {
 } from '../utils/fileSendService';
 import { classifyFileSendKind } from '../utils/fileSendPlan';
 import { getAbortError } from '../utils';
+import { startSendTimeLimit } from '../utils/sendTimeLimit';
 import { streamedOutputLandingLimitMs } from '../utils/streamedOutputLanding';
 
 interface FileCall {
@@ -158,7 +159,7 @@ test('an already-aborted signal delivers nothing', async () => {
   const { service, recorder } = createService();
   const controller = new AbortController();
   controller.abort();
-  const result = await service('-100:1', { messages: ['x', 'y'], signal: controller.signal });
+  const result = await service('-100:1', { messages: ['x', 'y'], timeLimit: startSendTimeLimit(undefined, controller.signal) });
   assert.equal(result.ok, false);
   assert.equal(!result.ok && result.error, 'cancelled after delivering 0 messages; not sent: items 1, 2.');
   assert.equal(recorder.sent.length, 0);
@@ -187,7 +188,7 @@ test('cancellation between messages stops further delivery', async () => {
   });
   const result = await service('-100:1', {
     messages: ['first', 'second'],
-    signal: controller.signal,
+    timeLimit: startSendTimeLimit(undefined, controller.signal),
   });
   assert.deepEqual(recorder.sent, ['first']);
   assert.equal(result.ok, false);
@@ -346,7 +347,7 @@ test('an abort DURING an attachment send comes back as the structured cancellati
 
   const result = await service('-100:1', {
     messages: ['intro', { path: 'chart.png' }, 'outro'],
-    signal: controller.signal,
+    timeLimit: startSendTimeLimit(undefined, controller.signal),
   });
 
   assert.deepEqual(recorder.sent, ['intro'], 'only the pre-abort text landed');
@@ -368,7 +369,7 @@ test('an abort carrying a custom reason is still a graceful cancellation', async
 
   const result = await service('-100:1', {
     messages: ['intro', { path: 'chart.png' }],
-    signal: controller.signal,
+    timeLimit: startSendTimeLimit(undefined, controller.signal),
   });
 
   assert.equal(result.ok, false);
@@ -409,7 +410,7 @@ test('a cancelled call does not send a failed message again', async () => {
   });
   const warned = mock.method(console, 'warn', () => {});
   try {
-    const result = await service('-100:1', { messages: ['first', 'second'], signal: controller.signal });
+    const result = await service('-100:1', { messages: ['first', 'second'], timeLimit: startSendTimeLimit(undefined, controller.signal) });
     assert.equal(calls, 1);
     assert.match(!result.ok ? result.error : '', /^cancelled after delivering 0 messages; not sent: item 2\.\nItem 1 \(text "first"\): not delivered — Bad Gateway\./);
   } finally {
@@ -436,7 +437,7 @@ test('an aborted batch still reports deliveryUnknown when the file send returns 
 
   const result = await service('-100:1', {
     messages: ['intro', { path: 'chart.png' }],
-    signal: controller.signal,
+    timeLimit: startSendTimeLimit(undefined, controller.signal),
   });
 
   assert.equal(result.ok, false);
@@ -454,7 +455,7 @@ test('cancellation stops a following attachment send', async () => {
   });
   const result = await service('-100:1', {
     messages: ['first', { path: 'a.png' }],
-    signal: controller.signal,
+    timeLimit: startSendTimeLimit(undefined, controller.signal),
   });
   assert.equal(recorder.fileCalls.length, 0);
   assert.equal(result.ok, false);
@@ -784,7 +785,7 @@ test('a batch longer than its client waits stops in time: what landed is counted
       ]),
     });
     let result: SendMessagesToThreadResult | null = null;
-    void service('-100:1', { messages: ['a', 'b', 'c', 'd', 'e'], clientTimeoutMs }).then((value) => { result = value; });
+    void service('-100:1', { messages: ['a', 'b', 'c', 'd', 'e'], timeLimit: startSendTimeLimit(clientTimeoutMs, undefined) }).then((value) => { result = value; });
     await advance(stopSendingAtMs - 500);
     assert.equal(result, null, 'still sending');
     await advance(500);
@@ -813,7 +814,7 @@ test('an item Telegram never answers does not hold the answer past the client\'s
       sendFiles: () => new Promise(() => {}),
     });
     let result: SendMessagesToThreadResult | null = null;
-    void service('-100:1', { messages: ['intro', { path: 'b.png' }, { path: 'c.png' }, 'outro'], clientTimeoutMs }).then((value) => { result = value; });
+    void service('-100:1', { messages: ['intro', { path: 'b.png' }, { path: 'c.png' }, 'outro'], timeLimit: startSendTimeLimit(clientTimeoutMs, undefined) }).then((value) => { result = value; });
     await advance(answerDueAtMs - 500);
     assert.equal(result, null, 'the item in flight gets time to settle');
     await advance(500);
@@ -841,7 +842,7 @@ test('an item in flight when the sending stops still counts as delivered when Te
       sendChunk: () => new Promise((resolve) => { setTimeout(() => { resolve({ kind: 'sent', messageId: 1 }); }, stopSendingAtMs + 5_000); }),
     });
     let result: SendMessagesToThreadResult | null = null;
-    void service('-100:1', { messages: ['a', 'b'], clientTimeoutMs }).then((value) => { result = value; });
+    void service('-100:1', { messages: ['a', 'b'], timeLimit: startSendTimeLimit(clientTimeoutMs, undefined) }).then((value) => { result = value; });
     await advance(stopSendingAtMs + 5_000);
     assert.deepEqual(result, {
       ok: true,
@@ -861,7 +862,7 @@ test('streamed text that takes the whole time leaves nothing sent, and the agent
   try {
     const { service, recorder } = createService({ landStreamedOutput: () => new Promise(() => {}) });
     let result: SendMessagesToThreadResult | null = null;
-    void service('-100:1', { messages: ['a', 'b'], clientTimeoutMs }).then((value) => { result = value; });
+    void service('-100:1', { messages: ['a', 'b'], timeLimit: startSendTimeLimit(clientTimeoutMs, undefined) }).then((value) => { result = value; });
     await advance(stopSendingAtMs);
     assert.deepEqual(result, { ok: false, error: 'Delivered 0 messages.\nNot sent, the time of this call ran out: items 1, 2. Send them in another call.' });
     await advance(clientTimeoutMs);
@@ -886,7 +887,7 @@ test('a long text cut off between its parts says from which part it is missing: 
         },
       });
       let result: SendMessagesToThreadResult | null = null;
-      void service('-100:1', { messages: ['x'.repeat(25), 'after'], clientTimeoutMs, signal: controller.signal }).then((value) => { result = value; });
+      void service('-100:1', { messages: ['x'.repeat(25), 'after'], timeLimit: startSendTimeLimit(clientTimeoutMs, controller.signal) }).then((value) => { result = value; });
       await flushPromises();
       if (stop === 'cancel') controller.abort();
       await advance(stop === 'cancel' ? 500 : stopSendingAtMs);
