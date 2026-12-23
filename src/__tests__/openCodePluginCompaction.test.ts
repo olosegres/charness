@@ -263,6 +263,18 @@ describe('the compact method and what it leaves in storage', () => {
     assert.deepEqual([...server.storage], [[key, 'worded otherwise by the first call']]);
   });
 
+  test('sent again with another instruction just as the compaction takes the first one: the first does not come back', async () => {
+    const server = createFakeServer();
+    const key = getInstructionKey('ses_a', 'msg_5');
+    server.storage.set(key, 'worded otherwise by the first call');
+    server.context.session.compact = async () => {
+      server.storage.delete(key);
+      throw Object.assign(new Error('conflict'), { _tag: 'Session.CompactionConflictError' });
+    };
+    assert.deepEqual(await run(server), { error: 'alreadyStarted', data: {} });
+    assert.deepEqual([...server.storage], []);
+  });
+
   test('a session that is unknown or deleted is a declared error of every method that names one', async () => {
     const server = createFakeServer();
     server.sessionError = Object.assign(new Error('no such session'), { _tag: 'Session.NotFoundError' });

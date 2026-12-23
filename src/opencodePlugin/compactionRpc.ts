@@ -32,9 +32,14 @@ export function createCompactHandler(context: PluginContext): RpcHandler<Compact
     const key = getInstructionKey(sessionID, id);
     let storedInstruction: JsonValue | undefined;
     let isStoredHere = false;
-    /** Undoes only what this call stored: the same id may wait already, with the instruction an earlier call gave it. */
+    /**
+     * Undoes only what this call stored: the same id may wait already, with the instruction an earlier call gave it. Gone by
+     * now, it was taken by the compaction or dropped with it, and the earlier one must not come back.
+     */
     const takeBack = async () => {
       if (!isStoredHere) return;
+      const currentInstruction = await context.storage.get(key);
+      if (currentInstruction !== instruction) return;
       if (storedInstruction === undefined) await context.storage.remove(key);
       else await context.storage.set(key, storedInstruction);
     };
