@@ -23,7 +23,8 @@ import type { DeliveryOutcome, FireContext, ScheduleRecord } from './types';
  *       │            gone        → disarm, no-op
  *       │            paused      → ledger 'paused-skip', disarm (do NOT re-arm)
  *       │            in-flight   → ledger 'skipped-overlap', recompute + re-arm
- *       │            held        → stays due as it is, looked at again shortly
+ *       │            held        → stays due as it is, looked at again shortly;
+ *       │                          held no more → its turn in the topic's catch-up queue
  *       │            otherwise   → fire()
  *       ▼
  *   fire() → ledger begin record → await deliver(job, fireContext) (wrapped:
@@ -61,7 +62,9 @@ export interface SchedulerEngineDeps {
   deliver: (job: ScheduleRecord, fireContext: FireContext) => Promise<DeliveryOutcome>;
   /**
    * Whether a due job must wait: its topic is one this instance does not serve now (`utils/topicIsolation.ts`). A held job is no
-   * run — not delivered, not recorded, not spent — and fires once, as a late one, when it is held no more. Absent: none is.
+   * run — not delivered, not recorded, not spent — and fires once, as a late one, when it is held no more: after the topic's other
+   * late runs, one by one. A run that FAILED while its topic was closed on it is held the same way instead of being booked. Absent:
+   * none is held.
    */
   checkIsHeld?: (job: ScheduleRecord) => boolean;
   /** Current epoch ms. Injected so tests run on a fake clock. */
@@ -81,6 +84,11 @@ export interface SchedulerEngine {
   armJob(record: ScheduleRecord): void;
   /** Cancel a job's timer if one is armed. Idempotent. */
   disarmJob(jobId: string): void;
+  /**
+   * Whether the job is due and waits because its topic was not served ({@link SchedulerEngineDeps.checkIsHeld}) — still held, or served
+   * again and waiting for its turn. Its `nextRunAt` is the run it owes: a pass that recomputes next runs must leave it alone.
+   */
+  checkIsHeldDue(jobId: string): boolean;
   /**
    * Boot replay: arm every persisted job and start one catch-up per missed run
    * (those of one topic one after another, those of different topics side by
@@ -112,8 +120,10 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
   const timers = new Map<string, NodeJS.Timeout>();
   /** jobIds whose delivery is currently in flight — the no-overlap guard. */
   const inFlight = new Set<string>();
-  /** jobIds found due while held, each logged once until it goes. */
+  /** jobIds found due while held, until they fire or are armed anew ({@link SchedulerEngine.checkIsHeldDue}); each is logged once. */
   const heldJobIds = new Set<string>();
+  /** threadKey → the late run queued last for it (a catch-up, a released held job): the topic's next one starts after it. */
+  const lastCatchUpByThread = new Map<string, Promise<void>>();
   /**
    * Every still-running timer-callback chain (`onTimer`). `whenIdle` awaits
    * these; entries remove themselves on settle. A Set (not a count) so the
@@ -123,16 +133,36 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
 
   /**
    * Run an `onTimer` chain, tracking it so {@link whenIdle} can await it.
-   * `startAfter` queues it behind an earlier chain (a catch-up waiting for the
-   * topic's earlier one, see {@link onQueuedCatchUp}); both chains never reject,
+   * `lateRun`: the run comes from its topic's queue ({@link queueLateRun});
+   * its `startAfter` queues it behind an earlier chain (a catch-up waiting for the
+   * topic's earlier one, see {@link onQueuedLateRun}); both chains never reject,
    * so a queued one always starts. Resolves when the chain has settled.
    */
-  function trackChain(jobId: string, startAfter?: Promise<void>): Promise<void> {
-    const chain = (startAfter === undefined ? onTimer(jobId) : startAfter.then(() => onQueuedCatchUp(jobId))).finally(() => {
+  function trackChain(jobId: string, lateRun?: { startAfter: Promise<void> | undefined }): Promise<void> {
+    const startAfter = lateRun?.startAfter;
+    const chain = (startAfter === undefined ? onTimer(jobId, lateRun !== undefined) : startAfter.then(() => onQueuedLateRun(jobId))).finally(() => {
       activeChains.delete(chain);
     });
     activeChains.add(chain);
     return chain;
+  }
+
+  /** Queue a late run of the topic behind its earlier ones: two prompts must not reach one agent together. */
+  function queueLateRun(record: ScheduleRecord): void {
+    const { threadKey } = record;
+    const chain = trackChain(record.id, { startAfter: lastCatchUpByThread.get(threadKey) }).finally(() => {
+      if (lastCatchUpByThread.get(threadKey) === chain) lastCatchUpByThread.delete(threadKey);
+    });
+    lastCatchUpByThread.set(threadKey, chain);
+  }
+
+  /** Leave a due job as it is and look again whether its topic is served. */
+  function holdDueJob(record: ScheduleRecord): void {
+    if (!heldJobIds.has(record.id)) {
+      heldJobIds.add(record.id);
+      console.log(`[scheduler] job ${record.id} of ${record.threadKey} is due but held: this instance does not serve its topic now`);
+    }
+    armAt(record.id, now() + unservedTopicRecheckMs);
   }
 
   async function whenIdle(): Promise<void> {
@@ -174,6 +204,8 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
   }
 
   function armJob(record: ScheduleRecord): void {
+    // The record says anew when it runs: what it was held for is over.
+    heldJobIds.delete(record.id);
     if (record.isPaused) {
       // Paused jobs stay disarmed silently — no ledger entry (a 'paused-skip'
       // is only for a fire attempt that races a pause, see onTimer).
@@ -191,9 +223,11 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
    * Timer callback for `jobId`. Re-reads the fresh record (it may have changed
    * between arm and fire), applies the re-validate / overlap / paused gates,
    * and dispatches to {@link fire}. Never throws — a thrown body would escape
-   * the timer callback and could take the process down.
+   * the timer callback and could take the process down. `isItsTurn`: the call
+   * comes from the topic's queue of late runs, so a job held before fires now
+   * instead of being queued there.
    */
-  async function onTimer(jobId: string): Promise<void> {
+  async function onTimer(jobId: string, isItsTurn = false): Promise<void> {
     try {
       // The armed timer has now fired; drop its handle so disarm is a no-op and
       // re-arms below install a clean one.
@@ -228,11 +262,12 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
         return;
       }
       if (deps.checkIsHeld?.(record)) {
-        if (!heldJobIds.has(jobId)) {
-          heldJobIds.add(jobId);
-          console.log(`[scheduler] job ${jobId} of ${record.threadKey} is due but held: this instance does not serve its topic now`);
-        }
-        armAt(jobId, now() + unservedTopicRecheckMs);
+        holdDueJob(record);
+        return;
+      }
+      if (heldJobIds.has(jobId) && !isItsTurn) {
+        // Served again: every job held there is released at about the same moment.
+        queueLateRun(record);
         return;
       }
       heldJobIds.delete(jobId);
@@ -243,7 +278,8 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
   }
 
   /**
-   * The turn of a catch-up that waited behind another one of its topic. While it
+   * The turn of a late run in its topic's queue — a catch-up of the boot, or a held
+   * job whose topic is served again. While it
    * waited, something may have re-armed the job — a `/timezone` change recomputes
    * every `nextRunAt` from now, a rebind of the topic resumes its jobs: the record
    * then carries a next run in the future and a timer of its own. Firing it now
@@ -253,13 +289,15 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
    * while the record still holds the old `nextRunAt` — which reads as missed by
    * now, and would book an overlap for a run that was never due. Only a job that
    * is still missed, has no timer and is not in flight takes its turn, through
-   * the same chain as any fire.
+   * the same chain as any fire. A held job may be only seconds late: it takes its
+   * turn as long as nothing armed it anew.
    */
-  async function onQueuedCatchUp(jobId: string): Promise<void> {
+  async function onQueuedLateRun(jobId: string): Promise<void> {
     const record = store.getSchedules()[jobId];
     const isOwnedElsewhere = timers.has(jobId) || inFlight.has(jobId);
-    if (record && (isOwnedElsewhere || getCatchUpDecision({ nextRunAt: record.nextRunAt, nowMs: now() }) !== 'fire-missed')) return;
-    await onTimer(jobId);
+    const isLate = heldJobIds.has(jobId) || (record !== undefined && getCatchUpDecision({ nextRunAt: record.nextRunAt, nowMs: now() }) === 'fire-missed');
+    if (record && (isOwnedElsewhere || !isLate)) return;
+    await onTimer(jobId, true);
   }
 
   /**
@@ -322,7 +360,14 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
 
     const deliveredAt = now();
     try {
-      await applyBookkeeping(record, outcome, deliveredAt);
+      const fresh = store.getSchedules()[record.id];
+      const isStillOwed = outcome.status === 'failed' && fresh !== undefined && !fresh.isPaused && fresh.nextRunAt === record.nextRunAt;
+      if (isStillOwed && deps.checkIsHeld?.(fresh)) {
+        // Its topic was closed while the run waited (for its account's turn, for a busy agent): the run is still owed.
+        holdDueJob(fresh);
+      } else {
+        await applyBookkeeping(record, outcome, deliveredAt);
+      }
     } catch (error) {
       console.error(`[scheduler] bookkeeping failed for job ${record.id}:`, error);
     }
@@ -436,21 +481,19 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
    * replay always did: every missed run of a boot is due at the same instant, and
    * two prompts must not reach one agent together — the second one waits for the
    * first one's delivery, then sees the agent busy with its turn and waits for
-   * that ({@link onQueuedCatchUp} drops it if the job was re-armed meanwhile).
+   * that ({@link onQueuedLateRun} drops it if the job was re-armed meanwhile).
    * Different topics run side by side, so a stuck one holds up only its
    * own topic; their announcements still go out one by one through the
    * process-wide send gate.
    */
   function rearmAll(): void {
-    /** threadKey → the catch-up chain queued last for it: the next catch-up of that topic starts after it. */
-    const lastCatchUpByThread = new Map<string, Promise<void>>();
     for (const record of Object.values(store.getSchedules())) {
       if (record.isPaused) continue;
       const decision = getCatchUpDecision({ nextRunAt: record.nextRunAt, nowMs: now() });
       if (decision === 'fire-missed') {
         // fire() reads the same catch-up decision and handles re-arming via
         // bookkeeping; nothing else to arm here.
-        lastCatchUpByThread.set(record.threadKey, trackChain(record.id, lastCatchUpByThread.get(record.threadKey)));
+        queueLateRun(record);
         continue;
       }
       armJob(record);
@@ -466,5 +509,9 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
     return randomBytes(runIdByteLength).toString('hex');
   }
 
-  return { armJob, disarmJob, rearmAll, whenIdle, shutdown };
+  function checkIsHeldDue(jobId: string): boolean {
+    return heldJobIds.has(jobId);
+  }
+
+  return { armJob, disarmJob, checkIsHeldDue, rearmAll, whenIdle, shutdown };
 }

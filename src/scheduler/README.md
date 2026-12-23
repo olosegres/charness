@@ -111,7 +111,9 @@ the scheduler's would owe an answer nobody asked for.
   is still booked only when a delivery ends, so a restart during a delivery replays that catch-up again.
 - **A due job whose topic this instance does not serve now is HELD** (`checkIsHeld`; `devOnlyTopic` / `ignoredTopics`): no delivery, no
   ledger record, no run spent, `nextRunAt` unchanged; the engine looks again every `unservedTopicRecheckMs` and fires it once, as a
-  catch-up, when the topic is served.
+  late run, when the topic is served — through the topic's catch-up queue, so the jobs held there run one after another. A run that
+  FAILS while its topic is closed on it (it waited for its account's turn) is held again instead of being booked. A `/timezone`
+  change leaves held jobs alone (`checkIsHeldDue`).
 - **A timezone change must NOT go through `engine.rearmAll()`** — that is the BOOT replay: it arms from each
   job's stored `nextRunAt` and reads a now-past one as a MISSED run, so it would announce, pin and deliver a
   bogus catch-up into every topic. `timezoneRecompute.ts` recomputes `nextRunAt` from now first (reusing

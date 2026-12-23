@@ -25,6 +25,7 @@ import { type SessionKey } from '../sessionKey';
 import { createScheduleForThread } from '../scheduler/store';
 import { createSchedulerEngine, maxTimeoutMs } from '../scheduler/engine';
 import { catchUpToleranceMs } from '../scheduler/recurrence';
+import { recomputeSchedulesForTimezoneChange } from '../scheduler/timezoneRecompute';
 import type { DeliveryOutcome, FireContext, ScheduleRecord, ScheduleSpec } from '../scheduler/types';
 import type { ScheduleRunRecord } from '../scheduler/runLedger';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -862,6 +863,94 @@ describe('schedulerEngine', () => {
     assert.equal(store.getSchedules()[oneShot.record.id], undefined, 'the one-shot is spent now');
     const spec = store.getSchedules()[recurring.record.id]?.spec;
     assert.equal(spec?.kind === 'cron' ? spec.remainingRuns : null, 1, 'the held occurrences spent no run');
+  });
+
+  /** One-shots of thread A due a minute after `startMs`, and an engine whose `checkIsHeld` the test switches. */
+  async function createHeldOneShots(names: string[]) {
+    const store = await newStore();
+    const startMs = new Date(2026, 5, 6, 10, 0, 0).getTime();
+    const dueAtMs = startMs + 60_000;
+    const jobs: ScheduleRecord[] = [];
+    for (const name of names) {
+      const created = await createScheduleForThread(store, {
+        threadKey: threadA, name, spec: { kind: 'once', onceAtIso: new Date(dueAtMs).toISOString() }, prompt: 'go', createdBy: 'user', nowMs: startMs,
+      });
+      assert.ok(created.ok);
+      jobs.push(created.record);
+    }
+    const clock = createFakeClock(startMs);
+    const caps = createCaptures();
+    const hold = { isHeld: true };
+    const engine = createSchedulerEngine({
+      store, ledger: caps.ledger, deliver: caps.deliver, checkIsHeld: () => hold.isHeld,
+      now: clock.now, setTimeoutFn: clock.setTimeoutFn, clearTimeoutFn: clock.clearTimeoutFn,
+    });
+    for (const job of jobs) engine.armJob(job);
+    return { store, dueAtMs, jobs, clock, caps, hold, engine, getDelivered: () => caps.deliverCalls.map(({ job }) => job.name) };
+  }
+
+  it('released held jobs of one topic run one after another, however late they are; a zone change while one waits its turn keeps it', async () => {
+    for (const heldForMs of [0, 60 * 60_000]) {
+      const { store, jobs: [first, second], clock, caps, hold, engine, getDelivered } = await createHeldOneShots(['first', 'second']);
+      clock.tick(60_000 + heldForMs);
+      await engine.whenIdle();
+      caps.hangJobDelivery(first.id);
+      hold.isHeld = false;
+      clock.tick(unservedTopicRecheckMs);
+      await yieldMacrotasks();
+      assert.deepEqual(getDelivered(), ['first'], 'the second waits for the first one\'s delivery');
+
+      await recomputeSchedulesForTimezoneChange({ store, engine, now: clock.now });
+      assert.ok(store.getSchedules()[second.id], 'the waiting one is not dropped');
+      caps.resolveJobDelivery(first.id);
+      await engine.whenIdle();
+      assert.deepEqual(getDelivered(), ['first', 'second']);
+      assert.equal(store.getSchedules()[second.id], undefined, 'spent');
+    }
+  });
+
+  it('a zone change leaves held jobs due as they are: neither a one-shot nor a recurring job\'s late run is lost', async () => {
+    const { store, dueAtMs, jobs: [oneShot], clock, caps, hold, engine, getDelivered } = await createHeldOneShots(['once']);
+    const recurring = await createScheduleForThread(store, {
+      threadKey: threadA, name: 'often', spec: everyFiveMinutes, prompt: 'go', createdBy: 'user', nowMs: clock.now(),
+    });
+    assert.ok(recurring.ok);
+    engine.armJob(recurring.record);
+    clock.tick(60 * 60_000);
+    await engine.whenIdle();
+
+    const result = await recomputeSchedulesForTimezoneChange({ store, engine, now: clock.now });
+    assert.deepEqual(result, { recomputed: 0, removed: 0 });
+    assert.equal(store.getSchedules()[oneShot.id]?.nextRunAt, dueAtMs);
+    assert.equal(store.getSchedules()[recurring.record.id]?.nextRunAt, recurring.record.nextRunAt);
+    assert.equal(clock.pendingCount, 2, 'both still look again');
+
+    hold.isHeld = false;
+    clock.tick(unservedTopicRecheckMs);
+    await engine.whenIdle();
+    assert.deepEqual(getDelivered().sort(), ['often', 'once']);
+    assert.ok(caps.deliverCalls.every(({ fireContext }) => fireContext.kind === 'catch-up'));
+  });
+
+  it('a run that failed because its topic was closed while it waited stays due and fires again once the topic is served', async () => {
+    const { store, dueAtMs, jobs: [job], clock, caps, hold, engine, getDelivered } = await createHeldOneShots(['once']);
+    hold.isHeld = false;
+    caps.hangJobDelivery(job.id);
+    clock.tick(60_000);
+    await yieldMacrotasks();
+    hold.isHeld = true;
+    caps.resolveJobDelivery(job.id, { status: 'failed', error: 'not served' });
+    await engine.whenIdle();
+    assert.equal(store.getSchedules()[job.id]?.nextRunAt, dueAtMs, 'still due');
+    clock.tick(60 * 60_000);
+    await engine.whenIdle();
+    assert.deepEqual(getDelivered(), ['once'], 'held meanwhile');
+
+    hold.isHeld = false;
+    clock.tick(unservedTopicRecheckMs);
+    await engine.whenIdle();
+    assert.deepEqual(getDelivered(), ['once', 'once']);
+    assert.equal(store.getSchedules()[job.id], undefined);
   });
 
   it('a held job of a boot replay waits too, and one cancelled meanwhile never fires', async () => {

@@ -50,6 +50,7 @@ const disarmedJobIds: string[] = [];
 const recordingEngine: SchedulerEngine = {
   armJob: (record) => { armedJobs.push(record); },
   disarmJob: (jobId) => { disarmedJobIds.push(jobId); },
+  checkIsHeldDue: () => false,
   rearmAll: () => {},
   whenIdle: async () => {},
   shutdown: () => {},

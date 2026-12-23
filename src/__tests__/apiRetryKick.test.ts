@@ -1029,6 +1029,24 @@ describe('a kick of a sleeping conversation waits for its account\'s slot (the w
     assert.equal(entry.timer, null);
   });
 
+  it('its topic closed while it waited for the slot: nothing resumes, the wait stays saved and armed, and resumes once the topic is served', async () => {
+    const { entry, kick, steps, handOutSlot } = startQueuedKick();
+    saveRetry(topicKey);
+    await letPendingWorkRun();
+    world.isServed = false;
+    handOutSlot({ kind: 'goNow' });
+    await kick;
+    assert.deepEqual([steps, world.nudges, world.notices, world.clears], [[], [], [], []]);
+    assert.ok(world.saved[keyToString(topicKey)]);
+    assert.notEqual(entry.timer, null, 'armed');
+    assert.equal(world.kicksInFlight.size, 0);
+
+    world.isServed = true;
+    mock.timers.tick(unservedTopicRecheckMs);
+    await Promise.all(world.kicks);
+    assert.deepEqual(world.nudges, [{ key: keyToString(topicKey), text: continueNudge }]);
+  });
+
   it('a person who writes while it waits takes over: the wait is cancelled, and nothing resumes here — no ensure, no nudge, no notice', async () => {
     const { kick, steps, handOutSlot } = startQueuedKick();
     await letPendingWorkRun();

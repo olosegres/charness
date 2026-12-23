@@ -141,7 +141,7 @@ export interface ScheduleDeliveryDeps extends PostToSessionDeps {
   checkIsJobPresent?: (jobId: string) => boolean;
   /**
    * Post a message into the topic (the bot bakes in priority `'interactive'`). Resolves with the sent message id, or
-   * `null` when the send failed — a reminder's pin is skipped on `null`.
+   * `null` when the send failed — a reminder's pin is skipped on `null`, and its run failed.
    */
   announce: (threadKey: string, text: string, options?: ScheduleAnnounceOptions) => Promise<number | null>;
   /** Pin a REMINDER's announcement, notifying (that is how a reminder pierces a muted topic). Rejects on failure. */
@@ -329,9 +329,9 @@ export function buildCheckRecoveredText(job: ScheduleRecord): string {
  * @description A REMINDER's step 1–2: post the announcement and pin it (notifying: the pin is what pierces a muted topic);
  * a pin failure only logs — the announcement is already visible. The only pin the scheduler still makes.
  */
-async function announceAndPinReminder(deps: ScheduleDeliveryDeps, job: ScheduleRecord, text: string): Promise<void> {
+async function announceAndPinReminder(deps: ScheduleDeliveryDeps, job: ScheduleRecord, text: string): Promise<DeliveryOutcome> {
   const messageId = await deps.announce(job.threadKey, text);
-  if (messageId === null) return;
+  if (messageId === null) return { status: 'failed', error: 'the reminder could not be posted' };
   try {
     await deps.pin(job.threadKey, messageId);
   } catch (error) {
@@ -340,6 +340,7 @@ async function announceAndPinReminder(deps: ScheduleDeliveryDeps, job: ScheduleR
       error instanceof Error ? error.message : error,
     );
   }
+  return { status: 'delivered' };
 }
 
 /**
@@ -496,6 +497,8 @@ function getDeliveryOutcome(job: ScheduleRecord, posted: Awaited<ReturnType<type
       return { status: 'failed', error: 'no agent selected for this topic' };
     case 'start-failed':
       return { status: 'failed', error: 'failed to start agent session' };
+    case 'not-served':
+      return { status: 'failed', error: 'this instance does not serve the topic now' };
     case 'forward-failed':
       return { status: 'failed', error: posted.error };
     case 'no-longer-due':
@@ -653,9 +656,9 @@ async function deliverCheck(deps: ScheduleDeliveryDeps, job: ScheduleRecord, tra
     { trackerLabel },
   );
   // The wake reached a session but not the agent — a startup window dropped it, its write failed: nothing else tells the agent, and the
-  // flag would keep every later failing run quiet. Cleared, the next failing run alerts and wakes it again. A session that could not be
+  // flag would keep every later failing run quiet. The same when the topic was closed meanwhile: the run is held, and fires again. Cleared, the next failing run alerts and wakes it again. A session that could not be
   // started (or no agent, no folder) keeps the flag: its alert stands, and the next runs would only repeat it.
-  if (!posted.ok && posted.reason === 'forward-failed') await deps.setCheckFailing(job.id, false);
+  if (!posted.ok && (posted.reason === 'forward-failed' || posted.reason === 'not-served')) await deps.setCheckFailing(job.id, false);
   return getDeliveryOutcome(job, posted);
 }
 
@@ -681,8 +684,7 @@ export function createScheduleDelivery(
     // all. Returning before `ensureSession` is also what lets it fire in an
     // unbound topic and in General — there is no session to fail to ensure.
     if (checkIsReminderSchedule(job)) {
-      await announceAndPinReminder(deps, job, announcement.text);
-      return { status: 'delivered' };
+      return announceAndPinReminder(deps, job, announcement.text);
     }
     if (trackerLabel === null) await deps.announce(job.threadKey, announcement.text, { isSilent: true, foldedDetail: announcement.foldedDetail });
 

@@ -134,6 +134,15 @@ export interface ApiRetryKickDeps {
   saveFiredLimitProbe: (key: SessionKey, firedAt: number) => void;
 }
 
+/** Keep the due retry of a topic this instance does not serve armed, to be looked at again; `false` when the topic is served. */
+function holdRetryOfUnservedTopic(deps: ApiRetryKickDeps, key: SessionKey, entry: ApiRetryTimerEntry): boolean {
+  const hold = deps.unservedTopicHold;
+  if (!hold || hold.checkIsServed(key)) return false;
+  entry.timer = setTimeout(() => { hold.fire(key); }, unservedTopicRecheckMs);
+  entry.timer.unref?.();
+  return true;
+}
+
 /**
  * @description The retry kick (timer callback): make sure a session is up (after
  * an OpenCode `session.error` it still is, so `ensureSession` is a no-op and the
@@ -183,12 +192,7 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
     await deps.awaitPauseLifted(key);
     if (deps.entries.get(k) !== entry || entry.timer === null) return;
   }
-  const hold = deps.unservedTopicHold;
-  if (hold && !hold.checkIsServed(key)) {
-    entry.timer = setTimeout(() => { hold.fire(key); }, unservedTopicRecheckMs);
-    entry.timer.unref?.();
-    return;
-  }
+  if (holdRetryOfUnservedTopic(deps, key, entry)) return;
   // A usage limit whose switch decision still runs (it reads the usage, maybe moves the conversation to another account): the resume
   // waits for it. A wait whose reset is already past fires at once, and a resume that ended the wait first left the decision nothing to
   // announce — the live limit error went untold — and raced its move. The wait stays armed meanwhile, so the decision can tell it; a wait
@@ -221,6 +225,8 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
     }
     if (slot.kind === 'admitted') admittedAccount = slot.account;
   }
+  // The topic may have been closed during those waits.
+  if (holdRetryOfUnservedTopic(deps, key, entry)) return;
   // Claimed in the same tick the retry stops being armed (see `kicksInFlight`).
   deps.kicksInFlight.add(k);
   entry.timer = null;

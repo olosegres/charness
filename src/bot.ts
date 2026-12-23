@@ -18539,9 +18539,9 @@ function createSessionPostDeps(wakeOrigin: 'bot' | 'person'): PostToSessionDeps 
       const result = await ensureAgentSession(keyFromString(conversationKey), { fallbackAdapterName, ...(wakeOrigin === 'person' ? { accountChoice: 'person' as const } : {}) });
       if (result.ok) return { ok: true, isFresh: result.isFresh };
       // A post may start fresh, so the resume-only reasons cannot occur here; a resume that failed
-      // continued into a fresh start, whose failure is what a post reports. A topic that is not served started nothing either (its
-      // jobs are held before they fire: only one whose topic was closed while it ran gets here).
-      const reason = result.reason === 'unbound' || result.reason === 'no-adapter' ? result.reason : 'start-failed';
+      // continued into a fresh start, whose failure is what a post reports. `not-served`: the topic was closed while the run waited;
+      // the scheduler keeps such a job due.
+      const reason = result.reason === 'nothing-to-resume' || result.reason === 'resume-failed' ? 'start-failed' : result.reason;
       return { ok: false, reason };
     },
     forwardPrompt: async (conversationKey, text, pauseItem) => {

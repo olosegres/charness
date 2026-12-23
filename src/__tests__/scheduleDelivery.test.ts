@@ -556,12 +556,12 @@ test('agent-prompt fire: no raw cron and no English in the header — an interva
   );
 });
 
-test('reminder: announce send failed (null id) → pin skipped, still delivered', async () => {
+test('reminder: announce send failed (null id) → pin skipped, a failed run: one whose topic was closed meanwhile is kept due by that', async () => {
   const { deps, callLog } = createHarness({ announceId: null });
   const deliver = createScheduleDelivery(deps);
   const outcome = await deliver(makeReminder(), onTime);
 
-  assert.deepEqual(outcome, { status: 'delivered' });
+  assert.deepEqual(outcome, { status: 'failed', error: 'the reminder could not be posted' });
   assert.deepEqual(
     callLog.map((entry) => entry.step),
     ['announce'],
@@ -740,6 +740,17 @@ test('check: a failure wake whose session could not be started keeps the flag: t
 
   assert.equal(outcome.status, 'failed');
   assert.deepEqual(callLog.filter((entry) => entry.step === 'setCheckFailing').map((entry) => entry.detail), [{ jobId: 'api-health-abc123', isFailing: true }]);
+});
+
+test('check: a failure wake refused because the topic was closed meanwhile clears the flag: the run is held and must wake the agent when it fires again', async () => {
+  const { deps, callLog } = createHarness({ checkResult: failedRun, ensureResult: { ok: false, reason: 'not-served' } });
+  const outcome = await createScheduleDelivery(deps)(makeCheck(), onTime);
+
+  assert.equal(outcome.status, 'failed');
+  assert.deepEqual(
+    callLog.filter((entry) => entry.step === 'setCheckFailing').map((entry) => entry.detail),
+    [{ jobId: 'api-health-abc123', isFailing: true }, { jobId: 'api-health-abc123', isFailing: false }],
+  );
 });
 
 test('check: a failure while already failing stays silent', async () => {

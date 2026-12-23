@@ -44,10 +44,11 @@ export function registerPostWaitWindows(windows: { busyPollMs?: number; waitForI
  * mirrors bot.ts's `ensureAgentSession` outcome without importing it: `ok` means
  * a session is ready (active, mid-startup, or just started — a prompt forwarded
  * now is delivered or buffered-then-replayed); `unbound`/`no-adapter`/
- * `start-failed` are the three failure reasons (`no-adapter` = a bound
- * conversation that never picked an agent, with no fallback adapter given).
+ * `start-failed`/`not-served` are the failure reasons (`no-adapter` = a bound
+ * conversation that never picked an agent, with no fallback adapter given;
+ * `not-served` = a topic this instance must not touch now, `utils/topicIsolation.ts`).
  */
-export type EnsureSessionFailureReason = 'unbound' | 'no-adapter' | 'start-failed';
+export type EnsureSessionFailureReason = 'unbound' | 'no-adapter' | 'start-failed' | 'not-served';
 
 /** `isFresh` — the ensure started a NEW conversation (a start, or a resume that failed and fell back to one). */
 export type EnsureSessionResult = { ok: true; isFresh: boolean } | { ok: false; reason: EnsureSessionFailureReason };
