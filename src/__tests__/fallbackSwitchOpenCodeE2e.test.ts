@@ -207,6 +207,8 @@ const handoverNote = 'The conversation context will be handed over in compacted 
 const continueButton = '✅ Continue';
 const cancelButton = '✖️ Cancel';
 const continueCallback = 'bsw_ok';
+/** Typed after `/opencode` in a reply, in the topic that is handed over. */
+const handOverWords = 'explain what this message means';
 const cancelCallback = 'bsw_no';
 
 const replyTimeoutMs = 20 * 1000;
@@ -523,12 +525,13 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     assert.match(listBridgePrompts(getLayout()).at(-1)?.text ?? '', /\[Backend switch\] You \(Claude · work · topic's model\) are taking this conversation over from OpenCode · anthropic\/claude-sonnet-4-6, which hit a usage limit/, 'the first prompt is the context bridge');
   });
 
-  it('a `/opencode` by hand in a Claude topic with a conversation asks first, naming the model; ✅ Continue resumes the parked OpenCode session — the same id, no second session — and the bridge is its next prompt', async () => {
+  it('a `/opencode` by hand in a Claude topic with a conversation asks first, naming the model; ✅ Continue resumes the parked OpenCode session — the same id, no second session — and the bridge is its next prompt, with the text typed after the command and the message it replied to', async () => {
     const sessionRequestsBefore = fakeOpenCode.listRequests('GET', `/session/${openCodeSessionOfB}`).length;
     const promptsBefore = fakeOpenCode.prompts.length;
 
+    const quoted = await toClaudeTopic.waitForMessage('a bot message to reply to', (message) => message.text.includes('ready in'));
     const askedAfter = getLatestMessageId(toClaudeTopic);
-    fakeTelegram.pushOperatorMessage(openCodeToClaude.threadId, '/opencode');
+    fakeTelegram.pushOperatorMessage(openCodeToClaude.threadId, `/opencode ${handOverWords}`, { replyToMessageId: quoted.message_id });
     const question = await waitForSwitchQuestion(toClaudeTopic, askedAfter);
     assertSwitchQuestion(toClaudeTopic, question, `🔁 Switch this topic from Claude to OpenCode ${defaultOpenCodeModel}?`);
     assert.equal(readAgent(openCodeToClaude.threadId)?.name, claudeJsonStreamAdapterName, 'nothing moved before the answer');
@@ -545,6 +548,10 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     const bridge = fakeOpenCode.prompts.at(-1);
     assert.equal(bridge?.sessionId, openCodeSessionOfB);
     assert.match(bridge?.text ?? '', /\[Backend switch\] You \(OpenCode · anthropic\/claude-sonnet-4-6\) are taking this conversation over from Claude, because the operator switched this topic's agent\./);
+    const operatorPart = bridge?.text.split('The operator also wrote, together with the switch:\n')[1] ?? '';
+    assert.ok(operatorPart.startsWith('[Replying to an earlier message · from: assistant'), `the quote leads the typed text: ${bridge?.text}`);
+    const quotedLines = quoted.text.split('\n').map((line) => `> ${line}`).join('\n');
+    assert.ok(operatorPart.includes(`${quotedLines}\n\n${handOverWords}`), `the whole quoted message, then the typed text: ${bridge?.text}`);
   });
 
   it('a Claude account tapped in `/accounts` on a topic that runs OpenCode is a switch: it asks naming the account, ✅ Continue records the pick and resumes the PARKED Claude conversation under it with the bridge', async () => {

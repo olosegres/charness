@@ -92,11 +92,19 @@ describe('the start command in bot.ts', () => {
   it('the text takes over from an armed usage-limit wait, as typed text does: ahead of the wake and of the start (a fresh OpenCode start sends the text itself), once it is known that the text is sent — never for a hand-over question still to be answered, a text-less command or a shell', () => {
     const start = getFunctionBody('handleAgentStart');
     const cancel = start.indexOf('if (text !== undefined && targetFamily !== null) cancelApiRetry(key);');
-    assert.ok(cancel > start.indexOf('await askBeforeCrossBackendSwitch(key, targetFamily, text)'), 'after the question');
+    const question = start.indexOf('await askBeforeCrossBackendSwitch(key, targetFamily, ');
+    assert.ok(question > 0 && cancel > question, 'after the question');
     for (const send of ['getRunningAgentStartOutcome(key, text)', 'const switchAdapter = ', 'await ensureAgentSession(', 'await startAgentSession(']) {
       assert.ok(cancel > 0 && cancel < start.indexOf(send), `ahead of ${send}`);
     }
     assert.equal(start.match(/cancelApiRetry\(/g)?.length, 1);
+  });
+
+  it('the hand-over question takes the text with the message the command replies to: the new agent reads both inside the bridge', () => {
+    const start = getFunctionBody('handleAgentStart');
+    const folded = start.indexOf("const handOverText = text === undefined ? undefined : getPromptWithMessageContext(text, { context: startText?.messageContext, isShellInput: false });");
+    const question = start.indexOf('await askBeforeCrossBackendSwitch(key, targetFamily, handOverText)');
+    assert.ok(folded > 0 && question > folded, 'the quote is folded in ahead of the question');
   });
 
   it('what the command message replies to is read with its text, and only for an agent: a shell takes no text', () => {

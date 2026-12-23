@@ -9249,7 +9249,8 @@ async function handleAgentStart(
   const isAgentRunning = getThreadAdapterNameRaw(key) === adapterName && getThreadAdapter(key).checkIsActive(key);
   // The other backend, with a conversation to hand over: ask first; the answer makes the switch.
   const targetFamily = getBackendFamily(adapterName);
-  if (!isAgentRunning && targetFamily !== null && await askBeforeCrossBackendSwitch(key, targetFamily, text)) return;
+  const handOverText = text === undefined ? undefined : getPromptWithMessageContext(text, { context: startText?.messageContext, isShellInput: false });
+  if (!isAgentRunning && targetFamily !== null && await askBeforeCrossBackendSwitch(key, targetFamily, handOverText)) return;
   // The person took over with a text, like with any message they type: an armed usage-limit wait is over, or its «continue» would come on
   // top of their work later. Ahead of the wake and the start: a kick already queued must not run beside them, and a fresh start may send
   // the text itself.
@@ -11609,7 +11610,7 @@ async function resolveBackendSwitchTarget(key: SessionKey, backend: BackendFamil
  * buttons): when the topic runs the other backend and holds a conversation,
  * ask first and let the answer make the switch. Returns whether it asked — the caller then stops; `false` means
  * nothing to hand over (a fresh topic, the same backend, a shell) and the caller goes ahead as it always did.
- * `userMessage` is the text typed with the command; the switch passes it on inside the context bridge.
+ * `userMessage` is the text typed with the command, led by the message it replies to; the switch passes it on inside the context bridge.
  */
 async function askBeforeCrossBackendSwitch(key: SessionKey, backend: BackendFamily, userMessage?: string): Promise<boolean> {
   const currentFamily = getTopicBackendFamily(key);

@@ -28,7 +28,7 @@ const bridgeMarker = '[Backend switch]';
  * @description The bridge prompt. `turns` are chronological (oldest first), already capped by the caller.
  * `reason` is why the agent changes: `limit` (the previous one hit a usage limit; `resetsAtText` names when it
  * comes back, omitted when unknown) or `manual` (the operator switched the topic's backend by hand).
- * `userMessage` is text the operator sent together with a manual switch (`/opencode do X`), passed on as it is.
+ * `userMessage` is text the operator sent together with a manual switch (`/opencode do X`), led by the message it replied to; passed on as it is.
  * `compactionSummary` is the summary the previous agent's own compaction left of the earlier conversation: it goes in
  * under its own heading, as context, never as a turn of the user.
  */
