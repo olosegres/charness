@@ -87,6 +87,7 @@ before its compaction exists. `compaction.type: "native"` must never be set: the
 - An instruction waits in `storage` until its compaction takes it. The failure of a manual compaction drops it (its id never
   runs again), so does cancelling it while it waits (`session.inbox.cancelled`), and the next compaction with an instruction of
   its own drops older ones left over.
+- `compact` sent again with the id of a waiting compaction and refused then leaves that one's instruction as it was.
 
 ## Restore of loaded skills
 

@@ -4,7 +4,7 @@
  * stops it is an error the caller gets.
  */
 
-import type { PluginContext, RpcCallContext, RpcHandler } from './openCodeApi';
+import type { JsonValue, PluginContext, RpcCallContext, RpcHandler } from './openCodeApi';
 import type { CompactInput, SessionInput, SetSessionFlagsInput } from './rpc';
 import { getFlagsKey, getGivenTwiceKey, getInstructionKey } from './sessionState';
 
@@ -30,24 +30,31 @@ async function getSessionError(context: PluginContext, call: RpcCallContext, ses
 export function createCompactHandler(context: PluginContext): RpcHandler<CompactInput> {
   return async ({ sessionID, id, instruction }, call) => {
     const key = getInstructionKey(sessionID, id);
-    let isStoredBefore = false;
+    let storedInstruction: JsonValue | undefined;
+    let isStoredHere = false;
+    /** Undoes only what this call stored: the same id may wait already, with the instruction an earlier call gave it. */
+    const takeBack = async () => {
+      if (!isStoredHere) return;
+      if (storedInstruction === undefined) await context.storage.remove(key);
+      else await context.storage.set(key, storedInstruction);
+    };
     try {
       const sessionError = await getSessionError(context, call, sessionID);
       if (sessionError) return sessionError;
-      const storedInstruction = await context.storage.get(key);
-      isStoredBefore = storedInstruction !== undefined;
-      if (instruction !== undefined && instruction !== storedInstruction) await context.storage.set(key, instruction);
+      storedInstruction = await context.storage.get(key);
+      if (instruction !== undefined && instruction !== storedInstruction) {
+        await context.storage.set(key, instruction);
+        isStoredHere = true;
+      }
       const admitted = await context.session.compact({ sessionID, id });
       if (admitted.id === id) return admitted;
+      // This id is neither waiting nor run (the server looks for it first), so nothing under it is of use.
       await context.storage.remove(key);
       return call.error('anotherCompactionPending', 'another compaction of the session is pending', { id: admitted.id });
     } catch (error) {
-      if (checkHasTag(error, conflictErrorTag)) {
-        // Stored before this call: the compaction has started and is about to take it. Else it did, or never had one.
-        if (!isStoredBefore) await context.storage.remove(key);
-        return call.error('alreadyStarted', 'this compaction has run already', {});
-      }
-      await context.storage.remove(key);
+      await takeBack();
+      // An instruction stored before this call stays: the compaction has started and is about to take it.
+      if (checkHasTag(error, conflictErrorTag)) return call.error('alreadyStarted', 'this compaction has run already', {});
       const message = error instanceof Error ? error.message : 'the server refused the compaction';
       return call.error('compactionRefused', message, { message });
     }

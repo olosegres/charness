@@ -245,6 +245,24 @@ describe('the compact method and what it leaves in storage', () => {
     assert.equal(server.storage.size, 0);
   });
 
+  test('sent again while it waits and refused then: the instruction it waits with stays as the first call stored it', async () => {
+    const server = createFakeServer();
+    const key = getInstructionKey('ses_a', 'msg_5');
+    assert.deepEqual(await run(server), { id: 'msg_5' });
+    server.sessionError = new Error('a passing error');
+    assert.deepEqual(await run(server), { error: 'compactionRefused', data: { message: 'a passing error' } });
+    assert.deepEqual([...server.storage], [[key, 'mine']]);
+
+    server.sessionError = undefined;
+    server.compaction = { error: new Error('refused this time') };
+    assert.deepEqual(await run(server), { error: 'compactionRefused', data: { message: 'refused this time' } });
+    assert.deepEqual([...server.storage], [[key, 'mine']]);
+
+    server.storage.set(key, 'worded otherwise by the first call');
+    assert.deepEqual(await run(server), { error: 'compactionRefused', data: { message: 'refused this time' } });
+    assert.deepEqual([...server.storage], [[key, 'worded otherwise by the first call']]);
+  });
+
   test('a session that is unknown or deleted is a declared error of every method that names one', async () => {
     const server = createFakeServer();
     server.sessionError = Object.assign(new Error('no such session'), { _tag: 'Session.NotFoundError' });
