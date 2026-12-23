@@ -3572,6 +3572,187 @@ describe('JiraInbound', () => {
       }
     });
 
+    describe('the per-project balancer (S4c)', () => {
+      let queuePosts: Array<{ issueKey: string; requestId: string; kind: string; text: string }>;
+      let isQueuePostFailing: boolean;
+      const opsIssue = (updated = '2026-10-03T10:00:00.000+0000'): JiraIssue => {
+        const issue = createIssue('OPS-1', { statusId: '20001', priority: mediumPriority });
+        return { ...issue, fields: { ...issue.fields, updated } };
+      };
+      const runningIssues = (): JiraIssue[] => [createIssue('PROJ-8', { priority: mediumPriority }), createIssue('PROJ-9', { priority: mediumPriority })];
+      const offerComment = (): JiraComment => ({ id: '500', author: { accountId: aiAccountId, displayName: 'AI' }, created: '2026-10-03T10:01:00.000+0000', body: convertMarkdownToAdf('This issue waits…') });
+
+      beforeEach(() => {
+        queuePosts = [];
+        isQueuePostFailing = false;
+        kit = createTestSlots({ maxConcurrent: 2, getIsProjectBalanceOn: () => true, now: () => nowMs });
+        // PROJ runs two Medium hand-overs (PROJ-9 the newer), both seen; OPS runs nothing.
+        openRequests = [
+          { key: createJiraConversationKey('PROJ-8'), kind: 'trackerEvent', id: 'req_eight', createdAt: nowMs - 60 * 60 * 1000 },
+          { key: createJiraConversationKey('PROJ-9'), kind: 'trackerEvent', id: 'req_nine', createdAt: nowMs - 10 * 60 * 1000 },
+        ];
+        kit.setOpenRequests(openRequests);
+        for (const issueKey of ['PROJ-8', 'PROJ-9']) triggerLog.record({ issueKey, triggerId: '100', outcome: 'request', at: nowMs - 60 * 60 * 1000 });
+      });
+
+      function createBalancedInbound(overrides: Partial<JiraInboundDeps> = {}): JiraInbound {
+        return createCappedInbound({
+          trust: createJiraTrust({
+            client: { getGroupByName: async () => null, getGroupMembers: async () => [] },
+            snapshot: { groupName: 'ai-trusted', groupId: 'group-1', memberAccountIds: new Set([requester.accountId]), readAtMs: nowMs },
+            aiAccountId,
+            now: () => nowMs,
+          }),
+          isCommentWakeOn: true,
+          // The ledger the slots count is the one the poller reads, its ids included: an open offer request stays open.
+          createRequest: async (key, origin, createPrompt) => {
+            requestCount += 1;
+            const id = `req_${requestCount}`;
+            recorded.origins.push(origin);
+            recorded.storedPrompts.push(createPrompt(id, []));
+            openRequests = [...kit.getOpenRequests().filter((open) => keyToString(open.key) !== keyToString(key) || open.kind !== origin.kind), { key, kind: origin.kind, id, attributes: origin.attributes }];
+            kit.setOpenRequests(openRequests);
+            return { id };
+          },
+          listOpenRequests: (key) => kit.getOpenRequests()
+            .filter((open) => keyToString(open.key) === keyToString(key))
+            .map((open) => ({ id: open.id ?? 'req_test', origin: { kind: open.kind, attributes: open.attributes ?? {} }, isWakeStopped: false })),
+          postQueueRequest: async (key, requestId, prompt, kind) => {
+            queuePosts.push({ issueKey: key.thread, requestId, kind, text: prompt.buildText({ isFresh: false }) });
+            if (isQueuePostFailing) throw new Error('session start failed');
+          },
+          ...overrides,
+        });
+      }
+
+      it('a starved project\'s hand-over gets the offer INSTEAD of the queued comment: an answer-only queue request, posted as the queue\'s own run', async () => {
+        searchPages = [{ issues: [...runningIssues(), opsIssue()] }];
+        const decisions = await createBalancedInbound().pollOnce();
+        await flushPosts();
+        assert.equal(decisions.get('OPS-1'), 'queued');
+        assert.deepEqual(recorded.queued, [], 'no plain queued comment');
+        const offerOrigin = recorded.origins.at(-1);
+        assert.equal(offerOrigin?.kind, 'trackerMention');
+        assert.equal(offerOrigin?.attributes.queue, 'offer');
+        assert.match(offerOrigin?.attributes.triggerId ?? '', /^queue:\d+$/);
+        assert.equal(offerOrigin?.attributes.mayAct, undefined, 'it takes no slot');
+        assert.equal(queuePosts.length, 1);
+        assert.match(queuePosts[0].text, /^\[Task queue · request req_\d+ is open\]/);
+        assert.match(queuePosts[0].text, /by pausing PROJ-9, Medium/);
+        assert.ok(triggerLog.checkIsSeen('OPS-1', offerOrigin?.attributes.triggerId ?? ''), 'recorded once posted (outcome queue)');
+        assert.equal(triggerLog.getRequestCountLastDay('OPS-1', nowMs), 0, 'counted against no budget');
+        const offer = kit.getWaitList().find((entry) => entry.conversationKey.endsWith(':OPS-1'))?.offer;
+        assert.deepEqual([offer?.state, offer?.requester, offer?.isInsteadOfQueuedNotice], ['open', requester.accountId, true]);
+      });
+
+      it('an offer whose post fails: the plain queued comment goes instead, and the place gets no second offer', async () => {
+        isQueuePostFailing = true;
+        searchPages = [{ issues: [...runningIssues(), opsIssue()] }, { issues: [...runningIssues(), opsIssue()] }];
+        const warn = mock.method(console, 'warn', () => {});
+        try {
+          const inbound = createBalancedInbound();
+          await inbound.pollOnce();
+          await flushPosts();
+          await flushPosts();
+          assert.deepEqual(recorded.queued.map((queued) => queued.issueKey), ['OPS-1']);
+          await inbound.pollOnce();
+          await flushPosts();
+        } finally {
+          warn.mock.restore();
+        }
+        assert.equal(queuePosts.length, 1, 'no second offer');
+        assert.equal(kit.getWaitList().find((entry) => entry.conversationKey.endsWith(':OPS-1'))?.offer?.state, 'failed');
+      });
+
+      it('an offer whose post fails closes its request `cancelled`: no backstop wakes it later into an offer nothing reads', async () => {
+        isQueuePostFailing = true;
+        searchPages = [{ issues: [...runningIssues(), opsIssue()] }];
+        const cancelled: string[] = [];
+        const warn = mock.method(console, 'warn', () => {});
+        try {
+          const inbound = createBalancedInbound({
+            cancelRequest: async (requestId) => {
+              cancelled.push(requestId);
+              kit.setOpenRequests(kit.getOpenRequests().filter((open) => open.id !== requestId));
+            },
+          });
+          await inbound.pollOnce();
+          await flushPosts();
+          await flushPosts();
+        } finally {
+          warn.mock.restore();
+        }
+        const offerRequestId = queuePosts[0]?.requestId;
+        assert.ok(offerRequestId);
+        assert.deepEqual(cancelled, [offerRequestId]);
+        assert.equal(kit.getOpenRequests().some((open) => open.attributes?.queue === 'offer'), false);
+      });
+
+      it('an offer run that ends without its comment closes nothing more: its request is gone already', async () => {
+        searchPages = [{ issues: [...runningIssues(), opsIssue()] }, { issues: [...runningIssues(), opsIssue()] }];
+        const cancelled: string[] = [];
+        const inbound = createBalancedInbound({ cancelRequest: async (requestId) => { cancelled.push(requestId); } });
+        await inbound.pollOnce();
+        await flushPosts();
+        kit.setOpenRequests(kit.getOpenRequests().filter((open) => open.attributes?.queue !== 'offer'));
+        await inbound.pollOnce();
+        assert.deepEqual(cancelled, []);
+        assert.equal(kit.getWaitList().find((entry) => entry.conversationKey.endsWith(':OPS-1'))?.offer?.state, 'failed');
+      });
+
+      it('an offer run that ends without its comment (its request closed): the next poll posts the plain queued comment', async () => {
+        searchPages = [{ issues: [...runningIssues(), opsIssue()] }, { issues: [...runningIssues(), opsIssue()] }];
+        const inbound = createBalancedInbound();
+        await inbound.pollOnce();
+        await flushPosts();
+        assert.equal(recorded.queued.length, 0);
+        // The engine closed the silent offer: its request is gone, and no comment landed.
+        kit.setOpenRequests(kit.getOpenRequests().filter((open) => open.attributes?.queue !== 'offer'));
+        await inbound.pollOnce();
+        assert.deepEqual(recorded.queued.map((queued) => queued.issueKey), ['OPS-1'], 'its request is not open and no comment landed');
+      });
+
+      it('a person\'s reply to the offer (in its thread) opens ONE answer-only queue request; a stranger\'s top-level comment does not', async () => {
+        searchPages = [{ issues: [...runningIssues(), opsIssue()] }, { issues: [...runningIssues(), opsIssue('2026-10-03T10:05:00.000+0000')] }];
+        const inbound = createBalancedInbound();
+        await inbound.pollOnce();
+        await flushPosts();
+        const offerRequestId = kit.getWaitList().find((entry) => entry.conversationKey.endsWith(':OPS-1'))?.offer?.requestId ?? '';
+        inbound.noteOfferPosted('OPS-1', offerRequestId, '500');
+        await flushPosts();
+        recentComments.set('OPS-1', [
+          offerComment(),
+          { id: '501', author: requester, created: '2026-10-03T10:04:00.000+0000', parentId: '500', body: convertMarkdownToAdf('yes, take it') },
+          { id: '502', author: { accountId: 'stranger', accountType: 'atlassian', displayName: 'Stranger' }, created: '2026-10-03T10:04:30.000+0000', body: convertMarkdownToAdf('me too') },
+        ]);
+        const decisions = await inbound.pollOnce();
+        await flushPosts();
+        assert.equal(decisions.get('OPS-1#queue-reply:501'), 'request');
+        const replyOrigin = recorded.origins.at(-1);
+        assert.deepEqual([replyOrigin?.attributes.queue, replyOrigin?.attributes.requester, replyOrigin?.attributes.threadCommentId], ['reply', requester.accountId, '500']);
+        const replyPost = queuePosts.at(-1);
+        assert.equal(replyPost?.kind, 'reply');
+        assert.match(replyPost?.text ?? '', /- comment 501 by Requester \(in the thread of your queue question\):\n> yes, take it/);
+        assert.ok(!(replyPost?.text ?? '').includes('me too'), 'a stranger\'s comment rides the issue\'s first prompt');
+        assert.ok(triggerLog.checkIsSeen('OPS-1', 'queue-reply:501'));
+        assert.equal(triggerLog.getRequestCountLastDay('OPS-1', nowMs), 0);
+      });
+
+      it('the start after an offer: the hand-over\'s prompt says the queue question is settled and that this is the work', async () => {
+        searchPages = [{ issues: [...runningIssues(), opsIssue()] }, { issues: [...runningIssues(), opsIssue()] }];
+        const inbound = createBalancedInbound();
+        await inbound.pollOnce();
+        await flushPosts();
+        const offerRequestId = kit.getWaitList().find((entry) => entry.conversationKey.endsWith(':OPS-1'))?.offer?.requestId ?? '';
+        inbound.noteOfferPosted('OPS-1', offerRequestId, '500');
+        closeHandOver('PROJ-8');
+        const decisions = await inbound.pollOnce();
+        await flushPosts();
+        assert.equal(decisions.get('OPS-1'), 'request');
+        assert.match(recorded.storedPrompts.at(-1) ?? '', /\nQueue: the queue question on this issue is settled \(a slot freed up\)\. This request is the work itself/);
+      });
+    });
+
     describe('the top-priority pause (S4b)', () => {
       const highestPriority = sitePriorities[0];
       let pausedVictims: string[];

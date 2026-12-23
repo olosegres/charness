@@ -1,4 +1,5 @@
 import type { JiraAccount, JiraChangelogHistory } from './client';
+import { pausePlaceTriggerIdPrefix } from '../../trackers/taskAgentSlots';
 
 /**
  * @description Which change made an issue a request (Jira connector plan J5,
@@ -30,6 +31,13 @@ export const commentTriggerIdPrefix = 'comment:';
 export const heldMentionTriggerIdPrefix = 'held-mention:';
 /** The trigger id of a pause of an issue's updates (the cap): this prefix and the pause's end (epoch ms). */
 export const updatesPausedTriggerIdPrefix = 'updates-paused:';
+/**
+ * The balancer's offer on a waiting issue (S4c): `queue:<offeredAt>` — a place's second offer gets its own id. Recorded with the
+ * outcome `queue`: it counts against no budget.
+ */
+export const queueOfferTriggerIdPrefix = 'queue:';
+/** A person's reply to an offer (S4c): `queue-reply:<comment id>`, each decided once, counted against no budget. */
+export const queueReplyTriggerIdPrefix = 'queue-reply:';
 /**
  * The request origin's attribute naming the comment thread its answers go into — the id of the thread's top-level
  * comment — set when the comment that opened the request is a reply in a thread. Absent: the answers are top-level.
@@ -71,9 +79,10 @@ export function createCommentTrigger(commentIds: readonly string[], author: Jira
   return { triggerId: `${commentTriggerIdPrefix}${commentId}`, kind: 'commented', author, commentId, commentIds, ...(parentId === null ? {} : { parentId }) };
 }
 
-/** @description A hand-over's trigger (a changelog entry, a creation) — not a comment's or a mention's. */
+/** @description A hand-over's trigger (a changelog entry, a creation) — not a comment's, a mention's, a pause place's or the queue's. */
 export function checkIsHandOverTriggerId(triggerId: string): boolean {
-  return !triggerId.startsWith(mentionTriggerIdPrefix) && !triggerId.startsWith(commentTriggerIdPrefix);
+  return ![mentionTriggerIdPrefix, commentTriggerIdPrefix, pausePlaceTriggerIdPrefix, queueOfferTriggerIdPrefix, queueReplyTriggerIdPrefix]
+    .some((prefix) => triggerId.startsWith(prefix));
 }
 
 /**

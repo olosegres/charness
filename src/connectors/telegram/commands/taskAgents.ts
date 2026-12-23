@@ -1,7 +1,8 @@
 /**
  * The cap on tracker task agents (`/task_agents`) — how many tracker conversations may work on a hand-over at once, for the
  * WHOLE bot. One value, so it is read everywhere and changed in General only: a number from the picker or typed after the
- * command. See `trackers/taskAgentLimit.ts` for the precedence and `trackers/taskAgentSlots.ts` for what the cap does.
+ * command. Below it the per-project balancer (S4c, `trackers/projectBalance.ts`): the running issues by project, the balancer's line,
+ * and in General its On / Off row (`settings.json` `taskAgents.projectBalance`). See `trackers/taskAgentLimit.ts` for the precedence and `trackers/taskAgentSlots.ts` for what the cap does.
  */
 import { Markup, type Context } from 'telegraf';
 import { t } from '../../../i18n';
@@ -14,11 +15,15 @@ import {
   type TaskAgentLimitSource,
 } from '../../../trackers/taskAgentLimit';
 import type { TaskAgentSlotStatus } from '../../../trackers/taskAgentSlots';
+import { getTrackerProjectSpace } from '../../../trackers/priorityPause';
 import type { BotCore } from './botCore';
 import { getCallbackMessageId } from './callbackMessage';
 
 /** The picker's buttons: `tka_<number>`, `tka_0` for «no limit» — the value itself, so an old keyboard can only set a number it shows. */
 const taskAgentsCallbackPrefix = 'tka_';
+/** The balancer's row (S4c): the value itself, so an old keyboard can only set what it shows. */
+const projectBalanceOnCallback = 'tkb_on';
+const projectBalanceOffCallback = 'tkb_off';
 /** Picker buttons per row. */
 const pickerButtonsPerRow = 3;
 
@@ -31,6 +36,11 @@ export interface TaskAgentsPorts
   noteTaskAgentLimitChanged: () => void;
   /** The slots in use and the places waiting; `null` while this instance serves no tracker, where the cap decides nothing. */
   readTaskAgentStatus: () => TaskAgentSlotStatus | null;
+  /**
+   * Write `settings.json` `taskAgents.projectBalance` (General's row, S4c); resolves the write's error code, or `null` when it was written.
+   * Turning it on wakes the poll; turning it off ends the open offers at the next question.
+   */
+  writeProjectBalance: (isOn: boolean) => string | null;
 }
 
 /**
@@ -39,7 +49,7 @@ export interface TaskAgentsPorts
  * topic the screen only reports the value in force and where to change it.
  */
 export function createTaskAgents(ports: TaskAgentsPorts) {
-  const { bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral, readTaskAgentLimit, readTaskAgentStatus, noteTaskAgentLimitChanged } = ports;
+  const { bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral, readTaskAgentLimit, readTaskAgentStatus, noteTaskAgentLimitChanged, writeProjectBalance } = ports;
 
   const sourceKeys: Record<TaskAgentLimitSource, string> = {
     general: 'taskAgents.sourceGeneral',
@@ -64,6 +74,15 @@ export function createTaskAgents(ports: TaskAgentsPorts) {
     return `${statusLine}\n${waitingLine}${pausedSuffix}`;
   }
 
+  /** The running issues by project (`ABC 14 · DEF 4`), shown while any runs, and the balancer's line (S4c). */
+  function buildBalanceText(status: TaskAgentSlotStatus): string {
+    const byProject = status.runningByProject.map(({ project, count }) => `${getTrackerProjectSpace(project)} ${count}`).join(' · ');
+    const balanceLine = status.isProjectBalanceOn
+      ? t('taskAgents.balanceOnText', { count: status.openOfferCount.toString() })
+      : t('taskAgents.balanceOffText');
+    return byProject === '' ? balanceLine : `${t('taskAgents.workingByProjectText', { breakdown: byProject })}\n${balanceLine}`;
+  }
+
   /** The screen's text: the value in force and where it comes from, what it limits, the slots now, and how to change it. */
   function buildScreenText(isGeneral: boolean): string {
     const limit = readTaskAgentLimit();
@@ -71,7 +90,7 @@ export function createTaskAgents(ports: TaskAgentsPorts) {
     return [
       t('taskAgents.title', { value: formatLimit(limit.maxConcurrent), source: t(sourceKeys[limit.source]) }),
       t('taskAgents.explanationText'),
-      ...(status === null ? [] : [buildStatusText(status)]),
+      ...(status === null ? [] : [buildStatusText(status), buildBalanceText(status)]),
       isGeneral ? t('taskAgents.manualEntryText') : t('taskAgents.topicNote'),
     ].join('\n\n');
   }
@@ -86,7 +105,35 @@ export function createTaskAgents(ports: TaskAgentsPorts) {
     ];
     const rows: ReturnType<typeof Markup.button.callback>[][] = [];
     for (let start = 0; start < buttons.length; start += pickerButtonsPerRow) rows.push(buttons.slice(start, start + pickerButtonsPerRow));
+    // The balancer's row only where it decides something: an instance that serves a tracker.
+    const status = readTaskAgentStatus();
+    if (status !== null) {
+      const balanceMark = (isOn: boolean): string => (isOn === status.isProjectBalanceOn ? ' ✓' : '');
+      rows.push([
+        Markup.button.callback(`${t('taskAgents.balanceOnButton')}${balanceMark(true)}`, projectBalanceOnCallback),
+        Markup.button.callback(`${t('taskAgents.balanceOffButton')}${balanceMark(false)}`, projectBalanceOffCallback),
+      ]);
+    }
     return Markup.inlineKeyboard(rows);
+  }
+
+  /** A tap on the balancer's row: write it (General only), then turn the screen into the confirmation — a one-shot, like the picker. */
+  async function handleProjectBalanceCallback(ctx: Context, isOn: boolean): Promise<void> {
+    const key = await authoriseContext(ctx);
+    if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
+    await ctx.answerCbQuery();
+    await withThreadLocale(key, async () => {
+      let text = t('taskAgents.generalOnlyText');
+      if (checkIsGeneral(key)) {
+        const errorCode = writeProjectBalance(isOn);
+        text = errorCode === null
+          ? t(isOn ? 'taskAgents.balanceOnConfirmation' : 'taskAgents.balanceOffConfirmation')
+          : t('update.cmd.writeFailed', { path: 'settings.json', code: errorCode });
+      }
+      const messageId = getCallbackMessageId(ctx);
+      if (messageId === null) await replyToThread(key, text);
+      else if (!(await editThreadMessage(key, messageId, text))) console.warn('[tkb_cb] balance row relabel failed');
+    });
   }
 
   /** Write General's value and RETURN the confirmation — the one write path behind the typed number and the buttons. */
@@ -137,6 +184,8 @@ export function createTaskAgents(ports: TaskAgentsPorts) {
     for (const value of [...taskAgentsPickerValues, taskAgentsNoLimit]) {
       bot.action(`${taskAgentsCallbackPrefix}${value}`, (ctx) => handleTaskAgentsCallback(ctx, value));
     }
+    bot.action(projectBalanceOnCallback, (ctx) => handleProjectBalanceCallback(ctx, true));
+    bot.action(projectBalanceOffCallback, (ctx) => handleProjectBalanceCallback(ctx, false));
   }
 
   return { registerTaskAgentsCommands, registerTaskAgentsCallbacks };

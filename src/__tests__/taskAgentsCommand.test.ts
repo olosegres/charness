@@ -25,6 +25,11 @@ let settingsValue: number | null = null;
 let slotStatus: TaskAgentSlotStatus | null = null;
 /** How many times the module told the bot the cap may have changed. */
 let limitChangedNotes = 0;
+/** What the balancer's row wrote (`settings.json` `taskAgents.projectBalance`), in order; `balanceWriteError` makes the write fail. */
+const balanceWrites: boolean[] = [];
+let balanceWriteError: string | null = null;
+/** A status's S4c fields, nothing running and the balancer off. */
+const noBalance = { runningByProject: [], openOfferCount: 0, isProjectBalanceOn: false };
 /** The id of the bot message each test's taps sit on. */
 let nextPickerMessageId = 900;
 
@@ -63,6 +68,10 @@ describe('taskAgents: /task_agents over its ports', () => {
       noteTaskAgentLimitChanged: () => {
         limitChangedNotes += 1;
       },
+      writeProjectBalance: (isOn) => {
+        if (balanceWriteError === null) balanceWrites.push(isOn);
+        return balanceWriteError;
+      },
     });
     taskAgents.registerTaskAgentsCommands();
     taskAgents.registerTaskAgentsCallbacks();
@@ -74,7 +83,7 @@ describe('taskAgents: /task_agents over its ports', () => {
 
   it('registers /task_agents and a button for each picker number and for «no limit»', () => {
     assert.deepEqual(harness.registeredCommandNames, ['task_agents']);
-    assert.deepEqual(harness.registeredActionPatterns, ['tka_5', 'tka_10', 'tka_15', 'tka_20', 'tka_30', 'tka_0']);
+    assert.deepEqual(harness.registeredActionPatterns, ['tka_5', 'tka_10', 'tka_15', 'tka_20', 'tka_30', 'tka_0', 'tkb_on', 'tkb_off']);
   });
 
   describe('in General', () => {
@@ -103,7 +112,7 @@ describe('taskAgents: /task_agents over its ports', () => {
     });
 
     it('an instance that serves a tracker shows how many agents work and how many wait; one that serves none says nothing of it', async () => {
-      slotStatus = { maxConcurrent: 15, runningCount: 3, waitingCount: 2, waitingByLabel: [{ label: null, count: 2 }], pausedCount: 0 };
+      slotStatus = { maxConcurrent: 15, runningCount: 3, waitingCount: 2, waitingByLabel: [{ label: null, count: 2 }], pausedCount: 0, ...noBalance };
       await harness.runCommand('task_agents');
       assert.match(lastReply().text, /\n\nNow: 3 working, 2 waiting for a free slot\.\n\n/, 'no waiting task has a priority: no line for them');
       slotStatus = null;
@@ -112,19 +121,50 @@ describe('taskAgents: /task_agents over its ports', () => {
     });
 
     it('while a waiting task has a priority, a line under the status counts the waiting ones by priority, highest first — those with none as «no priority»', async () => {
-      slotStatus = { maxConcurrent: 4, runningCount: 4, waitingCount: 4, waitingByLabel: [{ label: 'Highest', count: 1 }, { label: null, count: 1 }, { label: 'Medium', count: 2 }], pausedCount: 0 };
+      slotStatus = { maxConcurrent: 4, runningCount: 4, waitingCount: 4, waitingByLabel: [{ label: 'Highest', count: 1 }, { label: null, count: 1 }, { label: 'Medium', count: 2 }], pausedCount: 0, ...noBalance };
       await harness.runCommand('task_agents');
       assert.match(lastReply().text, /\n\nNow: 4 working, 4 waiting for a free slot\.\nWaiting: 4 — Highest 1, no priority 1, Medium 2\n\n/);
       slotStatus = null;
     });
 
     it('a paused task adds «· paused: n» to the Waiting line — also when no waiting task has a priority', async () => {
-      slotStatus = { maxConcurrent: 4, runningCount: 4, waitingCount: 3, waitingByLabel: [{ label: 'Highest', count: 1 }, { label: 'Medium', count: 2 }], pausedCount: 1 };
+      slotStatus = { maxConcurrent: 4, runningCount: 4, waitingCount: 3, waitingByLabel: [{ label: 'Highest', count: 1 }, { label: 'Medium', count: 2 }], pausedCount: 1, ...noBalance };
       await harness.runCommand('task_agents');
       assert.match(lastReply().text, /\nWaiting: 3 — Highest 1, Medium 2 · paused: 1\n\n/);
-      slotStatus = { maxConcurrent: 4, runningCount: 4, waitingCount: 3, waitingByLabel: [{ label: null, count: 3 }], pausedCount: 1 };
+      slotStatus = { maxConcurrent: 4, runningCount: 4, waitingCount: 3, waitingByLabel: [{ label: null, count: 3 }], pausedCount: 1, ...noBalance };
       await harness.runCommand('task_agents');
       assert.match(lastReply().text, /\nNow: 4 working, 3 waiting for a free slot\.\nWaiting: 3 · paused: 1\n\n/);
+      slotStatus = null;
+    });
+
+    it('the balancer (S4c): the running issues by project, the ⚖️ line with the open offers, and its On / Off row under the picker', async () => {
+      slotStatus = { maxConcurrent: 20, runningCount: 20, waitingCount: 3, waitingByLabel: [{ label: null, count: 3 }], pausedCount: 0, runningByProject: [{ project: 'jira:ABC', count: 14 }, { project: 'jira:DEF', count: 4 }, { project: 'jira:GHI', count: 2 }], openOfferCount: 1, isProjectBalanceOn: true };
+      await harness.runCommand('task_agents');
+      const screen = lastReply();
+      assert.match(screen.text, /\n\nWorking by project: ABC 14 · DEF 4 · GHI 2\n⚖️ Project balance: on — a project with nothing running goes first within its priority, and its first waiting task offers its requester a slot \(offers open: 1\)\.\n\n/);
+      assert.deepEqual(harness.getKeyboardData(screen), [...pickerData, ['tkb_on', 'tkb_off']]);
+      assert.deepEqual(harness.getKeyboardLabels(screen).at(-1), ['⚖️ Balance projects: On ✓', 'Off']);
+      slotStatus = { ...slotStatus, runningByProject: [], isProjectBalanceOn: false };
+      await harness.runCommand('task_agents');
+      assert.match(lastReply().text, /\n\n⚖️ Project balance: off\n\n/, 'nothing runs: no per-project line');
+      assert.deepEqual(harness.getKeyboardLabels(lastReply()).at(-1), ['⚖️ Balance projects: On', 'Off ✓']);
+      slotStatus = null;
+    });
+
+    it('a tap on the balancer\'s row writes settings.json and turns the screen into its confirmation, keyboard gone; a failed write says so', async () => {
+      slotStatus = { maxConcurrent: 2, runningCount: 2, waitingCount: 0, waitingByLabel: [], pausedCount: 0, ...noBalance };
+      const screen = pushPicker();
+      await harness.tapButton(screen, 'tkb_on');
+      assert.deepEqual(balanceWrites, [true]);
+      assert.equal(lastEdit().text, '✅ Project balance: on, for the whole bot. A project with nothing running goes first within its priority; a running task is paused only when a person accepts the offer.');
+      assert.equal(lastEdit().hasKeyboard, false);
+      await harness.tapButton(pushPicker(), 'tkb_off');
+      assert.deepEqual(balanceWrites, [true, false]);
+      assert.match(lastEdit().text, /^✅ Project balance: off, for the whole bot\./);
+      balanceWriteError = 'EACCES';
+      await harness.tapButton(pushPicker(), 'tkb_on');
+      assert.match(lastEdit().text, /could not be saved: settings\.json cannot be written \(EACCES\)/);
+      balanceWriteError = null;
       slotStatus = null;
     });
 
@@ -217,6 +257,18 @@ describe('taskAgents: /task_agents over its ports', () => {
       await harness.tapButton(picker, 'tka_30');
       assert.equal(harness.state.getTaskAgentsMaxConcurrentGlobalValue(), 10);
       assert.equal(lastEdit().text, '⚠️ The limit is one for the whole bot — change it in General.');
+    });
+
+    it('the balancer\'s lines show without the row, and a tap on an old row changes nothing (S4c)', async () => {
+      slotStatus = { maxConcurrent: 2, runningCount: 1, waitingCount: 0, waitingByLabel: [], pausedCount: 0, runningByProject: [{ project: 'jira:ABC', count: 1 }], openOfferCount: 0, isProjectBalanceOn: true };
+      await harness.runCommand('task_agents');
+      assert.match(lastReply().text, /\n\nWorking by project: ABC 1\n⚖️ Project balance: on/);
+      assert.deepEqual(harness.getKeyboardData(lastReply()), []);
+      const writesBefore = balanceWrites.length;
+      await harness.tapButton(pushPicker(), 'tkb_off');
+      assert.equal(balanceWrites.length, writesBefore);
+      assert.equal(lastEdit().text, '⚠️ The limit is one for the whole bot — change it in General.');
+      slotStatus = null;
     });
   });
 });

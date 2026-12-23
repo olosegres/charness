@@ -15,7 +15,8 @@ import {
 import { getSingleLineText } from './promptText';
 import { getCommentThreadRootId, JiraAuthError, JiraHttpError, type JiraAccount, type JiraClient, type JiraComment } from './client';
 import { getCommentBodyHash, type JiraUnconfirmedPosts } from './unconfirmedPosts';
-import { jiraReplyThreadAttribute, mentionTriggerIdPrefix, checkIsPersonAccount } from './trigger';
+import { jiraReplyThreadAttribute, mentionTriggerIdPrefix, checkIsPersonAccount, queueReplyTriggerIdPrefix } from './trigger';
+import { getQueueRequestKind, queueRequesterNameAttribute } from '../../trackers/projectBalance';
 import { checkIsCommentTrusted } from './issueBlocks';
 import type { JiraContextLedger } from './contextLedger';
 import type { JiraTrust } from './trustedGroup';
@@ -140,11 +141,13 @@ export function buildJiraUpdatesPausedText(hit: JiraIssueUpdateCapHit, untilMs: 
  * priority as Jira names it (`null`: it has none, and the notice names none). A higher priority that comes later goes ahead of it,
  * which the notice says — a move posts nothing more.
  */
-export function buildJiraQueuedText(maxConcurrent: number, aheadCount: number, priorityLabel: string | null): string {
+export function buildJiraQueuedText(maxConcurrent: number, aheadCount: number, priorityLabel: string | null, isProjectBalanceOn = false): string {
   const place = aheadCount === 0 ? 'it is next in line' : `${aheadCount} ${aheadCount === 1 ? 'issue is' : 'issues are'} ahead of it`;
   const issue = priorityLabel === null ? 'this issue' : `this ${priorityLabel}-priority issue`;
+  // With the balancer on (S4c), a project that runs nothing goes first within its priority too.
+  const goFirst = isProjectBalanceOn ? 'Issues of a higher priority, and issues of projects with nothing running, go first' : 'Issues of a higher priority go first';
   return `⏳ The AI is working on ${maxConcurrent} ${maxConcurrent === 1 ? 'task' : 'tasks'} at once, its limit, so ${issue} is queued (${place}). ` +
-    'Issues of a higher priority go first, so its place may change. It starts by itself when a slot frees up; nothing is needed from you.';
+    `${goFirst}, so its place may change. It starts by itself when a slot frees up; nothing is needed from you.`;
 }
 
 /**
@@ -253,7 +256,12 @@ export interface JiraAnswerSinkDeps {
    * absent where files cannot be sent — an answer that carries some is then refused, nothing posted.
    */
   attachFiles?: (issueKey: string, paths: readonly string[], options: { isShownInline: boolean }) => Promise<JiraFilesAttachResult>;
+  /** The balancer's offer comment (S4c) landed: the issue, the offer's request and the comment's id — a queue reply is read against it. */
+  onQueueOfferPosted?: (issueKey: string, requestId: string, commentId: string) => void;
 }
+
+/** What an offer answer that came after its issue started (or its offer ended) gets back: nothing was posted. */
+export const jiraLateOfferWarning = 'The issue started (or its queue question ended) before this answer, so nothing was posted. Do not post the offer again.';
 
 /** The refusal of files where the sink has no way to attach them. */
 export const jiraFilesUnavailableError = 'files cannot be attached to a Jira issue on this instance; nothing was posted';
@@ -499,9 +507,18 @@ export function createJiraAnswerSink(deps: JiraAnswerSinkDeps): JiraAnswerSink {
   async function getMentionRequester(issueKey: string, origin: RequestOrigin): Promise<JiraAccount | null> {
     const requesterAccountId = getRequestRequester(origin);
     const triggerId = origin.attributes.triggerId ?? '';
-    if (requesterAccountId === emptyRequester || !triggerId.startsWith(mentionTriggerIdPrefix)) return null;
+    const queueKind = getQueueRequestKind(origin);
+    if (requesterAccountId === emptyRequester) return null;
+    // The offer has no comment of its requester to read: the hand-over's requester, named as the connector knew them (S4c).
+    if (queueKind === 'offer') {
+      const displayName = origin.attributes[queueRequesterNameAttribute];
+      return { accountId: requesterAccountId, accountType: 'atlassian', ...(displayName === undefined ? {} : { displayName }) };
+    }
+    // A queue reply is answered to the newest reply's author, as a mention to its author.
+    const commentPrefix = queueKind === 'reply' ? queueReplyTriggerIdPrefix : mentionTriggerIdPrefix;
+    if (!triggerId.startsWith(commentPrefix)) return null;
     try {
-      const comment = await client.getComment(issueKey, triggerId.slice(mentionTriggerIdPrefix.length));
+      const comment = await client.getComment(issueKey, triggerId.slice(commentPrefix.length));
       const { author } = comment;
       return author && author.accountId === requesterAccountId && checkIsPersonAccount(author) ? author : null;
     } catch (error) {
@@ -669,6 +686,9 @@ export function createJiraAnswerSink(deps: JiraAnswerSinkDeps): JiraAnswerSink {
 
     async deliverAnswer(key: SessionKey, delivery): Promise<AnswerDeliveryResult> {
       const issueKey = key.thread;
+      const isOfferAnswer = getQueueRequestKind(delivery.origin) === 'offer';
+      // An offer the issue's start closed (its hand-over request replaced it) is no question any more: nothing is posted (S4c).
+      if (isOfferAnswer && !delivery.isRequestOpen) return { ok: true, warning: jiraLateOfferWarning };
       const replies = await resolveReplyTargets(issueKey, delivery);
       const { targets, leftOutCommentIds } = replies;
       // The comment the agent replies to decides the thread; else the thread an update of the request came from; else the
@@ -708,6 +728,7 @@ export function createJiraAnswerSink(deps: JiraAnswerSinkDeps): JiraAnswerSink {
       const endedProgressCommentIds = [...new Set(endedRequestIds.flatMap((requestId) => deps.progressComments.listToClose(requestId)))];
       const posted = await postComments(issueKey, bodies, delivery.requestId, threadRootId);
       if (posted.postedCount === 0 && posted.failure) return { ok: false, error: getNothingPostedError(posted.failure) };
+      if (isOfferAnswer && posted.commentIds.length > 0) deps.onQueueOfferPosted?.(issueKey, delivery.requestId, posted.commentIds[0]);
       // The agent's answer is there: the thread an update put it in is used up, the next answer goes where they go by default.
       // A notice the bot wrote (a usage limit, a refused sign-in) goes into that thread too but uses nothing up: the agent's
       // answer to the reply is still owed, and comes after the resume.
@@ -773,7 +794,7 @@ export function createJiraAnswerSink(deps: JiraAnswerSinkDeps): JiraAnswerSink {
 
     postQueuedNotice: async (issueKey, queue, threadRootId = null) => {
       // Plain text: the priority's name is the site's data, never Markdown.
-      await postNotice(issueKey, createPlainTextAdf(buildJiraQueuedText(queue.maxConcurrent, queue.aheadCount, queue.priorityLabel)), 'queued', threadRootId);
+      await postNotice(issueKey, createPlainTextAdf(buildJiraQueuedText(queue.maxConcurrent, queue.aheadCount, queue.priorityLabel, queue.isProjectBalanceOn === true)), 'queued', threadRootId);
     },
 
     // The issue's, not a trigger's: top-level. Plain text: a priority's name is the site's data.

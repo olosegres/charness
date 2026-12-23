@@ -33,7 +33,8 @@ import { defaultUserIdleCompactionMinutes, maxContextCapTokens, maxUserIdleCompa
  * hand-edit it and the next read sees the edit (the load is cached by file stamp, no restart). More instance
  * settings will move here later; today it holds `defaultEffort`, `autoUpdate`, `whatsNew`, `botSkills` (whether the bot's
  * own skills reach the agents: the way an instance without General sets it), `taskAgents` (the cap on tracker task agents
- * running at once — the way an instance without General sets it), `questionWait` (how long an unanswered agent question waits before it is set aside — the instance default a topic's own choice overrides), `topicStatus` (which status marks and counts the topic list shows after a topic's name — the instance default a topic's own set overrides), `todo` (the shared todo lists: on / off and the
+ * running at once — the way an instance without General sets it — and `projectBalance`, the per-project balancer of the wait list,
+ * set in General's `/task_agents` or by hand), `questionWait` (how long an unanswered agent question waits before it is set aside — the instance default a topic's own choice overrides), `topicStatus` (which status marks and counts the topic list shows after a topic's name — the instance default a topic's own set overrides), `todo` (the shared todo lists: on / off and the
  * staleness reminder's interval — also the way an instance without General sets them), `limitReminders` (how often an agent
  * that launches workers is told where the account limits stand: General's interval, the one a topic's own choice overrides) and
  * `runnerHost` (the address paired runners dial, chosen once in `/runners`), `workerRoles` (the bot's default CLI, model and
@@ -69,7 +70,7 @@ export interface InstanceSettings {
   /** The switches the owner changed for the status mark after every topic's name that has no set of its own (`utils/topicIndicatorPlan.ts`); a switch it does not name keeps its default. */
   topicStatus: Partial<TopicStatusPrefs>;
   /** The tracker task agents (`trackers/`): `maxConcurrent` is the cap for the whole bot, `0` = no limit; `null` = not set, the built-in default (5). */
-  taskAgents: { maxConcurrent: number | null };
+  taskAgents: { maxConcurrent: number | null; projectBalance: boolean | null };
   /** The shared todo lists (`todos/`); a field that is `null` = its default (on, a reminder every hour). */
   todo: { isEnabled: boolean | null; reminderMinutes: number | null };
   /** The limit reminders (`limitNotes/`): `everyMinutes` is the interval of every topic that has none of its own (`0` = Off); `null` = not set, the built-in default (1 h). */
@@ -219,6 +220,8 @@ const rawSettingsSchema = z.strictObject({
   taskAgents: z.strictObject({
     /** `0` = no limit. */
     maxConcurrent: z.number().int().min(0).max(taskAgentsMaxConcurrentUpperBound).optional(),
+    /** The per-project balancer of the wait list (`trackers/projectBalance.ts`); absent = off. */
+    projectBalance: z.boolean().optional(),
   }).optional(),
   todo: z.strictObject({
     isEnabled: z.boolean().optional(),
@@ -258,7 +261,7 @@ const rawSettingsSchema = z.strictObject({
 
 /** @description The settings of an instance that has no `settings.json`: nothing set. */
 export function createEmptyInstanceSettings(): InstanceSettings {
-  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, openCodeWorkerRoot: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null }, jiraIssueUpdates: { perHour: null, per24h: null }, accountLoad: { maxPerAccount: null, maxWorkersPerConversation: null }, devOnlyTopic: null, ignoredTopics: [] };
+  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, topicStatus: {}, taskAgents: { maxConcurrent: null, projectBalance: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, openCodeWorkerRoot: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null }, jiraIssueUpdates: { perHour: null, per24h: null }, accountLoad: { maxPerAccount: null, maxWorkersPerConversation: null }, devOnlyTopic: null, ignoredTopics: [] };
 }
 
 /**
@@ -282,7 +285,7 @@ export function validateInstanceSettings(parsedJson: object): ConfigValidation<I
       botSkills: parsed.data.botSkills ?? null,
       questionWait: parsed.data.questionWait ?? null,
       topicStatus: { ...parsed.data.topicStatus },
-      taskAgents: { maxConcurrent: parsed.data.taskAgents?.maxConcurrent ?? null },
+      taskAgents: { maxConcurrent: parsed.data.taskAgents?.maxConcurrent ?? null, projectBalance: parsed.data.taskAgents?.projectBalance ?? null },
       todo: { isEnabled: parsed.data.todo?.isEnabled ?? null, reminderMinutes: parsed.data.todo?.reminderMinutes ?? null },
       limitReminders: { everyMinutes: parsed.data.limitReminders?.everyMinutes ?? null },
       runnerHost: parsed.data.runnerHost ?? null,
@@ -341,7 +344,14 @@ export function saveInstanceSettings(filePath: string, settings: InstanceSetting
     ...(settings.botSkills === null ? {} : { botSkills: settings.botSkills }),
     ...(settings.questionWait === null ? {} : { questionWait: settings.questionWait }),
     ...(Object.keys(settings.topicStatus).length === 0 ? {} : { topicStatus: settings.topicStatus }),
-    ...(settings.taskAgents.maxConcurrent === null ? {} : { taskAgents: { maxConcurrent: settings.taskAgents.maxConcurrent } }),
+    ...(settings.taskAgents.maxConcurrent === null && settings.taskAgents.projectBalance === null
+      ? {}
+      : {
+        taskAgents: {
+          ...(settings.taskAgents.maxConcurrent === null ? {} : { maxConcurrent: settings.taskAgents.maxConcurrent }),
+          ...(settings.taskAgents.projectBalance === null ? {} : { projectBalance: settings.taskAgents.projectBalance }),
+        },
+      }),
     ...(settings.todo.isEnabled === null && settings.todo.reminderMinutes === null
       ? {}
       : {
@@ -514,6 +524,14 @@ export function createTopicStatusSettingsReader(getFilePath: () => string, logEr
  */
 export function createTaskAgentsMaxConcurrentReader(getFilePath: () => string, logError: (line: string) => void): () => number | null {
   return createSettingsPartReader(getFilePath, logError, (settings) => settings.taskAgents.maxConcurrent);
+}
+
+/**
+ * @description The reader of the per-project balancer (`trackers/projectBalance.ts`): `taskAgents.projectBalance`, re-read when the file
+ * changes — a hand edit applies at the next question. Absent or an invalid file = off.
+ */
+export function createTaskAgentsProjectBalanceReader(getFilePath: () => string, logError: (line: string) => void): () => boolean {
+  return createSettingsPartReader(getFilePath, logError, (settings) => settings.taskAgents.projectBalance === true);
 }
 
 /**

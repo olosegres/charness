@@ -1,6 +1,7 @@
 import type { SessionKey } from '../sessionKey';
 import type { PostToSessionOptions, PostToSessionResult, SessionPromptText } from '../postToSession';
 import type { RequestWakeUpEngine } from './wakeUpEngine';
+import type { QueueRequestKind } from '../trackers/projectBalance';
 
 /**
  * @description What a tracker conversation's request prompt and issue update do once handed to the session post: the post itself,
@@ -27,6 +28,18 @@ export interface TrackerTurnPosterPorts {
    * work from a task pause (`trackers/priorityPause.ts`). Absent: nothing stamped.
    */
   notePersonWord?: (key: SessionKey, requestId: string) => Promise<void>;
+  /**
+   * The balancer's offer post (S4c): the bot's own wake — it awaits its account's turn in the wake queue and is no person's activity.
+   * `checkIsStillDue` reads whether its request is still open. Absent: the poster posts no queue request.
+   */
+  postBotWake?: (key: SessionKey, prompt: SessionPromptText, options: Pick<PostToSessionOptions, 'afterForward' | 'checkIsStillDue' | 'pauseItem'>) => Promise<PostToSessionResult>;
+  /** Whether request `requestId` is still open: an offer its issue's start closed meanwhile is dropped unwritten. */
+  checkIsRequestOpen?: (requestId: string) => boolean;
+  /**
+   * Before a queue run: a live process that runs a bot-MCP tool list older than the bot's (adopted across an update, so without
+   * `task_queue` / `task_queue_decide`) is stopped when idle, so the post's own ensure resumes it with the current tools. Never rejects.
+   */
+  refreshStaleToolList?: (key: SessionKey) => Promise<void>;
 }
 
 export interface TrackerTurnPoster {
@@ -34,6 +47,12 @@ export interface TrackerTurnPoster {
   postRequest: (key: SessionKey, requestId: string, prompt: SessionPromptText) => Promise<void>;
   /** Post an issue update for the request `getTargetRequestId` names (read once the update is written); opens no request. */
   postUpdate: (key: SessionKey, prompt: SessionPromptText, getTargetRequestId: () => string) => Promise<void>;
+  /**
+   * Post a queue request's prompt (S4c), the stale tool list refreshed first: a reply is a person's request ({@link postRequest}: a
+   * failed post is retried, R28); an offer is the bot's own wake, and a failed one is only thrown back — the connector fails the offer
+   * and closes its request.
+   */
+  postQueueRequest: (key: SessionKey, requestId: string, prompt: SessionPromptText, kind: QueueRequestKind) => Promise<void>;
 }
 
 function getPostFailureMessage(posted: Extract<PostToSessionResult, { ok: false }>): string {
@@ -41,21 +60,22 @@ function getPostFailureMessage(posted: Extract<PostToSessionResult, { ok: false 
 }
 
 export function createTrackerTurnPoster(ports: TrackerTurnPosterPorts): TrackerTurnPoster {
+  const postRequest: TrackerTurnPoster['postRequest'] = async (key, requestId, prompt) => {
+    ports.notePersonActivity(key);
+    // A held request is tracked when the wait's resume, or else its next wake-up, posts its prompt (R21): it has no answer yet,
+    // so it owes one the whole time.
+    const posted = await ports.post(key, prompt, {
+      afterForward: async () => { await ports.getEngine()?.trackForwardedTurn(key, requestId, { isRequestPrompt: true }); },
+      pauseItem: { kind: 'request', requestId },
+    });
+    if (!posted.ok) {
+      // R28: retried at about 1, 5 and 15 min, outside the wake-up cap.
+      await ports.getEngine()?.notePostFailed(key, requestId);
+      throw new Error(getPostFailureMessage(posted));
+    }
+  };
   return {
-    postRequest: async (key, requestId, prompt) => {
-      ports.notePersonActivity(key);
-      // A held request is tracked when the wait's resume, or else its next wake-up, posts its prompt (R21): it has no answer yet,
-      // so it owes one the whole time.
-      const posted = await ports.post(key, prompt, {
-        afterForward: async () => { await ports.getEngine()?.trackForwardedTurn(key, requestId, { isRequestPrompt: true }); },
-        pauseItem: { kind: 'request', requestId },
-      });
-      if (!posted.ok) {
-        // R28: retried at about 1, 5 and 15 min, outside the wake-up cap.
-        await ports.getEngine()?.notePostFailed(key, requestId);
-        throw new Error(getPostFailureMessage(posted));
-      }
-    },
+    postRequest,
     postUpdate: async (key, prompt, getTargetRequestId) => {
       ports.notePersonActivity(key);
       await ports.notePersonWord?.(key, getTargetRequestId());
@@ -67,6 +87,20 @@ export function createTrackerTurnPoster(ports: TrackerTurnPosterPorts): TrackerT
       // A failure goes back to the connector, which decides the comment again.
       if (!posted.ok) throw new Error(getPostFailureMessage(posted));
       if (posted.isHeld) await ports.getEngine()?.notePersonInputHeld(key, getTargetRequestId());
+    },
+    postQueueRequest: async (key, requestId, prompt, kind) => {
+      await ports.refreshStaleToolList?.(key);
+      if (kind === 'reply') {
+        await postRequest(key, requestId, prompt);
+        return;
+      }
+      if (!ports.postBotWake) throw new Error('no bot-wake post for a queue offer');
+      const posted = await ports.postBotWake(key, prompt, {
+        afterForward: async () => { await ports.getEngine()?.trackForwardedTurn(key, requestId, { isRequestPrompt: true }); },
+        checkIsStillDue: () => ports.checkIsRequestOpen?.(requestId) ?? true,
+        pauseItem: { kind: 'request', requestId },
+      });
+      if (!posted.ok) throw new Error(getPostFailureMessage(posted));
     },
   };
 }

@@ -31,16 +31,17 @@ export const jiraHeldMentionKeepMs = 2 * msPerDay;
  * always a change the AI account made itself while a request of the issue ran (open still, or
  * closed since) — recorded and not delivered (it opens no request and counts for nothing); `update` — a comment that reached the agent inside an open hand-over
  * request (an issue update), or alongside a newer comment's request of the same poll (it opens
- * no request and counts for nothing); `selfAuthored` — no longer written: older versions recorded
+ * no request and counts for nothing); `queue` — the balancer's offer on a waiting issue, or a person's reply to it (S4c): a request of
+ * the queue that counts against no run budget; `selfAuthored` — no longer written: older versions recorded
  * with it a change the AI account made itself and opened no request for it (now such a hand-over is
  * a request), and a log still holds those lines — the trigger they name stays decided.
  */
-export type JiraTriggerOutcome = 'request' | 'selfAuthored' | 'parked' | 'untrusted' | 'covered' | 'update';
+export type JiraTriggerOutcome = 'request' | 'selfAuthored' | 'parked' | 'untrusted' | 'covered' | 'update' | 'queue';
 
 const triggerRecordSchema = z.object({
   issueKey: z.string().min(1),
   triggerId: z.string().min(1),
-  outcome: z.enum(['request', 'selfAuthored', 'parked', 'untrusted', 'covered', 'update']),
+  outcome: z.enum(['request', 'selfAuthored', 'parked', 'untrusted', 'covered', 'update', 'queue']),
   /** Epoch ms. */
   at: z.number(),
   requestId: z.string().optional(),

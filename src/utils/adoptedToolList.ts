@@ -21,3 +21,20 @@ export function checkIsAdoptedToolListStale(input: {
 }): boolean {
   return input.persistedDigest !== input.currentDigest;
 }
+
+/** @name QueueRunToolListInput @description A conversation's process as the queue run's tool-list check reads it. */
+export interface QueueRunToolListInput {
+  isJsonStream: boolean;
+  isLive: boolean;
+  persistedDigest: string | undefined;
+  currentDigest: string;
+}
+
+/**
+ * @description Whether a queue run (S4c) must first stop a conversation's process to give it the current tools: a LIVE json-stream
+ * process whose tool list is stale ({@link checkIsAdoptedToolListStale}). A sleeping conversation resumes with the current tools anyway,
+ * and only a json-stream process carries the digest it was started with.
+ */
+export function checkIsQueueRunToolListStale(input: QueueRunToolListInput): boolean {
+  return input.isJsonStream && input.isLive && checkIsAdoptedToolListStale(input);
+}

@@ -57,6 +57,7 @@ import {
   createQuestionWaitSettingsReader,
   createRunnerHostReader,
   createTaskAgentsMaxConcurrentReader,
+  createTaskAgentsProjectBalanceReader,
   createTopicStatusSettingsReader,
   createUpdateSettingsReader,
   createWorkerRolesSettingsReader,
@@ -345,7 +346,7 @@ test('the question-wait reader: null with no file or field, the file\'s value, a
 test('taskAgents.maxConcurrent takes 0 (no limit) up to the bound and is "not set" in an empty file; anything else is an error naming the field', () => {
   assert.equal(createEmptyInstanceSettings().taskAgents.maxConcurrent, null);
   for (const value of [0, 1, 5, taskAgentsMaxConcurrentUpperBound]) {
-    assert.deepEqual(validateInstanceSettings({ taskAgents: { maxConcurrent: value } }), { ok: true, config: createSettings({ taskAgents: { maxConcurrent: value } }) }, String(value));
+    assert.deepEqual(validateInstanceSettings({ taskAgents: { maxConcurrent: value } }), { ok: true, config: createSettings({ taskAgents: { maxConcurrent: value, projectBalance: null } }) }, String(value));
   }
   assert.deepEqual(validateInstanceSettings({ taskAgents: {} }), { ok: true, config: createEmptyInstanceSettings() }, 'a section without the field says nothing');
   for (const wrong of [-1, 1.5, taskAgentsMaxConcurrentUpperBound + 1, '5', true]) {
@@ -359,12 +360,29 @@ test('taskAgents.maxConcurrent takes 0 (no limit) up to the bound and is "not se
 });
 
 test('taskAgents is written only when set — 0 included — and a change keeps it', () => {
-  saveInstanceSettings(settingsPath, createSettings({ taskAgents: { maxConcurrent: 0 }, autoUpdate: 'off' }));
+  saveInstanceSettings(settingsPath, createSettings({ taskAgents: { maxConcurrent: 0, projectBalance: null }, autoUpdate: 'off' }));
   assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { autoUpdate: 'off', taskAgents: { maxConcurrent: 0 } });
   saveInstanceSettings(settingsPath, { ...loadInstanceSettingsForUpdate(settingsPath), defaultEffort: 'high' });
   assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { defaultEffort: 'high', autoUpdate: 'off', taskAgents: { maxConcurrent: 0 } });
   saveInstanceSettings(settingsPath, createSettings({}));
   assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), {}, 'not set: left out');
+});
+
+test('taskAgents.projectBalance (S4c): a boolean, written only when set, beside the cap; the reader says off for absent, a hand edit on, a broken file off', () => {
+  assert.deepEqual(validateInstanceSettings({ taskAgents: { projectBalance: true } }), { ok: true, config: createSettings({ taskAgents: { maxConcurrent: null, projectBalance: true } }) });
+  const bad = validateInstanceSettings({ taskAgents: { projectBalance: 'on' } });
+  assert.equal(bad.ok, false);
+  assert.match(bad.ok ? '' : bad.errors.join('\n'), /^settings\.json taskAgents\.projectBalance: /);
+  saveInstanceSettings(settingsPath, createSettings({ taskAgents: { maxConcurrent: null, projectBalance: true } }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { taskAgents: { projectBalance: true } });
+  const errors: string[] = [];
+  const read = createTaskAgentsProjectBalanceReader(() => settingsPath, (line) => errors.push(line));
+  assert.equal(read(), true);
+  writeRaw('{"taskAgents":{"maxConcurrent":3}}');
+  assert.equal(read(), false, 'absent = off');
+  writeRaw('{"taskAgents":{"projectBalance":"yes"}}');
+  assert.equal(read(), false, 'a broken file = off');
+  assert.equal(errors.length, 1);
 });
 
 test('the task-agents reader: null with no file or field, the file\'s value (0 included), a hand edit with no restart, a broken file as null with ONE named error', () => {

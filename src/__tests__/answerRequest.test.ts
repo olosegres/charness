@@ -158,6 +158,15 @@ describe('answerRequest close rules', () => {
     assert.equal(final.ok && final.message, `Delivered. Request ${request.id} is now closed (final).`);
   });
 
+  it('ANY answer settles a tracker balancer\'s offer (S4c), a progress note too: it closes as a question', async () => {
+    await ledger.load();
+    const offer = await ledger.createRequest(topicKey, { kind: 'trackerMention', attributes: { queue: 'offer' } });
+    const outcome = await answerRequest({ ledger, answerSinks: sinks }, createArgs(offer.id, { kind: 'progress' }));
+    assert.equal(outcome.ok && outcome.message, `Delivered. Request ${offer.id} is now closed (question).`);
+    const closed = ledger.getRequest(offer.id);
+    assert.equal(closed?.isOpen === false ? closed.request.closeReason : null, 'question');
+  });
+
   it('a progress answer proves the agent read the request: a kept prompt counts as taken in (R21)', async () => {
     await ledger.load();
     const request = await ledger.createRequest(topicKey, origin, { createPrompt: (requestId) => `[Request ${requestId}] do it` });

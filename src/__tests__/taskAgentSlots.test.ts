@@ -629,7 +629,7 @@ describe('TaskAgentSlots', () => {
   it('getStatus: the cap, the conversations working and the conversations waiting', () => {
     const kit = createTestSlots({ maxConcurrent: 2, waitList: [createWaitEntry('PROJ-3', 1), createWaitEntry('PROJ-4', 2)] });
     kit.setOpenRequests([first, second].map((key) => ({ key, kind: 'trackerEvent' })));
-    assert.deepEqual(kit.slots.getStatus(), { maxConcurrent: 2, runningCount: 2, waitingCount: 2, waitingByLabel: [{ label: null, count: 2 }], pausedCount: 0 });
+    assert.deepEqual(kit.slots.getStatus(), { maxConcurrent: 2, runningCount: 2, waitingCount: 2, waitingByLabel: [{ label: null, count: 2 }], pausedCount: 0, runningByProject: [{ project: 'jira:PROJ', count: 2 }], openOfferCount: 0, isProjectBalanceOn: false });
   });
 });
 
@@ -860,5 +860,155 @@ describe('TaskAgentSlots — the top-priority pause (S4b)', () => {
     kit.slots.cancelPause(second, false);
     await Promise.resolve();
     assert.deepEqual(ended, [{ key: keyToString(second), isCancelled: false, ids: ['req_second'] }]);
+  });
+});
+
+describe('TaskAgentSlots — the per-project balancer (S4c)', () => {
+  const nowMs = 10 * 60 * 60 * 1000;
+  const minuteMs = 60 * 1000;
+  const abc1 = createJiraConversationKey('ABC-1');
+  const abc2 = createJiraConversationKey('ABC-2');
+  const abc9 = createJiraConversationKey('ABC-9');
+  const xyz1 = createJiraConversationKey('XYZ-1');
+  const mno1 = createJiraConversationKey('MNO-1');
+  const mno88 = createJiraConversationKey('MNO-88');
+
+  /** ABC-1 (09:00) and ABC-2 (09:50) working on Medium hand-overs both found handed; the balancer on unless told otherwise. */
+  function createBalanceKit(options: { maxConcurrent?: number; isOn?: boolean } = {}) {
+    let isOn = options.isOn ?? true;
+    const paused: string[] = [];
+    const kit = createTestSlots({
+      maxConcurrent: options.maxConcurrent ?? 2,
+      now: () => nowMs,
+      getIsProjectBalanceOn: () => isOn,
+      onConversationPaused: (victimKey, pause) => paused.push(`${keyToString(victimKey)} ${pause.reason}`),
+      priorities: Object.fromEntries([abc1, abc2, abc9, xyz1, mno1].map((key) => [keyToString(key), createStoredPriority('Medium')])),
+    });
+    kit.setOpenRequests([
+      { key: abc1, kind: 'trackerEvent', id: 'req_f1', createdAt: nowMs - 60 * minuteMs },
+      { key: abc2, kind: 'trackerEvent', id: 'req_f2', createdAt: nowMs - 10 * minuteMs },
+    ]);
+    return { kit, paused, setOn: (next: boolean) => { isOn = next; } };
+  }
+
+  async function noteHanded(kit: ReturnType<typeof createTestSlots>, keys: SessionKeyList): Promise<void> {
+    await kit.slots.notePriorities(keys.map((key) => ({ key, priority: kit.getPriorities()[keyToString(key)] ?? null, isHanded: true, pollId: 1 })));
+  }
+  type SessionKeyList = Array<ReturnType<typeof createJiraConversationKey>>;
+
+  it('the fair order: a starved project\'s place starts before an older place of a project that runs something; off — the list order', async () => {
+    for (const isOn of [true, false]) {
+      const { kit } = createBalanceKit({ isOn });
+      await kit.slots.checkIn(abc9, 'trigger');
+      await kit.slots.checkIn(xyz1, 'trigger');
+      kit.setOpenRequests([{ key: abc1, kind: 'trackerEvent', id: 'req_f1' }]);
+      const [first] = kit.slots.listWaiting('jira');
+      assert.equal(first.key.thread, isOn ? 'XYZ-1' : 'ABC-9');
+      assert.equal((await kit.slots.checkIn(isOn ? xyz1 : abc9, 'trigger')).kind, 'granted');
+      assert.equal((await kit.slots.checkIn(isOn ? abc9 : xyz1, 'trigger')).kind, 'queued');
+    }
+  });
+
+  it('a queued answer says the balancer is on (the queued comment\'s clause); off says nothing', async () => {
+    const on = createBalanceKit();
+    assert.deepEqual(await on.kit.slots.checkIn(xyz1, 'trigger'), { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 2, priorityLabel: 'Medium', isProjectBalanceOn: true });
+    const off = createBalanceKit({ isOn: false });
+    assert.deepEqual(await off.kit.slots.checkIn(xyz1, 'trigger'), { kind: 'queued', isNewlyQueued: true, aheadCount: 0, maxConcurrent: 2, priorityLabel: 'Medium' });
+  });
+
+  it('listOfferPlaces names the starved project\'s handed hand-over place, never a top one or one with no issue to pause', async () => {
+    const { kit } = createBalanceKit();
+    await noteHanded(kit, [abc1, abc2, xyz1]);
+    await kit.slots.checkIn(xyz1, 'trigger');
+    assert.deepEqual(kit.slots.listOfferPlaces('jira', () => true).map((key) => key.thread), ['XYZ-1']);
+    assert.deepEqual(kit.slots.listOfferPlaces('jira', () => false), [], 'not a hand-over place');
+    assert.equal(kit.slots.getOfferVictim(xyz1)?.key.thread, 'ABC-2', 'the newest start of the crowded project');
+    kit.setOpenRequests([{ key: abc1, kind: 'trackerEvent', id: 'req_f1' }, { key: mno1, kind: 'trackerEvent', id: 'req_i1' }]);
+    await noteHanded(kit, [abc1, mno1]);
+    assert.deepEqual(kit.slots.listOfferPlaces('jira', () => true), [], 'one running each: no victim, no offer');
+  });
+
+  it('a «take» pauses ONE crowded issue in the place\'s own check-in and takes that slot, even behind a higher place — never a second', async () => {
+    const { kit, paused } = createBalanceKit({ maxConcurrent: 3 });
+    kit.setOpenRequests([...kit.getOpenRequests(), { key: mno1, kind: 'trackerEvent', id: 'req_i1', createdAt: nowMs - 30 * minuteMs }]);
+    await kit.slots.notePriorities([{ key: mno88, priority: createStoredPriority('High'), pollId: 1 }]);
+    await noteHanded(kit, [abc1, abc2, mno1, xyz1]);
+    await kit.slots.checkIn(mno88, 'trigger');
+    await kit.slots.checkIn(xyz1, 'trigger');
+    await kit.slots.noteOffer(xyz1, { offeredAt: nowMs, state: 'open', requester: 'anna', requestId: 'req_offer', commentId: '100' });
+    const decided = await kit.slots.decideOffer(xyz1, 'take', 'Anna');
+    assert.equal(decided.kind, 'taken');
+    assert.equal(decided.kind === 'taken' ? decided.victim.key.thread : null, 'ABC-2');
+    assert.equal((await kit.slots.checkIn(xyz1, 'trigger')).kind, 'granted');
+    assert.deepEqual(paused, [`${keyToString(abc2)} balance`]);
+    assert.equal((await kit.slots.checkIn(mno88, 'trigger')).kind, 'queued', 'the High place keeps waiting for a free slot');
+    kit.slots.noteStartFailed(xyz1);
+    kit.setOpenRequests([...kit.getOpenRequests(), { key: createJiraConversationKey('MNO-2'), kind: 'trackerEvent', id: 'req_i2' }]);
+    await kit.slots.checkIn(xyz1, 'trigger');
+    assert.equal(paused.length, 1, 'the take is spent');
+  });
+
+  it('decideOffer: off, no place, a free slot or a running project (notNeeded), «wait», a «take» with nothing to pause (noCandidate)', async () => {
+    const { kit, setOn } = createBalanceKit();
+    setOn(false);
+    assert.equal((await kit.slots.decideOffer(xyz1, 'take', 'Anna')).kind, 'off');
+    setOn(true);
+    assert.equal((await kit.slots.decideOffer(xyz1, 'take', 'Anna')).kind, 'noPlace');
+    await noteHanded(kit, [abc1, abc2]);
+    await kit.slots.checkIn(xyz1, 'trigger');
+    assert.equal((await kit.slots.decideOffer(xyz1, 'wait', 'Anna')).kind, 'waiting');
+    assert.equal(kit.slots.getOffer(xyz1)?.decision, 'wait');
+    kit.setOpenRequests([{ key: abc1, kind: 'trackerEvent', id: 'req_f1', lastPersonWordAt: nowMs - minuteMs }, { key: abc2, kind: 'trackerEvent', id: 'req_f2', createdAt: nowMs - 10 * minuteMs, lastPersonWordAt: nowMs - minuteMs }]);
+    assert.equal((await kit.slots.decideOffer(xyz1, 'take', 'Anna')).kind, 'noCandidate', 'both protected');
+    kit.setOpenRequests([{ key: abc1, kind: 'trackerEvent', id: 'req_f1' }]);
+    assert.equal((await kit.slots.decideOffer(xyz1, 'take', 'Anna')).kind, 'notNeeded', 'a free slot reaches it');
+  });
+
+  it('the issue the offer named stays the one shown and paused while it may still be paused: after a «wait», in the picture and on the «take»; then a fresh pick', async () => {
+    const { kit } = createBalanceKit();
+    await noteHanded(kit, [abc1, abc2]);
+    await kit.slots.checkIn(xyz1, 'trigger');
+    // The offer named ABC-1 (a fresh pick would name ABC-2, the newest start): the person read ABC-1 in the comment.
+    await kit.slots.noteOffer(xyz1, { offeredAt: nowMs, state: 'open', requester: 'anna', victimKey: keyToString(abc1) });
+    assert.equal(kit.slots.getQueuePicture(xyz1).offer?.victim?.key.thread, 'ABC-1', 'the picture names the offered issue, not the fresh pick');
+    assert.equal((await kit.slots.decideOffer(xyz1, 'wait', 'Anna')).kind, 'waiting');
+    assert.equal(kit.slots.getOffer(xyz1)?.victimKey, keyToString(abc1), 'the «wait» keeps the offered issue');
+    assert.equal(kit.slots.getQueuePicture(xyz1).offer?.victim?.key.thread, 'ABC-1', 'still shown after the «wait»');
+    const taken = await kit.slots.decideOffer(xyz1, 'take', 'Anna');
+    assert.equal(taken.kind === 'taken' ? taken.victim.key.thread : null, 'ABC-1', 'a later «take» pauses the offered issue');
+    assert.equal(kit.slots.getOffer(xyz1)?.victimKey, keyToString(abc1));
+    // ABC-1 got a person's word since: it may no longer be paused, so a fresh pick stands in for it.
+    kit.setOpenRequests([{ key: abc1, kind: 'trackerEvent', id: 'req_f1', createdAt: nowMs - 60 * minuteMs, lastPersonWordAt: nowMs - minuteMs }, { key: abc2, kind: 'trackerEvent', id: 'req_f2', createdAt: nowMs - 10 * minuteMs }]);
+    assert.equal(kit.slots.getQueuePicture(xyz1).offer?.victim?.key.thread, 'ABC-2');
+  });
+
+  it('an open offer and its «take» end when the project runs an issue again; turned off, every offer ends — a «wait» kept', async () => {
+    const { kit } = createBalanceKit();
+    await kit.slots.checkIn(xyz1, 'trigger');
+    await kit.slots.noteOffer(xyz1, { offeredAt: nowMs, state: 'open', decision: 'take', victimKey: keyToString(abc2) });
+    kit.setOpenRequests([...kit.getOpenRequests(), { key: createJiraConversationKey('XYZ-7'), kind: 'trackerEvent', id: 'req_g7' }]);
+    await kit.slots.checkIn(xyz1, 'trigger');
+    assert.deepEqual({ state: kit.slots.getOffer(xyz1)?.state, decision: kit.slots.getOffer(xyz1)?.decision }, { state: 'ended', decision: undefined });
+    const second = createBalanceKit();
+    await second.kit.slots.checkIn(xyz1, 'trigger');
+    await second.kit.slots.noteOffer(xyz1, { offeredAt: nowMs, state: 'open', decision: 'wait' });
+    second.setOn(false);
+    await second.kit.slots.checkIn(xyz1, 'trigger');
+    assert.deepEqual({ state: second.kit.slots.getOffer(xyz1)?.state, decision: second.kit.slots.getOffer(xyz1)?.decision }, { state: 'ended', decision: 'wait' });
+  });
+
+  it('the queue picture: running by project with the newest of a crowded one, the queue with this place, its offer; the status counts', async () => {
+    const { kit } = createBalanceKit();
+    await noteHanded(kit, [abc1, abc2]);
+    await kit.slots.checkIn(abc9, 'trigger');
+    await kit.slots.checkIn(xyz1, 'trigger');
+    await kit.slots.noteOffer(xyz1, { offeredAt: nowMs, state: 'open', victimKey: keyToString(abc2) });
+    const picture = kit.slots.getQueuePicture(xyz1);
+    assert.deepEqual(picture.runningByProject.map(({ space, count, newest }) => [space, count, newest?.key.thread ?? null]), [['ABC', 2, 'ABC-2']]);
+    assert.deepEqual(picture.waiting.map((issue) => [issue.key.thread, issue.isThis]), [['XYZ-1', true], ['ABC-9', false]]);
+    assert.deepEqual(picture.starvedSpaces, ['XYZ']);
+    assert.equal(picture.offer?.victim?.key.thread, 'ABC-2');
+    const status = kit.slots.getStatus();
+    assert.deepEqual([status.runningByProject, status.openOfferCount, status.isProjectBalanceOn], [[{ project: 'jira:ABC', count: 2 }], 1, true]);
   });
 });

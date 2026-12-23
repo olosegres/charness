@@ -750,7 +750,10 @@ match a process the prompt was not written to:
 - **A tracker request prompt and an issue update are posted through `trackerTurnPoster.ts`** (over ports: the shared session post, the
   person-activity note, the engine; `bot.ts` wires them for the Jira connector): a posted request prompt, and a forwarded update, have
   their turn watched; a failed post goes to the engine's retries (R28) before it is thrown back; an update HELD over a usage-limit wait
-  starts no turn and is recorded as owed at once (`notePersonInputHeld`, table row 7).
+  starts no turn and is recorded as owed at once (`notePersonInputHeld`, table row 7). A queue run (S4c, `postQueueRequest`) first lets
+  `refreshStaleToolList` stop a live process on an older tool list; its reply is posted as a request prompt (retried, R28), its offer as the
+  bot's own wake (`postBotWake`: no person's activity, dropped once its request closed, a failure only thrown back — the connector fails
+  the offer and closes its request).
 
 ## The tail after a final answer (`answerTail.ts`, followed by the wake-up engine)
 
@@ -784,6 +787,14 @@ blocked: the engine decides nothing for the conversation (no sweep wake, follow-
 `trackContinuationTurn` with `isCountersReset` runs once that prompt reached the session. Every post meanwhile is HELD (the usage-limit
 hold, `holdForLimitResume`, gated by «a limit wait OR a pause»; `../utils/limitHeldPromptQueue.ts`), each item with its kind and request,
 under its own header; a pause that ends without a resume releases them to their own paths.
+
+## A tracker's queue requests (S4c, `../trackers/projectBalance.ts`)
+
+A tracker connector may open requests of its task queue (origin attribute `queue`): the balancer's OFFER the agent writes to a waiting
+issue's requester, and a person's REPLY to it. An offer owes nobody an answer (`checkIsAnswerOwed`) and a turn of it that ends without the
+comment closes it quietly (`checkIsUnansweredFireRequest`, as the scheduler's own request — no re-prod, no give-up alert); ANY answer settles
+it, a progress note too (`answerRequest.ts` closes it as a `question`). A reply keeps the normal rules. The ledger never names a replaced queue
+request in a new request's `supersededRequestIds` (the new request is the work itself; «the answer is above» would invite a closing answer).
 
 ## Usage limits (`limitWaitAnswer.ts`)
 

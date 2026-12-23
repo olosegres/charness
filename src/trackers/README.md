@@ -1,6 +1,7 @@
 # `src/trackers/` — what every tracker connector shares
 
-Today: the cap on tracker task agents (decision D10), the priority order of its wait list and the top-priority PAUSE (S4b). Nothing here
+Today: the cap on tracker task agents (decision D10), the priority order of its wait list, the top-priority PAUSE (S4b) and the
+per-project BALANCER (S4c). Nothing here
 knows Jira, Telegram or a connector's wire format: a connector passes a `SessionKey` (and a priority it mapped itself) and gets a decision.
 
 ## The cap (`taskAgentLimit.ts`)
@@ -115,6 +116,35 @@ not reach PAUSES one working conversation in its own `checkIn` and takes the slo
   only what is left of the 5 minutes, counted from the earliest `pausedAt` of its paused requests — none left: it is interrupted at
   once; a restart never grants them again. The boot's checks run, awaited, before the adopted sessions are read (`runSessionBootPhase`):
   from that read to the MCP heal nothing may wait, or a replayed turn end stops an adopted per-turn process before the heal asks it.
+
+## The per-project balancer (`projectBalance.ts`, S4c)
+
+`settings.json` `taskAgents.projectBalance` (absent = off; General's `/task_agents` row writes it, `getIsProjectBalanceOn` reads it at every
+question). Off: today's order, no offers, `decideOffer` answers `off`. A project is `platform:space`; a STARVED project has a place in the
+list and no running issue (a slot held, a reservation counted); a CROWDED one runs two or more.
+
+- **The fair order** (`orderBalancedWaitPlaces`, used by `checkIn`, `getStatus`, `listWaiting`, `listPaused`): rank first, then a starved
+  project's places, then the list order. A pause place keeps the head of its rank among the places of projects that run something.
+  A queued answer carries `isProjectBalanceOn` (the queued comment's clause).
+- **The offer**: `listOfferPlaces(platform, checkIsHandOverPlace)` names, per starved project, its first hand-over place of an issue a poll
+  found handed (`findOfferPlaces`), with no offer (open or failed) and no «wait» — none while another place of the project has one pending; a
+  «wait» passes it on to the next place; never a top-level issue (A1's), never a place with no issue to pause. The connector writes the offer
+  through the place's own agent and records it (`noteOffer`, persisted with the list, flushed: `TaskAgentOffer` — `offeredAt`, the
+  requester, the request and the comment, `state` `open` / `failed` / `ended`, the answer, the victim). The victim (`pickBalanceVictim`): a
+  running hand-over issue of a crowded project, not top, NOT of a higher priority than the waiting issue, not protected (Terms of
+  `priorityPause.ts`) — the NEWEST start (`getOfferVictim`).
+- **The offered victim stays** (`pickOfferedBalanceVictim`): the issue the offer comment named (`victimKey`) is the one the queue picture
+  shows, a «take» chooses and the take pauses, as long as it may still be paused (`listBalanceVictims`) — after a «wait» too; once it no
+  longer qualifies, a fresh pick stands in for it.
+- **The answer** (`decideOffer(key, 'take' | 'wait', by)`, the `task_queue_decide` tool): `taken` (the victim chosen now, kept on the offer; the
+  listeners woken), `waiting` (the offered victim kept on the offer), `notNeeded` (a free slot reaches the place, or its project runs an issue), `noCandidate` (a «take» stays and acts
+  once a victim qualifies), `off`, `noPlace`. A place with an unspent «take» that no free slot reaches, its project still starved, pauses ONE
+  victim in its own `checkIn` (the chosen one while still eligible, else a new pick; reason `balance`) and takes that slot — even behind places of
+  a higher priority, which keep their turn for the free slots; then the take is spent.
+- **Ends**: an open offer and a «take» end (`state: 'ended'`, a «wait» kept) at a check-in that finds the project running an issue again, or
+  with the balancer off — logged `[tasks] <key> offer: ended (…)`; the place may get a new offer later. The offer goes with its place (a start,
+  a prune). `getQueuePicture(key)` is what `task_queue` shows (`taskQueueText.ts`) — its offer names the issue a «take» would pause now; `getStatus` adds `runningByProject`, `openOfferCount`,
+  `isProjectBalanceOn`; `describeWaiting(key)` is a queued answer for a place's plain queued comment, nothing reserved.
 
 Wired in `bot.ts` once the request ledger is loaded; the Jira side is `connectors/jira/README.md` («The cap on task agents»), the screen
 `connectors/telegram/commands/README.md` (`taskAgents.ts`).

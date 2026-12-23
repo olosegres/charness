@@ -323,6 +323,9 @@ describe('the bot holds and releases them (R23)', () => {
   });
 
   it('a held Jira request is watched when its prompt is posted, not when it was held — through the tracker turn poster (trackerTurnPoster.test.ts runs it)', () => {
-    assert.match(getFunction('function createJiraSessionDeps('), /\.\.\.createTrackerTurnPoster\(\{\n\s+post: \(key, prompt, options\) => postToSession\(sessionPostDeps, keyToString\(key\), prompt, adapterName, options\),/);
+    const jiraSessionDeps = getFunction('function createJiraSessionDeps(');
+    assert.match(jiraSessionDeps, /const trackerTurnPoster = createTrackerTurnPoster\(\{\n\s+post: \(key, prompt, options\) => postToSession\(sessionPostDeps, keyToString\(key\), prompt, adapterName, options\),/);
+    // The connector's request and update posts are that poster's.
+    assert.match(jiraSessionDeps, /postRequest: trackerTurnPoster\.postRequest,\n\s+postUpdate: trackerTurnPoster\.postUpdate,/);
   });
 });

@@ -1,6 +1,7 @@
 import { checkIsReminderSchedule } from '../scheduler/deliveryKind';
 import type { ScheduleRecord } from '../scheduler/types';
 import type { OpenRequestState } from './types';
+import { getQueueRequestKind } from '../trackers/projectBalance';
 
 /**
  * @description «A request waits for its schedule»: the one neutral reading the wake-up rules take of an open request's
@@ -73,7 +74,15 @@ export function checkIsAnswerOwed(
   request: Pick<OpenRequestState, 'silentTurnCount' | 'isPersonInputUnanswered' | 'progressAnswerCount' | 'origin'>,
 ): boolean {
   if (request.silentTurnCount > 0 || request.isPersonInputUnanswered === true) return true;
-  return request.origin.kind !== 'scheduledRun' && request.progressAnswerCount === 0;
+  return !checkIsBotOwnRequest(request) && request.progressAnswerCount === 0;
+}
+
+/**
+ * Whether a request is the bot's own, owing nobody an answer: the scheduler's (`scheduledRun`), or a tracker balancer's offer (S4c,
+ * `../trackers/projectBalance.ts`: the agent writes it to a waiting issue's requester; a turn that ends without it closes it quietly).
+ */
+function checkIsBotOwnRequest(request: Pick<OpenRequestState, 'origin'>): boolean {
+  return request.origin.kind === 'scheduledRun' || getQueueRequestKind(request.origin) === 'offer';
 }
 
 /**
@@ -81,9 +90,11 @@ export function checkIsAnswerOwed(
  * anything about it and nobody is owed its answer, so any turn of it that ends without an answer closes it without a word
  * (`decideTurnEnd`). Once the operator was told «working on it» it is an ordinary answered request and a later silence is chased. Nothing
  * else reads a request to decide what its turns are: a turn's kind is said by its forward (`src/requests/README.md` § Scheduled runs).
+ * A tracker balancer's offer (S4c) is read the same way: a turn of it that ends without the comment closes it without a word (no re-prod,
+ * no give-up alert), as an offer that failed to open.
  */
 export function checkIsUnansweredFireRequest(request: Pick<OpenRequestState, 'origin' | 'progressAnswerCount'>): boolean {
-  return request.origin.kind === 'scheduledRun' && request.progressAnswerCount === 0;
+  return checkIsBotOwnRequest(request) && request.progressAnswerCount === 0;
 }
 
 /**

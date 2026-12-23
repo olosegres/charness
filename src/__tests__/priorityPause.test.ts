@@ -8,7 +8,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkIsPauseProtected, countRunningByProject, getTrackerProject, pickPauseVictim, type PauseHolder } from '../trackers/priorityPause';
+import { checkIsPauseProtected, countRunningByProject, getTrackerProject, getTrackerProjectSpace, pickPauseVictim, type PauseHolder } from '../trackers/priorityPause';
 
 const protectionMs = 30 * 60 * 1000;
 const nowMs = 10 * 60 * 60 * 1000;
@@ -37,6 +37,7 @@ function pick(holders: PauseHolder[], takerRank: number = rank.Highest): string 
 describe('getTrackerProject / countRunningByProject', () => {
   it('a conversation\'s project is its platform and space; the count is per project', () => {
     assert.equal(getTrackerProject({ platform: 'jira', space: 'ABC' }), 'jira:ABC');
+    assert.equal(getTrackerProjectSpace('jira:ABC'), 'ABC');
     const counts = countRunningByProject([{ project: 'jira:A' }, { project: 'jira:A' }, { project: 'jira:B' }]);
     assert.deepEqual([...counts], [['jira:A', 2], ['jira:B', 1]]);
   });

@@ -5,6 +5,7 @@ import { resolveDataDir, type StateStore } from '../state';
 import { RotatingJsonlFile } from '../utils/rotatingJsonlFile';
 import { emptyRequester, getRequestGroupKey, requestGroupKeyToString, tryRequestGroupKeyFromString, type RequestGroupKey } from './requestGroup';
 import { checkIsSlotHoldingOrigin } from '../trackers/taskAgentSlots';
+import { getQueueRequestKind } from '../trackers/projectBalance';
 import type {
   ClosedRequestRecord,
   OpenRequestState,
@@ -500,8 +501,10 @@ export class RequestLedger {
       if (outcome) settled.push({ requestId: record.id, outcome });
     };
     await this.store.updateOpenRequest(group, (current) => {
+      // A replaced request of a tracker's queue (S4c: the balancer's offer, a reply to it) is not named: the new request is the work
+      // itself, and «the answer is above» would invite a closing answer that hands the issue back.
       const supersededRequestIds = [requesterless, current]
-        .flatMap((replaced) => (replaced ? [...(replaced.supersededRequestIds ?? []), replaced.id] : []))
+        .flatMap((replaced) => (replaced && getQueueRequestKind(replaced.origin) === null ? [...(replaced.supersededRequestIds ?? []), replaced.id] : []))
         .slice(-supersededRequestIdsMaxLength);
       const prompt = options.createPrompt?.(id, supersededRequestIds);
       if (prompt !== undefined && prompt.length > requestPromptMaxLength) {

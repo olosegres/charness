@@ -3,6 +3,7 @@ import { getAnswerSink, type AnswerSinks } from '../platform/answerSink';
 import { answerStyleInstruction } from './answerStyle';
 import type { RequestLedger } from './requestLedger';
 import type { ClosedRequestRecord, RequestAnswerKind, RequestCloseReason } from './types';
+import { getQueueRequestKind } from '../trackers/projectBalance';
 
 /**
  * @description The `answer_request` contract (request/answer core S3), kept out
@@ -141,7 +142,10 @@ export async function answerRequest(deps: AnswerRequestDeps, args: AnswerRequest
     deps.onAnswerDelivered?.(key, args.requestId, args.kind);
     return { ok: true, message: `${buildClosedAnswerMessage(args.requestId, lookup.request)}${warning}`, conversationKey: lookup.conversationKey };
   }
-  const closeReason = closingAnswerReasons[args.kind];
+  // A tracker balancer's offer (S4c) is settled by ANY answer, a progress note too: else it would stay open to a nudge, a second comment
+  // or the give-up alert. Its reply comes as a new request.
+  const isOfferRequest = getQueueRequestKind(lookup.request.origin) === 'offer';
+  const closeReason = isOfferRequest ? 'question' : closingAnswerReasons[args.kind];
   const changed = closeReason
     ? await deps.ledger.closeRequest(args.requestId, closeReason)
     : await deps.ledger.updateOpenRequest(args.requestId, (current) => ({
@@ -159,5 +163,5 @@ export async function answerRequest(deps: AnswerRequestDeps, args: AnswerRequest
   // After the close: whoever hears it sees the request as it now stands.
   deps.onAnswerDelivered?.(key, args.requestId, args.kind);
   const finalNote = args.kind === 'final' ? getFinalAnswerNoteSafely(deps, key, lookup.request.createdAt) : null;
-  return { ok: true, message: `${buildOpenAnswerMessage(args.requestId, args.kind, changed === null)}${warning}${finalNote === null ? '' : ` ${finalNote}`}`, conversationKey: lookup.conversationKey };
+  return { ok: true, message: `${buildOpenAnswerMessage(args.requestId, isOfferRequest ? 'question' : args.kind, changed === null)}${warning}${finalNote === null ? '' : ` ${finalNote}`}`, conversationKey: lookup.conversationKey };
 }

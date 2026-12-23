@@ -240,6 +240,8 @@ export interface JiraRequestPromptBase {
   mentionMode?: JiraMentionMode;
   /** A request a comment opened (`commented`): the new comments it carries, oldest first. */
   newComments?: readonly JiraNewComment[];
+  /** A hand-over whose issue had a queue question (S4c): the line saying it is settled and this request is the work (`buildJiraQueueSettledLine`). */
+  queueSettledLine?: string | null;
 }
 
 /** A comment an issue update, or the request a comment opened, brings the agent: its id, who wrote it, and the thread a reply is in. */
@@ -281,7 +283,7 @@ function getPromptStart(input: JiraRequestPromptBase, title: string): string[] {
     title,
     `Link: ${input.issueUrl}`,
     input.requester === null ? noRequesterLine : `Requester (your answers go to them): ${getAccountName(input.requester)}`,
-    ...[getThreadLine(input.trigger)].filter((line) => line !== null),
+    ...[getThreadLine(input.trigger), input.queueSettledLine ?? null].filter((line) => line !== null),
     ...(input.trigger.kind === 'mentioned' && input.trigger.commentId !== undefined
       ? ['', getMentionNote(input, input.trigger.commentId)]
       : []),
@@ -395,4 +397,97 @@ export function buildJiraUpdatePrompt(input: JiraUpdatePromptBase & ({ blocks: r
     `Link: ${input.issueUrl}`,
     ...(isDelta ? getDeltaLines(input.delta) : getWholeIssueLines(input)),
   ].join('\n');
+}
+
+/**
+ * @name JiraQueueReply
+ * @description A person's reply to the queue question (S4c): its comment id, its author, where it stands (`threadNote`: «in the
+ * offer's thread», «top-level, mentioning you»…) and its text (a trusted person's, read as the comment scan reads it).
+ */
+export interface JiraQueueReply {
+  commentId: string;
+  author: JiraAccount | null;
+  threadNote: string;
+  text: string;
+}
+
+/**
+ * @name JiraQueuePromptInput
+ * @description What a queue run's prompt carries (S4c): the request, the waiting issue (by key and link — never its text: the run is
+ * about the queue), its requester, the queue picture (`taskQueueText.ts`), and — for the offer — the issue the bot offers to pause
+ * (`victimText`, by key, priority and age; `null`: none), for a reply the replies (newest last).
+ */
+export interface JiraQueuePromptInput {
+  kind: 'offer' | 'reply';
+  requestId: string;
+  issueKey: string;
+  issueUrl: string;
+  requester: JiraAccount | null;
+  pictureText: string;
+  starvedProjectKey: string;
+  victimText: string | null;
+  replies?: readonly JiraQueueReply[];
+}
+
+/** The header of a queue run: which request, that it is about the queue, how to answer. */
+function getQueueHeader(requestId: string): string {
+  const id = getSingleLineText(requestId);
+  return `[Task queue · request ${id} is open]\n` +
+    `This request is about the bot's task queue, not the work on the issue: do not start the work, do not read the issue for it, change nothing. Answer it with the answer_request tool (requestId "${id}"). ${answerStyleInstruction}`;
+}
+
+/** The lines the offer's prompt asks the agent to write. */
+function getOfferLines(input: JiraQueuePromptInput): string[] {
+  const requester = input.requester === null ? 'its requester' : getAccountName(input.requester);
+  const project = getSingleLineText(input.starvedProjectKey);
+  return [
+    `Issue ${getSingleLineText(input.issueKey)} (${input.issueUrl}) waits for a slot: every slot of the bot is in use and project ${project} has nothing running.`,
+    '',
+    'The queue now:',
+    input.pictureText,
+    '',
+    `The bot's offer: every project is meant to have one task running, so this issue could start now by pausing ${input.victimText ?? '(no issue may be paused now)'}, the most recently started task of a project that runs several. Its work is kept and it resumes by itself when a slot frees up.`,
+    '',
+    `Write ONE top-level comment on the issue — answer_request with kind "question"; it mentions ${requester} for you — that says why the issue waits, shows the picture (other issues by key, priority and age only, never another issue's title or text; projects by key and count), makes the offer and gives the two choices: "take the slot" (the bot pauses that task and starts this issue now) or "not urgent" (it waits in the queue and starts by itself). End with: if nobody replies, it waits in the queue.`,
+    'Call no other tool and start nothing: a person decides by replying to your comment.',
+  ];
+}
+
+/** The lines a reply's prompt asks the agent to do. */
+function getReplyLines(input: JiraQueuePromptInput): string[] {
+  const replies = (input.replies ?? []).map((reply) => [
+    `- comment ${getSingleLineText(reply.commentId)} by ${getAccountName(reply.author)} (${reply.threadNote}):`,
+    ...reply.text.split('\n').map((line) => `> ${line}`),
+  ].join('\n'));
+  return [
+    `A person replied to your queue question on issue ${getSingleLineText(input.issueKey)} (${input.issueUrl}). Replies, newest last:`,
+    ...replies,
+    '',
+    'The queue now:',
+    input.pictureText,
+    '',
+    'Decide by the reply (the requester\'s word weighs most; another trusted person\'s reply counts too):',
+    '- they want the slot now ("take it", "yes", "go ahead") → call task_queue_decide with decision "take", then answer kind "final" in one line naming the issue it pauses (the tool\'s answer names it);',
+    '- not urgent ("wait", "no rush") → task_queue_decide with decision "wait", then a one-line "final";',
+    '- unclear → answer kind "question" asking once more: take the slot now, or wait in the queue.',
+    'If the tool answers that no pause is needed, that nothing may be paused now, or that the balancer is off, say so in the one-line "final". Your answer goes into the newest reply\'s thread and mentions its author for you.',
+    'If task_queue_decide is not among your tools, nothing can be recorded: answer kind "final" in one line that the choice could not be recorded now and ask them to reply again a little later — never say the slot was taken.',
+  ];
+}
+
+/**
+ * @description The prompt of a queue run (S4c): the balancer's offer the waiting issue's agent writes to its requester, or a person's
+ * reply to it — `[Task queue · request req_… is open]`, the picture, what to write; never the issue's own context.
+ */
+export function buildJiraQueuePrompt(input: JiraQueuePromptInput): string {
+  return [getQueueHeader(input.requestId), '', ...(input.kind === 'offer' ? getOfferLines(input) : getReplyLines(input))].join('\n');
+}
+
+/**
+ * @description The line a hand-over's prompt carries when its issue had a queue question (S4c): it is settled — by a free slot, or by
+ * `takenBy`'s «take» — and this request is the work itself, so the agent neither asks again nor answers it as a duplicate.
+ */
+export function buildJiraQueueSettledLine(takenBy: string | null): string {
+  const by = takenBy === null ? 'a slot freed up' : `${getSingleLineText(takenBy)} chose to take the slot`;
+  return `Queue: the queue question on this issue is settled (${by}). This request is the work itself: start on it; do not ask about the queue again.`;
 }

@@ -23,6 +23,7 @@ import {
   buildJiraProgressClosedText,
   buildJiraQueuedText,
   buildJiraPausedText,
+  jiraLateOfferWarning,
   buildJiraReplyLeftOutWarning,
   buildJiraThreadRefusedWarning,
   buildJiraUntrustedText,
@@ -142,7 +143,11 @@ function createClient(): Pick<JiraClient, 'addComment' | 'editComment' | 'getRec
   };
 }
 
+/** The offer comments the sink said landed (S4c): issue, request, comment. */
+let postedOffers: string[] = [];
+
 const sink = () => createJiraAnswerSink({
+  onQueueOfferPosted: (postedIssueKey, requestId, commentId) => { postedOffers.push(`${postedIssueKey} ${requestId} ${commentId}`); },
   client: createClient(),
   aiAccountId,
   contextLedger: { getShownBlock: (_issueKey, blockKey) => jira.sentBlocks[blockKey] },
@@ -161,6 +166,7 @@ const deliver = (kind: RequestAnswerKind, body: string, isRequestOpen = true) =>
   sink().deliverAnswer(key, { requestId: 'req_1', kind, body, origin, isRequestOpen });
 
 beforeEach(async () => {
+  postedOffers = [];
   jira = { calls: [], postedTexts: [], postedBodies: [], postedParentIds: [], commentsById: new Map(), sentBlocks: {}, trust: null, assignee: aiAccountId, postOutcomes: [], edits: [], editFailures: [], recentComments: [], isAssignFailing: false };
   dataDir = mkdtempSync(path.join(os.tmpdir(), 'jira-sink-'));
   unconfirmedPosts = await loadUnconfirmedPosts();
@@ -415,6 +421,37 @@ describe('alert and park notice', () => {
         'so no new request was opened. Assign it to the AI again later, or ask the operator to raise the limit.',
     );
     assert.ok(jira.calls.includes('assign PROJ-12 requester-account'));
+  });
+
+  describe('the balancer\'s offer and its replies (S4c)', () => {
+    const offerOrigin = { kind: 'trackerMention' as const, attributes: { issueKey, triggerId: 'queue:1', requester: 'requester-account', queue: 'offer', queueRequesterName: 'Anna' } };
+
+    it('the offer is ONE top-level comment that opens with its requester\'s mention, hands nothing back, and is told to the poller', async () => {
+      assert.deepEqual(await sink().deliverAnswer(key, { requestId: 'req_offer', kind: 'question', body: 'This issue waits for a slot…', origin: offerOrigin, isRequestOpen: true }), { ok: true });
+      assert.deepEqual(jira.calls, ['comment PROJ-12'], 'no hand-back');
+      assert.match(jira.postedTexts[0], /^@Anna\s/);
+      assert.equal(jira.postedParentIds[0] ?? null, null, 'top-level');
+      assert.equal(postedOffers.length, 1);
+      assert.match(postedOffers[0], /^PROJ-12 req_offer \S+$/);
+    });
+
+    it('an offer answer after its issue started (its request closed) posts nothing; the agent is told', async () => {
+      const result = await sink().deliverAnswer(key, { requestId: 'req_offer', kind: 'question', body: 'Late offer.', origin: offerOrigin, isRequestOpen: false });
+      assert.deepEqual(result, { ok: true, warning: jiraLateOfferWarning });
+      assert.deepEqual(jira.calls, []);
+      assert.deepEqual(postedOffers, []);
+    });
+  });
+
+  describe('the queued notice with the balancer on (S4c)', () => {
+    it('adds that issues of projects with nothing running go first', async () => {
+      await sink().postQueuedNotice(issueKey, { kind: 'queued', isNewlyQueued: true, aheadCount: 3, maxConcurrent: 20, priorityLabel: 'Medium', isProjectBalanceOn: true });
+      assert.equal(
+        jira.postedTexts[0],
+        '⏳ The AI is working on 20 tasks at once, its limit, so this Medium-priority issue is queued (3 issues are ahead of it). Issues of a higher priority, ' +
+          'and issues of projects with nothing running, go first, so its place may change. It starts by itself when a slot frees up; nothing is needed from you.',
+      );
+    });
   });
 
   describe('the pause comment (S4b)', () => {
