@@ -38,6 +38,8 @@
  *     it sends through `send_messages_to_user`
  *   → a Bot API call that never answers (the send of the turn's text) is aborted at the send queue's
  *     deadline: the text is sent once, never again, and the answer queued behind it still goes out
+ *   → `reply_to`: a reminder sent with the id the question's send result named is a reply to it, across a restart, and so is an
+ *     `answer_request` answer; a reply Telegram refuses or whose question was deleted goes out plain and the agent is told
  *   → a batch of `send_messages_to_user`: the message Telegram failed is sent again, the one it never answered is not, the
  *     one after it still arrives, the agent is told which item is which, and the tool's own «🔧» frame is gone before the first
  *   → Telegram refusing the markup of a «🔧 tool» status frame: after a restart (no frame on
@@ -950,6 +952,78 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
     const carriedTexts = ['sendMessage', 'editMessageText'].flatMap((method) => fakeTelegram.listCalls(method)).map((call) => String(call.payload.text));
     assert.deepEqual(carriedTexts.filter((text) => text.includes(closingText) && text.includes(nextTurnText)), [], 'no message was sent or edited to hold the closing words and the next turn\'s text together');
     assert.equal(listTopicMessages().find((message) => message.text.includes(nextTurnText))?.text, nextTurnText, 'the next turn\'s text is a message of its own');
+  });
+
+  // ── TGC-74 — a reminder replies to the question ──────────────────────
+
+  /** What `send_messages_to_user` told the fake agent in turn `label`. */
+  async function waitForSendOutcome(label: string): Promise<string> {
+    const listOutcomes = (): string[] => readFakeLog<FakeClaudeToolCall>(fakeClaudeLogFileNames.toolCalls)
+      .filter((call) => call.issueKey === label && call.tool === 'send_messages_to_user').map((call) => call.outcome);
+    await getCharness().waitFor(`the send result of ${label}`, answerTimeoutMs, () => listOutcomes().length > 0);
+    return listOutcomes()[0];
+  }
+
+  /** The topic's messages that are exactly the fake's digest message `messageNumber` of turn `label`. */
+  function listDigestMessages(label: string, messageNumber = 1): FakeTelegramMessage[] {
+    return listTopicMessages().filter((message) => message.text === getFakeDigestMessageText(label, messageNumber));
+  }
+
+  /** The question of the steps below, sent through the tool: every later step replies to it, by the id the agent was told. */
+  let questionMessageId = 0;
+
+  it('a reminder of a question sent through the tool replies to it, by the id its send result named — bot lines in between, across a restart', async () => {
+    fakeTelegram.pushOperatorMessage(topicThreadId, 'TOPIC-50 [fake:send-messages]');
+    const asked = await waitForSendOutcome('TOPIC-50');
+    questionMessageId = Number(/Message id: (\d+)\./.exec(asked)?.[1]);
+    assert.deepEqual(listDigestMessages('TOPIC-50').map((message) => message.message_id), [questionMessageId], asked);
+    await sendAndAwaitReply('/status', 'View: Stream + answers');
+    await getCharness().stop();
+    await startCharness();
+
+    fakeTelegram.pushOperatorMessage(topicThreadId, `TOPIC-51 [reply-to-message:${questionMessageId}] [fake:send-messages]`);
+    const reminded = await waitForSendOutcome('TOPIC-51');
+    const [reminder, ...others] = listDigestMessages('TOPIC-51');
+    assert.deepEqual(others, []);
+    assert.equal(reminder.replyToMessageId, questionMessageId, 'the reminder is a reply to the question');
+    assert.equal(reminded, `Delivered 1 message: 1 text. Message id: ${reminder.message_id}.`);
+  });
+
+  it('answer_request with reply_to answers as a reply, names the answer\'s message and still pins it', async () => {
+    fakeTelegram.pushOperatorMessage(topicThreadId, `TOPIC-52 [reply-to-message:${questionMessageId}] [fake:answer]`);
+    const { outcome } = await waitForFakeAnswer('TOPIC-52');
+    let answer: FakeTelegramMessage | undefined;
+    await getCharness().waitFor('the pinned answer', replyTimeoutMs, () => {
+      answer = findPinnedAnswer('TOPIC-52');
+      return answer !== undefined;
+    });
+    assert.equal(answer?.replyToMessageId, questionMessageId);
+    assert.ok(outcome.endsWith(`Message id: ${answer?.message_id}.`), outcome);
+  });
+
+  it('Telegram refusing the reply loses no message: the text goes out once, plain and unlinked, the next one too, and the agent is told', async () => {
+    const firstText = getFakeDigestMessageText('TOPIC-53', 1);
+    const checkIsRefusedSend = (payload: Record<string, unknown>): boolean => payload.reply_parameters !== undefined && String(payload.text).includes(firstText);
+    // Twice: a plain retry that kept the reply would be refused too, and the message lost.
+    fakeTelegram.failNextCall('sendMessage', 'Bad Request: REPLY_MESSAGE_ID_INVALID', checkIsRefusedSend);
+    fakeTelegram.failNextCall('sendMessage', 'Bad Request: REPLY_MESSAGE_ID_INVALID', checkIsRefusedSend);
+    fakeTelegram.pushOperatorMessage(topicThreadId, `TOPIC-53 [reply-to-message:${questionMessageId}] [messages:2] [fake:send-messages]`);
+    const outcome = await waitForSendOutcome('TOPIC-53');
+    const sent = [1, 2].map((messageNumber) => listDigestMessages('TOPIC-53', messageNumber));
+    assert.deepEqual(sent.map((messages) => messages.map((message) => message.replyToMessageId)), [[undefined], [undefined]], 'each is there once, neither as a reply');
+    assert.match(outcome, /^Delivered 2 messages: 2 texts\. Message ids: \d+, \d+\.\n/);
+    assert.ok(outcome.includes(`reply_to ${questionMessageId}: could not be linked`), outcome);
+  });
+
+  it('a reminder of a deleted question goes out plain and the agent is told it was not linked', async () => {
+    fakeTelegram.deleteMessageAsOperator(questionMessageId);
+    fakeTelegram.pushOperatorMessage(topicThreadId, `TOPIC-54 [reply-to-message:${questionMessageId}] [fake:send-messages]`);
+    const outcome = await waitForSendOutcome('TOPIC-54');
+    assert.deepEqual(listDigestMessages('TOPIC-54').map((message) => message.replyToMessageId), [undefined]);
+    assert.ok(
+      outcome.includes(`reply_to ${questionMessageId}: could not be linked, that message is most likely deleted; sent without a reply.`),
+      outcome,
+    );
   });
 
   it('every tmux call named the private server; nothing of the instance runs on the default tmux server', () => {

@@ -648,6 +648,14 @@ export class FakeTelegram {
 
   // ─── what the test reads back ─────────────────────────────────────
 
+  /** @description The operator deletes message `messageId` of the chat: it is gone from the topic and can no longer be replied to. */
+  deleteMessageAsOperator(messageId: number): void {
+    const message = this.messages.get(messageId);
+    if (!message || message.isDeleted) throw new Error(`no message ${messageId} to delete`);
+    message.isDeleted = true;
+    message.deletedAtMs = Date.now();
+  }
+
   /** @description The bot's messages in topic `threadId` (of the group `groupId`, the flow's own by default) that are not deleted, oldest first, with their CURRENT text. */
   listBotMessages(threadId: number, groupId: number = this.chat.id): FakeTelegramMessage[] {
     return [...this.messages.values()]

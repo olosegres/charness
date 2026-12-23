@@ -240,7 +240,8 @@ import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
  *    (`fakeAskRepeatDescriptions.repeatingLabel`), the second's says more: the bot prints the second alone;
  *  - `send-messages` — calls `send_messages_to_user` with ONE message (`[messages:<n>]`: n of them), `getFakeDigestMessageText(<label>, <number>)`, between the
  *    streamed text and its `final` answer (with the `tool_use` / `tool_result` lines around the call, as for every bot tool it
- *    calls for the user), and logs the outcome to `tool-calls.jsonl`;
+ *    calls for the user), and logs the outcome to `tool-calls.jsonl`; `[reply-to-message:<id>]` adds `reply_to` to that send (in the
+ *    `answer` kind, to its answer);
  *  - `claude-profiles` — calls `claude_profiles` with the JSON object of `[profiles-args:{…}]` in the prompt (`{}` without one), the way
  *    an orchestrator asks before it launches a worker, logs the outcome (the verdict line and the report) to `tool-calls.jsonl`, then
  *    answers `final`;
@@ -393,6 +394,8 @@ const attachmentToolName = 'jira_get_attachment';
 const probeToolName = 'e2e-tool';
 const fetchIdsRe = /\[fetch:([0-9,]+)\]/;
 const replyToIdsRe = /\[reply-to:([0-9,]+)\]/;
+/** `[reply-to-message:<id>]`: the message the `send-messages` send, or the `answer` kind's answer, replies to (`reply_to`, Telegram). */
+const replyToMessageRe = /\[reply-to-message:(\d+)\]/;
 /** `[files:<path>,<path>]`: the files every answer of the request carries. */
 const answerFilesRe = /\[files:([^\]]+)\]/;
 /** `[send-file:<path>,<path>]`: what the `send-file` mode hands `send_file_to_user`. */
@@ -621,6 +624,7 @@ type AnswerRequestArgs = {
   body: string;
   replyToCommentIds?: string[];
   files?: string[];
+  reply_to?: number;
 };
 
 /** A stdin line of the stream-json protocol — only the fields the fake reads. */
@@ -1829,6 +1833,8 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
   await runLateToolCall(argv, sessionId, content, state.issueKey);
   const replyToCommentIds = state.mode === 'reply-to' ? (replyToIdsRe.exec(content)?.[1] ?? '').split(',').filter(Boolean) : [];
   const answerFiles = (answerFilesRe.exec(content)?.[1] ?? '').split(',').filter(Boolean);
+  const replyToMessage = replyToMessageRe.exec(content)?.[1];
+  const replyToArgs = replyToMessage === undefined ? {} : { reply_to: Number(replyToMessage) };
   const answer = async (answeredRequestId: string, kind: string, turnCount: number, body = `Fake ${kind} answer for ${state.issueKey} (${state.mode}, turn ${turnCount}).`): Promise<string> => {
     const outcome = server
       ? await callAnswerRequest(server, sessionId, {
@@ -1837,6 +1843,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
         body,
         ...(replyToCommentIds.length > 0 ? { replyToCommentIds } : {}),
         ...(answerFiles.length > 0 ? { files: answerFiles } : {}),
+        ...(state.mode === 'answer' ? replyToArgs : {}),
       })
       : 'error: no bot MCP server in --mcp-config';
     appendJsonLine(fakeClaudeLogFileNames.answers, { requestId: answeredRequestId, issueKey: state.issueKey, kind, outcome });
@@ -1928,7 +1935,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
   }
   if (state.mode === 'send-messages' && server) {
     const messageCount = Number(digestMessageCountRe.exec(content)?.[1] ?? '1');
-    const args = { messages: Array.from({ length: messageCount }, (_, index) => getFakeDigestMessageText(state.issueKey, index + 1)) };
+    const args = { messages: Array.from({ length: messageCount }, (_, index) => getFakeDigestMessageText(state.issueKey, index + 1)), ...replyToArgs };
     logToolCall(sendMessagesToolName, { messages: args.messages.join(' | ') }, await callBotToolAsAgent(server, sessionId, sendMessagesToolName, args));
   }
   const askVariant = fakeAskVariantByMode[state.mode];
