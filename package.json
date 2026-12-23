@@ -3,7 +3,7 @@
   "version": "4.16.0",
   "license": "SEE LICENSE IN LICENSE",
   "author": "Sergei Solo",
-  "description": "Harness for running Claude Code / OpenCode agents in the cloud or on your laptop, controlled from Telegram or Jira.",
+  "description": "“Harness over harness” for running Claude Code and OpenCode agents with enhancements in the cloud or on your laptop, controlled via Telegram or Jira.",
   "keywords": [
     "charness",
     "telegramcode",
