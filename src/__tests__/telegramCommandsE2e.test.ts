@@ -36,7 +36,7 @@
  *     steps (an address with a login is refused and deleted, the pasted key is deleted, neither reaches a bot
  *     message or the output trace), a tap that saves, a keyboard from before a hand edit that is refused, and a
  *     slash command that ends an armed step
- *   → `/claude` starts the fake agent; `/login` drives the out-of-band sign-in
+ *   → `/claude <text>` starts the fake agent, and the text is its first prompt (TGC-55: the json-stream start dropped it); `/login` drives the out-of-band sign-in
  *     (`claude auth login` in a pty): the URL out, the pasted code in and its
  *     message deleted, the success notice; a pending `/login` no longer swallows
  *     the topic: a stray message is answered with a waiting hint, `/esc` cancels the
@@ -359,6 +359,9 @@ function getAgentTurns(label: string): FakeClaudeTurn[] {
 function getAgentPrompts(label: string): FakeClaudePrompt[] {
   return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).filter((prompt) => prompt.issueKey === label);
 }
+
+/** The label of the text typed with `/claude` (TGC-55): the fake agent reads it as its first prompt. */
+const startTextLabel = 'START-55';
 
 function readLoginPid(): number {
   return Number(fs.readFileSync(path.join(authStateDir, 'login.pid'), 'utf8'));
@@ -1069,8 +1072,12 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
 
   // ── /login ───────────────────────────────────────────────────────────
 
-  it('/claude starts the fake agent in the topic', async () => {
-    await topic.sendAndAwaitReply('/claude', 'ready in');
+  it('/claude <text> starts the fake agent in the topic, and the text is its first prompt', async () => {
+    await topic.sendAndAwaitReply(`/claude ${startTextLabel} [fake:answer] fix the test`, 'ready in');
+    await getCharness().waitFor('the start command\'s text to reach the agent', agentStartTimeoutMs, () => getAgentTurns(startTextLabel).length > 0);
+    const prompts = getAgentPrompts(startTextLabel);
+    assert.equal(prompts.length, 1, 'the text reached the agent once');
+    assert.ok(prompts[0].text.includes(`${startTextLabel} [fake:answer] fix the test`), prompts[0].text);
   });
 
   it('/login relays the sign-in link; the pasted code reaches the CLI, its message is deleted and the sign-in is confirmed', async () => {

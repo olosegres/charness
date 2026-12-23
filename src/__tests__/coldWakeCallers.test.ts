@@ -43,12 +43,12 @@ const namedCallers: Record<string, string> = {
   // A person's (never queued):
   'wakeSleepingSessionForPrompt: return ensureAgentSessionNow(key, origin === \'person\' ? { accountChoice: \'person\' } : {});': 'a person\'s message to a sleeping topic (the ensure chooses its account with places and logs its cold wake: S3); a bot prompt that finds it asleep again after its own gate takes the plain ensure, as before S3',
   'wakeSleepingSession: return (await ensureAgentSessionNow(key, {})).message;': '`/compact`, `/model`, `/effort` on a sleeping topic',
-  'handleAgentStart: ? (await ensureAgentSession(key, { args, accountChoice: \'person\' })).message': '`/claude`, `/opencode` on a sleeping topic (its account chosen with places: S3)',
+  'handleAgentStart: const ensured = await ensureAgentSession(key, { args, accountChoice: \'person\' });': '`/claude`, `/opencode` on a sleeping topic (its account chosen with places: S3)',
   "command('schedule'): const result = await ensureAgentSession(key, { accountChoice: 'person' });": '`/schedule` (a person\'s words to the agent: its account chosen with places, S3)',
   'executeBackendSwitch: await resumeTopicOnNewSession(key, {': 'the operator\'s move onto the other backend',
   // No slot needed by construction:
   'ensureAgentSession: return sessionTransitions.run(keyToString(key), () => ensureAgentSessionNow(key, options));': 'the queued form of the ensure itself',
-  'resumeTopicOnNewSession: const ensured = await ensureAgentSession(key, { args: options.args });': 'the second half of a move; its callers are named here',
+  'resumeTopicOnNewSession: const ensured = await ensureAgentSession(key);': 'the second half of a move; its callers are named here',
   'resumeForHeldPrompts: const ensured = await ensureAgentSessionNow(key, {});': 'the prompts a stop held, right after that stop: warm',
   'createCompaction: resumeSleepingSessionForCompaction: async (key) => (await ensureAgentSession(key, { isResumeOnly: true })).ok && getThreadAdapter(key).checkIsActive(key),': 'the idle compaction of a per-turn session while its cache is warm (L-D7)',
   'createTaskPause: ensureSession: async (key, isPersonWake) => (await ensureAgentSession(key, { fallbackAdapterName: getAdapterName(key), ...(isPersonWake ? { accountChoice: \'person\' as const } : {}) })).ok,': 'a task pause\'s continue prompt (S4b) — its `awaitBotWakeSlot` (`awaitColdWakeSlot`) before it, unless a person\'s word rides it (S3\'s person account choice then)',
@@ -197,7 +197,7 @@ test('S3: a person\'s start or cold wake chooses its account with places INSIDE 
   const apply = getFunctionBody('applyPersonStartAccountChoice');
   assert.ok(apply.indexOf('accountLoad.holdStart(keyToString(key), account);') < apply.indexOf('await '), 'the place is held before anything awaits: starts that come together see it');
   const start = getFunctionBody('handleAgentStart');
-  assert.ok(start.indexOf('await applyPersonStartAccountChoice(key);') < start.indexOf('return startAgentSession(key, args);'), '`/claude` on a topic with nothing to resume chooses too');
+  assert.ok(start.indexOf('await applyPersonStartAccountChoice(key);') < start.indexOf('const message = await startAgentSession(key, args);'), '`/claude` on a topic with nothing to resume chooses too');
   const pick = getFunctionBody('resumePickedSession');
   assert.ok(pick.indexOf('if (!workDirDecision.ok) return workDirDecision.message;') < pick.indexOf('await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });')
     && pick.indexOf('await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });') < pick.indexOf('await adapter.resumeSession('), '`/resume`\'s pick chooses after the binding check, before the resume');

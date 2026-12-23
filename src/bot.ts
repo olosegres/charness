@@ -323,6 +323,7 @@ import { consoleFileBase, consoleFileExt } from './utils/consoleFileTap';
 import { clearStatusCoalescer } from './utils/clearStatusCoalescer';
 import { createGroupOutputBacklog, drainGroupOutput, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputBacklog, type GroupOutputDrainDeps, type GroupOutputSendResult } from './utils/groupOutputBacklog';
 import { landStreamedOutputWithinLimit } from './utils/streamedOutputLanding';
+import { getUntakenStartText } from './utils/startText';
 import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
 import { AgentBackendUnavailableError } from './adapters/backendUnavailableError';
@@ -6394,8 +6395,8 @@ export type EnsureAgentSessionFailureReason = 'not-served' | 'unbound' | 'no-ada
  *    rebind, where the thread has no live or persisted adapter). When it too is
  *    absent and nothing resolved, `ensureAgentSession` fails with `no-adapter`
  *    rather than silently launching a default backend.
- *  - `args` — forwarded to `startAgentSession` (e.g. the text typed after
- *    `/claude`; the command picks its adapter with `switchThreadAdapter` first).
+ *  - `args` — the text typed after `/claude` / `/opencode`, handed to a FRESH start only (`startAgentSession`). A resume takes none of
+ *    it: the command sends what the ensure left (`utils/startText.ts`).
  */
 export interface EnsureAgentSessionOptions {
   fallbackAdapterName?: string;
@@ -9218,13 +9219,17 @@ command('mcp', async (_ctx, key) => {
  * caller's hold on the conversation when it already knows the start leaves it
  * (an agent button onto a shell, held ahead of its toast); without one the start
  * holds it itself once it knows.
+ *
+ * `startText` is what the person typed with the command: a fresh start of a backend that takes it sends it itself, and after any other
+ * way the session came up — a sleeping conversation resumed, first of all — it is sent here, as a message of theirs (TGC-55).
  */
 async function handleAgentStart(
   key: SessionKey,
   adapterName: string,
-  args?: string,
+  startText?: StartCommandText,
   ending?: ConversationEnding,
 ): Promise<void> {
+  const args = startText?.text;
   if (checkIsGeneral(key)) {
     await replyToThread(key, t('error.start_in_general'));
     return;
@@ -9258,7 +9263,7 @@ async function handleAgentStart(
   // prompt reached the other backend: between the switch and that start no agent takes it, and the start's window belongs to an agent that
   // does not know the conversation (review 25 #1, own pass).
   const stopRefusingMessages = isLeavingConversation ? conversationEndings.refuseMessages(key) : null;
-  let msg: string;
+  let started: { message: string; untakenText: string | null };
   try {
     if (isLeavingConversation) {
       await (ending ?? conversationEndings.hold(key)).run(switchAdapter);
@@ -9274,17 +9279,48 @@ async function handleAgentStart(
     // A sleeping conversation is woken, not replaced (L-D4): `/new` is the fresh start. A first start is the conversation's one
     // transition too, and finds a session another trigger started meanwhile instead of starting a second one beside it.
     // A person's start: with a per-account cap set, its account is chosen with places (`applyPersonStartAccountChoice`).
-    msg = getResumableSessionId(key) !== null
-      ? (await ensureAgentSession(key, { args, accountChoice: 'person' })).message
-      : await runCommandSessionTransition(key, async () => {
-        if (getThreadAdapter(key).checkIsActive(key)) return t('agent.already_active', { label: getThreadAdapter(key).label });
+    if (getResumableSessionId(key) !== null) {
+      const ensured = await ensureAgentSession(key, { args, accountChoice: 'person' });
+      started = {
+        message: ensured.message,
+        untakenText: getUntakenStartText({ text: args, adapter: getThreadAdapter(key), isSessionUp: ensured.ok, isFreshStart: ensured.ok && ensured.isFresh }),
+      };
+    } else {
+      started = await runCommandSessionTransition(key, async () => {
+        // Told like a start command on a live agent: its text is not sent.
+        if (getThreadAdapter(key).checkIsActive(key)) return { message: t('agent.already_active', { label: getThreadAdapter(key).label }), untakenText: null };
         await applyPersonStartAccountChoice(key);
-        return startAgentSession(key, args);
+        const message = await startAgentSession(key, args);
+        const adapter = getThreadAdapter(key);
+        return { message, untakenText: getUntakenStartText({ text: args, adapter, isSessionUp: adapter.checkIsActive(key), isFreshStart: true }) };
       });
+    }
   } finally {
     stopRefusingMessages?.();
   }
-  if (msg) await replyToThread(key, msg);
+  if (started.message) await replyToThread(key, started.message);
+  // After the refusal above is over: it would refuse the command's own text.
+  if (startText !== undefined && started.untakenText !== null) await deliverStartText(key, { ...startText, text: started.untakenText });
+}
+
+/** The text a person typed with a start command, and what a message of theirs is delivered with. */
+interface StartCommandText {
+  text: string;
+  requesterId: string;
+  sentAtMs: number;
+}
+
+/**
+ * @description Send the text typed with a start command to the session that command brought up, exactly as the same text typed into the
+ * topic is sent ({@link checkIsArrivalRoutedAtWrite}): it opens its request in a view with requests, and is told about if it is lost.
+ */
+async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs }: StartCommandText): Promise<void> {
+  const intake: TopicRequestIntake = { source: 'text', requesterId };
+  if (checkIsArrivalRoutedAtWrite(key)) {
+    await deliverPromptDuringStartup(key, text, intake);
+    return;
+  }
+  await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs);
 }
 
 /**
@@ -9302,11 +9338,15 @@ function checkIsStartLeavingConversation(key: SessionKey, startAdapterName: stri
  * (e.g. `/claude refactor src/bot.ts` → `refactor src/bot.ts`).
  */
 function handleStartCommand(
+  ctx: CommandContext,
   parsed: InboundCommand,
   key: SessionKey,
   adapterName: 'claude' | 'opencode' | 'terminal',
 ): Promise<void> {
-  return handleAgentStart(key, adapterName, parsed.argsText || undefined);
+  const startText = parsed.argsText === ''
+    ? undefined
+    : { text: parsed.argsText, requesterId: getTopicRequesterId(ctx.from), sentAtMs: ctx.message.date * 1000 };
+  return handleAgentStart(key, adapterName, startText);
 }
 
 const {
@@ -9334,9 +9374,9 @@ const {
   getInstanceSettingsPath: () => getInstanceSettingsPath(),
 });
 
-command('claude', (_ctx, key, parsed) => handleStartCommand(parsed, key, 'claude'));
-command(['opencode', 'oc'], (_ctx, key, parsed) => handleStartCommand(parsed, key, 'opencode'));
-command('terminal', (_ctx, key, parsed) => handleStartCommand(parsed, key, 'terminal'));
+command('claude', (ctx, key, parsed) => handleStartCommand(ctx, parsed, key, 'claude'));
+command(['opencode', 'oc'], (ctx, key, parsed) => handleStartCommand(ctx, parsed, key, 'opencode'));
+command('terminal', (ctx, key, parsed) => handleStartCommand(ctx, parsed, key, 'terminal'));
 
 registerProviderCommands();
 
@@ -11450,15 +11490,15 @@ async function moveTopicToOtherBackend(key: SessionKey, ending: ConversationEndi
 /**
  * @description The second half, after a move (across backends or between accounts): start or resume the topic's
  * session, pin the model the move asks for, and send it the first prompt (`getFirstPrompt`, read once the session is up;
- * `null` sends nothing — a topic with nothing to hand over just starts, `args` being the text typed with the command).
+ * `null` sends nothing — a topic with nothing to hand over just starts).
  * A session that cannot start posts why and sends nothing.
  */
 async function resumeTopicOnNewSession(
   key: SessionKey,
-  options: { modelToPin: string | null; getFirstPrompt: () => LimitResumeMessage | null; args?: string },
+  options: { modelToPin: string | null; getFirstPrompt: () => LimitResumeMessage | null },
 ): Promise<void> {
   const k = keyToString(key);
-  const ensured = await ensureAgentSession(key, { args: options.args });
+  const ensured = await ensureAgentSession(key);
   if (ensured.message) await replyToThread(key, ensured.message);
   if (!ensured.ok) return;
   if (options.modelToPin !== null) {
@@ -11544,11 +11584,12 @@ async function askBeforeCrossBackendSwitch(key: SessionKey, backend: BackendFami
  * conversation being left, the target family's parked conversation comes back, and the bridge is the new session's
  * first prompt. A Claude account the operator PICKED (`isProfilePicked`) becomes the topic's own pick; `/claude` leaves
  * the topic following General. A topic with nothing to hand over (`isBridged: false`) just starts the target the way
- * `/claude` / `/opencode` do. `userMessage` rides inside the bridge.
+ * `/claude` / `/opencode` do. `userMessage` rides inside the bridge, so only a bridged switch takes one: a start command with a text and
+ * nothing to hand over never gets here, it sends the text itself ({@link handleAgentStart}).
  */
-async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget, options: { isBridged: boolean; userMessage?: string; ending?: ConversationEnding }): Promise<void> {
-  // A person's message is refused from here until the new backend took the move's first prompt (the bridge, or the start that carries the
-  // text typed with the command), as in the limit move (review 25 #1) — the tap's hold refuses it until this takes over.
+async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget, options: { ending?: ConversationEnding } & ({ isBridged: true; userMessage?: string } | { isBridged: false })): Promise<void> {
+  // A person's message is refused from here until the new backend took the move's first prompt (the bridge; with none, until its
+  // start is over), as in the limit move (review 25 #1) — the tap's hold refuses it until this takes over.
   const stopRefusingMessages = conversationEndings.refuseMessages(key);
   try {
     // The move ends the conversation it leaves: held from here, ahead of the bridge, unless the tap that asked for it holds it already —
@@ -11582,7 +11623,6 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
     await resumeTopicOnNewSession(key, {
       modelToPin: getBackendSwitchModelToPin(target),
       getFirstPrompt: () => (bridge === null ? null : { text: bridge, carriedRequestIds: [] }),
-      args: bridge === null ? options.userMessage : undefined,
     });
   } finally {
     stopRefusingMessages();

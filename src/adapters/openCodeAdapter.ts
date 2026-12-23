@@ -1808,6 +1808,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * post its own copy of the summary here, or the operator would read it twice.
    */
   readonly streamsCompactionSummary = true;
+  readonly isStartTextTakenOnFreshStart = true;
 
   /**
    * Map of serialised `SessionKey` (`"<chatId>:<threadId>"`) → live session.

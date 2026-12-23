@@ -10,7 +10,8 @@
  *   → nothing runs and nothing is armed, but the context grew past the idle compaction's threshold: `/sleep` sleeps AT ONCE (no
  *     question) — it compacts first, then stops the process; the result is one line, `/status` says sleeping, the name takes 💤; a
  *     second `/sleep` says it is already asleep
- *   → a message wakes it, and its prompt carries the sleep's note; the agent then holds a `CronCreate` job of its own and arms an hourly
+ *   → a start command with text, `/claude <text>`, wakes it (TGC-55): the agent reads the text, and its prompt carries the sleep's
+ *     note; the agent then holds a `CronCreate` job of its own and arms an hourly
  *     prompt job, a one-shot three months ahead, a disk watchdog, a watch on a worker that is no agent (a plain `sleep`) and the real
  *     watch recipe on a live worker that IS one (a `claude` process)
  *   → `/sleep` asks first, naming the worker it will stop and the one that keeps running; «Cancel» changes nothing; a second `/sleep`
@@ -203,9 +204,9 @@ async function waitForTopicName(name: string): Promise<void> {
   await getCharness().waitFor(`the topic to be called «${name}» (it is «${fakeTelegram.getTopicName(topicThreadId)}»)`, renameTimeoutMs, () => fakeTelegram.getTopicName(topicThreadId) === name);
 }
 
-/** The operator sends a message; resolves the prompt the fake read for it. */
-async function sendAndAwaitPrompt(label: string, text: string): Promise<FakeClaudePrompt> {
-  fakeTelegram.pushOperatorMessage(topicThreadId, `${label} ${text}`);
+/** The operator sends a message (behind `command` when given: `/claude <label> <text>`); resolves the prompt the fake read for it. */
+async function sendAndAwaitPrompt(label: string, text: string, command?: string): Promise<FakeClaudePrompt> {
+  fakeTelegram.pushOperatorMessage(topicThreadId, `${command === undefined ? '' : `${command} `}${label} ${text}`);
   let found: FakeClaudePrompt | undefined;
   await getCharness().waitFor(`the agent to read ${label}`, agentTimeoutMs, () => {
     found = listPrompts().find((prompt) => prompt.text.includes(label));
@@ -335,11 +336,13 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
     assert.equal(again.text, '💤 Already asleep — only a message wakes it.');
   });
 
-  it('a message wakes it with the sleep\'s note; the agent then holds a CronCreate job and arms an hourly job, a one-shot three months ahead, a watchdog, a watch on a plain process and the real watch recipe on a live `claude` worker', async () => {
+  it('a start command with text wakes it: the agent reads the text, with the sleep\'s note; the agent then holds a CronCreate job and arms an hourly job, a one-shot three months ahead, a watchdog, a watch on a plain process and the real watch recipe on a live `claude` worker', async () => {
     const launchesBefore = countSessionLaunches();
     const turnEndsBefore = countTurnEnds();
-    const woken = await sendAndAwaitPrompt('SETUP-1', `[fake:answer] ${fakeCronCreateToken} ${fakeScheduleHourlyToken(hourlyJobName)} ${fakeScheduleOnceToken(secondsPerQuarter, quarterlyLabel)}`);
-    assert.equal(countSessionLaunches(), launchesBefore + 1, 'the message resumed the conversation');
+    // TGC-55: the text typed after `/claude` on a sleeping topic reaches the resumed agent (it was dropped).
+    const woken = await sendAndAwaitPrompt('SETUP-1', `[fake:answer] ${fakeCronCreateToken} ${fakeScheduleHourlyToken(hourlyJobName)} ${fakeScheduleOnceToken(secondsPerQuarter, quarterlyLabel)}`, '/claude');
+    assert.equal(countSessionLaunches(), launchesBefore + 1, 'the command resumed the conversation');
+    assert.equal(listPrompts().filter((prompt) => prompt.text.includes('SETUP-1')).length, 1, 'the text reached the agent once');
     assert.ok(woken.text.includes(sleepNoteStart), 'the prompt that woke it carries the note of the sleep');
     await getCharness().waitFor('the hourly and the quarterly job', replyTimeoutMs, () => readPersistedSchedules().filter((record) => record.name === hourlyJobName || record.name === `queued ${quarterlyLabel}`).length === 2);
     await waitForTurnEnd('SETUP-1', turnEndsBefore);

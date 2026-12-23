@@ -4,6 +4,8 @@
 
 **Updating straight from a version older than 3.14 no longer cleans up the bot's old tool server name, `telegramBot`, in agents that are running at that moment.** An OpenCode folder whose agent was working can list the bot's tools twice until the bot next starts while that folder is idle. A Claude agent that was already running can be without the bot's tools until the bot stops it on idle (about an hour) and your next message starts it again. Updates from 3.14 or newer are not affected.
 
+**Text typed after `/claude` or `/opencode` is no longer lost when the topic's conversation sleeps.** `/claude fix the failing test` woke the agent but dropped the text without a word; so did a fresh Claude start, and a `/claude` or `/opencode` that returned to an earlier conversation. The text now reaches the agent like any message you send.
+
 ## 4.16.0 — 2026-12-24
 
 **Charness can now balance task agents across Jira projects, so one project no longer takes every slot.** Turn it on with «⚖️ Balance projects» in `/task_agents` in General (or `taskAgents.projectBalance` in `settings.json`). A project with nothing running then goes first within its priority. Its first waiting issue gets one comment from the AI that offers its requester a slot now, by pausing the most recently started issue of a project that runs several. «take the slot» does it; «not urgent» or no reply keeps the queue order. `/task_agents` also shows the running issues by project.

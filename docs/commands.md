@@ -79,7 +79,8 @@ actually start an agent or terminal in the folder.
 
 ### `/claude`, `/opencode`, `/oc`
 
-Start agent in this topic's bound folder.
+Start agent in this topic's bound folder. Text typed after the command (`/claude fix the failing test`) goes to the
+agent as your first message, also when the topic's conversation sleeps and the command wakes it.
 
 ### `/terminal`
 

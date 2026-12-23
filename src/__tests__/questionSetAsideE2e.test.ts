@@ -34,6 +34,7 @@
  *   → a member's REPLY answers a set-aside question only with an option number or label (their free words are an ordinary prompt, the
  *     question stays open); a VOICE reply is a reply — the operator's transcript is the answer, a member's counts by the same rule
  *   → a late answer ends an armed usage-limit wait first, like typed text
+ *   → `/terminal` ends the open question as «not answered» and parks the conversation; `/claude <text>` resumes it, and it reads the text
  *
  * Nothing leaves the machine: the Bot API is on loopback and the agent is a fake. Everything the test starts is stopped in
  * `after`.
@@ -923,11 +924,18 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
       assert.equal(await topic.tapAndAwaitAnswer(question, `qs_${record.id}_0`), enDict['cb.no_pending_question'], 'a tap on its old button answers nothing');
     });
 
+    it('back from the shell, `/claude <text>` resumes the conversation that was parked, and its agent reads the text (TGC-55: it was dropped)', async () => {
+      const parkedSessionId = readPersistedState(getLayout()).parkedSessions?.[topicKey]?.claudeSessionId;
+      assert.ok(parkedSessionId, 'precondition: the step before parked the conversation');
+
+      const commandId = fakeTelegram.pushOperatorMessage(topicThreadId, '/claude BACK-1 [fake:answer] go on with the plan');
+      await waitingTopic.waitForMessage('the resumed agent answering the text', (message) => message.message_id > commandId && message.text.includes('Working on BACK-1'));
+      assert.equal(getAgentPrompts('BACK-1').length, 1, 'the text reached the agent once');
+      await getCharness().waitFor('the parked conversation to be the topic\'s again', replyTimeoutMs, () => readPersistedState(getLayout()).agents?.[topicKey]?.claudeSessionId === parkedSessionId);
+    });
+
     it('a voice note that answers instead is still on its way to the agent when `/new` replaces the conversation — its delivery runs off the topic\'s update queue, so `/new` runs meanwhile: `/new` closed its request, so the transcript is not written into the fresh conversation; its person is told once, no agent reads it (review 28 nit 4)', async () => {
-      // Back from the shell the step before switched to: /claude resumes the conversation it parked, silently (a resume posts nothing). The
-      // view command after it is handled once /claude is done (one update queue per topic). A view with requests: the voice note opens one,
-      // and /new closes it.
-      fakeTelegram.pushOperatorMessage(topicThreadId, '/claude');
+      // A view with requests: the voice note opens one, and /new closes it.
       await topic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
       const question = await askQuestion('NEWVOICE-1');
       await waitForPinned(question);

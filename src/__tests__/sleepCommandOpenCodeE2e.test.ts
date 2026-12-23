@@ -7,6 +7,7 @@
  *   boot → a topic bound to a folder runs an OpenCode session that answered one turn
  *   → `/sleep`: nothing runs, so it sleeps at once — the session's generation is aborted on the server, `/status` says it sleeps
  *   → the next message resumes the SAME session (no new one is created) and its prompt carries the sleep's note
+ *   → asleep again, `/opencode <text>` resumes the SAME session too, and the text reaches it once (TGC-55: it was dropped)
  *
  * The json-stream backend, the confirmation and what is removed or stopped: `sleepCommandE2e.test.ts`.
  *
@@ -80,9 +81,9 @@ function getTopicSessionIds(): string[] {
   return [...fakeOpenCode.sessions.values()].filter((candidate) => candidate.directory === folderPath).map((session) => session.id);
 }
 
-/** The operator types `text`; resolves once the prompt reached the fake server, with the session it reached. */
-async function sendPrompt(text: string): Promise<{ sessionId: string; text: string }> {
-  fakeTelegram.pushOperatorMessage(sleepTopic.threadId, text);
+/** The operator types `text` (behind `command` when given); resolves once the prompt reached the fake server, with the session it reached. */
+async function sendPrompt(text: string, command?: string): Promise<{ sessionId: string; text: string }> {
+  fakeTelegram.pushOperatorMessage(sleepTopic.threadId, command === undefined ? text : `${command} ${text}`);
   await getCharness().waitFor(`the prompt «${text}» to reach the server`, replyTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(text)));
   const prompt = fakeOpenCode.prompts.find((candidate) => candidate.text.includes(text));
   if (!prompt) throw new Error(`no prompt for ${text}`);
@@ -159,5 +160,23 @@ describe('/sleep on an OpenCode topic end to end: built charness, fake Bot API, 
     assert.equal(woken.sessionId, sessionId, 'the same session id');
     assert.deepEqual(getTopicSessionIds(), sessionsBefore, 'no new session was created');
     assert.ok(woken.text.includes(sleepNoteStart), 'the prompt carries the note of the sleep');
+  });
+
+  it('asleep again: `/opencode <text>` resumes the SAME session, and the text reaches it once', async () => {
+    fakeOpenCode.emitSessionBusy(sessionId);
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_a2', 'The lexer is written.');
+    fakeOpenCode.emitSessionIdle(sessionId);
+    await topic.waitForMessage('the answer', (message) => message.text.includes('The lexer is written.'));
+    await topic.sendAndAwaitReply('/sleep', asleepTitle);
+
+    const sessionsBefore = getTopicSessionIds();
+    const startText = 'TASK-3 add the tests';
+    const woken = await sendPrompt(startText, '/opencode');
+    assert.equal(woken.sessionId, sessionId, 'the same session id');
+    assert.deepEqual(getTopicSessionIds(), sessionsBefore, 'no new session was created');
+    assert.ok(!woken.text.includes('/opencode'), 'the agent reads the text, not the command');
+    // The command is over once the topic's next command is answered: a second copy of the text would have been sent by then.
+    await topic.sendAndAwaitReply('/status', '📊 Status');
+    assert.equal(fakeOpenCode.prompts.filter((prompt) => prompt.text.includes(startText)).length, 1, 'the text reached the agent once');
   });
 });

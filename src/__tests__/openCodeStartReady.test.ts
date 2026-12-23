@@ -158,6 +158,22 @@ describe('OpenCode startSession ready reply (B18)', () => {
   });
 });
 
+describe('the text typed with `/opencode <text>` (TGC-55)', () => {
+  it('a fresh start sends it as the first prompt itself, once, and the adapter says so: the bot does not send it again', async () => {
+    const { adapter } = createStubbedAdapter(async () =>
+      ({ defaultModel: { providerID: 'anthropic', modelID: 'claude-opus-4-8' } }),
+    );
+    const key: SessionKey = makeTelegramKey(-100999222, 4);
+    const sentTexts: string[] = [];
+    adapter['sendPromptAsync'] = (_key: SessionKey, text: string) => { sentTexts.push(text); };
+
+    await adapter.startSession(key, '/tmp/work', 'fix the failing test');
+
+    assert.deepEqual(sentTexts, ['fix the failing test']);
+    assert.equal(adapter.isStartTextTakenOnFreshStart, true);
+  });
+});
+
 describe('OpenCode single-owner prevention (B20 root cause)', () => {
   it('detaches a thread already bound to the same server session when another adopts it', async () => {
     // Thread A is already live on session ses_start_ready. Thread B starts and

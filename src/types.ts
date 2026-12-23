@@ -1578,6 +1578,13 @@ export interface AgentAdapter extends EventEmitter {
    */
   readonly selfGreetsOnStart?: boolean;
 
+  /**
+   * @description When true, `startSession` sends its `args` — the text typed with `/claude <text>` / `/opencode <text>` — as the fresh
+   * session's first prompt. Otherwise it ignores them and the bot sends the text itself (`utils/startText.ts`). No `resumeSession` takes
+   * a text.
+   */
+  readonly isStartTextTakenOnFreshStart?: boolean;
+
   // — Optional TUI controls (Claude CLI specific) —
 
   sendEnter?(key: SessionKey): void;
