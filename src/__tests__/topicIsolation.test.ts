@@ -20,11 +20,15 @@ import type { CallApiHost } from '../outputTrace';
 import { runAsConversationSend, sendUnpaced } from '../rateLimiter';
 import {
   createEmptyInstanceSettings,
+  createInstanceDefaultEffortReader,
   createTopicIsolationReader,
+  getTopicIsolationUnknownError,
   instanceSettingsFileName,
   loadInstanceSettingsForUpdate,
   resetInstanceSettingsCache,
+  restoreTopicIsolation,
   saveInstanceSettings,
+  saveInstanceSettingsChange,
   validateInstanceSettings,
 } from '../instanceSettings';
 import { botSource, getFunctionBody } from './botSource';
@@ -298,10 +302,64 @@ describe('the settings', () => {
     assert.match(errors[0], /ignoredTopics/);
   });
 
-  test('a broken file before any valid read: off (nothing known to keep)', () => {
-    fs.writeFileSync(settingsPath, '{"devOnlyTopic": 5}');
+  const brokenDevOnly = '{"devOnlyTopic": {"chatId": "oops"}}';
+
+  test('a restart with a broken file: the isolation kept from the last valid read stays in force', () => {
+    const kept: TopicIsolation[] = [];
+    fs.writeFileSync(settingsPath, JSON.stringify({ ignoredTopics: [{ chatId: group, topicId: 42 }] }));
+    createTopicIsolationReader(() => settingsPath, () => undefined, (isolation) => kept.push(isolation))();
+    assert.deepEqual(kept, [ignoring], 'handed over to be kept, once');
+
+    fs.writeFileSync(settingsPath, '{ broken');
+    resetInstanceSettingsCache();
+    restoreTopicIsolation(settingsPath, kept[0]);
+    const readAfterRestart = createTopicIsolationReader(() => settingsPath, () => undefined);
+    assert.deepEqual(readAfterRestart(), ignoring);
+    assert.equal(getTopicIsolationUnknownError(settingsPath), null, 'known, so the bot may start');
+  });
+
+  test('a broken file that names an isolation nobody ever read: the start is refused and says why; without the names it is not', () => {
+    restoreTopicIsolation(settingsPath, null);
+    for (const text of [brokenDevOnly, '{"ignoredTopics": [', '{"ignoredTopic": []}', '{"devOnlyTopics": {}}']) {
+      fs.writeFileSync(settingsPath, text);
+      resetInstanceSettingsCache();
+      assert.match(getTopicIsolationUnknownError(settingsPath) ?? '', /settings\.json .*devOnlyTopic \/ ignoredTopics/, text);
+    }
+    // Kept as off by an earlier valid file: the broken setting is still one nobody read.
+    restoreTopicIsolation(settingsPath, noTopicIsolation);
+    assert.notEqual(getTopicIsolationUnknownError(settingsPath), null);
+    fs.writeFileSync(settingsPath, '{"defaultEffort": "mid"}');
+    resetInstanceSettingsCache();
+    assert.equal(getTopicIsolationUnknownError(settingsPath), null);
+    fs.writeFileSync(settingsPath, JSON.stringify({ devOnlyTopic: { chatId: group, topicId: 42 } }));
+    resetInstanceSettingsCache();
+    assert.equal(getTopicIsolationUnknownError(settingsPath), null, 'a valid file');
+  });
+
+  test('a setting tapped in Telegram over a broken file keeps the isolation in force', () => {
+    fs.writeFileSync(settingsPath, JSON.stringify({ devOnlyTopic: { chatId: group, topicId: 42 } }));
     const read = createTopicIsolationReader(() => settingsPath, () => undefined);
-    assert.deepEqual(read(), noTopicIsolation);
+    assert.deepEqual(read(), devOnly);
+    fs.writeFileSync(settingsPath, '{ broken');
+    resetInstanceSettingsCache();
+    assert.equal(saveInstanceSettingsChange(settingsPath, { defaultEffort: 'high' }), null);
+    assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { defaultEffort: 'high', devOnlyTopic: { chatId: group, topicId: 42 } });
+    assert.deepEqual(read(), devOnly);
+  });
+
+  test('a setting tapped over a broken file whose isolation nobody read is not saved: the file stays for its author to fix', () => {
+    fs.writeFileSync(settingsPath, brokenDevOnly);
+    assert.equal(saveInstanceSettingsChange(settingsPath, { defaultEffort: 'high' }), 'EINVAL');
+    assert.equal(fs.readFileSync(settingsPath, 'utf8'), brokenDevOnly);
+  });
+
+  test('one line per broken state, true for every reader: the defaults apply, the isolation stays', () => {
+    const lines: string[] = [];
+    fs.writeFileSync(settingsPath, '{"defaultEffort": "mid"}');
+    createTopicIsolationReader(() => settingsPath, (line) => lines.push(line))();
+    createInstanceDefaultEffortReader(() => settingsPath, (line) => lines.push(line))();
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /the built-in defaults apply until it is fixed; .*devOnlyTopic \/ ignoredTopics.* stay in force/);
   });
 });
 
@@ -328,9 +386,33 @@ describe('the wiring in bot.ts', () => {
     }
   });
 
-  test('a prompt for a topic the instance does not serve is neither delivered (no wake) nor forwarded', () => {
-    assert.match(getFunctionBody('deliverPromptOrBuffer'), /if \(!checkIsKeyServedByIsolation\(key\)\) \{\n[^\n]*\n\s*return Promise\.resolve\('noSession'\);/);
-    assert.match(getFunctionBody('forwardPromptToAgent'), /^[^]{0,400}if \(!checkIsKeyServedByIsolation\(key\)\) \{\n[^\n]*\n\s*return 'dropped';/);
-    assert.match(getFunctionBody('checkIsKeyServedByIsolation'), /checkIsTopicActive\(readTopicIsolation\(\), getTelegramChatId\(key\), getTelegramThreadId\(key\)\)/);
+  test('a topic the instance does not serve: no session is started or resumed, no prompt delivered or forwarded, no wake slot taken', () => {
+    const ensureBody = getFunctionBody('ensureAgentSessionNow');
+    assert.ok(ensureBody.indexOf('if (!checkIsTopicServed(key))') < ensureBody.indexOf('await waitForPendingRespawn(key);'), 'refused before anything else');
+    assert.match(ensureBody, /if \(!checkIsTopicServed\(key\)\) \{\n[^\n]*\n\s*return \{ ok: false, reason: 'not-served', message: '' \};/);
+    assert.match(getFunctionBody('deliverPromptOrBuffer'), /if \(!checkIsTopicServed\(key\)\) \{\n[^\n]*\n\s*return Promise\.resolve\('noSession'\);/);
+    assert.match(getFunctionBody('forwardPromptToAgent'), /^[^]{0,400}if \(!checkIsTopicServed\(key\)\) \{\n[^\n]*\n\s*return 'noSession';/);
+    assert.match(getFunctionBody('checkNeedsColdWakeSlot'), /if \(!checkIsTopicServed\(key\) \|\|/);
+    assert.match(getFunctionBody('checkIsTopicServed'), /checkIsTopicActive\(readTopicIsolation\(\), getTelegramChatId\(key\), getTelegramThreadId\(key\)\)/);
+  });
+
+  test('due jobs, limit waits and idle compactions of such a topic are held, and its name is left alone', () => {
+    assert.match(botSource, /checkIsHeld: \(job\) => !checkIsTopicServed\(keyFromString\(job\.threadKey\)\),/);
+    assert.match(botSource, /unservedTopicHold: \{ checkIsServed: checkIsTopicServed, fire: \(key\) => \{ void fireApiRetry\(key\); \} \},/);
+    assert.match(botSource, /createCompaction\(\{[^]{0,4000}?\n {2}checkIsTopicServed,\n/);
+    assert.match(botSource, /checkIsMarkableTopic: \(key\) => checkIsTelegramKey\(key\) && !checkIsGeneral\(key\) && checkIsTopicServed\(key\),/);
+  });
+
+  test('the boot restores the kept isolation, and refuses a broken file whose isolation nobody read, before anything acts', () => {
+    const boot = botSource.slice(botSource.indexOf('export async function startBot('));
+    const restoreAt = boot.indexOf('restoreTopicIsolation(getInstanceSettingsPath(), state.getTopicIsolationInForce());');
+    const refusalAt = boot.indexOf('getTopicIsolationUnknownError(getInstanceSettingsPath())');
+    assert.notEqual(restoreAt, -1);
+    assert.ok(restoreAt < refusalAt && refusalAt < boot.indexOf('applyProcessTimezone('));
+  });
+
+  test('deletes made outside the send queue name their conversation', () => {
+    assert.match(botSource, /export async function reconcileTransientFrames\([^]{0,1500}runAsConversationSend\(key, \(\) => deps\.deleteMessage\(/);
+    assert.match(botSource, /deleteMessage: async \(key, messageId\) => \{ await runAsConversationSend\(key, \(\) => bot\.telegram\.deleteMessage\(/);
   });
 });

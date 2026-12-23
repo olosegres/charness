@@ -387,7 +387,7 @@ import {
 } from './utils/claudeLivenessAction';
 import { formatIsoLocalOffset } from './utils/isoTimestamp';
 import { getThreadEffortView, setInstanceDefaultEffortReader, type ThreadEffortView } from './effortLevels';
-import { createAccountLoadSettingsReader, createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTodoSettingsReader, createTopicIsolationReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot, saveInstanceSettingsChange } from './instanceSettings';
+import { createAccountLoadSettingsReader, createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTodoSettingsReader, createTopicIsolationReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, getTopicIsolationUnknownError, readOpenCodeWorkerRoot, restoreTopicIsolation, saveInstanceSettingsChange } from './instanceSettings';
 import { readTaskAgentLimit, type TaskAgentLimitSources } from './trackers/taskAgentLimit';
 import { TaskAgentSlots, checkIsSlotHoldingRequest } from './trackers/taskAgentSlots';
 import { TaskPause, taskPauseCompactionThresholdTokens, type TaskPauseContinuePrompt } from './trackers/taskPause';
@@ -956,8 +956,11 @@ installLinkPreviewSuppression(bot.telegram);
 
 // The topic isolation (`settings.json` `devOnlyTopic` / `ignoredTopics`, `utils/topicIsolation.ts`): no Bot API call reaches a topic
 // this instance must not touch, whichever poster made it. Outside the trace wrap, so a refused call never shows as sent; the
-// per-update clients get it in the first `bot.use` below.
-const readTopicIsolation = createTopicIsolationReader(() => getInstanceSettingsPath(), (line) => console.error(line));
+// per-update clients get it in the first `bot.use` below. A changed isolation is kept in the state for the next boot
+// (`restoreTopicIsolation`); the boot reads it only once the state is loaded.
+const readTopicIsolation = createTopicIsolationReader(() => getInstanceSettingsPath(), (line) => console.error(line), (isolation) => {
+  void state?.setTopicIsolationInForce(isolation).catch((e) => console.error('[topic-isolation] could not keep the isolation for the next start:', e));
+});
 const topicIsolationGate = createTopicIsolationGate(readTopicIsolation);
 topicIsolationGate.install(bot.telegram);
 
@@ -19324,8 +19327,6 @@ export async function startBot(): Promise<void> {
   console.log(`Work root:        ${ENV.workRoot}`);
   console.log(`Default Claude backend: ${getDefaultClaudeBackendName()}`);
   console.log(`Available agents: ${getAvailableAdapters().map(a => a.name).join(', ')}`);
-  const topicIsolationText = describeTopicIsolation(readTopicIsolation());
-  if (topicIsolationText !== null) console.log(`Topic isolation:  ${topicIsolationText}`);
 
   // 1. State store. The `[startup] DATA_DIR=` shape is load-bearing: the
   // docs/troubleshooting.md's two-instances section tells the operator to compare this
@@ -19347,6 +19348,17 @@ export async function startBot(): Promise<void> {
     console.error(`[startup] ${unservedStateError}`);
     process.exit(1);
   }
+
+  // The topic isolation, before anything acts: a broken `settings.json` keeps the one the last process had; with none known and the
+  // file naming one, the start is refused — it would answer in every topic, which is what the setting is there to prevent.
+  restoreTopicIsolation(getInstanceSettingsPath(), state.getTopicIsolationInForce());
+  const topicIsolationError = ENV.isTelegramServed ? getTopicIsolationUnknownError(getInstanceSettingsPath()) : null;
+  if (topicIsolationError !== null) {
+    console.error(`[startup] ${topicIsolationError}`);
+    process.exit(1);
+  }
+  const topicIsolationText = describeTopicIsolation(readTopicIsolation());
+  if (topicIsolationText !== null) console.log(`Topic isolation:  ${topicIsolationText}`);
 
   // 1a. Apply the operator's timezone to the PROCESS, right after the store
   //     loads and before anything reads a clock. Assigning `process.env.TZ`

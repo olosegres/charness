@@ -39,6 +39,7 @@ import type { ClaudeApiSpend, ClaudeCostBaseline } from './utils/claudeApiSpend'
 import type { ClaudeApiCreditSpend } from './utils/claudeApiCredit';
 import type { ClaudeAuthRefusal, ClaudeAuthRefusalStatusCheckEnd } from './utils/claudeAuthRefusal';
 import type { ClaudeAccountAlertState } from './utils/claudeAccountAlert';
+import type { TopicIsolation } from './utils/topicIsolation';
 import type { ClaudeProfileOverrideSource } from './accountLoad/wakeAdmission';
 import type { OpenCodeProviderUsageRecord } from './utils/openCodeUsage';
 import type { OpenCodeAccountUsageRecord } from './utils/openCodeProfiles';
@@ -707,6 +708,11 @@ export interface StateV1 {
    * pick made before the sources were kept: read as the operator's in a Telegram topic, the bot's in a tracker conversation.
    */
   claudeProfileOverrideSources?: Record<string, ClaudeProfileOverrideSource>;
+  /**
+   * The topic isolation of the last valid `settings.json` (`utils/topicIsolation.ts`): it stays in force when a restart finds the file
+   * broken. Absent until an isolation was set once.
+   */
+  topicIsolationInForce?: TopicIsolation;
   /**
    * What the operator was told about the Claude accounts that cannot work (`utils/claudeAccountAlert.ts`): every account's last
    * state, the accounts told unusable and the alert pinned in General — kept so a restart never tells it again.
@@ -3246,6 +3252,17 @@ export class StateStore {
     if (!record || !refusal) return;
     delete record.authRefusal;
     record.authRefusalEndedByStatusCheck = { at: atIso, ...(refusal.login !== undefined ? { login: refusal.login } : {}) };
+    await this.flush();
+  }
+
+  /** The topic isolation of the last valid `settings.json` (see the persisted field); `null` when none was ever set. */
+  getTopicIsolationInForce(): TopicIsolation | null {
+    return this.state.topicIsolationInForce ?? null;
+  }
+
+  /** Keep the isolation just read. Flushed at once: a crash right after must not forget which topics are closed. */
+  async setTopicIsolationInForce(isolation: TopicIsolation): Promise<void> {
+    this.state.topicIsolationInForce = isolation;
     await this.flush();
   }
 

@@ -679,8 +679,10 @@ General» drops the topic's pick (a live session is brought to the default at on
 The file is checked strictly: an unknown level or a mistyped key is logged once as `[Settings] settings.json
 defaultEffort: …` (naming the field, never echoing a value) and the built-in defaults apply until it is fixed — a
 stale copy of an earlier valid file is not used. A `/effort` tap in General over a broken file replaces it. The one
-exception is `devOnlyTopic` / `ignoredTopics`: while the file is broken, the isolation read last stays in force, so a typo never
-lets an isolated instance into every topic.
+exception is `devOnlyTopic` / `ignoredTopics`: while the file is broken, the last valid isolation stays in force — after a
+restart too, and a setting saved from Telegram over the broken file keeps it. If the very first `devOnlyTopic` / `ignoredTopics` you
+write is broken, there is no earlier one to keep: a running instance goes on as it was (with the line in its log), saves no setting
+from Telegram over that file, and does not start again until you fix it (`[startup] settings.json …`).
 
 ### Required files structure
 

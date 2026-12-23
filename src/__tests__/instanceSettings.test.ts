@@ -186,7 +186,7 @@ test('the effort reader: an unknown level or invalid JSON → null (the code fal
   assert.equal(readDefault(), null);
   assert.equal(readDefault(), null);
   assert.equal(logged.length, 1, 'read three times, reported once');
-  assert.match(logged[0], /^\[Settings\] settings\.json defaultEffort: .* \(the built-in defaults apply until it is fixed\)$/);
+  assert.match(logged[0], /^\[Settings\] settings\.json defaultEffort: .* \(the built-in defaults apply until it is fixed; .*\)$/);
 
   writeRaw('{ "defaultEffort": ');
   assert.equal(readDefault(), null);

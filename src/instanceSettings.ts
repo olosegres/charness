@@ -1,5 +1,7 @@
+import * as fs from 'fs';
 import * as os from 'os';
 import { isAbsolute } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   assertMayWriteConfigDirFile,
@@ -22,7 +24,7 @@ import { checkIsLimitReminderChoice, limitReminderChoices, type LimitReminderCho
 import { todoReminderDefaultMinutes, type TodoReminderSettings } from './todos/nag';
 import { questionWaitChoices, type QuestionWaitChoice } from './utils/questionWaitChoices';
 import type { TopicStatusPrefs } from './utils/topicIndicatorPlan';
-import { noTopicIsolation, type TopicIsolation, type TopicRef } from './utils/topicIsolation';
+import { checkIsTopicIsolationOn, noTopicIsolation, type TopicIsolation, type TopicRef } from './utils/topicIsolation';
 import { defaultUserIdleCompactionMinutes, maxContextCapTokens, maxUserIdleCompactionMinutes, minContextCapTokens } from './utils/compactOnIdle';
 
 /**
@@ -326,7 +328,8 @@ export const loadInstanceSettings = instanceSettingsLoader.load;
 export const resetInstanceSettingsCache = instanceSettingsLoader.resetCache;
 
 /**
- * @description Write `settings` to `filePath`: validated first, then through a temp file and a rename. Refused in the config
+ * @description Write `settings` to `filePath`: validated first, then through a temp file and a rename. Refused over a broken file
+ * whose topic isolation nobody read ({@link getTopicIsolationUnknownError}: the save would erase it) and in the config
  * directory of another running instance that holds this process's data dir (`assertMayWriteConfigDirFile`).
  */
 export function saveInstanceSettings(filePath: string, settings: InstanceSettings): void {
@@ -386,13 +389,15 @@ export function saveInstanceSettings(filePath: string, settings: InstanceSetting
   };
   const validation = validateInstanceSettings(body);
   if (!validation.ok) throw new Error(`refusing to write an invalid ${instanceSettingsFileName}: ${validation.errors.join('; ')}`);
+  const unknownIsolationError = getTopicIsolationUnknownError(filePath);
+  if (unknownIsolationError !== null) throw Object.assign(new Error(unknownIsolationError), { code: unknownIsolationErrorCode });
   assertMayWriteConfigDirFile(filePath);
   writeJsonFileAtomically(filePath, body, settingsFileMode);
 }
 
 /**
  * @description Write `change` on top of what `settings.json` at `filePath` holds (a broken file is replaced — the
- * button the operator tapped is the fix). `null` on success, else the errno code of the failed write (logged).
+ * button the operator tapped is the fix; see {@link loadInstanceSettingsForUpdate} and the refusal of {@link saveInstanceSettings}). `null` on success, else the errno code of the failed write (logged).
  */
 export function saveInstanceSettingsChange(filePath: string, change: Partial<InstanceSettings>): string | null {
   try {
@@ -400,18 +405,21 @@ export function saveInstanceSettingsChange(filePath: string, change: Partial<Ins
     return null;
   } catch (error) {
     const code = getCaughtErrnoCode(error);
-    console.warn(`[Settings] could not write ${filePath} (${code})`);
+    console.warn(`[Settings] could not write ${filePath} (${code})${code === unknownIsolationErrorCode && error instanceof Error ? `: ${error.message}` : ''}`);
     return code;
   }
 }
 
 /**
  * @description The settings a change starts from: the file's own when it is valid, else the empty ones. A change
- * made on top of a broken file replaces it — the button the operator tapped is the fix.
+ * made on top of a broken file replaces it — the button the operator tapped is the fix — but keeps the topic isolation in
+ * force: a tap on another setting must not open the topics the operator closed.
  */
 export function loadInstanceSettingsForUpdate(filePath: string): InstanceSettings {
   const load = loadInstanceSettings(filePath);
-  return load.status === 'invalid' ? createEmptyInstanceSettings() : load.config;
+  if (load.status !== 'invalid') return load.config;
+  const { devOnlyTopic, ignoredTopics } = isolationsInForce.get(filePath) ?? noTopicIsolation;
+  return { ...createEmptyInstanceSettings(), devOnlyTopic, ignoredTopics: [...ignoredTopics] };
 }
 
 /**
@@ -419,6 +427,13 @@ export function loadInstanceSettingsForUpdate(filePath: string): InstanceSetting
  * state holds the SAME load object: one line per broken state for the whole process, however many readers read it.
  */
 const reportedInvalidLoads = new WeakSet<InstanceSettingsLoad>();
+
+/** Log a broken state of the file once, in words true for every reader. */
+function reportInvalidLoad(load: Extract<InstanceSettingsLoad, { status: 'invalid' }>, logError: (line: string) => void): void {
+  if (reportedInvalidLoads.has(load)) return;
+  reportedInvalidLoads.add(load);
+  logError(`[Settings] ${load.errors.join('; ')} (the built-in defaults apply until it is fixed; the last valid devOnlyTopic / ignoredTopics, if any, stay in force)`);
+}
 
 /**
  * @description A reader of one part of `settings.json`, re-read when the file changes: `select` picks it out of the
@@ -433,10 +448,7 @@ function createSettingsPartReader<TPart>(
   return () => {
     const load = loadInstanceSettings(getFilePath());
     if (load.status === 'invalid') {
-      if (!reportedInvalidLoads.has(load)) {
-        reportedInvalidLoads.add(load);
-        logError(`[Settings] ${load.errors.join('; ')} (the built-in defaults apply until it is fixed)`);
-      }
+      reportInvalidLoad(load, logError);
       return select(createEmptyInstanceSettings());
     }
     return select(load.config);
@@ -535,25 +547,68 @@ export function createRunnerHostReader(getFilePath: () => string, logError: (lin
 }
 
 /**
- * @description The reader of the topic isolation (`utils/topicIsolation.ts`): `devOnlyTopic` / `ignoredTopics`, re-read when the file
- * changes — a hand edit applies at the next update or call. FAIL-CLOSED: while the file is invalid, the isolation of its last valid
- * read in this process stays in force (a broken edit must never let an isolated instance touch every topic); with none read yet it is
- * off. `logError` gets ONE line per distinct broken state (not one per read).
+ * The topic isolation in force per settings file: that of its last valid read, or what {@link restoreTopicIsolation} brought back
+ * from before the restart. Apart from the loader's last good copy, which a restart and a deleted file both forget.
  */
-export function createTopicIsolationReader(getFilePath: () => string, logError: (line: string) => void): () => TopicIsolation {
-  let lastValid: TopicIsolation = noTopicIsolation;
+const isolationsInForce = new Map<string, TopicIsolation>();
+
+/** A broken file that mentions the isolation, however misspelled (`ignoredTopic`, `devOnlyTopics`). */
+const isolationNamePattern = /devOnly|ignoredTopic|ignoreTopic/i;
+
+/** The code a save is refused with when it would erase an isolation nobody read — shown where a failed save shows its errno. */
+const unknownIsolationErrorCode = 'EINVAL';
+
+/**
+ * @description The reader of the topic isolation (`utils/topicIsolation.ts`): `devOnlyTopic` / `ignoredTopics`, re-read when the file
+ * changes — a hand edit applies at the next update or call. FAIL-CLOSED: while the file is invalid, the last valid isolation stays in
+ * force (a broken edit must never let an isolated instance touch every topic) — across a restart too: `keepInForce` gets each changed
+ * isolation to save, and {@link restoreTopicIsolation} brings it back at boot. `logError` gets ONE line per distinct broken state.
+ */
+export function createTopicIsolationReader(
+  getFilePath: () => string,
+  logError: (line: string) => void,
+  keepInForce: (isolation: TopicIsolation) => void = () => {},
+): () => TopicIsolation {
   return () => {
-    const load = loadInstanceSettings(getFilePath());
+    const filePath = getFilePath();
+    const load = loadInstanceSettings(filePath);
+    const inForce = isolationsInForce.get(filePath) ?? noTopicIsolation;
     if (load.status === 'invalid') {
-      if (!reportedInvalidLoads.has(load)) {
-        reportedInvalidLoads.add(load);
-        logError(`[Settings] ${load.errors.join('; ')} (the topic isolation read last stays in force until it is fixed)`);
-      }
-      return lastValid;
+      reportInvalidLoad(load, logError);
+      return inForce;
     }
-    lastValid = { devOnlyTopic: load.config.devOnlyTopic, ignoredTopics: load.config.ignoredTopics };
-    return lastValid;
+    const { devOnlyTopic, ignoredTopics } = load.config;
+    const isolation: TopicIsolation = { devOnlyTopic, ignoredTopics };
+    if (isDeepStrictEqual(isolation, inForce)) return inForce;
+    isolationsInForce.set(filePath, isolation);
+    keepInForce(isolation);
+    return isolation;
   };
+}
+
+/** @description At boot: the isolation the previous process kept (`null`: none), in force until the file is read as valid. */
+export function restoreTopicIsolation(filePath: string, isolation: TopicIsolation | null): void {
+  if (isolation === null) isolationsInForce.delete(filePath);
+  else isolationsInForce.set(filePath, isolation);
+}
+
+/**
+ * @description Why the isolation the operator meant is unknown, `null` when it is known: the file is broken, it mentions
+ * `devOnlyTopic` / `ignoredTopics`, and no isolation is in force from before. The bot must not start then — it would answer in
+ * every topic — and a setting saved from Telegram must not replace the file. Names fields, never values.
+ */
+export function getTopicIsolationUnknownError(filePath: string): string | null {
+  const load = loadInstanceSettings(filePath);
+  if (load.status !== 'invalid' || checkIsTopicIsolationOn(isolationsInForce.get(filePath) ?? noTopicIsolation)) return null;
+  let text: string;
+  try {
+    text = fs.readFileSync(filePath, 'utf8');
+  } catch {
+    // Unreadable: nothing says an isolation was meant, and the load's own error is logged.
+    return null;
+  }
+  if (!isolationNamePattern.test(text)) return null;
+  return `${load.errors.join('; ')}: the file is broken and mentions devOnlyTopic / ignoredTopics, so which topics this instance may touch is unknown; fix the file`;
 }
 
 export const readOpenCodeWorkerRoot = createSettingsPartReader(() => getInstanceSettingsPath(), (line) => console.error(line), settings => settings.openCodeWorkerRoot);
