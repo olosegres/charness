@@ -115,7 +115,7 @@ export interface FakeTelegramMessage {
   /** The `parse_mode` the send carried (bot messages only): the stored `text` is the raw markup, the fake renders none of it. */
   parseMode?: string;
   /** The message a bot send was linked to (`reply_parameters`): what the topic shows as the reply header. Absent for a plain post. */
-  reply_to_message?: FakeRepliedMessage;
+  replyToMessageId?: number;
   isDeleted?: boolean;
   /**
    * When the fake stored the message (ms since the epoch, the test process's clock): the time of the event at its source, which a
@@ -254,11 +254,10 @@ function getPrivateChat(user: TelegramUser): FakePrivateChat {
   return { id: user.id, type: 'private', first_name: user.first_name };
 }
 
-/** A stored message as the Bot API embeds it in a reply: a voice note without `text`, and never with a reply of its own nested in it. */
+/** A stored message as the Bot API embeds it in a reply: a voice note without `text`. */
 function embedAsReplied(message: FakeTelegramMessage): FakeRepliedMessage {
-  const { reply_to_message: _nested, ...embedded } = message;
-  if (!message.voice && !message.photo) return embedded;
-  const { text: _noText, ...fileOnly } = embedded;
+  if (!message.voice && !message.photo) return message;
+  const { text: _noText, ...fileOnly } = message;
   return fileOnly;
 }
 
@@ -740,7 +739,7 @@ export class FakeTelegram {
     threadId: number | null,
     text: string,
     from: TelegramUser,
-    extra: Pick<FakeTelegramMessage, 'entities' | 'reply_markup' | 'isSilent' | 'parseMode' | 'voice' | 'photo' | 'caption' | 'media_group_id' | 'reply_to_message'> = {},
+    extra: Pick<FakeTelegramMessage, 'entities' | 'reply_markup' | 'isSilent' | 'parseMode' | 'voice' | 'photo' | 'caption' | 'media_group_id' | 'replyToMessageId'> = {},
     chat: TelegramChat | FakePrivateChat = this.chat,
   ): FakeTelegramMessage {
     const message: FakeTelegramMessage = {
@@ -759,7 +758,7 @@ export class FakeTelegram {
       ...(extra.reply_markup ? { reply_markup: extra.reply_markup } : {}),
       ...(extra.isSilent !== undefined ? { isSilent: extra.isSilent } : {}),
       ...(extra.parseMode !== undefined ? { parseMode: extra.parseMode } : {}),
-      ...(extra.reply_to_message ? { reply_to_message: extra.reply_to_message } : {}),
+      ...(extra.replyToMessageId !== undefined ? { replyToMessageId: extra.replyToMessageId } : {}),
     };
     this.messages.set(message.message_id, message);
     return message;
@@ -1120,10 +1119,11 @@ export class FakeTelegram {
       reply_markup: payload.reply_markup as FakeTelegramMessage['reply_markup'],
       isSilent: payload.disable_notification === true,
       ...(typeof payload.parse_mode === 'string' ? { parseMode: payload.parse_mode } : {}),
-      ...(target ? { reply_to_message: embedAsReplied(target) } : {}),
+      ...(target ? { replyToMessageId: target.message_id } : {}),
     }, chat);
-    const isTopicPost = threadId !== null && threadId !== generalTopicThreadId;
-    return { ok: true, result: target || !isTopicPost ? message : { ...message, reply_to_message: this.getTopicRootMessage(threadId) } };
+    const rootMessage = threadId !== null && threadId !== generalTopicThreadId ? this.getTopicRootMessage(threadId) : undefined;
+    const replied = target ? embedAsReplied(target) : rootMessage;
+    return { ok: true, result: { ...message, ...(replied ? { reply_to_message: replied } : {}) } };
   }
 
   /** The name Telegram stores for a requested one: without an ending it drops (`strippedTopicNameEndings`), else as asked. */

@@ -100,7 +100,7 @@ describe('the fake Bot API\'s reply_to_message', () => {
     assert.equal('reply_to_message' in inGeneral.result, false);
   });
 
-  it('a bot reply to a live message answers with that message, which the stored one keeps without a reply of its own nested in it', async () => {
+  it('a bot reply to a live message answers with that message, without a reply of its own nested in it, and the stored one is linked to it', async () => {
     const first = await sendAsBot(topicThreadId);
     assert.ok(first.result);
     const second = await sendAsBot(topicThreadId, { message_id: first.result.message_id });
@@ -108,7 +108,8 @@ describe('the fake Bot API\'s reply_to_message', () => {
     const third = await sendAsBot(topicThreadId, { message_id: second.result.message_id });
 
     assert.equal(second.result.reply_to_message?.message_id, first.result.message_id);
-    assert.equal(fakeTelegram.getMessage(second.result.message_id)?.reply_to_message?.message_id, first.result.message_id);
+    assert.equal(fakeTelegram.getMessage(second.result.message_id)?.replyToMessageId, first.result.message_id);
+    assert.equal(fakeTelegram.getMessage(first.result.message_id)?.replyToMessageId, undefined);
     assert.equal(third.result?.reply_to_message?.message_id, second.result.message_id);
     assert.equal(third.result?.reply_to_message && 'reply_to_message' in third.result.reply_to_message, false);
   });
