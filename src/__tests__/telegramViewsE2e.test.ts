@@ -954,7 +954,7 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
     assert.equal(listTopicMessages().find((message) => message.text.includes(nextTurnText))?.text, nextTurnText, 'the next turn\'s text is a message of its own');
   });
 
-  // ── TGC-74 — a reminder replies to the question ──────────────────────
+  // ── a reminder replies to the question ────────────────────────────────
 
   /** What `send_messages_to_user` told the fake agent in turn `label`. */
   async function waitForSendOutcome(label: string): Promise<string> {

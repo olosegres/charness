@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendSentIdsLine, formatSentIdsLine, type SentItem } from '../utils/sentIdsSummary';
+import { addSentMessageLines, formatSentIdsLine, type SentItem } from '../utils/sentIdsSummary';
 
 /** `count` landed items numbered from 1, their ids from 166901. */
 function getSentItems(count: number): SentItem[] {
@@ -37,7 +37,9 @@ test('nothing landed: no line', () => {
 });
 
 test('the line joins a one-line result with a space and a longer one on a line of its own; no line leaves the result as it is', () => {
-  assert.equal(appendSentIdsLine('Delivered 1 message: 1 text.', 'Message id: 5.'), 'Delivered 1 message: 1 text. Message id: 5.');
-  assert.equal(appendSentIdsLine('Delivered 1 of 2 messages.\nItem 2 failed.', 'Message id: 5.'), 'Delivered 1 of 2 messages.\nItem 2 failed.\nMessage id: 5.');
-  assert.equal(appendSentIdsLine('Delivered 1 message: 1 text.', null), 'Delivered 1 message: 1 text.');
+  assert.equal(addSentMessageLines('Delivered 1 message: 1 text.', 'Message id: 5.', null), 'Delivered 1 message: 1 text. Message id: 5.');
+  assert.equal(addSentMessageLines('Delivered 1 of 2 messages.\nItem 2 failed.', 'Message id: 5.', null), 'Delivered 1 of 2 messages.\nItem 2 failed.\nMessage id: 5.');
+  assert.equal(addSentMessageLines('Delivered 1 message: 1 text.', null, null), 'Delivered 1 message: 1 text.');
+  assert.equal(addSentMessageLines('Delivered 1 message: 1 text.', 'Message id: 5.', 'No reply.'), 'Delivered 1 message: 1 text. Message id: 5.\nNo reply.');
+  assert.equal(addSentMessageLines('Delivery unknown.', null, 'No reply.'), 'Delivery unknown.\nNo reply.');
 });

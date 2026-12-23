@@ -71,7 +71,7 @@ import {
   sentReplyRuleShortText,
   sentReplyRuleText,
 } from './sentReplyRule';
-import { appendSentIdsLine, formatSentIdsLine } from '../utils/sentIdsSummary';
+import { addSentMessageLines, formatSentIdsLine } from '../utils/sentIdsSummary';
 import type { RequestAnswerKind } from '../requests/types';
 import type { TodoUpdateArgs } from '../todos/merge';
 import { todoHistoryMaxItems, todoReadScopes, type TodoReadArgs, type TodoToolOutcome } from '../todos/registry';
@@ -1512,20 +1512,18 @@ function registerMessageSendTool(
         origin: 'send_messages_to_user',
       }));
       /** The ids of what landed, and what became of `reply_to`, under the result's own text — of every kind of result. */
-      const addSentMessageLines = (text: string): string => {
-        const withIds = appendSentIdsLine(text, formatSentIdsLine(result.sentItems ?? [], items.length));
-        const replyLine = getReplyResultLine(result.replyOutcome, replyToMessageId);
-        return replyLine === null ? withIds : `${withIds}\n${replyLine}`;
-      };
+      const idsLine = formatSentIdsLine(result.sentItems ?? [], items.length);
+      const replyLine = getReplyResultLine(result.replyOutcome, replyToMessageId);
+      const addMessageLines = (text: string): string => addSentMessageLines(text, idsLine, replyLine);
       if (result.ok) {
         // The `end_turn` line: the confirmation the bot's Claude hook ends the turn on, only when every item landed (TGC-69).
         const endTurnLine = getSendEndTurnResultLine({ isEndTurn: args[sendEndTurnArgumentName] === true, undeliveredCount: result.undeliveredCount });
-        const summary = addSentMessageLines(result.summary);
+        const summary = addMessageLines(result.summary);
         return textResult(addLimitNoteToResult(deps, resolved.threadKey, endTurnLine === null ? summary : `${summary}\n${endTurnLine}`));
       }
       return 'kind' in result && result.kind === 'deliveryUnknown'
-        ? deliveryUnknownResult(addSentMessageLines(result.error))
-        : errorResult(addSentMessageLines(result.error));
+        ? deliveryUnknownResult(addMessageLines(result.error))
+        : errorResult(addMessageLines(result.error));
     },
   );
 }

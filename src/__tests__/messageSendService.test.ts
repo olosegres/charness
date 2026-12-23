@@ -1018,7 +1018,7 @@ test('a file whose upload was cut off by the time says so: a slow link would cut
   }
 });
 
-// ─── the ids of what landed (TGC-74) ─────────────────────────────────
+// ─── the ids of what landed ───────────────────────────────────────────
 
 /** A file pipeline that sends every attachment as one message of id `messageId`, what the real one reports. */
 function getSendFilesWithId(messageId: number): SendFilesToThread {
@@ -1082,7 +1082,7 @@ test('a partial, an unknown and a cancelled delivery list what landed; a deliver
   }
 });
 
-// ─── the reply to an earlier message (TGC-74) ────────────────────────
+// ─── the reply to an earlier message ──────────────────────────────────
 
 /** A sender that notes what each send replied to; `getOutcome` decides how the send of a chunk ends (default: it lands, linked). */
 function getReplyRecordingChunkSender(getOutcome: (chunk: string, sendNumber: number) => MessageChunkSendOutcome | undefined = () => undefined) {

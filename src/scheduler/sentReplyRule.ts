@@ -13,7 +13,7 @@
  * {@link answeredViaMcpFinalText}, which the bot never posts to the topic (`utils/answeredPhraseFilter.ts`). A turn that delivered nothing through the tool answers in plain text as before; a `[Request]` message
  * keeps its `answer_request` rules.
  *
- * The send tool and, in a Telegram topic, `answer_request` also take `reply_to` (TGC-74): the agent's earlier message a call points back
+ * The send tool and, in a Telegram topic, `answer_request` also take `reply_to`: the agent's earlier message a call points back
  * at, mostly a question it reminds of. Its words and the lines that say no reply was linked are here too.
  *
  * The tool description carries the whole rule ({@link sentReplyRuleText}); the always-read instructions and the mid-turn reminder carry

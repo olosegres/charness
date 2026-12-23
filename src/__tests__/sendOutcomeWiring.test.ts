@@ -60,14 +60,14 @@ test('a batch message is sent again by the batch alone, which knows whether it m
   assert.equal(getFunctionBody('replyChunkDetailed').match(/replyToThreadDetailed\([^\n]*signal[^\n]*\)/g)?.length, 2);
 });
 
-test('a reply Telegram refuses does not lose the message: the last, plain attempt goes without it and says the link is lost (TGC-74)', () => {
+test('a reply Telegram refuses does not lose the message: the last, plain attempt goes without it and says the link is lost', () => {
   const body = getFunctionBody('replyChunkDetailed');
   assert.match(body, /const outcome = await replyToThreadDetailed\([^\n]*\{ plainFallbackText: plainFallback, signal, replyToMessageId \}\);/, 'the first attempt carries the reply');
   assert.match(body, /const plainOutcome = await replyToThreadDetailed\(key, plainFallback, markupExtra, \{ signal \}\);/, 'the plain attempt goes without it');
   assert.match(body, /replyToMessageId !== undefined && plainOutcome\.kind === 'sent' \? \{ \.\.\.plainOutcome, isReplyLost: true \} : plainOutcome/);
 });
 
-test('a send asked to reply carries the reply parameters in both of its attempts, and compares the id it got back (TGC-74)', () => {
+test('a send asked to reply carries the reply parameters in both of its attempts, and compares the id it got back', () => {
   const body = getFunctionBody('replyToThreadDetailed');
   assert.match(body, /reply_parameters: \{ message_id: options\.replyToMessageId, allow_sending_without_reply: true \}/);
   assert.equal(body.match(/buildSendExtra\(key, (?:linkedExtra|plainExtra)\)/g)?.length, 2);

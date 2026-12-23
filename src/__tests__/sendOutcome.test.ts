@@ -29,7 +29,7 @@ function createPorts(edits: ThreadEditOutcome[], sends: ThreadSendOutcome[]) {
 }
 
 // «Not linked» is decided by the id the answer names, never by whether it names one: in a forum topic the Bot API puts the topic's root
-// message there for every plain post, so a deleted question would read as linked (TGC-74).
+// message there for every plain post, so a deleted question would read as linked.
 describe('checkIsReplyLost', () => {
   it('linked: the sent message replies to the message asked for', () => {
     assert.equal(checkIsReplyLost({ reply_to_message: { message_id: 50 } }, 50), false);

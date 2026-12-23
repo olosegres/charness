@@ -33,8 +33,11 @@ export function formatSentIdsLine(sentItems: readonly SentItem[], itemCount: num
   return `Message ${messageIds.length === 1 ? 'id' : 'ids'}: ${messageIds.join(', ')}.`;
 }
 
-/** @description `resultText` with the id line after it: behind a space when the result is one line, on a line of its own otherwise. */
-export function appendSentIdsLine(resultText: string, idsLine: string | null): string {
-  if (idsLine === null) return resultText;
-  return `${resultText}${resultText.includes('\n') ? '\n' : ' '}${idsLine}`;
+/**
+ * @description `resultText` with the id line after it — behind a space when the result is one line, on a line of its own otherwise —
+ * and `replyLine`, what the result says about a reply that was not linked, under them.
+ */
+export function addSentMessageLines(resultText: string, idsLine: string | null, replyLine: string | null): string {
+  const withIds = idsLine === null ? resultText : `${resultText}${resultText.includes('\n') ? '\n' : ' '}${idsLine}`;
+  return replyLine === null ? withIds : `${withIds}\n${replyLine}`;
 }

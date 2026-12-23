@@ -1,7 +1,7 @@
 import { tryKeyFromString, type SessionKey } from '../sessionKey';
 import { getAnswerSink, type AnswerSinks } from '../platform/answerSink';
 import { getReplyResultLine } from '../scheduler/sentReplyRule';
-import { appendSentIdsLine, formatSentIdsLine, type ReplyOutcome } from '../utils/sentIdsSummary';
+import { addSentMessageLines, formatSentIdsLine } from '../utils/sentIdsSummary';
 import { answerStyleInstruction } from './answerStyle';
 import type { RequestLedger } from './requestLedger';
 import type { ClosedRequestRecord, RequestAnswerKind, RequestCloseReason } from './types';
@@ -113,21 +113,6 @@ function getFinalAnswerNoteSafely(deps: AnswerRequestDeps, key: SessionKey, requ
   }
 }
 
-/**
- * @description `text` with the id of the first message the answer became — a surface without message ids (a tracker) adds none — and,
- * when a reply was asked for and not linked, the line that says so.
- */
-function addSentMessageLines(
-  text: string,
-  { messageIds, replyOutcome }: { messageIds?: readonly number[]; replyOutcome?: ReplyOutcome },
-  replyToMessageId: number | undefined,
-): string {
-  const [messageId] = messageIds ?? [];
-  const withId = appendSentIdsLine(text, formatSentIdsLine(messageId === undefined ? [] : [{ itemNumber: 1, messageId }], 1));
-  const replyLine = getReplyResultLine(replyOutcome, replyToMessageId);
-  return replyLine === null ? withId : `${withId}\n${replyLine}`;
-}
-
 /** @description Deliver one answer and apply the close rules. */
 export async function answerRequest(deps: AnswerRequestDeps, args: AnswerRequestArgs): Promise<AnswerRequestOutcome> {
   await deps.ledger.whenLoaded();
@@ -160,7 +145,11 @@ export async function answerRequest(deps: AnswerRequestDeps, args: AnswerRequest
     return { ok: false, error: `The answer was NOT delivered: ${delivery.error.replace(/\.$/, '')}. Request ${args.requestId} is unchanged; you may retry.` };
   }
   const warning = delivery.warning ? ` Note: ${delivery.warning}` : '';
-  const addMessageLines = (text: string): string => addSentMessageLines(text, delivery, args.replyToMessageId);
+  // The first message the answer became; a surface without message ids (a tracker) has none.
+  const [messageId] = delivery.messageIds ?? [];
+  const idsLine = formatSentIdsLine(messageId === undefined ? [] : [{ itemNumber: 1, messageId }], 1);
+  const replyLine = getReplyResultLine(delivery.replyOutcome, args.replyToMessageId);
+  const addMessageLines = (text: string): string => addSentMessageLines(text, idsLine, replyLine);
 
   if (!lookup.isOpen) {
     deps.onAnswerDelivered?.(key, args.requestId, args.kind);
