@@ -621,8 +621,8 @@ export interface FakeClaudeAnswer {
   kind: string;
   outcome: string;
 }
-/** What `/bin/sh` adds by itself to the environment it runs a command with. */
-const shellAddedEnvNames: readonly string[] = ['PWD'];
+/** What `/bin/sh` — the fake's launcher script runs in it — adds by itself to the environment it runs a command with: `SHLVL` where it is bash. */
+const shellAddedEnvNames: readonly string[] = ['PWD', 'SHLVL'];
 
 /**
  * @description The variables of an agent's environment R32 does not allow: anything
