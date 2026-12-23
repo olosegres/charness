@@ -10,6 +10,7 @@ What Charness adds inside an OpenCode 2 server. It takes the place of patches of
   for word, the open work first, the next steps last), in place of OpenCode's.
 - The user compacts with their own instruction: it reaches that compaction and no other. When it cannot, the compaction fails
   and says so instead of running without it.
+- The user withdraws a compaction that still waits: it does not run, and its instruction goes with it.
 - The conversation cannot be read while such an instruction waits: the compaction that runs then fails and says so, an
   automatic one too, because the instruction may be its own.
 - A compaction by itself that cannot take the Charness format runs with OpenCode's own and the server's log says so: the work
@@ -84,7 +85,8 @@ before its compaction exists. `compaction.type: "native"` must never be set: the
 - An automatic compaction is not failed: OpenCode repeats it before every model call, which would leave the session stuck. One
   exception: the conversation cannot be read, so nothing says which compaction runs, and an instruction waits.
 - An instruction waits in `storage` until its compaction takes it. The failure of a manual compaction drops it (its id never
-  runs again), and the next compaction with an instruction of its own drops older ones left over.
+  runs again), so does cancelling it while it waits (`session.inbox.cancelled`), and the next compaction with an instruction of
+  its own drops older ones left over.
 
 ## Restore of loaded skills
 

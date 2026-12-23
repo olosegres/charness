@@ -417,6 +417,28 @@ describe('the compaction requests of the Charness plugin', { skip: binary.skipRe
     await installRepaired();
   });
 
+  test('a waiting compaction that is cancelled never runs, and its instruction fails no later one', async () => {
+    const sessionId = await createTalkedSession();
+    model.enqueue({ kind: 'hang', text: 'working' });
+    const from = server.events.events.length;
+    await post(sessionId, 'a long one');
+    await waitForSessionEvent(sessionId, /^session\.text\.delta$/, from);
+    const id = createAscendingId();
+    const count = getCompactionRequests().length;
+    const asked = await compactByRpc(sessionId, id, 'INSTRUCTION-CANCELLED');
+    assert.equal(asked.output?.id, id, asked.response.text);
+    const answer = await server.request('DELETE', `/api/session/${sessionId}/inbox/${id}`);
+    assert.equal(answer.status, 204, answer.text);
+    const cancelled = await waitForSessionEvent(sessionId, /^session\.inbox\.cancelled$/, from);
+    assert.deepEqual(cancelled.data, { sessionID: sessionId, inboxID: id });
+    model.releaseHanging();
+    await waitForSessionEvent(sessionId, /^session\.execution\.succeeded$/, from);
+    assert.equal(getCompactionRequests().length, count);
+    await installUnreadable();
+    await assertNoInstructionWaits(sessionId);
+    await installRepaired();
+  });
+
   test('the self-review switched off on a session is off for its sub-agent too, and on again when switched back', async () => {
     const parentId = await createTalkedSession();
     const childId = await createSession({ parentID: parentId });

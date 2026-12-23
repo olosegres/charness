@@ -27,13 +27,15 @@ function getPingResult(): PingResult {
 }
 
 /**
- * A deleted session takes its stored state with it, a failed compaction the instruction it did not come to take. The loop
- * ends with the instance of the plugin.
+ * A deleted session takes its stored state with it, a failed or cancelled compaction the instruction it did not come to
+ * take. The loop ends with the instance of the plugin.
  */
 async function removeFinishedState(context: PluginContext): Promise<void> {
   for await (const { type, data } of context.event.subscribe()) {
     if (data.sessionID === undefined) continue;
     if (type === 'session.compaction.failed' && data.inputID !== undefined) await context.storage.remove(getInstructionKey(data.sessionID, data.inputID));
+    // Any waiting item can be cancelled; an instruction is stored under a compaction's id only.
+    if (type === 'session.inbox.cancelled' && data.inboxID !== undefined) await context.storage.remove(getInstructionKey(data.sessionID, data.inboxID));
     if (type !== 'session.deleted') continue;
     getCompactionPrompts().delete(data.sessionID);
     await removeSessionState(context, data.sessionID);
@@ -48,7 +50,7 @@ const plugin: Plugin = {
       editor.update('read', (tool) => wrapReadTool(context, tool));
       editor.update('webfetch', (tool) => wrapWebfetchTool(context, tool));
     });
-    removeFinishedState(context).catch((error: unknown) => logPluginError('the state of deleted sessions and failed compactions is no longer removed', error));
+    removeFinishedState(context).catch((error: unknown) => logPluginError('the state of deleted sessions and of failed or cancelled compactions is no longer removed', error));
     // Last: `ping` answers only once everything else is in place.
     await context.rpc.register(charnessRpc, {
       ping: async () => getPingResult(),

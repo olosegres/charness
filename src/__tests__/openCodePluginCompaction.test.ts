@@ -164,13 +164,16 @@ describe('the compaction hooks', () => {
 });
 
 describe('the events the plugin follows', () => {
-  test('a manual compaction that failed takes its instruction with it, a failed automatic one takes none', async () => {
+  test('a manual compaction that failed or was cancelled takes its instruction with it; a failed automatic one, or a cancelled message, takes none', async () => {
     const server = createFakeServer();
-    for (const id of ['msg_1', 'msg_2']) server.storage.set(getInstructionKey('ses_a', id), id);
+    for (const id of ['msg_1', 'msg_2', 'msg_3']) server.storage.set(getInstructionKey('ses_a', id), id);
     server.context.event.subscribe = () => (async function* () {
       yield { type: 'session.compaction.failed', data: { sessionID: 'ses_a' } };
       yield { type: 'session.compaction.started', data: { sessionID: 'ses_a', inputID: 'msg_2' } };
       yield { type: 'session.compaction.failed', data: { sessionID: 'ses_a', inputID: 'msg_1' } };
+      yield { type: 'session.inbox.delivered', data: { sessionID: 'ses_a', inboxID: 'msg_2' } };
+      yield { type: 'session.inbox.cancelled', data: { sessionID: 'ses_a', inboxID: 'msg_9' } };
+      yield { type: 'session.inbox.cancelled', data: { sessionID: 'ses_a', inboxID: 'msg_3' } };
     })();
     await plugin.setup(server.context);
     await new Promise((resolve) => setImmediate(resolve));
