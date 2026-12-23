@@ -169,6 +169,9 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
       await harness.state.flush();
       const state = new StateStore(getTestDataDir());
       await state.init();
+      // The init armed a real save timer, which the mock clock below cannot clear: it wrote this store's old state over the file half a
+      // second later, in the middle of a following test's restart.
+      await state.flush();
       harness.writeSettings({ compaction: { idleMinutes: general } });
       adapter = new UserIdleStubAdapter();
       const module = createModule(true, state);
