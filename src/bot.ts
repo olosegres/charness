@@ -83,6 +83,7 @@ import { getTopicStatusInputs } from './utils/topicIndicatorSources';
 import { getRunningWorkerWatches, type TopicWorkers } from './scheduler/workerWatch';
 import {
   enqueueSend,
+  runAsConversationSend,
   sendUnpaced,
   checkIsRateLimited,
   getRateLimitRemainingMs,
@@ -1027,15 +1028,11 @@ function getOutboundFor(key: SessionKey): ConnectorOutbound {
   return getConnectorOutbound(connectorOutbounds, key);
 }
 
-const checkIsTelegramConversationKey = createTelegramPrimitiveGuard();
-
 /**
  * The Telegram I/O primitives below return early for a conversation of another platform (D19), and for a topic the topic
- * isolation keeps this instance out of: an edit, a delete or a pin names a message only, which the Bot API call gate cannot
- * place after a restart (the pinned status banner, a question's pin).
+ * isolation keeps this instance out of — each skip logged once, so a reminder that went nowhere leaves a trace.
  */
-const checkIsTelegramPrimitiveKey = (key: SessionKey, primitive: string): boolean =>
-  checkIsTelegramConversationKey(key, primitive) && checkIsKeyServedByIsolation(key);
+const checkIsTelegramPrimitiveKey = createTelegramPrimitiveGuard(console.warn, checkIsTopicServed);
 
 const adminCache = new AdminCache({
   // Routed through the connector's membership lookup rather than calling
@@ -5594,7 +5591,7 @@ async function sweepTransientFramesOnShutdown(): Promise<void> {
     }
   }
   const sweeping = sweepTransientMessages(threads, {
-    deleteMessage: async (key, messageId) => { await bot.telegram.deleteMessage(getTelegramChatId(key), messageId); },
+    deleteMessage: async (key, messageId) => { await runAsConversationSend(key, () => bot.telegram.deleteMessage(getTelegramChatId(key), messageId)); },
     checkIsRetryable: checkIsRetryableTelegramError,
     saveKeptIds: setUndeletedMessageIds,
     logProblem: (line) => console.warn(line),
@@ -6952,8 +6949,8 @@ async function forwardPromptToAgent(
   sentAtMs?: number,
   options: PromptForwardOptions = {},
 ): Promise<LatePromptOutcome> {
-  // The topic isolation, at the one forward every prompt takes (`deliverPromptOrBuffer` refuses earlier, before any wake).
-  if (!checkIsKeyServedByIsolation(key)) {
+  // The topic isolation, at the one forward every prompt takes: nothing took it, so a wake-up counts as failed, never as delivered.
+  if (!checkIsTopicServed(key)) {
     console.log(`[topic-isolation] ${keyToString(key)}: a prompt for a topic this instance does not serve is not forwarded`);
     return 'dropped';
   }
@@ -9540,7 +9537,7 @@ registerQuestionWaitCommands();
 const readInstanceTopicStatus = createTopicStatusSettingsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
 const topicIndicator = createTopicIndicator({
   getState: () => state,
-  checkIsMarkableTopic: (key) => checkIsTelegramKey(key) && !checkIsGeneral(key),
+  checkIsMarkableTopic: (key) => checkIsTelegramKey(key) && !checkIsGeneral(key) && checkIsTopicServed(key),
   checkIsUnbinding: (key) => unbindingKeys.has(keyToString(key)),
   getPrefs: (key) => resolveTopicStatusPrefs(readInstanceTopicStatus(), state.getTopicStatusOverride(key)),
   getStatusInputs: getTopicIndicatorInputs,
@@ -14046,7 +14043,7 @@ function deliverPromptOrBuffer(
 ): Promise<PromptDelivery> {
   // A topic this instance does not serve (`devOnlyTopic` / `ignoredTopics`) gets no prompt: no wake, scheduled run, reminder or
   // catch-up makes its agent act. Nothing took it, as with no session.
-  if (!checkIsKeyServedByIsolation(key)) {
+  if (!checkIsTopicServed(key)) {
     console.log(`[topic-isolation] ${keyToString(key)}: a prompt for a topic this instance does not serve is not delivered`);
     return Promise.resolve('noSession');
   }
@@ -14054,7 +14051,7 @@ function deliverPromptOrBuffer(
 }
 
 /** @description Does the topic isolation let this instance act in `key`'s topic? Every non-Telegram conversation is served. */
-function checkIsKeyServedByIsolation(key: SessionKey): boolean {
+function checkIsTopicServed(key: SessionKey): boolean {
   if (!checkIsTelegramKey(key)) return true;
   return checkIsTopicActive(readTopicIsolation(), getTelegramChatId(key), getTelegramThreadId(key));
 }
@@ -18122,7 +18119,7 @@ export async function reconcileTransientFrames(
   const settledCounts = await Promise.all(threads.map(async ({ key, ids }) => {
     const keptIds = await deleteTransientMessages(
       ids,
-      async (messageId) => { await deps.deleteMessage(getTelegramChatId(key), messageId); },
+      async (messageId) => { await runAsConversationSend(key, () => deps.deleteMessage(getTelegramChatId(key), messageId)); },
       deps.checkIsRetryable,
     );
     deps.setUndeletedMessageIds(key, keptIds);

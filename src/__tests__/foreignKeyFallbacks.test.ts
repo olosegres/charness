@@ -89,6 +89,19 @@ describe('createTelegramPrimitiveGuard', () => {
     assert.match(lines[0], /replyToThread skipped: jira conversation PROJ\/PROJ-12/);
     assert.match(lines[1], /pinThreadQuestion/);
   });
+
+  it('refuses a topic this instance does not serve, saying so once per primitive', () => {
+    const lines: string[] = [];
+    const otherTopicKey = makeTelegramKey(chatId, 7);
+    const guard = createTelegramPrimitiveGuard((line) => lines.push(line), (key) => key !== otherTopicKey);
+
+    assert.equal(guard(topicKey, 'replyToThread'), true);
+    assert.equal(guard(otherTopicKey, 'replyToThread'), false);
+    assert.equal(guard(otherTopicKey, 'replyToThread'), false);
+    assert.equal(guard(otherTopicKey, 'updatePinnedStatus'), false);
+    assert.equal(lines.length, 2);
+    assert.match(lines[0], /replyToThread skipped: topic .*:7 is not served by this instance \(devOnlyTopic \/ ignoredTopics\)/);
+  });
 });
 
 describe('getTelegramConversations', () => {

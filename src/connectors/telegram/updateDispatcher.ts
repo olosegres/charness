@@ -28,6 +28,7 @@ import type { Update } from 'telegraf/typings/core/types/typegram';
 import type { InboundCommand } from '../../platform/inbound';
 import { createSerialQueue, type SerialQueue } from '../../utils/serialQueue';
 import { getTelegramCommand, type TelegramBotIdentity } from './inbound';
+import { getUpdateLocation } from './updateLocation';
 
 /** Key for updates that carry no chat (inline query, poll, etc.) — one queue. */
 const globalQueueKey = 'global';
@@ -55,7 +56,7 @@ function buildQueueKey(chatId: number, threadId: number | undefined): string {
  * command, or `"global"` for updates with no chat. It governs
  * ONLY queue serialization and parallelism — routing correctness
  * stays inside the unchanged handler chain, which re-resolves the real
- * `SessionKey` itself. Narrowed on the `Update` union (no `any`).
+ * `SessionKey` itself.
  *
  * The lane is decided by the same recognition the command trigger uses
  * ({@link getTelegramCommand}): a forwarded `/limits`, a `/limits@OtherBot` or
@@ -63,56 +64,11 @@ function buildQueueKey(chatId: number, threadId: number | undefined): string {
  * is ignored, so it stays in the normal queue behind a running `/compact`.
  */
 export function getUpdateQueueKey(update: Update, identity: TelegramBotIdentity): string {
-  if ('message' in update) {
-    const { message } = update;
-    const key = buildQueueKey(message.chat.id, message.message_thread_id);
-    const command = 'text' in message ? getTelegramCommand(message, identity) : null;
-    return command && checkIsReadOnlyLaneCommand(command) ? `${key}:readOnly` : key;
-  }
-  if ('edited_message' in update) {
-    return buildQueueKey(update.edited_message.chat.id, update.edited_message.message_thread_id);
-  }
-  if ('channel_post' in update) {
-    return buildQueueKey(update.channel_post.chat.id, update.channel_post.message_thread_id);
-  }
-  if ('edited_channel_post' in update) {
-    return buildQueueKey(
-      update.edited_channel_post.chat.id,
-      update.edited_channel_post.message_thread_id,
-    );
-  }
-  if ('callback_query' in update) {
-    const message = update.callback_query.message;
-    // An inline-mode callback carries no message (only inline_message_id) → no chat.
-    if (!message) return globalQueueKey;
-    // `message_thread_id` exists only on the accessible Message variant.
-    const threadId = 'message_thread_id' in message ? message.message_thread_id : undefined;
-    return buildQueueKey(message.chat.id, threadId);
-  }
-  if ('message_reaction' in update) {
-    return buildQueueKey(update.message_reaction.chat.id, undefined);
-  }
-  if ('message_reaction_count' in update) {
-    return buildQueueKey(update.message_reaction_count.chat.id, undefined);
-  }
-  if ('my_chat_member' in update) {
-    return buildQueueKey(update.my_chat_member.chat.id, undefined);
-  }
-  if ('chat_member' in update) {
-    return buildQueueKey(update.chat_member.chat.id, undefined);
-  }
-  if ('chat_join_request' in update) {
-    return buildQueueKey(update.chat_join_request.chat.id, undefined);
-  }
-  if ('chat_boost' in update) {
-    return buildQueueKey(update.chat_boost.chat.id, undefined);
-  }
-  if ('removed_chat_boost' in update) {
-    return buildQueueKey(update.removed_chat_boost.chat.id, undefined);
-  }
-  // inline_query / chosen_inline_result / shipping_query / pre_checkout_query /
-  // poll / poll_answer carry no chat.
-  return globalQueueKey;
+  const location = getUpdateLocation(update);
+  if (!location) return globalQueueKey;
+  const key = buildQueueKey(location.chatId, location.threadId);
+  const command = 'message' in update && 'text' in update.message ? getTelegramCommand(update.message, identity) : null;
+  return command && checkIsReadOnlyLaneCommand(command) ? `${key}:readOnly` : key;
 }
 
 export interface UpdateDispatcherDeps {

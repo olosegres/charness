@@ -238,6 +238,22 @@ export function getSendOperationSignal(): AbortSignal | undefined {
   return sendOperationSignalStorage.getStore();
 }
 
+/** The conversation whose send runs in the current async context (see {@link runAsConversationSend}). */
+const sendConversationStorage = new AsyncLocalStorage<SessionKey>();
+
+/**
+ * @description The conversation the send this code runs inside was made for, `undefined` outside one. The topic isolation's call gate
+ * (`connectors/telegram/topicIsolationGate.ts`) places an edit, a delete or a pin by it: the Bot API call names a message only.
+ */
+export function getSendConversationKey(): SessionKey | undefined {
+  return sendConversationStorage.getStore();
+}
+
+/** @description Run a Bot API call made for `key` outside the send queue (which does this itself), so {@link getSendConversationKey} names it. */
+export function runAsConversationSend<T>(key: SessionKey, operation: () => Promise<T>): Promise<T> {
+  return sendConversationStorage.run(key, operation);
+}
+
 /**
  * @description Run one call of the send queue with the deadline in force: it gets an abort signal (see
  * {@link getSendOperationSignal}) that fires at the deadline, and the call settles then as {@link SendOutcomeUnknownError} —
@@ -590,7 +606,7 @@ function recordAndRetry<T>(
   // instrumentation — never let it break a send).
   const chatId = getTelegramChatId(key);
   try { sendRateTracker.recordSend(chatId); } catch { /* never throw into the send path */ }
-  return withRateLimitRetry(chatId, fn, signal);
+  return withRateLimitRetry(chatId, () => runAsConversationSend(key, fn), signal);
 }
 
 /**

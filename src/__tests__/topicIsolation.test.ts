@@ -14,7 +14,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { checkIsTopicActive, describeTopicIsolation, getMessageTopicId, noTopicIsolation, type TopicIsolation } from '../utils/topicIsolation';
 import { createTopicIsolationGate, TopicIsolatedError, topicIsolationRefusedLogPrefix } from '../connectors/telegram/topicIsolationGate';
+import type { Update } from 'telegraf/typings/core/types/typegram';
+import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { CallApiHost } from '../outputTrace';
+import { runAsConversationSend, sendUnpaced } from '../rateLimiter';
 import {
   createEmptyInstanceSettings,
   createTopicIsolationReader,
@@ -70,36 +73,57 @@ describe('the rule', () => {
 
 const topicMessage = (topicId: number, messageId = 500) => ({ message_id: messageId, message_thread_id: topicId, is_topic_message: true, chat: { id: group } });
 
+/** An update as the gate reads it: only the fields that place it, not the whole message. */
+const asUpdate = (fields: object): Update => ({ update_id: 1, ...fields }) as Update;
+
 describe('the inbound gate', () => {
   test('devOnlyTopic: its topic\'s messages, taps and edits pass; General, other topics, other chats and DMs stop', () => {
     const gate = createTopicIsolationGate(() => devOnly);
-    assert.equal(gate.checkIsUpdateActive({ update_id: 1, message: topicMessage(42) }), true);
-    assert.equal(gate.checkIsUpdateActive({ update_id: 2, callback_query: { id: 'c', message: topicMessage(42) } }), true);
-    assert.equal(gate.checkIsUpdateActive({ update_id: 3, edited_message: topicMessage(42) }), true);
-    assert.equal(gate.checkIsUpdateActive({ update_id: 4, message: { message_id: 1, chat: { id: group } } }), false, 'General');
-    assert.equal(gate.checkIsUpdateActive({ update_id: 5, message: topicMessage(7) }), false);
-    assert.equal(gate.checkIsUpdateActive({ update_id: 6, message: { message_id: 1, chat: { id: 12345 } } }), false, 'a DM');
-    assert.equal(gate.checkIsUpdateActive({ update_id: 7, callback_query: { id: 'c', message: topicMessage(7) } }), false);
-    assert.equal(gate.checkIsUpdateActive({ update_id: 8, chat_member: { chat: { id: group } } }), true, 'its own chat as a whole');
-    assert.equal(gate.checkIsUpdateActive({ update_id: 9, my_chat_member: { chat: { id: otherGroup } } }), false);
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ message: topicMessage(42) })), true);
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ callback_query: { id: 'c', message: topicMessage(42) } })), true);
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ edited_message: topicMessage(42) })), true);
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ message: { message_id: 1, chat: { id: group } } })), false, 'General');
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ message: topicMessage(7) })), false);
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ message: { message_id: 1, chat: { id: 12345 } } })), false, 'a DM');
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ callback_query: { id: 'c', message: topicMessage(7) } })), false);
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ chat_member: { chat: { id: group } } })), true, 'its own chat as a whole');
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ my_chat_member: { chat: { id: otherGroup } } })), false);
   });
 
   test('ignoredTopics: the ignored topic\'s updates stop (a reaction too, by the message it names), the rest pass', () => {
     const gate = createTopicIsolationGate(() => ignoring);
-    assert.equal(gate.checkIsUpdateActive({ update_id: 1, message: topicMessage(42, 900) }), false);
-    assert.equal(gate.checkIsUpdateActive({ update_id: 2, message: topicMessage(7) }), true);
-    assert.equal(gate.checkIsUpdateActive({ update_id: 3, message: { message_id: 1, chat: { id: group } } }), true, 'General');
-    assert.equal(gate.checkIsUpdateActive({ update_id: 4, message_reaction: { chat: { id: group }, message_id: 900 } }), false, 'a reaction to a message of the ignored topic');
-    assert.equal(gate.checkIsUpdateActive({ update_id: 5, message_reaction: { chat: { id: group }, message_id: 901 } }), true, 'a reaction to a message never seen');
-    assert.equal(gate.checkIsUpdateActive({ update_id: 6, inline_query: { id: 'q' } }), true, 'no chat');
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ message: topicMessage(42, 900) })), false);
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ message: topicMessage(7) })), true);
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ message: { message_id: 1, chat: { id: group } } })), true, 'General');
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ message_reaction: { chat: { id: group }, message_id: 900 } })), false, 'a reaction to a message of the ignored topic');
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ message_reaction: { chat: { id: group }, message_id: 901 } })), true, 'a reaction to a message never seen');
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ inline_query: { id: 'q' } })), true, 'no chat');
+  });
+
+  /** Telegram sends a tap on an old message with an inaccessible stand-in: no thread id, `date` 0. */
+  const oldMessageTap = (messageId: number) => asUpdate({ callback_query: { id: 'c', message: { message_id: messageId, chat: { id: group }, date: 0 } } });
+
+  test('a tap on an old message (Telegram names no topic) is placed by where the message was seen, never in General', async () => {
+    const ignoringGate = createTopicIsolationGate(() => ignoring, () => undefined);
+    ignoringGate.checkIsUpdateActive(asUpdate({ message: topicMessage(42, 910) }));
+    assert.equal(ignoringGate.checkIsUpdateActive(oldMessageTap(910)), false, 'a message of the ignored topic');
+    assert.equal(ignoringGate.checkIsUpdateActive(oldMessageTap(911)), true, 'a message never seen');
+    const ignoringHost = createHost();
+    ignoringGate.install(ignoringHost);
+    await assert.rejects(ignoringHost.callApi('editMessageText', { chat_id: group, message_id: 910 }), TopicIsolatedError, 'the tap did not move the message to General');
+
+    const devGate = createTopicIsolationGate(() => devOnly, () => undefined);
+    devGate.checkIsUpdateActive(asUpdate({ message: topicMessage(42, 920) }));
+    assert.equal(devGate.checkIsUpdateActive(oldMessageTap(920)), true, 'a message of the dev topic');
+    assert.equal(devGate.checkIsUpdateActive(oldMessageTap(921)), false, 'a message of nobody knows which topic');
   });
 
   test('a hand edit applies at the next update', () => {
     let isolation = noTopicIsolation;
     const gate = createTopicIsolationGate(() => isolation);
-    assert.equal(gate.checkIsUpdateActive({ update_id: 1, message: topicMessage(42) }), true);
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ message: topicMessage(42) })), true);
     isolation = ignoring;
-    assert.equal(gate.checkIsUpdateActive({ update_id: 2, message: topicMessage(42) }), false);
+    assert.equal(gate.checkIsUpdateActive(asUpdate({ message: topicMessage(42) })), false);
   });
 });
 
@@ -148,7 +172,7 @@ describe('the outgoing gate', () => {
         : true;
     });
     gate.install(host);
-    gate.checkIsUpdateActive({ update_id: 1, message: topicMessage(42, 800) });
+    gate.checkIsUpdateActive(asUpdate({ message: topicMessage(42, 800) }));
     await assert.rejects(host.callApi('editMessageText', { chat_id: group, message_id: 800, text: 'x' }), TopicIsolatedError, 'received in the ignored topic');
     await assert.rejects(host.callApi('pinChatMessage', { chat_id: group, message_id: 800 }), TopicIsolatedError);
     await host.callApi('sendMessage', { chat_id: group, message_thread_id: 7, text: 'mine' });
@@ -177,6 +201,33 @@ describe('the outgoing gate', () => {
       await assert.rejects(host.callApi(method, payload), TopicIsolatedError, `${method} ${JSON.stringify(payload)}`);
     }
     assert.deepEqual(host.calls.map((call) => call.method), ['sendMessage', 'editMessageText', 'getChatAdministrators', 'answerCallbackQuery']);
+  });
+
+  test('devOnlyTopic after a restart: a send made for a conversation is placed by it, though its message was never seen', async () => {
+    const gate = createTopicIsolationGate(() => devOnly, () => undefined);
+    const host = createHost();
+    gate.install(host);
+    const devKey = makeTelegramKey(group, 42);
+    const otherKey = makeTelegramKey(group, 7);
+    // The banner's edit, an old question's unpin, a stale frame's delete: message ids of the previous process.
+    await sendUnpaced(devKey, () => host.callApi('editMessageText', { chat_id: group, message_id: 31, text: 'banner' }));
+    await sendUnpaced(devKey, () => host.callApi('unpinChatMessage', { chat_id: group, message_id: 32 }));
+    await runAsConversationSend(devKey, () => host.callApi('deleteMessage', { chat_id: group, message_id: 33 }));
+    await sendUnpaced(devKey, () => host.callApi('deleteMessages', { chat_id: group, message_ids: [34, 35] }));
+    assert.deepEqual(host.calls.map((call) => call.method), ['editMessageText', 'unpinChatMessage', 'deleteMessage', 'deleteMessages']);
+    await assert.rejects(sendUnpaced(otherKey, () => host.callApi('editMessageText', { chat_id: group, message_id: 36, text: 'x' })), TopicIsolatedError, 'another topic');
+    await assert.rejects(sendUnpaced(devKey, () => host.callApi('sendMessage', { chat_id: group, text: 'to General' })), TopicIsolatedError, 'a send names its own topic');
+    await assert.rejects(sendUnpaced(devKey, () => host.callApi('deleteMessage', { chat_id: otherGroup, message_id: 37 })), TopicIsolatedError, 'another chat');
+  });
+
+  test('a delete of several messages is placed by each of them', async () => {
+    const gate = createTopicIsolationGate(() => ignoring, () => undefined);
+    const host = createHost();
+    gate.install(host);
+    gate.checkIsUpdateActive(asUpdate({ message: topicMessage(42, 801) }));
+    gate.checkIsUpdateActive(asUpdate({ message: topicMessage(7, 802) }));
+    await host.callApi('deleteMessages', { chat_id: group, message_ids: [802, 803] });
+    await assert.rejects(host.callApi('deleteMessages', { chat_id: group, message_ids: [802, 801] }), TopicIsolatedError, 'one of them is in the ignored topic');
   });
 
   test('off: every call goes out untouched', async () => {
@@ -271,7 +322,7 @@ describe('the wiring in bot.ts', () => {
   });
 
   test('every keyed Telegram primitive (send, edit, delete, pin, the status banner) skips a topic the instance does not serve', () => {
-    assert.match(botSource, /const checkIsTelegramPrimitiveKey = \(key: SessionKey, primitive: string\): boolean =>\n {2}checkIsTelegramConversationKey\(key, primitive\) && checkIsKeyServedByIsolation\(key\);/);
+    assert.match(botSource, /const checkIsTelegramPrimitiveKey = createTelegramPrimitiveGuard\(console\.warn, checkIsTopicServed\);/);
     for (const name of ['updatePinnedStatus', 'pinThreadQuestion', 'editThreadMessageWithOutcome', 'deleteThreadMessageDetailed']) {
       assert.match(getFunctionBody(name), /checkIsTelegramPrimitiveKey\(key, '/, name);
     }

@@ -295,5 +295,14 @@ agent by itself for an `http://` root; the bot then wires its own http agent ont
 - `foreignKeyFallbacks.ts`: what the Telegram side of `bot.ts` does with another platform's conversation —
   locale default, no group title, and `createTelegramPrimitiveGuard`, which every Telegram I/O primitive calls
   first and returns early on.
+- `topicIsolationGate.ts`: the topic isolation (`devOnlyTopic` / `ignoredTopics`, the rule in `../../utils/topicIsolation.ts`). Two
+  gates: an update of a topic this instance does not serve stops before every handler, and a Bot API call into one is refused on every
+  client. An edit, a delete or a pin names a message only, so the gate places it by the conversation the send was made for: send
+  through `enqueueSend` / `sendUnpaced`, or wrap a direct call in `runAsConversationSend` (`rateLimiter.ts`) — otherwise it is refused
+  under `devOnlyTopic` for every message this process has not seen, which after a restart is all of them.
+  The guard above skips such a topic too and logs it once. What ACTS on its own in a topic asks `checkIsTopicServed` (`bot.ts`):
+  the session ensure, the prompt delivery, the scheduler (a due job is held, not spent), the limit retry, the idle compaction, the
+  topic's name; a new such path has to ask it as well.
+- `updateLocation.ts`: the one walk that says where an update happened, for the dispatcher's queues and the isolation gate.
 - `../../utils/linkPreviewSuppression.ts` defaults every outgoing text to NO link preview at the shared
   `callApi` choke point; a caller that sets its own preview option wins.

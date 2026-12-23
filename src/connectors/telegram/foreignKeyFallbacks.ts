@@ -1,5 +1,5 @@
 import { defaultLocale, type Locale } from '../../i18n';
-import type { PlatformId, SessionKey } from '../../sessionKey';
+import { keyToString, type PlatformId, type SessionKey } from '../../sessionKey';
 import { getServedConversations, getServedPlatforms } from '../../platform/connectorSet';
 import { checkIsTelegramKey, getTelegramChatId } from './sessionKeyCodec';
 
@@ -70,20 +70,26 @@ const reportedPrimitiveSkipsMaxSize = 1000;
 /**
  * @description A guard for the Telegram I/O primitives (send / edit / delete /
  * typing / pin / pinned banner): `true` for a Telegram key, `false` for any
- * other — the primitive then returns early. The skip is logged ONCE per
- * primitive and conversation, since output arrives in many chunks.
+ * other, and for a topic `checkIsServed` keeps this instance out of (the topic
+ * isolation, `utils/topicIsolation.ts`) — the primitive then returns early. The
+ * skip is logged ONCE per primitive and conversation, since output arrives in
+ * many chunks.
  */
 export function createTelegramPrimitiveGuard(
   warn: (line: string) => void = console.warn,
+  checkIsServed: (key: SessionKey) => boolean = () => true,
 ): (key: SessionKey, primitive: string) => boolean {
   const reported = new Set<string>();
   return (key, primitive) => {
-    if (checkIsTelegramKey(key)) return true;
+    const isTelegram = checkIsTelegramKey(key);
+    if (isTelegram && checkIsServed(key)) return true;
     const reportKey = [primitive, key.platform, key.space, key.thread].join('|');
     if (!reported.has(reportKey)) {
       if (reported.size >= reportedPrimitiveSkipsMaxSize) reported.clear();
       reported.add(reportKey);
-      warn(`[telegram] ${primitive} skipped: ${key.platform} conversation ${key.space}/${key.thread} ${notTelegramChatPhrase}`);
+      warn(isTelegram
+        ? `[telegram] ${primitive} skipped: topic ${keyToString(key)} is not served by this instance (devOnlyTopic / ignoredTopics)`
+        : `[telegram] ${primitive} skipped: ${key.platform} conversation ${key.space}/${key.thread} ${notTelegramChatPhrase}`);
     }
     return false;
   };
