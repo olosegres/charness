@@ -8,7 +8,7 @@
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -20,6 +20,8 @@ import { StateStore } from '../state';
 import { keyToString } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
+import { makeTestKey, registerTestSessionKeyCodec } from '../connectors/test/sessionKeyCodec';
+import { sendEndTurnConfirmation } from '../scheduler/sentReplyRule';
 import { splitMessage } from '../connectors/telegram/messageSplit';
 import {
   buildSchedulerMcpToken,
@@ -39,6 +41,12 @@ const telegramThreadKey = keyToString(makeTelegramKey(-1001111111111, 11));
 const jiraThreadKey = keyToString(makeJiraKey('PROJ-12'));
 const maxMessageLength = 4096;
 const unknownKeyProbe = 'definitelyNotAKey';
+/** A message the topic's record does not hold, and one that is on it but was deleted since. */
+const foreignMessageId = 999;
+const deletedMessageId = 404;
+/** Texts the fake send ends on without an answer and with a refusal. */
+const unansweredChunk = 'no answer';
+const refusedChunk = 'refused';
 const recorderMessageIds = {
   singleMessageIds: { sendPhoto: 501, sendAnimation: 502, sendVideo: 503, sendDocument: 504 },
   albumMessageIds: [601, 602],
@@ -58,6 +66,10 @@ interface Fixture {
   /** Every tool body that ran (the stubs record themselves); the real send services are read through the two lists below. */
   toolBodyCalls: string[];
   sentTextChunks: string[];
+  /** The message each text send was asked to reply to, in order. */
+  sentReplyTargets: Array<number | undefined>;
+  /** What `answer_request` was called with. */
+  answerRequestCalls: Parameters<SchedulerMcpDeps['answerRequest']>[0][];
   fileGatewayCalls: Array<RecordedFileSendGatewayCall<string>>;
   /** What the server logged through its injected diagnostic logger. */
   diagnosticLines: string[];
@@ -78,6 +90,8 @@ async function startFixture(): Promise<Fixture> {
   fs.mkdirSync(boundDir);
   const toolBodyCalls: string[] = [];
   const sentTextChunks: string[] = [];
+  const sentReplyTargets: Array<number | undefined> = [];
+  const answerRequestCalls: Fixture['answerRequestCalls'] = [];
   const fileGatewayCalls: Array<RecordedFileSendGatewayCall<string>> = [];
   const diagnosticLines: string[] = [];
   const sendFilesToThread = createSendFilesToThread<string>({
@@ -87,16 +101,19 @@ async function startFixture(): Promise<Fixture> {
   });
   const sendMessagesToThread = createSendMessagesToThread<string>({
     resolveTarget: (threadKey) => ({ ok: true, target: threadKey }),
-    sendChunk: async (_target, chunk) => {
+    sendChunk: async (_target, chunk, _signal, replyToMessageId) => {
       sentTextChunks.push(chunk);
-      return { kind: 'sent', messageId: 700 + sentTextChunks.length };
+      sentReplyTargets.push(replyToMessageId);
+      if (chunk === unansweredChunk) return { kind: 'unknown', reason: 'no answer' };
+      if (chunk === refusedChunk) return { kind: 'failed', isRetryable: false, reason: 'refused' };
+      return { kind: 'sent', messageId: 700 + sentTextChunks.length, ...(replyToMessageId === deletedMessageId ? { isReplyLost: true } : {}) };
     },
     sendFiles: sendFilesToThread,
     splitMessage,
     maxMessageLength,
     measureRendered: (chunk) => chunk.length,
     landStreamedOutput: async () => {},
-    checkIsAgentMessage: () => true,
+    checkIsAgentMessage: (_target, messageId) => messageId !== foreignMessageId,
     recordAgentMessages: async () => {},
     dropToolStatus: async () => {},
   });
@@ -142,8 +159,9 @@ async function startFixture(): Promise<Fixture> {
         return { ok: true, message: 'list' };
       },
     },
-    answerRequest: async () => {
+    answerRequest: async (args) => {
       toolBodyCalls.push('answerRequest');
+      answerRequestCalls.push(args);
       return { ok: false, error: 'unused' };
     },
     whenSessionsRestored: async () => {},
@@ -153,7 +171,7 @@ async function startFixture(): Promise<Fixture> {
   };
   const handle = createSchedulerMcpServer(deps);
   await handle.start();
-  return { handle, toolBodyCalls, sentTextChunks, fileGatewayCalls, diagnosticLines, boundDir };
+  return { handle, toolBodyCalls, sentTextChunks, sentReplyTargets, answerRequestCalls, fileGatewayCalls, diagnosticLines, boundDir };
 }
 
 async function connect(scope: SchedulerScope): Promise<Client> {
@@ -321,7 +339,7 @@ describe('send_messages_to_user', () => {
     const result = await client.callTool({ name: 'send_messages_to_user', arguments: { message: ['hello'] } });
     const text = getText(result);
     assert.equal(result.isError, true, text);
-    assert.ok(text.includes('unknown key `message` — did you mean `messages`? Allowed: messages, end_turn, threadKey'), text);
+    assert.ok(text.includes('unknown key `message` — did you mean `messages`? Allowed: messages, reply_to, end_turn, threadKey'), text);
     assert.deepEqual(fixture.toolBodyCalls, []);
   });
 
@@ -377,7 +395,7 @@ describe('send_messages_to_user', () => {
       arguments: { messages: [{ path: 'a.png' }, { path: 'b.jpg', text: 'caption' }, { path: 'c.webp' }] },
     });
     assert.notEqual(result.isError, true, getText(result));
-    assert.equal(getText(result), 'Delivered 3 messages: 3 photos.');
+    assert.equal(getText(result), 'Delivered 3 messages: 3 photos. Message ids: 501, 501, 501.');
   });
 
   it('the summary counts each kind: a text, a document by extension, a photo forced to a document', async () => {
@@ -389,13 +407,102 @@ describe('send_messages_to_user', () => {
       arguments: { messages: ['hello', { path: 'notes.txt' }, { path: 'a.png', as_file: true }] },
     });
     assert.notEqual(result.isError, true, getText(result));
-    assert.equal(getText(result), 'Delivered 3 messages: 1 text, 2 documents.');
+    assert.equal(getText(result), 'Delivered 3 messages: 1 text, 2 documents. Message ids: 701, 504, 504.');
   });
 
   it('the summary keeps a plain text-only batch honest too', async () => {
     const client = await connectTelegram();
     const result = await client.callTool({ name: 'send_messages_to_user', arguments: { messages: ['one', 'two'] } });
-    assert.equal(getText(result), 'Delivered 2 messages: 2 texts.');
+    assert.equal(getText(result), 'Delivered 2 messages: 2 texts. Message ids: 701, 702.');
+  });
+});
+
+describe('send_messages_to_user, the ids and reply_to', () => {
+  const send = async (args: Record<string, unknown>) => {
+    const client = await connectTelegram();
+    return client.callTool({ name: 'send_messages_to_user', arguments: args });
+  };
+
+  it('reply_to makes the first text a reply, a number sent as a string included, and a linked reply adds no line', async () => {
+    const result = await send({ messages: ['one', 'two'], reply_to: '650' });
+    assert.notEqual(result.isError, true, getText(result));
+    assert.deepEqual(fixture.sentReplyTargets, [650, undefined]);
+    assert.equal(getText(result), 'Delivered 2 messages: 2 texts. Message ids: 701, 702.');
+  });
+
+  it('an id that is not one of the agent\'s messages here, a deleted one and a call without text each say so under the ids', async () => {
+    assert.equal(
+      getText(await send({ messages: ['a'], reply_to: foreignMessageId })),
+      'Delivered 1 message: 1 text. Message id: 701.\nreply_to 999: not one of your recent messages in this topic; sent without a reply.',
+    );
+    assert.equal(
+      getText(await send({ messages: ['b'], reply_to: deletedMessageId })),
+      'Delivered 1 message: 1 text. Message id: 702.\nreply_to 404: could not be linked, that message is most likely deleted; sent without a reply. '
+        + 'If the question still needs an answer, send it again in full.',
+    );
+    writeBoundPhoto('a.png');
+    assert.equal(
+      getText(await send({ messages: [{ path: 'a.png' }], reply_to: 650 })),
+      'Delivered 1 message: 1 photo. Message id: 501.\nreply_to needs a text item; sent without a reply.',
+    );
+  });
+
+  it('the end_turn line comes after the reply line, unchanged', async () => {
+    const lines = getText(await send({ messages: ['a'], reply_to: deletedMessageId, end_turn: true })).split('\n');
+    assert.equal(lines.length, 3);
+    assert.match(lines[1], /^reply_to 404: could not be linked/);
+    assert.ok(lines[2].startsWith(sendEndTurnConfirmation), lines[2]);
+  });
+
+  it('a result of unknown outcome names what landed and what became of the reply, in both its halves', async () => {
+    const warned = mock.method(console, 'warn', () => {});
+    try {
+      const result = CallToolResultSchema.parse(await send({ messages: ['intro', unansweredChunk], reply_to: foreignMessageId }));
+      assert.equal(result.structuredContent?.kind, 'deliveryUnknown');
+      for (const half of [getText(result), String(result.structuredContent?.message)]) {
+        assert.match(half, /\nMessage ids: item 1: 701\.\nreply_to 999: not one of your recent messages in this topic; sent without a reply\.$/);
+      }
+    } finally {
+      warned.mock.restore();
+    }
+  });
+
+  it('nothing landed: neither line', async () => {
+    const warned = mock.method(console, 'warn', () => {});
+    try {
+      const result = await send({ messages: [refusedChunk], reply_to: foreignMessageId });
+      assert.equal(result.isError, true);
+      assert.doesNotMatch(getText(result), /Message id|reply_to/);
+    } finally {
+      warned.mock.restore();
+    }
+  });
+
+  it('a reply_to that is not a message id is refused and nothing is sent', async () => {
+    for (const replyTo of [0, -5, 1.5, 'abc', '']) {
+      const result = await send({ messages: ['a'], reply_to: replyTo });
+      assert.equal(result.isError, true, `reply_to ${JSON.stringify(replyTo)}`);
+    }
+    assert.deepEqual(fixture.sentTextChunks, []);
+  });
+});
+
+describe('answer_request, reply_to', () => {
+  it('a Telegram session is offered it and hands it on as a number; a Jira and a test session are not offered it', async () => {
+    const telegram = await connectTelegram();
+    await telegram.callTool({ name: 'answer_request', arguments: { requestId: 'r1', kind: 'final', body: 'done', reply_to: '650' } });
+    assert.equal(fixture.answerRequestCalls.length, 1);
+    assert.equal(fixture.answerRequestCalls[0].replyToMessageId, 650);
+
+    registerTestSessionKeyCodec();
+    const connectTest = (): Promise<Client> => connect({ kind: 'thread', threadKey: keyToString(makeTestKey('PROJ', 'PROJ-123')) });
+    for (const connectSession of [connectJira, connectTest]) {
+      const client = await connectSession();
+      const { tools } = await client.listTools();
+      const answer = tools.find((tool) => tool.name === 'answer_request');
+      assert.ok(answer);
+      assert.equal('reply_to' in (answer.inputSchema.properties ?? {}), false);
+    }
   });
 });
 

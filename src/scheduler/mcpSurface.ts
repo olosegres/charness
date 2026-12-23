@@ -62,12 +62,16 @@ import {
 } from '../requests/answerRequest';
 import { answerStyleInstruction } from '../requests/answerStyle';
 import {
+  getReplyResultLine,
   getSendEndTurnResultLine,
+  sendReplyToArgumentDescription,
+  sendReplyToArgumentName,
   sendEndTurnArgumentDescription,
   sendEndTurnArgumentName,
   sentReplyRuleShortText,
   sentReplyRuleText,
 } from './sentReplyRule';
+import { appendSentIdsLine, formatSentIdsLine } from '../utils/sentIdsSummary';
 import type { RequestAnswerKind } from '../requests/types';
 import type { TodoUpdateArgs } from '../todos/merge';
 import { todoHistoryMaxItems, todoReadScopes, type TodoReadArgs, type TodoToolOutcome } from '../todos/registry';
@@ -964,6 +968,12 @@ const coerceJsonArrayArg = (value: unknown): unknown => {
   return [value];
 };
 
+/** Some MCP bridges send a number as a string; anything else is left for the schema to refuse. */
+const coerceIntegerArg = (value: unknown): unknown => (typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value);
+
+/** `reply_to` of `send_messages_to_user` and of a Telegram `answer_request`. */
+const replyToArg = z.preprocess(coerceIntegerArg, z.number().int().positive()).optional().describe(sendReplyToArgumentDescription);
+
 /** What both send tools' `as_file` argument adds: the size rule, and when to set it by hand. */
 const asFileBigImageHint =
   `An image over ${telegramPhotoMaxSidePx} px on its longest side is sent this way without it; ` +
@@ -1052,6 +1062,7 @@ const sendMessageShape = {
         'per headline). What it delivers IS your reply: never print it again as plain text (the tool\'s Note). Text supports ' +
         'the usual markdown (links, bold); an over-long text item is split automatically.',
     ),
+  [sendReplyToArgumentName]: replyToArg,
   [sendEndTurnArgumentName]: z.boolean().optional().describe(sendEndTurnArgumentDescription),
   threadKey: threadKeyArgSchema,
 };
@@ -1492,21 +1503,29 @@ function registerMessageSendTool(
             },
       );
 
+      const replyToMessageId = args[sendReplyToArgumentName];
       const result = await runWithinSendTimeLimit(clientTimeoutMs, signal, (timeLimit) => deps.sendMessagesToThread(resolved.threadKey, {
         messages: items,
+        ...(replyToMessageId === undefined ? {} : { replyToMessageId }),
         ...(scope.kind === 'dir' ? { authorizedWorkDir: scope.directory } : {}),
         timeLimit,
         origin: 'send_messages_to_user',
       }));
+      /** The ids of what landed, and what became of `reply_to`, under the result's own text — of every kind of result. */
+      const addSentMessageLines = (text: string): string => {
+        const withIds = appendSentIdsLine(text, formatSentIdsLine(result.sentItems ?? [], items.length));
+        const replyLine = getReplyResultLine(result.replyOutcome, replyToMessageId);
+        return replyLine === null ? withIds : `${withIds}\n${replyLine}`;
+      };
       if (result.ok) {
         // The `end_turn` line: the confirmation the bot's Claude hook ends the turn on, only when every item landed (TGC-69).
         const endTurnLine = getSendEndTurnResultLine({ isEndTurn: args[sendEndTurnArgumentName] === true, undeliveredCount: result.undeliveredCount });
-        const summary = endTurnLine === null ? result.summary : `${result.summary}\n${endTurnLine}`;
-        return textResult(addLimitNoteToResult(deps, resolved.threadKey, summary));
+        const summary = addSentMessageLines(result.summary);
+        return textResult(addLimitNoteToResult(deps, resolved.threadKey, endTurnLine === null ? summary : `${summary}\n${endTurnLine}`));
       }
       return 'kind' in result && result.kind === 'deliveryUnknown'
-        ? deliveryUnknownResult(result.error)
-        : errorResult(result.error);
+        ? deliveryUnknownResult(addSentMessageLines(result.error))
+        : errorResult(addSentMessageLines(result.error));
     },
   );
 }
@@ -1782,6 +1801,10 @@ const answerRequestShape = {
 };
 const answerRequestInput = createStrictToolInput(answerRequestShape);
 
+/** `answer_request` in a Telegram topic: the same, and the message of the agent's own the answer replies to. */
+const telegramAnswerRequestShape = { ...answerRequestShape, [sendReplyToArgumentName]: replyToArg };
+const telegramAnswerRequestInput = createStrictToolInput(telegramAnswerRequestShape);
+
 /** `answer_request` in a Jira session: the same, and the comments the answer replies to. */
 const jiraAnswerRequestShape = {
   ...answerRequestShape,
@@ -1847,11 +1870,12 @@ function registerAnswerRequestTool(
       'restate the answer in plain text afterwards: where your plain text is relayed as well, a recap shows twice. ' +
       answerStyleInstruction,
   };
-  const handle = async (args: { requestId: string; kind: RequestAnswerKind; body: string; replyToCommentIds?: string[]; files?: string[] }) => {
+  const handle = async (args: { requestId: string; kind: RequestAnswerKind; body: string; reply_to?: number; replyToCommentIds?: string[]; files?: string[] }) => {
     const outcome = await deps.answerRequest({
       requestId: args.requestId,
       kind: args.kind,
       body: args.body,
+      ...(args.reply_to === undefined ? {} : { replyToMessageId: args.reply_to }),
       ...(args.replyToCommentIds === undefined ? {} : { replyToCommentIds: args.replyToCommentIds }),
       ...(args.files === undefined ? {} : { files: args.files }),
       clientTimeoutMs,
@@ -1860,9 +1884,11 @@ function registerAnswerRequestTool(
     });
     return outcome.ok ? textResult(addLimitNoteToResult(deps, outcome.conversationKey, outcome.message)) : errorResult(outcome.error);
   };
-  // The reply field names a tracker's comments: only a Jira session is offered it — and the files, where the connector can attach them.
+  // Each surface's own reply field: a tracker's comments in a Jira session (and the files, where the connector can attach them), a
+  // message of the agent's own in a Telegram topic.
   if (platform === 'jira' && deps.sendJiraFiles) server.registerTool('answer_request', { ...definition, inputSchema: jiraFilesAnswerRequestInput }, handle);
   else if (platform === 'jira') server.registerTool('answer_request', { ...definition, inputSchema: jiraAnswerRequestInput }, handle);
+  else if (platform === 'telegram') server.registerTool('answer_request', { ...definition, inputSchema: telegramAnswerRequestInput }, handle);
   else server.registerTool('answer_request', { ...definition, inputSchema: answerRequestInput }, handle);
 }
 

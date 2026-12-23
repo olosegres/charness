@@ -367,3 +367,41 @@ describe('answerRequest during boot', () => {
     assert.equal(sink.deliveries.length, 1);
   });
 });
+
+describe('answer_request: the message ids and reply_to', () => {
+  const answerWith = async (delivery: AnswerDeliveryResult, args: Partial<AnswerRequestArgs> = {}) => {
+    const deliveries: RequestAnswerDelivery[] = [];
+    const sink: AnswerSink = {
+      deliverAnswer: async (_key, answer) => {
+        deliveries.push(answer);
+        return delivery;
+      },
+      deliverAlert: async () => ({ ok: true }),
+      releaseAlert: async () => {},
+    };
+    await ledger.load();
+    const request = await ledger.createRequest(topicKey, origin);
+    const outcome = await answerRequest({ ledger, answerSinks: new Map([['telegram', sink]]) }, createArgs(request.id, args));
+    assert.ok(outcome.ok);
+    return { message: outcome.message, deliveries, requestId: request.id };
+  };
+
+  it('names the first message the answer became; an answer without message ids (a tracker) gets no line', async () => {
+    const posted = await answerWith({ ok: true, messageIds: [101, 102] });
+    assert.equal(posted.message, `Delivered. Request ${posted.requestId} is now closed (final). Message id: 101.`);
+    const commented = await answerWith({ ok: true });
+    assert.equal(commented.message, `Delivered. Request ${commented.requestId} is now closed (final).`);
+  });
+
+  it('hands reply_to to the sink and says under the result when no reply was linked', async () => {
+    const linked = await answerWith({ ok: true, messageIds: [101], replyOutcome: 'linked' }, { replyToMessageId: 50 });
+    assert.equal(linked.deliveries[0].replyToMessageId, 50);
+    assert.equal(linked.message, `Delivered. Request ${linked.requestId} is now closed (final). Message id: 101.`);
+
+    const lost = await answerWith({ ok: true, messageIds: [101], replyOutcome: 'notInTopic' }, { replyToMessageId: 50 });
+    assert.equal(lost.message, `Delivered. Request ${lost.requestId} is now closed (final). Message id: 101.\nreply_to 50: not one of your recent messages in this topic; sent without a reply.`);
+
+    const plain = await answerWith({ ok: true, messageIds: [101] });
+    assert.equal('replyToMessageId' in plain.deliveries[0], false);
+  });
+});

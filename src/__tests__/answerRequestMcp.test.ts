@@ -282,7 +282,7 @@ describe('the tool set per platform (Jira connector plan J2, D18 — superseded 
 
       for (const scope of [{ kind: 'thread' as const, threadKey: keyToString(topicKey) }, { kind: 'dir' as const, directory: sharedFolder }]) {
         const otherTool = await getAnswerTool(await connectAgent(scope));
-        assert.deepEqual(Object.keys(otherTool?.inputSchema.properties ?? {}).sort(), ['body', 'kind', 'requestId'], scope.kind);
+        assert.deepEqual(Object.keys(otherTool?.inputSchema.properties ?? {}).sort(), ['body', 'kind', 'reply_to', 'requestId'], scope.kind);
       }
     });
 
@@ -370,7 +370,7 @@ describe('the tool set per platform (Jira connector plan J2, D18 — superseded 
       isJiraFileSendOffered = true;
       const topic = (await (await connectAgent({ kind: 'thread', threadKey: keyToString(topicKey) })).listTools()).tools;
       assert.ok(Object.keys(topic.find((tool) => tool.name === 'send_file_to_user')?.inputSchema.properties ?? {}).includes('threadKey'), 'the Telegram tool');
-      assert.deepEqual(Object.keys(topic.find((tool) => tool.name === 'answer_request')?.inputSchema.properties ?? {}).sort(), ['body', 'kind', 'requestId']);
+      assert.deepEqual(Object.keys(topic.find((tool) => tool.name === 'answer_request')?.inputSchema.properties ?? {}).sort(), ['body', 'kind', 'reply_to', 'requestId']);
     });
   });
 

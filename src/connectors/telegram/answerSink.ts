@@ -85,6 +85,7 @@ export function createTelegramAnswerSink(deps: TelegramAnswerSinkDeps): AnswerSi
   /** Pin the answer that was sent, and say how the delivery ended. The pin gets the time the call has left; it goes on without it. */
   async function settleAnswer(key: SessionKey, result: SendMessagesToThreadResult, timeLimit: SendTimeLimit): Promise<AnswerDeliveryResult> {
     if (!result.ok && !('kind' in result)) return { ok: false, error: result.error };
+    const reply = result.replyOutcome === undefined ? {} : { replyOutcome: result.replyOutcome };
     const messageIds = result.sentMessageIds;
     const [firstMessageId] = messageIds;
     if (firstMessageId !== undefined) await timeLimit.settleInTime(pinLatestAnswer(key, firstMessageId));
@@ -94,9 +95,9 @@ export function createTelegramAnswerSink(deps: TelegramAnswerSinkDeps): AnswerSi
     // with the warning: a part that failed or was not sent at all must not hide behind the unknown one.
     if (!result.ok) {
       const warning = result.certainlyMissingCount > 0 ? answerPartUnknownWarning : answerDeliveryUnknownWarning;
-      return { ok: true, warning: `${warning}\n${result.error}`, messageIds };
+      return { ok: true, warning: `${warning}\n${result.error}`, messageIds, ...reply };
     }
-    return result.undeliveredCount > 0 ? { ok: true, warning: result.summary, messageIds } : { ok: true, messageIds };
+    return result.undeliveredCount > 0 ? { ok: true, warning: result.summary, messageIds, ...reply } : { ok: true, messageIds, ...reply };
   }
 
   return {
@@ -104,6 +105,7 @@ export function createTelegramAnswerSink(deps: TelegramAnswerSinkDeps): AnswerSi
       return runWithinSendTimeLimit(delivery.clientTimeoutMs, undefined, async (timeLimit) => {
         const result = await deps.sendMessages(keyToString(key), {
           messages: [delivery.body],
+          ...(delivery.replyToMessageId === undefined ? {} : { replyToMessageId: delivery.replyToMessageId }),
           origin: `answer to request ${delivery.requestId}`,
           timeLimit,
         });

@@ -151,6 +151,12 @@ the scheduler's would owe an answer nobody asked for.
   bot never posts (`utils/answeredPhraseFilter.ts`, `src/connectors/telegram/README.md` § Output transport). The tool
   description carries the rule in full, the Telegram instructions and the mid-turn reminder in short. The Telegram instructions sit
   near Claude Code's 4,096-character cut, so the rule's room came from tighter wording of other bullets and the dropped footer line.
+- **A send names what it posted and can reply to it** (TGC-74): `send_messages_to_user` and a Telegram `answer_request` add the ids
+  of the messages that landed under the result's own text (`utils/sentIdsSummary.ts`; every kind of result, the unknown one in both
+  its halves, before the `end_turn` line) and take `reply_to`. The send service links only an id the bot recorded for this topic's
+  agent (`StateStore.agentMessageIds`, the latest 200, `utils/agentMessageIds.ts`; a sent message and a set-aside question are on
+  record) and finds a lost link by comparing the reply id of Telegram's answer, never by its error text: a forum topic puts its root
+  message in the reply field of every plain post.
 - Bearer tokens are HMAC-signed and scoped `thread:` (Claude, one conversation) or `dir:` (OpenCode, every
   thread bound to the folder). `getSchedulerScopePlatform` reads the scope's platform: a Telegram AND a Jira session get
   `schedule_*` (`checkIsSchedulingPlatform`), only a Telegram one `send_file_to_user` and `send_messages_to_user` (a Jira one has its

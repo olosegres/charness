@@ -13,9 +13,14 @@
  * {@link answeredViaMcpFinalText}, which the bot never posts to the topic (`utils/answeredPhraseFilter.ts`). A turn that delivered nothing through the tool answers in plain text as before; a `[Request]` message
  * keeps its `answer_request` rules.
  *
+ * The send tool and, in a Telegram topic, `answer_request` also take `reply_to` (TGC-74): the agent's earlier message a call points back
+ * at, mostly a question it reminds of. Its words and the lines that say no reply was linked are here too.
+ *
  * The tool description carries the whole rule ({@link sentReplyRuleText}); the always-read instructions and the mid-turn reminder carry
- * it in short ({@link sentReplyRuleShortText}). Agent-facing: English. Pure: imports nothing, so the hook process stays light.
+ * it in short ({@link sentReplyRuleShortText}). Agent-facing: English. Pure: imports nothing but types, so the hook process stays light.
  */
+
+import type { ReplyOutcome } from '../utils/sentIdsSummary';
 
 /** The whole final text of a turn whose answer went out through `send_messages_to_user` and that has nothing more to say. */
 export const answeredViaMcpFinalText = 'Answered via MCP.';
@@ -38,6 +43,22 @@ export const sentReplyRuleShortText =
   'What it delivers IS your reply: never repeat, summarise or translate it in text; more to say → call it again. ' +
   `Last message, no more work → ${sendEndTurnArgumentName}: true (Claude Code ends the turn there; never mid-work); ` +
   `else nothing more to say → your whole final text is exactly \`${answeredViaMcpFinalText}\``;
+
+/** The argument of the send tools that makes the call's first text a reply. */
+export const sendReplyToArgumentName = 'reply_to';
+
+export const sendReplyToArgumentDescription =
+  'A message id from an earlier result of yours in this topic: the first text message of this call is posted as a reply to it, so one tap ' +
+  'opens that message. Use it when you remind the user of your earlier question, or point at an earlier message of your own. One id per call.';
+
+/** @description The line a result adds when `reply_to` (`messageId`) was asked for and no reply was linked; `null` otherwise. */
+export function getReplyResultLine(replyOutcome: ReplyOutcome | undefined, messageId: number | undefined): string | null {
+  if (replyOutcome === 'noText') return `${sendReplyToArgumentName} needs a text item; sent without a reply.`;
+  if (replyOutcome === 'notInTopic') return `${sendReplyToArgumentName} ${messageId}: not one of your recent messages in this topic; sent without a reply.`;
+  if (replyOutcome !== 'lost') return null;
+  return `${sendReplyToArgumentName} ${messageId}: could not be linked, that message is most likely deleted; sent without a reply. ` +
+    'If the question still needs an answer, send it again in full.';
+}
 
 /** What the argument's own description says. */
 export const sendEndTurnArgumentDescription =

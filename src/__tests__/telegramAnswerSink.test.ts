@@ -263,3 +263,19 @@ describe('createTelegramAnswerSink', () => {
     );
   });
 });
+
+describe('createTelegramAnswerSink: reply_to', () => {
+  it('asks the sender for the reply and reports how it ended, on a partial delivery too', async () => {
+    const asked: Array<number | undefined> = [];
+    const sink = createTelegramAnswerSink(createDeps({
+      sendMessages: async (_threadKey, options) => {
+        asked.push(options.replyToMessageId);
+        return { ok: true, summary: 'Delivered 1 of 2 messages.', undeliveredCount: asked.length - 1, sentMessageIds: [101], sentItems: [], replyOutcome: 'lost' };
+      },
+    }));
+
+    assert.deepEqual(await sink.deliverAnswer(topicKey, { ...delivery, replyToMessageId: 50 }), { ok: true, messageIds: [101], replyOutcome: 'lost' });
+    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, warning: 'Delivered 1 of 2 messages.', messageIds: [101], replyOutcome: 'lost' });
+    assert.deepEqual(asked, [50, undefined]);
+  });
+});

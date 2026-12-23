@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**An agent's reminder of its earlier question now replies to it, so one tap opens the question.** The send tools now report the ids of the messages they posted and take `reply_to`, so an agent can also point back at an earlier message of its own. Only messages the agent posted in that topic can be replied to. A reply that cannot be linked (a deleted message) never loses the text: it goes out plain and the agent is told. A `/compact` summary also keeps the ids of the questions still waiting for your answer.
+
 **Updating straight from a version older than 3.14 no longer cleans up the bot's old tool server name, `telegramBot`, in agents that are running at that moment.** An OpenCode folder whose agent was working can list the bot's tools twice until the bot next starts while that folder is idle. A Claude agent that was already running can be without the bot's tools until the bot stops it on idle (about an hour) and your next message starts it again. Updates from 3.14 or newer are not affected.
 
 **When an agent sends several messages or files at once, one that gets stuck no longer takes the rest with it.** Charness used to stop at the first item Telegram did not confirm, never sent the ones after it, and gave the agent one «delivery unknown» for the whole batch. Now every item is sent, one that certainly did not arrive is sent once more, and the agent is told which item is missing or unconfirmed and why. An unconfirmed item may already be in the topic, so it is never sent twice. The agent also gets this answer when Telegram is slow: a batch too long for one call stops in time and names the items it did not send, and where the rest of a long text starts. The cause is in the log too.

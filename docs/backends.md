@@ -301,6 +301,14 @@ keys, instead of being dropped unseen. It exposes:
   actually sent, per kind — `Delivered 3 messages: 1 text, 2 documents.` — in the same
   wording as `send_file_to_user`. Capped at 50 items per call.
 
+  A result also names the ids of the messages that landed, attachments too (`Message ids: 101, 102.`), and the call takes
+  `reply_to`: one of those ids, or the id of a question the bot showed. The first text message of the call that lands is then
+  a reply to it — a reminder of an earlier question opens with one tap; attachments and the other texts go out as usual. The
+  bot keeps the latest 200 ids of each topic and links only those. A reply that is not linked never loses the message: it
+  goes out without the link and the result says why (not one of the agent's messages in this topic, most likely deleted, or
+  no text in the call). A Telegram topic's `answer_request` reports the id of its first message and takes `reply_to` the
+  same way; a Jira issue's takes neither.
+
 A send answers before the agent's CLI gives up on the call. The bot registers
 its server with a call timeout of 290 s (OpenCode ends any call at about 300 s,
 and both CLIs give up after 60 s without a timeout of the server's own). 25 s

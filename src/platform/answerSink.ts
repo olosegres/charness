@@ -1,4 +1,5 @@
 import { tryKeyFromString, type PlatformId, type SessionKey } from '../sessionKey';
+import type { ReplyOutcome } from '../utils/sentIdsSummary';
 import type { RequestAlertReason, RequestAnswerKind, RequestOrigin, UnreleasedRequestAlert } from '../requests/types';
 
 /**
@@ -34,6 +35,11 @@ export interface RequestAnswerDelivery {
    */
   replyToCommentIds?: readonly string[];
   /**
+   * Platform-owned: the message of the agent's own the answer replies to (a Telegram topic). The core passes it through untouched;
+   * a sink that has no such notion ignores it.
+   */
+  replyToMessageId?: number;
+  /**
    * Platform-owned: files of the conversation's folder the answer carries, as the agent named them (paths relative to
    * it). The core passes them through untouched; a sink that has no such notion ignores them.
    */
@@ -62,9 +68,12 @@ export interface RequestAnswerDelivery {
  * @name AnswerDeliveryResult
  * @description `warning` reports a partial success the agent should know about
  * but must NOT retry (the answer itself landed). `messageIds`: the platform's messages the answer became, when it has such ids (a
- * Telegram topic) — the bot rewrites one of its own notices later (`/sleep` and a limit wait's answer).
+ * Telegram topic) — the bot rewrites one of its own notices later (`/sleep` and a limit wait's answer). `replyOutcome`: how
+ * {@link RequestAnswerDelivery.replyToMessageId} ended.
  */
-export type AnswerDeliveryResult = { ok: true; warning?: string; messageIds?: readonly number[] } | { ok: false; error: string };
+export type AnswerDeliveryResult =
+  | { ok: true; warning?: string; messageIds?: readonly number[]; replyOutcome?: ReplyOutcome }
+  | { ok: false; error: string };
 
 /**
  * @name RequestAlertDelivery
