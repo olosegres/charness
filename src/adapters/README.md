@@ -695,6 +695,9 @@ text the CLI injects goes into that one module; what makes a poor TITLE (a bare 
 
 ## OpenCode (`openCodeAdapter.ts`)
 
+An instance moved to OpenCode 2 runs `../openCodeV2/openCodeV2Adapter.ts` under the same name instead
+(`../openCodeV2/README.md`); what follows is OpenCode 1.
+
 OpenCode ACCOUNTS (`utils/openCodeProfiles.ts`) are one sign-in of one provider each: a login in OpenCode's own store
 (`auth.json` under the default `XDG_DATA_HOME`, plus the providers the shared server enables from an environment variable,
 `opencode.json` or nothing — its `GET /provider` catalog, `getProviderCatalog`, cached with the providers config), or a

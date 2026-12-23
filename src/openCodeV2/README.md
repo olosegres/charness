@@ -1,21 +1,42 @@
 # `openCodeV2/` — the bot's side of the OpenCode 2 API
 
-The move to OpenCode 2 (TGC-83; this part TGC-88). Not wired into the bot yet: the OpenCode adapter still speaks OpenCode 1
-until the 5.0 switch.
+The move to OpenCode 2 (TGC-83; this part TGC-88). An instance runs it only with `DATA_DIR/opencode2/ACTIVE.json` naming the pin
+(`pin.ts`), read once at start (`selectOpenCodeVersion.ts`); nothing writes that file yet, so every instance runs OpenCode 1.
 
 ## Scenarios
 
-- A topic runs OpenCode: the bot talks to the pinned OpenCode 2 server (`pin.ts`) over its `/api/*` routes through ONE
-  `OpenCodeV2Client` (`client.ts`) — sessions in the topic's folder, prompts with the bot's own message id, the model catalog of
-  the topic model picker and `/workers`.
-- The server at the configured URL is not the pinned OpenCode 2 (OpenCode 1, another release, a page that is no OpenCode API):
-  `serverCheck.ts` says which, and the topic is told in one line instead of failing silently.
+Built (part 1), on an instance with the activation file:
+
+- `/opencode`, or a prompt to a sleeping conversation: the bot brings its server up and checks it, then says «OpenCode: not built
+  yet, part 2». The saved conversation is kept, never replaced by a fresh one.
+- `/model` lists the models of the topic's folder; the display commands work as on OpenCode 1.
+- The server at the URL is not the pinned OpenCode 2 (OpenCode 1, another release, a page that is no OpenCode API) or refuses the
+  password: one line in the topic says which (`serverCheck.ts`). No answer at all: today's «server unavailable» line.
+- A named login is refused with one line (its accounts come later).
+- The pinned binary is not at its managed path: the «server unavailable» line, the path in the log.
+
+Modules ready for the next parts, not wired yet:
+
 - A prompt is tracked by `promptTracking.ts` from before its POST to its execution's end, so a dropped stream or a restart
   never runs it twice or loses it (the same id is sent again only when the server shows it nowhere).
 - A form the agent asks (`form.created`) is asked field by field in the topic by `../utils/openCodeFormFlow.ts`: buttons, typed
   values checked against the field, a bare number for option N, the set-aside after the question wait.
 - The event stream is read by `events.ts`: one raw frame → one event the adapter acts on, its session, and the class of a
   provider error (usage limit, hiccup, sign-in) from V2's structured error.
+
+## Mechanics
+
+| File | What it is |
+|------|------------|
+| `openCodeV2Adapter.ts` | The `AgentAdapter` (name `opencode`, label `OpenCode`), kept thin. A required member of a later part throws `OpenCodeV2NotBuiltError`; an optional one is absent. |
+| `openCodeV2Server.ts` | The server's binary, store, environment and life: start, adopt, replace, crash restart, `externalUrl` (checked, never started). Its file header has the paths. |
+| `client.ts` | The `/api/*` client. |
+
+- **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2
+  class follows it through `main`'s `5fabe7c1`: each part starts with `git log 5fabe7c1..origin/main -- src/adapters/openCodeAdapter.ts`,
+  carries those changes over and moves this mark. Still to carry, with the turn (part 2): `isStartTextTakenOnFreshStart` (TGC-55),
+  the line for the agent's own send (TGC-58).
+- **The server outlives the bot**, so nothing stops it at shutdown; the next bot adopts it.
 
 ## Contracts (measured on 2.5.1, `src/__tests__/openCodeV2Harness/*Live.test.ts`)
 
