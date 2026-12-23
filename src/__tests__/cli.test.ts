@@ -14,9 +14,10 @@
  * are covered separately by `state.test.ts` and `lock.test.ts`.
  */
 
-import { test, beforeEach, afterEach, before } from 'node:test';
+import { test, beforeEach, afterEach, before, after } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync, type ChildProcess } from 'child_process';
+import { once } from 'node:events';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -33,12 +34,33 @@ let claudeShim: string;
 const cliPath = path.resolve(__dirname, '..', '..', 'dist', 'cli.js');
 const botEntryPath = path.resolve(__dirname, '..', '..', 'dist', 'cli', 'botEntry.js');
 
-before(() => {
+/**
+ * A Bot API that refuses every token, on loopback: a start that gets past the preflight ends the way a fake token ends it,
+ * without the machine reaching Telegram. Its own process, as `spawnSync` blocks this one.
+ */
+const refusingBotApiScript = `
+  const server = require('node:http').createServer((request, response) => {
+    response.writeHead(401, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ ok: false, error_code: 401, description: 'Unauthorized' }));
+  });
+  server.listen(0, '127.0.0.1', () => console.log(server.address().port));
+`;
+let refusingBotApi: ChildProcess | null = null;
+
+before(async () => {
   if (!fs.existsSync(cliPath) || !fs.existsSync(botEntryPath)) {
     throw new Error(
       'Built CLI entries are missing. Run `yarn build` before `yarn test`.',
     );
   }
+  refusingBotApi = spawn(process.execPath, ['-e', refusingBotApiScript], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const [port] = await once(refusingBotApi.stdout!, 'data');
+  // Every spawn below inherits this process's environment.
+  process.env.TELEGRAM_API_ROOT = `http://127.0.0.1:${String(port).trim()}`;
+});
+
+after(() => {
+  refusingBotApi?.kill();
 });
 
 beforeEach(() => {
