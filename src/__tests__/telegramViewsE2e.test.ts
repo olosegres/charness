@@ -978,6 +978,8 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
     questionMessageId = Number(/Message id: (\d+)\./.exec(asked)?.[1]);
     assert.deepEqual(listDigestMessages('TOPIC-50').map((message) => message.message_id), [questionMessageId], asked);
     await sendAndAwaitReply('/status', 'View: Stream + answers');
+    // The turn still answers its request after the send: a restart in the middle would cut that call off and leave the request open.
+    await waitForFakeAnswer('TOPIC-50');
     await getCharness().stop();
     await startCharness();
 
