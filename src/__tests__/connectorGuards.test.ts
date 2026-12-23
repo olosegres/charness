@@ -396,7 +396,7 @@ describe('the guards are wired where they must run', () => {
     // A module joins this list only once it is known to read no settings at load time.
     const allowed = [
       'adapters/adapterNames.ts', 'cli/connectorGuards.ts', 'cli/envLoader.ts', 'configDirectory.ts', 'connectors/jira/configFile.ts', 'dataDirFs.ts', 'instanceLock.ts', 'legacyNames.ts', 'limitNotes/reminderChoices.ts', 'platform/connectorSet.ts', 'processIdentity.ts',
-      'requests/requestGroup.ts', 'sessionKey.ts', 'shutdown.ts', 'state.ts', 'stateFile.ts', 'topicTalkers.ts', 'utils/agentEnvironment.ts', 'utils/autoContinueOnLimit.ts',
+      'requests/requestGroup.ts', 'sessionKey.ts', 'shutdown.ts', 'state.ts', 'stateFile.ts', 'topicTalkers.ts', 'utils/agentEnvironment.ts', 'utils/agentMessageIds.ts', 'utils/autoContinueOnLimit.ts',
       'utils/checkIsRecord.ts', 'utils/claudeProfiles.ts', 'utils/claudeUsage.ts', 'utils/compactOnIdle.ts', 'utils/displayVerbosity.ts', 'utils/fallbackChain.ts',
       'utils/mediaGroupRecords.ts', 'utils/minutesOverride.ts', 'utils/modelRecentPlan.ts', 'utils/questionWaitChoices.ts', 'utils/surrogateSafeCut.ts', 'utils/threadToggle.ts', 'utils/topicIndicatorPlan.ts',
       'utils/topicView.ts', 'utils/workingSignals.ts',
