@@ -225,7 +225,9 @@ describe('limitsBoard: /limits over its ports', () => {
     }
   });
 
-  it('an unreadable profiles directory leaves Claude and brand-only store usage on the board', async () => {
+  // The detection here is already the degraded one (no named logins, no plans); the catch that degrades an unreadable profiles directory
+  // into it lives in `bot.ts`, which this test does not reach.
+  it('a detection with no named logins and no plans still shows Claude usage and the store login\'s brand-only ChatGPT usage', async () => {
     detection = { ...detection, openCodeAccounts: [], openCodePlans: new Map() };
     openCodeUsage.set('default/openai', snapshot(12, 40));
     try {
