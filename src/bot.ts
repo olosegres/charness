@@ -13182,6 +13182,8 @@ command('schedule', async (ctx, key, parsed) => {
     ? t('schedule.forwardPromptTemplate', { text, timeNote })
     : t('schedule.interviewPromptTemplate', { timeNote });
 
+  // The person took over, like with any message they type: an armed usage-limit wait is over, ahead of the wake.
+  cancelApiRetry(key);
   // The person's words go to the agent: a sleeping conversation wakes as a person's start (S3, its account chosen with places).
   const result = await ensureAgentSession(key, { accountChoice: 'person' });
   if (!result.ok) {

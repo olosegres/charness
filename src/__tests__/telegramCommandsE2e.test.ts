@@ -53,7 +53,7 @@
  *     tap persists it, `/claude` opens it, a message runs one turn and the
  *     process is stopped right after its result, the next message resumes the
  *     same conversation in a new process; asleep behind an armed usage-limit wait,
- *     `/claude <text>` wakes it and ends the wait, as typed text does
+ *     `/claude <text>` wakes it and ends the wait, as typed text does, and so does `/schedule <text>`
  *
  * Nothing leaves the machine: the Bot API is on loopback, the agent and its
  * `auth` subcommands are fakes. Everything the test starts is stopped in `after`.
@@ -150,6 +150,9 @@ const perTurnPromptLabels = ['PT-1', 'PT-2'] as const;
 /** The turn that ends on a usage limit and leaves the topic asleep with the wait armed, and the start command's text that takes over from it. */
 const limitedPromptLabel = 'PT-3';
 const takeOverTextLabel = 'PT-4';
+/** The same for `/schedule <text>`. */
+const limitedAgainPromptLabel = 'PT-5';
+const scheduleTextLabel = 'PT-6';
 const slowQuitPromptLabel = 'QUIT-1';
 /** How long after the stop signal the fake process leaves: far longer than the Bot API round trip of the reply to `/quit`. */
 const slowProcessExitMs = 1500;
@@ -1460,6 +1463,14 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     fakeTelegram.pushOperatorMessage(topicThreadId, `/claude ${takeOverTextLabel} [fake:answer] do this instead`);
     await getCharness().waitFor('the text to reach the woken agent', agentStartTimeoutMs, () => getAgentTurns(takeOverTextLabel).length === 1);
     assert.equal(getAgentPrompts(takeOverTextLabel).length, 1, 'the text reached the agent once');
+    await getCharness().waitFor('the wait to be over: the person took over', replyTimeoutMs, () => readLimitWait() === undefined);
+  });
+
+  it('`/schedule <text>` ends an armed usage-limit wait too: its words are the person\'s message like any other', async () => {
+    await armLimitWaitAsleep(limitedAgainPromptLabel);
+
+    fakeTelegram.pushOperatorMessage(topicThreadId, `/schedule ${scheduleTextLabel} [fake:answer] every day at 9 check the deploy`);
+    await getCharness().waitFor('the schedule request to reach the woken agent', agentStartTimeoutMs, () => getAgentPrompts(scheduleTextLabel).length === 1);
     await getCharness().waitFor('the wait to be over: the person took over', replyTimeoutMs, () => readLimitWait() === undefined);
   });
 });

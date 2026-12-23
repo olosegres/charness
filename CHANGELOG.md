@@ -6,6 +6,8 @@
 
 **Text typed after `/claude` or `/opencode` now always reaches the agent, whether it sleeps, runs or starts fresh.** `/claude fix the failing test` woke a sleeping agent but dropped the text without a word; so did a fresh Claude start, and a `/claude` or `/opencode` that returned to an earlier conversation. An agent that was running only answered «already running». The text now goes to the agent like any message you send; without a text a running agent still answers «already running».
 
+**`/schedule` sent while a topic waits for its usage limit to reset now ends that wait, like any message you send.** Before, the agent took the schedule request, and at the reset the bot still told it to continue the interrupted work on top of it.
+
 ## 4.16.0 — 2026-12-24
 
 **Charness can now balance task agents across Jira projects, so one project no longer takes every slot.** Turn it on with «⚖️ Balance projects» in `/task_agents` in General (or `taskAgents.projectBalance` in `settings.json`). A project with nothing running then goes first within its priority. Its first waiting issue gets one comment from the AI that offers its requester a slot now, by pausing the most recently started issue of a project that runs several. «take the slot» does it; «not urgent» or no reply keeps the queue order. `/task_agents` also shows the running issues by project.
