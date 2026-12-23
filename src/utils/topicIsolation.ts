@@ -8,9 +8,11 @@
  *     topics: no replies, no bind picker, no wakes, reminders, catch-up, pins or status lines; it serves every other topic.
  *
  * Both are off by default and set by hand in `settings.json` (no Telegram screen: whoever edits the config folder owns the
- * instance). `topicId` is the forum topic's id (General = 1). One rule, {@link checkIsTopicActive}, is asked at the three places a
- * topic is touched: the inbound update gate, the outgoing Bot API call gate (`connectors/telegram/topicIsolationGate.ts`) and the
- * prompt delivery into an agent.
+ * instance). `topicId` is the forum topic's id (General = 1). One rule, {@link checkIsTopicActive}, is asked wherever a topic is
+ * touched: the inbound update gate, the outgoing Bot API call gate (`connectors/telegram/topicIsolationGate.ts`), the start or resume
+ * of an agent session and the delivery of a prompt, a due job of the scheduler, a due retry after a limit, and the idle compaction.
+ * What falls due in a topic that is not served WAITS (looked at again every {@link unservedTopicRecheckMs}) and goes once the topic is
+ * served again. Conversations of another platform (Jira) are never isolated.
  */
 
 import { DM_GENERAL_THREAD_ID, GENERAL_THREAD_ID } from '../threadRouting';
@@ -26,6 +28,9 @@ export interface TopicIsolation {
   devOnlyTopic: TopicRef | null;
   ignoredTopics: readonly TopicRef[];
 }
+
+/** How often a job or a retry that fell due in a topic this instance does not serve looks whether it is served now. */
+export const unservedTopicRecheckMs = 15_000;
 
 export const noTopicIsolation: TopicIsolation = { devOnlyTopic: null, ignoredTopics: [] };
 

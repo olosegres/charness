@@ -2851,6 +2851,7 @@ async function fireApiRetry(key: SessionKey): Promise<void> {
  */
 const apiRetryKickDeps: ApiRetryKickDeps = {
   entries: apiRetryTimers,
+  unservedTopicHold: { checkIsServed: checkIsTopicServed, fire: (key) => { void fireApiRetry(key); } },
   kicksInFlight: apiRetryKicksInFlight,
   awaitPauseLifted: async (key) => { await taskPause?.awaitPauseLifted(key); },
   now: () => Date.now(),
@@ -6364,6 +6365,7 @@ function getAgentStartFailureText(adapterLabel: string, error: unknown, formatEr
  * just started. `message` is the localized text the caller MAY surface (the
  * `agent.ready` notice on a fresh start, empty when nothing user-facing
  * happened). On failure, `reason` distinguishes a missing binding (`unbound`),
+ * a topic this instance does not serve (`not-served`, `utils/topicIsolation.ts`; its message is empty: there is nobody to tell),
  * a bound topic that has never picked an agent and none was supplied
  * (`no-adapter` — refuse rather than silently launch a default), and a start
  * that threw (`start-failed` — also a resume whose backend server could not be
@@ -6377,7 +6379,7 @@ export type EnsureAgentSessionResult =
  * `unbound` / `no-adapter` / `start-failed` as before; `nothing-to-resume` and
  * `resume-failed` only for a resume-only caller (no fresh start allowed).
  */
-export type EnsureAgentSessionFailureReason = 'unbound' | 'no-adapter' | 'start-failed' | 'nothing-to-resume' | 'resume-failed';
+export type EnsureAgentSessionFailureReason = 'not-served' | 'unbound' | 'no-adapter' | 'start-failed' | 'nothing-to-resume' | 'resume-failed';
 
 /**
  * @name EnsureAgentSessionOptions
@@ -6414,6 +6416,7 @@ export interface EnsureAgentSessionOptions {
  * (e.g. the scheduler annotates the run ledger instead of replying).
  *
  * Cases:
+ *  - a topic this instance does not serve → `{ ok: false, reason: 'not-served' }`, whatever its session: nothing is started or resumed.
  *  - already active                → `{ ok: true }` (no message; nothing started).
  *  - mid-startup (window open)     → `{ ok: true }` (prompts will buffer + replay).
  *  - no session, no binding        → `{ ok: false, reason: 'unbound' }`.
@@ -6479,6 +6482,10 @@ async function ensureAgentSessionNow(
   key: SessionKey,
   options: EnsureAgentSessionOptions,
 ): Promise<EnsureAgentSessionResult> {
+  if (!checkIsTopicServed(key)) {
+    console.log(`[topic-isolation] ${keyToString(key)}: no session is started or resumed for a topic this instance does not serve`);
+    return { ok: false, reason: 'not-served', message: '' };
+  }
   await waitForPendingRespawn(key);
   // Resolve which adapter to run. `getThreadAdapterNameRaw` returns the
   // in-memory pick WITHOUT any default fallback, so "no pick yet" stays
@@ -6955,7 +6962,7 @@ async function forwardPromptToAgent(
   // The topic isolation, at the one forward every prompt takes: nothing took it, so a wake-up counts as failed, never as delivered.
   if (!checkIsTopicServed(key)) {
     console.log(`[topic-isolation] ${keyToString(key)}: a prompt for a topic this instance does not serve is not forwarded`);
-    return 'dropped';
+    return 'noSession';
   }
   // The next turn begins: an agent that went wrong is no longer stuck (`checkIsTopicStuck`), and its name follows.
   if (topicsStuckUntilNextTurn.delete(keyToString(key))) topicIndicator.requestRefresh(key);
@@ -7520,6 +7527,7 @@ const {
   setQuestionAsideAtIdle: (key) => setPendingQuestionAsideAtIdle(key),
   idleWindowMs: getAgentIdleMs(process.env.AGENT_IDLE_MINUTES),
   checkIsLimitWaitArmed: (key) => getArmedApiRetry(key)?.kind === 'usageLimit',
+  checkIsTopicServed,
   suspendThreadSession,
   // L-D7: a sleeping per-turn session is woken for its idle compaction — a resume only, never a fresh start.
   resumeSleepingSessionForCompaction: async (key) => (await ensureAgentSession(key, { isResumeOnly: true })).ok && getThreadAdapter(key).checkIsActive(key),
@@ -9976,6 +9984,8 @@ function resumeConversationsWaitingForAccount(): void {
   for (const { key, sinceMs } of state.listClaudeAccountWaits()) {
     const k = keyToString(key);
     if (accountWaitReleasesInFlight.has(k)) continue;
+    // Not served now (the topic isolation): it keeps waiting, and a later round releases it once it is.
+    if (!checkIsTopicServed(key)) continue;
     accountWaitReleasesInFlight.add(k);
     void releaseAccountWait(key, sinceMs)
       .catch((e) => console.warn(`[accounts] ${k}: resuming the conversation failed:`, e instanceof Error ? e.message : e))
@@ -10181,7 +10191,8 @@ function readSleepingTranscriptLastCallAt(key: SessionKey, claudeSessionId: stri
  * nothing to resume and a warm one go at once, using no slot.
  */
 function checkNeedsColdWakeSlot(key: SessionKey, targetAccount: string | null = null, reading: WakeAccountReading | null = null): boolean {
-  if (!checkIsSleepingClaudeWake(key)) return false;
+  // A topic this instance does not serve is woken by nobody: its ensure refuses, and no slot is taken from the others.
+  if (!checkIsTopicServed(key) || !checkIsSleepingClaudeWake(key)) return false;
   const nowMs = reading?.nowMs ?? Date.now();
   if (checkIsColdSleepingWake(key, targetAccount, reading)) return true;
   // Warm, its own account can take it: it goes at once while that account has a free place (its cache is there), or when the operator
@@ -18442,7 +18453,7 @@ async function postTodoReminder(key: SessionKey, text: string): Promise<boolean>
   let isDropped = false;
   const isPosted = await postToIdleSession({
     checkIsIdle: () => adapter.checkIsActive(key) && !(adapter.checkIsBusy?.(key) ?? false),
-    forward: async () => { isDropped = (await forwardPromptToAgent(key, adapter, text, undefined, { isTechnicalPrompt: true })) === 'dropped'; },
+    forward: async () => { isDropped = (await forwardPromptToAgent(key, adapter, text, undefined, { isTechnicalPrompt: true })) !== 'forwarded'; },
   });
   return isPosted && !isDropped;
 }
@@ -18528,8 +18539,9 @@ function createSessionPostDeps(wakeOrigin: 'bot' | 'person'): PostToSessionDeps 
       const result = await ensureAgentSession(keyFromString(conversationKey), { fallbackAdapterName, ...(wakeOrigin === 'person' ? { accountChoice: 'person' as const } : {}) });
       if (result.ok) return { ok: true, isFresh: result.isFresh };
       // A post may start fresh, so the resume-only reasons cannot occur here; a resume that failed
-      // continued into a fresh start, whose failure is what a post reports.
-      const reason = result.reason === 'nothing-to-resume' || result.reason === 'resume-failed' ? 'start-failed' : result.reason;
+      // continued into a fresh start, whose failure is what a post reports. A topic that is not served started nothing either (its
+      // jobs are held before they fire: only one whose topic was closed while it ran gets here).
+      const reason = result.reason === 'unbound' || result.reason === 'no-adapter' ? result.reason : 'start-failed';
       return { ok: false, reason };
     },
     forwardPrompt: async (conversationKey, text, pauseItem) => {
@@ -18811,6 +18823,7 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
     store: state,
     ledger,
     deliver,
+    checkIsHeld: (job) => !checkIsTopicServed(keyFromString(job.threadKey)),
     now: () => Date.now(),
   });
 

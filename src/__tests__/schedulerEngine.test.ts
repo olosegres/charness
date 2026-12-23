@@ -29,6 +29,7 @@ import type { DeliveryOutcome, FireContext, ScheduleRecord, ScheduleSpec } from 
 import type { ScheduleRunRecord } from '../scheduler/runLedger';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { removeStoreFolder } from './stateStoreTestKit';
+import { unservedTopicRecheckMs } from '../utils/topicIsolation';
 
 const threadA: SessionKey = makeTelegramKey(-1001234567890, 11);
 const threadB: SessionKey = makeTelegramKey(-1001234567890, 12);
@@ -817,6 +818,77 @@ describe('schedulerEngine', () => {
     const lastDelay = clock.armedDelays[clock.armedDelays.length - 1];
     assert.equal(lastDelay, farDueAt - (startMs + maxTimeoutMs), 'second hop is the remaining delay');
     assert.ok(lastDelay <= maxTimeoutMs, 'remaining delay now fits under the cap');
+  });
+
+  it('a held job (its topic is not served now) is neither fired nor spent: it stays due and fires once, late, when the topic is served again', async () => {
+    const store = await newStore();
+    const startMs = new Date(2026, 5, 6, 10, 0, 0).getTime();
+    const dueAtMs = startMs + 60_000;
+    const oneShot = await createScheduleForThread(store, {
+      threadKey: threadA, name: 'once', spec: { kind: 'once', onceAtIso: new Date(dueAtMs).toISOString() }, prompt: 'go', createdBy: 'user', nowMs: startMs, deliveryKind: 'reminder',
+    });
+    const recurring = await createScheduleForThread(store, {
+      threadKey: threadA, name: 'often', spec: { ...everyFiveMinutes, remainingRuns: 2 }, prompt: 'go', createdBy: 'user', nowMs: startMs,
+    });
+    assert.ok(oneShot.ok && recurring.ok);
+
+    const clock = createFakeClock(startMs);
+    const caps = createCaptures();
+    let isHeld = true;
+    const engine = createSchedulerEngine({
+      store, ledger: caps.ledger, deliver: caps.deliver, checkIsHeld: () => isHeld,
+      now: clock.now, setTimeoutFn: clock.setTimeoutFn, clearTimeoutFn: clock.clearTimeoutFn,
+    });
+    engine.armJob(oneShot.record);
+    engine.armJob(recurring.record);
+
+    // Several recurrences fall due while the topic is not served.
+    for (let minute = 0; minute < 20; minute += 1) {
+      clock.tick(60_000);
+      await engine.whenIdle();
+    }
+    assert.equal(caps.deliverCalls.length, 0, 'nothing is delivered');
+    assert.deepEqual(caps.ledgerRecords, [], 'and no run is recorded');
+    const held = store.getSchedules()[oneShot.record.id];
+    assert.equal(held?.nextRunAt, dueAtMs, 'the one-shot is still there, still due');
+    assert.equal(held?.lastRunStatus, oneShot.record.lastRunStatus);
+    assert.equal(clock.pendingCount, 2, 'each waits on one timer');
+
+    isHeld = false;
+    clock.tick(unservedTopicRecheckMs);
+    await engine.whenIdle();
+    assert.deepEqual(caps.deliverCalls.map(({ job, fireContext }) => [job.name, fireContext.kind]).sort(), [['often', 'catch-up'], ['once', 'catch-up']], 'each once, as a late run');
+    assert.equal(caps.deliverCalls.find(({ job }) => job.name === 'once')?.fireContext.missedAtMs, dueAtMs);
+    assert.equal(store.getSchedules()[oneShot.record.id], undefined, 'the one-shot is spent now');
+    const spec = store.getSchedules()[recurring.record.id]?.spec;
+    assert.equal(spec?.kind === 'cron' ? spec.remainingRuns : null, 1, 'the held occurrences spent no run');
+  });
+
+  it('a held job of a boot replay waits too, and one cancelled meanwhile never fires', async () => {
+    const store = await newStore();
+    const startMs = new Date(2026, 5, 6, 10, 0, 0).getTime();
+    const created = await createScheduleForThread(store, {
+      threadKey: threadA, name: 'once', spec: { kind: 'once', onceAtIso: new Date(startMs + 60_000).toISOString() }, prompt: 'go', createdBy: 'user', nowMs: startMs,
+    });
+    assert.ok(created.ok);
+    const clock = createFakeClock(startMs + catchUpToleranceMs + 120_000);
+    const caps = createCaptures();
+    let isHeld = true;
+    const engine = createSchedulerEngine({
+      store, ledger: caps.ledger, deliver: caps.deliver, checkIsHeld: () => isHeld,
+      now: clock.now, setTimeoutFn: clock.setTimeoutFn, clearTimeoutFn: clock.clearTimeoutFn,
+    });
+    engine.rearmAll();
+    await engine.whenIdle();
+    assert.equal(caps.deliverCalls.length, 0);
+    assert.ok(store.getSchedules()[created.record.id], 'kept');
+
+    await store.removeSchedule(created.record.id);
+    engine.disarmJob(created.record.id);
+    isHeld = false;
+    clock.tick(unservedTopicRecheckMs);
+    await engine.whenIdle();
+    assert.equal(caps.deliverCalls.length, 0);
   });
 
   it('shutdown clears all armed timers', async () => {

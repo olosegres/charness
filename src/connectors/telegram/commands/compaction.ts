@@ -320,6 +320,11 @@ export interface CompactionPorts
   /** Whether a usage-limit wait is armed for the topic — no compaction turn then (L-D6). */
   checkIsLimitWaitArmed: (key: SessionKey) => boolean;
   /**
+   * Whether this instance serves the topic now (`utils/topicIsolation.ts`): in one it does not, neither idle mark compacts, wakes the
+   * agent or sets its question aside — an idle process only stops. Absent: every topic is served.
+   */
+  checkIsTopicServed?: (key: SessionKey) => boolean;
+  /**
    * Stop the topic's process, the session kept resumable (the idle stop, L3) — the bot's own orchestration:
    * one transition per key, a prompt arriving meanwhile buffered and the session resumed for it.
    */
@@ -370,7 +375,7 @@ export interface CompactionPorts
  * state the typing loop and the request probe read, and the `register…()` calls.
  */
 export function createCompaction(ports: CompactionPorts) {
-  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, suspendThreadSession, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
+  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
 
   /**
    * @description Resolve the `/compact` route for a thread's current backend — the
@@ -1062,6 +1067,7 @@ export function createCompaction(ports: CompactionPorts) {
       }
     }
     const isIdleMarkMissed = getThreadCompactionState(kStr).isIdleMarkMissed;
+    const isServed = checkIsTopicServed(key);
     // What the conversation weighs is read NOW, at the mark that decides on it — from its live adapter, or from its transcript when it
     // sleeps — never taken on trust from the last turn's reading alone: a state kept before the figures existed has none (every topic
     // idle when this was deployed), a restart can fall between a turn's end and its reading, and a reading can miss (a transcript
@@ -1070,7 +1076,7 @@ export function createCompaction(ports: CompactionPorts) {
     if (!isIdleMarkMissed && checkIsCompactionPending(key)) await sampleThreadContext(key);
     // L-D7: a sleeping per-turn session is resumed for its compaction; the stop below puts it back to sleep. Not for a fire that
     // missed the idle mark: it compacts nothing, so waking the session only to stop it again would be for nothing.
-    if (!adapter.checkIsActive(key) && adapter.name === claudePerTurnAdapterName && checkIsCompactionDue(key) && !isIdleMarkMissed) {
+    if (isServed && !adapter.checkIsActive(key) && adapter.name === claudePerTurnAdapterName && checkIsCompactionDue(key) && !isIdleMarkMissed) {
       if (!(await resumeSleepingSessionForCompaction(key))) {
         console.log(`[compact-on-idle] ${kStr} sleeping per-turn session could not be resumed for its compaction`);
         return;
@@ -1080,7 +1086,7 @@ export function createCompaction(ports: CompactionPorts) {
     // A question that still waits at the idle mark is SET ASIDE, not rejected: the agent goes on (its turn ends the way any turn does,
     // and that end re-arms the countdown), the question stays open in the topic, and there is no compaction, no stop and no asking
     // again — those stay only for the «Wait for my answer» choice, or when nothing could be set aside.
-    if (pendingQuestions.has(kStr) && adapter.checkIsActive(key) && await setQuestionAsideAtIdle(key)) {
+    if (isServed && pendingQuestions.has(kStr) && adapter.checkIsActive(key) && await setQuestionAsideAtIdle(key)) {
       console.log(`[compact-on-idle] ${kStr} set the waiting question aside instead of compacting: the agent goes on`);
       return;
     }
@@ -1094,7 +1100,7 @@ export function createCompaction(ports: CompactionPorts) {
       workingSignals,
       isIdleMarkSpent: checkIsIdleMarkSpent({ lastActivityAt, lastHeldMarkAt }),
       isIdleMarkMissed,
-      isEnabled: getState().checkIsCompactOnIdleEnabled(key),
+      isEnabled: isServed && getState().checkIsCompactOnIdleEnabled(key),
       hasCompletedTurnSinceCompaction: lastTurnEndAt > lastCompactionAt,
       isLimitWaitArmed: checkIsLimitWaitArmed(key),
       contextGrowthTokens: getContextGrowthTokens({ baselineContextTokens, lastContextTokens }),
@@ -1313,7 +1319,7 @@ export function createCompaction(ports: CompactionPorts) {
     const kStr = keyToString(key);
     const adapter = getThreadAdapter(key);
     if (adapter.checkIsAdoptReplayPending?.(key)) await waitForAdoptedReplay(adapter, key);
-    if (threadsCompacting.has(kStr)) return;
+    if (threadsCompacting.has(kStr) || !checkIsTopicServed(key)) return;
     let decision = decideUserIdleCompaction(key, adapter);
     if (decision.kind !== 'waitUntil' && adapter.checkIsActive(key) && getThreadWorkingSignals(key, adapter).length === 0) {
       await sampleThreadContext(key);

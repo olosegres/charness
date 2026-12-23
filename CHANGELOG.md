@@ -6,7 +6,7 @@
 
 **A dropped connection to Telegram while the bot starts no longer stops it.** A network failure, a 429 or a Telegram server error at start is now tried again after a growing pause (up to 30 s) until Telegram answers, so an update no longer leaves the bot offline for a minute. A refused bot token still stops the start at once, with a message that names `TELEGRAM_BOT_TOKEN`.
 
-**Two new `settings.json` settings let you check a second Charness instance live in a group another one serves.** `devOnlyTopic` makes an instance handle only one topic and post nothing anywhere else; `ignoredTopics` makes an instance stay out of the topics it names — no replies, bind picker, wakes, scheduled runs, reminders, restart catch-ups, pins or status lines there — while it serves every other topic. Both are off by default, set by hand and applied without a restart; a broken edit keeps the last valid isolation in force.
+**Two new `settings.json` settings let you check a second Charness instance live in a group another one serves.** `devOnlyTopic` makes an instance handle only one topic and post nothing anywhere else; `ignoredTopics` makes an instance stay out of the topics it names — no replies, bind picker, pins or status lines, and no agent started or woken there — while it serves every other topic. Scheduled jobs, checks, reminders and resumes after a usage limit that fall due in such a topic wait, and run once when it is served again. Both are off by default, set by hand and applied without a restart. A broken edit keeps the last valid isolation in force, across restarts too; an instance whose first isolation setting is broken does not start until the file is fixed.
 
 ## 4.15.0 — 2026-12-22
 

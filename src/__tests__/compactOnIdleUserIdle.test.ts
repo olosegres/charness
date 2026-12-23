@@ -86,6 +86,7 @@ class UserIdleStubAdapter extends EventEmitter implements AgentAdapter {
 describe('the user-idle mark: a live conversation is compacted N minutes after a PERSON\'s last message, through the compaction module', () => {
   let harness: CommandHarness;
   let adapter = new UserIdleStubAdapter();
+  let isServed = true;
   let steps: string[] = [];
   const modules: Array<ReturnType<typeof createCompaction>> = [];
   const pendingQuestions = new Map<string, PendingQuestionState>();
@@ -108,6 +109,7 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
       setQuestionAsideAtIdle: async () => false,
       idleWindowMs: isRealWindow ? 55 * 60_000 : idleMarkWindowMs,
       checkIsLimitWaitArmed: () => false,
+      checkIsTopicServed: () => isServed,
       suspendThreadSession: async () => {
         steps.push('stop');
         adapter.isActive = false;
@@ -159,6 +161,7 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
     await harness.state.flush();
     harness.writeSettings({ compaction: { idleMinutes: 30 } });
     steps = [];
+    isServed = true;
   });
 
   for (const [minutes, general, expected] of [[15, 0, 15], [60, 30, 60], [120, 30, 120], [0, 15, 0], [null, 30, 30]] as const) {
@@ -342,6 +345,17 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
     runAgentTurn(module);
     await new Promise((resolve) => setTimeout(resolve, userIdleWindowMs + quietMs));
     assert.equal(adapter.compactedAt.length, 0);
+  });
+
+  it('a topic this instance does not serve: the mark does nothing', async () => {
+    adapter = new UserIdleStubAdapter();
+    const module = createModule();
+    module.notePersonClock(key);
+    runAgentTurn(module);
+    isServed = false;
+    await new Promise((resolve) => setTimeout(resolve, userIdleWindowMs + quietMs));
+    assert.equal(adapter.compactedAt.length, 0);
+    assert.deepEqual(steps, []);
   });
 
   it('a SLEEPING conversation is never woken for the mark: nothing compacts, nothing resumes', async () => {

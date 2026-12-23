@@ -9,6 +9,7 @@ import { resetBufferMs, type RetryAttemptsByKind } from './apiErrorRetry';
 import { normaliseFallbackChain, type FallbackChainEntry } from './utils/fallbackChain';
 import { checkIsLimitSwitchPossible, type LimitWaitTarget } from './utils/limitSwitchPlan';
 import type { WakeSlotOutcome } from './accountLoad/wakeQueue';
+import { unservedTopicRecheckMs } from './utils/topicIsolation';
 
 /**
  * The retry kick and the boot restore of the API-error auto-retry (plan S4–S6),
@@ -122,6 +123,11 @@ export interface ApiRetryKickDeps {
   awaitWakeSlot?: (key: SessionKey, options: { heldSinceMs: number; targetAccount?: string }) => Promise<WakeSlotOutcome>;
   /** Record the move onto the account the queue admitted the wake on, before the session is ensured (nothing when it is the conversation's own). */
   recordAdmittedAccount?: (key: SessionKey, account: string) => Promise<void>;
+  /**
+   * A topic this instance does not serve now (`utils/topicIsolation.ts`): its due retry stays armed and saved, and `fire` runs the kick
+   * again after {@link unservedTopicRecheckMs}, until the topic is served. Absent: every conversation is served.
+   */
+  unservedTopicHold?: { checkIsServed: (key: SessionKey) => boolean; fire: (key: SessionKey) => void };
   /** Drop the retry's saved twin (`state.json`). */
   clearSavedRetry: (key: SessionKey) => void;
   /** Save when a limit probe ({@link ApiRetryTimerEntry.isLimitProbe}) fired: its saved twin goes, the memory must not. */
@@ -176,6 +182,12 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
   if (deps.awaitPauseLifted) {
     await deps.awaitPauseLifted(key);
     if (deps.entries.get(k) !== entry || entry.timer === null) return;
+  }
+  const hold = deps.unservedTopicHold;
+  if (hold && !hold.checkIsServed(key)) {
+    entry.timer = setTimeout(() => { hold.fire(key); }, unservedTopicRecheckMs);
+    entry.timer.unref?.();
+    return;
   }
   // A usage limit whose switch decision still runs (it reads the usage, maybe moves the conversation to another account): the resume
   // waits for it. A wait whose reset is already past fires at once, and a resume that ended the wait first left the decision nothing to

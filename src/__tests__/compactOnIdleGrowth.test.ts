@@ -152,7 +152,7 @@ describe('the idle compaction waits for the context to grow, through the compact
   const originalLog = console.log;
   const originalWarn = console.warn;
 
-  function createModule(options: { isWoken?: boolean; isStarting?: boolean; isLimitWait?: boolean; state?: StateStore } = {}): ReturnType<typeof createCompaction> {
+  function createModule(options: { isWoken?: boolean; isStarting?: boolean; isLimitWait?: boolean; state?: StateStore; isServed?: boolean } = {}): ReturnType<typeof createCompaction> {
     const module = createCompaction({
       ...harness.core,
       getState: () => options.state ?? harness.state,
@@ -166,6 +166,7 @@ describe('the idle compaction waits for the context to grow, through the compact
       setQuestionAsideAtIdle: async () => false,
       idleWindowMs,
       checkIsLimitWaitArmed: () => options.isLimitWait ?? false,
+      checkIsTopicServed: () => options.isServed ?? true,
       // The stop after the fire (and a per-turn session's own `turnEnded` stop): the session sleeps.
       suspendThreadSession: async () => {
         steps.push('stop');
@@ -408,6 +409,13 @@ describe('the idle compaction waits for the context to grow, through the compact
     assert.equal(getTracking().baselineContextTokens, null, 'the compaction dropped the baseline: the next turn that ends reads it again');
     assert.equal(getTracking().lastContextTokens, null);
     assert.ok(!harness.replies.some(({ text }) => text.startsWith('💤')));
+  });
+
+  it('a topic this instance does not serve is not compacted at its idle mark, however much it grew: its process only stops', async () => {
+    adapter = new GrowthStubAdapter(claudeJsonStreamAdapterName);
+    armTopicAfterTurn(createModule({ isServed: false }), { baseline: baselineTokens, last: bigFirstTurnEndTokens });
+    await waitUntil('the stop', () => steps.includes('stop'));
+    assert.equal(growthAdapter().compactions, 0, `the fire's log: ${logs.join(' | ')}`);
   });
 
   it('a new line replaces only this conversation’s previous one, also after a restart', async () => {

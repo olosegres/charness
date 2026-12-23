@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { StateStore } from '../state';
 import { getCatchUpDecision, getNextRunAt } from './recurrence';
+import { unservedTopicRecheckMs } from '../utils/topicIsolation';
 import type { RunLedger } from './runLedger';
 import type { DeliveryOutcome, FireContext, ScheduleRecord } from './types';
 
@@ -22,6 +23,7 @@ import type { DeliveryOutcome, FireContext, ScheduleRecord } from './types';
  *       │            gone        → disarm, no-op
  *       │            paused      → ledger 'paused-skip', disarm (do NOT re-arm)
  *       │            in-flight   → ledger 'skipped-overlap', recompute + re-arm
+ *       │            held        → stays due as it is, looked at again shortly
  *       │            otherwise   → fire()
  *       ▼
  *   fire() → ledger begin record → await deliver(job, fireContext) (wrapped:
@@ -57,6 +59,11 @@ export interface SchedulerEngineDeps {
   ledger: Pick<RunLedger, 'append'>;
   /** Fire the job: announce, pin, deliver to the agent. Resolves with the outcome. */
   deliver: (job: ScheduleRecord, fireContext: FireContext) => Promise<DeliveryOutcome>;
+  /**
+   * Whether a due job must wait: its topic is one this instance does not serve now (`utils/topicIsolation.ts`). A held job is no
+   * run — not delivered, not recorded, not spent — and fires once, as a late one, when it is held no more. Absent: none is.
+   */
+  checkIsHeld?: (job: ScheduleRecord) => boolean;
   /** Current epoch ms. Injected so tests run on a fake clock. */
   now: () => number;
   setTimeoutFn?: (callback: () => void, delayMs: number) => NodeJS.Timeout;
@@ -105,6 +112,8 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
   const timers = new Map<string, NodeJS.Timeout>();
   /** jobIds whose delivery is currently in flight — the no-overlap guard. */
   const inFlight = new Set<string>();
+  /** jobIds found due while held, each logged once until it goes. */
+  const heldJobIds = new Set<string>();
   /**
    * Every still-running timer-callback chain (`onTimer`). `whenIdle` awaits
    * these; entries remove themselves on settle. A Set (not a count) so the
@@ -218,6 +227,15 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
         await advanceOverlap(record);
         return;
       }
+      if (deps.checkIsHeld?.(record)) {
+        if (!heldJobIds.has(jobId)) {
+          heldJobIds.add(jobId);
+          console.log(`[scheduler] job ${jobId} of ${record.threadKey} is due but held: this instance does not serve its topic now`);
+        }
+        armAt(jobId, now() + unservedTopicRecheckMs);
+        return;
+      }
+      heldJobIds.delete(jobId);
       await fire(record);
     } catch (error) {
       console.error(`[scheduler] timer callback failed for job ${jobId}:`, error);

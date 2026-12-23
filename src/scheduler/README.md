@@ -109,6 +109,9 @@ the scheduler's would owe an answer nobody asked for.
   holds up only its own topic and never the arming of the jobs stored after it. A catch-up that waits for its turn is
   dropped if the job was re-armed meanwhile (a `/timezone` change, a rebind): its own timer owns the next run. `nextRunAt`
   is still booked only when a delivery ends, so a restart during a delivery replays that catch-up again.
+- **A due job whose topic this instance does not serve now is HELD** (`checkIsHeld`; `devOnlyTopic` / `ignoredTopics`): no delivery, no
+  ledger record, no run spent, `nextRunAt` unchanged; the engine looks again every `unservedTopicRecheckMs` and fires it once, as a
+  catch-up, when the topic is served.
 - **A timezone change must NOT go through `engine.rearmAll()`** — that is the BOOT replay: it arms from each
   job's stored `nextRunAt` and reads a now-past one as a MISSED run, so it would announce, pin and deliver a
   bogus catch-up into every topic. `timezoneRecompute.ts` recomputes `nextRunAt` from now first (reusing

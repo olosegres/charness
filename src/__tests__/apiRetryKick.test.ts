@@ -49,6 +49,7 @@ import { LimitWaitDecisions, limitDecisionWaitCapMs } from '../requests/limitWai
 import type { FallbackChainEntry } from '../utils/fallbackChain';
 import { maxTimeoutMs } from '../scheduler/engine';
 import { resetBufferMs } from '../apiErrorRetry';
+import { unservedTopicRecheckMs } from '../utils/topicIsolation';
 
 const topicKey: SessionKey = makeTelegramKey(-1001234567890, 42);
 const issueKey: SessionKey = makeJiraKey('PROJ-7');
@@ -89,12 +90,15 @@ interface World {
   resumeResult: ResumeOnRungOutcome;
   /** The saved fire times of limit probes (`state.json` `limitProbesFired`) — survive a "restart". */
   firedProbes: Record<string, number>;
+  /** Whether the instance serves the conversations (a topic isolation keeps it out of one). */
+  isServed: boolean;
 }
 
 let world: World;
 
 function createKickDeps(): ApiRetryKickDeps {
   return {
+    unservedTopicHold: { checkIsServed: () => world.isServed, fire: (key) => { world.kicks.push(runApiRetryKick(createKickDeps(), key)); } },
     entries: world.entries,
     kicksInFlight: world.kicksInFlight,
     now: () => clockMs,
@@ -209,11 +213,32 @@ beforeEach(() => {
     resumes: [],
     resumeResult: 'moved',
     firedProbes: {},
+    isServed: true,
   };
 });
 
 afterEach(() => {
   mock.timers.reset();
+});
+
+describe('a retry that falls due in a topic this instance does not serve now', () => {
+  it('is held, still saved and armed; it resumes the work once the topic is served again', async () => {
+    saveRetry(topicKey);
+    world.isServed = false;
+    boot();
+    mock.timers.tick(apiRetryCatchUpDelayMs);
+    mock.timers.tick(10 * unservedTopicRecheckMs);
+    await Promise.all(world.kicks);
+    assert.deepEqual([world.sessionSteps, world.nudges, world.notices, world.clears], [[], [], [], []], 'no session, no prompt, no notice');
+    assert.ok(world.saved[keyToString(topicKey)], 'a restart would restore it');
+    assert.notEqual(world.entries.get(keyToString(topicKey))?.timer, null, 'armed');
+
+    world.isServed = true;
+    mock.timers.tick(unservedTopicRecheckMs);
+    await Promise.all(world.kicks);
+    assert.deepEqual(world.nudges, [{ key: keyToString(topicKey), text: continueNudge }]);
+    assert.deepEqual(world.saved, {});
+  });
 });
 
 for (const [label, key] of [['a Telegram topic', topicKey], ['a Jira issue', issueKey]] as const) {
