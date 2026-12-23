@@ -2042,6 +2042,8 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       maxMessageLength: 4_096,
       measureRendered: (message) => message.length,
       landStreamedOutput: async () => {},
+      checkIsAgentMessage: () => true,
+      recordAgentMessages: async () => {},
       dropToolStatus: async () => {},
     });
     const token = buildSchedulerMcpToken(secret, { kind: 'dir', directory: fixture.fileWorkDir });
@@ -2335,6 +2337,8 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
         maxMessageLength: 4096,
         measureRendered: (chunk) => chunk.length,
         landStreamedOutput: async () => {},
+        checkIsAgentMessage: () => true,
+        recordAgentMessages: async () => {},
         dropToolStatus: async () => {},
       });
       try {

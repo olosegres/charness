@@ -18424,6 +18424,8 @@ const sendMessagesToThread = createSendMessagesToThread<SessionKey>({
   // Reuse the SAME secure file-send pipeline as `send_file_to_user` for an
   // attachment item — no second pipeline, no duplicated path-safety.
   sendFiles: sendFilesToThread,
+  checkIsAgentMessage: (key, messageId) => state.checkIsAgentMessageId(key, messageId),
+  recordAgentMessages: (key, messageIds) => state.recordAgentMessageIds(key, messageIds),
   splitMessage,
   maxMessageLength: MAX_MESSAGE_LEN,
   measureRendered: (chunk) => renderAgentHtml(chunk).length,

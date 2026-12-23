@@ -1335,6 +1335,8 @@ test('a server error of Telegram on a file is an unknown outcome: the gateway in
       maxMessageLength: 4096,
       measureRendered: (chunk) => chunk.length,
       landStreamedOutput: async () => {},
+      checkIsAgentMessage: () => true,
+      recordAgentMessages: async () => {},
       dropToolStatus: async () => {},
     });
 
@@ -1392,6 +1394,8 @@ test('a refusal that comes after sending stopped keeps its reason: the file was 
       maxMessageLength: 4096,
       measureRendered: (chunk) => chunk.length,
       landStreamedOutput: async () => {},
+      checkIsAgentMessage: () => true,
+      recordAgentMessages: async () => {},
       dropToolStatus: async () => {},
     });
 

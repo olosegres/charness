@@ -19,6 +19,7 @@ import { claudeTmuxAdapterName } from './adapters/adapterNames';
 import { resolveDefaultDataDir } from './legacyNames';
 import { stateFileName } from './stateFile';
 import { defaultDisplayVerbosityMode, normalizeDisplayVerbosityMode } from './utils/displayVerbosity';
+import { addAgentMessageIds, getValidAgentMessageIds } from './utils/agentMessageIds';
 import { addMediaGroupItems, getValidMediaGroupRecords, type MediaGroupItem, type MediaGroupRecord } from './utils/mediaGroupRecords';
 import { defaultTopicView, parseTopicView } from './utils/topicView';
 import {
@@ -955,6 +956,12 @@ export interface StateV1 {
    */
   mediaGroups?: Record<string, MediaGroupRecord[]>;
   /**
+   * Per conversation (serialized {@link SessionKey}), the ids of the messages the bot posted for the agent there, oldest first and
+   * capped (`utils/agentMessageIds.ts`): the only messages the send tools' `reply_to` may name. Optional, dropped when empty and with
+   * the thread's binding.
+   */
+  agentMessageIds?: Record<string, number[]>;
+  /**
    * Alerts of CLOSED requests that are not released yet (Telegram: still
    * pinned), keyed by request id. A request that closes while it holds an alert
    * lands here in the same save as its close, and leaves only once the release
@@ -1027,7 +1034,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openRequests' | 'sleepNotes' | 'wakeWaitNotices';
+type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openRequests' | 'sleepNotes' | 'wakeWaitNotices';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -1586,6 +1593,7 @@ export class StateStore {
       // recovery could resume for it, the record of its pinned answer and what
       // the accounts notes remembered of it.
       this.dropLimitEpisodeRecovered(k);
+      this.dropOptionalMapEntry('agentMessageIds', k);
       this.dropOptionalMapEntry('answerPins', k);
       this.dropOptionalMapEntry('limitNotes', k);
       this.dropOptionalMapEntry('mediaGroups', k);
@@ -4305,6 +4313,23 @@ export class StateStore {
     await this.withLock(key, async () => {
       if (this.state.answerPins?.[k] === messageId) return;
       (this.state.answerPins ??= {})[k] = messageId;
+      this.scheduleSave();
+    });
+  }
+
+  // ── the agent's messages (`reply_to`) ──
+
+  /** @description Whether the bot posted message `messageId` for the agent in `key`'s conversation and still has it on record. */
+  checkIsAgentMessageId(key: SessionKey, messageId: number): boolean {
+    return getValidAgentMessageIds(this.state.agentMessageIds?.[keyToString(key)]).includes(messageId);
+  }
+
+  /** @description Record messages the bot posted for the agent in `key`'s conversation. Rides the debounced save. */
+  async recordAgentMessageIds(key: SessionKey, messageIds: readonly number[]): Promise<void> {
+    if (messageIds.length === 0) return;
+    const k = keyToString(key);
+    await this.withLock(key, async () => {
+      (this.state.agentMessageIds ??= {})[k] = addAgentMessageIds(getValidAgentMessageIds(this.state.agentMessageIds[k]), messageIds);
       this.scheduleSave();
     });
   }

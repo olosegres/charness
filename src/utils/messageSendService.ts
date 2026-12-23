@@ -48,8 +48,8 @@ export type DiscreteMessageItem =
  * `sentMessageIds` are the TEXT messages that landed, in order — what a caller
  * pins or edits afterwards (an answer's pin, S8); attachments are not listed. `sentItems` is what the agent is told
  * (`sentIdsSummary.ts`): every item that landed, attachments too, with the id of the first message it became; a failed or
- * cancelled batch carries it only when something landed. `replyOutcome` says how `replyToMessageId` ended; absent without one, and
- * when no text is known to have landed (the item's own line says why). A
+ * cancelled batch carries it only when something landed. `replyOutcome` says how `replyToMessageId` ended; absent without one, when
+ * nothing is known to have landed, and when the call's texts did not (their own lines say why). A
  * batch with a message of unknown outcome (`deliveryUnknown`) lists every one that
  * landed, before and after it, and counts in `certainlyMissingCount` what certainly did not reach the
  * topic besides it (failed, or not sent): that must be sent again, the unknown must not. Every item that did not land has a line of its own in
@@ -84,7 +84,8 @@ export interface SendMessagesToThreadOptions {
   /** What sends the batch, for the journal: the tool's name, or the request it answers. */
   origin?: string;
   /**
-   * The message of the topic the batch replies to: its first text message that lands is the reply (each text carries it until one is
+   * The message of the topic the batch replies to, one the agent posted there ({@link SendMessagesToThreadDeps.checkIsAgentMessage};
+   * any other is not passed on): its first text message that lands is the reply (each text carries it until one is
    * known to have landed, a split text part by part), everything else goes out as before. Attachments never carry it.
    */
   replyToMessageId?: number;
@@ -151,6 +152,10 @@ export interface SendMessagesToThreadDeps<TTarget> {
    * a send that hangs must not hold the agent's tool call.
    */
   landStreamedOutput(target: TTarget): Promise<void>;
+  /** Whether the agent posted message `messageId` in the target's topic: the only messages a `reply_to` may name. */
+  checkIsAgentMessage(target: TTarget, messageId: number): boolean;
+  /** Put messages that just landed on that record, attachments too. One that cannot be written is logged and never fails the send. */
+  recordAgentMessages(target: TTarget, messageIds: readonly number[]): Promise<void>;
   /**
    * Drop the topic's tool status frame — the «🔧 <this tool>» line the call itself put up — before the messages are posted, as
    * real output does: otherwise it would sit just above the messages (above a pinned answer) until the agent's next output
@@ -391,9 +396,11 @@ export function createSendMessagesToThread<TTarget>(
     const deliveredKinds: SentKind[] = [];
     const sentMessageIds: number[] = [];
     const sentItems: SentItem[] = [];
+    // Checked before anything goes out: the call's own messages are not yet on the record.
+    const isReplyToAgentMessage = replyToMessageId !== undefined && deps.checkIsAgentMessage(target, replyToMessageId);
     // The reply the next text carries; dropped once a text is known to have landed.
-    let pendingReplyToId = replyToMessageId;
-    let replyOutcome: ReplyOutcome | undefined;
+    let pendingReplyToId = isReplyToAgentMessage ? replyToMessageId : undefined;
+    let textReplyOutcome: ReplyOutcome | undefined;
     const undelivered: UndeliveredMessage[] = [];
     const deliveredItemNumbers: number[] = [];
     const itemCount = normalized.length;
@@ -405,6 +412,13 @@ export function createSendMessagesToThread<TTarget>(
         if (itemIndex < index || item.kind === 'skip') return [];
         return [itemIndex === index && part !== null ? `${itemIndex + 1} (from ${part.label}, starting "${part.start}")` : `${itemIndex + 1}`];
       });
+
+    /** How the call's `replyToMessageId` ended, when the result has something to say of it. */
+    const getReplyOutcome = (): ReplyOutcome | undefined => {
+      if (replyToMessageId === undefined || landed === 0) return undefined;
+      if (!isReplyToAgentMessage) return 'notInTopic';
+      return normalized.some((item) => item.kind === 'text') ? textReplyOutcome : 'noText';
+    };
 
     const noteUndelivered = (message: UndeliveredMessage): void => {
       undelivered.push(message);
@@ -453,6 +467,7 @@ export function createSendMessagesToThread<TTarget>(
         headline = `Delivered ${landed} of ${attempted} messages (${missing})${deliveredKindsSuffix}.`;
       }
       const text = `${headline}${detail}`;
+      const replyOutcome = getReplyOutcome();
       const reply = replyOutcome === undefined ? {} : { replyOutcome };
 
       if (unknownCount > 0) return { ok: false, kind: 'deliveryUnknown', error: text, sentMessageIds, sentItems, ...reply, certainlyMissingCount: failedCount + notSentPlaces.length };
@@ -515,10 +530,15 @@ export function createSendMessagesToThread<TTarget>(
         if (outcome.kind === 'sent') {
           landed += 1;
           deliveredKinds.push(...outcome.sentKinds);
+          try {
+            await deps.recordAgentMessages(target, outcome.messageIds);
+          } catch (error) {
+            console.warn(`${journalPrefix} item ${itemNumber}: its message ids were not recorded, a later reply_to cannot name them — ${error instanceof Error ? error.message : String(error)}`);
+          }
           if (item.kind === 'text') {
             sentMessageIds.push(...outcome.messageIds);
             if (pendingReplyToId !== undefined) {
-              replyOutcome = outcome.isReplyLost ? 'lost' : 'linked';
+              textReplyOutcome = outcome.isReplyLost ? 'lost' : 'linked';
               pendingReplyToId = undefined;
             }
           }

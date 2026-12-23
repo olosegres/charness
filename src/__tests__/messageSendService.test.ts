@@ -76,6 +76,8 @@ function createService(
     maxMessageLength: 10,
     measureRendered: (chunk) => chunk.length,
     landStreamedOutput: async () => {},
+    checkIsAgentMessage: () => true,
+    recordAgentMessages: async () => {},
     dropToolStatus: async (target) => { recorder.toolStatusDrops.push(target); },
     ...overrides,
   });
@@ -185,6 +187,8 @@ test('cancellation between messages stops further delivery', async () => {
     maxMessageLength: 10,
     measureRendered: (chunk) => chunk.length,
     landStreamedOutput: async () => {},
+    checkIsAgentMessage: () => true,
+    recordAgentMessages: async () => {},
     dropToolStatus: async () => {},
   });
   const result = await service('-100:1', {
@@ -1144,4 +1148,69 @@ test('the result says whether the reply was linked, by what the send reports of 
   const plain = await createService().service('-100:1', { messages: ['a'] });
   assert.ok(plain.ok);
   assert.equal(plain.replyOutcome, undefined);
+});
+
+/** A record of the agent's messages kept in memory, holding `known` at the start. */
+function getAgentMessageRecord(known: readonly number[]) {
+  const ids = new Set<number>(known);
+  const deps: Pick<SendMessagesToThreadDeps<string>, 'checkIsAgentMessage' | 'recordAgentMessages'> = {
+    checkIsAgentMessage: (_target, messageId) => ids.has(messageId),
+    recordAgentMessages: async (_target, messageIds) => {
+      for (const messageId of messageIds) ids.add(messageId);
+    },
+  };
+  return { ids, deps };
+}
+
+test('a reply_to the agent never posted in this topic is not passed on; the message still goes out and the result says so', async () => {
+  const { sends, sendChunk } = getReplyRecordingChunkSender();
+  const { service } = createService({ sendChunk, ...getAgentMessageRecord([50]).deps });
+  const result = await service('-100:1', { messages: ['a'], replyToMessageId: 51 });
+  assert.deepEqual(sends, [['a', undefined]]);
+  assert.ok(result.ok);
+  assert.equal(result.replyOutcome, 'notInTopic');
+});
+
+test('every message that lands is recorded, parts and attachments too, so a later call can reply to it', async () => {
+  const { ids, deps } = getAgentMessageRecord([]);
+  const sendFiles: SendFilesToThread = async () => ({ ok: true, summary: 'sent', sentKinds: ['photo'], messageIds: [70, 71] });
+  const { service } = createService({ sendFiles, ...deps });
+  await service('-100:1', { messages: ['x'.repeat(25), { path: 'a.png' }] });
+  assert.deepEqual([...ids], [1, 2, 3, 70, 71]);
+  const reminder = await service('-100:1', { messages: ['again'], replyToMessageId: 2 });
+  assert.ok(reminder.ok);
+  assert.equal(reminder.replyOutcome, 'linked');
+});
+
+test('attachments alone cannot carry the reply, and the result says so', async () => {
+  const result = await createService().service('-100:1', { messages: [{ path: 'a.png' }], replyToMessageId: 50 });
+  assert.ok(result.ok);
+  assert.equal(result.replyOutcome, 'noText');
+});
+
+test('no text known to have landed, or nothing landed at all: the result says nothing of the reply', async () => {
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const sendChunk: SendMessagesToThreadDeps<string>['sendChunk'] = async () => ({ kind: 'failed', isRetryable: false, reason: 'refused' });
+    const withAttachment = await createService({ sendChunk }).service('-100:1', { messages: [{ path: 'a.png' }, 'a'], replyToMessageId: 50 });
+    assert.ok(withAttachment.ok);
+    assert.equal(withAttachment.replyOutcome, undefined);
+    const nothing = await createService({ sendChunk, ...getAgentMessageRecord([]).deps }).service('-100:1', { messages: ['a'], replyToMessageId: 50 });
+    assert.equal(nothing.ok, false);
+    assert.equal('replyOutcome' in nothing, false);
+  } finally {
+    warned.mock.restore();
+  }
+});
+
+test('a record that cannot be written is logged and never fails the send', async () => {
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const { service } = createService({ recordAgentMessages: async () => { throw new Error('disk is full'); } });
+    const result = await service('-100:1', { messages: ['a'] });
+    assert.equal(result.ok && result.summary, 'Delivered 1 message: 1 text.');
+    assert.equal(warned.mock.callCount(), 1);
+  } finally {
+    warned.mock.restore();
+  }
 });

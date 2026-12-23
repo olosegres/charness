@@ -96,6 +96,8 @@ async function startFixture(): Promise<Fixture> {
     maxMessageLength,
     measureRendered: (chunk) => chunk.length,
     landStreamedOutput: async () => {},
+    checkIsAgentMessage: () => true,
+    recordAgentMessages: async () => {},
     dropToolStatus: async () => {},
   });
   const deps: SchedulerMcpDeps = {

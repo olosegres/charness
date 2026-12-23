@@ -12,9 +12,10 @@ export interface SentItem {
 
 /**
  * How the `reply_to` of a send call ended: `linked` — the first text that landed is a reply to the message asked for; `lost` — Telegram
- * sent it without the link (that message is most likely deleted).
+ * sent it without the link (that message is most likely deleted); `notInTopic` — the id is not one of the agent's messages in the
+ * topic, so no reply was asked for; `noText` — the call had no text to carry the reply.
  */
-export type ReplyOutcome = 'linked' | 'lost';
+export type ReplyOutcome = 'linked' | 'lost' | 'notInTopic' | 'noText';
 
 /** The most ids a result lists one by one; past it, the first and the last stand for them, so a long digest stays one short line. */
 const maxListedSentIds = 10;
