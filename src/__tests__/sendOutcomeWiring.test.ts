@@ -61,7 +61,12 @@ test('a batch message is sent again by the batch alone, which knows whether it m
 });
 
 test('the tool\'s own status frame goes before the messages of its call, a waiting one and a posted one alike', () => {
-  assert.match(botSource, /dropToolStatus: \(key\) => \{\n\s*supersedeStatusFrames\(key\);\n\s*void deleteStatusMessage\(key\)/);
+  assert.match(botSource, /dropToolStatus: async \(key\) => \{\n\s*supersedeStatusFrames\(key\);\n\s*await deleteStatusMessage\(key\)/);
+  // One that waits for its turn in the send queue is taken back, one on its way is waited for (`statusFrameSend.test.ts`).
+  assert.match(getFunctionBody('deleteStatusMessage'), /const frameSendOver = takeBackStatusFrameSend\(s\);\n\s*if \(s\.statusMessageId === null\) return frameSendOver;/);
+  assert.match(botSource, /return runStatusFrameSend\(getThreadMessageState\(key\), \(signal\) => postStatusFrame\(key, status, signal\)\);/);
+  const creates = getFunctionBody('postStatusFrame').match(/replyChunkWithFallback\([^\n]*\)/g) ?? [];
+  assert.deepEqual([creates.length, creates.every((create) => create.includes('{ signal }'))], [3, true], 'every message a frame creates can be taken back');
 });
 
 test('the question is posted again as plain text only after a post that failed', () => {

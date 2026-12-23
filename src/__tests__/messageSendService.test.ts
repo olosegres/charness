@@ -75,7 +75,7 @@ function createService(
     maxMessageLength: 10,
     measureRendered: (chunk) => chunk.length,
     landStreamedOutput: async () => {},
-    dropToolStatus: (target) => { recorder.toolStatusDrops.push(target); },
+    dropToolStatus: async (target) => { recorder.toolStatusDrops.push(target); },
     ...overrides,
   });
   return { service, recorder };
@@ -184,7 +184,7 @@ test('cancellation between messages stops further delivery', async () => {
     maxMessageLength: 10,
     measureRendered: (chunk) => chunk.length,
     landStreamedOutput: async () => {},
-    dropToolStatus: () => {},
+    dropToolStatus: async () => {},
   });
   const result = await service('-100:1', {
     messages: ['first', 'second'],
@@ -691,11 +691,25 @@ test('the tool\'s own status frame is dropped after the streamed text landed and
   const order: string[] = [];
   const { service } = createService({
     landStreamedOutput: async () => { order.push('landed'); },
-    dropToolStatus: (target) => { order.push(`dropped:${target}`); },
+    // The frame may be on its way to Telegram: its delete goes out once its create is answered.
+    dropToolStatus: async (target) => {
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+      order.push(`dropped:${target}`);
+    },
     sendChunk: async (_target, chunk) => { order.push(`text:${chunk}`); return { kind: 'sent', messageId: 1 }; },
   });
   await service('-100:1', { messages: ['answer'] });
   assert.deepEqual(order, ['landed', 'dropped:-100:1', 'text:answer']);
+});
+
+test('a status frame whose drop never ends does not hold the call past its time limit', async () => {
+  const caller = new AbortController();
+  const { service, recorder } = createService({ dropToolStatus: () => new Promise<void>(() => {}) });
+  const call = service('-100:1', { messages: ['answer'], timeLimit: startSendTimeLimit(undefined, caller.signal) });
+  setTimeout(() => caller.abort(), 20);
+  const result = await call;
+  assert.equal(result.ok, false);
+  assert.deepEqual(recorder.sent, []);
 });
 
 test('a call that posts nothing drops no status frame', async () => {

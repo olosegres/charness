@@ -2042,7 +2042,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       maxMessageLength: 4_096,
       measureRendered: (message) => message.length,
       landStreamedOutput: async () => {},
-      dropToolStatus: () => {},
+      dropToolStatus: async () => {},
     });
     const token = buildSchedulerMcpToken(secret, { kind: 'dir', directory: fixture.fileWorkDir });
     const client = await buildClient(fixture.handle.port, token);
@@ -2335,7 +2335,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
         maxMessageLength: 4096,
         measureRendered: (chunk) => chunk.length,
         landStreamedOutput: async () => {},
-        dropToolStatus: () => {},
+        dropToolStatus: async () => {},
       });
       try {
         const result = await callWithPatience('send_messages_to_user', { messages: ['intro', { path: 'b.png' }, 'outro'] });

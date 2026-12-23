@@ -1335,7 +1335,7 @@ test('a server error of Telegram on a file is an unknown outcome: the gateway in
       maxMessageLength: 4096,
       measureRendered: (chunk) => chunk.length,
       landStreamedOutput: async () => {},
-      dropToolStatus: () => {},
+      dropToolStatus: async () => {},
     });
 
     const alone = await sendFiles('thread-key', { paths: ['clip.mp4'] });
@@ -1392,7 +1392,7 @@ test('a refusal that comes after sending stopped keeps its reason: the file was 
       maxMessageLength: 4096,
       measureRendered: (chunk) => chunk.length,
       landStreamedOutput: async () => {},
-      dropToolStatus: () => {},
+      dropToolStatus: async () => {},
     });
 
     assert.deepEqual(await sendFiles('thread-key', { paths: ['clip.mp4'], signal: stop.signal }), { ok: false, error: '400: Bad Request: wrong file dimensions' });

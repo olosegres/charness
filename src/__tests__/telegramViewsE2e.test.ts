@@ -62,6 +62,7 @@ import type { ScheduleRecord } from '../scheduler/types';
 import {
   assertMcpListeningOn,
   builtCliPath,
+  countJsonStreamTurnEnds,
   createIsolatedInstanceLayout,
   exitOnSignal,
   getFlowDeadlineMs,
@@ -128,7 +129,7 @@ const answerAfterStreamedTextMs = 1000;
 const sendOperationDeadlineMs = telegramSendOperationDeadlineMs;
 /** A tool status frame as the topic shows it: `🔧 <tool name>` alone on its line, with no result (`→`) under it. */
 const toolStatusFrameRe = /^🔧 [^\n→]*$/;
-/** How long a turn works before it answers when its tool status frame must be sent on its own, not replaced by the answer's: past the bot's 300 ms tail poll. */
+/** How long a turn (or its tool) runs before what follows when the tool status frame must be sent on its own, not replaced by it: past the bot's 300 ms tail poll. */
 const toolStatusFrameSettleMs = 1500;
 /** A streamed text of three Telegram messages (the cap is 4096 characters each). */
 const longStreamTextChars = 9000;
@@ -803,6 +804,11 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
     const listSends = (text: string): FakeTelegramCall[] => fakeTelegram.listCalls('sendMessage').filter((call) => String(call.payload.text).includes(text));
     const listOutcomes = (): string[] => readFakeLog<FakeClaudeToolCall>(fakeClaudeLogFileNames.toolCalls).filter((call) => call.issueKey === label).map((call) => call.outcome);
     const neverAnswered = createGate();
+    const frameText = `🔧 mcp__${botMcpServerName}__send_messages_to_user`;
+    const stepStartedAtMs = Date.now();
+    const outputLengthAtStart = getCharness().output.length;
+    const threadKey = `${group.id}:${topicThreadId}`;
+    const turnEndsAtStart = countJsonStreamTurnEnds(getCharness().output, threadKey);
     fakeTelegram.failNextCall('sendMessage', 'Bad Gateway', (payload) => String(payload.text).includes(failedOnceText), 502);
     fakeTelegram.holdNextResponse('sendMessage', neverAnswered.whenOpen, (payload) => String(payload.text).includes(unansweredText));
     try {
@@ -821,14 +827,18 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
       assert.match(outcome, /\nItems delivered: 1, 3\./);
       assert.match(getCharness().output, /send_messages_to_user item 2 of 3 \([^\n]*delivery unknown — /, 'the journal says why');
 
-      // The tool's own status frame: whatever call put it up came before the batch, and a delete followed it before the batch too.
+      // The tool's own status frame reached the bot, and none stood in the topic when the first message was posted: it was taken back
+      // while it waited for its turn in the send queue, or a delete followed it before the batch.
+      assert.ok(getCharness().output.slice(outputLengthAtStart).includes(`[Bot] status ${threadKey}: ${frameText}`), 'precondition: the bot was told of the tool call');
       const batchStartedAtMs = listSends(failedOnceText)[0].receivedAtMs;
-      const frameText = `🔧 mcp__${botMcpServerName}__send_messages_to_user`;
-      const frameTimes = ['sendMessage', 'editMessageText'].flatMap((method) => fakeTelegram.listCalls(method)).filter((call) => call.payload.text === frameText).map((call) => call.receivedAtMs);
+      const frameTimes = ['sendMessage', 'editMessageText'].flatMap((method) => fakeTelegram.listCalls(method))
+        .filter((call) => call.receivedAtMs >= stepStartedAtMs && call.payload.text === frameText).map((call) => call.receivedAtMs);
       const lastFrameAtMs = Math.max(0, ...frameTimes);
       assert.ok(lastFrameAtMs <= batchStartedAtMs, 'no frame of the tool was put up below its messages');
       const isFrameDeleted = fakeTelegram.listCalls('deleteMessage').some((call) => call.receivedAtMs >= lastFrameAtMs && call.receivedAtMs <= batchStartedAtMs);
       assert.ok(frameTimes.length === 0 || isFrameDeleted, 'a frame that was up is deleted before the first message');
+      // The turn still answers its request. The next step restarts the bot: a call cut off by that would leave its status frame on screen.
+      await getCharness().waitFor('the turn of the batch to end', answerTimeoutMs, () => countJsonStreamTurnEnds(getCharness().output, threadKey) > turnEndsAtStart);
     } finally {
       neverAnswered.open();
     }
@@ -851,9 +861,9 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
       'Bad Request: can\'t parse entities: Unsupported start tag "x" at byte offset 0',
       (payload) => payload.parse_mode === 'HTML' && payload.text === statusHtml,
     );
-    // The turn works a moment before it answers: the answer's own tool call writes a status frame of its own, and one that
-    // follows within the poll that reads the `Read<&>` frame replaces it (the latest status wins) — as it does for a real agent.
-    fakeTelegram.pushOperatorMessage(topicThreadId, `TOPIC-14 [tool-name:Read<&>] [work-ms:${toolStatusFrameSettleMs}] [fake:answer]`);
+    // The tool runs a moment, as a real one does: text the turn streams while the frame still waits for its turn in the send queue —
+    // the plain twin of the refused one too — takes it back, and so does the answer's own tool call (the latest status wins).
+    fakeTelegram.pushOperatorMessage(topicThreadId, `TOPIC-14 [tool-name:Read<&>] [tool-ms:${toolStatusFrameSettleMs}] [fake:answer]`);
     await waitForFakeAnswer('TOPIC-14');
     // The status frame is transient (the stream text that follows replaces it), so its sends and edits are read from the calls, not the topic.
     const listStatusAttempts = (): Array<[string, string, unknown]> => ['sendMessage', 'editMessageText']

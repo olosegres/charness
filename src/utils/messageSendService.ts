@@ -144,9 +144,10 @@ export interface SendMessagesToThreadDeps<TTarget> {
   /**
    * Drop the topic's tool status frame — the «🔧 <this tool>» line the call itself put up — before the messages are posted, as
    * real output does: otherwise it would sit just above the messages (above a pinned answer) until the agent's next output
-   * (TGC-43 #7). Called after the landing, so a frame that waited for the landing is dropped too.
+   * (TGC-43 #7). Called after the landing, so a frame that waited for the landing is dropped too. Resolves once no frame can appear
+   * above the messages any more; must not reject.
    */
-  dropToolStatus(target: TTarget): void;
+  dropToolStatus(target: TTarget): Promise<void>;
 }
 
 /**
@@ -373,7 +374,7 @@ export function createSendMessagesToThread<TTarget>(
     const { target } = resolved;
     const { signal } = timeLimit;
     await Promise.race([landStreamedOutputWithinLimit(() => deps.landStreamedOutput(target), threadKey), waitForAbort(signal)]);
-    deps.dropToolStatus(target);
+    await Promise.race([deps.dropToolStatus(target), waitForAbort(signal)]);
 
     let attempted = 0;
     let landed = 0;

@@ -96,7 +96,7 @@ async function startFixture(): Promise<Fixture> {
     maxMessageLength,
     measureRendered: (chunk) => chunk.length,
     landStreamedOutput: async () => {},
-    dropToolStatus: () => {},
+    dropToolStatus: async () => {},
   });
   const deps: SchedulerMcpDeps = {
     store,

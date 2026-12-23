@@ -324,6 +324,7 @@ import { consoleFileBase, consoleFileExt } from './utils/consoleFileTap';
 import { clearStatusCoalescer } from './utils/clearStatusCoalescer';
 import { createGroupOutputBacklog, drainGroupOutput, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputBacklog, type GroupOutputDrainDeps, type GroupOutputSendResult } from './utils/groupOutputBacklog';
 import { landStreamedOutputWithinLimit } from './utils/streamedOutputLanding';
+import { runStatusFrameSend, takeBackStatusFrameSend, type StatusFrameSend } from './utils/statusFrameSend';
 import { getFreshStartText, getUntakenStartText } from './utils/startText';
 import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
@@ -1005,7 +1006,7 @@ const telegramInbound = createTelegramConnectorInbound({
 const telegramOutbound = createTelegramConnectorOutbound({
   getOutputTransport,
   sendStandaloneMessage: (key, text, replyMarkup) =>
-    replyChunkWithFallback(key, renderAgentHtml(text), text, replyMarkup),
+    replyChunkWithFallback(key, renderAgentHtml(text), text, { replyMarkup }),
   pinMessage: (key, messageId) => pinThreadQuestion(key, messageId),
   setTypingLoader: (key, isActive) => {
     if (isActive) startTypingLoader(key);
@@ -1886,6 +1887,8 @@ interface ThreadMessageState {
    * The anti-thrash guard that keeps the spinner a SINGLE, reliably-removed frame.
    */
   statusFrameGeneration: number;
+  /** The status frame's send that has not ended yet; `deleteStatusMessage` takes it back (`utils/statusFrameSend.ts`). `null` = none. */
+  statusFrameSend: StatusFrameSend | null;
   /**
    * Claude liveness loop (bug #11): a self-disarming per-thread timer that keeps
    * an activity frame on screen for the WHOLE busy period, driven by
@@ -3635,7 +3638,7 @@ function getThreadMessageState(key: SessionKey): ThreadMessageState {
   const k = keyToString(key);
   let s = threadMessageStates.get(k);
   if (!s) {
-    s = { lastMessageId: null, lastMessageText: null, needsNewMessage: true, typingLoaderTimer: null, statusMessageId: null, thinkingMessageId: null, thinkingFrameGeneration: 0, statusFrameGeneration: 0, livenessTimer: null, lastActivityText: null, livenessGlyphIndex: 0, wasBusy: false, workingSince: null, lastLivenessSentAt: 0, statusIdleSuppressed: false, busyOnsetArmedUntil: 0, subagentStatusMessageId: null, subagentStartedAt: null, subagentTitle: null, subagentTimer: null, lastSubagentText: null, subagentEditInFlight: false, voiceProgressNoteIds: [], undeletedMessageIds: [] };
+    s = { lastMessageId: null, lastMessageText: null, needsNewMessage: true, typingLoaderTimer: null, statusMessageId: null, thinkingMessageId: null, thinkingFrameGeneration: 0, statusFrameGeneration: 0, statusFrameSend: null, livenessTimer: null, lastActivityText: null, livenessGlyphIndex: 0, wasBusy: false, workingSince: null, lastLivenessSentAt: 0, statusIdleSuppressed: false, busyOnsetArmedUntil: 0, subagentStatusMessageId: null, subagentStartedAt: null, subagentTitle: null, subagentTimer: null, lastSubagentText: null, subagentEditInFlight: false, voiceProgressNoteIds: [], undeletedMessageIds: [] };
     threadMessageStates.set(k, s);
   }
   return s;
@@ -5457,9 +5460,9 @@ async function replyChunkWithFallback(
   key: SessionKey,
   renderedHtml: string,
   plainFallback: string,
-  replyMarkup?: InlineKeyboardMarkup,
+  options: { replyMarkup?: InlineKeyboardMarkup; signal?: AbortSignal } = {},
 ): Promise<number | null> {
-  const outcome = await replyChunkDetailed(key, renderedHtml, plainFallback, { replyMarkup });
+  const outcome = await replyChunkDetailed(key, renderedHtml, plainFallback, options);
   return outcome.kind === 'sent' ? outcome.messageId : null;
 }
 
@@ -5546,7 +5549,9 @@ async function deleteStatusMessage(key: SessionKey): Promise<void> {
   // null `statusMessageId` removes nothing and the create resurrects a frame
   // that idle/output already meant to clear → the leftover spinner of bug #11.
   s.statusFrameGeneration += 1;
-  if (s.statusMessageId === null) return;
+  // A frame still waiting for its turn in the send queue is not posted at all; one on its way is deleted before this resolves.
+  const frameSendOver = takeBackStatusFrameSend(s);
+  if (s.statusMessageId === null) return frameSendOver;
   const id = s.statusMessageId;
   setStatusFrameId(key, null);
   await deleteThreadMessage(key, id);
@@ -15919,7 +15924,12 @@ function armStatusDeferRetry(key: SessionKey, c: StatusCoalesceState): void {
  * Returns `true` if the (first chunk of the) frame reached Telegram, so the
  * coalescer can record it as `lastSentText` and skip a redundant re-send.
  */
-async function sendStatusFrame(key: SessionKey, status: string): Promise<boolean> {
+function sendStatusFrame(key: SessionKey, status: string): Promise<boolean> {
+  return runStatusFrameSend(getThreadMessageState(key), (signal) => postStatusFrame(key, status, signal));
+}
+
+/** {@link sendStatusFrame}'s send; a message it would create is not posted once `signal` aborted (the frame was deleted meanwhile). */
+async function postStatusFrame(key: SessionKey, status: string, signal: AbortSignal): Promise<boolean> {
   const msgState = getThreadMessageState(key);
   // Render-aware split: status frames are sent through `renderAgentHtml` below,
   // which inflates the source past Telegram's cap, so size chunks by their
@@ -15959,16 +15969,16 @@ async function sendStatusFrame(key: SessionKey, status: string): Promise<boolean
         // still points at the message we tried to edit — a concurrent delete may
         // already have moved it. Then create a replacement under the gen guard.
         if (msgState.statusMessageId === editId) setStatusFrameId(key, null);
-        const id = await replyChunkWithFallback(key, firstRendered, chunks[0]);
+        const id = await replyChunkWithFallback(key, firstRendered, chunks[0], { signal });
         landed = await storeOrDiscardCreatedFrame(id);
       }
     } else {
-      const id = await replyChunkWithFallback(key, firstRendered, chunks[0]);
+      const id = await replyChunkWithFallback(key, firstRendered, chunks[0], { signal });
       landed = await storeOrDiscardCreatedFrame(id);
     }
     for (let i = 1; i < chunks.length; i++) {
       const rendered = renderAgentHtml(chunks[i]);
-      const id = await replyChunkWithFallback(key, rendered, chunks[i]);
+      const id = await replyChunkWithFallback(key, rendered, chunks[i], { signal });
       await storeOrDiscardCreatedFrame(id);
     }
   } catch (err) {
@@ -18390,10 +18400,10 @@ const sendMessagesToThread = createSendMessagesToThread<SessionKey>({
   measureRendered: (chunk) => renderAgentHtml(chunk).length,
   landStreamedOutput: landStreamedOutputOfThread,
   // The «🔧 send_messages_to_user» / «🔧 answer_request» frame goes as it goes for real output: a frame still waiting is not
-  // created, a posted one is deleted (TGC-43 #7).
-  dropToolStatus: (key) => {
+  // created, a posted one is deleted (TGC-43 #7). Awaited: one whose create is on its way is deleted before the messages, not after.
+  dropToolStatus: async (key) => {
     supersedeStatusFrames(key);
-    void deleteStatusMessage(key).catch(() => {});
+    await deleteStatusMessage(key).catch(() => {});
   },
 });
 

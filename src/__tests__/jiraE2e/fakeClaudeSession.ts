@@ -297,7 +297,8 @@ import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
  * adds an item, `[todo-id:<id>:<status>]` changes one, `[todo-touch]` confirms the list — sent as ONE `todo_update`
  * call before the turn answers, its outcome logged to `tool-calls.jsonl` (the shared todo registry, as a real agent
  * publishes). A `[tool-name:<name>]` token names the tool call every turn streams before its answer (default `Read`), so the bot's
- * `🔧 <name>` status line can carry markup characters. A `[text-chars:<n>]` token makes the text every turn streams about n
+ * `🔧 <name>` status line can carry markup characters; `[tool-ms:<n>]` makes that tool run n ms before its result and the text
+ * after it (without it all three are written at once, and the text may outrun the status line). A `[text-chars:<n>]` token makes the text every turn streams about n
  * characters long (it ends with `getFakeStreamTextEnd(<label>)`, so a test finds its LAST message): a text past Telegram's
  * 4096 reaches the topic as several messages. Around `answer_request` and `send_messages_to_user` the fake writes what the real
  * CLI writes — the assistant's `tool_use` line BEFORE it calls the tool, the `tool_result` line after it — so the bot sees a
@@ -422,6 +423,8 @@ const profilesArgsRe = /\[profiles-args:(\{[^\]]*\})\]/;
 const skillTokenRe = /\[skill:([A-Za-z0-9:_-]+)\]/g;
 /** `[tool-name:<name>]`: the tool call of the turn's activity carries this name (default `Read`) — the bot's `🔧 <name>` status line shows it. */
 const toolNameRe = /\[tool-name:([^\]]+)\]/;
+/** `[tool-ms:<n>]`: how long that tool runs before its result. */
+const toolRunMsRe = /\[tool-ms:(\d+)\]/;
 const defaultTurnToolName = 'Read';
 const bgCountRe = /\[bg-count:(\d+)\]/;
 const midTurnAnswerRe = /\[midturn-answer:(hidden|text|send-phrase|send)\]/;
@@ -1027,7 +1030,7 @@ async function runTodoTokens(server: McpServerConfig | null, content: string, is
 }
 
 /** R6: what a real turn streams before its answer — a `system/status` frame, a thinking block, a tool call and its result. */
-function emitTurnActivity(sessionId: string, issueKey: string, content: string = ''): void {
+async function emitTurnActivity(sessionId: string, issueKey: string, content: string = ''): Promise<void> {
   writeStdout({ type: 'system', subtype: 'status', status: 'requesting', session_id: sessionId });
   writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: `Looking at ${issueKey}.` } } });
   const toolUseId = `toolu_${randomUUID()}`;
@@ -1037,6 +1040,8 @@ function emitTurnActivity(sessionId: string, issueKey: string, content: string =
     parent_tool_use_id: null,
     session_id: sessionId,
   });
+  const toolRunMs = Number(toolRunMsRe.exec(content)?.[1] ?? '0');
+  if (toolRunMs > 0) await new Promise<void>((resolve) => { setTimeout(resolve, toolRunMs); });
   writeStdout({
     type: 'user',
     message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'no such file' }] },
@@ -1136,7 +1141,7 @@ async function runMidTurnTurn(argv: readonly string[], sessionId: string, conten
     endTurn(sessionId, lastMidTurnAnswer === 'hidden' ? '' : fakeMidTurnAnswerText);
     return;
   }
-  emitTurnActivity(sessionId, issueKey, content);
+  await emitTurnActivity(sessionId, issueKey, content);
   const midTurnContent = await new Promise<string>((resolve) => { midTurnMessageWaiter = resolve; });
   recordTranscriptMessage(sessionId, midTurnContent);
   writeStdout({ type: 'user', message: { role: 'user', content: midTurnContent }, session_id: sessionId });
@@ -1705,14 +1710,14 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     // The wake of a watch whose orchestrator only keeps it: a turn with no tool call and no answer.
     const keepIssueKey = getPromptIssueKey(content) ?? 'unknown';
     appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: requestId ?? null, issueKey: keepIssueKey, isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });
-    emitTurnActivity(sessionId, keepIssueKey, content);
+    await emitTurnActivity(sessionId, keepIssueKey, content);
     endTurn(sessionId, 'The worker is still being watched.');
     return;
   }
   if (watchMode === 'arm-watch' || watchMode === 'arm-status-watch' || watchMode === 'arm-check' || watchMode === 'cancel-watch' || watchMode === 'rearm-watch' || watchMode === 'drop-watch') {
     const watchIssueKey = getPromptIssueKey(content) ?? 'unknown';
     appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: requestId ?? null, issueKey: watchIssueKey, isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });
-    emitTurnActivity(sessionId, watchIssueKey);
+    await emitTurnActivity(sessionId, watchIssueKey);
     const server = getBotMcpServer(argv);
     if (server) await runWatchMode(server, watchMode, watchIssueKey, content);
     // `drop-watch` ends the turn with no answer: a woken agent that drops its watch and says nothing. `rearm-watch` moves on to the next
@@ -1732,7 +1737,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     // A turn without a request (a topic whose view has requests off): logged, so a test can prove none was opened.
     appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: null, issueKey: getPromptIssueKey(content) ?? 'unknown', isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });
     const noRequestIssueKey = getPromptIssueKey(content) ?? 'unknown';
-    emitTurnActivity(sessionId, noRequestIssueKey, content);
+    await emitTurnActivity(sessionId, noRequestIssueKey, content);
     await runTodoTokens(getBotMcpServer(argv), content, noRequestIssueKey);
     await waitTurnWork(content);
     await runLateToolCall(argv, sessionId, content, noRequestIssueKey);
@@ -1777,7 +1782,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
   writeRequestState(requestId, state);
   appendJsonLine(fakeClaudeLogFileNames.turns, { requestId, issueKey: state.issueKey, isRequestPrompt, isPlainTextHidden, supersededRequestIds, turnCount: state.turnCount, pid: process.pid });
 
-  emitTurnActivity(sessionId, state.issueKey, content);
+  await emitTurnActivity(sessionId, state.issueKey, content);
   const isFirstTurn = state.turnCount === 1;
   if (state.mode === 'silent' || (state.mode === 'silent-once' && isFirstTurn)) {
     endTurn(sessionId, 'Thinking about it.');
