@@ -14,9 +14,12 @@ export type WorkerCliKind = 'claude' | 'opencode';
 /** The environment variable that names a `claude` process's account folder. */
 export const claudeConfigDirEnvName = 'CLAUDE_CONFIG_DIR';
 
+/** The home folder of a process: a `claude` with no `CLAUDE_CONFIG_DIR` keeps its login in `.claude` there. */
+const homeEnvName = 'HOME';
+
 /**
  * @name ProcProcess
- * @description One process as the listing reads it: its pid, its DIRECT parent's pid, its command line and the two variables the count
+ * @description One process as the listing reads it: its pid, its DIRECT parent's pid, its command line and the variables the count
  * reads of its environment (`null` when the environment could not be read).
  */
 export interface ProcProcess {
@@ -134,11 +137,23 @@ export function readWorkerCommand(argv: readonly string[]): WorkerCommand | null
 }
 
 /**
+ * @description The folder a `claude` process keeps its login in: its `CLAUDE_CONFIG_DIR`, else `.claude` of ITS home folder — another
+ * home (another instance's, a test's) is another login, not the bot's default account. `null`: neither is known, the default is assumed.
+ */
+function getClaudeProcessConfigDir(env: ProcProcess['env']): string | null {
+  const configDir = env?.[claudeConfigDirEnvName];
+  if (configDir !== undefined) return configDir;
+  const home = env?.[homeEnvName];
+  return home ? path.join(home, '.claude') : null;
+}
+
+/**
  * @description The workers of a process listing, each counted ONCE: two processes with the same session id are one worker, and so is a
  * process whose DIRECT parent is a worker process of the same CLI carrying the same mark (or both none) — the npm launcher and its native
  * child, a `node` running Claude Code under its launcher. A sub-worker launched through a shell or `setsid` has another parent and is a
  * worker of its own. `isBotProcess` leaves out the bot's own conversations (their session ids, their launch settings);
- * `resolveAccount` turns a `claude` process's `CLAUDE_CONFIG_DIR` (`null` = unset) into the bot's account id, `null` when it is none.
+ * `resolveAccount` turns the folder a `claude` process keeps its login in ({@link getClaudeProcessConfigDir}) into the bot's account id,
+ * `null` when it is none.
  */
 export function groupWorkerProcesses(input: {
   processes: readonly ProcProcess[];
@@ -184,13 +199,13 @@ export function groupWorkerProcesses(input: {
     const top = members.find((member) => !pids.includes(member.process.ppid)) ?? members[0];
     const sessionId = members.find((member) => member.command.sessionId !== null)?.command.sessionId ?? null;
     const mark = top.mark ?? members.find((member) => member.mark !== null)?.mark ?? null;
-    const account = top.command.kind === 'claude' ? input.resolveAccount(top.process.env?.[claudeConfigDirEnvName] ?? null) : null;
+    const account = top.command.kind === 'claude' ? input.resolveAccount(getClaudeProcessConfigDir(top.process.env)) : null;
     return { id: sessionId ?? `pid:${top.process.pid}`, pid: top.process.pid, kind: top.command.kind, mark, account };
   });
 }
 
 /** The variables of a process environment the count reads. */
-const readEnvNames: readonly string[] = [claudeConfigDirEnvName, conversationMarkEnvName];
+const readEnvNames: readonly string[] = [claudeConfigDirEnvName, homeEnvName, conversationMarkEnvName];
 
 /** The variables of `readEnvNames` out of a raw `/proc/<pid>/environ`. */
 export function parseProcEnviron(raw: string): Record<string, string> {

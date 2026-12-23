@@ -117,7 +117,8 @@ that is not a json-stream conversation (`--input-format stream-json`: a topic's 
 `claude`, `claude auth status` or `opencode serve`. Two processes with the same session id (`--session-id`, `--resume` / `-r`;
 `--session` / `-s`) are one worker, and so is a process whose DIRECT parent is a worker of the same CLI with the same mark (or both
 none): the npm launcher and its native child. A sub-worker launched through a shell or `setsid` counts on its own. Its id: the session
-id, else `pid:<top pid>`. Its account: `CLAUDE_CONFIG_DIR` (unset or `~/.claude` = `default`, a profile folder = its id), `claude`
+id, else `pid:<top pid>`. Its account: `CLAUDE_CONFIG_DIR`, unset: `.claude` of the process's OWN `HOME` (the bot's `~/.claude` =
+`default`, a profile folder = its id, any other folder = no account of the bot's: another instance's or a test's worker), `claude`
 only — an `opencode run` worker holds no account place. The bot's own conversations never count (their session ids; a `--settings` file
 inside the data dir). Only this OS user's processes; off Linux no workers are counted (one log line). The listing is cached 10 s.
 

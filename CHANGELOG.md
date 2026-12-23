@@ -14,6 +14,8 @@
 
 **The «🔧» line of the agent's own send no longer stays above its pinned answer.** It is removed before the answer is posted.
 
+**A Claude worker started under another home folder no longer takes a place on your main account.** With «Per account at once» set, any `claude -p` of the same system user that named no account folder counted as the main account's, also one signed in elsewhere, so new work went to another account or waited for no reason.
+
 ## 4.16.0 — 2026-12-24
 
 **Charness can now balance task agents across Jira projects, so one project no longer takes every slot.** Turn it on with «⚖️ Balance projects» in `/task_agents` in General (or `taskAgents.projectBalance` in `settings.json`). A project with nothing running then goes first within its priority. Its first waiting issue gets one comment from the AI that offers its requester a slot now, by pausing the most recently started issue of a project that runs several. «take the slot» does it; «not urgent» or no reply keeps the queue order. `/task_agents` also shows the running issues by project.

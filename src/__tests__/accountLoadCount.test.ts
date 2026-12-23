@@ -109,12 +109,28 @@ describe('groupWorkerProcesses', () => {
     ], ['bot-session']);
     assert.deepEqual(workers.map((worker) => worker.id), ['u-1', 'u-2', 'pid:12']);
   });
+
+  it('a claude worker with no `CLAUDE_CONFIG_DIR` runs on the account of ITS home folder: one under another home is not on the bot\'s default account', () => {
+    const workers = groupWorkerProcesses({
+      processes: [
+        proc(10, 1, ['claude', '-p', '--session-id', 'own-home'], { HOME: '/home/user' }),
+        proc(11, 1, ['claude', '-p', '--session-id', 'other-home'], { HOME: '/home/other' }),
+        proc(12, 1, ['claude', '-p', '--session-id', 'named'], { HOME: '/home/other', CLAUDE_CONFIG_DIR: '/data/profiles/work' }),
+        proc(13, 1, ['claude', '-p', '--session-id', 'no-home'], {}),
+        proc(14, 1, ['claude', '-p', '--session-id', 'unreadable'], null),
+      ],
+      isBotProcess: () => false,
+      // As the bot resolves it: unset or its own `~/.claude` = the default account, a profile folder = its id, anything else none.
+      resolveAccount: (configDir) => (configDir === null || configDir === '/home/user/.claude' ? 'default' : configDir === '/data/profiles/work' ? 'work' : null),
+    });
+    assert.deepEqual(workers.map(({ id, account }) => [id, account]), [['own-home', 'default'], ['other-home', null], ['named', 'work'], ['no-home', 'default'], ['unreadable', 'default']]);
+  });
 });
 
 describe('/proc reading', () => {
-  it('reads the parent pid past a command name with spaces and parentheses, and only the two variables of the environment', () => {
+  it('reads the parent pid past a command name with spaces and parentheses, and only the variables of the environment the count needs', () => {
     assert.equal(parseProcStatParentPid('123 (claude (x) y) S 77 123 123 0'), 77);
-    assert.deepEqual(parseProcEnviron(`PATH=/bin\0CLAUDE_CONFIG_DIR=/p/work\0${conversationMarkEnvName}=${markX}\0SECRET=x\0`), { CLAUDE_CONFIG_DIR: '/p/work', [conversationMarkEnvName]: markX });
+    assert.deepEqual(parseProcEnviron(`PATH=/bin\0HOME=/home/user\0CLAUDE_CONFIG_DIR=/p/work\0${conversationMarkEnvName}=${markX}\0SECRET=x\0`), { HOME: '/home/user', CLAUDE_CONFIG_DIR: '/p/work', [conversationMarkEnvName]: markX });
   });
 
   it('lists the worker candidates of a /proc tree with their parent and environment; a missing root lists nothing (null)', () => {

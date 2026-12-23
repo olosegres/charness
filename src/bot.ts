@@ -10166,7 +10166,7 @@ function checkIsBotAgentProcess(listed: ProcProcess, command: WorkerCommand): bo
   return settingsPath !== null && path.resolve(settingsPath).startsWith(`${path.resolve(resolveDataDir())}${path.sep}`);
 }
 
-/** A worker's `CLAUDE_CONFIG_DIR` → the bot's account id: unset or `~/.claude` = `default`, a profile folder = its id, anything else none. */
+/** The folder a worker keeps its login in → the bot's account id: unknown or the bot's own `~/.claude` = `default`, a profile folder = its id, anything else none. */
 function resolveWorkerAccount(configDir: string | null): string | null {
   if (configDir === null || checkIsSameClaudeConfigDir(configDir, resolveHomeClaudeDir())) return defaultClaudeProfileName;
   return resolveClaudeProfileNameForDir(configDir);
