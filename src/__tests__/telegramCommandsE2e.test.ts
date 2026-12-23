@@ -1283,10 +1283,11 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
       const [quitTurn] = getAgentTurns(slowQuitPromptLabel);
       const launchesBefore = getSessionLaunches().length;
 
-      await topic.sendAndAwaitReply('/quit', 'stopped');
+      const stoppedNotice = await topic.sendAndAwaitReply('/quit', 'stopped');
       assert.equal(checkIsProcessAlive(quitTurn.pid), false, '«stopped» is said once the process is gone');
       await topic.sendAndAwaitReply('/claude', 'ready in');
-      assert.ok(!topic.listMessages().some((message) => message.text.includes('already running')), 'nothing is «already running» after «stopped»');
+      // Only what came after «stopped»: an earlier step makes the running agent say it on purpose.
+      assert.ok(!topic.listMessages().some((message) => message.message_id > stoppedNotice.message_id && message.text.includes(alreadyRunningText)), 'nothing is «already running» after «stopped»');
       assert.equal(getSessionLaunches().length, launchesBefore + 1, 'the /claude started a fresh session');
     } finally {
       fs.rmSync(exitDelayPath, { force: true });
