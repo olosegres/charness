@@ -421,6 +421,54 @@ describe('a request of a topic this instance does not serve now waits', () => {
     await assertWokenOnceServed(engine, ledger, request.id);
   });
 
+  /** The turn's end is reported by the adapter (json-stream Claude), ahead of the poll. */
+  async function endTurnSilentlyByAdapter(engine: RequestWakeUpEngine): Promise<void> {
+    probe = { isActive: true, isBusy: true, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.pollWatchedTurns();
+    probe = { ...probe, isBusy: false };
+    await engine.deliverOrHandOverWake(topicKey, await engine.settleEndedTurnsOf(topicKey));
+  }
+
+  it('a second silent turn whose end the adapter reports there decides nothing; the prompt it took in is still marked', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, { checkIsTopicServed: () => isServed });
+    const request = await ledger.createRequest(topicKey, { kind: 'message', attributes: {} });
+    await engine.trackForwardedTurn(topicKey, request.id, { isRequestPrompt: true });
+    await endTurnSilentlyByAdapter(engine);
+    assert.deepEqual(wakeUps, [{ requestId: request.id, reason: 'silentTurn' }], 'served: the first silent turn is reminded');
+    await ledger.updateOpenRequest(request.id, { isPromptTakenIn: undefined });
+    await engine.trackForwardedTurn(topicKey, request.id, { isRequestPrompt: true });
+
+    isServed = false;
+    // No poll sees this turn: the settle alone marks and decides.
+    probe = { isActive: true, isBusy: false, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    await engine.deliverOrHandOverWake(topicKey, await engine.settleEndedTurnsOf(topicKey));
+
+    const waiting = ledger.getNewestOpenRequest(topicKey);
+    assert.deepEqual(engine.getWatchedRequestIdsOf(topicKey), [], 'the turn was read as ended');
+    assert.equal(waiting?.isPromptTakenIn, true);
+    assert.equal(waiting?.silentTurnCount, 1, 'the turn there is not counted');
+    assert.equal(wakeUps.length, 1);
+    await assertWokenOnceServed(engine, ledger, request.id);
+  });
+
+  it('at the wake-up cap a turn whose end the adapter reports there gives nothing up; the alert comes once the topic is served', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, { checkIsTopicServed: () => isServed });
+    const request = await ledger.createRequest(topicKey, { kind: 'message', attributes: {} });
+    await ledger.updateOpenRequest(request.id, { wakeCount: maxWakeUpsPerRequest });
+    await engine.trackForwardedTurn(topicKey, request.id, { isRequestPrompt: true });
+    isServed = false;
+    await endTurnSilentlyByAdapter(engine);
+    assert.deepEqual(alerts, [], 'no alert where nobody can read it');
+    assert.equal(ledger.getNewestOpenRequest(topicKey)?.isWakeStopped, false, 'not given up');
+
+    isServed = true;
+    nowMs += backstopMs;
+    await engine.sweepUnwatchedRequests();
+    assert.deepEqual(alerts, [{ requestId: request.id, reason: 'wakeCap' }]);
+  });
+
   it('a wake-up on its way when the topic is closed gives nothing up', async () => {
     const ledger = await createLedger();
     const engine = createEngine(ledger, { checkIsTopicServed: () => isServed });

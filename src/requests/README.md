@@ -555,7 +555,8 @@ match a process the prompt was not written to:
   after a progress note, and nothing else changes: not given up (no alert, `isWakeStopped` stays false — the task-agent slot
   and the issue updates stay), only the backstop wakes it then. Requests nobody watches get a backstop wake (`getRequestBackstopMs`).
 - **A topic this instance does not serve now** (`checkIsTopicServed`; `devOnlyTopic` / `ignoredTopics`): its requests wait. They are neither
-  swept nor woken, a turn that ends there decides nothing, and a wake that fails there is no `wakeFailed` give-up; once the topic is
+  swept nor woken, a turn that ends there decides nothing, whoever reports its end (the poll or the adapter: `persistDecision` drops
+  every decision made there), and a wake that fails there is no `wakeFailed` give-up; once the topic is
   served, the backstop takes them.
 - **A tracker's rules have no clock** (`WakeUpRuleSet` `tracker`, the engine's `getWakeUpRules` port; `bot.ts` gives it every
   non-Telegram conversation, a Telegram topic keeps `topic`). The agent's OWN pending work holds a tracker's turn open

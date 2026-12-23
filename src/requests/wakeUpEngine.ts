@@ -928,8 +928,8 @@ export class RequestWakeUpEngine {
       return;
     }
     this.watched.delete(turn.requestId);
-    // A dead session is not a turn end: the backstop resumes it later. Nor is one in a topic that is not served: the request waits.
-    if (turnState === 'sessionGone' || !this.checkIsServed(turn.key)) return;
+    // A dead session is not a turn end: the backstop resumes it later.
+    if (turnState === 'sessionGone') return;
     await this.applyDecision(turn.key, request, this.decideWatchedTurnEnd(turn, request, probe));
   }
 
@@ -1063,9 +1063,10 @@ export class RequestWakeUpEngine {
   /**
    * Persist `decision` (an alert is raised here too) and resolve the delivery of its wake-up, or `null` when it decided none or the
    * request changed meanwhile. Split from the delivery so a settle before a write can persist at once and deliver after the write.
+   * Every decision that can give a request up passes here, so here one in a topic that is not served is dropped: nothing stored, no alert.
    */
   private async persistDecision(key: SessionKey, request: OpenRequestState, decision: WakeUpDecision): Promise<(() => Promise<void>) | null> {
-    if (decision.kind === 'none') return null;
+    if (decision.kind === 'none' || !this.checkIsServed(key)) return null;
     if (decision.kind === 'quiet' && decision.isRequestSettled === true) {
       // The alarm's own request, left unanswered by an agent with nothing to report: closed without a word, never woken at the backstop.
       await this.deps.ledger.closeRequest(request.id, 'cancelled');
