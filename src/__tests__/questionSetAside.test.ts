@@ -73,6 +73,8 @@ interface Harness {
   sentQuestions: Array<{ question: OpenCodeQuestion; keyboard: InlineKeyboardMarkup | undefined; messageId: number }>;
   silentPins: number[];
   pushedMessageIds: number[];
+  /** The ids put on the record of the agent's messages (`reply_to`). */
+  agentMessageIds: number[];
   /** The questions the module handed back to be posted as new waiting ones (`postQuestionAnew`). */
   postedAnew: OpenCodePendingQuestion[];
   /** Resolves once everything queued in the question lifecycle queue so far has run, and what follows it. */
@@ -115,6 +117,7 @@ function createHarness(options: {
   const sentQuestions: Harness['sentQuestions'] = [];
   const silentPins: number[] = [];
   const pushedMessageIds: number[] = [];
+  const agentMessageIds: number[] = [];
   const postedAnew: OpenCodePendingQuestion[] = [];
   let nextPostedMessageId = 900;
   const queue = createSerialQueue();
@@ -161,6 +164,7 @@ function createHarness(options: {
       getSetAsideQuestions: () => Object.fromEntries(savedRecords),
       setSetAsideQuestions: async (_key, records) => { savedRecords.set(keyString, [...records]); },
       pushMessageId: async (_key, messageId) => { pushedMessageIds.push(messageId); },
+      recordAgentMessageIds: async (_key, messageIds) => { agentMessageIds.push(...messageIds); },
     }),
     withThreadLocale: (_key, run) => run(),
     pendingQuestions,
@@ -191,7 +195,7 @@ function createHarness(options: {
     postQuestionAnew: (_key, questionData) => { postedAnew.push(questionData); },
   };
   const settle = async (): Promise<void> => { await queue.run(async () => {}); await sleep(0); };
-  return { ports, setAside: createQuestionSetAside(ports), pendingQuestions, events, adapterCalls, surfaceCalls, edits, closes, unpins, cleared, savedRecords, savedPending, markedNewMessage, state: harnessState, delivered, replies, get resyncs() { return harnessHolder.resyncs; }, resyncRequestIds: harnessHolder.resyncRequestIds, sentQuestions, silentPins, pushedMessageIds, postedAnew, settle };
+  return { ports, setAside: createQuestionSetAside(ports), pendingQuestions, events, adapterCalls, surfaceCalls, edits, closes, unpins, cleared, savedRecords, savedPending, markedNewMessage, state: harnessState, delivered, replies, get resyncs() { return harnessHolder.resyncs; }, resyncRequestIds: harnessHolder.resyncRequestIds, sentQuestions, silentPins, pushedMessageIds, agentMessageIds, postedAnew, settle };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -247,6 +251,16 @@ describe('setPendingQuestionAside', () => {
     assert.deepEqual(harness.closes, []);
   });
 
+  it('tells the agent the id of the question\'s message and records it, so a later reminder can reply to it', async () => {
+    const harness = createHarness();
+    harness.pendingQuestions.set(keyString, createPending('req_a'));
+
+    await harness.setAside.setPendingQuestionAside(key, 'req_a');
+
+    assert.match(harness.adapterCalls[0].text, /\nIts message id is 500: use it as reply_to if you mention this question later\.$/);
+    assert.deepEqual(harness.agentMessageIds, [500]);
+  });
+
   it('keeps both messages of a re-posted question: the live copy and the original it left up', async () => {
     const harness = createHarness();
     harness.pendingQuestions.set(keyString, createPending('req_a', { messageId: 250, originalMessageId: 150 }));
@@ -275,7 +289,7 @@ describe('setPendingQuestionAside', () => {
     await harness.setAside.setPendingQuestionAside(key, 'req_a');
 
     assert.deepEqual(harness.adapterCalls[0].givenAnswers, [['Push now'], null]);
-    assert.match(harness.adapterCalls[0].text, /\(Answers already given in this call: "Push the fix to main now, or wait for the review\?" = "Push now"\.\)$/);
+    assert.match(harness.adapterCalls[0].text, /\(Answers already given in this call: "Push the fix to main now, or wait for the review\?" = "Push now"\.\)\nIts message id is 500: /);
     assert.deepEqual(harness.edits[0].keyboard?.inline_keyboard.map((row) => row.length), [1, 1, 1], 'the buttons are the second question\'s three options');
   });
 
@@ -624,6 +638,8 @@ describe('answerQuestionAskedAgain — the agent asks a question whose set-aside
     assert.equal(harness.adapterCalls.length, 1);
     assert.equal(harness.adapterCalls[0].requestId, 'req_b', 'the question the agent holds now');
     assert.match(harness.adapterCalls[0].text, /^\[Charness\] This question is still open: the user has not answered it yet \(asked /);
+    assert.match(harness.adapterCalls[0].text, /\nIts message id is 500: use it as reply_to /);
+    assert.deepEqual(harness.agentMessageIds, [500]);
     assert.ok(harness.adapterCalls[0].text.includes('This is NOT an answer.'));
     assert.ok(harness.adapterCalls[0].text.includes('do not ask it again and do not wait for it'));
     assert.deepEqual(harness.adapterCalls[0].givenAnswers, [null]);
@@ -666,7 +682,7 @@ describe('answerQuestionAskedAgain — the agent asks a question whose set-aside
     await harness.settle();
 
     assert.deepEqual(harness.adapterCalls[0].givenAnswers, [['Push now'], null]);
-    assert.match(harness.adapterCalls[0].text, /\(Answers already given in this call: "Push the fix to main now, or wait for the review\?" = "Push now"\.\)$/);
+    assert.match(harness.adapterCalls[0].text, /\(Answers already given in this call: "Push the fix to main now, or wait for the review\?" = "Push now"\.\)\nIts message id is 500: /);
   });
 
   it('the questions still open, asked again alone, are answered the same way, with nothing given for them', async () => {

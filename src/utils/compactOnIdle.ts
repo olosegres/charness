@@ -723,13 +723,21 @@ export const compactionOpenWorkGuidance =
 export const compactionSkillsAndChecklistGuidance = `${compactionSkillsBlockGuidance} ${compactionSkillsGuidance} ${compactionChecklistGuidance}`;
 
 /**
- * @description The resume guidance WITHOUT the self-review section: the open-work section, the loaded-skills block, the loaded
+ * @description The questions that still wait for the user's answer, with the ids of their messages: the continuing session needs an id
+ * to remind with a reply to the question (`reply_to`). It asks inside the open-work section, so that section stays the first thing of
+ * the summary. A tracker's session reads it too, where no result names a message id, hence «if a tool result named one».
+ */
+export const compactionWaitingQuestionsGuidance =
+  'In the section on open work that opens the summary, also list every question the agent asked the user that still waits for an answer, each with its message id if a tool result named one (copy the number exactly), so a later reminder can reply to it.';
+
+/**
+ * @description The resume guidance WITHOUT the self-review section: the waiting questions' ids, the open-work section, the loaded-skills block, the loaded
  * skills and the next-steps checklist. What a compaction asks for while `/compact_self_review` is off, and the part every variant
  * of {@link compactionResumeGuidance} carries — so the one text the `PreCompact` hook matches to skip a compaction that already
  * holds the guidance, whichever variant the bot sent. The open-work sentence goes AHEAD of
  * {@link compactionSkillsAndChecklistGuidance}, so that older text stays a contiguous part of this one.
  */
-export const compactionResumeGuidanceWithoutGaps = `${compactionOpenWorkGuidance} ${compactionSkillsAndChecklistGuidance}`;
+export const compactionResumeGuidanceWithoutGaps = `${compactionWaitingQuestionsGuidance} ${compactionOpenWorkGuidance} ${compactionSkillsAndChecklistGuidance}`;
 
 /**
  * @description What the continuing session needs from EVERY compaction summary — the
@@ -751,6 +759,7 @@ export const compactionResumeGuidanceWithoutGaps = `${compactionOpenWorkGuidance
  * as its old text does. The open-work sentence was added ahead of {@link compactionSkillsAndChecklistGuidance} for the same
  * reason: such a process's hook still finds its text in a bot-issued instruction and adds nothing, but the overflow
  * compactions its CLI runs by itself get its old text, without the open-work section, until it stops at its idle mark.
+ * The waiting-questions sentence went ahead of the open-work sentence in the same way.
  */
 export const compactionResumeGuidance = `${compactionGapsGuidance} ${compactionResumeGuidanceWithoutGaps}`;
 

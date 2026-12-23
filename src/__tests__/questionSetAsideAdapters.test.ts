@@ -67,7 +67,7 @@ describe('json-stream: setQuestionAside denies the question with the text and le
     const { adapter, session, frames } = createAdapterBlockedOnQuestion();
     assert.equal(session.pendingQuestion?.requestId, 'req_ask', 'precondition: the agent is blocked on the question');
     assert.equal(fs.existsSync(session.paths.questionFile), true, 'precondition: the question is kept for a restart');
-    const text = buildQuestionSetAsideText({ questions: session.pendingQuestion?.questions ?? [], answers: [null, null], askedAtMs, nowMs: setAsideAtMs });
+    const text = buildQuestionSetAsideText({ messageId: null, questions: session.pendingQuestion?.questions ?? [], answers: [null, null], askedAtMs, nowMs: setAsideAtMs });
 
     // Called the way the bot calls it, through the backend-neutral contract (which also carries the answers given so far).
     const backendNeutralAdapter: AgentAdapter = adapter;
@@ -218,7 +218,7 @@ describe('OpenCode: setQuestionAside replies with the text as the custom answer 
 
   it('replies to the question\'s own instance with the text as the answer of every question left open', () => {
     const { adapter, apiCalls } = createAdapterBlockedOnQuestion();
-    const text = buildQuestionSetAsideText({ questions: twoQuestions, answers: [null, null], askedAtMs, nowMs: setAsideAtMs });
+    const text = buildQuestionSetAsideText({ messageId: null, questions: twoQuestions, answers: [null, null], askedAtMs, nowMs: setAsideAtMs });
 
     assert.equal(adapter.setQuestionAside(key, requestId, text, [null, null]), true, 'the bot is told the question was set aside');
 

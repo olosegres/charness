@@ -82,6 +82,8 @@ export interface QuestionSetAsideTextInput {
   /** One slot per question: the answer given before the wait ended, `null` while open. */
   answers: (string[] | null)[];
   askedAtMs: number;
+  /** The id of the question's message in the topic, `null` when its post never landed. */
+  messageId: number | null;
   /** The moment the text is written: the end of the wait (or of an earlier set-aside, for the question asked again). */
   nowMs: number;
   /** The agent asked a question whose set-aside copy is still open: told it is the same one, not a new one. */
@@ -92,7 +94,8 @@ export interface QuestionSetAsideTextInput {
  * @description The text the agent gets as the result of its question when the wait ends: Claude's `can_use_tool` deny
  * message, OpenCode's custom answer of every question left open. It says the truth — nobody answered, the question stays
  * open, the answer arrives later as a message — and tells the agent to go on, so its turn does not stop on the tool call.
- * Answers given before the wait ended are named, so the agent does not lose them.
+ * Answers given before the wait ended are named, so the agent does not lose them. The question's message id closes the text:
+ * with it the agent's reminder is a reply to the question (`reply_to`).
  */
 export function buildQuestionSetAsideText(input: QuestionSetAsideTextInput): string {
   const asked = formatLocalClockWithDateIfNotToday(input.askedAtMs, input.nowMs);
@@ -108,6 +111,7 @@ export function buildQuestionSetAsideText(input: QuestionSetAsideTextInput): str
     'Go on with work that does not depend on it; if nothing is left, end your turn.',
     'Their answer, when it comes, arrives as a new message headed "[Late answer to your question …]".',
     ...(givenAnswers ? [givenAnswers] : []),
+    ...(input.messageId === null ? [] : [`Its message id is ${input.messageId}: use it as reply_to if you mention this question later.`]),
   ].join('\n');
 }
 

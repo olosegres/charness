@@ -58,7 +58,7 @@ type SetAsideNoteState = 'wentOn' | 'unconfirmed';
  */
 export interface QuestionSetAsidePorts extends Pick<BotCore, 'withThreadLocale' | 'authoriseSpeaker' | 'replyToThread'> {
   /** The state store (assigned at boot): the saved set-aside records and the counter their ids come from. */
-  getState: () => Pick<StateStore, 'takeNextSetAsideQuestionSequence' | 'getSetAsideQuestions' | 'setSetAsideQuestions' | 'pushMessageId'>;
+  getState: () => Pick<StateStore, 'takeNextSetAsideQuestionSequence' | 'getSetAsideQuestions' | 'setSetAsideQuestions' | 'pushMessageId' | 'recordAgentMessageIds'>;
   pendingQuestions: Map<string, PendingQuestionState>;
   getThreadAdapter: (key: SessionKey) => Pick<AgentAdapter, 'setQuestionAside' | 'resyncOpenQuestion' | 'surfaceOpenQuestion'>;
   runQuestionLifecycleOp: <TResult>(key: SessionKey, op: () => Promise<TResult>) => Promise<TResult>;
@@ -243,7 +243,7 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
       if (!pending || pending.data.requestId !== requestId) return false;
       const nowMs = Date.now();
       const askedAtMs = pending.askedAt ?? nowMs;
-      const text = buildQuestionSetAsideText({ questions: pending.data.questions, answers: pending.answers, askedAtMs, nowMs });
+      const text = buildQuestionSetAsideText({ questions: pending.data.questions, answers: pending.answers, askedAtMs, nowMs, messageId: pending.messageId });
       const recordId = createSetAsideQuestionId(sequence);
       // The adapter checks the request id once more, against the question it holds.
       if (!adapter.setQuestionAside(key, requestId, text, pending.answers, handleReplySettled(key, requestId, recordId))) {
@@ -268,6 +268,7 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
       await released;
       const { records, evicted } = addSetAsideQuestion(getSetAsideRecords(key), record);
       await getState().setSetAsideQuestions(key, records);
+      await recordQuestionMessage(key, record.messageId);
 
       await showQuestionSetAside(key, record);
       for (const closedRecord of evicted) await closeSetAsideRecord(key, closedRecord, 'unanswered');
@@ -418,8 +419,23 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
     const found = getSetAsideRecordAskedAgain(getSetAsideRecords(key), questionData.questions);
     if (!found) return false;
     const { record, answers } = found;
-    const text = buildQuestionSetAsideText({ questions: record.questions, answers: record.answers, askedAtMs: record.askedAt, nowMs: Date.now(), isAlreadyOpen: true });
-    return getThreadAdapter(key).setQuestionAside?.(key, questionData.requestId, text, answers, handleReplySettled(key, questionData.requestId, record.id)) === true;
+    const text = buildQuestionSetAsideText({ questions: record.questions, answers: record.answers, askedAtMs: record.askedAt, nowMs: Date.now(), messageId: record.messageId, isAlreadyOpen: true });
+    const isTold = getThreadAdapter(key).setQuestionAside?.(key, questionData.requestId, text, answers, handleReplySettled(key, questionData.requestId, record.id)) === true;
+    if (isTold) await recordQuestionMessage(key, record.messageId);
+    return isTold;
+  }
+
+  /**
+   * The question's message is the agent's own words: the agent was told its id, so a later `reply_to` may name it. A record that
+   * cannot be written only costs that link.
+   */
+  async function recordQuestionMessage(key: SessionKey, messageId: number | null): Promise<void> {
+    if (messageId === null) return;
+    try {
+      await getState().recordAgentMessageIds(key, [messageId]);
+    } catch (error) {
+      console.warn(`[questionSetAside] ${keyToString(key)}: the question's message id was not recorded, a reply_to cannot name it — ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /**

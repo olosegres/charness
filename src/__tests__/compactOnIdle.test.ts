@@ -48,6 +48,7 @@ import {
   compactionNoGapsLine,
   compactionResumeGuidance,
   compactionResumeGuidanceWithoutGaps,
+  compactionWaitingQuestionsGuidance,
   compactionOpenWorkGuidance,
   compactionSkillsAndChecklistGuidance,
   getCompactionResumeGuidance,
@@ -567,7 +568,15 @@ test('getCompactionResumeGuidance: both variants ask for the open-work section, 
     assert.ok(guidance.indexOf(compactionOpenWorkGuidance) < guidance.indexOf(compactionSkillsBlockGuidance), `open work before the skills block (section: ${isWithInstructionGaps})`);
     assert.ok(guidance.endsWith(compactionChecklistGuidance), `the checklist still ends it (section: ${isWithInstructionGaps})`);
   }
-  assert.equal(compactionResumeGuidanceWithoutGaps, `${compactionOpenWorkGuidance} ${compactionSkillsAndChecklistGuidance}`);
+  assert.equal(compactionResumeGuidanceWithoutGaps, `${compactionWaitingQuestionsGuidance} ${compactionOpenWorkGuidance} ${compactionSkillsAndChecklistGuidance}`);
+});
+
+test('getCompactionResumeGuidance: both variants keep the ids of the questions that still wait, in the section that opens the summary', () => {
+  for (const isWithInstructionGaps of [true, false]) {
+    assert.ok(getCompactionResumeGuidance(isWithInstructionGaps).includes(compactionWaitingQuestionsGuidance), `section: ${isWithInstructionGaps}`);
+  }
+  assert.match(compactionWaitingQuestionsGuidance, /In the section on open work that opens the summary/);
+  assert.match(compactionWaitingQuestionsGuidance, /message id/);
 });
 
 test('buildCompactionInstruction: the idle compaction asks for the open-work section too, before its closing section', () => {
@@ -734,7 +743,7 @@ test('compactionGapsGuidance: its markers are distinct from the closing section\
 
 test('compactionResumeGuidance: the self-review section, the open-work section, the skills block, the skills sentence, then the checklist — the one text every compaction path carries', () => {
   assert.equal(compactionSkillsAndChecklistGuidance, `${compactionSkillsBlockGuidance} ${compactionSkillsGuidance} ${compactionChecklistGuidance}`);
-  assert.equal(compactionResumeGuidanceWithoutGaps, `${compactionOpenWorkGuidance} ${compactionSkillsAndChecklistGuidance}`);
+  assert.equal(compactionResumeGuidanceWithoutGaps, `${compactionWaitingQuestionsGuidance} ${compactionOpenWorkGuidance} ${compactionSkillsAndChecklistGuidance}`);
   assert.equal(compactionResumeGuidance, `${compactionGapsGuidance} ${compactionResumeGuidanceWithoutGaps}`);
   // The hook of the current text skips a compaction by finding the part every variant carries.
   assert.ok(compactionResumeGuidance.includes(compactionResumeGuidanceWithoutGaps), 'the variant without the section is a contiguous substring');
