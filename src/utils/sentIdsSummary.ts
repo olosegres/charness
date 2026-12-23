@@ -10,6 +10,12 @@ export interface SentItem {
   messageId: number;
 }
 
+/**
+ * How the `reply_to` of a send call ended: `linked` — the first text that landed is a reply to the message asked for; `lost` — Telegram
+ * sent it without the link (that message is most likely deleted).
+ */
+export type ReplyOutcome = 'linked' | 'lost';
+
 /** The most ids a result lists one by one; past it, the first and the last stand for them, so a long digest stays one short line. */
 const maxListedSentIds = 10;
 

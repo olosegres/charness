@@ -298,7 +298,7 @@ import { splitMessage, MAX_MESSAGE_LEN } from './connectors/telegram/messageSpli
 import { buildFoldedMessage } from './connectors/telegram/foldedMessage';
 import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMessages';
 import { addPendingOutput, checkHasPendingOutput, checkShouldMarkNewMessageAfterTurnEnd, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
-import { getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
+import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
 import { checkIsTelegramFailureRetryable, getFailedSendOutcome, getSendFailureReason } from './connectors/telegram/telegramFailureRetry';
 import { callTelegramAtBoot } from './connectors/telegram/bootTelegramCall';
 import { releasePinnedNoticeSlot, surfacePinnedNotice, type PinnedNoticePorts, type PinnedNoticeSlots } from './connectors/telegram/pinnedNoticeSlot';
@@ -4785,6 +4785,11 @@ interface ReplyToThreadOptions {
    * agent chunk, a sub-agent frame, a pairing message).
    */
   plainFallbackText?: string;
+  /**
+   * The message of the topic this one replies to. Telegram may send it without the link (a deleted target): the outcome of
+   * {@link replyToThreadDetailed} then says so (`isReplyLost`).
+   */
+  replyToMessageId?: number;
 }
 
 async function replyToThread(
@@ -4820,10 +4825,12 @@ async function replyToThreadDetailed(
 
   // A sent message is tracked for `/clear_messages`, and a `/bind` picker is remembered to be closed by the next bind or leave.
   const trackSent = async (sent: unknown): Promise<ThreadSendOutcome> => {
-    const messageId = (sent as { message_id: number }).message_id;
+    const sentMessage = sent as { message_id: number; reply_to_message?: { message_id: number } };
+    const messageId = sentMessage.message_id;
     await state.pushMessageId(key, messageId);
     if (checkIsBindPickerExtra(extra)) openBindMessages.remember(keyToString(key), messageId, Date.now());
-    return { kind: 'sent', messageId };
+    const isReplyLost = options.replyToMessageId !== undefined && checkIsReplyLost(sentMessage, options.replyToMessageId);
+    return { kind: 'sent', messageId, ...(isReplyLost ? { isReplyLost } : {}) };
   };
   // A send the Bot API did not answer in time may have landed: it is reported, never sent again (no plain retry either).
   const reportUnknown = (error: SendOutcomeUnknownError): ThreadSendOutcome => {
@@ -4833,8 +4840,13 @@ async function replyToThreadDetailed(
 
   // The plain twin goes out in place of `text` when Telegram refuses the markup: it is as much a secret, and the trace must not quote it.
   const releaseSecret = options.isSecret ? markOutboundTextsSecret([text, options.plainFallbackText]) : null;
+  // `allow_sending_without_reply`: a deleted target must not lose the message.
+  const linkedExtra: Record<string, unknown> = {
+    ...(extra as Record<string, unknown>),
+    ...(options.replyToMessageId === undefined ? {} : { reply_parameters: { message_id: options.replyToMessageId, allow_sending_without_reply: true } }),
+  };
   try {
-    return await trackSent(await sendOnce(buildSendExtra(key, extra)));
+    return await trackSent(await sendOnce(buildSendExtra(key, linkedExtra)));
   } catch (e) {
     if (options.signal?.aborted && checkIsAbortError(e)) return { kind: 'failed', isRetryable: false, isCancelled: true };
     if (checkIsSendOutcomeUnknownError(e)) return reportUnknown(e);
@@ -4853,7 +4865,7 @@ async function replyToThreadDetailed(
       console.warn(
         `[send] ${keyToString(key)} markdown parse failed (${desc}); retrying as plain text`,
       );
-      const plainExtra = { ...(extra as Record<string, unknown>) };
+      const plainExtra = { ...linkedExtra };
       delete plainExtra.parse_mode;
       try {
         return await trackSent(await sendOnce(buildSendExtra(key, plainExtra), options.plainFallbackText ?? text));
@@ -5479,20 +5491,29 @@ async function replyChunkWithFallback(
  * is NOT sent again as plain text — it may already be in the topic. With `isRetriedByCaller` neither is a failure that may pass: the
  * message may have landed (`isPossiblyLanded`), so the caller decides whether it goes out again. A chunk still waiting for its turn when
  * `signal` aborts is taken back (`isCancelled`), its plain twin included.
+ *
+ * With `replyToMessageId` the chunk is a reply to it. Telegram may refuse the reply itself, so the last plain attempt goes without
+ * the link and says so (`isReplyLost`): a message is never lost for its reply, and no error text is read to tell the cause.
  */
 async function replyChunkDetailed(
   key: SessionKey,
   renderedHtml: string,
   plainFallback: string,
-  { replyMarkup, isRetriedByCaller = false, signal }: { replyMarkup?: InlineKeyboardMarkup; isRetriedByCaller?: boolean; signal?: AbortSignal } = {},
+  {
+    replyMarkup,
+    isRetriedByCaller = false,
+    signal,
+    replyToMessageId,
+  }: { replyMarkup?: InlineKeyboardMarkup; isRetriedByCaller?: boolean; signal?: AbortSignal; replyToMessageId?: number } = {},
 ): Promise<ThreadSendOutcome> {
   if (!checkIsTelegramPrimitiveKey(key, 'replyChunkWithFallback')) return { kind: 'failed', isRetryable: false };
   const markupExtra = replyMarkup ? { reply_markup: replyMarkup } : {};
   // Telegram refusing the markup is answered INSIDE replyToThread, with the plain twin — without it the retry would show the tags.
-  const outcome = await replyToThreadDetailed(key, renderedHtml, { parse_mode: 'HTML', ...markupExtra }, { plainFallbackText: plainFallback, signal });
+  const outcome = await replyToThreadDetailed(key, renderedHtml, { parse_mode: 'HTML', ...markupExtra }, { plainFallbackText: plainFallback, signal, replyToMessageId });
   if (outcome.kind !== 'failed') return outcome;
   if (outcome.isCancelled || (isRetriedByCaller && outcome.isRetryable)) return outcome;
-  return replyToThreadDetailed(key, plainFallback, markupExtra, { signal });
+  const plainOutcome = await replyToThreadDetailed(key, plainFallback, markupExtra, { signal });
+  return replyToMessageId !== undefined && plainOutcome.kind === 'sent' ? { ...plainOutcome, isReplyLost: true } : plainOutcome;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -18399,7 +18420,7 @@ const sendMessagesToThread = createSendMessagesToThread<SessionKey>({
       return { ok: false, error: `invalid threadKey "${threadKeyStr}"` };
     }
   },
-  sendChunk: async (key, chunk, signal) => getMessageChunkOutcome(await replyChunkDetailed(key, renderAgentHtml(chunk), chunk, { isRetriedByCaller: true, signal })),
+  sendChunk: async (key, chunk, signal, replyToMessageId) => getMessageChunkOutcome(await replyChunkDetailed(key, renderAgentHtml(chunk), chunk, { isRetriedByCaller: true, signal, replyToMessageId })),
   // Reuse the SAME secure file-send pipeline as `send_file_to_user` for an
   // attachment item — no second pipeline, no duplicated path-safety.
   sendFiles: sendFilesToThread,

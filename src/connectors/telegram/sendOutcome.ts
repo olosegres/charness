@@ -5,7 +5,8 @@ import { getUnsentRemainder } from './outputFlushPlan';
 import { missingFailureReason } from './telegramFailureRetry';
 
 /**
- * @description How a send to a topic ended: `sent` with the message id; `failed` — it did not land, and `isRetryable` says
+ * @description How a send to a topic ended: `sent` with the message id (`isReplyLost`, set only when true: asked to be a reply, it
+ * landed as a plain message); `failed` — it did not land, and `isRetryable` says
  * whether trying again later may help (a 429, a 5xx, no answer from the network) or not (a closed topic, another 4xx), and `isForbidden`
  * (set only when true) that Telegram answered 403 — the bot may not write to that chat at all (see `checkIsForbiddenError`);
  * `isPossiblyLanded` (set only when true) that the connection broke once the request could be on its way, so the message may be in
@@ -15,9 +16,18 @@ import { missingFailureReason } from './telegramFailureRetry';
  * message may or may not be in the topic, so it must NOT be sent again. `reason` is what Telegram or the connection said.
  */
 export type ThreadSendOutcome =
-  | { kind: 'sent'; messageId: number }
+  | { kind: 'sent'; messageId: number; isReplyLost?: boolean }
   | { kind: 'failed'; isRetryable: boolean; isForbidden?: boolean; isPossiblyLanded?: boolean; isCancelled?: boolean; reason?: string }
   | { kind: 'unknown'; reason?: string };
+
+/**
+ * @description Whether a message asked to be a reply to `replyToMessageId` was sent without that link. Decided by the id the answer
+ * names, not by whether it names one: in a forum topic the Bot API puts the topic's ROOT message in `reply_to_message` of every plain
+ * post (its server's `get_implicit_reply_to_message_id`), so a deleted target would read as linked.
+ */
+export function checkIsReplyLost(sentMessage: { reply_to_message?: { message_id: number } }, replyToMessageId: number): boolean {
+  return sentMessage.reply_to_message?.message_id !== replyToMessageId;
+}
 
 /**
  * @description The outcome of one message of a batch (`send_messages_to_user`, an answer), which is reported to the agent and sent again

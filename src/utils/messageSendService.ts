@@ -4,7 +4,7 @@ import { landStreamedOutputWithinLimit } from './streamedOutputLanding';
 import { cutTextSurrogateSafe } from './surrogateSafeCut';
 import type { SendFilesToThread } from './fileSendService';
 import { formatSentKinds, type SentKind } from './sentKindsSummary';
-import type { SentItem } from './sentIdsSummary';
+import type { ReplyOutcome, SentItem } from './sentIdsSummary';
 
 /**
  * @description Deliver a batch of DISCRETE messages into a topic. Unlike the
@@ -48,16 +48,17 @@ export type DiscreteMessageItem =
  * `sentMessageIds` are the TEXT messages that landed, in order — what a caller
  * pins or edits afterwards (an answer's pin, S8); attachments are not listed. `sentItems` is what the agent is told
  * (`sentIdsSummary.ts`): every item that landed, attachments too, with the id of the first message it became; a failed or
- * cancelled batch carries it only when something landed. A
+ * cancelled batch carries it only when something landed. `replyOutcome` says how `replyToMessageId` ended; absent without one, and
+ * when no text is known to have landed (the item's own line says why). A
  * batch with a message of unknown outcome (`deliveryUnknown`) lists every one that
  * landed, before and after it, and counts in `certainlyMissingCount` what certainly did not reach the
  * topic besides it (failed, or not sent): that must be sent again, the unknown must not. Every item that did not land has a line of its own in
  * `summary` / `error`, with its number in the batch (TGC-58).
  */
 export type SendMessagesToThreadResult =
-  | { ok: true; summary: string; undeliveredCount: number; sentMessageIds: number[]; sentItems: SentItem[] }
-  | { ok: false; error: string; sentItems?: SentItem[] }
-  | { ok: false; kind: 'deliveryUnknown'; error: string; sentMessageIds: number[]; sentItems: SentItem[]; certainlyMissingCount: number };
+  | { ok: true; summary: string; undeliveredCount: number; sentMessageIds: number[]; sentItems: SentItem[]; replyOutcome?: ReplyOutcome }
+  | { ok: false; error: string; sentItems?: SentItem[]; replyOutcome?: ReplyOutcome }
+  | { ok: false; kind: 'deliveryUnknown'; error: string; sentMessageIds: number[]; sentItems: SentItem[]; replyOutcome?: ReplyOutcome; certainlyMissingCount: number };
 
 export type SendMessagesToThread = (
   threadKey: string,
@@ -82,6 +83,11 @@ export interface SendMessagesToThreadOptions {
   timeLimit?: SendTimeLimit;
   /** What sends the batch, for the journal: the tool's name, or the request it answers. */
   origin?: string;
+  /**
+   * The message of the topic the batch replies to: its first text message that lands is the reply (each text carries it until one is
+   * known to have landed, a split text part by part), everything else goes out as before. Attachments never carry it.
+   */
+  replyToMessageId?: number;
 }
 
 /**
@@ -100,12 +106,13 @@ export const maxDiscreteMessages = 50;
 export const maxMessageSendAttempts = 2;
 
 /**
- * @description How the send of one text message ended: `sent` with its id; `failed` — it certainly did not land, and `isRetryable`
+ * @description How the send of one text message ended: `sent` with its id (`isReplyLost`, set only when true: it was asked to be a reply
+ * and landed as a plain message); `failed` — it certainly did not land, and `isRetryable`
  * says whether sending it again may help; `unknown` — it may or may not be in the topic, and is never sent again; `cancelled` — the
  * batch stopped (`signal`) before it was sent, so it certainly did not land. `reason` is what the platform or the connection said.
  */
 export type MessageChunkSendOutcome =
-  | { kind: 'sent'; messageId: number }
+  | { kind: 'sent'; messageId: number; isReplyLost?: boolean }
   | { kind: 'failed'; isRetryable: boolean; reason: string }
   | { kind: 'unknown'; reason: string }
   | { kind: 'cancelled' };
@@ -116,9 +123,9 @@ export interface SendMessagesToThreadDeps<TTarget> {
   /**
    * Send ONE already-split chunk as its own permanent message; one still waiting for its turn when `signal` aborts is taken back
    * (`cancelled`). The caller wires this to the bot's paced HTML-with-plain-fallback send so ordering / rate-limiting / `/clear`
-   * tracking are reused.
+   * tracking are reused. With `replyToMessageId` the message is a reply to it, or lands without the link and says so (`isReplyLost`).
    */
-  sendChunk(target: TTarget, chunk: string, signal?: AbortSignal): Promise<MessageChunkSendOutcome>;
+  sendChunk(target: TTarget, chunk: string, signal?: AbortSignal, replyToMessageId?: number): Promise<MessageChunkSendOutcome>;
   /**
    * Deliver ONE attachment via the SAME reusable file-send pipeline behind
    * `send_file_to_user` (path-safety, media classification, album/size rules,
@@ -182,7 +189,7 @@ interface UndeliveredMessage {
 
 /** How one send of one message ended; `cancelled` — the batch stopped before the message was sent. `messageIds`: the messages it became. */
 type MessageSendOutcome =
-  | { kind: 'sent'; sentKinds: readonly SentKind[]; messageIds: readonly number[] }
+  | { kind: 'sent'; sentKinds: readonly SentKind[]; messageIds: readonly number[]; isReplyLost?: boolean }
   | { kind: 'failed'; isRetryable: boolean; reason: string }
   | { kind: 'unknown'; reason: string }
   | { kind: 'cancelled' };
@@ -364,7 +371,7 @@ async function sendWithRetry(
 export function createSendMessagesToThread<TTarget>(
   deps: SendMessagesToThreadDeps<TTarget>,
 ): SendMessagesToThread {
-  return async (threadKey, { messages, authorizedWorkDir, origin, timeLimit = startSendTimeLimit(undefined, undefined) }) => {
+  return async (threadKey, { messages, authorizedWorkDir, origin, replyToMessageId, timeLimit = startSendTimeLimit(undefined, undefined) }) => {
     const normalized: DeliverableMessageItem[] = [];
     for (const rawItem of messages) {
       const item = normalizeDiscreteMessageItem(rawItem);
@@ -384,6 +391,9 @@ export function createSendMessagesToThread<TTarget>(
     const deliveredKinds: SentKind[] = [];
     const sentMessageIds: number[] = [];
     const sentItems: SentItem[] = [];
+    // The reply the next text carries; dropped once a text is known to have landed.
+    let pendingReplyToId = replyToMessageId;
+    let replyOutcome: ReplyOutcome | undefined;
     const undelivered: UndeliveredMessage[] = [];
     const deliveredItemNumbers: number[] = [];
     const itemCount = normalized.length;
@@ -443,11 +453,12 @@ export function createSendMessagesToThread<TTarget>(
         headline = `Delivered ${landed} of ${attempted} messages (${missing})${deliveredKindsSuffix}.`;
       }
       const text = `${headline}${detail}`;
+      const reply = replyOutcome === undefined ? {} : { replyOutcome };
 
-      if (unknownCount > 0) return { ok: false, kind: 'deliveryUnknown', error: text, sentMessageIds, sentItems, certainlyMissingCount: failedCount + notSentPlaces.length };
+      if (unknownCount > 0) return { ok: false, kind: 'deliveryUnknown', error: text, sentMessageIds, sentItems, ...reply, certainlyMissingCount: failedCount + notSentPlaces.length };
       const undeliveredCount = attempted - landed + notSentPlaces.length;
-      if (isCancelled || (undeliveredCount > 0 && landed === 0)) return { ok: false, error: text, ...(sentItems.length > 0 ? { sentItems } : {}) };
-      return { ok: true, summary: text, undeliveredCount, sentMessageIds, sentItems };
+      if (isCancelled || (undeliveredCount > 0 && landed === 0)) return { ok: false, error: text, ...(sentItems.length > 0 ? { sentItems } : {}), ...reply };
+      return { ok: true, summary: text, undeliveredCount, sentMessageIds, sentItems, ...reply };
     };
 
     const getItemMessages = (item: Exclude<DeliverableMessageItem, { kind: 'skip' }>): ItemMessage[] => {
@@ -472,8 +483,10 @@ export function createSendMessagesToThread<TTarget>(
           ? { label: `part ${chunkIndex + 1} of ${chunks.length}`, start: getTextPreview(chunk.replace(leadingFencePattern, ''), partStartPreviewLength) }
           : null,
         send: async () => {
-          const outcome = await deps.sendChunk(target, chunk, signal);
-          return outcome.kind === 'sent' ? { kind: 'sent', sentKinds: ['text'], messageIds: [outcome.messageId] } : outcome;
+          const outcome = await deps.sendChunk(target, chunk, signal, pendingReplyToId);
+          return outcome.kind === 'sent'
+            ? { kind: 'sent', sentKinds: ['text'], messageIds: [outcome.messageId], isReplyLost: outcome.isReplyLost }
+            : outcome;
         },
       }));
     };
@@ -502,7 +515,13 @@ export function createSendMessagesToThread<TTarget>(
         if (outcome.kind === 'sent') {
           landed += 1;
           deliveredKinds.push(...outcome.sentKinds);
-          if (item.kind === 'text') sentMessageIds.push(...outcome.messageIds);
+          if (item.kind === 'text') {
+            sentMessageIds.push(...outcome.messageIds);
+            if (pendingReplyToId !== undefined) {
+              replyOutcome = outcome.isReplyLost ? 'lost' : 'linked';
+              pendingReplyToId = undefined;
+            }
+          }
           const [firstMessageId] = outcome.messageIds;
           // Listed at once, not after the item: a batch stopped between two parts of a text has this item on the list already.
           if (!isItemListed && firstMessageId !== undefined) {

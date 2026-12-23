@@ -8,7 +8,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
+import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
 
 /** Ports that answer each call with the next scripted outcome and record it, in order. */
 function createPorts(edits: ThreadEditOutcome[], sends: ThreadSendOutcome[]) {
@@ -28,6 +28,22 @@ function createPorts(edits: ThreadEditOutcome[], sends: ThreadSendOutcome[]) {
   };
 }
 
+// «Not linked» is decided by the id the answer names, never by whether it names one: in a forum topic the Bot API puts the topic's root
+// message there for every plain post, so a deleted question would read as linked (TGC-74).
+describe('checkIsReplyLost', () => {
+  it('linked: the sent message replies to the message asked for', () => {
+    assert.equal(checkIsReplyLost({ reply_to_message: { message_id: 50 } }, 50), false);
+  });
+
+  it('lost: the sent message carries the topic\'s root message, as any plain post in a topic does', () => {
+    assert.equal(checkIsReplyLost({ reply_to_message: { message_id: 9 } }, 50), true);
+  });
+
+  it('lost: the sent message replies to nothing, as a plain post in General or a private chat', () => {
+    assert.equal(checkIsReplyLost({}, 50), true);
+  });
+});
+
 describe('getMessageChunkOutcome', () => {
   it('a message that may have landed although its connection broke is of unknown outcome: a batch never sends it again', () => {
     const outcome = getMessageChunkOutcome({ kind: 'failed', isRetryable: true, isPossiblyLanded: true, reason: 'read ECONNRESET' });
@@ -40,6 +56,7 @@ describe('getMessageChunkOutcome', () => {
 
   it('the other outcomes keep their kind and always say why', () => {
     assert.deepEqual(getMessageChunkOutcome({ kind: 'sent', messageId: 7 }), { kind: 'sent', messageId: 7 });
+    assert.deepEqual(getMessageChunkOutcome({ kind: 'sent', messageId: 7, isReplyLost: true }), { kind: 'sent', messageId: 7, isReplyLost: true });
     assert.deepEqual(getMessageChunkOutcome({ kind: 'failed', isRetryable: true, reason: 'Bad Gateway' }), { kind: 'failed', isRetryable: true, reason: 'Bad Gateway' });
     assert.deepEqual(getMessageChunkOutcome({ kind: 'failed', isRetryable: false }), { kind: 'failed', isRetryable: false, reason: 'no reason given' });
     assert.deepEqual(getMessageChunkOutcome({ kind: 'unknown', reason: 'no answer in 60000 ms' }), { kind: 'unknown', reason: 'no answer in 60000 ms' });

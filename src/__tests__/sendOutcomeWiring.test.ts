@@ -55,9 +55,24 @@ test('a chunk of unknown outcome is not sent again as plain text', () => {
 
 test('a batch message is sent again by the batch alone, which knows whether it may have landed: no plain twin follows a failure that may pass', () => {
   assert.match(getFunctionBody('replyChunkDetailed'), /if \(outcome\.isCancelled \|\| \(isRetriedByCaller && outcome\.isRetryable\)\) return outcome;/);
-  assert.match(botSource, /sendChunk: async \(key, chunk, signal\) => getMessageChunkOutcome\(await replyChunkDetailed\([^\n]*\{ isRetriedByCaller: true, signal \}\)\),/);
+  assert.match(botSource, /sendChunk: async \(key, chunk, signal, replyToMessageId\) => getMessageChunkOutcome\(await replyChunkDetailed\([^\n]*\{ isRetriedByCaller: true, signal, replyToMessageId \}\)\),/);
   // A message still waiting for its turn is taken back when the batch stops: both sends of a chunk carry the signal.
   assert.equal(getFunctionBody('replyChunkDetailed').match(/replyToThreadDetailed\([^\n]*signal[^\n]*\)/g)?.length, 2);
+});
+
+test('a reply Telegram refuses does not lose the message: the last, plain attempt goes without it and says the link is lost (TGC-74)', () => {
+  const body = getFunctionBody('replyChunkDetailed');
+  assert.match(body, /const outcome = await replyToThreadDetailed\([^\n]*\{ plainFallbackText: plainFallback, signal, replyToMessageId \}\);/, 'the first attempt carries the reply');
+  assert.match(body, /const plainOutcome = await replyToThreadDetailed\(key, plainFallback, markupExtra, \{ signal \}\);/, 'the plain attempt goes without it');
+  assert.match(body, /replyToMessageId !== undefined && plainOutcome\.kind === 'sent' \? \{ \.\.\.plainOutcome, isReplyLost: true \} : plainOutcome/);
+});
+
+test('a send asked to reply carries the reply parameters in both of its attempts, and compares the id it got back (TGC-74)', () => {
+  const body = getFunctionBody('replyToThreadDetailed');
+  assert.match(body, /reply_parameters: \{ message_id: options\.replyToMessageId, allow_sending_without_reply: true \}/);
+  assert.equal(body.match(/buildSendExtra\(key, (?:linkedExtra|plainExtra)\)/g)?.length, 2);
+  assert.match(body, /const plainExtra = \{ \.\.\.linkedExtra \};/, 'the retry without markup keeps the reply');
+  assert.match(body, /checkIsReplyLost\(sentMessage, options\.replyToMessageId\)/);
 });
 
 test('the tool\'s own status frame goes before the messages of its call, a waiting one and a posted one alike', () => {

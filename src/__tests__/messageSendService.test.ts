@@ -20,6 +20,7 @@ import { mock, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
   createSendMessagesToThread,
+  type MessageChunkSendOutcome,
   type SendMessagesToThreadDeps,
   type SendMessagesToThreadResult,
 } from '../utils/messageSendService';
@@ -1075,4 +1076,72 @@ test('a partial, an unknown and a cancelled delivery list what landed; a deliver
   } finally {
     warned.mock.restore();
   }
+});
+
+// ─── the reply to an earlier message (TGC-74) ────────────────────────
+
+/** A sender that notes what each send replied to; `getOutcome` decides how the send of a chunk ends (default: it lands, linked). */
+function getReplyRecordingChunkSender(getOutcome: (chunk: string, sendNumber: number) => MessageChunkSendOutcome | undefined = () => undefined) {
+  const sends: Array<[string, number | undefined]> = [];
+  const sendChunk: SendMessagesToThreadDeps<string>['sendChunk'] = async (_target, chunk, _signal, replyToMessageId) => {
+    sends.push([chunk, replyToMessageId]);
+    return getOutcome(chunk, sends.length) ?? { kind: 'sent', messageId: sends.length };
+  };
+  return { sends, sendChunk };
+}
+
+test('only the first text that lands is a reply; everything after it goes out as before', async () => {
+  const { sends, sendChunk } = getReplyRecordingChunkSender();
+  const { service } = createService({ sendChunk });
+  await service('-100:1', { messages: ['one', 'two'], replyToMessageId: 50 });
+  assert.deepEqual(sends, [['one', 50], ['two', undefined]]);
+});
+
+test('a split reply is its first part only', async () => {
+  const { sends, sendChunk } = getReplyRecordingChunkSender();
+  const { service } = createService({ sendChunk });
+  await service('-100:1', { messages: ['x'.repeat(25)], replyToMessageId: 50 });
+  assert.deepEqual(sends.map(([, replyTo]) => replyTo), [50, undefined, undefined]);
+});
+
+test('a text sent again keeps the reply; after one that failed for good or is of unknown outcome the next text carries it', async () => {
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const retried = getReplyRecordingChunkSender((_chunk, sendNumber) => (sendNumber === 1 ? { kind: 'failed', isRetryable: true, reason: 'Bad Gateway' } : undefined));
+    await createService({ sendChunk: retried.sendChunk }).service('-100:1', { messages: ['a', 'b'], replyToMessageId: 50 });
+    assert.deepEqual(retried.sends, [['a', 50], ['a', 50], ['b', undefined]]);
+
+    const failed = getReplyRecordingChunkSender((chunk) => (chunk === 'a' ? { kind: 'failed', isRetryable: false, reason: 'refused' } : undefined));
+    await createService({ sendChunk: failed.sendChunk }).service('-100:1', { messages: ['a', 'b', 'c'], replyToMessageId: 50 });
+    assert.deepEqual(failed.sends, [['a', 50], ['b', 50], ['c', undefined]]);
+
+    const unknown = getReplyRecordingChunkSender((chunk) => (chunk === 'a' ? { kind: 'unknown', reason: 'no answer' } : undefined));
+    await createService({ sendChunk: unknown.sendChunk }).service('-100:1', { messages: ['a', 'b'], replyToMessageId: 50 });
+    assert.deepEqual(unknown.sends, [['a', 50], ['b', 50]]);
+  } finally {
+    warned.mock.restore();
+  }
+});
+
+test('an attachment goes out plain and the first text after it is the reply', async () => {
+  const { sends, sendChunk } = getReplyRecordingChunkSender();
+  const { service, recorder } = createService({ sendChunk });
+  await service('-100:1', { messages: [{ path: 'a.png' }, 'hello'], replyToMessageId: 50 });
+  assert.equal(recorder.fileCalls.length, 1);
+  assert.deepEqual(sends, [['hello', 50]]);
+});
+
+test('the result says whether the reply was linked, by what the send reports of the first text that landed', async () => {
+  const linked = await createService().service('-100:1', { messages: ['a'], replyToMessageId: 50 });
+  assert.ok(linked.ok);
+  assert.equal(linked.replyOutcome, 'linked');
+
+  const { sendChunk } = getReplyRecordingChunkSender(() => ({ kind: 'sent', messageId: 9, isReplyLost: true }));
+  const lost = await createService({ sendChunk }).service('-100:1', { messages: ['a', 'b'], replyToMessageId: 50 });
+  assert.ok(lost.ok);
+  assert.equal(lost.replyOutcome, 'lost');
+
+  const plain = await createService().service('-100:1', { messages: ['a'] });
+  assert.ok(plain.ok);
+  assert.equal(plain.replyOutcome, undefined);
 });
