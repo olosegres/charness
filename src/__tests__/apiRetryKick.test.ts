@@ -188,6 +188,11 @@ async function runDueTimers(): Promise<void> {
   await Promise.all(world.kicks);
 }
 
+/** Let a kick go on as far as it can while what it waits for stands still. */
+async function letPendingWorkRun(): Promise<void> {
+  for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+}
+
 function saveRetry(key: SessionKey, record: Partial<ApiRetryState> = {}): void {
   world.saved[keyToString(key)] = { kind: 'usageLimit', attempt: 1, fireAt: fireAtInThePast, ...record };
 }
@@ -689,6 +694,10 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
     assert.ok(botSource.includes('checkIsRetryKickInFlight: (keyString) => apiRetryKicksInFlight.has(keyString),'));
   });
 
+  it('the kick waits for the pause of the conversation it is about to resume', () => {
+    assert.match(kickPorts, /\n {2}awaitPauseLifted: async \(key\) => \{ await taskPause\?\.awaitPauseLifted\(key\); \},/);
+  });
+
   it('the session is the thread\'s own for EVERY platform (R26, L-D4): the ensure resumes a sleeping session, no separate resume port', () => {
     assert.ok(!kickPorts.includes('resumeOwnSession'), 'the tracker-only resume port is gone');
     assert.ok(kickPorts.includes('ensureSession: (key) => ensureAgentSession(key),'));
@@ -871,6 +880,67 @@ describe('a limit wait aimed at another rung (the one that resets first)', () =>
   });
 });
 
+describe('the kick of a paused conversation waits for the pause to be lifted', () => {
+  const keyString = keyToString(issueKey); // only a tracker conversation is ever paused
+
+  /** The saved retry falls due while the conversation is paused; `kickAgain` fires the same wait once more. */
+  function startPausedKick(): { liftPause: () => void; kickAgain: () => void } {
+    let liftPause: () => void = () => {};
+    const pauseLifted = new Promise<void>((resolve) => { liftPause = resolve; });
+    saveRetry(issueKey);
+    boot();
+    const deps: ApiRetryKickDeps = {
+      ...createKickDeps(),
+      awaitPauseLifted: async (key) => { if (keyToString(key) === keyString) await pauseLifted; },
+    };
+    const kickAgain = (): void => { world.kicks.push(runApiRetryKick(deps, issueKey)); };
+    kickAgain();
+    return { liftPause, kickAgain };
+  }
+
+  it('resumes nothing while paused: no session, no nudge — the wait stays saved and armed', async () => {
+    startPausedKick();
+    await letPendingWorkRun();
+    assert.deepEqual([world.sessionSteps, world.nudges, world.continuations, world.clears], [[], [], [], []]);
+    assert.ok(world.saved[keyString], 'a restart during the pause would restore it');
+    assert.notEqual(world.entries.get(keyString)?.timer, null, 'still armed: the pause\'s own resume leaves the prompt to this kick');
+    assert.equal(world.kicksInFlight.size, 0, 'the kick has not claimed the retry yet');
+  });
+
+  it('resumes the work exactly once when the pause is lifted, and a restart does not repeat it', async () => {
+    const { liftPause } = startPausedKick();
+    await letPendingWorkRun();
+    assert.deepEqual(world.nudges, [], 'nothing before the lift');
+    liftPause();
+    await Promise.all(world.kicks);
+    assert.deepEqual(world.sessionSteps, ['ensureSession']);
+    assert.deepEqual(world.nudges, [{ key: keyString, text: continueNudge }]);
+    assert.equal(world.entries.get(keyString)?.timer, null, 'not armed any more');
+    assert.equal(boot(), 0, 'nothing is armed after the restart');
+  });
+
+  it('a wait fired twice during the pause still resumes once', async () => {
+    const { liftPause, kickAgain } = startPausedKick();
+    kickAgain();
+    await letPendingWorkRun();
+    liftPause();
+    await Promise.all(world.kicks);
+    assert.deepEqual(world.sessionSteps, ['ensureSession']);
+    assert.deepEqual(world.nudges, [{ key: keyString, text: continueNudge }]);
+  });
+
+  it('a retry cancelled during the pause resumes nothing after the lift', async () => {
+    const { liftPause } = startPausedKick();
+    await letPendingWorkRun();
+    world.entries.delete(keyString); // `cancelApiRetry`: the entry and its saved record go
+    delete world.saved[keyString];
+    liftPause();
+    await Promise.all(world.kicks);
+    assert.deepEqual([world.sessionSteps, world.nudges, world.continuations, world.clears], [[], [], [], []]);
+    assert.equal(world.kicksInFlight.size, 0);
+  });
+});
+
 describe('a usage limit\'s kick waits for the switch decision about its wait', () => {
   /** A wait whose reset is already past: it fires at once, while the decision may still read the usage or move the topic. */
   const wait: UsageLimitWait = { kind: 'afterReset', resetAt: fireAtInThePast, fireAt: fireAtInThePast };
@@ -886,10 +956,6 @@ describe('a usage limit\'s kick waits for the switch decision about its wait', (
       waitForLimitDecision: async (key, limitWait) => { await decisions.whenDecided(keyToString(key), limitWait, limitDecisionWaitCapMs); },
     };
     return { entry, kick: runApiRetryKick(deps, topicKey) };
-  }
-
-  async function letPendingWorkRun(): Promise<void> {
-    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
   }
 
   it('resumes nothing while the decision runs — the wait stays armed, so the decision can still tell it — and resumes once it ended', async () => {
@@ -1009,10 +1075,6 @@ describe('a kick of a sleeping conversation waits for its account\'s slot (the w
       recordAdmittedAccount: async (_key, account) => { steps.push(`record:${account}`); },
     };
     return { entry, kick: runApiRetryKick(deps, topicKey), slotAsks, steps, handOutSlot };
-  }
-
-  async function letPendingWorkRun(): Promise<void> {
-    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
   }
 
   it('resumes nothing while it waits — the wait stays ARMED, so prompts are still held into it — then resumes on the account admitted, recorded first', async () => {
