@@ -1,0 +1,45 @@
+/**
+ * @description Which OpenCode backend this instance runs: OpenCode 2 only when `DATA_DIR/opencode2/ACTIVE.json` exists and names
+ * the pin; OpenCode 1 otherwise. Read once at start. The bot never writes the file here: the move from OpenCode 1 does.
+ *
+ * Imports only the pin and the data dir resolver: the hot supervisor asks it too, and it records every module it loaded, so an
+ * adapter reached from here would turn each change to it into a supervisor change.
+ */
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { resolveOwnDataDirectory } from '../instanceLock';
+import { pinnedOpenCodeV2Version } from './pin';
+
+/** What the activation file says about the server. */
+export interface OpenCodeV2Activation {
+  /** An operator's own server; absent: the bot runs its own. */
+  externalUrl?: string;
+}
+
+/** @description The activation of `dataDirectory`; `null` (OpenCode 1) when the file is absent, unreadable or for another version. */
+export function readOpenCodeV2Activation(dataDirectory: string): OpenCodeV2Activation | null {
+  const file = path.join(dataDirectory, 'opencode2', 'ACTIVE.json');
+  let content: { pin?: unknown; externalUrl?: unknown } | null;
+  try {
+    content = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+      console.warn(`[OpenCode 2] ${file} cannot be read, OpenCode 1 is used:`, error instanceof Error ? error.message : error);
+    }
+    return null;
+  }
+  if (content?.pin !== pinnedOpenCodeV2Version) {
+    console.warn(`[OpenCode 2] ${file} does not name OpenCode ${pinnedOpenCodeV2Version}, OpenCode 1 is used`);
+    return null;
+  }
+  return typeof content.externalUrl === 'string' && content.externalUrl ? { externalUrl: content.externalUrl } : {};
+}
+
+let startActivation: { activation: OpenCodeV2Activation | null } | null = null;
+
+/** @description The activation as it was when this process first asked. */
+export function getOpenCodeV2Activation(): OpenCodeV2Activation | null {
+  startActivation ??= { activation: readOpenCodeV2Activation(resolveOwnDataDirectory()) };
+  return startActivation.activation;
+}

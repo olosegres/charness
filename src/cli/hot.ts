@@ -20,6 +20,7 @@ import {
   type SttOwnerContext,
 } from '../stt/sttSidecarOwner';
 import { migrateLegacyNamesUnderLock } from '../legacyMigration';
+import { getOpenCodeV2Activation } from '../openCodeV2/selectOpenCodeVersion';
 import {
   claimDataDirForHotWorker,
   instanceLockFileName,
@@ -165,7 +166,8 @@ export async function runHot(): Promise<void> {
   // OpenCode serves Telegram topics only; an instance without Telegram must not
   // start — or, finding a stale server on the port, stop — any OpenCode server.
   const connectors = parseConnectors(process.env.CONNECTORS);
-  if (connectors.ok && connectors.connectors.includes('telegram')) await prepareHotOpenCodeServer();
+  // An instance moved to OpenCode 2 starts no OpenCode 1 server.
+  if (connectors.ok && connectors.connectors.includes('telegram') && !getOpenCodeV2Activation()) await prepareHotOpenCodeServer();
 
   // The data dir the worker will use, resolved again after the migration above. No other instance holds it (checked above), so
   // the lock its worker takes there is this supervisor's own: it may still tidy up the instance's files (the speech sidecar it

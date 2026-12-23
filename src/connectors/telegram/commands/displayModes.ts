@@ -6,7 +6,7 @@ import { Markup, type Context } from 'telegraf';
 import { getThreadAdapter } from '../../../adapters/createAdapter';
 import type { DisplayVerbosityMode, ResolvedThreadDisplayPrefs, TopicView } from '../../../types';
 import type { SessionKey } from '../../../sessionKey';
-import { OpenCodeAdapter } from '../../../adapters/openCodeAdapter';
+import { openCodeAdapterName } from '../../../adapters/adapterNames';
 import { t } from '../../../i18n';
 import { displayVerbosityModeOptions, normalizeDisplayVerbosityMode } from '../../../utils/displayVerbosity';
 import { getUniformVerbosityLevel } from '../../../utils/verbosityRender';
@@ -235,7 +235,7 @@ export function createDisplayModes(ports: DisplayModesPorts) {
     // `DisplayModeCallbackConfig.isOpenCodeOnly`): a stale button on a topic
     // switched to Claude after the picker was shown must not silently set an
     // unused pref.
-    if (config.isOpenCodeOnly && !(getThreadAdapter(key) instanceof OpenCodeAdapter)) {
+    if (config.isOpenCodeOnly && getThreadAdapter(key).name !== openCodeAdapterName) {
       await ctx.answerCbQuery(t('cb.not_supported', { label: getThreadAdapter(key).label }));
       return;
     }

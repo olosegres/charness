@@ -329,6 +329,7 @@ import { getFreshStartText, getUntakenStartText } from './utils/startText';
 import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
 import { AgentBackendUnavailableError, getAgentBackendUnavailableText } from './adapters/backendUnavailableError';
+import { getOpenCodeV2Activation } from './openCodeV2/selectOpenCodeVersion';
 import { getPerTurnRefusedVersion, minAutoStopClaudeCodeVersion } from './utils/claudeCodeVersion';
 import { KeyedInFlight } from './utils/keyedInFlight';
 import { KeyedTransitionQueue } from './utils/keyedTransitionQueue';
@@ -19989,7 +19990,8 @@ export async function startBot(): Promise<void> {
   // 4. Pre-start OpenCode server if available so first request is fast. OpenCode
   //    serves Telegram topics only: without Telegram no server is started — nor a
   //    stale one found on the port stopped, which could be another bot's.
-  if (ENV.isTelegramServed && getAvailableAdapters().some(a => a.name === 'opencode')) {
+  //    An instance moved to OpenCode 2 starts no OpenCode 1 server; its own comes up with the first call that needs it.
+  if (ENV.isTelegramServed && !getOpenCodeV2Activation() && getAvailableAdapters().some(a => a.name === 'opencode')) {
     try {
       console.log('[boot] pre-starting OpenCode server...');
       await ensureOpenCodeServer();

@@ -54,6 +54,8 @@ export interface FakeOpenCodeV2Server {
   /** `METHOD /path` of every `/api/*` call the fake does not model. */
   readonly unhandled: string[];
   readonly sessions: FakeOpenCodeV2Session[];
+  /** What `/api/info` answers from now on: the server behind the URL was swapped. */
+  setVersion(version: string): void;
   /** What `/api/model` lists from now on. */
   setModels(models: FakeOpenCodeV2Model[]): void;
   /** Send one event to every open stream. */
@@ -78,7 +80,7 @@ function readBody(request: http.IncomingMessage): Promise<string> {
 
 /** @description Start the fake on a free loopback port. */
 export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options): Promise<FakeOpenCodeV2Server> {
-  const version = options.version ?? pinnedOpenCodeV2Version;
+  let version = options.version ?? pinnedOpenCodeV2Version;
   const authorization = `Basic ${Buffer.from(`opencode:${options.password}`).toString('base64')}`;
   let models = options.models ?? defaultModels;
   const requests: FakeOpenCodeV2Request[] = [];
@@ -197,6 +199,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     requests,
     unhandled,
     sessions,
+    setVersion: (next) => {
+      version = next;
+    },
     setModels: (next) => {
       models = next;
     },

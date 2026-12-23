@@ -12,16 +12,25 @@ import type { SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
 import type { ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
 import { removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import type { SkillGivenTwice } from '../utils/skillsGivenTwice';
+import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
+import { getOpenCodeV2Activation } from '../openCodeV2/selectOpenCodeVersion';
 
 // The predicate lives with the names (a reader of a name should not load a backend); callers keep importing it here.
 export { checkIsClaudeBackend };
 
 type AdapterFactory = () => AgentAdapter;
 
+/** The OpenCode backend of this instance, of the store login or of a named one: which version, `openCodeV2/selectOpenCodeVersion.ts`. */
+function createOpenCodeBackend(profile?: OpenCodeProfile): AgentAdapter {
+  const activation = getOpenCodeV2Activation();
+  if (!activation) return new OpenCodeAdapter(profile);
+  return new OpenCodeV2Adapter({ externalUrl: activation.externalUrl, refusedAccountName: profile && (profile.label || profile.id) });
+}
+
 const adapterFactories: Record<string, AdapterFactory> = {
   // Deprecated and frozen tmux-scrape backend: kept for topics already on it and for a `/claude_mode` pick.
   [claudeTmuxAdapterName]: () => new ClaudeCliAdapter(),
-  opencode: () => new OpenCodeAdapter(),
+  opencode: () => createOpenCodeBackend(),
   terminal: () => new TerminalAdapter(),
   [claudeJsonStreamAdapterName]: () => new ClaudeJsonStreamAdapter({ lifecycle: 'idle', backgroundHoldMs: pendingWorkHoldMs ?? undefined }),
   [claudePerTurnAdapterName]: () => new ClaudeJsonStreamAdapter({ lifecycle: 'perTurn', backgroundHoldMs: pendingWorkHoldMs ?? undefined }),
@@ -56,6 +65,10 @@ function checkAdapterTakesClaudeConfigDirReader(adapter: AgentAdapter): adapter 
 
 function checkAdapterTakesServerUpBudget(adapter: AgentAdapter): adapter is AgentAdapter & { setServerRestartRetryBudgetMs(budgetMs: number): void } {
   return typeof (adapter as { setServerRestartRetryBudgetMs?: unknown }).setServerRestartRetryBudgetMs === 'function';
+}
+
+function checkAdapterStopsProfileServer(adapter: AgentAdapter): adapter is AgentAdapter & { stopProfileServer(): Promise<void> } {
+  return 'stopProfileServer' in adapter && typeof adapter.stopProfileServer === 'function';
 }
 
 function checkAdapterTakesJsonStreamTailWriter(adapter: AgentAdapter): adapter is AgentAdapter & { setJsonStreamTailWriter(writer: JsonStreamTailWriter): void } {
@@ -380,7 +393,8 @@ export async function removeOpenCodeAccount(profile: OpenCodeProfile): Promise<v
   const instanceKey = getAdapterInstanceKey(openCodeAdapterName, profile);
   const adapter = adapterInstances.get(instanceKey);
   adapterInstances.delete(instanceKey);
-  await (adapter instanceof OpenCodeAdapter ? adapter : new OpenCodeAdapter(profile)).stopProfileServer();
+  // The OpenCode 2 backend starts no server for a named login, so one OpenCode 1 left is stopped through its record.
+  await (adapter && checkAdapterStopsProfileServer(adapter) ? adapter : new OpenCodeAdapter(profile)).stopProfileServer();
 }
 
 function getAdapterInstanceKey(name: string, profile?: OpenCodeProfile): string {
@@ -395,7 +409,7 @@ function getAdapterInstance(name: string, profile?: OpenCodeProfile): AgentAdapt
     if (!factory) {
       throw new Error(`Unknown adapter: ${name}. Available: ${Object.keys(adapterFactories).join(', ')}`);
     }
-    adapter = profile ? new OpenCodeAdapter(profile) : factory();
+    adapter = profile ? createOpenCodeBackend(profile) : factory();
     adapterInstances.set(instanceKey, adapter);
     wireAdapterEvents(adapter);
     if (displayPrefsReader && checkAdapterTakesDisplayPrefs(adapter)) {
