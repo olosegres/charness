@@ -27,7 +27,6 @@ import os from 'os';
 import path from 'path';
 import {
   OpenCodeAdapter,
-  checkNeedsLegacySchedulerMcpDisconnect,
   checkNeedsSchedulerMcpReregister,
   getOpenCodeConfigMcpLookup,
   getSchedulerMcpRetryDelayMs,
@@ -42,7 +41,6 @@ import {
   schedulerMcpServerName,
 } from '../scheduler/injection';
 import { verifySchedulerMcpToken } from '../scheduler/mcpSurface';
-import { legacySchedulerMcpServerName } from '../legacyNames';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
 
@@ -374,7 +372,7 @@ describe('scheduler MCP registration per directory on session start (plan 2026-0
     await adapter['ensureServerForSession'](keyA);
     assert.equal(server.starts(), 1, 'a new server was started');
     assert.equal(adapter['registeredSchedulerMcpDirs'].size, 0, 'the gate describes the old server and is dropped with it');
-    assert.equal(adapter['configDefinedMcpNames'].size, 0, 'and so are the answers about its folders\' configs');
+    assert.equal(adapter['isBotMcpNameInConfigByDirectory'].size, 0, 'and so are the answers about its folders\' configs');
 
     adapter['connectSse'](keyA);
     await new Promise((resolve) => setImmediate(resolve));
@@ -386,14 +384,14 @@ describe('scheduler MCP registration per directory on session start (plan 2026-0
     const keyA: SessionKey = makeTelegramKey(-100, 1);
     adapter['sessions'].set(keyToString(keyA), makeSession(keyA, 'ses_A', sharedDir));
     adapter['registeredSchedulerMcpDirs'].add(sharedDir);
-    adapter['configDefinedMcpNames'].set(sharedDir, { isBotNameDefined: false, isLegacyNameDefined: false });
+    adapter['isBotMcpNameInConfigByDirectory'].set(sharedDir, false);
     const server = scriptServerStart(adapter, true);
 
     await adapter['ensureServerForSession'](keyA);
 
     assert.equal(server.starts(), 0);
     assert.equal(adapter['registeredSchedulerMcpDirs'].has(sharedDir), true);
-    assert.equal(adapter['configDefinedMcpNames'].has(sharedDir), true);
+    assert.equal(adapter['isBotMcpNameInConfigByDirectory'].has(sharedDir), true);
   });
 
   it('the provider sign-in\'s server start drops it too, and a server that failed to start drops nothing', async () => {
@@ -485,14 +483,13 @@ describe('scheduler MCP registration per directory on session start (plan 2026-0
   });
 });
 
-describe('a registration left under the pre-rename server name is disconnected, so the tools are not doubled', () => {
+describe('the bot\'s scheduler MCP and the operator\'s own OpenCode config', () => {
   const secret = 'a'.repeat(64);
   const port = 4097;
   const originalLog = console.log;
   const originalWarn = console.warn;
   const registerUrl = `/mcp?directory=${encodeURIComponent(sharedDir)}`;
   const configUrl = `/config?directory=${encodeURIComponent(sharedDir)}`;
-  const disconnectUrl = `/mcp/${encodeURIComponent(legacySchedulerMcpServerName)}/disconnect?directory=${encodeURIComponent(sharedDir)}`;
   const connected = { status: 'connected' };
   let warnings: string[];
   let logLines: string[];
@@ -546,148 +543,44 @@ describe('a registration left under the pre-rename server name is disconnected, 
     return calls;
   }
 
-  it('the decision: a legacy entry that is not already disabled needs disconnecting; nothing else does', () => {
-    assert.equal(checkNeedsLegacySchedulerMcpDisconnect({ [legacySchedulerMcpServerName]: connected }), true);
-    assert.equal(checkNeedsLegacySchedulerMcpDisconnect({ [legacySchedulerMcpServerName]: { status: 'failed', error: 'x' } }), true);
-    assert.equal(checkNeedsLegacySchedulerMcpDisconnect({ [legacySchedulerMcpServerName]: { status: 'disabled' } }), false, 'already disconnected: do it once');
-    assert.equal(checkNeedsLegacySchedulerMcpDisconnect({ [schedulerMcpServerName]: connected }), false);
-    assert.equal(checkNeedsLegacySchedulerMcpDisconnect({}), false);
-    assert.equal(checkNeedsLegacySchedulerMcpDisconnect(undefined), false, 'a malformed answer must not send a disconnect: a name the server never had is a 404');
-    assert.equal(checkNeedsLegacySchedulerMcpDisconnect('nope'), false);
-  });
-
   it('the config lookup: only a config that lists the name defines it; an answer that is not a config decides nothing', () => {
-    assert.equal(getOpenCodeConfigMcpLookup({ mcp: { [legacySchedulerMcpServerName]: { type: 'remote' } } }, legacySchedulerMcpServerName), 'defined');
-    assert.equal(getOpenCodeConfigMcpLookup({ mcp: { other: { type: 'remote' } } }, legacySchedulerMcpServerName), 'absent');
-    assert.equal(getOpenCodeConfigMcpLookup({ plugin: [] }, legacySchedulerMcpServerName), 'absent', 'a config with no mcp section');
-    assert.equal(getOpenCodeConfigMcpLookup({ mcp: [legacySchedulerMcpServerName] }, legacySchedulerMcpServerName), 'absent', 'an array is not a table of servers');
+    assert.equal(getOpenCodeConfigMcpLookup({ mcp: { [schedulerMcpServerName]: { type: 'remote' } } }, schedulerMcpServerName), 'defined');
+    assert.equal(getOpenCodeConfigMcpLookup({ mcp: { other: { type: 'remote' } } }, schedulerMcpServerName), 'absent');
+    assert.equal(getOpenCodeConfigMcpLookup({ plugin: [] }, schedulerMcpServerName), 'absent', 'a config with no mcp section');
+    assert.equal(getOpenCodeConfigMcpLookup({ mcp: [schedulerMcpServerName] }, schedulerMcpServerName), 'absent', 'an array is not a table of servers');
     for (const notAConfig of [undefined, null, 'nope', 3, []]) {
-      assert.equal(getOpenCodeConfigMcpLookup(notAConfig, legacySchedulerMcpServerName), 'unreadable', JSON.stringify(notAConfig) ?? 'undefined');
+      assert.equal(getOpenCodeConfigMcpLookup(notAConfig, schedulerMcpServerName), 'unreadable', JSON.stringify(notAConfig) ?? 'undefined');
     }
   });
 
-  it('reconcile with charness connected: the leftover legacy registration is disconnected, once', async () => {
+  it('a config answer that is not a config is treated as a failed lookup, not as "not defined"', async () => {
     const { adapter } = createAdapterWithSession();
-    const calls = stubServer(adapter, { liveStatus: { [schedulerMcpServerName]: connected, [legacySchedulerMcpServerName]: connected } });
+    const calls = stubServer(adapter, { liveStatus: { [schedulerMcpServerName]: connected }, config: undefined });
 
     await adapter.reconcileSchedulerMcpForActiveSessions();
-    assert.deepEqual(calls, [`GET /mcp?directory=${encodeURIComponent(sharedDir)}`, `GET ${configUrl}`, `POST ${disconnectUrl}`]);
 
-    // The next boot finds it disabled and leaves it.
-    const nextBootCalls = stubServer(adapter, { liveStatus: { [schedulerMcpServerName]: connected, [legacySchedulerMcpServerName]: { status: 'disabled' } } });
-    await adapter.reconcileSchedulerMcpForActiveSessions();
-    assert.deepEqual(nextBootCalls, [`GET /mcp?directory=${encodeURIComponent(sharedDir)}`], 'no second disconnect');
+    assert.deepEqual(calls, [`GET /mcp?directory=${encodeURIComponent(sharedDir)}`, `GET ${configUrl}`], 'nothing is registered on a guess');
+    assert.equal(adapter['schedulerMcpRetries'].size, 1, 'the read is retried');
   });
 
-  it('an old-name server the operator defined in their own OpenCode config is left alone', async () => {
+  it('reconcile with charness missing: it registers charness, then reads the config, and nothing stays pending', async () => {
     const { adapter } = createAdapterWithSession();
-    const calls = stubServer(adapter, {
-      liveStatus: { [schedulerMcpServerName]: connected, [legacySchedulerMcpServerName]: connected },
-      config: { mcp: { [legacySchedulerMcpServerName]: { type: 'remote', url: 'http://operator.invalid/mcp' } } },
-    });
+    const calls = stubServer(adapter, { liveStatus: {}, statusAfterRegister: { [schedulerMcpServerName]: connected } });
 
     await adapter.reconcileSchedulerMcpForActiveSessions();
 
-    assert.deepEqual(calls, [`GET /mcp?directory=${encodeURIComponent(sharedDir)}`, `GET ${configUrl}`], 'asked whose it is, and sent no disconnect');
-    assert.equal(adapter['schedulerMcpRetries'].size, 0, 'nothing is pending: leaving it alone is the finished answer');
+    assert.deepEqual(calls, [`GET /mcp?directory=${encodeURIComponent(sharedDir)}`, `POST ${registerUrl}`, `GET ${configUrl}`]);
+    assert.equal(adapter['schedulerMcpRetries'].size, 0);
   });
 
-  it('an old-name server the operator defined in their config is left alone on a session start too', async () => {
+  it('a session start registers charness, then reads the config', async () => {
     const { adapter, keyA } = createAdapterWithSession();
-    const calls = stubServer(adapter, {
-      liveStatus: {},
-      statusAfterRegister: { [legacySchedulerMcpServerName]: connected, [schedulerMcpServerName]: connected },
-      config: { mcp: { [legacySchedulerMcpServerName]: { type: 'remote' } } },
-    });
+    const calls = stubServer(adapter, { liveStatus: {}, statusAfterRegister: { [schedulerMcpServerName]: connected } });
 
     adapter['connectSse'](keyA);
     await settle();
 
     assert.deepEqual(calls, [`POST ${registerUrl}`, `GET ${configUrl}`]);
-  });
-
-  it('when the config cannot be read, nothing is disconnected and the step is retried, a bounded number of times', async () => {
-    const { adapter } = createAdapterWithSession();
-    const calls = stubServer(adapter, {
-      liveStatus: { [schedulerMcpServerName]: connected, [legacySchedulerMcpServerName]: connected },
-      failOn: configUrl,
-    });
-
-    await assert.doesNotReject(adapter.reconcileSchedulerMcpForActiveSessions());
-    assert.equal(adapter['schedulerMcpRetries'].size, 1, 'a retry is pending');
-    for (const pause of schedulerMcpRetryDelaysMs) {
-      mock.timers.tick(pause);
-      await settle();
-    }
-
-    assert.ok(!calls.includes(`POST ${disconnectUrl}`), 'a failed lookup never turns into a disconnect');
-    assert.equal(calls.filter((call) => call === `GET ${configUrl}`).length, 1 + schedulerMcpRetryDelaysMs.length);
-    assert.equal(adapter['schedulerMcpRetries'].size, 0, 'it stops after the last pause');
-  });
-
-  it('a config answer that is not a config is treated as a failed lookup, not as "not defined"', async () => {
-    const { adapter } = createAdapterWithSession();
-    const calls = stubServer(adapter, {
-      liveStatus: { [schedulerMcpServerName]: connected, [legacySchedulerMcpServerName]: connected },
-      config: undefined,
-    });
-
-    await adapter.reconcileSchedulerMcpForActiveSessions();
-
-    assert.ok(!calls.includes(`POST ${disconnectUrl}`), calls.join(' | '));
-    assert.equal(adapter['schedulerMcpRetries'].size, 1);
-  });
-
-  it('reconcile with charness missing: it registers charness FIRST, then disconnects the legacy one named in the registration answer', async () => {
-    const { adapter } = createAdapterWithSession();
-    const calls = stubServer(adapter, {
-      liveStatus: { [legacySchedulerMcpServerName]: connected },
-      statusAfterRegister: { [legacySchedulerMcpServerName]: connected, [schedulerMcpServerName]: connected },
-    });
-
-    await adapter.reconcileSchedulerMcpForActiveSessions();
-
-    assert.deepEqual(calls, [`GET /mcp?directory=${encodeURIComponent(sharedDir)}`, `POST ${registerUrl}`, `GET ${configUrl}`, `POST ${disconnectUrl}`]);
-  });
-
-  it('a session start registers charness and disconnects the legacy registration the server lists in its answer', async () => {
-    const { adapter, keyA } = createAdapterWithSession();
-    const calls = stubServer(adapter, { liveStatus: {}, statusAfterRegister: { [legacySchedulerMcpServerName]: connected, [schedulerMcpServerName]: connected } });
-
-    adapter['connectSse'](keyA);
-    await settle();
-
-    assert.deepEqual(calls, [`POST ${registerUrl}`, `GET ${configUrl}`, `POST ${disconnectUrl}`]);
-  });
-
-  it('a registration that fails leaves the legacy one connected: the agent keeps SOME bot tools', async () => {
-    const { adapter } = createAdapterWithSession();
-    const calls = stubServer(adapter, { liveStatus: { [legacySchedulerMcpServerName]: connected }, failOn: registerUrl });
-
-    await adapter.reconcileSchedulerMcpForActiveSessions();
-
-    assert.ok(!calls.includes(`POST ${disconnectUrl}`), calls.join(' | '));
-    assert.equal(adapter['schedulerMcpRetries'].size, 1, 'the registration retry is armed as before');
-  });
-
-  it('a disconnect that fails is retried like a failed registration, a bounded number of times, and the last log line says WHICH is standing', async () => {
-    const { adapter } = createAdapterWithSession();
-    const calls = stubServer(adapter, { liveStatus: { [schedulerMcpServerName]: connected, [legacySchedulerMcpServerName]: connected }, failOn: disconnectUrl });
-
-    await assert.doesNotReject(adapter.reconcileSchedulerMcpForActiveSessions());
-    assert.equal(adapter['schedulerMcpRetries'].size, 1, 'a retry is pending');
-
-    for (const pause of schedulerMcpRetryDelaysMs) {
-      mock.timers.tick(pause);
-      await settle();
-    }
-    const disconnects = calls.filter((call) => call === `POST ${disconnectUrl}`).length;
-    assert.equal(disconnects, 1 + schedulerMcpRetryDelaysMs.length, 'the boot try and one per pause, then it stops');
-    assert.equal(adapter['schedulerMcpRetries'].size, 0, 'nothing left pending');
-
-    const giveUp = warnings.at(-1) ?? '';
-    assert.ok(giveUp.includes(legacySchedulerMcpServerName) && giveUp.includes('still connected'), giveUp);
-    assert.ok(!giveUp.includes('not registered'), 'charness IS registered here — the line must not say it is not');
   });
 
   it('when the registration is what keeps failing, the last log line still says the scheduler MCP is not registered', async () => {
@@ -703,7 +596,6 @@ describe('a registration left under the pre-rename server name is disconnected, 
 
     const giveUp = warnings.at(-1) ?? '';
     assert.ok(giveUp.includes('is still not registered'), giveUp);
-    assert.ok(!giveUp.includes(legacySchedulerMcpServerName), 'and says nothing about the old name');
   });
 
   it('an operator\'s own server named charness is not taken for the bot\'s: the bot registers its own over it, and warns once', async () => {
@@ -727,7 +619,7 @@ describe('a registration left under the pre-rename server name is disconnected, 
     const { adapter } = createAdapterWithSession();
     const calls = stubServer(adapter, {
       liveStatus: { [schedulerMcpServerName]: connected },
-      config: { mcp: { [schedulerMcpServerName]: { type: 'remote' }, [legacySchedulerMcpServerName]: { type: 'remote' } } },
+      config: { mcp: { [schedulerMcpServerName]: { type: 'remote' } } },
     });
 
     await adapter.reconcileSchedulerMcpForActiveSessions();
@@ -792,7 +684,7 @@ describe('a registration left under the pre-rename server name is disconnected, 
     // The bot's own charness is most likely in place and working: the line must not claim it is missing, only that it is not known.
     const giveUp = warnings.at(-1) ?? '';
     assert.match(giveUp, /could not be read, so it is not known whether the connected charness is the bot's/);
-    assert.ok(!giveUp.includes('not registered') && !giveUp.includes('still connected'), giveUp);
+    assert.ok(!giveUp.includes('not registered'), giveUp);
     assert.ok(logLines.some((line) => line.includes('retrying the read of the OpenCode config')), `the retry lines say what is retried: ${logLines.join(' | ')}`);
     assert.ok(!logLines.some((line) => line.includes('retrying the scheduler MCP registration')), 'and never call it a registration');
   });
@@ -821,48 +713,18 @@ describe('a registration left under the pre-rename server name is disconnected, 
     assert.equal(adapter['schedulerMcpRetries'].size, 0, 'nothing left pending');
   });
 
-  it('an operator-defined charness with an old-name disconnect that keeps failing is retried a bounded number of times, not forever', async () => {
-    const { adapter } = createAdapterWithSession();
-    const calls: string[] = [];
-    adapter['apiRequest'] = (async (method: string, url: string) => {
-      calls.push(`${method} ${url}`);
-      if (method === 'POST' && url === disconnectUrl) throw new Error('server sick');
-      if (method === 'GET' && url === configUrl) return { mcp: { [schedulerMcpServerName]: { type: 'remote' } } };
-      if (method === 'GET') return { [schedulerMcpServerName]: connected, [legacySchedulerMcpServerName]: connected };
-      return url === registerUrl ? { [schedulerMcpServerName]: connected, [legacySchedulerMcpServerName]: connected } : undefined;
-    }) as OpenCodeAdapter['apiRequest'];
-
-    await adapter.reconcileSchedulerMcpForActiveSessions();
-    assert.equal(adapter['schedulerMcpRetries'].size, 1, 'a retry is pending');
-    // Run well past the last pause: with the count reset by every registration the loop would never end.
-    for (let round = 0; round < schedulerMcpRetryDelaysMs.length + 3; round += 1) {
-      mock.timers.tick(schedulerMcpRetryDelaysMs[schedulerMcpRetryDelaysMs.length - 1]);
-      await settle();
-    }
-
-    assert.equal(calls.filter((call) => call === `POST ${disconnectUrl}`).length, 1 + schedulerMcpRetryDelaysMs.length, 'the boot try and one per pause, then it stops');
-    assert.equal(calls.filter((call) => call === `POST ${registerUrl}`).length, 1, 'while the registration is sent once: the retries do not cut a live connection each time');
-    assert.equal(adapter['schedulerMcpRetries'].size, 0, 'nothing left pending');
-    const giveUp = warnings.at(-1) ?? '';
-    assert.ok(giveUp.includes(legacySchedulerMcpServerName) && giveUp.includes('still connected'), giveUp);
-  });
-
-  it('a registration that fails while a disconnect retry is pending turns the pending kind into "not registered"', async () => {
+  it('a registration that fails while a config-read retry is pending turns the pending kind into "not registered"', async () => {
     const { adapter } = createAdapterWithSession();
     let statusReads = 0;
     adapter['apiRequest'] = (async (method: string, url: string) => {
-      if (method === 'POST' && url === disconnectUrl) throw new Error('server sick');
-      if (method === 'POST' && url === registerUrl) throw new Error('server sick');
-      if (method === 'GET' && url === configUrl) return {};
-      if (method === 'GET') {
-        statusReads += 1;
-        // The first read: charness is in place and the old name is not disconnectable. Later reads: charness is gone.
-        return statusReads === 1 ? { [schedulerMcpServerName]: connected, [legacySchedulerMcpServerName]: connected } : { [legacySchedulerMcpServerName]: connected };
-      }
-      return undefined;
+      if (url === configUrl || method === 'POST') throw new Error('server sick');
+      statusReads += 1;
+      // The first read: charness is connected and only the config cannot be read. Later reads: charness is gone.
+      return statusReads === 1 ? { [schedulerMcpServerName]: connected } : {};
     }) as OpenCodeAdapter['apiRequest'];
 
     await adapter.reconcileSchedulerMcpForActiveSessions();
+    assert.ok(logLines.at(-1)?.includes('retrying the read of the OpenCode config'), logLines.at(-1));
     for (const pause of schedulerMcpRetryDelaysMs) {
       mock.timers.tick(pause);
       await settle();
@@ -871,36 +733,16 @@ describe('a registration left under the pre-rename server name is disconnected, 
     assert.equal(adapter['schedulerMcpRetries'].size, 0, 'it gave up');
     const giveUp = warnings.at(-1) ?? '';
     assert.ok(giveUp.includes('is still not registered'), giveUp);
-    assert.ok(!giveUp.includes('still connected'), 'charness is what is missing here, not the old name that is in the way');
   });
 
-  it('a folder whose config defines only the OLD name asks for the config once however often it reconciles', async () => {
-    const { adapter } = createAdapterWithSession();
-    const calls = stubServer(adapter, {
-      liveStatus: { [schedulerMcpServerName]: connected, [legacySchedulerMcpServerName]: connected },
-      config: { mcp: { [legacySchedulerMcpServerName]: { type: 'remote' } } },
-    });
-
-    await adapter.reconcileSchedulerMcpForActiveSessions();
-    await adapter.reconcileSchedulerMcpForActiveSessions();
-
-    assert.equal(calls.filter((call) => call === `GET ${configUrl}`).length, 1);
-    assert.ok(!calls.includes(`POST ${disconnectUrl}`));
-    assert.deepEqual(warnings, [], 'the old name in the operator\'s config is not a warning: it is theirs and it is left alone');
-  });
-
-  it('the retry keeps saying what is pending: a disconnect that failed stays "the old name is still connected" while the status reads fail', async () => {
+  it('the retry keeps saying what is pending: a config read that failed stays the pending one while the status reads fail', async () => {
     const { adapter } = createAdapterWithSession();
     let statusReads = 0;
-    adapter['apiRequest'] = (async (method: string, url: string) => {
-      if (method === 'POST' && url === disconnectUrl) throw new Error('server sick');
-      if (method === 'GET' && url === configUrl) return {};
-      if (method === 'GET') {
-        statusReads += 1;
-        if (statusReads > 1) throw new Error('server sick');
-        return { [schedulerMcpServerName]: connected, [legacySchedulerMcpServerName]: connected };
-      }
-      return undefined;
+    adapter['apiRequest'] = (async (_method: string, url: string) => {
+      if (url === configUrl) throw new Error('server sick');
+      statusReads += 1;
+      if (statusReads > 1) throw new Error('server sick');
+      return { [schedulerMcpServerName]: connected };
     }) as OpenCodeAdapter['apiRequest'];
 
     await adapter.reconcileSchedulerMcpForActiveSessions();
@@ -911,11 +753,11 @@ describe('a registration left under the pre-rename server name is disconnected, 
 
     assert.equal(adapter['schedulerMcpRetries'].size, 0, 'it gave up');
     const giveUp = warnings.at(-1) ?? '';
-    assert.ok(giveUp.includes(legacySchedulerMcpServerName) && giveUp.includes('still connected'), giveUp);
+    assert.match(giveUp, /could not be read, so it is not known whether the connected charness is the bot's/);
     assert.ok(!giveUp.includes('not registered'), 'the reconcile\'s own failed status reads did not turn it into a registration problem');
   });
 
-  it('a folder with no legacy registration gets its config read once and no disconnect', async () => {
+  it('a folder whose charness is connected next to other servers gets its config read once and nothing else', async () => {
     const { adapter } = createAdapterWithSession();
     const calls = stubServer(adapter, { liveStatus: { [schedulerMcpServerName]: connected, 'telegram-mcp': connected } });
 
@@ -1083,8 +925,8 @@ describe('compaction plugin activation at boot', () => {
     adapter['registeredSchedulerMcpDirs'].add(idleDir);
     adapter['registeredSchedulerMcpDirs'].add(busyDir);
     // What the bot learned about each folder's own OpenCode config: a recreated instance reads the config afresh.
-    adapter['configDefinedMcpNames'].set(idleDir, { isBotNameDefined: false, isLegacyNameDefined: false });
-    adapter['configDefinedMcpNames'].set(busyDir, { isBotNameDefined: false, isLegacyNameDefined: false });
+    adapter['isBotMcpNameInConfigByDirectory'].set(idleDir, false);
+    adapter['isBotMcpNameInConfigByDirectory'].set(busyDir, false);
     const posts = stubServer(adapter, {
       [idleDir]: { plugin: ['opencode-pty'], status: {} },
       [busyDir]: { plugin: ['opencode-pty'], status: { ses_2: { type: 'busy' } } },
@@ -1112,8 +954,8 @@ describe('compaction plugin activation at boot', () => {
       'the recreated directory lost its MCP registration, so the reconcile must re-POST it',
     );
     assert.equal(adapter['registeredSchedulerMcpDirs'].has(busyDir), true, 'an untouched directory keeps its gate');
-    assert.equal(adapter['configDefinedMcpNames'].has(idleDir), false, 'the recreated instance\'s config is read afresh');
-    assert.equal(adapter['configDefinedMcpNames'].has(busyDir), true, 'an untouched directory keeps what was learned');
+    assert.equal(adapter['isBotMcpNameInConfigByDirectory'].has(idleDir), false, 'the recreated instance\'s config is read afresh');
+    assert.equal(adapter['isBotMcpNameInConfigByDirectory'].has(busyDir), true, 'an untouched directory keeps what was learned');
   });
 
   it('an idle directory whose instance loaded an OLDER plugin text is recreated as well; a busy one is left alone', async () => {

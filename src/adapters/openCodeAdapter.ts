@@ -41,7 +41,6 @@ import {
   type MidTurnAnswerWatch,
 } from '../utils/midTurnAnswerWatch';
 import { checkIsOpenCodeMessageId, createOpenCodeMessageId } from '../utils/openCodeMessageId';
-import { legacySchedulerMcpServerName } from '../legacyNames';
 import { checkIsRecord } from '../utils/checkIsRecord';
 import {
   buildSessionTitleSnippet,
@@ -1495,18 +1494,6 @@ export function checkNeedsSchedulerMcpReregister(mcpStatus: unknown): boolean {
 }
 
 /**
- * @description Pure decision for the migration from the pre-rename server name: given the same status map, is a registration still
- * standing under `legacySchedulerMcpServerName` that must be disconnected so its tools do not double the bot's? True for an entry
- * in any state but `disabled` (disconnecting is what makes it `disabled`, so a second boot does nothing). False for no entry and for
- * a malformed answer: a name the server never had is answered with a 404, so nothing is sent on a guess.
- */
-export function checkNeedsLegacySchedulerMcpDisconnect(mcpStatus: unknown): boolean {
-  if (!checkIsRecord(mcpStatus)) return false;
-  const entry = mcpStatus[legacySchedulerMcpServerName];
-  return checkIsRecord(entry) && entry.status !== 'disabled';
-}
-
-/**
  * @name OpenCodeConfigMcpLookup
  * @description What a folder's `GET /config` says about one MCP server name: `defined` — the operator's own `opencode.json` (or the
  * global one) lists it; `absent` — it lists no such server; `unreadable` — the answer is not a config at all, which decides nothing.
@@ -1525,12 +1512,11 @@ export function getOpenCodeConfigMcpLookup(config: unknown, serverName: string):
 
 /**
  * @name SchedulerMcpPending
- * @description What a scheduler-MCP retry is for: the bot's own registration, the disconnect of the registration an older bot left under
- * the pre-rename name, or the read of the folder's OpenCode config that tells whether a `connected` charness is the bot's. The retry's
- * log lines say which, so an operator knows what is still open — and above all that the bot's tools are NOT missing when only the
- * config read is.
+ * @description What a scheduler-MCP retry is for: the bot's own registration, or the read of the folder's OpenCode config that tells
+ * whether a `connected` charness is the bot's. The retry's log lines say which, so an operator knows what is still open — and above all
+ * that the bot's tools are NOT missing when only the config read is.
  */
-type SchedulerMcpPending = 'registration' | 'legacyDisconnect' | 'configRead';
+type SchedulerMcpPending = 'registration' | 'configRead';
 
 /** The wording of a retry's two log lines: what it is retrying, and what stands when the last pause is over. */
 function describeSchedulerMcpPending(pending: SchedulerMcpPending, directory: string): { retrying: string; gaveUp: string } {
@@ -1540,13 +1526,6 @@ function describeSchedulerMcpPending(pending: SchedulerMcpPending, directory: st
         retrying: `the scheduler MCP registration for ${directory}`,
         gaveUp: `[OpenCode] scheduler MCP for ${directory} is still not registered; the next session start or bot boot retries`,
       };
-    case 'legacyDisconnect':
-      return {
-        retrying: `the disconnect of the pre-rename MCP registration for ${directory}`,
-        gaveUp:
-          `[OpenCode] ${directory}: the MCP server registered under the pre-rename name ${legacySchedulerMcpServerName} is still ` +
-          `connected, next to ${schedulerMcpServerName} (its disconnect kept failing); the next session start or bot boot retries`,
-      };
     case 'configRead':
       return {
         retrying: `the read of the OpenCode config of ${directory}`,
@@ -1555,16 +1534,6 @@ function describeSchedulerMcpPending(pending: SchedulerMcpPending, directory: st
           `is the bot's or one the operator defined; the next session start or bot boot retries`,
       };
   }
-}
-
-/**
- * @name ConfigDefinedMcpNames
- * @description Which of the bot's two server names — the current one and the pre-rename one — a folder's OpenCode config (the operator's
- * own `opencode.json`, project or global) defines: the servers there are not the bot's, whatever the status map says.
- */
-interface ConfigDefinedMcpNames {
-  isBotNameDefined: boolean;
-  isLegacyNameDefined: boolean;
 }
 
 /**
@@ -1878,19 +1847,19 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   private registeredSchedulerMcpDirs: Set<string> = new Set();
 
   /**
-   * Directories whose scheduler-MCP job — the bot's registration and the disconnect of the pre-rename one that goes with it — is
+   * Directories whose scheduler-MCP job — the bot's registration, or the config read that tells whose a `connected` charness is — is
    * waiting for a retry: the number of retries already scheduled, the pending timer (null while the retry itself runs) and what is
-   * pending (the wording of its log lines). Forgotten only when the WHOLE job is done (`registerSchedulerMcpForDirectory`, the
-   * reconcile's `connected` branch), never by the registration POST alone: a step that fails after it keeps the entry and its count,
-   * so the retries stay bounded.
+   * pending (the wording of its log lines). Forgotten only when the job is done (`registerSchedulerMcpForDirectory` after its POST, the
+   * reconcile's `connected` branch once the config is read); a step that fails keeps the entry and its count, so the retries stay bounded.
    */
   private schedulerMcpRetries: Map<string, { attempt: number; timer: NodeJS.Timeout | null; pending: SchedulerMcpPending }> = new Map();
 
   /**
-   * Per folder, which of the bot's server names the operator's OpenCode config defines — read once per folder and server generation
-   * (see {@link readConfigDefinedMcpNames}). Dropped where the registrations it explains are: a server restart, an instance recreate.
+   * Per folder, whether the operator's own OpenCode config (`opencode.json`, project or global) defines the bot's server name: a server
+   * there is not the bot's, whatever the status map says. Read once per folder and server generation
+   * (see {@link readIsBotMcpNameInConfig}). Dropped where the registrations it explains are: a server restart, an instance recreate.
    */
-  private configDefinedMcpNames: Map<string, ConfigDefinedMcpNames> = new Map();
+  private isBotMcpNameInConfigByDirectory: Map<string, boolean> = new Map();
 
   /**
    * child sessionID → parent sessionID, learned from `session.updated` events.
@@ -2233,7 +2202,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     this.profileProviderCatalogCache = undefined;
     if (this.profile) profileModelsCache.delete(this.profile.id);
     this.registeredSchedulerMcpDirs.clear();
-    this.configDefinedMcpNames.clear();
+    this.isBotMcpNameInConfigByDirectory.clear();
   }
 
   /**
@@ -4104,8 +4073,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * threads), read the LIVE `GET /mcp` status and, when the `charness` entry
    * is missing or not `connected`, drop the Set gate and force a fresh POST (the
    * server overwrites a same-name registration with the current port). A dir
-   * already `connected` is left alone with two exceptions: a registration an older
-   * bot left under the pre-rename name is disconnected, and a folder whose OpenCode
+   * already `connected` is left alone with one exception: a folder whose OpenCode
    * config itself defines `charness` — the `connected` may be the operator's server —
    * gets the bot's own registered over it, once per server generation (the gate).
    * Best-effort per directory: a read /
@@ -4282,7 +4250,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       }
       await this.apiRequest('POST', buildDirectoryScopedPath('/instance/dispose', directory));
       this.registeredSchedulerMcpDirs.delete(directory);
-      this.configDefinedMcpNames.delete(directory);
+      this.isBotMcpNameInConfigByDirectory.delete(directory);
       console.log(`[OpenCode] recreated the ${directory} instance so it loads the compaction plugin`);
     } catch (e) {
       console.warn(
@@ -4296,11 +4264,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * @description Reconcile ONE directory: read the live `GET /mcp` status and,
    * when `charness` is missing or not `connected`, drop the Set gate and
    * force a fresh POST. A `connected` one is not simply trusted: the folder's
-   * config is read ({@link readConfigDefinedMcpNames}); where it defines `charness`
+   * config is read ({@link readIsBotMcpNameInConfig}); where it defines `charness`
    * the bot's own is registered over it unless the gate shows this server generation
-   * already has it, a config that cannot be read arms a `configRead` retry, and an
-   * old-name registration left in the folder is disconnected. Best-effort — a read/registration error is logged,
-   * scheduled for a retry, and swallowed so it never rejects out of
+   * already has it, and a config that cannot be read arms a `configRead` retry.
+   * Best-effort — a read/registration error is logged, scheduled for a retry, and swallowed so it never rejects out of
    * {@link reconcileSchedulerMcpForActiveSessions}.
    */
   private async reconcileSchedulerMcpForDirectory(directory: string): Promise<void> {
@@ -4312,8 +4279,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       if (!checkNeedsSchedulerMcpReregister(mcpStatus)) {
         // `connected` may be the operator's own server of the bot's name — a recreated instance brings the config's back and drops the
         // bot's runtime registration, and the status cannot tell the two apart. Where the config defines the name, register the bot's own.
-        const definedNames = await this.readConfigDefinedMcpNames(directory);
-        if (definedNames === null) {
+        const isBotNameInConfig = await this.readIsBotMcpNameInConfig(directory);
+        if (isBotNameInConfig === null) {
           // Whose the connected server is stays unknown until the config is read: try again rather than leave the folder on a guess
           // that, when wrong, leaves its agents without the bot's tools until the next boot. The bot's own is most likely in place,
           // and the retry's lines say it is the READ that is pending, not the registration.
@@ -4323,13 +4290,12 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         // Register the bot's own only when the gate shows no registration in this server generation: one that is there replaced the
         // operator's server and is still in place, and a second POST would replace the live connection under an agent's running call.
         // A server restart and an instance recreate drop the gate with the registration, and a fresh process starts with it empty.
-        if (definedNames.isBotNameDefined && !this.registeredSchedulerMcpDirs.has(directory)) {
+        if (isBotNameInConfig && !this.registeredSchedulerMcpDirs.has(directory)) {
           await this.registerSchedulerMcpForDirectory(directory);
           return;
         }
-        // A registration that timed out can still have landed on the server. The retry stays armed while the
-        // pre-rename registration could not be disconnected, so that failure is retried a bounded number of times too.
-        if (await this.retireLegacySchedulerMcp(directory, mcpStatus, definedNames)) this.clearSchedulerMcpRetry(directory);
+        // A registration that timed out can still have landed on the server: the connected one ends its retry.
+        this.clearSchedulerMcpRetry(directory);
         return;
       }
       // The live server contradicts the Set gate (stale entry from a prior
@@ -4386,8 +4352,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   }
 
   /**
-   * @description Forget `directory`'s pending retry: the job it was for is done — `charness` is in place and the pre-rename
-   * registration, if one was left, is disconnected. Not for a registration alone (see {@link schedulerMcpRetries}).
+   * @description Forget `directory`'s pending retry: the job it was for is done — `charness` is in place, and whose it is is known
+   * (see {@link schedulerMcpRetries}).
    */
   private clearSchedulerMcpRetry(directory: string): void {
     const retry = this.schedulerMcpRetries.get(directory);
@@ -4485,10 +4451,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const registration = await buildOpenCodeSchedulerMcpRegistration(directory);
     if (!registration) return;
     if (this.registeredSchedulerMcpDirs.has(directory)) return;
-    let mcpStatus: unknown;
     try {
-      // The server answers with its whole status map, the one the pre-rename registration is read from below.
-      mcpStatus = await this.apiRequest<unknown>(
+      await this.apiRequest<unknown>(
         'POST',
         buildDirectoryScopedPath('/mcp', directory),
         registration,
@@ -4505,82 +4469,36 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     }
     // The registration replaced a server of the same name that the operator's own config defines (measured against a live server); the
     // read warns, once per folder, when there is one.
-    const definedNames = await this.readConfigDefinedMcpNames(directory);
-    // Only after `charness` is registered: a failed registration must not also take the agent's remaining bot tools away. The pending
-    // retry is forgotten only when this whole job is done: a disconnect that fails keeps the entry and its count, so the retries it
-    // brings stay bounded (clearing it here would restart the count at every registration, and a reconcile that registers every time
-    // — where the operator's config defines the bot's name — would then retry for ever).
-    if (await this.retireLegacySchedulerMcp(directory, mcpStatus, definedNames)) this.clearSchedulerMcpRetry(directory);
+    await this.readIsBotMcpNameInConfig(directory);
+    this.clearSchedulerMcpRetry(directory);
   }
 
   /**
-   * @description Which of the bot's server names the operator's own OpenCode config defines in `directory`'s instance, from the folder's
+   * @description Whether the operator's own OpenCode config defines the bot's server name in `directory`'s instance, from the folder's
    * `GET /config`: asked once per folder and server generation, so a reconcile never repeats the request or its log line. The status map
    * cannot say it — it lists the operator's servers and runtime registrations alike, and a `connected` charness may be the operator's.
    * The first answer that defines the bot's name warns, once, what to rename: the name is the bot's, and the bot registers its own over
    * it. `null` when the config could not be read (logged): nothing is cached and nothing is decided on it.
    */
-  private async readConfigDefinedMcpNames(directory: string): Promise<ConfigDefinedMcpNames | null> {
-    const known = this.configDefinedMcpNames.get(directory);
-    if (known) return known;
+  private async readIsBotMcpNameInConfig(directory: string): Promise<boolean | null> {
+    const known = this.isBotMcpNameInConfigByDirectory.get(directory);
+    if (known !== undefined) return known;
     try {
       const config = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath('/config', directory));
-      const botLookup = getOpenCodeConfigMcpLookup(config, schedulerMcpServerName);
-      if (botLookup === 'unreadable') throw new Error('GET /config did not answer a config');
-      const definedNames: ConfigDefinedMcpNames = {
-        isBotNameDefined: botLookup === 'defined',
-        isLegacyNameDefined: getOpenCodeConfigMcpLookup(config, legacySchedulerMcpServerName) === 'defined',
-      };
-      this.configDefinedMcpNames.set(directory, definedNames);
-      if (definedNames.isBotNameDefined) {
+      const lookup = getOpenCodeConfigMcpLookup(config, schedulerMcpServerName);
+      if (lookup === 'unreadable') throw new Error('GET /config did not answer a config');
+      const isBotNameInConfig = lookup === 'defined';
+      this.isBotMcpNameInConfigByDirectory.set(directory, isBotNameInConfig);
+      if (isBotNameInConfig) {
         console.warn(
           `[OpenCode] ${directory}: the OpenCode config defines an MCP server named ${schedulerMcpServerName} — that name belongs to the bot, ` +
             `so the bot registers its own over it; rename yours to keep it`,
         );
       }
-      if (definedNames.isLegacyNameDefined) {
-        console.log(`[OpenCode] ${directory}: the OpenCode config defines an MCP server named ${legacySchedulerMcpServerName}; it is left alone`);
-      }
-      return definedNames;
+      return isBotNameInConfig;
     } catch (e) {
       console.warn(`[OpenCode] reading the OpenCode config of ${directory} failed:`, e instanceof Error ? e.message : e);
       return null;
-    }
-  }
-
-  /**
-   * @description Disconnect the registration a pre-rename bot left in `directory`'s instance under
-   * `legacySchedulerMcpServerName` (`POST /mcp/<name>/disconnect`, which leaves the entry `disabled`), so an agent does not see the
-   * bot's tools twice — an instance keeps its runtime registrations until its server restarts (measured against a live server), and the old one
-   * is likely still connected to the bot: its port and token survive an update.
-   * `mcpStatus` is a status map the server just gave, `definedNames` what the folder's config says ({@link readConfigDefinedMcpNames};
-   * `null` when it could not be read). Best-effort: a failure is logged and retried through the registration retry (bounded), never
-   * thrown. Returns false when the disconnect failed.
-   */
-  private async retireLegacySchedulerMcp(directory: string, mcpStatus: unknown, definedNames: ConfigDefinedMcpNames | null): Promise<boolean> {
-    if (!checkNeedsLegacySchedulerMcpDisconnect(mcpStatus)) return true;
-    try {
-      // The status map lists the operator's own servers too: one that carries the old name in the operator's config is theirs, and
-      // a config that cannot be read leaves the question open — either way nothing is disconnected on a guess.
-      if (definedNames === null) throw new Error('the OpenCode config could not be read');
-      if (definedNames.isLegacyNameDefined) return true;
-      await this.apiRequest(
-        'POST',
-        buildDirectoryScopedPath(`/mcp/${encodeURIComponent(legacySchedulerMcpServerName)}/disconnect`, directory),
-      );
-      console.log(
-        `[OpenCode] ${directory}: disconnected the MCP server registered under the pre-rename name ${legacySchedulerMcpServerName}; ` +
-          `the bot's tools are served as ${schedulerMcpServerName}`,
-      );
-      appendDiagLog(`scheduler mcp legacy disconnected dir=${directory}`);
-      return true;
-    } catch (e) {
-      console.warn(
-        `[OpenCode] disconnecting the pre-rename MCP registration failed for ${directory}:`,
-        e instanceof Error ? e.message : e,
-      );
-      this.scheduleSchedulerMcpRetry(directory, 'legacyDisconnect');
-      return false;
     }
   }
 

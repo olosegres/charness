@@ -9,8 +9,7 @@
  *     so the bot does not recreate the folder's instance); `GET /config/providers` — the models and their variants;
  *   • `GET /provider/auth` — OpenAI's three sign-in methods; `GET /provider` — the served providers with their names, all connected
  *     (or, with {@link FakeOpenCodeOptions.store}, those OpenCode's own `auth.json` lists, which `PUT|DELETE /auth/:id` write);
- *   • `GET|POST /mcp?directory=` — the runtime MCP table (the bot registers its `charness` server there); `POST /mcp/:name/disconnect` leaves
- *     an entry `disabled` (`seedMcpServer` gives an instance a server it held before the bot registered anything);
+ *   • `GET|POST /mcp?directory=` — the runtime MCP table (the bot registers its `charness` server there);
  *   • `POST /session?directory=`, `GET /session/:id`, `GET /session?directory=`, `GET /session/:id/message` (the prompts it received, as stored user messages),
  *     `GET /session/status`, `GET /question?directory=` (the open questions: none, unless a flow serves some — {@link FakeOpenCodeServer.setServedQuestions}), `PATCH /session/:id`,
  *     `POST /session/:id/abort`, `POST /session/:id/prompt_async`, `POST /session/:id/summarize`,
@@ -279,12 +278,6 @@ export class FakeOpenCodeServer {
   private readonly childParents = new Map<string, string>();
   /** Per instance directory, the MCP servers registered with `POST /mcp`. */
   readonly mcpRegistrations = new Map<string, string[]>();
-  /** The MCP servers a flow disconnected with `POST /mcp/<name>/disconnect`, oldest first. */
-  readonly mcpDisconnects: Array<{ directory: string; name: string }> = [];
-  /** Per instance directory, the MCP servers the instance already held before the bot registered anything (see {@link seedMcpServer}). */
-  private readonly seededMcpServers = new Map<string, string[]>();
-  /** The servers a disconnect left `disabled`, as `<directory>\n<name>`. */
-  private readonly disabledMcpServers = new Set<string>();
   private readonly server: http.Server;
   private readonly eventStreams = new Set<http.ServerResponse>();
   /** The sessions a flow marked busy and has not let go idle: the turns an abort ends. */
@@ -731,8 +724,6 @@ export class FakeOpenCodeServer {
     if (authMatch) return reply(this.writeStoreAuth(decodeURIComponent(authMatch[1]), method === 'PUT' ? record.body : null));
     if (method === 'GET' && record.path === '/mcp') return reply(this.buildMcpStatus(record.directory));
     if (method === 'POST' && record.path === '/mcp') return reply(this.registerMcp(record));
-    const mcpDisconnectMatch = method === 'POST' ? /^\/mcp\/([^/]+)\/disconnect$/.exec(record.path) : null;
-    if (mcpDisconnectMatch) return this.disconnectMcp(record, decodeURIComponent(mcpDisconnectMatch[1]), response);
     if (method === 'GET' && record.path === '/question') return reply(this.servedQuestions);
     if (method === 'GET' && record.path === '/skill') return reply(this.options.skills ?? []);
     if (method === 'GET' && record.path === '/session/status') return reply({});
@@ -860,33 +851,9 @@ export class FakeOpenCodeServer {
     return { providers: [...byProvider].map(([id, models]) => ({ id, models })) };
   }
 
-  /**
-   * @description An instance that already holds the MCP server `name` — as an OpenCode server that outlived a bot update holds the
-   * registration an older bot made. Listed in the status map like a registered one, but not in {@link mcpRegistrations}, which
-   * stays what the CURRENT bot registered.
-   */
-  seedMcpServer(directory: string, name: string): void {
-    this.seededMcpServers.set(directory, [...(this.seededMcpServers.get(directory) ?? []), name]);
-  }
-
   private buildMcpStatus(directory: string | null): Record<string, { status: string }> {
     const instance = directory ?? '';
-    const names = [...(this.seededMcpServers.get(instance) ?? []), ...(this.mcpRegistrations.get(instance) ?? [])];
-    return Object.fromEntries(names.map((name) => [name, { status: this.disabledMcpServers.has(`${instance}\n${name}`) ? 'disabled' : 'connected' }]));
-  }
-
-  /** `POST /mcp/<name>/disconnect`: the real server answers `true` and leaves the entry `disabled`, and a name it never had a 404. */
-  private disconnectMcp(record: FakeOpenCodeRequest, name: string, response: http.ServerResponse): void {
-    const instance = record.directory ?? '';
-    if (!(name in this.buildMcpStatus(instance))) {
-      response.writeHead(404, { 'content-type': jsonContentType });
-      response.end(JSON.stringify({ _tag: 'McpServerNotFoundError', name, message: `MCP server not found: ${name}` }));
-      return;
-    }
-    this.disabledMcpServers.add(`${instance}\n${name}`);
-    this.mcpDisconnects.push({ directory: instance, name });
-    response.writeHead(okStatus, { 'content-type': jsonContentType });
-    response.end('true');
+    return Object.fromEntries((this.mcpRegistrations.get(instance) ?? []).map((name) => [name, { status: 'connected' }]));
   }
 
   private registerMcp(record: FakeOpenCodeRequest): Record<string, { status: string }> {

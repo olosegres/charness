@@ -4,8 +4,7 @@
  *
  * json-stream: a turn the person interrupts, a turn that ends in an error, a turn the bot's own compaction ends, a watched message
  * that OPENS a turn instead of joining one, a message the bot itself writes into a running turn (a reminder taken in mid-turn arms
- * nothing: no loop), a sub-agent's send, a send that FAILED (its `tool_result` is an error), an answer_request that succeeded or failed,
- * a send under the bot's server name from before the rename.
+ * nothing: no loop), a sub-agent's send, a send that FAILED (its `tool_result` is an error), an answer_request that succeeded or failed.
  * OpenCode — the watched message is posted with the bot's own id, and a step answers only when its `parentID` is that id or a later
  * one: the arm (a message posted while busy, with an id after the newest the session showed; not one posted while idle, one that
  * replaces a provider retry, nor a bot prompt), a post never announced (the lost event the id makes harmless), a fresh session where a
@@ -155,27 +154,20 @@ describe('json-stream adapter — the mid-turn answer watch', () => {
     adapter['onStdout'](session, toolUseFrame(answerRequestToolName, 'toolu_answer') + toolResultFrame('toolu_answer', true) + resultFrame(false));
     assert.deepEqual(reminders, [key]);
   });
-
-  it('an agent started before the rename sends under the old server name: that delivered send answers too → no reminder', async () => {
-    const { adapter, session, reminders } = createAdapter();
-    await startTurnWithMidTurnMessage(adapter, session, { text: 'second', isWatched: true });
-    adapter['onStdout'](session, toolUseFrame('mcp__telegramBot__send_messages_to_user', 'toolu_old') + toolResultFrame('toolu_old', false) + resultFrame(false));
-    assert.deepEqual(reminders, []);
-  });
 });
 
 /** The bot's reminder line, as the adapter sees it: input like any other, not watched. */
 const midTurnReminderLine = '[charness] the reminder line';
 
 describe('checkIsAnswerTool — the bot\'s send tools as each CLI names them', () => {
-  it('both send tools and answer_request under Claude Code\'s and OpenCode\'s names, the current and the pre-rename server name, count; a native question, another tool or a bare name do not', () => {
+  it('both send tools and answer_request under Claude Code\'s and OpenCode\'s names count; a native question, another tool, a bare name or the server name the bot had before its rename do not', () => {
     for (const tool of ['send_messages_to_user', 'send_file_to_user', 'answer_request']) {
-      for (const name of [`mcp__charness__${tool}`, `charness_${tool}`, `mcp__telegramBot__${tool}`, `telegramBot_${tool}`]) {
+      for (const name of [`mcp__charness__${tool}`, `charness_${tool}`]) {
         assert.equal(checkIsAnswerTool(name), true, name);
       }
       assert.equal(checkIsAnswerTool(tool), false, `bare ${tool}`);
     }
-    for (const tool of ['AskUserQuestion', 'question', 'mcp__telegram__send_message', 'mcp__charness__schedule_create', 'charness_todo_update']) {
+    for (const tool of ['AskUserQuestion', 'question', 'mcp__telegram__send_message', 'mcp__charness__schedule_create', 'charness_todo_update', 'mcp__telegramBot__send_messages_to_user']) {
       assert.equal(checkIsAnswerTool(tool), false, tool);
     }
   });

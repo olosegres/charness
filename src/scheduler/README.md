@@ -199,19 +199,10 @@ the scheduler's would owe an answer nobody asked for.
   missing or not `connected` — OpenCode does not reconnect a remote MCP dropped in the restart gap); json-stream
   `healSchedulerMcpForActiveSessions` → `healMcpServer` (`mcp_status` / `mcp_reconnect` over the control
   channel, only for a `failed` entry).
-- **The pre-rename server name** (`legacySchedulerMcpServerName` in `legacyNames.ts`; one release): an agent started before the rename
-  holds its server under it. The json-stream heal also looks for it when `charness` is not listed and reconnects under the name it
-  finds (`healedLegacy`); the OpenCode reconcile and every successful registration disconnect a registration left under it
-  (`POST /mcp/<name>/disconnect`, read from the status map the server returns, never on a guess: an unknown name is a 404), only
-  AFTER `charness` is registered, so a failed registration never costs the agent its remaining tools. The status map also lists
-  the operator's own servers, so the folder's `GET /config` is asked first: a server of that name the operator's `opencode.json`
-  defines is theirs and stays (runtime registrations never show up in `/config`), and a lookup that fails or answers no config
-  disconnects nothing. A disconnect that keeps failing is retried through the registration retry and the last log line says
-  the old name is still connected, not that charness is unregistered. Nothing registers under it.
 - **An operator's own server named `charness`** (in their `opencode.json`): a runtime `POST /mcp` of the name replaces it, and a
   recreated instance (`POST /instance/dispose`) drops that registration and brings the operator's back — healthy, so `connected`,
   and the status map cannot tell it from the bot's. The folder's `GET /config` can (runtime registrations never show up in it): read
-  once per folder and server generation (`readConfigDefinedMcpNames`, dropped on a server restart and an instance recreate), and
+  once per folder and server generation (`readIsBotMcpNameInConfig`, dropped on a server restart and an instance recreate), and
   where it defines the bot's name the reconcile registers the bot's own whatever the status says, with one warning per folder — once
   per server generation: the registration gate (`registeredSchedulerMcpDirs`, empty in a fresh process and dropped by a server restart
   and an instance recreate) shows that this generation already has the bot's own, and a second POST would replace the live connection
@@ -219,8 +210,8 @@ the scheduler's would owe an answer nobody asked for.
   and the other bot tools, silently, while the cost is the operator's same-named server in that instance, which the warning explains
   and renaming restores. A config that cannot be read arms a bounded retry of its own kind (`configRead`: the connected server stays
   unknown, not assumed the bot's), whose log lines say the READ is what is pending — the bot's tools are then most likely in place, so
-  they never say "not registered". The retry count is forgotten only when a registration AND the old-name disconnect it comes with are
-  done.
+  they never say "not registered". The retry count is forgotten only when a registration landed, or when the config of a connected
+  one was read.
 - MCP cancellation is a separate HTTP notification while every transport is fresh, so the server correlates by
   verified token + a bounded client id (injected per registration) + the typed request id, and keeps a
   short-lived cancellation-before-registration tombstone set.

@@ -540,8 +540,7 @@ matched on `request_id`: the `initialize` handshake above, and the MCP heal's
 `{subtype:"mcp_status"}` (returns `response.mcpServers[]` with a `status` per
 server) / `{subtype:"mcp_reconnect", serverName}` (a bare success ack) — shapes in
 `../utils/claudeMcpHeal.ts`, used to un-latch a `failed` `charness` in a
-session that outlived a bot restart (a session started before the rename holds it under its old name,
-`legacySchedulerMcpServerName`: `healMcpServer` takes it as a second name to look for).
+session that outlived a bot restart.
 
 The adapter maps a `can_use_tool` request onto the bot's existing `question`
 event (identical shape to OpenCode's), so the pin + one-at-a-time + inline-button
@@ -844,8 +843,8 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   `end_turn`, a turn that goes on ends with exactly `Answered via MCP.`, which the bot hides). A
   successful `answer_request` is posted, and the agent is told to write no recap of it; with no open request the call fails, so it
   never counts in «Stream only». `checkIsAnswerTool`
-  reads the name through `getBotMcpToolBaseName` (`scheduler/injection.ts`): either CLI's form, the current or the pre-rename server
-  name. Not a native question, not a sub-agent's call.
+  reads the name through `getBotMcpToolBaseName` (`scheduler/injection.ts`): either CLI's form of the bot's server name. Not a native
+  question, not a sub-agent's call.
 - **The step in flight keeps its text.** OpenCode batches a step's text for 500 ms, and each token restarts the window, so a streaming
   sentence waits in the buffer. EVERY prompt (`sendPromptAsync`) first sends what waits there — the agent's text and a sub-agent's,
   which goes on streaming after the parent went idle (a backgrounded sub-agent) — through the same helper as the turn flush

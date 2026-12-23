@@ -124,14 +124,14 @@ describe('appendLimitNote / stripLimitNote', () => {
 });
 
 describe('checkIsBotMcpToolName: which tool results the renderer hides a note from', () => {
-  it('the bot\'s own tools in Claude Code and OpenCode naming — under the current and the pre-rename server name', () => {
-    for (const name of ['mcp__charness__send_messages_to_user', 'charness_send_file_to_user', 'mcp__charness__answer_request', 'mcp__telegramBot__send_messages_to_user', 'telegramBot_answer_request']) {
+  it('the bot\'s own tools in Claude Code and OpenCode naming', () => {
+    for (const name of ['mcp__charness__send_messages_to_user', 'charness_send_file_to_user', 'mcp__charness__answer_request']) {
       assert.equal(checkIsBotMcpToolName(name), true, name);
     }
   });
 
-  it('every other tool — a shell, a file read, another MCP server — is not', () => {
-    for (const name of ['Bash', 'bash', 'read', 'mcp__playwright__browser_click', 'mcp__charnessother__x', 'charnessy_tool', 'tool']) {
+  it('every other tool — a shell, a file read, another MCP server, the server name the bot had before its rename — is not', () => {
+    for (const name of ['Bash', 'bash', 'read', 'mcp__playwright__browser_click', 'mcp__charnessother__x', 'charnessy_tool', 'tool', 'mcp__telegramBot__send_messages_to_user']) {
       assert.equal(checkIsBotMcpToolName(name), false, name);
     }
   });

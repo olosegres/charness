@@ -19,7 +19,6 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { legacySchedulerMcpServerName } from '../legacyNames';
 import { keyToString, type SessionKey } from '../sessionKey';
 import {
   buildSchedulerMcpToken,
@@ -37,14 +36,11 @@ export const schedulerMcpServerName = 'charness';
 
 /**
  * @description The bot tool a tool name names, as the agent reports it — Claude Code's `mcp__<server>__<tool>` or OpenCode's
- * `<server>_<tool>`, under the bot's server name or the one it had before the rename (an agent started then keeps calling the old tool
- * names until it restarts): `<tool>`, or `null` for any other tool.
+ * `<server>_<tool>`, under the bot's server name: `<tool>`, or `null` for any other tool.
  */
 export function getBotMcpToolBaseName(toolName: string): string | null {
-  for (const serverName of [schedulerMcpServerName, legacySchedulerMcpServerName]) {
-    for (const prefix of [`mcp__${serverName}__`, `${serverName}_`]) {
-      if (toolName.startsWith(prefix)) return toolName.slice(prefix.length);
-    }
+  for (const prefix of [`mcp__${schedulerMcpServerName}__`, `${schedulerMcpServerName}_`]) {
+    if (toolName.startsWith(prefix)) return toolName.slice(prefix.length);
   }
   return null;
 }
