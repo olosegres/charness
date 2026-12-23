@@ -14,8 +14,8 @@ import { compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from
 import { skillsRestoreHeader } from '../opencodePlugin/skillsRestoreText';
 import { resolveOpenCodeV2Binary } from './openCodeV2Harness/binary';
 import { createPluginFolder, waitForPing, type PluginFolder } from './openCodeV2Harness/charnessPlugin';
-import { createPluginSessions } from './openCodeV2Harness/pluginSessions';
-import { getInputTexts, startScriptedModel, type CapturedModelRequest, type ScriptedModelServer } from './openCodeV2Harness/scriptedModel';
+import { createAscendingId, createPluginSessions } from './openCodeV2Harness/pluginSessions';
+import { contextOverflowError, getInputTexts, startScriptedModel, type CapturedModelRequest, type ScriptedModelServer } from './openCodeV2Harness/scriptedModel';
 import { getLocationQuery, startOpenCodeV2Server, type OpenCodeV2Server } from './openCodeV2Harness/server';
 
 const binary = resolveOpenCodeV2Binary();
@@ -37,7 +37,7 @@ describe('the skills restored after a compaction', { skip: binary.skipReason, ti
   let folder: PluginFolder;
   let server: OpenCodeV2Server;
   let model: ScriptedModelServer;
-  const { createSession, say, rpc, compact } = createPluginSessions(() => server);
+  const { createSession, waitForSessionEvent, post, say, rpc, compactByRpc, compact } = createPluginSessions(() => server);
 
   const getSkillFolder = (name: string) => path.join(server.projects[0], '.opencode', 'skills', name);
 
@@ -147,6 +147,24 @@ describe('the skills restored after a compaction', { skip: binary.skipReason, ti
     assert.deepEqual(compaction.body.input?.slice(0, sent.length), sent);
     assert.match(getInputTexts(compaction.body.input?.at(-1))[0], /each to be named in the loaded-skills block: alpha$/);
     assert.equal(readRestore(await talk(firstSession)), firstRestore);
+  });
+
+  test('a compaction that waited while the turn compacted by itself gives back what was loaded before both', async () => {
+    const sessionId = await createSession();
+    await loadSkill(sessionId, 'alpha');
+    // Neither summary names a skill, so only the records can bring it back.
+    model.enqueueCompaction({ kind: 'text', text: createSummary([]) }, { kind: 'text', text: createSummary([]) });
+    model.enqueue({ ...contextOverflowError, delayMs: 2000 }, { kind: 'text', text: 'done after the overflow' });
+    const count = getPrimaryRequests().length;
+    const from = server.events.events.length;
+    await post(sessionId, 'one more question');
+    await model.waitForPrimaryRequest(count + 1);
+    const id = createAscendingId();
+    assert.equal((await compactByRpc(sessionId, id)).output?.id, id);
+    const own = await waitForSessionEvent(sessionId, /^session\.compaction\.ended$/, from);
+    const asked = await waitForSessionEvent(sessionId, /^session\.compaction\.(ended|failed)$/, server.events.events.indexOf(own) + 1);
+    assert.deepEqual([own.data?.reason, asked.type, asked.data?.reason], ['auto', 'session.compaction.ended', 'manual']);
+    assertRestored(readRestore(await talk(sessionId)), 'alpha');
   });
 
   test('after a restart of the server the restore is the same text', async () => {

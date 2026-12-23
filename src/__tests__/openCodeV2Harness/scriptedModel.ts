@@ -104,6 +104,13 @@ export interface ScriptedModelOptions {
   title?: string;
 }
 
+/** How the provider refuses a context that is too long: OpenCode compacts by itself and goes on. */
+export const contextOverflowError: ScriptedTurn & { kind: 'error' } = {
+  kind: 'error',
+  status: 400,
+  body: { error: { message: 'Your input exceeds the context window of this model.', type: 'invalid_request_error', code: 'context_length_exceeded', param: 'input' } },
+};
+
 const defaultTitle = 'Scripted session';
 /** A summary OpenCode accepts: it has one of its template's headings. */
 export const defaultCompactionSummary = '## Objective\n- scripted summary';

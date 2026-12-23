@@ -167,20 +167,27 @@ export async function restoreSkills(context: PluginContext, event: ModelRequestE
 
 /**
  * @description The record of the compaction that runs now: the skills loaded since the last checkpoint ahead of the ones
- * that checkpoint was written with. Records older than the last checkpoint are dropped. Answers the names, newest first.
+ * that checkpoint was written with. Every record but these two is dropped, whatever its id: a manual compaction that waited
+ * behind an automatic one is older by its id than the checkpoint it runs on. Answers the names, newest first.
  */
 export async function recordLoadedSkills(context: PluginContext, event: ModelRequestEvent, compactionId: string, messages: readonly SessionMessage[]): Promise<string[]> {
   const checkpoint = findCheckpoint(event.messages);
   const previousKey = checkpoint?.id === undefined ? undefined : getSkillsKey(event.sessionID, checkpoint.id);
-  const previous = previousKey === undefined ? undefined : readRecord(await context.storage.get(previousKey));
+  let previous: SkillsRecord | undefined;
+  if (previousKey !== undefined) {
+    const storedValue = await context.storage.get(previousKey);
+    previous = readRecord(storedValue);
+  }
   const names = getLoadedSkillNames(getMessagesSince(messages, checkpoint?.id));
   for (const name of previous?.names ?? []) {
     if (!names.includes(name)) names.push(name);
   }
-  await writeRecord(context, getSkillsKey(event.sessionID, compactionId), { names });
+  const currentKey = getSkillsKey(event.sessionID, compactionId);
+  await writeRecord(context, currentKey, { names });
   if (previousKey === undefined) return names;
-  for (const key of await getStorageKeys(context, getSkillsPrefix(event.sessionID))) {
-    if (key < previousKey) await context.storage.remove(key);
+  const keys = await getStorageKeys(context, getSkillsPrefix(event.sessionID));
+  for (const key of keys) {
+    if (key !== previousKey && key !== currentKey) await context.storage.remove(key);
   }
   return names;
 }

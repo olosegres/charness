@@ -83,7 +83,8 @@ cached prefix.
 - The restore is a user message of its own right behind `<conversation-checkpoint>`, built once per checkpoint and stored, so
   every later request holds the same bytes. A skill list that fails leaves it unstored: it is built again.
 - The server shows a plugin only what came after the last checkpoint, so each compaction writes a record of the skills loaded
-  by then (the `skill` tool, a `skill` message, a skill attached to a prompt), newest first.
+  by then (the `skill` tool, a `skill` message, a skill attached to a prompt), newest first. It keeps its own record and the
+  last checkpoint's; ids say nothing about their order (a manual compaction that waited behind an automatic one is older by id).
 - No record under the checkpoint's id (a fork, an import, another server): the names of the summary's loaded-skills block.
   With a record, a name only the block holds is not given: models list skills they never loaded.
 - "In the context" is a load after the checkpoint, or the skill's whole text inside the checkpoint message. The server cuts a

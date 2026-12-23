@@ -21,7 +21,7 @@ import { createPluginFolder, waitForPing, type PluginFolder } from './openCodeV2
 import { getEventSessionId } from './openCodeV2Harness/eventStream';
 import { claudeAgentProviderId, connectFakeClaude, createFakeClaude, type FakeClaude } from './openCodeV2Harness/fakeClaudeSetup';
 import { createAscendingId, createPluginSessions } from './openCodeV2Harness/pluginSessions';
-import { getInputTexts, startScriptedModel, type CapturedModelRequest, type ScriptedModelServer, type ScriptedTurn } from './openCodeV2Harness/scriptedModel';
+import { contextOverflowError, getInputTexts, startScriptedModel, type CapturedModelRequest, type ScriptedModelServer } from './openCodeV2Harness/scriptedModel';
 import { startOpenCodeV2Server, type OpenCodeV2Server } from './openCodeV2Harness/server';
 
 const binary = resolveOpenCodeV2Binary();
@@ -29,12 +29,6 @@ const rewordedOpening = 'Please summarize the conversation above';
 /** Over the ceiling that `buffer` leaves of the scripted model's window: the next step compacts by itself. */
 const overCeilingTokens = 25_000;
 const compactionConfig = { background: false, buffer: 180_000, keep: { tokens: 200 } };
-
-const overflowError: ScriptedTurn = {
-  kind: 'error',
-  status: 400,
-  body: { error: { message: 'Your input exceeds the context window of this model.', type: 'invalid_request_error', code: 'context_length_exceeded', param: 'input' } },
-};
 
 /** A plugin that changes compaction requests before ours sees them, as told by a `MUTATE-<how>` in the conversation. */
 const requestMutatorSource = `'use strict';
@@ -217,7 +211,7 @@ describe('the compaction requests of the Charness plugin', { skip: binary.skipRe
       model.enqueue({ kind: 'text', text: 'ok', usage: { inputTokens: 14_000, outputTokens: 10 } });
       await say(sessionId, `question ${name}\n${filler}`);
     }
-    model.enqueueCompaction(overflowError);
+    model.enqueueCompaction(contextOverflowError);
     const count = getCompactionRequests().length;
     assert.equal((await compact(sessionId, 'INSTRUCTION-SHRUNK')).type, 'session.compaction.ended');
     const requests = getNewCompactionRequests(count);
@@ -339,7 +333,7 @@ describe('the compaction requests of the Charness plugin', { skip: binary.skipRe
 
   test('a compaction asked while a turn runs that first compacts by itself leaves the instruction to its own', async () => {
     const sessionId = await createTalkedSession('some history to summarize');
-    model.enqueue({ ...overflowError, delayMs: 2000 }, { kind: 'text', text: 'done after the overflow' });
+    model.enqueue({ ...contextOverflowError, delayMs: 2000 }, { kind: 'text', text: 'done after the overflow' });
     const count = getCompactionRequests().length;
     const primaryCount = model.requests.filter((entry) => entry.kind === 'primary').length;
     const from = server.events.events.length;

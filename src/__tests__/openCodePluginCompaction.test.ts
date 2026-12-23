@@ -266,6 +266,23 @@ describe('the record of loaded skills', () => {
     assert.deepEqual(names, ['delta', 'beta', 'gamma', 'alpha']);
     assert.deepEqual([...server.storage.keys()].sort(), [getSkillsKey('ses_a', 'msg_5'), getSkillsKey('ses_a', 'msg_9')]);
   });
+
+  test('a compaction that waited behind an automatic one, whose id is newer, keeps its own record', async () => {
+    const server = createFakeServer();
+    server.context.skill.list = async () => ({ data: offered });
+    server.storage.set(getSkillsKey('ses_a', 'msg_1'), { names: ['gone'] });
+    server.storage.set(getSkillsKey('ses_a', 'msg_7'), { names: ['alpha'] });
+    await recordLoadedSkills(server.context, createRequest('ses_a', 'msg_7', []), 'msg_5', [
+      { id: 'msg_7', type: 'compaction' },
+      { id: 'msg_8', type: 'skill', skill: 'beta', name: 'beta' },
+    ]);
+    assert.deepEqual([...server.storage.keys()].sort(), [getSkillsKey('ses_a', 'msg_5'), getSkillsKey('ses_a', 'msg_7')]);
+    // The summary names none of them: only the record can bring them back.
+    const next = createRequest('ses_a', 'msg_5', []);
+    await restoreSkills(server.context, next);
+    assert.match(getRestoreText(next), /## Skill: beta/);
+    assert.match(getRestoreText(next), /## Skill: alpha/);
+  });
 });
 
 describe('the state of a session', () => {
