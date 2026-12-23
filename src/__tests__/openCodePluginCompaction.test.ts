@@ -1,0 +1,217 @@
+/**
+ * @description What the Charness plugin keeps and changes around a compaction, on a fake server: which text is replaced, a
+ * request that must not be touched, what stays in storage after an instruction is refused or left over, and the self-review
+ * setting a sub-agent takes from its parent. What the pinned binary does with it: `openCodePluginCompactionLive.test.ts`.
+ * Test case: N/A — Charness has no Jira tracker.
+ */
+
+import { describe, test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import { handleCompaction, handleCompactionHttpRequest, wrapClaudeAgentModel } from '../opencodePlugin/compactionHooks';
+import { createCompactHandler } from '../opencodePlugin/compactionRpc';
+import type { HttpRequestEvent, JsonValue, LanguageEvent, LanguageModelCall, PluginContext, RpcCallContext, SessionMessage } from '../opencodePlugin/openCodeApi';
+import { createWithReplacedPrompt, openCodeSummaryOpenings } from '../opencodePlugin/replaceCompactionPrompt';
+import { checkIsSelfReviewOn, getFlagsKey, getInstructionKey, removeSessionState } from '../opencodePlugin/sessionState';
+import { summaryPromptOpening } from '../opencodePlugin/summaryPrompt';
+
+const folder = '/projects/one';
+const [firstOpening, updateOpening] = openCodeSummaryOpenings;
+
+interface FakeServer {
+  context: PluginContext;
+  storage: Map<string, JsonValue>;
+  /** The session's messages as `session.context` answers them; `null` makes it fail. */
+  messages: SessionMessage[] | null;
+  parents: Map<string, string>;
+  /** What `session.compact` does: answers this id (default: the asked one) or throws this. */
+  compaction: { admittedId?: string; error?: Error & { _tag?: string } };
+}
+
+function createFakeServer(): FakeServer {
+  const storage = new Map<string, JsonValue>();
+  const server: FakeServer = {
+    storage,
+    messages: [],
+    parents: new Map(),
+    compaction: {},
+    context: {
+      location: { directory: folder },
+      rpc: { register: async () => ({}) },
+      storage: {
+        get: async (key) => storage.get(key),
+        set: async (key, value) => { storage.set(key, value); },
+        remove: async (key) => { storage.delete(key); },
+        // One entry a page, so that paging is what a caller has to do.
+        scan: async ({ prefix, after }) => {
+          const keys = [...storage.keys()].filter((key) => key.startsWith(prefix) && (after === undefined || key > after)).sort();
+          return { entries: keys.slice(0, 1).map((key) => ({ key, value: storage.get(key) ?? null })), ...(keys.length > 1 ? { next: keys[0] } : {}) };
+        },
+      },
+      session: {
+        get: async ({ sessionID }) => ({ id: sessionID, parentID: server.parents.get(sessionID), location: { directory: folder } }),
+        context: async () => {
+          if (server.messages === null) throw new Error('the session cannot be read');
+          return server.messages;
+        },
+        compact: async ({ id }) => {
+          if (server.compaction.error) throw server.compaction.error;
+          return { id: server.compaction.admittedId ?? id };
+        },
+        hook: async () => ({}),
+      },
+      aisdk: { hook: async () => ({}) },
+      event: { subscribe: () => (async function* () {})() },
+    },
+  };
+  return server;
+}
+
+const rpcContext: RpcCallContext = { error: (name, _message, data) => ({ error: name, data }) };
+
+function createRunningCompaction(id: string, reason: 'manual' | 'auto'): SessionMessage {
+  return { id, type: 'compaction', status: 'running', reason };
+}
+
+function createCompactionRequestEvent(sessionId: string, headers: Record<string, string> = {}): HttpRequestEvent {
+  const body = JSON.stringify({ input: [{ role: 'user', content: [{ type: 'input_text', text: `${firstOpening} into a summary.` }] }] });
+  return { sessionID: sessionId, kind: 'compaction', request: new Request('http://127.0.0.1/v1/responses', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body }) };
+}
+
+describe('replacing OpenCode\'s prompt in a request', () => {
+  test('only the last text that begins with an opening is replaced, and the request given stays as it was', () => {
+    const request = { input: [{ content: `${firstOpening}, quoted` }, { content: [{ text: `${updateOpening}.` }] }, { content: 'nudge' }], other: 1 };
+    const original = JSON.stringify(request);
+    const replaced = createWithReplacedPrompt(request, 'OURS');
+    assert.deepEqual(replaced, { input: [{ content: `${firstOpening}, quoted` }, { content: [{ text: 'OURS' }] }, { content: 'nudge' }], other: 1 });
+    assert.equal(JSON.stringify(request), original);
+  });
+
+  test('a request without a prompt of OpenCode, or with one only mid-text, gives nothing', () => {
+    assert.equal(createWithReplacedPrompt({ input: [{ content: `said: ${firstOpening}` }] }, 'OURS'), null);
+  });
+});
+
+describe('the compaction hooks', () => {
+  test('a request signed for AWS keeps its body: the signature covers it', async () => {
+    const server = createFakeServer();
+    server.messages = [createRunningCompaction('msg_1', 'manual')];
+    await handleCompaction(server.context, { sessionID: 'ses_aws', messages: [] });
+    const event = createCompactionRequestEvent('ses_aws', { authorization: 'AWS4-HMAC-SHA256 Credential=example' });
+    const { request } = event;
+    await handleCompactionHttpRequest(event);
+    assert.equal(event.request, request);
+  });
+
+  test('the instruction of a manual compaction does not reach the next one when its hook fails', async () => {
+    const server = createFakeServer();
+    server.messages = [createRunningCompaction('msg_1', 'manual')];
+    server.storage.set(getInstructionKey('ses_a', 'msg_1'), 'INSTRUCTION-ONE');
+    await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
+    const manual = createCompactionRequestEvent('ses_a');
+    await handleCompactionHttpRequest(manual);
+    const manualBody = await manual.request.text();
+    assert.ok(manualBody.includes('INSTRUCTION-ONE'));
+    assert.ok(manualBody.includes(summaryPromptOpening));
+
+    // The automatic one cannot read the session.
+    server.messages = null;
+    await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
+    const automatic = createCompactionRequestEvent('ses_a');
+    const sent = automatic.request;
+    await handleCompactionHttpRequest(automatic);
+    assert.equal(automatic.request, sent);
+  });
+
+  test('a compaction with its own instruction drops the older ones left over; one without leaves a waiting one', async () => {
+    const server = createFakeServer();
+    server.storage.set(getInstructionKey('ses_a', 'msg_1'), 'never ran');
+    server.storage.set(getInstructionKey('ses_a', 'msg_2'), 'also never ran');
+    server.storage.set(getInstructionKey('ses_a', 'msg_3'), 'waiting');
+    server.messages = [createRunningCompaction('msg_9', 'auto')];
+    await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
+    assert.equal(server.storage.size, 3);
+    server.messages = [createRunningCompaction('msg_3', 'manual')];
+    await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
+    assert.deepEqual([...server.storage.keys()], [getInstructionKey('ses_a', 'msg_3')]);
+  });
+});
+
+describe('a claude-agent compaction call that holds no prompt of OpenCode', () => {
+  /** What the wrapped model was called with, after a compaction hook of the given reason. */
+  const callModel = async (reason: 'manual' | 'auto', sessionId: string) => {
+    const server = createFakeServer();
+    server.messages = [createRunningCompaction('msg_1', reason)];
+    await handleCompaction(server.context, { sessionID: sessionId, messages: [] });
+    const calls: LanguageModelCall[] = [];
+    const model = { doStream: async (call: LanguageModelCall) => { calls.push(call); return {}; } };
+    const event: LanguageEvent = { model: { id: 'opus' }, sdk: { languageModel: () => model } };
+    wrapClaudeAgentModel(event);
+    const call: LanguageModelCall = {
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'reworded' }] }],
+      headers: { 'x-opencode-claude-agent-kind': 'compaction', 'x-opencode-session-id': sessionId },
+    };
+    const outcome = await event.language?.doStream(call).then(() => 'sent', () => 'failed');
+    return { outcome, calls, call };
+  };
+
+  test('a manual one fails and nothing is sent', async () => {
+    const { outcome, calls } = await callModel('manual', 'ses_claude_manual');
+    assert.equal(outcome, 'failed');
+    assert.equal(calls.length, 0);
+  });
+
+  test('an automatic one goes out as it was', async () => {
+    const { outcome, calls, call } = await callModel('auto', 'ses_claude_auto');
+    assert.equal(outcome, 'sent');
+    assert.deepEqual(calls, [call]);
+  });
+});
+
+describe('the compact method and what it leaves in storage', () => {
+  const run = async (server: FakeServer) => createCompactHandler(server.context)({ sessionID: 'ses_a', id: 'msg_5', instruction: 'mine' }, rpcContext);
+
+  test('admitted: the instruction waits under the compaction\'s id', async () => {
+    const server = createFakeServer();
+    assert.deepEqual(await run(server), { id: 'msg_5' });
+    assert.deepEqual([...server.storage], [[getInstructionKey('ses_a', 'msg_5'), 'mine']]);
+  });
+
+  test('another compaction is pending, or the server refuses: nothing is left', async () => {
+    const pending = createFakeServer();
+    pending.compaction = { admittedId: 'msg_4' };
+    assert.deepEqual(await run(pending), { error: 'anotherCompactionPending', data: { id: 'msg_4' } });
+    assert.equal(pending.storage.size, 0);
+
+    const refused = createFakeServer();
+    refused.compaction = { error: new Error('the session is closed') };
+    assert.deepEqual(await run(refused), { error: 'compactionRefused', data: { message: 'the session is closed' } });
+    assert.equal(refused.storage.size, 0);
+  });
+
+  test('the compaction ran already: what is stored under its id stays', async () => {
+    const server = createFakeServer();
+    server.compaction = { error: Object.assign(new Error('conflict'), { _tag: 'Session.CompactionConflictError' }) };
+    assert.deepEqual(await run(server), { error: 'alreadyStarted', data: {} });
+    assert.equal(server.storage.size, 1);
+  });
+});
+
+describe('the state of a session', () => {
+  test('the self-review setting is the session\'s own, else its nearest parent\'s, else on', async () => {
+    const server = createFakeServer();
+    server.parents.set('ses_child', 'ses_middle');
+    server.parents.set('ses_middle', 'ses_topic');
+    assert.equal(await checkIsSelfReviewOn(server.context, 'ses_child'), true);
+    server.storage.set(getFlagsKey('ses_topic'), { selfReviewOff: true });
+    assert.equal(await checkIsSelfReviewOn(server.context, 'ses_child'), false);
+    server.storage.set(getFlagsKey('ses_middle'), { selfReviewOff: false });
+    assert.equal(await checkIsSelfReviewOn(server.context, 'ses_child'), true);
+  });
+
+  test('a deleted session takes all its keys, and no other session\'s', async () => {
+    const server = createFakeServer();
+    for (const key of [getFlagsKey('ses_a'), getInstructionKey('ses_a', 'msg_1'), getInstructionKey('ses_a', 'msg_2'), getFlagsKey('ses_ab')]) server.storage.set(key, 'x');
+    await removeSessionState(server.context, 'ses_a');
+    assert.deepEqual([...server.storage.keys()], [getFlagsKey('ses_ab')]);
+  });
+});

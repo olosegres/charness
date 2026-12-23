@@ -22,6 +22,7 @@
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as zlib from 'node:zlib';
+import { summaryPromptOpening, summaryUpdatePromptOpening } from '../../opencodePlugin/summaryPrompt';
 import { readHttpBodyBytes } from './httpRequest';
 
 /** One answer to one model call. */
@@ -50,6 +51,8 @@ export type ScriptedTurn =
       status: number;
       body: unknown;
       headers?: Record<string, string>;
+      /** The answer is sent after this long, so that something can happen while the request is in flight. */
+      delayMs?: number;
     }
   | {
       /** Starts a text stream and stops sending until {@link ScriptedModelServer.releaseHanging} or the client goes away. */
@@ -72,8 +75,8 @@ export const compactionPromptOpenings: readonly string[] = [
   'You MUST summarize the conversation above',
   'Update the existing checkpoint in the conversation above',
   'The previous response did not fill in the required summary template',
-  'Summarize the whole conversation above for another coding agent',
-  'The <conversation-checkpoint> above summarizes everything',
+  summaryPromptOpening,
+  summaryUpdatePromptOpening,
 ];
 
 /** One captured model call. */
@@ -300,6 +303,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** @description Write one scripted turn as a Responses SSE stream (or an HTTP error). */
 async function playTurn(turn: ScriptedTurn, responseId: string, response: http.ServerResponse, hanging: Set<() => void>): Promise<void> {
   if (turn.kind === 'error') {
+    if (turn.delayMs) await sleep(turn.delayMs);
     writeJson(response, turn.status, turn.body, turn.headers);
     return;
   }

@@ -16,10 +16,11 @@ import type { AddressInfo } from 'node:net';
 import * as path from 'node:path';
 import { getPluginUpdateAction, pluginPickUpWindowMs } from '../utils/getPluginUpdateAction';
 import type { PingResult } from '../opencodePlugin/rpc';
+import { summaryPromptOpening } from '../opencodePlugin/summaryPrompt';
 import { resolveOpenCodeV2Binary } from './openCodeV2Harness/binary';
 import { callCharnessRpc, createPluginFolder, listAddedPlugins, waitForPing, type PluginFolder } from './openCodeV2Harness/charnessPlugin';
 import { getEventSessionId } from './openCodeV2Harness/eventStream';
-import { startScriptedModel, type ScriptedModelServer, type ScriptedTurn } from './openCodeV2Harness/scriptedModel';
+import { getInputTexts, startScriptedModel, type ScriptedModelServer, type ScriptedTurn } from './openCodeV2Harness/scriptedModel';
 import { getLocationQuery, startOpenCodeV2Server, type OpenCodeV2Server } from './openCodeV2Harness/server';
 
 const binary = resolveOpenCodeV2Binary();
@@ -216,6 +217,21 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     assert.equal(folder.installLabelled('third of three').isWritten, false);
   });
 
+  /** A compaction of a new session at `directory` goes to the model with the plugin's prompt. */
+  const assertCompactsWithOurPrompt = async (directory: string) => {
+    const sessionId = await createSession(directory);
+    let from = server.events.events.length;
+    await prompt(sessionId, 'something worth a summary');
+    await waitForSessionEvent(sessionId, /^session\.execution\.succeeded$/, from);
+    from = server.events.events.length;
+    const count = model.requests.filter((entry) => entry.kind === 'compaction').length;
+    const compacted = await server.request('POST', `/api/session/${sessionId}/compact`, {});
+    assert.equal(compacted.status, 200, compacted.text);
+    await waitForSessionEvent(sessionId, /^session\.compaction\.ended$/, from);
+    const request = await model.waitForRequest('compaction', count + 1);
+    assert.ok(getInputTexts(request.body.input?.at(-1))[0]?.startsWith(summaryPromptOpening), directory);
+  };
+
   test('a broken build leaves the one before working, also in a folder opened only then, and says why', async () => {
     const good = folder.installLabelled('the good one');
     for (const directory of server.projects) await waitForPing(server, directory, (ping) => ping.build === good.buildHash);
@@ -230,6 +246,7 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     const inNewFolder = await waitForPing(server, third, () => true);
     assert.equal(inNewFolder.build, good.buildHash);
     assert.ok(inNewFolder.loadError);
+    for (const directory of [server.projects[0], third]) await assertCompactsWithOurPrompt(directory);
 
     await sleep(Math.max(0, written + pluginPickUpWindowMs - Date.now()));
     assert.deepEqual(

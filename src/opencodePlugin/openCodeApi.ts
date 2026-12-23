@@ -4,8 +4,10 @@
  * nothing of this file exists at run time.
  */
 
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
 /** A JSON schema, as OpenCode takes one for an RPC method or a tool. */
-export type JsonSchema = { [key: string]: unknown };
+export type JsonSchema = { [key: string]: JsonValue };
 
 export interface RpcMethodDefinition {
   input: JsonSchema;
@@ -25,13 +27,99 @@ export interface RpcCallContext {
   error(name: string, message: string, data: object): object;
 }
 
-export type RpcHandler = (input: unknown, context: RpcCallContext) => Promise<object>;
+/** The input is what the method's schema let through. */
+export type RpcHandler<Input> = (input: Input, context: RpcCallContext) => Promise<object>;
+
+export interface SessionInfo {
+  id: string;
+  parentID?: string;
+  location: { directory: string };
+}
+
+/** A content part of a request message, as far as the plugin reads it. */
+export interface RequestContentPart {
+  type: string;
+  text?: string;
+}
+
+export interface RequestMessage {
+  /** The stored message the request message came from, when it came from one. */
+  id?: string;
+  role: string;
+  content: string | RequestContentPart[];
+}
+
+/** A message of the session as stored, from its last compaction on (`session.context`). */
+export interface SessionMessage {
+  id: string;
+  type: string;
+  /** A compaction's. */
+  status?: 'running' | 'completed' | 'failed';
+  reason?: 'auto' | 'manual';
+}
+
+/** The request of one model call, as the `context` and `compaction` hooks see it and may change it. */
+export interface ModelRequestEvent {
+  sessionID: string;
+  messages: RequestMessage[];
+}
+
+/** The request as it goes over the wire (`http.request`). */
+export interface HttpRequestEvent {
+  sessionID: string;
+  kind: 'primary' | 'compaction' | 'title' | 'generate';
+  request: Request;
+}
+
+/** A call of an AI SDK language model, as far as the plugin reads it. */
+export interface LanguageModelCall {
+  /** The messages of the call, in the AI SDK's shape; the plugin only passes them through. */
+  prompt: object;
+  headers?: { [name: string]: string | undefined };
+}
+
+export interface LanguageModel {
+  doStream(call: LanguageModelCall): Promise<object>;
+}
+
+export interface LanguageEvent {
+  model: { id: string; modelID?: string };
+  sdk: { languageModel(id: string): LanguageModel };
+  /** Set to use this model instead of the SDK's own. */
+  language?: LanguageModel;
+}
+
+export interface StorageEntry {
+  key: string;
+  value: JsonValue;
+}
 
 export interface PluginContext {
   /** The folder this instance of the plugin serves; OpenCode sets the plugin up once per folder. */
   location: { directory: string };
   rpc: {
-    register(definition: RpcDefinition, handlers: { [method: string]: RpcHandler }): Promise<unknown>;
+    register(definition: RpcDefinition, handlers: { [method: string]: RpcHandler<never> }): Promise<object>;
+  };
+  /** Server-wide and kept over restarts. */
+  storage: {
+    get(key: string): Promise<JsonValue | undefined>;
+    set(key: string, value: JsonValue): Promise<void>;
+    remove(key: string): Promise<void>;
+    scan(options: { prefix: string; after?: string }): Promise<{ entries: StorageEntry[]; next?: string }>;
+  };
+  session: {
+    get(input: { sessionID: string }): Promise<SessionInfo>;
+    context(input: { sessionID: string }): Promise<SessionMessage[]>;
+    /** Admit a compaction under `id`; the answer's `id` is another one when a compaction is pending already. */
+    compact(input: { sessionID: string; id: string }): Promise<{ id: string }>;
+    hook(name: 'context' | 'compaction', callback: (event: ModelRequestEvent) => Promise<void>): Promise<object>;
+    hook(name: 'http.request', callback: (event: HttpRequestEvent) => Promise<void>): Promise<object>;
+  };
+  aisdk: {
+    hook(name: 'language', callback: (event: LanguageEvent) => void, options: { providerID: string }): Promise<object>;
+  };
+  event: {
+    subscribe(): AsyncIterable<{ type: string; data: { sessionID?: string } }>;
   };
 }
 

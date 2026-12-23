@@ -1,0 +1,166 @@
+/**
+ * @description Every compaction of the server, manual or automatic, gets our prompt in place of OpenCode's: the `compaction`
+ * hook builds it, and it goes into the request on its way out: over HTTP (`http.request`), or into the model call of
+ * `claude-agent`, which never goes through that hook.
+ *
+ * When it cannot be put in, a MANUAL compaction fails with our message and nothing is sent, so whoever asked for it learns
+ * that its instruction did not arrive. An AUTOMATIC one goes out as OpenCode made it and the log says so: OpenCode repeats a
+ * failed automatic compaction before every model call, so failing it would leave the session stuck.
+ */
+
+import * as zlib from 'node:zlib';
+import { getCompactionPrompts, type CompactionPrompt } from './compactionPrompts';
+import { logPluginError } from './logPluginError';
+import type { HttpRequestEvent, LanguageEvent, LanguageModel, LanguageModelCall, ModelRequestEvent, PluginContext, RequestMessage } from './openCodeApi';
+import { createWithReplacedPrompt } from './replaceCompactionPrompt';
+import { checkIsSelfReviewOn, getInstructionKey, getInstructionPrefix, getStorageKeys } from './sessionState';
+import { buildSummaryPrompt } from './summaryPrompt';
+
+const claudeAgentProviderId = 'claude-agent';
+/** The headers of a `claude-agent` model call that say what it is for and whose it is. */
+const claudeAgentKindHeader = 'x-opencode-claude-agent-kind';
+const sessionIdHeader = 'x-opencode-session-id';
+/** How a request signed with AWS keys begins its `authorization`: the signature covers the body, so it cannot be changed. */
+const awsSignaturePrefix = 'AWS4-HMAC-SHA256';
+/** How the message that holds the earlier summary of a conversation begins. */
+const checkpointOpening = '<conversation-checkpoint>';
+/** Set on a wrapped model, so that a later build of the plugin does not wrap the wrapper. */
+const wrappedModelKey = Symbol.for('charness.wrappedLanguageModel');
+
+function checkHoldsCheckpoint(messages: readonly RequestMessage[]): boolean {
+  return messages.some((message) => (typeof message.content === 'string'
+    ? message.content.startsWith(checkpointOpening)
+    : message.content.some((part) => part.text?.startsWith(checkpointOpening))));
+}
+
+/** @description The instruction stored for the compaction that runs now; the session's older ones are dropped then. */
+async function takeInstruction(context: PluginContext, sessionId: string, compactionId: string): Promise<string | undefined> {
+  const key = getInstructionKey(sessionId, compactionId);
+  const instruction = await context.storage.get(key);
+  if (typeof instruction !== 'string') return undefined;
+  // Ids ascend and one manual compaction waits at a time, so an older one is left from a compaction that never ran. Only
+  // done when this one has its own: an automatic compaction may run before a waiting manual one and has a newer id.
+  for (const olderKey of await getStorageKeys(context, getInstructionPrefix(sessionId))) {
+    if (olderKey < key) await context.storage.remove(olderKey);
+  }
+  return instruction;
+}
+
+/** @description The `compaction` hook: leaves the prompt of this compaction for the request that follows. */
+export async function handleCompaction(context: PluginContext, event: ModelRequestEvent): Promise<void> {
+  const entry: CompactionPrompt = { reason: 'auto', prompt: null };
+  // Before anything that can fail: a prompt never reaches a later compaction.
+  getCompactionPrompts().set(event.sessionID, entry);
+  try {
+    const messages = await context.session.context({ sessionID: event.sessionID });
+    const running = [...messages].reverse().find((message) => message.type === 'compaction' && message.status === 'running');
+    entry.reason = running?.reason ?? 'auto';
+    const instruction = running ? await takeInstruction(context, event.sessionID, running.id) : undefined;
+    entry.prompt = buildSummaryPrompt({
+      isUpdate: checkHoldsCheckpoint(event.messages),
+      isSelfReviewOn: await checkIsSelfReviewOn(context, event.sessionID),
+      skillNames: [],
+      instruction,
+    });
+  } catch (error) {
+    if (entry.reason === 'manual') throw new Error('Charness could not build the compaction prompt', { cause: error });
+    logPluginError(`the compaction prompt of ${event.sessionID} could not be built`, error);
+  }
+}
+
+/** @description Why a compaction goes on without our prompt: an error of a manual one, a line in the log of an automatic one. */
+function reportPromptNotPut(sessionId: string, entry: CompactionPrompt, why: string): void {
+  if (entry.reason === 'manual') throw new Error(`Charness could not put its compaction prompt into the request: ${why}`);
+  logPluginError(`an automatic compaction of ${sessionId} goes out without the Charness prompt: ${why}`);
+}
+
+function decodeBody(bytes: Buffer, encoding: string | null): string {
+  if (encoding === 'gzip') return zlib.gunzipSync(bytes).toString('utf8');
+  if (encoding === 'zstd') return zlib.zstdDecompressSync(bytes).toString('utf8');
+  if (encoding !== null && encoding !== 'identity') throw new Error(`a request body compressed as ${encoding}`);
+  return bytes.toString('utf8');
+}
+
+function encodeBody(text: string, encoding: string | null): Buffer<ArrayBuffer> {
+  if (encoding === 'gzip') return Buffer.from(zlib.gzipSync(text));
+  if (encoding === 'zstd') return Buffer.from(zlib.zstdCompressSync(text));
+  return Buffer.from(text);
+}
+
+/** @description The `http.request` hook: swaps OpenCode's prompt for ours in the body of a compaction request. */
+export async function handleCompactionHttpRequest(event: HttpRequestEvent): Promise<void> {
+  if (event.kind !== 'compaction') return;
+  const entry = getCompactionPrompts().get(event.sessionID);
+  if (!entry) {
+    logPluginError(`a compaction request of ${event.sessionID} has no Charness prompt: its compaction hook did not run`);
+    return;
+  }
+  const { request } = event;
+  if (request.headers.get('authorization')?.startsWith(awsSignaturePrefix)) {
+    logPluginError(`a compaction request of ${event.sessionID} is signed with AWS keys and keeps OpenCode's prompt`);
+    return;
+  }
+  if (entry.prompt === null) {
+    reportPromptNotPut(event.sessionID, entry, 'no prompt was built');
+    return;
+  }
+  let replaced: { body: Buffer<ArrayBuffer> } | { why: string };
+  try {
+    const encoding = request.headers.get('content-encoding');
+    const body: object = JSON.parse(decodeBody(Buffer.from(await request.clone().arrayBuffer()), encoding));
+    const changed = createWithReplacedPrompt(body, entry.prompt);
+    replaced = changed ? { body: encodeBody(JSON.stringify(changed), encoding) } : { why: 'the request holds no prompt of OpenCode' };
+  } catch (error) {
+    replaced = { why: error instanceof Error ? error.message : 'the request could not be read' };
+  }
+  if ('why' in replaced) {
+    reportPromptNotPut(event.sessionID, entry, replaced.why);
+    return;
+  }
+  const headers = new Headers(request.headers);
+  headers.delete('content-length');
+  event.request = new Request(request.url, { method: request.method, headers, body: replaced.body, signal: request.signal });
+}
+
+/** @description The model call of a `claude-agent` compaction with our prompt; every other call as it is. */
+function createCompactionCall(call: LanguageModelCall): LanguageModelCall {
+  const sessionId = call.headers?.[sessionIdHeader];
+  if (call.headers?.[claudeAgentKindHeader] !== 'compaction' || sessionId === undefined) return call;
+  const entry = getCompactionPrompts().get(sessionId);
+  if (!entry) {
+    logPluginError(`a compaction call of ${sessionId} has no Charness prompt: its compaction hook did not run`);
+    return call;
+  }
+  if (entry.prompt === null) {
+    reportPromptNotPut(sessionId, entry, 'no prompt was built');
+    return call;
+  }
+  const prompt = createWithReplacedPrompt(call.prompt, entry.prompt);
+  if (!prompt) {
+    reportPromptNotPut(sessionId, entry, 'the call holds no prompt of OpenCode');
+    return call;
+  }
+  return { ...call, prompt };
+}
+
+/** @description The `language` hook of `claude-agent`: its model calls go through {@link createCompactionCall}. */
+export function wrapClaudeAgentModel(event: LanguageEvent): void {
+  const model: LanguageModel = event.language ?? event.sdk.languageModel(event.model.modelID ?? event.model.id);
+  if (Reflect.get(model, wrappedModelKey)) return;
+  event.language = new Proxy(model, {
+    get(target, key) {
+      if (key === wrappedModelKey) return true;
+      // Async, so that a prompt that cannot be put in is a failed call, not an error of whoever builds it.
+      if (key === 'doStream') return async (call: LanguageModelCall) => target.doStream(createCompactionCall(call));
+      const value = Reflect.get(target, key);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+/** @description Register the hooks that put our prompt into every compaction. */
+export async function registerCompactionHooks(context: PluginContext): Promise<void> {
+  await context.session.hook('compaction', (event) => handleCompaction(context, event));
+  await context.session.hook('http.request', handleCompactionHttpRequest);
+  await context.aisdk.hook('language', wrapClaudeAgentModel, { providerID: claudeAgentProviderId });
+}

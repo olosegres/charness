@@ -6,6 +6,13 @@ What Charness adds inside an OpenCode 2 server. It takes the place of patches of
 
 - A topic that runs on OpenCode 2 gets the plugin with its server; a worker started by an agent gets the same one. Nothing to
   install or configure by hand.
+- A conversation is compacted, asked for or by itself: the summary follows Charness's own format (the user's goals kept word
+  for word, the open work first, the next steps last), in place of OpenCode's.
+- The user compacts with their own instruction: it reaches that compaction and no other. When it cannot, the compaction fails
+  and says so instead of running without it.
+- A compaction by itself that cannot take the Charness format runs with OpenCode's own and the server's log says so: the work
+  goes on.
+- The self-review section switched off in a topic is off for the topic's sub-agents too.
 - Charness is updated: the running servers take the new plugin within seconds. Running commands, open questions, permission
   requests, a compaction under way and MCP servers added at run time all go on.
 - A release ships a plugin that does not load: the servers go on with the one before it and `ping` says why. A later release
@@ -38,8 +45,29 @@ Only a holder of the server's password can call it; no answer carries conversati
 | Method | Answer |
 |---|---|
 | `ping()` | `{version, build, loadError?}`: the package version, the hash of the build that answers, why a newer one did not load |
+| `compact({sessionID, id, instruction?})` | the admitted item. Errors: `anotherCompactionPending {id}` (that one runs without this instruction), `alreadyStarted`, `compactionRefused {message}`, `sessionNotHere {directory}` |
+| `setSessionFlags({sessionID, selfReviewOff})` | `{}`. Error: `sessionNotHere {directory}` |
+
+Every error is declared: an undeclared one reaches the caller as a bare "RPC call failed". The caller repeats; `id` ascends
+like the server's own message ids, and the same one sent again is the same compaction.
+
+## Compaction
+
+`compaction.background` must be `false` in the config of every server that loads the plugin: a background summary is written
+before its compaction exists. `compaction.type: "native"` must never be set: there is no prompt to replace then.
+
+- OpenCode appends its own summary prompt AFTER the hooks, so the `compaction` hook only builds ours (`summaryPrompt.ts`) and
+  the request is changed on its way out: the LAST text that begins like OpenCode's is replaced
+  (`replaceCompactionPrompt.ts`). Its second try keeps ours, with its one-line reminder behind it.
+- Over HTTP that is the `http.request` hook (gzip and zstd bodies too; a request signed with AWS keys is left alone).
+  `claude-agent` never goes through it: its model is wrapped in the `aisdk` `language` hook.
+- A reworded prompt of OpenCode is a manual compaction that fails with our message, and an automatic one that goes out as it
+  was. A new pin that rewords it turns `openCodePluginCompactionLive.test.ts` red.
+- An automatic compaction is never failed: OpenCode repeats it before every model call, which would leave the session stuck.
 
 ## Tests
 
 The live tests run the pinned binary on the BUILT plugin: `yarn build`, then `yarn test:live` or one file (harness:
 `src/__tests__/openCodeV2Harness/`). `openCodePluginLoadingLive.test.ts`: loading, updates while busy, broken builds.
+`openCodePluginCompactionLive.test.ts`: what reaches the model, which compaction an instruction reaches, the self-review
+switch. `openCodePluginCompaction.test.ts`: storage clean-up and the cases a real server cannot be made to show.

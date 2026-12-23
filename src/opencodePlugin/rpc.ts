@@ -4,7 +4,7 @@
  * answer carries conversation text.
  */
 
-import type { RpcDefinition } from './openCodeApi';
+import type { JsonSchema, RpcDefinition } from './openCodeApi';
 
 export const charnessRpcId = 'charness';
 
@@ -16,10 +16,48 @@ export interface PingResult {
   loadError?: string;
 }
 
+/** `compact`: a compaction of the session under `id` (ascending, like the server's own message ids). */
+export interface CompactInput {
+  sessionID: string;
+  id: string;
+  /** What this one compaction is asked for, on top of what every compaction carries. */
+  instruction?: string;
+}
+
+/** `setSessionFlags`: what every compaction of the session (and of its sub-agents) goes by. */
+export interface SetSessionFlagsInput {
+  sessionID: string;
+  selfReviewOff: boolean;
+}
+
+function createObjectSchema(properties: JsonSchema, required: string[]): JsonSchema {
+  return { type: 'object', properties, required, additionalProperties: false };
+}
+
+const stringSchema: JsonSchema = { type: 'string' };
+const nonEmptyStringSchema: JsonSchema = { type: 'string', minLength: 1 };
+const sessionNotHere = createObjectSchema({ directory: stringSchema }, ['directory']);
+
 export const charnessRpc: RpcDefinition = {
   id: charnessRpcId,
   events: {},
   methods: {
     ping: { input: { type: 'object' }, output: { type: 'object' } },
+    /** Answers the admitted item of the session's inbox. */
+    compact: {
+      input: createObjectSchema({ sessionID: nonEmptyStringSchema, id: nonEmptyStringSchema, instruction: stringSchema }, ['sessionID', 'id']),
+      output: { type: 'object' },
+      errors: {
+        anotherCompactionPending: createObjectSchema({ id: stringSchema }, ['id']),
+        alreadyStarted: createObjectSchema({}, []),
+        compactionRefused: createObjectSchema({ message: stringSchema }, ['message']),
+        sessionNotHere,
+      },
+    },
+    setSessionFlags: {
+      input: createObjectSchema({ sessionID: nonEmptyStringSchema, selfReviewOff: { type: 'boolean' } }, ['sessionID', 'selfReviewOff']),
+      output: { type: 'object' },
+      errors: { sessionNotHere },
+    },
   },
 };

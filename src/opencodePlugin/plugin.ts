@@ -5,8 +5,13 @@
 
 import { getBuildHash } from './buildHash';
 import { getPluginVersion } from './buildMarker';
-import type { Plugin } from './openCodeApi';
+import { registerCompactionHooks } from './compactionHooks';
+import { getCompactionPrompts } from './compactionPrompts';
+import { createCompactHandler, createSetSessionFlagsHandler } from './compactionRpc';
+import { logPluginError } from './logPluginError';
+import type { Plugin, PluginContext } from './openCodeApi';
 import { charnessRpc, charnessRpcId, type PingResult } from './rpc';
+import { removeSessionState } from './sessionState';
 
 /** Taken when the build is loaded: an older build kept by the loader goes on answering with its own. */
 const buildHash = getBuildHash(__dirname);
@@ -19,11 +24,26 @@ function getPingResult(): PingResult {
   return { version: getPluginVersion(__dirname), build: buildHash, ...(loadError === undefined ? {} : { loadError }) };
 }
 
+/** A deleted session takes its stored state with it. The loop ends with the instance of the plugin. */
+async function removeDeletedSessions(context: PluginContext): Promise<void> {
+  for await (const event of context.event.subscribe()) {
+    const sessionId = event.type === 'session.deleted' ? event.data.sessionID : undefined;
+    if (sessionId === undefined) continue;
+    getCompactionPrompts().delete(sessionId);
+    await removeSessionState(context, sessionId);
+  }
+}
+
 const plugin: Plugin = {
   id: charnessRpcId,
   setup: async (context) => {
+    await registerCompactionHooks(context);
+    removeDeletedSessions(context).catch((error: unknown) => logPluginError('the state of deleted sessions is no longer removed', error));
+    // Last: `ping` answers only once everything else is in place.
     await context.rpc.register(charnessRpc, {
       ping: async () => getPingResult(),
+      compact: createCompactHandler(context),
+      setSessionFlags: createSetSessionFlagsHandler(context),
     });
   },
 };
