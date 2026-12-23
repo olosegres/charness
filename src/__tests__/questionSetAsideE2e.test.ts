@@ -407,10 +407,11 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
 
     const response = await waitForSetAsideDeny('the bot to tell the agent the second question was set aside', responsesBefore);
     assertToldToGoOn(response);
-    // The answer already given goes with the text, so the agent does not lose it.
+    // The answer already given goes with the text, so the agent does not lose it; the id is the message of the question still open.
+    const givenAnswerLine = `(Answers already given in this call: ${JSON.stringify(getAskedQuestionText(first))} = ${JSON.stringify(fakeAskQuestion.shortOptionLabel)}.)`;
     assert.ok(
-      response.message?.endsWith(`(Answers already given in this call: ${JSON.stringify(getAskedQuestionText(first))} = ${JSON.stringify(fakeAskQuestion.shortOptionLabel)}.)`),
-      `the given answer is named: ${response.message}`,
+      response.message?.endsWith(`\n${givenAnswerLine}\nIts message id is ${second.message_id}: use it as reply_to if you mention this question later.`),
+      `the given answer is named, then the id a reminder replies to: ${response.message}`,
     );
     await waitingTopic.waitForMessageText('the set-aside note under the second question', second, (text) => text.endsWith(`\n\n${setAsideNote}`));
     const records = await waitForSetAsideRecords(recordsBefore + 1);
