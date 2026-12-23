@@ -2550,6 +2550,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   flushPendingOutput(key: SessionKey): void {
     const session = this.sessions.get(keyToString(key));
     if (!session) return;
+    // The status still in its debounce is of the very tool call the bot is about to post for: emitted later, it would land below the post.
+    if (session.statusDebounceTimer) clearTimeout(session.statusDebounceTimer);
+    session.statusDebounceTimer = null;
+    session.pendingStatus = null;
     // The batch window ending early: the same emit its timer makes (the emit clears the timer).
     this.emitResponseTail(key, session);
   }

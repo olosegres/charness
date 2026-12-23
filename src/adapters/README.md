@@ -446,7 +446,8 @@ restarts — every hot reload — never touch it. Per-thread host dir
   nor from an adopted tail the boot still holds — its replay waits for `releaseAdoptedTails`)
   and emits the batch, so the bot can land the text the agent streamed before it posts its
   `answer_request` answer, its `send_messages_to_user` messages (`utils/messageSendService.ts`) or
-  its question (`handleAgentQuestion`). A tool call emits the batch before its `🔧` status, so the
+  its question (`handleAgentQuestion`). OpenCode's also drops the tool status in its 400 ms debounce, which would land
+  below that post. A tool call emits the batch before its `🔧` status, so the
   text written before the call lands above it.
   The record also carries the background-task list (ids, and `backgroundTasks`
   with descriptions), a turn-in-flight flag, the outstanding tool calls, the

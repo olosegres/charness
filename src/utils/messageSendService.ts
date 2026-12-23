@@ -134,6 +134,12 @@ export interface SendMessagesToThreadDeps<TTarget> {
    * a send that hangs must not hold the agent's tool call.
    */
   landStreamedOutput(target: TTarget): Promise<void>;
+  /**
+   * Drop the topic's tool status frame — the «🔧 <this tool>» line the call itself put up — before the messages are posted, as
+   * real output does: otherwise it would sit just above the messages (above a pinned answer) until the agent's next output
+   * (TGC-43 #7). Called after the landing, so a frame that waited for the landing is dropped too.
+   */
+  dropToolStatus(target: TTarget): void;
 }
 
 /**
@@ -288,8 +294,9 @@ async function sendWithRetry(
  * and letting that escape hid how many messages had already landed (the agent's
  * natural retry then posted them twice). The cancellation names the items not sent.
  *
- * The agent's streamed text lands first ({@link SendMessagesToThreadDeps.landStreamedOutput}): the messages are the last thing the
- * agent has written when they are posted, so they are posted last — the answer of `answer_request` rides this sender too.
+ * The agent's streamed text lands first ({@link SendMessagesToThreadDeps.landStreamedOutput}), then the tool's own status frame
+ * is dropped ({@link SendMessagesToThreadDeps.dropToolStatus}): the messages are the last thing the agent has written when they
+ * are posted, so they are posted last — the answer of `answer_request` rides this sender too.
  *
  * Items are validated up front (an all-empty object → error, nothing sent) so
  * the service mirrors the MCP schema's all-or-nothing rejection. Failure is NOT
@@ -314,6 +321,7 @@ export function createSendMessagesToThread<TTarget>(
     if (!resolved.ok) return { ok: false, error: resolved.error };
     const { target } = resolved;
     await landStreamedOutputWithinLimit(() => deps.landStreamedOutput(target), threadKey);
+    deps.dropToolStatus(target);
 
     let attempted = 0;
     let landed = 0;

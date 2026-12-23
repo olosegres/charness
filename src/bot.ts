@@ -18387,6 +18387,12 @@ const sendMessagesToThread = createSendMessagesToThread<SessionKey>({
   maxMessageLength: MAX_MESSAGE_LEN,
   measureRendered: (chunk) => renderAgentHtml(chunk).length,
   landStreamedOutput: landStreamedOutputOfThread,
+  // The «🔧 send_messages_to_user» / «🔧 answer_request» frame goes as it goes for real output: a frame still waiting is not
+  // created, a posted one is deleted (TGC-43 #7).
+  dropToolStatus: (key) => {
+    supersedeStatusFrames(key);
+    void deleteStatusMessage(key).catch(() => {});
+  },
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════

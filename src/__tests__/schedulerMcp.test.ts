@@ -2036,6 +2036,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       maxMessageLength: 4_096,
       measureRendered: (message) => message.length,
       landStreamedOutput: async () => {},
+      dropToolStatus: () => {},
     });
     const token = buildSchedulerMcpToken(secret, { kind: 'dir', directory: fixture.fileWorkDir });
     const client = await buildClient(fixture.handle.port, token);

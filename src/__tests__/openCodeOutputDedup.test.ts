@@ -321,6 +321,26 @@ describe('OpenCode flushPendingOutput (the answer\'s ordering)', () => {
     assert.equal(metas[1]?.isContinuation, true);
   });
 
+  it('drops the tool status still in its debounce: the «🔧» line of the send tool\'s own call never lands below what the call posts', () => {
+    const { adapter } = createAdapterWithSession();
+    const statuses: string[] = [];
+    adapter.on('status', (_key: SessionKey, text: string) => { statuses.push(text); });
+    const feedRunningTool = (tool: string): void => {
+      adapter['routeSseData'](globalEnvelope('message.part.updated', {
+        part: { id: `prt_${tool}`, sessionID: ownSessionId, messageID: 'msg_1', type: 'tool', tool, callID: `call_${tool}`, state: { status: 'running', input: {} } },
+      }));
+    };
+
+    feedRunningTool('charness_send_messages_to_user');
+    adapter.flushPendingOutput(key);
+    mock.timers.tick(1000);
+    assert.deepEqual(statuses, []);
+
+    feedRunningTool('bash');
+    mock.timers.tick(1000);
+    assert.deepEqual(statuses, ['🔧 bash...'], 'the next tool shows its status as ever');
+  });
+
   it('with no tail pending, or no session, it emits nothing', () => {
     const { adapter, outputs } = createAdapterWithSession();
     adapter.flushPendingOutput(key);

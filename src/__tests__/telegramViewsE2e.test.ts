@@ -39,7 +39,7 @@
  *   → a Bot API call that never answers (the send of the turn's text) is aborted at the send queue's
  *     deadline: the text is sent once, never again, and the answer queued behind it still goes out
  *   → a batch of `send_messages_to_user`: the message Telegram failed is sent again, the one it never answered is not, the
- *     one after it still arrives, the agent is told which item is which
+ *     one after it still arrives, the agent is told which item is which, and the tool's own «🔧» frame is gone before the first
  *   → Telegram refusing the markup of a «🔧 tool» status frame: after a restart (no frame on
  *     screen) the frame is created again as plain text; a status frame that its own turn's text
  *     outran while it waited behind earlier unposted text is never posted at all
@@ -56,7 +56,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { FakeTelegram, type FakeTelegramCall, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
-import { fakeClaudeHoldReleaseFileName, fakeClaudeLogFileNames, getFakeDigestMessageText, getFakeStreamTextEnd, type FakeClaudeAnswer, type FakeClaudePrompt, type FakeClaudeToolCall, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
+import { botMcpServerName, fakeClaudeHoldReleaseFileName, fakeClaudeLogFileNames, getFakeDigestMessageText, getFakeStreamTextEnd, type FakeClaudeAnswer, type FakeClaudePrompt, type FakeClaudeToolCall, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
 import type { ClosedRequestRecord, OpenRequestState } from '../requests/types';
 import type { ScheduleRecord } from '../scheduler/types';
 import {
@@ -820,6 +820,15 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
       assert.match(outcome, /\nItem 2 \(text "[^"]+"\): delivery unknown — /);
       assert.match(outcome, /\nItems delivered: 1, 3\./);
       assert.match(getCharness().output, /send_messages_to_user item 2 of 3 \([^\n]*delivery unknown — /, 'the journal says why');
+
+      // The tool's own status frame: whatever call put it up came before the batch, and a delete followed it before the batch too.
+      const batchStartedAtMs = listSends(failedOnceText)[0].receivedAtMs;
+      const frameText = `🔧 mcp__${botMcpServerName}__send_messages_to_user`;
+      const frameTimes = ['sendMessage', 'editMessageText'].flatMap((method) => fakeTelegram.listCalls(method)).filter((call) => call.payload.text === frameText).map((call) => call.receivedAtMs);
+      const lastFrameAtMs = Math.max(0, ...frameTimes);
+      assert.ok(lastFrameAtMs <= batchStartedAtMs, 'no frame of the tool was put up below its messages');
+      const isFrameDeleted = fakeTelegram.listCalls('deleteMessage').some((call) => call.receivedAtMs >= lastFrameAtMs && call.receivedAtMs <= batchStartedAtMs);
+      assert.ok(frameTimes.length === 0 || isFrameDeleted, 'a frame that was up is deleted before the first message');
     } finally {
       neverAnswered.open();
     }

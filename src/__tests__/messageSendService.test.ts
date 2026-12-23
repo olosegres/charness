@@ -45,12 +45,14 @@ interface Recorder {
   fileCalls: FileCall[];
   /** Unified interleaved event log proving text/file ordering (`text:…` / `file:…`). */
   events: string[];
+  /** Targets whose tool status frame was dropped, in order. */
+  toolStatusDrops: string[];
 }
 
 function createService(
   overrides: Partial<SendMessagesToThreadDeps<string>> = {},
 ): { service: ReturnType<typeof createSendMessagesToThread<string>>; recorder: Recorder } {
-  const recorder: Recorder = { sent: [], targets: [], fileCalls: [], events: [] };
+  const recorder: Recorder = { sent: [], targets: [], fileCalls: [], events: [], toolStatusDrops: [] };
   const defaultSendFiles: SendFilesToThread = async (threadKey, options) => {
     recorder.fileCalls.push({ threadKey, options });
     recorder.events.push(`file:${options.paths.join(',')}`);
@@ -71,6 +73,7 @@ function createService(
     maxMessageLength: 10,
     measureRendered: (chunk) => chunk.length,
     landStreamedOutput: async () => {},
+    dropToolStatus: (target) => { recorder.toolStatusDrops.push(target); },
     ...overrides,
   });
   return { service, recorder };
@@ -162,7 +165,7 @@ test('an already-aborted signal delivers nothing', async () => {
 
 test('cancellation between messages stops further delivery', async () => {
   const controller = new AbortController();
-  const recorder: Recorder = { sent: [], targets: [], fileCalls: [], events: [] };
+  const recorder: Recorder = { sent: [], targets: [], fileCalls: [], events: [], toolStatusDrops: [] };
   const service = createSendMessagesToThread<string>({
     resolveTarget: (threadKey) => ({ ok: true, target: threadKey }),
     sendChunk: async (_target, chunk) => {
@@ -179,6 +182,7 @@ test('cancellation between messages stops further delivery', async () => {
     maxMessageLength: 10,
     measureRendered: (chunk) => chunk.length,
     landStreamedOutput: async () => {},
+    dropToolStatus: () => {},
   });
   const result = await service('-100:1', {
     messages: ['first', 'second'],
@@ -679,4 +683,21 @@ test('an attachment that failed for a reason that may pass is sent once more; on
   } finally {
     warned.mock.restore();
   }
+});
+
+test('the tool\'s own status frame is dropped after the streamed text landed and before the first message is posted', async () => {
+  const order: string[] = [];
+  const { service } = createService({
+    landStreamedOutput: async () => { order.push('landed'); },
+    dropToolStatus: (target) => { order.push(`dropped:${target}`); },
+    sendChunk: async (_target, chunk) => { order.push(`text:${chunk}`); return { kind: 'sent', messageId: 1 }; },
+  });
+  await service('-100:1', { messages: ['answer'] });
+  assert.deepEqual(order, ['landed', 'dropped:-100:1', 'text:answer']);
+});
+
+test('a call that posts nothing drops no status frame', async () => {
+  const { service, recorder } = createService();
+  await service('-100:1', { messages: [{}] });
+  assert.deepEqual(recorder.toolStatusDrops, []);
 });

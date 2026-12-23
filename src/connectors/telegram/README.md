@@ -232,7 +232,8 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   (`utils/messageSendService.ts`, also behind `send_messages_to_user`) lands the text the agent streamed ahead of
   it — still unread in the CLI's output, in the adapter's batch window (`flushPendingOutput`), in the 3 s output
   debounce or already going out — before it posts (`landStreamedOutput`); a landing that fails, or that has not
-  ended after `streamedOutputLandingLimitMs`, never holds the messages back.
+  ended after `streamedOutputLandingLimitMs`, never holds the messages back. Then the «🔧» frame of the tool call itself goes
+  (`dropToolStatus`), so no status line stands between the text and a pinned answer.
 
 ## Topic status marks (`topicIndicator.ts`)
 

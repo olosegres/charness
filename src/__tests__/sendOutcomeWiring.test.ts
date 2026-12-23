@@ -57,6 +57,10 @@ test('a batch message is sent again by the batch alone, which knows whether it m
   assert.match(botSource, /sendChunk: async \(key, chunk\) => getMessageChunkOutcome\(await replyChunkDetailed\([^\n]*\{ isRetriedByCaller: true \}\)\),/);
 });
 
+test('the tool\'s own status frame goes before the messages of its call, a waiting one and a posted one alike', () => {
+  assert.match(botSource, /dropToolStatus: \(key\) => \{\n\s*supersedeStatusFrames\(key\);\n\s*void deleteStatusMessage\(key\)/);
+});
+
 test('the question is posted again as plain text only after a post that failed', () => {
   // The send itself is `sendQuestionMessage`, which the first post, the next question of a call and a late answer's next question share.
   const body = getFunctionBody('sendQuestionMessage');
