@@ -57,7 +57,8 @@ describe('the activation of a data dir', () => {
   });
 });
 
-describe('what the selector and the product code reach', () => {
+// That no product file names the live tests' binary variable: `openCodeV2Client.test.ts` › «the pin».
+describe('what the selector reaches', () => {
   const sourceRoot = path.join(projectRoot, 'src');
 
   test('the selector\'s module graph is the pin and the data dir resolver with what that already loads', () => {
@@ -66,17 +67,6 @@ describe('what the selector and the product code reach', () => {
     const resolver = walkImportGraph(path.join(sourceRoot, 'instanceLock.ts'), options);
     const allowed = new Set([...resolver.files, path.join(sourceRoot, 'openCodeV2', 'selectOpenCodeVersion.ts'), path.join(sourceRoot, 'openCodeV2', 'pin.ts')]);
     assert.deepEqual(selector.files.filter((file) => !allowed.has(file)), []);
-  });
-
-  test('no product file knows the variable that names the binary of the live tests', () => {
-    const listFiles = (directory: string): string[] => fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-      if (entry.name === '__tests__' || entry.name === 'node_modules') return [];
-      const target = path.join(directory, entry.name);
-      return entry.isDirectory() ? listFiles(target) : [target];
-    });
-    const files = ['src', 'agent-plugin', 'scripts', 'docker', 'runner-scripts'].flatMap((name) => listFiles(path.join(projectRoot, name)));
-    assert.ok(files.length > 100);
-    assert.deepEqual(files.filter((file) => fs.readFileSync(file, 'utf8').includes('CHARNESS_OPENCODE2_BIN')), []);
   });
 });
 
