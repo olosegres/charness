@@ -5,13 +5,14 @@
  *
  * When it cannot be put in, a MANUAL compaction fails with our message and nothing is sent, so whoever asked for it learns
  * that its instruction did not arrive. An AUTOMATIC one goes out as OpenCode made it and the log says so: OpenCode repeats a
- * failed automatic compaction before every model call, so failing it would leave the session stuck.
+ * failed automatic compaction before every model call, so failing it would leave the session stuck. One exception: the
+ * conversation cannot be read, so which of the two it is stays unknown, and an instruction waits ({@link readMessages}).
  */
 
 import * as zlib from 'node:zlib';
 import { getCompactionPrompts, type CompactionPrompt } from './compactionPrompts';
 import { logPluginError } from './logPluginError';
-import type { HttpRequestEvent, LanguageEvent, LanguageModel, LanguageModelCall, ModelRequestEvent, PluginContext } from './openCodeApi';
+import type { HttpRequestEvent, LanguageEvent, LanguageModel, LanguageModelCall, ModelRequestEvent, PluginContext, SessionMessage } from './openCodeApi';
 import { createWithReplacedPrompt } from './replaceCompactionPrompt';
 import { findCheckpoint, recordLoadedSkills, restoreSkills } from './restoreSkills';
 import { checkIsSelfReviewOn, getInstructionKey, getInstructionPrefix, getStorageKeys } from './sessionState';
@@ -26,17 +27,37 @@ const awsSignaturePrefix = 'AWS4-HMAC-SHA256';
 /** Set on a wrapped model, so that a later build of the plugin does not wrap the wrapper. */
 const wrappedModelKey = Symbol.for('charness.wrappedLanguageModel');
 
-/** @description The instruction stored for the compaction that runs now; the session's older ones are dropped then. */
+/**
+ * @description The instruction stored for the compaction that runs now, taken out of the storage: the hook runs once for a
+ * compaction, so what is stored is still waiting. The session's older ones go with it.
+ */
 async function takeInstruction(context: PluginContext, sessionId: string, compactionId: string): Promise<string | undefined> {
   const key = getInstructionKey(sessionId, compactionId);
   const instruction = await context.storage.get(key);
   if (typeof instruction !== 'string') return undefined;
   // Ids ascend and one manual compaction waits at a time, so an older one is left from a compaction that never ran. Only
   // done when this one has its own: an automatic compaction may run before a waiting manual one and has a newer id.
-  for (const olderKey of await getStorageKeys(context, getInstructionPrefix(sessionId))) {
-    if (olderKey < key) await context.storage.remove(olderKey);
+  const storedKeys = await getStorageKeys(context, getInstructionPrefix(sessionId));
+  for (const storedKey of storedKeys) {
+    if (storedKey <= key) await context.storage.remove(storedKey);
   }
   return instruction;
+}
+
+/**
+ * @description The session's messages, or `null` (and a line in the log) when they cannot be read: which compaction runs is
+ * not known then. An error instead while an instruction waits: it may be this compaction's and would be lost without a word.
+ */
+async function readMessages(context: PluginContext, sessionId: string): Promise<SessionMessage[] | null> {
+  try {
+    const messages = await context.session.context({ sessionID: sessionId });
+    return messages;
+  } catch (error) {
+    const waitingKeys = await getStorageKeys(context, getInstructionPrefix(sessionId));
+    if (waitingKeys.length > 0) throw new Error('Charness could not read the conversation to add the instruction given for its compaction', { cause: error });
+    logPluginError(`the compaction prompt of ${sessionId} could not be built`, error);
+    return null;
+  }
 }
 
 /**
@@ -51,18 +72,19 @@ export async function handleCompaction(context: PluginContext, event: ModelReque
   const isUpdate = findCheckpoint(event.messages) !== undefined;
   // First, so that the record below is made from the request as the server built it, plus the restore.
   await restoreSkills(context, event);
+  const messages = await readMessages(context, event.sessionID);
+  if (messages === null) return;
   try {
-    const messages = await context.session.context({ sessionID: event.sessionID });
     const running = [...messages].reverse().find((message) => message.type === 'compaction' && message.status === 'running');
     entry.reason = running?.reason ?? 'auto';
-    const instruction = running ? await takeInstruction(context, event.sessionID, running.id) : undefined;
-    const skillNames = running ? await recordLoadedSkills(context, event, running.id, messages) : [];
-    entry.prompt = buildSummaryPrompt({
-      isUpdate,
-      isSelfReviewOn: await checkIsSelfReviewOn(context, event.sessionID),
-      skillNames,
-      instruction,
-    });
+    let instruction: string | undefined;
+    let skillNames: string[] = [];
+    if (running) {
+      instruction = await takeInstruction(context, event.sessionID, running.id);
+      skillNames = await recordLoadedSkills(context, event, running.id, messages);
+    }
+    const isSelfReviewOn = await checkIsSelfReviewOn(context, event.sessionID);
+    entry.prompt = buildSummaryPrompt({ isUpdate, isSelfReviewOn, skillNames, instruction });
   } catch (error) {
     if (entry.reason === 'manual') throw new Error('Charness could not build the compaction prompt', { cause: error });
     logPluginError(`the compaction prompt of ${event.sessionID} could not be built`, error);

@@ -20,17 +20,23 @@ async function getFolderError(context: PluginContext, call: RpcCallContext, sess
 export function createCompactHandler(context: PluginContext): RpcHandler<CompactInput> {
   return async ({ sessionID, id, instruction }, call) => {
     const key = getInstructionKey(sessionID, id);
+    let isStoredBefore = false;
     try {
       const folderError = await getFolderError(context, call, sessionID);
       if (folderError) return folderError;
-      if (instruction !== undefined) await context.storage.set(key, instruction);
+      const storedInstruction = await context.storage.get(key);
+      isStoredBefore = storedInstruction !== undefined;
+      if (instruction !== undefined && instruction !== storedInstruction) await context.storage.set(key, instruction);
       const admitted = await context.session.compact({ sessionID, id });
       if (admitted.id === id) return admitted;
       await context.storage.remove(key);
       return call.error('anotherCompactionPending', 'another compaction of the session is pending', { id: admitted.id });
     } catch (error) {
-      // The compaction of this id ran already: what is stored under it is its own instruction.
-      if (Reflect.get(Object(error), '_tag') === conflictErrorTag) return call.error('alreadyStarted', 'this compaction has run already', {});
+      if (Reflect.get(Object(error), '_tag') === conflictErrorTag) {
+        // Stored before this call: the compaction has started and is about to take it. Else it did, or never had one.
+        if (!isStoredBefore) await context.storage.remove(key);
+        return call.error('alreadyStarted', 'this compaction has run already', {});
+      }
       await context.storage.remove(key);
       const message = error instanceof Error ? error.message : 'the server refused the compaction';
       return call.error('compactionRefused', message, { message });

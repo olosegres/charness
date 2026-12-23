@@ -360,6 +360,29 @@ describe('the compaction requests of the Charness plugin', { skip: binary.skipRe
     assert.equal(getCompactionRequests().length, count);
   });
 
+  test('a conversation that cannot be read fails a compaction with an instruction and says why; the next one, with none, runs', async () => {
+    const sessionId = await createTalkedSession();
+    const readCall = 'context.session.context({ sessionID: sessionId })';
+    const unreadable = folder.install({ 'compactionHooks.js': (shipped) => {
+      assert.equal(countOccurrences(shipped, readCall), 1);
+      return shipped.replace(readCall, `Promise.reject(new Error('unreadable on purpose'))`);
+    } });
+    await waitForPing(server, server.projects[0], (ping) => ping.build === unreadable.buildHash);
+    const before = model.requests.length;
+    const failed = await compact(sessionId, 'INSTRUCTION-UNREAD');
+    assert.equal(failed.type, 'session.compaction.failed');
+    assert.match(JSON.stringify(failed.data), /Charness could not read the conversation to add the instruction/);
+    assert.deepEqual(model.requests.slice(before).filter((request) => request.kind !== 'title'), []);
+    // The plugin hears of the failure after we do.
+    await sleep(500);
+    const count = getCompactionRequests().length;
+    assert.equal((await compact(sessionId)).type, 'session.compaction.ended');
+    const texts = getRequestTexts(getNewCompactionRequests(count)[0]);
+    assert.ok(texts.at(-1)?.startsWith(openCodeSummaryOpenings[0]), texts.at(-1)?.slice(0, 200));
+    const repaired = folder.install();
+    await waitForPing(server, server.projects[0], (ping) => ping.build === repaired.buildHash);
+  });
+
   test('the self-review switched off on a session is off for its sub-agent too, and on again when switched back', async () => {
     const parentId = await createTalkedSession();
     const childId = await createSession({ parentID: parentId });

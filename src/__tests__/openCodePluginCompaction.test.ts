@@ -10,6 +10,7 @@ import * as assert from 'node:assert/strict';
 import { handleCompaction, handleCompactionHttpRequest, wrapClaudeAgentModel } from '../opencodePlugin/compactionHooks';
 import { createCompactHandler } from '../opencodePlugin/compactionRpc';
 import type { HttpRequestEvent, JsonValue, LanguageEvent, LanguageModelCall, ModelRequestEvent, PluginContext, RpcCallContext, SessionMessage } from '../opencodePlugin/openCodeApi';
+import plugin from '../opencodePlugin/plugin';
 import { createWithReplacedPrompt, openCodeSummaryOpenings } from '../opencodePlugin/replaceCompactionPrompt';
 import { recordLoadedSkills, restoreSkills } from '../opencodePlugin/restoreSkills';
 import { checkIsSelfReviewOn, getFlagsKey, getInstructionKey, getSkillsKey, removeSessionState } from '../opencodePlugin/sessionState';
@@ -138,7 +139,36 @@ describe('the compaction hooks', () => {
     assert.equal(getInstructionKeys().length, 3);
     server.messages = [createRunningCompaction('msg_3', 'manual')];
     await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
-    assert.deepEqual(getInstructionKeys(), [getInstructionKey('ses_a', 'msg_3')]);
+    assert.deepEqual(getInstructionKeys(), []);
+    const request = createCompactionRequestEvent('ses_a');
+    await handleCompactionHttpRequest(request);
+    const body = await request.request.text();
+    assert.ok(body.includes('waiting'));
+  });
+
+  test('a session that cannot be read fails the compaction while an instruction waits, and only then', async () => {
+    const server = createFakeServer();
+    server.messages = null;
+    server.storage.set(getInstructionKey('ses_other', 'msg_1'), 'of another session');
+    await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
+    server.storage.set(getInstructionKey('ses_a', 'msg_1'), 'waiting');
+    await assert.rejects(handleCompaction(server.context, { sessionID: 'ses_a', messages: [] }), /Charness could not read the conversation to add the instruction given for its compaction/);
+    assert.equal(server.storage.get(getInstructionKey('ses_a', 'msg_1')), 'waiting');
+  });
+});
+
+describe('the events the plugin follows', () => {
+  test('a manual compaction that failed takes its instruction with it, a failed automatic one takes none', async () => {
+    const server = createFakeServer();
+    for (const id of ['msg_1', 'msg_2']) server.storage.set(getInstructionKey('ses_a', id), id);
+    server.context.event.subscribe = () => (async function* () {
+      yield { type: 'session.compaction.failed', data: { sessionID: 'ses_a' } };
+      yield { type: 'session.compaction.started', data: { sessionID: 'ses_a', inputID: 'msg_2' } };
+      yield { type: 'session.compaction.failed', data: { sessionID: 'ses_a', inputID: 'msg_1' } };
+    })();
+    await plugin.setup(server.context);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual([...server.storage.keys()], [getInstructionKey('ses_a', 'msg_2')]);
   });
 });
 
@@ -194,13 +224,18 @@ describe('the compact method and what it leaves in storage', () => {
     assert.equal(refused.storage.size, 0);
   });
 
-  test('the compaction ran already: what is stored under its id stays', async () => {
+  test('the compaction started already: an instruction it has not taken yet stays, one it took does not come back', async () => {
     const server = createFakeServer();
     server.compaction = { error: Object.assign(new Error('conflict'), { _tag: 'Session.CompactionConflictError' }) };
+    const key = getInstructionKey('ses_a', 'msg_5');
+    server.storage.set(key, 'mine');
     assert.deepEqual(await run(server), { error: 'alreadyStarted', data: {} });
-    assert.equal(server.storage.size, 1);
+    assert.deepEqual([...server.storage], [[key, 'mine']]);
+    server.storage.delete(key);
+    assert.deepEqual(await run(server), { error: 'alreadyStarted', data: {} });
+    assert.equal(server.storage.size, 0);
   });
-});
+  });
 
 describe('the record of loaded skills', () => {
   const offered = [{ id: 'alpha', name: 'alpha', content: 'ALPHA', path: '/skills/alpha/SKILL.md' }, { id: 'beta', name: 'beta', content: 'BETA', path: '/skills/beta/SKILL.md' }];

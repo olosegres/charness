@@ -245,7 +245,8 @@ export interface PluginContext {
     };
   };
   event: {
-    subscribe(): AsyncIterable<{ type: string; data: { sessionID?: string } }>;
+    /** `inputID`: the manual compaction a compaction event is about. */
+    subscribe(): AsyncIterable<{ type: string; data: { sessionID?: string; inputID?: string } }>;
   };
 }
 

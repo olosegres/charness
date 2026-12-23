@@ -10,6 +10,8 @@ What Charness adds inside an OpenCode 2 server. It takes the place of patches of
   for word, the open work first, the next steps last), in place of OpenCode's.
 - The user compacts with their own instruction: it reaches that compaction and no other. When it cannot, the compaction fails
   and says so instead of running without it.
+- The conversation cannot be read while such an instruction waits: the compaction that runs then fails and says so, an
+  automatic one too, because the instruction may be its own.
 - A compaction by itself that cannot take the Charness format runs with OpenCode's own and the server's log says so: the work
   goes on.
 - The self-review section switched off in a topic is off for the topic's sub-agents too.
@@ -73,7 +75,10 @@ before its compaction exists. `compaction.type: "native"` must never be set: the
   `claude-agent` never goes through it: its model is wrapped in the `aisdk` `language` hook.
 - A reworded prompt of OpenCode is a manual compaction that fails with our message, and an automatic one that goes out as it
   was. A new pin that rewords it turns `openCodePluginCompactionLive.test.ts` red.
-- An automatic compaction is never failed: OpenCode repeats it before every model call, which would leave the session stuck.
+- An automatic compaction is not failed: OpenCode repeats it before every model call, which would leave the session stuck. One
+  exception: the conversation cannot be read, so nothing says which compaction runs, and an instruction waits.
+- An instruction waits in `storage` until its compaction takes it. The failure of a manual compaction drops it (its id never
+  runs again), and the next compaction with an instruction of its own drops older ones left over.
 
 ## Restore of loaded skills
 

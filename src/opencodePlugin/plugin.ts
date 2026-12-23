@@ -11,7 +11,7 @@ import { createCompactHandler, createSetSessionFlagsHandler, createTakeSkillsGiv
 import { logPluginError } from './logPluginError';
 import type { Plugin, PluginContext } from './openCodeApi';
 import { charnessRpc, charnessRpcId, type PingResult } from './rpc';
-import { removeSessionState } from './sessionState';
+import { getInstructionKey, removeSessionState } from './sessionState';
 import { wrapReadTool } from './wrapReadTool';
 import { wrapWebfetchTool } from './wrapWebfetchTool';
 
@@ -26,13 +26,17 @@ function getPingResult(): PingResult {
   return { version: getPluginVersion(__dirname), build: buildHash, ...(loadError === undefined ? {} : { loadError }) };
 }
 
-/** A deleted session takes its stored state with it. The loop ends with the instance of the plugin. */
-async function removeDeletedSessions(context: PluginContext): Promise<void> {
-  for await (const event of context.event.subscribe()) {
-    const sessionId = event.type === 'session.deleted' ? event.data.sessionID : undefined;
-    if (sessionId === undefined) continue;
-    getCompactionPrompts().delete(sessionId);
-    await removeSessionState(context, sessionId);
+/**
+ * A deleted session takes its stored state with it, a failed compaction the instruction it did not come to take. The loop
+ * ends with the instance of the plugin.
+ */
+async function removeFinishedState(context: PluginContext): Promise<void> {
+  for await (const { type, data } of context.event.subscribe()) {
+    if (data.sessionID === undefined) continue;
+    if (type === 'session.compaction.failed' && data.inputID !== undefined) await context.storage.remove(getInstructionKey(data.sessionID, data.inputID));
+    if (type !== 'session.deleted') continue;
+    getCompactionPrompts().delete(data.sessionID);
+    await removeSessionState(context, data.sessionID);
   }
 }
 
@@ -44,7 +48,7 @@ const plugin: Plugin = {
       editor.update('read', (tool) => wrapReadTool(context, tool));
       editor.update('webfetch', (tool) => wrapWebfetchTool(context, tool));
     });
-    removeDeletedSessions(context).catch((error: unknown) => logPluginError('the state of deleted sessions is no longer removed', error));
+    removeFinishedState(context).catch((error: unknown) => logPluginError('the state of deleted sessions and failed compactions is no longer removed', error));
     // Last: `ping` answers only once everything else is in place.
     await context.rpc.register(charnessRpc, {
       ping: async () => getPingResult(),
