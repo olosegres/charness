@@ -78,6 +78,10 @@ export function getStatePath(layout: IsolatedInstanceLayout): string {
   return path.join(layout.dataDir, 'state.json');
 }
 
+/**
+ * The state file as last SAVED: a save waits for a pause in the changes (`DEFAULT_SAVE_DEBOUNCE_MS`), so right after something the bot just did,
+ * wait for the field (`waitFor`) before asserting it.
+ */
 export function readPersistedState(layout: IsolatedInstanceLayout): PersistedState {
   return JSON.parse(fs.readFileSync(getStatePath(layout), 'utf8'));
 }

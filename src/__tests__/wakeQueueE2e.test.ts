@@ -297,6 +297,11 @@ describe('The wake queue end to end: built charness serving Jira only, per-turn 
     handIssueToAi(limitedIssueKey, requester);
     const limitedKey = keyToString(makeJiraKey(limitedIssueKey));
     await waitFor(`${limitedIssueKey}: moved to the second account and answered`, answerTimeoutMs * 2, () => fakeJira.getIssue(limitedIssueKey).assignee?.accountId === requester.accountId);
+    // The hand-back can come before the state file is written: a save waits for a pause in the changes (`DEFAULT_SAVE_DEBOUNCE_MS`).
+    await waitFor(`${limitedIssueKey}: its conversation and its move saved`, answerTimeoutMs, () => {
+      const saved = readPersistedState(getLayout());
+      return saved.agents?.[limitedKey]?.claudeSessionId !== undefined && saved.claudeProfileOverrideSources?.[limitedKey] !== undefined;
+    });
     const limited = getConversation(limitedIssueKey);
     assert.ok(getSessionLaunches(getLayout()).some((launch) => launch.claudeConfigDir === secondDir && getLaunchSessionId(launch.argv) === limited.sessionId && launch.argv.includes('--resume')), 'the same conversation resumed under the second account');
     const persisted = readPersistedState(getLayout());
