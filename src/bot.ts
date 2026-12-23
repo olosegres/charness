@@ -328,7 +328,7 @@ import { runStatusFrameSend, takeBackStatusFrameSend, type StatusFrameSend } fro
 import { getFreshStartText, getUntakenStartText } from './utils/startText';
 import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
-import { AgentBackendUnavailableError, getAgentBackendUnavailableText } from './adapters/backendUnavailableError';
+import { AgentBackendNoticeError, AgentBackendUnavailableError, getAgentBackendUnavailableText } from './adapters/backendUnavailableError';
 import { getOpenCodeV2Activation } from './openCodeV2/selectOpenCodeVersion';
 import { getPerTurnRefusedVersion, minAutoStopClaudeCodeVersion } from './utils/claudeCodeVersion';
 import { KeyedInFlight } from './utils/keyedInFlight';
@@ -6644,10 +6644,10 @@ async function resumeSleepingSession(
   sessionId: string,
   resumeOptions: Partial<Pick<ResumeSessionOptions, 'isWithRecentContext'>> = {},
 ): Promise<{ kind: ResumeFailureKind; unavailableText: string } | null> {
-  const refused = { kind: 'refused', unavailableText: '' } as const;
+  const refusedResume = { kind: 'refused', unavailableText: '' } as const;
   const kStr = keyToString(key);
   const workDirDecision = getWorkDirStartDecision(key);
-  if (!workDirDecision.ok) return refused;
+  if (!workDirDecision.ok) return refusedResume;
   const adapter = getThreadAdapter(key);
   startupPromptBuffer.markStarting(kStr);
   markNeedsNewMessage(key);
@@ -6657,13 +6657,13 @@ async function resumeSleepingSession(
     await adapter.resumeSession(key, workDirDecision.workDir, sessionId, { ...resumeOptions, isConversationRecorded });
     await persistSessionStart(key, adapter);
     // A resume that did not come up takes nothing: the window stays for the caller's fresh start, or its discard.
-    if (!adapter.checkIsActive(key)) return refused;
+    if (!adapter.checkIsActive(key)) return refusedResume;
     console.log(`[ensure] resumed the sleeping session of ${kStr}`);
     void replayBufferedPrompts(key);
     return null;
   } catch (e) {
     console.warn(`[ensure] could not resume the sleeping session of ${kStr}:`, e instanceof Error ? e.message : e);
-    if (!(e instanceof AgentBackendUnavailableError)) return refused;
+    if (!(e instanceof AgentBackendUnavailableError)) return refusedResume;
     return { kind: 'backendUnavailable', unavailableText: getAgentBackendUnavailableText(adapter.label, e) };
   }
 }
@@ -12407,7 +12407,7 @@ async function handleSessionsList(key: SessionKey): Promise<void> {
     sessions = await adapter.getSessions(key, workDir);
   } catch (e) {
     console.error('[Bot] getSessions:', e);
-    await replyToThread(key, t('session.load_failed'));
+    await replyToThread(key, e instanceof AgentBackendNoticeError ? e.notice : t('session.load_failed'));
     return;
   }
 
@@ -12961,7 +12961,14 @@ command('c', async (_ctx, key) => {
   // The operator interrupted the turn: its open request closes silently.
   cancelConversationRequest(key);
   markNeedsNewMessage(key);
-  adapter.sendSignal(key, 'SIGINT');
+  try {
+    adapter.sendSignal(key, 'SIGINT');
+  } catch (e) {
+    // A backend that cannot take the signal yet says so: the command is never silent.
+    if (!(e instanceof AgentBackendNoticeError)) throw e;
+    await replyToThread(key, e.notice);
+    return;
+  }
   await replyToThread(key, 'Ctrl+C sent');
 });
 

@@ -719,8 +719,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   }
 
   /**
-   * @description Read the thread backend's model list and split it for the
-   * picker. Re-derived on every render (command AND callback) rather than
+   * @description Read the thread backend's model list (that of the topic's folder, where the backend keeps one per folder)
+   * and split it for the picker. Re-derived on every render (command AND callback) rather than
    * snapshotted per thread — the same self-healing approach `bind_page` takes,
    * and both adapters cache the underlying lookup.
    *

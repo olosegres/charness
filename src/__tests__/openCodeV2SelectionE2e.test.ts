@@ -5,7 +5,8 @@
  *
  *   boot with no `ACTIVE.json` → a topic runs an OpenCode 1 session; nothing of OpenCode 2 is made in the data dir
  *   → the instance is moved (`ACTIVE.json` written) and restarted: no OpenCode 1 server is asked for anything
- *   → `/opencode` in a new topic and a prompt in the old one say what is not built yet; the old conversation is not taken for lost
+ *   → `/opencode` in a new topic and a prompt in the old one say what is not built yet, `/c` and `/sessions` too; the old
+ *     conversation is not taken for lost
  *   → `/model` lists the OpenCode 2 server's models of the topic's folder
  *   → another program behind the server's URL: the topic is told which version it found
  *
@@ -158,6 +159,12 @@ describe('an instance moved to OpenCode 2 end to end: built charness, fake Bot A
     await createDriver(oldTopic.threadId).sendAndAwaitReply('MOVE-2 and the tests', notBuiltLine);
     assert.ok(fakeOpenCodeV2.requests.some((request) => request.path === '/api/info'), 'the server was checked');
     assert.equal(fakeOpenCode.requests.length, openCodeRequestsBefore);
+  });
+
+  it('a command that needs a turn or the session list says the same, never nothing', async () => {
+    const topic = createDriver(newTopic.threadId);
+    await topic.sendAndAwaitReply('/c', notBuiltLine);
+    await topic.sendAndAwaitReply('/sessions', notBuiltLine);
   });
 
   it('/model lists the models of the OpenCode 2 server for the topic\'s folder', async () => {

@@ -8,7 +8,7 @@ The move to OpenCode 2 (TGC-83; this part TGC-88). An instance runs it only with
 Built (part 1), on an instance with the activation file:
 
 - `/opencode`, or a prompt to a sleeping conversation: the bot brings its server up and checks it, then says «OpenCode: not built
-  yet, part 2». The saved conversation is kept, never replaced by a fresh one.
+  yet, part 2»; `/sessions` and `/c` answer the same. The saved conversation is kept, never replaced by a fresh one.
 - `/model` lists the models of the topic's folder; the display commands work as on OpenCode 1.
 - The server at the URL is not the pinned OpenCode 2 (OpenCode 1, another release, a page that is no OpenCode API) or refuses the
   password: one line in the topic says which (`serverCheck.ts`). No answer at all: today's «server unavailable» line.
