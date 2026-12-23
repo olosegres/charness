@@ -1150,33 +1150,50 @@ test('the result says whether the reply was linked, by what the send reports of 
   assert.equal(plain.replyOutcome, undefined);
 });
 
-/** A record of the agent's messages kept in memory, holding `known` at the start. */
-function getAgentMessageRecord(known: readonly number[]) {
-  const ids = new Set<number>(known);
+/** A record of the agent's messages kept in memory per topic, as the bot keeps it; `knownIds` holds what each topic has at the start. */
+function getAgentMessageRecord(knownIds: Readonly<Record<string, readonly number[]>> = {}) {
+  const idsByTarget = new Map(Object.entries(knownIds).map(([target, messageIds]) => [target, [...messageIds]]));
+  const getIds = (target: string): readonly number[] => idsByTarget.get(target) ?? [];
   const deps: Pick<SendMessagesToThreadDeps<string>, 'checkIsAgentMessage' | 'recordAgentMessages'> = {
-    checkIsAgentMessage: (_target, messageId) => ids.has(messageId),
-    recordAgentMessages: async (_target, messageIds) => {
-      for (const messageId of messageIds) ids.add(messageId);
+    checkIsAgentMessage: (target, messageId) => getIds(target).includes(messageId),
+    recordAgentMessages: async (target, messageIds) => {
+      idsByTarget.set(target, [...getIds(target), ...messageIds]);
     },
   };
-  return { ids, deps };
+  return { getIds, deps };
 }
 
 test('a reply_to the agent never posted in this topic is not passed on; the message still goes out and the result says so', async () => {
   const { sends, sendChunk } = getReplyRecordingChunkSender();
-  const { service } = createService({ sendChunk, ...getAgentMessageRecord([50]).deps });
+  const { service } = createService({ sendChunk, ...getAgentMessageRecord({ '-100:1': [50] }).deps });
   const result = await service('-100:1', { messages: ['a'], replyToMessageId: 51 });
   assert.deepEqual(sends, [['a', undefined]]);
   assert.ok(result.ok);
   assert.equal(result.replyOutcome, 'notInTopic');
 });
 
+test('an id of another topic is refused in the topic the call goes to, whichever way round, and still links in its own', async () => {
+  const { sends, sendChunk } = getReplyRecordingChunkSender();
+  const { service } = createService({ sendChunk, ...getAgentMessageRecord({ '-100:2': [90] }).deps });
+  const asked = await service('-100:1', { messages: ['question'] });
+  assert.ok(asked.ok);
+  const [questionId] = asked.sentMessageIds;
+
+  const elsewhere = await service('-100:2', { messages: ['a'], replyToMessageId: questionId });
+  assert.equal(elsewhere.ok && elsewhere.replyOutcome, 'notInTopic');
+  const foreign = await service('-100:1', { messages: ['b'], replyToMessageId: 90 });
+  assert.equal(foreign.ok && foreign.replyOutcome, 'notInTopic');
+  const own = await service('-100:1', { messages: ['c'], replyToMessageId: questionId });
+  assert.equal(own.ok && own.replyOutcome, 'linked');
+  assert.deepEqual(sends, [['question', undefined], ['a', undefined], ['b', undefined], ['c', questionId]]);
+});
+
 test('every message that lands is recorded, parts and attachments too, so a later call can reply to it', async () => {
-  const { ids, deps } = getAgentMessageRecord([]);
+  const { getIds, deps } = getAgentMessageRecord();
   const sendFiles: SendFilesToThread = async () => ({ ok: true, summary: 'sent', sentKinds: ['photo'], messageIds: [70, 71] });
   const { service } = createService({ sendFiles, ...deps });
   await service('-100:1', { messages: ['x'.repeat(25), { path: 'a.png' }] });
-  assert.deepEqual([...ids], [1, 2, 3, 70, 71]);
+  assert.deepEqual(getIds('-100:1'), [1, 2, 3, 70, 71]);
   const reminder = await service('-100:1', { messages: ['again'], replyToMessageId: 2 });
   assert.ok(reminder.ok);
   assert.equal(reminder.replyOutcome, 'linked');
@@ -1195,7 +1212,7 @@ test('no text known to have landed, or nothing landed at all: the result says no
     const withAttachment = await createService({ sendChunk }).service('-100:1', { messages: [{ path: 'a.png' }, 'a'], replyToMessageId: 50 });
     assert.ok(withAttachment.ok);
     assert.equal(withAttachment.replyOutcome, undefined);
-    const nothing = await createService({ sendChunk, ...getAgentMessageRecord([]).deps }).service('-100:1', { messages: ['a'], replyToMessageId: 50 });
+    const nothing = await createService({ sendChunk, ...getAgentMessageRecord().deps }).service('-100:1', { messages: ['a'], replyToMessageId: 50 });
     assert.equal(nothing.ok, false);
     assert.equal('replyOutcome' in nothing, false);
   } finally {

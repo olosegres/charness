@@ -2076,6 +2076,40 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     }
   });
 
+  it('directory-scoped send_messages_to_user checks reply_to against the topic the call names, not another topic of the folder', async () => {
+    fixture.boundThreads.set(fixture.fileWorkDir, [threadAKey, threadBKey]);
+    const questionId = 650;
+    const sentReplyTargets: Array<[string, number | undefined]> = [];
+    fixture.messageSendHandler.current = createSendMessagesToThread<string>({
+      resolveTarget: (threadKey) => ({ ok: true, target: threadKey }),
+      sendChunk: async (target, _chunk, _signal, replyToMessageId) => {
+        sentReplyTargets.push([target, replyToMessageId]);
+        return { kind: 'sent', messageId: 700 + sentReplyTargets.length };
+      },
+      sendFiles: fixture.fileSendHandler.current,
+      splitMessage,
+      maxMessageLength: 4_096,
+      measureRendered: (message) => message.length,
+      landStreamedOutput: async () => {},
+      checkIsAgentMessage: (target, messageId) => target === threadAKey && messageId === questionId,
+      recordAgentMessages: async () => {},
+      dropToolStatus: async () => {},
+    });
+    const client = await buildClient(fixture.handle.port, buildSchedulerMcpToken(secret, { kind: 'dir', directory: fixture.fileWorkDir }));
+    const remind = async (threadKey: string): Promise<string> =>
+      firstText(await client.callTool({ name: 'send_messages_to_user', arguments: { messages: ['still waiting'], reply_to: questionId, threadKey } }));
+    try {
+      assert.equal(
+        await remind(threadBKey),
+        `Delivered 1 message: 1 text. Message id: 701.\nreply_to ${questionId}: not one of your recent messages in this topic; sent without a reply.`,
+      );
+      assert.equal(await remind(threadAKey), 'Delivered 1 message: 1 text. Message id: 702.', 'linked in its own topic');
+      assert.deepEqual(sentReplyTargets, [[threadBKey, undefined], [threadAKey, questionId]]);
+    } finally {
+      await client.close();
+    }
+  });
+
   it('send_messages_to_user coerces a bridge-stringified mixed array (OpenCode quirk)', async () => {
     const token = buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey });
     const client = await buildClient(fixture.handle.port, token);
