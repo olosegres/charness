@@ -23,8 +23,8 @@ import {
   type ClaudeEpochSkills,
   type OpenCodeRestorePart,
   type SkillFolderReader,
-  type SkillsRestoreEntry,
 } from './skillsRestore';
+import { type SkillsRestoreEntry } from '../opencodePlugin/skillsRestoreText';
 
 /** A skill whose full text reached the agent twice after one compaction, and how long the second copy is. */
 export interface SkillGivenTwice {

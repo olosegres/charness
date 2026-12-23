@@ -26,7 +26,8 @@ import {
   type SkillsRestoreHookArguments,
   type SlotChainTimings,
 } from '../hooks/claudeSkillsRestoreHook';
-import { claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars } from '../utils/skillsRestore';
+import { claudeSkillBaseDirPrefix, skillsRestorePartMaxChars } from '../utils/skillsRestore';
+import { skillsRestoreHeader } from '../opencodePlugin/skillsRestoreText';
 import { agentLaunchedAtVariableName } from '../utils/agentLaunchTime';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
 

@@ -73,10 +73,11 @@ import {
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
 import { enDict } from '../i18n/en';
-import { compactionChecklistSkillsItem, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../utils/compactOnIdle';
+import { compactionChecklistSkillsItem, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../opencodePlugin/compactionGuidance';
 import { claudeLaunchSettingsFileStems, getClaudeLaunchSettingsFileName, getSkillsRestoreOrderDir } from '../utils/claudeCompactHook';
 import { claudeFullAutoCompactWindowTokens } from '../utils/claudeAutoCompactWindow';
-import { claudeSkillBaseDirPrefix, skillsRestoreHeader, skillsRestorePartMaxChars, skillsRestoreSlotCount } from '../utils/skillsRestore';
+import { claudeSkillBaseDirPrefix, skillsRestorePartMaxChars, skillsRestoreSlotCount } from '../utils/skillsRestore';
+import { skillsRestoreHeader } from '../opencodePlugin/skillsRestoreText';
 import { minSkillsReattachCarriedClaudeCodeVersion } from '../utils/claudeCodeVersion';
 import { agentLaunchedAtVariableName } from '../utils/agentLaunchTime';
 import { instanceSettingsFileName } from '../instanceSettings';

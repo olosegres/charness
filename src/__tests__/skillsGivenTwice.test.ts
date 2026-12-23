@@ -17,12 +17,14 @@ import {
   collectClaudeEpochSkills,
   skillsRestorePartMaxChars,
   skillsRestoreSlotCount,
-  skillsRestoreTexts,
   type OpenCodeRestoreMessage,
   type SkillFolderReader,
+} from '../utils/skillsRestore';
+import {
+  skillsRestoreTexts,
   type SkillsRestoreEntry,
   type SkillsRestoreStatus,
-} from '../utils/skillsRestore';
+} from '../opencodePlugin/skillsRestoreText';
 import { findClaudeSkillsGivenTwice, findOpenCodeSkillsGivenTwice, getApproxTokenCount, getSkillsGivenTwiceTokens, type OpenCodeCheckedMessage } from '../utils/skillsGivenTwice';
 
 const skillsRoot = '/home/user/project/.claude/skills';

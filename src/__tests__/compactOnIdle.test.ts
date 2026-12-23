@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { skillsRestoreHeader } from '../utils/skillsRestore';
+import { skillsRestoreHeader } from '../opencodePlugin/skillsRestoreText';
 
 import {
   idleCompactMs,
@@ -31,27 +31,6 @@ import {
   getWorkingSignalsAtIdle,
   checkIsIdleMarkSpent,
   buildCompactionInstruction,
-  compactionSummaryGuidance,
-  compactionSkillsGuidance,
-  compactionSkillsBlockGuidance,
-  compactionSkillsBlockStartMarker,
-  compactionSkillsBlockEndMarker,
-  compactionSkillsBlockMaxNameLength,
-  compactionChecklistSkillsItem,
-  parseCompactionLoadedSkills,
-  parseSkillsBlock,
-  readSkillsBlockLineName,
-  compactionChecklistGuidance,
-  compactionGapsGuidance,
-  compactionGapsStartMarker,
-  compactionGapsEndMarker,
-  compactionNoGapsLine,
-  compactionResumeGuidance,
-  compactionResumeGuidanceWithoutGaps,
-  compactionWaitingQuestionsGuidance,
-  compactionOpenWorkGuidance,
-  compactionSkillsAndChecklistGuidance,
-  getCompactionResumeGuidance,
   formatCompactionSummaryForTopic,
   parseCompactionSummaryLine,
   checkCouldBecomeCompactionScaffoldingLine,
@@ -67,8 +46,35 @@ import {
   compactionClosingEndMarker,
   getPendingWorkRecheckDelayMs,
   pendingWorkRecheckMarginMs,
-  getUncompactedSleepReason, userIdleCompactionMinutePresets, contextCapPresetTokens,
+  getUncompactedSleepReason,
+  userIdleCompactionMinutePresets,
+  contextCapPresetTokens,
 } from '../utils/compactOnIdle';
+import {
+  compactionSummaryGuidance,
+  compactionSkillsGuidance,
+  compactionSkillsBlockGuidance,
+  compactionSkillsBlockStartMarker,
+  compactionSkillsBlockEndMarker,
+  compactionSkillsBlockMaxNameLength,
+  compactionChecklistSkillsItem,
+  compactionChecklistGuidance,
+  compactionGapsGuidance,
+  compactionGapsStartMarker,
+  compactionGapsEndMarker,
+  compactionNoGapsLine,
+  compactionResumeGuidance,
+  compactionResumeGuidanceWithoutGaps,
+  compactionWaitingQuestionsGuidance,
+  compactionOpenWorkGuidance,
+  compactionSkillsAndChecklistGuidance,
+  getCompactionResumeGuidance,
+} from '../opencodePlugin/compactionGuidance';
+import {
+  parseCompactionLoadedSkills,
+  parseSkillsBlock,
+  readSkillsBlockLineName,
+} from '../opencodePlugin/skillsBlock';
 
 test('timer and cap presets before the scope-specific last button', () => {
   assert.deepEqual(userIdleCompactionMinutePresets, [15, 30, 45, 60, 120]);

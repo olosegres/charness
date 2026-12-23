@@ -58,16 +58,15 @@ import {
 import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { enDict } from '../i18n/en';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
+import { compactionClosingEndMarker, compactionClosingStartMarker } from '../utils/compactOnIdle';
 import {
   compactionChecklistGuidance,
-  compactionClosingEndMarker,
-  compactionClosingStartMarker,
   compactionGapsEndMarker,
   compactionGapsGuidance,
   compactionGapsStartMarker,
   compactionNoGapsLine,
   compactionSkillsGuidance,
-} from '../utils/compactOnIdle';
+} from '../opencodePlugin/compactionGuidance';
 import { getOpenCodeCompactSelfReviewOffDir } from '../utils/compactSelfReviewFlags';
 import { getOpenCodeCompactPluginContext } from '../utils/openCodeCompactPlugin';
 

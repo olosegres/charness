@@ -30,8 +30,8 @@ import {
 } from '../utils/claudeCompactHook';
 import { skillsRestoreSlotCount } from '../utils/skillsRestore';
 import { claudeFullAutoCompactWindowTokens } from '../utils/claudeAutoCompactWindow';
+import { buildCompactionInstruction } from '../utils/compactOnIdle';
 import {
-  buildCompactionInstruction,
   compactionChecklistGuidance,
   compactionGapsGuidance,
   compactionOpenWorkGuidance,
@@ -40,7 +40,7 @@ import {
   compactionSkillsAndChecklistGuidance,
   compactionSkillsGuidance,
   compactionSummaryGuidance,
-} from '../utils/compactOnIdle';
+} from '../opencodePlugin/compactionGuidance';
 import { getClaudeCompactSelfReviewOffDir } from '../utils/compactSelfReviewFlags';
 import { getTestDataDir } from './testOwnedDirectory';
 import { buildMidTurnInboxHookCommand, getMidTurnInboxDir } from '../utils/midTurnInbox';

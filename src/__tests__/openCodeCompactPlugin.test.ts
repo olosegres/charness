@@ -32,8 +32,8 @@ import {
   resolveOpenCodeGlobalPluginDir,
 } from '../utils/openCodeCompactPlugin';
 import { resetLegacyNameState } from '../legacyNames';
-import { compactionChecklistGuidance, compactionGapsGuidance, compactionOpenWorkGuidance, compactionResumeGuidance, compactionResumeGuidanceWithoutGaps, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../utils/compactOnIdle';
-import { skillsRestoreHeader } from '../utils/skillsRestore';
+import { compactionChecklistGuidance, compactionGapsGuidance, compactionOpenWorkGuidance, compactionResumeGuidance, compactionResumeGuidanceWithoutGaps, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../opencodePlugin/compactionGuidance';
+import { skillsRestoreHeader } from '../opencodePlugin/skillsRestoreText';
 import { getOpenCodeCompactSelfReviewOffDir, applyCompactSelfReviewOffFlag } from '../utils/compactSelfReviewFlags';
 import { getOpenCodeSkillsGivenTwiceDir } from '../utils/openCodeSkillsGivenTwiceNote';
 import { writeLiveInstanceLock } from './testOwnedDirectory';

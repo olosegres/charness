@@ -178,7 +178,7 @@ the bot reads nothing out of it, and the sentence itself says it goes ahead of a
 lists there the questions still waiting for the user with their message ids (`compactionWaitingQuestionsGuidance`: a later reminder replies to one) and
 ends with a numbered «what to do next» checklist — item 1 «load these skills» with their exact names
 (left out when none was loaded), then the next steps the summary already records, none invented. ONE text asks for both
-(`compactionResumeGuidance` in `utils/compactOnIdle.ts`: `compactionGapsGuidance` + the waiting-questions sentence + the open-work sentence + the skills sentences + `compactionChecklistGuidance`; with `/compact_self_review` OFF
+(`compactionResumeGuidance` in `opencodePlugin/compactionGuidance.ts`: `compactionGapsGuidance` + the waiting-questions sentence + the open-work sentence + the skills sentences + `compactionChecklistGuidance`; with `/compact_self_review` OFF
 `compactionResumeGuidanceWithoutGaps`, all but the first, picked by `getCompactionResumeGuidance`) and every path carries one of those two:
 `getCompactionInstruction` here (manual `/compact`, the agent's `compact_conversation`, the idle compaction), the Claude
 `PreCompact` hook and the OpenCode plugin (the CLI's / server's own overflow compactions). Only the idle compaction also asks for the

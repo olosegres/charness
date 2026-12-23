@@ -37,8 +37,8 @@ import {
   collectClaudeEpochSkills,
   planClaudeSkillsRestore,
   skillsRestorePartMaxChars,
-  skillsRestoreTexts,
 } from '../utils/skillsRestore';
+import { skillsRestoreTexts } from '../opencodePlugin/skillsRestoreText';
 import { diskSkillFolderReader } from '../utils/skillFileReader';
 import { readAgentLaunchedAtMs } from '../utils/agentLaunchTime';
 

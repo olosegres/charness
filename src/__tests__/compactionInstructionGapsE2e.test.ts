@@ -53,16 +53,15 @@ import {
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
 import { enDict } from '../i18n/en';
+import { compactionClosingEndMarker, compactionClosingStartMarker } from '../utils/compactOnIdle';
 import {
   compactionChecklistGuidance,
-  compactionClosingEndMarker,
-  compactionClosingStartMarker,
   compactionGapsEndMarker,
   compactionGapsGuidance,
   compactionGapsStartMarker,
   compactionNoGapsLine,
   compactionSkillsGuidance,
-} from '../utils/compactOnIdle';
+} from '../opencodePlugin/compactionGuidance';
 import { getHookCompactionInstruction } from '../utils/claudeCompactHook';
 import { getClaudeCompactSelfReviewOffDir } from '../utils/compactSelfReviewFlags';
 

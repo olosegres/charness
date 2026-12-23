@@ -50,12 +50,12 @@
 
 import { createHash } from 'crypto';
 import path from 'path';
+import { buildCompactionInstruction } from './compactOnIdle';
 import {
-  buildCompactionInstruction,
   compactionResumeGuidanceWithoutGaps,
   compactionSummaryGuidance,
   getCompactionResumeGuidance,
-} from './compactOnIdle';
+} from '../opencodePlugin/compactionGuidance';
 import { getClaudeCompactSelfReviewOffDir } from './compactSelfReviewFlags';
 import { shellSingleQuote } from './tmuxExec';
 import { checkHasClaudeProfileApiKey, claudeProfileLaunchSettingsFileName, claudeProfileLaunchSettingsFileStems } from './claudeProfiles';

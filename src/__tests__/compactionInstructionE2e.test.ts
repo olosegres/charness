@@ -45,13 +45,12 @@ import {
 } from './e2e/isolatedCharness';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
+import { compactionClosingEndMarker, compactionClosingStartMarker } from '../utils/compactOnIdle';
 import {
   compactionChecklistGuidance,
-  compactionClosingEndMarker,
-  compactionClosingStartMarker,
   compactionResumeGuidance,
   compactionSummaryGuidance,
-} from '../utils/compactOnIdle';
+} from '../opencodePlugin/compactionGuidance';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const topicThreadId = 111;

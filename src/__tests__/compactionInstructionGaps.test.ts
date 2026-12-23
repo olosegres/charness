@@ -33,16 +33,18 @@ import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
 import { enDict } from '../i18n/en';
 import {
-  compactionChecklistGuidance,
   compactionClosingEndMarker,
   compactionClosingStartMarker,
+  formatTokenCount,
+} from '../utils/compactOnIdle';
+import {
+  compactionChecklistGuidance,
   compactionGapsEndMarker,
   compactionGapsGuidance,
   compactionGapsStartMarker,
   compactionNoGapsLine,
   compactionSkillsGuidance,
-  formatTokenCount,
-} from '../utils/compactOnIdle';
+} from '../opencodePlugin/compactionGuidance';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
 
 const waitStepMs = 10;

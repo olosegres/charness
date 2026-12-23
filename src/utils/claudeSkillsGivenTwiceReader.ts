@@ -7,7 +7,8 @@
 
 import { createHash } from 'crypto';
 import { scanClaudeTranscriptEpochBackwards } from './claudeTranscriptEpoch';
-import { collectClaudeEpochSkills, skillsRestoreHeader, type SkillFolderReader } from './skillsRestore';
+import { collectClaudeEpochSkills, type SkillFolderReader } from './skillsRestore';
+import { skillsRestoreHeader } from '../opencodePlugin/skillsRestoreText';
 import { diskSkillFolderReader } from './skillFileReader';
 import { findClaudeSkillsGivenTwice, type SkillGivenTwice } from './skillsGivenTwice';
 

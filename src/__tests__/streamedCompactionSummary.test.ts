@@ -11,13 +11,15 @@ import * as assert from 'node:assert/strict';
 import {
   compactionClosingEndMarker,
   compactionClosingStartMarker,
+  formatCompactionSummaryForTopic,
+} from '../utils/compactOnIdle';
+import {
   compactionGapsEndMarker,
   compactionGapsStartMarker,
   compactionNoGapsLine,
   compactionSkillsBlockEndMarker,
   compactionSkillsBlockStartMarker,
-  formatCompactionSummaryForTopic,
-} from '../utils/compactOnIdle';
+} from '../opencodePlugin/compactionGuidance';
 import {
   createStreamedSummaryDisplay,
   createStreamedSummaryTracker,

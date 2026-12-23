@@ -55,9 +55,10 @@ import {
 import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { enDict } from '../i18n/en';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
-import { compactionChecklistSkillsItem, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../utils/compactOnIdle';
+import { compactionChecklistSkillsItem, compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../opencodePlugin/compactionGuidance';
 import { openCodeAncestryLookupTimeoutMs } from '../utils/openCodeCompactPlugin';
-import { claudeSkillBaseDirPrefix, skillsRestoreHeader } from '../utils/skillsRestore';
+import { claudeSkillBaseDirPrefix } from '../utils/skillsRestore';
+import { skillsRestoreHeader } from '../opencodePlugin/skillsRestoreText';
 import { instanceSettingsFileName } from '../instanceSettings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };

@@ -71,18 +71,16 @@ import {
   compactionSkillsBlockMaxNameLength,
   compactionSkillsBlockStartMarker,
   getCompactionResumeGuidance,
-  parseSkillsBlock,
-  readSkillsBlockLineName,
-} from './compactOnIdle';
+} from '../opencodePlugin/compactionGuidance';
+import { parseSkillsBlock, readSkillsBlockLineName } from '../opencodePlugin/skillsBlock';
+import { getOpenCodeLoadedSkills, planOpenCodeSkillsRestore } from './skillsRestore';
 import {
   buildSkillsRestoreText,
-  getOpenCodeLoadedSkills,
   openCodeSkillToolName,
-  planOpenCodeSkillsRestore,
   renderSkillsRestoreList,
   renderSkillsRestoreSection,
   skillsRestoreTexts,
-} from './skillsRestore';
+} from '../opencodePlugin/skillsRestoreText';
 import { flagSessionIdPattern, openCodeCompactSelfReviewOffDirName } from './compactSelfReviewFlags';
 import { findOpenCodeSkillsGivenTwice } from './skillsGivenTwice';
 import { openCodeSkillsGivenTwiceDirName } from './openCodeSkillsGivenTwiceNote';

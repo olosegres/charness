@@ -12,7 +12,6 @@ import * as assert from 'node:assert/strict';
 
 import {
   buildClaudeSkillsRestoreParts,
-  buildSkillsRestoreText,
   claudeSkillBaseDirPrefix,
   buildSkillChanges,
   collectClaudeEpochSkills,
@@ -20,18 +19,21 @@ import {
   parseSkillsRestoreList,
   planClaudeSkillsRestore,
   planOpenCodeSkillsRestore,
-  renderSkillsRestoreList,
-  renderSkillsRestoreSection,
-  skillsRestoreHeader,
   skillsRestorePartMaxChars,
   skillsRestoreSlotCount,
-  skillsRestoreTexts,
   stripSkillFrontmatter,
   type ClaudeEpochSkills,
   type OpenCodeRestoreMessage,
   type SkillFolderReader,
-  type SkillsRestoreEntry,
 } from '../utils/skillsRestore';
+import {
+  buildSkillsRestoreText,
+  renderSkillsRestoreList,
+  renderSkillsRestoreSection,
+  skillsRestoreHeader,
+  skillsRestoreTexts,
+  type SkillsRestoreEntry,
+} from '../opencodePlugin/skillsRestoreText';
 import { minSkillsReattachCarriedClaudeCodeVersion } from '../utils/claudeCodeVersion';
 import { agentLaunchedAtVariableName, readAgentLaunchedAtMs } from '../utils/agentLaunchTime';
 

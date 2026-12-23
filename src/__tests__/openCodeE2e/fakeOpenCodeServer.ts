@@ -57,7 +57,7 @@ import * as http from 'http';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 import type * as openCodeCompactPluginModule from '../../utils/openCodeCompactPlugin';
-import { skillsRestoreHeader } from '../../utils/skillsRestore';
+import { skillsRestoreHeader } from '../../opencodePlugin/skillsRestoreText';
 import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
 
 /** The repository root, where the built bot lives (`dist/`). */

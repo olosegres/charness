@@ -10,8 +10,6 @@ import { t } from '../../../i18n';
 import { type CompactCommandRoute, getCompactCommandRoute } from '../../../utils/compactCommandRoute';
 import {
   buildCompactionInstruction,
-  compactionSummaryGuidance,
-  getCompactionResumeGuidance,
   compactionClosingStartMarker,
   compactionClosingEndMarker,
   formatCompactionSummaryForTopic,
@@ -44,6 +42,7 @@ import {
   defaultUserIdleCompactionMinutes,
   type UserIdleCompactionDecision,
 } from '../../../utils/compactOnIdle';
+import { compactionSummaryGuidance, getCompactionResumeGuidance } from '../../../opencodePlugin/compactionGuidance';
 import { loadInstanceSettingsForUpdate, saveInstanceSettingsChange, type CompactionSettings, type CompactionSettingsFile } from '../../../instanceSettings';
 import { describeWorkingSignals, type IdleHeldNoticeReason, type WorkingSignal } from '../../../utils/workingSignals';
 import { createStreamedSummaryTracker } from '../../../utils/streamedCompactionSummary';

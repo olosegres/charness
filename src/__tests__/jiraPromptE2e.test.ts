@@ -37,7 +37,7 @@ import {
 } from './jiraE2e/fakeClaudeContract';
 import { resolveThreadFilesDir } from '../botFileStorage';
 import { builtAgentPluginDir } from './e2e/isolatedCharness';
-import { compactionChecklistGuidance, compactionResumeGuidance, compactionSummaryGuidance } from '../utils/compactOnIdle';
+import { compactionChecklistGuidance, compactionResumeGuidance, compactionSummaryGuidance } from '../opencodePlugin/compactionGuidance';
 import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
 import {
   answerTimeoutMs,

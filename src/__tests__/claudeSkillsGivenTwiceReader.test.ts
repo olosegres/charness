@@ -14,7 +14,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { readNewClaudeCompactionSkillsGivenTwice } from '../utils/claudeSkillsGivenTwiceReader';
-import { buildClaudeSkillsRestoreParts, claudeSkillBaseDirPrefix, skillsRestorePartMaxChars, skillsRestoreSlotCount, skillsRestoreTexts, type SkillFolderReader } from '../utils/skillsRestore';
+import { buildClaudeSkillsRestoreParts, claudeSkillBaseDirPrefix, skillsRestorePartMaxChars, skillsRestoreSlotCount, type SkillFolderReader } from '../utils/skillsRestore';
+import { skillsRestoreTexts } from '../opencodePlugin/skillsRestoreText';
 
 const skillDir = '/home/user/project/.claude/skills/review';
 const reviewBody = '# review\n\nRead the diff line by line.\n';

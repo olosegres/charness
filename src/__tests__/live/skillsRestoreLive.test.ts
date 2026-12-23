@@ -44,7 +44,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { buildClaudeLaunchHookSettings, buildSkillsRestoreHookCommands } from '../../utils/claudeCompactHook';
 import { classifyClaudeStreamMessage } from '../../utils/claudeStreamJson';
-import { skillsRestoreHeader, skillsRestoreSlotCount } from '../../utils/skillsRestore';
+import { skillsRestoreSlotCount } from '../../utils/skillsRestore';
+import { skillsRestoreHeader } from '../../opencodePlugin/skillsRestoreText';
 import { agentLaunchedAtVariableName } from '../../utils/agentLaunchTime';
 
 const claudeBinary = process.env.SKILLS_RESTORE_LIVE_CLAUDE_BIN;

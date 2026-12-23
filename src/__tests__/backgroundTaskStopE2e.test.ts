@@ -83,7 +83,8 @@ import { enDict } from '../i18n/en';
 import { checkIsPidAlive } from '../utils/jsonStreamHost';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
-import { compactionChecklistGuidance, compactionClosingEndMarker, compactionClosingStartMarker, compactionResumeGuidance } from '../utils/compactOnIdle';
+import { compactionClosingEndMarker, compactionClosingStartMarker } from '../utils/compactOnIdle';
+import { compactionChecklistGuidance, compactionResumeGuidance } from '../opencodePlugin/compactionGuidance';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const topicThreadId = 111;
