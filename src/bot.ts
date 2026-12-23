@@ -328,7 +328,7 @@ import { runStatusFrameSend, takeBackStatusFrameSend, type StatusFrameSend } fro
 import { getFreshStartText, getUntakenStartText } from './utils/startText';
 import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
-import { AgentBackendUnavailableError } from './adapters/backendUnavailableError';
+import { AgentBackendUnavailableError, getAgentBackendUnavailableText } from './adapters/backendUnavailableError';
 import { getPerTurnRefusedVersion, minAutoStopClaudeCodeVersion } from './utils/claudeCodeVersion';
 import { KeyedInFlight } from './utils/keyedInFlight';
 import { KeyedTransitionQueue } from './utils/keyedTransitionQueue';
@@ -6400,7 +6400,7 @@ async function startAgentSession(key: SessionKey, args?: string): Promise<string
  * failure keeps its own text, rendered by `formatError`.
  */
 function getAgentStartFailureText(adapterLabel: string, error: unknown, formatError: (errorText: string) => string): string {
-  if (error instanceof AgentBackendUnavailableError) return t('agent.serverUnavailableNotice', { label: adapterLabel });
+  if (error instanceof AgentBackendUnavailableError) return getAgentBackendUnavailableText(adapterLabel, error);
   return formatError(error instanceof Error ? error.message : String(error));
 }
 
@@ -6579,12 +6579,12 @@ async function ensureAgentSessionNow(
       if (options.accountChoice === 'person') await choosePersonStartAccount(key, isColdWake);
       const resumeFailure = await resumeSleepingSession(key, plan.sessionId);
       if (resumeFailure === null) return { ok: true, message: '', isFresh: false };
-      const failureAction = getResumeFailureAction(resumeFailure, options.isResumeOnly === true);
+      const failureAction = getResumeFailureAction(resumeFailure.kind, options.isResumeOnly === true);
       // The failed resume's window is still open with what it holds (`resumeSleepingSession`): a way that starts nothing ends it here,
       // its prompts dropped; a fresh start takes it over and its replay writes them into the fresh session.
       if (failureAction === 'reportUnavailable') {
         startupPromptBuffer.discardPrompts(keyToString(key));
-        return { ok: false, reason: 'start-failed', message: t('agent.serverUnavailableNotice', { label: getThreadAdapter(key).label }) };
+        return { ok: false, reason: 'start-failed', message: resumeFailure.unavailableText };
       }
       if (failureAction === 'fail') {
         startupPromptBuffer.discardPrompts(keyToString(key));
@@ -6635,15 +6635,18 @@ function getResumableSessionId(key: SessionKey): string | null {
  * A failed resume leaves its window OPEN, with every prompt it holds: the caller ends it — a fresh start that follows takes it over
  * (its replay writes them into the fresh session), and a way that starts nothing discards them. Settled `dropped` here, they were lost
  * although a fresh session came up a moment later (review 19 #1).
+ *
+ * `null` = resumed. `unavailableText` is the topic's line for a backend that cannot serve it, '' for a refused resume.
  */
 async function resumeSleepingSession(
   key: SessionKey,
   sessionId: string,
   resumeOptions: Partial<Pick<ResumeSessionOptions, 'isWithRecentContext'>> = {},
-): Promise<ResumeFailureKind | null> {
+): Promise<{ kind: ResumeFailureKind; unavailableText: string } | null> {
+  const refused = { kind: 'refused', unavailableText: '' } as const;
   const kStr = keyToString(key);
   const workDirDecision = getWorkDirStartDecision(key);
-  if (!workDirDecision.ok) return 'refused';
+  if (!workDirDecision.ok) return refused;
   const adapter = getThreadAdapter(key);
   startupPromptBuffer.markStarting(kStr);
   markNeedsNewMessage(key);
@@ -6653,13 +6656,14 @@ async function resumeSleepingSession(
     await adapter.resumeSession(key, workDirDecision.workDir, sessionId, { ...resumeOptions, isConversationRecorded });
     await persistSessionStart(key, adapter);
     // A resume that did not come up takes nothing: the window stays for the caller's fresh start, or its discard.
-    if (!adapter.checkIsActive(key)) return 'refused';
+    if (!adapter.checkIsActive(key)) return refused;
     console.log(`[ensure] resumed the sleeping session of ${kStr}`);
     void replayBufferedPrompts(key);
     return null;
   } catch (e) {
     console.warn(`[ensure] could not resume the sleeping session of ${kStr}:`, e instanceof Error ? e.message : e);
-    return e instanceof AgentBackendUnavailableError ? 'backendUnavailable' : 'refused';
+    if (!(e instanceof AgentBackendUnavailableError)) return refused;
+    return { kind: 'backendUnavailable', unavailableText: getAgentBackendUnavailableText(adapter.label, e) };
   }
 }
 
@@ -9446,6 +9450,10 @@ const {
   registerModelCallbacks,
 } = createModelProviders({
   ...botCore,
+  getTopicWorkDir: (key) => {
+    const decision = getWorkDirStartDecision(key);
+    return decision.ok ? decision.workDir : undefined;
+  },
   checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
   awaitingModelSelection,
   awaitingSessionSelection,

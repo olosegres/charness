@@ -125,6 +125,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     // The wiring `bot.ts` does at start-up: the instance default effort is read from `settings.json`.
     setInstanceDefaultEffortReader(createInstanceDefaultEffortReader(() => settingsPath, (line) => settingsLogLines.push(line)));
     modelProviders = createModelProviders({
+      getTopicWorkDir: () => undefined,
       ...harness.core,
       awaitingModelSelection,
       awaitingSessionSelection,

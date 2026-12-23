@@ -422,6 +422,8 @@ export interface ModelProvidersPorts
   checkIsOpenCodeAccountMissingFromLimitsList: (providerId: string, accountId: string | undefined) => boolean;
   /** Where `settings.json` (the instance default effort `/effort` sets in General) lives. */
   getInstanceSettingsPath: () => string;
+  /** The topic's project folder, whose model list a backend may answer by; `undefined` = none bound. */
+  getTopicWorkDir: (key: SessionKey) => string | undefined;
 }
 
 /**
@@ -430,7 +432,7 @@ export interface ModelProvidersPorts
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -691,7 +693,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await replyToThread(key, t('disconnect.unsupported_backend'));
       return;
     }
-    const catalog = await getModelCatalog(adapter);
+    const catalog = await getModelCatalog(key, adapter);
     if (catalog.providers.length === 0) {
       await replyToThread(key, t('disconnect.no_providers'));
       return;
@@ -725,11 +727,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    * A backend without `getAvailableModels` (or a failing one) yields an empty
    * catalog, which the caller turns into the "set it manually" notice.
    */
-  async function getModelCatalog(adapter: AgentAdapter): Promise<ModelCatalog> {
+  async function getModelCatalog(key: SessionKey, adapter: AgentAdapter): Promise<ModelCatalog> {
     let models: string[] = [];
     if (adapter.getAvailableModels) {
       try {
-        models = await adapter.getAvailableModels();
+        models = await adapter.getAvailableModels(getTopicWorkDir(key));
       } catch (e) {
         console.error('[Bot] getAvailableModels:', e);
       }
@@ -826,7 +828,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    */
   async function showModelPicker(key: SessionKey, adapter: AgentAdapter): Promise<void> {
     const current = getCurrentModelLabel(adapter, key);
-    const catalog = await getModelCatalog(adapter);
+    const catalog = await getModelCatalog(key, adapter);
     if (catalog.providers.length === 0) {
       clearModelPagePick(key);
       await replyToThread(key, t('model.none_available', { current }));
@@ -851,7 +853,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   /** Re-render the provider level in place (after a hide/show toggle or «back»). */
   async function refreshModelProviderLevel(ctx: Context, key: SessionKey): Promise<void> {
     const adapter = getThreadAdapter(key);
-    const catalog = await getModelCatalog(adapter);
+    const catalog = await getModelCatalog(key, adapter);
     const render = buildModelProviderRender(
       catalog,
       getCurrentModelLabel(adapter, key),
@@ -868,7 +870,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    */
   async function refreshRecentModelsLevel(ctx: Context, key: SessionKey): Promise<void> {
     const adapter = getThreadAdapter(key);
-    const catalog = await getModelCatalog(adapter);
+    const catalog = await getModelCatalog(key, adapter);
     const render = buildRecentModelsRender(
       getRecentModelsForPicker(adapter, catalog),
       getCurrentModelLabel(adapter, key),
@@ -1109,7 +1111,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       const key = await authoriseContext(ctx);
       if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
       const adapter = getThreadAdapter(key);
-      const catalog = await getModelCatalog(adapter);
+      const catalog = await getModelCatalog(key, adapter);
       const render = buildModelPageRender(
         catalog,
         Number(ctx.match[1]),
@@ -1132,7 +1134,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         await ctx.answerCbQuery(t('cb.not_supported', { label: adapter.label }));
         return;
       }
-      const catalog = await getModelCatalog(adapter);
+      const catalog = await getModelCatalog(key, adapter);
       const providerIndex = Number(ctx.match[1]);
       const modelIndex = Number(ctx.match[2]);
       const provider = catalog.providers[providerIndex];
@@ -1188,7 +1190,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         await ctx.answerCbQuery(t('cb.not_supported', { label: adapter.label }));
         return;
       }
-      const catalog = await getModelCatalog(adapter);
+      const catalog = await getModelCatalog(key, adapter);
       const modelId = getRecentModelPick(
         getRecentModelsForPicker(adapter, catalog),
         { index: Number(ctx.match[1]), identity: ctx.match[2] },
@@ -1212,7 +1214,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     bot.action(providerHideCallbackRe, async (ctx) => {
       const key = await authoriseContext(ctx);
       if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-      const catalog = await getModelCatalog(getThreadAdapter(key));
+      const catalog = await getModelCatalog(key, getThreadAdapter(key));
       const provider = catalog.providers[Number(ctx.match[1])];
       if (provider === undefined) { await ctx.answerCbQuery(t('cb.model_provider_gone')); return; }
       await getState().setModelProviderHidden(provider, true);
@@ -1223,7 +1225,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     bot.action(providerShowCallbackRe, async (ctx) => {
       const key = await authoriseContext(ctx);
       if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-      const catalog = await getModelCatalog(getThreadAdapter(key));
+      const catalog = await getModelCatalog(key, getThreadAdapter(key));
       const provider = catalog.providers[Number(ctx.match[1])];
       if (provider === undefined) { await ctx.answerCbQuery(t('cb.model_provider_gone')); return; }
       await getState().setModelProviderHidden(provider, false);

@@ -80,6 +80,7 @@ describe('/effort on an OpenCode topic: General\'s value as the model will reall
     setThreadAdapter(harness.key, openCodeAdapterName);
     const modelProviders = createModelProviders({
       ...harness.core,
+      getTopicWorkDir: () => undefined,
       awaitingModelSelection: new Set(),
       awaitingSessionSelection: new Set(),
       awaitingFolderName: new Set(),

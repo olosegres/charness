@@ -1399,7 +1399,7 @@ export interface AgentAdapter extends EventEmitter {
   setModel?(key: SessionKey, modelId: string): Promise<string | null>;
   getCurrentModel?(key: SessionKey): string | null;
   /** Get available models from backend */
-  getAvailableModels?(): Promise<string[]>;
+  getAvailableModels?(workDir?: string): Promise<string[]>;
   /** The variants (effort levels) a catalog model offers — `provider/model` — with no conversation involved (`/workers`); `[]` for none or an unknown model. */
   getCatalogModelVariants?(model: string): Promise<string[]>;
 
