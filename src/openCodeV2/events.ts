@@ -8,9 +8,9 @@
  *     and the session's `location.directory`;
  *   • a turn: `session.inbox.delivered` (the prompt with the bot's id reached the model loop) → `session.step.started` →
  *     text / reasoning / tool parts → `session.step.ended` (or `session.step.failed`) … → `session.execution.succeeded |
- *     failed | interrupted`; `session.idle` too;
- *   • a failed step whose retry is scheduled (`session.retry.scheduled`, `session.status` `retry`) is NOT the turn's end; only the
- *     execution's end is;
+ *     failed | interrupted`; a tool event names the step's message (`assistantMessageID`);
+ *   • a failed step whose retry is scheduled (`session.retry.scheduled`) is NOT the turn's end; only the execution's end is
+ *     (`session.status` and `session.idle` are declared by the server but never sent);
  *   • the structured error (`{ type, message, status, retryAfterMs }`) is classified by its `type` first
  *     ({@link classifyOpenCodeV2Error}), its text by the bot's shared classifier only where the type says nothing.
  */
@@ -69,17 +69,15 @@ export type OpenCodeV2BotEvent =
   | { kind: 'textEnded'; sessionId: string; assistantMessageId: string; ordinal: number; text: string }
   | { kind: 'reasoningDelta'; sessionId: string; assistantMessageId: string; delta: string }
   | { kind: 'reasoningEnded'; sessionId: string; assistantMessageId: string; text: string }
-  | { kind: 'toolStarted'; sessionId: string; callId: string; name: string }
-  | { kind: 'toolCalled'; sessionId: string; callId: string; input: unknown }
-  | { kind: 'toolProgress'; sessionId: string; callId: string; metadata: unknown }
-  | { kind: 'toolSucceeded'; sessionId: string; callId: string; text: string }
-  | { kind: 'toolFailed'; sessionId: string; callId: string; error: string }
+  | { kind: 'toolStarted'; sessionId: string; assistantMessageId: string; callId: string; name: string }
+  | { kind: 'toolCalled'; sessionId: string; assistantMessageId: string; callId: string; input: unknown }
+  | { kind: 'toolProgress'; sessionId: string; assistantMessageId: string; callId: string; metadata: unknown }
+  | { kind: 'toolSucceeded'; sessionId: string; assistantMessageId: string; callId: string; text: string }
+  | { kind: 'toolFailed'; sessionId: string; assistantMessageId: string; callId: string; error: string }
   | { kind: 'retryScheduled'; sessionId: string; attempt: number | null; at: number | null; error: OpenCodeV2StructuredError | null }
-  | { kind: 'status'; sessionId: string; status: string; attempt: number | null; message: string | null; next: number | null }
   | { kind: 'executionSucceeded'; sessionId: string }
   | { kind: 'executionFailed'; sessionId: string; error: OpenCodeV2StructuredError | null }
   | { kind: 'executionInterrupted'; sessionId: string; reason: string | null }
-  | { kind: 'idle'; sessionId: string }
   | { kind: 'compactionStarted'; sessionId: string; reason: string | null; inputId: string | null }
   | { kind: 'compactionDelta'; sessionId: string; text: string }
   | { kind: 'compactionEnded'; sessionId: string; reason: string | null; inputId: string | null; text: string }
@@ -146,46 +144,33 @@ export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null
       return { kind: 'reasoningEnded', sessionId, assistantMessageId: message, text: getString(data.text) ?? '' };
     case 'session.tool.input.started': {
       const callId = getString(data.id);
-      return callId === null ? null : { kind: 'toolStarted', sessionId, callId, name: getString(data.name) ?? '' };
+      return callId === null ? null : { kind: 'toolStarted', sessionId, assistantMessageId: message, callId, name: getString(data.name) ?? '' };
     }
     case 'session.tool.called': {
       const callId = getString(data.id);
-      return callId === null ? null : { kind: 'toolCalled', sessionId, callId, input: data.input };
+      return callId === null ? null : { kind: 'toolCalled', sessionId, assistantMessageId: message, callId, input: data.input };
     }
     case 'session.tool.progress': {
       const callId = getString(data.id);
-      return callId === null ? null : { kind: 'toolProgress', sessionId, callId, metadata: data.metadata };
+      return callId === null ? null : { kind: 'toolProgress', sessionId, assistantMessageId: message, callId, metadata: data.metadata };
     }
     case 'session.tool.success': {
       const callId = getString(data.id);
-      return callId === null ? null : { kind: 'toolSucceeded', sessionId, callId, text: readContentText(data.content) };
+      return callId === null ? null : { kind: 'toolSucceeded', sessionId, assistantMessageId: message, callId, text: readContentText(data.content) };
     }
     case 'session.tool.failed': {
       const callId = getString(data.id);
       const error = isRecord(data.error) ? (getString(data.error.message) ?? JSON.stringify(data.error)) : (getString(data.error) ?? '');
-      return callId === null ? null : { kind: 'toolFailed', sessionId, callId, error };
+      return callId === null ? null : { kind: 'toolFailed', sessionId, assistantMessageId: message, callId, error };
     }
     case 'session.retry.scheduled':
       return { kind: 'retryScheduled', sessionId, attempt: getNumber(data.attempt), at: getNumber(data.at), error: readStructuredError(data.error) };
-    case 'session.status': {
-      const status = isRecord(data.status) ? data.status : {};
-      return {
-        kind: 'status',
-        sessionId,
-        status: getString(status.type) ?? '',
-        attempt: getNumber(status.attempt),
-        message: getString(status.message),
-        next: getNumber(status.next),
-      };
-    }
     case 'session.execution.succeeded':
       return { kind: 'executionSucceeded', sessionId };
     case 'session.execution.failed':
       return { kind: 'executionFailed', sessionId, error: readStructuredError(data.error) };
     case 'session.execution.interrupted':
       return { kind: 'executionInterrupted', sessionId, reason: getString(data.reason) };
-    case 'session.idle':
-      return { kind: 'idle', sessionId };
     case 'session.compaction.started':
       return { kind: 'compactionStarted', sessionId, reason: getString(data.reason), inputId: getString(data.inputID) };
     case 'session.compaction.delta':

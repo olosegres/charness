@@ -1168,6 +1168,9 @@ export const uzDict: Record<string, string> = {
     '⚠️ OpenCode serveri qayta ishga tushdi, lekin oldingi sessiya yo\'qoldi. /opencode bilan yangisini boshlang (yoki mavzuni bo\'shatish uchun /quit).',
   'openCodeServer.installingNotice':
     'OpenCode o\'rnatilmoqda…',
+  'openCodeServer.wrongVersionNotice': 'OpenCode serveri {version} versiyasida emas (topildi: {found}). /doctor',
+  'openCodeServer.notOpenCodeApiFinding': 'OpenCode API emas',
+  'openCodeServer.passwordRefusedNotice': 'OpenCode serveri botning parolini rad etdi. /doctor',
   'openCodeServer.startingNotice':
     'OpenCode serveri ishga tushirilmoqda…',
   'agent.serverUnavailableNotice':

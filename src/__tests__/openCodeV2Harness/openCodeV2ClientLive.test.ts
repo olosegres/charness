@@ -3,7 +3,8 @@
  * client's part): the server check reads the pin; a session created with the body location lives in that folder and is found
  * again after a server restart (resume); sessions of a folder and messages of a session come back whole across pages, each
  * session with its own `location.directory`; a prompt with the bot's own id is admitted once — the same id again does not add a
- * second item — the retry answers the first item (200; 409 only for the id reused in another session); the model catalog of a folder lists what the
+ * second item — the retry answers the first item (200; 409 only for the id reused in another session); a prompt that does not resume waits in the inbox, outside the history, until it is
+ * deleted; the model catalog of a folder lists what the
  * server can run there; the old V1 path answers no OpenCode 1 health JSON (so a V2 server is never taken for V1).
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
@@ -92,7 +93,7 @@ describe('the OpenCode 2 client on the real binary', { skip: binary.skipReason, 
     const admitted = await client.prompt(session.id, { id, text: 'once please' });
     assert.equal(admitted.id, id, 'the server keeps the bot\'s id');
     // Measured on 2.5.1 (2026-12-23): a same-id retry in the same session answers 200 with the item admitted first — not the 409
-    // the plan expected; 409 is the answer when the id is reused in ANOTHER session (below). The bot reads both as «admitted».
+    // the plan expected; 409 is the answer when the id is reused in ANOTHER session (below): the id belongs to something else.
     const again = await client.prompt(session.id, { id, text: 'once please' });
     assert.equal(again.id, id, 'the retry answers the first item');
     await server.events.waitFor((event) => event.type === 'session.execution.succeeded' && getEventSessionId(event) === session.id, { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
@@ -101,6 +102,24 @@ describe('the OpenCode 2 client on the real binary', { skip: binary.skipReason, 
     assert.equal(server.model.requests.filter((request) => request.kind === 'primary' && JSON.stringify(request.body.input).includes('once please')).length, 1, 'one model call carried it');
     const reused = await client.prompt((await client.createSession({ directory: server.projects[0] })).id, { id, text: 'elsewhere' }).catch((error: unknown) => error);
     assert.ok(checkIsOpenCodeV2Error(reused, 409), `the id reused in another session is refused with 409: ${String(reused)}`);
+  });
+
+  test('a prompt that does not resume waits in the inbox, outside the history, and can be deleted', async () => {
+    const session = await client.createSession({ directory: server.projects[0] });
+    const id = createOpenCodeMessageId(null);
+    await client.prompt(session.id, { id, text: 'wait here', isResumed: false });
+    assert.deepEqual((await client.listInbox(session.id)).map((item) => [item.id, item.payload?.text]), [[id, 'wait here']]);
+    assert.equal(await client.getMessage(session.id, id), null, 'not in the history while it waits');
+    await client.deleteInboxItem(session.id, id);
+    assert.deepEqual(await client.listInbox(session.id), []);
+    await client.deleteInboxItem(session.id, id);
+
+    server.model.enqueue({ kind: 'text', text: 'ran' });
+    const ran = createOpenCodeMessageId(null);
+    const start = server.events.events.length;
+    await client.prompt(session.id, { id: ran, text: 'run now' });
+    await server.events.waitFor((event) => event.type === 'session.execution.succeeded' && getEventSessionId(event) === session.id, { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
+    assert.equal((await client.getMessage(session.id, ran))?.text, 'run now');
   });
 
   test('the model catalog of a folder lists the models the server can run there', async () => {

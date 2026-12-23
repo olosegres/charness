@@ -7,7 +7,9 @@
  *     query `location[directory]=` where it reads a folder's view (models, providers, config, MCP, skills, RPC);
  *   • the `{ data }` envelope of every answer and cursor paging (`cursor.next` / `cursor.previous`);
  *   • errors as {@link OpenCodeV2HttpError}: the HTTP status, the server's `_tag` (`SessionNotFoundError`, `ConflictError`, …)
- *     and message — a caller tells «admitted already» (409) or «gone» (404) apart without parsing text.
+ *     and message — a caller tells «id taken» (409) or «gone» (404) apart without parsing text;
+ *   • the retry of a connection error that came before any answer ({@link fetchWithConnectionRetry}): a GET, and a POST that
+ *     carries the bot's own id (the server answers a repeat with the first item). Nothing else is sent twice.
  *
  * Types are hand-written from the pin's OpenAPI and proven on the real binary (`openCodeV2ClientLive.test.ts`), not taken from
  * `@opencode/client` (its types bring Effect 4 schemas into the build). Only the fields the bot reads are typed; the rest stays.
@@ -74,6 +76,7 @@ export interface OpenCodeV2InboxUser {
   sessionID: string;
   type: 'user';
   delivery: string;
+  payload?: { text?: string };
   time: { created: number };
 }
 
@@ -120,10 +123,28 @@ export interface OpenCodeV2RequestOptions {
   body?: unknown;
   /** Answers with no `data` envelope (204, or a body that is not wrapped) are returned as `undefined` / as sent. */
   isUnwrapped?: boolean;
+  /** A repeat cannot do the work twice, so a connection error before the answer is retried. A GET always is. */
+  isRepeatSafe?: boolean;
 }
 
 const serverUsername = 'opencode';
 const defaultTimeoutMs = 30_000;
+/** Tries of a call a connection error may repeat: after a server restart the first one can meet the old process's socket. */
+const connectionTries = 3;
+
+/**
+ * @description `fetchImpl(url, …)`, tried again while it fails before any answer: `fetch` rejects with a `TypeError` for a
+ * connection that was refused or reset. A deadline (`TimeoutError`) is not one, and an answer of any status is an answer.
+ * `createInit` is called per try, so each try has its own deadline.
+ */
+export async function fetchWithConnectionRetry(fetchImpl: typeof fetch, url: string, createInit: () => RequestInit, tries = connectionTries): Promise<Response> {
+  try {
+    return await fetchImpl(url, createInit());
+  } catch (error) {
+    if (tries <= 1 || !(error instanceof TypeError)) throw error;
+    return fetchWithConnectionRetry(fetchImpl, url, createInit, tries - 1);
+  }
+}
 
 /** @description `?a=1&location[directory]=…` — the query string of a call. */
 export function buildOpenCodeV2Query(query: Record<string, QueryValue> = {}, locationDirectory?: string): string {
@@ -157,12 +178,13 @@ export class OpenCodeV2Client {
   /** @description One call; resolves with `data` of the envelope (or the body as sent with `isUnwrapped`). */
   async request<T>(method: string, path: string, options: OpenCodeV2RequestOptions = {}): Promise<T> {
     const url = `${this.baseUrl}${path}${buildOpenCodeV2Query(options.query, options.locationDirectory)}`;
-    const response = await this.fetchImpl(url, {
+    const createInit = (): RequestInit => ({
       method,
       headers: { authorization: this.authorization, ...(options.body === undefined ? {} : { 'content-type': 'application/json' }) },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: AbortSignal.timeout(this.timeoutMs),
     });
+    const response = await fetchWithConnectionRetry(this.fetchImpl, url, createInit, method === 'GET' || options.isRepeatSafe ? connectionTries : 1);
     const text = await response.text();
     const parsed = parseJson(text, response.headers.get('content-type'));
     if (!response.ok) {
@@ -207,7 +229,7 @@ export class OpenCodeV2Client {
   /** @description Create a session at `directory` (the body location); `id` makes a retry return the same session. */
   createSession(input: { directory: string; id?: string; parentID?: string; title?: string; model?: OpenCodeV2ModelRef }): Promise<OpenCodeV2SessionInfo> {
     const { directory, ...rest } = input;
-    return this.request<OpenCodeV2SessionInfo>('POST', '/api/session', { body: { ...rest, location: { directory } } });
+    return this.request<OpenCodeV2SessionInfo>('POST', '/api/session', { body: { ...rest, location: { directory } }, isRepeatSafe: input.id !== undefined });
   }
 
   getSession(sessionId: string): Promise<OpenCodeV2SessionInfo> {
@@ -224,10 +246,34 @@ export class OpenCodeV2Client {
     return this.listAll<OpenCodeV2Message>(`/api/session/${encodeURIComponent(sessionId)}/message`, { limit: options.limit, type: options.type, order: 'desc' }, maxItems);
   }
 
-  /** @description Admit a prompt with the bot's own message id (a retry with the same id returns the same item). */
-  prompt(sessionId: string, input: { id: string; text: string; delivery?: 'steer' | 'queue' }): Promise<OpenCodeV2InboxUser> {
+  /** @description One message of the session's history; `null` when the history does not hold it. */
+  async getMessage(sessionId: string, messageId: string): Promise<OpenCodeV2Message | null> {
+    try {
+      return await this.request<OpenCodeV2Message>('GET', `/api/session/${encodeURIComponent(sessionId)}/message/${encodeURIComponent(messageId)}`);
+    } catch (error) {
+      if (checkIsOpenCodeV2Error(error, 404, 'MessageNotFoundError')) return null;
+      throw error;
+    }
+  }
+
+  /** @description The items admitted into the session that no execution has taken yet. */
+  listInbox(sessionId: string): Promise<OpenCodeV2InboxUser[]> {
+    return this.request<OpenCodeV2InboxUser[]>('GET', `/api/session/${encodeURIComponent(sessionId)}/inbox`);
+  }
+
+  /** @description Take a waiting item out of the inbox; the server answers 204 also for one it no longer holds. */
+  async deleteInboxItem(sessionId: string, inboxId: string): Promise<void> {
+    await this.request<undefined>('DELETE', `/api/session/${encodeURIComponent(sessionId)}/inbox/${encodeURIComponent(inboxId)}`, { isUnwrapped: true });
+  }
+
+  /**
+   * @description Admit a prompt with the bot's own message id (a retry with the same id returns the same item). With
+   * `isResumed: false` it waits in the inbox and starts no turn.
+   */
+  prompt(sessionId: string, input: { id: string; text: string; delivery?: 'steer' | 'queue'; isResumed?: boolean }): Promise<OpenCodeV2InboxUser> {
     return this.request<OpenCodeV2InboxUser>('POST', `/api/session/${encodeURIComponent(sessionId)}/prompt`, {
-      body: { id: input.id, text: input.text, delivery: input.delivery ?? 'steer' },
+      body: { id: input.id, text: input.text, delivery: input.delivery ?? 'steer', resume: input.isResumed },
+      isRepeatSafe: true,
     });
   }
 

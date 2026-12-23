@@ -1167,6 +1167,9 @@ export const hiDict: Record<string, string> = {
     '⚠️ OpenCode सर्वर फिर से शुरू हुआ, लेकिन पिछला सत्र खो गया। /opencode से नया शुरू करें (या टॉपिक छोड़ने के लिए /quit)।',
   'openCodeServer.installingNotice':
     'OpenCode इंस्टॉल कर रहा हूँ…',
+  'openCodeServer.wrongVersionNotice': 'OpenCode सर्वर का संस्करण {version} नहीं है (मिला: {found})। /doctor',
+  'openCodeServer.notOpenCodeApiFinding': 'OpenCode API नहीं',
+  'openCodeServer.passwordRefusedNotice': 'OpenCode सर्वर ने बॉट का पासवर्ड अस्वीकार कर दिया। /doctor',
   'openCodeServer.startingNotice':
     'OpenCode सर्वर शुरू कर रहा हूँ…',
   'agent.serverUnavailableNotice':

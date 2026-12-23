@@ -3,15 +3,16 @@
  * (TGC-88 «Prompt tracking»). Pure: the adapter saves the record in the topic's state BEFORE the POST and feeds this module what
  * it sees; this module says what the record is now and what to do.
  *
- *   saved (`sending`) ──POST 200 | 409──► `admitted` ──`session.inbox.delivered` with the bot's id──► `delivered`
+ *   saved (`sending`) ──POST 200──► `admitted` ──`session.inbox.delivered` with the bot's id──► `delivered`
  *        │                                     │                                                          │
  *        │ no answer (dropped)                 │ (the server lost it)                                     │ the execution ends
  *        ▼                                     ▼                                                          ▼
  *   reconcile: in history → delivered; in the inbox → admitted; nowhere → send AGAIN WITH THE SAME ID     cleared («answered»)
  *
- * The id is the bot's ascending `msg_` id (`utils/openCodeMessageId.ts`) and never changes: a retry of the same id answers the
- * first item (measured on 2.5.1), its reuse in another session 409 — both read as admitted, never as an error. A wedge: the
- * prompt was delivered, the session went idle, and no step started after the delivery.
+ * The id is the bot's ascending `msg_` id (`utils/openCodeMessageId.ts`). A retry of the same id in its session answers the
+ * first item (measured on 2.5.1), so a lost POST is safe to send again. 409 means the id belongs to something else: the prompt
+ * is posted once more under a new id. A wedge: the prompt was delivered, the session went idle, and no step started after the
+ * delivery.
  */
 
 export type OpenCodePromptState = 'sending' | 'admitted' | 'delivered';
@@ -28,13 +29,15 @@ export interface OpenCodePromptRecord {
   savedAt: number;
   /** A step began after the delivery (the model is working on it). */
   isStepStarted?: boolean;
+  /** The id was refused once (409) and replaced. */
+  isRenewed?: boolean;
 }
 
 /** What a POST of the prompt came back with. */
 export type OpenCodePromptPostResult =
   | { kind: 'admitted' }
-  /** 409: the id is known to the server already. */
-  | { kind: 'conflict' }
+  /** 409: the id belongs to something else; `newMessageId` is the id to post under instead. */
+  | { kind: 'conflict'; newMessageId: string }
   /** No answer: the request may or may not have reached the server. */
   | { kind: 'noAnswer' }
   /** Any other refusal (the session is gone, a bad request): the prompt did not go in. */
@@ -64,12 +67,15 @@ export function createOpenCodePromptRecord(input: { sessionId: string; messageId
 }
 
 /**
- * @description The record after its POST: admitted on 200 and on 409; unchanged on no answer (the next reconcile decides);
- * `null` on a refusal — the prompt did not go in, the caller tells the topic and drops the record.
+ * @description The record after its POST: admitted on 200; unchanged on no answer (the next reconcile decides); on a 409 the same
+ * record under the new id, to be posted again; `null` when the prompt did not go in (a refusal, a second 409) — the caller tells
+ * the topic and drops the record.
  */
 export function applyOpenCodePromptPost(record: OpenCodePromptRecord, result: OpenCodePromptPostResult): OpenCodePromptRecord | null {
-  if (result.kind === 'admitted' || result.kind === 'conflict') return record.state === 'sending' ? { ...record, state: 'admitted' } : record;
-  if (result.kind === 'noAnswer') return record;
+  // The answer of an earlier POST of a record an event has already moved on changes nothing.
+  if (result.kind === 'noAnswer' || (result.kind !== 'refused' && record.state !== 'sending')) return record;
+  if (result.kind === 'admitted') return { ...record, state: 'admitted' };
+  if (result.kind === 'conflict' && !record.isRenewed) return { ...record, messageId: result.newMessageId, isRenewed: true };
   return null;
 }
 
@@ -77,8 +83,7 @@ export function applyOpenCodePromptPost(record: OpenCodePromptRecord, result: Op
 export type OpenCodePromptEvent =
   | { kind: 'inboxDelivered'; inboxId: string }
   | { kind: 'stepStarted' }
-  | { kind: 'executionEnded' }
-  | { kind: 'idle' };
+  | { kind: 'executionEnded' };
 
 /** @description The record after one event of its session; `null` = its turn is over (clear it). */
 export function applyOpenCodePromptEvent(record: OpenCodePromptRecord, event: OpenCodePromptEvent): OpenCodePromptRecord | null {
@@ -89,8 +94,6 @@ export function applyOpenCodePromptEvent(record: OpenCodePromptRecord, event: Op
       return record.state === 'delivered' && !record.isStepStarted ? { ...record, isStepStarted: true } : record;
     case 'executionEnded':
       return record.state === 'delivered' ? null : record;
-    case 'idle':
-      return record;
   }
 }
 

@@ -1168,6 +1168,9 @@ export const kaDict: Record<string, string> = {
     '⚠️ OpenCode სერვერი გადაიტვირთა, მაგრამ წინა სესია დაიკარგა. დაიწყეთ ახალი /opencode-ით (ან /quit თემის გასათავისუფლებლად).',
   'openCodeServer.installingNotice':
     'ვაყენებ OpenCode-ს…',
+  'openCodeServer.wrongVersionNotice': 'OpenCode სერვერის ვერსია არ არის {version} (ნაპოვნია: {found}). /doctor',
+  'openCodeServer.notOpenCodeApiFinding': 'არ არის OpenCode API',
+  'openCodeServer.passwordRefusedNotice': 'OpenCode სერვერმა უარყო ბოტის პაროლი. /doctor',
   'openCodeServer.startingNotice':
     'ვრთავ OpenCode სერვერს…',
   'agent.serverUnavailableNotice':

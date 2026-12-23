@@ -1162,6 +1162,9 @@ export const zhDict: Record<string, string> = {
     '⚠️ OpenCode 服务器已重启，但之前的会话已丢失。用 /opencode 开始新会话（或用 /quit 释放话题）。',
   'openCodeServer.installingNotice':
     '正在安装 OpenCode…',
+  'openCodeServer.wrongVersionNotice': 'OpenCode 服务器的版本不是 {version}（实际：{found}）。/doctor',
+  'openCodeServer.notOpenCodeApiFinding': '不是 OpenCode API',
+  'openCodeServer.passwordRefusedNotice': 'OpenCode 服务器拒绝了机器人的密码。/doctor',
   'openCodeServer.startingNotice':
     '正在启动 OpenCode 服务器…',
   'agent.serverUnavailableNotice':

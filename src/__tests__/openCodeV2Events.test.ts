@@ -17,7 +17,7 @@ const location = { directory: '/work/project' };
 
 describe('routing', () => {
   test('a session event by data.sessionID, a form by data.form.sessionID, a server frame by none', () => {
-    assert.equal(getOpenCodeV2EventSessionId({ type: 'session.idle', data: { sessionID: sessionId } }), sessionId);
+    assert.equal(getOpenCodeV2EventSessionId({ type: 'session.execution.started', data: { sessionID: sessionId } }), sessionId);
     assert.equal(getOpenCodeV2EventSessionId({ type: 'form.created', data: { form: { id: 'frm_1', sessionID: sessionId, fields: [] } } }), sessionId);
     assert.equal(getOpenCodeV2EventSessionId({ type: 'provider.updated', location, data: {} }), null);
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'server.connected', data: { stream: 'x' } }), { kind: 'serverConnected' });
@@ -61,11 +61,11 @@ describe('a turn', () => {
   });
 
   test('a tool: its name at input start, its input when called, its text result', () => {
-    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.tool.input.started', location, data: { sessionID: sessionId, assistantMessageID: 'msg_a1', id: 'call_resp_6', name: 'shell' } }), { kind: 'toolStarted', sessionId, callId: 'call_resp_6', name: 'shell' });
-    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.tool.called', location, data: { sessionID: sessionId, id: 'call_resp_6', input: { command: 'echo hi' }, executed: false } }), { kind: 'toolCalled', sessionId, callId: 'call_resp_6', input: { command: 'echo hi' } });
-    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.tool.progress', location, data: { sessionID: sessionId, id: 'call_resp_6', metadata: { shellID: 'sh_1' } } }), { kind: 'toolProgress', sessionId, callId: 'call_resp_6', metadata: { shellID: 'sh_1' } });
-    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.tool.success', location, data: { sessionID: sessionId, id: 'call_resp_6', content: [{ type: 'text', text: 'hi\n' }], metadata: { exit: 0 } } }), { kind: 'toolSucceeded', sessionId, callId: 'call_resp_6', text: 'hi\n' });
-    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.tool.failed', location, data: { sessionID: sessionId, id: 'call_1', error: { message: 'denied' } } }), { kind: 'toolFailed', sessionId, callId: 'call_1', error: 'denied' });
+    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.tool.input.started', location, data: { sessionID: sessionId, assistantMessageID: 'msg_a1', id: 'call_resp_6', name: 'shell' } }), { kind: 'toolStarted', sessionId, assistantMessageId: 'msg_a1', callId: 'call_resp_6', name: 'shell' });
+    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.tool.called', location, data: { sessionID: sessionId, assistantMessageID: 'msg_a1', id: 'call_resp_6', input: { command: 'echo hi' }, executed: false } }), { kind: 'toolCalled', sessionId, assistantMessageId: 'msg_a1', callId: 'call_resp_6', input: { command: 'echo hi' } });
+    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.tool.progress', location, data: { sessionID: sessionId, assistantMessageID: 'msg_a1', id: 'call_resp_6', metadata: { shellID: 'sh_1' } } }), { kind: 'toolProgress', sessionId, assistantMessageId: 'msg_a1', callId: 'call_resp_6', metadata: { shellID: 'sh_1' } });
+    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.tool.success', location, data: { sessionID: sessionId, assistantMessageID: 'msg_a1', id: 'call_resp_6', content: [{ type: 'text', text: 'hi\n' }], metadata: { exit: 0 } } }), { kind: 'toolSucceeded', sessionId, assistantMessageId: 'msg_a1', callId: 'call_resp_6', text: 'hi\n' });
+    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.tool.failed', location, data: { sessionID: sessionId, assistantMessageID: 'msg_a1', id: 'call_1', error: { message: 'denied' } } }), { kind: 'toolFailed', sessionId, assistantMessageId: 'msg_a1', callId: 'call_1', error: 'denied' });
     assert.equal(classifyOpenCodeV2Event({ type: 'session.tool.called', data: { sessionID: sessionId } }), null, 'no call id: not acted on');
   });
 
@@ -96,7 +96,7 @@ describe('a turn', () => {
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'permission.replied', location, data: { sessionID: sessionId, requestID: 'per_1', reply: 'once' } }), { kind: 'permissionReplied', sessionId, requestId: 'per_1' });
   });
 
-  test('a failed step, a retry, a status, the execution\'s failure and interrupt, compaction', () => {
+  test('a failed step, a retry, the execution\'s failure and interrupt, compaction', () => {
     const limitError = { type: 'provider.quota', message: 'The usage limit has been reached', status: 429, response: { body: '{}' }, retryAfterMs: 3_600_000 };
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.step.failed', location, data: { sessionID: sessionId, assistantMessageID: 'msg_a1', error: limitError } }), {
       kind: 'stepFailed', sessionId, assistantMessageId: 'msg_a1', error: { type: 'provider.quota', message: 'The usage limit has been reached', status: 429, retryAfterMs: 3_600_000 },
@@ -107,7 +107,7 @@ describe('a turn', () => {
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.retry.scheduled', data: { sessionID: sessionId, attempt: 1, at: 50, error: { type: 'provider.internal', message: 'overload', status: 503 } } }), {
       kind: 'retryScheduled', sessionId, attempt: 1, at: 50, error: { type: 'provider.internal', message: 'overload', status: 503 },
     });
-    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.status', data: { sessionID: sessionId, status: { type: 'retry', attempt: 2, message: 'overload', next: 99 } } }), { kind: 'status', sessionId, status: 'retry', attempt: 2, message: 'overload', next: 99 });
+    for (const type of ['session.status', 'session.idle']) assert.equal(classifyOpenCodeV2Event({ type, data: { sessionID: sessionId, status: { type: 'idle' } } }), null, `${type} is never sent`);
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.execution.interrupted', data: { sessionID: sessionId, reason: 'user' } }), { kind: 'executionInterrupted', sessionId, reason: 'user' });
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.compaction.started', location, data: { sessionID: sessionId, reason: 'manual', inputID: 'msg_c1' } }), { kind: 'compactionStarted', sessionId, reason: 'manual', inputId: 'msg_c1' });
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.compaction.delta', data: { sessionID: sessionId, text: 'SUMMARY' } }), { kind: 'compactionDelta', sessionId, text: 'SUMMARY' });

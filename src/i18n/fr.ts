@@ -1168,6 +1168,9 @@ export const frDict: Record<string, string> = {
     '⚠️ Serveur OpenCode redémarré, mais la session précédente est perdue. Démarrez-en une nouvelle avec /opencode (ou /quit pour libérer le sujet).',
   'openCodeServer.installingNotice':
     'Installation d\'OpenCode…',
+  'openCodeServer.wrongVersionNotice': "Le serveur OpenCode n'est pas en version {version} (trouvé : {found}). /doctor",
+  'openCodeServer.notOpenCodeApiFinding': 'pas une API OpenCode',
+  'openCodeServer.passwordRefusedNotice': 'Le serveur OpenCode a refusé le mot de passe du bot. /doctor',
   'openCodeServer.startingNotice':
     'Démarrage du serveur OpenCode…',
   'agent.serverUnavailableNotice':

@@ -1168,6 +1168,9 @@ export const deDict: Record<string, string> = {
     '⚠️ OpenCode-Server neu gestartet, aber die vorherige Sitzung ist weg. Starte eine neue mit /opencode (oder /quit, um das Thema freizugeben).',
   'openCodeServer.installingNotice':
     'Installiere OpenCode…',
+  'openCodeServer.wrongVersionNotice': 'Der OpenCode-Server hat nicht Version {version} (gefunden: {found}). /doctor',
+  'openCodeServer.notOpenCodeApiFinding': 'keine OpenCode-API',
+  'openCodeServer.passwordRefusedNotice': 'Der OpenCode-Server hat das Passwort des Bots abgelehnt. /doctor',
   'openCodeServer.startingNotice':
     'Starte den OpenCode-Server…',
   'agent.serverUnavailableNotice':

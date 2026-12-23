@@ -2,8 +2,9 @@
  * @description The OpenCode 2 client's own mechanics, on a recording fetch (`openCodeV2/client.ts`): the Basic credential, the
  * two location shapes (body on create, deep-object query on a folder's view), the `{ data }` envelope, cursor paging, errors by
  * status and tag; the server check (`openCodeV2/serverCheck.ts`): the pin, another version, OpenCode 1's health shape, an HTML
- * page, a refused password, no answer; the binary resolver and version parse (`openCodeV2/pin.ts`). The same calls against the
- * real pinned binary: `openCodeV2Harness/openCodeV2ClientLive.test.ts`.
+ * page, a refused password, no answer, and the one line the topic is told per result; the retry of a connection error that came
+ * before any answer; the version parse (`openCodeV2/pin.ts`) and that no product file reads the test binary's variable. The same
+ * calls against the real pinned binary: `openCodeV2Harness/openCodeV2ClientLive.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -11,11 +12,12 @@
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
+import { runWithLocale } from '../i18n';
 import { buildOpenCodeV2Query, checkIsOpenCodeV2Error, getOpenCodeV2Authorization, OpenCodeV2Client, OpenCodeV2HttpError } from '../openCodeV2/client';
-import { checkOpenCodeServer, getWrongServerFinding } from '../openCodeV2/serverCheck';
-import { openCodeV2BinaryVariable, parseOpenCodeVersionOutput, pinnedOpenCodeV2Version, resolveOpenCodeV2BinaryPath } from '../openCodeV2/pin';
+import { checkOpenCodeServer, getOpenCodeServerCheckLine } from '../openCodeV2/serverCheck';
+import { parseOpenCodeVersionOutput, pinnedOpenCodeV2Version } from '../openCodeV2/pin';
+import { openCodeV2BinaryVariable } from './openCodeV2Harness/binary';
 
 interface RecordedRequest {
   url: string;
@@ -104,10 +106,99 @@ describe('the client', () => {
     await assert.rejects(client.getSession('ses_1'), /no data envelope/);
   });
 
-  test('a prompt is sent with the bot\'s id, its text and steer delivery', async () => {
+  test('a prompt is sent with the bot\'s id, its text and steer delivery; resume only when given', async () => {
     const { fetch, requests } = createFetch(() => json({ data: { id: 'msg_1', sessionID: 'ses_1', type: 'user', delivery: 'steer', time: { created: 1 } } }));
-    await new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch }).prompt('ses_1', { id: 'msg_1', text: 'hi' });
+    const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch });
+    await client.prompt('ses_1', { id: 'msg_1', text: 'hi' });
     assert.deepEqual(requests[0].body, { id: 'msg_1', text: 'hi', delivery: 'steer' });
+    await client.prompt('ses_1', { id: 'msg_1', text: 'note', isResumed: false });
+    assert.deepEqual(requests[1].body, { id: 'msg_1', text: 'note', delivery: 'steer', resume: false });
+  });
+
+  test('one message by id: not in the history is null; a session that is gone is an error', async () => {
+    const { fetch, requests } = createFetch((request) => {
+      if (request.url.endsWith('/message/msg_1')) return json({ data: { id: 'msg_1', type: 'user', time: { created: 1 } } });
+      if (request.url.endsWith('/message/msg_2')) return json({ _tag: 'MessageNotFoundError', message: 'no' }, 404);
+      return json({ _tag: 'SessionNotFoundError', message: 'gone' }, 404);
+    });
+    const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch });
+    assert.equal((await client.getMessage('ses_1', 'msg_1'))?.id, 'msg_1');
+    assert.equal(requests[0].url, 'http://h/api/session/ses_1/message/msg_1');
+    assert.equal(await client.getMessage('ses_1', 'msg_2'), null);
+    await assert.rejects(client.getMessage('ses_x', 'msg_3'), (error: unknown) => checkIsOpenCodeV2Error(error, 404, 'SessionNotFoundError'));
+  });
+
+  test('the inbox is listed and an item deleted from it', async () => {
+    const { fetch, requests } = createFetch((request) => (request.method === 'DELETE' ? new Response(null, { status: 204 }) : json({ data: [{ id: 'msg_1' }] })));
+    const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch });
+    assert.deepEqual((await client.listInbox('ses_1')).map((item) => item.id), ['msg_1']);
+    await client.deleteInboxItem('ses_1', 'msg_1');
+    assert.deepEqual(requests.map((request) => `${request.method} ${request.url}`), ['GET http://h/api/session/ses_1/inbox', 'DELETE http://h/api/session/ses_1/inbox/msg_1']);
+  });
+});
+
+/** A fetch whose first `failures` calls die before any answer, as a connection refused or reset does. */
+function createDroppingFetch(failures: number, answer: () => Response = () => json({ data: { id: 'x', location: { directory: '/w' } } })): { fetch: typeof fetch; requests: RecordedRequest[] } {
+  const inner = createFetch(answer);
+  let dropped = 0;
+  const droppingFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const response = await inner.fetch(input, init);
+    if (dropped < failures) {
+      dropped += 1;
+      throw new TypeError('fetch failed');
+    }
+    return response;
+  }) as typeof fetch;
+  return { fetch: droppingFetch, requests: inner.requests };
+}
+
+describe('a connection error before any answer', () => {
+  const clientOn = (fetchImpl: typeof fetch) => new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch: fetchImpl });
+
+  test('a GET and a POST with the bot\'s own id are tried three times in all', async () => {
+    for (const call of [
+      (client: OpenCodeV2Client) => client.getSession('ses_1'),
+      (client: OpenCodeV2Client) => client.prompt('ses_1', { id: 'msg_1', text: 'hi' }),
+      (client: OpenCodeV2Client) => client.createSession({ directory: '/w', id: 'ses_1' }),
+    ]) {
+      const twice = createDroppingFetch(2);
+      await call(clientOn(twice.fetch));
+      assert.equal(twice.requests.length, 3);
+      const always = createDroppingFetch(10);
+      await assert.rejects(call(clientOn(always.fetch)), /fetch failed/);
+      assert.equal(always.requests.length, 3);
+    }
+  });
+
+  test('no other call is sent again: a repeat could do its work twice', async () => {
+    for (const call of [
+      (client: OpenCodeV2Client) => client.createSession({ directory: '/w' }),
+      (client: OpenCodeV2Client) => client.interrupt('ses_1'),
+      (client: OpenCodeV2Client) => client.setModel('ses_1', { providerID: 'p', id: 'm' }),
+      (client: OpenCodeV2Client) => client.deleteInboxItem('ses_1', 'msg_1'),
+    ]) {
+      const once = createDroppingFetch(1);
+      await assert.rejects(call(clientOn(once.fetch)), /fetch failed/);
+      assert.equal(once.requests.length, 1);
+    }
+  });
+
+  test('an answer of any status and a deadline are not repeated', async () => {
+    const failing = createFetch(() => json({ _tag: 'UnknownError', message: 'x' }, 500));
+    await assert.rejects(clientOn(failing.fetch).getSession('ses_1'));
+    assert.equal(failing.requests.length, 1);
+    let calls = 0;
+    const late = (async () => {
+      calls += 1;
+      throw new DOMException('timed out', 'TimeoutError');
+    }) as typeof fetch;
+    await assert.rejects(clientOn(late).getSession('ses_1'), /timed out/);
+    assert.equal(calls, 1);
+  });
+
+  test('the server check tries again too', async () => {
+    const dropping = createDroppingFetch(1, () => json({ version: pinnedOpenCodeV2Version }));
+    assert.deepEqual(await checkOpenCodeServer('http://h', 'Basic x', dropping.fetch), { kind: 'ok', version: pinnedOpenCodeV2Version });
   });
 });
 
@@ -122,7 +213,6 @@ describe('the server check', () => {
   test('OpenCode 1 answers /api/info with its web page and /global/health with its JSON', async () => {
     const result = await check((request) => (request.url.endsWith('/global/health') ? json({ healthy: true, version: '1.19.3' }) : html()));
     assert.deepEqual(result, { kind: 'openCodeV1', version: '1.19.3' });
-    assert.deepEqual(getWrongServerFinding(result), { kind: 'openCodeV1' });
   });
 
   test('a page that is no OpenCode API, a refused password, no answer', async () => {
@@ -133,7 +223,19 @@ describe('the server check', () => {
       throw new Error('connect ECONNREFUSED');
     }) as typeof fetch);
     assert.equal(unreachable.kind, 'unreachable');
-    assert.equal(getWrongServerFinding(unreachable), null);
+  });
+
+  test('each result has its line; a right or unreachable server has none', () => {
+    const wrong = (found: string) => `OpenCode server is not version ${pinnedOpenCodeV2Version} (found: ${found}). /doctor`;
+    assert.equal(getOpenCodeServerCheckLine({ kind: 'otherVersion', version: '2.6.0' }), wrong('2.6.0'));
+    assert.equal(getOpenCodeServerCheckLine({ kind: 'openCodeV1', version: '1.19.3' }), wrong('OpenCode 1'));
+    assert.equal(getOpenCodeServerCheckLine({ kind: 'notOpenCode' }), wrong('not an OpenCode API'));
+    assert.equal(getOpenCodeServerCheckLine({ kind: 'unauthorized' }), "The OpenCode server refused the bot's password. /doctor");
+    assert.equal(getOpenCodeServerCheckLine({ kind: 'ok', version: pinnedOpenCodeV2Version }), null);
+    assert.equal(getOpenCodeServerCheckLine({ kind: 'unreachable', reason: 'x' }), null);
+    const russian = runWithLocale('ru', () => getOpenCodeServerCheckLine({ kind: 'notOpenCode' }));
+    assert.match(russian ?? '', /2\.5\.1.*\/doctor$/);
+    assert.notEqual(russian, wrong('not an OpenCode API'), 'translated');
   });
 });
 
@@ -144,17 +246,15 @@ describe('the pin', () => {
     assert.equal(parseOpenCodeVersionOutput('no version here'), '');
   });
 
-  test('the binary: unset = none; a path that is no executable is an error', () => {
-    assert.equal(resolveOpenCodeV2BinaryPath({}), null);
-    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-pin-'));
-    try {
-      const plain = path.join(folder, 'opencode');
-      fs.writeFileSync(plain, '');
-      assert.throws(() => resolveOpenCodeV2BinaryPath({ [openCodeV2BinaryVariable]: plain }), /names no executable file/);
-      fs.chmodSync(plain, 0o755);
-      assert.equal(resolveOpenCodeV2BinaryPath({ [openCodeV2BinaryVariable]: plain }), plain);
-    } finally {
-      fs.rmSync(folder, { recursive: true, force: true });
-    }
+  test('no product file reads the variable that names the test binary', () => {
+    const sourceRoot = path.resolve(__dirname, '..');
+    const naming = fs
+      .readdirSync(sourceRoot, { recursive: true, encoding: 'utf8' })
+      .filter((file) => !file.startsWith(`__tests__${path.sep}`))
+      .filter((file) => {
+        const full = path.join(sourceRoot, file);
+        return fs.statSync(full).isFile() && fs.readFileSync(full, 'utf8').includes(openCodeV2BinaryVariable);
+      });
+    assert.deepEqual(naming, []);
   });
 });

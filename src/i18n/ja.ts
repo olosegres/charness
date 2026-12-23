@@ -1162,6 +1162,9 @@ export const jaDict: Record<string, string> = {
     '⚠️ OpenCode サーバーを再起動しましたが、以前のセッションは失われました。/opencode で新しく開始してください（トピックを解放するなら /quit）。',
   'openCodeServer.installingNotice':
     'OpenCode をインストールしています…',
+  'openCodeServer.wrongVersionNotice': 'OpenCode サーバーのバージョンが {version} ではありません（検出: {found}）。/doctor',
+  'openCodeServer.notOpenCodeApiFinding': 'OpenCode API ではないもの',
+  'openCodeServer.passwordRefusedNotice': 'OpenCode サーバーがボットのパスワードを拒否しました。/doctor',
   'openCodeServer.startingNotice':
     'OpenCode サーバーを起動しています…',
   'agent.serverUnavailableNotice':

@@ -24,8 +24,11 @@ until the 5.0 switch.
 - Location: a create takes `location: { directory }` in the body; a folder's view (`/api/model`, providers, config, MCP, skills,
   RPC) takes `location[directory]=` in the query. A folder that does not exist: 404 `LocationNotFoundError`.
 - A prompt with the bot's id: a retry with the same id in the same session answers 200 with the item admitted first; the same id
-  in another session answers 409 `ConflictError`. Both mean «admitted already» to the bot.
+  in another session answers 409 `ConflictError` (the id belongs to something else: post under a new one).
+- A prompt with `resume: false` waits in the inbox and starts no turn. A waiting item is listed by
+  `GET /api/session/:id/inbox` and is not in the history yet (`GET …/message/:id` → 404 `MessageNotFoundError`);
+  `DELETE …/inbox/:id` answers 204, also for an item the inbox no longer holds.
 - A create with the same session id returns the existing session.
 - `/global/health` (OpenCode 1's health route) answers no health JSON on OpenCode 2, so a V2 server is never taken for V1.
-- After a server restart on the same port, the first call may meet a pooled socket of the stopped process (ECONNRESET): a
-  connection error before any answer is safe to retry.
+- After a server restart on the same port, the first call may meet a pooled socket of the stopped process (ECONNRESET): the
+  client retries a connection error that came before any answer, for a GET and for a POST that carries the bot's own id.

@@ -1174,6 +1174,9 @@ export const ukDict: Record<string, string> = {
     '⚠️ Сервер OpenCode перезапущено, але попередню сесію втрачено. Почніть нову через /opencode (або /quit, щоб звільнити топік).',
   'openCodeServer.installingNotice':
     'Встановлюю OpenCode…',
+  'openCodeServer.wrongVersionNotice': 'Версія сервера OpenCode — не {version} (виявлено: {found}). /doctor',
+  'openCodeServer.notOpenCodeApiFinding': 'це не API OpenCode',
+  'openCodeServer.passwordRefusedNotice': 'Сервер OpenCode відхилив пароль бота. /doctor',
   'openCodeServer.startingNotice':
     'Запускаю сервер OpenCode…',
   'agent.serverUnavailableNotice':

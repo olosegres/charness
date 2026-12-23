@@ -1,7 +1,7 @@
 /**
  * @description Is the server at a URL the pinned OpenCode 2? Asked on every connect, before any session is touched: a server
- * that is not (OpenCode 1, another OpenCode 2 version, a page that is no OpenCode API at all) gets no turn — the topic is told
- * so in one line («OpenCode server is not version 2.5.1 (found: …)»), never a silent failure.
+ * that is not (OpenCode 1, another OpenCode 2 version, a page that is no OpenCode API at all) or refuses the password gets no
+ * turn — the topic is told so in one line ({@link getOpenCodeServerCheckLine}), never a silent failure.
  *
  *   `GET /api/info` → JSON `version` equal to the pin  → `ok`
  *                  → JSON `version` of another release → `otherVersion`
@@ -11,6 +11,8 @@
  *   no answer                                           → `unreachable`
  */
 
+import { t } from '../i18n';
+import { fetchWithConnectionRetry } from './client';
 import { pinnedOpenCodeV2Version } from './pin';
 
 export type OpenCodeServerCheck =
@@ -22,11 +24,13 @@ export type OpenCodeServerCheck =
   | { kind: 'unreachable'; reason: string };
 
 const checkTimeoutMs = 10_000;
+/** A product name, the same in every language. */
+const openCodeV1Name = 'OpenCode 1';
 
 /** @description Classify the server at `baseUrl` (see the file's header). */
 export async function checkOpenCodeServer(baseUrl: string, authorization: string, fetchImpl: typeof fetch = fetch): Promise<OpenCodeServerCheck> {
   const root = baseUrl.replace(/\/$/, '');
-  const get = (path: string) => fetchImpl(`${root}${path}`, { headers: { authorization }, signal: AbortSignal.timeout(checkTimeoutMs) });
+  const get = (path: string) => fetchWithConnectionRetry(fetchImpl, `${root}${path}`, () => ({ headers: { authorization }, signal: AbortSignal.timeout(checkTimeoutMs) }));
   let info: Response;
   try {
     info = await get('/api/info');
@@ -47,12 +51,25 @@ export async function checkOpenCodeServer(baseUrl: string, authorization: string
   return { kind: 'notOpenCode' };
 }
 
-/** @description The «found: …» part of the wrong-server line, `null` for a server that is right (or only unreachable). */
-export function getWrongServerFinding(check: OpenCodeServerCheck): { kind: 'otherVersion'; version: string } | { kind: 'openCodeV1' } | { kind: 'notOpenCode' } | null {
-  if (check.kind === 'otherVersion') return { kind: 'otherVersion', version: check.version };
-  if (check.kind === 'openCodeV1') return { kind: 'openCodeV1' };
-  if (check.kind === 'notOpenCode') return { kind: 'notOpenCode' };
-  return null;
+/**
+ * @description The one line a topic is told for a check that stops its turn, in the current locale; `null` for a right server,
+ * and for one that gave no answer (that is the bot's «server unavailable» notice).
+ */
+export function getOpenCodeServerCheckLine(check: OpenCodeServerCheck): string | null {
+  const getWrongVersionLine = (found: string) => t('openCodeServer.wrongVersionNotice', { version: pinnedOpenCodeV2Version, found });
+  switch (check.kind) {
+    case 'otherVersion':
+      return getWrongVersionLine(check.version);
+    case 'openCodeV1':
+      return getWrongVersionLine(openCodeV1Name);
+    case 'notOpenCode':
+      return getWrongVersionLine(t('openCodeServer.notOpenCodeApiFinding'));
+    case 'unauthorized':
+      return t('openCodeServer.passwordRefusedNotice');
+    case 'ok':
+    case 'unreachable':
+      return null;
+  }
 }
 
 async function readJsonObject(response: Response): Promise<Record<string, unknown> | null> {

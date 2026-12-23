@@ -1210,6 +1210,9 @@ export const enDict: Record<string, string> = {
     '⚠️ OpenCode server restarted, but the previous session is gone. Start a new one with /opencode (or /quit to release the topic).',
   'openCodeServer.installingNotice':
     'Installing OpenCode…',
+  'openCodeServer.wrongVersionNotice': 'OpenCode server is not version {version} (found: {found}). /doctor',
+  'openCodeServer.notOpenCodeApiFinding': 'not an OpenCode API',
+  'openCodeServer.passwordRefusedNotice': "The OpenCode server refused the bot's password. /doctor",
   'openCodeServer.startingNotice':
     'Starting the OpenCode server…',
   'agent.serverUnavailableNotice':

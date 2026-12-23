@@ -1168,6 +1168,9 @@ export const esDict: Record<string, string> = {
     '⚠️ Servidor de OpenCode reiniciado, pero la sesión anterior se perdió. Inicia una nueva con /opencode (o /quit para liberar el tema).',
   'openCodeServer.installingNotice':
     'Instalando OpenCode…',
+  'openCodeServer.wrongVersionNotice': 'El servidor OpenCode no es la versión {version} (encontrado: {found}). /doctor',
+  'openCodeServer.notOpenCodeApiFinding': 'no es una API de OpenCode',
+  'openCodeServer.passwordRefusedNotice': 'El servidor OpenCode rechazó la contraseña del bot. /doctor',
   'openCodeServer.startingNotice':
     'Iniciando el servidor de OpenCode…',
   'agent.serverUnavailableNotice':

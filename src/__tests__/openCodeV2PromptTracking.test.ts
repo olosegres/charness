@@ -1,8 +1,9 @@
 /**
  * @description A prompt to an OpenCode 2 session is executed once and answered once (`openCodeV2/promptTracking.ts`): the record
- * saved before the POST, admitted on 200 and on 409, kept on a POST with no answer, dropped on a refusal; delivered only by the
+ * saved before the POST, admitted on 200, posted once more under a new id on 409 (the id belongs to something else), kept on a POST with no
+ * answer, dropped on a refusal; delivered only by the
  * delivery of ITS id; cleared at its execution's end; a wedge (delivered, idle, no step); and the reconcile after a drop or a
- * restart — never a new id, a resend only when the server shows the prompt nowhere.
+ * restart — a resend only when the server shows the prompt nowhere, with the same id.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -27,12 +28,17 @@ function deliver(record: OpenCodePromptRecord): OpenCodePromptRecord {
 }
 
 describe('the POST', () => {
-  test('saved as sending; 200 and 409 both admit it; no answer keeps it; a refusal drops it', () => {
+  test('saved as sending; 200 admits it; no answer keeps it; a refusal drops it', () => {
     assert.equal(saved.state, 'sending');
     assert.equal(applyOpenCodePromptPost(saved, { kind: 'admitted' })?.state, 'admitted');
-    assert.equal(applyOpenCodePromptPost(saved, { kind: 'conflict' })?.state, 'admitted', '409 = known to the server already, never an error');
     assert.equal(applyOpenCodePromptPost(saved, { kind: 'noAnswer' }), saved);
     assert.equal(applyOpenCodePromptPost(saved, { kind: 'refused', status: 404, message: 'session gone' }), null);
+  });
+
+  test('409: the id belongs to something else — once more under a new id, and only once', () => {
+    const renewed = applyOpenCodePromptPost(saved, { kind: 'conflict', newMessageId: 'msg_b' });
+    assert.deepEqual(renewed, { ...saved, messageId: 'msg_b', isRenewed: true });
+    assert.equal(applyOpenCodePromptPost(renewed!, { kind: 'conflict', newMessageId: 'msg_c' }), null);
   });
 
   test('a late POST answer never moves a delivered record back', () => {

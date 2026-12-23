@@ -12,9 +12,12 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { openCodeV2BinaryVariable, parseOpenCodeVersionOutput, pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
+import { parseOpenCodeVersionOutput, pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
 
-export { openCodeV2BinaryVariable, pinnedOpenCodeV2Version };
+export { pinnedOpenCodeV2Version };
+
+/** The variable that names the pinned binary. Only the tests read it: the bot runs the binary it installed. */
+export const openCodeV2BinaryVariable = 'CHARNESS_OPENCODE2_BIN';
 
 const versionReadTimeoutMs = 60_000;
 

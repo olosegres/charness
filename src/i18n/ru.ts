@@ -1172,6 +1172,9 @@ export const ruDict: Record<string, string> = {
     '⚠️ Сервер OpenCode перезапущен, но прежняя сессия утеряна. Начните новую через /opencode (или /quit, чтобы освободить топик).',
   'openCodeServer.installingNotice':
     'Устанавливаю OpenCode…',
+  'openCodeServer.wrongVersionNotice': 'Версия сервера OpenCode — не {version} (обнаружено: {found}). /doctor',
+  'openCodeServer.notOpenCodeApiFinding': 'это не API OpenCode',
+  'openCodeServer.passwordRefusedNotice': 'Сервер OpenCode отклонил пароль бота. /doctor',
   'openCodeServer.startingNotice':
     'Запускаю сервер OpenCode…',
   'agent.serverUnavailableNotice':

@@ -1169,6 +1169,9 @@ export const ptDict: Record<string, string> = {
     '⚠️ Servidor do OpenCode reiniciado, mas a sessão anterior se perdeu. Inicie uma nova com /opencode (ou /quit para liberar o tópico).',
   'openCodeServer.installingNotice':
     'Instalando o OpenCode…',
+  'openCodeServer.wrongVersionNotice': 'O servidor OpenCode não está na versão {version} (encontrado: {found}). /doctor',
+  'openCodeServer.notOpenCodeApiFinding': 'não é uma API do OpenCode',
+  'openCodeServer.passwordRefusedNotice': 'O servidor OpenCode recusou a senha do bot. /doctor',
   'openCodeServer.startingNotice':
     'Iniciando o servidor do OpenCode…',
   'agent.serverUnavailableNotice':
