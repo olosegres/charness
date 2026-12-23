@@ -174,10 +174,11 @@ Execution always goes through
 counted as a turn (a manual compaction used to push the idle stamp back and be compacted again one window
 later). EVERY compaction summary OPENS with the open work of the WHOLE session (`compactionOpenWorkGuidance`: what was worked on at any
 point, not only in the latest topic, what of it is unfinished, what the user deferred — carried over from an earlier summary too; no markers,
-the bot reads nothing out of it, and the sentence itself says it goes ahead of any template section, e.g. the OpenCode fork's `## Goals`) and
+the bot reads nothing out of it, and the sentence itself says it goes ahead of any template section, e.g. the OpenCode fork's `## Goals`),
+lists there the questions still waiting for the user with their message ids (`compactionWaitingQuestionsGuidance`: a later reminder replies to one) and
 ends with a numbered «what to do next» checklist — item 1 «load these skills» with their exact names
 (left out when none was loaded), then the next steps the summary already records, none invented. ONE text asks for both
-(`compactionResumeGuidance` in `utils/compactOnIdle.ts`: `compactionGapsGuidance` + the open-work sentence + the skills sentences + `compactionChecklistGuidance`; with `/compact_self_review` OFF
+(`compactionResumeGuidance` in `utils/compactOnIdle.ts`: `compactionGapsGuidance` + the waiting-questions sentence + the open-work sentence + the skills sentences + `compactionChecklistGuidance`; with `/compact_self_review` OFF
 `compactionResumeGuidanceWithoutGaps`, all but the first, picked by `getCompactionResumeGuidance`) and every path carries one of those two:
 `getCompactionInstruction` here (manual `/compact`, the agent's `compact_conversation`, the idle compaction), the Claude
 `PreCompact` hook and the OpenCode plugin (the CLI's / server's own overflow compactions). Only the idle compaction also asks for the
@@ -188,7 +189,7 @@ the reply language (`i18n.test.ts` pins that).
 when empty) — the agent's SELF-REVIEW (`/compact_self_review`; the user-facing name, the markers stay internal): its mistakes in the session, repeated ones above all, that a change of its standing instructions could prevent, each
 with the proposed change and where it goes — a PROPOSAL, the agent never edits instructions itself, and it is written in the conversation's
 language (the hook and the plugin are shared by all topics, so no locale is baked in). The older resume text (skills + checklist,
-`compactionSkillsAndChecklistGuidance`) stays a contiguous substring of the new one — the self-review and open-work sentences go AHEAD of it — because a
+`compactionSkillsAndChecklistGuidance`) stays a contiguous substring of the new one — the self-review, waiting-questions and open-work sentences go AHEAD of it — because a
 process started before a deploy keeps its `PreCompact` hook, which skips a compaction by finding exactly that (its CLI's own overflow compactions get its
 old text, without the newer sections, until it stops at its idle mark); the current hook's own marker is that same shared part, so it also leaves alone a bot-issued instruction
 WITHOUT the section. **`/compact_self_review` OFF** removes the request from the instruction the bot sends (`runThreadCompaction` reads
@@ -313,6 +314,10 @@ the topic. The pieces:
   reads that map, leaves the message alone), becomes a `SetAsideQuestionRecord` of `state.json` `setAsideQuestions` (at most
   `maxSetAsideQuestions`; a further one closes the oldest as «not answered» and unpins it) and its message is EDITED, not re-posted: a note under
   the options (`agent.question_set_aside_note`) and the same option buttons, whose data is `qs_<record id>_<option index>`.
+- **The question's message id** closes the text the agent gets, at the set-aside and when it asks the question again (no line when the post
+  never landed): the agent's later reminder names it as `reply_to` and so opens the question in one tap. Both callers put the id on the topic's
+  record of the agent's messages (`recordAgentMessageIds`; the send service links only ids on it, `src/scheduler/README.md`). A record that
+  cannot be written is logged and costs only that link.
 - **A reply the server did not take** (OpenCode; `setQuestionAside`'s `onSettled`): the question stays open on the server although the topic says the
   agent went on. The bot hands the server's question to itself again after `retryDelayMs` (`surfaceOpenQuestion` → the question-asked-again route tells
   the agent once more; a re-read that FAILS (`readFailed`) counts as one more failure, never as the end of the chain), at most `setAsideRetryLimit`

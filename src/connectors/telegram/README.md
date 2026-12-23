@@ -104,6 +104,9 @@ text, and a pinned notice (logged out, limit reset, a runner's link — `pinnedN
 each part, the part known to have landed pinned; a `send_messages_to_user` batch goes on with its other items and ends as `deliveryUnknown`,
 which names the item, with the ids that did land. A batch message whose connection broke once the request could be on its
 way counts as unknown too (`getMessageChunkOutcome`), while the output backlog sends such a text again rather than lose it.
+A batch text sent as a reply (`replyToMessageId`) is never lost for its reply: it goes out with `allow_sending_without_reply`, keeps the
+reply when it is sent again without the markup Telegram could not parse; after a refusal that trying again would not mend, its LAST
+plain attempt (`bot.ts` `replyChunkDetailed`) goes without the reply. A message that landed unlinked says so (`isReplyLost`), and the agent is told.
 A file upload opts out: `fileSendGateway.ts` bounds it by the file's size, by each pause in its progress and by the wait for
 the answer (§ Agent → user file sending).
 
@@ -236,7 +239,8 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   ended after `streamedOutputLandingLimitMs`, never holds the messages back. Then the «🔧» frame of the tool call itself goes
   (`dropToolStatus`), so no status line stands between the text and a pinned answer: a frame still waiting for its turn in the send
   queue is never posted (nor is a waiting edit of one on screen made), one on its way is deleted before the messages go out, which then
-  leave one send later (`utils/statusFrameSend.ts`).
+  leave one send later (`utils/statusFrameSend.ts`). An answer with `reply_to` is a reply to that message of the agent's (§ Send pacing
+  says how the link can be lost); the sink returns how it ended as `replyOutcome`.
 
 ## Topic status marks (`topicIndicator.ts`)
 
