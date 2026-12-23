@@ -86,6 +86,10 @@ function createTestPlugin(root: string, name: string, source: string): string {
   return directory;
 }
 
+/** How long the plugin may take to handle an event the test has seen already, and how often that is asked. */
+const eventHandlingTimeoutMs = 15_000;
+const eventHandlingPollMs = 200;
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function getRequestTexts(request: CapturedModelRequest): string[] {
@@ -158,6 +162,38 @@ describe('the compaction requests of the Charness plugin', { skip: binary.skipRe
     model.enqueue({ kind: 'text', text: 'noted' });
     await say(sessionId, text);
     return sessionId;
+  };
+
+  /** A build of the plugin that cannot read any conversation. */
+  const installUnreadable = async () => {
+    const readCall = 'context.session.context({ sessionID: sessionId })';
+    const unreadable = folder.install({ 'compactionHooks.js': (shipped) => {
+      assert.equal(countOccurrences(shipped, readCall), 1);
+      return shipped.replace(readCall, `Promise.reject(new Error('unreadable on purpose'))`);
+    } });
+    await waitForPing(server, server.projects[0], (ping) => ping.build === unreadable.buildHash);
+  };
+
+  const installRepaired = async () => {
+    const repaired = folder.install();
+    await waitForPing(server, server.projects[0], (ping) => ping.build === repaired.buildHash);
+  };
+
+  /**
+   * With {@link installUnreadable} a compaction runs only when no instruction waits for the session: asked for until one does,
+   * because the plugin hears of what ended the instruction after the test. It then carries OpenCode's own prompt.
+   */
+  const assertNoInstructionWaits = async (sessionId: string) => {
+    const deadline = Date.now() + eventHandlingTimeoutMs;
+    const count = getCompactionRequests().length;
+    let ended = await compact(sessionId);
+    while (ended.type === 'session.compaction.failed' && Date.now() < deadline) {
+      await sleep(eventHandlingPollMs);
+      ended = await compact(sessionId);
+    }
+    assert.equal(ended.type, 'session.compaction.ended', JSON.stringify(ended.data));
+    const texts = getRequestTexts(getNewCompactionRequests(count)[0]);
+    assert.ok(texts.at(-1)?.startsWith(openCodeSummaryOpenings[0]), texts.at(-1)?.slice(0, 200));
   };
 
   test('a first and a second compaction carry our prompt, each with its own instruction, and none of OpenCode\'s', async () => {
@@ -371,25 +407,14 @@ describe('the compaction requests of the Charness plugin', { skip: binary.skipRe
 
   test('a conversation that cannot be read fails a compaction with an instruction and says why; the next one, with none, runs', async () => {
     const sessionId = await createTalkedSession();
-    const readCall = 'context.session.context({ sessionID: sessionId })';
-    const unreadable = folder.install({ 'compactionHooks.js': (shipped) => {
-      assert.equal(countOccurrences(shipped, readCall), 1);
-      return shipped.replace(readCall, `Promise.reject(new Error('unreadable on purpose'))`);
-    } });
-    await waitForPing(server, server.projects[0], (ping) => ping.build === unreadable.buildHash);
+    await installUnreadable();
     const before = model.requests.length;
     const failed = await compact(sessionId, 'INSTRUCTION-UNREAD');
     assert.equal(failed.type, 'session.compaction.failed');
     assert.match(JSON.stringify(failed.data), /Charness could not read the conversation to add the instruction/);
     assert.deepEqual(model.requests.slice(before).filter((request) => request.kind !== 'title'), []);
-    // The plugin hears of the failure after we do.
-    await sleep(500);
-    const count = getCompactionRequests().length;
-    assert.equal((await compact(sessionId)).type, 'session.compaction.ended');
-    const texts = getRequestTexts(getNewCompactionRequests(count)[0]);
-    assert.ok(texts.at(-1)?.startsWith(openCodeSummaryOpenings[0]), texts.at(-1)?.slice(0, 200));
-    const repaired = folder.install();
-    await waitForPing(server, server.projects[0], (ping) => ping.build === repaired.buildHash);
+    await assertNoInstructionWaits(sessionId);
+    await installRepaired();
   });
 
   test('the self-review switched off on a session is off for its sub-agent too, and on again when switched back', async () => {
