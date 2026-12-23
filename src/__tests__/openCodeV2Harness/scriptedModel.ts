@@ -7,8 +7,11 @@
  *     server really sent (system prompt, tools, history, compaction input), never on what the script answered;
  *   • a primary call takes the next scripted turn from the queue ({@link ScriptedModelServer.enqueue}): text, a tool call, an
  *     HTTP error (a limit, a refused request), or a stream that hangs until released (an interrupt, a dropped turn);
- *   • the server's own side calls are answered by themselves: the session title (the "You name conversations" request) gets a
- *     fixed title, so a script never has to make room for it;
+ *   • the server's own side calls are answered by themselves, so a script never has to make room for them: the session title (the
+ *     "You name conversations" request) gets a fixed title, a compaction (its last message carries a summary prompt, OpenCode's or
+ *     the Charness plugin's) a fixed summary, a one-off generation (a call that names no session) a fixed text. A test that cares
+ *     what one of them answers queues it ({@link ScriptedModelServer.enqueueCompaction}, {@link ScriptedModelServer.enqueueGenerate});
+ *   • a compressed request body (`content-encoding: gzip | zstd`) is read like a plain one;
  *   • a primary call with an empty queue is answered with an HTTP 500 and listed in `unscripted`, so a test sees an
  *     unplanned model call instead of a hang;
  *   • {@link ScriptedModelOptions.respond} lets a test answer a request itself (the Charness plugin's compaction requests, for one).
@@ -18,7 +21,8 @@
 
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { readHttpBody } from './httpRequest';
+import * as zlib from 'node:zlib';
+import { readHttpBodyBytes } from './httpRequest';
 
 /** One answer to one model call. */
 export type ScriptedTurn =
@@ -61,7 +65,16 @@ export interface ScriptedUsage {
 }
 
 /** Which kind of call the server made. */
-export type ModelRequestKind = 'primary' | 'title';
+export type ModelRequestKind = 'primary' | 'title' | 'compaction' | 'generate';
+
+/** How the prompts of a summary call begin: OpenCode's two, its second try, and the Charness plugin's two. */
+export const compactionPromptOpenings: readonly string[] = [
+  'You MUST summarize the conversation above',
+  'Update the existing checkpoint in the conversation above',
+  'The previous response did not fill in the required summary template',
+  'Summarize the whole conversation above for another coding agent',
+  'The <conversation-checkpoint> above summarizes everything',
+];
 
 /** One captured model call. */
 export interface CapturedModelRequest {
@@ -89,6 +102,10 @@ export interface ScriptedModelOptions {
 }
 
 const defaultTitle = 'Scripted session';
+/** A summary OpenCode accepts: it has one of its template's headings. */
+export const defaultCompactionSummary = '## Objective\n- scripted summary';
+const defaultGenerated = 'Scripted generation';
+const sessionHeader = 'x-opencode-session-id';
 const titleRequestMarker = 'You name conversations';
 const defaultUsage: ScriptedUsage = { inputTokens: 100, outputTokens: 10 };
 
@@ -100,10 +117,16 @@ export interface ScriptedModelServer {
   readonly unscripted: readonly CapturedModelRequest[];
   /** Queue the answers of the next primary calls, in order. */
   enqueue(...turns: ScriptedTurn[]): void;
-  /** Turns still queued. */
+  /** Queue the answers of the next compaction calls, in order (none queued: {@link defaultCompactionSummary}). */
+  enqueueCompaction(...turns: ScriptedTurn[]): void;
+  /** Queue the answers of the next one-off generations, in order (none queued: a fixed text). */
+  enqueueGenerate(...turns: ScriptedTurn[]): void;
+  /** Primary turns still queued. */
   pending(): number;
   /** Resolves with the `count`-th primary request (1-based), waiting up to `timeoutMs`. */
   waitForPrimaryRequest(count: number, timeoutMs?: number): Promise<CapturedModelRequest>;
+  /** The same for any kind of call. */
+  waitForRequest(kind: ModelRequestKind, count: number, timeoutMs?: number): Promise<CapturedModelRequest>;
   /** Ends every hanging stream normally (its text so far, then `response.completed`). */
   releaseHanging(): void;
   close(): Promise<void>;
@@ -112,6 +135,8 @@ export interface ScriptedModelServer {
 /** @description Start the scripted model on a free loopback port. */
 export async function startScriptedModel(options: ScriptedModelOptions = {}): Promise<ScriptedModelServer> {
   const queue: ScriptedTurn[] = [];
+  const compactionQueue: ScriptedTurn[] = [];
+  const generateQueue: ScriptedTurn[] = [];
   const requests: CapturedModelRequest[] = [];
   const unscripted: CapturedModelRequest[] = [];
   const hanging = new Set<() => void>();
@@ -130,10 +155,10 @@ export async function startScriptedModel(options: ScriptedModelOptions = {}): Pr
   });
 
   const handle = async (request: http.IncomingMessage, response: http.ServerResponse) => {
-    const text = await readHttpBody(request);
+    const text = decodeBody(await readHttpBodyBytes(request), request.headers['content-encoding']);
     const body = parseBody(text);
     const captured: CapturedModelRequest = {
-      kind: checkIsTitleRequest(body) ? 'title' : 'primary',
+      kind: getRequestKind(body, request.headers),
       method: request.method ?? 'GET',
       path: request.url ?? '/',
       headers: request.headers,
@@ -142,8 +167,7 @@ export async function startScriptedModel(options: ScriptedModelOptions = {}): Pr
     };
     requests.push(captured);
     notify();
-    const turn = options.respond?.(captured)
-      ?? (captured.kind === 'title' ? { kind: 'text' as const, text: options.title ?? defaultTitle } : queue.shift());
+    const turn = options.respond?.(captured) ?? takeTurn(captured.kind);
     if (!turn) {
       unscripted.push(captured);
       writeJson(response, 500, { error: { message: 'scripted model: no scripted turn left for this call', type: 'server_error' } });
@@ -152,6 +176,29 @@ export async function startScriptedModel(options: ScriptedModelOptions = {}): Pr
     responseCount += 1;
     await playTurn(turn, `resp_${responseCount}`, response, hanging);
   };
+
+  const takeTurn = (kind: ModelRequestKind): ScriptedTurn | undefined => {
+    if (kind === 'title') return { kind: 'text', text: options.title ?? defaultTitle };
+    if (kind === 'compaction') return compactionQueue.shift() ?? { kind: 'text', text: defaultCompactionSummary };
+    if (kind === 'generate') return generateQueue.shift() ?? { kind: 'text', text: defaultGenerated };
+    return queue.shift();
+  };
+
+  const waitForRequest = (kind: ModelRequestKind, count: number, timeoutMs = 60_000): Promise<CapturedModelRequest> => new Promise((resolve, reject) => {
+    const check = () => {
+      const found = requests.filter((entry) => entry.kind === kind)[count - 1];
+      if (!found) return;
+      clearTimeout(timer);
+      waiters.delete(check);
+      resolve(found);
+    };
+    const timer = setTimeout(() => {
+      waiters.delete(check);
+      reject(new Error(`scripted model: ${kind} request ${count} did not come within ${timeoutMs} ms (${requests.length} requests so far)`));
+    }, timeoutMs);
+    waiters.add(check);
+    check();
+  });
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as AddressInfo).port;
@@ -163,22 +210,15 @@ export async function startScriptedModel(options: ScriptedModelOptions = {}): Pr
     enqueue: (...turns) => {
       queue.push(...turns);
     },
+    enqueueCompaction: (...turns) => {
+      compactionQueue.push(...turns);
+    },
+    enqueueGenerate: (...turns) => {
+      generateQueue.push(...turns);
+    },
     pending: () => queue.length,
-    waitForPrimaryRequest: (count, timeoutMs = 60_000) => new Promise((resolve, reject) => {
-      const check = () => {
-        const found = requests.filter((entry) => entry.kind === 'primary')[count - 1];
-        if (!found) return;
-        clearTimeout(timer);
-        waiters.delete(check);
-        resolve(found);
-      };
-      const timer = setTimeout(() => {
-        waiters.delete(check);
-        reject(new Error(`scripted model: primary request ${count} did not come within ${timeoutMs} ms (${requests.length} requests so far)`));
-      }, timeoutMs);
-      waiters.add(check);
-      check();
-    }),
+    waitForPrimaryRequest: (count, timeoutMs) => waitForRequest('primary', count, timeoutMs),
+    waitForRequest,
     releaseHanging: () => {
       for (const release of [...hanging]) release();
     },
@@ -196,6 +236,31 @@ function checkIsTitleRequest(body: ModelRequestBody): boolean {
   if (typeof first !== 'object' || first === null) return false;
   const content = (first as { content?: unknown }).content;
   return typeof content === 'string' && content.startsWith(titleRequestMarker);
+}
+
+/** @description The text parts of one `input` item of a Responses request (`content` as a string or as parts). */
+export function getInputTexts(item: unknown): string[] {
+  if (typeof item !== 'object' || item === null) return [];
+  const content = (item as { content?: unknown }).content;
+  if (typeof content === 'string') return [content];
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((part: unknown) => {
+    const text = typeof part === 'object' && part !== null ? (part as { text?: unknown }).text : undefined;
+    return typeof text === 'string' ? [text] : [];
+  });
+}
+
+function getRequestKind(body: ModelRequestBody, headers: http.IncomingHttpHeaders): ModelRequestKind {
+  if (checkIsTitleRequest(body)) return 'title';
+  if (getInputTexts(body.input?.at(-1)).some((text) => compactionPromptOpenings.some((opening) => text.startsWith(opening)))) return 'compaction';
+  return headers[sessionHeader] === undefined ? 'generate' : 'primary';
+}
+
+function decodeBody(bytes: Buffer, encoding: string | undefined): string {
+  if (encoding === 'gzip') return zlib.gunzipSync(bytes).toString('utf8');
+  if (encoding === 'zstd') return zlib.zstdDecompressSync(bytes).toString('utf8');
+  if (encoding !== undefined && encoding !== 'identity') throw new Error(`a request body compressed as ${encoding}`);
+  return bytes.toString('utf8');
 }
 
 function parseBody(text: string): ModelRequestBody {

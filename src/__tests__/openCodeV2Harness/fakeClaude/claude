@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// A stand-in for Claude Code, for OpenCode 2's `claude-agent` provider (`OPENCODE_CLAUDE_PATH`): it speaks the Agent SDK's
+// stream-json protocol, writes what it is sent to FAKE_CLAUDE_LOG (one JSON object a line) and contacts nothing. A summary
+// prompt is answered with a summary OpenCode accepts, everything else with one fixed line.
+'use strict';
+const fs = require('node:fs');
+const readline = require('node:readline');
+const { randomUUID } = require('node:crypto');
+
+const version = '2.1.300';
+const args = process.argv.slice(2);
+if (args.includes('--version')) {
+  console.log(`${version} (Claude Code)`);
+  process.exit(0);
+}
+
+const log = (entry) => fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify(entry)}\n`);
+const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const getFlagValue = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+const sessionId = getFlagValue('--session-id') ?? getFlagValue('--resume') ?? '00000000-0000-4000-8000-000000000000';
+const model = 'claude-haiku-5-5';
+const models = [
+  { value: 'haiku', displayName: 'Haiku', description: '', resolvedModel: 'claude-haiku-5-5' },
+  { value: 'opus', displayName: 'Opus', description: '', resolvedModel: 'claude-opus-5-6' },
+];
+const summaryPrompt = /You MUST summarize the conversation above|Update the existing checkpoint|Summarize the whole conversation above|The <conversation-checkpoint> above summarizes/;
+let turnCount = 0;
+
+const getControlResponse = (subtype) => {
+  if (subtype === 'initialize') {
+    return { commands: [], agents: [], output_style: 'default', available_output_styles: ['default'], models, account: { email: 'fake@example.invalid', tokenSource: 'fake', apiProvider: 'firstParty' }, claude_code_version: version };
+  }
+  if (subtype === 'get_context_usage') return { rawMaxTokens: 200000, maxTokens: 200000, totalTokens: 10, categories: [] };
+  return {};
+};
+
+const answerTurn = (reply) => {
+  turnCount += 1;
+  const id = `msg_fake_${process.pid}_${turnCount}`;
+  const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const event = (body) => send({ type: 'stream_event', event: body, parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId });
+  send({ type: 'system', subtype: 'init', session_id: sessionId, uuid: randomUUID(), model, tools: [], mcp_servers: [{ name: 'opencode', status: 'connected' }], cwd: process.cwd(), permissionMode: 'dontAsk', apiKeySource: 'none', slash_commands: [], output_style: 'default', claude_code_version: version });
+  event({ type: 'message_start', message: { id, type: 'message', role: 'assistant', model, content: [], stop_reason: null, usage } });
+  event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+  event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } });
+  event({ type: 'content_block_stop', index: 0 });
+  send({ type: 'assistant', message: { id, type: 'message', role: 'assistant', model, content: [{ type: 'text', text: reply }], stop_reason: 'end_turn', usage }, parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId });
+  event({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage });
+  event({ type: 'message_stop' });
+  send({ type: 'result', subtype: 'success', is_error: false, result: reply, duration_ms: 1, duration_api_ms: 1, num_turns: 1, stop_reason: 'end_turn', total_cost_usd: 0, usage, modelUsage: {}, permission_denials: [], session_id: sessionId, uuid: randomUUID() });
+};
+
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  if (!line.trim()) return;
+  const message = JSON.parse(line);
+  if (message.type === 'control_request') {
+    send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: getControlResponse(message.request.subtype) } });
+    return;
+  }
+  if (message.type !== 'user') return;
+  const content = message.message.content;
+  const texts = Array.isArray(content) ? content.map((part) => part.text ?? `[${part.type}]`) : [content];
+  log({ texts });
+  answerTurn(summaryPrompt.test(texts.join('\n')) ? '## Objective\n- fake claude summary' : 'fake claude says ok');
+}).on('close', () => process.exit(0));

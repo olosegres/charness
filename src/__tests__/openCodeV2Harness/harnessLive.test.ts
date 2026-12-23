@@ -17,6 +17,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { pinnedOpenCodeV2Version, resolveOpenCodeV2Binary } from './binary';
 import { getEventSessionId, type OpenCodeV2Event } from './eventStream';
+import { claudeAgentProviderId, connectFakeClaude, createFakeClaude, type FakeClaude } from './fakeClaudeSetup';
 import { listProcessesWithEnvironmentEntry, getLocationQuery, scriptedModelId, startOpenCodeV2Server, type OpenCodeV2Server } from './server';
 
 const binary = resolveOpenCodeV2Binary();
@@ -140,6 +141,21 @@ describe('the OpenCode 2 live harness', { skip: binary.skipReason, timeout: 10 *
     assert.ok(listed.json?.data.some((entry) => entry.id === session.id), listed.text.slice(0, 500));
   });
 
+  test('a compaction is answered without a scripted turn', async () => {
+    const session = await createSession();
+    server.model.enqueue({ kind: 'text', text: 'something to summarize' });
+    let start = server.events.events.length;
+    await prompt(session.id, 'remember this');
+    await server.events.waitFor(isOfSession(session.id, 'session.execution.succeeded'), { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
+    const before = server.model.requests.filter((entry) => entry.kind === 'compaction').length;
+    start = server.events.events.length;
+    const compacted = await server.request('POST', `/api/session/${session.id}/compact`, {});
+    assert.equal(compacted.status, 200, compacted.text);
+    await server.events.waitFor(isOfSession(session.id, 'session.compaction.ended'), { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'compaction.ended' });
+    await server.model.waitForRequest('compaction', before + 1);
+    assert.equal(server.model.unscripted.length, 0);
+  });
+
   // The processes are found through Linux's /proc; elsewhere the list is always empty and would prove nothing.
   test('stop leaves no process behind', { skip: process.platform === 'linux' ? false : 'finding a store\'s processes needs /proc (Linux)' }, async () => {
     const marker = `XDG_DATA_HOME=${path.join(server.root, 'data')}`;
@@ -147,5 +163,37 @@ describe('the OpenCode 2 live harness', { skip: binary.skipReason, timeout: 10 *
     await server.stop();
     assert.deepEqual(listProcessesWithEnvironmentEntry(marker), []);
     assert.equal(fs.existsSync(server.root), false);
+  });
+});
+
+describe('the OpenCode 2 live harness with the stand-in claude', { skip: binary.skipReason, timeout: 10 * 60_000 }, () => {
+  let server: OpenCodeV2Server;
+  let fake: FakeClaude;
+  let directory: string;
+
+  before(async () => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-claude-'));
+    fake = createFakeClaude(directory);
+    server = await startOpenCodeV2Server({ binaryPath: binary.binaryPath ?? '', environment: fake.environment });
+  });
+
+  after(async () => {
+    await server?.stop();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  test('a turn on a claude-agent model reaches the stand-in', async () => {
+    await connectFakeClaude(server, server.projects[0]);
+    const created = await server.request<{ data: { id: string } }>('POST', '/api/session', {
+      location: { directory: server.projects[0] },
+      model: { providerID: claudeAgentProviderId, id: 'opus' },
+    });
+    assert.equal(created.status, 200, created.text);
+    const sessionId = created.json?.data.id ?? '';
+    const start = server.events.events.length;
+    const posted = await server.request('POST', `/api/session/${sessionId}/prompt`, { text: 'are you the stand-in?' });
+    assert.equal(posted.status, 200, posted.text);
+    await server.events.waitFor((event) => event.type === 'session.execution.succeeded' && getEventSessionId(event) === sessionId, { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
+    assert.ok(fake.readMessages().some((texts) => texts.some((text) => text.includes('are you the stand-in?'))), JSON.stringify(fake.readMessages()));
   });
 });

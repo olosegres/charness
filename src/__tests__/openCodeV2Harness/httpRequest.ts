@@ -18,7 +18,7 @@ export interface HarnessRequest {
   method: string;
   url: string;
   headers: Record<string, string>;
-  body?: string;
+  body?: string | Buffer;
 }
 
 /** @description Send one request; resolves with the response once its headers arrived (the body is still to be read). */
@@ -48,6 +48,13 @@ export function openHttpResponse(request: HarnessRequest): Promise<http.Incoming
 export function readResponseBody(response: http.IncomingMessage, idleTimeoutMs: number = bodyIdleTimeoutMs): Promise<string> {
   response.setTimeout(idleTimeoutMs, () => response.destroy(new Error(`the answer stopped: nothing came for ${idleTimeoutMs} ms`)));
   return readHttpBody(response);
+}
+
+/** @description The whole body of a request, as the bytes sent (it may be compressed). */
+export async function readHttpBodyBytes(message: http.IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of message) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
 }
 
 /** @description The whole body of a request or a response, as text. */

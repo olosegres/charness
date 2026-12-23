@@ -11,6 +11,8 @@ No second harness: a piece of work that needs more extends this one.
 - A test drives a real server: it starts one on a throwaway store, queues what the "model" answers, sends prompts over the V2
   API, waits for V2 events and asserts on what the server sent to the model (captured requests) and on the events it emitted.
 - A test of the plugin loads it by path (`plugins`) and answers its own model calls (`startScriptedModel({ respond })`).
+- A test of anything that runs Claude Code inside OpenCode (`claude-agent`) passes `createFakeClaude(dir).environment`, calls
+  `connectFakeClaude`, and reads what the stand-in was sent; nothing reaches Anthropic.
 - The server does not start, or dies in the middle of a test: the start rejects, or the wait for an event fails, at once and with
   the reason; no process and no store is left, also when the test run itself is killed.
 - `CHARNESS_OPENCODE2_BIN` unset: the file fails with a message naming the variable; on CI (`CI` set) it is skipped.
@@ -20,19 +22,23 @@ No second harness: a piece of work that needs more extends this one.
 - `binary.ts` — the pin (`pinnedOpenCodeV2Version`) and `resolveOpenCodeV2Binary`: the variable, executable, `--version` equal to
   the pin (read with a throwaway home), else a clear error.
 - `scriptedModel.ts` — a loopback OpenAI Responses endpoint (`POST /v1/responses`, SSE): plays queued turns (`text`, `toolCall`,
-  `error`, `hang`), answers the title calls by itself, captures every request whole (headers incl. the credential, body), lists
-  primary calls that found the queue empty in `unscripted` (answered 500).
+  `error`, `hang`), captures every request whole (headers incl. the credential, body; `gzip` / `zstd` bodies decoded) and
+  tells four kinds of call apart: `primary` (the script's queue; an empty queue is answered 500 and listed in `unscripted`),
+  `title`, `compaction` (its last message starts a summary prompt) and `generate` (a one-off generation: no session header).
+  The last three are answered by themselves unless a test queues an answer (`enqueueCompaction`, `enqueueGenerate`).
 - `eventStream.ts` — one `GET /api/event` subscription: parsed events in order, `waitFor(predicate)`, `ofSession(id)` (routing by
   `data.sessionID`, `data.form.sessionID` for forms), `toJsonl()` for fixtures. A stream that ends (server gone, malformed
   frame, closed) fails every wait at once with the reason; a predicate that throws fails only its own wait.
+- `fakeClaude/claude`, `fakeClaudeSetup.ts` — the stand-in for Claude Code (the Agent SDK's stream-json protocol) and its setup.
+- `scriptedModel.test.ts` — the scripted model alone; part of `test:unit`, no pinned binary needed.
 - `httpRequest.ts` — the one way requests go out: once, on a connection of their own (no pooled sockets, no retries).
 - `server.ts` — `startOpenCodeV2Server`: `opencode serve` on `127.0.0.1` with a free port and a random password (Basic
   `opencode:<password>`), `HOME` + XDG folders in a fresh temp folder, git project folders for session locations, a global config
   with the scripted provider (`scripted/scripted-model`, package `@ai-sdk/openai`) as the default model and updates off, plus the
   test's `config` / `plugins` / `environment`. `request`, `events`, `model`, `restart` (same store and port), `stop` (process
   group, then every process carrying the store's `XDG_DATA_HOME`, e.g. the PTY daemon; the store is deleted).
-- `harnessLive.test.ts` — the harness's own proof: pin, text turn, tool turn, retried provider error, interrupt, restart, no
-  process left.
+- `harnessLive.test.ts` — the harness's own proof: pin, text turn, tool turn, retried provider error, interrupt, restart, compaction,
+  no process left, a `claude-agent` turn on the stand-in.
 - `serverLifecycle.test.ts`, `eventStream.test.ts` — failed starts, killed runs, broken connections, on stand-in binaries and
   servers (`fakeServeBinary.ts`, `startedServerOwner.ts`); part of `test:unit`, no pinned binary needed.
 
