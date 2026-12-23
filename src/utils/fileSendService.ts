@@ -45,11 +45,24 @@ export interface SendFilesToThreadOptions {
  * @name SendFilesToThreadResult
  * @description `sentKinds` is what Telegram was actually asked to render, one entry per file in order — not the kind the
  * extension suggests (`as_file`, a photo Telegram would shrink or refuse, or an album that fell back to documents all send documents).
+ * A failure carries `isRetryable: true` when the delivery itself failed for a reason that may pass — an upload that did not finish
+ * ({@link FileUploadUnfinishedError}) or an error the injected `checkIsRetryableError` says may pass — so sending it again is safe.
  */
 export type SendFilesToThreadResult =
   | { ok: true; summary: string; sentKinds: FileSendKind[] }
-  | { ok: false; error: string }
+  | { ok: false; error: string; isRetryable?: boolean }
   | { ok: false; kind: 'deliveryUnknown'; error: string };
+
+/**
+ * @description An upload that ended before the whole request body was sent (`fileSendGateway.ts`): it stalled, ran past its
+ * deadline, or its connection failed. Telegram cannot have the file, so sending it again cannot post it twice.
+ */
+export class FileUploadUnfinishedError extends Error {
+  constructor(reason: string) {
+    super(`${reason}; Telegram never had the whole file`);
+    this.name = 'FileUploadUnfinishedError';
+  }
+}
 
 /** Telegram may have accepted the request, but the response never confirmed it. */
 export class FileSendDeliveryUnknownError extends Error {
@@ -114,6 +127,11 @@ export interface SendFilesToThreadDeps<TTarget> {
     signal?: AbortSignal,
   ) => Promise<TResult>;
   readFileSnapshot?: typeof readTelegramFileSnapshot;
+  /**
+   * Whether a delivery error may pass if the file is sent again (a 5xx, a network error before Telegram had the request) — the
+   * connector's classifier. An unfinished upload is always retryable; without the classifier, nothing else is.
+   */
+  checkIsRetryableError?: (error: unknown) => boolean;
   /** How files are opened; the platform's own ({@link getFileSendOpenStrategy}) unless a test forces one. */
   openStrategy?: FileSendOpenStrategy;
 }
@@ -634,7 +652,8 @@ export function createSendFilesToThread<TTarget>(
       } else {
         if (options.signal?.aborted) throw getAbortError(options.signal);
         const errorMessage = error instanceof Error ? error.message : 'unknown error';
-        operationResult = { ok: false, error: errorMessage };
+        const isRetryable = error instanceof FileUploadUnfinishedError || deps.checkIsRetryableError?.(error) === true;
+        operationResult = isRetryable ? { ok: false, error: errorMessage, isRetryable } : { ok: false, error: errorMessage };
       }
     } finally {
       for (const fileDescriptor of ownedFileDescriptors) {

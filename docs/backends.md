@@ -242,11 +242,17 @@ keys, instead of being dropped unseen. It exposes:
   after the open. Existing
   path, count, caption, and size caps apply; canonical upload basenames have
   control characters and quoted-string metacharacters replaced before they enter multipart headers. Cancelling
-  the MCP call removes queued work. While any upload stream is still being
-  consumed, cancellation destroys the streams and aborts Telegraf, then returns
-  `AbortError` after terminal cleanup. Once every request-body stream has ended,
+  the MCP call removes queued work. While part of the file has not been sent yet,
+  cancellation destroys the streams and aborts Telegraf, then returns
+  `AbortError` after terminal cleanup. Once the whole file was sent,
   cancellation is too late to abort safely: the operation awaits Telegram's
   response, and any returned message IDs are durably recorded before success.
+  An upload has limits of its own, so a stalled connection does not hold the
+  topic's later messages: it is given up when nothing was sent for 60 s, or when it takes longer
+  than 30 s plus the file's size at 64 KB/s (about 3 minutes for 10 MB, 14 for
+  50 MB). Telegram cannot have such a file, so this is a plain failure and the
+  file may be sent again. After the file was sent, Telegram has 30 s to answer,
+  and up to 64 s more by the file's size for what the system may still be sending.
   Directory-scoped
   calls re-check the topic binding both before opening files and inside the
   per-topic delivery queue immediately before dispatch, so a queued call cannot
@@ -254,8 +260,8 @@ keys, instead of being dropped unseen. It exposes:
   `/clear_messages` tracking update share one per-topic queue transaction; the
   complete response-ID batch is on disk before success is reported. If Telegram
   has accepted a delivery but local tracking/cleanup then fails, the tool returns
-  success with a warning and never retries. If the connection fails after an
-  upload starts and Telegram's response never arrives, the tool returns a
+  success with a warning and never retries. If the whole file was sent and
+  Telegram's response never arrives, the tool returns a
   machine-readable, non-error `deliveryUnknown` outcome with `retryable:false`,
   preventing accidental duplicates. In a Jira issue's session the tool has the same name and arguments (no
   `threadKey`): the files, taken from the issue's folder by the same path rules, are attached to the issue and shown

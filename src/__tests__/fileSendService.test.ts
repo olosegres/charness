@@ -19,6 +19,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import {
   createSendFilesToThread,
   FileSendDeliveryUnknownError,
+  FileUploadUnfinishedError,
   fileSendSnapshotConcurrency,
   getFileDescriptorPathRoot,
   getFileSendOpenStrategy,
@@ -68,6 +69,7 @@ interface ServiceOptions {
   executeDelivery?: SendFilesToThreadDeps<string>['executeDelivery'];
   gateway?: FileSendGateway<string>;
   rejectedMethod?: RecordedFileSendMethod;
+  checkIsRetryableError?: SendFilesToThreadDeps<string>['checkIsRetryableError'];
 }
 
 /** A header-only PNG small enough for Telegram's photo path to keep as it is, and what the recorder reads back from it. */
@@ -198,6 +200,7 @@ function createService(
     ...(options.readFileSnapshot !== undefined
       ? { readFileSnapshot: options.readFileSnapshot }
       : {}),
+    ...(options.checkIsRetryableError !== undefined ? { checkIsRetryableError: options.checkIsRetryableError } : {}),
     openStrategy: serviceOpenStrategy,
   });
 }
@@ -594,6 +597,54 @@ sharedTest('createSendFilesToThread reports delivery-unknown without retrying or
     }
     assert.equal(sendAttempts, 1);
     assert.deepEqual(recorder.messageIdCalls, []);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+sharedTest('createSendFilesToThread marks an unfinished upload as a failure safe to send again (TGC-41)', async () => {
+  const fixture = createTempFileSendFixture();
+  const recorder = createServiceRecorder();
+  try {
+    fs.writeFileSync(path.join(fixture.workDir, 'clip.mp4'), 'video-bytes');
+    const gateway: FileSendGateway<string> = {
+      ...createRecordingGateway(recorder),
+      sendVideo: async () => { throw new FileUploadUnfinishedError('the upload stalled'); },
+    };
+    const result = await createService(fixture.workDir, recorder, { gateway })('thread-key', { paths: ['clip.mp4'] });
+
+    assert.deepEqual(result, { ok: false, error: 'the upload stalled; Telegram never had the whole file', isRetryable: true });
+    assert.deepEqual(recorder.messageIdCalls, []);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+sharedTest('createSendFilesToThread asks the connector whether any other delivery error may pass; a path error never is retryable', async () => {
+  const fixture = createTempFileSendFixture();
+  const recorder = createServiceRecorder();
+  try {
+    fs.writeFileSync(path.join(fixture.workDir, 'clip.mp4'), 'video-bytes');
+    const serverError = new Error('Bad Gateway');
+    const refusal = new Error('Bad Request: chat not found');
+    let nextError = serverError;
+    const gateway: FileSendGateway<string> = {
+      ...createRecordingGateway(recorder),
+      sendVideo: async () => { throw nextError; },
+    };
+    const classified: unknown[] = [];
+    const sendFilesToThread = createService(fixture.workDir, recorder, {
+      gateway,
+      checkIsRetryableError: (error) => { classified.push(error); return error === serverError; },
+    });
+
+    assert.deepEqual(await sendFilesToThread('thread-key', { paths: ['clip.mp4'] }), { ok: false, error: 'Bad Gateway', isRetryable: true });
+    nextError = refusal;
+    assert.deepEqual(await sendFilesToThread('thread-key', { paths: ['clip.mp4'] }), { ok: false, error: 'Bad Request: chat not found' });
+    const missing = await sendFilesToThread('thread-key', { paths: ['missing.mp4'] });
+    assert.equal(missing.ok, false);
+    assert.equal(!missing.ok && 'isRetryable' in missing, false, 'a file that cannot be read is not sent again');
+    assert.deepEqual(classified, [serverError, refusal], 'only delivery errors are classified');
   } finally {
     fixture.cleanup();
   }

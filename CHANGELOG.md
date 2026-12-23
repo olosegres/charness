@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Updating straight from a version older than 3.14 no longer cleans up the bot's old tool server name, `telegramBot`, in agents that are running at that moment.** An OpenCode folder whose agent was working can list the bot's tools twice until the bot next starts while that folder is idle. A Claude agent that was already running can be without the bot's tools until the bot stops it on idle (about an hour) and your next message starts it again. Updates from 3.14 or newer are not affected.
+**Photos and files sent over a slow connection are no longer cut off after 30 seconds as «delivery unknown», and a stalled upload no longer blocks the topic for up to 15 minutes.** An upload now gets time by its size, and one that stops moving for a minute is given up as failed, so the next messages go out and the file can be sent again.
 
 **Text typed after `/claude` or `/opencode` now always reaches the agent, whether it sleeps, runs or starts fresh.** `/claude fix the failing test` woke a sleeping agent but dropped the text without a word; so did a fresh Claude start, and a `/claude` or `/opencode` that returned to an earlier conversation. An agent that was running only answered «already running». The text now goes to the agent like any message you send; without a text a running agent still answers «already running». When the command is sent as a reply, the message it replies to goes along, also when the bot asks before switching agents.
 

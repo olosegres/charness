@@ -298,7 +298,7 @@ import { buildFoldedMessage } from './connectors/telegram/foldedMessage';
 import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMessages';
 import { addPendingOutput, checkHasPendingOutput, checkShouldMarkNewMessageAfterTurnEnd, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
 import { getCallerEditResult, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
-import { getFailedSendOutcome } from './connectors/telegram/telegramFailureRetry';
+import { checkIsTelegramFailureRetryable, getFailedSendOutcome } from './connectors/telegram/telegramFailureRetry';
 import { callTelegramAtBoot } from './connectors/telegram/bootTelegramCall';
 import { releasePinnedNoticeSlot, surfacePinnedNotice, type PinnedNoticePorts, type PinnedNoticeSlots } from './connectors/telegram/pinnedNoticeSlot';
 import { glueBacklogFrames } from './connectors/telegram/outputBacklogGlue';
@@ -18259,8 +18259,10 @@ const sendFilesToThread = createSendFilesToThread<SessionKey>({
       ? { ok: true, target: key, workDir: decision.workDir }
       : { ok: false, error: decision.message };
   },
-  // An upload may take long by its size and bounds its wait for Telegram's answer itself (`fileSendGateway.ts`).
+  // An upload may take long by its size: it bounds itself — its upload by a deadline its size sets, then its wait for
+  // Telegram's answer (`fileSendGateway.ts`).
   executeDelivery: (key, delivery, signal) => enqueueSend(key, delivery, signal, { hasOperationDeadline: false }),
+  checkIsRetryableError: checkIsTelegramFailureRetryable,
   gateway: createTelegramFileSendGateway({
     sendPhoto: (key, input, caption, signal) =>
       bot.telegram.callApi(

@@ -102,7 +102,8 @@ status or thinking frame keeps its message, a screen is not posted again); a que
 text, and a pinned notice (logged out, limit reset, a runner's link — `pinnedNoticeSlot.ts`) not at all; an
 `answer_request` answer is reported delivered with a plain warning that it may not have reached the user, the part
 known to have landed pinned; a `send_messages_to_user` batch ends as `deliveryUnknown` with the ids that did land.
-A file upload opts out (it bounds its own wait).
+A file upload opts out: `fileSendGateway.ts` bounds it by the file's size, by each pause in its progress and by the wait for
+the answer (§ Agent → user file sending).
 
 - **Unpaced on purpose** (`sendUnpaced`: 429 retry kept, no pacer permit, no per-thread FIFO): the typing
   indicator (not a message, yet it ate ~60% of the budget) and the voice acks (the transcript echo and the
@@ -153,12 +154,16 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   the path again (still inside the root, still that file) before it is used. `fileSendService.test.ts` runs the
   shared contract under both strategies on Linux — keep a new file-send test in `sharedTest` unless it watches
   the root descriptor itself.
-- Each gateway attempt builds a FRESH bounded stream. Telegram API errors are retried; any other failure after
-  the upload began is `deliveryUnknown` and is NEVER retried automatically (Telegram may already have
-  accepted it).
+- Each gateway attempt builds a FRESH bounded stream. A failure after the whole request body left the process is
+  `deliveryUnknown` and is NEVER retried automatically (Telegram may already have accepted it). A failure before that —
+  the upload's deadline, 60 s with no byte sent, a broken connection — is `FileUploadUnfinishedError`: Telegram cannot have
+  the file, so a batch sends it once more, as it does after a 429 or a 5xx answer.
+- "Left the process" is read from the HTTP request (`uploadRequestWatch.ts`: `finish`, with `drain` as progress), never from
+  the file stream: Telegraf's multipart body reads the whole file into memory at once, so the stream has ended while not one
+  byte was sent. What the OS still buffers (up to 4 MB) falls into the wait for the answer, which grows with the size for it.
 - Once the gateway returns, delivery is final: a later recording or cleanup failure is a warning on an
   `ok:true` result, never a reason to retry.
-- After every upload stream has ended, caller cancellation is deliberately NOT forwarded (Telegram may hold the
+- After the whole body left, caller cancellation is deliberately NOT forwarded (Telegram may hold the
   upload); a response deadline applies instead.
 - A directory-scoped call re-resolves the topic binding before opening files and again inside the delivery
   queue, refusing a binding that changed meanwhile.

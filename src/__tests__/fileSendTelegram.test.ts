@@ -20,14 +20,20 @@ import {
   createTelegramFileSendGateway,
   createTelegramMediaGroup,
   getTelegramMessageIds,
+  getTelegramResponseDeadlineMs,
+  getTelegramUploadDeadlineMs,
   telegramPostUploadResponseDeadlineMs,
+  telegramUploadDeadlineBaseMs,
+  telegramUploadMinBytesPerSecond,
   type TelegramDescriptorInputFile,
   type TelegramDescriptorMediaGroup,
   type TelegramMessageId,
 } from '../connectors/telegram/fileSendGateway';
+import { socketSendBufferMaxBytes } from '../connectors/telegram/uploadRequestWatch';
 import {
   createSendFilesToThread,
   FileSendDeliveryUnknownError,
+  FileUploadUnfinishedError,
   type FileSendOpenStrategy,
   type SendFilesToThreadDeps,
 } from '../utils/fileSendService';
@@ -753,8 +759,7 @@ test('createTelegramFileSendGateway starts the response deadline only after uplo
     allowUpload();
     await uploadConsumed;
     await Promise.resolve();
-    assert.equal(telegramPostUploadResponseDeadlineMs, 30_000);
-    assert.deepEqual(deadline.getDelays(), [telegramPostUploadResponseDeadlineMs]);
+    assert.deepEqual(deadline.getDelays(), [getTelegramResponseDeadlineMs(fixture.source.sizeBytes)]);
     assert.equal(senderSignal?.aborted, false);
 
     deadline.fire();
@@ -773,6 +778,127 @@ test('createTelegramFileSendGateway starts the response deadline only after uplo
   } finally {
     allowUpload();
     fixture.cleanup();
+  }
+});
+
+// ─── the upload's own deadline (TGC-41) ────────────────────────────────
+
+test('getTelegramUploadDeadlineMs grows with the file: a base plus the time at the slowest rate a working link keeps', () => {
+  assert.equal(getTelegramUploadDeadlineMs(0), telegramUploadDeadlineBaseMs);
+  assert.equal(getTelegramUploadDeadlineMs(telegramUploadMinBytesPerSecond * 10), telegramUploadDeadlineBaseMs + 10_000);
+  assert.equal(getTelegramUploadDeadlineMs(1), telegramUploadDeadlineBaseMs + 1, 'a partial millisecond rounds up');
+});
+
+test('getTelegramResponseDeadlineMs adds the time of what the OS may still be sending, never more than its send buffer', () => {
+  assert.equal(getTelegramResponseDeadlineMs(0), telegramPostUploadResponseDeadlineMs);
+  assert.equal(getTelegramResponseDeadlineMs(telegramUploadMinBytesPerSecond * 10), telegramPostUploadResponseDeadlineMs + 10_000);
+  assert.equal(getTelegramResponseDeadlineMs(socketSendBufferMaxBytes * 12), getTelegramResponseDeadlineMs(socketSendBufferMaxBytes));
+});
+
+// An upload over a real connection — a stall, a slow link, a broken connection: `fileUploadDeadlines.test.ts`.
+test('createTelegramFileSendGateway aborts an upload that outlasts its size-based deadline as a failure safe to send again — no response deadline, no unknown outcome', async () => {
+  const contents = 'stalled-photo-bytes';
+  const fixture = createOpenDescriptor(contents, 'shot.png');
+  const uploadDeadline = createFakePostUploadResponseDeadline();
+  const responseDeadline = createFakePostUploadResponseDeadline();
+  let attemptedStream: Readable | null = null;
+  let senderSignal: TelegrafAbortSignal | undefined;
+  let markSenderStarted = () => {};
+  const senderStarted = new Promise<void>((resolve) => { markSenderStarted = resolve; });
+  try {
+    const gateway = createTelegramFileSendGateway({
+      // The body is never read whole.
+      sendPhoto: async (_target, input, _caption, signal) => {
+        attemptedStream = input.source;
+        senderSignal = signal;
+        markSenderStarted();
+        return new Promise((_resolve, reject) => {
+          const handleAbort = () => {
+            const abortError = new Error('request aborted');
+            abortError.name = 'AbortError';
+            reject(abortError);
+          };
+          signal?.addEventListener('abort', handleAbort, { once: true });
+        });
+      },
+      sendAnimation: async () => ({ message_id: 1 }),
+      sendVideo: async () => ({ message_id: 1 }),
+      sendDocument: async () => ({ message_id: 1 }),
+      sendMediaGroup: async () => [{ message_id: 1 }],
+      startPostUploadResponseDeadline: responseDeadline.start,
+      startUploadDeadline: uploadDeadline.start,
+    });
+
+    const send = gateway.sendPhoto('target', fixture.source);
+    await senderStarted;
+    assert.deepEqual(uploadDeadline.getDelays(), [getTelegramUploadDeadlineMs(Buffer.byteLength(contents))], 'the deadline is sized by the file');
+
+    uploadDeadline.fire();
+    await assert.rejects(send, (error) => {
+      assert.equal(error instanceof FileUploadUnfinishedError, true, String(error));
+      assert.match(String(error), /did not finish within \d+ ms/);
+      return true;
+    });
+    assert.equal(senderSignal?.aborted, true, 'the stalled request is aborted');
+    assert.deepEqual(responseDeadline.getDelays(), [], 'no response deadline: the body never ended');
+    assert.notEqual(attemptedStream, null);
+    if (attemptedStream !== null) assertStreamsTerminal([attemptedStream]);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test('createTelegramFileSendGateway ends the upload deadline once the body is read: the response deadline owns the rest', async () => {
+  const fixture = createOpenDescriptor('read-whole', 'clip.mp4');
+  const uploadDeadline = createFakePostUploadResponseDeadline();
+  const responseDeadline = createFakePostUploadResponseDeadline();
+  try {
+    const gateway = createTelegramFileSendGateway({
+      sendPhoto: async () => ({ message_id: 1 }),
+      sendAnimation: async () => ({ message_id: 1 }),
+      sendVideo: async (_target, input) => {
+        await consumeBuffer(input.source);
+        await new Promise((resolve) => setImmediate(resolve));
+        return { message_id: 9 };
+      },
+      sendDocument: async () => ({ message_id: 1 }),
+      sendMediaGroup: async () => [{ message_id: 1 }],
+      startPostUploadResponseDeadline: responseDeadline.start,
+      startUploadDeadline: uploadDeadline.start,
+    });
+
+    assert.deepEqual(await gateway.sendVideo('target', fixture.source), { messageIds: [9] });
+    assert.equal(uploadDeadline.getActiveCount(), 0, 'the upload deadline was cancelled');
+    assert.deepEqual(responseDeadline.getDelays(), [getTelegramResponseDeadlineMs(fixture.source.sizeBytes)]);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test('createTelegramFileSendGateway sizes an album\'s upload deadline by all its files', async () => {
+  const first = createOpenDescriptor('first-photo', 'a.png');
+  const second = createOpenDescriptor('second-photo-longer', 'b.png');
+  const uploadDeadline = createFakePostUploadResponseDeadline();
+  try {
+    const gateway = createTelegramFileSendGateway({
+      sendPhoto: async () => ({ message_id: 1 }),
+      sendAnimation: async () => ({ message_id: 1 }),
+      sendVideo: async () => ({ message_id: 1 }),
+      sendDocument: async () => ({ message_id: 1 }),
+      sendMediaGroup: async (_target, mediaGroup) => {
+        for (const entry of mediaGroup) await consumeBuffer(entry.media.source);
+        return [{ message_id: 1 }, { message_id: 2 }];
+      },
+      startUploadDeadline: uploadDeadline.start,
+    });
+    await gateway.sendMediaGroup('target', {
+      kind: 'photoVideo',
+      media: [{ type: 'photo', media: first.source }, { type: 'photo', media: second.source }],
+    });
+    assert.deepEqual(uploadDeadline.getDelays(), [getTelegramUploadDeadlineMs(first.source.sizeBytes + second.source.sizeBytes)]);
+  } finally {
+    first.cleanup();
+    second.cleanup();
   }
 });
 
