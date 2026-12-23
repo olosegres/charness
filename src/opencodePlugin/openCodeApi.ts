@@ -40,6 +40,8 @@ export interface SessionInfo {
 export interface RequestContentPart {
   type: string;
   text?: string;
+  /** A tool result's: the text itself (`text`, `error`), content parts (`content`), or data (`json`). */
+  result?: { type: string; value: JsonValue };
 }
 
 export interface RequestMessage {

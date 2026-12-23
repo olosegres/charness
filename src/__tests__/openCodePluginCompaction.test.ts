@@ -9,12 +9,12 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { handleCompaction, handleCompactionHttpRequest, wrapClaudeAgentModel } from '../opencodePlugin/compactionHooks';
 import { createCompactHandler, createSetSessionFlagsHandler, createTakeSkillsGivenTwiceNoteHandler } from '../opencodePlugin/compactionRpc';
-import type { HttpRequestEvent, JsonValue, LanguageEvent, LanguageModelCall, ModelRequestEvent, PluginContext, RpcCallContext, SessionMessage } from '../opencodePlugin/openCodeApi';
+import type { HttpRequestEvent, JsonValue, LanguageEvent, LanguageModelCall, ModelRequestEvent, PluginContext, RequestMessage, RpcCallContext, SessionMessage } from '../opencodePlugin/openCodeApi';
 import plugin from '../opencodePlugin/plugin';
 import { createWithReplacedPrompt, openCodeSummaryOpenings } from '../opencodePlugin/replaceCompactionPrompt';
 import { recordLoadedSkills, restoreSkills } from '../opencodePlugin/restoreSkills';
 import { charnessRpc } from '../opencodePlugin/rpc';
-import { checkIsSelfReviewOn, getFlagsKey, getInstructionKey, getSkillsKey, removeSessionState } from '../opencodePlugin/sessionState';
+import { checkIsSelfReviewOn, getFlagsKey, getGivenTwiceKey, getInstructionKey, getSkillsKey, removeSessionState } from '../opencodePlugin/sessionState';
 import { summaryPromptOpening } from '../opencodePlugin/summaryPrompt';
 
 const folder = '/projects/one';
@@ -334,6 +334,39 @@ describe('the record of loaded skills', () => {
     await restoreSkills(server.context, next);
     assert.match(getRestoreText(next), /## Skill: beta/);
     assert.match(getRestoreText(next), /## Skill: alpha/);
+  });
+
+  test('a skill given in full is noted when a message or a tool result holds it too, not when anything else does', async () => {
+    const createToolResult = (result: { type: string; value: JsonValue }): RequestMessage => ({ role: 'tool', content: [{ type: 'tool-result', result }] });
+    const holders: Array<{ message: RequestMessage; isNoted: boolean }> = [
+      { message: { role: 'user', content: 'see ALPHA' }, isNoted: true },
+      { message: { role: 'user', content: [{ type: 'text', text: 'see ALPHA' }] }, isNoted: true },
+      { message: createToolResult({ type: 'text', value: 'see ALPHA' }), isNoted: true },
+      { message: createToolResult({ type: 'content', value: [{ type: 'file', uri: 'data:' }, { type: 'text', text: 'see ALPHA' }] }), isNoted: true },
+      { message: createToolResult({ type: 'content', value: [{ type: 'file', uri: 'data:ALPHA' }] }), isNoted: false },
+      { message: { role: 'user', content: 'nothing of it' }, isNoted: false },
+    ];
+    for (const [index, { message, isNoted }] of holders.entries()) {
+      const server = createFakeServer();
+      server.context.skill.list = async () => ({ data: offered });
+      const event = createRequest('ses_a', 'msg_5', ['alpha']);
+      event.messages.push(message);
+      await restoreSkills(server.context, event);
+      const note = server.storage.get(getGivenTwiceKey('ses_a'));
+      assert.deepEqual(note, isNoted ? { summaryId: 'msg_5', skills: [{ name: 'alpha', chars: 5 }] } : undefined, `holder ${index}`);
+    }
+  });
+
+  test('once the restore is built, a request asks for no skills', async () => {
+    const server = createFakeServer();
+    let listCount = 0;
+    server.context.skill.list = async () => { listCount += 1; return { data: offered }; };
+    await restoreSkills(server.context, createRequest('ses_a', 'msg_5', ['alpha']));
+    assert.equal(listCount, 1);
+    const next = createRequest('ses_a', 'msg_5', ['alpha']);
+    await restoreSkills(server.context, next);
+    assert.match(getRestoreText(next), /## Skill: alpha/);
+    assert.equal(listCount, 1);
   });
 });
 

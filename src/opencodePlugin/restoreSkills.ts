@@ -36,26 +36,42 @@ export function findCheckpoint(messages: readonly RequestMessage[]): Checkpoint 
   return undefined;
 }
 
+interface SkillTextRange {
+  name: string;
+  start: number;
+  end: number;
+}
+
 /** What is kept of one compaction: the skills its summary was written with, newest first, and its restore once built. */
 export interface SkillsRecord {
   names: string[];
   restoreText?: string;
+  /** The skills whose text `restoreText` holds, and where in it. */
+  fullTexts?: SkillTextRange[];
   /** A skill of this restore was found twice in a request, and said so once. */
   isGivenTwiceNoted?: boolean;
 }
 
+function readTextRange(value: JsonValue): SkillTextRange[] {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return [];
+  const { name, start, end } = value;
+  return typeof name === 'string' && typeof start === 'number' && typeof end === 'number' ? [{ name, start, end }] : [];
+}
+
 function readRecord(value: JsonValue | undefined): SkillsRecord | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value) || !Array.isArray(value.names)) return undefined;
-  const { names, restoreText, isGivenTwiceNoted } = value;
+  const { names, restoreText, fullTexts, isGivenTwiceNoted } = value;
   return {
     names: names.filter((name): name is string => typeof name === 'string'),
     ...(typeof restoreText === 'string' ? { restoreText } : {}),
+    ...(Array.isArray(fullTexts) ? { fullTexts: fullTexts.flatMap(readTextRange) } : {}),
     ...(isGivenTwiceNoted === true ? { isGivenTwiceNoted } : {}),
   };
 }
 
 function writeRecord(context: PluginContext, key: string, record: SkillsRecord): Promise<void> {
-  return context.storage.set(key, { ...record });
+  const { fullTexts, ...rest } = record;
+  return context.storage.set(key, { ...rest, ...(fullTexts === undefined ? {} : { fullTexts: fullTexts.map((range) => ({ ...range })) }) });
 }
 
 /** @description The skills loaded in these messages (the tool, a skill message, a user's attachment), newest first. */
@@ -104,6 +120,25 @@ function createEntry(name: string, skills: readonly SkillInfo[] | null, input: {
   return { ...located, status: 'text', body };
 }
 
+function getFullTexts(entries: readonly SkillsRestoreEntry[], restoreText: string): SkillTextRange[] {
+  return entries.flatMap(({ name, body }) => {
+    if (body === null) return [];
+    const start = restoreText.indexOf(body);
+    return [{ name, start, end: start + body.length }];
+  });
+}
+
+/** @description The texts a message shows the model: its own and those of its tool results. */
+function getShownTexts(message: RequestMessage): string[] {
+  if (typeof message.content === 'string') return [message.content];
+  return message.content.flatMap(({ text, result }) => {
+    if (text !== undefined) return [text];
+    if (typeof result?.value === 'string') return [result.value];
+    if (!Array.isArray(result?.value)) return [];
+    return result.value.flatMap((part) => (typeof part === 'object' && part !== null && !Array.isArray(part) && typeof part.text === 'string' ? [part.text] : []));
+  });
+}
+
 /** @description The restore of the checkpoint and the record it is kept in; the record is written when it changed. */
 async function getRestore(context: PluginContext, sessionId: string, checkpoint: Checkpoint & { id: string }): Promise<SkillsRecord> {
   const key = getSkillsKey(sessionId, checkpoint.id);
@@ -124,22 +159,22 @@ async function getRestore(context: PluginContext, sessionId: string, checkpoint:
   }));
   const restoreText = buildSkillsRestoreText(entries, skillsRestoreTexts, openCodeSkillToolName);
   // Without the list the restore only names the skills: built again at the next request.
-  const built: SkillsRecord = { names, ...(skills === null ? {} : { restoreText }) };
+  const built: SkillsRecord = { names, ...(skills === null ? {} : { restoreText, fullTexts: getFullTexts(entries, restoreText) }) };
   await writeRecord(context, key, built);
   return { ...built, restoreText };
 }
 
-/** @description A skill given in full whose text also stands somewhere else behind the summary: the log, and a note for the bot. */
+/**
+ * @description A skill given in full whose text also stands somewhere else behind the summary: the log, and a note for the bot.
+ * It runs before every model call until something is found, so it reads only what the record and the request hold.
+ */
 async function noteSkillsGivenTwice(context: PluginContext, sessionId: string, compactionId: string, record: SkillsRecord, rest: readonly RequestMessage[]): Promise<void> {
-  const { restoreText } = record;
-  if (restoreText === undefined || record.isGivenTwiceNoted) return;
-  // Compared as JSON strings, so that a text is found in a tool's result as well as in a message.
-  const sent = JSON.stringify(rest);
-  const skills = await listSkills(context, sessionId);
-  const twice = (skills ?? []).flatMap((skill) => {
-    const body = skill.content.trimEnd();
-    const escaped = JSON.stringify(body).slice(1, -1);
-    return record.names.includes(skill.name) && body !== '' && restoreText.includes(body) && sent.includes(escaped) ? [{ name: skill.name, chars: body.length }] : [];
+  const { restoreText, fullTexts = [] } = record;
+  if (restoreText === undefined || fullTexts.length === 0 || record.isGivenTwiceNoted) return;
+  const shownTexts = rest.flatMap(getShownTexts);
+  const twice = fullTexts.flatMap(({ name, start, end }) => {
+    const body = restoreText.slice(start, end);
+    return shownTexts.some((text) => text.includes(body)) ? [{ name, chars: body.length }] : [];
   });
   if (twice.length === 0) return;
   logPluginError(`${sessionId} was given these skills twice after a compaction: ${twice.map((skill) => `${skill.name} (${skill.chars} characters)`).join(', ')}`);

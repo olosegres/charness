@@ -94,6 +94,8 @@ cached prefix.
   last checkpoint's; ids say nothing about their order (a manual compaction that waited behind an automatic one is older by id).
 - No record under the checkpoint's id (a fork, an import, another server): the names of the summary's loaded-skills block.
   With a record, a name only the block holds is not given: models list skills they never loaded.
+- A skill given in full whose text is also in a later message or tool result is noted once. Every request until then looks for
+  it, in what the record and the request hold.
 - "In the context" is a load after the checkpoint, or the skill's whole text inside the checkpoint message. The server cuts a
   tool's output to 1,250 characters in the part it keeps beside a summary, so a skill loaded by the tool comes back in full.
 - The words are shared with the other backends (`skillsRestoreText.ts`).
