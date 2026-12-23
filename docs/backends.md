@@ -261,7 +261,8 @@ keys, instead of being dropped unseen. It exposes:
   complete response-ID batch is on disk before success is reported. If Telegram
   has accepted a delivery but local tracking/cleanup then fails, the tool returns
   success with a warning and never retries. If the whole file was sent and
-  Telegram's response never arrives, the tool returns a
+  Telegram's response never arrives, or Telegram answers with a server error (it
+  may have taken the file all the same), the tool returns a
   machine-readable, non-error `deliveryUnknown` outcome with `retryable:false`
   and the reason in `message`, preventing accidental duplicates. In a Jira issue's session the tool has the same name and arguments (no
   `threadKey`): the files, taken from the issue's folder by the same path rules, are attached to the issue and shown
@@ -288,9 +289,10 @@ keys, instead of being dropped unseen. It exposes:
   tried, whatever happened to the ones before it, and each is reported on its
   own: the result has a line for every item that did not land, with its number,
   what it was and why (`Item 2 (b.png): delivery unknown — …`), and lists the
-  numbers of the items that did. An item that certainly did not arrive for a
-  reason that may pass (Telegram answered with a server error, no connection,
-  an upload that stopped half-way) is sent once more in its place. An item of
+  numbers of the items that did. An item that failed for a
+  reason that may pass (no connection, an upload that stopped half-way, a text
+  Telegram answered with a server error) is sent once more in its place. A file
+  Telegram answered with a server error is of unknown outcome. An item of
   unknown outcome may already be in the topic, so it is never sent again: the
   result is then the same non-retryable `deliveryUnknown` as `send_file_to_user`,
   with these lines in `message`. The bot's log names each item that did not land, with the

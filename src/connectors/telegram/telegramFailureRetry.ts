@@ -16,11 +16,14 @@ export function checkIsTelegramFailureRetryable(error: unknown): boolean {
   return checkIsNetworkError(error);
 }
 
+/** What stands for the reason of a failure that gave none. */
+export const missingFailureReason = 'no reason given';
+
 /** @description What a failed send says for itself: Telegram's own description, else the error's message. */
 export function getSendFailureReason(error: unknown): string {
   const description = checkIsApiError(error) ? getErrorDescription(error) : '';
   if (description !== '') return description;
-  return error instanceof Error && error.message !== '' ? error.message : 'no reason given';
+  return error instanceof Error && error.message !== '' ? error.message : missingFailureReason;
 }
 
 /**

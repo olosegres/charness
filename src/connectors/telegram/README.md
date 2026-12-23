@@ -159,7 +159,8 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
 - Each gateway attempt builds a FRESH bounded stream. A failure after the whole request body left the process is
   `deliveryUnknown` and is NEVER retried automatically (Telegram may already have accepted it). A failure before that —
   the upload's deadline, 60 s with no byte sent, a broken connection — is `FileUploadUnfinishedError`: Telegram cannot have
-  the file, so a batch sends it once more, as it does after a 429 or a 5xx answer.
+  the file, so a batch sends it once more, as it does after a 429. A 5xx answer to a file is `deliveryUnknown` too: a gateway in
+  front of Telegram may give it after the file was taken (a text keeps its one resend after a 5xx).
 - "Left the process" is read from the HTTP request (`uploadRequestWatch.ts`: `finish`, with `drain` as progress), never from
   the file stream: Telegraf's multipart body reads the whole file into memory at once, so the stream has ended while not one
   byte was sent. What the OS still buffers (up to 4 MB) falls into the wait for the answer, which grows with the size for it.

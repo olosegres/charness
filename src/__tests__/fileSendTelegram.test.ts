@@ -6,7 +6,7 @@
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -37,6 +37,8 @@ import {
   type FileSendOpenStrategy,
   type SendFilesToThreadDeps,
 } from '../utils/fileSendService';
+import { createSendMessagesToThread } from '../utils/messageSendService';
+import { checkIsTelegramFailureRetryable } from '../connectors/telegram/telegramFailureRetry';
 import { assertDescriptorOpen, assertDescriptorReleased, captureDescriptor, type CapturedDescriptor } from './fileDescriptorProbe';
 import {
   enqueueSend,
@@ -1296,4 +1298,59 @@ test('bot file-send composition uses the runtime-tested gateway factory and reco
   assert.match(compositionSource, /recordMessageIds[^]*state\.pushMessageIds/);
   assert.doesNotMatch(compositionSource, /executeSend:/);
   assert.match(botSource, /state\.takeMessageIds\(key,\s*messageIds\)/);
+});
+
+test('a server error of Telegram on a file is an unknown outcome: the gateway in front of it may answer 502 after the file was taken, so the bot never sends it again', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-file-5xx-'));
+  const workDir = path.join(tempRoot, 'project');
+  fs.mkdirSync(workDir);
+  fs.writeFileSync(path.join(workDir, 'clip.mp4'), 'video-bytes');
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const uploads: number[] = [];
+    let errorCode = 502;
+    const gateway = createTelegramFileSendGateway<string>({
+      sendPhoto: async () => ({ message_id: 1 }),
+      sendAnimation: async () => ({ message_id: 1 }),
+      sendVideo: async (_target, input) => {
+        await consumeBuffer(input.source);
+        uploads.push(errorCode);
+        throw Object.assign(new Error(errorCode === 502 ? '502: Bad Gateway' : '400: Bad Request: chat not found'), { response: { error_code: errorCode, description: '' } });
+      },
+      sendDocument: async () => ({ message_id: 1 }),
+      sendMediaGroup: async () => [{ message_id: 1 }],
+    });
+    const sendFiles = createSendFilesToThread<string>({
+      resolveTargetAndWorkDir: () => ({ ok: true, target: 'target', workDir }),
+      gateway,
+      recordMessageIds: async () => {},
+      checkIsRetryableError: checkIsTelegramFailureRetryable,
+    });
+    const sendMessages = createSendMessagesToThread<string>({
+      resolveTarget: (threadKey) => ({ ok: true, target: threadKey }),
+      sendChunk: async () => ({ kind: 'sent', messageId: 5 }),
+      sendFiles,
+      splitMessage: (text) => [text],
+      maxMessageLength: 4096,
+      measureRendered: (chunk) => chunk.length,
+      landStreamedOutput: async () => {},
+      dropToolStatus: () => {},
+    });
+
+    const alone = await sendFiles('thread-key', { paths: ['clip.mp4'] });
+    assert.equal('kind' in alone && alone.kind, 'deliveryUnknown');
+    assert.match(!alone.ok ? alone.error : '', /Bad Gateway.*MUST NOT retry automatically/);
+
+    const batch = await sendMessages('thread-key', { messages: [{ path: 'clip.mp4' }, 'after'] });
+    assert.deepEqual(uploads, [502, 502], 'one upload per call: the bot does not repeat it');
+    assert.equal('kind' in batch && batch.kind, 'deliveryUnknown');
+    assert.match(!batch.ok ? batch.error : '', /\nItem 1 \(clip\.mp4\): delivery unknown — .*Bad Gateway/);
+    assert.match(!batch.ok ? batch.error : '', /\nItems delivered: 2\./);
+
+    errorCode = 400;
+    assert.deepEqual(await sendFiles('thread-key', { paths: ['clip.mp4'] }), { ok: false, error: '400: Bad Request: chat not found' }, 'a refusal is still a plain failure');
+  } finally {
+    warned.mock.restore();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
 });

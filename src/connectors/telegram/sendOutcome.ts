@@ -2,6 +2,7 @@ import type { GroupOutputSendResult } from '../../utils/groupOutputBacklog';
 import type { ThreadMessageEdit } from './commands/botCore';
 import type { MessageChunkSendOutcome } from '../../utils/messageSendService';
 import { getUnsentRemainder } from './outputFlushPlan';
+import { missingFailureReason } from './telegramFailureRetry';
 
 /**
  * @description How a send to a topic ended: `sent` with the message id; `failed` — it did not land, and `isRetryable` says
@@ -17,15 +18,13 @@ export type ThreadSendOutcome =
   | { kind: 'failed'; isRetryable: boolean; isForbidden?: boolean; isPossiblyLanded?: boolean; reason?: string }
   | { kind: 'unknown'; reason?: string };
 
-const missingReason = 'no reason given';
-
 /**
  * @description The outcome of one message of a batch (`send_messages_to_user`, an answer), which is reported to the agent and sent again
  * only when it certainly did not land: a failure that may have landed is `unknown` here.
  */
 export function getMessageChunkOutcome(outcome: ThreadSendOutcome): MessageChunkSendOutcome {
   if (outcome.kind === 'sent') return outcome;
-  const reason = outcome.reason ?? missingReason;
+  const reason = outcome.reason ?? missingFailureReason;
   if (outcome.kind === 'unknown' || outcome.isPossiblyLanded) return { kind: 'unknown', reason };
   return { kind: 'failed', isRetryable: outcome.isRetryable, reason };
 }

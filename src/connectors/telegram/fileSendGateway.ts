@@ -25,7 +25,8 @@ import {
   type FileSendGatewayResult,
 } from '../../utils/fileSendService';
 import { checkIsAbortError, getAbortError } from '../../utils';
-import { checkIsApiError } from '../../sendErrorClassifier';
+import { checkIsApiError, getErrorCode } from '../../sendErrorClassifier';
+import { getSendFailureReason } from './telegramFailureRetry';
 import { socketSendBufferMaxBytes, watchUploadRequest } from './uploadRequestWatch';
 
 /** Telegraf input backed by one fresh source bounded to an owned descriptor snapshot. */
@@ -275,7 +276,7 @@ async function executeWithTerminalStreams<TResult>(
     }
     const isConnectionFailure = !checkIsApiError(error) && !checkIsAbortError(error);
     if (isRequestSeen && !isRequestBodySent && isConnectionFailure) {
-      throw new FileUploadUnfinishedError(`the connection failed during the upload: ${error instanceof Error ? error.message : 'no reason given'}`);
+      throw new FileUploadUnfinishedError(`the connection failed during the upload: ${getSendFailureReason(error)}`);
     }
     throw error;
   } finally {
@@ -367,7 +368,13 @@ export function getTelegramMessageIds(
     : [sent.message_id];
 }
 
-/** Preserve retryable API errors/cancellation and an unfinished upload; mark only ambiguous initiated sends. */
+/** The first Bot API error code that is the server's own failure, not its answer to the request. */
+const serverErrorCodeMin = 500;
+
+/**
+ * Preserve API refusals (a 429 among them), a cancellation and an unfinished upload; mark ambiguous initiated sends. A 5xx is one of
+ * those: a gateway in front of Telegram may answer it after the file was taken, and a file is never sent again blindly.
+ */
 function throwTelegramDeliveryError<TError>(
   error: TError,
   isDeliveryInitiated: boolean,
@@ -377,6 +384,9 @@ function throwTelegramDeliveryError<TError>(
   if (error instanceof FileSendDeliveryUnknownError || error instanceof FileUploadUnfinishedError) throw error;
   if (isAbortForwarded && signal) throw getAbortError(signal);
   if (checkIsAbortError(error)) throw error;
+  if (checkIsApiError(error) && (getErrorCode(error) ?? 0) >= serverErrorCodeMin) {
+    throw new FileSendDeliveryUnknownError(new Error(getSendFailureReason(error)));
+  }
   if (checkIsApiError(error) || !isDeliveryInitiated) throw error;
   const cause = error instanceof Error
     ? error
