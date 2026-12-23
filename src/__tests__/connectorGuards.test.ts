@@ -328,7 +328,8 @@ describe('the guards are wired where they must run', () => {
     assert.ok(botStart.indexOf('loadEnvWithConnectorGuards(') < botStart.indexOf('installConsoleFileTap('));
     assert.ok(botStart.indexOf('loadEnvWithConnectorGuards(') < botStart.indexOf('acquireLock('));
     assert.ok(hotStart.indexOf('loadEnvWithConnectorGuards(') < hotStart.indexOf('await prepareHotOpenCodeServer('));
-    assert.match(hotStart, /includes\('telegram'\)\) await prepareHotOpenCodeServer\(/);
+    // Only for an instance that serves Telegram, and not one moved to OpenCode 2.
+    assert.match(hotStart, /includes\('telegram'\) && !getOpenCodeV2Activation\(\)\) await prepareHotOpenCodeServer\(/);
   });
 
   it('bot.ts guards the Telegram client and filters every boot session scan by the served platforms', () => {

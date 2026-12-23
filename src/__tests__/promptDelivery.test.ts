@@ -472,7 +472,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   it('a failed resume keeps its window and what it holds: a fresh start that follows takes it over, a way that starts nothing discards it', () => {
     const resume = getBody('async function resumeSleepingSession(', 'function wakeSleepingSession(');
     assert.doesNotMatch(resume, /discardPrompts/, 'the resume drops nothing itself');
-    assert.ok(resume.indexOf("if (!adapter.checkIsActive(key)) return 'refused';") > 0 && resume.indexOf("if (!adapter.checkIsActive(key)) return 'refused';") < resume.indexOf('void replayBufferedPrompts(key);'), 'a resume that did not come up replays nothing (a replay into a dead session drops every prompt)');
+    assert.ok(resume.indexOf('if (!adapter.checkIsActive(key)) return refused;') > 0 && resume.indexOf('if (!adapter.checkIsActive(key)) return refused;') < resume.indexOf('void replayBufferedPrompts(key);'), 'a resume that did not come up replays nothing (a replay into a dead session drops every prompt)');
     const ensure = getBody('async function ensureAgentSessionNow(', 'function getResumableSessionId(');
     const resumeCase = ensure.slice(ensure.indexOf("case 'resume': {"), ensure.indexOf("case 'start': {"));
     assert.match(resumeCase, /if \(failureAction === 'reportUnavailable'\) \{\n\s*startupPromptBuffer\.discardPrompts\(keyToString\(key\)\);/);
