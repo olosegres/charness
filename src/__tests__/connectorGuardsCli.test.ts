@@ -197,8 +197,8 @@ describe('scripts/run-isolated.sh', () => {
     const { status, stdout } = runIsolated([envFile, 'hot']);
 
     assert.equal(status, 0);
-    // PWD / SHLVL / OLDPWD are set by the stand-in's own shell, not passed in.
-    const shellOwnNames = new Set(['PWD', 'SHLVL', 'OLDPWD']);
+    // PWD / SHLVL / OLDPWD — and `_`, where /bin/sh is bash — are set by the stand-in's own shell, not passed in.
+    const shellOwnNames = new Set(['PWD', 'SHLVL', 'OLDPWD', '_']);
     const names = stdout
       .split('\n')
       .filter((line) => /^[A-Z_]+=/.test(line))
