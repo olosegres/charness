@@ -112,6 +112,11 @@ describe('the summarizer of large reads and pages', { skip: binary.skipReason, t
         response.end(JSON.stringify({ rows: createProse(1500).split('\n') }));
         return;
       }
+      if (request.url === '/long') {
+        response.writeHead(200, { 'content-type': 'text/plain' });
+        response.end(createProse(20_000));
+        return;
+      }
       response.writeHead(200, { 'content-type': request.url === '/small' ? 'text/html' : 'text/plain; charset=utf-8' });
       response.end(request.url === '/small' ? '<h1>Small</h1>' : createProse(2500));
     });
@@ -248,6 +253,17 @@ describe('the summarizer of large reads and pages', { skip: binary.skipReason, t
       await server.stop();
       server = workerServer;
     }
+  });
+
+  test('a page beyond what one summary takes is summarized in part and says where to go on in the saved file', async () => {
+    const sessionId = await createSummarySession();
+    const { output, generations } = await callTool(sessionId, 'webfetch', { url: `${siteUrl}/long`, intent: 'the launch code' });
+    const lastSent = Number([...getPrompt(generations[0]).matchAll(/^(\d+): /gm)].at(-1)?.[1]);
+    assert.ok(lastSent > 4000 && lastSent < 20_000, `${lastSent}`);
+    assert.ok(output.includes(`only lines up to ${lastSent} of 20000 were summarized; continue with read of the saved file at offset ${lastSent + 1}`), output.slice(-300));
+    const savedPath = /saved to (\S+?):/.exec(output)?.[1] ?? '';
+    const next = await callTool(sessionId, 'read', { path: savedPath, offset: lastSent + 1, limit: 2, intent: 'the rest' });
+    assert.ok(next.output.includes(`${lastSent + 1}: filler ${lastSent + 1} `), next.output.slice(0, 300));
   });
 
   test('a small page and data are what the built-in gives; a page over 5 MiB is its error', async () => {
