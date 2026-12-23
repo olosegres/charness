@@ -61,6 +61,12 @@ export const answerDeliveryUnknownWarning =
   'Telegram did not confirm the delivery of this answer in time: it may not have reached the user. '
   + 'Do not send it again on your own; if the user says it did not arrive, send it then.';
 
+/** The same for an answer of several parts when another part certainly did not arrive: that one must be sent, whatever the first says. */
+export const answerPartUnknownWarning =
+  'Telegram did not confirm the delivery of a part of this answer in time: that part may not have reached the user. '
+  + 'Do not send that part again on your own; if the user says it did not arrive, send it then. '
+  + 'Another part certainly did not reach the user: send that, and only that, as said here.';
+
 export function createTelegramAnswerSink(deps: TelegramAnswerSinkDeps): AnswerSink {
   const answerPinLock = new KeyLock();
 
@@ -86,7 +92,10 @@ export function createTelegramAnswerSink(deps: TelegramAnswerSinkDeps): AnswerSi
     // pinned answer), with a plain warning that it may not have reached the user. The part known to have landed is pinned —
     // the notification still goes out; with no part known there is nothing to pin. The sender's own account of the parts goes
     // with the warning: a part that failed or was not sent at all must not hide behind the unknown one.
-    if (!result.ok) return { ok: true, warning: `${answerDeliveryUnknownWarning}\n${result.error}`, messageIds };
+    if (!result.ok) {
+      const warning = result.certainlyMissingCount > 0 ? answerPartUnknownWarning : answerDeliveryUnknownWarning;
+      return { ok: true, warning: `${warning}\n${result.error}`, messageIds };
+    }
     return result.undeliveredCount > 0 ? { ok: true, warning: result.summary, messageIds } : { ok: true, messageIds };
   }
 

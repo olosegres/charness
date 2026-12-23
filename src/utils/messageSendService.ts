@@ -1,5 +1,5 @@
 import { checkIsAbortError } from '../utils';
-import { sendNotSettled, startSendTimeLimit, type SendTimeLimit } from './sendTimeLimit';
+import { sendNotSettled, startSendTimeLimit, uploadCutOffAdvice, type SendTimeLimit } from './sendTimeLimit';
 import { landStreamedOutputWithinLimit } from './streamedOutputLanding';
 import { cutTextSurrogateSafe } from './surrogateSafeCut';
 import type { SendFilesToThread } from './fileSendService';
@@ -47,13 +47,14 @@ export type DiscreteMessageItem =
  * `sentMessageIds` are the TEXT messages that landed, in order — what a caller
  * pins or edits afterwards (an answer's pin, S8); attachments are not listed. A
  * batch with a message of unknown outcome (`deliveryUnknown`) lists every one that
- * landed, before and after it. Every item that did not land has a line of its own in
+ * landed, before and after it, and counts in `certainlyMissingCount` what certainly did not reach the
+ * topic besides it (failed, or not sent): that must be sent again, the unknown must not. Every item that did not land has a line of its own in
  * `summary` / `error`, with its number in the batch (TGC-58).
  */
 export type SendMessagesToThreadResult =
   | { ok: true; summary: string; undeliveredCount: number; sentMessageIds: number[] }
   | { ok: false; error: string }
-  | { ok: false; kind: 'deliveryUnknown'; error: string; sentMessageIds: number[] };
+  | { ok: false; kind: 'deliveryUnknown'; error: string; sentMessageIds: number[]; certainlyMissingCount: number };
 
 export type SendMessagesToThread = (
   threadKey: string,
@@ -164,12 +165,12 @@ type DeliverableMessageItem = Exclude<NormalizedMessageItem, { kind: 'invalid' }
 
 /**
  * @description One message of a batch that did not land: `failed` (with why, and how often it was sent) or `unknown` (with
- * why). `itemNumber` is the item's place in the batch, from 1; `partLabel` names the part of a split text.
+ * why). `itemNumber` is the item's place in the batch, from 1; `part` is the part of a split text.
  */
 interface UndeliveredMessage {
   itemNumber: number;
   itemLabel: string;
-  partLabel: string | null;
+  part: TextPart | null;
   outcome: 'failed' | 'unknown';
   reason: string;
   attempts: number;
@@ -182,19 +183,44 @@ type MessageSendOutcome =
   | { kind: 'unknown'; reason: string }
   | { kind: 'cancelled' };
 
-/** One Telegram message of an item: the attachment, or one part of its text (`label` names the part of a split text). */
+/**
+ * One part of a split text: `label` is its place (`part 2 of 3`), `start` how it begins. The bot does the splitting, so the agent can
+ * find the place in its own text by the start alone.
+ */
+interface TextPart {
+  label: string;
+  start: string;
+}
+
+/** One Telegram message of an item: the attachment, or its text, whole (`part` is null) or one part of it. */
 interface ItemMessage {
-  label: string | null;
+  part: TextPart | null;
   send: () => Promise<MessageSendOutcome>;
+}
+
+/**
+ * Where a batch stopped before its end: at the item at `index`, from `part` on when earlier parts of it were already sent.
+ * `cutUpload` is that item when it is a file whose upload had started.
+ */
+interface BatchStop {
+  index: number;
+  part: TextPart | null;
+  cutUpload: { itemNumber: number; itemLabel: string } | null;
 }
 
 /** Longest text quoted in an item's label. */
 const itemLabelTextPreviewLength = 30;
 
+/** Longest start of a part quoted: long enough to be found in the agent's own text. */
+const partStartPreviewLength = 60;
+
+/** A code fence at the start of a part: usually the splitter's own, reopening a block it cut, so not in the agent's text there. */
+const leadingFencePattern = /^```[^\n]*\n/;
+
 /** The guidance that follows the item lines, once per result. */
 const unknownItemGuidance =
-  'An item of unknown outcome may already be in the topic: do not send it again unless the user says it is missing.';
-const failedItemGuidance = 'A failed item did not reach the topic: send it again if it is still needed.';
+  'An item or part of unknown outcome may already be in the topic: do not send it again unless the user says it is missing.';
+const failedItemGuidance = 'A failed item or part did not reach the topic: send it again if it is still needed.';
 
 /** Why a message that had not settled when the answer was due is of unknown outcome. */
 const notSettledReason = 'it was still being sent when the time of this call ran out';
@@ -249,17 +275,21 @@ function waitForAbort(signal: AbortSignal | undefined): Promise<void> {
   });
 }
 
+/** The start of `text` on one line, `maxLength` characters at most. */
+function getTextPreview(text: string, maxLength: number): string {
+  const flatText = text.replace(/\s+/g, ' ').trim();
+  return flatText.length > maxLength ? `${cutTextSurrogateSafe(flatText, maxLength)}…` : flatText;
+}
+
 /** What names an item in its line: the attachment's path, or the start of the text. */
 function getItemLabel(item: Exclude<DeliverableMessageItem, { kind: 'skip' }>): string {
   if (item.kind === 'file') return item.path;
-  const flatText = item.text.replace(/\s+/g, ' ').trim();
-  const preview = flatText.length > itemLabelTextPreviewLength ? `${cutTextSurrogateSafe(flatText, itemLabelTextPreviewLength)}…` : flatText;
-  return `text "${preview}"`;
+  return `text "${getTextPreview(item.text, itemLabelTextPreviewLength)}"`;
 }
 
-/** One undelivered message as a line of the result: `Item 2 (b.png): delivery unknown — …`, `Item 3 (text "…"), part 2 of 3: …`. */
+/** One undelivered message as a line of the result: `Item 2 (b.png): delivery unknown — …`, `Item 3 (text "…"), part 2 of 3 (starting "…"): …`. */
 function formatUndeliveredLine(message: UndeliveredMessage): string {
-  const part = message.partLabel === null ? '' : `, ${message.partLabel}`;
+  const part = message.part === null ? '' : `, ${message.part.label} (starting "${message.part.start}")`;
   const place = `Item ${message.itemNumber} (${message.itemLabel})${part}`;
   if (message.outcome === 'unknown') return `${place}: delivery unknown — ${message.reason}`;
   const tries = message.attempts > 1 ? ` (tried ${message.attempts} times)` : '';
@@ -354,15 +384,23 @@ export function createSendMessagesToThread<TTarget>(
     const itemCount = normalized.length;
     const journalPrefix = `[send] ${threadKey}${origin === undefined ? '' : ` ${origin}`}`;
 
+    /** The items a stop leaves unsent, by number: the one it came at and every later one that has something to send. */
+    const getNotSentPlaces = ({ index, part }: BatchStop): string[] =>
+      normalized.flatMap((item, itemIndex) => {
+        if (itemIndex < index || item.kind === 'skip') return [];
+        return [itemIndex === index && part !== null ? `${itemIndex + 1} (from ${part.label}, starting "${part.start}")` : `${itemIndex + 1}`];
+      });
+
     const noteUndelivered = (message: UndeliveredMessage): void => {
       undelivered.push(message);
       const what = message.outcome === 'unknown' ? 'delivery unknown' : `not delivered (sent ${message.attempts}×)`;
-      const part = message.partLabel === null ? '' : `, ${message.partLabel}`;
+      const part = message.part === null ? '' : `, ${message.part.label}`;
       console.warn(`${journalPrefix} item ${message.itemNumber} of ${itemCount} (${message.itemLabel}${part}): ${what} — ${message.reason}`);
     };
 
-    /** The batch's result; `notSentPlaces` are the items it did not get to, when it stopped early. */
-    const buildResult = (notSentPlaces: readonly string[]): SendMessagesToThreadResult => {
+    /** The batch's result; `stop` is where it stopped early, absent when it got through. */
+    const buildResult = (stop?: BatchStop): SendMessagesToThreadResult => {
+      const notSentPlaces = stop === undefined ? [] : getNotSentPlaces(stop);
       const isStoppedByTime = notSentPlaces.length > 0 && timeLimit.checkIsTimeUp();
       const isCancelled = notSentPlaces.length > 0 && !isStoppedByTime;
       const unknownCount = undelivered.filter((message) => message.outcome === 'unknown').length;
@@ -372,8 +410,13 @@ export function createSendMessagesToThread<TTarget>(
         lines.push(`Items delivered: ${deliveredItemNumbers.join(', ')}.`);
       }
       if (isStoppedByTime) {
-        console.warn(`${journalPrefix}: the time of the call ran out, not sent: ${formatItemPlaces(notSentPlaces)}`);
-        lines.push(`Not sent, the time of this call ran out: ${formatItemPlaces(notSentPlaces)}. Send ${notSentPlaces.length === 1 ? 'it' : 'them'} in another call.`);
+        const cutUpload = stop?.cutUpload ?? null;
+        const cutUploadNote = cutUpload === null ? '' : ` (the upload of item ${cutUpload.itemNumber} did not finish)`;
+        console.warn(`${journalPrefix}: the time of the call ran out, not sent: ${formatItemPlaces(notSentPlaces)}${cutUploadNote}`);
+        const isOnlyItem = notSentPlaces.length === 1;
+        const fromThere = stop?.part ? `, ${isOnlyItem ? '' : `item ${stop.index + 1} `}only from there on` : '';
+        lines.push(`Not sent, the time of this call ran out: ${formatItemPlaces(notSentPlaces)}. Send ${isOnlyItem ? 'it' : 'them'} in another call${fromThere}.`);
+        if (cutUpload !== null) lines.push(`Item ${cutUpload.itemNumber} (${cutUpload.itemLabel}): its upload did not finish in that time. ${uploadCutOffAdvice}`);
       }
       if (unknownCount > 0) lines.push(unknownItemGuidance);
       if (failedCount > 0) lines.push(failedItemGuidance);
@@ -396,21 +439,11 @@ export function createSendMessagesToThread<TTarget>(
       }
       const text = `${headline}${detail}`;
 
-      if (unknownCount > 0) return { ok: false, kind: 'deliveryUnknown', error: text, sentMessageIds };
+      if (unknownCount > 0) return { ok: false, kind: 'deliveryUnknown', error: text, sentMessageIds, certainlyMissingCount: failedCount + notSentPlaces.length };
       const undeliveredCount = attempted - landed + notSentPlaces.length;
       if (isCancelled || (undeliveredCount > 0 && landed === 0)) return { ok: false, error: text };
       return { ok: true, summary: text, undeliveredCount, sentMessageIds };
     };
-
-    /**
-     * The items from `index` on that still had something to send: what stopping there leaves unsent. `partLabel` names the part the
-     * item at `index` stopped at when earlier parts of it were already sent.
-     */
-    const getNotSentPlaces = (index: number, partLabel: string | null): string[] =>
-      normalized.flatMap((item, itemIndex) => {
-        if (itemIndex < index || item.kind === 'skip') return [];
-        return [itemIndex === index && partLabel !== null ? `${itemIndex + 1} (from ${partLabel})` : `${itemIndex + 1}`];
-      });
 
     const getItemMessages = (item: Exclude<DeliverableMessageItem, { kind: 'skip' }>): ItemMessage[] => {
       if (item.kind === 'file') {
@@ -426,11 +459,13 @@ export function createSendMessagesToThread<TTarget>(
           if ('kind' in result) return { kind: 'unknown', reason: result.error };
           return { kind: 'failed', isRetryable: result.isRetryable === true, reason: result.error };
         };
-        return [{ label: null, send }];
+        return [{ part: null, send }];
       }
       const chunks = deps.splitMessage(item.text, deps.maxMessageLength, deps.measureRendered);
       return chunks.map((chunk, chunkIndex) => ({
-        label: chunks.length > 1 ? `part ${chunkIndex + 1} of ${chunks.length}` : null,
+        part: chunks.length > 1
+          ? { label: `part ${chunkIndex + 1} of ${chunks.length}`, start: getTextPreview(chunk.replace(leadingFencePattern, ''), partStartPreviewLength) }
+          : null,
         send: async () => {
           const outcome = await deps.sendChunk(target, chunk, signal);
           return outcome.kind === 'sent' ? { ...outcome, sentKinds: ['text'] } : outcome;
@@ -443,13 +478,20 @@ export function createSendMessagesToThread<TTarget>(
       const itemNumber = index + 1;
       let isWholeItemDelivered = true;
       for (const [messageIndex, message] of getItemMessages(item).entries()) {
-        const settled = signal?.aborted
+        const isNeverStarted = signal?.aborted === true;
+        const settled = isNeverStarted
           ? { outcome: { kind: 'cancelled' as const }, attempts: 0 }
           : await timeLimit.settleInTime(sendWithRetry(message.send, signal));
         const { outcome, attempts } = settled === sendNotSettled
           ? { outcome: { kind: 'unknown' as const, reason: notSettledReason }, attempts: 1 }
           : settled;
-        if (outcome.kind === 'cancelled') return buildResult(getNotSentPlaces(index, messageIndex === 0 ? null : message.label));
+        if (outcome.kind === 'cancelled') {
+          return buildResult({
+            index,
+            part: messageIndex === 0 ? null : message.part,
+            cutUpload: item.kind === 'file' && !isNeverStarted ? { itemNumber, itemLabel: getItemLabel(item) } : null,
+          });
+        }
         attempted += 1;
         if (outcome.kind === 'sent') {
           landed += 1;
@@ -460,7 +502,7 @@ export function createSendMessagesToThread<TTarget>(
           noteUndelivered({
             itemNumber,
             itemLabel: getItemLabel(item),
-            partLabel: message.label,
+            part: message.part,
             outcome: outcome.kind,
             reason: outcome.reason,
             attempts,
@@ -470,6 +512,6 @@ export function createSendMessagesToThread<TTarget>(
       if (isWholeItemDelivered) deliveredItemNumbers.push(itemNumber);
     }
 
-    return buildResult([]);
+    return buildResult();
   };
 }

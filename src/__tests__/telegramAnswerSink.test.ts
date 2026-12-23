@@ -12,7 +12,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { keyToString } from '../sessionKey';
-import { answerDeliveryUnknownWarning, createTelegramAnswerSink, type TelegramAnswerSinkDeps } from '../connectors/telegram/answerSink';
+import { answerDeliveryUnknownWarning, answerPartUnknownWarning, createTelegramAnswerSink, type TelegramAnswerSinkDeps } from '../connectors/telegram/answerSink';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { releaseRequestAlert, type AnswerSinks, type RequestAnswerDelivery } from '../platform/answerSink';
 import type { SendMessagesToThreadOptions, SendMessagesToThreadResult } from '../utils/messageSendService';
@@ -154,7 +154,7 @@ describe('createTelegramAnswerSink', () => {
   it('an answer whose delivery outcome is unknown is reported delivered with a plain warning — not an error the agent would answer by sending it again blindly — and nothing is pinned when no part of it is known to have landed', async () => {
     const pins = createPinRecorder(77);
     const sink = createTelegramAnswerSink(createDeps({
-      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: 'Delivered 0 messages before a message\'s delivery outcome became unknown', sentMessageIds: [] }),
+      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: 'Delivered 0 messages before a message\'s delivery outcome became unknown', sentMessageIds: [], certainlyMissingCount: 0 }),
       ...pins.deps,
     }));
 
@@ -167,7 +167,7 @@ describe('createTelegramAnswerSink', () => {
   it('an answer whose LATER part has an unknown outcome pins the first part, which landed: the notification still goes out', async () => {
     const pins = createPinRecorder(77);
     const sink = createTelegramAnswerSink(createDeps({
-      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: 'Delivered 1 message before a message\'s delivery outcome became unknown', sentMessageIds: [101] }),
+      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: 'Delivered 1 message before a message\'s delivery outcome became unknown', sentMessageIds: [101], certainlyMissingCount: 0 }),
       ...pins.deps,
     }));
 
@@ -175,14 +175,17 @@ describe('createTelegramAnswerSink', () => {
     assert.deepEqual(pins.events, ['pin 101', 'unpin 77', 'remember 101']);
   });
 
-  it('the warning of an unknown outcome says what happened to each part: a part that was not sent is not lost behind it', async () => {
-    const detail = 'Delivered 1 of 2 messages (1 of unknown outcome): 1 text.\nItem 1 (text "Report"), part 2 of 3: delivery unknown — no answer\nNot sent, the time of this call ran out: item 1 (from part 3 of 3). Send it in another call.';
+  it('an answer cut by the time limit does not tell the agent two opposite things: only the unconfirmed part must not be repeated, the unsent rest must be sent', async () => {
+    const detail = 'Delivered 1 of 2 messages (1 of unknown outcome): 1 text.\nItem 1 (text "Report"), part 2 of 3 (starting "b"): delivery unknown — no answer\nNot sent, the time of this call ran out: item 1 (from part 3 of 3, starting "c"). Send it in another call, only from there on.';
     const sink = createTelegramAnswerSink(createDeps({
-      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: detail, sentMessageIds: [101] }),
+      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: detail, sentMessageIds: [101], certainlyMissingCount: 1 }),
     }));
 
     const result = await sink.deliverAnswer(topicKey, delivery);
-    assert.deepEqual(result, { ok: true, warning: `${answerDeliveryUnknownWarning}\n${detail}`, messageIds: [101] });
+    assert.deepEqual(result, { ok: true, warning: `${answerPartUnknownWarning}\n${detail}`, messageIds: [101] });
+    assert.match(answerPartUnknownWarning, /Do not send that part again on your own/);
+    assert.match(answerPartUnknownWarning, /certainly did not reach the user: send that, and only that/);
+    assert.doesNotMatch(answerPartUnknownWarning, /Do not send it again/, 'not a word that forbids sending the rest');
   });
 
   it('an answer is sent under its own name in the journal and within the time its agent\'s client waits; the bot\'s own notice has no client', async () => {

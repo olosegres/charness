@@ -280,8 +280,12 @@ describe('answerRequest refusals', () => {
     const outcome = await answerRequest({ ledger, answerSinks: sinks }, createArgs(request.id));
 
     assert.equal(outcome.ok, false);
-    assert.match(outcome.ok ? '' : outcome.error, /NOT delivered: the surface is down/);
+    assert.equal(outcome.ok ? '' : outcome.error, `The answer was NOT delivered: the surface is down. Request ${request.id} is unchanged; you may retry.`);
     assert.deepEqual(ledger.getNewestOpenRequest(topicKey), request);
+
+    sink.nextResult = { ok: false, error: 'Not sent. Send it in another call.' };
+    const sentence = await answerRequest({ ledger, answerSinks: sinks }, createArgs(request.id));
+    assert.match(sentence.ok ? '' : sentence.error, /in another call\. Request /, 'an error that is a sentence of its own gets no second full stop');
   });
 
   it('a platform without an answer sink is refused, nothing changes', async () => {

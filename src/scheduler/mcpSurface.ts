@@ -27,7 +27,7 @@ import {
 } from '../utils/claudeProfilesAnswer';
 import { workerRoleIds, type WorkerRoleId } from '../utils/workerRoles';
 import type { SendFilesToThread, SendFilesToThreadOptions, SendFilesToThreadResult } from '../utils/fileSendService';
-import { runWithinSendTimeLimit, sendNotSettled } from '../utils/sendTimeLimit';
+import { runWithinSendTimeLimit, sendNotSettled, uploadCutOffAdvice } from '../utils/sendTimeLimit';
 import { defaultMcpCallTimeoutMs, mcpCallTimeoutHeader, readMcpCallTimeoutMs } from './mcpClientTimeout';
 import { telegramPhotoMaxSidePx } from '../utils/fileSendPlan';
 import { formatIsoLocalOffset } from '../utils/isoTimestamp';
@@ -1372,7 +1372,7 @@ function sendFilesWithinClientTimeout(
     } catch (error) {
       if (!timeLimit.checkIsTimeUp() || !checkIsAbortError(error)) throw error;
       console.warn(`${journalPrefix}: not sent — the time of the call ran out before the upload finished`);
-      return { ok: false, error: 'Not sent: the time of this call ran out before the upload finished, so nothing reached the topic. The connection is slow, or the topic\'s queue is long: try again later, or with a smaller file.' };
+      return { ok: false, error: `Not sent: the time of this call ran out before the upload finished, so nothing reached the topic. ${uploadCutOffAdvice}` };
     }
   });
 }

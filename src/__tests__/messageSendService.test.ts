@@ -30,7 +30,7 @@ import type {
 } from '../utils/fileSendService';
 import { classifyFileSendKind } from '../utils/fileSendPlan';
 import { getAbortError } from '../utils';
-import { startSendTimeLimit } from '../utils/sendTimeLimit';
+import { startSendTimeLimit, uploadCutOffAdvice } from '../utils/sendTimeLimit';
 import { streamedOutputLandingLimitMs } from '../utils/streamedOutputLanding';
 
 interface FileCall {
@@ -283,7 +283,7 @@ test('a failed attachment is left out of the per-kind counts', async () => {
   assert.equal(
     result.ok && result.summary,
     'Delivered 1 of 3 messages (2 failed to send): 1 text.\nItem 2 (a.png): not delivered — cannot read a.png: ENOENT.\n'
-      + 'Item 3 (b.png): not delivered — cannot read a.png: ENOENT.\nItems delivered: 1.\nA failed item did not reach the topic: send it again if it is still needed.',
+      + 'Item 3 (b.png): not delivered — cannot read a.png: ENOENT.\nItems delivered: 1.\nA failed item or part did not reach the topic: send it again if it is still needed.',
   );
 });
 
@@ -315,7 +315,7 @@ test('a failed attachment stays a partial success and names the attachment error
   assert.equal(
     result.ok && result.summary,
     'Delivered 1 of 2 messages (1 failed to send): 1 text.\nItem 2 (a.png): not delivered — cannot read a.png: ENOENT.\nItems delivered: 1.\n'
-      + 'A failed item did not reach the topic: send it again if it is still needed.',
+      + 'A failed item or part did not reach the topic: send it again if it is still needed.',
   );
   assert.equal(result.ok && result.undeliveredCount, 1, 'the failed attachment counts as undelivered');
 });
@@ -614,7 +614,7 @@ test('a long text split into parts: the part of unknown outcome is named, and th
     assert.deepEqual(attempts, ['x'.repeat(10), 'x'.repeat(10), 'x'.repeat(5), 'after']);
     const text = !result.ok ? result.error : '';
     assert.match(text, /^Delivered 3 of 4 messages \(1 of unknown outcome\)/);
-    assert.match(text, /\nItem 1 \(text "x+"\), part 2 of 3: delivery unknown — socket hang up/);
+    assert.match(text, /\nItem 1 \(text "x+"\), part 2 of 3 \(starting "x+"\): delivery unknown — socket hang up/);
     assert.match(text, /\nItems delivered: 2\./, 'an item with a missing part is not listed as delivered');
   } finally {
     warned.mock.restore();
@@ -681,7 +681,7 @@ test('an attachment that failed for a reason that may pass is sent once more; on
     const result = await service('-100:1', { messages: [{ path: 'stall.png' }, { path: 'missing.png' }, { path: 'ok.png' }] });
 
     assert.deepEqual(attempts, ['stall.png', 'stall.png', 'missing.png', 'ok.png']);
-    assert.equal(result.ok && result.summary, 'Delivered 2 of 3 messages (1 failed to send): 2 photos.\nItem 2 (missing.png): not delivered — cannot read missing.png: ENOENT.\nItems delivered: 1, 3.\nA failed item did not reach the topic: send it again if it is still needed.');
+    assert.equal(result.ok && result.summary, 'Delivered 2 of 3 messages (1 failed to send): 2 photos.\nItem 2 (missing.png): not delivered — cannot read missing.png: ENOENT.\nItems delivered: 1, 3.\nA failed item or part did not reach the topic: send it again if it is still needed.');
   } finally {
     warned.mock.restore();
   }
@@ -873,8 +873,8 @@ test('streamed text that takes the whole time leaves nothing sent, and the agent
   }
 });
 
-test('a long text cut off between its parts says from which part it is missing: the agent does not send the first part twice', async () => {
-  const run = async (stop: 'time' | 'cancel'): Promise<string> => {
+test('a long text cut off between its parts quotes where its unsent rest starts: the agent never saw the split, and must not send the first part twice', async () => {
+  const run = async (stop: 'time' | 'cancel', itemCount: number): Promise<string> => {
     mock.timers.enable({ apis: ['setTimeout'] });
     const warned = mock.method(console, 'warn', () => {});
     const controller = new AbortController();
@@ -887,7 +887,7 @@ test('a long text cut off between its parts says from which part it is missing: 
         },
       });
       let result: SendMessagesToThreadResult | null = null;
-      void service('-100:1', { messages: ['x'.repeat(25), 'after'], timeLimit: startSendTimeLimit(clientTimeoutMs, controller.signal) }).then((value) => { result = value; });
+      void service('-100:1', { messages: ['first line\nsecond li\nthird line', 'after'].slice(0, itemCount), timeLimit: startSendTimeLimit(clientTimeoutMs, controller.signal) }).then((value) => { result = value; });
       await flushPromises();
       if (stop === 'cancel') controller.abort();
       await advance(stop === 'cancel' ? 500 : stopSendingAtMs);
@@ -899,8 +899,9 @@ test('a long text cut off between its parts says from which part it is missing: 
       mock.timers.reset();
     }
   };
-  assert.equal(await run('time'), 'Delivered 1 message: 1 text.\nNot sent, the time of this call ran out: items 1 (from part 2 of 3), 2. Send them in another call.');
-  assert.equal(await run('cancel'), 'cancelled after delivering 1 message; not sent: items 1 (from part 2 of 3), 2.');
+  assert.equal(await run('time', 2), 'Delivered 1 message: 1 text.\nNot sent, the time of this call ran out: items 1 (from part 2 of 3, starting "second li"), 2. Send them in another call, item 1 only from there on.');
+  assert.equal(await run('time', 1), 'Delivered 1 message: 1 text.\nNot sent, the time of this call ran out: item 1 (from part 2 of 3, starting "second li"). Send it in another call, only from there on.');
+  assert.equal(await run('cancel', 2), 'cancelled after delivering 1 message; not sent: items 1 (from part 2 of 3, starting "second li"), 2.');
 });
 
 test('a call with no client behind it (a notice of the bot\'s own) has no time limit', async () => {
@@ -916,6 +917,81 @@ test('a call with no client behind it (a notice of the bot\'s own) has no time l
     await flushPromises();
     assert.equal((result as SendMessagesToThreadResult | null)?.ok, true);
   } finally {
+    mock.timers.reset();
+  }
+});
+
+test('the start of a part is quoted so that it can be found in the text: a fence the splitter reopened is left out, a long start is cut without breaking an emoji', async () => {
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const parts = ['intro', '```\nconst answer = 42;\n```', `${'y'.repeat(59)}😀 tail`];
+    const { service } = createService({
+      splitMessage: () => parts,
+      sendChunk: async (_target, chunk) => (chunk === 'intro' ? { kind: 'sent', messageId: 1 } : { kind: 'failed', isRetryable: false, reason: 'refused' }),
+    });
+    const result = await service('-100:1', { messages: ['whole text'] });
+    const text = result.ok ? result.summary : result.error;
+    assert.match(text, /part 2 of 3 \(starting "const answer = 42; ```"\): not delivered — refused\./);
+    assert.match(text, /part 3 of 3 \(starting "y{59}…"\): not delivered — refused\./);
+    assert.doesNotMatch(text, /\p{Surrogate}/u);
+  } finally {
+    warned.mock.restore();
+  }
+});
+
+test('a part of unknown outcome with the rest unsent: only that part must not be repeated, the rest is asked for, and the caller can tell', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    let calls = 0;
+    const { service } = createService({
+      sendChunk: () => {
+        calls += 1;
+        return calls === 1 ? Promise.resolve({ kind: 'sent', messageId: 1 }) : new Promise(() => {});
+      },
+    });
+    let result: SendMessagesToThreadResult | null = null;
+    void service('-100:1', { messages: ['first line\nsecond li\nthird line'], timeLimit: startSendTimeLimit(clientTimeoutMs, undefined) }).then((value) => { result = value; });
+    await advance(answerDueAtMs);
+    assert.deepEqual(result, {
+      ok: false,
+      kind: 'deliveryUnknown',
+      error: 'Delivered 1 of 2 messages (1 of unknown outcome): 1 text.\n'
+        + 'Item 1 (text "first line second li third lin…"), part 2 of 3 (starting "second li"): delivery unknown — it was still being sent when the time of this call ran out\n'
+        + 'Not sent, the time of this call ran out: item 1 (from part 3 of 3, starting "third line"). Send it in another call, only from there on.\n'
+        + 'An item or part of unknown outcome may already be in the topic: do not send it again unless the user says it is missing.',
+      sentMessageIds: [1],
+      certainlyMissingCount: 1,
+    });
+  } finally {
+    warned.mock.restore();
+    mock.timers.reset();
+  }
+});
+
+test('a file whose upload was cut off by the time says so: a slow link would cut it off again; a file that never started does not', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const { service } = createService({ sendFiles: (_threadKey, options) => rejectOnAbort(options.signal) });
+    let result: SendMessagesToThreadResult | null = null;
+    void service('-100:1', { messages: ['intro', { path: 'big.mp4' }, { path: 'c.png' }], timeLimit: startSendTimeLimit(clientTimeoutMs, undefined) }).then((value) => { result = value; });
+    await advance(stopSendingAtMs);
+    const outcome = result as SendMessagesToThreadResult | null;
+    assert.equal(outcome?.ok && outcome.summary, 'Delivered 1 message: 1 text.\n'
+      + 'Not sent, the time of this call ran out: items 2, 3. Send them in another call.\n'
+      + `Item 2 (big.mp4): its upload did not finish in that time. ${uploadCutOffAdvice}`);
+    assert.match(uploadCutOffAdvice, /slow.*smaller file/);
+    assert.match(String(warned.mock.calls.at(-1)?.arguments[0]), /not sent: items 2, 3 \(the upload of item 2 did not finish\)$/);
+
+    // The time went to the streamed text before it: the file's turn never came, and its size is not to blame.
+    const { service: heldService } = createService({ landStreamedOutput: () => new Promise(() => {}) });
+    let heldResult: SendMessagesToThreadResult | null = null;
+    void heldService('-100:1', { messages: [{ path: 'big.mp4' }], timeLimit: startSendTimeLimit(clientTimeoutMs, undefined) }).then((value) => { heldResult = value; });
+    await advance(stopSendingAtMs);
+    assert.deepEqual(heldResult, { ok: false, error: 'Delivered 0 messages.\nNot sent, the time of this call ran out: item 1. Send it in another call.' });
+  } finally {
+    warned.mock.restore();
     mock.timers.reset();
   }
 });

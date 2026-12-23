@@ -17,6 +17,9 @@ const answerMarginMs = 5_000;
 /** The shortest wait that has room for both in full: the shortest a real client waits. A shorter one (a test's) scales them down. */
 const fullMarginsTimeoutMs = 60_000;
 
+/** What the agent is told about an upload the time of the call cut off: the same upload may be cut off again. */
+export const uploadCutOffAdvice = 'The connection is slow, or the topic\'s queue is long: try again later, or with a smaller file.';
+
 /** What {@link SendTimeLimit.settleInTime} resolves for a send that had not settled when the answer was due. */
 export const sendNotSettled = Symbol('sendNotSettled');
 

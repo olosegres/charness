@@ -137,7 +137,7 @@ export async function answerRequest(deps: AnswerRequestDeps, args: AnswerRequest
     ...(args.clientTimeoutMs === undefined ? {} : { clientTimeoutMs: args.clientTimeoutMs }),
   });
   if (!delivery.ok) {
-    return { ok: false, error: `The answer was NOT delivered: ${delivery.error}. Request ${args.requestId} is unchanged; you may retry.` };
+    return { ok: false, error: `The answer was NOT delivered: ${delivery.error.replace(/\.$/, '')}. Request ${args.requestId} is unchanged; you may retry.` };
   }
   const warning = delivery.warning ? ` Note: ${delivery.warning}` : '';
 

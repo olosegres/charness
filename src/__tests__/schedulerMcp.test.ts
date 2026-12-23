@@ -1959,7 +1959,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       const failed = await callSend({ messages: ['done'], end_turn: true });
       assert.equal(failed.isError, true);
       assert.ok(!JSON.stringify(failed).includes(sendEndTurnConfirmation));
-      fixture.messageSendHandler.current = async () => ({ ok: false, kind: 'deliveryUnknown', error: 'The connection dropped.', sentMessageIds: [] });
+      fixture.messageSendHandler.current = async () => ({ ok: false, kind: 'deliveryUnknown', error: 'The connection dropped.', sentMessageIds: [], certainlyMissingCount: 0 });
       const unknown = await callSend({ messages: ['done'], end_turn: true });
       assert.ok(!JSON.stringify(unknown).includes(sendEndTurnConfirmation));
     });

@@ -306,7 +306,9 @@ its server with a call timeout of 290 s (OpenCode ends any call at about 300 s,
 and both CLIs give up after 60 s without a timeout of the server's own). 25 s
 before that the bot stops sending, takes back what has not left yet, and tells
 the agent what was delivered, what is unknown and which items were not sent, so it
-sends only those in another call. An agent started before this version keeps its
+sends only those in another call. For a long text cut between its messages it quotes
+where the unsent rest starts. For a file whose upload did not finish it says so, since
+a slow connection would cut it off again. An agent started before this version keeps its
 60 s: its batches stop after 35 s. A long answer through `answer_request` follows
 the same rule.
 
