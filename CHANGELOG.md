@@ -4,7 +4,7 @@
 
 **Updating straight from a version older than 3.14 no longer cleans up the bot's old tool server name, `telegramBot`, in agents that are running at that moment.** An OpenCode folder whose agent was working can list the bot's tools twice until the bot next starts while that folder is idle. A Claude agent that was already running can be without the bot's tools until the bot stops it on idle (about an hour) and your next message starts it again. Updates from 3.14 or newer are not affected.
 
-**Text typed after `/claude` or `/opencode` is no longer lost when the topic's conversation sleeps.** `/claude fix the failing test` woke the agent but dropped the text without a word; so did a fresh Claude start, and a `/claude` or `/opencode` that returned to an earlier conversation. The text now reaches the agent like any message you send.
+**Text typed after `/claude` or `/opencode` now always reaches the agent, whether it sleeps, runs or starts fresh.** `/claude fix the failing test` woke a sleeping agent but dropped the text without a word; so did a fresh Claude start, and a `/claude` or `/opencode` that returned to an earlier conversation. An agent that was running only answered «already running». The text now goes to the agent like any message you send; without a text a running agent still answers «already running».
 
 ## 4.16.0 — 2026-12-24
 

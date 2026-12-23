@@ -9209,7 +9209,8 @@ command('mcp', async (_ctx, key) => {
  * (the button re-renders its keyboard ✓ + refreshes the pinned banner).
  *
  * Guards (in order): General topic → refuse; no binding → bind-required reply +
- * folder picker; already-active session → "already running". A self-greeting
+ * folder picker; already-active session → the typed text is sent to it, "already
+ * running" with none. A self-greeting
  * agent's `startAgentSession` returns `''` (Claude prints its own banner), so the
  * ready notice is shown only when there is text.
  *
@@ -9220,8 +9221,8 @@ command('mcp', async (_ctx, key) => {
  * (an agent button onto a shell, held ahead of its toast); without one the start
  * holds it itself once it knows.
  *
- * `startText` is what the person typed with the command: a fresh start of a backend that takes it sends it itself, and after any other
- * way the session came up — a sleeping conversation resumed, first of all — it is sent here, as a message of theirs (TGC-55).
+ * `startText` is what the person typed with the command: a fresh start of a backend that takes it sends it itself, and in every other
+ * case — the agent runs already, a sleeping conversation is resumed — it is sent here, as a message of theirs (TGC-55).
  */
 async function handleAgentStart(
   key: SessionKey,
@@ -9245,10 +9246,10 @@ async function handleAgentStart(
   // "Claude Code" is one user-facing choice with several backends (json-stream,
   // per-turn, the deprecated tmux-scrape); open the thread's picked backend, else the default.
   adapterName = resolveStartAdapterName(key, adapterName);
-  // The agent the topic runs is already up: say so before anything rebuilds the topic's record (its OpenCode login included).
+  // The agent the topic runs is already up: it gets the text, before anything rebuilds the topic's record (its OpenCode login included).
   if (getThreadAdapterNameRaw(key) === adapterName && getThreadAdapter(key).checkIsActive(key)) {
     ending?.release();
-    await replyToThread(key, t('agent.already_active', { label: getThreadAdapter(key).label }));
+    await finishAgentStart(key, getRunningAgentStartOutcome(key, args), startText);
     return;
   }
   // The other backend, with a conversation to hand over: ask first; the answer makes the switch.
@@ -9263,7 +9264,7 @@ async function handleAgentStart(
   // prompt reached the other backend: between the switch and that start no agent takes it, and the start's window belongs to an agent that
   // does not know the conversation (review 25 #1, own pass).
   const stopRefusingMessages = isLeavingConversation ? conversationEndings.refuseMessages(key) : null;
-  let started: { message: string; untakenText: string | null };
+  let started: AgentStartOutcome;
   try {
     if (isLeavingConversation) {
       await (ending ?? conversationEndings.hold(key)).run(switchAdapter);
@@ -9271,15 +9272,12 @@ async function handleAgentStart(
       ending?.release();
       await runCommandSessionTransition(key, switchAdapter);
     }
-    const adapter = getThreadAdapter(key);
-    if (adapter.checkIsActive(key)) {
-      await replyToThread(key, t('agent.already_active', { label: adapter.label }));
-      return;
-    }
     // A sleeping conversation is woken, not replaced (L-D4): `/new` is the fresh start. A first start is the conversation's one
     // transition too, and finds a session another trigger started meanwhile instead of starting a second one beside it.
     // A person's start: with a per-account cap set, its account is chosen with places (`applyPersonStartAccountChoice`).
-    if (getResumableSessionId(key) !== null) {
+    if (getThreadAdapter(key).checkIsActive(key)) {
+      started = getRunningAgentStartOutcome(key, args);
+    } else if (getResumableSessionId(key) !== null) {
       const ensured = await ensureAgentSession(key, { args, accountChoice: 'person' });
       started = {
         message: ensured.message,
@@ -9287,8 +9285,7 @@ async function handleAgentStart(
       };
     } else {
       started = await runCommandSessionTransition(key, async () => {
-        // Told like a start command on a live agent: its text is not sent.
-        if (getThreadAdapter(key).checkIsActive(key)) return { message: t('agent.already_active', { label: getThreadAdapter(key).label }), untakenText: null };
+        if (getThreadAdapter(key).checkIsActive(key)) return getRunningAgentStartOutcome(key, args);
         await applyPersonStartAccountChoice(key);
         const message = await startAgentSession(key, args);
         const adapter = getThreadAdapter(key);
@@ -9298,9 +9295,30 @@ async function handleAgentStart(
   } finally {
     stopRefusingMessages?.();
   }
-  if (started.message) await replyToThread(key, started.message);
   // After the refusal above is over: it would refuse the command's own text.
-  if (startText !== undefined && started.untakenText !== null) await deliverStartText(key, { ...startText, text: started.untakenText });
+  await finishAgentStart(key, started, startText);
+}
+
+/** How a start command ended: the line to post (empty for none), and the typed text nothing took yet (`getUntakenStartText`). */
+interface AgentStartOutcome {
+  message: string;
+  untakenText: string | null;
+}
+
+/**
+ * @description A start command that finds its agent running (or being started by another trigger): there is nothing to start, so the text
+ * typed with it goes to that agent. Only with nothing to send — no text, a raw shell — the person is told that it runs already.
+ */
+function getRunningAgentStartOutcome(key: SessionKey, text: string | undefined): AgentStartOutcome {
+  const adapter = getThreadAdapter(key);
+  const untakenText = getUntakenStartText({ text, adapter, isSessionUp: true, isFreshStart: false });
+  return { message: untakenText === null ? t('agent.already_active', { label: adapter.label }) : '', untakenText };
+}
+
+/** Post what the start command has to say and send the typed text the start did not take. */
+async function finishAgentStart(key: SessionKey, outcome: AgentStartOutcome, startText: StartCommandText | undefined): Promise<void> {
+  if (outcome.message) await replyToThread(key, outcome.message);
+  if (startText !== undefined && outcome.untakenText !== null) await deliverStartText(key, { ...startText, text: outcome.untakenText });
 }
 
 /** The text a person typed with a start command, and what a message of theirs is delivered with. */
@@ -9311,10 +9329,16 @@ interface StartCommandText {
 }
 
 /**
- * @description Send the text typed with a start command to the session that command brought up, exactly as the same text typed into the
- * topic is sent ({@link checkIsArrivalRoutedAtWrite}): it opens its request in a view with requests, and is told about if it is lost.
+ * @description Send the text typed with a start command to the topic's session — the one the command brought up or found running —, as
+ * the same text typed into the topic is sent ({@link checkIsArrivalRoutedAtWrite}): it opens its request in a view with requests, joins
+ * or answers what the agent is busy with, and is told about if it is lost.
  */
 async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs }: StartCommandText): Promise<void> {
+  // The tmux Claude's `/login` waits for its code: a prompt would press Escape first and end the sign-in, as a talker's would.
+  if (getThreadAdapter(key).isLoginPastePending?.(key)) {
+    await replyToThread(key, t('access.loginPendingForTalkerNotice'));
+    return;
+  }
   const intake: TopicRequestIntake = { source: 'text', requesterId };
   if (checkIsArrivalRoutedAtWrite(key)) {
     await deliverPromptDuringStartup(key, text, intake);

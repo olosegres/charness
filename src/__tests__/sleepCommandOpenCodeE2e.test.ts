@@ -8,6 +8,7 @@
  *   → `/sleep`: nothing runs, so it sleeps at once — the session's generation is aborted on the server, `/status` says it sleeps
  *   → the next message resumes the SAME session (no new one is created) and its prompt carries the sleep's note
  *   → asleep again, `/opencode <text>` resumes the SAME session too, and the text reaches it once (TGC-55: it was dropped)
+ *   → while that turn still runs, `/opencode <text>` sends its text into the session like any message
  *
  * The json-stream backend, the confirmation and what is removed or stopped: `sleepCommandE2e.test.ts`.
  *
@@ -175,8 +176,19 @@ describe('/sleep on an OpenCode topic end to end: built charness, fake Bot API, 
     assert.equal(woken.sessionId, sessionId, 'the same session id');
     assert.deepEqual(getTopicSessionIds(), sessionsBefore, 'no new session was created');
     assert.ok(!woken.text.includes('/opencode'), 'the agent reads the text, not the command');
-    // The command is over once the topic's next command is answered: a second copy of the text would have been sent by then.
-    await topic.sendAndAwaitReply('/status', '📊 Status');
-    assert.equal(fakeOpenCode.prompts.filter((prompt) => prompt.text.includes(startText)).length, 1, 'the text reached the agent once');
+
+    // The agent is awake and busy with that text: the next command's text goes into the same session, and nothing says «already running».
+    // The topic handles it once the first command is over, so a second copy of the first text would have been sent by then.
+    fakeOpenCode.emitSessionBusy(sessionId);
+    const sentAfter = topic.listMessages().length;
+    const awakeText = 'TASK-4 and the docs';
+    const sent = await sendPrompt(awakeText, '/opencode');
+    assert.equal(sent.sessionId, sessionId, 'the session that runs');
+    assert.deepEqual(getTopicSessionIds(), sessionsBefore, 'no new session was created');
+    assert.equal(fakeOpenCode.prompts.filter((prompt) => prompt.text.includes(startText)).length, 1, 'the first text reached the agent once');
+    // `/version` waits in the topic's queue (unlike `/status`), so the second command is over once it is answered.
+    await topic.sendAndAwaitReply('/version', 'Charness');
+    assert.equal(fakeOpenCode.prompts.filter((prompt) => prompt.text.includes(awakeText)).length, 1, 'the second text reached the agent once');
+    assert.ok(!topic.listMessages().slice(sentAfter).some((message) => message.text.includes('is already running here')), 'nothing says «already running»');
   });
 });

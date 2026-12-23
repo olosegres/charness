@@ -36,7 +36,8 @@
  *     steps (an address with a login is refused and deleted, the pasted key is deleted, neither reaches a bot
  *     message or the output trace), a tap that saves, a keyboard from before a hand edit that is refused, and a
  *     slash command that ends an armed step
- *   → `/claude <text>` starts the fake agent, and the text is its first prompt (TGC-55: the json-stream start dropped it); `/login` drives the out-of-band sign-in
+ *   → `/claude <text>` starts the fake agent, and the text is its first prompt (TGC-55: the json-stream start dropped it); sent again to
+ *     the agent that runs, the text reaches it too, and only a bare `/claude` answers «already running»; `/login` drives the out-of-band sign-in
  *     (`claude auth login` in a pty): the URL out, the pasted code in and its
  *     message deleted, the success notice; a pending `/login` no longer swallows
  *     the topic: a stray message is answered with a waiting hint, `/esc` cancels the
@@ -362,6 +363,10 @@ function getAgentPrompts(label: string): FakeClaudePrompt[] {
 
 /** The label of the text typed with `/claude` (TGC-55): the fake agent reads it as its first prompt. */
 const startTextLabel = 'START-55';
+/** The label of the text typed with `/claude` while the agent runs (TGC-55). */
+const awakeTextLabel = 'AWAKE-55';
+/** What a start command answers when the agent runs already and there is no text to send. */
+const alreadyRunningText = 'is already running here';
 
 function readLoginPid(): number {
   return Number(fs.readFileSync(path.join(authStateDir, 'login.pid'), 'utf8'));
@@ -1078,6 +1083,17 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     const prompts = getAgentPrompts(startTextLabel);
     assert.equal(prompts.length, 1, 'the text reached the agent once');
     assert.ok(prompts[0].text.includes(`${startTextLabel} [fake:answer] fix the test`), prompts[0].text);
+  });
+
+  it('the agent runs: a bare /claude says so, `/claude <text>` sends the text to it instead', async () => {
+    await topic.sendAndAwaitReply('/claude', alreadyRunningText);
+    const commandId = fakeTelegram.pushOperatorMessage(topicThreadId, `/claude ${awakeTextLabel} [fake:answer] now the docs`);
+    await getCharness().waitFor('the text to reach the running agent', agentStartTimeoutMs, () => getAgentTurns(awakeTextLabel).length > 0);
+    // The topic's queue is past the command once this is answered: a second copy, or a line of its own, would be out by then.
+    await topic.sendAndAwaitReply(barrierCommand, 'Not/AZone');
+    assert.equal(getAgentPrompts(awakeTextLabel).length, 1, 'the text reached the agent once');
+    assert.equal(getAgentTurns(awakeTextLabel)[0].pid, getAgentTurns(startTextLabel)[0].pid, 'the same process: nothing was restarted');
+    assert.ok(!topic.listMessages().some((message) => message.message_id > commandId && message.text.includes(alreadyRunningText)), 'the text was sent, so nothing says «already running»');
   });
 
   it('/login relays the sign-in link; the pasted code reaches the CLI, its message is deleted and the sign-in is confirmed', async () => {

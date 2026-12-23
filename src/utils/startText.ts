@@ -4,7 +4,7 @@ import { getBackendFamily } from './backendSwitchPlan';
 /**
  * @description The text typed with a start command (`/claude <text>`, `/opencode <text>`) that the start left to its command, which sends
  * it as the person's message (TGC-55). Only a FRESH start of a backend that takes the text itself (`isStartTextTakenOnFreshStart`) has
- * sent it; a resume, and a session another trigger brought up first, never saw it.
+ * sent it; a resume, and a session that was up already, never saw it.
  * @returns The text to send, or `null`: none was typed, it was sent, no session came up (the topic is told why), or the topic runs a
  * raw shell, which would execute it.
  */

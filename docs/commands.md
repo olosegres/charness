@@ -80,7 +80,10 @@ actually start an agent or terminal in the folder.
 ### `/claude`, `/opencode`, `/oc`
 
 Start agent in this topic's bound folder. Text typed after the command (`/claude fix the failing test`) goes to the
-agent as your first message, also when the topic's conversation sleeps and the command wakes it.
+agent like any message you send: as the first message of a new conversation, to a sleeping conversation the command
+wakes, and to an agent that is already running, even in the middle of its work. Without a text, a running agent only
+answers that it is already running. When the topic runs the other agent and has a conversation, the bot asks before
+switching, and the text goes along with the handed-over context.
 
 ### `/terminal`
 
