@@ -113,7 +113,7 @@ What a session leaves in `storage` (`sessionState.ts`) goes when the session is 
 - The model (`pickSummaryModel.ts`): the newest plain model of the session provider's cheap family — `openai` gpt-luna,
   `google` gemini-flash, `anthropic` and `claude-agent` claude-haiku; other providers have none and get the built-in result.
 - It is sent the intent and the numbered lines, at most 400,000 characters, in one call with no tools and no history
-  (`experimental.generate.text`, the provider's own credential). The session's model does not change.
+  (`experimental.generate.text`, the provider's own credential), ended after 60 s. The session's model does not change.
 - `read` goes through the file page by page with the built-in, so its permission rules hold. Under an "ask" rule answered
   "once", each page asks.
 - `webfetch` saves the whole page among OpenCode's saved tool outputs (`tool-output/tool_….md`, 0600): read back with no

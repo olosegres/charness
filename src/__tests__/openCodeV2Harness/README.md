@@ -25,6 +25,7 @@ No second harness: a piece of work that needs more extends this one.
   `error`, `hang`), captures every request whole (headers incl. the credential, body; `gzip` / `zstd` bodies decoded) and
   tells four kinds of call apart: `primary` (the script's queue; an empty queue is answered 500 and listed in `unscripted`),
   `title`, `compaction` (its last message starts a summary prompt) and `generate` (a one-off generation: no session header).
+  `hangingCount` tells whether the client left a hanging stream; `contextOverflowError` is the refusal of a context too long.
   The last three are answered by themselves unless a test queues an answer (`enqueueCompaction`, `enqueueGenerate`).
 - `eventStream.ts` — one `GET /api/event` subscription: parsed events in order, `waitFor(predicate)`, `ofSession(id)` (routing by
   `data.sessionID`, `data.form.sessionID` for forms), `toJsonl()` for fixtures. A stream that ends (server gone, malformed

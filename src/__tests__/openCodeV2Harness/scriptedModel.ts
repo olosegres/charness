@@ -137,6 +137,8 @@ export interface ScriptedModelServer {
   waitForPrimaryRequest(count: number, timeoutMs?: number): Promise<CapturedModelRequest>;
   /** The same for any kind of call. */
   waitForRequest(kind: ModelRequestKind, count: number, timeoutMs?: number): Promise<CapturedModelRequest>;
+  /** Streams that hang now: a client that goes away ends its own. */
+  hangingCount(): number;
   /** Ends every hanging stream normally (its text so far, then `response.completed`). */
   releaseHanging(): void;
   close(): Promise<void>;
@@ -229,6 +231,7 @@ export async function startScriptedModel(options: ScriptedModelOptions = {}): Pr
     pending: () => queue.length,
     waitForPrimaryRequest: (count, timeoutMs) => waitForRequest('primary', count, timeoutMs),
     waitForRequest,
+    hangingCount: () => hanging.size,
     releaseHanging: () => {
       for (const release of [...hanging]) release();
     },

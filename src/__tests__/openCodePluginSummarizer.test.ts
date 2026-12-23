@@ -62,17 +62,23 @@ describe('the part of a source one summary takes', () => {
 });
 
 describe('a cheap model that never answers', () => {
-  test('gives up after 60 s and says so', async (context) => {
+  test('gives up after 60 s, says so and stops the call', async (context) => {
     context.mock.timers.enable({ apis: ['setTimeout'] });
-    const silent = { experimental: { generate: { text: () => new Promise<{ text: string }>(() => {}) } } };
+    let signal: AbortSignal | undefined;
+    const silent = { experimental: { generate: { text: (_input: object, options?: { signal?: AbortSignal }) => {
+      signal = options?.signal;
+      return new Promise<{ text: string }>((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('stopped'))));
+    } } } };
     let summary: object | undefined;
     const pending = summarizeText(silent, { model: { providerID: 'openai', id: 'gpt-6-luna' }, subject: 'a.md', intent: 'x', numberedSource: '1: a' })
       .then((result) => { summary = result; });
     context.mock.timers.tick(59_999);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(summary, undefined);
+    assert.equal(signal?.aborted, false);
     context.mock.timers.tick(1);
     await pending;
     assert.deepEqual(summary, { isMade: false, reason: 'gpt-6-luna did not answer within 60 s' });
+    assert.equal(signal?.aborted, true);
   });
 });

@@ -100,13 +100,18 @@ export interface SummaryRequest {
 /** @description The summary, or in a few words why there is none. It never throws: the caller has the original to give. */
 export async function summarizeText(context: Pick<PluginContext, 'experimental'>, request: SummaryRequest): Promise<Summary> {
   const { model, subject, intent, numberedSource } = request;
+  const call = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   const expired = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), summaryTimeoutMs);
+    timer = setTimeout(() => {
+      resolve(undefined);
+      // Stopped, not only left alone: it would go on spending the account.
+      call.abort();
+    }, summaryTimeoutMs);
   });
   try {
     const answer = await Promise.race([
-      context.experimental.generate.text({ model, prompt: createSummaryPrompt(subject, intent, numberedSource) }),
+      context.experimental.generate.text({ model, prompt: createSummaryPrompt(subject, intent, numberedSource) }, { signal: call.signal }),
       expired,
     ]);
     if (answer === undefined) return { isMade: false, reason: `${model.id} did not answer within ${summaryTimeoutMs / 1000} s` };

@@ -243,7 +243,7 @@ export interface PluginContext {
   experimental: {
     generate: {
       /** One call of a model with this prompt alone: no tools, no history, no plugin hooks. */
-      text(input: { model: ModelRef; prompt: string }): Promise<{ text: string }>;
+      text(input: { model: ModelRef; prompt: string }, options?: { signal?: AbortSignal }): Promise<{ text: string }>;
     };
   };
   event: {
