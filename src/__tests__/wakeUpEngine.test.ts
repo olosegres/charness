@@ -83,6 +83,7 @@ interface EngineOverrides {
   progressFollowUpMs?: number;
   getScheduleWait?: (key: SessionKey, request: OpenRequestState) => RequestScheduleWait;
   getWakeUpRules?: (key: SessionKey) => WakeUpRuleSet;
+  checkIsTopicServed?: (key: SessionKey) => boolean;
 }
 
 function createEngine(ledger: RequestLedger, overrides: EngineOverrides = {}): RequestWakeUpEngine {
@@ -372,6 +373,65 @@ describe('silent turns', () => {
 
     assert.deepEqual(wakeUps, []);
     assert.deepEqual(alerts, [{ requestId: request.id, reason: 'wakeCap' }]);
+  });
+});
+
+describe('a request of a topic this instance does not serve now waits', () => {
+  let isServed: boolean;
+  beforeEach(() => { isServed = true; });
+
+  /** The topic is served again: the backstop wakes the request the ordinary way. */
+  async function assertWokenOnceServed(engine: RequestWakeUpEngine, ledger: RequestLedger, requestId: string): Promise<void> {
+    assert.equal(ledger.getNewestOpenRequest(topicKey)?.isWakeStopped, false, 'not given up');
+    assert.deepEqual(alerts, []);
+    isServed = true;
+    isWakeUpDeliverable = true;
+    probe = { isActive: true, isBusy: false, hasUnconsumedInput: false, isTurnEndBlocked: false };
+    nowMs += backstopMs;
+    await engine.sweepUnwatchedRequests();
+    assert.deepEqual(wakeUps.at(-1), { requestId, reason: 'backstop' });
+  }
+
+  it('the sweep passes over it, however old it gets, and wakes it once the topic is served', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, { checkIsTopicServed: () => isServed });
+    const request = await ledger.createRequest(topicKey, { kind: 'message', attributes: {} });
+    isServed = false;
+    isWakeUpDeliverable = false;
+    for (let sweep = 0; sweep < maxWakeUpsPerRequest + 2; sweep += 1) {
+      nowMs += backstopMs;
+      await engine.sweepUnwatchedRequests();
+    }
+    await engine.wakeAfterRestart(topicKey, { isLostWork: true });
+    assert.deepEqual(preparedFor, [], 'no session was asked for');
+    assert.deepEqual(wakeUps, []);
+    assert.equal(ledger.getNewestOpenRequest(topicKey)?.wakeCount ?? 0, 0, 'no wake-up is spent');
+    await assertWokenOnceServed(engine, ledger, request.id);
+  });
+
+  it('a watched turn that ends silent there decides nothing', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, { checkIsTopicServed: () => isServed });
+    const request = await ledger.createRequest(topicKey, { kind: 'message', attributes: {} });
+    await engine.trackForwardedTurn(topicKey, request.id, { isRequestPrompt: true });
+    isServed = false;
+    await endTurnSilently(engine);
+    assert.deepEqual(wakeUps, []);
+    assert.equal(ledger.getNewestOpenRequest(topicKey)?.silentTurnCount ?? 0, 0);
+    await assertWokenOnceServed(engine, ledger, request.id);
+  });
+
+  it('a wake-up on its way when the topic is closed gives nothing up', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger, { checkIsTopicServed: () => isServed });
+    const request = await ledger.createRequest(topicKey, { kind: 'message', attributes: {} });
+    duringWakeUpResume = async () => { isServed = false; };
+    isWakeUpDeliverable = false;
+    nowMs += backstopMs;
+    await engine.sweepUnwatchedRequests();
+    assert.equal(preparedFor.length, 1);
+    duringWakeUpResume = null;
+    await assertWokenOnceServed(engine, ledger, request.id);
   });
 });
 

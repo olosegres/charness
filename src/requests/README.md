@@ -554,6 +554,9 @@ match a process the prompt was not written to:
   is never told off as silent. Once the request is `progressFollowUpMaxAgeMs` (12 h) old no follow-up is armed
   after a progress note, and nothing else changes: not given up (no alert, `isWakeStopped` stays false — the task-agent slot
   and the issue updates stay), only the backstop wakes it then. Requests nobody watches get a backstop wake (`getRequestBackstopMs`).
+- **A topic this instance does not serve now** (`checkIsTopicServed`; `devOnlyTopic` / `ignoredTopics`): its requests wait. They are neither
+  swept nor woken, a turn that ends there decides nothing, and a wake that fails there is no `wakeFailed` give-up; once the topic is
+  served, the backstop takes them.
 - **A tracker's rules have no clock** (`WakeUpRuleSet` `tracker`, the engine's `getWakeUpRules` port; `bot.ts` gives it every
   non-Telegram conversation, a Telegram topic keeps `topic`). The agent's OWN pending work holds a tracker's turn open
   (`checkIsHeldByOwnWork` over the probe's `hasOwnPendingWork`: a background command or sub-agent, a session job, a finished task's

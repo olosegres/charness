@@ -399,6 +399,7 @@ describe('the wiring in bot.ts', () => {
   test('due jobs, limit waits and idle compactions of such a topic are held, and its name is left alone', () => {
     assert.match(botSource, /checkIsHeld: \(job\) => !checkIsTopicServed\(keyFromString\(job\.threadKey\)\),/);
     assert.match(botSource, /unservedTopicHold: \{ checkIsServed: checkIsTopicServed, fire: \(key\) => \{ void fireApiRetry\(key\); \} \},/);
+    assert.match(botSource, /new RequestWakeUpEngine\(\{[^]{0,4000}?\n {4}checkIsTopicServed,\n/);
     assert.match(botSource, /createCompaction\(\{[^]{0,4000}?\n {2}checkIsTopicServed,\n/);
     assert.match(botSource, /checkIsMarkableTopic: \(key\) => checkIsTelegramKey\(key\) && !checkIsGeneral\(key\) && checkIsTopicServed\(key\),/);
   });

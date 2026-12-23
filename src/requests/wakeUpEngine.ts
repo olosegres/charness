@@ -121,6 +121,12 @@ export interface RequestWakeUpEngineDeps {
    * request never waits for a schedule.
    */
   getScheduleWait?: (key: SessionKey, request: OpenRequestState) => RequestScheduleWait;
+  /**
+   * Whether this instance serves the conversation's topic now (`utils/topicIsolation.ts`). A request of one it does not serve WAITS: it is
+   * neither swept nor woken, a turn that ends there decides nothing, and a wake that fails there gives nothing up — once the topic is
+   * served, the backstop, counted from the request's last activity, takes it. Absent: every conversation is served.
+   */
+  checkIsTopicServed?: (key: SessionKey) => boolean;
   /** The rule set a conversation's turns end under (`WakeUpRuleSet`: a tracker's has no follow-up on a clock). Absent: a topic's for every conversation. */
   getWakeUpRules?: (key: SessionKey) => WakeUpRuleSet;
   now?: () => number;
@@ -318,6 +324,7 @@ export class RequestWakeUpEngine {
   async wakeAfterRestart(key: SessionKey, options: { isLostWork?: boolean } = {}): Promise<void> {
     // Another wake of the conversation already waits for its account's slot: it is woken by that one.
     if (this.wakesAwaitingSlot.has(keyToString(key))) return;
+    if (!this.checkIsServed(key)) return;
     const probe = this.deps.probeTurn(key);
     const nowMs = this.now();
     const woken: OpenRequestState[] = [];
@@ -921,8 +928,8 @@ export class RequestWakeUpEngine {
       return;
     }
     this.watched.delete(turn.requestId);
-    // A dead session is not a turn end: the backstop resumes it later.
-    if (turnState === 'sessionGone') return;
+    // A dead session is not a turn end: the backstop resumes it later. Nor is one in a topic that is not served: the request waits.
+    if (turnState === 'sessionGone' || !this.checkIsServed(turn.key)) return;
     await this.applyDecision(turn.key, request, this.decideWatchedTurnEnd(turn, request, probe));
   }
 
@@ -938,11 +945,12 @@ export class RequestWakeUpEngine {
       }
       for (const { key, request } of openRequests) {
         // A conversation whose wake waits for its account's slot is decided nothing meanwhile: no second wake, no give-up.
-        if (this.watched.has(request.id) || this.wakesAwaitingSlot.has(keyToString(key))) continue;
+        if (this.watched.has(request.id) || this.wakesAwaitingSlot.has(keyToString(key)) || !this.checkIsServed(key)) continue;
         // One conversation's failure must not stop the others from being swept.
         await this.sweepOpenRequest(key, request).catch((e) => logWakeUpFailure(`sweeping ${keyToString(key)}`, e));
       }
       for (const [conversationKey, entry] of [...this.answerTails]) {
+        if (!this.checkIsServed(entry.key)) continue;
         await this.sweepAnswerTail(conversationKey, entry).catch((e) => logWakeUpFailure(`the answer tail of ${conversationKey}`, e));
       }
     } finally {
@@ -997,6 +1005,11 @@ export class RequestWakeUpEngine {
     const gate = this.deps.coldWakeGate;
     const prepare = (): Promise<boolean> => this.deps.prepareWakeUpSession(key, message);
     return gate?.checkIsNeeded(key) ? this.runAfterWakeSlot(gate, key, prepare) : prepare();
+  }
+
+  /** Whether `key`'s topic is one this instance serves now; `true` when the port is not wired. */
+  private checkIsServed(key: SessionKey): boolean {
+    return this.deps.checkIsTopicServed?.(key) ?? true;
   }
 
   /** The rule set `key`'s conversation is woken under; a topic's when the port is not wired. */
@@ -1090,6 +1103,8 @@ export class RequestWakeUpEngine {
       if (retry) await this.deps.ledger.updateOpenRequest(updated.id, retry);
       return;
     }
+    // Its topic was closed while the wake was on its way: the request waits, nothing is given up.
+    if (!this.checkIsServed(key)) return;
     const stopped = await this.deps.ledger.updateOpenRequest(updated.id, { isWakeStopped: true, nextWakeAt: undefined });
     if (stopped) await this.raiseAlert(key, stopped, 'wakeFailed');
   }
