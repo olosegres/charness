@@ -1396,7 +1396,8 @@ declares yours ONCE, instance-wide, and every clock the bot touches follows:
 
 - **Schedules** fire at your wall-clock time. Changing the zone PRESERVES the
   wall clock — "9am" stays 9am rather than drifting by the offset — and every
-  job's next run is recomputed on the spot (an expired one-shot is dropped).
+  job's next run is recomputed on the spot (an expired one-shot is dropped). A run
+  that already came due and still waits — for a busy agent, say — is kept and runs.
 - **The agent** is told the current time and zone with each `/schedule` request,
   and carries the zone in its thread-context preamble, so "remind me tomorrow at
   9" resolves against your clock instead of the model's assumption.

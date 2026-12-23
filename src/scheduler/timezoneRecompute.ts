@@ -25,9 +25,11 @@ import type { ScheduleRecord } from './types';
  * leaves a paused job disarmed by design), but their stored `nextRunAt` must
  * still move: otherwise a later resume would arm a stale pre-change instant.
  *
- * A job that is due but HELD (its topic is not served now, `SchedulerEngine.checkIsHeldDue`)
- * is left exactly as it is: it owes a run the operator was promised, and deriving
- * the next one would lose it — a one-shot would be removed.
+ * A job that OWES a run (`SchedulerEngine.checkIsRunOwed`: held because its topic is
+ * not served, waiting for its turn, in delivery) is left exactly as it is: deriving
+ * the next run would lose the owed one — a one-shot would be removed, and a delivery
+ * whose job is gone never reaches the agent. When the owed run ends, its own
+ * bookkeeping derives the next one, already under the new zone.
  */
 
 /**
@@ -38,7 +40,7 @@ import type { ScheduleRecord } from './types';
  */
 export interface TimezoneRecomputeDeps {
   store: Pick<StateStore, 'getSchedules' | 'upsertSchedule' | 'removeSchedule' | 'flush'>;
-  engine: Pick<SchedulerEngine, 'armJob' | 'disarmJob' | 'checkIsHeldDue'>;
+  engine: Pick<SchedulerEngine, 'armJob' | 'disarmJob' | 'checkIsRunOwed'>;
   /** Current epoch ms. Injected so tests run on a fake clock. */
   now: () => number;
 }
@@ -48,7 +50,7 @@ export interface TimezoneRecomputeDeps {
  * @description What the pass did, for the `/timezone` confirmation line.
  * `recomputed` counts jobs whose `nextRunAt` was re-derived and persisted;
  * `removed` counts jobs dropped because the new computation left no future
- * occurrence at all. A held job is in neither.
+ * occurrence at all. A job that owes a run is in neither.
  */
 export interface TimezoneRecomputeResult {
   recomputed: number;
@@ -78,7 +80,7 @@ export async function recomputeSchedulesForTimezoneChange(
   let removed = 0;
 
   for (const record of records) {
-    if (record.isPaused !== true && engine.checkIsHeldDue(record.id)) continue;
+    if (record.isPaused !== true && engine.checkIsRunOwed(record.id)) continue;
     const action = getRebindResumeAction(record, nowMs);
     if (action.kind === 'remove') {
       await store.removeSchedule(record.id);

@@ -85,10 +85,12 @@ export interface SchedulerEngine {
   /** Cancel a job's timer if one is armed. Idempotent. */
   disarmJob(jobId: string): void;
   /**
-   * Whether the job is due and waits because its topic was not served ({@link SchedulerEngineDeps.checkIsHeld}) — still held, or served
-   * again and waiting for its turn. Its `nextRunAt` is the run it owes: a pass that recomputes next runs must leave it alone.
+   * Whether the job owes a run that came due and is not booked yet: held because its topic is not served
+   * ({@link SchedulerEngineDeps.checkIsHeld}), waiting for its turn among the topic's late runs, or in delivery (which may wait long
+   * for a busy agent). Its `nextRunAt` is that run: a pass that recomputes next runs must leave it alone — a one-shot would be removed,
+   * and a delivery whose job is gone writes nothing. The run's own bookkeeping computes the next one, by the clock of that moment.
    */
-  checkIsHeldDue(jobId: string): boolean;
+  checkIsRunOwed(jobId: string): boolean;
   /**
    * Boot replay: arm every persisted job and start one catch-up per missed run
    * (those of one topic one after another, those of different topics side by
@@ -120,8 +122,10 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
   const timers = new Map<string, NodeJS.Timeout>();
   /** jobIds whose delivery is currently in flight — the no-overlap guard. */
   const inFlight = new Set<string>();
-  /** jobIds found due while held, until they fire or are armed anew ({@link SchedulerEngine.checkIsHeldDue}); each is logged once. */
+  /** jobIds found due while held, until they fire or are armed anew; each is logged once. */
   const heldJobIds = new Set<string>();
+  /** jobIds waiting for their turn among their topic's late runs ({@link queueLateRun}), until it comes or they are armed anew. */
+  const queuedLateJobIds = new Set<string>();
   /** threadKey → the late run queued last for it (a catch-up, a released held job): the topic's next one starts after it. */
   const lastCatchUpByThread = new Map<string, Promise<void>>();
   /**
@@ -150,6 +154,7 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
   /** Queue a late run of the topic behind its earlier ones: two prompts must not reach one agent together. */
   function queueLateRun(record: ScheduleRecord): void {
     const { threadKey } = record;
+    queuedLateJobIds.add(record.id);
     const chain = trackChain(record.id, { startAfter: lastCatchUpByThread.get(threadKey) }).finally(() => {
       if (lastCatchUpByThread.get(threadKey) === chain) lastCatchUpByThread.delete(threadKey);
     });
@@ -206,6 +211,7 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
   function armJob(record: ScheduleRecord): void {
     // The record says anew when it runs: what it was held for is over.
     heldJobIds.delete(record.id);
+    queuedLateJobIds.delete(record.id);
     if (record.isPaused) {
       // Paused jobs stay disarmed silently — no ledger entry (a 'paused-skip'
       // is only for a fire attempt that races a pause, see onTimer).
@@ -232,6 +238,8 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
       // The armed timer has now fired; drop its handle so disarm is a no-op and
       // re-arms below install a clean one.
       timers.delete(jobId);
+      // Its turn, if it waited for one, has come.
+      queuedLateJobIds.delete(jobId);
 
       const record = store.getSchedules()[jobId];
       if (!record) {
@@ -280,9 +288,9 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
   /**
    * The turn of a late run in its topic's queue — a catch-up of the boot, or a held
    * job whose topic is served again. While it
-   * waited, something may have re-armed the job — a `/timezone` change recomputes
-   * every `nextRunAt` from now, a rebind of the topic resumes its jobs: the record
-   * then carries a next run in the future and a timer of its own. Firing it now
+   * waited, something may have re-armed the job — a rebind of the topic resumes its
+   * jobs (a `/timezone` change leaves a waiting one alone, {@link SchedulerEngine.checkIsRunOwed}):
+   * the record then carries a next run in the future and a timer of its own. Firing it now
    * would deliver a run nobody scheduled, and a second one when that timer comes
    * due, so such a job is left to its timer. The same holds once that timer has
    * fired: its delivery is in flight and its own bookkeeping owns the next run,
@@ -296,7 +304,10 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
     const record = store.getSchedules()[jobId];
     const isOwnedElsewhere = timers.has(jobId) || inFlight.has(jobId);
     const isLate = heldJobIds.has(jobId) || (record !== undefined && getCatchUpDecision({ nextRunAt: record.nextRunAt, nowMs: now() }) === 'fire-missed');
-    if (record && (isOwnedElsewhere || !isLate)) return;
+    if (record && (isOwnedElsewhere || !isLate)) {
+      queuedLateJobIds.delete(jobId);
+      return;
+    }
     await onTimer(jobId, true);
   }
 
@@ -509,9 +520,9 @@ export function createSchedulerEngine(deps: SchedulerEngineDeps): SchedulerEngin
     return randomBytes(runIdByteLength).toString('hex');
   }
 
-  function checkIsHeldDue(jobId: string): boolean {
-    return heldJobIds.has(jobId);
+  function checkIsRunOwed(jobId: string): boolean {
+    return heldJobIds.has(jobId) || queuedLateJobIds.has(jobId) || inFlight.has(jobId);
   }
 
-  return { armJob, disarmJob, checkIsHeldDue, rearmAll, whenIdle, shutdown };
+  return { armJob, disarmJob, checkIsRunOwed, rearmAll, whenIdle, shutdown };
 }

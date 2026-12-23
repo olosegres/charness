@@ -497,7 +497,7 @@ describe('schedulerEngine', () => {
     try {
       engine.rearmAll();
       await yieldMacrotasks();
-      // What `/timezone` (or a rebind of the topic) does to a job: its next run is recomputed from now, persisted and armed.
+      // What a rebind of the topic does to a job: its next run is recomputed from now, persisted and armed.
       const rearmed: ScheduleRecord = { ...store.getSchedules()[queued.record.id], nextRunAt: rearmedDueAt };
       await store.upsertSchedule(rearmed);
       engine.armJob(rearmed);
@@ -930,6 +930,80 @@ describe('schedulerEngine', () => {
     await engine.whenIdle();
     assert.deepEqual(getDelivered().sort(), ['often', 'once']);
     assert.ok(caps.deliverCalls.every(({ fireContext }) => fireContext.kind === 'catch-up'));
+  });
+
+  it('a zone change while a one-shot waits for its busy agent keeps the job, and its prompt reaches the agent', async () => {
+    const store = await newStore();
+    const startMs = new Date(2026, 5, 6, 10, 0, 0).getTime();
+    const created = await createScheduleForThread(store, {
+      threadKey: threadA, name: 'once', spec: { kind: 'once', onceAtIso: new Date(startMs + 60_000).toISOString() }, prompt: 'go', createdBy: 'user', nowMs: startMs,
+    });
+    assert.ok(created.ok);
+    const jobId = created.record.id;
+    const clock = createFakeClock(startMs);
+    const caps = createCaptures();
+    caps.hangJobDelivery(jobId);
+    const promptsWritten: string[] = [];
+    const engine = createSchedulerEngine({
+      store, ledger: caps.ledger,
+      // As the real delivery (`delivery.ts` `checkIsJobPresent`): once the agent is free, a job that is gone writes nothing.
+      deliver: async (job, fireContext) => {
+        const outcome = await caps.deliver(job, fireContext);
+        if (store.getSchedules()[job.id] === undefined) return { status: 'failed', error: 'the job was removed' };
+        promptsWritten.push(job.prompt);
+        return outcome;
+      },
+      now: clock.now, setTimeoutFn: clock.setTimeoutFn, clearTimeoutFn: clock.clearTimeoutFn,
+    });
+    engine.armJob(created.record);
+    clock.tick(60_000);
+    await yieldMacrotasks();
+    assert.equal(caps.deliverCalls.length, 1, 'its delivery is under way');
+    clock.tick(60_000);
+
+    assert.deepEqual(await recomputeSchedulesForTimezoneChange({ store, engine, now: clock.now }), { recomputed: 0, removed: 0 });
+    assert.equal(store.getSchedules()[jobId]?.nextRunAt, created.record.nextRunAt, 'still there, still due');
+    assert.deepEqual(promptsWritten, []);
+
+    caps.resolveJobDelivery(jobId);
+    await engine.whenIdle();
+    assert.deepEqual(promptsWritten, ['go']);
+    assert.equal(store.getSchedules()[jobId], undefined, 'spent once delivered');
+    assert.equal(clock.pendingCount, 0);
+  });
+
+  it('a zone change while a boot catch-up waits behind another one of its topic keeps it: it still runs, once', async () => {
+    const store = await newStore();
+    const startMs = new Date(2026, 5, 6, 10, 0, 0).getTime();
+    const createJob = async (name: string, spec: ScheduleSpec): Promise<ScheduleRecord> => {
+      const created = await createScheduleForThread(store, { threadKey: threadA, name, spec, prompt: 'go', createdBy: 'user', nowMs: startMs });
+      assert.ok(created.ok);
+      return created.record;
+    };
+    const first = await createJob('first', everyFiveMinutes);
+    const oneShot = await createJob('once', { kind: 'once', onceAtIso: new Date(startMs + 60_000).toISOString() });
+    const recurring = await createJob('often', everyFiveMinutes);
+    const clock = createFakeClock(startMs + 60 * 60_000);
+    const caps = createCaptures();
+    caps.hangJobDelivery(first.id);
+    const engine = createSchedulerEngine({
+      store, ledger: caps.ledger, deliver: caps.deliver,
+      now: clock.now, setTimeoutFn: clock.setTimeoutFn, clearTimeoutFn: clock.clearTimeoutFn,
+    });
+    engine.rearmAll();
+    await yieldMacrotasks();
+    assert.deepEqual(caps.deliverCalls.map(({ job }) => job.name), ['first']);
+
+    assert.deepEqual(await recomputeSchedulesForTimezoneChange({ store, engine, now: clock.now }), { recomputed: 0, removed: 0 });
+    assert.ok(store.getSchedules()[oneShot.id], 'the waiting one-shot is kept');
+
+    caps.resolveJobDelivery(first.id);
+    await engine.whenIdle();
+    assert.deepEqual(caps.deliverCalls.map(({ job, fireContext }) => [job.name, fireContext.kind]), [['first', 'catch-up'], ['once', 'catch-up'], ['often', 'catch-up']]);
+    assert.equal(store.getSchedules()[oneShot.id], undefined, 'spent');
+    // Owed no more: the next zone change recomputes both recurring jobs.
+    assert.deepEqual(await recomputeSchedulesForTimezoneChange({ store, engine, now: clock.now }), { recomputed: 2, removed: 0 });
+    assert.ok((store.getSchedules()[recurring.id]?.nextRunAt ?? 0) > clock.now());
   });
 
   it('a run that failed because its topic was closed while it waited stays due and fires again once the topic is served', async () => {

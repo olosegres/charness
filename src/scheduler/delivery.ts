@@ -656,8 +656,9 @@ async function deliverCheck(deps: ScheduleDeliveryDeps, job: ScheduleRecord, tra
     { trackerLabel },
   );
   // The wake reached a session but not the agent — a startup window dropped it, its write failed: nothing else tells the agent, and the
-  // flag would keep every later failing run quiet. The same when the topic was closed meanwhile: the run is held, and fires again. Cleared, the next failing run alerts and wakes it again. A session that could not be
-  // started (or no agent, no folder) keeps the flag: its alert stands, and the next runs would only repeat it.
+  // flag would keep every later failing run quiet. Cleared, the next failing run alerts and wakes it again. A session that could not be
+  // started (or no agent, no folder) keeps the flag: its alert stands, and the next runs would only repeat it. A topic closed meanwhile
+  // clears it too: the run is held, and fires again once the topic is served.
   if (!posted.ok && (posted.reason === 'forward-failed' || posted.reason === 'not-served')) await deps.setCheckFailing(job.id, false);
   return getDeliveryOutcome(job, posted);
 }
