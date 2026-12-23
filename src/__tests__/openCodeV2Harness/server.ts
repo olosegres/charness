@@ -301,7 +301,7 @@ async function startOnStore(store: LiveStore, options: OpenCodeV2ServerOptions, 
 }
 
 /** @description The store's global config: the scripted provider as the default model, updates off, plus the test's own. */
-function writeConfig(configHome: string, modelBaseUrl: string, options: OpenCodeV2ServerOptions): void {
+export function writeConfig(configHome: string, modelBaseUrl: string, options: Pick<OpenCodeV2ServerOptions, 'config' | 'plugins'> = {}): void {
   const extra = options.config ?? {};
   const extraProviders = typeof extra.providers === 'object' && extra.providers !== null ? extra.providers : {};
   const config: Record<string, unknown> = {

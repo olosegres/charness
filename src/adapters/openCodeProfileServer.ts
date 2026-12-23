@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
-import { createServer } from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { writeJsonFileAtomically } from '../configDirFile';
@@ -20,6 +19,7 @@ import {
   type ExternalProcessIdentity,
 } from '../installManager';
 import { openCodeConfigDirEnvName } from '../utils/agentPlugin';
+import { reserveLoopbackPort } from '../utils/reserveLoopbackPort';
 import { sleep } from '../utils';
 import { installOpenCodeCompactPlugin } from '../utils/openCodeCompactPlugin';
 import { getOpenCodeProfileEnv, type OpenCodeProfile } from '../utils/openCodeProfiles';
@@ -69,17 +69,6 @@ function readServerRecord(file: string): ProfileServerRecord | null {
     if (error instanceof SyntaxError || (error instanceof Error && 'code' in error && error.code === 'ENOENT')) return null;
     throw error;
   }
-}
-
-function reserveLoopbackPort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', () => {
-      const address = probe.address();
-      probe.close(() => typeof address === 'object' && address !== null ? resolve(address.port) : reject(new Error('No OpenCode port')));
-    });
-  });
 }
 
 function getEndpoint(record: ProfileServerRecord): string {

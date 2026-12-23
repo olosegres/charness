@@ -16,6 +16,13 @@ import { resolveDataDir } from '../state';
 import { appendDiagLog } from '../diagLog';
 import { sleep } from '../utils';
 import { AgentBackendUnavailableError } from './backendUnavailableError';
+import { getValidatedOpenCodeUrl } from '../utils/getValidatedOpenCodeUrl';
+import {
+  getOpenCodeServerRestartRetryDelayMs,
+  mislaunchedServerRecheckDelayMs,
+  openCodeServerRestartRetryBudgetMs,
+  openCodeServerRestartRetryDelaysMs,
+} from '../utils/openCodeServerRestartRetry';
 import {
   checkIsEventForSession,
   checkShouldLogDrop,
@@ -1261,34 +1268,6 @@ export function applyOpenCodeStatusEvent(
  */
 const apiRequestTimeoutMs = 30_000;
 
-/**
- * @description Validate `OPENCODE_URL`. SSRF guard for audit S7 / #34:
- * an operator-controlled env var was previously trusted verbatim, so a
- * misconfigured `OPENCODE_URL=http://169.254.169.254/` (or similar
- * metadata endpoint) would route every adapter call to that host. We
- * restrict the scheme to http/https and the host to loopback unless
- * `OPENCODE_ALLOW_REMOTE=1` opts in.
- */
-function validateOpenCodeUrl(raw: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Error(`OPENCODE_URL is not a valid URL: ${raw}`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`OPENCODE_URL must use http(s); got ${parsed.protocol}`);
-  }
-  const host = parsed.hostname;
-  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-  if (!isLoopback && process.env.OPENCODE_ALLOW_REMOTE !== '1') {
-    throw new Error(
-      `OPENCODE_URL points at non-loopback host ${host}; set OPENCODE_ALLOW_REMOTE=1 to allow remote OpenCode servers`,
-    );
-  }
-  return parsed.origin + parsed.pathname.replace(/\/$/, '');
-}
-
 /** Cache for available models from OpenCode CLI */
 let cachedModels: string[] | null = null;
 let modelsCacheTime = 0;
@@ -1552,45 +1531,7 @@ export function getSchedulerMcpRetryDelayMs(attempt: number): number | null {
   return schedulerMcpRetryDelaysMs[attempt] ?? null;
 }
 
-/**
- * Pauses before each retry of a failed attempt to bring the OpenCode server up
- * (a restart, or a session start / resume that finds it down). An attempt can
- * fail transiently — the binary missing (`spawn opencode ENOENT`), a server not
- * ready in time on a loaded machine; one attempt used to tear every active
- * session down and show the raw error.
- */
-export const openCodeServerRestartRetryDelaysMs: readonly number[] = [2_000, 5_000, 10_000, 15_000, 20_000];
-
-/**
- * The bound on the retries, counted from the first attempt: no retry is paused
- * for once it would start past this. An attempt that waits out the server
- * readiness probe takes ~15 s, so the bound — not the pause list — is what keeps
- * a hopeless start from holding the topics for minutes.
- */
-export const openCodeServerRestartRetryBudgetMs = 60_000;
-
-/**
- * How long {@link OpenCodeAdapter.replaceMislaunchedServer} waits before it looks again at a server it must replace while a
- * session works in it: a plain instance boots rarely, so "the next boot" alone could leave a server without a password open
- * for days.
- */
-export const mislaunchedServerRecheckDelayMs = 10 * 60_000;
-
-/**
- * @description The pause before retry number `retryIndex` (0-based), or
- * `null` once the pauses are used up or the retry would start past `budgetMs`
- * after the first attempt began (`elapsedMs` ago).
- */
-export function getOpenCodeServerRestartRetryDelayMs(
-  retryIndex: number,
-  elapsedMs: number,
-  delaysMs: readonly number[] = openCodeServerRestartRetryDelaysMs,
-  budgetMs: number = openCodeServerRestartRetryBudgetMs,
-): number | null {
-  const delayMs = delaysMs[retryIndex];
-  if (delayMs === undefined || elapsedMs + delayMs > budgetMs) return null;
-  return delayMs;
-}
+export { getOpenCodeServerRestartRetryDelayMs, mislaunchedServerRecheckDelayMs, openCodeServerRestartRetryBudgetMs, openCodeServerRestartRetryDelaysMs };
 
 /**
  * @description The installManager calls one attempt to bring the server up
@@ -2002,7 +1943,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   constructor(private readonly profile?: OpenCodeProfile) {
     super();
     // Audit S7 / #34: SSRF guard on OPENCODE_URL before any fetch runs.
-    this.baseUrl = validateOpenCodeUrl(process.env.OPENCODE_URL || defaultOpenCodeUrl);
+    this.baseUrl = getValidatedOpenCodeUrl(process.env.OPENCODE_URL || defaultOpenCodeUrl);
 
     // Listen for unexpected server crashes (OOM kill, segfault, etc.)
     if (profile) {

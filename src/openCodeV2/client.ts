@@ -15,6 +15,8 @@
  * `@opencode/client` (its types bring Effect 4 schemas into the build). Only the fields the bot reads are typed; the rest stays.
  */
 
+import { sleep } from '../utils';
+
 /** A folder a session lives in, as the server returns it. */
 export interface OpenCodeV2Location {
   directory: string;
@@ -64,6 +66,8 @@ export interface OpenCodeV2ModelInfo {
   providerID: string;
   name: string;
   family?: string;
+  /** `chat`, `embedding`, …; a model from a config file has none. */
+  type?: string;
   status: 'alpha' | 'beta' | 'deprecated' | 'active';
   enabled: boolean;
   variants: OpenCodeV2ModelVariant[];
@@ -111,6 +115,8 @@ export interface OpenCodeV2ClientOptions {
   password: string;
   /** Deadline of one call (default 30 s); a stream is not subject to it. */
   timeoutMs?: number;
+  /** How long {@link OpenCodeV2Client.listModels} waits for a folder's catalog to load (default 5 s). */
+  catalogWaitMs?: number;
   fetch?: typeof fetch;
 }
 
@@ -131,6 +137,9 @@ const serverUsername = 'opencode';
 const defaultTimeoutMs = 30_000;
 /** Tries of a call a connection error may repeat: after a server restart the first one can meet the old process's socket. */
 const connectionTries = 3;
+/** The server loads a folder's catalog on its first request and answers an empty list until then (measured: under half a second). */
+const defaultCatalogWaitMs = 5_000;
+const catalogPollMs = 200;
 
 /**
  * @description `fetchImpl(url, …)`, tried again while it fails before any answer: `fetch` rejects with a `TypeError` for a
@@ -167,12 +176,14 @@ export class OpenCodeV2Client {
   readonly authorization: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly catalogWaitMs: number;
 
   constructor(options: OpenCodeV2ClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
     this.authorization = getOpenCodeV2Authorization(options.password);
     this.timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
     this.fetchImpl = options.fetch ?? fetch;
+    this.catalogWaitMs = options.catalogWaitMs ?? defaultCatalogWaitMs;
   }
 
   /** @description One call; resolves with `data` of the envelope (or the body as sent with `isUnwrapped`). */
@@ -246,6 +257,11 @@ export class OpenCodeV2Client {
     return this.listAll<OpenCodeV2Message>(`/api/session/${encodeURIComponent(sessionId)}/message`, { limit: options.limit, type: options.type, order: 'desc' }, maxItems);
   }
 
+  /** @description The sessions that run an execution now, by id. */
+  getActiveSessions(): Promise<Record<string, { type: string }>> {
+    return this.request<Record<string, { type: string }>>('GET', '/api/session/active');
+  }
+
   /** @description One message of the session's history; `null` when the history does not hold it. */
   async getMessage(sessionId: string, messageId: string): Promise<OpenCodeV2Message | null> {
     try {
@@ -287,9 +303,18 @@ export class OpenCodeV2Client {
     await this.request<undefined>('POST', `/api/session/${encodeURIComponent(sessionId)}/model`, { body: { model }, isUnwrapped: true });
   }
 
-  /** @description The chat models a folder may use (the catalog of the topic model picker and `/workers`). */
-  listModels(directory: string): Promise<OpenCodeV2ModelInfo[]> {
-    return this.request<OpenCodeV2ModelInfo[]>('GET', '/api/model', { locationDirectory: directory });
+  /**
+   * @description The chat models a folder may use (the catalog of the topic model picker and `/workers`); no folder = the
+   * server's own. An empty answer is asked again until the catalog is loaded or `catalogWaitMs` passed.
+   */
+  async listModels(directory?: string): Promise<OpenCodeV2ModelInfo[]> {
+    const deadline = Date.now() + this.catalogWaitMs;
+    let models = await this.request<OpenCodeV2ModelInfo[]>('GET', '/api/model', { locationDirectory: directory });
+    while (models.length === 0 && Date.now() < deadline) {
+      await sleep(catalogPollMs);
+      models = await this.request<OpenCodeV2ModelInfo[]>('GET', '/api/model', { locationDirectory: directory });
+    }
+    return models;
   }
 }
 

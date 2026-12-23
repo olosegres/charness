@@ -337,6 +337,15 @@ export function listOpenCodeProviderKeyVariables(provider: string, catalog: Open
 }
 
 /**
+ * @description Every variable any provider's key may be read from: of the featured providers and of those in OpenCode's own models
+ * cache ({@link listOpenCodeProviderKeyVariables} per provider). For a server that takes its logins from its own store only.
+ */
+export function listAllOpenCodeProviderKeyVariables(env: NodeJS.ProcessEnv = process.env): string[] {
+  const providers = new Set([...Object.keys(featuredProviderKeyVariables), ...readModelsCacheKeyVariables(env).keys()]);
+  return [...new Set([...providers].flatMap((provider) => listOpenCodeProviderKeyVariables(provider, null, env)))];
+}
+
+/**
  * @description What a process on an OpenCode account must not inherit ({@link OpenCodeWorkerAccount.unsetEnv}): the bot's own OpenCode
  * variables and, unless the account is a store login that lives on its variable (`isKeyFromEnv`), its provider's key variables.
  */

@@ -55,13 +55,30 @@ describe('the client', () => {
 
   test('create puts the folder in the body; the model catalog asks with location[directory] in the query', async () => {
     const { fetch, requests } = createFetch((request) => (request.url.includes('/api/model') ? json({ location: { directory: '/w/a' }, data: [] }) : json({ data: { id: 'ses_1', location: { directory: '/w/a b' } } })));
-    const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch });
+    const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch, catalogWaitMs: 0 });
     const session = await client.createSession({ directory: '/w/a b', title: 'T' });
     assert.equal(session.id, 'ses_1');
     assert.deepEqual(requests[0].body, { title: 'T', location: { directory: '/w/a b' } });
     assert.equal(requests[0].method, 'POST');
     assert.deepEqual(await client.listModels('/w/a b'), []);
     assert.equal(requests[1].url, 'http://h/api/model?location%5Bdirectory%5D=%2Fw%2Fa%20b');
+  });
+
+  test('the model list of a folder the server has not loaded yet is asked again until it arrives, within a bound', async () => {
+    let calls = 0;
+    const booting = createFetch(() => {
+      calls += 1;
+      return json({ data: calls < 3 ? [] : [{ id: 'm', providerID: 'p' }] });
+    });
+    const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch: booting.fetch });
+    assert.equal((await client.listModels('/w')).length, 1);
+    assert.equal(calls, 3);
+
+    const none = createFetch(() => json({ data: [] }));
+    const startedAt = Date.now();
+    assert.deepEqual(await new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch: none.fetch, catalogWaitMs: 500 }).listModels('/w'), []);
+    assert.ok(none.requests.length > 1, 'asked again');
+    assert.ok(Date.now() - startedAt < 3_000, 'gave up at the bound');
   });
 
   test('a query leaves out unset values and encodes the rest', () => {

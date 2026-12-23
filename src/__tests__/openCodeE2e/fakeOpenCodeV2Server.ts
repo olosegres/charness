@@ -1,0 +1,213 @@
+/**
+ * @description A stand-in for the OpenCode 2 server in the flows and unit tests, beside V1's `fakeOpenCodeServer.ts`. Its
+ * answers have the shapes recorded from the pinned binary through the live harness (`openCodeV2Harness/`). It serves the base
+ * the bot calls so far:
+ *
+ *   • `GET /api/info` — the version (the pin unless a test says otherwise);
+ *   • `POST /api/session`, `GET /api/session?directory=`, `GET /api/session/:id`, `GET /api/session/active`;
+ *   • `GET /api/model` — the catalog, for the folder of `location[directory]` or the server's own;
+ *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits.
+ *
+ * It refuses what the real server would silently ignore: a folder given any other way than the API's (`location` in the body,
+ * `location[directory]` in the query) is answered `400`. An `/api/*` route that is not modelled is `404` AND listed in
+ * `unhandled`, so a test can assert the bot asked for nothing the fake does not know. Any other path answers a web page, as
+ * the real server does. Loopback only.
+ */
+
+import { randomBytes } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as http from 'node:http';
+import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
+
+export interface FakeOpenCodeV2Model {
+  providerID: string;
+  id: string;
+  name?: string;
+  type?: string;
+  enabled?: boolean;
+  variants?: string[];
+}
+
+export interface FakeOpenCodeV2Session {
+  id: string;
+  directory: string;
+  title?: string;
+  created: number;
+}
+
+export interface FakeOpenCodeV2Request {
+  method: string;
+  path: string;
+  query: Record<string, string>;
+  body: unknown;
+}
+
+export interface FakeOpenCodeV2Options {
+  password: string;
+  version?: string;
+  models?: FakeOpenCodeV2Model[];
+}
+
+export interface FakeOpenCodeV2Server {
+  readonly url: string;
+  readonly requests: FakeOpenCodeV2Request[];
+  /** `METHOD /path` of every `/api/*` call the fake does not model. */
+  readonly unhandled: string[];
+  readonly sessions: FakeOpenCodeV2Session[];
+  /** What `/api/model` lists from now on. */
+  setModels(models: FakeOpenCodeV2Model[]): void;
+  /** Send one event to every open stream. */
+  emit(type: string, data: Record<string, unknown>, directory?: string): void;
+  close(): Promise<void>;
+}
+
+const defaultModels: FakeOpenCodeV2Model[] = [{ providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4', variants: ['low', 'high'] }];
+
+function createId(prefix: string): string {
+  return `${prefix}_${randomBytes(13).toString('hex')}`;
+}
+
+function readBody(request: http.IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    request.on('error', reject);
+  });
+}
+
+/** @description Start the fake on a free loopback port. */
+export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options): Promise<FakeOpenCodeV2Server> {
+  const version = options.version ?? pinnedOpenCodeV2Version;
+  const authorization = `Basic ${Buffer.from(`opencode:${options.password}`).toString('base64')}`;
+  let models = options.models ?? defaultModels;
+  const requests: FakeOpenCodeV2Request[] = [];
+  const unhandled: string[] = [];
+  const sessions: FakeOpenCodeV2Session[] = [];
+  const streams = new Set<http.ServerResponse>();
+  let url = '';
+
+  const answerJson = (response: http.ServerResponse, status: number, body: unknown) => {
+    response.writeHead(status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(body));
+  };
+  const answerError = (response: http.ServerResponse, status: number, tag: string, message: string) => answerJson(response, status, { _tag: tag, message });
+  const sendFrame = (response: http.ServerResponse, event: Record<string, unknown>) => response.write(`data: ${JSON.stringify(event)}\n\n`);
+  const getSessionInfo = (session: FakeOpenCodeV2Session) => ({
+    id: session.id,
+    projectID: 'fake-project',
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: session.created, updated: session.created },
+    ...(session.title === undefined ? {} : { title: session.title }),
+    location: { directory: session.directory },
+  });
+  const checkIsFolder = (directory: string) => fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory() === true;
+  const answerUnknownLocation = (response: http.ServerResponse, directory: string) => answerError(response, 404, 'LocationNotFoundError', `Location not found: ${directory}`);
+
+  function handleModels(response: http.ServerResponse, query: Record<string, string>): void {
+    if (query.directory !== undefined) return answerError(response, 400, 'InvalidRequestError', 'a folder view takes location[directory]');
+    const directory = query['location[directory]'] ?? process.cwd();
+    if (!checkIsFolder(directory)) return answerUnknownLocation(response, directory);
+    answerJson(response, 200, {
+      location: { directory },
+      data: models.map((model) => ({
+        id: model.id,
+        modelID: model.id,
+        providerID: model.providerID,
+        ...(model.type === undefined ? {} : { type: model.type }),
+        name: model.name ?? model.id,
+        variants: (model.variants ?? []).map((id) => ({ id })),
+        status: 'active',
+        enabled: model.enabled ?? true,
+        limit: { context: 200_000, output: 32_000 },
+      })),
+    });
+  }
+
+  function handleCreateSession(response: http.ServerResponse, body: unknown): void {
+    const record = typeof body === 'object' && body !== null ? body : {};
+    const location: unknown = Reflect.get(record, 'location');
+    const directory: unknown = typeof location === 'object' && location !== null ? Reflect.get(location, 'directory') : undefined;
+    if (typeof directory !== 'string') return answerError(response, 400, 'InvalidRequestError', 'a session is created with location.directory');
+    if (!checkIsFolder(directory)) return answerUnknownLocation(response, directory);
+    const id: unknown = Reflect.get(record, 'id');
+    const title: unknown = Reflect.get(record, 'title');
+    let session = sessions.find((entry) => entry.id === id);
+    if (!session) {
+      session = { id: typeof id === 'string' ? id : createId('ses'), directory, created: Date.now(), ...(typeof title === 'string' ? { title } : {}) };
+      sessions.push(session);
+    }
+    answerJson(response, 200, { data: getSessionInfo(session) });
+  }
+
+  async function handle(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
+    const target = new URL(request.url ?? '/', 'http://fake');
+    const method = request.method ?? 'GET';
+    const query = Object.fromEntries(target.searchParams);
+    const text = await readBody(request);
+    const body: unknown = text ? JSON.parse(text) : undefined;
+    requests.push({ method, path: target.pathname, query, body });
+    if (request.headers.authorization !== authorization) return answerError(response, 401, 'UnauthorizedError', 'Authentication required');
+    if (!target.pathname.startsWith('/api/')) {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end('<!doctype html><html><body>OpenCode</body></html>');
+      return;
+    }
+    const route = `${method} ${target.pathname}`;
+    if (route === 'GET /api/info') return answerJson(response, 200, { version, pid: process.pid, hostname: 'localhost', urls: [url] });
+    if (route === 'GET /api/event') {
+      response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      streams.add(response);
+      response.on('close', () => streams.delete(response));
+      sendFrame(response, { id: createId('evt'), type: 'server.connected', data: {} });
+      return;
+    }
+    if (route === 'GET /api/model') return handleModels(response, query);
+    if (route === 'POST /api/session') return handleCreateSession(response, body);
+    if (route === 'GET /api/session/active') return answerJson(response, 200, { data: {} });
+    if (route === 'GET /api/session') {
+      const listed = sessions.filter((session) => query.directory === undefined || session.directory === query.directory);
+      // Newest first, one page: the flows hold far fewer sessions than the bot's page size.
+      return answerJson(response, 200, { data: [...listed].reverse().map(getSessionInfo), cursor: {} });
+    }
+    const sessionRoute = /^GET \/api\/session\/(ses_[^/]+)$/.exec(route);
+    if (sessionRoute) {
+      const session = sessions.find((entry) => entry.id === sessionRoute[1]);
+      return session ? answerJson(response, 200, { data: getSessionInfo(session) }) : answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionRoute[1]}`);
+    }
+    unhandled.push(route);
+    response.writeHead(404);
+    response.end();
+  }
+
+  const server = http.createServer((request, response) => {
+    handle(request, response).catch((error: unknown) => answerError(response, 500, 'UnknownError', String(error)));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address !== 'object') throw new Error('the fake OpenCode 2 server has no port');
+  url = `http://127.0.0.1:${address.port}`;
+
+  return {
+    url,
+    requests,
+    unhandled,
+    sessions,
+    setModels: (next) => {
+      models = next;
+    },
+    emit: (type, data, directory) => {
+      const event = { id: createId('evt'), created: Date.now(), type, ...(directory === undefined ? {} : { location: { directory } }), data };
+      for (const stream of streams) sendFrame(stream, event);
+    },
+    close: () => new Promise((resolve) => {
+      for (const stream of streams) stream.end();
+      server.close(() => resolve());
+      server.closeAllConnections();
+    }),
+  };
+}

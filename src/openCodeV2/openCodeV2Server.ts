@@ -1,0 +1,487 @@
+/**
+ * @description The bot's OpenCode 2 server: where its binary and store are, the environment it runs in, and its life — start,
+ * adopt after a bot restart, replace when its settings change, restart after a crash.
+ *
+ *   binary  `DATA_DIR/tools/opencode/<pin>/opencode`; absent = «not installed» (the bot never takes an `opencode` from PATH)
+ *   store   `DATA_DIR/opencode2/stores/default/{data,state,config,cache,tmp}` (0700), its four `XDG_*_HOME` and `TMPDIR`, the
+ *           database named by `OPENCODE_DB` — with only a password OpenCode 2 opens OpenCode 1's `opencode.db`, so a store path
+ *           equal to or inside an OpenCode 1 folder refuses the start
+ *   record  `<store>/server.json` {pid, startToken, port, pin, configHash}; the password alone in `<store>/server-password`
+ *
+ * The server is started outside the bot's process tree (hot mode kills that tree on every reload) and outlives the bot: the
+ * next bot adopts it when the process, the pin and the password match. One with other settings is replaced once no session
+ * runs in it. Only the instance that holds `DATA_DIR` may start, adopt or stop it. With `externalUrl` (an operator's own
+ * server) nothing is started: the server is only checked.
+ */
+
+import { randomBytes, createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
+import { writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFile';
+import { dataDirFs } from '../dataDirFs';
+import {
+  checkIsProcessIdentityCurrent,
+  getOpenCodeChildEnv,
+  signalExternallyHostedProcess,
+  startExternallyParentedProcess,
+  type ExternalProcessIdentity,
+} from '../installManager';
+import { getOtherInstanceLockHolder } from '../instanceLock';
+import { sleep } from '../utils';
+import { agentPluginSkillsDirName, resolveAgentPluginDir } from '../utils/agentPlugin';
+import { checkIsBotSkillsEnabled } from '../utils/botSkills';
+import { getValidatedOpenCodeUrl } from '../utils/getValidatedOpenCodeUrl';
+import { listAllOpenCodeProviderKeyVariables } from '../utils/openCodeProfiles';
+import {
+  getOpenCodeServerRestartRetryDelayMs,
+  mislaunchedServerRecheckDelayMs,
+  openCodeServerRestartRetryBudgetMs,
+  openCodeServerRestartRetryDelaysMs,
+} from '../utils/openCodeServerRestartRetry';
+import { reserveLoopbackPort } from '../utils/reserveLoopbackPort';
+import { getOpenCodeV2Authorization, OpenCodeV2Client } from './client';
+import { pinnedOpenCodeV2Version } from './pin';
+import { checkOpenCodeServer, type OpenCodeServerCheck } from './serverCheck';
+
+const storeDirectoryMode = 0o700;
+const secretFileMode = 0o600;
+const passwordByteCount = 32;
+const startupTimeoutMs = 30_000;
+const probeIntervalMs = 250;
+const stopGraceMs = 10_000;
+const crashCheckIntervalMs = 2_000;
+
+/** The folders and files of one OpenCode 2 store. */
+export interface OpenCodeV2Store {
+  root: string;
+  data: string;
+  state: string;
+  config: string;
+  cache: string;
+  tmp: string;
+  databasePath: string;
+  passwordFile: string;
+  recordFile: string;
+}
+
+/** What `server.json` says of the server process that was started on the store. */
+export interface OpenCodeV2ServerRecord extends ExternalProcessIdentity {
+  port: number;
+  pin: string;
+  configHash: string;
+}
+
+/** A server that answered the version check: how to call it. */
+export interface OpenCodeV2Connection {
+  baseUrl: string;
+  password: string;
+  client: OpenCodeV2Client;
+}
+
+/** A server that will never do: another program answers, or it refuses the password. Its check says which. */
+export class OpenCodeV2ServerRefusedError extends Error {
+  constructor(readonly check: OpenCodeServerCheck, baseUrl: string) {
+    super(`the server at ${baseUrl} is not usable: ${JSON.stringify(check)}`);
+    this.name = 'OpenCodeV2ServerRefusedError';
+  }
+}
+
+/** A start that no retry can help: no binary, a store inside an OpenCode 1 folder, another instance's data dir. */
+export class OpenCodeV2SetupError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OpenCodeV2SetupError';
+  }
+}
+
+/** @description The managed path of the pinned binary. */
+export function getOpenCodeV2BinaryPath(dataDirectory: string): string {
+  return path.join(dataDirectory, 'tools', 'opencode', pinnedOpenCodeV2Version, 'opencode');
+}
+
+/** @description The default store of `dataDirectory` (an account's own store is another name). */
+export function getOpenCodeV2Store(dataDirectory: string, storeName = 'default'): OpenCodeV2Store {
+  const root = path.join(path.resolve(dataDirectory), 'opencode2', 'stores', storeName);
+  const data = path.join(root, 'data');
+  return {
+    root,
+    data,
+    state: path.join(root, 'state'),
+    config: path.join(root, 'config'),
+    cache: path.join(root, 'cache'),
+    tmp: path.join(root, 'tmp'),
+    databasePath: path.join(data, 'opencode', 'opencode.db'),
+    passwordFile: path.join(root, 'server-password'),
+    recordFile: path.join(root, 'server.json'),
+  };
+}
+
+/** @description The folders OpenCode 1 keeps its files in, for the environment the bot runs in. */
+export function listOpenCodeV1Homes(env: NodeJS.ProcessEnv, dataDirectory: string): string[] {
+  const home = env.HOME || os.homedir();
+  const getXdgHome = (name: string, fallback: string) => path.join(env[name] || path.join(home, fallback), 'opencode');
+  const homes = [
+    getXdgHome('XDG_DATA_HOME', '.local/share'),
+    getXdgHome('XDG_CONFIG_HOME', '.config'),
+    getXdgHome('XDG_STATE_HOME', '.local/state'),
+    getXdgHome('XDG_CACHE_HOME', '.cache'),
+    path.join(dataDirectory, 'opencode-profiles'),
+  ];
+  if (env.OPENCODE_CONFIG_DIR) homes.push(env.OPENCODE_CONFIG_DIR);
+  if (env.OPENCODE_DB && path.isAbsolute(env.OPENCODE_DB)) homes.push(env.OPENCODE_DB);
+  return homes;
+}
+
+/** `target` with the symlinks of its existing part resolved (the rest may not be made yet). */
+function resolveRealPath(target: string): string {
+  const resolved = path.resolve(target);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    const parent = path.dirname(resolved);
+    return parent === resolved ? resolved : path.join(resolveRealPath(parent), path.basename(resolved));
+  }
+}
+
+/** @description Throws when a path of the store is equal to or inside an OpenCode 1 folder. */
+export function assertStoreOutsideOpenCodeV1Homes(store: OpenCodeV2Store, env: NodeJS.ProcessEnv, dataDirectory: string): void {
+  const homes = listOpenCodeV1Homes(env, dataDirectory).map(resolveRealPath);
+  for (const storePath of [store.data, store.state, store.config, store.cache, store.tmp, store.databasePath]) {
+    const resolved = resolveRealPath(storePath);
+    const home = homes.find((entry) => resolved === entry || resolved.startsWith(`${entry}${path.sep}`));
+    if (home) throw new OpenCodeV2SetupError(`OpenCode 2 would write to ${resolved}, inside the OpenCode 1 folder ${home}; it is not started`);
+  }
+}
+
+/** @description The settings the bot puts over the store's own config (`OPENCODE_CONFIG_CONTENT`); `skills` are added to the user's. */
+export function buildOpenCodeV2ConfigContent(botSkillsDirectory: string | null): string {
+  return JSON.stringify({
+    update: 'disable',
+    compaction: { background: false },
+    ...(botSkillsDirectory === null ? {} : { skills: [botSkillsDirectory] }),
+  });
+}
+
+/**
+ * @description The server's environment: what every OpenCode child of the bot gets, without any `OPENCODE_*`, `XDG_*_HOME` or
+ * provider key variable of the bot's own, plus the store's folders, the password and the bot's settings.
+ */
+export function buildOpenCodeV2ServerEnvironment(
+  baseEnv: NodeJS.ProcessEnv,
+  store: OpenCodeV2Store,
+  password: string,
+  configContent: string,
+): NodeJS.ProcessEnv {
+  const environment = getOpenCodeChildEnv(baseEnv);
+  const providerKeys = new Set(listAllOpenCodeProviderKeyVariables(baseEnv));
+  for (const name of Object.keys(environment)) {
+    if (name.startsWith('OPENCODE_') || /^XDG_.+_HOME$/.test(name) || providerKeys.has(name)) delete environment[name];
+  }
+  return {
+    ...environment,
+    XDG_DATA_HOME: store.data,
+    XDG_STATE_HOME: store.state,
+    XDG_CONFIG_HOME: store.config,
+    XDG_CACHE_HOME: store.cache,
+    TMPDIR: store.tmp,
+    OPENCODE_DB: store.databasePath,
+    OPENCODE_PASSWORD: password,
+    OPENCODE_DISABLE_AUTOUPDATE: '1',
+    OPENCODE_CONFIG_CONTENT: configContent,
+  };
+}
+
+export interface OpenCodeV2ServerOptions {
+  dataDirectory: string;
+  /** An operator's own server: nothing is started. */
+  externalUrl?: string;
+  /** The bot's environment (default `process.env`). */
+  env?: NodeJS.ProcessEnv;
+  /** The instance's «Bot skills» value. */
+  checkAreBotSkillsEnabled?: () => boolean;
+  /** The server the bot started died; a restart is under way. */
+  onCrash?: () => void;
+}
+
+function readServerRecord(recordFile: string): OpenCodeV2ServerRecord | null {
+  try {
+    const record: Partial<OpenCodeV2ServerRecord> = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
+    const { pid, startToken, port, pin, configHash } = record ?? {};
+    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1 || typeof startToken !== 'string' ||
+        typeof port !== 'number' || !Number.isInteger(port) || port <= 0 || port > 65535 ||
+        typeof pin !== 'string' || typeof configHash !== 'string') return null;
+    return { pid, startToken, port, pin, configHash };
+  } catch (error) {
+    if (error instanceof SyntaxError || (error instanceof Error && 'code' in error && error.code === 'ENOENT')) return null;
+    throw error;
+  }
+}
+
+function readPassword(passwordFile: string): string | null {
+  try {
+    return fs.readFileSync(passwordFile, 'utf8').trim() || null;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function createConnection(baseUrl: string, password: string): OpenCodeV2Connection {
+  return { baseUrl, password, client: new OpenCodeV2Client({ baseUrl, password }) };
+}
+
+function getServerUrl(port: number): string {
+  return `http://127.0.0.1:${port}`;
+}
+
+/** Stop a server process and its group; throws when it outlives the kill. One already gone is a no-op. */
+async function stopServerProcess(identity: ExternalProcessIdentity): Promise<void> {
+  const checkIsGoneWithin = async (timeoutMs: number) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline && checkIsProcessIdentityCurrent(identity)) await sleep(probeIntervalMs);
+    return !checkIsProcessIdentityCurrent(identity);
+  };
+  signalExternallyHostedProcess(identity, 'SIGTERM');
+  if (await checkIsGoneWithin(stopGraceMs)) return;
+  signalExternallyHostedProcess(identity, 'SIGKILL');
+  if (!(await checkIsGoneWithin(stopGraceMs))) throw new Error(`the OpenCode 2 server (pid ${identity.pid}) did not stop`);
+}
+
+/** @description One OpenCode 2 server, owned by this instance (see the file's header). */
+export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
+  const env = options.env ?? process.env;
+  const { dataDirectory, externalUrl } = options;
+  const store = getOpenCodeV2Store(dataDirectory);
+  const checkAreBotSkillsEnabled = options.checkAreBotSkillsEnabled ?? (() => checkIsBotSkillsEnabled(null));
+  let retryDelaysMs = openCodeServerRestartRetryDelaysMs;
+  let retryBudgetMs = openCodeServerRestartRetryBudgetMs;
+  /** The server in use; `record` is null for an external one. */
+  let running: { connection: OpenCodeV2Connection; record: OpenCodeV2ServerRecord | null } | null = null;
+  let startup: Promise<OpenCodeV2Connection> | null = null;
+  let recheckTimer: NodeJS.Timeout | null = null;
+  let isClosed = false;
+
+  function buildConfigContent(): string {
+    const pluginDirectory = checkAreBotSkillsEnabled() ? resolveAgentPluginDir() : null;
+    return buildOpenCodeV2ConfigContent(pluginDirectory === null ? null : path.join(pluginDirectory, agentPluginSkillsDirName));
+  }
+
+  function getConfigHash(configContent: string): string {
+    return createHash('sha256').update(configContent).digest('hex');
+  }
+
+  function assertMayManage(): void {
+    const holder = getOtherInstanceLockHolder(dataDirectory);
+    if (!holder) return;
+    throw new OpenCodeV2SetupError(
+      `${dataDirectory} belongs to the running instance ${holder.isOnThisHost ? `pid ${holder.pid}` : 'on another host'} ` +
+        '(its instance.lock); this process does not start, adopt or stop its OpenCode server',
+    );
+  }
+
+  /** The server answers the version check; `null` when it gave no answer. Throws for one that will never do. */
+  async function checkConnection(connection: OpenCodeV2Connection): Promise<OpenCodeV2Connection | null> {
+    const check = await checkOpenCodeServer(connection.baseUrl, getOpenCodeV2Authorization(connection.password));
+    if (check.kind === 'ok') return connection;
+    if (check.kind === 'unreachable') return null;
+    throw new OpenCodeV2ServerRefusedError(check, connection.baseUrl);
+  }
+
+  async function connectExternal(url: string): Promise<OpenCodeV2Connection> {
+    const connection = createConnection(getValidatedOpenCodeUrl(url, 'externalUrl', env), env.OPENCODE_PASSWORD ?? '');
+    if (!(await checkConnection(connection))) throw new Error(`no answer from ${connection.baseUrl}`);
+    running = { connection, record: null };
+    return connection;
+  }
+
+  async function checkIsServerInUse(connection: OpenCodeV2Connection): Promise<boolean> {
+    return Object.keys(await connection.client.getActiveSessions()).length > 0;
+  }
+
+  /**
+   * The server an earlier bot left, when it is the pin's and answers our password; one that is not is stopped. A server with
+   * other settings is kept while a session runs in it and replaced later.
+   */
+  async function adopt(configHash: string): Promise<OpenCodeV2Connection | null> {
+    const record = readServerRecord(store.recordFile);
+    if (!record || !checkIsProcessIdentityCurrent(record)) return null;
+    const password = readPassword(store.passwordFile);
+    if (record.pin === pinnedOpenCodeV2Version && password) {
+      const connection = createConnection(getServerUrl(record.port), password);
+      const check = await checkOpenCodeServer(connection.baseUrl, getOpenCodeV2Authorization(password));
+      if (check.kind === 'ok') {
+        const isStale = record.configHash !== configHash;
+        if (!isStale || await checkIsServerInUse(connection)) {
+          running = { connection, record };
+          if (isStale) scheduleRecheck();
+          return connection;
+        }
+      }
+    }
+    console.log(`[OpenCode 2] replacing the server of an earlier run (pid ${record.pid})`);
+    await stopServerProcess(record);
+    return null;
+  }
+
+  async function launch(configContent: string): Promise<OpenCodeV2Connection> {
+    const binaryPath = getOpenCodeV2BinaryPath(dataDirectory);
+    try {
+      fs.accessSync(binaryPath, fs.constants.X_OK);
+    } catch {
+      throw new OpenCodeV2SetupError(`OpenCode ${pinnedOpenCodeV2Version} is not installed: no executable ${binaryPath}`);
+    }
+    for (const directory of [store.root, store.data, store.state, store.config, store.cache, store.tmp, path.dirname(store.databasePath)]) {
+      dataDirFs.mkdirSync(directory, { recursive: true });
+      // Also a folder that was there before: the store holds logins and conversations.
+      dataDirFs.chmodSync(directory, storeDirectoryMode);
+    }
+    const password = randomBytes(passwordByteCount).toString('base64url');
+    writeTextFileAtomically(store.passwordFile, password, secretFileMode);
+    const port = await reserveLoopbackPort();
+    const configHash = getConfigHash(configContent);
+    const identity = await startExternallyParentedProcess(
+      binaryPath,
+      ['serve', '--hostname', '127.0.0.1', '--port', port.toString()],
+      buildOpenCodeV2ServerEnvironment(env, store, password, configContent),
+      {
+        // Recorded before the host lets the process go: one that never answers is still found, and stopped, by the next start.
+        prepareProcessIdentity: (processIdentity) => {
+          writeJsonFileAtomically(store.recordFile, { ...processIdentity, port, pin: pinnedOpenCodeV2Version, configHash }, secretFileMode);
+        },
+      },
+    );
+    const record = { ...identity, port, pin: pinnedOpenCodeV2Version, configHash };
+    try {
+      const connection = await waitUntilReady(record, password);
+      running = { connection, record };
+      return connection;
+    } catch (error) {
+      await stopServerProcess(record);
+      throw error;
+    }
+  }
+
+  async function waitUntilReady(record: OpenCodeV2ServerRecord, password: string): Promise<OpenCodeV2Connection> {
+    const connection = createConnection(getServerUrl(record.port), password);
+    const deadline = Date.now() + startupTimeoutMs;
+    while (Date.now() < deadline && checkIsProcessIdentityCurrent(record)) {
+      if (await checkConnection(connection)) return connection;
+      await sleep(probeIntervalMs);
+    }
+    throw new Error(`the OpenCode 2 server did not become ready (pid ${record.pid})`);
+  }
+
+  async function connect(): Promise<OpenCodeV2Connection> {
+    if (externalUrl !== undefined) return connectExternal(externalUrl);
+    assertMayManage();
+    assertStoreOutsideOpenCodeV1Homes(store, env, dataDirectory);
+    const configContent = buildConfigContent();
+    return (await adopt(getConfigHash(configContent))) ?? launch(configContent);
+  }
+
+  async function connectWithRetries(): Promise<OpenCodeV2Connection> {
+    const startedAt = Date.now();
+    for (let retryIndex = 0; ; retryIndex++) {
+      try {
+        return await connect();
+      } catch (error) {
+        if (error instanceof OpenCodeV2ServerRefusedError) throw error;
+        const delayMs = error instanceof OpenCodeV2SetupError
+          ? null
+          : getOpenCodeServerRestartRetryDelayMs(retryIndex, Date.now() - startedAt, retryDelaysMs, retryBudgetMs);
+        if (delayMs === null || isClosed) {
+          console.error(`[OpenCode 2] the server could not be brought up after ${retryIndex + 1} attempts:`, error);
+          throw new AgentBackendUnavailableError('OpenCode', error);
+        }
+        console.warn(`[OpenCode 2] attempt ${retryIndex + 1} to bring the server up failed, retrying in ${Math.round(delayMs / 1000)}s:`,
+          error instanceof Error ? error.message : error);
+        await sleep(delayMs);
+      }
+    }
+  }
+
+  /**
+   * @description The server, up and checked: the one in use, else adopted, else started. Throws
+   * {@link OpenCodeV2ServerRefusedError} for a server that will never do, {@link AgentBackendUnavailableError} otherwise.
+   */
+  function ensure(): Promise<OpenCodeV2Connection> {
+    if (isClosed) return Promise.reject(new AgentBackendUnavailableError('OpenCode', new Error('the bot is shutting down')));
+    if (startup) return startup;
+    const current = running;
+    // An external server can be swapped behind its URL, so it is checked on every connect.
+    if (current?.record && checkIsProcessIdentityCurrent(current.record)) return Promise.resolve(current.connection);
+    running = null;
+    return trackStartup(connectWithRetries());
+  }
+
+  /** Every caller that comes while the server is being brought up gets the same answer. */
+  function trackStartup(started: Promise<OpenCodeV2Connection>): Promise<OpenCodeV2Connection> {
+    startup = started.finally(() => { startup = null; });
+    return startup;
+  }
+
+  /** @description Replace a server whose settings are no longer the bot's, once no session runs in it. */
+  async function replaceMislaunched(): Promise<void> {
+    if (startup) await startup;
+    const current = running;
+    if (!current?.record || current.record.configHash === getConfigHash(buildConfigContent())) return;
+    if (await checkIsServerInUse(current.connection)) {
+      scheduleRecheck();
+      return;
+    }
+    running = null;
+    await trackStartup(stopServerProcess(current.record).then(connectWithRetries));
+  }
+
+  function scheduleRecheck(): void {
+    if (recheckTimer || isClosed) return;
+    recheckTimer = setTimeout(() => {
+      recheckTimer = null;
+      replaceMislaunched().catch((error: unknown) => console.warn('[OpenCode 2] the server could not be replaced:', error));
+    }, mislaunchedServerRecheckDelayMs);
+    recheckTimer.unref();
+  }
+
+  const crashWatch = setInterval(() => {
+    const current = running;
+    if (!current?.record || checkIsProcessIdentityCurrent(current.record)) return;
+    console.warn(`[OpenCode 2] the server (pid ${current.record.pid}) died; starting it again`);
+    running = null;
+    options.onCrash?.();
+    // `connectWithRetries` logs why it gave up; the next call tries again.
+    ensure().catch(() => undefined);
+  }, crashCheckIntervalMs);
+  crashWatch.unref();
+
+  /** @description Forget the server without stopping it: it outlives the bot and the next one adopts it. */
+  function close(): void {
+    isClosed = true;
+    clearInterval(crashWatch);
+    if (recheckTimer) clearTimeout(recheckTimer);
+    running = null;
+  }
+
+  return {
+    ensure,
+    replaceMislaunched,
+    close,
+    /** @description Stop the server process the bot started. */
+    async stop(): Promise<void> {
+      if (startup) await startup.catch(() => undefined);
+      const record = running?.record ?? readServerRecord(store.recordFile);
+      close();
+      if (externalUrl !== undefined || !record) return;
+      assertMayManage();
+      await stopServerProcess(record);
+      dataDirFs.rmSync(store.recordFile, { force: true });
+    },
+    setRestartRetryBudgetMs(budgetMs: number, delaysMs: readonly number[] = retryDelaysMs): void {
+      retryBudgetMs = budgetMs;
+      retryDelaysMs = delaysMs;
+    },
+  };
+}
+
+export type OpenCodeV2Server = ReturnType<typeof createOpenCodeV2Server>;
