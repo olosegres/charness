@@ -47,5 +47,7 @@ test('every wait of a post on the streamed text goes through the landing limit',
     'landStreamedOutput: landStreamedOutputOfThread,',
   ]);
   const messageSendSource = fs.readFileSync(path.join(__dirname, '..', 'utils', 'messageSendService.ts'), 'utf8');
-  assert.match(messageSendSource, /await landStreamedOutputWithinLimit\(\(\) => deps\.landStreamedOutput\(target\), threadKey\);/);
+  // The landing limit, and the time of the agent's call, whichever ends first.
+  assert.match(messageSendSource, /await Promise\.race\(\[landStreamedOutputWithinLimit\(\(\) => deps\.landStreamedOutput\(target\), threadKey\), waitForAbort\(signal\)\]\);/);
+  assert.equal(getCodeLines(messageSendSource).filter((line) => line.includes('deps.landStreamedOutput(')).length, 1);
 });

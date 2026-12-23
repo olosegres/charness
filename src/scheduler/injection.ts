@@ -20,6 +20,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { keyToString, type SessionKey } from '../sessionKey';
+import { botMcpCallTimeoutMs, mcpCallTimeoutHeader } from './mcpClientTimeout';
 import {
   buildSchedulerMcpToken,
   schedulerMcpClientIdHeader,
@@ -114,9 +115,12 @@ export interface ClaudeSchedulerMcpConfig {
     [schedulerMcpServerName]: {
       type: 'http';
       url: string;
+      /** How long Claude Code waits for a call, in milliseconds ({@link botMcpCallTimeoutMs}). */
+      timeout: number;
       headers: {
         Authorization: string;
         [schedulerMcpClientIdHeader]: string;
+        [mcpCallTimeoutHeader]: string;
       };
     };
   };
@@ -141,9 +145,11 @@ export async function buildClaudeSchedulerMcpConfig(
       [schedulerMcpServerName]: {
         type: 'http',
         url: buildSchedulerMcpUrl(injectionConfig.port),
+        timeout: botMcpCallTimeoutMs,
         headers: {
           Authorization: authorization,
           [schedulerMcpClientIdHeader]: randomUUID(),
+          [mcpCallTimeoutHeader]: `${botMcpCallTimeoutMs}`,
         },
       },
     },
@@ -163,9 +169,12 @@ export interface OpenCodeSchedulerMcpRegistration {
     type: 'remote';
     url: string;
     enabled: true;
+    /** How long OpenCode waits for a call, in milliseconds ({@link botMcpCallTimeoutMs}). */
+    timeout: number;
     headers: {
       Authorization: string;
       [schedulerMcpClientIdHeader]: string;
+      [mcpCallTimeoutHeader]: string;
     };
   };
 }
@@ -190,9 +199,11 @@ export async function buildOpenCodeSchedulerMcpRegistration(
       type: 'remote',
       url: buildSchedulerMcpUrl(injectionConfig.port),
       enabled: true,
+      timeout: botMcpCallTimeoutMs,
       headers: {
         Authorization: authorization,
         [schedulerMcpClientIdHeader]: randomUUID(),
+        [mcpCallTimeoutHeader]: `${botMcpCallTimeoutMs}`,
       },
     },
   };

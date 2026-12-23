@@ -39,6 +39,11 @@ export interface RequestAnswerDelivery {
    */
   files?: readonly string[];
   /**
+   * How long the agent's MCP client waits for the call that delivers this answer: a sink that may take long stops in time to say what
+   * was delivered (Telegram: a long answer goes out in several paced messages). Absent: no client waits (a notice of the bot's own).
+   */
+  clientTimeoutMs?: number;
+  /**
    * Set when the BOT wrote the answer itself (a usage-limit or sign-in notice, `requests/limitWaitAnswer.ts`), not the
    * agent: a sink still delivers it as the request's answer, but must not treat it as the agent's reply to anything —
    * whatever state an answer of the agent's uses up (Jira: the thread an issue update put the next answer in) stays.

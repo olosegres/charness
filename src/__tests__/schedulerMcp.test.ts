@@ -36,6 +36,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { CallToolResultSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { StateStore } from '../state';
 import { keyToString } from '../sessionKey';
+import { getAbortError } from '../utils';
 import {
   buildSchedulerMcpToken,
   verifySchedulerMcpToken,
@@ -915,9 +916,10 @@ async function buildClient(
   token: string | null,
   clientId?: string,
   clientIdHeader: string = schedulerMcpClientIdHeader,
+  extraHeaders: Record<string, string> = {},
 ): Promise<Client> {
   const client = new Client({ name: 'test-agent', version: '1.0.0' });
-  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}`, ...extraHeaders } : { ...extraHeaders };
   if (clientId !== undefined) headers[clientIdHeader] = clientId;
   const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
     requestInit: { headers },
@@ -2268,7 +2270,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.deepEqual(parsedResult.structuredContent, {
         kind: 'deliveryUnknown',
         retryable: false,
-        // Claude Code shows the model the structured half alone: without the text there, no item would be named to the agent.
+        // Claude Code 2.1.357 hands the model the structured half alone (measured): without the text there, no item is named to the agent.
         message: firstText(result),
       });
       assert.match(firstText(result), /must not retry automatically/i);
@@ -2296,13 +2298,87 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       assert.deepEqual(parsedResult.structuredContent, {
         kind: 'deliveryUnknown',
         retryable: false,
-        // Claude Code shows the model the structured half alone: without the text there, no item would be named to the agent.
+        // Claude Code 2.1.357 hands the model the structured half alone (measured): without the text there, no item is named to the agent.
         message: firstText(result),
       });
       assert.match(firstText(result), /must not retry automatically/i);
     } finally {
       await client.close();
     }
+  });
+
+  describe('the client\'s own timeout (TGC-58): the agent gets its answer before its client gives up on the call', () => {
+    /** A client that waits this long for a call, and says so in the header the bot's MCP entry carries. */
+    const patienceMs = 3_000;
+    const callWithPatience = async (name: string, args: Record<string, unknown>): Promise<CallToolResult> => {
+      const token = buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey });
+      const client = await buildClient(fixture.handle.port, token, undefined, undefined, { 'x-charness-mcp-call-timeout-ms': `${patienceMs}` });
+      try {
+        return CallToolResultSchema.parse(await client.callTool({ name, arguments: args }, undefined, { timeout: patienceMs }));
+      } finally {
+        await client.close();
+      }
+    };
+
+    it('send_messages_to_user: a photo Telegram never answers — the agent still reads what landed, what is unknown and what was not sent', async () => {
+      const warned = mock.method(console, 'warn', () => {});
+      const sent: string[] = [];
+      fixture.messageSendHandler.current = createSendMessagesToThread<string>({
+        resolveTarget: (threadKey) => ({ ok: true, target: threadKey }),
+        sendChunk: async (_target, chunk) => { sent.push(chunk); return { kind: 'sent', messageId: sent.length }; },
+        sendFiles: () => new Promise(() => {}),
+        splitMessage: (text) => [text],
+        maxMessageLength: 4096,
+        measureRendered: (chunk) => chunk.length,
+        landStreamedOutput: async () => {},
+        dropToolStatus: () => {},
+      });
+      try {
+        const result = await callWithPatience('send_messages_to_user', { messages: ['intro', { path: 'b.png' }, 'outro'] });
+        assert.equal(result.structuredContent?.kind, 'deliveryUnknown');
+        for (const half of [firstText(result), String(result.structuredContent?.message)]) {
+          assert.match(half, /^Delivered 1 of 2 messages \(1 of unknown outcome\): 1 text\./);
+          assert.match(half, /\nItem 2 \(b\.png\): delivery unknown — /);
+          assert.match(half, /\nNot sent, the time of this call ran out: item 3\. Send it in another call\./);
+        }
+        assert.deepEqual(sent, ['intro']);
+      } finally {
+        warned.mock.restore();
+      }
+    });
+
+    it('send_file_to_user: an upload that is still going out is taken back and said not to be sent; one Telegram has but does not confirm is unknown', async () => {
+      const warned = mock.method(console, 'warn', () => {});
+      try {
+        fixture.fileSendHandler.current = (_threadKey, options) => new Promise((_resolve, reject) => {
+          options.signal?.addEventListener('abort', () => reject(getAbortError(options.signal as AbortSignal)), { once: true });
+        });
+        const takenBack = await callWithPatience('send_file_to_user', { paths: ['big.mp4'] });
+        assert.equal(takenBack.isError, true);
+        assert.match(firstText(takenBack), /^Not sent: the time of this call ran out before the upload finished/);
+
+        fixture.fileSendHandler.current = () => new Promise(() => {});
+        const unknown = await callWithPatience('send_file_to_user', { paths: ['big.mp4'] });
+        assert.equal(unknown.structuredContent?.kind, 'deliveryUnknown');
+        assert.match(firstText(unknown), /may already be in the topic/);
+      } finally {
+        warned.mock.restore();
+      }
+    });
+
+    it('a client that does not say how long it waits is taken for one that waits 60 s: an agent started before the bot raised the wait', async () => {
+      const token = buildSchedulerMcpToken(secret, { kind: 'thread', threadKey: threadAKey });
+      for (const [headerValue, expected] of [[undefined, 60_000], ['290000', 290_000], ['soon', 60_000], ['0', 60_000], ['1e9', 60_000]] as const) {
+        const client = await buildClient(fixture.handle.port, token, undefined, undefined, headerValue === undefined ? {} : { 'x-charness-mcp-call-timeout-ms': headerValue });
+        try {
+          await client.callTool({ name: 'send_messages_to_user', arguments: { messages: ['hi'] } });
+          assert.equal(fixture.messageSendCalls.at(-1)?.options.clientTimeoutMs, expected, `${headerValue}`);
+          assert.equal(fixture.messageSendCalls.at(-1)?.options.origin, 'send_messages_to_user');
+        } finally {
+          await client.close();
+        }
+      }
+    });
   });
 
   it('canceling a real HTTP file-send call aborts the service signal', async () => {

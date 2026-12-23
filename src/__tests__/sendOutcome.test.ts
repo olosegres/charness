@@ -34,6 +34,10 @@ describe('getMessageChunkOutcome', () => {
     assert.deepEqual(outcome, { kind: 'unknown', reason: 'read ECONNRESET' });
   });
 
+  it('a message taken back before it was sent is «cancelled», neither failed nor unknown: the batch names it as not sent', () => {
+    assert.deepEqual(getMessageChunkOutcome({ kind: 'failed', isRetryable: false, isCancelled: true }), { kind: 'cancelled' });
+  });
+
   it('the other outcomes keep their kind and always say why', () => {
     assert.deepEqual(getMessageChunkOutcome({ kind: 'sent', messageId: 7 }), { kind: 'sent', messageId: 7 });
     assert.deepEqual(getMessageChunkOutcome({ kind: 'failed', isRetryable: true, reason: 'Bad Gateway' }), { kind: 'failed', isRetryable: true, reason: 'Bad Gateway' });

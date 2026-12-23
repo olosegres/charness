@@ -178,3 +178,18 @@ describe('scheduler MCP injection — OpenCode registration (configured)', () =>
     assert.notEqual(firstClientId, secondClientId);
   });
 });
+
+describe('scheduler MCP injection — how long the agent\'s client waits for a call (TGC-58)', () => {
+  // OpenCode ends a call after about 300 s whatever its entry says (measured: 299 s with a 900 s timeout), and both clients give up
+  // at 60 s without an entry of their own.
+  it('both entries raise the wait below OpenCode\'s own cut, and tell the server the same number', async () => {
+    configureSchedulerMcpInjection({ getSecret: async () => secret, port });
+    const claude = (await buildClaudeSchedulerMcpConfig(threadKey))?.mcpServers[schedulerMcpServerName];
+    const openCode = (await buildOpenCodeSchedulerMcpRegistration(directory))?.config;
+    for (const entry of [claude, openCode]) {
+      assert.ok(entry);
+      assert.equal(entry.timeout, 290_000);
+      assert.equal(entry.headers['x-charness-mcp-call-timeout-ms'], '290000');
+    }
+  });
+});

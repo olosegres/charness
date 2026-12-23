@@ -64,6 +64,8 @@ export interface AnswerRequestArgs {
   replyToCommentIds?: readonly string[];
   /** Platform-owned (files a tracker's answer carries); handed to the sink untouched. */
   files?: readonly string[];
+  /** How long the agent's client waits for this call; handed to the sink, which answers before it gives up. */
+  clientTimeoutMs?: number;
   checkIsConversationInScope: (conversationKey: string) => boolean;
 }
 
@@ -132,6 +134,7 @@ export async function answerRequest(deps: AnswerRequestDeps, args: AnswerRequest
     ...(lookup.request.supersededRequestIds === undefined ? {} : { supersededRequestIds: lookup.request.supersededRequestIds }),
     ...(args.replyToCommentIds === undefined ? {} : { replyToCommentIds: args.replyToCommentIds }),
     ...(args.files === undefined ? {} : { files: args.files }),
+    ...(args.clientTimeoutMs === undefined ? {} : { clientTimeoutMs: args.clientTimeoutMs }),
   });
   if (!delivery.ok) {
     return { ok: false, error: `The answer was NOT delivered: ${delivery.error}. Request ${args.requestId} is unchanged; you may retry.` };

@@ -707,7 +707,8 @@ export function enqueueSend<T>(
 export interface EnqueueSendOptions {
   /**
    * `false` exempts the call from {@link telegramSendOperationDeadlineMs}: a file upload, which may take long by its size and
-   * bounds its wait for Telegram's answer itself. Default `true`.
+   * bounds itself, both the upload (by its size and by each pause in its progress) and its wait for Telegram's answer
+   * (`connectors/telegram/fileSendGateway.ts`). Default `true`.
    */
   hasOperationDeadline?: boolean;
 }

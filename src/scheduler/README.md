@@ -185,9 +185,17 @@ the scheduler's would owe an answer nobody asked for.
   survive the restart.
 - **A call is answered with one JSON body, never an SSE stream** (`enableJsonResponse`). A stream's headers went out a moment
   after the call arrived; a restart that then cut the connection reached the client as a broken stream, not as the call's
-  failure, so the call waited out the client's timeout and held the agent's turn (measured: 60 s in the SDK client and in
+  failure, so the call waited out the client's timeout and held the agent's turn (measured then: 60 s in the SDK client and in
   OpenCode, about 2 min in Claude Code 2.1.331). Cut before its JSON body, the call fails at once on the client; both CLIs then
   tell the model the error and do not send the call again.
+- **A send answers before the client gives up on the call** (`mcpClientTimeout.ts`, `../utils/sendTimeLimit.ts`). A client that gave up
+  reads «timed out» and cancels: no item is named, the rest is dropped, and the agent sends everything again. So the injected
+  entry raises the client's wait to 290 s and repeats it in the `x-charness-mcp-call-timeout-ms` header; a call without the header comes from
+  an agent launched before it, which waits 60 s. The send tools and a Telegram `answer_request` stop sending 25 s before the wait ends
+  (what has not left is taken back), give what is in flight up to 20 s to settle, then answer with every item named. Never raise the
+  timeout past OpenCode's own cut (~300 s). Measured with a loopback server on Claude Code 2.1.357 and OpenCode 1.18.30: with no
+  timeout in the entry both give up at 60 s; with 290 s both take an answer that comes after 280 s; with 900 s Claude Code takes
+  one after 330 s, OpenCode cuts the call at 299 s.
 - **A shutdown drains the running calls** (`stop({ drainMs })`, the shutdown's `stopBotMcp` step, `schedulerMcpShutdownDrainMs`):
   no new connection is taken, idle ones close, a connection closes as soon as its running call ends, and a call that still
   comes in is refused with a 503 before any tool runs (a call started by a stopping bot would be cut after it may have posted)

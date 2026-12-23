@@ -42,10 +42,11 @@ test('a failed send says whether trying again may help, by the one rule the unpi
   const failures = body.match(/return (?:\{ kind: 'failed'[^}]*\}|getFailedSendOutcome\(\w+\))/g) ?? [];
   assert.deepEqual(failures, [
     "return { kind: 'failed', isRetryable: false }",
-    "return { kind: 'failed', isRetryable: false }",
+    "return { kind: 'failed', isRetryable: false, isCancelled: true }",
+    "return { kind: 'failed', isRetryable: false, isCancelled: true }",
     'return getFailedSendOutcome(e2)',
     'return getFailedSendOutcome(e)',
-  ], 'not a Telegram topic, aborted by the caller, then the Bot API failures — by the one helper that also says whether Telegram refused for good (403)');
+  ], 'not a Telegram topic, aborted by the caller (at the first send, at the plain twin), then the Bot API failures — by the one helper that also says whether Telegram refused for good (403)');
 });
 
 test('a chunk of unknown outcome is not sent again as plain text', () => {
@@ -53,8 +54,10 @@ test('a chunk of unknown outcome is not sent again as plain text', () => {
 });
 
 test('a batch message is sent again by the batch alone, which knows whether it may have landed: no plain twin follows a failure that may pass', () => {
-  assert.match(getFunctionBody('replyChunkDetailed'), /if \(isRetriedByCaller && outcome\.isRetryable\) return outcome;/);
-  assert.match(botSource, /sendChunk: async \(key, chunk\) => getMessageChunkOutcome\(await replyChunkDetailed\([^\n]*\{ isRetriedByCaller: true \}\)\),/);
+  assert.match(getFunctionBody('replyChunkDetailed'), /if \(outcome\.isCancelled \|\| \(isRetriedByCaller && outcome\.isRetryable\)\) return outcome;/);
+  assert.match(botSource, /sendChunk: async \(key, chunk, signal\) => getMessageChunkOutcome\(await replyChunkDetailed\([^\n]*\{ isRetriedByCaller: true, signal \}\)\),/);
+  // A message still waiting for its turn is taken back when the batch stops: both sends of a chunk carry the signal.
+  assert.equal(getFunctionBody('replyChunkDetailed').match(/replyToThreadDetailed\([^\n]*signal[^\n]*\)/g)?.length, 2);
 });
 
 test('the tool\'s own status frame goes before the messages of its call, a waiting one and a posted one alike', () => {

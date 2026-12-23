@@ -26,7 +26,9 @@ import {
   type ClaudeProfilesAnswerMemo,
 } from '../utils/claudeProfilesAnswer';
 import { workerRoleIds, type WorkerRoleId } from '../utils/workerRoles';
-import type { SendFilesToThread } from '../utils/fileSendService';
+import type { SendFilesToThread, SendFilesToThreadOptions, SendFilesToThreadResult } from '../utils/fileSendService';
+import { sendNotSettled, startSendTimeLimit } from '../utils/sendTimeLimit';
+import { defaultMcpCallTimeoutMs, mcpCallTimeoutHeader, readMcpCallTimeoutMs } from './mcpClientTimeout';
 import { telegramPhotoMaxSidePx } from '../utils/fileSendPlan';
 import { formatIsoLocalOffset } from '../utils/isoTimestamp';
 import { formatLocalDateAndClock } from '../utils/localClock';
@@ -35,7 +37,7 @@ import {
   type DiscreteMessageItem,
   type SendMessagesToThread,
 } from '../utils/messageSendService';
-import { getAbortError } from '../utils';
+import { checkIsAbortError, getAbortError } from '../utils';
 import { maxCheckCommandLength, maxCheckTimeoutSec } from './checkRun';
 import {
   defaultCheckStatusEveryMinutes,
@@ -743,8 +745,17 @@ export function buildBotMcpToolDigest(instructions: string, definitions: readonl
   return createHash('sha256').update(JSON.stringify({ instructions, tools: canonical })).digest('hex');
 }
 
-/** A scope of no conversation: only the digest registers against it, and the digest never runs a handler. */
+/** @description What a tool handler knows of the call it answers, beside the MCP SDK's own `extra`. */
+interface BotToolCall {
+  /** Aborts when the client cancels the call or its connection closes. */
+  signal: AbortSignal | undefined;
+  /** How long the client waits for the answer (`mcpClientTimeout.ts`). */
+  clientTimeoutMs: number;
+}
+
+/** A scope of no conversation, and a call of no client: only the digest registers against them, and it never runs a handler. */
 const digestScope: SchedulerScope = { kind: 'dir', directory: '' };
+const digestCall: BotToolCall = { signal: undefined, clientTimeoutMs: defaultMcpCallTimeoutMs };
 
 /**
  * @description The digest of the tools a session of `platform` gets — built by
@@ -767,7 +778,7 @@ export function getBotMcpToolDefinitions(deps: SchedulerMcpDeps, platform: Platf
       definitions.push({ name, title: config.title, description: config.description, inputKeys: Object.keys(config.inputSchema.shape).sort() });
     },
   };
-  registerBotTools(recorder, deps, digestScope, platform, undefined);
+  registerBotTools(recorder, deps, digestScope, platform, digestCall);
   return definitions;
 }
 
@@ -1142,8 +1153,8 @@ function addLimitNoteToResult(deps: SchedulerMcpDeps, threadKey: string, text: s
 }
 
 /**
- * Report an ambiguous delivery without inviting MCP clients to retry it. The message is in the structured half too: Claude Code
- * hands the model only `structuredContent` when a result has both, and the agent would not see which item is concerned.
+ * Report an ambiguous delivery without inviting MCP clients to retry it. The message is in the structured half too: of a result that
+ * has both halves Claude Code 2.1.357 hands the model only `structuredContent`, OpenCode 1.18.30 only the text (measured, TGC-58).
  */
 function deliveryUnknownResult(message: string): CallToolResult {
   return {
@@ -1338,6 +1349,35 @@ function registerSchedulerTools(server: ToolRegistrar, deps: SchedulerMcpDeps, s
 }
 
 /**
+ * @description Send the files, and answer before the client gives up on the call (`utils/sendTimeLimit.ts`): an upload that did not
+ * finish in time is taken back and certainly did not arrive; one Telegram has but did not confirm in time is of unknown outcome.
+ */
+async function sendFilesWithinClientTimeout(
+  sendFilesToThread: SendFilesToThread,
+  threadKey: string,
+  options: SendFilesToThreadOptions,
+  clientTimeoutMs: number,
+): Promise<SendFilesToThreadResult> {
+  const timeLimit = startSendTimeLimit(clientTimeoutMs, options.signal);
+  try {
+    const result = await timeLimit.settleInTime(sendFilesToThread(threadKey, { ...options, signal: timeLimit.signal }));
+    if (result !== sendNotSettled) return result;
+    console.warn(`[send] ${threadKey} send_file_to_user (${options.paths.join(', ')}): delivery unknown — no answer from Telegram when the time of the call ran out`);
+    return {
+      ok: false,
+      kind: 'deliveryUnknown',
+      error: 'Telegram did not confirm the delivery before the time of this call ran out: it may already be in the topic. Do not send it again unless the user says it is missing.',
+    };
+  } catch (error) {
+    if (!timeLimit.checkIsTimeUp() || !checkIsAbortError(error)) throw error;
+    console.warn(`[send] ${threadKey} send_file_to_user (${options.paths.join(', ')}): not sent — the time of the call ran out before the upload finished`);
+    return { ok: false, error: 'Not sent: the time of this call ran out before the upload finished, so nothing reached the topic. The connection is slow, or the topic\'s queue is long: try again later, or with a smaller file.' };
+  } finally {
+    timeLimit.dispose();
+  }
+}
+
+/**
  * @description Register the agent→Telegram `send_file_to_user` tool onto a fresh
  * {@link McpServer}. Kept separate from {@link registerSchedulerTools} so the
  * scheduler tools stay cohesive. Like every tool here it resolves the target
@@ -1348,7 +1388,7 @@ function registerFileSendTool(
   server: ToolRegistrar,
   deps: SchedulerMcpDeps,
   scope: SchedulerScope,
-  requestSignal: AbortSignal | undefined,
+  { signal: requestSignal, clientTimeoutMs }: BotToolCall,
 ): void {
   server.registerTool(
     'send_file_to_user',
@@ -1381,13 +1421,13 @@ function registerFileSendTool(
       if (!resolved.ok) return errorResult(resolved.error);
       if (signal.aborted) throw getAbortError(signal);
 
-      const result = await deps.sendFilesToThread(resolved.threadKey, {
+      const result = await sendFilesWithinClientTimeout(deps.sendFilesToThread, resolved.threadKey, {
         paths: args.paths,
         caption: args.caption,
         asFile: args.as_file,
         ...(scope.kind === 'dir' ? { authorizedWorkDir: scope.directory } : {}),
         signal,
-      });
+      }, clientTimeoutMs);
       if (result.ok) return textResult(addLimitNoteToResult(deps, resolved.threadKey, result.summary));
       return 'kind' in result && result.kind === 'deliveryUnknown'
         ? deliveryUnknownResult(result.error)
@@ -1408,7 +1448,7 @@ function registerMessageSendTool(
   server: ToolRegistrar,
   deps: SchedulerMcpDeps,
   scope: SchedulerScope,
-  requestSignal: AbortSignal | undefined,
+  { signal: requestSignal, clientTimeoutMs }: BotToolCall,
 ): void {
   server.registerTool(
     'send_messages_to_user',
@@ -1456,6 +1496,8 @@ function registerMessageSendTool(
         messages: items,
         ...(scope.kind === 'dir' ? { authorizedWorkDir: scope.directory } : {}),
         signal,
+        clientTimeoutMs,
+        origin: 'send_messages_to_user',
       });
       if (result.ok) {
         // The `end_turn` line: the confirmation the bot's Claude hook ends the turn on, only when every item landed (TGC-69).
@@ -1788,7 +1830,13 @@ const jiraSendFileInput = createStrictToolInput(jiraSendFileShape);
  * scope check is passed in so a session can only answer requests of the
  * conversations its token covers; an id outside it reads as unknown.
  */
-function registerAnswerRequestTool(server: ToolRegistrar, deps: SchedulerMcpDeps, scope: SchedulerScope, platform: PlatformId | null): void {
+function registerAnswerRequestTool(
+  server: ToolRegistrar,
+  deps: SchedulerMcpDeps,
+  scope: SchedulerScope,
+  platform: PlatformId | null,
+  { clientTimeoutMs }: BotToolCall,
+): void {
   const definition = {
     title: 'Answer a request',
     description:
@@ -1807,6 +1855,7 @@ function registerAnswerRequestTool(server: ToolRegistrar, deps: SchedulerMcpDeps
       body: args.body,
       ...(args.replyToCommentIds === undefined ? {} : { replyToCommentIds: args.replyToCommentIds }),
       ...(args.files === undefined ? {} : { files: args.files }),
+      clientTimeoutMs,
       checkIsConversationInScope: (conversationKey) =>
         checkIsConversationInScope(scope, conversationKey, deps.getThreadsForDirectory),
     });
@@ -2020,14 +2069,14 @@ function checkIsBotSkillsEnabledForScope(deps: SchedulerMcpDeps, scope: Schedule
 function buildRequestServer(
   deps: SchedulerMcpDeps,
   scope: SchedulerScope,
-  requestSignal: AbortSignal | undefined,
+  call: BotToolCall,
 ): McpServer {
   const platform = getSchedulerScopePlatform(scope);
   const server = new McpServer(
     { name: mcpServerName, version: mcpServerVersion },
     { instructions: buildMcpServerInstructions(platform, getOptionalBotTools(deps), checkIsBotSkillsEnabledForScope(deps, scope)) },
   );
-  registerBotTools(server, deps, scope, platform, requestSignal);
+  registerBotTools(server, deps, scope, platform, call);
   return server;
 }
 
@@ -2045,15 +2094,15 @@ function registerBotTools(
   deps: SchedulerMcpDeps,
   scope: SchedulerScope,
   platform: PlatformId | null,
-  requestSignal: AbortSignal | undefined,
+  call: BotToolCall,
 ): void {
   // Scheduling belongs to a conversation of a platform that can be woken by it: a topic or a Jira issue (this superseded D18 for
   // the `schedule_*` tools). A key no codec reads, or the test platform, keeps the neutral set.
   if (checkIsSchedulingPlatform(platform)) registerSchedulerTools(server, deps, scope, platform);
   // These deliver into a Telegram topic; for another platform's key they would throw (D18 stands for them).
   if (platform === 'telegram') {
-    registerFileSendTool(server, deps, scope, requestSignal);
-    registerMessageSendTool(server, deps, scope, requestSignal);
+    registerFileSendTool(server, deps, scope, call);
+    registerMessageSendTool(server, deps, scope, call);
   }
   // The original files of the conversation's own issue: only a Jira session, and only with the connector loaded.
   if (platform === 'jira' && deps.fetchJiraAttachment) registerJiraAttachmentTool(server, deps, deps.fetchJiraAttachment, scope);
@@ -2064,7 +2113,7 @@ function registerBotTools(
   registerCompactConversationTool(server, deps, scope);
   // A published list belongs to a conversation of a platform that has one (D54): a topic or a Jira issue.
   if (deps.todos && (platform === 'telegram' || platform === 'jira')) registerTodoTools(server, deps, deps.todos, scope);
-  registerAnswerRequestTool(server, deps, scope, platform);
+  registerAnswerRequestTool(server, deps, scope, platform, call);
   if (deps.listClaudeProfiles) registerClaudeProfilesTool(server, deps, deps.listClaudeProfiles, scope);
 }
 
@@ -2364,7 +2413,10 @@ export function createSchedulerMcpServer(deps: SchedulerMcpDeps): SchedulerMcpHa
       ? cancellationLifecycle.registerRequest(clientIdentity, request.data.id)
       : undefined;
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    const server = buildRequestServer(deps, scope, registeredRequest?.controller.signal);
+    const server = buildRequestServer(deps, scope, {
+      signal: registeredRequest?.controller.signal,
+      clientTimeoutMs: readMcpCallTimeoutMs(req.headers[mcpCallTimeoutHeader]),
+    });
     // Stateless: the transport + server live only for this request; close both
     // when the response finishes so no connection state lingers.
     const markRequestTerminal = (): void => registeredRequest?.markTerminal();

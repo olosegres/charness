@@ -1,8 +1,9 @@
-import type { AnswerSink } from '../../platform/answerSink';
+import type { AnswerDeliveryResult, AnswerSink } from '../../platform/answerSink';
 import type { RequestAlertReason } from '../../requests/types';
 import { keyToString, type SessionKey } from '../../sessionKey';
 import { KeyLock } from '../../state';
-import type { SendMessagesToThread } from '../../utils/messageSendService';
+import type { SendMessagesToThread, SendMessagesToThreadResult } from '../../utils/messageSendService';
+import { startSendTimeLimit, type SendTimeLimit } from '../../utils/sendTimeLimit';
 
 /**
  * @name TelegramAnswerSinkDeps
@@ -75,22 +76,33 @@ export function createTelegramAnswerSink(deps: TelegramAnswerSinkDeps): AnswerSi
     });
   }
 
+  /** Pin the answer that was sent, and say how the delivery ended. The pin gets the time the call has left; it goes on without it. */
+  async function settleAnswer(key: SessionKey, result: SendMessagesToThreadResult, timeLimit: SendTimeLimit): Promise<AnswerDeliveryResult> {
+    if (!result.ok && !('kind' in result)) return { ok: false, error: result.error };
+    const messageIds = result.sentMessageIds;
+    const [firstMessageId] = messageIds;
+    if (firstMessageId !== undefined) await timeLimit.settleInTime(pinLatestAnswer(key, firstMessageId));
+    // The answer may be in the topic: reported as delivered, so the agent does not send it again on its own (a duplicate
+    // pinned answer), with a plain warning that it may not have reached the user. The part known to have landed is pinned —
+    // the notification still goes out; with no part known there is nothing to pin. The sender's own account of the parts goes
+    // with the warning: a part that failed or was not sent at all must not hide behind the unknown one.
+    if (!result.ok) return { ok: true, warning: `${answerDeliveryUnknownWarning}\n${result.error}`, messageIds };
+    return result.undeliveredCount > 0 ? { ok: true, warning: result.summary, messageIds } : { ok: true, messageIds };
+  }
+
   return {
     async deliverAnswer(key, delivery) {
-      const result = await deps.sendMessages(keyToString(key), { messages: [delivery.body] });
-      // The answer may be in the topic: reported as delivered, so the agent does not send it again on its own (a duplicate
-      // pinned answer), with a plain warning that it may not have reached the user. The part known to have landed is pinned —
-      // the notification still goes out; with no part known there is nothing to pin.
-      if (!result.ok && 'kind' in result && result.kind === 'deliveryUnknown') {
-        const [firstKnownMessageId] = result.sentMessageIds;
-        if (firstKnownMessageId !== undefined) await pinLatestAnswer(key, firstKnownMessageId);
-        return { ok: true, warning: answerDeliveryUnknownWarning, messageIds: result.sentMessageIds };
+      const timeLimit = startSendTimeLimit(delivery.clientTimeoutMs, undefined);
+      try {
+        const result = await deps.sendMessages(keyToString(key), {
+          messages: [delivery.body],
+          origin: `answer to request ${delivery.requestId}`,
+          ...(delivery.clientTimeoutMs === undefined ? {} : { clientTimeoutMs: delivery.clientTimeoutMs }),
+        });
+        return await settleAnswer(key, result, timeLimit);
+      } finally {
+        timeLimit.dispose();
       }
-      if (!result.ok) return { ok: false, error: result.error };
-      const [firstMessageId] = result.sentMessageIds;
-      if (firstMessageId !== undefined) await pinLatestAnswer(key, firstMessageId);
-      const messageIds = result.sentMessageIds;
-      return result.undeliveredCount > 0 ? { ok: true, warning: result.summary, messageIds } : { ok: true, messageIds };
     },
 
     async deliverAlert(key, alert) {

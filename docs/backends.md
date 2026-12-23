@@ -301,6 +301,15 @@ keys, instead of being dropped unseen. It exposes:
   actually sent, per kind — `Delivered 3 messages: 1 text, 2 documents.` — in the same
   wording as `send_file_to_user`. Capped at 50 items per call.
 
+A send answers before the agent's CLI gives up on the call. The bot registers
+its server with a call timeout of 290 s (OpenCode ends any call at about 300 s,
+and both CLIs give up after 60 s without a timeout of the server's own). 25 s
+before that the bot stops sending, takes back what has not left yet, and tells
+the agent what was delivered, what is unknown and which items were not sent, so it
+sends only those in another call. An agent started before this version keeps its
+60 s: its batches stop after 35 s. A long answer through `answer_request` follows
+the same rule.
+
 This server is bot-owned plumbing; if its port fails to bind, the bot still
 boots — only these agent-facing tools go inert. (Your own MCP servers still work
 independently: Claude auto-loads them from `~/.claude/settings.json` and a

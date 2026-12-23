@@ -21,6 +21,7 @@ import * as assert from 'node:assert/strict';
 import {
   createSendMessagesToThread,
   type SendMessagesToThreadDeps,
+  type SendMessagesToThreadResult,
 } from '../utils/messageSendService';
 import type {
   SendFilesToThread,
@@ -700,4 +701,220 @@ test('a call that posts nothing drops no status frame', async () => {
   const { service, recorder } = createService();
   await service('-100:1', { messages: [{}] });
   assert.deepEqual(recorder.toolStatusDrops, []);
+});
+
+// ─── the journal and the labels (TGC-58 rework) ───
+
+test('an item\'s label never cuts an emoji in half: neither the result nor the journal gets a lone surrogate', async () => {
+  const text = `${'x'.repeat(29)}😀 and more`;
+  const { service } = createService({ maxMessageLength: 100, sendChunk: async () => ({ kind: 'unknown', reason: 'no answer' }) });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const result = await service('-100:1', { messages: [text] });
+    const lines = [!result.ok ? result.error : '', String(warned.mock.calls[0].arguments[0])];
+    for (const line of lines) {
+      assert.ok(line.includes(`text "${'x'.repeat(29)}…"`), line);
+      assert.doesNotMatch(line, /\p{Surrogate}/u, 'no half of an emoji');
+    }
+  } finally {
+    warned.mock.restore();
+  }
+});
+
+test('the journal line names what sent the message: the agent\'s batch and an answer to a request ride one sender', async () => {
+  const { service } = createService({ sendChunk: async () => ({ kind: 'unknown', reason: 'no answer' }) });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    await service('-100:1', { messages: ['one'], origin: 'send_messages_to_user' });
+    await service('-100:1', { messages: ['two'], origin: 'answer to request r7' });
+    await service('-100:1', { messages: ['three'] });
+    assert.deepEqual(warned.mock.calls.map((call) => String(call.arguments[0])), [
+      '[send] -100:1 send_messages_to_user item 1 of 1 (text "one"): delivery unknown — no answer',
+      '[send] -100:1 answer to request r7 item 1 of 1 (text "two"): delivery unknown — no answer',
+      '[send] -100:1 item 1 of 1 (text "three"): delivery unknown — no answer',
+    ]);
+  } finally {
+    warned.mock.restore();
+  }
+});
+
+// ─── the client's timeout: the per-item answer comes before the client gives up (TGC-58 rework) ───
+
+/** What a client that waits 60 s leaves: sending stops 25 s before its end, the answer is due 5 s before it. */
+const clientTimeoutMs = 60_000;
+const stopSendingAtMs = 35_000;
+const answerDueAtMs = 55_000;
+
+/** Let every promise that is ready run (the timers are mocked, `setImmediate` is not). */
+const flushPromises = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
+
+/** Move the mocked clock on by `ms` in steps, letting the promises run at each. */
+async function advance(ms: number): Promise<void> {
+  const stepMs = 500;
+  await flushPromises();
+  for (let passedMs = 0; passedMs < ms; passedMs += stepMs) {
+    mock.timers.tick(stepMs);
+    await flushPromises();
+  }
+}
+
+/** A send that rejects with the abort, as one still queued (or an upload whose body has not left) does. */
+function rejectOnAbort<TResult>(signal: AbortSignal | undefined): Promise<TResult> {
+  return new Promise((_resolve, reject) => {
+    signal?.addEventListener('abort', () => { reject(getAbortError(signal)); }, { once: true });
+  });
+}
+
+test('a batch longer than its client waits stops in time: what landed is counted, every item not sent is named, and it counts as a partial delivery', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const sent: string[] = [];
+    const { service } = createService({
+      // Paced as the bot is: each message waits its turn, and one whose turn has not come is taken back by the abort.
+      sendChunk: (_target, chunk, signal) => Promise.race([
+        rejectOnAbort<never>(signal),
+        new Promise<{ kind: 'sent'; messageId: number }>((resolve) => {
+          setTimeout(() => {
+            if (signal?.aborted) return;
+            sent.push(chunk);
+            resolve({ kind: 'sent', messageId: sent.length });
+          }, 10_000);
+        }),
+      ]),
+    });
+    let result: SendMessagesToThreadResult | null = null;
+    void service('-100:1', { messages: ['a', 'b', 'c', 'd', 'e'], clientTimeoutMs }).then((value) => { result = value; });
+    await advance(stopSendingAtMs - 500);
+    assert.equal(result, null, 'still sending');
+    await advance(500);
+
+    assert.deepEqual(sent, ['a', 'b', 'c']);
+    assert.deepEqual(result, {
+      ok: true,
+      summary: 'Delivered 3 messages: 3 texts.\nNot sent, the time of this call ran out: items 4, 5. Send them in another call.',
+      undeliveredCount: 2,
+      sentMessageIds: [1, 2, 3],
+    });
+    await advance(clientTimeoutMs);
+    assert.deepEqual(sent, ['a', 'b', 'c'], 'nothing goes out after the answer said it was not sent');
+    assert.match(String(warned.mock.calls.at(-1)?.arguments[0]), /^\[send\] -100:1: the time of the call ran out, not sent: items 4, 5$/, 'the journal says so too');
+  } finally {
+    warned.mock.restore();
+    mock.timers.reset();
+  }
+});
+
+test('an item Telegram never answers does not hold the answer past the client\'s patience: it is «unknown», the rest is named as not sent', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const { service } = createService({
+      sendFiles: () => new Promise(() => {}),
+    });
+    let result: SendMessagesToThreadResult | null = null;
+    void service('-100:1', { messages: ['intro', { path: 'b.png' }, { path: 'c.png' }, 'outro'], clientTimeoutMs }).then((value) => { result = value; });
+    await advance(answerDueAtMs - 500);
+    assert.equal(result, null, 'the item in flight gets time to settle');
+    await advance(500);
+
+    const settled: SendMessagesToThreadResult | null = result;
+    assert.ok(settled, 'answered before the client gives up');
+    const outcome = settled as SendMessagesToThreadResult;
+    assert.equal('kind' in outcome && outcome.kind, 'deliveryUnknown');
+    const text = !outcome.ok ? outcome.error : '';
+    assert.match(text, /^Delivered 1 of 2 messages \(1 of unknown outcome\): 1 text\./);
+    assert.match(text, /\nItem 2 \(b\.png\): delivery unknown — /);
+    assert.match(text, /\nNot sent, the time of this call ran out: items 3, 4\. Send them in another call\./);
+    assert.match(warned.mock.calls.map((call) => String(call.arguments[0])).join('\n'), /item 2 of 4 \(b\.png\): delivery unknown/);
+  } finally {
+    warned.mock.restore();
+    mock.timers.reset();
+  }
+});
+
+test('an item in flight when the sending stops still counts as delivered when Telegram confirms it before the answer is due', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const { service } = createService({
+      sendChunk: () => new Promise((resolve) => { setTimeout(() => { resolve({ kind: 'sent', messageId: 1 }); }, stopSendingAtMs + 5_000); }),
+    });
+    let result: SendMessagesToThreadResult | null = null;
+    void service('-100:1', { messages: ['a', 'b'], clientTimeoutMs }).then((value) => { result = value; });
+    await advance(stopSendingAtMs + 5_000);
+    assert.deepEqual(result, {
+      ok: true,
+      summary: 'Delivered 1 message: 1 text.\nNot sent, the time of this call ran out: item 2. Send it in another call.',
+      undeliveredCount: 1,
+      sentMessageIds: [1],
+    });
+  } finally {
+    warned.mock.restore();
+    mock.timers.reset();
+  }
+});
+
+test('streamed text that takes the whole time leaves nothing sent, and the agent is told so as a failure', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    const { service, recorder } = createService({ landStreamedOutput: () => new Promise(() => {}) });
+    let result: SendMessagesToThreadResult | null = null;
+    void service('-100:1', { messages: ['a', 'b'], clientTimeoutMs }).then((value) => { result = value; });
+    await advance(stopSendingAtMs);
+    assert.deepEqual(result, { ok: false, error: 'Delivered 0 messages.\nNot sent, the time of this call ran out: items 1, 2. Send them in another call.' });
+    await advance(clientTimeoutMs);
+    assert.deepEqual(recorder.sent, []);
+  } finally {
+    warned.mock.restore();
+    mock.timers.reset();
+  }
+});
+
+test('a long text cut off between its parts says from which part it is missing: the agent does not send the first part twice', async () => {
+  const run = async (stop: 'time' | 'cancel'): Promise<string> => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const warned = mock.method(console, 'warn', () => {});
+    const controller = new AbortController();
+    try {
+      let calls = 0;
+      const { service } = createService({
+        sendChunk: (_target, _chunk, signal) => {
+          calls += 1;
+          return calls === 1 ? Promise.resolve({ kind: 'sent', messageId: 1 }) : rejectOnAbort(signal);
+        },
+      });
+      let result: SendMessagesToThreadResult | null = null;
+      void service('-100:1', { messages: ['x'.repeat(25), 'after'], clientTimeoutMs, signal: controller.signal }).then((value) => { result = value; });
+      await flushPromises();
+      if (stop === 'cancel') controller.abort();
+      await advance(stop === 'cancel' ? 500 : stopSendingAtMs);
+      const outcome = result as SendMessagesToThreadResult | null;
+      assert.ok(outcome);
+      return outcome.ok ? outcome.summary : outcome.error;
+    } finally {
+      warned.mock.restore();
+      mock.timers.reset();
+    }
+  };
+  assert.equal(await run('time'), 'Delivered 1 message: 1 text.\nNot sent, the time of this call ran out: items 1 (from part 2 of 3), 2. Send them in another call.');
+  assert.equal(await run('cancel'), 'cancelled after delivering 1 message; not sent: items 1 (from part 2 of 3), 2.');
+});
+
+test('a call with no client behind it (a notice of the bot\'s own) has no time limit', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const { service } = createService({
+      sendChunk: () => new Promise((resolve) => { setTimeout(() => { resolve({ kind: 'sent', messageId: 1 }); }, 400_000); }),
+    });
+    let result: SendMessagesToThreadResult | null = null;
+    void service('-100:1', { messages: ['a'] }).then((value) => { result = value; });
+    await flushPromises();
+    mock.timers.tick(400_000);
+    await flushPromises();
+    assert.equal((result as SendMessagesToThreadResult | null)?.ok, true);
+  } finally {
+    mock.timers.reset();
+  }
 });

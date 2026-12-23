@@ -4833,7 +4833,7 @@ async function replyToThreadDetailed(
   try {
     return await trackSent(await sendOnce(buildSendExtra(key, extra)));
   } catch (e) {
-    if (options.signal?.aborted && checkIsAbortError(e)) return { kind: 'failed', isRetryable: false };
+    if (options.signal?.aborted && checkIsAbortError(e)) return { kind: 'failed', isRetryable: false, isCancelled: true };
     if (checkIsSendOutcomeUnknownError(e)) return reportUnknown(e);
     // Markdown parse failure fallback. Several `t(...)` templates interpolate
     // user-controlled content (subdir names, branch names, error strings)
@@ -4855,6 +4855,7 @@ async function replyToThreadDetailed(
       try {
         return await trackSent(await sendOnce(buildSendExtra(key, plainExtra), options.plainFallbackText ?? text));
       } catch (e2) {
+        if (options.signal?.aborted && checkIsAbortError(e2)) return { kind: 'failed', isRetryable: false, isCancelled: true };
         if (checkIsSendOutcomeUnknownError(e2)) return reportUnknown(e2);
         await handleSendError(key, e2);
         return getFailedSendOutcome(e2);
@@ -5465,21 +5466,22 @@ async function replyChunkWithFallback(
 /**
  * @description {@link replyChunkWithFallback} telling an unknown outcome from a failure: a chunk whose send got no answer in time
  * is NOT sent again as plain text — it may already be in the topic. With `isRetriedByCaller` neither is a failure that may pass: the
- * message may have landed (`isPossiblyLanded`), so the caller decides whether it goes out again.
+ * message may have landed (`isPossiblyLanded`), so the caller decides whether it goes out again. A chunk still waiting for its turn when
+ * `signal` aborts is taken back (`isCancelled`), its plain twin included.
  */
 async function replyChunkDetailed(
   key: SessionKey,
   renderedHtml: string,
   plainFallback: string,
-  { replyMarkup, isRetriedByCaller = false }: { replyMarkup?: InlineKeyboardMarkup; isRetriedByCaller?: boolean } = {},
+  { replyMarkup, isRetriedByCaller = false, signal }: { replyMarkup?: InlineKeyboardMarkup; isRetriedByCaller?: boolean; signal?: AbortSignal } = {},
 ): Promise<ThreadSendOutcome> {
   if (!checkIsTelegramPrimitiveKey(key, 'replyChunkWithFallback')) return { kind: 'failed', isRetryable: false };
   const markupExtra = replyMarkup ? { reply_markup: replyMarkup } : {};
   // Telegram refusing the markup is answered INSIDE replyToThread, with the plain twin — without it the retry would show the tags.
-  const outcome = await replyToThreadDetailed(key, renderedHtml, { parse_mode: 'HTML', ...markupExtra }, { plainFallbackText: plainFallback });
+  const outcome = await replyToThreadDetailed(key, renderedHtml, { parse_mode: 'HTML', ...markupExtra }, { plainFallbackText: plainFallback, signal });
   if (outcome.kind !== 'failed') return outcome;
-  if (isRetriedByCaller && outcome.isRetryable) return outcome;
-  return replyToThreadDetailed(key, plainFallback, markupExtra);
+  if (outcome.isCancelled || (isRetriedByCaller && outcome.isRetryable)) return outcome;
+  return replyToThreadDetailed(key, plainFallback, markupExtra, { signal });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -18379,7 +18381,7 @@ const sendMessagesToThread = createSendMessagesToThread<SessionKey>({
       return { ok: false, error: `invalid threadKey "${threadKeyStr}"` };
     }
   },
-  sendChunk: async (key, chunk) => getMessageChunkOutcome(await replyChunkDetailed(key, renderAgentHtml(chunk), chunk, { isRetriedByCaller: true })),
+  sendChunk: async (key, chunk, signal) => getMessageChunkOutcome(await replyChunkDetailed(key, renderAgentHtml(chunk), chunk, { isRetriedByCaller: true, signal })),
   // Reuse the SAME secure file-send pipeline as `send_file_to_user` for an
   // attachment item — no second pipeline, no duplicated path-safety.
   sendFiles: sendFilesToThread,

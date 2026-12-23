@@ -77,7 +77,7 @@ describe('createTelegramAnswerSink', () => {
     }));
 
     assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, messageIds: [101] }, 'the bot rewrites its own notice later by it (/sleep)');
-    assert.deepEqual(calls, [{ threadKey: keyToString(topicKey), options: { messages: ['**Done.**'] } }]);
+    assert.deepEqual(calls, [{ threadKey: keyToString(topicKey), options: { messages: ['**Done.**'], origin: `answer to request ${delivery.requestId}` } }]);
   });
 
   it('reports a partial delivery as a success with a warning, so the agent knows part is missing', async () => {
@@ -158,7 +158,7 @@ describe('createTelegramAnswerSink', () => {
       ...pins.deps,
     }));
 
-    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, warning: answerDeliveryUnknownWarning, messageIds: [] });
+    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, warning: `${answerDeliveryUnknownWarning}\nDelivered 0 messages before a message's delivery outcome became unknown`, messageIds: [] });
     assert.match(answerDeliveryUnknownWarning, /may not have reached the user/);
     assert.match(answerDeliveryUnknownWarning, /Do not send it again on your own/);
     assert.deepEqual(pins.events, [], 'no message id to pin; the previous answer keeps its pin');
@@ -171,8 +171,41 @@ describe('createTelegramAnswerSink', () => {
       ...pins.deps,
     }));
 
-    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, warning: answerDeliveryUnknownWarning, messageIds: [101] });
+    assert.deepEqual(await sink.deliverAnswer(topicKey, delivery), { ok: true, warning: `${answerDeliveryUnknownWarning}\nDelivered 1 message before a message's delivery outcome became unknown`, messageIds: [101] });
     assert.deepEqual(pins.events, ['pin 101', 'unpin 77', 'remember 101']);
+  });
+
+  it('the warning of an unknown outcome says what happened to each part: a part that was not sent is not lost behind it', async () => {
+    const detail = 'Delivered 1 of 2 messages (1 of unknown outcome): 1 text.\nItem 1 (text "Report"), part 2 of 3: delivery unknown — no answer\nNot sent, the time of this call ran out: item 1 (from part 3 of 3). Send it in another call.';
+    const sink = createTelegramAnswerSink(createDeps({
+      sendMessages: async () => ({ ok: false, kind: 'deliveryUnknown', error: detail, sentMessageIds: [101] }),
+    }));
+
+    const result = await sink.deliverAnswer(topicKey, delivery);
+    assert.deepEqual(result, { ok: true, warning: `${answerDeliveryUnknownWarning}\n${detail}`, messageIds: [101] });
+  });
+
+  it('an answer is sent under its own name in the journal and within the time its agent\'s client waits; the bot\'s own notice has no client', async () => {
+    const calls: SendMessagesToThreadOptions[] = [];
+    const sink = createTelegramAnswerSink(createDeps({
+      sendMessages: async (_threadKey, options) => { calls.push(options); return { ok: true, summary: 'ok', undeliveredCount: 0, sentMessageIds: [] }; },
+    }));
+    await sink.deliverAnswer(topicKey, { ...delivery, clientTimeoutMs: 60_000 });
+    await sink.deliverAnswer(topicKey, delivery);
+    assert.deepEqual(calls, [
+      { messages: [delivery.body], origin: `answer to request ${delivery.requestId}`, clientTimeoutMs: 60_000 },
+      { messages: [delivery.body], origin: `answer to request ${delivery.requestId}` },
+    ]);
+  });
+
+  it('a pin Telegram never answers does not hold a delivered answer past the time its agent\'s client waits', async () => {
+    const sink = createTelegramAnswerSink(createDeps({
+      sendMessages: async () => ({ ok: true, summary: 'Delivered 1 message.', undeliveredCount: 0, sentMessageIds: [101] }),
+      pinMessage: () => new Promise(() => {}),
+    }));
+    const clientTimeoutMs = 300;
+    const clientGaveUp = new Promise<string>((resolve) => { setTimeout(() => resolve('the client gave up'), clientTimeoutMs); });
+    assert.deepEqual(await Promise.race([sink.deliverAnswer(topicKey, { ...delivery, clientTimeoutMs }), clientGaveUp]), { ok: true, messageIds: [101] });
   });
 
   it('reports a failed send as an error', async () => {
