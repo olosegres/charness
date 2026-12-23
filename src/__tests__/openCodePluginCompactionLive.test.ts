@@ -360,6 +360,15 @@ describe('the compaction requests of the Charness plugin', { skip: binary.skipRe
     assert.equal(getCompactionRequests().length, count);
   });
 
+  test('a deleted session is a declared error of every method that names one', async () => {
+    const sessionId = await createTalkedSession();
+    assert.ok((await server.request('DELETE', `/api/session/${sessionId}`)).status < 300);
+    for (const [method, input] of [['compact', { id: createAscendingId() }], ['setSessionFlags', { selfReviewOff: true }], ['takeSkillsGivenTwiceNote', {}]] as const) {
+      const answer = await rpc(method, { sessionID: sessionId, ...input });
+      assert.match(answer.response.text, /sessionNotFound/, method);
+    }
+  });
+
   test('a conversation that cannot be read fails a compaction with an instruction and says why; the next one, with none, runs', async () => {
     const sessionId = await createTalkedSession();
     const readCall = 'context.session.context({ sessionID: sessionId })';

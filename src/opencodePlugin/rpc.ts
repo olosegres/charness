@@ -41,7 +41,11 @@ function createObjectSchema(properties: JsonSchema, required: string[]): JsonSch
 
 const stringSchema: JsonSchema = { type: 'string' };
 const nonEmptyStringSchema: JsonSchema = { type: 'string', minLength: 1 };
-const sessionNotHere = createObjectSchema({ directory: stringSchema }, ['directory']);
+/** What every method that names a session may answer: it is unknown or deleted, or it is in another folder. */
+const sessionErrors = {
+  sessionNotFound: createObjectSchema({}, []),
+  sessionNotHere: createObjectSchema({ directory: stringSchema }, ['directory']),
+};
 
 export const charnessRpc: RpcDefinition = {
   id: charnessRpcId,
@@ -56,19 +60,19 @@ export const charnessRpc: RpcDefinition = {
         anotherCompactionPending: createObjectSchema({ id: stringSchema }, ['id']),
         alreadyStarted: createObjectSchema({}, []),
         compactionRefused: createObjectSchema({ message: stringSchema }, ['message']),
-        sessionNotHere,
+        ...sessionErrors,
       },
     },
     setSessionFlags: {
       input: createObjectSchema({ sessionID: nonEmptyStringSchema, selfReviewOff: { type: 'boolean' } }, ['sessionID', 'selfReviewOff']),
       output: { type: 'object' },
-      errors: { sessionNotHere },
+      errors: sessionErrors,
     },
     /** `note` is `{summaryId, skills: [{name, chars}]}` or `null`. */
     takeSkillsGivenTwiceNote: {
       input: createObjectSchema({ sessionID: nonEmptyStringSchema }, ['sessionID']),
       output: { type: 'object' },
-      errors: { sessionNotHere },
+      errors: sessionErrors,
     },
   },
 };

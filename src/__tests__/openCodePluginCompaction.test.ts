@@ -8,11 +8,12 @@
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { handleCompaction, handleCompactionHttpRequest, wrapClaudeAgentModel } from '../opencodePlugin/compactionHooks';
-import { createCompactHandler } from '../opencodePlugin/compactionRpc';
+import { createCompactHandler, createSetSessionFlagsHandler, createTakeSkillsGivenTwiceNoteHandler } from '../opencodePlugin/compactionRpc';
 import type { HttpRequestEvent, JsonValue, LanguageEvent, LanguageModelCall, ModelRequestEvent, PluginContext, RpcCallContext, SessionMessage } from '../opencodePlugin/openCodeApi';
 import plugin from '../opencodePlugin/plugin';
 import { createWithReplacedPrompt, openCodeSummaryOpenings } from '../opencodePlugin/replaceCompactionPrompt';
 import { recordLoadedSkills, restoreSkills } from '../opencodePlugin/restoreSkills';
+import { charnessRpc } from '../opencodePlugin/rpc';
 import { checkIsSelfReviewOn, getFlagsKey, getInstructionKey, getSkillsKey, removeSessionState } from '../opencodePlugin/sessionState';
 import { summaryPromptOpening } from '../opencodePlugin/summaryPrompt';
 
@@ -25,6 +26,8 @@ interface FakeServer {
   /** The session's messages as `session.context` answers them; `null` makes it fail. */
   messages: SessionMessage[] | null;
   parents: Map<string, string>;
+  /** What `session.get` throws, when it does. */
+  sessionError?: Error & { _tag?: string };
   /** What `session.compact` does: answers this id (default: the asked one) or throws this. */
   compaction: { admittedId?: string; error?: Error & { _tag?: string } };
 }
@@ -50,7 +53,10 @@ function createFakeServer(): FakeServer {
         },
       },
       session: {
-        get: async ({ sessionID }) => ({ id: sessionID, parentID: server.parents.get(sessionID), location: { directory: folder } }),
+        get: async ({ sessionID }) => {
+          if (server.sessionError) throw server.sessionError;
+          return { id: sessionID, parentID: server.parents.get(sessionID), location: { directory: folder } };
+        },
         context: async () => {
           if (server.messages === null) throw new Error('the session cannot be read');
           return server.messages;
@@ -235,7 +241,18 @@ describe('the compact method and what it leaves in storage', () => {
     assert.deepEqual(await run(server), { error: 'alreadyStarted', data: {} });
     assert.equal(server.storage.size, 0);
   });
+
+  test('a session that is unknown or deleted is a declared error of every method that names one', async () => {
+    const server = createFakeServer();
+    server.sessionError = Object.assign(new Error('no such session'), { _tag: 'Session.NotFoundError' });
+    const expected = { error: 'sessionNotFound', data: {} };
+    assert.deepEqual(await run(server), expected);
+    assert.deepEqual(await createSetSessionFlagsHandler(server.context)({ sessionID: 'ses_a', selfReviewOff: true }, rpcContext), expected);
+    assert.deepEqual(await createTakeSkillsGivenTwiceNoteHandler(server.context)({ sessionID: 'ses_a' }, rpcContext), expected);
+    assert.equal(server.storage.size, 0);
+    for (const method of ['compact', 'setSessionFlags', 'takeSkillsGivenTwiceNote']) assert.ok(charnessRpc.methods[method].errors?.sessionNotFound, method);
   });
+});
 
 describe('the record of loaded skills', () => {
   const offered = [{ id: 'alpha', name: 'alpha', content: 'ALPHA', path: '/skills/alpha/SKILL.md' }, { id: 'beta', name: 'beta', content: 'BETA', path: '/skills/beta/SKILL.md' }];
