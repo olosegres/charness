@@ -9,9 +9,10 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { handleCompaction, handleCompactionHttpRequest, wrapClaudeAgentModel } from '../opencodePlugin/compactionHooks';
 import { createCompactHandler } from '../opencodePlugin/compactionRpc';
-import type { HttpRequestEvent, JsonValue, LanguageEvent, LanguageModelCall, PluginContext, RpcCallContext, SessionMessage } from '../opencodePlugin/openCodeApi';
+import type { HttpRequestEvent, JsonValue, LanguageEvent, LanguageModelCall, ModelRequestEvent, PluginContext, RpcCallContext, SessionMessage } from '../opencodePlugin/openCodeApi';
 import { createWithReplacedPrompt, openCodeSummaryOpenings } from '../opencodePlugin/replaceCompactionPrompt';
-import { checkIsSelfReviewOn, getFlagsKey, getInstructionKey, removeSessionState } from '../opencodePlugin/sessionState';
+import { recordLoadedSkills, restoreSkills } from '../opencodePlugin/restoreSkills';
+import { checkIsSelfReviewOn, getFlagsKey, getInstructionKey, getSkillsKey, removeSessionState } from '../opencodePlugin/sessionState';
 import { summaryPromptOpening } from '../opencodePlugin/summaryPrompt';
 
 const folder = '/projects/one';
@@ -59,6 +60,7 @@ function createFakeServer(): FakeServer {
         },
         hook: async () => ({}),
       },
+      skill: { list: async () => ({ data: [] }) },
       aisdk: { hook: async () => ({}) },
       event: { subscribe: () => (async function* () {})() },
     },
@@ -128,11 +130,12 @@ describe('the compaction hooks', () => {
     server.storage.set(getInstructionKey('ses_a', 'msg_2'), 'also never ran');
     server.storage.set(getInstructionKey('ses_a', 'msg_3'), 'waiting');
     server.messages = [createRunningCompaction('msg_9', 'auto')];
+    const getInstructionKeys = () => [...server.storage.keys()].filter((key) => key.includes('/instruction/'));
     await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
-    assert.equal(server.storage.size, 3);
+    assert.equal(getInstructionKeys().length, 3);
     server.messages = [createRunningCompaction('msg_3', 'manual')];
     await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
-    assert.deepEqual([...server.storage.keys()], [getInstructionKey('ses_a', 'msg_3')]);
+    assert.deepEqual(getInstructionKeys(), [getInstructionKey('ses_a', 'msg_3')]);
   });
 });
 
@@ -193,6 +196,72 @@ describe('the compact method and what it leaves in storage', () => {
     server.compaction = { error: Object.assign(new Error('conflict'), { _tag: 'Session.CompactionConflictError' }) };
     assert.deepEqual(await run(server), { error: 'alreadyStarted', data: {} });
     assert.equal(server.storage.size, 1);
+  });
+});
+
+describe('the record of loaded skills', () => {
+  const offered = [{ id: 'alpha', name: 'alpha', content: 'ALPHA', path: '/skills/alpha/SKILL.md' }, { id: 'beta', name: 'beta', content: 'BETA', path: '/skills/beta/SKILL.md' }];
+
+  /** A request of a conversation whose checkpoint `compactionId` wrote a summary naming `names`. */
+  const createRequest = (sessionId: string, compactionId: string, names: string[]): ModelRequestEvent => ({
+    sessionID: sessionId,
+    messages: [{
+      id: compactionId,
+      role: 'user',
+      content: [{ type: 'text', text: `<conversation-checkpoint>\n<summary>\n${['<<<LOADED_SKILLS>>>', ...names, '<<<END_LOADED_SKILLS>>>'].join('\n')}\n</summary>\n</conversation-checkpoint>` }],
+    }],
+  });
+
+  const getRestoreText = (event: ModelRequestEvent): string => {
+    const content = event.messages[1]?.content;
+    return Array.isArray(content) ? content[0]?.text ?? '' : '';
+  };
+
+  test('a checkpoint with no record of its own takes the names of its summary, whatever older records say', async () => {
+    const server = createFakeServer();
+    server.context.skill.list = async () => ({ data: offered });
+    server.storage.set(getSkillsKey('ses_a', 'msg_1'), { names: ['alpha'] });
+    const event = createRequest('ses_a', 'msg_5', ['beta']);
+    await restoreSkills(server.context, event);
+    assert.match(getRestoreText(event), /## Skill: beta/);
+    assert.doesNotMatch(getRestoreText(event), /alpha/);
+  });
+
+  test('with a record, a name only the summary holds is named, not given', async () => {
+    const server = createFakeServer();
+    server.context.skill.list = async () => ({ data: offered });
+    server.storage.set(getSkillsKey('ses_a', 'msg_5'), { names: ['alpha'] });
+    const event = createRequest('ses_a', 'msg_5', ['alpha', 'beta']);
+    await restoreSkills(server.context, event);
+    assert.match(getRestoreText(event), /## Skill: alpha/);
+    assert.match(getRestoreText(event), /- beta: not restored here: load it with the skill tool/);
+    assert.doesNotMatch(getRestoreText(event), /## Skill: beta/);
+  });
+
+  test('a list of skills that fails names them and is asked again at the next request', async () => {
+    const server = createFakeServer();
+    server.context.skill.list = async () => { throw new Error('not now'); };
+    const failed = createRequest('ses_a', 'msg_5', ['alpha']);
+    await restoreSkills(server.context, failed);
+    assert.match(getRestoreText(failed), /- alpha: not restored here/);
+    server.context.skill.list = async () => ({ data: offered });
+    const next = createRequest('ses_a', 'msg_5', ['alpha']);
+    await restoreSkills(server.context, next);
+    assert.match(getRestoreText(next), /## Skill: alpha/);
+  });
+
+  test('a compaction records what was loaded since the checkpoint ahead of the checkpoint\'s own, and drops older records', async () => {
+    const server = createFakeServer();
+    server.storage.set(getSkillsKey('ses_a', 'msg_1'), { names: ['gone'] });
+    server.storage.set(getSkillsKey('ses_a', 'msg_5'), { names: ['alpha', 'beta'] });
+    const names = await recordLoadedSkills(server.context, createRequest('ses_a', 'msg_5', []), 'msg_9', [
+      { id: 'msg_5', type: 'compaction' },
+      { id: 'msg_6', type: 'user', skills: [{ id: 'gamma', name: 'gamma' }] },
+      { id: 'msg_7', type: 'assistant', content: [{ type: 'tool', name: 'skill', state: { status: 'completed', input: { id: 'beta' } } }, { type: 'tool', name: 'skill', state: { status: 'error', input: { id: 'broken' } } }] },
+      { id: 'msg_8', type: 'skill', skill: 'delta', name: 'delta' },
+    ]);
+    assert.deepEqual(names, ['delta', 'beta', 'gamma', 'alpha']);
+    assert.deepEqual([...server.storage.keys()].sort(), [getSkillsKey('ses_a', 'msg_5'), getSkillsKey('ses_a', 'msg_9')]);
   });
 });
 

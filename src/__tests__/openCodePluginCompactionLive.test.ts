@@ -17,14 +17,14 @@ import type { PingResult } from '../opencodePlugin/rpc';
 import { summaryPromptOpening, summaryUpdatePromptOpening } from '../opencodePlugin/summaryPrompt';
 import { openCodeSummaryOpenings } from '../opencodePlugin/replaceCompactionPrompt';
 import { resolveOpenCodeV2Binary } from './openCodeV2Harness/binary';
-import { callCharnessRpc, createPluginFolder, waitForPing, type PluginFolder } from './openCodeV2Harness/charnessPlugin';
-import { getEventSessionId, type OpenCodeV2Event } from './openCodeV2Harness/eventStream';
+import { createPluginFolder, waitForPing, type PluginFolder } from './openCodeV2Harness/charnessPlugin';
+import { getEventSessionId } from './openCodeV2Harness/eventStream';
 import { claudeAgentProviderId, connectFakeClaude, createFakeClaude, type FakeClaude } from './openCodeV2Harness/fakeClaudeSetup';
+import { createAscendingId, createPluginSessions } from './openCodeV2Harness/pluginSessions';
 import { getInputTexts, startScriptedModel, type CapturedModelRequest, type ScriptedModelServer, type ScriptedTurn } from './openCodeV2Harness/scriptedModel';
 import { startOpenCodeV2Server, type OpenCodeV2Server } from './openCodeV2Harness/server';
 
 const binary = resolveOpenCodeV2Binary();
-const turnTimeoutMs = 120_000;
 const rewordedOpening = 'Please summarize the conversation above';
 /** Over the ceiling that `buffer` leaves of the scripted model's window: the next step compacts by itself. */
 const overCeilingTokens = 25_000;
@@ -94,14 +94,6 @@ function createTestPlugin(root: string, name: string, source: string): string {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-let lastIdNumber = 0;
-/** A message id that sorts after every one made before it, here or by the server. */
-function createAscendingId(): string {
-  lastIdNumber += 1;
-  const stamp = ((BigInt(Date.now()) * 0x1000n + BigInt(lastIdNumber)) & 0xffffffffffffn).toString(16).padStart(12, '0');
-  return `msg_${stamp}${'TestIdSuffix'.padEnd(14, 'x')}`;
-}
-
 function getRequestTexts(request: CapturedModelRequest): string[] {
   return (request.body.input ?? []).flatMap(getInputTexts);
 }
@@ -124,53 +116,12 @@ function assertOurPrompt(request: CapturedModelRequest, opening: string, instruc
   return prompt;
 }
 
-/** What a test does with one server: sessions, prompts, compactions, and the wait for how each ended. */
-function createDriver(getServer: () => OpenCodeV2Server) {
-  const createSession = async (body: object = {}): Promise<string> => {
-    const server = getServer();
-    const created = await server.request<{ data: { id: string } }>('POST', '/api/session', { location: { directory: server.projects[0] }, ...body });
-    assert.equal(created.status, 200, created.text);
-    return created.json?.data.id ?? '';
-  };
-
-  const waitForSessionEvent = (sessionId: string, type: RegExp, fromIndex: number): Promise<OpenCodeV2Event> => getServer().events.waitFor(
-    (event) => type.test(event.type) && getEventSessionId(event) === sessionId,
-    { fromIndex, timeoutMs: turnTimeoutMs, label: type.source },
-  );
-
-  const post = async (sessionId: string, text: string) => {
-    const posted = await getServer().request('POST', `/api/session/${sessionId}/prompt`, { text });
-    assert.equal(posted.status, 200, posted.text);
-  };
-
-  /** A prompt and the end of its turn. */
-  const say = async (sessionId: string, text: string) => {
-    const from = getServer().events.events.length;
-    await post(sessionId, text);
-    await waitForSessionEvent(sessionId, /^session\.execution\.(succeeded|failed)$/, from);
-  };
-
-  const rpc = <T>(method: string, input: object, directory = getServer().projects[0]) => callCharnessRpc<T>(getServer(), directory, method, input);
-
-  const compactByRpc = (sessionId: string, id: string, instruction?: string) => rpc<{ id: string }>('compact', { sessionID: sessionId, id, ...(instruction === undefined ? {} : { instruction }) });
-
-  /** A compaction asked from the plugin and how it ended. */
-  const compact = async (sessionId: string, instruction?: string, id = createAscendingId()) => {
-    const from = getServer().events.events.length;
-    const answer = await compactByRpc(sessionId, id, instruction);
-    assert.equal(answer.output?.id, id, answer.response.text);
-    return waitForSessionEvent(sessionId, /^session\.compaction\.(ended|failed)$/, from);
-  };
-
-  return { createSession, waitForSessionEvent, post, say, rpc, compactByRpc, compact };
-}
-
 describe('the compaction requests of the Charness plugin', { skip: binary.skipReason, timeout: 10 * 60_000 }, () => {
   let root: string;
   let folder: PluginFolder;
   let server: OpenCodeV2Server;
   let model: ScriptedModelServer;
-  const { createSession, waitForSessionEvent, post, say, rpc, compactByRpc, compact } = createDriver(() => server);
+  const { createSession, waitForSessionEvent, post, say, rpc, compactByRpc, compact } = createPluginSessions(() => server);
 
   before(async () => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'compaction-live-')));
@@ -443,7 +394,7 @@ describe('the compaction of Claude inside OpenCode with the Charness plugin', { 
   let folder: PluginFolder;
   let server: OpenCodeV2Server;
   let fake: FakeClaude;
-  const { createSession, say, compact } = createDriver(() => server);
+  const { createSession, say, compact } = createPluginSessions(() => server);
 
   before(async () => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'claude-compaction-live-')));

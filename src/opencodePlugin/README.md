@@ -13,6 +13,10 @@ What Charness adds inside an OpenCode 2 server. It takes the place of patches of
 - A compaction by itself that cannot take the Charness format runs with OpenCode's own and the server's log says so: the work
   goes on.
 - The self-review section switched off in a topic is off for the topic's sub-agents too.
+- After a compaction the skills the conversation had loaded are back in full by themselves, with their current text: the agent
+  goes on following them without loading them again.
+- A skill removed since is named as not available; one whose text is in the context anyway is only named.
+- A forked or imported conversation gets the skills its summary names.
 - Charness is updated: the running servers take the new plugin within seconds. Running commands, open questions, permission
   requests, a compaction under way and MCP servers added at run time all go on.
 - A release ships a plugin that does not load: the servers go on with the one before it and `ping` says why. A later release
@@ -47,6 +51,7 @@ Only a holder of the server's password can call it; no answer carries conversati
 | `ping()` | `{version, build, loadError?}`: the package version, the hash of the build that answers, why a newer one did not load |
 | `compact({sessionID, id, instruction?})` | the admitted item. Errors: `anotherCompactionPending {id}` (that one runs without this instruction), `alreadyStarted`, `compactionRefused {message}`, `sessionNotHere {directory}` |
 | `setSessionFlags({sessionID, selfReviewOff})` | `{}`. Error: `sessionNotHere {directory}` |
+| `takeSkillsGivenTwiceNote({sessionID})` | `{note}`, `null` or `{summaryId, skills: [{name, chars}]}`, given once. Error: `sessionNotHere {directory}` |
 
 Every error is declared: an undeclared one reaches the caller as a bare "RPC call failed". The caller repeats; `id` ascends
 like the server's own message ids, and the same one sent again is the same compaction.
@@ -65,9 +70,27 @@ before its compaction exists. `compaction.type: "native"` must never be set: the
   was. A new pin that rewords it turns `openCodePluginCompactionLive.test.ts` red.
 - An automatic compaction is never failed: OpenCode repeats it before every model call, which would leave the session stuck.
 
+## Restore of loaded skills
+
+`restoreSkills.ts`, from the `context` AND the `compaction` hook: without the second, the compaction request would lose the
+cached prefix.
+
+- The restore is a user message of its own right behind `<conversation-checkpoint>`, built once per checkpoint and stored, so
+  every later request holds the same bytes. A skill list that fails leaves it unstored: it is built again.
+- The server shows a plugin only what came after the last checkpoint, so each compaction writes a record of the skills loaded
+  by then (the `skill` tool, a `skill` message, a skill attached to a prompt), newest first.
+- No record under the checkpoint's id (a fork, an import, another server): the names of the summary's loaded-skills block.
+  With a record, a name only the block holds is not given: models list skills they never loaded.
+- "In the context" is a load after the checkpoint, or the skill's whole text inside the checkpoint message. The server cuts a
+  tool's output to 1,250 characters in the part it keeps beside a summary, so a skill loaded by the tool comes back in full.
+- The words are shared with the other backends (`skillsRestoreText.ts`).
+
+What a session leaves in `storage` (`sessionState.ts`) goes when the session is deleted, in the folders open then.
+
 ## Tests
 
 The live tests run the pinned binary on the BUILT plugin: `yarn build`, then `yarn test:live` or one file (harness:
 `src/__tests__/openCodeV2Harness/`). `openCodePluginLoadingLive.test.ts`: loading, updates while busy, broken builds.
 `openCodePluginCompactionLive.test.ts`: what reaches the model, which compaction an instruction reaches, the self-review
-switch. `openCodePluginCompaction.test.ts`: storage clean-up and the cases a real server cannot be made to show.
+switch. `openCodePluginRestoreLive.test.ts`: the restore. `openCodePluginCompaction.test.ts`: storage and the cases a real
+server cannot be made to show.

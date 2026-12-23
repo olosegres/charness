@@ -7,7 +7,7 @@ import { getBuildHash } from './buildHash';
 import { getPluginVersion } from './buildMarker';
 import { registerCompactionHooks } from './compactionHooks';
 import { getCompactionPrompts } from './compactionPrompts';
-import { createCompactHandler, createSetSessionFlagsHandler } from './compactionRpc';
+import { createCompactHandler, createSetSessionFlagsHandler, createTakeSkillsGivenTwiceNoteHandler } from './compactionRpc';
 import { logPluginError } from './logPluginError';
 import type { Plugin, PluginContext } from './openCodeApi';
 import { charnessRpc, charnessRpcId, type PingResult } from './rpc';
@@ -44,6 +44,7 @@ const plugin: Plugin = {
       ping: async () => getPingResult(),
       compact: createCompactHandler(context),
       setSessionFlags: createSetSessionFlagsHandler(context),
+      takeSkillsGivenTwiceNote: createTakeSkillsGivenTwiceNoteHandler(context),
     });
   },
 };

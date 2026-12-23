@@ -11,8 +11,9 @@
 import * as zlib from 'node:zlib';
 import { getCompactionPrompts, type CompactionPrompt } from './compactionPrompts';
 import { logPluginError } from './logPluginError';
-import type { HttpRequestEvent, LanguageEvent, LanguageModel, LanguageModelCall, ModelRequestEvent, PluginContext, RequestMessage } from './openCodeApi';
+import type { HttpRequestEvent, LanguageEvent, LanguageModel, LanguageModelCall, ModelRequestEvent, PluginContext } from './openCodeApi';
 import { createWithReplacedPrompt } from './replaceCompactionPrompt';
+import { findCheckpoint, recordLoadedSkills, restoreSkills } from './restoreSkills';
 import { checkIsSelfReviewOn, getInstructionKey, getInstructionPrefix, getStorageKeys } from './sessionState';
 import { buildSummaryPrompt } from './summaryPrompt';
 
@@ -22,16 +23,8 @@ const claudeAgentKindHeader = 'x-opencode-claude-agent-kind';
 const sessionIdHeader = 'x-opencode-session-id';
 /** How a request signed with AWS keys begins its `authorization`: the signature covers the body, so it cannot be changed. */
 const awsSignaturePrefix = 'AWS4-HMAC-SHA256';
-/** How the message that holds the earlier summary of a conversation begins. */
-const checkpointOpening = '<conversation-checkpoint>';
 /** Set on a wrapped model, so that a later build of the plugin does not wrap the wrapper. */
 const wrappedModelKey = Symbol.for('charness.wrappedLanguageModel');
-
-function checkHoldsCheckpoint(messages: readonly RequestMessage[]): boolean {
-  return messages.some((message) => (typeof message.content === 'string'
-    ? message.content.startsWith(checkpointOpening)
-    : message.content.some((part) => part.text?.startsWith(checkpointOpening))));
-}
 
 /** @description The instruction stored for the compaction that runs now; the session's older ones are dropped then. */
 async function takeInstruction(context: PluginContext, sessionId: string, compactionId: string): Promise<string | undefined> {
@@ -46,20 +39,28 @@ async function takeInstruction(context: PluginContext, sessionId: string, compac
   return instruction;
 }
 
-/** @description The `compaction` hook: leaves the prompt of this compaction for the request that follows. */
+/**
+ * @description The `compaction` hook: the request gets the restore of the last checkpoint like every other (it is part of
+ * what the provider has cached), the compaction's own record of loaded skills is written, and the prompt is left for the
+ * request that follows.
+ */
 export async function handleCompaction(context: PluginContext, event: ModelRequestEvent): Promise<void> {
   const entry: CompactionPrompt = { reason: 'auto', prompt: null };
   // Before anything that can fail: a prompt never reaches a later compaction.
   getCompactionPrompts().set(event.sessionID, entry);
+  const isUpdate = findCheckpoint(event.messages) !== undefined;
+  // First, so that the record below is made from the request as the server built it, plus the restore.
+  await restoreSkills(context, event);
   try {
     const messages = await context.session.context({ sessionID: event.sessionID });
     const running = [...messages].reverse().find((message) => message.type === 'compaction' && message.status === 'running');
     entry.reason = running?.reason ?? 'auto';
     const instruction = running ? await takeInstruction(context, event.sessionID, running.id) : undefined;
+    const skillNames = running ? await recordLoadedSkills(context, event, running.id, messages) : [];
     entry.prompt = buildSummaryPrompt({
-      isUpdate: checkHoldsCheckpoint(event.messages),
+      isUpdate,
       isSelfReviewOn: await checkIsSelfReviewOn(context, event.sessionID),
-      skillNames: [],
+      skillNames,
       instruction,
     });
   } catch (error) {
@@ -160,6 +161,7 @@ export function wrapClaudeAgentModel(event: LanguageEvent): void {
 
 /** @description Register the hooks that put our prompt into every compaction. */
 export async function registerCompactionHooks(context: PluginContext): Promise<void> {
+  await context.session.hook('context', (event) => restoreSkills(context, event));
   await context.session.hook('compaction', (event) => handleCompaction(context, event));
   await context.session.hook('http.request', handleCompactionHttpRequest);
   await context.aisdk.hook('language', wrapClaudeAgentModel, { providerID: claudeAgentProviderId });

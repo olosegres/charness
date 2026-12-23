@@ -49,6 +49,24 @@ export interface RequestMessage {
   content: string | RequestContentPart[];
 }
 
+/** A skill the user attached to a message of theirs. */
+export interface AttachedSkill {
+  id: string;
+  name: string;
+}
+
+/** A part of an assistant's message, as far as the plugin reads it: its tool calls. */
+export interface AssistantContentPart {
+  type: string;
+  /** A tool call's: the tool. */
+  name?: string;
+  state?: {
+    status: string;
+    input?: { id?: string };
+    metadata?: { name?: string };
+  };
+}
+
 /** A message of the session as stored, from its last compaction on (`session.context`). */
 export interface SessionMessage {
   id: string;
@@ -56,6 +74,22 @@ export interface SessionMessage {
   /** A compaction's. */
   status?: 'running' | 'completed' | 'failed';
   reason?: 'auto' | 'manual';
+  /** A `skill` message's: the skill's id and name. */
+  skill?: string;
+  name?: string;
+  /** A user's message. */
+  skills?: AttachedSkill[];
+  /** An assistant's message. */
+  content?: AssistantContentPart[];
+}
+
+/** A skill the server offers, with the text it has now. */
+export interface SkillInfo {
+  id: string;
+  name: string;
+  /** Its `SKILL.md`. */
+  path?: string;
+  content: string;
 }
 
 /** The request of one model call, as the `context` and `compaction` hooks see it and may change it. */
@@ -114,6 +148,9 @@ export interface PluginContext {
     compact(input: { sessionID: string; id: string }): Promise<{ id: string }>;
     hook(name: 'context' | 'compaction', callback: (event: ModelRequestEvent) => Promise<void>): Promise<object>;
     hook(name: 'http.request', callback: (event: HttpRequestEvent) => Promise<void>): Promise<object>;
+  };
+  skill: {
+    list(): Promise<{ data: SkillInfo[] }>;
   };
   aisdk: {
     hook(name: 'language', callback: (event: LanguageEvent) => void, options: { providerID: string }): Promise<object>;

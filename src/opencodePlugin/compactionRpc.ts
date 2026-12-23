@@ -5,8 +5,8 @@
  */
 
 import type { PluginContext, RpcCallContext, RpcHandler } from './openCodeApi';
-import type { CompactInput, SetSessionFlagsInput } from './rpc';
-import { getFlagsKey, getInstructionKey } from './sessionState';
+import type { CompactInput, SessionInput, SetSessionFlagsInput } from './rpc';
+import { getFlagsKey, getGivenTwiceKey, getInstructionKey } from './sessionState';
 
 const conflictErrorTag = 'Session.CompactionConflictError';
 
@@ -44,5 +44,17 @@ export function createSetSessionFlagsHandler(context: PluginContext): RpcHandler
     if (folderError) return folderError;
     await context.storage.set(getFlagsKey(sessionID), { selfReviewOff });
     return {};
+  };
+}
+
+/** @description The note of a skill that reached the session twice after a compaction, given once. */
+export function createTakeSkillsGivenTwiceNoteHandler(context: PluginContext): RpcHandler<SessionInput> {
+  return async ({ sessionID }, call) => {
+    const folderError = await getFolderError(context, call, sessionID);
+    if (folderError) return folderError;
+    const key = getGivenTwiceKey(sessionID);
+    const note = await context.storage.get(key);
+    if (note !== undefined) await context.storage.remove(key);
+    return { note: note ?? null };
   };
 }

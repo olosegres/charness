@@ -24,6 +24,11 @@ export interface CompactInput {
   instruction?: string;
 }
 
+/** `takeSkillsGivenTwiceNote`: a skill that reached the session twice after a compaction, noted once. */
+export interface SessionInput {
+  sessionID: string;
+}
+
 /** `setSessionFlags`: what every compaction of the session (and of its sub-agents) goes by. */
 export interface SetSessionFlagsInput {
   sessionID: string;
@@ -56,6 +61,12 @@ export const charnessRpc: RpcDefinition = {
     },
     setSessionFlags: {
       input: createObjectSchema({ sessionID: nonEmptyStringSchema, selfReviewOff: { type: 'boolean' } }, ['sessionID', 'selfReviewOff']),
+      output: { type: 'object' },
+      errors: { sessionNotHere },
+    },
+    /** `note` is `{summaryId, skills: [{name, chars}]}` or `null`. */
+    takeSkillsGivenTwiceNote: {
+      input: createObjectSchema({ sessionID: nonEmptyStringSchema }, ['sessionID']),
       output: { type: 'object' },
       errors: { sessionNotHere },
     },

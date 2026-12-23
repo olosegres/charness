@@ -21,6 +21,19 @@ export function getInstructionKey(sessionId: string, compactionId: string): stri
   return `${getInstructionPrefix(sessionId)}${compactionId}`;
 }
 
+/** What each compaction's summary was written with: the keys ascend with the compactions' ids. */
+export function getSkillsPrefix(sessionId: string): string {
+  return `${getSessionPrefix(sessionId)}skills/`;
+}
+
+export function getSkillsKey(sessionId: string, compactionId: string): string {
+  return `${getSkillsPrefix(sessionId)}${compactionId}`;
+}
+
+export function getGivenTwiceKey(sessionId: string): string {
+  return `${getSessionPrefix(sessionId)}givenTwice`;
+}
+
 export function getFlagsKey(sessionId: string): string {
   return `${getSessionPrefix(sessionId)}flags`;
 }
