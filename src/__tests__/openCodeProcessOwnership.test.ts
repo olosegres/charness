@@ -717,9 +717,9 @@ test(
     const pidFilePath = path.join(testDirectory, 'server.pid');
     const ownershipFilePath = path.join(testDirectory, 'owned-process');
     const relinquishedFilePath = path.join(testDirectory, 'relinquished');
+    const decoyListeningFilePath = path.join(testDirectory, 'decoy-listening');
     const port = await getUnusedPort();
     const serverUrl = `http://127.0.0.1:${port}`;
-    const decoyUrl = `http://127.0.0.2:${port}`;
     const savedEnv = {
       OPENCODE_BIN: process.env.OPENCODE_BIN,
       OPENCODE_URL: process.env.OPENCODE_URL,
@@ -757,7 +757,7 @@ test(
       const decoyListener = spawn(
         fakeBinaryPath,
         ['serve', '--hostname', '127.0.0.2', '--port', port.toString()],
-        { env: process.env, stdio: 'ignore' },
+        { env: { ...process.env, FAKE_OPENCODE_LISTENING_FILE: decoyListeningFilePath }, stdio: 'ignore' },
       );
       const replacementListener = spawn(
         fakeBinaryPath,
@@ -766,8 +766,10 @@ test(
       );
       decoyListenerPid = decoyListener.pid;
       replacementListenerPid = replacementListener.pid;
+      // The decoy says itself that it listens; it is never connected to. A host's outgoing firewall may let only 127.0.0.1 through
+      // and hold a connection to any other loopback address until somebody decides, longer than any wait here.
       await Promise.all([
-        waitForTestServerHealth(decoyUrl),
+        waitForTestFile(decoyListeningFilePath),
         waitForTestServerHealth(serverUrl),
       ]);
 

@@ -129,7 +129,11 @@ const server = http.createServer((request, response) => {
 });
 if (checkShouldExitBeforeReady()) setTimeout(() => process.exit(1), 25);
 else if (checkIsNeverReady()) setInterval(() => {}, 1000);
-else server.listen(port, hostname);
+else server.listen(port, hostname, () => {
+  if (process.env.FAKE_OPENCODE_LISTENING_FILE) {
+    fs.writeFileSync(process.env.FAKE_OPENCODE_LISTENING_FILE, process.pid.toString());
+  }
+});
 const stop = () => server.close(() => process.exit(0));
 process.on('SIGTERM', () => {
   if (checkIsTerminationTarget() || checkIsNeverReady()) {
