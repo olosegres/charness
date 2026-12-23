@@ -39,6 +39,7 @@ const exemptFiles: Record<string, string> = {
   'utils/claudeApiCredit.ts': 'an agent\'s `charness claude-profiles credit` records the API credit figure into the running bot\'s data dir on purpose; the bot reads it from there',
   'runnerUtility/adminService.ts': 'the runner machine\'s root step (`rootServiceCli.ts`, as root, from a root-owned copy) imports it: that graph is held to Node built-ins and its own files, never the bot\'s lock code (`runnerUtilityRootStep.test.ts`); writes the LaunchDaemons',
   'runnerUtility/serviceCommon.ts': 'in the root step\'s graph too (see adminService.ts): writes service files on the runner machine',
+  'opencodePlugin/saveFetchedPage.ts': 'runs inside an OpenCode server from a copy of the plugin folder alone (no dataDirFs there) and writes only into OpenCode\'s own tool-output folder',
 };
 
 /**

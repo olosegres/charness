@@ -62,6 +62,9 @@ function createFakeServer(): FakeServer {
       },
       skill: { list: async () => ({ data: [] }) },
       aisdk: { hook: async () => ({}) },
+      tool: { transform: async () => ({}) },
+      model: { list: async () => ({ data: [] }) },
+      experimental: { generate: { text: async () => ({ text: '' }) } },
       event: { subscribe: () => (async function* () {})() },
     },
   };

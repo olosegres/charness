@@ -1,7 +1,7 @@
 /**
  * @description How the pinned OpenCode 2 loads the Charness plugin and takes new builds of it (`CHARNESS_OPENCODE2_BIN`; needs
  * `yarn build`, the plugin under test is the built one): a folder is loaded, a file is not; a new build written while the
- * server is busy (a shell command, a page fetch, a call of an MCP server added at run time, an open question, a permission
+ * server is busy (a shell command, a page being fetched and summarized, a call of an MCP server added at run time, an open question, a permission
  * request and a compaction) is picked up in every folder within seconds and everything goes on; a broken build leaves the one
  * before it working and says why; a build whose setup throws is left alone.
  * Test case: N/A — Charness has no Jira tracker.
@@ -22,6 +22,7 @@ import { callCharnessRpc, createPluginFolder, listAddedPlugins, waitForPing, typ
 import { getEventSessionId } from './openCodeV2Harness/eventStream';
 import { getInputTexts, startScriptedModel, type ScriptedModelServer, type ScriptedTurn } from './openCodeV2Harness/scriptedModel';
 import { getLocationQuery, startOpenCodeV2Server, type OpenCodeV2Server } from './openCodeV2Harness/server';
+import { getSummaryProviderConfig, summaryMainModelId, summaryProviderId } from './openCodeV2Harness/summaryProvider';
 
 const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 120_000;
@@ -43,7 +44,7 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     site = http.createServer((_request, response) => {
       setTimeout(() => {
         response.writeHead(200, { 'content-type': 'text/html' });
-        response.end('<h1>PAGE-DONE</h1>');
+        response.end(`<h1>PAGE-DONE</h1><p>${'a long page to summarize. '.repeat(1500)}</p>`);
       }, busyMs);
     });
     await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
@@ -51,7 +52,7 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     calls = {
       SHELL: { kind: 'toolCall', name: 'shell', input: { command: `sleep ${busyMs / 1000}; echo SHELL-DONE` } },
       QUESTION: { kind: 'toolCall', name: 'question', input: { questions: [{ question: 'Go on?', header: 'Go', options: [{ label: 'Yes', description: 'y' }, { label: 'No', description: 'n' }] }] } },
-      PERMISSION: { kind: 'toolCall', name: 'read', input: { path: '/etc/hostname' } },
+      PERMISSION: { kind: 'toolCall', name: 'read', input: { path: '/etc/hostname', intent: 'see the host name' } },
       PAGE: { kind: 'toolCall', name: 'webfetch', input: { url: siteUrl, intent: 'see the heading' } },
       MCP: { kind: 'toolCall', name: 'bot_slow', input: { ms: busyMs } },
       AFTER: { kind: 'toolCall', name: 'bot_echo', input: {} },
@@ -69,7 +70,11 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
       model,
       plugins: [folder.directory],
       projects: ['project', 'second'],
-      config: { compaction: { background: false }, permissions: [{ action: 'external_directory', resource: '*', effect: 'ask' }] },
+      config: {
+        compaction: { background: false },
+        permissions: [{ action: 'external_directory', resource: '*', effect: 'ask' }],
+        providers: getSummaryProviderConfig(model.baseUrl),
+      },
     });
   });
 
@@ -81,8 +86,11 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     folder?.remove();
   });
 
-  const createSession = async (directory: string): Promise<string> => {
-    const created = await server.request<{ data: { id: string } }>('POST', '/api/session', { location: { directory } });
+  const createSession = async (directory: string, providerID?: string): Promise<string> => {
+    const created = await server.request<{ data: { id: string } }>('POST', '/api/session', {
+      location: { directory },
+      ...(providerID === undefined ? {} : { model: { providerID, id: summaryMainModelId } }),
+    });
     assert.equal(created.status, 200, created.text);
     return created.json?.data.id ?? '';
   };
@@ -109,7 +117,7 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
 
   /** What the last tool call of the conversation with `CASE-<name>` gave the model. */
   const getToolOutput = (name: string): string => {
-    const outputs = model.requests.filter((entry) => entry.kind === 'primary' && JSON.stringify(entry.body.input).includes(`CASE-${name}`))
+    const outputs = model.requests.filter((entry) => entry.kind === 'primary' && JSON.stringify(entry.body.input ?? '').includes(`CASE-${name}`))
       .map((entry) => entry.body.input?.at(-1) as { type?: string; output?: unknown })
       .filter((item) => item.type === 'function_call_output');
     return JSON.stringify(outputs.at(-1)?.output ?? null);
@@ -153,7 +161,8 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     const [first, second] = server.projects;
     const folders: Record<string, string> = { SHELL: first, QUESTION: first, PERMISSION: second, PAGE: first, MCP: second, COMPACT: second };
     const sessions: Record<string, string> = {};
-    for (const [name, directory] of Object.entries(folders)) sessions[name] = await createSession(directory);
+    // The page's session runs on a provider with a summary model: its page is summarized while the new build arrives.
+    for (const [name, directory] of Object.entries(folders)) sessions[name] = await createSession(directory, name === 'PAGE' ? summaryProviderId : undefined);
     for (const directory of server.projects) await waitForPing(server, directory, () => true);
     for (const directory of server.projects) {
       const added = await server.request('PUT', `/api/experimental/mcp/bot?${getLocationQuery(directory)}`, {
@@ -171,11 +180,13 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     for (const name of ['SHELL', 'QUESTION', 'PERMISSION', 'PAGE', 'MCP']) await prompt(sessions[name], `CASE-${name}`);
     const compactionsBefore = model.requests.filter((entry) => entry.kind === 'compaction').length;
     model.enqueueCompaction({ kind: 'hang', text: 'not the template yet' });
+    model.enqueueGenerate({ kind: 'hang', text: 'PAGE-DONE, summarized' });
     const compacted = await server.request('POST', `/api/session/${sessions.COMPACT}/compact`, {});
     assert.equal(compacted.status, 200, compacted.text);
     const checkWasCalled = (name: string) => server.events.ofSession(sessions[name]).some((event) => event.type === 'session.tool.called');
     await waitUntil(async () => checkWasCalled('SHELL') && checkWasCalled('PAGE') && checkWasCalled('MCP')
       && model.requests.filter((entry) => entry.kind === 'compaction').length > compactionsBefore
+      && model.requests.some((entry) => entry.kind === 'generate')
       && (await getPending(sessions.QUESTION, 'form')).length === 1
       && (await getPending(sessions.PERMISSION, 'permission')).length === 1, 'everything being busy');
 
@@ -198,7 +209,7 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     await waitForSessionEvent(sessions.COMPACT, /^session\.compaction\.ended$/, from);
     assert.match(getToolOutput('SHELL'), /SHELL-DONE/);
     assert.match(getToolOutput('QUESTION'), /Yes/);
-    assert.match(getToolOutput('PAGE'), /PAGE-DONE/);
+    assert.match(getToolOutput('PAGE'), /Summary by test-1-luna[^"]*PAGE-DONE, summarized/);
     assert.match(getToolOutput('MCP'), /MCP-slow-DONE/);
 
     from = server.events.events.length;

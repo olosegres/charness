@@ -17,6 +17,11 @@ What Charness adds inside an OpenCode 2 server. It takes the place of patches of
   goes on following them without loading them again.
 - A skill removed since is named as not available; one whose text is in the context anyway is only named.
 - A forked or imported conversation gets the skills its summary names.
+- The agent reads a large document or web page and says what it wants from it: it gets a summary for that, made by the
+  provider's cheap model, in place of the whole text, and can still read any part exactly. A summary of a part says so and
+  where to go on.
+- The cheap model fails or does not answer within a minute: the agent gets the start of the text as it is, and how to read on.
+- Code, data, images, folders, ranges and small files come as they always did.
 - Charness is updated: the running servers take the new plugin within seconds. Running commands, open questions, permission
   requests, a compaction under way and MCP servers added at run time all go on.
 - A release ships a plugin that does not load: the servers go on with the one before it and `ping` says why. A later release
@@ -87,10 +92,29 @@ cached prefix.
 
 What a session leaves in `storage` (`sessionState.ts`) goes when the session is deleted, in the folders open then.
 
+## Summarizer
+
+`read` and `webfetch` are wrapped (`wrapReadTool.ts`, `wrapWebfetchTool.ts`): both take a required `intent`, `read` also
+`force_original`. Only what the model reads (`content`) changes.
+
+- A call without `intent` is refused by OpenCode before the plugin runs. An optional one would be left out.
+- Summarized: over 20 KiB asked for whole, and prose — `read` of `.md .markdown .mdx .rst .adoc .txt .text` (not
+  `skill://`), `webfetch` of `text/html`, `text/markdown`, `text/plain`.
+- The model (`pickSummaryModel.ts`): the newest plain model of the session provider's cheap family — `openai` gpt-luna,
+  `google` gemini-flash, `anthropic` and `claude-agent` claude-haiku; other providers have none and get the built-in result.
+- It is sent the intent and the numbered lines, at most 400,000 characters, in one call with no tools and no history
+  (`experimental.generate.text`, the provider's own credential). The session's model does not change.
+- `read` goes through the file page by page with the built-in, so its permission rules hold. Under an "ask" rule answered
+  "once", each page asks.
+- `webfetch` saves the whole page among OpenCode's saved tool outputs (`tool-output/tool_….md`, 0600): read back with no
+  prompt under the default, the bot's and the workers' rules, deleted by OpenCode after 7 days. A page that cannot be saved
+  is not summarized.
+
 ## Tests
 
 The live tests run the pinned binary on the BUILT plugin: `yarn build`, then `yarn test:live` or one file (harness:
 `src/__tests__/openCodeV2Harness/`). `openCodePluginLoadingLive.test.ts`: loading, updates while busy, broken builds.
 `openCodePluginCompactionLive.test.ts`: what reaches the model, which compaction an instruction reaches, the self-review
-switch. `openCodePluginRestoreLive.test.ts`: the restore. `openCodePluginCompaction.test.ts`: storage and the cases a real
+switch. `openCodePluginRestoreLive.test.ts`: the restore. `openCodePluginSummarizerLive.test.ts`: the summarizer.
+`openCodePluginCompaction.test.ts`, `openCodePluginSummarizer.test.ts`: storage, the model picker and the cases a real
 server cannot be made to show.

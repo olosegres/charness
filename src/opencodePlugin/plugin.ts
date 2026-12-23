@@ -12,6 +12,8 @@ import { logPluginError } from './logPluginError';
 import type { Plugin, PluginContext } from './openCodeApi';
 import { charnessRpc, charnessRpcId, type PingResult } from './rpc';
 import { removeSessionState } from './sessionState';
+import { wrapReadTool } from './wrapReadTool';
+import { wrapWebfetchTool } from './wrapWebfetchTool';
 
 /** Taken when the build is loaded: an older build kept by the loader goes on answering with its own. */
 const buildHash = getBuildHash(__dirname);
@@ -38,6 +40,10 @@ const plugin: Plugin = {
   id: charnessRpcId,
   setup: async (context) => {
     await registerCompactionHooks(context);
+    await context.tool.transform((editor) => {
+      editor.update('read', (tool) => wrapReadTool(context, tool));
+      editor.update('webfetch', (tool) => wrapWebfetchTool(context, tool));
+    });
     removeDeletedSessions(context).catch((error: unknown) => logPluginError('the state of deleted sessions is no longer removed', error));
     // Last: `ping` answers only once everything else is in place.
     await context.rpc.register(charnessRpc, {

@@ -81,6 +81,83 @@ export interface SessionMessage {
   skills?: AttachedSkill[];
   /** An assistant's message. */
   content?: AssistantContentPart[];
+  /** An assistant's message: the model that writes it. */
+  model?: ModelRef;
+}
+
+export interface ModelRef {
+  providerID: string;
+  id: string;
+  variant?: string;
+}
+
+/** A model of the catalog, as far as the plugin reads it. */
+export interface ModelInfo {
+  id: string;
+  providerID: string;
+  family?: string;
+  status: 'alpha' | 'beta' | 'deprecated' | 'active';
+  enabled: boolean;
+  time: { released: number };
+  variants: { id: string }[];
+}
+
+/** What a tool call is made in. Its `signal` is left unread on purpose: reading it changes how a stop by the user ends the call. */
+export interface ToolContext {
+  sessionID: string;
+  /** The assistant's message that makes the call. */
+  messageID: string;
+  /** The call comes from a script of code mode, which reads the output and not the content. */
+  codemode?: boolean;
+}
+
+export interface ToolResult<Output> {
+  /** The tool's structured answer. */
+  output?: Output;
+  /** What the model reads. */
+  content?: string | { type: string }[];
+  metadata?: { [key: string]: JsonValue };
+}
+
+export interface ToolDefinition<Input, Output> {
+  /** The built-in's is a schema of its own kind; a replaced one is a JSON schema. */
+  input: JsonSchema;
+  execute: (input: Input, context: ToolContext) => Promise<ToolResult<Output>>;
+}
+
+export interface ReadInput {
+  path: string;
+  offset?: number;
+  limit?: number;
+  /** The two the plugin adds; the built-in never sees them. */
+  intent?: string;
+  force_original?: boolean;
+}
+
+export interface ReadOutput {
+  type: 'text' | 'directory' | 'media';
+  /** A text page's: its lines, the number of the first one, and where the next page starts. */
+  content?: string;
+  offset?: number;
+  next?: number;
+}
+
+export interface WebfetchInput {
+  url: string;
+  format?: 'text' | 'markdown' | 'html';
+  timeout?: number;
+  /** Added by the plugin; the built-in never sees it. */
+  intent?: string;
+}
+
+export interface WebfetchOutput {
+  contentType: string;
+  output: string;
+}
+
+export interface ToolEditor {
+  update(id: 'read', update: (tool: ToolDefinition<ReadInput, ReadOutput>) => void): void;
+  update(id: 'webfetch', update: (tool: ToolDefinition<WebfetchInput, WebfetchOutput>) => void): void;
 }
 
 /** A skill the server offers, with the text it has now. */
@@ -154,6 +231,18 @@ export interface PluginContext {
   };
   aisdk: {
     hook(name: 'language', callback: (event: LanguageEvent) => void, options: { providerID: string }): Promise<object>;
+  };
+  tool: {
+    transform(callback: (editor: ToolEditor) => void): Promise<object>;
+  };
+  model: {
+    list(): Promise<{ data: ModelInfo[] }>;
+  };
+  experimental: {
+    generate: {
+      /** One call of a model with this prompt alone: no tools, no history, no plugin hooks. */
+      text(input: { model: ModelRef; prompt: string }): Promise<{ text: string }>;
+    };
   };
   event: {
     subscribe(): AsyncIterable<{ type: string; data: { sessionID?: string } }>;

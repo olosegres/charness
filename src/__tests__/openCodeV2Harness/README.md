@@ -37,6 +37,10 @@ No second harness: a piece of work that needs more extends this one.
   with the scripted provider (`scripted/scripted-model`, package `@ai-sdk/openai`) as the default model and updates off, plus the
   test's `config` / `plugins` / `environment`. `request`, `events`, `model`, `restart` (same store and port), `stop` (process
   group, then every process carrying the store's `XDG_DATA_HOME`, e.g. the PTY daemon; the store is deleted).
+- `charnessPlugin.ts`, `pluginSessions.ts` — the Charness plugin in a live test: a folder installed as the bot installs its
+  copy (broken and changed builds too), its RPC, and the usual session steps.
+- `summaryProvider.ts` — a second provider of the scripted model (`openai`, with a `gpt-luna` model) for the summarizer.
+- `slowMcpServer.js` — an MCP server whose call takes as long as asked.
 - `harnessLive.test.ts` — the harness's own proof: pin, text turn, tool turn, retried provider error, interrupt, restart, compaction,
   no process left, a `claude-agent` turn on the stand-in.
 - `serverLifecycle.test.ts`, `eventStream.test.ts` — failed starts, killed runs, broken connections, on stand-in binaries and
